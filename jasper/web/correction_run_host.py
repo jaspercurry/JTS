@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from jasper.active_speaker.crossover_v2.programs import program_for_spec, predictive_program_for_spec
+from jasper.active_speaker.crossover_v2.composition import bind_engine_seams
 from jasper.active_speaker.crossover_v2.door import isolation_hold
 from jasper.active_speaker.crossover_v2.capture_provenance import (
     analysis_blocks, enrich_capture_record, take_distance_m, take_trusted_bands,
@@ -31,7 +32,7 @@ from jasper.platform.log_event import log_event
 
 from jasper.active_speaker.crossover_v2.capture_dispatch import assess
 from jasper.active_speaker.crossover_v2.journey import PHASE_CHECK, PHASE_MEASURE, PHASE_TIMING
-from jasper.active_speaker.crossover_v2.refusal_copy import REASON_INTERNAL_ERROR, TakeVerdict, PhaseVerdict
+from jasper.active_speaker.crossover_v2.refusal_copy import REASON_INTERNAL_ERROR, TakeVerdict
 from jasper.audio_measurement.program import ExcitationProgram
 
 logger = logging.getLogger(__name__)
@@ -151,15 +152,11 @@ def bind_plan_analysis(conductor: Any, records: Any, *, manifest: Any, evidence:
     def assessor(analysis: Any, **kwargs: Any) -> TakeVerdict:
         # Legacy grading crosses the loop bridge; the executor runs this in its worker.
         level_verdict = kwargs.get("level_verdict")
-        verdict = None
+        prior = None
         if level_verdict is not None and not level_verdict.ok:
-            verdict = PhaseVerdict.from_take(level_verdict)
+            prior = level_verdict
         elif phase == PHASE_CHECK:
-            verdict = conductor.check_verdict(analysis)
-        prior = None if verdict is None else TakeVerdict(verdict.accepted, fault=verdict.code, evidence=verdict.evidence,
-                           capabilities=verdict.capabilities, next=verdict.next or (
-                               "accept" if verdict.accepted else "fix_and_retake"),
-                           next_gain_db=verdict.next_gain_db, charge=verdict.charge)
+            prior = conductor.check_verdict(analysis)
         if kwargs.get("phase") == PHASE_MEASURE:
             kwargs.update(gain_ceiling_db=conductor.measure_gain_ceiling_db, caps_dbfs=conductor.caps_dbfs,
                           session_volume_db=conductor.excitation.session_volume_db,
@@ -168,7 +165,7 @@ def bind_plan_analysis(conductor: Any, records: Any, *, manifest: Any, evidence:
                           raise_rides_next=conductor.raise_rides_next(index),
                           reads_timing=conductor.reads_timing(index))
         assessed = assess(analysis, prior_verdict=prior, **kwargs)
-        if verdict is None and phase == PHASE_MEASURE and any(key.startswith("next_gain_db.") for key in assessed.evidence):
+        if prior is None and phase == PHASE_MEASURE and any(key.startswith("next_gain_db.") for key in assessed.evidence):
             conductor.rearm_measure_after_transient(assessed)
         return assessed
 
@@ -204,9 +201,10 @@ def bind_run_door(*, host: Any, device: Any, evidence_store: Any,
         records.capture = capture
         conductor.set_excitation(replace(conductor.excitation, session_volume_db=door.measurement_volume_db))
         return TuningSession(
-            manifest.run_id, host.bind_v2_engine_seams(
+            manifest.run_id, bind_engine_seams(
                 session_graph=door.graph, compose_stimulus=production.compose,
                 capture_stimulus=capture, records=records, volume_claim=door.claim,
+                session_volume_plan=v2volume.session_volume_plan(),
             ), door.measurement_volume_db, allocate_take_id,
         )
 

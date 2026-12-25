@@ -129,7 +129,7 @@ def _wired_conductor(**kwargs):
     return flow.CrossoverV2Session(
         session_id=SESSION, source_preset=PRESET, roles_bands=_roles(),
         fc_hz=FC_HZ, driver_caps_dbfs=CAPS, session_volume_db=SESSION_VOLUME_DB,
-        seams=FakeSeams().seams(), index_phase_map={1: "measure"}, driver_spacing_m=0.15,
+        analyze=FakeSeams().analyze, index_phase_map={1: "measure"}, driver_spacing_m=0.15,
         measurement_protection_sections_by_role=PROTECTION, **kwargs,
     )
 
@@ -308,8 +308,9 @@ def test_session_summed_alignment_uses_raw_capture_and_played_chain(
                   (row, {**documents[0][1], "take_id": "louder", "level_db": -15}),
                   (row, {**documents[0][1], "take_id": "graph", "provenance": {"graph": {"fingerprint": "other"}}})]
     monkeypatch.setattr(summed_alignment, "measurement_documents", lambda _: documents)
-    monkeypatch.setattr(summed_alignment, "reopen_measurement_capture", lambda *a: (
-        {"program": {}, "graph_fingerprint": "submitted", "provenance": {"graph": {"config": graph, "fingerprint": "played"}}}, b"wav"))
+    monkeypatch.setattr(summed_alignment, "measurement_reader", lambda _bundle: lambda _path: (
+        {"program": {}, "graph_fingerprint": "submitted", "provenance": {"graph": {"config": graph, "fingerprint": "played"}}},
+        lambda: b"wav"))
     monkeypatch.setattr(summed_alignment, "resolve_setup_calibration", lambda *a, **k: None)
     monkeypatch.setattr(summed_alignment.ExcitationProgram, "from_dict", lambda _: None)
     monkeypatch.setattr(summed_alignment, "decode_wav_to_mono", lambda _: ([], 48000))
@@ -317,7 +318,7 @@ def test_session_summed_alignment_uses_raw_capture_and_played_chain(
     raw = SimpleNamespace(freqs_hz=hz, magnitude_db=np.zeros(hz.size), validity_floor_hz=1000)
     monkeypatch.setattr(summed_alignment, "analyze_program_capture", lambda *a, **k: SimpleNamespace(summed_response=raw))
     conductor = _wired_conductor(timing_prior="sum")
-    conductor._seams = replace(conductor._seams, summed_alignment_reference=lambda b, p: summed_alignment.session_reference(tmp_path, b, preset))
+    conductor._read_reference = lambda b, p: summed_alignment.session_reference(tmp_path, b, preset)
     reference = conductor.measure_priors().summed_alignment
     assert (reference is not None) is (position_deg == 0 and shape in ("valid", "cardioid"))
     assert events == ([] if reason is None else [{"code": "summed_reference_unreadable", "reason": reason}] * repeats)
@@ -347,7 +348,7 @@ def test_two_measure_attempts_share_reference_until_the_timing_prior_changes(ava
     conductor = _conductor(fakes)
     reference = object() if available else None
     seam = Mock(return_value=reference)
-    conductor._seams = replace(conductor._seams, summed_alignment_reference=seam)
+    conductor._read_reference = seam
     _run_phase(conductor, 1, 1)
     _run_phase(conductor, 2, 1)
     _run_phase(conductor, 2, 2)
@@ -365,11 +366,21 @@ def test_measure_attempt_geometry_carries_its_pose(position, vertical):
     from tests.crossover_v2_fixtures import FakeSeams, _conductor, _run_phase
 
     fakes = FakeSeams()
-    conductor = _conductor(fakes, measure_specs_by_index={2: MeasureSpec(kind="baseline", positions=(position,), vertical_deg=vertical)})
+    conductor = _conductor(fakes, measure_specs_by_index={2: MeasureSpec(kind="baseline", position_deg=position, vertical_deg=vertical)})
     _run_phase(conductor, 1, 1)
     _run_phase(conductor, 2, 1)
     geometry = fakes.analyzed[-1][4]
     assert (geometry.position_deg, geometry.vertical_deg) == (position, vertical)
+
+
+@pytest.mark.parametrize("stimulus_id, summed_db", [("", np.zeros(3)), ("sum", None), ("sum", np.array([0.0, np.nan, 0.0]))],
+                         ids=["no_stimulus_id", "no_summed_response", "non_finite_bin"])
+def test_a_timing_take_without_a_whole_summed_response_is_no_prior(stimulus_id, summed_db):
+    record = {"position_deg": 0, "vertical_deg": 0, "graph_scope": "timing", "take_id": "sum",
+              "provenance": {"graph": {"fingerprint": "played"}}}
+    summed = None if summed_db is None else SimpleNamespace(magnitude_db=summed_db)
+
+    assert timing_prior(record, SimpleNamespace(stimulus_id=stimulus_id, summed_response=summed)) is None
 
 
 @pytest.mark.parametrize("scope, pose, fingerprint", [("timing", (0, 0), "played"), ("timing", (20, 0), "played"),
@@ -377,11 +388,10 @@ def test_measure_attempt_geometry_carries_its_pose(position, vertical):
 def test_a_timing_take_is_the_prior_only_at_the_mark_on_a_played_graph(monkeypatch, scope, pose, fingerprint):
     events = []
     monkeypatch.setattr(summed_alignment, "log_event", lambda logger, event, **fields: events.append((event, fields)))
-    hz = np.geomspace(1200, 5000, 100)
     record = {"position_deg": pose[0], "vertical_deg": pose[1], "graph_scope": scope,
               "take_id": "sum", "provenance": {"graph": {"fingerprint": fingerprint}}}
     prior = timing_prior(record, SimpleNamespace(stimulus_id="sum",
-        summed_response=SimpleNamespace(freqs_hz=hz, magnitude_db=np.zeros_like(hz))))
+        summed_response=SimpleNamespace(magnitude_db=np.zeros(3))))
     assert prior == ("sum" if (scope, pose, fingerprint) == ("timing", (0, 0), "played") else None)
     assert events == ([] if scope == "timing" else [("active_speaker.summed_reference_unreadable",
         {"code": "summed_reference_unreadable", "reason": "timing_take_scope"})])

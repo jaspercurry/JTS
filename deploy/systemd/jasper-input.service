@@ -26,13 +26,8 @@ RestartSec=5
 #
 # `bluetooth` — the BlueZ system-bus grant the mic adapter task needs — is
 # deliberately NOT listed here: systemd fails a unit 216/GROUP on a name it
-# cannot resolve, bluez (which creates that group) is apt-installed after the
-# service users are created, and this unit carries the volume and
-# push-to-talk buttons. It reaches the process through the user's own group
-# membership, added guarded by deploy/lib/install/service-users.sh — so on a
-# bare image where bluez is not yet installed when the service users are
-# created, the grant lands on the next deploy and the accessory mic is dead
-# until then (the buttons are not).
+# cannot resolve, and bluez, which makes that group, is installed after the
+# service users. deploy/lib/install/service-users.sh adds it to the user.
 User=jasper-input
 Group=jasper
 SupplementaryGroups=input

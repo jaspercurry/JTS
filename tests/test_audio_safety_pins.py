@@ -75,7 +75,7 @@ RUST_TTS_GAIN_FILES = (
 RUST_OUTPUTD_MIXER = "rust/jasper-outputd/src/mixer.rs"
 
 RUST_OUTPUTD_MIXER_GAIN_SYMBOLS = (
-    "apply_gain_i16",
+    "apply_gain",
     "sanitize_tts_gain_db",
     "gain_db_to_linear",
     "DEFAULT_TTS_GAIN_DB",

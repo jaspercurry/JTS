@@ -28,47 +28,29 @@ from .registry import CueDef
 logger = logging.getLogger(__name__)
 
 
-# --- Cache key inputs ---
+# Bump GENERATOR_VERSION when a change of generation semantics should invalidate
+# every cached file. A changed template, hostname, voice or model already
+# changes the hash.
 #
-# Bump GENERATOR_VERSION if you change generation semantics in a way
-# that should invalidate every cached file (e.g., switching the
-# WAV format). Editing a template string OR changing the
-# hostname / voice / model is handled automatically by the hash.
-#
-# WAV files are written at 24kHz mono — same shape as the live
-# audio every supported provider streams (Gemini Live, OpenAI
-# Realtime, Grok Voice). TtsPlayout assumes 24kHz input and
-# upsamples to its output_rate (48kHz on the dongle); writing WAVs
-# at 48kHz here would be double-upsampled and play at half speed
-# at the output. So: keep the file at 24kHz and let TtsPlayout
-# handle the conversion the same way it does for Live.
-GENERATOR_VERSION = "3"  # v3: provider-aware backends (Gemini/OpenAI/Grok)
+# WAV files stay at 24 kHz mono, the shape every provider streams. TtsPlayout
+# assumes 24 kHz input and upsamples, so a 48 kHz file would play at half speed.
+GENERATOR_VERSION = "3"
 
-# Provider-default TTS model identifiers. These flow into the cache
-# hash so swapping JASPER_VOICE_PROVIDER auto-invalidates cached
-# cues into a fresh re-bake in the new provider's voice.
+# These flow into the cache hash, so a provider switch re-bakes the cues.
 GEMINI_TTS_MODEL = "gemini-3.1-flash-tts-preview"
 OPENAI_TTS_MODEL = "gpt-4o-mini-tts"
-# xAI's TTS endpoint doesn't take an explicit model parameter — the
-# voice_id selects everything. We still record a stable identifier
-# in the cache hash so future xAI model changes (when they expose
-# them) bust the cache cleanly.
+# xAI's TTS endpoint takes no model parameter; the voice_id selects everything.
+# This identifier only feeds the cache hash.
 GROK_TTS_MODEL = "grok-tts-1"
 
-WAV_RATE = 24000           # 24 kHz — what every supported provider returns
+WAV_RATE = 24000
 WAV_CHANNELS = 1
 WAV_SAMPLE_WIDTH = 2       # 16-bit signed little-endian
 
-# Per-attempt synthesis retries. Some provider endpoints
-# intermittently return "successful" HTTP 200 responses with no
-# audio payload (Gemini's preview TTS is the worst offender —
-# `FinishReason.OTHER` with `content=None` for a meaningful
-# fraction of requests, even on innocuous text). 5 retries with
-# brief backoff turn a 60 %-success-per-call model into a >99 %
-# overall-success rate at the cost of up to ~5–8 s of latency on
-# the unlucky paths. Pre-rendering at set_timer time hides that
-# latency from the user for normal timer flows; the retry is the
-# safety net.
+# Some endpoints intermittently return HTTP 200 with no audio payload (Gemini's
+# preview TTS is the worst: `FinishReason.OTHER` with `content=None`, even on
+# innocuous text). The retries cost up to ~5-8 s on the unlucky paths;
+# pre-rendering at set_timer time hides that for timers.
 TTS_MAX_ATTEMPTS = 5
 TTS_RETRY_BACKOFF_SEC = 0.4
 
@@ -77,7 +59,6 @@ _DYNAMIC_PREFIX = "dynamic"
 
 
 def render_template(cue: CueDef, hostname: str) -> str:
-    """Substitute the {hostname} placeholder in the cue's template."""
     return cue.template.format(hostname=hostname)
 
 
@@ -101,21 +82,10 @@ def cue_path(
 
 
 def backend_model(backend: object | None) -> str:
-    """The cache-key model identifier for a TTS backend — its actual
-    synthesis model where exposed (every shipped generator, including
-    `ChimeTTSGenerator`, has a `.model` property), else the legacy
-    `GEMINI_TTS_MODEL` default.
-
-    The fallback keeps two cases stable: a playback-only manager
-    (backend=None — regen disabled, plays whatever WAVs exist) and
-    minimal test fakes, both of which hash exactly as they did before
-    the model was threaded through. The single derivation point keeps
-    the manager's read-side paths and `write_cue`'s write-side path
-    agreeing on the same hash."""
+    """The backend's actual synthesis model. The fallback serves a
+    playback-only manager (backend=None) and minimal test fakes. The manager's
+    read paths and `write_cue` must both derive the hash model here."""
     return getattr(backend, "model", None) or GEMINI_TTS_MODEL
-
-
-# --- WAV write ---
 
 
 def _write_wav_atomic(path: str, pcm_24k_bytes: bytes) -> None:
@@ -128,33 +98,24 @@ def _write_wav_atomic(path: str, pcm_24k_bytes: bytes) -> None:
     atomic_write_bytes(path, buffer.getvalue(), mode=None, group_from_parent=False)
 
 
-# --- Generator interface ---
-
-
 @dataclass
 class TTSResult:
-    """What a TTS backend hands back to write_cue."""
     pcm_24k: bytes
 
 
 class TTSBackend(Protocol):
-    """Tiny interface so tests can swap in a fake generator."""
     def synthesise(self, text: str) -> TTSResult: ...
 
 
 class _RetryableTTSError(Exception):
-    """Marker class for "the call returned but with no audio" — the
-    retry loop catches this and tries again. Other exception types
-    (HTTP 4xx, network unreachable) propagate up immediately."""
+    """The call returned with no audio. Only this is retried; other exceptions
+    (HTTP 4xx, network unreachable) propagate."""
 
 
 class _ProviderTTS:
-    """Shared base for the provider TTS backends: validates api_key +
-    voice, stores the model, clamps attempts/backoff, and owns the
-    retry loop. Subclasses implement `_attempt(text) -> TTSResult`,
-    raising `_RetryableTTSError` for a transient empty/invalid
-    response (retried) — any other exception propagates immediately.
-    """
+    """Shared base for the provider TTS backends. Subclasses implement
+    `_attempt` and raise `_RetryableTTSError` for a transient empty/invalid
+    response; any other exception propagates immediately."""
 
     def __init__(
         self,
@@ -181,8 +142,7 @@ class _ProviderTTS:
 
     @property
     def _label(self) -> str:
-        """Human-readable provider name for retry/error messages,
-        e.g. GeminiTTSGenerator -> "Gemini"."""
+        """E.g. GeminiTTSGenerator -> "Gemini"."""
         return type(self).__name__.removesuffix("TTSGenerator")
 
     def _attempt(self, text: str) -> TTSResult:
@@ -209,13 +169,7 @@ class _ProviderTTS:
 
 
 class GeminiTTSGenerator(_ProviderTTS):
-    """One-shot TTS via Gemini's audio-modal `generate_content`. The
-    Live API isn't used here — it's a streaming bidirectional
-    protocol, overkill for baking a few short messages.
-
-    Default model is `gemini-3.1-flash-tts-preview`; pass `model=` to
-    override.
-    """
+    """One-shot TTS via Gemini's audio-modal `generate_content`."""
 
     def __init__(
         self,
@@ -271,19 +225,7 @@ class GeminiTTSGenerator(_ProviderTTS):
 
 
 class OpenAITTSGenerator(_ProviderTTS):
-    """One-shot TTS via OpenAI's `audio.speech.create` endpoint.
-
-    Returns 24 kHz mono 16-bit signed little-endian PCM (no header)
-    when `response_format="pcm"`, which slots directly into
-    TtsPlayout. The Realtime API isn't used — same reasoning as
-    Gemini; one-shot caching of short messages doesn't need a
-    bidirectional streaming connection.
-
-    Default model is `gpt-4o-mini-tts` (per OpenAI's recommendation
-    for new integrations); voice catalog overlaps with Realtime
-    (marin / cedar / alloy / ash / ballad / coral / echo / fable /
-    nova / onyx / sage / shimmer / verse).
-    """
+    """One-shot TTS via OpenAI's `audio.speech.create`."""
 
     def __init__(
         self,
@@ -320,14 +262,11 @@ class OpenAITTSGenerator(_ProviderTTS):
 
 
 class GrokTTSGenerator(_ProviderTTS):
-    """One-shot TTS via xAI's standalone TTS endpoint at
-    `https://api.x.ai/v1/tts`.
+    """One-shot TTS via xAI's standalone endpoint.
 
-    Not OpenAI-SDK compatible — requires a direct HTTP POST. The
-    response with `output_format.codec="pcm"` and
-    `output_format.sample_rate=24000` is 24 kHz mono 16-bit signed
-    little-endian PCM with no header, matching our existing
-    pipeline. Voice catalog: eve / ara / rex / sal / leo.
+    Not OpenAI-SDK compatible, so it is a direct HTTP POST. With
+    `output_format.codec="pcm"` and `output_format.sample_rate=24000` the
+    response is 24 kHz mono S16LE PCM with no header.
     """
 
     DEFAULT_ENDPOINT = "https://api.x.ai/v1/tts"
@@ -373,8 +312,7 @@ class GrokTTSGenerator(_ProviderTTS):
             with urllib.request.urlopen(req, timeout=20) as response:
                 data = response.read()
         except urllib.error.HTTPError as e:
-            # 4xx is unrecoverable — bad voice / bad auth / bad
-            # text — don't burn retries on it.
+            # 4xx is unrecoverable (bad voice / auth / text): no retry.
             if 400 <= e.code < 500:
                 raise RuntimeError(
                     f"{self._label} TTS HTTP {e.code} (text={text!r}): "
@@ -388,13 +326,9 @@ class GrokTTSGenerator(_ProviderTTS):
         return TTSResult(pcm_24k=data)
 
 
-# --- Provider-free fallback backend ---
-
-# Cache-key model token for chime-baked cues, distinct from every real
-# provider's default TTS model constant above. cue_hash() folds this in, so a
-# chime-baked WAV and a provider-baked WAV for the same cue never share
-# a filename: configuring a provider later computes a different hash,
-# misses the cache, and write_cue re-bakes real speech over the chime.
+# Distinct from every provider's TTS model, so a chime and a provider-baked WAV
+# for the same cue never share a filename: configuring a provider later misses
+# the cache and re-bakes real speech.
 CHIME_MODEL = "chime-v1"
 CHIME_VOICE_LABEL = "chime"
 
@@ -402,19 +336,9 @@ CHIME_VOICE_LABEL = "chime"
 class ChimeTTSGenerator:
     """Provider-free fallback: a short deterministic chime, not speech.
 
-    Used only when no provider backend can be built at all —
-    `jasper.voice.cues.factory.build_env_cue_manager` reaches for this when
-    `JASPER_VOICE_PROVIDER` is unset (or its key is missing), which is
-    otherwise the one way a genuinely fresh box has no audio at all for
-    its park cues (AGENTS.md non-negotiable 6, issue #4814). Once a
-    provider is configured, its own model name wins the cache key
-    (`backend_model`) and `write_cue` re-bakes real speech over the
-    chime on the next regenerate.
-
-    The chime itself is `jasper.voice.earcons`'s already-designed
-    "listening chirp" (an ascending-fifth chime with a shimmer tail),
-    not a reimplementation: one sine+envelope synthesizer for this
-    concern, not a third one.
+    Used only when no provider backend can be built at all, so a fresh box
+    still has audio for its park cues (AGENTS.md non-negotiable 6, issue
+    #4814).
     """
 
     @property
@@ -426,9 +350,6 @@ class ChimeTTSGenerator:
         return TTSResult(pcm_24k=render_recipe(LISTENING_CHIRP_RECIPE))
 
 
-# --- Public write entry point ---
-
-
 def write_cue(
     cue: CueDef,
     hostname: str,
@@ -436,12 +357,7 @@ def write_cue(
     sounds_dir: str,
     backend: TTSBackend,
 ) -> str:
-    """Render `cue`'s template, call the TTS backend, resample to 48k,
-    write a WAV at `<sounds_dir>/<slug>-<hash>.wav`. Returns the
-    absolute path. Idempotent: safe to call when the file already
-    exists (will just rewrite the same content). The hash is keyed
-    on the backend's actual model so a model change lands in a new
-    filename."""
+    """Write the cue at `<sounds_dir>/<slug>-<hash>.wav` and return the path."""
     text = render_template(cue, hostname)
     model = backend_model(backend)
     path = cue_path(sounds_dir, cue, hostname, voice, model)
@@ -457,10 +373,7 @@ def write_cue(
 
 
 def dynamic_text_hash(text: str, voice: str, model: str = GEMINI_TTS_MODEL) -> str:
-    """Cache key for `speak_text(...)` — analogous to `cue_hash` but
-    for arbitrary text not tied to a static CueDef. Uses the same
-    GENERATOR_VERSION + audio-format inputs so a generator change
-    invalidates dynamic and static cues together."""
+    """`cue_hash` for arbitrary text."""
     payload = (
         f"v={GENERATOR_VERSION}|model={model}|voice={voice}"
         f"|rate={WAV_RATE}|sw={WAV_SAMPLE_WIDTH}"
@@ -479,10 +392,8 @@ def dynamic_text_path(
 def write_dynamic_text(
     text: str, voice: str, sounds_dir: str, backend: TTSBackend,
 ) -> str:
-    """Render arbitrary `text` to a cached WAV at
-    `<sounds_dir>/dynamic-<hash>.wav`. Mirrors `write_cue` but for
-    text not tied to a static CueDef. Returns the absolute path.
-    Idempotent: if the file already exists, just returns the path."""
+    """Render `text` to `<sounds_dir>/dynamic-<hash>.wav` unless it is already
+    there, and return the path."""
     model = backend_model(backend)
     path = dynamic_text_path(sounds_dir, text, voice, model)
     if os.path.isfile(path):
@@ -502,8 +413,7 @@ def write_dynamic_text(
 
 
 def _prune_where(sounds_dir: str, doomed: Callable[[str], bool]) -> int:
-    """Unlink every filename in `sounds_dir` the predicate condemns.
-    Returns the count removed."""
+    """Returns the count removed."""
     if not os.path.isdir(sounds_dir):
         return 0
     removed = 0
@@ -532,10 +442,8 @@ def prune_retired(sounds_dir: str, known_slugs: Collection[str]) -> int:
 
 
 def prune_stale(sounds_dir: str, cue: CueDef, keep_hash: str) -> int:
-    """Remove any `<slug>-*.wav` files in `sounds_dir` whose hash
-    doesn't match `keep_hash`. Called after a successful write so
-    a hostname/template/voice change cleans up after itself.
-    Returns the count of files removed."""
+    """Remove `cue`'s other `<slug>-*.wav` files, so a hostname/template/voice
+    change cleans up after itself. Returns the count."""
     keep = f"{cue.slug}-{keep_hash}.wav"
     return _prune_where(
         sounds_dir,

@@ -42,8 +42,7 @@ Record this boot and, when too many boots land inside the window
 runtime systemd drop-ins that set StartLimitAction=none for every
 installed unit that escalates to reboot, leaving the Pi reachable.
 A unit that then exhausts its StartLimitBurst parks failed instead
-of rebooting the Pi; recover with
-`systemctl reset-failed <unit> && systemctl start <unit>`.
+of rebooting the Pi; jasper-recover starts it again every 3 minutes.
 Runtime drop-ins live under /run and self-clear on the next boot.
 
 Emits structured `event=bootloop_guard.<outcome>` lines on stderr.
@@ -246,9 +245,8 @@ for u in "${units[@]}"; do
 # looks like a StartLimitAction=reboot loop (permanent daemon failure).
 # Reboot escalation is disabled for THIS BOOT ONLY so the Pi stays
 # reachable. The start rate limit still applies: once this unit
-# exhausts its StartLimitBurst, systemd parks it failed (no reboot, no
-# further restarts) — visible to systemctl / jasper-doctor. Recover
-# with: systemctl reset-failed <unit> && systemctl start <unit>.
+# exhausts its StartLimitBurst, systemd parks it failed (no reboot) and
+# jasper-recover starts it again every 3 minutes.
 # This file lives in /run and clears itself on the next boot.
 [Unit]
 StartLimitAction=none
@@ -289,5 +287,5 @@ write_marker true true
 emit tripped "boots=${count} threshold=${THRESHOLD} window=${WINDOW_SEC}s units_guarded=${wrote}/${#units[@]}"
 log "reboot escalation disabled for this boot (${wrote} unit drop-ins in $DROPIN_DIR)." \
     "A unit that exhausts its restart budget now parks failed instead of rebooting the Pi." \
-    "Fix the failing daemon, then 'systemctl reset-failed <unit> && systemctl start <unit>' (or reboot) to recover."
+    "jasper-recover starts it again every 3 minutes."
 exit 0

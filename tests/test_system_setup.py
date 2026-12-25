@@ -6,17 +6,12 @@
 from __future__ import annotations
 
 import json
-import http.cookiejar
-import re
 import shutil
 import subprocess
 import threading
 import urllib.error
-import urllib.parse
 import urllib.request
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -94,197 +89,13 @@ def test_transport_park_card_runtime_contract() -> None:
     assert json.loads(proc.stdout) == {"ok": True}
 
 
-def _csrf_post(
-    url: str,
-    *,
-    data: bytes = b"",
-    headers: dict[str, str] | None = None,
-) -> tuple[int, bytes]:
-    """POST after acquiring the dashboard's CSRF cookie and page token."""
-
-    parsed = urllib.parse.urlparse(url)
-    base = f"{parsed.scheme}://{parsed.netloc}"
-    jar = http.cookiejar.CookieJar()
-    opener = urllib.request.build_opener(
-        urllib.request.HTTPCookieProcessor(jar),
-    )
-    page = opener.open(base + "/", timeout=5).read().decode()
-    m = re.search(
-        r'<meta\s+name="jts-csrf"\s+content="([^"]+)"', page,
-    )
-    token = m.group(1) if m else ""
-    request_headers = {"X-CSRF-Token": token, **(headers or {})}
-    req = urllib.request.Request(
-        url, data=data, method="POST", headers=request_headers,
-    )
-    try:
-        with opener.open(req, timeout=5) as r:
-            return r.status, r.read()
-    except urllib.error.HTTPError as e:
-        return e.code, e.read()
-
-
-def _http_post(url: str) -> tuple[int, bytes]:
-    return _csrf_post(url)
-
-
-def _http_post_json(url: str, payload: dict[str, Any]) -> tuple[int, bytes]:
-    return _csrf_post(
-        url,
-        data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"},
-    )
-
-
 @pytest.fixture
-def upstream_control():
-    """Stand up a fake jasper-control on a random port. Stores
-    every request path it sees so tests can assert on routing."""
-    received: list[tuple[str, str]] = []  # (method, path)
-    responses: dict[str, dict] = {
-        "/system/snapshot": {
-            "build": {"JASPER_GIT_SHA": "abc1234"},
-            "metrics": {
-                "current": {"mem_total_mb": 2048},
-                "services": [
-                    {
-                        "name": "jasper-outputd",
-                        "unit": "jasper-outputd.service",
-                        "group": "Audio",
-                        "cpu_pct": 0.2,
-                        "memory_mb": 11.2,
-                    },
-                ],
-            },
-            "audio_health": {
-                "schema_version": 1,
-                "sampled_at": 1_750_000_000.0,
-                "overall": {
-                    "status": "ok",
-                    "headline": "Audio is ready",
-                    "detail": "The shared output path is healthy.",
-                    "active_source": None,
-                    "since": None,
-                },
-                "signal_path": {
-                    "status": "ok",
-                    "headline": "Output path ready",
-                    "detail": "Fan-in, processing, and final output are available.",
-                },
-                "latency": {
-                    "applicable": False,
-                    "source_id": None,
-                    "kind": "none",
-                    "status": "idle",
-                    "headline": "Not applicable",
-                    "detail": "No low-latency route is active.",
-                },
-                "sources": [
-                    {
-                        "id": "airplay", "label": "AirPlay", "state": "idle",
-                        "status": "idle", "headline": "Ready for a sender",
-                        "detail": "Receiver timing is healthy.",
-                        "timing": {
-                            "kind": "sync", "status": "ok",
-                            "headline": "Sync timing healthy", "detail": "",
-                        },
-                    },
-                ],
-                "issues": [],
-                "technical": {"airplay": {"status": "ok"}},
-            },
-            "outputd": {
-                "backend": "alsa",
-                "content": {
-                    "buffer_frames": 4096,
-                    "xrun_count": 0,
-                    "last_xrun_age_ms": None,
-                    "xrun_rate_per_hour": 0.0,
-                    "empty_periods": 0,
-                    "eagain_count": 0,
-                },
-                "dac": {
-                    "buffer_frames": 3072,
-                    "xrun_count": 0,
-                    "last_xrun_age_ms": None,
-                    "xrun_rate_per_hour": 0.0,
-                },
-                "mix": {"last_period_clipped_samples": 0},
-                "tts": {
-                    "pending_frames": 0,
-                    "over_budget": False,
-                    "over_budget_ms": 0,
-                    "dropped_commands": 0,
-                    "dropped_audio_frames": 0,
-                },
-            },
-            "voice_provider": "gemini",
-        },
-        "/system/diagnostics": {
-            "fails": 0, "warns": 0, "results": [
-                {"name": "env_file", "status": "ok", "detail": "/etc/jasper/jasper.env present"},
-            ],
-        },
-        "/system/restart/voice": {"ok": True, "action": "restart-voice"},
-        "/system/restart/audio": {"ok": True, "action": "restart-audio"},
-        "/system/reboot": {"ok": True, "action": "reboot"},
-        "/system/poweroff": {"ok": True, "action": "poweroff"},
-    }
-
-    class _UpHandler(BaseHTTPRequestHandler):
-        def log_message(self, *a, **kw) -> None:
-            pass
-
-        def _reply(self, payload: dict, status: int = 200) -> None:
-            body = json.dumps(payload).encode()
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def do_GET(self) -> None:  # noqa: N802
-            received.append(("GET", self.path))
-            if self.path in responses:
-                self._reply(responses[self.path])
-            else:
-                self.send_error(404)
-
-        def do_POST(self) -> None:  # noqa: N802
-            received.append(("POST", self.path))
-            if self.path in responses:
-                payload = dict(responses[self.path])
-                length = int(self.headers.get("Content-Length") or "0")
-                raw = self.rfile.read(length) if length else b""
-                if raw:
-                    payload["received_body"] = json.loads(raw.decode())
-                self._reply(payload)
-            else:
-                self.send_error(404)
-
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), _UpHandler)
+def dashboard_server():
+    srv = system_setup.make_server(("127.0.0.1", 0))
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
-    base = f"http://127.0.0.1:{srv.server_port}"
     try:
-        yield base, received, responses
-    finally:
-        srv.shutdown()
-        srv.server_close()
-        t.join(timeout=2)
-
-
-@pytest.fixture
-def dashboard_server(upstream_control):
-    """Stand up the /system/ server pointing at the fake control."""
-    base, received, responses = upstream_control
-    handler = system_setup._make_handler(control_base=base)
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    t = threading.Thread(target=srv.serve_forever, daemon=True)
-    t.start()
-    web_base = f"http://127.0.0.1:{srv.server_port}"
-    try:
-        yield web_base, received, responses
+        yield f"http://127.0.0.1:{srv.server_port}"
     finally:
         srv.shutdown()
         srv.server_close()
@@ -293,15 +104,13 @@ def dashboard_server(upstream_control):
 
 def test_root_serves_canonical_shell(dashboard_server) -> None:
     """The page is the canonical design-system shell: the shared app.css
-    link, a CSRF meta tag, the icon sprite, and the ES module entry."""
-    base, _received, _ = dashboard_server
-    status, body = _http_get(f"{base}/")
+    link, the icon sprite, and the ES module entry."""
+    status, body = _http_get(f"{dashboard_server}/")
     assert status == 200
     text = body.decode("utf-8")
     # Canonical shell from canonical_page().
     assert "<!doctype html>" in text
     assert "/assets/app.css?v=" in text  # shared stylesheet, cache-busted
-    assert 'name="jts-csrf"' in text  # CSRF token for the module's POSTs
     assert 'id="icon-back"' in text  # shared inline sprite
     assert '<div id="app"' in text  # mount point
     assert 'data-view="system"' in text
@@ -319,8 +128,7 @@ def test_root_serves_canonical_shell(dashboard_server) -> None:
 
 
 def test_audio_route_serves_same_shell_with_audio_view_marker(dashboard_server) -> None:
-    base, _received, _ = dashboard_server
-    status, body = _http_get(f"{base}/audio/")
+    status, body = _http_get(f"{dashboard_server}/audio/")
     assert status == 200
     text = body.decode("utf-8")
     assert "<title>Status</title>" in text
@@ -333,91 +141,6 @@ def test_render_page_fails_closed_to_known_view_marker() -> None:
     text = system_setup._render_page(view='audio" onmouseover="bad').decode()
     assert 'data-view="system"' in text
     assert "onmouseover" not in text
-
-
-def test_data_json_proxies_snapshot(dashboard_server) -> None:
-    base, received, _ = dashboard_server
-    status, body = _http_get(f"{base}/data.json")
-    assert status == 200
-    payload = json.loads(body)
-    assert payload["build"]["JASPER_GIT_SHA"] == "abc1234"
-    assert payload["voice_provider"] == "gemini"
-    assert payload["audio_health"]["overall"]["headline"] == "Audio is ready"
-    assert payload["outputd"]["backend"] == "alsa"
-    assert ("GET", "/system/snapshot") in received
-
-
-def test_diagnostics_json_proxies_doctor(dashboard_server) -> None:
-    base, received, _ = dashboard_server
-    status, body = _http_get(f"{base}/diagnostics.json")
-    assert status == 200
-    payload = json.loads(body)
-    assert payload["fails"] == 0
-    assert ("GET", "/system/diagnostics") in received
-
-
-def test_post_restart_voice_proxies(dashboard_server) -> None:
-    base, received, _ = dashboard_server
-    status, body = _http_post(f"{base}/restart/voice")
-    assert status == 200
-    payload = json.loads(body)
-    assert payload["action"] == "restart-voice"
-    assert ("POST", "/system/restart/voice") in received
-
-
-def test_post_restart_audio_proxies(dashboard_server) -> None:
-    base, received, _ = dashboard_server
-    status, _ = _http_post(f"{base}/restart/audio")
-    assert status == 200
-    assert ("POST", "/system/restart/audio") in received
-
-
-def test_post_usb_latency_proxies_json_body(dashboard_server) -> None:
-    base, received, responses = dashboard_server
-    responses["/system/usb-latency"] = {
-        "ok": True,
-        "action": "usb-latency",
-        "mode": "medium",
-    }
-    status, body = _http_post_json(
-        f"{base}/usb-latency",
-        {"mode": "medium"},
-    )
-    assert status == 200
-    assert json.loads(body)["received_body"] == {"mode": "medium"}
-    assert ("POST", "/system/usb-latency") in received
-
-
-def test_post_reboot_proxies(dashboard_server) -> None:
-    base, received, _ = dashboard_server
-    status, _ = _http_post(f"{base}/reboot")
-    assert status == 200
-    assert ("POST", "/system/reboot") in received
-
-
-def test_post_poweroff_proxies(dashboard_server) -> None:
-    base, received, _ = dashboard_server
-    status, body = _http_post(f"{base}/poweroff")
-    assert status == 200
-    payload = json.loads(body)
-    assert payload["action"] == "poweroff"
-    assert ("POST", "/system/poweroff") in received
-
-
-def test_poweroff_requires_csrf(dashboard_server) -> None:
-    """Power off is destructive (no auto-recovery — user must
-    physically re-plug). Same CSRF gate as the other action endpoints."""
-    base, received, _ = dashboard_server
-    # Plain POST with no X-CSRF-Token header should be rejected.
-    req = urllib.request.Request(f"{base}/poweroff", data=b"", method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=2) as r:
-            status = r.status
-    except urllib.error.HTTPError as e:
-        status = e.code
-    assert status == 403
-    # And the upstream control was NOT contacted.
-    assert ("POST", "/system/poweroff") not in received
 
 
 _ASSETS_DIR = Path(__file__).resolve().parent.parent / "deploy" / "assets"
@@ -483,51 +206,7 @@ def test_diagnostics_render_runtime_contract() -> None:
 
 
 def test_unknown_route_404(dashboard_server) -> None:
-    base, _, _ = dashboard_server
-    status, _ = _http_get(f"{base}/nope")
+    status, _ = _http_get(f"{dashboard_server}/nope")
     assert status == 404
-    status, _ = _http_get(f"{base}/audio/nope")
+    status, _ = _http_get(f"{dashboard_server}/audio/nope")
     assert status == 404
-
-
-def test_aec_card_moved_to_wake(dashboard_server) -> None:
-    """The Wake detection card moved to /assistant/wake/."""
-    base, received, _ = dashboard_server
-    for route in ("/aec.json",):
-        status, _ = _http_get(f"{base}{route}")
-        assert status == 404, f"{route} should be gone from /system/"
-    for route in ("/aec/threshold",):
-        status, _ = _http_post(f"{base}{route}")
-        assert status == 404, f"{route} should be gone from /system/"
-    # And jasper-control never saw an /aec call from /system/.
-    assert not [r for r in received if "/aec" in r[1]]
-    # The HTML stopped referencing the card-specific DOM ids.
-    _, body = _http_get(f"{base}/")
-    text = body.decode()
-    for stale in (
-        "btn-aec-toggle", "leg-raw", "leg-dtln",
-        "wake-threshold", "aec-card", "leg-table",
-    ):
-        assert stale not in text, f"{stale} should be gone from /system/ HTML"
-
-
-def test_data_json_502_when_control_down() -> None:
-    """If jasper-control is unreachable, /data.json returns 502 with
-    a useful error body rather than crashing the dashboard. Lets the
-    browser-side `catch` show a meaningful 'Disconnected' message."""
-    # Point at a port nothing is listening on.
-    handler = system_setup._make_handler(control_base="http://127.0.0.1:1")
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    t = threading.Thread(target=srv.serve_forever, daemon=True)
-    t.start()
-    try:
-        base = f"http://127.0.0.1:{srv.server_port}"
-        status, body = _http_get(f"{base}/data.json")
-        assert status == 502
-        payload = json.loads(body)
-        assert "error" in payload
-        assert "jasper-control unreachable" in payload["error"]
-    finally:
-        srv.shutdown()
-        srv.server_close()
-        t.join(timeout=2)

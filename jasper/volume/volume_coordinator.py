@@ -7,18 +7,18 @@
 The user perceives "speaker volume" as one 0-100 number. Underneath,
 several attenuators sit on the real audio chain:
 
-    track_loudness × airplay_sender_vol × spotify_connect_vol
-        × bt_avrcp_vol × camilla_main_volume → DAC
+    track_loudness × spotify_connect_vol × camilla_main_volume → DAC
 
 This module owns which one the number applies to. One canonical state
 persists at ``volume_persistence.configured_path()``, interpreted by
 ``VolumeState`` as ``listening_level`` plus temporary mute intent. Spotify
-and Bluetooth are push-mode: their own protocol sliders carry
-`listening_level` and CamillaDSP stays at 0 dB, asserting `main_mute` at 0%
-so content/music zero is a final-output mute rather than source-side
-attenuation. Idle, AirPlay, and USB sink are camilla-as-master: CamillaDSP
-`main_volume` carries `listening_level`. AirPlay's inbound observation
-arrives from shairport's volume hook rather than a poller (ADR-0206).
+is push-mode: its own protocol slider carries `listening_level` and
+CamillaDSP stays at 0 dB, asserting `main_mute` at 0% so content/music zero
+is a final-output mute rather than source-side attenuation. Idle, AirPlay,
+Bluetooth, and USB sink are camilla-as-master: CamillaDSP `main_volume`
+carries `listening_level`. AirPlay's inbound observation arrives from
+shairport's volume hook (ADR-0206), Bluetooth's from bluealsa's volume signal
+(ADR-0503).
 
 Every outbound write timestamps itself per source; an inbound observation of
 the same source within `ECHO_WINDOW_SEC` (500 ms) is treated as our own echo
@@ -59,7 +59,7 @@ from jasper.volume.volume_echo import (
 from jasper.volume.volume_carrier import CamillaCarrier
 from jasper.volume.volume_measurement_gate import MeasurementGate
 from jasper.camilla.volume_owner import VolumeOwner, volume_owner as registered_volume_owner
-from jasper.volume.volume_scales import native_to_listening_level
+from jasper.volume.volume_scales import PhoneScale, native_to_listening_level
 from jasper.volume.volume_curve import (
     canonical_target_db,
     main_mute_for_level,
@@ -139,6 +139,7 @@ class VolumeCoordinator:
         # Canonical level. Loaded from persistence by initialize();
         # before that, the level a record without one projects.
         self._level: int = FIRST_BOOT_DEFAULT_PCT
+        self._phone = PhoneScale()
         # Mute state. None = not muted; int = pre-mute level to
         # restore on unmute.
         self._pre_mute_level: int | None = None
@@ -296,10 +297,10 @@ class VolumeCoordinator:
         async with self._mutation():
             self._level = target_level
             source = await self.active_source()
-            # Make camilla consistent with the boot mode. Idle and
-            # AirPlay use camilla as the remembered/audible volume;
-            # Spotify and Bluetooth carry listening_level on their own
-            # protocol surfaces. Push-mode 0% is the exception: assert
+            # Make camilla consistent with the boot mode. Every source but
+            # Spotify uses camilla as the remembered/audible volume;
+            # Spotify carries listening_level on its own protocol
+            # surface. Push-mode 0% is the exception: assert
             # Camilla main_mute as the content/music mute guarantee (while a
             # hold defers this write, the observer's first reading does).
             # A held fader is the run's: the reconciler restores a
@@ -405,7 +406,7 @@ class VolumeCoordinator:
             muted=muted,
         )
         # Final-output mute is local and safety-critical; never wait for a
-        # Spotify/BT cloud or protocol round trip before asserting it.
+        # Spotify cloud round trip before asserting it.
         if muted:
             await self._carrier.write_main_mute(True, context=context)
         await self._dispatch(level, persist=restore_level is None, source=source)
@@ -525,12 +526,12 @@ class VolumeCoordinator:
         *,
         initial: bool = False,
     ) -> bool:
-        """Inbound observer entrypoint. `native_value` is in the
-        source's own units (percent for AirPlay, Spotify and USB sink,
-        uint16 for BT). The coordinator converts and updates the
-        canonical level if this isn't an echo. Returns True when the
-        observation was accepted for the active source and False when
-        it was intentionally declined.
+        """Inbound observer entrypoint. `native_value` is in percent. The
+        coordinator updates the canonical level if this isn't an echo: to
+        that percentage, or for a Bluetooth phone to the level that its
+        volume scales (ADR-0503). Returns True when the observation was
+        accepted for the active source and False when it was intentionally
+        declined.
         """
         level = native_to_listening_level(source, native_value)
         if level is None:
@@ -569,7 +570,19 @@ class VolumeCoordinator:
                 return False
             else:
                 self._refresh_from_disk()
-                if level == self._level and self._pre_mute_level is None:
+                keeps_mute = False
+                if source == Source.BLUETOOTH:
+                    # Only a move up of the phone ends a mute.
+                    keeps_mute = self.is_muted() and (
+                        initial or level <= self._phone.reading
+                    )
+                    level = self._phone.apply(level, self._level, first=initial)
+                if keeps_mute:
+                    self._level = self._pre_mute_level = level
+                    self._persistence.save_mute_state(level, self._mute_token)
+                    self._persistence.save_listening_level(level)
+                    publish_needed = True
+                elif level == self._level and self._pre_mute_level is None:
                     publish_needed = await self._sync_observed_carrier(source, level)
                 else:
                     await self._accept_user_side_change(source, level)
@@ -630,8 +643,12 @@ class VolumeCoordinator:
     ) -> bool:
         """USB's bridge publishes the mixer's current value when it starts or
         becomes active. That snapshot predates any proof of user intent and
-        must not erase a mute asserted elsewhere."""
-        if initial and persisted_pre_mute is not None and not push_mode:
+        must not erase a mute asserted elsewhere. A phone's first reading
+        keeps the mute by itself (ADR-0503)."""
+        if (
+            initial and persisted_pre_mute is not None
+            and not push_mode and source != Source.BLUETOOTH
+        ):
             self._refresh_from_disk()
             logger.debug(
                 "observe %s: deferring initial %d%% while mute is latched",
@@ -665,7 +682,7 @@ class VolumeCoordinator:
     def _defer_until_mute_zero(
         self, source: Source, level: int, persisted_mute_token: str | None,
     ) -> bool:
-        """mute() persists intent before the slow Spotify/BT push. Until this
+        """mute() persists intent before the slow Spotify push. Until this
         observer has seen zero for the same durable token, a nonzero renderer
         reading can only be the pre-push value (or an ambiguous concurrent
         edit). Mute intent wins that race."""
@@ -739,7 +756,7 @@ class VolumeCoordinator:
         So an observation must update both the canonical
         ``listening_level`` and Camilla's ``main_volume``. This is
         deliberately separate from the push-mode guard-clear path used
-        by Spotify/Bluetooth.
+        by Spotify.
         """
         expected_db = percent_to_db(level)
         expected_mute = main_mute_for_level(level)
@@ -786,8 +803,8 @@ class VolumeCoordinator:
         determines whether `last_used_at` is bumped. Default True
         for set/adjust/observe paths; False for boot-time restore.
 
-        Camilla volume is normally not touched for push-mode sources
-        (Spotify/BT). The exceptions are 0% content mute and degraded
+        Camilla volume is normally not touched for a push-mode source
+        (Spotify). The exceptions are 0% content mute and degraded
         safety: if the source's own volume write fails, Camilla remains
         a fallback attenuator because every renderer lane still flows
         through it. AirPlay is
@@ -812,10 +829,10 @@ class VolumeCoordinator:
                     ),
                 )
             else:
-                # USBSINK is camilla-master like AirPlay; we don't write
-                # back to the gadget's mixer (the host's slider is
-                # observed-only — see observe_source_volume above and
-                # ADR-0281).
+                # USBSINK and BLUETOOTH are camilla-master like AirPlay; we
+                # don't write back to the gadget's mixer or the phone (their
+                # sliders are observed-only — see observe_source_volume
+                # above, ADR-0281 and ADR-0503).
                 await self._set_camilla(level)
         finally:
             if persist:
@@ -911,17 +928,14 @@ class VolumeCoordinator:
 
     async def _push_source(self, source: Source, level: int) -> bool:
         """Push `level` to a push-mode source's own slider; stamp the echo."""
-        if source == Source.SPOTIFY:
-            ok = await volume_push_sources.push_spotify_volume(
-                self._spotify_router, self._spotify_device_name, level,
-            )
-        elif source == Source.BLUETOOTH:
-            ok = await volume_push_sources.push_bluetooth_volume(level)
-        else:
+        if source != Source.SPOTIFY:
             logger.warning(
                 "source handoff: %s is not a push-mode source", source.value,
             )
             return False
+        ok = await volume_push_sources.push_spotify_volume(
+            self._spotify_router, self._spotify_device_name, level,
+        )
         if ok:
             self._stamp_outbound(source)
         return bool(ok)

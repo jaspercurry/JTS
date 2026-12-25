@@ -5,10 +5,7 @@
 """Bounded Home Assistant status cache for jasper-control."""
 from __future__ import annotations
 
-import json
 import logging
-import subprocess
-import sys
 import threading
 import time
 from collections.abc import Mapping
@@ -20,8 +17,7 @@ from jasper.platform.log_event import log_event
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_TTL_SEC = 15.0
-DEFAULT_TIMEOUT_SEC = 9.0
+DEFAULT_TTL_SEC = 60.0
 DEFAULT_MIN_REFRESH_INTERVAL_SEC = 2.0
 _SIGNATURE_KEYS = (
     home_assistant.ENV_URL,
@@ -79,15 +75,13 @@ def _checking_status(cached: dict[str, Any] | None = None) -> dict[str, Any]:
 
 
 class HomeAssistantStatusCache:
-    """Non-blocking status cache backed by a short-lived Python child.
+    """Non-blocking status cache over one probe thread. See ADR-0515.
 
     The first stale read starts one background refresh and returns a
-    checking/stale status immediately. The child owns the HA probe and its
-    imports; jasper-control keeps only the small JSON result in memory.
-    An env file without usable credentials is answered by the parent, with
-    no child at all.
+    checking/stale status immediately. An env file without usable credentials
+    is answered with no probe at all.
 
-    Every card carries ``sampled_at``: the wall-clock second the parent
+    Every card carries ``sampled_at``: the wall-clock second the cache
     accepted the reading it is showing, or ``None`` before the first one.
     A ``checking``/``stale`` card carries the stamp of the older reading it
     still renders, so a ``/state`` consumer can age what it is looking at
@@ -98,18 +92,14 @@ class HomeAssistantStatusCache:
         self,
         *,
         ttl_sec: float = DEFAULT_TTL_SEC,
-        timeout_sec: float = DEFAULT_TIMEOUT_SEC,
         min_refresh_interval_sec: float = DEFAULT_MIN_REFRESH_INTERVAL_SEC,
-        python_exe: str | None = None,
         env_file_path: str = home_assistant.HA_ENV_FILE,
         clock: Callable[[], float] | None = None,
         thread_factory: Callable[[Callable[[], None]], object] | None = None,
         env_reader: Callable[[], Mapping[str, str]] | None = None,
     ) -> None:
         self._ttl_sec = max(1.0, float(ttl_sec))
-        self._timeout_sec = max(1.0, float(timeout_sec))
         self._min_refresh_interval_sec = max(0.1, float(min_refresh_interval_sec))
-        self._python_exe = python_exe or sys.executable
         self._env_file_path = env_file_path
         self._clock = clock or time.monotonic
         self._thread_factory = thread_factory or self._start_thread
@@ -143,8 +133,6 @@ class HomeAssistantStatusCache:
         signature = _env_signature(values)
         unconfigured = _unconfigured_status(values)
         if unconfigured is not None:
-            # A resident daemon must not fork an interpreter on a poll
-            # loop; with no credentials the child can only echo this.
             unconfigured = _sampled(unconfigured)
             self._store(unconfigured, signature, now, skip_if_refreshing=True)
             return dict(unconfigured)
@@ -172,7 +160,7 @@ class HomeAssistantStatusCache:
 
         if should_refresh:
             try:
-                self._thread_factory(lambda: self._refresh_worker(signature))
+                self._thread_factory(lambda: self._refresh_worker(values, signature))
             except Exception as exc:  # noqa: BLE001
                 self._record_failure(exc, signature)
                 with self._lock:
@@ -180,15 +168,16 @@ class HomeAssistantStatusCache:
 
         return _checking_status(cached)
 
-    def _refresh_worker(self, signature: str) -> None:
+    def _refresh_worker(self, values: Mapping[str, str], signature: str) -> None:
         try:
-            status = self._run_child()
+            status = home_assistant.probe_status(
+                values.get(home_assistant.ENV_URL, "").strip(),
+                values.get(home_assistant.ENV_TOKEN, "").strip(),
+                verify_ssl=home_assistant.verify_ssl_from_state(values),
+            )
         except Exception as exc:  # noqa: BLE001
             self._record_failure(exc, signature)
             return
-
-        status.pop("checking", None)
-        status.pop("stale", None)
         self._store(_sampled(status), signature, self._clock())
 
     def _store(
@@ -209,11 +198,11 @@ class HomeAssistantStatusCache:
         self._log_transition(status)
 
     def _record_failure(self, exc: Exception, signature: str) -> None:
+        # The type alone: a probe's exception text can carry the token.
         log_event(
             logger,
             "ha.status_probe_failed",
             error=type(exc).__name__,
-            detail=str(exc)[:200],
             level=logging.WARNING,
         )
         now = self._clock()
@@ -232,28 +221,7 @@ class HomeAssistantStatusCache:
             self._expires_at = now
             self._refreshing = False
 
-    def _run_child(self) -> dict[str, Any]:
-        proc = subprocess.run(
-            [self._python_exe, "-m", "jasper.control.ha_probe_child"],
-            capture_output=True,
-            text=True,
-            timeout=self._timeout_sec,
-            check=False,
-        )
-        if proc.returncode != 0:
-            stderr = (proc.stderr or "").strip()[:200]
-            raise RuntimeError(f"child exited {proc.returncode}: {stderr}")
-        try:
-            payload = json.loads(proc.stdout or "{}")
-        except json.JSONDecodeError as exc:
-            raise RuntimeError("child returned invalid JSON") from exc
-        if not isinstance(payload, dict):
-            raise RuntimeError("child returned non-object JSON")
-        return payload
-
     def _log_transition(self, status: dict[str, Any]) -> None:
-        """Emit parent-owned HA reachability transitions from child results."""
-
         new_state = (
             bool(status.get("configured")),
             bool(status.get("connected")),

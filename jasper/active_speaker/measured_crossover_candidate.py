@@ -717,8 +717,8 @@ def compile_candidate_config(
 ) -> str:
     """Compile the candidate's baseline YAML — the one Layer-A emission path.
 
-    Delay and inversion come from ``corrections`` only; region polarity is
-    excluded by ``apply_region_polarity=False``.
+    Delay and inversion come from ``corrections`` only; the split mixer never
+    inverts.
     """
 
     preset = effective_preset(candidate)

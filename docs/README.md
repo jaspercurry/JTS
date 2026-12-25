@@ -41,8 +41,10 @@ for the question at hand:
   ([ADR-0259](adr/0259-room-correction-and-bass-extension-are-layers-of-the-one-tuning-toolbox.md)).
 - [Layers](active-speaker-tuning-layers-design.md): fitting and composition rationale.
 
-The capture session owns `open`, `measure`, and `close`; separate tools analyze
-and bank evidence ([ADR-0198](adr/0198-the-unwired-engine-verb-half-is-deleted.md)).
+The measurement door holds the fader and the graph for a run
+([ADR-0510](adr/0510-one-owner-holds-the-fader-and-the-graph-during-a-measurement.md));
+the session has one verb, `measure`. Separate tools analyze and bank evidence
+([ADR-0198](adr/0198-the-unwired-engine-verb-half-is-deleted.md)).
 Adoption is explicit. Runtime readback checks the applied graph; a new acoustic
 capture is a separate experiment.
 

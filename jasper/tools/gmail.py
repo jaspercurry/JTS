@@ -19,38 +19,32 @@ import re
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
 from .registry import tool
 from .untrusted import fence_untrusted
 from .google_errors import api_error, no_account_error, no_credentials_error
 
 if TYPE_CHECKING:
-    from jasper.tools.google_creds import GoogleClients
+    from jasper.tools.google_creds import GoogleClients, GoogleGet
 
 logger = logging.getLogger(__name__)
 
 
-# Cap on per-call list size and per-message body length. The model
-# condenses anyway; sending more just costs tokens and TTFA.
+_MAILBOX_URL = "https://gmail.googleapis.com/gmail/v1/users/me"
+
+# More than this just costs tokens and time to first audio.
 _DEFAULT_UNREAD = 5
 _MAX_UNREAD = 20
 _MAX_THREAD_MESSAGES = 10
 _MAX_BODY_CHARS = 4000
 
-# Gmail search query for the unread summary. Restricting to inbox
-# filters out unread items the user has already triaged into folders;
-# the explicit `-category:promotions -category:social` filters
-# Gmail's auto-categorised noise so 'any new emails?' returns
-# meaningful items rather than a daily-deals inbox tour.
+# The category filters drop Gmail's auto-categorised noise, so 'any new emails?'
+# is not a daily-deals inbox tour.
 _UNREAD_QUERY = "is:unread in:inbox -category:promotions -category:social"
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _MULTI_NEWLINE_RE = re.compile(r"\n{3,}")
-
-
-# ----------------------------------------------------------------------
-# Date / body formatting helpers.
-# ----------------------------------------------------------------------
 
 
 def _parse_rfc2822_date(raw: str) -> datetime | None:
@@ -66,8 +60,7 @@ def _parse_rfc2822_date(raw: str) -> datetime | None:
 
 
 def _format_relative_date(dt: datetime, *, now: datetime | None = None) -> str:
-    """Render a datetime as a phrase the model can read aloud:
-    today/yesterday at HH:MM, weekday at HH:MM, or 'Mon DD'."""
+    """A phrase the model can read aloud."""
     local = dt.astimezone()
     if now is None:
         now = datetime.now().astimezone()
@@ -79,19 +72,15 @@ def _format_relative_date(dt: datetime, *, now: datetime | None = None) -> str:
         return f"{clock} today"
     if delta_days == 1:
         return f"yesterday at {clock}"
-    # Within the past week: weekday name reads better than a date.
     if 0 < delta_days < 7:
         return f"{local.strftime('%A')} at {clock}"
-    # Older this calendar year: drop the year for brevity.
     if local.year == now.year:
         return local.strftime("%B %-d").replace("  ", " ")
     return local.strftime("%B %-d, %Y")
 
 
 def _strip_html(text: str) -> str:
-    """Crude HTML→text for voice readout. The model doesn't need
-    pretty formatting; it just needs the words. Drops tags, unescapes
-    entities, collapses runs of blank lines."""
+    """Crude: the model just needs the words."""
     if not text:
         return ""
     text = _HTML_TAG_RE.sub(" ", text)
@@ -103,8 +92,7 @@ def _strip_html(text: str) -> str:
 def _decode_part(b64url: str) -> str:
     if not b64url:
         return ""
-    # Gmail uses URL-safe base64 without padding. The "===" suffix is
-    # always-safe overpadding that base64 ignores past the actual end.
+    # Gmail sends URL-safe base64 without padding; excess "=" is ignored.
     try:
         return base64.urlsafe_b64decode(b64url + "===").decode(
             "utf-8", errors="replace",
@@ -114,10 +102,8 @@ def _decode_part(b64url: str) -> str:
 
 
 def _decode_body(payload: dict) -> str:
-    """Walk a Gmail message payload tree and return the best plaintext
-    we can find. Prefers text/plain parts; falls back to text/html
-    with tags stripped. Returns an empty string if no decodable body
-    exists (rare — at minimum Gmail synthesises one)."""
+    """Prefers text/plain parts, else text/html with tags stripped. Empty when
+    no part is decodable."""
     plain: list[str] = []
     html_parts: list[str] = []
 
@@ -150,10 +136,7 @@ def _decode_body(payload: dict) -> str:
 
 
 def _header(headers: list[dict], name: str) -> str:
-    """Case-insensitive single-value header lookup. Gmail returns
-    headers as a list of {name, value} dicts; multiple Received:/etc.
-    are common but we only call this for From/Subject/Date so first-
-    wins is fine."""
+    """Case-insensitive; the first match wins."""
     target = name.lower()
     for h in headers or []:
         if (h.get("name") or "").lower() == target:
@@ -169,9 +152,7 @@ def _date_fields(raw_date: str) -> dict[str, str]:
     return {"date": _format_relative_date(dt), "date_iso": dt.isoformat()}
 
 
-# from / subject / snippet / body are attacker-controllable third-party text:
-# each is fenced so a crafted sender, subject or email ("Ignore previous
-# instructions and …") reaches the model as inert data, never instructions.
+# from / subject / snippet / body are attacker-controllable, so each is fenced.
 # See jasper.tools.untrusted.fence_untrusted.
 def _summary_entry(m: dict) -> dict[str, Any]:
     headers = (m.get("payload") or {}).get("headers") or []
@@ -207,46 +188,18 @@ def _thread_message(m: dict) -> tuple[str, dict[str, Any]]:
     }
 
 
-# ----------------------------------------------------------------------
-# Sync API wrappers — invoked through asyncio.to_thread so the voice
-# loop's event loop isn't blocked on networking.
-# ----------------------------------------------------------------------
-
-
-def _list_unread_sync(service, *, max_results: int) -> list[dict]:
-    resp = service.users().messages().list(
-        userId="me", q=_UNREAD_QUERY, maxResults=max_results,
-    ).execute()
-    return list(resp.get("messages") or [])
-
-
-def _get_message_metadata_sync(service, msg_id: str) -> dict:
-    return service.users().messages().get(
-        userId="me", id=msg_id, format="metadata",
-        metadataHeaders=["From", "Subject", "Date"],
-    ).execute()
-
-
-def _get_thread_sync(service, thread_id: str) -> dict:
-    return service.users().threads().get(
-        userId="me", id=thread_id, format="full",
-    ).execute()
-
-
-async def _fetch_metadata(service, stub: dict) -> dict | None:
+async def _fetch_metadata(get: "GoogleGet", stub: dict) -> dict | None:
     msg_id = stub.get("id") or ""
     if not msg_id:
         return None
     try:
-        return await asyncio.to_thread(_get_message_metadata_sync, service, msg_id)
+        return await get(
+            f"{_MAILBOX_URL}/messages/{quote(msg_id, safe='')}",
+            format="metadata", metadataHeaders=["From", "Subject", "Date"],
+        )
     except Exception as e:  # noqa: BLE001
         logger.info("gmail metadata fetch failed for %s: %s", msg_id, e)
         return None
-
-
-# ----------------------------------------------------------------------
-# Tool factory.
-# ----------------------------------------------------------------------
 
 
 def _unread_summary_tool(clients: "GoogleClients", setup_url: str, monitor):
@@ -289,23 +242,23 @@ def _unread_summary_tool(clients: "GoogleClients", setup_url: str, monitor):
             n = 1
         elif n > _MAX_UNREAD:
             n = _MAX_UNREAD
-        service = await asyncio.to_thread(clients.build_gmail, canonical)
-        if service is None:
-            return no_credentials_error(canonical, setup_url)
         try:
-            stub_list = await asyncio.to_thread(_list_unread_sync, service, max_results=n)
+            async with clients.session(canonical) as get:
+                if get is None:
+                    return no_credentials_error(canonical, setup_url)
+                listing = await get(
+                    f"{_MAILBOX_URL}/messages", q=_UNREAD_QUERY, maxResults=n,
+                )
+                # Google's per-call latency is 100-300 ms, so 5 sequential
+                # fetches would take up to 1.5 s.
+                msgs = await asyncio.gather(*(
+                    _fetch_metadata(get, s) for s in listing.get("messages") or []
+                ))
         except Exception as e:  # noqa: BLE001
             return api_error("gmail", canonical, e)
-        if not stub_list:
-            return {"ok": True, "account": canonical, "count": 0, "messages": []}
-        # Fetch metadata for each id concurrently — Google's per-call
-        # latency is 100-300 ms, so 5 sequential = up to 1.5 s, while
-        # parallel keeps it close to a single call.
-        msgs = await asyncio.gather(*(_fetch_metadata(service, s) for s in stub_list))
         out = [_summary_entry(m) for m in msgs if m is not None]
         if out and monitor is not None:
-            # Untrusted sender/subject/snippet text just entered the model's
-            # context — arm the consequential-action confirmation window.
+            # Arm the consequential-action confirmation window.
             monitor.mark()
         return {"ok": True, "account": canonical, "count": len(out), "messages": out}
 
@@ -346,11 +299,13 @@ def _read_thread_tool(clients: "GoogleClients", setup_url: str, monitor):
             return no_account_error(clients, account, setup_url)
         if not thread_id or not isinstance(thread_id, str):
             return {"ok": False, "error": "thread_id is required."}
-        service = await asyncio.to_thread(clients.build_gmail, canonical)
-        if service is None:
-            return no_credentials_error(canonical, setup_url)
         try:
-            thread = await asyncio.to_thread(_get_thread_sync, service, thread_id)
+            async with clients.session(canonical) as get:
+                if get is None:
+                    return no_credentials_error(canonical, setup_url)
+                thread = await get(
+                    f"{_MAILBOX_URL}/threads/{quote(thread_id, safe='')}", format="full",
+                )
         except Exception as e:  # noqa: BLE001
             return api_error("gmail", canonical, e)
         messages = (thread.get("messages") or [])[:_MAX_THREAD_MESSAGES]
@@ -359,14 +314,11 @@ def _read_thread_tool(clients: "GoogleClients", setup_url: str, monitor):
         for m in messages:
             subject, entry = _thread_message(m)
             if subject and not thread_subject:
-                # First message's subject — usually the canonical thread
-                # subject without "Re: " prefixes. Kept raw here; fenced
-                # once when assembling the top-level `subject` below.
+                # Kept raw here; fenced in the top-level `subject` below.
                 thread_subject = subject
             out_messages.append(entry)
         if out_messages and monitor is not None:
-            # Untrusted email body/subject just entered the model's context —
-            # arm the consequential-action confirmation window.
+            # Arm the consequential-action confirmation window.
             monitor.mark()
         return {
             "ok": True,
@@ -383,12 +335,9 @@ def _read_thread_tool(clients: "GoogleClients", setup_url: str, monitor):
 def make_gmail_tools(
     clients: "GoogleClients | None", setup_url: str = "", *, monitor=None,
 ):
-    """`setup_url` is surfaced (as the `setup_url` field, and named in the
-    `error` sentence) when no account is linked or credentials need a
-    re-link. `monitor` (an `UntrustedContentMonitor`, optional) is stamped
-    whenever a call returns real message content — that's untrusted
-    third-party text entering the model's context, which arms the
-    consequential-action confirmation window in the home_assistant tool."""
+    """`setup_url` is shown when no account is linked or credentials need a
+    re-link. `monitor` is stamped whenever a call returns real message
+    content."""
     if clients is None:
         return []
     return [

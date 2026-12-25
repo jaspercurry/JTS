@@ -34,9 +34,9 @@ ACTIVE_DRIVER_DOMAIN_SOURCE = (
 )
 
 # The protected-neutral CHECK/MEASURE emit. Named here only to REFUSE it by its
-# own name: it is neither baseline-shaped nor a commissioning bring-up graph. It
-# has no proof arm in the runtime graph door; its protection is proved per
-# segment and per output index by program admission instead.
+# own name: it is not baseline-shaped, so it has no proof arm in the runtime
+# graph door; its protection is proved per segment and per output index by
+# program admission instead.
 ACTIVE_PROGRAM_SOURCE = (
     "jasper.active_speaker.camilla_yaml.emit_active_speaker_program_config"
 )

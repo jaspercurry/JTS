@@ -47,21 +47,21 @@ def _transport_state(
 ) -> dict[str, Any]:
     """Pair the post-DSP transport contradictions with their actionable cause.
 
-    ``transport_coherence_report`` is the single detector — doctor reads the
+    ``transport_coherence_errors`` is the single detector — doctor reads the
     same function — so this offers no second opinion about what "disconnected"
     means.  The capability gap says *why* it cannot self-heal when the saved
     layout needs hardware the DAC does not have.
     """
-    from jasper.route.transport_coherence import transport_coherence_report  # lazy: import cost, keeps route assembly off control startup
+    from jasper.route.transport_coherence import transport_coherence_errors  # lazy: import cost, keeps route assembly off control startup
 
-    report = transport_coherence_report(
+    errors = transport_coherence_errors(
         outputd_env=dict(outputd_env),
         camilla_devices=camilla_devices,
         allow_grouping_capture=True,
     )
     gap = active_lane_capability_gap(topology)
     return {
-        "coherence_errors": list(report.errors),
+        "coherence_errors": list(errors),
         # An unrecognized DAC profile carries no capability_gap: it is not
         # proof of a gap, only the absence of a profile to check.
         "capability_gap": gap.to_dict() if isinstance(gap, ActiveLaneCapabilityGap) else None,

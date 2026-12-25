@@ -23,7 +23,6 @@ LATERAL_EVIDENCE_POINTS_PER_OCTAVE = 12
 
 
 def lateral_evidence_grid_hz() -> np.ndarray:
-    """The shared log basis every retained pose curve is sampled onto."""
     lo, hi = LATERAL_EVIDENCE_BAND_HZ
     octaves = math.log2(hi / lo)
     return np.geomspace(
@@ -36,9 +35,8 @@ def evidence_bins(freqs: np.ndarray) -> np.ndarray:
     use the lower bin. A banked curve holds its phase there, never
     interpolated: a phase interpolated across a wrap is simply wrong."""
     grid = lateral_evidence_grid_hz()
-    # ``searchsorted`` + a one-step comparison is the nearest native bin on a
-    # monotonically increasing rfft grid, without materialising an N x M
-    # distance matrix: the analysis grid is tens of thousands of bins.
+    # ``searchsorted`` rather than an N x M distance matrix: the analysis grid is
+    # tens of thousands of bins.
     right = np.searchsorted(freqs, grid).clip(1, freqs.size - 1)
     left = right - 1
     return np.where(

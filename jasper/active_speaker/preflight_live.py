@@ -63,7 +63,7 @@ def read_preflight_facts(
     stop = None
     if context is not None:
         try:
-            stop = commissioning_spl_ceiling_db(context.topology, preset=context.preset)
+            stop = commissioning_spl_ceiling_db(context.preset)
         except ValueError:
             pass
     candidates: dict[str, MeasuredCrossoverCandidate | PreflightIssue] = {}

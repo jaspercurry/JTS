@@ -19,12 +19,6 @@ from .output_contract import (
     topology_allows_flat_dac_graph,
 )
 
-IN_SEQUENCE_CAPTURE_ANCHOR_REASON = "active_speaker_commissioning_config_loaded"
-_STAGED_CONFIG_BASENAMES = {
-    "active_speaker_staged_startup.yml",
-    "active_speaker_commissioning.yml",
-}
-
 
 def active_group_count(topology: OutputTopology) -> int:
     return sum(
@@ -71,11 +65,6 @@ def readiness_snapshot(
             issue(
                 "active_config_path_unknown",
                 "current CamillaDSP config path is unavailable",
-            )
-        elif Path(active_config_path).name in _STAGED_CONFIG_BASENAMES:
-            issue(
-                IN_SEQUENCE_CAPTURE_ANCHOR_REASON,
-                "active speaker setup/commissioning graph is loaded",
             )
         profile = applied_profile or {}
         source = profile.get("source") or {}

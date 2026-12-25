@@ -38,9 +38,8 @@ from .devices import (
 )
 from .document import _atomic_write_text, logger
 from .filters import (
-    COMMISSIONING_HEADROOM_DB,
     STARTUP_LIMITER_CLIP_LIMIT_DB,
-    _emit_commissioning_filter_definitions,
+    _emit_program_filter_definitions,
 )
 from .gates import (
     _assert_program_graph_proven,
@@ -48,7 +47,7 @@ from .gates import (
     _validate_program_role_channels,
 )
 from .pipeline import (
-    _emit_commissioning_pipeline,
+    _emit_program_pipeline,
     _emit_role_routed_mixer,
     program_channel_count,
 )
@@ -238,23 +237,10 @@ def emit_active_speaker_program_config(
     # _assert_ring_playback_width).
     _assert_ring_playback_width(playback_device, output_count)
     program_channels = program_channel_count(role_channels)
-    # Program headroom is the commissioning headroom (0 dB), so
-    # the effective-peak ledger the session-volume plan and admission share is
-    # main_volume + program peak with no hidden graph attenuation.
-    audible = frozenset(range(output_count))
-    filter_mode = "protected_neutral"
-    filter_yaml = _emit_commissioning_filter_definitions(
-        preset,
-        startup_headroom_db=COMMISSIONING_HEADROOM_DB,
-        audible_outputs=audible,
-        audible_gain_db=0.0,
-        filter_mode=filter_mode,
-        protection_sections_by_role=protection_sections_by_role,
-    )
+    filter_yaml = _emit_program_filter_definitions(preset, protection_sections_by_role)
     mixer_yaml = _emit_role_routed_mixer(preset, role_channels, outputs)
-    pipeline_yaml = _emit_commissioning_pipeline(
+    pipeline_yaml = _emit_program_pipeline(
         preset,
-        filter_mode=filter_mode,
         protection_sections_by_role=protection_sections_by_role,
         capture_channels=program_channels,
     )
@@ -262,7 +248,7 @@ def emit_active_speaker_program_config(
         f"# preset_id={preset.preset_id}",
         f"# role_channels={dict(sorted(role_channels.items()))}",
         f"# program_channels={program_channels}",
-        f"# filter_mode={filter_mode}",
+        "# filter_mode=protected_neutral",
     ])
 
     if enable_rate_adjust is None:

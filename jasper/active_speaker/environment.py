@@ -48,8 +48,8 @@ ALSA_PROBE_TIMEOUT_SEC = 3.0
 # DAC, no driver to over-drive).
 CAMILLA_CLASS_PROGRAM_BAKE = "jts_active_leader_program_bake"
 
-# The PARKED graph (issue #2135): a roleful/protected topology with no staged
-# all-muted startup graph yet, held silent behind a File sink with every
+# The PARKED graph (issue #2135): a roleful/protected topology with no approved
+# active-speaker graph yet, held silent behind a File sink with every
 # physical output hard-muted. It targets NO outputd lane at all — that is why it
 # is absent from outputd_active_lane.OUTPUTD_ENDPOINT_GRAPH_CLASSIFICATIONS.
 # Its class stays off sound/correction re-emit carriers and gets an all-muted
@@ -285,13 +285,8 @@ def classify_camilla_config_text(text: str) -> dict[str, Any]:
     volume_limit_db = devices.get("volume_limit")
     source = _source_marker(text)
     split = _active_split_summary(text)
-    active_startup_marker = (
-        "Auto-generated active-speaker startup config" in text
-        or "jasper.active_speaker.camilla_yaml.emit_active_speaker_startup_config"
-        in text
-    )
 
-    if active_startup_marker or split["present"]:
+    if split["present"]:
         classification = "active_startup_candidate"
         label = "JTS active-speaker startup candidate"
     elif source == ACTIVE_PARKED_SOURCE:
@@ -354,15 +349,7 @@ def classify_camilla_config_text(text: str) -> dict[str, Any]:
                     "active-speaker config must declare devices.playback.channels",
                 )
             )
-        if not split["present"]:
-            issues.append(
-                _issue(
-                    "blocker",
-                    "active_split_missing",
-                    "active-speaker config must include a split_active_2way or split_active_3way mixer",
-                )
-            )
-        elif mixer_output_channels is None:
+        if mixer_output_channels is None:
             issues.append(
                 _issue(
                     "blocker",

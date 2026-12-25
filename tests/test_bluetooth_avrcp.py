@@ -22,12 +22,15 @@ A2DP_SOURCE_UUID = "0000110a-0000-1000-8000-00805f9b34fb"
 HFP_AG_UUID = "0000111f-0000-1000-8000-00805f9b34fb"
 
 
-def _transport(state: str, device: str = DEVICE, uuid: str = A2DP_SINK_UUID) -> dict:
+def _transport(
+    state: str, device: str = DEVICE, uuid: str = A2DP_SINK_UUID, volume: int = 127,
+) -> dict:
     return {
         avrcp.BLUEZ_TRANSPORT_IFACE: {
             "State": Variant("s", state),
             "Device": Variant("o", device),
             "UUID": Variant("s", uuid),
+            "Volume": Variant("q", volume),
         },
     }
 
@@ -83,6 +86,20 @@ async def test_probe_reports_a_connected_a2dp_transport(monkeypatch, objects, pl
 async def test_unreachable_bus_is_none_not_a_raise(monkeypatch, error):
     _install_objects(monkeypatch, error=error)
     assert await avrcp.a2dp_sink_playing() is None
+    assert await avrcp.a2dp_sink_volume() is None
+
+
+@pytest.mark.parametrize(
+    ("objects", "volume"),
+    [
+        ({TRANSPORT: _transport("idle", volume=25)}, 25),
+        ({TRANSPORT: _transport("active", uuid=A2DP_SOURCE_UUID, volume=25)}, None),
+        ({}, None),
+    ],
+)
+async def test_the_volume_is_the_connected_phones(monkeypatch, objects, volume):
+    _install_objects(monkeypatch, objects)
+    assert await avrcp.a2dp_sink_volume() == volume
 
 
 async def test_a_missing_dbus_next_fails_soft_like_an_unreachable_bus(monkeypatch):

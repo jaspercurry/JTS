@@ -4,16 +4,12 @@
 
 """Bounded downloads for opaque runtime model files.
 
-Installer code downloads a small number of ONNX assets that the runtime
-loads directly. Keep those fetches explicit and bounded: no indefinite
-socket waits, no unbounded response bodies, and no staging without a
-hash check when a SHA-256 is available.
+Every fetch has a time limit, a byte limit and a hash check when a SHA-256 is
+available.
 
-A leaf module: it does not know which registries (wake models,
-openWakeWord assets, ...) exist. Each registry builds its
-own `list[StageAsset]` and calls `stage_model_assets`; the CLI wiring a
-`--registry` name to its provider lives in `jasper.cli.model_downloads`,
-which is free to import those registries. See #4726.
+A leaf module: it does not know which registries exist. Each registry builds its
+own `list[StageAsset]`; `jasper.cli.model_downloads` maps a `--registry` name to
+its provider. See #4726.
 """
 from __future__ import annotations
 
@@ -43,7 +39,6 @@ class ModelDownloadError(RuntimeError):
 
 @dataclass(frozen=True)
 class StageAsset:
-    """One model-like asset that install.sh may stage."""
 
     key: str
     label: str
@@ -75,12 +70,8 @@ def download_model_file(
     log: Callable[[str], None] | None = print,
     retry_backoff_seconds: float = 1.0,
 ) -> None:
-    """Download ``url`` to ``dest`` atomically with bounded retries.
-
-    The caller owns required-vs-optional policy. This helper only
-    guarantees that a single asset fetch has explicit time and byte
-    limits and that a staged file matches ``expected_sha256`` when one
-    is provided.
+    """Download ``url`` to ``dest`` atomically with bounded retries. The caller
+    owns required-vs-optional policy.
     """
     if retries < 1:
         raise ValueError("retries must be >= 1")
@@ -151,7 +142,6 @@ def stage_model_assets(
     log: Callable[[str], None] | None = print,
     err_log: Callable[[str], None] | None = lambda msg: print(msg, file=sys.stderr),
 ) -> StageResult:
-    """Stage registered model assets with shared exists/hash/download policy."""
     required_failures = 0
     optional_failures = 0
     for asset in assets:

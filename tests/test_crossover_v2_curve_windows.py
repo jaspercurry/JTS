@@ -29,6 +29,7 @@ from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER
 from jasper.active_speaker.round_packet import _packet_takes
 from jasper.active_speaker.round_verdicts import common_measured_band
 from jasper.active_speaker.speaker_fit import design_clouds
+from tests.crossover_v2_fixtures import kept_impulses
 from tests.run_manifest_fixture import write_manifest
 from tests.test_crossover_v2_position_cycle import _bank, _record
 
@@ -52,12 +53,7 @@ def _banked(order: tuple[str, ...], *, gate_missed: tuple[str, ...] = (), index:
     return {**_record(index, 0, candidate_id=candidate), "kind": POSITION_EVIDENCE_KIND,
             "measurement_purpose": PURPOSE_SPEAKER, "selected": True,
             "curves": [_curve(role, window) for window in order for role in ROLES
-                       if window == "ungated" or role not in gate_missed],
-            "branch_diagnostic": {"sample_rate_hz": 48000, "timing_reference": "schedule", "clock_epsilon_ppm": 0.0,
-                                  "global_offset_samples": 0, "responses": [
-                                      {"role": role, "impulse": [0.0, 1.0, 0.0], "band_hz": [100.0, 10000.0],
-                                       "clock_shift_samples": 0.0, "segment_id": role, "pre_guard_samples": 1,
-                                       "scheduled_start_sample": 0} for role in ROLES]}}
+                       if window == "ungated" or role not in gate_missed]}
 
 
 def _bundle(root: Path, *takes: dict) -> Path:
@@ -137,8 +133,9 @@ READERS = {
     "round_packet": (lambda order, root: "gated" if _packet_takes({
         "set_id": "s", "capture_basis": {"role": "woofer"}, "takes": [_banked(order)]})[0]["gate_window_ms"]
         else "ungated", "gated"),
-    "round_captures": (lambda order, root: record_captures(_banked(order), ("woofer",), root, record_path=Path("t.json"),
-                                                           wav=Path("t.wav"))[0].curve["window"], "gated"),
+    "round_captures": (lambda order, root: record_captures(
+        {**_banked(order), "impulses": kept_impulses(root, "t", {"woofer": [0.0, 1.0, 0.0]})}, ("woofer",), root,
+        record_path=Path("t.json"), wav=Path("t.wav"))[0].curve["window"], "gated"),
     "candidate_ladder": (_ladder_windows, ("gated", "ungated")),
     "delay_pair": (lambda order, root: select_pose_curve_pair(
         _bundle(root, _banked(order)), phases=(PHASE_LATERAL,), position_deg=0,

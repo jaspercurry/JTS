@@ -58,13 +58,10 @@ class SpeechVAD:
     """
 
     def __init__(self) -> None:
-        # Lazy import — keeps daemon startup fast and avoids loading
-        # openwakeword's resources at module-import time in tests.
         filename = _silero_asset_filename()
-        # Must precede the openwakeword import; see jasper/voice/openwakeword_guard.py.
-        # This module is imported by jasper-voice *after* jasper.voice.wake, but it is
-        # also constructible on its own — the guard belongs here, not in
-        # whatever happened to be imported first.
+        # Must precede the openwakeword import; see
+        # jasper/voice/openwakeword_guard.py. This class is constructible on
+        # its own, so the guard belongs here too.
         ensure_openwakeword_import_safe()
         try:
             import openwakeword
@@ -102,6 +99,6 @@ class SpeechVAD:
         return float(result)
 
     def reset(self) -> None:
-        """Reset Silero's LSTM state between sessions."""
+        """Reset Silero's LSTM state."""
         if hasattr(self._vad, "reset_states"):
             self._vad.reset_states()

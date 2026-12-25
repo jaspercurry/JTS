@@ -40,13 +40,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Tools that are REAL registry/manifest entries but are NOT independently
-# user-toggleable, so they get no /assistant/tools/ card. home_assistant_confirm
-# is the confirmation half of the Home Assistant consequential-action safety
-# flow — an internal companion, not a browsable capability. Listing it would let
-# a user disable the companion alone and strand the parent flow; it follows the
-# parent tool. It stays in the registry + manifest (the model uses it); it's
-# only hidden from the catalog UI.
+# Not independently user-toggleable, so no /assistant/tools/ card: disabling the
+# confirmation half alone would strand the Home Assistant flow. It stays in the
+# registry and manifest, because the model uses it.
 _CATALOG_HIDDEN: frozenset[str] = frozenset({
     "home_assistant_confirm",
 })
@@ -63,12 +59,7 @@ def _catalog_pack_payload(pack: CatalogPack | None) -> dict[str, Any] | None:
 
 
 def _summary_from_description(text: str, *, max_chars: int = 180) -> str:
-    """Short card copy derived from the model-facing description.
-
-    The full tool docstring can be long because it teaches the model call
-    boundaries and response style. Cards need a scan-friendly summary, but a
-    separate hand-written copy layer would be busywork today. Use the first
-    sentence when it fits; otherwise truncate at a word boundary.
+    """The first sentence when it fits; otherwise truncate at a word boundary.
     """
     compact = " ".join((text or "").strip().split())
     if len(compact) <= max_chars:
@@ -81,18 +72,14 @@ def _summary_from_description(text: str, *, max_chars: int = 180) -> str:
 
 
 def _sentinel_transit_tools() -> list[Any]:
-    """The 3 shipped transit tools, built hardware-free with lazy stubs.
-    Shared with tests/_tool_pack_contract.py::transit_tool_stubs so the
-    two sentinel-registry builders can't drift apart."""
+    """Shared with tests/_tool_pack_contract.py::transit_tool_stubs."""
     stub = types.SimpleNamespace(enabled=True)
     return [tool for factory in TRANSIT_TOOL_FACTORIES.values() for tool in factory(stub)]
 
 
 def _sentinel_tool_deps() -> ToolDeps:
-    """Gate-satisfying sentinel deps for the complete shipped registry.
-    Shared with tests/_tool_pack_contract.py::full_tool_deps so the two
-    sentinel-registry builders can't drift apart. The stubs stand in for the
-    real types: each factory captures its dep lazily (see ToolDeps)."""
+    """Shared with tests/_tool_pack_contract.py::full_tool_deps. The stubs are
+    safe because each factory captures its dep lazily (see ToolDeps)."""
     return ToolDeps(
         volume_coordinator=cast("VolumeCoordinator", None),
         renderer=cast("RendererClient", None), router=None,
@@ -114,8 +101,8 @@ def _full_catalog_registry(
 ) -> ToolRegistry:
     """EVERY tool's schema, built with gate-satisfying sentinels."""
     reg = ToolRegistry()
-    # Pass explicit empty disabled state so the FULL catalog ignores staged
-    # user choices; status is computed separately by build_catalog().
+    # An explicit empty disabled state, so the FULL catalog ignores staged user
+    # choices.
     register_packs(
         reg,
         _sentinel_tool_deps(),
@@ -148,8 +135,7 @@ def build_catalog(
     prompt_overrides: dict[str, str] | None = None,
     packs: Iterable[CapabilityPack] | None = None,
 ) -> dict[str, Any]:
-    """Compute the catalog payload. `live_registry` is the daemon's REAL
-    registry (configured + enabled). `disabled` is the user's set."""
+    """`live_registry` is the daemon's REAL registry (configured + enabled)."""
     prompt_overrides = prompt_overrides or {}
     selected_packs = TOOL_PACKS if packs is None else tuple(packs)
     full = _full_catalog_registry(packs=selected_packs)
@@ -175,9 +161,6 @@ def build_catalog(
             status = "off"
         else:
             status = "active"
-        # The manifest entry already builds description/labels/providers/
-        # parameters/timeout/risk_flags straight from the ToolDefinition —
-        # reuse it instead of re-deriving those fields by hand here.
         manifest = t.to_manifest_entry()
         requires_setup = status == "needs_setup" and setup_url is not None
         tools.append({
@@ -215,9 +198,8 @@ def write_catalog(
     prompt_overrides: dict[str, str] | None = None,
     path: str = DEFAULT_CATALOG_PATH,
 ) -> None:
-    """Atomically write the catalog to `path` (world-readable 0644).
-    Fail-soft: a write error logs and never raises — the daemon must
-    boot even if /run isn't writable in a dev environment."""
+    """Fail-soft: a write error logs and never raises, so the daemon boots even
+    when /run isn't writable."""
     try:
         catalog = build_catalog(
             live_registry,
@@ -226,9 +208,7 @@ def write_catalog(
             prompt_overrides=prompt_overrides,
         )
         atomic_write_text(path, json.dumps(catalog, indent=2) + "\n", mode=0o644)
-        # Count the tools actually WRITTEN to the catalog (the full
-        # enumeration), not just the live registry — needs_setup tools are in
-        # the file too, so len(live_registry.tools) under-reported the catalog.
+        # Includes needs_setup tools, which are not in the live registry.
         log_event(
             logger, "tool_catalog.written",
             path=path, tools=len(catalog["tools"]),

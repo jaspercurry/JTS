@@ -61,8 +61,7 @@ class MeasurementVolumeClaim:
     async def acquire(self, level_db: float) -> None:
         """Ensure this session's ONE claim is established at ``level_db``.
 
-        Idempotent for the same level (the plan's :class:`OwnerVolumeDoor` and
-        :meth:`~.session.TuningSession.open` both ask); raises
+        Idempotent for the same level; raises
         :class:`~jasper.camilla.volume_owner.VolumeClaimRefused` on a
         re-acquire at a different level (moving a held claim is
         :meth:`~jasper.camilla.volume_owner.VolumeOwner.relevel`). The
@@ -107,8 +106,9 @@ class OwnerVolumeDoor:
     """``SessionVolumePlan``'s door onto the owner: the plan stops writing.
 
     Implements :class:`~jasper.active_speaker.session_volume_plan.VolumeDoor`.
-    Restore ordering is load-bearing: the session releases first, the plan
-    declares its durable snapshot second, and the snapshot wins by being last.
+    Restore ordering is load-bearing: the level window releases the claim
+    first, the plan declares its durable snapshot second, and the snapshot wins by
+    being last.
     """
 
     def __init__(

@@ -184,6 +184,7 @@ _HOST_STATE_FILES = (
     # identity.reader.resolve_hostname's JASPER_HOSTNAME source; absent falls back to the
     # env-or-DEFAULT_HOSTNAME baseline.
     ("JASPER_IDENTITY_FILE", "identity.env"),
+    ("JASPER_IDENTITY_CHECKED_FILE", "jasper-identity.checked"),
     # output_hardware.load_state defaults to /run/jasper-output-hardware/...; absent means
     # load_state() returns None, the hermetic baseline.
     ("JASPER_OUTPUT_HARDWARE_STATE_PATH", "output_hardware.json"),

@@ -4,11 +4,8 @@
 
 //! jasper-outputd - final-output owner.
 //!
-//! The default binary mode remains fake so `jasper-outputd --once` is
-//! safe in a developer shell. The systemd unit opts into the real ALSA
-//! transport with `JASPER_OUTPUTD_BACKEND=alsa`, reading CamillaDSP's
-//! post-DSP program off the SHM ring — outputd's one upstream (ADR-0100) —
-//! and writing the DAC directly.
+//! The default backend is fake so `jasper-outputd --once` is safe in a developer shell;
+//! the systemd unit sets `JASPER_OUTPUTD_BACKEND=alsa`.
 
 use std::io;
 use std::path::PathBuf;
@@ -23,10 +20,10 @@ use jasper_outputd::alsa_backend::{
     prime_periods, AlsaBackend, FinalSinkStartupConfigError, IoCounters,
 };
 use jasper_outputd::config::{
-    BackendMode, Config, ASSISTANT_REFERENCE_PATH, DAC_CONTENT_RING_SLOTS,
+    BackendMode, Config, ASSISTANT_REFERENCE_PATH, CONTENT_FORMAT, DAC_CONTENT_RING_SLOTS,
 };
 use jasper_outputd::content_fill::{ContentFill, ContentFillEdge};
-use jasper_outputd::core::{OutputCore, PeriodReport};
+use jasper_outputd::core::OutputCore;
 use jasper_outputd::dac_content::DacContentSource;
 use jasper_outputd::reference::ReferenceSideOutputs;
 use jasper_outputd::shm_ring_source::ShmRingSource;
@@ -39,8 +36,6 @@ use jasper_tts_protocol::loudness::AssistantLoudnessConfig;
 use signal_hook::consts::signal::{SIGINT, SIGTERM};
 use signal_hook::flag;
 
-/// The ONE upstream a run reads. `Config::from_env` resolves exactly one, so
-/// this is chosen before the period loop rather than re-tested each period.
 enum ContentSource {
     /// The bond's program coming back out of the sync engine (round-trip lane).
     DacContent(DacContentSource),
@@ -81,7 +76,6 @@ fn main() -> Result<()> {
         )?;
     }
 
-    // Every period path records progress through `OutputdState::mark_period`.
     // Spawned before `lock_memory` (see there).
     state
         .heartbeat()
@@ -90,21 +84,14 @@ fn main() -> Result<()> {
     jasper_daemon::lock_memory(EVENT_PREFIX);
 
     let result = match config.backend {
-        BackendMode::Fake => {
-            let mut core = OutputCore::new_for_daemon(
-                config.period_frames,
-                AssistantLoudnessConfig::default(),
-            );
-            run_fake(&config, &mut core, &state, once, &shutdown)
-        }
+        BackendMode::Fake => run_fake(&config, &state, once, &shutdown),
         BackendMode::Alsa => run_alsa(&config, &state, once, &shutdown),
     };
 
     notify_best_effort(NotifyState::Stopping, "outputd.sd_notify_stopping_failed");
-    // A config-class fault surfacing after startup exits EX_CONFIG so the unit
-    // parks (RestartPreventExitStatus=78) rather than reboot-looping. This
-    // includes both late SHM geometry validation and initial final-sink
-    // open/negotiation; neither can be repaired by restarting the daemon.
+    // A config-class fault exits EX_CONFIG so the unit parks
+    // (RestartPreventExitStatus=78) rather than reboot-looping: a restart cannot repair
+    // it.
     if let Err(e) = &result {
         if let Some(exit_code) = runtime_error_exit_code(e) {
             log::error!("event=outputd.config_invalid_runtime detail={e:#}");
@@ -114,34 +101,18 @@ fn main() -> Result<()> {
     result
 }
 
-/// Decide whether a failed SHM-ring attach parks the unit or lets it restart,
-/// and log the outcome under an event that says which one happened.
+/// Mark a failed ring attach as config-class, or leave it for a restart; the event name
+/// says which.
 ///
-/// The split is the error KIND, because that is what separates "an operator has
-/// to change something" from "the environment can recover on its own":
+/// * `InvalidInput` / `InvalidData`: the declaration is unusable or disagrees with the
+///   writer's ring. Marked [`ConfigClassError`] -> exit 78 parks the unit, because a
+///   restart re-reads the SAME env against the SAME ring.
+/// * anything else (`WouldBlock`, `PermissionDenied`, `NotFound`, `StorageFull`, a bare
+///   OS error) can clear without an edit, so `Restart=on-failure` tries again. `EBUSY`,
+///   the SPSC guard refusing a ring a live foreign reader owns, lands here: the
+///   incumbent may exit.
 ///
-/// * `InvalidInput` / `InvalidData` — the declaration is unusable (`S24_3LE`) or
-///   disagrees with the writer's ring on a geometry field. Marked
-///   [`ConfigClassError`] -> exit 78 -> `RestartPreventExitStatus=78` parks the
-///   unit, because a restart re-reads the SAME env against the SAME ring.
-/// * anything else — `WouldBlock`, `PermissionDenied`, `NotFound`,
-///   `StorageFull`, `OutOfMemory`, a bare OS error — is left unmarked, so
-///   `Restart=on-failure` gets to try again. A ring directory that is not mounted yet, a tmpfs that is
-///   momentarily full, a peer that has not created the ring: each clears
-///   without an edit, and parking on them would need an operator to un-park a
-///   box that fixed itself.
-///
-/// Two events rather than one, because the journal line is the readable surface
-/// during a park and the two outcomes are not the same fault:
-/// `outputd.<lane>.config_error` means parked-for-config, and
-/// `outputd.<lane>.attach_error` carries `kind=` so a restart loop names what
-/// it is retrying against.
-///
-/// `lane` names WHICH ring, since a box can carry more than one: `shm_ring` for
-/// the central content hop, `dac_content` for an armed member's return lane. The
-/// central hop's event strings are unchanged by it. `EBUSY` — the SPSC guard
-/// refusing a ring a live foreign reader still owns — lands in the restart arm
-/// by this same kind split, which is right: the incumbent may exit.
+/// `lane` names WHICH ring.
 fn classify_ring_attach_error(lane: &str, path: &str, e: io::Error) -> anyhow::Error {
     if jasper_ring::ring_open_error_is_config_class(&e) {
         log::error!("event=outputd.{lane}.config_error path={path} detail={e}");
@@ -155,9 +126,7 @@ fn classify_ring_attach_error(lane: &str, path: &str, e: io::Error) -> anyhow::E
     }
 }
 
-/// Send a systemd notification without letting a failed send mask the
-/// daemon's real error (`result` in `main`): a `NOTIFY_SOCKET` hiccup is not a
-/// reason to lose a runtime error's exit classification.
+/// A failed send must not mask the daemon's real error (`result` in `main`).
 fn notify_best_effort(state: NotifyState<'_>, event: &str) {
     if let Err(e) = jasper_daemon::notify(state) {
         log::warn!("event={event} detail={e}");
@@ -176,9 +145,10 @@ fn runtime_error_exit_code(error: &anyhow::Error) -> Option<i32> {
     }
 }
 
+/// The parked runtime when `jasper-audio-hardware-reconcile` recognizes no output DAC:
+/// STATUS and the watchdog still see one period of progress per period.
 fn run_fake(
     config: &Config,
-    core: &mut OutputCore,
     state: &OutputdState,
     once: bool,
     shutdown: &Arc<AtomicBool>,
@@ -186,29 +156,27 @@ fn run_fake(
     let period = period_duration(config.period_frames);
     notify_ready(config, state)?;
 
-    while !shutdown.load(Ordering::Relaxed) {
-        let report = core.step();
-        state.mark_period(
-            fake_counters(core.frames_written()),
-            report.reference_sequence,
-            report.clipped_samples,
-        );
+    let mut counters = IoCounters::default();
+    for sequence in 0.. {
+        if shutdown.load(Ordering::Relaxed) {
+            break;
+        }
+        counters.dac_frames_written += u64::from(config.period_frames);
+        state.mark_period(counters, sequence, 0);
         if once {
-            log_once(report);
-            return Ok(());
+            log_once(counters.dac_frames_written, sequence, 0);
+            break;
         }
         thread::sleep(period);
     }
     Ok(())
 }
 
-/// Read the DAC's `snd_pcm_delay` for the period just written, publish it to
-/// STATUS, and answer with the frames the TTS ledger drains against. On an
-/// unavailable delay it warns ONCE per process (`warned` is the run loop's
-/// latch) and falls back to the negotiated DAC buffer.
+/// Read the DAC's `snd_pcm_delay`, publish it to STATUS, and return the frames the TTS
+/// ledger drains against. On an unavailable delay it warns ONCE per process and falls
+/// back to the negotiated DAC buffer.
 ///
-/// Must be called AFTER the period write: the value is the queued depth
-/// including that write.
+/// Call it AFTER the period write: the value includes that write.
 fn observe_dac_delay(sink: &AlsaBackend, state: &OutputdState, warned: &mut bool) -> u64 {
     match sink.dac_delay_frames() {
         Ok(frames) => {
@@ -232,42 +200,22 @@ fn run_alsa(
     shutdown: &Arc<AtomicBool>,
 ) -> Result<()> {
     let mut sink = AlsaBackend::new(config)?;
-    // Reference publication is a side output of the final DAC path. A missing
-    // AEC consumer must degrade that consumer, never prevent the speaker from
-    // reaching READY or writing the physical DAC.
+    // A missing AEC consumer must degrade that consumer, never stop the speaker from
+    // reaching READY.
     let mut ref_outputs = ReferenceSideOutputs::new(config, shutdown, Arc::clone(state));
     state.set_negotiated(sink.content_negotiated, sink.dac_negotiated);
-    // The final edge is open and its format is readback-verified: STATUS
-    // `dac.format` stops echoing the declaration and reports what is running.
+    // Readback-verified: `dac.format` now reports what is running, not the declaration.
     state.set_dac_format(sink.dac_format());
     state.set_dac_channels(sink.dac_negotiated.channels);
     // The published reference is always stereo (a wide lane folds to L == R).
     let content_channels = sink.content_channels() as usize;
     let content_period_samples = (config.period_frames as usize) * content_channels;
-    // The program spine: one i32 period, ingested wide and written wide, with
-    // the single quantization happening inside the sink at the DAC edge.
     let mut content_buf = vec![0 as ProgramSample; content_period_samples];
     let mut reference_buf =
         vec![0 as ProgramSample; (config.period_frames as usize) * (CHANNELS as usize)];
-    // Ring B: the SHM ping-pong ring content source — the one central
-    // transport from CamillaDSP to the DAC (ADR-0100).
-    // Constructed ONLY when the CENTRAL ring is the resolved content source —
-    // JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring, or an undeclared bridge on a box
-    // whose round-trip marker is not armed;
-    // None leaves the loop byte-identical. A declaration this reader refuses, or
-    // a geometry/version/size disagreement with the writer's existing ring, is a
-    // hard error here — mapped to the config-class exit 78 so the unit parks
-    // (RestartPreventExitStatus=78) instead of reboot-looping on a mismatched
-    // writer. Any OTHER attach failure keeps Restart=on-failure (see
-    // `ConfigClassError`).
-    //
-    // The ring's wire is a per-box DECLARATION, taken from the same
-    // `JASPER_OUTPUTD_CONTENT_*` names the reconciler renders the ring's other
-    // ends from — so outputd declares one tuple and the crate's field-by-field
-    // attach is the whole negotiation. The reader owns any staging its wire
-    // needs (see `ShmRingSource`), so a box that resolved the OTHER source — an
-    // armed round-trip marker — allocates nothing for it, which matters under
-    // `mlockall`.
+    // `Some` only when the round-trip marker is not armed, so a box on the other source
+    // stages nothing under `mlockall`. See `classify_ring_attach_error` for the failure
+    // split.
     let shm_ring = match config.shm_ring.as_ref() {
         Some(path) => {
             log::info!(
@@ -276,14 +224,14 @@ fn run_alsa(
                 jasper_ring::RING_SLOTS,
                 config.period_frames,
                 config.content_channels,
-                config.content_format.as_str(),
+                CONTENT_FORMAT.as_str(),
                 config.sample_rate,
             );
             let src = ShmRingSource::new(
                 path,
                 config.period_frames,
                 config.content_channels,
-                config.content_format,
+                CONTENT_FORMAT,
                 jasper_ring::RING_SLOTS,
             )
             .map_err(|e| classify_ring_attach_error("shm_ring", path, e))?;
@@ -295,8 +243,7 @@ fn run_alsa(
         state.mark_shm_ring(src.metrics());
         state.mark_shm_ring_wire(src.wire_format(), src.channels());
     }
-    // An armed bonded member returns through the sync engine (ADR-0220).
-    // An armed lane is the sole content source; starvation emits silence.
+    // An armed lane is the sole content source (ADR-0220).
     let dac_content = match config.dac_content_ring.as_deref() {
         Some(path) => {
             log::info!(
@@ -316,18 +263,13 @@ fn run_alsa(
         }
         None => None,
     };
-    // THE ONE CONTENT SOURCE for this run. `Config::from_env` resolves exactly
-    // one upstream — an armed round-trip marker takes `ContentBridgeMode::
-    // DacContentRing` and leaves `shm_ring` None, every other box takes
-    // `ShmRing` and leaves `dac_content_ring` None — so the period loop below
-    // consults one arm, chosen here instead of per period.
+    // `Config::from_env` resolves exactly one upstream.
     let mut content = match (dac_content, shm_ring) {
         (Some(src), _) => ContentSource::DacContent(src),
         (None, Some(src)) => ContentSource::ShmRing(src),
-        // Not expressible: an unarmed marker resolves `ShmRing`, which always
-        // carries a ring. Park-class (EX_CONFIG 78) rather than a panic, so an
-        // impossible resolution still idles at the unit instead of
-        // restart-looping into StartLimitAction=reboot.
+        // Not expressible: an unarmed marker always carries the central ring.
+        // Park-class rather than a panic, which would restart-loop into
+        // StartLimitAction=reboot.
         (None, None) => {
             return Err(
                 anyhow::anyhow!("PARKED: no content upstream").context(FinalSinkStartupConfigError)
@@ -336,14 +278,10 @@ fn run_alsa(
     };
     let on_dac_content = matches!(content, ContentSource::DacContent(_));
 
-    // Bonded-member TTS: constructed ONLY when the
-    // reconciler set the socket env — solo keeps fanin-owned TTS and
-    // this loop stays byte-identical. The OutputCore engine (assistant
-    // segments, loudness, saturating mix, the DAC-true PlayoutLedger)
-    // mixes voice at the FINAL output stage: downstream of the
-    // round-trip, upstream of the reference publish (inv-A).
-    // Kept alive for the run so the assistant-reference writer thread's channel
-    // sender (held inside OutputCore) has a live receiver; dropped at shutdown.
+    // Bonded-member TTS: constructed ONLY when the reconciler set the socket env. Voice
+    // mixes at the FINAL output stage: downstream of the round trip, upstream of the
+    // reference publish. The assistant-reference writer stays alive for the run so its
+    // channel sender (inside OutputCore) has a live receiver.
     let mut _assistant_reference_writer: Option<thread::JoinHandle<()>> = None;
     let mut tts: Option<(OutputCore, TtsBridge)> = if let Some(path) = &config.tts_socket_path {
         let (tx, rx, flush_tx, flush_rx, metrics, epoch) = tts_channels(MAX_PENDING_FRAMES);
@@ -355,14 +293,10 @@ fn run_alsa(
             MAX_PENDING_FRAMES,
             config.tts_program_duck_db,
         );
-        let mut core =
-            OutputCore::new_for_daemon(config.period_frames, AssistantLoudnessConfig::default());
-        // Publish the assistant-loudness snapshot into the shared STATUS cell
-        // each period (the same shape fan-in exposes under tts.assistant_loudness).
+        let mut core = OutputCore::new(config.period_frames, AssistantLoudnessConfig::default());
         core.set_loudness_sink(Arc::clone(&metrics.loudness));
-        // Learned quiet-room assistant reference: load the last value and arm
-        // the persistence writer, mirroring fan-in. Best-effort — a writer
-        // failure degrades to no learning and never blocks final output.
+        // Best-effort: a writer failure means no learning and never blocks final
+        // output.
         let reference =
             assistant_reference::load(std::path::Path::new(ASSISTANT_REFERENCE_PATH), EVENT_PREFIX);
         core.set_held_assistant_reference(reference);
@@ -384,10 +318,9 @@ fn run_alsa(
     } else {
         None
     };
-    // Pair-balance trim: a runtime-adjustable linear gain on the round-trip
-    // content path, starved periods included — no level jump on a starvation
-    // transition. <= 0 dB is enforced at config/control parse, so this can only
-    // attenuate.
+    // Pair-balance trim on the round-trip path, starved periods included so a
+    // starvation transition has no level jump. <= 0 dB is enforced at config/control
+    // parse.
     let zero_period = vec![0 as ProgramSample; content_period_samples];
     let dac_negotiated = sink.dac_negotiated;
     let mut content_fill = ContentFill::new(
@@ -417,13 +350,9 @@ fn run_alsa(
 
     while !shutdown.load(Ordering::Relaxed) {
         let period_clipped_samples: u32;
-        // Did THIS period carry content, or did the live source zero-fill it?
-        // Whichever arm answers does so in its own vocabulary (#3458). Both
-        // publish their counters BEFORE the fatal-fault `?` can propagate, so
-        // `/state`'s last sample stays honest.
+        // Both arms publish their counters BEFORE the fatal-fault `?`, so `/state`'s
+        // last sample stays honest.
         let period_served = match &mut content {
-            // An armed round-trip lane owns the content period outright: it
-            // fills `content_buf` with the bond's program or with silence.
             ContentSource::DacContent(src) => {
                 let filled = src.fill_period(&mut content_buf);
                 let metrics = src.metrics();
@@ -431,16 +360,8 @@ fn run_alsa(
                 filled?;
                 metrics.serving_fifo
             }
-            // Try-read one slot from the SHM ping-pong ring;
-            // empty -> silence (read_period zero-fills). Never blocks, and a
-            // ring fault is never a runtime error (it degrades to silence +
-            // counters — StartLimitAction=reboot discipline).
-            //
-            // The reader delivers onto the spine at its own wire's width —
-            // an S16 ring widens through the same shared door every other
-            // S16 ingress uses, an S32 ring is already the spine's width and
-            // copies straight in. The `?` is the staging-length contract the
-            // widening always carried, unmoved.
+            // Never blocks; a ring fault degrades to silence + counters. The `?` is the
+            // staging-length contract.
             ContentSource::ShmRing(src) => {
                 let read = src.read_period(&mut content_buf);
                 state.mark_shm_ring(src.metrics());
@@ -471,14 +392,13 @@ fn run_alsa(
             1.0
         };
         if trim < 1.0 {
-            // Before duck/mix/publish so the AEC reference carries the
-            // trimmed program too (inv-A: reference == final DAC content).
+            // Before duck/mix/publish: the AEC reference must equal the final DAC
+            // content.
             apply_linear_gain(&mut content_buf, f64::from(trim));
         }
         if let Some((core, bridge)) = tts.as_mut() {
-            // The TTS-enabled path: voice mixes via the engine. Duck is
-            // applied to the CONTENT before the mix so the reference
-            // carries the ducked program too (inv-A).
+            // Duck the CONTENT before the mix so the reference carries the ducked
+            // program too.
             bridge.drain(core);
             if let Some(gain) = bridge.content_duck_gain() {
                 apply_linear_gain(&mut content_buf, f64::from(gain));
@@ -486,31 +406,19 @@ fn run_alsa(
             core.prepare_period_with_content(&content_buf);
             sink.write_dac_period(core.output_period())?;
             let dac_delay_frames = observe_dac_delay(&sink, state, &mut dac_delay_warning_logged);
-            // The ledger drains against ACTUAL DAC progress — the honest
-            // max_audio_played_ms barge-in has never had from fanin.
+            // The ledger drains against ACTUAL DAC progress.
             let report = core.commit_prepared_period_with_dac_delay(dac_delay_frames);
             reference_sequence = report.reference_sequence;
-            // NO FOLD HERE, and none is needed (#2627). The `else` branch below
-            // folds a wide sink's program down to the stereo :9891 wire because
-            // its period can be wider than two channels; this period never can.
-            // Local TTS and a wide/roleful sink are MUTUALLY EXCLUSIVE BY
-            // CONFIG, enforced loudly at startup: `config.rs` bails when
-            // `tts_socket_path.is_some() && !is_full_range_stereo_lr_sink`, and
-            // that predicate is `content_channels == 2 && !active_lane`. So reaching this line
-            // at all proves the sink is a full-range stereo L/R single-ALSA one
-            // and `core.output_period()` is already the wire's own width —
-            // exactly like the `content_channels == CHANNELS` byte-identical
-            // arm below. A width mismatch would be a config-gate regression,
-            // not a case to handle here.
+            // No fold: `config.rs` refuses a TTS socket on anything but a full-range
+            // stereo sink, so this period is already two channels.
             ref_outputs.publish(core.output_period(), reference_sequence);
             period_clipped_samples = report.clipped_samples;
             state.mark_period(sink.counters(), reference_sequence, report.clipped_samples);
         } else {
             sink.write_dac_period(&content_buf)?;
             observe_dac_delay(&sink, state, &mut dac_delay_warning_logged);
-            // Real clip accounting: the passthrough never clips, so a
-            // full-scale sample means CamillaDSP hit the ceiling upstream —
-            // the honest signal the no-clip gate needs.
+            // The passthrough never clips, so a full-scale sample means CamillaDSP hit
+            // the ceiling upstream.
             let clipped = count_full_scale_samples(&content_buf);
             let next_reference_sequence = reference_sequence.saturating_add(1);
             if content_channels == CHANNELS as usize {
@@ -526,8 +434,7 @@ fn run_alsa(
             state.mark_period(sink.counters(), reference_sequence, clipped);
         }
         if once {
-            log::info!(
-                "event=outputd.once frames_written={} reference_sequence={} clipped_samples={}",
+            log_once(
                 sink.counters().dac_frames_written,
                 reference_sequence,
                 period_clipped_samples,
@@ -538,24 +445,13 @@ fn run_alsa(
     Ok(())
 }
 
-/// Fold an N-channel coherent-single DAC content period into the published
-/// stereo reference (L == R) as a clip-proof 1/N mono sum of all driven lanes.
+/// Fold an N-channel content period into the published stereo reference (L == R) as a
+/// 1/N mono sum of all lanes. Both AEC consumers collapse the reference to mono, so a
+/// mono fold loses nothing.
 ///
-/// Both AEC consumers collapse the reference to mono (software AEC3 sums
-/// L+R -> mono; the chip USB-IN producer downmixes), so a mono fold loses
-/// nothing. Scale by 1/N (NOT 1/sqrt(N)): N correlated full-scale lanes sum to
-/// N x full-scale, so 1/N keeps the result in range for ANY correlation. A
-/// clipped reference is uniquely harmful — the linear AEC cannot model the
-/// nonlinearity — so the conservative 1/N is deliberate; band-splitting keeps
-/// the real reference well below the N x worst case, so the conservatism costs
-/// no SNR.
-///
-/// Accumulate in **i64** to avoid intermediate overflow. At the i32 program spine
-/// this is not a formality: N full-scale i32 lanes sum to N x the i32 rail, which
-/// overflows i32 for every N >= 2, so an i32 accumulator would wrap the exact
-/// worst case this function's 1/N scaling exists to survive. i64 holds N x i32
-/// for any channel count this daemon can be configured with (the fold is bounded
-/// by `content_channels`, at most 8 today, and i64 tolerates ~4e9 lanes).
+/// 1/N, NOT 1/sqrt(N): N correlated full-scale lanes sum to N x full-scale, and a
+/// clipped reference is a nonlinearity the linear AEC cannot model. The accumulator is
+/// **i64** because that sum overflows i32 for every N >= 2.
 fn fold_reference(
     content_nch: &[ProgramSample],
     channels: usize,
@@ -581,24 +477,14 @@ fn fold_reference(
     }
 }
 
-/// One S16 LSB expressed at the program spine's scale — the width of the
-/// full-scale detection band below.
+/// One S16 LSB at the program spine's scale.
 const SPINE_S16_LSB: ProgramSample = 1 << 16;
 
-/// Count samples at digital full-scale in a written period. outputd's active path
-/// is a passthrough (CamillaDSP owns gain), so a healthy commissioned config
-/// reports ~0; a full-scale sample is a saturation proxy meaning the content hit
-/// the ceiling upstream.
+/// Count samples at digital full-scale in a written period; ~0 on a healthy config.
 ///
-/// "Full scale" is a band one S16 LSB wide at each rail, NOT equality with the
-/// i32 rails. A widened S16 full-scale sample is `0x7FFF_0000` — one S16 LSB
-/// BELOW `i32::MAX` — so an `s == i32::MAX` test would report 0 forever on
-/// every S16-content box and quietly leave the no-clip gate vacuously green.
-/// The band is symmetric by construction
-/// (`[i32::MAX - 65535, i32::MAX]` and `[i32::MIN, i32::MIN + 65535]`) and
-/// contains both the widened-S16 rails and the native-S32 rails, so the count
-/// is correct on both. The nearest non-clipping S16 value, widened, is 65536
-/// below the band and is not counted.
+/// "Full scale" is a band one S16 LSB wide at each rail, NOT equality with the i32
+/// rails: a widened S16 full-scale sample (the bonded return ring) is `0x7FFF_0000`,
+/// one S16 LSB BELOW `i32::MAX`.
 fn count_full_scale_samples(samples: &[ProgramSample]) -> u32 {
     samples
         .iter()
@@ -609,19 +495,11 @@ fn count_full_scale_samples(samples: &[ProgramSample]) -> u32 {
         .count() as u32
 }
 
-/// In-place linear attenuation for the program duck and the pair-balance trim
-/// (gain <= 1.0, enforced at config/control parse, so no clipping is possible).
+/// In-place linear attenuation for the program duck and the pair-balance trim (gain <=
+/// 1.0).
 ///
-/// **f64, not f32 — this is not a style choice.** An f32 mantissa is 24 bits, so
-/// `sample as f32` on an i32 sample discards the bottom 7 bits BEFORE the
-/// multiply; every ducked or trimmed period would lose more resolution than the
-/// wide spine was introduced to keep, and it would lose it on the two paths a
-/// grouped member uses constantly. f64 represents every i32 exactly.
-///
-/// Rounds rather than truncating toward zero. At duck depths either is
-/// inaudible; rounding is chosen so resolution is given up in exactly one
-/// place, and this is not that place. The clamp is belt: with gain <= 1.0 the
-/// product's magnitude cannot exceed the input's.
+/// **f64, not f32:** an f32 mantissa is 24 bits, so `sample as f32` drops the bottom
+/// bits of an i32 sample before the multiply.
 fn apply_linear_gain(samples: &mut [ProgramSample], gain: f64) {
     for s in samples.iter_mut() {
         *s = ((*s as f64) * gain)
@@ -642,23 +520,10 @@ fn notify_ready(config: &Config, state: &OutputdState) -> Result<()> {
     Ok(())
 }
 
-fn fake_counters(frames_written: u64) -> IoCounters {
-    IoCounters {
-        content_frames_read: 0,
-        content_empty_period_count: 0,
-        content_partial_period_count: 0,
-        content_eagain_count: 0,
-        dac_frames_written: frames_written,
-        dac_xrun_count: 0,
-    }
-}
-
-fn log_once(report: PeriodReport) {
+fn log_once(frames_written: u64, reference_sequence: u64, clipped_samples: u32) {
     log::info!(
-        "event=outputd.once frames_written={} reference_sequence={} clipped_samples={}",
-        report.frames_written,
-        report.reference_sequence,
-        report.clipped_samples
+        "event=outputd.once frames_written={frames_written} \
+         reference_sequence={reference_sequence} clipped_samples={clipped_samples}"
     );
 }
 
@@ -699,16 +564,9 @@ mod tests {
         );
     }
 
-    /// A ring WIRE mismatch parks the unit; it does not restart-loop it.
-    ///
-    /// The ring v2 geometry has two per-box axes (format, channels), so a
-    /// writer and this reader can disagree on a field that no slot/period
-    /// check would notice. This walks a REAL such disagreement — an S16 ring
-    /// file against an S32 declaration — through the SAME
-    /// `classify_shm_ring_attach_error` the run loop applies to it, and pins the
-    /// exit code at 78, which is what `RestartPreventExitStatus=78` in the unit
-    /// turns into a park. Only the classifier is exercised here, not `run_alsa`
-    /// (which needs ALSA) — the same bound the sink-startup test above has.
+    /// A writer and this reader can disagree on format or channels, which no
+    /// slot/period check would notice. Exit 78 is what `RestartPreventExitStatus=78`
+    /// turns into a park.
     #[test]
     fn a_ring_wire_mismatch_classifies_as_a_config_fault_not_a_restart() {
         use jasper_ring::{Geometry, TestRingWriter, SAMPLE_FORMAT_S16LE};
@@ -724,7 +582,6 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("content.ring").to_string_lossy().into_owned();
 
-        // A narrow ring on disk...
         let _writer = TestRingWriter::create_or_attach(
             &path,
             Geometry {
@@ -736,7 +593,6 @@ mod tests {
             },
         )
         .unwrap();
-        // ...and a wide declaration meeting it.
         let io_error = match ShmRingSource::new(&path, 128, 2, SampleFormat::S32Le, 2) {
             Ok(_) => panic!("an S32 declaration must not attach to an S16 ring"),
             Err(e) => e,
@@ -750,20 +606,9 @@ mod tests {
         let _ = std::fs::remove_dir(&dir);
     }
 
-    /// An attach failure the ENVIRONMENT can clear is NOT a park.
-    ///
-    /// The other half of the classifier, and the reason it is a kind check
-    /// rather than "anything `ShmRingSource::new` returns". Parking on these
-    /// would strand a box that fixed itself: `WouldBlock` is a ring the peer has
-    /// not finished creating, `PermissionDenied` is a `/dev/shm` mode that a
-    /// tmpfiles/udev pass repairs — a restart re-attaches, an operator un-park
-    /// is needed only for a bad declaration. `StorageFull`/`OutOfMemory`/a raw
-    /// OS errno ride the same arm; two kinds are enough to pin the boundary, and
-    /// a raw errno is included because it is the shape that arrives with NO
-    /// mapped kind at all.
-    ///
-    /// It also pins that they take the other EVENT: a non-config fault logging
-    /// `config_error` would read, in the journal, as a park that never happened.
+    /// `WouldBlock` is a ring the peer has not finished creating and `PermissionDenied`
+    /// a `/dev/shm` mode that a tmpfiles pass repairs: a restart re-attaches. They must
+    /// also not log `config_error`, which reads as a park.
     #[test]
     fn a_recoverable_attach_failure_restarts_rather_than_parking() {
         for kind in [
@@ -783,9 +628,7 @@ mod tests {
             );
         }
 
-        // A bare errno with NO mapped `ErrorKind` (EIO): the shape a raw syscall
-        // failure arrives in, and the one an `Uncategorized`-defaults-to-park
-        // classifier would get wrong.
+        // A bare errno with NO mapped `ErrorKind` (EIO).
         let raw = classify_ring_attach_error(
             "shm_ring",
             "/dev/shm/jts-ring/content.ring",
@@ -793,8 +636,7 @@ mod tests {
         );
         assert_eq!(runtime_error_exit_code(&raw), None);
 
-        // ...and the config-class kinds still do, so the assertion above is a
-        // boundary rather than "the classifier marks nothing".
+        // The config-class kinds still do.
         for kind in [io::ErrorKind::InvalidInput, io::ErrorKind::InvalidData] {
             let error = classify_ring_attach_error(
                 "shm_ring",
@@ -814,7 +656,6 @@ mod tests {
         jasper_pcm::widen_i16_to_i32(sample)
     }
 
-    /// A slice of S16 values at the spine's scale.
     fn wv(samples: &[i16]) -> Vec<ProgramSample> {
         samples.iter().copied().map(w).collect()
     }
@@ -836,12 +677,7 @@ mod tests {
 
     #[test]
     fn fold_reference_one_over_n_cannot_clip_at_full_scale() {
-        // The clip-proof claim, RE-PROVEN at the spine's width: N full-scale
-        // lanes sum to N x, and 1/N keeps the result exactly at full-scale (never
-        // beyond) for any width. This is where the i64 accumulator earns its
-        // keep — at i32 the 8-lane sum is 8 x i32::MAX, which overflows i32 by
-        // three bits, so an i32 accumulator would wrap this exact worst case
-        // instead of surviving it.
+        // N full-scale lanes sum to N x, which an i32 accumulator would wrap.
         for channels in [2usize, 4, 8] {
             let mut content = vec![ProgramSample::MAX; channels];
             let mut out = vec![0 as ProgramSample; 2];
@@ -864,9 +700,6 @@ mod tests {
 
     #[test]
     fn count_full_scale_samples_counts_saturation_only() {
-        // The pre-spine vectors, widened. The counts must be IDENTICAL, because
-        // every commissioned box feeds this function widened S16 content and the
-        // clip proxy must not change meaning under it.
         assert_eq!(
             count_full_scale_samples(&wv(&[0, 100, -100, 32766, -32767])),
             0
@@ -880,10 +713,7 @@ mod tests {
 
     #[test]
     fn count_full_scale_samples_sees_both_the_widened_s16_and_native_s32_rails() {
-        // The trap this band exists for: a widened S16 full-scale sample is
-        // `0x7FFF_0000`, one S16 LSB BELOW `i32::MAX`. An `s == i32::MAX` test
-        // would score every S16-content box 0 forever and quietly restore the
-        // vacuously-green no-clip gate.
+        // A widened S16 full-scale sample is one S16 LSB BELOW `i32::MAX`.
         assert_ne!(w(i16::MAX), ProgramSample::MAX, "the trap must be real");
         assert_eq!(count_full_scale_samples(&[w(i16::MAX)]), 1);
         assert_eq!(count_full_scale_samples(&[w(i16::MIN)]), 1);
@@ -891,9 +721,8 @@ mod tests {
         assert_eq!(count_full_scale_samples(&[ProgramSample::MAX]), 1);
         assert_eq!(count_full_scale_samples(&[ProgramSample::MIN]), 1);
 
-        // And the band is TIGHT: the nearest non-clipping S16 value, widened, is
-        // one S16 LSB below the band and must not be counted. Without this the
-        // "counts saturation ONLY" half of the contract is unpinned.
+        // The band is TIGHT: the nearest non-clipping S16 value, widened, must not be
+        // counted.
         assert_eq!(count_full_scale_samples(&[w(i16::MAX - 1)]), 0);
         assert_eq!(count_full_scale_samples(&[w(i16::MIN + 1)]), 0);
         // The band edges themselves, exactly: symmetric, one S16 LSB wide.
@@ -905,9 +734,8 @@ mod tests {
 
     #[test]
     fn the_program_duck_gain_carries_the_low_bits_f32_would_have_dropped() {
-        // `apply_linear_gain` is f64 for the same mantissa reason `apply_gain` is:
-        // at unity it must be the exact identity even near full scale, which an
-        // f32 product cannot be.
+        // At unity it must be the exact identity even near full scale, which an f32
+        // product cannot be.
         let mut samples = [ProgramSample::MAX - 3, ProgramSample::MIN + 3, 12_345, 0];
         let before = samples;
         apply_linear_gain(&mut samples, 1.0);

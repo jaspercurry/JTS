@@ -120,8 +120,8 @@ def save_sound_settings(
     settings: SoundSettings, path: str | Path | None = None
 ) -> None:
     settings_path = resolve_settings_path(path)
-    # 0640 group jasper so the non-root jasper-control can read these
-    # (non-secret) sound settings for /state.
+    # 0640 group jasper: the non-root jasper-control and jasper-voice read the
+    # volume floor (not a secret).
     atomic_write_json(settings_path, settings.to_dict(), mode=CONFIG_FILE_MODE)
 
 

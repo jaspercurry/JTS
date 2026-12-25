@@ -26,7 +26,7 @@ class Station:
     name: str
     borough: str
     lines: tuple[str, ...]
-    # WGS84 — may be None on legacy rows that predate the column.
+    # WGS84; None when the CSV row has no coordinates.
     lat: float | None
     lon: float | None
     north_label: str
@@ -75,7 +75,5 @@ def load_stations() -> tuple[Station, ...]:
 
 
 def stations_by_id() -> dict[str, Station]:
-    """Convenience for callers that need stop_id → Station lookup
-    (the runtime arrivals client). Builds fresh each call but the
-    underlying CSV parse is memoised."""
+    """Builds a fresh dict each call; the CSV parse is memoised."""
     return {s.stop_id: s for s in load_stations()}

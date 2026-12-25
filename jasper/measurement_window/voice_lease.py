@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Voice-side measurement lease, driven by MEASURE_PAUSE / MEASURE_RESUME
-and startup adoption. ``jasper.measurement_window.window`` owns the window;
-this class alone writes the shared measurement event read by wake/session paths.
+and startup adoption. :class:`MeasurementHold` alone writes the shared
+measurement event read by wake/session paths.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from jasper.measurement_window.hold import read_measurement_hold
 from jasper.platform.log_event import log_event
+from jasper.platform.owned_task import await_cleanup_owned
 
 if TYPE_CHECKING:
     from jasper.voice.assistant_output import AssistantOutput
@@ -26,28 +27,23 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 # Bounded wait for assistant audio that was ALREADY in playout when a
-# MEASURE_PAUSE landed (issue #1898). #1786 stops new cues, timers, and
-# announcements from *starting* once the window is open; this drains the
-# tail of one that started a moment earlier, so it cannot bleed into the
-# window's first capture.
+# MEASURE_PAUSE landed, so its tail cannot bleed into the window's first capture
+# (#1898).
 #
-# 2.0 s is a ceiling, not a preference. The coordinator awaits this
-# command's reply with a VOICE_MEASURE_PAUSE_TIMEOUT_SEC (3.0 s) read
-# timeout. A drain timeout replies ``result=ok, drained=false``: the pause
-# stays armed, the coordinator refuses to capture and still owns RESUME.
-# The drain consumes only what remains of the aggregate setup budget below.
-# The 2.0 s ceiling covers fan-in's 1.2 s pace-ahead, one 250 ms IPC
-# chunk, the 85 ms drain tail, and Pi scheduler jitter. Pinned against the
-# aggregate/client arithmetic by
-# tests/test_voice_daemon_measurement_inflight.py.
+# 2.0 s is a ceiling, not a preference: it covers the playout's 1.2 s pace-ahead,
+# one 125 ms IPC chunk, the 85 ms drain tail, and Pi scheduler jitter, inside the
+# aggregate setup budget below. A drain timeout replies ``result=ok,
+# drained=false``: the pause stays armed, the coordinator refuses to capture and
+# still owns RESUME.
 MEASUREMENT_INFLIGHT_DRAIN_SEC = 2.0
 
 # One daemon-side budget covers transition-lock acquisition, stale-backstop
-# join, volume-guard acquisition, the canonical outputd meter PAUSE, and the
-# in-flight drain. The coordinator's read timeout is 3.0 s. Keep 0.5 s outside
-# our budget for UDS response scheduling on a loaded 1 GB Pi; reserve the final
-# 0.25 s *inside* our budget for local rollback if setup cannot complete. Tests
-# pin the exact arithmetic against the coordinator SSOT.
+# join, volume-guard acquisition, the content-meter PAUSE, and the in-flight
+# drain. The coordinator reads the reply for
+# window.VOICE_MEASURE_PAUSE_TIMEOUT_SEC (3.0 s): 0.5 s stays outside our budget
+# for UDS response scheduling on a loaded 1 GB Pi, and the final 0.25 s *inside*
+# it is reserved for local rollback if setup cannot complete.
+# tests/test_voice_daemon_measurement_inflight.py pins the arithmetic.
 MEASUREMENT_PAUSE_TOTAL_TIMEOUT_SEC = 2.5
 MEASUREMENT_PAUSE_REPLY_MARGIN_SEC = 0.5
 MEASUREMENT_PAUSE_ROLLBACK_RESERVE_SEC = 0.25
@@ -56,43 +52,33 @@ MEASUREMENT_PAUSE_SETUP_DRAIN_TIMEOUT_SEC = (
     - MEASUREMENT_PAUSE_ROLLBACK_RESERVE_SEC
 )
 
-# How long a measurement window stays gated with no word from the
-# coordinator before the daemon clears it itself. This is the crash
-# backstop: a coordinator killed mid-sweep never sends MEASURE_RESUME, and
-# without this the speaker would stay silent forever. Named because it is a
-# contract, not a local timeout — a legitimate window can outlive it (a
-# capture setup may wait minutes for a human), so the coordinator renews the
-# lease every `window.MEASUREMENT_LEASE_REFRESH_SEC`. That
-# interval plus one renewal timeout must stay under this one, or a healthy
-# long window would un-gate mid-sweep and let household music back into the
-# capture. Pinned against the refresh interval by
-# tests/test_voice_daemon_measurement_inflight.py. It is the CEILING, not the
-# only value: a lease adopted at startup gets the smaller of this and what is
-# left of jasper-control's TTL (:meth:`MeasurementHold.adopt_live_window`).
+# The crash backstop: a coordinator killed mid-sweep never sends MEASURE_RESUME,
+# and without this the speaker would stay silent forever. A legitimate window can
+# outlive it, so the coordinator renews every
+# `window.MEASUREMENT_LEASE_REFRESH_SEC`: that interval plus one renewal timeout
+# must stay under this one, or a healthy long window would un-gate mid-sweep and
+# let household music back into the capture. It is the CEILING: a lease adopted at
+# startup gets the smaller of this and what is left of jasper-control's TTL.
 MEASUREMENT_AUTOCLEAR_SEC = 120.0
 
-# Replacing a measurement lease joins the prior crash-recovery task so a stale
-# task cannot reopen output after the renewal returns. The task normally exits
-# in one event-loop turn after cancellation; 1 s leaves ample Pi scheduling
-# headroom while keeping a broken cleanup task from wedging the control socket.
+# Replacing a lease joins the prior crash-recovery task, so a stale task cannot
+# reopen output after the renewal returns. It normally exits in one event-loop turn
+# after cancellation; 1 s leaves ample Pi scheduling headroom while keeping a
+# broken cleanup task from wedging the control socket.
 MEASUREMENT_SAFETY_JOIN_TIMEOUT_SEC = 1.0
 
-# Test seam for deterministic lease-expiry interleavings without wall-clock
-# sleeps. Production retains asyncio.sleep exactly.
+# Test seam for deterministic lease-expiry interleavings.
 _measurement_safety_sleep = asyncio.sleep
 # The measurement clock: this lease's aggregate deadlines and the age of
-# ``volume_measurement_gate``'s flag. One seam, so tests need not patch
-# ``time.monotonic`` process-wide (which would corrupt asyncio clocks).
+# ``volume_measurement_gate``'s flag. A seam, because patching ``time.monotonic``
+# process-wide would corrupt asyncio clocks.
 measurement_monotonic = time.monotonic
 
 
 def _remaining_lease_sec(value: object) -> float | None:
-    """jasper-control's ``expires_in_s`` as a usable lease, or ``None``.
-
-    ``None`` covers every shape that cannot bound a backstop — absent, a
-    lapsed or zero remainder, a non-number, a bool, NaN/inf — and its callers
-    read that as "there is no lease to adopt".
-    """
+    """jasper-control's ``expires_in_s``, or ``None`` for every shape that cannot
+    bound a backstop: absent, a lapsed or zero remainder, a non-number, a bool,
+    NaN/inf."""
 
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -127,29 +113,19 @@ class MeasurementHold:
         """Come up already paused when a measurement is running (issue #4789).
 
         ``WakeLoop._measurement_active`` is in-memory, so a daemon restarted
-        mid-sweep listens again until the coordinator's next MEASURE_PAUSE
-        renewal — up to ``MEASUREMENT_LEASE_REFRESH_SEC`` of wake alive inside
-        a window that is supposed to have none. jasper-control's hold is the
-        copy of that same fact that survived the restart, so ask it once, at
-        startup, before any mic frame is read.
+        mid-sweep would listen until the coordinator's next MEASURE_PAUSE renewal,
+        up to ``MEASUREMENT_LEASE_REFRESH_SEC``. jasper-control's hold survived the
+        restart, so ask it once, before any mic frame is read.
 
-        Unavailable (``read_measurement_hold`` returns ``None`` for both an
-        unreachable control socket and a malformed response body — it cannot
-        tell them apart any cheaper than jasper-control already does),
-        nothing-held, and a hold carrying no remaining lease all mean "stay
-        listening", logged as ``measurement.hold_adopt_skipped`` so the
-        degraded startup is visible: the coordinator's renewal, not this, is
-        the guarantee it re-arms.
+        No answer, nothing held, and a hold with no remaining lease all mean "stay
+        listening", logged as ``measurement.hold_adopt_skipped``: the coordinator's
+        renewal, not this, is the guarantee.
 
         An adopted lease's crash backstop is clipped to what is LEFT of
-        jasper-control's TTL. install.sh restarts jasper-voice and
-        jasper-control at different points of a deploy, so the hold this reads
-        can already be stale — teardown sent MEASURE_RESUME and released it —
-        and adopting that with the full MEASUREMENT_AUTOCLEAR_SEC would gate
-        the speaker for two silent minutes with no coordinator alive to send
-        RESUME. There is no voice-side renewal to re-read against: a live
-        coordinator renews through MEASURE_PAUSE, which re-arms the full
-        backstop on its own.
+        jasper-control's TTL. The hold can be stale, with no coordinator alive to
+        send RESUME, and the full MEASUREMENT_AUTOCLEAR_SEC would then gate the
+        speaker for two silent minutes. A live coordinator's MEASURE_PAUSE re-arms
+        the full backstop on its own.
         """
 
         hold = await asyncio.to_thread(read_measurement_hold)
@@ -190,11 +166,8 @@ class MeasurementHold:
     def _log_adopt_skipped(reason: str, **detail: Any) -> None:
         """Name a startup that stayed listening, so fail-open is not silent.
 
-        ``fields=`` rather than keywords: ``detail`` is arbitrary
-        caller-supplied data (its keys vary per ``reason``), and could someday
-        include one that collides with a reserved ``log_event`` parameter
-        (``level``, ``exc_info``) — routing it through ``fields`` sidesteps
-        that regardless of what ``detail`` holds.
+        ``fields=`` rather than keywords: a key in ``detail`` could collide with a
+        reserved ``log_event`` parameter (``level``, ``exc_info``).
         """
 
         log_event(
@@ -208,7 +181,7 @@ class MeasurementHold:
         *,
         autoclear_sec: float = MEASUREMENT_AUTOCLEAR_SEC,
     ) -> dict[str, object]:
-        """Open/renew a pause; the reply carries ``drained`` unless refused."""
+        """The reply carries ``drained`` unless refused."""
 
         result, drained = await self._pause_detailed(autoclear_sec)
         response: dict[str, object] = {"result": result}
@@ -221,9 +194,8 @@ class MeasurementHold:
     ) -> tuple[str, bool | None]:
         """Open or renew a measurement window and drain in-flight output.
 
-        Refuses with `BUSY` while a voice session is active — yanking it would
-        orphan the user's turn. The coordinator
-        (jasper.measurement_window.window) checks STATUS first.
+        Refuses with `BUSY` while a voice session is active: yanking it would
+        orphan the user's turn.
 
         Ordering is load-bearing (issue #1898): admission closes first, then
         the measurement event is set and the MEASUREMENT_AUTOCLEAR_SEC safety
@@ -233,14 +205,13 @@ class MeasurementHold:
         drain defers to audio that already owned the gate and never cancels
         it, so no wake-blocking cue is cut short; audio outliving the timeout
         is refused at the emission seam instead (issue #1913,
-        ``AssistantOutputGate.admission_refusal``).
+        ``AssistantOutput.admission_refusal``).
 
-        Idempotent: the drain runs only on the opening transition, so the
-        coordinator's lease renewals stay latency-free.
+        The drain runs only on the opening transition, so the coordinator's lease
+        renewals stay latency-free.
 
-        Returns ("ok", True) when the window is open and output drained;
-        ("ok", False) when the pause is armed but prior output did not drain
-        within the bound (the caller still owns RESUME); ("BUSY", None) when
+        Returns ("ok", drained); not drained means prior output outlived the bound
+        with the pause armed, and the caller still owns RESUME. ("BUSY", None) when
         refused.
         """
         started = measurement_monotonic()
@@ -298,9 +269,8 @@ class MeasurementHold:
                     # crash-backstop gap; generation + slot make the old task
                     # stale immediately.
                     previous = self._safety_task
-                    # A renewal always re-arms the full backstop: the caller's
-                    # autoclear_sec (e.g. an adopted lease's clip) applies only to
-                    # the opening transition above, never to a renewal.
+                    # A renewal always re-arms the full backstop: an adopted
+                    # lease's clip applies only to the opening transition above.
                     self._arm_safety_locked(MEASUREMENT_AUTOCLEAR_SEC)
                     deferred_cancel |= (
                         await self._cancel_safety_locked(
@@ -381,7 +351,7 @@ class MeasurementHold:
         deadline_monotonic: float,
         phase: str,
     ) -> None:
-        """Await one cancellation-aware setup step inside the shared budget."""
+        """One cancellation-aware setup step inside the shared budget."""
 
         remaining = deadline_monotonic - measurement_monotonic()
         if remaining <= 0.0:
@@ -402,7 +372,7 @@ class MeasurementHold:
     def _arm_safety_locked(
         self, autoclear_sec: float = MEASUREMENT_AUTOCLEAR_SEC,
     ) -> None:
-        """Install one generation-bound crash backstop without awaiting."""
+        """Installs one generation-bound crash backstop, without awaiting."""
 
         self._lease_generation += 1
         generation = self._lease_generation
@@ -445,9 +415,9 @@ class MeasurementHold:
     ) -> bool:
         """Cancel and boundedly join the installed backstop.
 
-        Returns whether the calling transition's own cancellation was deferred
-        while it held cleanup ownership; the caller propagates it only once
-        measurement state is safe.
+        True when the calling transition's own cancellation was deferred while it
+        held cleanup ownership; the caller propagates it only once measurement
+        state is safe.
         """
 
         if previous is None:
@@ -528,17 +498,11 @@ class MeasurementHold:
                 deadline_monotonic=deadline_monotonic,
                 resume_meter=resume_meter,
             )
-        except BaseException as error:  # noqa: BLE001 - one cleanup boundary
-            # The setup exception stays authoritative. Local restore runs
-            # before either remote observer, so a broken best-effort cleanup
-            # cannot keep household output admission closed.
-            log_event(
-                logger,
-                "measurement.rollback_failed",
-                exc_type=type(error).__name__,
-                err=str(error),
-                level=logging.ERROR,
-            )
+        except BaseException:  # noqa: BLE001 - one cleanup boundary
+            # Logged by _restore_owned. The setup exception stays authoritative.
+            # Local restore runs before either remote observer, so a broken cleanup
+            # there cannot keep household output admission closed.
+            pass
         return deferred_cancel
 
     async def _restore_owned(
@@ -550,39 +514,34 @@ class MeasurementHold:
     ) -> bool:
         """Finish restore despite repeated cancellation; report it afterward."""
 
-        restore = asyncio.create_task(
-            self._restore_state(
-                trigger=trigger,
-                deadline_monotonic=deadline_monotonic,
-                resume_meter=resume_meter,
-            ),
-            name=f"measurement-restore-{trigger}",
-        )
-        deferred_cancel = False
-        current = asyncio.current_task()
-        while not restore.done():
+        async def restore() -> None:
             try:
-                await asyncio.wait({restore})
-            except asyncio.CancelledError:
-                if current is None or current.cancelling() == 0:
-                    break
-                deferred_cancel = True
-                current.uncancel()
-        if restore.cancelled():
-            raise asyncio.CancelledError
-        error = restore.exception()
-        if error is not None:
-            if deferred_cancel:
-                raise asyncio.CancelledError from None
-            raise error
-        return deferred_cancel
+                await self._restore_state(
+                    trigger=trigger,
+                    deadline_monotonic=deadline_monotonic,
+                    resume_meter=resume_meter,
+                )
+            except BaseException as error:  # noqa: BLE001 - a cancelled caller never sees it
+                log_event(
+                    logger,
+                    "measurement.rollback_failed",
+                    trigger=trigger,
+                    exc_type=type(error).__name__,
+                    err=str(error),
+                    level=logging.ERROR,
+                )
+                raise
+
+        try:
+            await await_cleanup_owned(
+                restore(), task_name=f"measurement-restore-{trigger}",
+            )
+        except asyncio.CancelledError:
+            return True
+        return False
 
     async def resume(self) -> str:
-        """Close a measurement window.
-
-        Idempotent — calling twice, or before any PAUSE, is harmless. Always
-        returns "ok".
-        """
+        """Idempotent: calling twice, or before any PAUSE, is harmless."""
         async with self._transition_lock:
             previous = self._safety_task
             self._lease_generation += 1
@@ -621,8 +580,8 @@ class MeasurementHold:
 
         if deadline_monotonic is not None:
             # The final quarter-second is rollback reserve. Clear the volume
-            # guard before best-effort meter recovery so availability does not
-            # depend on a poisoned outputd socket.
+            # guard before best-effort meter recovery, so availability does not
+            # depend on a poisoned TTS socket.
             await self._restore_step_before_deadline(
                 volume.note_measurement_active(False),
                 deadline_monotonic=deadline_monotonic,

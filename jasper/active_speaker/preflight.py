@@ -44,8 +44,8 @@ if TYPE_CHECKING:
 LIVE_ADMISSION = (
     "wired_capture.require_wired_mic",
     "session_volume_plan.live_measurement_session",
-    "crossover_v2.session.TuningSession.open",
-    "crossover_v2.session.TuningSession._proven_level",
+    "crossover_v2.door.level_window",
+    "crossover_v2.volume_claim.MeasurementVolumeClaim.prove",
 )
 
 

@@ -2,12 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""OpenAI Realtime API adapter for jasper-voice: the wire half of ``LiveConnection``.
+"""OpenAI Realtime API adapter for jasper-voice.
 
-Realtime ``audio/pcm`` is 24 kHz only, so 16 kHz mic audio is upsampled in
-``send_audio``; the rest of the daemon stays 16 kHz. Manual VAD: the client
-commits each turn (``turn_detection`` is ``null``). Sessions have a 60-minute
-cap and no resumption; the supervisor reconnects as for any drop.
+Manual VAD: the client commits each turn. Sessions have a 60-minute cap and
+no resumption.
 """
 from __future__ import annotations
 
@@ -49,31 +47,28 @@ logger = logging.getLogger(__name__)
 
 # Bound a provider that opens the socket but never accepts session.update.
 SESSION_SETUP_TIMEOUT_SEC = 15.0
+# OpenAI closes a session at 60 min. The watchdog reconnects this long before.
+SESSION_MAX_SEC = 3600.0
+PROACTIVE_BUFFER_SEC = 300.0
 
-# Default reasoning effort for ``gpt-realtime-2``. Smart-speaker queries
-# are short and concrete; we don't need ``medium`` / ``high`` reasoning
-# (which trade ~1+ extra second of TTFA for marginally smarter answers
-# the user won't notice). ``low`` is the SDK default; ``minimal`` is
-# ~1.1 s TTFA at the cost of less coherent multi-step answers. Override
-# via ``JASPER_OPENAI_REASONING_EFFORT`` if needed.
+# ``low`` is the SDK default. ``medium`` / ``high`` trade ~1+ extra second of
+# TTFA for marginally smarter answers; ``minimal`` is ~1.1 s TTFA with less
+# coherent multi-step answers.
 DEFAULT_REASONING_EFFORT = "low"
 
-# The host's intent -> the OpenAI wire value this adapter sends. None (no
-# provider denoising) omits the block; voice.input_policy owns the spellings.
+# None (no provider denoising) omits the block; voice.input_policy owns the
+# host spellings.
 _NOISE_REDUCTION_WIRE_VALUES = {
     NOISE_REDUCTION_NEAR: "near_field",
     NOISE_REDUCTION_FAR: "far_field",
 }
 
 # Inbound event types that prove the turn is making progress, so they
-# advance the pre-response idle anchor: the whole `response.*` namespace
-# (created, in_progress, output items, audio and text deltas, done), the
-# input transcription completing or streaming, and the commit
-# acknowledgement. Excluded on purpose — `error`, `session.*`,
-# `rate_limits.updated`, `conversation.item.created/.deleted/.truncated`
-# (client-echoed acks of events we sent, e.g. the barge-in truncate) and
-# `conversation.item.input_audio_transcription.failed` prove only that
-# the socket is open. See #4532.
+# advance the pre-response idle anchor. Excluded on purpose: `error`,
+# `session.*`, `rate_limits.updated`,
+# `conversation.item.created/.deleted/.truncated` (acks of events we sent) and
+# `conversation.item.input_audio_transcription.failed` prove only that the
+# socket is open. See #4532.
 _PROGRESS_EVENT_PREFIXES = ("response.",)
 _PROGRESS_EVENT_TYPES = frozenset((
     "input_audio_buffer.committed",
@@ -98,16 +93,8 @@ def _noise_reduction_wire_value(intent: str | None) -> str:
     return _NOISE_REDUCTION_WIRE_VALUES[intent]
 
 
-# ---------- Per-turn adapter ------------------------------------------------
-
-
 class OpenAIRealtimeTurn(BaseLiveTurn):
-    """A single turn against an open ``OpenAIRealtimeConnection``.
-
-    Adds the mic upsampler and its barge-in wire state to
-    ``BaseLiveTurn``. The connection's receive loop routes incoming
-    server events here while a turn is active.
-    """
+    """A single turn against an open ``OpenAIRealtimeConnection``."""
 
     # Reported per response.done; usage.Pricing prices each bucket.
     usage_detail_buckets = {
@@ -118,12 +105,9 @@ class OpenAIRealtimeTurn(BaseLiveTurn):
     def __init__(self, conn: "OpenAIRealtimeConnection", started_at: float) -> None:
         super().__init__(conn, started_at)
         self._conn: OpenAIRealtimeConnection = conn
-        # Chunk-size distribution per turn; reported by `_release_fields`.
         self._chunk_bytes_total: int = 0
         self._chunk_bytes_max: int = 0
         self._first_chunk_bytes: int = 0
-        # Whether `commit()` + `response.create()` has been sent; makes
-        # `end_input` idempotent.
         self._committed = False
         self._response_id: str | None = None
         self._response_item_ids: set[str] = set()
@@ -133,8 +117,6 @@ class OpenAIRealtimeTurn(BaseLiveTurn):
 
     async def send_audio(self, pcm_16khz_int16: bytes) -> None:
         if self._released or self._turn_lost or self._committed:
-            # After commit, the buffer is closed for input — further
-            # frames belong to a turn that doesn't exist yet.
             return
         try:
             if await self._conn._send_audio_chunk(self, pcm_16khz_int16):
@@ -157,10 +139,7 @@ class OpenAIRealtimeTurn(BaseLiveTurn):
             self._on_send_failed(e, operation="text_context")
 
     async def end_input(self) -> None:
-        """Commit the user audio buffer and trigger a response.
-
-        The server stops listening for more user audio and starts
-        generating. Idempotent."""
+        """Commit the user audio buffer and trigger a response. Idempotent."""
         if self._committed or self._released or self._turn_lost:
             return
         self._committed = True
@@ -181,8 +160,8 @@ class OpenAIRealtimeTurn(BaseLiveTurn):
         await self._conn._on_turn_released(self)
 
     def _release_fields(self) -> dict[str, Any]:
-        """Chunk-size distribution, so front-loaded vs uniform delivery is
-        visible post hoc. 24 kHz mono pcm16 = 48 bytes/ms."""
+        """Shows front-loaded vs uniform delivery. 24 kHz mono pcm16 =
+        48 bytes/ms."""
         return {
             "audio_bytes": self._chunk_bytes_total,
             "first_chunk_bytes": self._first_chunk_bytes,
@@ -196,11 +175,8 @@ class OpenAIRealtimeTurn(BaseLiveTurn):
             return None
         return TurnCapture(user_text=user, assistant_text=assistant)
 
-    # ---- Interruptible (OpenAI reference pack) ----
-    # `response.cancel` then `conversation.item.truncate`, in that order,
-    # from the flush's playout-ledger accounting. See ADR-0115 and
-    # ``session.Interruptible``. Grok inherits this pack via
-    # ``GrokRealtimeConnection``.
+    # `response.cancel` then `conversation.item.truncate`, in that order. See
+    # ADR-0115.
 
     async def cancel_response(self, reason: str) -> None:
         if self._released or self._turn_lost or not self._committed or self._cancel_requested:
@@ -247,8 +223,6 @@ class OpenAIRealtimeTurn(BaseLiveTurn):
                 level=logging.WARNING,
             )
 
-    # ---- Internal — called by the connection's receive loop ----
-
     async def _on_audio_delta(self, b64_audio: str, item_id: str | None = None) -> None:
         try:
             data = base64.b64decode(b64_audio)
@@ -269,8 +243,8 @@ class OpenAIRealtimeTurn(BaseLiveTurn):
             self._first_chunk_bytes = chunk_bytes
         self._note_audio_chunk(_time.monotonic())
         if item_id:
-            # 24 kHz mono pcm16 = 48 bytes/ms. Accumulate per item so a later
-            # truncate can clamp to this item's received duration.
+            # 24 kHz mono pcm16 = 48 bytes/ms, so a later truncate can clamp to
+            # this item's received duration.
             self._received_ms_by_item[item_id] = (
                 self._received_ms_by_item.get(item_id, 0.0) + chunk_bytes / 48.0
             )
@@ -280,11 +254,8 @@ class OpenAIRealtimeTurn(BaseLiveTurn):
         ))
 
     def _record_usage(self, usage: dict | None) -> None:
-        """Add one ``response.done`` usage payload to the turn's counts.
-
-        Called by ``_handle_response_done`` for every response.done —
-        intermediate tool-call rounds and the final response alike.
-        """
+        """Every response.done counts: intermediate tool-call rounds and the
+        final response alike."""
         if not usage:
             return
         self.add_usage(
@@ -355,22 +326,13 @@ class OpenAIRealtimeTurn(BaseLiveTurn):
         self.set_transcript(user=_merge_transcript_completion(self.user_transcript(), text))
 
 
-# ---------- Long-lived connection ------------------------------------------
-
-
 class OpenAIRealtimeConnection(BaseLiveConnection):
-    """Long-lived OpenAI Realtime connection.
-
-    One instance per daemon. Holds the SDK client, the active WebSocket
-    session, and the wire half of the lifecycle ``BaseLiveConnection``
-    drives.
-    """
+    """Long-lived OpenAI Realtime connection."""
 
     PROVIDER_NAME = "openai"
     _logger = logger
     _turn_class = OpenAIRealtimeTurn
-    # The watchdog below pre-empts a server cap rather than rotating on
-    # our own schedule, so its reconnect backs off from attempt 1.
+    # It pre-empts a server cap, so its reconnect backs off from attempt 1.
     _watchdog_is_planned = False
 
     @classmethod
@@ -384,8 +346,8 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
             reasoning_effort=cfg.openai_reasoning_effort,
             noise_reduction=speech_policy.noise_reduction,
             context_reset_sec=float(cfg.openai_context_reset_sec),
-            session_max_sec=float(cfg.openai_session_max_sec),
-            proactive_buffer_sec=float(cfg.openai_proactive_buffer_sec),
+            session_max_sec=SESSION_MAX_SEC,
+            proactive_buffer_sec=PROACTIVE_BUFFER_SEC,
         )
 
     def __init__(
@@ -396,28 +358,18 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
         context_reset_sec: float = 0.0,
         reasoning_effort: str = DEFAULT_REASONING_EFFORT,
         noise_reduction: str | None = None,
-        # Proactive pre-cap reconnect — see `_watchdog_delay_sec`.
-        # Both default to 0 (disabled) so tests and bare-construction don't
-        # spawn surprise tasks. Production wires production values from
-        # Config (3600 / 300 → fires at 55 min uptime). Cap and buffer
-        # are independent so OpenAI raising the cap to e.g. 7200 s only
-        # requires changing the cap value; buffer (intent: "5 min before
-        # whatever the cap is") stays correct.
+        # Both 0 (disabled), so bare construction spawns no surprise task.
         session_max_sec: float = 0.0,
         proactive_buffer_sec: float = 0.0,
-        # Test seam: replace the SDK's connect call. The factory must be
-        # callable as ``factory(model: str)`` and return an async context
-        # manager whose ``__aenter__`` yields a connection-like object
-        # exposing ``.send(event_dict) / .__aiter__() / .close()``.
+        # Test seam: ``factory(model: str)`` returns an async context manager
+        # that yields an object with ``.send(event_dict) / .__aiter__() /
+        # .close()``.
         connect_factory=None,
-        # Test seam: monotonic clock source, read by the reconnect
-        # nudge gate. Defaults to ``time.monotonic``.
+        # Test seam: the reconnect nudge gate's clock.
         clock=None,
-        # Test seam: sleep function. Defaults to ``asyncio.sleep``;
-        # tests inject a no-op so backoff doesn't burn wall-time.
+        # Test seam: a no-op keeps backoff from burning wall-time.
         sleep=None,
-        # Subclass override: ``GrokRealtimeConnection`` flips the base URL
-        # without touching the rest of the wiring.
+        # xAI's endpoint, for ``GrokRealtimeConnection``.
         base_url: str | None = None,
     ) -> None:
         super().__init__(
@@ -436,7 +388,6 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
         self._base_url = base_url
         self._client: AsyncOpenAI | None = None
 
-        # SDK connection + context manager (cleared during reconnect).
         self._session = None
         self._session_cm = None
         self._send_lock = asyncio.Lock()
@@ -445,10 +396,6 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
         # Release reopens unresolved requests instead of rebinding their acks.
         self._pending_commit: OpenAIRealtimeTurn | None = None
         self._pending_response: OpenAIRealtimeTurn | None = None
-
-    # ------------------------------------------------------------------
-    # Internal — turn-side helpers
-    # ------------------------------------------------------------------
 
     async def _send_event(self, event: dict, *, turn: OpenAIRealtimeTurn | None = None) -> bool:
         async with self._send_lock:
@@ -525,26 +472,10 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
                         request_planned_reopen(self)
         await super()._on_turn_released(turn)
 
-    # ------------------------------------------------------------------
-    # Internal — connection lifecycle
-    # ------------------------------------------------------------------
-
     def _build_session_payload(self) -> dict:
-        """Build the ``session.update`` payload sent immediately after
-        the WebSocket handshake completes.
-
-        Manual VAD: ``turn_detection`` is JSON ``null`` (Python None).
-        Tools come from the tool registry's OpenAI-shape serializer —
-        provider-locked tools are filtered out at this stage so they
-        never reach the model.
-
-        Schema is verified against
-        ``openai.types.realtime.realtime_session_create_request_param.
-        RealtimeSessionCreateRequestParam`` in the SDK source. The
-        notable surprises (vs. the generic 'Realtime' docs around the
-        web): voice lives at ``audio.output.voice`` not at the session
-        top level, and ``temperature`` was removed from this schema in
-        Realtime 2 — the model has its own defaults."""
+        """The ``session.update`` payload, verified against
+        ``openai.types.realtime.realtime_session_create_request_param`` in the
+        SDK source. Unlike the general docs, ``temperature`` is not in it."""
         instruction = (
             self._system_instruction_provider()
             if self._system_instruction_provider is not None
@@ -556,31 +487,16 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
             else []
         )
         input_audio: dict = {
-            # 24 kHz is the only PCM rate OpenAI accepts on
-            # ``audio/pcm``; we upsample from 16 kHz inside the
-            # turn. ``turn_detection: None`` puts us in manual
-            # VAD mode — the daemon owns commit() and
-            # response.create().
+            # The daemon owns commit() and response.create().
             "format": {
                 "type": "audio/pcm",
                 "rate": OPENAI_AUDIO_RATE_HZ,
             },
             "turn_detection": None,
-            # Input transcription for diagnostics — emits one
-            # ``conversation.item.input_audio_transcription.
-            # completed`` event per user utterance so we can
-            # see what STT actually heard, separate from the
-            # model's tool choice, when debugging misrouted
-            # commands. The model's decisions still come from
-            # the raw audio, not this transcript — STT here is
-            # observability, not the input path.
-            #
-            # gpt-4o-mini-transcribe: OpenAI's recommended
-            # successor to whisper-1 (~$0.003/min audio, less
-            # than whisper-1's $0.006, and more accurate per
-            # their docs). ``language: "en"`` is a hint that
-            # improves accuracy on the speech-through-music
-            # case our AEC chain has to navigate.
+            # For conversation history and for debugging misrouted commands;
+            # the model decides from the raw audio, not from this transcript.
+            # ``language`` is a hint that improves accuracy on speech through
+            # music.
             "transcription": {
                 "model": "gpt-4o-mini-transcribe",
                 "language": "en",
@@ -597,14 +513,9 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
             "audio": {
                 "input": input_audio,
                 "output": {
-                    # Voice belongs HERE in Realtime 2 — at session
-                    # top-level it errors with `Unknown parameter:
-                    # 'session.voice'` and the entire session.update
-                    # gets rejected (cascading into "no tools, no
-                    # config, model auto-responds with defaults").
-                    # The OpenAI Voice union: alloy / ash / ballad /
-                    # coral / echo / sage / shimmer / verse / marin /
-                    # cedar, plus a custom-VoiceID escape hatch.
+                    # At session top level it errors with `Unknown parameter:
+                    # 'session.voice'` and the entire session.update is
+                    # rejected.
                     "voice": self._voice,
                     "format": {
                         "type": "audio/pcm",
@@ -614,13 +525,9 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
             },
             "tools": tools,
             "tool_choice": "auto",
-            # `truncation: "auto"` lets the server prune old conversation
-            # items as context fills, preserving the prompt-cache prefix.
-            # Required for long-lived smart-speaker sessions: complements
-            # (does not replace) the opt-in idle context reset by handling
-            # the steady-state context bloat the reset doesn't address.
-            # When `context_reset_sec` is 0 (default), this is the only
-            # context-management strategy in play.
+            # Lets the server prune old conversation items as context fills,
+            # preserving the prompt-cache prefix. When `context_reset_sec` is 0
+            # (default), nothing else limits the context.
             "truncation": "auto",
         }
         # Older models do not accept the field, and their dated names
@@ -630,9 +537,8 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
         return session
 
     def _resolve_connect_call(self):
-        """Return a callable ``(model: str) -> AsyncContextManager[conn]``
-        that opens a Realtime WebSocket. Built lazily so test paths
-        without the openai package installed don't fail at construction."""
+        """``(model: str) -> AsyncContextManager[conn]``. Built lazily, so
+        test paths without the openai package can construct."""
         if self._connect_factory is not None:
             return self._connect_factory
         if self._client is None:
@@ -698,8 +604,6 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
         self._session = self._session_cm = None
         self._connected_event.clear()
         self._pending_commit = self._pending_response = None
-        # Cancel the proactive watchdog first — its only job is to fire on
-        # a CONNECTED session, and we're about to leave that state.
         await self._cancel_task(self._proactive_watchdog_task)
         self._proactive_watchdog_task = None
         self._deferred_reconnect.clear()
@@ -707,28 +611,20 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
         self._receive_task = None
         await self._close_with_timeout(conn)
         await self._close_cm_with_timeout(cm)
-        # Close any in-flight billable-activity interval (time-billed
-        # providers). Idle WebSocket lifetime is not counted.
         self._mark_billable_activity_ended()
         self._log_teardown(_time.monotonic() - t0)
 
     def _watchdog_delay_sec(self) -> float:
         """How long into a session to pre-empt OpenAI's hard cap.
 
-        The cap is 60 min, with no resumption and no pre-cap warning
-        event (per the realtime-conversations docs). When it fires the
-        server sends a 1001 close and the supervisor reconnects
-        reactively, costing the user a ~3 s `cant_connect` cue; firing a
-        buffer ahead of it, in an idle window, means the next wake hits a
-        fresh connection instead. Disabled when either knob is 0."""
+        The server gives no pre-cap warning event. It sends a 1001 close, and
+        the reactive reconnect costs the user a ~3 s `cant_connect` cue."""
         if self._session_max_sec <= 0 or self._proactive_buffer_sec <= 0:
             return 0.0
         delay = self._session_max_sec - self._proactive_buffer_sec
         if delay <= 0:
-            # Misconfiguration (buffer ≥ cap). Log loudly and skip — a
-            # zero/negative delay would fire immediately on every
-            # reconnect, which is a worse failure than just not doing
-            # the proactive reconnect at all.
+            # Buffer ≥ cap. A zero or negative delay would fire at once on
+            # every reconnect, which is worse than no pre-emptive reconnect.
             log_event(
                 self._logger, "provider.watchdog_disabled", provider=self.PROVIDER_NAME,
                 session_max_sec=round(self._session_max_sec), proactive_buffer_sec=round(self._proactive_buffer_sec),
@@ -738,8 +634,9 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
         return delay
 
     async def _receive_loop(self, events, conn) -> None:
-        """The websockets library treats close codes 1000/1001 as end-of-stream and ends async for without raising.
-        Both the exception path and the clean-exit path must wake the supervisor, or later wakes silently fail in send_audio on a dead session."""
+        """websockets treats close codes 1000/1001 as end-of-stream and ends `async
+        for` without raising. Both exit paths must wake the supervisor, or later
+        wakes silently fail in send_audio on a dead session."""
         try:
             async for event in events:
                 if self._session is not conn:
@@ -845,7 +742,7 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
         status = _event_field(response, "status")
         if status == "in_progress":
             return
-        # Retire before a tool await so duplicate completion cannot dispatch twice.
+        # Before a tool await, so a duplicate completion cannot dispatch twice.
         turn._response_id = None
         usage = _normalise_usage(_event_field(response, "usage"))
         turn._record_usage(usage)
@@ -870,13 +767,11 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
         turn._start_tool_calls(function_calls)
 
     def _extract_function_calls(self, response) -> list[ToolCall]:
-        """Parse the ``function_call`` items out of a Realtime response's
-        ``output[]``. Empty list if the response had no tool calls.
+        """The ``function_call`` items of a response's ``output[]``.
 
-        Items are dicts in tests and ``RealtimeConversationItemFunctionCall``
-        models in production; ``_event_field`` reads both. Realtime sends
-        arguments as a JSON string — anything that is not an object becomes
-        empty args, which `dispatch_tool` answers from the tool's signature."""
+        Realtime sends arguments as a JSON string; anything that is not an
+        object becomes empty args, which `dispatch_tool` answers from the
+        tool's signature."""
         calls = []
         for item in _event_field(response, "output") or ():
             if _event_field(item, "type") != "function_call":
@@ -898,12 +793,8 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
         return calls
 
 
-# ---------- Module-level event helpers --------------------------------------
-
-
 def _event_type(event) -> str | None:
-    """Return the event ``type`` field whether the event is a dict or a
-    Pydantic model from the openai SDK."""
+    """Events are Pydantic models in production and dicts in tests."""
     t = getattr(event, "type", None)
     if t is None and isinstance(event, dict):
         t = event.get("type")
@@ -911,9 +802,7 @@ def _event_type(event) -> str | None:
 
 
 def _event_field(event, name: str):
-    """Return ``event.<name>`` whether ``event`` is a Pydantic model or a
-    dict. Pydantic models from the openai SDK expose top-level event
-    fields as attributes; dict events store them as keys."""
+    """Events are Pydantic models in production and dicts in tests."""
     if isinstance(event, dict):
         return event.get(name)
     return getattr(event, name, None)
@@ -932,17 +821,15 @@ def log_server_error(
 
 
 def _normalise_usage(usage_obj) -> dict | None:
-    """Convert a usage object (RealtimeResponseUsage Pydantic model
-    in production, dict in tests) into a flat ``{input_tokens, ...}``
-    dict so downstream code doesn't have to care about the shape."""
+    """A flat ``{input_tokens, ...}`` dict: the usage object is a Pydantic
+    model in production and a dict in tests."""
     if usage_obj is None:
         return None
     if isinstance(usage_obj, dict):
         return usage_obj
     if hasattr(usage_obj, "model_dump"):
         return usage_obj.model_dump()
-    # Last-resort: scrape attributes by name. Keeps the token counter
-    # working if a future SDK release changes its model representation.
+    # Keeps the token counter working if an SDK release changes its model.
     return {
         "input_tokens": getattr(usage_obj, "input_tokens", None),
         "output_tokens": getattr(usage_obj, "output_tokens", None),
@@ -953,8 +840,8 @@ def _merge_transcript_completion(current: str, text: str) -> str:
     """Merge one completed user transcript into the turn aggregate.
 
     Grok can emit progressive ``input_audio_transcription.completed`` strings
-    for one user item. Treat prefix-shaped completions as refinements instead
-    of appending them into ``/chat`` as repeated commands.
+    for one user item, so a prefix-shaped completion is a refinement, not a
+    repeated command.
     """
     current = current.strip()
     text = text.strip()

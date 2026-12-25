@@ -180,7 +180,7 @@ any other microphone also works, with no echo cancel ([ADR-0458](adr/0458-there-
 2. On the same page, start the alignment. It plays audible sweeps for about
    two minutes: keep the room quiet and nothing else playing. From a shell:
    `sudo /opt/jasper/.venv/bin/jasper-aec-commission`.
-3. Check `http://jts.local/assistant/wake/detection.json`. When it worked:
+3. Check `http://jts.local/aec`. When it worked:
    `firmware_update.state` is `current`, `commission.state` is `passed`, and
    `audio_profile.active` is `xvf_chip_aec`. A microphone with no echo cancel
    shows `audio_profile.active` as `direct_mic`.

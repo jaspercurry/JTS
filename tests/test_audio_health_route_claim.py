@@ -38,17 +38,13 @@ def _armed_active_outputd_env(**overrides: str) -> dict[str, str]:
     """``outputd.env`` for a box armed on the ACTIVE ring — the jts3 shape."""
     from jasper.fanin.coupling import (
         DEFAULT_OUTPUTD_ACTIVE_RING_PATH,
-        OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
         OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR,
         OUTPUTD_RING_PATH_ENV_VAR,
     )
-    from jasper.route.ring_wire import resolve_ring_wire
 
     env = {
         OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR: "1",
-        OUTPUTD_CONTENT_BRIDGE_ENV_VAR: "shm_ring",
         OUTPUTD_RING_PATH_ENV_VAR: DEFAULT_OUTPUTD_ACTIVE_RING_PATH,
-        "JASPER_OUTPUTD_CONTENT_FORMAT": resolve_ring_wire().sample_format,
     }
     env.update(overrides)
     return env

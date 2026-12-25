@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
-from jasper.control.audio_health import compose_audio_health
+from typing import Any
+
+from jasper.control import audio_health
 from jasper.local_sources.music_sources import MUSIC_SOURCE_SPECS
 from jasper.output.classify import OutputHardwareState
 from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
@@ -15,7 +17,7 @@ from jasper.output.topology_store import OutputTopologySnapshot
 # #2285 P2 (A6) retired the snd-aloop ACTIVE lane's outputd capture PAIRING
 # along with the endpoint, so this shape no longer reports a capture MISMATCH —
 # there is no registered capture to mismatch against. The unpaired-device arm of
-# `transport_coherence_report` reports it instead. Same box, same verdict
+# `transport_coherence_errors` reports it instead. Same box, same verdict
 # (parked), different sentence.
 # The retired snd-aloop ACTIVE lane. A graph still naming it is a post-DSP
 # route with no reader, whatever sentence the report wraps it in.
@@ -36,6 +38,26 @@ _RING = {
     "full_waits_per_sec": 0.0,
     "drops_per_sec": 0.0,
 }
+
+
+def compose_audio_health(
+    *,
+    airplay: dict,
+    outputd: dict | None,
+    route: dict,
+    mux_status: dict | None = None,
+    output_hardware: OutputHardwareState | None = None,
+    output_topology_snapshot: OutputTopologySnapshot | None = None,
+    **rest: Any,
+) -> dict[str, Any]:
+    """The sampler's classify-then-compose pair, from raw observations."""
+    return audio_health.compose_audio_health(
+        prelude=audio_health.health_prelude(
+            airplay, outputd, mux_status, route,
+            output_hardware, output_topology_snapshot,
+        ),
+        airplay=airplay, outputd=outputd, route=route, **rest,
+    )
 
 
 def _mux(selected: str | None = None) -> dict:
@@ -61,8 +83,6 @@ def _airplay(
         "last_sample_at": 1000.0,
         "warmup_active": warmup,
         "suppressed_reason": "warmup" if warmup else None,
-        "status": "ok",
-        "reason": "clean",
         "current": {
             "fanin": {
                 "available": True,
@@ -101,7 +121,7 @@ def _airplay(
                     "ring": {**_RING, **(ring or {})},
                 },
             },
-            "mpris": {"playing": selected == "airplay"},
+            "playing": selected == "airplay",
             "camilla": {
                 "capture_rate": 48000,
                 "buffer_level": 32,
@@ -215,8 +235,10 @@ class _FakeAirPlay:
     def __init__(self, snapshots: list[dict]) -> None:
         self._snapshots = snapshots
         self._index = -1
+        self.playing: list[bool | None] = []
 
-    def sample_once(self) -> None:
+    def sample_once(self, playing: bool | None) -> None:
+        self.playing.append(playing)
         self._index = min(self._index + 1, len(self._snapshots) - 1)
 
     def snapshot(self) -> dict:

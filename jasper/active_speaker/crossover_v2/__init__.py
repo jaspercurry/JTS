@@ -17,11 +17,9 @@ from __future__ import annotations
 from .contracts import (
     CandidateAcousticContext,
     CrossoverV2ContractError,
-    ResponseCurve,
 )
 
 __all__ = [
     "CandidateAcousticContext",
     "CrossoverV2ContractError",
-    "ResponseCurve",
 ]

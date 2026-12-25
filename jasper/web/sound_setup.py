@@ -662,16 +662,8 @@ def make_server(
                 "JASPER_SOUND_PROFILE_PATH",
                 PROFILE_PATH,
             ),
-            library_path=library_path
-            or os.environ.get(
-                "JASPER_SOUND_PROFILE_LIBRARY_PATH",
-                PROFILE_LIBRARY_PATH,
-            ),
-            config_dir=config_dir
-            or os.environ.get(
-                "JASPER_SOUND_CONFIG_DIR",
-                DEFAULT_CONFIG_DIR,
-            ),
+            library_path=library_path or PROFILE_LIBRARY_PATH,
+            config_dir=config_dir or DEFAULT_CONFIG_DIR,
             idle_hold=idle_hold,
         ),
     )

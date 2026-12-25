@@ -16,9 +16,7 @@ detect_card() {
 }
 
 select_audio_hardware_roles() {
-    # Hardware roles are intentionally separate. The reconciler owns
-    # detection so install, boot, and udev-triggered changes share one
-    # policy surface.
+    # One owner of detection for install, boot and udev.
     eval "$(bash "${REPO_DIR}/deploy/bin/jasper-audio-hardware-reconcile" --print-env)"
     if [[ "${APPLE_DONGLE_PRESENT}" == "1" ]]; then
         echo "  Apple dongle: CARD=${DONGLE_CARD}"
@@ -31,10 +29,9 @@ select_audio_hardware_roles() {
     export OUTPUT_DAC_CARD OUTPUT_DAC_ID OUTPUT_DAC_RECOGNIZED
 }
 
-# snd-aloop binds index/pcm_substreams/pcm_notify at module load, and on a
-# full-RAM box jasper-fanin holds the Loopback capture sides, so the unload is
-# EBUSY (#4027) and changed options wait for the next boot. The low-RAM
-# profiles park fanin first; there the reload succeeds, gated by #4218.
+# snd-aloop reads its options at load, and the running jasper-fanin holds it: the
+# unload is EBUSY (#4027) and changed options wait for the next boot. A 415 MB
+# board has fan-in parked here, so the reload works.
 install_snd_aloop_options() {
     local shipped="${REPO_DIR}/deploy/modprobe.d/snd-aloop.conf"
     local installed=/etc/modprobe.d/snd-aloop.conf
@@ -64,19 +61,14 @@ install_alsa() {
 
     select_audio_hardware_roles
 
-    # /etc/asound.conf provides the system-wide ALSA PCM definitions; its own
-    # header owns what they are and why (deploy/alsa/asoundrc.jasper).
-    # It MUST stay world-readable: renderers run as non-root users
-    # (shairport-sync, librespot, each as its own user) and cannot otherwise resolve the
-    # user-space PCM names it declares. The backup's grep guard keys on our
-    # own content; a symlink is ours (created below) and is never backed up.
+    # Our own content or our symlink is never backed up. Each file here must stay
+    # world-readable: the renderers are non-root users.
     if [[ -f /etc/asound.conf && ! -L /etc/asound.conf ]] \
             && ! grep -q "shairport_substream" /etc/asound.conf 2>/dev/null; then
         cp /etc/asound.conf "/etc/asound.conf.pre-jasper.$(date +%s)"
         echo "  Backed up pre-existing /etc/asound.conf (.pre-jasper.*)."
     fi
     install -d -m 0755 "${ENV_DIR}"
-    # o+rx so non-root renderers can read through the /etc/asound.conf symlink.
     install -d -m 0755 -o root -g root /var/lib/jasper-asound
     install_file_atomic -m 0644 \
         "${REPO_DIR}/deploy/alsa/asoundrc.jasper" \

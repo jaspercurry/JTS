@@ -10,7 +10,6 @@ import json
 import logging
 
 from jasper.control import audio_health_sampler
-from jasper.control.audio_health import compose_audio_health
 from jasper.control.audio_incidents import (
     INCIDENT_HISTORY_MAX_BYTES,
     ISSUE_RING_SIZE,
@@ -18,7 +17,7 @@ from jasper.control.audio_incidents import (
     IssueTracker,
     SessionRollup,
 )
-from tests.audio_health_fixtures import _airplay, _airplay_link, _mux, _outputd, _route
+from tests.audio_health_fixtures import compose_audio_health, _airplay, _airplay_link, _mux, _outputd, _route
 
 
 def test_session_rollup_is_observed_presentation_not_an_exact_boundary() -> None:
@@ -373,7 +372,7 @@ def test_corrupt_typed_fields_are_omitted_and_cannot_crash_presentation(tmp_path
     assert "count" not in issue
     assert issue["observed_seconds"] == 0.0
     assert "context" not in issue
-    assert "duration_seconds" not in health["current_incident"]
+    assert "duration_label" not in health["current_incident"]
 
 
 def test_incident_store_failures_log_stable_events_only_once(tmp_path, caplog) -> None:
@@ -522,7 +521,7 @@ def test_restart_does_not_split_incident_or_count_monitor_downtime(tmp_path) -> 
         sampled_at=10_000.0,
         mux_status=_mux("usbsink"),
     )
-    assert "duration_seconds" not in health["current_incident"]
+    assert "duration_label" not in health["current_incident"]
 
 
 class _RecordingStore:

@@ -120,7 +120,8 @@ def _position(takes: list[PairTake], row: Mapping[str, Any],
 
 def preview_rear_section(section: Mapping[str, Any], *, inputs: RoundInputs,
                          manifest: Mapping[str, Any]) -> dict[str, Any]:
-    takes = pair_takes(record for _, record in purpose_take_records(inputs.session_dir, purpose=PURPOSE_REAR))
+    takes = pair_takes(inputs.session_dir, (
+        record for _, record in purpose_take_records(inputs.session_dir, purpose=PURPOSE_REAR)))
     if not takes:
         raise EvidenceUnavailable(REAR_PREVIEW_NEEDS_PAIR_ROUND, {})
     validated = read_rear_calibration(section, sample_rate=takes[0].sample_rate_hz)

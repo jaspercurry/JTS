@@ -528,7 +528,6 @@ def _run_door(tmp_path, box, fakes, manifest, records=None):
     from jasper.audio_measurement.calibration import MicSensitivity
     from tests.engine_twin import tuning_session
 
-    fakes.graph.entry_scope_fingerprint = "entry"
     def build(door, allocate):
         return tuning_session(replace(fakes, graph=door.graph, volume=door.claim,
                                       records=manifest if records is None else records),
@@ -562,7 +561,7 @@ def _plan_host(monkeypatch, tmp_path, box, *, gate=None, signals=None, phase=Non
     monkeypatch.setattr(v2state, "persist_execution_result", lambda *a, **k: None)
     request = replace(request or _walk([0, 20]), level=LevelPolicy(level_db=-20))
     captures = tuple(PlanCapture(stop, MeasureSpec(kind="verify", graph_scope="candidate",
-        candidate_id=stop.candidate_id, positions=(stop.pose.azimuth_deg,), program_phase=phase))
+        candidate_id=stop.candidate_id, position_deg=stop.pose.azimuth_deg, program_phase=phase))
         for stop in request.stops) if phase else plan_run.prepare_plan_captures(request)
     runner = v2wired.build_v2_wired_run_and_consume(
         conductor, door=door,
@@ -835,7 +834,7 @@ async def test_check_exhaustion_before_timing_and_measure(monkeypatch, tmp_path,
 
     async def compose_and_play(**kwargs):
         programs.append(correction_run_host.compose_plan_program(
-            conductor, kwargs["spec"], kwargs["stimulus_dbfs"]))
+            conductor, kwargs["spec"], kwargs["spec"].level_dbfs))
         return await play(**kwargs)
 
     monkeypatch.setattr(fakes.play, "run", compose_and_play)
@@ -890,7 +889,7 @@ async def _run_short_tweeter(tmp_path, box, request):
     programs, play = [], fakes.play.run
 
     async def compose_and_play(**kwargs):
-        programs.append(correction_run_host.compose_plan_program(conductor, kwargs["spec"], kwargs["stimulus_dbfs"]))
+        programs.append(correction_run_host.compose_plan_program(conductor, kwargs["spec"], kwargs["spec"].level_dbfs))
         return await play(**kwargs)
 
     fakes.play.run = compose_and_play
@@ -1069,9 +1068,8 @@ async def test_executor_retains_summed_reference_before_measure(
                                          {role: np.ones_like for role in ("woofer", "tweeter")}, (1200, 5000))
     build_reference = Mock(return_value=reference)
     monkeypatch.setattr(summed_alignment, "session_reference", build_reference)
-    production = v2evidence.bind_production_analyze(resolve_calibration=None)
-    conductor._seams = replace(conductor._seams, analyze=production,
-        summed_alignment_reference=lambda b, p: summed_alignment.session_reference(Path("bundle"), b, p))
+    conductor.analyze = v2evidence.bind_production_analyze(resolve_calibration=None)
+    conductor._read_reference = lambda b, p: summed_alignment.session_reference(Path("bundle"), b, p)
     saved, analyses = [], []
 
     async def bank(record):
@@ -1124,7 +1122,7 @@ def test_executor_anchors_the_first_readable_summed_repeat(responses):
     for index, readable in enumerate(responses):
         analysis = _verify_analysis(program)
         analysis = analysis if readable else replace(analysis, summed_response=None)
-        conductor._seams = replace(conductor._seams, analyze=lambda *a, **kw: analysis)
+        conductor.analyze = lambda *a, **kw: analysis
         record = {"take_id": f"sum-{index}", "index": 1, "phase": "timing", "graph_scope": "timing",
                   "position_deg": 0, "vertical_deg": 0, "graph_fingerprint": "played", "program": program.to_dict()}
         enriched = records.enrich(None, record)

@@ -5,10 +5,9 @@
 """How a measured impulse decays, octave by octave: the Schroeder backward
 integral and the decay times ISO 3382-1 reads off it. See ADR-0357.
 
-Pure functions of an impulse, its sample rate and the sample its sound
-starts at. Each band's integral stops where its decay meets the noise, and
-the energy the decay would have carried past that point is added back, so
-a noise floor neither lengthens nor cuts a decay time (Lundeby, 1995).
+Each band's integral stops where its decay meets the noise, and the energy the
+decay would have carried past that point is added back, so a noise floor neither
+lengthens nor cuts a decay time (Lundeby, 1995).
 """
 
 from __future__ import annotations
@@ -39,8 +38,8 @@ FILTER_ENERGY_SHARE = 0.99
 
 @dataclass(frozen=True)
 class BandDecay:
-    """One octave band's decay: its figures in seconds, ``None`` where the
-    band's range above its noise cannot carry them."""
+    """Figures in seconds, ``None`` where the band's range above its noise cannot
+    carry them."""
 
     centre_hz: float
     #: The band's envelope peak over its noise floor, in dB.
@@ -70,7 +69,7 @@ def octave_band(samples: np.ndarray, sample_rate: int, edges_hz: tuple[float, fl
 
 
 def _slope_db_per_s(level_db: np.ndarray, sample_rate: int) -> tuple[float, float]:
-    """Least-squares line through ``level_db``: ``(slope dB/s, intercept dB)``."""
+    """``(slope dB/s, intercept dB)``."""
     t = np.arange(level_db.size) / sample_rate
     slope, intercept = np.polyfit(t, level_db, 1)
     return float(slope), float(intercept)

@@ -4,15 +4,10 @@
 
 """Provider-agnostic assistant loudness profiles.
 
-The live voice providers do not emit audio at the same perceived level.
-This module gives Python two small responsibilities:
-
-* maintain a persisted source-loudness profile per provider/model/voice;
-* measure the actual assistant PCM we send to outputd so profiles improve
-  from real live replies, not only from a synthetic test phrase.
-
-Final gain policy stays in the active TTS IPC owner. In the packaged
-topology that is jasper-fanin, so TTS/cues enter before CamillaDSP.
+The live voice providers do not emit audio at the same perceived level. This
+module keeps a persisted source-loudness profile per provider/model/voice and
+refines it from the assistant PCM of real replies. The final gain policy stays in
+the active TTS IPC owner (jasper-fanin in the packaged topology).
 """
 from __future__ import annotations
 
@@ -38,9 +33,8 @@ INPUT_RATE = 24_000
 MEASURE_RATE = 48_000
 FULL_SCALE = 32768.0
 FULL_SCALE_SQ = FULL_SCALE * FULL_SCALE
-# The exact i16 -> i32 spine-scale factor, 2^16 — the same power of two the Rust
-# `widen_i16_to_i32` shifts by. A wide (S32) buffer is divided by it before
-# measurement so the reported LUFS/peak describe the sound, not the container.
+# The exact i16 -> i32 spine-scale factor, 2^16, that the Rust `widen_i16_to_i32`
+# shifts by.
 SPINE_SCALE = 65536.0
 BS1770_OFFSET_DB = -0.691
 K_WEIGHTING_PRE_COEFFICIENTS = (
@@ -93,7 +87,7 @@ class AssistantLoudnessProfile:
 
 
 def active_voice_identity(cfg: Any) -> tuple[str, str, str]:
-    """Return the active provider/model/voice tuple from Config-like cfg."""
+    """(provider, model, voice)."""
     provider = getattr(cfg, "voice_provider", "")
     if provider_by_id(provider) is None:
         return provider, "", ""
@@ -183,9 +177,8 @@ def update_profile_from_measurement(
         if existing is not None:
             old_w = max(0.10, existing.confidence)
             new_w = max(0.10, confidence)
-            # Smooth loudness in the energy domain. This avoids one short
-            # phrase yanking the profile around while still letting actual
-            # live speech quickly overtake the synthetic seed.
+            # In the energy domain, so one short phrase cannot yank the profile
+            # around.
             old_e = 10.0 ** (existing.source_lufs / 10.0)
             new_e = 10.0 ** (measurement.source_lufs / 10.0)
             source_lufs = 10.0 * math.log10(
@@ -276,11 +269,8 @@ def ensure_seed_profile(
     max_attempts: int | None = None,
     retry_backoff_sec: float | None = None,
 ) -> AssistantLoudnessProfile | None:
-    """Best-effort silent calibration using the active provider's TTS API.
-
-    This seeds the profile before real replies have been observed. The
-    passive live-reply meter will refine it later.
-    """
+    """Silent calibration through the active provider's TTS API, before real
+    replies have been observed."""
     provider, model, voice = active_voice_identity(cfg)
     if not provider or not model or not voice:
         return None
@@ -321,13 +311,8 @@ def ensure_seed_profile(
 
 
 def measure_pcm_24k_mono(pcm: bytes, *, wide: bool = False) -> LoudnessMeasurement:
-    """Measure 24 kHz mono PCM. `wide=True` reads S32LE at the i32 spine scale.
-
-    Both widths are reduced to i16 SAMPLE UNITS before any measurement runs, so
-    a wide buffer and the narrow bake of the same sound report the same LUFS and
-    the same peak — the measurement describes the SOUND, not the container. The
-    reduction is a divide by the exact 2^16 the Rust `widen_i16_to_i32` shifts
-    by, kept in float so it costs no precision.
+    """`wide=True` reads S32LE at the i32 spine scale. Both widths are reduced to
+    i16 SAMPLE UNITS first, so the same sound reports the same LUFS and peak.
     """
     import numpy as np
 
@@ -355,10 +340,9 @@ def measure_pcm_24k_mono(pcm: bytes, *, wide: bool = False) -> LoudnessMeasureme
 
 
 def _k_weighted_stereo_energy(samples_48k: "Any") -> "Any":
-    """Both K-weighting sections as one overlap-save FFT filter.
-
-    A per-sample Python loop holds the GIL for most of the clip's length on a
-    Pi; scipy is out for the RSS reason ``jasper.aec.dsp_numpy`` states.
+    """One overlap-save FFT filter: a per-sample Python loop holds the GIL for
+    most of the clip's length on a Pi, and scipy is out for the RSS reason
+    ``jasper.aec.dsp_numpy`` states.
     """
     import numpy as np
 
@@ -373,8 +357,8 @@ def _k_weighted_stereo_energy(samples_48k: "Any") -> "Any":
         spectrum = np.fft.rfft(padded[start:start + _K_FFT_SIZE], _K_FFT_SIZE)
         block = np.fft.irfft(spectrum * response, _K_FFT_SIZE)[_K_FFT_PREROLL:]
         weighted[start:start + hop] = block[:len(weighted) - start]
-    # Outputd measures duplicated mono as stereo by summing both channel
-    # energies per frame, then dividing by frame count.
+    # The outputd meter measures duplicated mono as stereo: it sums both channel
+    # energies per frame, then divides by frame count.
     return 2.0 * np.square(weighted)
 
 

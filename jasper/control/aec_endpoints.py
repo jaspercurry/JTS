@@ -72,18 +72,11 @@ def _memoized_unit_state(unit: str) -> str | None:
 
 
 def _aec_bridge_active() -> bool:
-    """True if jasper-aec-bridge.service is currently active."""
-    state = _memoized_unit_state(AEC_BRIDGE_SERVICE)
-    if state is not None:
-        return systemd_probe.state_is_live(state, activating_is_live=False)
-    return systemd_probe.unit_active(
-        AEC_BRIDGE_SERVICE,
-        timeout=_PROBE_TIMEOUT_SEC,
-        activating_is_live=False,
-    )
+    """True if jasper-aec-bridge.service is active; starting does not count."""
+    return unit_active(AEC_BRIDGE_SERVICE, activating_is_live=False)
 
 
-def unit_active(unit: str) -> bool:
+def unit_active(unit: str, *, activating_is_live: bool = True) -> bool:
     """Whether a foreground maintenance unit is live or starting.
 
     ``systemctl is-active`` reports a long-running ``Type=oneshot`` as
@@ -93,9 +86,11 @@ def unit_active(unit: str) -> bool:
     """
     state = _memoized_unit_state(unit)
     if state is not None:
-        return systemd_probe.state_is_live(state, activating_is_live=True)
+        return systemd_probe.state_is_live(
+            state, activating_is_live=activating_is_live,
+        )
     return systemd_probe.unit_active(
-        unit, timeout=_PROBE_TIMEOUT_SEC, activating_is_live=True,
+        unit, timeout=_PROBE_TIMEOUT_SEC, activating_is_live=activating_is_live,
     )
 
 

@@ -13,7 +13,6 @@ import yaml
 
 from jasper.active_speaker import graph_safety as gs
 from jasper.active_speaker.profile import SUPPORTED_LR_ORDERS
-from jasper.output.speaker_layout import SUB_CROSSOVER_HZ_HI
 
 MUTE_GAIN = -120.0
 
@@ -118,9 +117,6 @@ def test_adapters_agree_on_the_same_graph():
         assert gs.output_hard_muted_and_wired(
             view, 0, mute_name="as_out0_commission_mute", mute_gain_db=MUTE_GAIN
         )
-        # The tweeter protective-HP + limiter guard is composed by
-        # ``graph_evidence.software_guard_evidence`` from this primitive;
-        # here we just confirm the adapters surface the wiring it relies on.
         assert gs.pipeline_contains_chain(
             view,
             channels={1},
@@ -434,8 +430,7 @@ def test_flat_graph_with_no_mutes_fails_closed():
     assert not gs.output_hard_muted_and_wired(
         view, 1, mute_name="as_out1_commission_mute", mute_gain_db=MUTE_GAIN
     )
-    # the tweeter protective HP + limiter aren't wired either -> the primitive
-    # the staging guard composes from also fails closed on a flat graph
+    # the tweeter protective HP + limiter aren't wired either
     assert not gs.pipeline_contains_chain(
         view,
         channels={1},
@@ -592,8 +587,8 @@ def test_tweeter_guard_accepts_exact_emitter_values():
 
 
 def test_tweeter_guard_loose_tolerances_accepted():
-    # Each of these would fail staging's exact-match guard but is fine for the
-    # loose audible-protection policy:
+    # None of these is the emitter's exact shape, and each is fine for the loose
+    # audible-protection policy:
     assert _guard(  # any positive Fc, not the emitter's exact protective Fc
         _tweeter_view(hp_params={"type": "LinkwitzRileyHighpass", "freq": 800.0, "order": 4})
     )
@@ -612,8 +607,8 @@ def test_tweeter_guard_loose_tolerances_accepted():
 
 
 def test_tweeter_guard_loose_differs_from_strict():
-    # Pin that loose really is looser than staging's strict composition: a view
-    # the loose guard accepts is rejected by an exact filter_param_matches.
+    # Pin that loose really is loose: a view the guard accepts is rejected by an
+    # exact filter_param_matches.
     view = _tweeter_view(
         hp_params={"type": "LinkwitzRileyHighpass", "freq": 800.0, "order": 2},
         limiter_params={"clip_limit": -20.0, "soft_clip": True},
@@ -661,71 +656,3 @@ def test_tweeter_guard_rejects_unwired():
 
 def test_tweeter_guard_fails_closed_on_unparsed_view():
     assert not _guard(gs.view_from_camilla_dict(None))
-
-
-# --------------------------------------------------------------------------- #
-# sub_audible_guard_present — the corner CEILING is the shared bass-mgmt bound
-# (revision plan §3.3 / P5). Ground-truth: a sub low-pass AT the shared ceiling
-# passes; ABOVE it fails closed. This proves the load-bearing safety claim that
-# a wider-than-legal sub low-pass to a bass driver never slips past the guard.
-# --------------------------------------------------------------------------- #
-
-SUB_CH = 2
-SUB_LP_NAME = "as_sub_lowpass"
-SUB_LIMITER_NAME = "as_sub_startup_limiter"
-SUB_CLIP_CEILING = -12.0
-
-
-def _sub_view(*, lp_freq: float) -> gs.GraphView:
-    """A commissioning sub lane: LR4 low-pass + startup limiter wired to the sub
-    channel, low-pass corner tunable per test."""
-    return gs.view_from_camilla_dict(
-        {
-            "filters": {
-                SUB_LP_NAME: {
-                    "type": "BiquadCombo",
-                    "parameters": {
-                        "type": "LinkwitzRileyLowpass",
-                        "freq": lp_freq,
-                        "order": 4,
-                    },
-                },
-                SUB_LIMITER_NAME: {
-                    "type": "Limiter",
-                    "parameters": {"clip_limit": -12.0, "soft_clip": True},
-                },
-            },
-            "pipeline": [
-                {
-                    "type": "Filter",
-                    "channels": [SUB_CH],
-                    "names": [SUB_LP_NAME, SUB_LIMITER_NAME],
-                }
-            ],
-        }
-    )
-
-
-def _sub_guard(view: gs.GraphView) -> bool:
-    # The ceiling is the SHARED bass-management upper bound — the exact number
-    # runtime_contract passes (SUB_CROSSOVER_HZ_HI).
-    return gs.sub_audible_guard_present(
-        view,
-        channels={SUB_CH},
-        lowpass_name=SUB_LP_NAME,
-        lowpass_freq_ceiling_hz=SUB_CROSSOVER_HZ_HI,
-        limiter_name=SUB_LIMITER_NAME,
-        limiter_clip_ceiling_db=SUB_CLIP_CEILING,
-    )
-
-
-def test_sub_audible_guard_passes_at_and_below_the_shared_ceiling():
-    assert _sub_guard(_sub_view(lp_freq=80.0))  # the default corner
-    assert _sub_guard(_sub_view(lp_freq=SUB_CROSSOVER_HZ_HI))  # AT ceiling
-
-
-def test_sub_audible_guard_fails_above_the_shared_ceiling():
-    # A degenerate high-corner "low-pass" (e.g. 1000 Hz) is full-range to a bass
-    # driver — MUST fail closed.
-    assert not _sub_guard(_sub_view(lp_freq=SUB_CROSSOVER_HZ_HI + 1.0))
-    assert not _sub_guard(_sub_view(lp_freq=1000.0))

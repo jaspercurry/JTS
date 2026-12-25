@@ -121,9 +121,8 @@ def _estimate_alignment(
     )
 
     max_lag = priors.align_search_ms * 1e-3 * sample_rate
-    # Both IRs share the pre-guard + global offset time base, so each direct
-    # peak sits at pre_samples +/- the relative delay. Slice the same
-    # [pre-H, pre+H] region from both, band-limit to the overlap, GCC-PHAT.
+    # Both IRs share the pre-guard + global offset time base, so each direct peak sits at
+    # pre_samples +/- the relative delay; slice the same [pre-H, pre+H] region from both.
     half = int(round(0.010 * sample_rate)) + int(math.ceil(max_lag)) + 1
     a = max(0, pre_samples - half)
     b_w = min(woofer_full_ir.size, pre_samples + half)
@@ -138,7 +137,7 @@ def _estimate_alignment(
         ir_t, ir_w, sample_rate=sample_rate, band_hz=(lo, hi),
         upsample=GCC_UPSAMPLE, max_lag_samples=max_lag,
     )
-    # epsilon-correct: the tweeter's schedule offset is stretched by epsilon.
+    # The tweeter's schedule offset is stretched by epsilon.
     delta_start = seg_t.start_sample - seg_w.start_sample
     tau_samples = lag_samples - epsilon * delta_start
     # delay_us = (D_woofer - D_tweeter) = -tau (tau = D_tweeter - D_woofer).
@@ -150,8 +149,7 @@ def _estimate_alignment(
 
     status = ALIGNMENT_OK
     if at_edge:
-        # A peak clamped at the search bound likely exceeds the geometry
-        # prior; fail explicitly rather than return a wrong value.
+        # A peak clamped at the search bound likely exceeds the geometry prior.
         status = ALIGNMENT_DELAY_EXCEEDS_SEARCH_WINDOW
         confidence = 0.0
         log_event(
@@ -166,13 +164,10 @@ def _estimate_alignment(
             search_window_ms=priors.align_search_ms,
         )
 
-    # Fine stage. The aligner OWNS the physical peak-gap
-    # anchor (full-IR peak gap, drift+parallax-corrected); the peak is never
-    # recomputed downstream so the snap center and the reported anchor cannot
-    # desync. The snap moves the anchor to the nearest local maximum of the
-    # same correlation within +/-(period/6) at Fc; ``None`` leaves
-    # ``_build_candidate`` on the bare anchor. Snaps applied delay only — GCC
-    # polarity/confidence is untouched.
+    # The anchor is the physical peak gap (full-IR, drift+parallax-corrected); the snap
+    # moves it to the nearest local maximum of the same correlation within +/-(period/6) at
+    # Fc (``None`` with no peak in reach). The peak is never recomputed downstream, so the
+    # snap center and the reported anchor cannot desync. GCC polarity/confidence is untouched.
     snapped_delay_us: float | None = None
     anchor_delay_us: float | None = None
     if status == ALIGNMENT_OK:
@@ -188,8 +183,6 @@ def _estimate_alignment(
         anchor_delay_us = -(drift_corrected_peak_gap_us + parallax_us)
         if fc_hz > 0.0:
             radius_samples = sample_rate / fc_hz * GCC_SNAP_RADIUS_PERIODS
-            # Recomputes the correlation rather than threading the seed's
-            # array: one extra small FFT per pair, no big-array coupling.
             snapped_lag = _gcc_local_peak_snap(
                 ir_t, ir_w, sample_rate=sample_rate, band_hz=(lo, hi),
                 upsample=GCC_UPSAMPLE, anchor_lag_samples=anchor_lag_samples,
@@ -199,8 +192,6 @@ def _estimate_alignment(
                 snapped_tau = snapped_lag - epsilon * delta_start
                 snapped_delay_us = -snapped_tau / sample_rate * 1e6 - parallax_us
 
-    # This estimate is the correlation SEED of the summed fit (ADR-0464);
-    # `polarity_agrees_with_sum` stays None until a committed fit answers it.
     return AlignmentEstimate(
         delay_us=delay_us,
         raw_delay_us=raw_delay_us,
@@ -215,15 +206,13 @@ def _estimate_alignment(
 
 
 def _rectified_peak_sample(ir: np.ndarray) -> float:
-    """Sub-sample position of an IR's rectified peak, the parabolic estimator.
+    """Sub-sample position of an IR's rectified peak.
 
-    ``np.abs`` then a 3-point parabola over the argmax bin — a rectified peak,
-    not a Hilbert envelope. A bare ``argmax`` quantises the inter-driver
-    anchor to one sample — 20.8 us at 48 kHz, +/-15 deg at a 2 kHz Fc — which
-    is large enough to flip ``delay_role`` between sessions on the same
-    hardware (#1869; measured +/-2 samples of argmax jitter between
-    bit-identical sweep repeats). The same parabolic estimator three siblings
-    in this package already use, refining within the same bin.
+    ``np.abs`` then a 3-point parabola over the argmax bin, not a Hilbert
+    envelope. A bare ``argmax`` quantises the inter-driver anchor to one sample
+    (20.8 us at 48 kHz, +/-15 deg at a 2 kHz Fc), which is large enough to flip
+    ``delay_role`` between sessions on the same hardware (#1869; measured +/-2
+    samples of argmax jitter between bit-identical sweep repeats).
     """
     magnitude = np.abs(np.asarray(ir, dtype=np.float64))
     return parabolic_peak(magnitude, int(np.argmax(magnitude)))

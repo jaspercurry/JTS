@@ -15,7 +15,7 @@ from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, Ev
 from jasper.audio_measurement.program import ExcitationProgram, PROGRAM_PHASE_VERIFY
 
 from .crossover_v2.record_index import (
-    MeasurementCaptureIdentityError, bundle_measurements, record_path, reopen_measurement_record,
+    MeasurementCaptureIdentityError, bundle_measurements, measurement_reader, record_path,
 )
 
 
@@ -38,9 +38,13 @@ class BankedMeasurement:
 
 
 def _reopened(bundle_dir: Path, paths: Iterable[str] | None) -> Iterator[tuple[str, dict[str, Any]]]:
-    for path in paths if paths is not None else map(record_path, bundle_measurements(bundle_dir)):
+    wanted = list(paths if paths is not None else map(record_path, bundle_measurements(bundle_dir)))
+    if not wanted:
+        return
+    reopen = measurement_reader(bundle_dir)
+    for path in wanted:
         try:
-            record, capture = reopen_measurement_record(bundle_dir, path)
+            record, capture = reopen(path)
         except MeasurementCaptureIdentityError as exc:
             raise EvidenceUnavailable("measurement_capture_identity_mismatch", {"record": path, "detail": str(exc)}) from exc
         if capture is None:

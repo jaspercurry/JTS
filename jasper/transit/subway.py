@@ -25,7 +25,7 @@ from ._mta_stations import Station, stations_by_id
 logger = logging.getLogger(__name__)
 
 
-# Lines → which protobuf feed they live in. Used by the direct MTA fallback.
+# Line -> protobuf feed suffix.
 LINE_TO_FEED: dict[str, str] = {
     "A": "ace", "C": "ace", "E": "ace",
     "B": "bdfm", "D": "bdfm", "F": "bdfm", "M": "bdfm",
@@ -37,7 +37,6 @@ LINE_TO_FEED: dict[str, str] = {
     "GS": "",  # 42 St shuttle
 }
 
-# Direction aliases that hold regardless of station — universal NYC vocabulary.
 _BASE_ALIASES: dict[str, str] = {
     "n": "N", "north": "N", "northbound": "N", "uptown": "N",
     "s": "S", "south": "S", "southbound": "S", "downtown": "S",
@@ -46,28 +45,25 @@ _BASE_ALIASES: dict[str, str] = {
 STALE_AFTER_SEC = 120
 CACHE_WINDOW_SEC = 20
 
-# How many arrivals to cap the response at, across both directions.
-# Picked to fit a one-sentence voice answer ("D Manhattan in 3, N
-# Manhattan in 7, D Coney in 5, N Coney in 12") without dragging.
+# Across both directions; fits a one-sentence voice answer.
 ARRIVAL_LIMIT = 4
 
-# Subway Now (Tidbyt's data source).
 SUBWAYNOW_URL = "https://api.subwaynow.app/stops/{stop_id}"
 SUBWAYNOW_AGENT = "jts-jasper"
-# Tight timeout: if Subway Now is hanging, we'd rather fall through fast
-# than make the user wait. The direct MTA fallback will pick up the slack.
+# Seconds. Tight, so a hanging Subway Now falls through to the direct MTA fallback
+# fast.
 SUBWAYNOW_TIMEOUT = 1.5
 MTA_GTFS_TIMEOUT = 4.0
 _NYCT_TRIP_DESCRIPTOR_FIELD = 1001
 
 
 def _nyct_trip_descriptor_extension():
-    """Register the one NYCT extension field needed for stable trip identity.
+    """The one NYCT extension field needed for stable trip identity.
 
-    The standard GTFS trip id can repeat during the daylight-saving repeated
-    hour. MTA's field 1001 carries the operations train id that disambiguates
-    those trips. Defining only that wire-compatible field keeps JTS on current
-    protobuf bindings without vendoring nyct-gtfs's stale generated package.
+    The standard GTFS trip id can repeat during the daylight-saving repeated hour;
+    MTA's field 1001 carries the operations train id that disambiguates. Only
+    that wire-compatible field is defined, which keeps JTS on current protobuf
+    without nyct-gtfs's generated package.
     """
     from google.protobuf import descriptor_pb2, descriptor_pool
     from google.transit import gtfs_realtime_pb2
@@ -129,13 +125,9 @@ class _Trip:
 
 
 class _GTFSRealtimeFeed:
-    """Thin adapter over the standard GTFS-Realtime schema.
-
-    JTS only reads the feed timestamp, route id, vehicle timestamp,
-    stop id, and arrival/departure time. Keeping that parsing local
-    avoids nyct-gtfs's generated NYCT-extension bindings, which hard-pin
-    the end-of-life protobuf 4.25.3 runtime for APIs removed in protobuf
-    5. Unknown NYCT extension fields remain safely ignored by protobuf.
+    """Thin adapter over the standard GTFS-Realtime schema. nyct-gtfs hard-pins
+    the end-of-life protobuf 4.25.3 runtime, so it is not used; protobuf safely
+    ignores unknown NYCT extension fields.
     """
 
     def __init__(self, line: str) -> None:
@@ -149,7 +141,7 @@ class _GTFSRealtimeFeed:
 
     @classmethod
     def from_bytes(cls, payload: bytes) -> _GTFSRealtimeFeed:
-        """Build from a recorded feed without making a network call."""
+        """A recorded feed, for tests."""
         feed = cls.__new__(cls)
         feed._url = "recorded://mta-gtfs"
         feed.last_generated = None
@@ -162,9 +154,8 @@ class _GTFSRealtimeFeed:
         if trip.HasExtension(nyct_extension):
             train_id = trip.Extensions[nyct_extension].train_id
             if train_id:
-                # Preserve nyct-gtfs's pairing contract: MTA may vary the
-                # train-id prefix between TripUpdate and VehiclePosition,
-                # while the final seven characters identify the train.
+                # MTA may vary the train-id prefix between TripUpdate and
+                # VehiclePosition; the final seven characters identify the train.
                 return ("nyct", trip.trip_id, train_id[-7:])
         return (
             "gtfs",
@@ -214,9 +205,9 @@ class _GTFSRealtimeFeed:
             vehicle_timestamp = vehicle_timestamps.get(
                 self._trip_key(trip, nyct_extension)
             )
-            # Match nyct-gtfs's `underway=True` contract: MTA publishes
-            # VehiclePosition before some B-division departures, but future-
-            # dated positions are not underway. Allow one minute for clock skew.
+            # MTA publishes VehiclePosition before some B-division departures,
+            # but future-dated positions are not underway. One minute allows for
+            # clock skew.
             underway = (
                 vehicle_timestamp is not None
                 and vehicle_timestamp <= header_timestamp + 60
@@ -270,20 +261,14 @@ class _GTFSRealtimeFeed:
 
 
 def _load_stations() -> dict[str, Station]:
-    """Stop-id-keyed view of the bundled stations CSV.
-
-    Resource lookup, open, decode, or iteration failures become ``{}`` rather
-    than raising. The CSV reader remains permissive, so parseable incomplete
-    rows can survive with degraded optional metadata. ``jasper-voice`` boots
-    through subway provider import and ``SubwayClient`` construction; an
-    uncaught resource failure would take down the whole voice loop.
+    """``{}`` on any resource failure: ``jasper-voice`` boots through this module,
+    and an uncaught error would take down the whole voice loop.
     """
     return stations_by_id()
 
 
 def _build_aliases(station: Station | None) -> dict[str, str]:
-    """Combine the universal aliases with station-specific ones derived from
-    MTA's north/south labels. Returns a flat lowercased lookup."""
+    """Flat lowercased lookup of universal plus station-specific aliases."""
     aliases = dict(_BASE_ALIASES)
     if station is None:
         return aliases
@@ -297,9 +282,8 @@ def _build_aliases(station: Station | None) -> dict[str, str]:
 
 
 def _expand_label(label: str) -> list[str]:
-    """Turn a station's direction label like 'Manhattan' or 'Coney Island'
-    into the natural-language forms a voice user might say. 'Manhattan' →
-    {'manhattan', 'toward manhattan', 'manhattan-bound', 'manhattan bound'}."""
+    """'Manhattan' → 'manhattan', 'toward manhattan', 'manhattan-bound',
+    'manhattan bound'."""
     base = label.strip().lower()
     if not base:
         return []
@@ -313,9 +297,7 @@ def _expand_label(label: str) -> list[str]:
 
 
 def normalise_direction(text: str, aliases: dict[str, str]) -> str | None:
-    """Map a free-text direction phrase to 'N' or 'S'. Returns None if
-    unrecognised — caller decides whether to error or fall back to a
-    default."""
+    """'N', 'S', or None when unrecognised."""
     if not text:
         return None
     key = text.strip().lower()
@@ -323,9 +305,7 @@ def normalise_direction(text: str, aliases: dict[str, str]) -> str | None:
 
 
 def feed_url_for_line(line: str) -> str | None:
-    """Return the GTFS-Realtime feed URL for a given subway line, or None
-    if the line isn't recognised. NYCTFeed accepts a URL or a line letter,
-    but having the URL gives us explicit control for caching."""
+    """None when the line isn't recognised."""
     if line not in LINE_TO_FEED:
         return None
     suffix = LINE_TO_FEED[line]
@@ -336,17 +316,10 @@ def feed_url_for_line(line: str) -> str | None:
 class SubwayClient:
     """Subway Now (primary) + direct MTA GTFS fallback arrivals.
 
-    Direction handling:
-      - `direction="both"` or `""` with no configured default → both N+S
-      - `direction="uptown"` / `"north"` / station-specific label → N
-      - `direction="downtown"` / `"south"` / station-specific label → S
-      - `direction=""` with a configured default → use the default
-
-    Line handling:
-      - `line=""` → all lines stopping at the station (Subway Now path
-        sees reroutes; the MTA fallback covers the station's
-        CSV-documented lines only)
-      - `line="D"` → filter to that line post-fetch
+    `direction` is "both", an alias of N or S, or a station-specific label; ""
+    means the configured default, or both without one. `line=""` means every
+    line at the station, but the MTA fallback covers only the lines in the
+    stations CSV.
     """
 
     def __init__(
@@ -361,15 +334,14 @@ class SubwayClient:
         self._station_id = station_id
         self._station = self._stations.get(station_id)
         self._aliases = _build_aliases(self._station)
-        # Empty string → "both directions" — the wizard's "Both" radio
-        # writes an empty env value for exactly this case.
+        # Empty = both directions.
         self._default_direction = default_direction
         self._feed_factory = feed_factory
         self._http_get = http_get or self._default_http_get
         self._clock = clock or (lambda: datetime.now())
-        # Direct MTA feed cache: line -> (feed, last_refresh_monotonic)
+        # line -> (feed, last_refresh_monotonic)
         self._feed_cache: dict[str, tuple[_GTFSRealtimeFeed, float]] = {}
-        # Subway Now response cache: stop_id -> (json_dict, last_refresh_monotonic)
+        # stop_id -> (json_dict, last_refresh_monotonic)
         self._sn_cache: dict[str, tuple[dict, float]] = {}
 
     @property
@@ -381,11 +353,8 @@ class SubwayClient:
         return httpx.get(url, params=params, timeout=SUBWAYNOW_TIMEOUT)
 
     def get_arrivals(self, line: str = "", direction: str = "") -> dict:
-        """Return next arrivals at the configured station.
-
-        Defaults: line="" → all lines, direction="" → the configured
-        default (or both if no default). Both default to "all" to
-        match the user's natural "next train" question."""
+        """Next arrivals at the configured station; see the class for the
+        defaults."""
         validated = self._validate(line, direction)
         if "error" in validated:
             return validated
@@ -444,8 +413,6 @@ class SubwayClient:
                 }
             directions = [ns]
         else:
-            # Empty direction → use configured default. Configured
-            # default empty (or 'both') → both directions.
             configured = (self._default_direction or "").strip().lower()
             if not configured or configured == "both":
                 directions = ["N", "S"]
@@ -473,18 +440,13 @@ class SubwayClient:
             "source": source,
         }
 
-    # --- Subway Now path ------------------------------------------------
-
     def _arrivals_via_subwaynow(
         self,
         directions: list[str],
         line_filter: str,
     ) -> list[dict] | None:
-        """Try the Subway Now API. Returns a list of arrival dicts
-        (may be empty == "no upcoming trains") or None to signal
-        "couldn't get an answer here, try the next path." Subway Now's
-        station endpoint already aggregates across all 7 MTA feeds —
-        we just iterate, optionally line-filter, and shape."""
+        """[] means "no upcoming trains"; None means no answer here, try the next
+        path. The station endpoint already aggregates all 7 MTA feeds."""
         try:
             data = self._fetch_subwaynow_cached(self._station_id)
         except Exception as e:  # noqa: BLE001
@@ -535,11 +497,8 @@ class SubwayClient:
         directions: list[str],
         line_filter: str,
     ) -> list[dict]:
-        """Iterate `upcoming_trips.{north,south}` for each requested
-        direction. Each trip carries its own `route_id` already; we
-        emit every trip in the buckets so trains rerouted from other
-        lines surface alongside regulars. Optional explicit
-        `line_filter` from the tool call narrows post-fetch."""
+        """Every trip in the buckets, so trains rerouted from other lines surface
+        alongside the regulars."""
         ref_ts = int(data["timestamp"])
         arrivals: list[dict] = []
         for ns in directions:
@@ -569,25 +528,16 @@ class SubwayClient:
         arrivals.sort(key=lambda a: a["minutes_from_now"])
         return arrivals[:ARRIVAL_LIMIT]
 
-    # --- direct MTA GTFS-Realtime fallback -------------------------------
-
     def _arrivals_via_mta_gtfs(
         self,
         directions: list[str],
         line_filter: str,
     ) -> list[dict] | None:
-        """Fallback. Iterates the station's CSV-documented lines (or
-        just `line_filter` if set), loads each unique feed, filters by
-        platform_id. Reroutes from other lines are NOT visible — that's
-        the documented cost of falling back to per-feed polling.
-
-        Returns a list of arrival dicts, or None if every feed was
-        unreachable (signalling complete failure)."""
+        """Reroutes from other lines are NOT visible here. None means every feed
+        was unreachable."""
         if self._station is None:
             return None
 
-        # Which lines to poll? Explicit filter wins; otherwise the
-        # station's CSV-documented lines.
         if line_filter:
             lines_to_poll: tuple[str, ...] = (line_filter,)
         else:
@@ -595,10 +545,8 @@ class SubwayClient:
         if not lines_to_poll:
             return []
 
-        # Deduplicate by feed group so we don't load BDFM twice for a
-        # D+F station. The representative line per group is just the
-        # one we'll hand the feed factory; the factory itself maps
-        # line → feed group internally.
+        # Deduplicate by feed group, so BDFM isn't loaded twice for a D+F
+        # station.
         feeds_to_load: dict[str, str] = {}
         for line in lines_to_poll:
             group = LINE_TO_FEED.get(line)
@@ -642,8 +590,6 @@ class SubwayClient:
 
             any_feed_succeeded = True
 
-            # Within the feed, query each line in the group that we
-            # care about, for each direction.
             for line in lines_to_poll:
                 if LINE_TO_FEED.get(line) != group:
                     continue

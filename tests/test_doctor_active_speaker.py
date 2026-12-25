@@ -116,15 +116,6 @@ def _stage_unreadable_statefile(monkeypatch, tmp_path):
     monkeypatch.setenv("JASPER_CAMILLA_STATEFILE", str(tmp_path / "gone-statefile.yml"))
 
 
-def _stage_missing_config(monkeypatch, tmp_path):
-    from tests.active_speaker_fixtures import _active_topology
-
-    _save_topology(monkeypatch, tmp_path, _active_topology("mono", "active_2_way"))
-    statefile = tmp_path / "statefile.yml"
-    statefile.write_text(f"config_path: {tmp_path / 'gone.yml'}\n")
-    monkeypatch.setenv("JASPER_CAMILLA_STATEFILE", str(statefile))
-
-
 def _stage_unconfigured_parked(monkeypatch, tmp_path):
     from tests.active_speaker_fixtures import _topology
 
@@ -173,21 +164,17 @@ def _stage_flat_graph_on_a_tweeter_layout(monkeypatch, tmp_path):
     )
 
 
-def _stage_staged_active_startup(monkeypatch, tmp_path):
-    from tests.test_active_speaker_runtime_contract import _active_yaml, _staged_metadata
+def _stage_unproved_split_graph_loaded(monkeypatch, tmp_path):
+    from tests.test_active_speaker_runtime_contract import _unproved_split_yaml
     from tests.active_speaker_fixtures import _active_topology
 
-    topology = _active_topology("mono", "active_2_way")
-    config = _point_at_topology_and_config(
+    _point_at_topology_and_config(
         monkeypatch,
         tmp_path,
-        topology,
-        _active_yaml("mono", 2, frozenset()),
-        "active_speaker_staged_startup.yml",
+        _active_topology("mono", "active_2_way"),
+        _unproved_split_yaml(),
+        "unproved_split.yml",
     )
-    metadata = tmp_path / "active_speaker_staged_config.json"
-    metadata.write_text(json.dumps(_staged_metadata(topology, config)), encoding="utf-8")
-    monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH", str(metadata))
 
 
 def _seed_control_reports_playing() -> None:
@@ -216,10 +203,6 @@ def _seed_control_reports_playing() -> None:
             active_speaker.REASON_CAMILLA_STATEFILE_UNREADABLE, False,
         ),
         (
-            _stage_missing_config, "fail",
-            active_speaker.REASON_CAMILLA_CONFIG_MISSING, False,
-        ),
-        (
             _stage_unconfigured_parked, "warn",
             active_speaker.REASON_GRAPH_PARKED_SILENT, True,
         ),
@@ -240,7 +223,10 @@ def _seed_control_reports_playing() -> None:
             _stage_flat_graph_on_a_tweeter_layout, "fail",
             active_speaker.REASON_GRAPH_UNSAFE, False,
         ),
-        (_stage_staged_active_startup, "ok", "", False),
+        (
+            _stage_unproved_split_graph_loaded, "fail",
+            active_speaker.REASON_GRAPH_UNSAFE, False,
+        ),
     ],
     ids=lambda value: getattr(value, "__name__", None),
 )
@@ -261,7 +247,7 @@ def test_active_speaker_runtime_graph_branches(
 def test_active_speaker_runtime_graph_names_the_blockers_it_is_parked_over(
     monkeypatch, tmp_path
 ):
-    """Parking is gated on the missing startup graph, not on the blockers, so
+    """Parking is gated on the missing approved graph, not on the blockers, so
     the parked row still has to name the layout blockers a household must clear.
     Asserted on the contract's own blocker CODES, not on the sentence."""
     from jasper.active_speaker.output_contract import classify_output_contract
@@ -417,11 +403,11 @@ def test_check_sound_profile_accepts_every_jts_generated_active_name(
     (False, "warn", active_speaker.REASON_SOUND_PROFILE_NOT_ACTIVE),
 ])
 def test_check_sound_profile_follows_the_active_graph_carrier(monkeypatch, tmp_path, baseline, status, reason):
-    from tests.test_active_speaker_runtime_contract import _active_baseline_yaml, _active_yaml
+    from tests.test_active_speaker_runtime_contract import _active_baseline_yaml, _unproved_split_yaml
 
     profile = tmp_path / "sound_profile.json"
     profile.write_text(json.dumps(_SAVED_SOUND_PROFILE))
-    text = _active_baseline_yaml("mono", 2) if baseline else _active_yaml("mono", 2, {1})
+    text = _active_baseline_yaml("mono", 2) if baseline else _unproved_split_yaml()
     _point_at_config(monkeypatch, tmp_path, text, name="active_speaker_baseline_candidate_abc123def456.yml")
     monkeypatch.setenv("JASPER_SOUND_PROFILE_PATH", str(profile))
 
@@ -497,101 +483,6 @@ def test_check_dsp_apply_state_verdicts(monkeypatch, tmp_path, state, status, re
     assert r.reason == reason
 
 
-# --- #1666: canonical active-speaker baseline durability -------------------
-
-
-def _point_at_baseline(monkeypatch, *, live, canonical, statefile):
-    if live is not None:
-        statefile.write_text(f"config_path: {live}\n", encoding="utf-8")
-        monkeypatch.setenv("JASPER_CAMILLA_STATEFILE", str(statefile))
-    else:
-        monkeypatch.setenv("JASPER_CAMILLA_STATEFILE", str(statefile))
-    monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_BASELINE_CONFIG_PATH", str(canonical))
-
-
-def test_active_speaker_baseline_canonical_ok_when_live_is_canonical(
-    monkeypatch,
-    tmp_path,
-):
-    canonical = tmp_path / "active_speaker_baseline.yml"
-    canonical.write_text("# whatever is currently loaded\n", encoding="utf-8")
-    _point_at_baseline(
-        monkeypatch,
-        live=canonical,
-        canonical=canonical,
-        statefile=tmp_path / "statefile.yml",
-    )
-
-    r = active_speaker.check_active_speaker_baseline_canonical()
-
-    assert r.status == "ok"
-    assert r.reason == ""
-
-
-@pytest.mark.parametrize("live_name", [None, "outputd-cutover.yml"])
-def test_active_speaker_baseline_canonical_ok_when_not_applicable(
-    monkeypatch,
-    tmp_path,
-    live_name,
-):
-    """A live config that is not a baseline candidate at all (a plain
-    stereo/flat topology's own generated config), and a statefile that cannot
-    be read, are both outside this check's scope — never a false warning on the
-    majority of the fleet that has no active baseline commissioned."""
-    live = None
-    if live_name is not None:
-        live = tmp_path / live_name
-        live.write_text("devices:\n  samplerate: 48000\n", encoding="utf-8")
-    _point_at_baseline(
-        monkeypatch,
-        live=live,
-        canonical=tmp_path / "active_speaker_baseline.yml",
-        statefile=tmp_path / "statefile.yml",
-    )
-
-    r = active_speaker.check_active_speaker_baseline_canonical()
-
-    assert r.status == "skipped"
-    assert r.reason == active_speaker.REASON_BASELINE_CANONICAL_NOT_APPLICABLE
-
-
-@pytest.mark.parametrize("matches", [True, False])
-def test_active_speaker_baseline_canonical_compares_live_content(monkeypatch, tmp_path, matches, isolated_candidate_bank):
-    from tests.test_active_speaker_baseline_profile import _applied_layer_a_yaml
-
-    canonical = tmp_path / "active_speaker_baseline.yml"
-    live = tmp_path / "active_speaker_baseline_candidate_abc123def456.yml"
-    text = _applied_layer_a_yaml(tmp_path)
-    live.write_text(text)
-    canonical.write_text(text if matches else text.replace("samplerate: 48000", "samplerate: 44100"))
-    _point_at_baseline(monkeypatch, live=live, canonical=canonical, statefile=tmp_path / "statefile.yml")
-    result = active_speaker.check_active_speaker_baseline_canonical()
-    assert result.status == "ok"
-    assert result.reason == ("" if matches else active_speaker.REASON_BASELINE_CANONICAL_STALE)
-
-
-def test_active_speaker_baseline_canonical_discloses_missing_canonical(
-    monkeypatch,
-    tmp_path,
-):
-    """A live applied-candidate sibling with no canonical file yet (a box whose
-    last promote never ran) is disclosed, not warned — the next apply or
-    restore re-promotes it."""
-    live = tmp_path / "active_speaker_baseline_candidate_abc123def456.yml"
-    live.write_text("# a real applied candidate, never promoted\n", encoding="utf-8")
-    _point_at_baseline(
-        monkeypatch,
-        live=live,
-        canonical=tmp_path / "active_speaker_baseline.yml",
-        statefile=tmp_path / "statefile.yml",
-    )
-
-    r = active_speaker.check_active_speaker_baseline_canonical()
-
-    assert r.status == "ok"
-    assert r.reason == active_speaker.REASON_BASELINE_CANONICAL_MISSING
-
-
 # ------------------------------------------------- active speaker setup notices
 
 
@@ -653,20 +544,6 @@ def test_active_speaker_setup_notices_renders_only_non_blockers(
             }}},
             "skipped", active_speaker.REASON_APPLIED_GRAPH_NOT_EVALUATED,
             id="grouped_active_is_not_drift",
-        ),
-        pytest.param(
-            {
-                "issues": [{
-                    "severity": "blocker",
-                    "code": setup_status_mod.IN_SEQUENCE_CAPTURE_ANCHOR_REASON,
-                    "message": "commissioning graph is loaded",
-                }],
-                "protected_profile": {"layer_a_binding": {
-                    "status": "mismatch", "matches": False,
-                }},
-            },
-            "skipped", active_speaker.REASON_APPLIED_GRAPH_STAGED_ANCHOR,
-            id="staged_anchor_mismatch_is_by_design",
         ),
         pytest.param(
             {

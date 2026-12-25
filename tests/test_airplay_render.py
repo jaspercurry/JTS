@@ -341,20 +341,8 @@ def test_airplay_renderer_adds_no_content_bridge_term(tmp_path: Path):
     rendered, _ = _render(tmp_path, camilla, outputd_env=_outputd_env())
     assert expected in rendered
 
-    stale, result = _render(
-        tmp_path,
-        camilla,
-        outputd_env=(
-            "JASPER_OUTPUTD_DAC_BUFFER_FRAMES=3072\n"
-            "JASPER_OUTPUTD_CONTENT_BRIDGE=rate_match\n"
-            "JASPER_OUTPUTD_CONTENT_BRIDGE_TARGET_FRAMES=4096\n"
-        ),
-    )
-    assert result.returncode == 0, result.stderr
-    assert expected in stale, "a stale rate_match env must not move the offset"
 
-
-def test_airplay_renderer_follows_jasper_env_and_ignores_retired_bridge_knobs(
+def test_airplay_renderer_follows_jasper_env(
     tmp_path: Path,
 ):
     """/etc/jasper/jasper.env is the OPERATOR SEAM for outputd's DAC buffer.
@@ -370,15 +358,11 @@ def test_airplay_renderer_follows_jasper_env_and_ignores_retired_bridge_knobs(
           target_level: 2048
         """,
         outputd_env="",
-        jasper_env_content=(
-            "JASPER_OUTPUTD_DAC_BUFFER_FRAMES=1024\n"
-            "JASPER_OUTPUTD_CONTENT_BRIDGE=rate_match\n"
-            "JASPER_OUTPUTD_CONTENT_BRIDGE_TARGET_FRAMES=4096\n"
-        ),
+        jasper_env_content="JASPER_OUTPUTD_DAC_BUFFER_FRAMES=1024\n",
     )
 
     # Ring A 512 + Camilla 2048 + Ring B 128 + outputd DAC 1024 (jasper.env,
-    # no longer shadowed) = 3712 / 48000. No rate_match term.
+    # no longer shadowed) = 3712 / 48000.
     assert "audio_backend_latency_offset_in_seconds = -0.077333;" in rendered
 
 

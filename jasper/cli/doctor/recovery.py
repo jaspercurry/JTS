@@ -395,9 +395,8 @@ def check_bootloop_guard() -> CheckResult:
         "TRIPPED — boot loop detected; reboot escalation disarmed this "
         "boot for: " + (", ".join(units) or "(no units recorded)") +
         ". A unit exhausting its restart budget parks failed instead of "
-        "rebooting. Fix the failing daemon, then `systemctl reset-failed "
-        "<unit> && systemctl start <unit>` (drop-ins self-clear on the "
-        "next boot).",
+        "rebooting, and jasper-recover starts it again every 3 minutes. "
+        "Fix the failing daemon (drop-ins self-clear on the next boot).",
         reason=REASON_BOOTLOOP_GUARD_TRIPPED,
     )
 

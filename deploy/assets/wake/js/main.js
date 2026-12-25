@@ -230,7 +230,7 @@ function applyState(s) {
 async function pollDetection() {
   if (Date.now() < ignorePollUntil) return;
   try {
-    applyState(await getJSON("detection.json"));
+    applyState(await getJSON("/aec"));
   } catch (e) {
     setText("echo-status-title", "Disconnected");
     setText("echo-status-detail", "Could not reach jasper-control.");
@@ -277,7 +277,7 @@ async function postUsbMic(wanted) {
   input.disabled = true;
   setText("usb-mic-status", wanted ? "Adding microphone…" : "Removing microphone…");
   try {
-    const body = await postJSON("usb-mic", { enabled: wanted });
+    const body = await postJSON("/aec/usb-mic", { enabled: wanted });
     usbMicBusy = false;
     applyState(body);
     // Re-enumeration may briefly take this page's USB network path down.
@@ -296,7 +296,7 @@ async function postUsbMicLeg(leg) {
   select.disabled = true;
   setText("usb-mic-leg-status", "Applying computer microphone source…");
   try {
-    const body = await postJSON("usb-mic-leg", { leg });
+    const body = await postJSON("/aec/usb-mic-leg", { leg });
     usbMicLegBusy = false;
     applyState(body);
     ignorePollUntil = Date.now() + 1500;
@@ -345,7 +345,7 @@ saveBtn.addEventListener("click", async () => {
   saveBtn.disabled = true;
   saveBtn.textContent = "…";
   try {
-    await postJSON("sensitivity", { value: v });
+    await postJSON("/aec/threshold", { threshold: v });
     saveBtn.classList.remove("is-dirty");
   } catch (err) {
     await jtsAlert("Save failed: " + err.message);
@@ -370,7 +370,7 @@ if (firmwareButton) {
     firmwareButton.disabled = true;
     firmwareButton.textContent = "Starting…";
     try {
-      const body = await postJSON("firmware/update", {});
+      const body = await postJSON("/aec/firmware/update", {});
       applyState(body);
     } catch (err) {
       await jtsAlert("Firmware update failed to start: " + err.message);
@@ -395,7 +395,7 @@ if (commissionButtonEl) {
     commissionButtonEl.textContent = "Starting…";
     let alertMessage = "";
     try {
-      applyState(await postJSON("commission", {}));
+      applyState(await postJSON("/aec/commission", {}));
     } catch (err) {
       if (err && err.status === 409 && err.body && err.body.commission) {
         // Another client already started the run — reflect it calmly; the

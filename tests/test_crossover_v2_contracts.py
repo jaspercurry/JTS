@@ -15,7 +15,6 @@ from jasper.active_speaker.crossover_v2.contracts import CandidateFcDisagreement
 from jasper.active_speaker.crossover_v2 import (
     CandidateAcousticContext,
     CrossoverV2ContractError,
-    ResponseCurve,
 )
 
 FC = 1648.7
@@ -141,22 +140,6 @@ def test_the_context_fingerprint_tracks_the_corner_and_the_section_shape():
         CandidateAcousticContext(fc_hz=FC, sections_by_role=steeper).fingerprint
         != base
     )
-
-
-# --------------------------------------------------------------------------
-# ResponseCurve
-# --------------------------------------------------------------------------
-
-
-def test_a_curve_refuses_non_finite_points_and_ragged_pairs():
-    with pytest.raises(CrossoverV2ContractError, match="finite"):
-        ResponseCurve([100.0, 200.0], [-1.0, float("nan")])
-    with pytest.raises(CrossoverV2ContractError, match="one level per frequency"):
-        ResponseCurve([100.0, 200.0], [-1.0])
-    with pytest.raises(CrossoverV2ContractError, match="must have points"):
-        ResponseCurve([], [])
-    # …and the neighbouring legal curve still constructs.
-    assert ResponseCurve([100.0, 200.0], [-1.0, -2.0]).db == (-1.0, -2.0)
 
 
 # --------------------------------------------------------------------------

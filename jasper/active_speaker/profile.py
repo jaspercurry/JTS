@@ -40,10 +40,8 @@ ACTIVE_BASELINE_KIND = "jts_speaker_baseline_profile"
 #: not say which has published a number whose meaning cannot be recovered.
 #:
 #: The value is derived, not chosen: the level fact is computed from the MEASURE
-#: capture's per-driver responses, taken at ``contracts.DESIGN_AXIS_DEG`` — the
-#: bearing an unpositioned MEASURE spec measures at
-#: (``session.TuningSession._bearings``). So the match is ON AXIS — neither the
-#: listening window nor the power response.
+#: capture's per-driver responses, taken at ``contracts.DESIGN_AXIS_DEG``. So the
+#: match is ON AXIS — neither the listening window nor the power response.
 LEVEL_MATCH_AXIS = "design_axis_0deg"
 
 DRIVER_ROLES_BY_WAY: dict[int, tuple[str, ...]] = {
@@ -165,10 +163,8 @@ class DriverSpec:
     model: str
     sensitivity_db: float | None = None
     # The driver's own confirmed protective high-pass floor, carried on the
-    # preset so the graph EMITTER (camilla_yaml) and the graph VERIFIER
-    # (graph_evidence) read one object and cannot derive different protection
-    # for the same speaker. ``None`` means no floor was declared: the derived
-    # protection is then unclamped, exactly as before this field existed.
+    # preset so the emit gate and the apply gate read one object. ``None``
+    # means no floor was declared, and no gate invents one.
     # Owner of the value: driver_protection.declared_protection_highpass_floor_hz.
     protection_highpass_floor_hz: float | None = None
 
@@ -719,27 +715,6 @@ class ActiveSpeakerPreset:
         if self.local_subwoofer is not None:
             out["local_subwoofer"] = self.local_subwoofer.to_dict()
         return out
-
-
-def crossover_edges_for_role(
-    preset: "ActiveSpeakerPreset", role: str
-) -> tuple[float | None, float | None]:
-    """Return ``(lower_edge_hz, upper_edge_hz)`` for ``role``'s acoustic band.
-
-    A role being the *upper* driver of a crossover means that crossover's ``fc``
-    is the role's lower (high-pass) edge; being the *lower* driver means it is
-    the role's upper (low-pass) edge. A woofer (no lower crossover) returns
-    ``lower_edge=None``; a tweeter (no upper crossover) returns
-    ``upper_edge=None``.
-    """
-    lower_edge: float | None = None
-    upper_edge: float | None = None
-    for region in preset.crossover_regions:
-        if region.upper_driver == role:
-            lower_edge = region.fc_hz
-        if region.lower_driver == role:
-            upper_edge = region.fc_hz
-    return lower_edge, upper_edge
 
 
 @dataclass(frozen=True)

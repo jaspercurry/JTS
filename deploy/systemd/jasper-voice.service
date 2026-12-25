@@ -49,9 +49,8 @@ OnFailure=jasper-recover@%n.service
 # the same clean-skip the output owner relies on (jasper-outputd.service
 # ExecCondition). This is what stops a no-mic box from crash-looping into
 # `failed` and the park cue; on plug-in, udev → jasper-aec-reconcile removes the marker and
-# restart_voice brings us up. Marker path is duplicated as a literal in
-# deploy/bin/jasper-aec-reconcile and jasper/mics/input_presence.py; the
-# agreement is pinned by tests/test_voice_input_gate.py.
+# restart_voice brings us up. Must match jasper/mics/input_presence.py's
+# default; tests/test_voice_input_gate.py pins it.
 ConditionPathExists=!/var/lib/jasper/voice-input-absent
 
 [Service]
@@ -83,7 +82,7 @@ EnvironmentFile=-/var/lib/jasper/speaker_name.env
 # http://jts.local/spotify. Optional — leading `-` lets the
 # daemon boot fine when this file doesn't exist yet (the
 # spotify_play tool then short-circuits to a "visit
-# JASPER_SPOTIFY_SETUP_URL" error which Gemini speaks).
+# JASPER_SPOTIFY_SETUP_URL" error which the model speaks).
 # Lives in the group-`jasper-intsecrets` dir alongside the Spotify OAuth
 # token cache.
 EnvironmentFile=-/var/lib/jasper-intsecrets/spotify_credentials.env
@@ -91,7 +90,7 @@ EnvironmentFile=-/var/lib/jasper-intsecrets/spotify_credentials.env
 # voice) written by the wizard at http://jts.local/assistant/voice/.
 # Sourced AFTER /etc/jasper/jasper.env so wizard-written values override
 # operator defaults. Optional via the leading `-`. The API keys
-# themselves are NOT here anymore — see voice_keys.env below.
+# themselves are in voice_keys.env below.
 EnvironmentFile=-/var/lib/jasper/voice_provider.env
 # The GEMINI / OPENAI / XAI API keys, split out of
 # voice_provider.env into the group-`jasper-secrets` dir so only
@@ -138,7 +137,7 @@ EnvironmentFile=-/var/lib/jasper-intsecrets/home_assistant.env
 # Tools the household DISABLED via the /assistant/tools/ wizard
 # (JASPER_DISABLED_TOOLS). Wizard-owned SSOT at
 # /var/lib/jasper/tool_state.env. The daemon reads this set fail-safe
-# (jasper.tool_state) to filter the registry — a missing file means
+# (jasper.tools.tool_state) to filter the registry — a missing file means
 # nothing disabled (every tool on). Sourced here so jasper-doctor and
 # env_load see it; optional via the leading `-`.
 EnvironmentFile=-/var/lib/jasper/tool_state.env
@@ -189,8 +188,9 @@ Restart=on-failure
 #   78 (EX_CONFIG)  — the daemon cannot start on its configuration: an unset
 #                     or invalid JASPER_VOICE_PROVIDER, any other rejected
 #                     JASPER_* value, or a wake/VAD asset that will not load.
-#                     Nothing restarts this automatically once parked — fix
-#                     the value, then `sudo systemctl restart jasper-voice`.
+#                     systemd does not restart this once parked: fix the
+#                     value, then `sudo systemctl restart jasper-voice` (a
+#                     save on a setup page restarts it too).
 #   66 (EX_NOINPUT) — primary microphone could not be opened at startup
 #                     (VOICE_MIC_UNAVAILABLE_EXIT). The ConditionPathExists
 #                     marker above pre-empts the common no-mic case; this is
@@ -204,9 +204,8 @@ RestartSec=5
 # /run sockets and group-shared /var/lib/jasper files; `audio` (supplementary)
 # covers ALSA — the XVF mic is the "Array" ALSA card, NOT a raw USB endpoint
 # (jasper-aec-init, which stays root, is the only raw-USB user), so no udev
-# rule is needed. jasper-voice makes ZERO realtime-scheduling / mlock syscalls
-# (it's a Nice daemon; jasper-aec-bridge is the RT process and stays root), so
-# it needs no capability — CapabilityBoundingSet= drops them all and
+# rule is needed. jasper-voice makes ZERO realtime-scheduling / mlock syscalls,
+# so it needs no capability — CapabilityBoundingSet= drops them all and
 # SystemCallFilter=@system-service blocks the dangerous syscall classes
 # (NoNewPrivileges + SystemCallArchitectures=native below make the filter
 # enforce).
@@ -221,24 +220,22 @@ SupplementaryGroups=audio jasper-secrets jasper-intsecrets
 CapabilityBoundingSet=
 SystemCallFilter=@system-service
 StateDirectory=jasper
-# 0770 (was 0750): the shared `jasper` group must write
+# 0770: the shared `jasper` group must write
 # /var/lib/jasper/speaker_volume.json, which jasper-mux and jasper-control
 # also read/write. atomic_write_text creates a tempfile in this dir + renames,
 # so group write on the dir is required; per-file modes still gate the rest.
 StateDirectoryMode=0770
-# UMask=0007 makes files this daemon CREATES here group-writable (0660) — the
-# "per-file modes" the dir-mode note above defers. usage.db, wake-events.sqlite3,
-# timers.db and speaker_volume.json are written by jasper-voice but ALSO by
-# jasper-mux/-control (same `jasper` group, reaching the dir via ReadWritePaths
-# rather than their own StateDirectory). jasper-voice is the sole
+# UMask=0007 makes files this daemon CREATES here group-writable (0660), the
+# "per-file modes" the dir-mode note above defers. Other `jasper`-group daemons
+# also write some of them: speaker_volume.json (jasper-mux, jasper-control) and
+# conversation_history.db (jasper-web). jasper-voice is the sole
 # StateDirectory=jasper owner, so its own restart re-chowns the tree to its
-# user; without group write the other two would then hit "attempt to write a
-# readonly database" on a 0644 file they don't own. Same directive
-# jasper-fanin/-outputd already use for their group-`jasper` sockets.
+# user; without group write the others would then hit "attempt to write a
+# readonly database" on a 0644 file they don't own.
 UMask=0007
 # RuntimeDirectory creates /run/jasper at service start (auto-cleaned
-# at stop). voice_daemon binds /run/jasper/voice.sock there for
-# jasper-control to send remote hold-to-talk triggers via. With Group=jasper
+# at stop). The daemon binds /run/jasper/voice.sock there for
+# jasper-control's commands. With Group=jasper
 # the dir is jasper-voice:jasper 0750, so jasper-control (also group jasper)
 # can traverse it to reach voice.sock (chmod 0660 in the daemon).
 RuntimeDirectory=jasper
@@ -280,7 +277,7 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 SystemCallArchitectures=native
 
 # OOM protection (Stage 1 of memory-resilience plan). Voice daemon has the LARGEST blast
-# radius of any jasper-* process (~150 MB Pss; loads onnx wake model
+# radius of any jasper-* process (loads onnx wake model
 # + Python deps + holds the LLM session). Conservative protection
 # of -500 — kept alive when other processes blow up, but if we
 # leak memory ourselves, the kernel should still pick us over
@@ -295,7 +292,7 @@ OOMScoreAdjust=-500
 # TTS path numpy-only, issue #3697) — cgroup memory.current counts full RSS
 # + page cache, so headroom must be generous. Silent no-op until the memory
 # cgroup controller is enabled — same documented-intent
-# posture as jasper-mux / -input / -usbsink.
+# posture as jasper-mux / -input.
 MemoryHigh=256M
 
 [Install]

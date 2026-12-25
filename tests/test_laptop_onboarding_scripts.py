@@ -165,7 +165,7 @@ case "$cmd" in
       # install.sh writes the build manifest ONLY as its final step.
       sha="${cmd#*JASPER_DEPLOY_SHA_FULL=}"
       printf 'JASPER_GIT_SHA_FULL=%s\nJASPER_INSTALL_STATUS=ok\n' \
-        "${sha%%[\\ ]*}" > "$FAKE_MANIFEST"
+        "${FAKE_INSTALLED_SHA:-${sha%%[\\ ]*}}" > "$FAKE_MANIFEST"
     fi
     exit "${FAKE_LAUNCH_RC:-0}"
     ;;
@@ -200,6 +200,15 @@ case "$cmd" in
     printf '%s\n' "${FAKE_SETTLE_SECONDS:-0}"
     exit "${FAKE_SETTLE_RC:-0}"
     ;;
+  *assets/app.css*)
+    exit "${FAKE_ASSET_RC:-0}"
+    ;;
+  *jts-surface*)
+    eval "$cmd"
+    ;;
+  sudo*journalctl\ -k*)
+    printf '%s\n' "${FAKE_JOURNAL:-}"
+    ;;
   *jasper-doctor*)
     printf '\n  \033[32m\xe2\x9c\x93\033[0m service runtime state    no failed units\n\n'
     if [[ -n "${FAKE_DOCTOR_REPORT:-}" ]]; then
@@ -228,6 +237,15 @@ set -euo pipefail
 printf 'RSYNC' >> "$FAKE_LOG"
 for arg in "$@"; do printf ' %q' "$arg" >> "$FAKE_LOG"; done
 printf '\n' >> "$FAKE_LOG"
+"""
+
+
+# The Pi's own curl: 200 for every path but FAKE_DEAD_URL.
+FAKE_CURL = r"""#!/usr/bin/env bash
+url="${*: -1}"
+printf 'CURL %s\n' "$*" >> "$FAKE_LOG"
+if [[ "$url" == "${FAKE_DEAD_URL:-}" ]]; then printf 000; exit 7; fi
+printf 200
 """
 
 
@@ -305,6 +323,7 @@ class FakeRemote:
         self._write_executable(self.bin / "ssh", FAKE_SSH)
         self._write_executable(self.bin / "rsync", FAKE_RSYNC)
         self._write_executable(self.bin / "ping", FAKE_PING)
+        self._write_executable(self.bin / "curl", FAKE_CURL)
         self._write_executable(self.bin / "sleep", FAKE_SLEEP)
         self._write_executable(self.bin / "ssh-keygen", FAKE_SSH_KEYGEN)
         test_case.addCleanup(lambda: shutil.rmtree(self.tmp, ignore_errors=True))
@@ -698,10 +717,9 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         )
         self.assertNotIn("RSYNC", fake.calls())
 
-    def test_skip_restart_skips_the_restarts_and_still_runs_the_gates(self):
-        """SKIP_RESTART=1 leaves the daemons on prior code — it is not a
-        verification switch, so the post-deploy probes still run.
-        """
+    def test_deploy_restarts_nothing_after_the_install_and_runs_the_gates(self):
+        """install.sh owns every restart: a second one here is a second gap in
+        voice."""
         fake = FakeRemote(self)
         result = self.run_deploy(
             fake,
@@ -709,13 +727,12 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
             PI_HOST="jts3.local",
             PI_USER="pi",
             JASPER_HOSTNAME="jts3.local",
-            SKIP_RESTART="1",
         )
 
         calls = fake.calls()
         sha_full = git_head("HEAD")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn("systemctl\\ restart", calls)
+        self.assertNotRegex(calls, r"sudo\\ -n\\ systemctl\\ (re)?start")
         self.assertIn("/system/data.json", calls)
         # The asset probe carries the cache key of the build just deployed;
         # the character class absorbs the log's shell quoting of `?`.
@@ -788,6 +805,10 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         self.assertIn("jts-install-launch jts-install ", launch)
         self.assertIn("-p RemainAfterExit=yes", launch)
         self.assertIn("-p StandardOutput=append:", launch)
+        # systemd runs this after a SIGKILL too; the installer's trap does not.
+        self.assertIn(
+            '-p ExecStopPost="/bin/rm -f /run/jasper-install/in_progress"', launch
+        )
         self.assertIn("/bin/sh -c", launch)
         self.assertIn("/deploy/install.sh", launch)
         # A finished unit is cleared before the next launch; a live one is
@@ -874,6 +895,61 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                     self.assertIn(
                         "event=deploy.install_signal", result.stderr
                     )
+
+    def test_a_dead_page_or_a_killed_daemon_fails_the_deploy(self):
+        """Every ending marks the maintenance window once and shortens it once."""
+        killed = (
+            "kernel: oom-kill:constraint=CONSTRAINT_NONE,"
+            "task_memcg=/system.slice/nginx.service,task=nginx,pid=5,uid=33"
+        )
+        base = "http://127.0.0.1"
+        for label, overrides, expect_rc, probed in (
+            ("full", {}, 0, 1),
+            ("streambox", {"FAKE_INSTALL_PROFILE": "streambox"}, 0, 6),
+            ("dead page", {"FAKE_DEAD_URL": f"{base}/system/data.json"}, 1, 5),
+            ("no profile", {"FAKE_INSTALL_PROFILE": "other"}, 1, 0),
+            ("old stylesheet", {"FAKE_ASSET_RC": "1"}, 1, 1),
+            ("old manifest", {"FAKE_INSTALLED_SHA": "0" * 40}, 1, 1),
+            (
+                "dead control",
+                {
+                    "FAKE_INSTALL_PROFILE": "streambox",
+                    "FAKE_DEAD_URL": f"{base}:8780/healthz",
+                },
+                1,
+                30,
+            ),
+            ("killed daemon", {"FAKE_JOURNAL": killed}, 1, 1),
+        ):
+            with self.subTest(label):
+                fake = FakeRemote(self)
+                result = self.run_deploy(
+                    fake,
+                    env_local=None,
+                    PI_HOST="jts3.local",
+                    PI_USER="pi",
+                    JASPER_HOSTNAME="jts3.local",
+                    SKIP_AIRPLAY_HEALTH_SUPPRESS="",
+                    **overrides,
+                )
+
+                combined = result.stdout + result.stderr
+                calls = fake.calls().replace("\\", "").splitlines()
+                self.assertEqual(result.returncode, expect_rc, combined)
+                self.assertEqual("==> Done." in combined, expect_rc == 0)
+                probes = [c for c in calls if c.startswith("CURL ")]
+                self.assertEqual(len(probes), probed)
+                for probe in probes:
+                    self.assertIn("Host: jts3.local", probe)
+                windows = [
+                    c for c in calls if "jasper-airplay-health-suppress-until" in c
+                ]
+                self.assertEqual(len(windows), 2)
+                # A killed daemon still leaves the whole transcript.
+                self.assertEqual(
+                    any("jasper-doctor" in c for c in calls),
+                    expect_rc == 0 or "FAKE_JOURNAL" in overrides,
+                )
 
     def test_a_running_install_is_never_displaced_by_a_second_deploy(self):
         """Two installs must never interleave.
@@ -1110,27 +1186,6 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
             result.stdout,
             rf"sha:    {sha_full[:7]}[0-9a-f]*-dirty \({sha_full}\)",
         )
-
-    def test_deploy_forwards_documented_build_sandbox_knobs(self):
-        fake = FakeRemote(self)
-        result = self.run_deploy(
-            fake,
-            env_local=None,
-            PI_HOST="jts3.local",
-            PI_USER="pi",
-            JASPER_HOSTNAME="jts3.local",
-            JASPER_BUILD_SANDBOX_OOM_SCORE_ADJ="0",
-            JASPER_BUILD_SANDBOX_MEMORY_HIGH="900M",
-            JASPER_BUILD_SWAP_SIZE_MB="3072",
-            JASPER_RUST_LOW_MEMORY_BUILD="1",
-        )
-
-        calls = fake.calls()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("JASPER_BUILD_SANDBOX_OOM_SCORE_ADJ=0", calls)
-        self.assertIn("JASPER_BUILD_SANDBOX_MEMORY_HIGH=900M", calls)
-        self.assertIn("JASPER_BUILD_SWAP_SIZE_MB=3072", calls)
-        self.assertIn("JASPER_RUST_LOW_MEMORY_BUILD=1", calls)
 
     def test_interactive_sudo_fallback_uses_tty_without_password_plumbing(self):
         fake = FakeRemote(self)

@@ -67,6 +67,7 @@ from jasper.audio_measurement.band_ladders import (
     ARRIVAL_GAP_BAND_HZ, FRONT_GUARD_BANDS_HZ, LEVEL_BANDS_HZ, REAR_SCORE_BANDS_HZ,
 )
 from jasper.audio_measurement.gating import PHASE_GATE_LEAD_MS, f_trusted_floor_hz
+from jasper.audio_measurement.recorded_impulse import RecordedImpulse
 from jasper.audio_measurement.rear_evidence import (
     ARRIVAL_GAP_MIN_BAND_HZ, arrival_gap_ms, confident_arrival_gap_s, gradient_residual_db,
     pair_band_levels, rear_polarity, superposition_residual_db,
@@ -103,6 +104,9 @@ ROLE_PAIR = "pair"
 #: then both together. The two solo identities come from the ONE owner of what a
 #: ``front_rear`` branch pair excites, in the channel order it plays them.
 PAIR_ROLES = (*branch_target_ids_for(BRANCH_PAIR_FRONT_REAR, ()), "summed")
+
+#: How far past its scheduled start a pair take's solo is read, s.
+PAIR_TAIL_S = 0.1
 
 #: The capture facts every candidate in one batch must share for the figures to mean anything,
 #: echoed from the takes' own basis: the stimulus's shape, not its level (ADR-0423).
@@ -230,20 +234,32 @@ def _front_guard(grid: np.ndarray, curve_db: np.ndarray, reference_db: np.ndarra
             for band, change in zip(FRONT_GUARD_BANDS_HZ, changes)]
 
 
-def _windowed_db(session_dir: Path, records: Sequence[Mapping[str, Any]], grid: np.ndarray) -> np.ndarray:
-    """The takes' kept summed impulses read through :data:`REAR_SCORE_WINDOW_MS`
-    from their peaks (ADR-0354, ADR-0355), at 1/6 octave on ``grid``, averaged in
-    dB. A take that kept none, or whose file does not read back, refuses by name."""
-    curves = []
-    for record in records:
-        try:
-            impulse = impulse_for(take_impulses(session_dir, record), "summed")
-        except TakeImpulsesUnreadable as exc:
-            raise EvidenceUnavailable(REASON_UNREADABLE, {
-                "take_id": record.get("take_id"), "detail": str(exc)}) from exc
+def _kept_impulses(
+    session_dir: Path, record: Mapping[str, Any], roles: Sequence[str],
+) -> list[RecordedImpulse]:
+    """The impulses a take kept for ``roles`` (ADR-0354, ADR-0511). A take that kept
+    none for a role, or whose file does not read back, refuses by name."""
+    try:
+        kept = take_impulses(session_dir, record)
+    except TakeImpulsesUnreadable as exc:
+        raise EvidenceUnavailable(REASON_UNREADABLE, {
+            "take_id": record.get("take_id"), "detail": str(exc)}) from exc
+    found = []
+    for role in roles:
+        impulse = impulse_for(kept, role)
         if impulse is None:
             raise EvidenceUnavailable(TAKE_CURVES_NOT_BANKED, {
-                "take_id": record.get("take_id"), "field": IMPULSES_KEY, "role": "summed"})
+                "take_id": record.get("take_id"), "field": IMPULSES_KEY, "role": role})
+        found.append(impulse)
+    return found
+
+
+def _windowed_db(session_dir: Path, records: Sequence[Mapping[str, Any]], grid: np.ndarray) -> np.ndarray:
+    """The takes' kept summed impulses read through :data:`REAR_SCORE_WINDOW_MS`
+    from their peaks (ADR-0355), at 1/6 octave on ``grid``, averaged in dB."""
+    curves = []
+    for record in records:
+        impulse, = _kept_impulses(session_dir, record, ("summed",))
         curves.append(impulse_reading.magnitude_db(
             impulse.samples, impulse.sample_rate_hz, peak_index=int(np.argmax(np.abs(impulse.samples))),
             window_ms=REAR_SCORE_WINDOW_MS, lead_ms=PHASE_GATE_LEAD_MS, grid_hz=grid,
@@ -611,21 +627,23 @@ def front_on_axis(pose_key: str, pose_kind: str) -> bool:
 
 
 def pair_diagnostic(record: Mapping[str, Any]) -> tuple[float, dict[str, Any]] | None:
-    """Sample rate and solo responses usable by a pair, without building spectra."""
+    """Sample rate and solo rows of a pair take's record, without opening its impulses."""
     diagnostic = record.get("branch_diagnostic")
     if not isinstance(diagnostic, Mapping):
         return None
     responses = {row.get("role"): row for row in diagnostic.get("responses", ())}
     rate = finite_float(diagnostic.get("sample_rate_hz"))
     if rate is None or rate <= 0 or any(
-        role not in responses or not {"pre_guard_samples", "impulse"} <= responses[role].keys()
+        role not in responses or "pre_guard_samples" not in responses[role]
         for role in PAIR_ROLES[:2]
     ):
         return None
     return rate, responses
 
 
-def pair_takes(records: Iterable[Mapping[str, Any]]) -> list[PairTake]:
+def pair_takes(session_dir: Path, records: Iterable[Mapping[str, Any]]) -> list[PairTake]:
+    """Each pair take's two solos, from the impulses it kept, in one window: 5 ms
+    before the front's scheduled start to :data:`PAIR_TAIL_S` after it."""
     takes = []
     for record in records:
         diagnostic = pair_diagnostic(record)
@@ -633,11 +651,12 @@ def pair_takes(records: Iterable[Mapping[str, Any]]) -> list[PairTake]:
             continue
         rate, responses = diagnostic
         roles = PAIR_ROLES[:2]
+        kept = {role: one.samples for role, one in zip(roles, _kept_impulses(session_dir, record, roles))}
         start = max(0, int(responses[PAIR_ROLES[0]]["pre_guard_samples"]) - round(0.005 * rate))
-        end = min(len(responses[role]["impulse"]) for role in roles)
+        end = min(min(len(kept[role]), int(responses[role]["pre_guard_samples"]) + round(PAIR_TAIL_S * rate))
+                  for role in roles)
         freqs = np.fft.rfftfreq(IMPULSE_FFT_SIZE, 1.0 / rate)
-        impulses = {role: np.asarray(responses[role]["impulse"], dtype=float)[start:end]
-                    for role in roles}
+        impulses = {role: samples[start:end] for role, samples in kept.items()}
         shifts = {role: float(responses[role].get("clock_shift_samples", 0.0))
                   for role in roles}
         spectra = {role: np.fft.rfft(ir, n=IMPULSE_FFT_SIZE)
@@ -678,7 +697,7 @@ def _pair_segments(
 
 
 def _pair_position(
-    records: Sequence[Mapping[str, Any]], *, ceiling_hz: float,
+    session_dir: Path, records: Sequence[Mapping[str, Any]], *, ceiling_hz: float,
     arrival_gap_band_hz: Sequence[float] = ARRIVAL_GAP_BAND_HZ,
     arrival_gap_band_source: str = "default",
 ) -> tuple[dict[str, Any], np.ndarray] | None:
@@ -699,7 +718,7 @@ def _pair_position(
     bands = pair_band_levels(grid, front_tf=front, rear_tf=rear, pair_tf=summed,
                              coverage_hz=coverage_hz)
     band_hz = [bands[0]["band_hz"][0], bands[-1]["band_hz"][1]] if bands else None
-    takes = pair_takes(records)
+    takes = pair_takes(session_dir, records)
     repeats = [(take.impulses[PAIR_ROLES[0]], take.impulses[PAIR_ROLES[1]],
                 take.clock_shift_samples[PAIR_ROLES[1]] - take.clock_shift_samples[PAIR_ROLES[0]])
                for take in takes]
@@ -771,7 +790,7 @@ def _pair_document(
     unscored: dict[str, str] = {}
     grids: list[np.ndarray] = []
     for key, rows in sorted(records.items()):
-        found = _pair_position(sorted(rows, key=lambda record: str(record.get("take_id") or "")),
+        found = _pair_position(inputs.session_dir, sorted(rows, key=lambda record: str(record.get("take_id") or "")),
                                ceiling_hz=ceiling.ceiling_hz,
                                arrival_gap_band_hz=gap_band or ARRIVAL_GAP_BAND_HZ,
                                arrival_gap_band_source="rear_document" if gap_band else "default")

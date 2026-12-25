@@ -28,20 +28,11 @@ if TYPE_CHECKING:
 #: shape is and why it is a class of its own.
 PARK_MONO_FULL_RANGE = "mono_full_range"
 PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED = "roleful_active_endpoint_unconverged"
-PARK_DAC_CONTENT_MARKER_BESIDE_BRIDGE = "dac_content_marker_beside_bridge"
 
 #: The tracked rebuild issue each shape waits on, in the tree's ``#NNNN``
 #: spelling. ``roleful_active_endpoint_unconverged`` has none on purpose: it
 #: needs no rebuild, only the ladder below.
 ISSUE_MONO_ON_RING = "#3117"
-ISSUE_GROUPED_ON_RING = "#3118"
-
-#: The recorded remedy for a marker/bridge contradiction: the outputd.env
-#: writer removes the bridge line on its next pass, so the operator runs one
-#: command.
-BRIDGE_BESIDE_MARKER_REMEDY = (
-    "sudo systemctl start jasper-audio-hardware-reconcile.service"
-)
 
 #: The operator remedy for an unconverged ACTIVE endpoint.
 #:
@@ -52,8 +43,9 @@ BRIDGE_BESIDE_MARKER_REMEDY = (
 #: operator to re-run the doctor and find the identical park still there —
 #: the dead-remedy defect this campaign is removing, one level in.
 #:
-#: The doctor's fan-in coupling check reads :func:`active_endpoint_remedy` and
-#: adds its own third step to this ladder, so the two surfaces cannot drift.
+#: The doctor's content transport coherence check reads
+#: :func:`active_endpoint_remedy` and adds its own third step to this ladder, so
+#: the two surfaces cannot drift.
 ACTIVE_ENDPOINT_REMEDY = (
     "sudo /opt/jasper/.venv/bin/jasper-active-speaker baseline-reemit "
     "--endpoint ring && sudo systemctl start jasper-audio-hardware-reconcile"
@@ -84,9 +76,8 @@ def active_endpoint_remedy(topology: "OutputTopology") -> str:
 
     Reads the reconciler's last-observed output hardware ONCE, for whether the
     DAC is *recognized* (``observed_profile_id`` — what the reconciler SAW),
-    never whether it is *driven* (``active_profile_id`` needs ``ready`` and a
-    selected card, which is irrelevant here: a recognized DAC that is merely
-    not ready yet keeps the normal remedy). Consuming that already-written
+    never whether it is *driven* (``ready`` with a selected card): a recognized
+    DAC that is merely not ready yet keeps the normal remedy. Consuming that already-written
     fact is not re-deriving ring eligibility — see the module docstring.
 
     No record at all (state unavailable) is inconclusive and keeps the normal
@@ -159,7 +150,7 @@ class _Assessment:
 def _endpoint_graph_refusal() -> str | None:
     """Why the loaded graph is not at the endpoint its marker claims, or ``None``.
 
-    The shape ADR-0178's four classes and ADR-0184's seam all miss: a box the
+    The shape the named classes and ADR-0184's seam all miss: a box the
     ring CAN serve, whose endpoint marker IS armed, whose program was never
     moved onto that endpoint. :mod:`jasper.control.fanin_converge` refuses such a box
     on every unattended pass and — by its own contract — leaves it exactly as
@@ -210,7 +201,6 @@ def _assess(
         ring_channels_for_topology,
     )
     from jasper.fanin.coupling import (  # lazy: test patch boundary (tests/test_ring_active_endpoint.py)
-        dac_content_marker_contradicted,
         ring_active_endpoint_armed,
     )
 
@@ -270,26 +260,6 @@ def _assess(
                     f"this active-crossover box resolves a {active_ring}-channel "
                     "ACTIVE ring, but its endpoint marker has not converged onto "
                     "it, so nothing carries the post-crossover program"
-                ),
-            )
-        )
-
-    # OUTPUTD'S OWN REFUSAL, MIRRORED. The marker beside a DECLARED bridge is
-    # the pair `Config::from_env` bails EX_CONFIG on, which the unit's
-    # `RestartPreventExitStatus=78` turns into a parked daemon — silent, while
-    # every writer reports the bond formed. Reachable only while outputd.env
-    # still carries the retired bridge line, which the hardware reconcile
-    # removes (ADR-0220).
-    if dac_content_marker_contradicted(env):
-        parks.append(
-            TransportPark(
-                park_class=PARK_DAC_CONTENT_MARKER_BESIDE_BRIDGE,
-                issue=ISSUE_GROUPED_ON_RING,
-                remedy=BRIDGE_BESIDE_MARKER_REMEDY,
-                detail=(
-                    "this bonded member carries both the dac-content lane marker "
-                    "and a declared content bridge; outputd refuses that pair at "
-                    "startup, so the speaker is silent with every unit green"
                 ),
             )
         )
@@ -355,7 +325,7 @@ def snapshot(
     ``{"status": "unclassified", "parked": False, "parks": []}``
         Configured, no ring geometry of either kind, and none of the named
         classes names it — a mid-commissioning layout with an unassigned lane,
-        say. NOT a fifth class and not a household incident; it is the refusal
+        say. NOT a park class and not a household incident; it is the refusal
         to claim "the ring can serve this box" about a box the ring demonstrably
         cannot serve, which is the false quiet ADR-0100 exists to prevent.
 

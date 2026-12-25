@@ -78,8 +78,7 @@ FC_SAME_HZ_TOL = 0.05
 SLOPE_SAME_DB_TOL = 0.005
 
 #: The role whose declared protection floor bounds a crossover corner, spelled
-#: as its sibling gates spell it (``camilla_yaml``'s emit gate,
-#: ``test_signal_plan``'s protective clamp).
+#: as its sibling, ``camilla_yaml``'s emit gate, spells it.
 _PROTECTED_ROLE = "tweeter"
 
 #: ``reason=`` slug of the apply path's below-floor refusal. Machine-readable

@@ -35,6 +35,9 @@ from jasper.platform.env_load import parse_env_file
 from ..net import http_security
 
 DEFAULT_PATH = "/var/lib/jasper/identity.env"
+# The reconciler touches this on every good run; identity.env itself is written
+# only on a change.
+CHECKED_PATH = "/run/jasper-identity.checked"
 
 
 def identity_path() -> str:
@@ -44,6 +47,15 @@ def identity_path() -> str:
 def read_identity(path: str | None = None) -> dict[str, str]:
     """Parse the identity file fresh. ``{}`` for missing/unreadable."""
     return parse_env_file(path or identity_path())
+
+
+def _checked_at() -> float | None:
+    try:
+        return os.stat(
+            os.environ.get("JASPER_IDENTITY_CHECKED_FILE", CHECKED_PATH)
+        ).st_mtime
+    except OSError:
+        return None
 
 
 def _names_from(identity: dict[str, str]) -> frozenset[str]:
@@ -135,6 +147,9 @@ def snapshot(path: str | None = None) -> dict[str, Any]:
       * ``drift``     — intended ``JASPER_HOSTNAME`` differs from what
                         the LAN resolves (stale env after a rename)
       * ``ok``        — all three names agree
+
+    ``checked_at`` is the epoch time of the reconciler's last good run, or
+    ``None`` when it has not run since boot.
     """
     identity = read_identity(path)
     if not identity:
@@ -150,5 +165,5 @@ def snapshot(path: str | None = None) -> dict[str, Any]:
             "JASPER_IDENTITY_CONFIGURED_HOSTNAME", ""),
         "avahi_available": identity.get(
             "JASPER_IDENTITY_AVAHI_AVAILABLE", "") == "1",
-        "checked_at": identity.get("JASPER_IDENTITY_CHECKED_AT", ""),
+        "checked_at": _checked_at(),
     }

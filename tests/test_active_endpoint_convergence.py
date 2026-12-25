@@ -26,7 +26,6 @@ class _Box:
         self.kicks: list[str] = []
         self.reemit_ok = True
         self.converged = False
-        self.applied: dict | None = None
         self.displacement = ""
         self.roleful = True
         self.gates: tuple = ()
@@ -44,7 +43,7 @@ class _Box:
         monkeypatch.setattr(
             "jasper.active_speaker.baseline_profile."
             "load_applied_baseline_profile_state",
-            lambda *a, **k: self.applied,
+            lambda *a, **k: {"config": {"path": "/x.yml"}},
         )
         monkeypatch.setattr(
             "jasper.active_speaker.baseline_profile.applied_profile_displacement",
@@ -123,23 +122,6 @@ def test_it_is_a_no_op_once_the_graph_is_at_the_ring(box):
     assert not box.touched_anything()
 
 
-def test_a_commissioned_box_can_report_converged(box, monkeypatch):
-    """THE ENDPOINT PREDICATE, NOT THE ANCHOR ONE."""
-    from jasper.route import coupling as cr
-
-    box.applied = {"config": {"path": "/x.yml"}}
-    box.converged = True
-    asked: list[str] = []
-    monkeypatch.setattr(
-        cr,
-        "ring_endpoint_anchor_converged",
-        lambda **k: asked.append("asked") or (False, "not the anchor"),
-    )
-
-    assert box.run() == "already_converged"
-    assert asked == []
-
-
 def test_a_refused_gate_stops_the_move(box):
     """PROVE, THEN MOVE — a refusal leaves zero evidence behind."""
     box.gates = (("ring_assets", lambda: (False, "the ioplug is not installed")),)
@@ -190,14 +172,6 @@ def test_a_raising_gate_is_a_refusal(box):
     assert not box.touched_anything()
 
 
-def test_an_authoritative_applied_record_converges_freely(box):
-    """#2558's closing contract, polarity one: "" converges."""
-    box.applied = {"config": {"path": "/x.yml"}}
-    box.displacement = ""
-
-    assert box.run() == "graph_reemitted"
-
-
 @pytest.mark.parametrize(
     "verdict",
     [
@@ -207,27 +181,13 @@ def test_an_authoritative_applied_record_converges_freely(box):
     ],
 )
 def test_any_non_empty_displacement_verdict_refuses(box, verdict):
-    """Polarity two, over ALL THREE codes including the two "we could not
-    check" ones: a provenance that cannot be established is not one to re-emit
-    over, because the hazard is publishing a graph the speaker is not playing."""
-    box.applied = {"config": {"path": "/x.yml"}}
+    """ALL THREE codes refuse, including the two "we could not check" ones: a
+    provenance that cannot be established is not one to re-emit over, because
+    the hazard is publishing a graph the speaker is not playing."""
     box.displacement = verdict
 
     assert box.run() == "applied_record_diverged"
     assert not box.touched_anything()
-
-
-def test_an_anchor_riding_box_is_never_asked_the_divergence_question(box, monkeypatch):
-    """THE GUARD IS THE RECORD'S EXISTENCE, NOT ITS VERDICT."""
-    asked: list[str] = []
-    monkeypatch.setattr(
-        "jasper.active_speaker.baseline_profile.applied_profile_displacement",
-        lambda *a, **k: asked.append("asked") or "applied_profile_path_unknown",
-    )
-    box.applied = None
-
-    assert box.run() == "graph_reemitted"
-    assert asked == []
 
 
 def test_a_refused_reemit_does_not_kick(box):

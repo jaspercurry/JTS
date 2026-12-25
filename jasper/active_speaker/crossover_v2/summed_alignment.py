@@ -28,23 +28,23 @@ from jasper.camilla.emit import emit_delay_filter
 from jasper.platform.log_event import log_event
 from jasper.output.speaker_layout import measurement_target_id
 
-from .contracts import REFERENCE_MARK_DESIGN_AXIS, on_design_axis
+from .contracts import on_design_axis
 from .measurement_context import capture_basis
 from .priors import configured_crossover_transfers
-from .record_index import Measurement, measurement_documents, played_graph_fingerprint, record_path, reopen_measurement_capture
-from .round_evidence import measured_response_from_analysis
+from .record_index import Measurement, measurement_documents, measurement_reader, played_graph_fingerprint, record_path
 
 
 def timing_prior(record: Mapping[str, Any], analysis: Any) -> str | None:
     """The timing take's id when it can be MEASURE's prior (ADR-0319): played on
     the timing graph at the mark, with a graph fingerprint and a summed response
-    whose stimulus id and reduced curve are whole. ``None`` otherwise, so a later
+    that has a stimulus id and no non-finite bin. ``None`` otherwise, so a later
     take can still set it."""
     if record.get("graph_scope") != "timing":
         _unreadable("timing_take_scope")
         return None
+    summed = analysis.summed_response
     if (not on_design_axis(record.get("position_deg"), record.get("vertical_deg")) or not played_graph_fingerprint(record)
-            or measured_response_from_analysis(analysis, reference_mark=REFERENCE_MARK_DESIGN_AXIS) is None):
+            or not analysis.stimulus_id or summed is None or not np.all(np.isfinite(summed.magnitude_db))):
         return None
     return str(record["take_id"])
 
@@ -110,19 +110,21 @@ def session_reference(bundle_dir: Path, take_id: str, preset: Any) -> SummedAlig
                 or capture_basis(doc) != capture_basis(anchor_doc)):
             continue
         selected[doc["take_id"]] = row
+    reopen = measurement_reader(bundle_dir)
     references = tuple(reference for row in selected.values()
-                       if (reference := _capture_reference(bundle_dir, row, preset)) is not None)
+                       if (reference := _capture_reference(*reopen(record_path(row)), preset)) is not None)
     return replace(references[0], repeat_responses=references[1:]) if references else None
 
 
-def _capture_reference(bundle_dir: Path, row: Measurement, preset: Any) -> SummedAlignmentReference | None:
-    record, wav = reopen_measurement_capture(bundle_dir, record_path(row))
+def _capture_reference(
+    record: Mapping[str, Any], recording: Callable[[], bytes] | None, preset: Any,
+) -> SummedAlignmentReference | None:
     graph = (record.get("provenance") or {}).get("graph", {}).get("config")
-    if graph is None or wav is None:
+    if graph is None or recording is None:
         return _unreadable("missing_capture_graph")
     calibration = resolve_setup_calibration(record.get("capture_setup"), device=record.get("capture_device"))
     program = ExcitationProgram.from_dict(record["program"])
-    samples, rate = decode_wav_to_mono(wav)
+    samples, rate = decode_wav_to_mono(recording())
     summed = analyze_program_capture(
         program, samples, rate, calibration=calibration.curve if calibration else None,
     ).summed_response

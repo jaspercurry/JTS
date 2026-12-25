@@ -43,8 +43,7 @@ from .audio_incidents import LINK_EVIDENCE_FIELDS, IncidentStore, IssueTracker, 
 from .audio_route_claim import read_route_claim
 from .audio_signal_path import (
     fanin_selected_source,
-    parked_signal,
-    undeclared_hardware_signal,
+    source_playing,
 )
 from .audio_state_issues import state_issues
 from .audio_stream_card import fresh_dac_delay_ms
@@ -242,13 +241,9 @@ class AudioHealthSampler:
         return snapshot
 
     def airplay_snapshot(self) -> dict[str, Any]:
-        """Compatibility surface for the existing ``airplay_health`` payload."""
+        """The AirPlay collector's own snapshot: the live fan-in and CamillaDSP
+        readings that ``/system/snapshot`` projects."""
         return self._airplay.snapshot()
-
-    def airplay_playing(self) -> bool | None:
-        """shairport's MPRIS PlaybackStatus for `/state`, from the sample this
-        object already holds. None when unknown or not yet sampled."""
-        return self._airplay.airplay_streaming()
 
     def outputd_snapshot(self) -> OutputdStatus | None:
         """Reuse the cached outputd observation in ``/system/snapshot``."""
@@ -278,13 +273,6 @@ class AudioHealthSampler:
 
     def _tick(self) -> None:
         now = self._time()
-        self._airplay.sample_once()
-        airplay = self._airplay.snapshot()
-        try:
-            outputd = self._outputd_probe()
-        except MONITOR_ERRORS:
-            logger.debug("audio health outputd probe failed", exc_info=True)
-            outputd = None
         try:
             mux_status = self._mux_probe()
         except (OSError, TimeoutError) as exc:
@@ -299,6 +287,13 @@ class AudioHealthSampler:
         except MONITOR_ERRORS:
             logger.debug("audio health mux STATUS probe failed", exc_info=True)
             mux_status = None
+        self._airplay.sample_once(source_playing(mux_status, Source.AIRPLAY.value))
+        airplay = self._airplay.snapshot()
+        try:
+            outputd = self._outputd_probe()
+        except MONITOR_ERRORS:
+            logger.debug("audio health outputd probe failed", exc_info=True)
+            outputd = None
         try:
             output_hardware = self._output_hardware_probe()
         except MONITOR_ERRORS:
@@ -335,9 +330,12 @@ class AudioHealthSampler:
             self._last_route_sample_at = now
 
         route_state = mapping(self._route)
-        active_source, activity_unknown, signal_path, latency = health_prelude(
+        prelude = health_prelude(
             airplay, outputd, mux_status, route_state,
+            output_hardware, self._output_topology_snapshot,
         )
+        active_source = prelude.active_source
+        activity_unknown = prelude.activity_unknown
         selected_source = fanin_selected_source(airplay)
         if activity_unknown:
             if (
@@ -358,24 +356,17 @@ class AudioHealthSampler:
         except RuntimeError:
             logger.debug("audio health source-intent probe failed", exc_info=True)
             intents = None
-        # Computed once here and passed to state_issues below, so the incident
-        # rows and the overall headline cannot present a different verdict for
-        # the same tick: the raw path.outputd_unavailable row must not
-        # contradict the headline when the setup hint wins (#2812).
-        undeclared_hardware = undeclared_hardware_signal(
-            output_hardware, self._output_topology_snapshot
-        )
         issue_rows = state_issues(
             airplay,
             outputd,
-            signal_path,
-            latency,
+            prelude.signal_path,
+            prelude.latency,
             active_source,
             self._service_states,
             intents,
             activity_unknown=activity_unknown,
-            coherence_park=parked_signal(route_state),
-            undeclared_hardware=undeclared_hardware,
+            coherence_park=prelude.coherence_park,
+            undeclared_hardware=prelude.undeclared_hardware,
             transport_park=self._transport_park,
         )
         tracked_state_issues = [
@@ -448,18 +439,16 @@ class AudioHealthSampler:
             )
             self._outputd = copy.deepcopy(outputd)
             self._snapshot = compose_audio_health(
+                prelude=prelude,
                 airplay=airplay,
                 outputd=outputd,
-                route=self._route,
+                route=route_state,
                 issues=self._issues.snapshot(),
                 sampled_at=now,
                 previous_overall=previous_overall,
                 service_states=self._service_states,
                 source_intents=intents,
                 session=self._session.snapshot(now),
-                mux_status=mux_status,
-                output_hardware=output_hardware,
-                output_topology_snapshot=self._output_topology_snapshot,
                 transport_park=self._transport_park,
             )
 

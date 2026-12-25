@@ -5,24 +5,25 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import random
+from types import SimpleNamespace
 
 import pytest
 
-from jasper.bluetooth import bluealsa_probe
+from jasper.local_sources.source_events import bluetooth_volume_from_signal
+from jasper.camilla.client import CamillaUnavailable
+from jasper.camilla.volume_floor import RECONCILE_DRIFT_DB
 from jasper.volume import volume_observers as observer_mod
 from jasper.local_sources.music_sources import Source
+from jasper.volume.volume_curve import percent_to_db
 from jasper.volume.volume_observers import VolumeObserver
+from jasper.volume.volume_scales import PhoneScale
 
 from tests._async_wait import wait_signalled
 from tests._librespot_state import write_librespot_state
 from tests._log_events import event_field_maps
-
-
-@pytest.fixture(autouse=True)
-def _reset_bluealsa_probe_state():
-    bluealsa_probe.note_probe_success()
-    yield
-    bluealsa_probe.note_probe_success()
+from tests.volume_coordinator_fixtures import _FakeBackend, _coord
 
 
 @pytest.fixture(autouse=True)
@@ -36,15 +37,30 @@ def fader_hold(monkeypatch):
     return state
 
 
+@pytest.fixture(autouse=True)
+def bluez(monkeypatch):
+    """BlueZ's own copy of the phone's volume, and how often it was read."""
+    state = SimpleNamespace(volume=None, reads=0, during_read=None)
+
+    async def read():
+        state.reads += 1
+        if state.during_read is not None:
+            state.during_read()
+        return state.volume
+
+    monkeypatch.setattr(observer_mod, "a2dp_sink_volume", read)
+    return state
+
+
 class _FakeCoordinator:
     def __init__(self, active: Source = Source.AIRPLAY) -> None:
         self.active = active
         self.observed: list[tuple[Source, float]] = []
-        self.observation_initials: list[bool] = []
         self.reconcile_calls: int = 0
         self.reconcile_sources: list[Source | None] = []
         self.observation_revision: str | None = None
         self.accept_observations = True
+        self.observed_once = asyncio.Event()
 
     async def active_source(self):
         return self.active
@@ -54,7 +70,7 @@ class _FakeCoordinator:
 
     async def observe_source_volume(self, source, value, *, initial=False):
         self.observed.append((source, float(value)))
-        self.observation_initials.append(initial)
+        self.observed_once.set()
         return self.accept_observations
 
     async def maybe_reconcile_camilla(self, source: Source | None = None) -> None:
@@ -105,60 +121,287 @@ async def test_read_spotify_percent_handles_missing_volume_key(tmp_path):
     assert await obs._read_spotify_percent() is None
 
 
-# ---------- Bluetooth reader ----------------------------------------------
+# ---------- Bluetooth phone volume ----------------------------------------
 
 
-async def test_read_bluetooth_returns_none_when_no_transport(monkeypatch):
-    obs = VolumeObserver(_FakeCoordinator(), librespot_state_path="/nonexistent.env")
+_PHONE_PCM = "/org/bluealsa/hci0/dev_AA_BB_CC_DD_EE_FF/a2dpsnk/source"
+_OTHER_PCM = "/org/bluealsa/hci0/dev_11_22_33_44_55_66/a2dpsnk/source"
 
-    async def fake_path():
-        return None
 
-    monkeypatch.setattr(
-        "jasper.volume.volume_observers._bluez_alsa_active_transport_path", fake_path,
+async def _phone_signals(obs, pcm, volume):
+    """One bluealsa D-Bus signal through its reader, then one tick."""
+    if volume is None:
+        note = bluetooth_volume_from_signal(
+            interface="org.freedesktop.DBus.ObjectManager",
+            member="InterfacesAdded",
+            path="/org/bluealsa",
+            body=[pcm, {"org.bluealsa.PCM1": {}}],
+        )
+    else:
+        note = bluetooth_volume_from_signal(
+            interface="org.freedesktop.DBus.Properties",
+            member="PropertiesChanged",
+            path=pcm,
+            body=[
+                "org.bluealsa.PCM1",
+                {"Volume": SimpleNamespace(value=volume << 8 | volume)},
+                [],
+            ],
+        )
+    assert note is not None
+    obs.note_bluetooth_volume(*note)
+    await obs._tick()
+
+
+def _avrcp(percent: float) -> int:
+    return round(percent * 127 / 100)
+
+
+def test_every_level_comes_back_after_the_phones_mute():
+    """The rounding of every pair, in percent. See ADR-0503."""
+    for level in range(1, 101):
+        for phone in range(1, 101):
+            scale = PhoneScale()
+            assert [
+                scale.apply(phone, level, first=True),
+                scale.apply(0, scale.level, first=False),
+                scale.apply(phone, scale.level, first=False),
+            ] == [min(level, phone), 0, min(level, phone)], (level, phone)
+            assert scale.apply(100, scale.level, first=False) <= scale.base + 0.5
+
+
+async def test_a_phone_that_connects_never_makes_the_speaker_louder(tmp_path, bluez):
+    """A hearing pin: a phone sends its own level with no touch. See ADR-0503."""
+    backend = _FakeBackend(active={"btactive": True})
+    coord, cam, _ = _coord(tmp_path, backend=backend, level=30)
+    obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
+
+    for pcm, volume, level in [
+        (_PHONE_PCM, None, 30),
+        (_PHONE_PCM, 127, 30),  # the phone's own 100 %
+        (_PHONE_PCM, None, 30),  # the same phone connects again
+        (_PHONE_PCM, 127, 30),
+        (_OTHER_PCM, 100, 30),  # and a second phone, with no signal between
+        (_OTHER_PCM, None, 30),
+        (_OTHER_PCM, 25, 20),  # a phone below the speaker's level
+    ]:
+        await _phone_signals(obs, pcm, volume)
+        assert (volume, coord.get_listening_level()) == (volume, level)
+        assert cam._db == pytest.approx(percent_to_db(level))
+
+    # A slider moved while Bluetooth was not playing is not a move.
+    backend._active = {}
+    await obs._tick()
+    await _phone_signals(obs, _OTHER_PCM, 100)
+    backend._active = {"btactive": True}
+    await obs._tick()
+    assert coord.get_listening_level() == 20
+
+    # Nor does it end a mute, when BlueZ last saw that phone at 0 %.
+    await coord.mute()
+    bluez.volume = 0
+    for volume in (None, 127):
+        await _phone_signals(obs, _PHONE_PCM, volume)
+        assert (volume, cam.muted) == (volume, True)
+
+
+@pytest.mark.parametrize(
+    ("level", "steps"),
+    [
+        pytest.param(
+            30, [(100, 30), (94, 28), (50, 15), (100, 30)], id="down_and_up",
+        ),
+        pytest.param(1, [(100, 1), (0, 0), (100, 1)], id="mute_in_one_tap_at_1"),
+        pytest.param(80, [(100, 80), (0, 0), (100, 80)], id="mute_in_one_tap_at_80"),
+        pytest.param(
+            80, [(100, 80), (50, 40), (0, 0), (50, 40), (100, 80)], id="mute_in_steps",
+        ),
+        pytest.param(
+            80, [(100, 80), ("set", 30), (0, 0), (100, 30)], id="set_before_a_mute",
+        ),
+        pytest.param(
+            80, [(100, 80), (0, 0), ("set", 30), (100, 30)], id="set_during_a_mute",
+        ),
+        pytest.param(
+            80, [(50, 50), ("set", 20), (25, 10), (100, 40)], id="set_at_half_volume",
+        ),
+        pytest.param(
+            30, [(50, 30), ("set", 60), (56, 56), (100, 100)], id="set_above_the_phone",
+        ),
+        pytest.param(
+            30, [(49.7, 30), ("set", 60), (50, 60)], id="less_than_one_percent",
+        ),
+        pytest.param(
+            30, [(100, 30), ("set", 0), (50, 0), (100, 0)], id="set_to_zero",
+        ),
+        pytest.param(
+            30, [(100, 30), (0, 0), ("reconnect", 0), (60, 0), (54, 0), (66, 13), (100, 20)],
+            id="a_phone_left_it_at_zero",
+        ),
+    ],
+)
+async def test_a_phone_scales_the_level_that_a_person_set(tmp_path, level, steps):
+    """See ADR-0503."""
+    coord, cam, _ = _coord(tmp_path, active={"btactive": True}, level=level)
+    obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
+
+    for step, (phone, expected) in enumerate(steps):
+        if phone == "set":
+            await coord.set_listening_level(expected)
+        else:
+            await _phone_signals(
+                obs, _PHONE_PCM, None if phone == "reconnect" else _avrcp(phone),
+            )
+        assert (step, coord.get_listening_level()) == (step, expected)
+        assert cam._db == pytest.approx(percent_to_db(expected))
+        assert cam.muted is (expected == 0)
+
+
+async def test_no_sequence_of_readings_takes_the_speaker_above_its_base(
+    tmp_path, bluez,
+):
+    """A hearing pin. See ADR-0503."""
+    rng = random.Random(503)
+    backend = _FakeBackend(active={"btactive": True})
+    coord, cam, _ = _coord(
+        tmp_path, backend=backend, level=30, db=percent_to_db(30),
     )
-    assert await obs._read_bluetooth_volume() is None
+    obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
+    pcm = _PHONE_PCM
+    phone, given, base = 0, 30, 30.0  # phone: the reading in force, in percent
+    copy: int | None = None  # what BlueZ said, until the first signal
+    trail: list[tuple[str, int]] = []
+
+    for step in range(400):
+        event = rng.choice(
+            ["move"] * 6
+            + ["tap", "connect", "other", "resume", "set", "mute", "unmute"]
+        ) if step else "connect"
+        if event == "set":
+            await coord.set_listening_level(rng.choice([0, 1, rng.randrange(101)]))
+            continue
+        if event in ("mute", "unmute"):
+            await coord.set_muted(event == "mute")
+            continue
+        start = coord.get_volume_state().listening_level
+        readings = [rng.choice([0, 100, phone, rng.randrange(101), rng.randrange(101)])]
+        if event == "tap":
+            readings = [0, phone]
+        for percent in readings:
+            trail.append((event, percent))
+            before = coord.get_volume_state()
+            first = event in ("connect", "resume") or (
+                event == "other" if copy is None else not percent <= copy < 100
+            )
+            copy = None
+            if event == "connect":
+                bluez.volume, copy = _avrcp(percent), percent
+                await _phone_signals(obs, pcm, None)
+            else:
+                if event == "other":
+                    pcm = _OTHER_PCM if pcm == _PHONE_PCM else _PHONE_PCM
+                if event == "resume":
+                    backend._active = {}
+                    await obs._tick()
+                    backend._active = {"btactive": True}
+                await _phone_signals(obs, pcm, _avrcp(percent))
+
+            after = coord.get_volume_state()
+            if not first and percent == phone:
+                assert after == before, trail
+            else:
+                if first or before.listening_level != given:
+                    in_force = percent if first else phone
+                    base = min(100.0, before.listening_level * 100 / (in_force or 100))
+                    if first and before.listening_level == 0:
+                        base = 20
+                given = after.listening_level
+                assert given <= min(percent, base + 0.5), trail
+            if first or percent <= phone:
+                assert after.effective_percent <= before.effective_percent, trail
+            phone = percent
+            assert cam._db == pytest.approx(
+                percent_to_db(after.effective_percent), abs=RECONCILE_DRIFT_DB,
+            ), trail
+            assert cam.muted is after.muted, trail
+        if event == "tap" and phone and start:
+            assert coord.get_volume_state().listening_level == min(start, phone), trail
 
 
-async def test_read_bluetooth_parses_uint16(monkeypatch):
-    obs = VolumeObserver(_FakeCoordinator(), librespot_state_path="/nonexistent.env")
+async def test_a_reading_that_fails_half_way_is_not_applied_twice(tmp_path):
+    coord, cam, _ = _coord(tmp_path, active={"btactive": True}, level=30)
+    obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
+    await _phone_signals(obs, _PHONE_PCM, _avrcp(100))
+    cam.write_errors = [CamillaUnavailable("test")] * 2
 
-    async def fake_path():
-        return "/org/bluealsa/hci0/dev_AA_BB_CC_DD_EE_FF/a2dpsnk/source"
+    with pytest.raises(CamillaUnavailable):
+        await _phone_signals(obs, _PHONE_PCM, _avrcp(50))
+    for _ in range(4):
+        with contextlib.suppress(CamillaUnavailable):
+            await obs._tick()
 
-    async def fake_busctl(*args, **kwargs):
-        return "v q 95"
-
-    monkeypatch.setattr(
-        "jasper.volume.volume_observers._bluez_alsa_active_transport_path", fake_path,
-    )
-    monkeypatch.setattr(
-        "jasper.platform.busctl.get_property", fake_busctl,
-    )
-    assert await obs._read_bluetooth_volume() == 95
+    assert coord.get_listening_level() == 15
+    assert cam._db == pytest.approx(percent_to_db(15))
 
 
-async def test_bluealsa_transport_path_suppresses_after_cli_failure(monkeypatch):
-    class _Proc:
-        returncode = 1
+@pytest.mark.parametrize(
+    ("level", "copy", "after_read", "signals"),
+    [
+        # The phone's own level may still follow, with no touch.
+        pytest.param(90, 20, 20, [(100, 20), (50, 10)], id="signal_above_the_copy"),
+        pytest.param(60, 100, 60, [(50, 50), (25, 25)], id="copy_that_can_be_unknown"),
+        pytest.param(30, 0, 0, [(50, 0), (100, 20)], id="signal_above_a_copy_of_zero"),
+        pytest.param(30, 50, 30, [(25, 15), (50, 30)], id="signal_below_the_copy"),
+    ],
+)
+async def test_a_phone_that_comes_back_at_its_old_level_is_read_once(
+    tmp_path, bluez, level, copy, after_read, signals,
+):
+    """bluealsa sends no volume signal then. See ADR-0503."""
+    coord, _, _ = _coord(tmp_path, active={"btactive": True}, level=level)
+    obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
+    bluez.volume = _avrcp(copy)
 
-        async def communicate(self):
-            return b"", b"permission denied"
+    await _phone_signals(obs, _PHONE_PCM, None)
+    await obs._tick()
+    assert (coord.get_listening_level(), bluez.reads) == (after_read, 1)
 
-    calls = {"n": 0}
+    for phone, expected in signals:
+        await _phone_signals(obs, _PHONE_PCM, _avrcp(phone))
+        assert (coord.get_listening_level(), bluez.reads) == (expected, 1)
 
-    async def fake_exec(*args, **kwargs):
-        calls["n"] += 1
-        return _Proc()
+    await _phone_signals(obs, _PHONE_PCM, None)
+    assert bluez.reads == 2
 
-    monkeypatch.setattr(
-        "asyncio.create_subprocess_exec",
-        fake_exec,
-    )
 
-    assert await observer_mod._bluez_alsa_active_transport_path() is None
-    assert await observer_mod._bluez_alsa_active_transport_path() is None
-    assert calls["n"] == 1
+async def test_a_signal_that_lands_during_the_read_is_a_first_reading(
+    tmp_path, bluez,
+):
+    coord, _, _ = _coord(tmp_path, active={"btactive": True}, level=30)
+    obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
+    bluez.volume = 25
+    bluez.during_read = lambda: obs.note_bluetooth_volume(_PHONE_PCM, 127)
+
+    await obs._tick()
+    await obs._tick()
+    assert coord.get_listening_level() == 30
+
+
+async def test_only_a_move_up_of_the_phone_ends_a_mute(tmp_path):
+    """See ADR-0503."""
+    coord, cam, _ = _coord(tmp_path, active={"btactive": True}, level=30)
+    obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
+    await coord.mute()
+
+    # The level that the mute restores follows the phone.
+    for phone, restore in [(100, 30), (50, 15), (0, 0)]:
+        await _phone_signals(obs, _PHONE_PCM, _avrcp(phone))
+        assert cam.muted is True
+        assert coord.get_volume_state().restore_percent == restore
+
+    await _phone_signals(obs, _PHONE_PCM, _avrcp(50))
+    assert cam.muted is False
+    assert coord.get_volume_state().effective_percent == 15
 
 
 # ---------- _maybe_observe filtering --------------------------------------
@@ -198,7 +441,6 @@ async def test_maybe_observe_same_zero_again_for_new_mute_revision():
         (Source.SPOTIFY, 0.0),
         (Source.SPOTIFY, 0.0),
     ]
-    assert coord.observation_initials == [True, False]
 
 
 async def test_maybe_observe_retries_declined_unchanged_value():
@@ -245,77 +487,49 @@ async def test_a_held_fader_holds_back_a_nonzero_reading(
 # ---------- full tick -------------------------------------------------------
 
 
-class _ProbeSpy:
-    """Counts probes at the boundary each reader delegates to: busctl
-    get-property for the BT volume, bluealsa-cli's transport lookup for BT,
-    the state-file read for Spotify."""
-
-    def __init__(self) -> None:
-        self.spotify = 0
-        self.bluetooth = 0
-
-    def install(self, monkeypatch) -> None:
-        async def fake_busctl(bus_name, object_path, interface, prop, **kwargs):
-            if prop == "Volume":
-                return "v q 64"
-            return None
-
-        async def fake_path():
-            self.bluetooth += 1
-            return "/org/bluealsa/hci0/dev_X/a2dpsnk/source"
-
-        real_volume_percent = observer_mod.librespot_state.volume_percent
-
-        def counting_volume_percent(path):
-            self.spotify += 1
-            return real_volume_percent(path)
-
-        monkeypatch.setattr(
-            "jasper.platform.busctl.get_property", fake_busctl,
-        )
-        monkeypatch.setattr(
-            "jasper.volume.volume_observers._bluez_alsa_active_transport_path",
-            fake_path,
-        )
-        monkeypatch.setattr(
-            observer_mod.librespot_state, "volume_percent",
-            counting_volume_percent,
-        )
-
-
 @pytest.mark.parametrize(
-    ("active", "probes", "expected_observed"),
+    ("active", "expected_observed"),
     [
-        (Source.IDLE, (0, 0), []),
-        (Source.USBSINK, (0, 0), []),
-        (Source.AIRPLAY, (0, 0), []),
-        (Source.SPOTIFY, (1, 0), [(Source.SPOTIFY, 100.0)]),
-        (Source.BLUETOOTH, (0, 1), [(Source.BLUETOOTH, 64.0)]),
+        (Source.IDLE, []),
+        (Source.USBSINK, []),
+        (Source.AIRPLAY, []),
+        (Source.SPOTIFY, [(Source.SPOTIFY, 100.0)]),
+        (Source.BLUETOOTH, [(Source.BLUETOOTH, 50.0)]),
     ],
 )
-async def test_tick_probes_only_the_active_source(
-    active, probes, expected_observed, monkeypatch, tmp_path,
+async def test_tick_observes_only_the_active_source(
+    active, expected_observed, tmp_path,
 ):
-    """A tick asks at most one reader — the active source's — and none at
-    all on an idle box or on a source this observer does not poll.
-    See ADR-0206."""
+    """See ADR-0206."""
     coord = _FakeCoordinator(active=active)
     state = write_librespot_state(
         tmp_path / "librespot.state.env", volume=65535,  # 100%
     )
     obs = VolumeObserver(coord, librespot_state_path=str(state))
-    spy = _ProbeSpy()
-    spy.install(monkeypatch)
+    obs.note_bluetooth_volume(_PHONE_PCM, 64)
 
     await obs._tick()
 
-    assert (spy.spotify, spy.bluetooth) == probes
     assert coord.observed == expected_observed
 
 
-async def test_tick_forwards_same_value_on_source_activation(
-    monkeypatch, tmp_path,
-):
+async def test_a_bluetooth_volume_does_not_wait_for_the_poll():
+    coord = _FakeCoordinator(active=Source.BLUETOOTH)
+    obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
+    obs.POLL_INTERVAL_SEC, obs.WAKE_SPACING_SEC = 3600.0, 0.0
+    await obs.start()
+    try:
+        while not coord.reconcile_calls:  # the first tick, before any volume
+            await asyncio.sleep(0)
+        obs.note_bluetooth_volume(_PHONE_PCM, 64)
+        await wait_signalled(coord.observed_once, "the phone's volume observed")
+    finally:
+        await obs.stop()
+
+    assert coord.observed == [(Source.BLUETOOTH, 50.0)]
+
+
+async def test_tick_forwards_same_value_on_source_activation(tmp_path):
     """Reactivating Spotify at the same cached percent must still reach
     the coordinator so a degraded push guard can be cleared."""
     coord = _FakeCoordinator(active=Source.SPOTIFY)
@@ -326,25 +540,12 @@ async def test_tick_forwards_same_value_on_source_activation(
     obs._last_active_source = Source.AIRPLAY
     obs._last_seen[Source.SPOTIFY] = 100.0
 
-    async def fake_busctl(*args, **kwargs):
-        return None
-
-    async def fake_path():
-        return None
-
-    monkeypatch.setattr(
-        "jasper.platform.busctl.get_property", fake_busctl,
-    )
-    monkeypatch.setattr(
-        "jasper.volume.volume_observers._bluez_alsa_active_transport_path", fake_path,
-    )
-
     await obs._tick()
 
     assert coord.observed == [(Source.SPOTIFY, 100.0)]
 
 
-async def test_tick_calls_reconciler_every_tick(monkeypatch, tmp_path):
+async def test_tick_calls_reconciler_every_tick(tmp_path):
     """Self-healing convergence runs on every tick."""
     coord = _FakeCoordinator(active=Source.IDLE)
     obs = VolumeObserver(
@@ -352,18 +553,6 @@ async def test_tick_calls_reconciler_every_tick(monkeypatch, tmp_path):
         librespot_state_path=str(tmp_path / "missing.env"),
     )
 
-    async def fake_busctl(*args, **kwargs):
-        return None
-
-    async def fake_path():
-        return None
-
-    monkeypatch.setattr(
-        "jasper.platform.busctl.get_property", fake_busctl,
-    )
-    monkeypatch.setattr(
-        "jasper.volume.volume_observers._bluez_alsa_active_transport_path", fake_path,
-    )
 
     await obs._tick()
     await obs._tick()
@@ -372,7 +561,7 @@ async def test_tick_calls_reconciler_every_tick(monkeypatch, tmp_path):
     assert coord.reconcile_sources == [Source.IDLE, Source.IDLE, Source.IDLE]
 
 
-async def test_tick_continues_when_reconciler_raises(monkeypatch, tmp_path, caplog):
+async def test_tick_continues_when_reconciler_raises(tmp_path, caplog):
     """The reconciler is supposed to swallow internally, but if a
     future bug makes it raise the observer must keep running —
     observation is the more important responsibility."""
@@ -388,18 +577,6 @@ async def test_tick_continues_when_reconciler_raises(monkeypatch, tmp_path, capl
         librespot_state_path=str(tmp_path / "missing.env"),
     )
 
-    async def fake_busctl(*args, **kwargs):
-        return None
-
-    async def fake_path():
-        return None
-
-    monkeypatch.setattr(
-        "jasper.platform.busctl.get_property", fake_busctl,
-    )
-    monkeypatch.setattr(
-        "jasper.volume.volume_observers._bluez_alsa_active_transport_path", fake_path,
-    )
     caplog.set_level(logging.WARNING, logger="jasper.volume_observers")
     # Must not raise out of _tick.
     await obs._tick()
@@ -421,7 +598,7 @@ async def test_tick_failure_speaks_on_its_edges_not_every_second(
     obs = VolumeObserver(
         _FakeCoordinator(), librespot_state_path=str(tmp_path / "missing.env"),
     )
-    obs.POLL_INTERVAL_SEC = 0.0
+    obs.POLL_INTERVAL_SEC = obs.WAKE_SPACING_SEC = 0.0
     settled = asyncio.Event()
     ticks = 0
 

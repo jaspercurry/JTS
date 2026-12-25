@@ -19,16 +19,11 @@ from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 from jasper.active_speaker.crossover_v2 import record_index, round_captures
 from jasper.active_speaker.crossover_v2.capture_prediction import (
+    ForwardModelError,
     capture_prediction,
     compare_transfer,
     predict_transfer,
     read_diagnostic,
-)
-from jasper.active_speaker.crossover_v2.forward_model import (
-    ACCEPTANCE_NOT_RUN,
-    ForwardModelError,
-    PredictedSum,
-    predicted_minus_measured_db,
 )
 from jasper.active_speaker.crossover_v2.position_cycle import parse_curve_complex
 from jasper.active_speaker.crossover_v2.round_captures import REFUSE_CLOSE_REFERENCE_NO_CAPTURE
@@ -43,7 +38,7 @@ from jasper.active_speaker.tuning_calls import program_call, tune_call
 from jasper.cli import tune, tune_document
 from jasper.cli.round_views import ARTIFACT_BY_VIEW
 
-from tests.crossover_v2_fixtures import bank_capture_round, capture_record
+from tests.crossover_v2_fixtures import bank_capture_round, capture_record, kept_impulses
 from tests.run_manifest_fixture import write_manifest, manifest_set
 from tests.test_audio_measurement_program_analysis import (
     SR,
@@ -57,6 +52,7 @@ from tests.crossover_v2_banked_round import store_banked_evidence
 from jasper.active_speaker.crossover_v2.prescription_document import judge_prescription_document
 from jasper.active_speaker.crossover_v2.evidence_packet import round_evidence
 from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
+from jasper.active_speaker.crossover_v2.take_impulses import write_take_impulses
 from tests.test_crossover_v2_candidate_republish import _publish
 from tests.test_crossover_v2_driver_prescription import _draft, _document as driver_document
 from tests.test_crossover_v2_blend_prescription import _document as blend_document
@@ -122,7 +118,6 @@ def diagnostic_round(tmp_path: Path) -> Path:
         "new-level": {"woofer": -4, "tweeter": 2, "summed": -1},
         "new-shape": {"woofer": 2, "tweeter": -3, "summed": 4},
     }
-    # Each take is read through its branch diagnostic, so it keeps no impulses.
     root = bank_capture_round(
         tmp_path,
         [physical[name][2] for name in physical],
@@ -136,32 +131,10 @@ def diagnostic_round(tmp_path: Path) -> Path:
         document.update({
             "candidate_id": f"candidate-{take_id}",
             "graph_fingerprint": f"graph-{take_id}",
-            "branch_diagnostic": {
-                "sample_rate_hz": 48_000,
-                "global_offset_samples": 731,
-                "clock_epsilon_ppm": 37.0,
-                "timing_reference": (
-                    "shared recording schedule; clock drift removed from complex phase"
-                ),
-                "delay_coordinates": "physical delay retained",
-                "normalization": "exact emitted stimulus; no branch level fitting",
-                "responses": [
-                    {
-                        "role": role,
-                        "segment_id": f"sweep_{role}",
-                        "input_channel": 1 if role == "tweeter" else 0,
-                        "scheduled_start_sample": 10_000 + index * 20_000,
-                        "pre_guard_samples": 64,
-                        "clock_shift_samples": clocks[take_id][role],
-                        "gate": {},
-                        "band_hz": [150.0, 20_000.0],
-                        "impulse": _translated(
-                            role_irs[index], clocks[take_id][role]
-                        ).tolist(),
-                    }
-                    for index, role in enumerate(("woofer", "tweeter", "summed"))
-                ],
-            },
+            "impulses": kept_impulses(root / "bundle/b0", take_id, {
+                role: _translated(ir, clocks[take_id][role])
+                for role, ir in zip(("woofer", "tweeter", "summed"), role_irs, strict=True)
+            }, origin_index=64, clock_shifts=clocks[take_id]),
         })
         path.write_text(json.dumps(document))
     write_manifest(root, groups=[manifest_set(
@@ -293,7 +266,8 @@ def test_forecast_binding_changes_with_its_evidence_or_analysis(
     record = before.captures["summed"].record_path
     document = json.loads(record.read_text())
     if change == "diagnostic":
-        document["branch_diagnostic"]["responses"][0]["impulse"][0] += .01
+        document["impulses"] = kept_impulses(diagnostic_round / "bundle/b0", "old", {
+            role: capture.ir * 1.01 for role, capture in before.captures.items()}, origin_index=64)
     elif change == "candidate":
         document["candidate_id"] = "different-candidate"
     elif change == "pose":
@@ -325,6 +299,19 @@ def test_prediction_changes_compose_on_the_reconstructed_complex_branches(
         basis.transfers["woofer"] * changes["woofer"]
         + basis.transfers["tweeter"] * changes["tweeter"],
     )
+
+
+def test_a_level_difference_is_reported_as_offset_not_as_shape_error(diagnostic_round: Path) -> None:
+    """The level comes off before the shapes are compared; a bump on one bin keeps its own size."""
+    basis = read_diagnostic(diagnostic_round, "old", 7.0)
+    transfer = basis.transfers["summed"] * 10 ** (7.5 / 20)
+    transfer[100] *= 10 ** (3.0 / 20)
+
+    delta = compare_transfer(basis, transfer)
+
+    assert delta["level_offset_db"] == pytest.approx(7.5)
+    assert delta["max_abs_db"] == pytest.approx(3.0)
+    assert np.flatnonzero(np.abs(delta["delta_db"]) > 1e-6).tolist() == [100]
 
 
 def test_phase_error_excludes_the_same_recordings_weak_cancellations(
@@ -359,22 +346,18 @@ def test_the_diagnostic_reader_refuses_an_unanswerable_exact_read(
     if capture_id == "missing-clock":
         path = capture_record(diagnostic_round, "old")
         document = json.loads(path.read_text())
-        del document["branch_diagnostic"]["responses"][0]["clock_shift_samples"]
+        del document["impulses"]["responses"][0]["clock_shift_samples"]
         path.write_text(json.dumps(document))
         capture_id = "old"
     with pytest.raises(error) as excinfo:
         read_diagnostic(diagnostic_round, capture_id, window_ms)
     if error is EvidenceUnavailable and capture_id == "old":
         assert excinfo.value.reason == round_captures.REFUSE_CAPTURE_UNREADABLE
-        assert excinfo.value.detail["role"] == "woofer"
     if capture_id == "missing":
         assert excinfo.value.reason == REFUSE_CLOSE_REFERENCE_NO_CAPTURE
 
 
-@pytest.mark.parametrize("branches", [("woofer", "tweeter"), ("left:woofer", "left:woofer:rear")])
-def test_an_analyzed_raw_branch_record_reconstructs_after_measured_clock_drift(
-    tmp_path: Path, branches,
-) -> None:
+def test_an_analyzed_raw_branch_record_reconstructs_after_measured_clock_drift(tmp_path: Path) -> None:
     """The 5% bound includes phase after measured drift correction; the
     separate 0.2 dB bound keeps that tolerance from hiding a level error."""
 
@@ -382,7 +365,7 @@ def test_an_analyzed_raw_branch_record_reconstructs_after_measured_clock_drift(
         1600, measurement_band_hz=(150, 20_000), gain_db=-20,
         sweep_s=0.6, courtesy_prelude=False,
     )
-    program = build_branch_program(base, dict(zip(branches, (0, 1))))
+    program = build_branch_program(base, {"woofer": 0, "tweeter": 1})
     capture = _synthesize(
         program,
         woofer_ir=_band_impulse(200, 150, 20_000, 1.0),
@@ -396,11 +379,11 @@ def test_an_analyzed_raw_branch_record_reconstructs_after_measured_clock_drift(
     root = bank_capture_round(tmp_path, [np.array([0.0, 1.0])], capture_ids=("raw",), kept_role=None)
     record = capture_record(root, "raw")
     document = json.loads(record.read_text())
-    document.update({"graph_fingerprint": "raw-graph", "branch_diagnostic": analysis.branch_diagnostic})
+    document.update({"graph_fingerprint": "raw-graph",
+                     "impulses": write_take_impulses(root / "bundle/b0", "raw", analysis, recording=None)})
     record.write_text(json.dumps(document))
 
-    basis = read_diagnostic(root, "raw", 7.0, branch_roles=branches)
-    assert basis.branches == branches
+    basis = read_diagnostic(root, "raw", 7.0)
 
     assert analysis.drift.epsilon_ppm == pytest.approx(80.0, abs=2.0)
     predicted = predict_transfer(basis, {})
@@ -416,29 +399,8 @@ def test_an_analyzed_raw_branch_record_reconstructs_after_measured_clock_drift(
     assert np.percentile(magnitude_error_db[crossover], 95) < 0.2
 
 
-def test_prediction_reconstructs_selected_physical_branches(diagnostic_round):
-    path = capture_record(diagnostic_round, "old")
-    document = json.loads(path.read_text())
-    identities = {"woofer": "left:woofer", "tweeter": "left:woofer:rear", "summed": "summed"}
-    for response in document["branch_diagnostic"]["responses"]:
-        response["role"] = identities[response["role"]]
-    path.write_text(json.dumps(document))
-    with pytest.raises(EvidenceUnavailable) as caught:
-        read_diagnostic(diagnostic_round, "old", 7.0)
-    assert caught.value.reason == round_captures.REFUSE_ROLE_NOT_RECORDED
-    basis = read_diagnostic(diagnostic_round, "old", 7.0,
-                            branch_roles=("left:woofer", "left:woofer:rear"))
-    assert basis.branches == ("left:woofer", "left:woofer:rear")
-    reconstruction = compare_transfer(basis, predict_transfer(basis, {}))
-    assert reconstruction["raw_rms_db"] < 1e-8
-    assert reconstruction["phase"]["rms_deg"] < 1e-8
-    with pytest.raises(ForwardModelError) as caught:
-        read_diagnostic(diagnostic_round, "old", 7.0, branch_roles=("left:woofer", "left:woofer"))
-    assert caught.value.detail["field"] == "branch_roles"
-
-
 @pytest.mark.parametrize("override", [False, True])
-def test_the_forecast_is_unjudged_and_keeps_its_identity_when_relocated(
+def test_the_forecast_keeps_its_identity_when_relocated(
     diagnostic_round: Path, tmp_path: Path, tuning_profile, override: bool,
 ) -> None:
     source = _trial_candidate(tuning_profile, trim=-3.0, gain=-2.0)
@@ -459,9 +421,6 @@ def test_the_forecast_is_unjudged_and_keeps_its_identity_when_relocated(
                                   candidate=target, basis_candidate=source)
     assert forecast["summary"]["basis"]["capture_id"] == source_id
     assert forecast["summary"]["candidate_id"] == target.fingerprint
-    assert forecast["summary"]["acceptance"]["status"] == ACCEPTANCE_NOT_RUN
-    assert "predicted_minus_measured" not in forecast
-    assert not {"measured", "predicted_minus_measured", "comparison_kind", "comparison_context", "forecast_binding"} & forecast["summary"].keys()
     fingerprint = forecast["summary"]["prediction_fingerprint"]
     assert fingerprint
     assert forecast["relative_graph"]["usable_bins_by_role"]["woofer"] > 0
@@ -488,58 +447,6 @@ def test_a_cardioid_forecast_binds_its_front_outputs_and_names_the_rear(diagnost
 
     assert forecast["summary"]["unmodelled_outputs"] == ["woofer:rear"]
     assert forecast["relative_graph"]["usable_bins_by_role"]["tweeter"] > 0
-
-
-# --------------------------------------------------------------------------- #
-# predicted vs measured
-# --------------------------------------------------------------------------- #
-
-
-def test_a_pure_level_difference_is_reported_as_offset_not_as_shape_error() -> None:
-    """A forward model over banked solos carries no absolute SPL reference, so
-    the raw offset against a measured sum is a LEVEL difference. It is removed
-    before subtracting and published as the fact it removed."""
-
-    freqs = _grid()
-    predicted = PredictedSum(freqs, np.full(freqs.size, 6.0), BAND, "take")
-    offset_db = 7.5
-
-    delta = predicted_minus_measured_db(
-        predicted, freqs, predicted.predicted_db - offset_db
-    )
-
-    assert delta["predicted_db"] == pytest.approx(predicted.predicted_db)
-    assert delta["measured_db"] == pytest.approx(predicted.predicted_db - offset_db)
-    assert delta["level_offset_db"] == pytest.approx(offset_db)
-    assert delta["max_abs_db"] == pytest.approx(0.0, abs=1e-9)
-    assert delta["rms_db"] == pytest.approx(0.0, abs=1e-9)
-    assert delta["compared_band_hz"] == [BAND[0], BAND[1]]
-    assert delta["compared_points"] == freqs.size
-    assert delta["take_path"] == predicted.take_path
-
-
-def test_a_shape_difference_survives_the_level_normalisation() -> None:
-    """The delta reports SHAPE: a single-bin bump on the measured curve comes
-    back at its own size, on the bin it was put on."""
-
-    freqs = _grid()
-    predicted = PredictedSum(freqs, np.full(freqs.size, 6.0), BAND, "take")
-    measured = predicted.predicted_db.copy()
-    measured[100] -= 3.0
-
-    delta = predicted_minus_measured_db(predicted, freqs, measured)
-
-    assert delta["max_abs_db"] == pytest.approx(3.0)
-    assert delta["delta_db"][100] == pytest.approx(3.0)
-    assert delta["freqs_hz"][100] == pytest.approx(float(freqs[100]))
-
-
-def test_a_measured_curve_that_is_not_a_curve_refuses() -> None:
-    freqs = _grid()
-    predicted = PredictedSum(freqs, np.full(freqs.size, 6.0), BAND, "take")
-
-    with pytest.raises(ForwardModelError):
-        predicted_minus_measured_db(predicted, freqs, freqs[:-1])
 
 
 @pytest.fixture
@@ -603,7 +510,7 @@ def test_preview_matches_the_old_forward_model_exactly(emitted_preview, capsys):
 
 
 @pytest.mark.parametrize("fault,code,section,status", [
-    ("no-diagnostic", "take_curves_not_banked", "driver", 1),
+    ("no-impulses", "take_curves_not_banked", "driver", 1),
     ("wrong-base", "forward_model_candidate_mismatch", "driver", 1),
     ("corrupt-graph", "forward_model_graph_mismatch", "driver", 1),
     ("no-round", "evidence_unreadable", "driver", 2),
@@ -613,11 +520,11 @@ def test_preview_matches_the_old_forward_model_exactly(emitted_preview, capsys):
 def test_preview_refuses_an_unanswerable_document(emitted_preview, capsys, fault, code, section, status):
     _, target, doc, argv, args = emitted_preview
     root = Path(args.round)
-    if fault in {"no-diagnostic", "corrupt-graph"}:
+    if fault in {"no-impulses", "corrupt-graph"}:
         path = capture_record(root, "old")
         record = json.loads(path.read_text())
-        if fault == "no-diagnostic":
-            del record["branch_diagnostic"]
+        if fault == "no-impulses":
+            record["impulses"] = None
         else:
             record["provenance"]["graph"]["fingerprint"] = "0" * 64
         path.write_text(json.dumps(record))

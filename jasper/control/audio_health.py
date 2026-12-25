@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from jasper.local_sources.music_sources import Source
@@ -30,12 +31,11 @@ from .audio_incident_view import (
     present_incident,
 )
 from .audio_signal_path import (
-    SIGNAL_PATH_CODES,
     activity_truth_unknown,
-    activity_unavailable_signal,
     classify_signal_path,
     fanin_selected_source,
     parked_signal,
+    path_signal,
     resolve_active_source,
     stopped_dsp_signal,
     transport_park_signal,
@@ -49,6 +49,8 @@ from .audio_source_cards import (
 from .audio_stream_card import build_current_stream
 
 if TYPE_CHECKING:
+    from jasper.output.classify import OutputHardwareState
+    from jasper.output.topology_store import OutputTopologySnapshot
     from jasper.platform.status_types import OutputdStatus
 
 SCHEMA_VERSION = 1
@@ -94,27 +96,36 @@ def _yields_to_a_named_cause(signal_path: Mapping[str, Any]) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class HealthPrelude:
+    """One tick's classification, made once and read by both the incident rows
+    and the card, so the two cannot disagree (#2812).
+
+    ``signal_path`` is the bare live verdict: the card layers the named causes
+    onto it, while the incident rows report each cause on its own.
+    """
+
+    active_source: str | None
+    activity_unknown: bool
+    signal_path: dict[str, Any]
+    latency: dict[str, Any]
+    coherence_park: dict[str, Any] | None
+    undeclared_hardware: dict[str, Any] | None
+
+
 def health_prelude(
     ap: Mapping[str, Any],
     outputd: OutputdStatus | None,
     mux: Mapping[str, Any] | None,
     route_state: Mapping[str, Any],
-) -> tuple[str | None, bool, dict[str, Any], dict[str, Any]]:
-    """The read-and-classify steps :func:`compose_audio_health` and the
-    sampler's ``_tick`` both need before their two paths diverge: this
-    composer layers its cause-naming overrides onto the returned
-    ``signal_path``, while the sampler passes this bare version straight to
-    :func:`~jasper.control.audio_state_issues.state_issues` alongside those
-    same overrides as separate arguments.
-
-    ``mux`` and ``route_state`` are the already-resolved observations --
-    each caller keeps its own fallback for producing them.
-    """
+    output_hardware: OutputHardwareState | None,
+    output_topology_snapshot: OutputTopologySnapshot | None,
+) -> HealthPrelude:
     active_source = resolve_active_source(ap, mux)
     activity_unknown = activity_truth_unknown(ap, mux)
     signal_path = classify_signal_path(ap, outputd, active_source)
     if activity_unknown and signal_path.get("status") not in {"issue", "unknown"}:
-        signal_path = activity_unavailable_signal()
+        signal_path = path_signal("activity_unknown")
     fanin = _mapping(_mapping(ap.get("current")).get("fanin"))
     if active_source == Source.USBSINK.value:
         latency = usb_timing(
@@ -125,43 +136,47 @@ def health_prelude(
         )
     else:
         latency = not_applicable_timing()
-    return active_source, activity_unknown, signal_path, latency
+    return HealthPrelude(
+        active_source=active_source,
+        activity_unknown=activity_unknown,
+        signal_path=signal_path,
+        latency=latency,
+        coherence_park=parked_signal(route_state),
+        undeclared_hardware=undeclared_hardware_signal(
+            output_hardware, output_topology_snapshot,
+        ),
+    )
 
 
 def _named_cause_path(
-    signal_path: dict[str, Any],
+    prelude: HealthPrelude,
     ap: Mapping[str, Any],
-    route_state: Mapping[str, Any],
     service_states: Mapping[str, Any] | None,
     transport_park: Mapping[str, Any] | None,
-    output_hardware: Any,
-    output_topology_snapshot: Any,
 ) -> dict[str, Any]:
-    """``signal_path`` with the cause-naming detectors layered onto it."""
+    """The live signal path with the cause-naming detectors layered onto it."""
+    signal_path = prelude.signal_path
     # Rank order: a stopped DSP is fixed NOW by starting it, a live coherence
     # contradiction by changing the layout, a transport park only by rebuilding
     # the topology on the ring. Each outranks ok / warn / idle / unknown: the
     # box cannot emit audio at all, and absence of evidence should not hide that.
     for cause in (
         stopped_dsp_signal(ap, service_states),
-        parked_signal(route_state),
+        prelude.coherence_park,
         transport_park_signal(transport_park),
     ):
         if cause is not None and _yields_to_a_named_cause(signal_path):
             signal_path = cause
-    undeclared_hardware = undeclared_hardware_signal(
-        output_hardware, output_topology_snapshot
-    )
     # Checked by CODE, not the `_yields_to_a_named_cause` guard above:
     # `classify_signal_path`'s outputd-absent/non-ALSA branch is already
     # "issue" status, so this refines its generic wording rather than
     # outranking a different concrete issue. Runs last, so `stopped_dsp`
     # and `parked` keep priority.
     if (
-        undeclared_hardware is not None
+        prelude.undeclared_hardware is not None
         and signal_path.get("code") in _UNDECLARED_OUTPUT_CODES
     ):
-        return undeclared_hardware
+        return prelude.undeclared_hardware
     return signal_path
 
 
@@ -302,9 +317,7 @@ def _technical(
             "route_config_hash": route_state.get("route_config_hash"),
         },
         "airplay": {
-            "status": ap.get("status"),
-            "reason": ap.get("reason"),
-            "mpris": copy.deepcopy(current.get("mpris")),
+            "playing": current.get("playing"),
             "camilla": copy.deepcopy(current.get("camilla")),
             "summary_5m": copy.deepcopy(ap.get("summary_5m")),
             "summary_30m": copy.deepcopy(ap.get("summary_30m")),
@@ -315,45 +328,29 @@ def _technical(
 
 def compose_audio_health(
     *,
-    airplay: Mapping[str, Any] | None,
+    prelude: HealthPrelude,
+    airplay: Mapping[str, Any],
     outputd: OutputdStatus | None,
-    route: Mapping[str, Any] | None,
+    route: Mapping[str, Any],
     issues: list[dict[str, Any]],
     sampled_at: float,
     previous_overall: Mapping[str, Any] | None = None,
     service_states: Mapping[str, Any] | None = None,
     source_intents: Mapping[str, bool] | None = None,
     session: Mapping[str, Any] | None = None,
-    mux_status: Mapping[str, Any] | None = None,
-    output_hardware: Any = None,
-    output_topology_snapshot: Any = None,
     transport_park: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compose the public, presentation-ready audio-health contract.
 
-    ``output_hardware`` is an
-    :class:`~jasper.output.classify.OutputHardwareState` or ``None``, and
-    ``output_topology_snapshot`` is a
-    :class:`~jasper.output.topology_store.OutputTopologySnapshot` or ``None``
-    (before the sampler's first slow-cadence read) — deliberately the
-    snapshot, not the bare topology; see :func:`undeclared_hardware_signal`.
-
-    ``transport_park`` is ``jasper.control.transport_eligibility.snapshot()`` (or
-    ``None`` before the first slow-cadence read), passed in rather than read
-    here: the incident rows and this headline must be the SAME tick's verdict,
-    and it is a file read that belongs on the slow cadence.
+    ``transport_park`` is ``jasper.control.transport_eligibility.snapshot()``,
+    passed in rather than read here: the incident rows and this headline must
+    be the SAME tick's verdict, and it is a file read that belongs on the slow
+    cadence.
     """
-    ap = _mapping(airplay)
-    route_state = _mapping(route)
-    active_source, activity_unknown, signal_path, latency = health_prelude(
-        ap, outputd, mux_status, route_state,
-    )
-    signal_path = _named_cause_path(
-        signal_path, ap, route_state, service_states, transport_park,
-        output_hardware, output_topology_snapshot,
-    )
+    active_source, latency = prelude.active_source, prelude.latency
+    signal_path = _named_cause_path(prelude, airplay, service_states, transport_park)
     source_cards = build_source_cards(
-        ap, signal_path, route_state, active_source, service_states, source_intents,
+        airplay, signal_path, route, active_source, service_states, source_intents,
     )
     overall = _overall(
         _verdict(signal_path, source_cards, active_source, latency),
@@ -361,10 +358,10 @@ def compose_audio_health(
     )
     current_incident, recent_incidents = _incident_views(issues, active_source, sampled_at)
     current_stream = (
-        _activity_unknown_stream(ap, session) if activity_unknown
+        _activity_unknown_stream(airplay, session) if prelude.activity_unknown
         else build_current_stream(
-            active_source=active_source, airplay=ap, outputd=outputd,
-            route=route_state, timing=latency, sampled_at=sampled_at,
+            active_source=active_source, airplay=airplay, outputd=outputd,
+            route=route, timing=latency, sampled_at=sampled_at,
             session=session, restart_watch_units=RESTART_WATCH_UNITS,
             service_states=service_states,
         )
@@ -373,15 +370,12 @@ def compose_audio_health(
         "schema_version": SCHEMA_VERSION,
         "sampled_at": sampled_at,
         "overall": overall,
-        "signal_path": {
-            **signal_path,
-            "silent": SIGNAL_PATH_CODES.get(str(signal_path.get("code"))),
-        },
+        "signal_path": signal_path,
         "latency": latency,
         "sources": source_cards,
         "issues": copy.deepcopy(issues),
         "current_stream": current_stream,
         "current_incident": current_incident,
         "recent_incidents": recent_incidents,
-        "technical": _technical(ap, outputd, route_state),
+        "technical": _technical(airplay, outputd, route),
     }

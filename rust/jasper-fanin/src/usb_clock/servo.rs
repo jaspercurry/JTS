@@ -2,196 +2,132 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! Host-slaved USB clock: steers the UAC2 gadget's asynchronous feedback
-//! endpoint — the writable ALSA control `"Capture Pitch 1000000"`, iface=PCM,
-//! numid=1 — so the HOST (Mac / Windows PC) matches OUR local DAC rate instead
-//! of a lane resampler reconciling a standing rate offset in software. Default
-//! OFF. The ladder around the servo is a per-session compliance probe that
+//! Host-slaved USB clock: steers the UAC2 gadget's asynchronous feedback endpoint, the
+//! writable ALSA control `"Capture Pitch 1000000"` (iface=PCM), so the HOST (Mac /
+//! Windows PC) matches OUR DAC rate. Default OFF. A per-session compliance probe
 //! refuses to trust a host that ignores the feedback.
 //!
-//! **Invariant: the daemon that owns the gadget capture owns the pitch ctl.**
-//! This module holds the pure, I/O-free ladder/servo ([`HostClock`]) plus the
-//! ALSA actuator (`AlsaPitchCtl`); [`super`] builds the [`HostClockConfig`]
-//! from `JASPER_FANIN_HOST_CLOCK` and drives the ladder from one thread.
-//!
-//! The pitch ctl is the ONLY thing written, and ONLY from that owning thread —
-//! single writer by construction, since the ctl handle lives there and nowhere
-//! else. Input is the daemon's existing error-signal atomics via [`Obs`], so
-//! the audio thread is untouched.
+//! This module holds the I/O-free ladder/servo ([`HostClock`]) and the ALSA actuator
+//! (`AlsaPitchCtl`); [`super`] drives them from one thread, the ONLY writer of the
+//! pitch ctl. Its input is the audio thread's existing atomics via [`Obs`].
 //!
 //! # Two controllers in cascade
 //!
-//! With the feature enabled, the fan-in `lane_resampler` (fast inner loop,
-//! `jasper_resampler::dll::DllConfig::for_rate(256, 48000)`, bandwidth clamped to
-//! `[0.016, 0.128] Hz`) absorbs residual + jitter, while this pitch servo
-//! (slow outer loop, [`CORRECTION_INTEGRAL_GAIN`] ticked once per
-//! [`TICK_INTERVAL_MS`]) removes the standing rate offset at the host.
-//! Deliberately not a DLL — ADR-0109 owns that decision and the limit cycle
-//! it was reproduced against. The slow settle avoids ringing against
-//! `usbaudio2.sys`'s ~163 ppm reaction deadband.
+//! The fan-in `lane_resampler` (fast inner loop, `jasper_resampler::RateController`,
+//! bandwidth clamped to `[0.016, 0.128] Hz`) absorbs residual + jitter, while this
+//! pitch servo (slow outer loop, [`CORRECTION_INTEGRAL_GAIN`] ticked once per
+//! [`TICK_INTERVAL_MS`]) removes the standing rate offset at the host. Deliberately not
+//! a DLL: see ADR-0109.
 //!
-//! On entering `L0_LOCKED` the commanded bias is seeded with
-//! `-baseline_slope` (feed-forward) so the slow integral trim, alone too
-//! slow to null a standing offset before the 3×256-frame gadget ring rails,
-//! only has to remove the residual.
-//!
-//! `fill_variance` and `fill_slope_ppm` are published every MEASURED tick so
-//! a soak can detect a two-controller limit cycle (periodic fill variance);
-//! a tick with [`Obs::steady`] false holds its previous values instead
-//! (the `hold` status field distinguishes a hold from a flat trace).
+//! On entering `L0_LOCKED` the commanded bias is seeded with the negated baseline
+//! correction, because the slow integral alone cannot null a standing offset before the
+//! 3×256-frame gadget ring rails. The commanded bias is itself the integrator, clamped
+//! on every step to ±[`MAX_BIAS_PPM`], so it cannot wind up past the actuator
+//! (ADR-0516).
 //!
 //! # Cross-platform conditions
 //!
 //! - **macOS**: honors asynchronous feedback well (the gold path).
-//! - **Windows** (`usbaudio2.sys`): honors feedback dynamically but with a
-//!   ~163 ppm reaction deadband and IGNORES commanded values outside roughly
-//!   nominal ±1 sample/interval, so the steady-state commanded bias MUST stay
-//!   inside a ±1000 ppm validity window (enforced by [`MAX_BIAS_PPM`]).
+//! - **Windows** (`usbaudio2.sys`): honors feedback dynamically but with a ~163 ppm
+//!   reaction deadband, and IGNORES commanded values outside roughly nominal ±1
+//!   sample/interval, so the steady-state commanded bias MUST stay inside a ±1000 ppm
+//!   validity window (enforced by [`MAX_BIAS_PPM`]).
 //!
-//! Compliance is re-measured on every `(host_connected && playing)` edge
-//! (not trusted once at boot) since the host OS or app can change between
-//! sessions.
+//! Compliance is re-measured on every session edge, since the host OS or app can change
+//! between sessions.
 
 use jasper_daemon::json::round_to;
 use serde_json::{json, Value};
 
-// ---- Pinned non-env constants (tests assert these) -------------------------
-
-/// The neutral pitch value: 1× nominal, no bias. Writing this un-slaves the
-/// host. Verified live on jts.local (kernel 6.12.75): the ctl range is
-/// 750000..1005000 with 1_000_000 the identity point.
+/// 1× nominal, no bias: writing this un-slaves the host. The ctl range is
+/// 750000..1005000 (kernel 6.12.75).
 pub const PITCH_NEUTRAL: i64 = 1_000_000;
 
-/// Servo clamp: the total commanded bias (feed-forward + integral trim) never
-/// leaves ±this ppm. This is the Windows validity window, INTENTIONALLY tighter than
-/// the hardware ctl range (750000..1005000 around neutral 1_000_000, i.e.
-/// −250000 ppm to +5000 ppm) — a value outside ±1000 ppm is silently ignored
-/// by `usbaudio2.sys`, so commanding it would be worse than useless.
+/// Servo clamp in ppm: the Windows validity window, INTENTIONALLY tighter than the
+/// hardware ctl range (−250000 to +5000 ppm). `usbaudio2.sys` silently ignores a value
+/// outside it.
 pub const MAX_BIAS_PPM: f64 = 1000.0;
 
-/// Write-suppression epsilon: a new command within this many ppm of the last
-/// WRITTEN value is not re-written (no ctl spam). Reset paths bypass this.
+/// A new command within this many ppm of the last WRITTEN value is not written. Reset
+/// paths bypass this.
 pub const WRITE_EPSILON_PPM: f64 = 10.0;
 
-/// Minimum wall-clock interval between non-reset ctl writes (≤ 1 Hz). Reset
-/// paths (startup / shutdown / disable / demotion / idle / probe edges) bypass
-/// this to force an immediate write.
+/// Minimum interval between non-reset ctl writes. Reset paths (startup / shutdown /
+/// demotion / idle / probe edges) bypass this.
 pub const WRITE_MIN_INTERVAL_MS: u64 = 1000;
 
-/// The host-clock control tick. The owning thread wakes on a short cadence; the
-/// host-clock logic runs only once per this interval.
+/// The owning thread wakes more often; the ladder advances once per this interval.
 pub const TICK_INTERVAL_MS: u64 = 1000;
 
-/// L1_WARN raw-demand threshold: if the loop's UNCLAMPED demand stays above this
-/// for [`L1_SUSTAIN_TICKS`] the ppm is "unusually high" (a marginal host, or a
-/// large real crystal offset). Warn surface only — commanding continues clamped.
-pub const L1_WARN_PPM: f64 = 2500.0;
-
-/// L1 → L0 release hysteresis: raw demand must fall back below this to clear the
-/// warn. The gap to [`L1_WARN_PPM`] prevents flip-flop at the boundary.
-pub const L1_RELEASE_PPM: f64 = 2000.0;
-
-/// Consecutive ticks the raw demand must exceed [`L1_WARN_PPM`] to raise L1.
-pub const L1_SUSTAIN_TICKS: u32 = 30;
-
-/// Mid-stream demotion evidence: consecutive ticks with a SATURATED command
-/// (|commanded| == MAX_BIAS_PPM) AND a fill slope still worse than the L2 floor
-/// in the uncorrected direction ⇒ the host is not honoring the command → L2.
+/// Mid-stream demotion evidence: this many consecutive ticks with a SATURATED command
+/// AND a correction still past the L2 threshold in the uncorrected direction mean the
+/// host is not honoring the command.
 pub const L2_SUSTAIN_TICKS: u32 = 10;
 
-/// Absolute mid-stream-demotion slope floor, in ppm, DECOUPLED from
-/// [`HostClockConfig::probe_ppm`]. Demotion asks a physical question — "is the
-/// ring still diverging fast enough, while the command is railed, that the host
-/// clearly is not following?" — whose sensitivity is unrelated to how large a
-/// probe STEP we chose. The effective L2 slope threshold is
-/// `max(probe_ppm/2, L2_SLOPE_FLOOR_PPM)`: the probe-relative term keeps a
-/// large probe needing proportionally strong evidence, while the floor stops a
-/// small probe making demotion hair-trigger and stops a residual
-/// `< probe_ppm/2` wrong-way drift under a railed command escaping demotion
-/// forever. It only bites for `probe_ppm < 200`.
+/// Absolute floor of the mid-stream demotion threshold, in ppm: the effective threshold
+/// is `max(probe_ppm/2, L2_SLOPE_FLOOR_PPM)`. Whether a railed command is being
+/// followed has nothing to do with how large a probe STEP was chosen, so a small probe
+/// must not make demotion hair-trigger. It only bites for `probe_ppm < 200`.
 pub const L2_SLOPE_FLOOR_PPM: f64 = 100.0;
 
-/// Outer-loop integral gain (ppm of command per ppm of smoothed correction
-/// error, per 1 s tick). The outer control law is deliberately NOT a DLL: the
-/// plant is **near-unity DC gain through the inner resampler's lag** (a ppm
-/// command becomes, after the inner `RateController` settles, ~the same ppm of
-/// correction — ppm→ppm, no integrator). Driving that unity-gain-plus-lag plant
-/// with a third-order DLL puts loop gain > 1 past 180° of phase (inner lag at
-/// its 0.016 Hz locked floor τ≈10 s + the 0.3-α estimator + 1 s sampling + host
-/// application lag), so it limit-cycles (a compliant Mac at +20 ppm rails
-/// correction ±460 ppm on a ~21 s period).
+/// Outer-loop integral gain (ppm of command per ppm of smoothed correction error, per 1
+/// s tick).
 ///
-/// The control law here is instead a **pure-integral outer law**: a single slow
-/// integrator around the near-unity plant. One integrator + one dominant plant
-/// pole is unconditionally stable for a small enough gain, and the feed-forward
-/// seed (`−baseline_correction`) already cancels the DC crystal offset so the
-/// integrator only trims the residual. `Ki = 0.05` was chosen against the REAL
-/// inner `RateController` (composed exactly as `lane_resampler` builds it) across
-/// the crystal / lag / noise / 3600 s matrix: it is a factor of ~5 below the
-/// stability edge (`Ki ≳ 0.25` begins to ring, `≥ 0.5` limit-cycles), settles a
-/// 100–250 ppm feed-forward miss in ~30–90 s with no overshoot, and holds
-/// `correction_ppm → 0` with `cmd_p2p` at the ctl-quantization floor. Fixed, not
-/// env-tunable.
+/// NOT a DLL: the plant is near-unity DC gain through the inner resampler's lag, and a
+/// third-order DLL around it has loop gain > 1 past 180° of phase (inner lag τ≈10 s at
+/// its 0.016 Hz floor + the 0.3-α estimator + 1 s sampling + host lag), so it
+/// limit-cycles: a compliant Mac at +20 ppm railed correction ±460 ppm on a ~21 s
+/// period. One integrator plus one dominant pole is stable for a small enough gain.
+///
+/// 0.05 was measured against the REAL inner `RateController`: `Ki ≳ 0.25` begins to
+/// ring and `≥ 0.5` limit-cycles, while 0.05 settles a 100–250 ppm seed miss in ~30–90
+/// s with no overshoot.
 pub const CORRECTION_INTEGRAL_GAIN: f64 = 0.05;
 
-// Compile-time tripwire: the shipped integral gain must stay a healthy factor
-// below the ~0.25 ring threshold measured against the real inner loop, and be
-// strictly positive (a zero/negative gain would freeze or reverse the trim).
+// A healthy factor below the ~0.25 ring threshold; a zero/negative gain would freeze or
+// reverse the servo.
 // PANIC-AUDITED: const context: a violation fails the build, so this never runs
 const _: () = assert!(CORRECTION_INTEGRAL_GAIN > 0.0 && CORRECTION_INTEGRAL_GAIN <= 0.1);
 
 /// Probe step-phase duration, in seconds.
 ///
-/// The probe reads how far the observable MOVES under a pitch step. The
-/// observable is the INNER resampler's correction ppm, which only moves as fast
-/// as that inner spa_dll loop can slew — and at its locked floor (bw = 0.016 Hz,
-/// τ ≈ 10 s) that is slow. Measured against the real inner loop: a 6 s step
-/// window reads a compliant −250 ppm host at response_ratio ≈ +0.16 (FAIL — the
-/// inner correction has only slewed a fraction of the way), but a 15 s window
-/// reads it at +0.84 (PASS), and the mid-range stays ≥ +0.84 out to ±250 ppm.
-/// Fixed, not env-tunable.
+/// The probe reads how far the inner resampler's correction MOVES under a pitch step,
+/// and at its locked floor (bw = 0.016 Hz, τ ≈ 10 s) that is slow. Measured against the
+/// real inner loop, a compliant −250 ppm host reads response_ratio ≈ +0.16 (FAIL) after
+/// 6 s and +0.84 (PASS) after 15 s; no offset out to ±250 ppm reads lower at 15 s.
 pub const CORRECTION_PROBE_STEP_SECS: u64 = 15;
 
-/// CORRECTION-mode probe: how far the baseline observable must be from zero
-/// (in ppm, toward a rail) before the probe steps AWAY from that rail
-/// instead of always stepping `+probe_ppm`. Below this deadband the probe
-/// keeps the default `+probe_ppm` step (the common near-zero Mac case).
+/// How far above zero (ppm) the baseline correction must be before the probe steps DOWN
+/// instead of `+probe_ppm`.
 ///
-/// The inner resampler's correction authority is only ±500 ppm, so a fixed
-/// `+probe_ppm` step on a host already near a rail would clamp the
-/// observable and false-negative a compliant host. Stepping away from the
-/// nearer rail instead keeps headroom for a compliant response to show,
-/// while a non-compliant host's own drift then runs opposite the step.
+/// The inner resampler's correction authority is only ±500 ppm, so a `+probe_ppm` step
+/// on a host already near the + rail would clamp the observable and false-negative a
+/// compliant host. Stepping away from the rail keeps headroom for a compliant response,
+/// while a non-compliant host's own drift runs opposite the step.
 pub const CORRECTION_PROBE_FLIP_DEADBAND_PPM: f64 = 150.0;
 
-/// Ladder state — the lock authority: THIS enum decides whether the speaker
-/// trusts the host to follow the feedback.
+/// The lock authority: THIS enum decides whether the speaker trusts the host to follow
+/// the feedback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ladder {
-    /// Feature off, or no session yet. Pitch neutral, no servo, no probe.
+    /// Feature off, no session yet, or shut down. Pitch neutral, no servo, no probe.
     Disabled,
-    /// A session started; running the compliance probe (await-lock → baseline →
-    /// step) before trusting the host. The await-lock phase holds neutral until
-    /// the lane leaves its warmup ramp so the baseline measures clock drift.
+    /// Running the compliance probe before trusting the host, or armed and idle between
+    /// sessions.
     Probing,
-    /// Probe passed; the servo is actively steering the host, clamped.
+    /// Probe passed; the servo is steering the host.
     L0Locked,
-    /// Locked but the raw demand is unusually high (sustained). Warn only.
-    L1Warn,
-    /// Terminal host evidence, or local actuator unavailability. Pitch is
-    /// neutral; host evidence stays latched for the stream, while an actuator
+    /// Pitch is neutral. Host evidence stays latched for the stream, while an actuator
     /// outage may recover and re-probe the same stream.
     L2Fallback,
 }
 
-/// Why the ladder is currently in [`Ladder::L2Fallback`]. This is deliberately
-/// separate from the ladder level: latched host evidence and a recoverable local
-/// actuator outage are the same level but different causes, and STATUS reports
-/// the cause.
+/// Why the ladder is in [`Ladder::L2Fallback`]: latched host evidence and a recoverable
+/// local actuator outage are the same level but different causes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FallbackReason {
     None,
-    /// Both bounded probe attempts showed that the host ignored the pitch step.
+    /// Both probe attempts showed that the host ignored the pitch step.
     ProbeNoncompliant,
     /// A host trusted in L0 stopped following a saturated command mid-stream.
     LostAuthority,
@@ -200,7 +136,7 @@ pub enum FallbackReason {
 }
 
 impl FallbackReason {
-    /// Stable public token. `None` is serialized as JSON `null`.
+    /// Stable STATUS token.
     pub fn as_str(self) -> Option<&'static str> {
         match self {
             Self::None => None,
@@ -211,11 +147,9 @@ impl FallbackReason {
     }
 }
 
-/// Data-only snapshot of the owning adapter's pitch-control lifecycle. The
-/// shared controller never opens or reads hardware; fan-in publishes this
-/// snapshot so capture/control generation evidence stays visible alongside the
-/// ladder. `control_generation` is populated only after the named control has
-/// opened and a forced-neutral write has succeeded for that capture generation.
+/// Snapshot of the actuator's pitch-control lifecycle. `control_generation` is `Some`
+/// only after the named control has opened and a forced-neutral write has succeeded for
+/// that capture generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ControlStatus {
     pub capture_generation: u64,
@@ -223,10 +157,6 @@ pub struct ControlStatus {
     pub refreshes: u64,
     pub open_failures: u64,
     pub write_failures: u64,
-    /// Diagnostic ALSA integer readback after the most recent successful write.
-    /// This is evidence only: a stale handle may self-consistently read dead
-    /// state, so generation binding remains the correctness mechanism.
-    pub readback_ctl_value: Option<i64>,
 }
 
 impl ControlStatus {
@@ -241,12 +171,9 @@ impl ControlStatus {
             refreshes: 0,
             open_failures: 0,
             write_failures: 0,
-            readback_ctl_value: None,
         }
     }
 
-    /// Always-ready fixture for the `tick` entry point used by the crate's pure
-    /// servo tests. Production fan-in uses `tick_with_control`.
     #[cfg(test)]
     fn assumed_ready() -> Self {
         Self {
@@ -255,38 +182,31 @@ impl ControlStatus {
             refreshes: 0,
             open_failures: 0,
             write_failures: 0,
-            readback_ctl_value: None,
         }
     }
 }
 
 impl Ladder {
-    /// The exact lowercase-snake token emitted in
-    /// `state.json.host_clock.ladder`. Pinned by a test.
+    /// The STATUS `host_clock.ladder` token.
     pub fn as_str(self) -> &'static str {
         match self {
             Ladder::Disabled => "disabled",
             Ladder::Probing => "probing",
             Ladder::L0Locked => "l0_locked",
-            Ladder::L1Warn => "l1_warn",
             Ladder::L2Fallback => "l2_fallback",
         }
     }
 }
 
-/// Probe sub-phase while [`Ladder::Probing`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProbePhase {
-    /// Pre-probe wait: commanding neutral, holding until the lane reports
-    /// [`Obs::playing`] continuously for [`PROBE_SETTLE_SECS`] before baselining.
-    /// This is where the probe sits from the session rising edge until the lane
-    /// leaves its warmup ramp, so the baseline measures clock drift, not the
-    /// resampler's one-time fill ramp. Lock loss here (or in a later phase)
-    /// returns to this state and restarts the settle timer.
+    /// Commanding neutral until the lane has been locked for [`PROBE_SETTLE_SECS`] and
+    /// its fill has come to rest, so the baseline measures clock drift and not the
+    /// resampler's fill ramp.
     AwaitLock,
-    /// Commanding neutral, measuring the host's natural rate slope.
+    /// Commanding neutral, measuring the host's natural rate offset.
     Baseline,
-    /// Commanding the signed probe step, measuring the selected response.
+    /// Commanding the signed probe step, measuring the response.
     Step,
     /// First attempt failed; pitch is neutral during one fixed recovery dwell.
     RetryWait,
@@ -322,8 +242,7 @@ impl ProbeResult {
     }
 }
 
-/// Result of the most recently completed *attempt*. The first failed attempt
-/// is intentionally distinguishable from the terminal session verdict.
+/// Result of the most recently completed *attempt*, distinct from the session verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProbeAttemptResult {
     None,
@@ -345,111 +264,65 @@ impl ProbeAttemptResult {
     }
 }
 
-/// Validated host-clock configuration, built by [`super::build_config`] from
-/// `JASPER_FANIN_HOST_CLOCK`.
+/// Built by [`super::build_config`].
 #[derive(Debug, Clone, Copy)]
 pub struct HostClockConfig {
-    /// Whether the feature is armed. When `false` the ladder is inert (only the
-    /// one-time startup neutralize runs).
+    /// When `false`, a tick commands nothing.
     pub enabled: bool,
-    /// Probe step magnitude in ppm. Default 300 (inside ±1000 with margin).
+    /// Probe step magnitude in ppm.
     pub probe_ppm: f64,
 }
 
-/// The observation the ladder ticks on, sampled once per control tick from the
-/// daemon's existing atomics. No clocks, no I/O — so the ladder is a pure,
-/// fake-time-testable state machine. Each consuming daemon builds this from its
-/// own shared state (fan-in's resampler/direct/trim atomics); this crate
-/// defines only the shape.
+/// One control tick's observation; [`super::build_obs`] maps it from the lane's
+/// atomics.
 #[derive(Debug, Clone, Copy)]
 pub struct Obs {
     pub playing: bool,
     pub host_connected: bool,
     pub preempted: bool,
-    /// No DECLARED fill ramp is in progress — the caller's own machinery is not
-    /// currently commanding the lane's buffer toward a new depth.
+    /// No DECLARED fill ramp is in progress: the lane's own machinery is not currently
+    /// commanding its buffer toward a new depth.
     ///
-    /// While a ramp IS in flight the lane's rate correction is that commanded
-    /// ramp, usually railed against the lane's own authority bound, and its fill
-    /// is a slope rather than a level. Neither is a clock measurement, so the
-    /// ladder HOLDS on `!steady` (see [`HostClock::tick`]). The caller declares
-    /// it, because only the caller knows when it commanded a ramp; the probe's
-    /// own gates deliberately do NOT consume it (see `settle_regime_ok`).
+    /// While a ramp IS in flight the rate correction is that commanded ramp, usually
+    /// railed against the lane's own authority bound, and the fill is a slope rather
+    /// than a level. Neither is a clock measurement, so the ladder HOLDS on `!steady`.
+    /// The probe's own gates deliberately do NOT consume it (see `settle_regime_ok`).
     pub steady: bool,
-    /// Gadget PeriodRing fill in frames (ring_fill_periods × period_frames).
+    /// Lane fill in frames, relative to the read cursor.
     pub fill_frames: f64,
-    /// Cumulative captured frames (monotone).
-    pub capture_frames: u64,
-    /// Cumulative frames delivered to playback (monotone).
-    pub playback_frames: u64,
-    /// The lane resampler's LIVE correction ppm (its rate-adjustment relative to
-    /// nominal, `(ratio − 1) × 1e6`) — minus any rate demand the caller's own
-    /// machinery commands of the resampler on purpose (fan-in subtracts its
-    /// cushion decay's published drain demand here, #3466, so a descent does
-    /// not read as clock error). It is the honest host-vs-DAC rate-error
-    /// readout: the resampler feeds `error = fill − target`
-    /// (capture-follower), so a host
-    /// running FAST fills the ring, driving the resampler's correction ppm
-    /// POSITIVE (consume faster to hold fill). Commanding the host +ppm (faster)
-    /// therefore moves the resampler correction MORE positive; slaving the host to
-    /// the DAC drives it toward 0.
+    /// The lane resampler's LIVE correction ppm, `(ratio − 1) × 1e6`, without the
+    /// buffer motion a cushion decay adds. A host running FAST fills the ring and
+    /// drives it POSITIVE; slaving the host to the DAC drives it toward 0.
     pub correction_ppm: f64,
 }
 
-/// An imperative action the ladder asks the caller (the owning thread) to
-/// perform. The ladder is I/O-free; the owning thread holds the single ctl
-/// handle and executes these. `WritePitch { reset: true }` bypasses the
-/// epsilon/cadence suppression.
+/// An action for the owning thread, which holds the single ctl handle.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Action {
-    /// Command this signed ppm bias. `reset` forces the write past the
-    /// epsilon/cadence gate (for neutralize/idle/demote/probe-edge paths).
+    /// Command this signed ppm bias. `reset` forces the write past the epsilon/cadence
+    /// gate.
     WritePitch { ppm: f64, reset: bool },
 }
 
-// ---- Slope estimator -------------------------------------------------------
-
-/// Exponentially-weighted estimator of the host-vs-DAC rate slope, in ppm, from
-/// the monotone `(capture_frames − playback_frames)` divergence per tick.
-///
-/// The gadget fill is 256-frame quantized (whole periods), so differencing the
-/// fill directly would be a coarse staircase. Instead we difference the
-/// FRAME-granular cumulative counters: `d = Δ(capture − playback)` frames over
-/// `Δt` ticks. The expected on-rate divergence is 0, so `d / expected_frames`
-/// in ppm is the rate error. EW-smoothed so a single jittery tick does not move
-/// the probe verdict.
+/// EW means of the gadget fill and of the resampler correction, so a single jittery
+/// tick does not move the probe verdict, plus the raw one-tick fill step.
 #[derive(Debug, Clone)]
-struct SlopeEstimator {
+struct Smoother {
     alpha: f64,
-    last_divergence: Option<i64>,
-    slope_ppm: f64,
-    have_slope: bool,
-    // EW variance of the fill_frames signal (the limit-cycle falsifier).
     fill_mean: f64,
-    fill_var: f64,
     have_fill: bool,
-    // RAW (unsmoothed) one-tick fill delta — the AwaitLock settle gate's
-    // motion signal (#4659; see `HostClock::fill_ready`'s doc for why the EW
-    // `fill_var` above cannot serve this role). Anchor, not accumulated.
+    // RAW one-tick fill delta: the AwaitLock settle gate's motion signal (#4659).
     last_fill_raw: Option<f64>,
     fill_delta_frames: f64,
-    // EW mean of the lane resampler's correction ppm — the probe observable. It
-    // is smoothed on the SAME alpha as the fill slope (published for diagnostics
-    // only, see `slope_ppm`/`fill_variance`), and re-armed at the same session
-    // boundaries.
     correction_mean_ppm: f64,
     have_correction: bool,
 }
 
-impl SlopeEstimator {
+impl Smoother {
     fn new(alpha: f64) -> Self {
         Self {
             alpha,
-            last_divergence: None,
-            slope_ppm: 0.0,
-            have_slope: false,
             fill_mean: 0.0,
-            fill_var: 0.0,
             have_fill: false,
             last_fill_raw: None,
             fill_delta_frames: 0.0,
@@ -458,59 +331,24 @@ impl SlopeEstimator {
         }
     }
 
-    /// Feed one tick. `divergence = capture − playback` frames (signed),
-    /// `fill_frames` the gadget ring fill, `correction_ppm` the lane resampler's
-    /// live correction ppm, `frames_per_tick` the expected on-rate frame count
-    /// over one tick (rate × Δt). Returns the smoothed slope in ppm (published
-    /// for diagnostics; the fill slope is not the control-law observable).
-    fn update(
-        &mut self,
-        divergence: i64,
-        fill_frames: f64,
-        correction_ppm: f64,
-        frames_per_tick: f64,
-    ) -> f64 {
-        if let Some(prev) = self.last_divergence {
-            let delta = (divergence - prev) as f64;
-            let inst_ppm = if frames_per_tick > 0.0 {
-                delta / frames_per_tick * 1.0e6
-            } else {
-                0.0
-            };
-            if self.have_slope {
-                self.slope_ppm += self.alpha * (inst_ppm - self.slope_ppm);
-            } else {
-                self.slope_ppm = inst_ppm;
-                self.have_slope = true;
-            }
-        }
-        self.last_divergence = Some(divergence);
-
-        // EW mean/variance of the fill signal (West-style, non-negative).
-        // Ignore a bad observation rather than poisoning every later sample.
+    fn update(&mut self, fill_frames: f64, correction_ppm: f64) {
+        // Ignore a bad observation rather than poison every later sample.
         if fill_frames.is_finite() {
             if self.have_fill {
-                let d = fill_frames - self.fill_mean;
-                self.fill_mean += self.alpha * d;
-                self.fill_var = (1.0 - self.alpha) * (self.fill_var + self.alpha * d * d);
+                self.fill_mean += self.alpha * (fill_frames - self.fill_mean);
             } else {
                 self.fill_mean = fill_frames;
-                self.fill_var = 0.0;
                 self.have_fill = true;
             }
-            // RAW one-tick delta, UNSMOOTHED (#4659): a per-tick "is fill
-            // currently moving" fact, not an EW statistic. A residual
-            // constant-slope drift of k frames/tick reads as k here every
-            // tick, forever — unlike `fill_var` (≈7.78·k² and lagging), it
-            // never falsely settles under a small standing drift AND never
-            // gets stuck elevated once real motion stops (no lag to unwind).
+            // UNSMOOTHED (#4659): an EW statistic would stay elevated after real motion
+            // stops, and a small standing drift of k frames/tick reads as k here on
+            // every tick.
             if let Some(prev) = self.last_fill_raw {
                 self.fill_delta_frames = fill_frames - prev;
             }
             self.last_fill_raw = Some(fill_frames);
         }
 
-        // EW mean of the resampler correction ppm (CORRECTION-mode observable).
         if correction_ppm.is_finite() {
             if self.have_correction {
                 self.correction_mean_ppm +=
@@ -520,19 +358,9 @@ impl SlopeEstimator {
                 self.have_correction = true;
             }
         }
-        self.slope_ppm
     }
 
-    fn slope_ppm(&self) -> f64 {
-        if self.have_slope {
-            self.slope_ppm
-        } else {
-            0.0
-        }
-    }
-
-    /// The smoothed resampler correction ppm (the probe/servo signal). 0 until
-    /// the first finite sample.
+    /// 0 until the first finite sample.
     fn correction_mean_ppm(&self) -> f64 {
         if self.have_correction {
             self.correction_mean_ppm
@@ -541,34 +369,22 @@ impl SlopeEstimator {
         }
     }
 
-    fn fill_variance(&self) -> f64 {
-        self.fill_var.max(0.0)
-    }
-
-    /// The raw one-tick fill delta (frames), 0 until a second sample lands.
+    /// 0 until a second sample lands.
     fn fill_delta_frames(&self) -> f64 {
         self.fill_delta_frames
     }
 
-    /// Skip this tick's sample (see [`Obs::steady`]). Drops ONLY the divergence
-    /// anchor, so the next accepted sample re-anchors instead of differencing a
-    /// multi-tick gap against a one-tick `frames_per_tick`; the fill/correction
-    /// means are kept, so the loop resumes rather than re-acquires.
+    /// Skip this tick's sample (see [`Obs::steady`]). The means are kept, so the loop
+    /// resumes rather than re-acquires.
     fn hold(&mut self) {
-        self.last_divergence = None;
-        // A declared ramp moves fill on purpose; resuming must re-anchor
-        // rather than difference across the held gap as if it were motion.
+        // A declared ramp moves fill on purpose: re-anchor rather than difference
+        // across the held gap.
         self.last_fill_raw = None;
     }
 
-    /// Re-arm at a session boundary: drop the divergence anchor and slope/fill
-    /// history so a fresh session measures cleanly.
+    /// Drop the history at a measurement boundary.
     fn rearm(&mut self) {
-        self.last_divergence = None;
-        self.slope_ppm = 0.0;
-        self.have_slope = false;
         self.fill_mean = 0.0;
-        self.fill_var = 0.0;
         self.have_fill = false;
         self.last_fill_raw = None;
         self.fill_delta_frames = 0.0;
@@ -577,175 +393,105 @@ impl SlopeEstimator {
     }
 }
 
-/// The full host-clock ladder + servo. Pure logic: `tick(obs, now_ms)` returns
-/// the actions to perform. Owns the slope estimator, the probe state, the
-/// lifetime counters, and the last-written-command bookkeeping the
-/// write-suppression needs.
+/// The host-clock ladder + servo. Pure logic: a tick returns the actions to perform.
 pub struct HostClock {
     cfg: HostClockConfig,
 
-    // Loop / servo.
-    slope: SlopeEstimator,
-    /// The feed-forward bias seeded on L0 entry from the measured baseline
-    /// slope; the outer trim (the pure integral below) trims the residual
-    /// around it.
-    feed_forward_ppm: f64,
-    /// The pure-integral outer-loop accumulator, in ppm
-    /// ([`CORRECTION_INTEGRAL_GAIN`]): steps each locked tick by
-    /// `−Ki · correction_mean`. Reset to 0 on every L0 entry and every
-    /// session/probe boundary alongside `feed_forward_ppm`.
-    correction_trim_ppm: f64,
-    /// Last commanded (clamped) bias — what telemetry reports and what the
-    /// suppression epsilon compares against for the NEXT command.
+    smoothed: Smoother,
+    /// The clamped bias in force, and the servo's one integrator state: seeded on L0
+    /// entry from the probe baseline, stepped on each locked tick, forced to 0 on every
+    /// session/probe boundary.
     commanded_ppm: f64,
-    /// Last value actually WRITTEN to the ctl (for the epsilon/cadence gate).
+    /// Last value actually WRITTEN to the ctl.
     last_written_ppm: f64,
     last_write_ms: Option<u64>,
     saturated: bool,
 
-    // Ladder.
     ladder: Ladder,
     probe_phase: ProbePhase,
     probe_started_ms: u64,
-    /// Monotonic ms at which the lane first reported `playing` in the current
-    /// AwaitLock wait; `None` until lock is seen (or after it is lost). The probe
-    /// leaves AwaitLock once `now_ms − lock_since_ms >= PROBE_SETTLE_SECS`.
+    /// When the lane was first seen locked in the current AwaitLock wait.
     lock_since_ms: Option<u64>,
-    /// Monotonic ms at which [`HostClock::fill_ready`] most recently became
-    /// continuously true during the current AwaitLock wait; `None` while it
-    /// is false (or before the probe has started). Reset alongside
-    /// `lock_since_ms` on every restart of the wait. Bounded by
-    /// [`PROBE_FILL_SETTLE_TIMEOUT_SECS`] measured from `probe_started_ms` —
-    /// see the AwaitLock arm of `tick_probe` (#4659).
+    /// When [`HostClock::fill_ready`] most recently became continuously true in the
+    /// current AwaitLock wait (#4659).
     fill_ready_since_ms: Option<u64>,
-    /// The probe's baseline/step observable, recorded at each phase boundary —
-    /// the resampler-CORRECTION mean.
+    /// The correction mean at the end of the baseline and step phases.
     probe_baseline_obs_ppm: f64,
     probe_step_obs_ppm: f64,
-    /// The SIGNED pitch step actually applied in the current probe's step
-    /// phase. Usually `+probe_ppm`; steps AWAY from the nearer inner-authority
-    /// rail instead (see [`CORRECTION_PROBE_FLIP_DEADBAND_PPM`]), so this can
-    /// be `−probe_ppm`. `finish_probe` normalizes the response by THIS signed
-    /// magnitude so a compliant host reads ≈ +1 in either direction.
+    /// The SIGNED pitch step applied in this probe: `−probe_ppm` near the + rail (see
+    /// [`CORRECTION_PROBE_FLIP_DEADBAND_PPM`]).
     probe_step_ppm: f64,
     probe_result: ProbeResult,
     response_ratio: Option<f64>,
-    /// One-based attempt currently in flight (or most recently completed).
+    /// One-based attempt in flight (or most recently completed).
     probe_attempt: u32,
     last_attempt_result: ProbeAttemptResult,
     last_attempt_ratio: Option<f64>,
-    /// Lifetime count of bounded second attempts actually scheduled.
+    /// Lifetime count of second attempts scheduled.
     probe_retries: u64,
-    l1_high_ticks: u32,
     l2_evidence_ticks: u32,
-    /// Consecutive ticks held on `!obs.steady` (0 while measuring). Surfaced in
-    /// the status fragment: it is the ONLY signal that the frozen gauges below
-    /// are frozen on purpose.
+    /// Consecutive ticks held on `!obs.steady`. In STATUS it is the ONLY signal that
+    /// the frozen gauges are frozen on purpose.
     hold_ticks: u64,
-    /// The most recent smoothed resampler correction ppm — the L0 end-state
-    /// observable (drives to ~0 when the host is truly slaved). Surfaced in the
-    /// status fragment (additive).
+    /// The most recent smoothed correction; ~0 when the host is truly slaved.
     last_correction_ppm: f64,
 
-    // Session edge detection.
     session_active: bool,
     last_tick_ms: Option<u64>,
 
-    // Adapter-owned, data-only capture/control lifecycle snapshot. Generation
-    // equality and readiness gate every trusted/probing state transition.
+    // Generation equality and readiness gate every trusted/probing state transition.
     control_status: ControlStatus,
     /// Capture generation whose probe/L0 trust is currently being evaluated.
     active_capture_generation: Option<u64>,
     fallback_reason: FallbackReason,
 
-    // Lifetime counters + last transition token.
     demotions: u64,
     transitions: u64,
     last_transition_reason: &'static str,
 
-    // Whether the one-time startup neutralize has been emitted.
     startup_neutralized: bool,
 }
 
-/// Fixed 4 s neutral baseline before the step. Not tunable.
+/// Neutral baseline before the step.
 const PROBE_BASELINE_SECS: u64 = 4;
 
-/// Settle delay after the lane first reports [`Obs::playing`] before the probe's
-/// baseline phase begins. The lock edge means "warmup ramp done", but the fill
-/// can still be settling for a tick or two as the inner rate controller trims
-/// the last of the ramp; this holds neutral a little longer so the baseline
-/// slope reflects the steady host rate, not the tail of the ramp. Measured on
-/// the tick clock (accumulated `now_ms`), never wall time — so it is fake-time
-/// testable and unaffected by the owning thread's wake jitter. Fixed, not
-/// env-tunable.
+/// Continuous lock required before the probe's baseline. The lock edge means "fill ramp
+/// done", but the inner rate controller can still be trimming the last of it. On the
+/// tick clock, never wall time.
 pub const PROBE_SETTLE_SECS: u64 = 2;
 
-/// Exactly one retry is allowed after a completed failed measurement.
+/// One retry after a completed failed measurement.
 pub const MAX_PROBE_ATTEMPTS: u32 = 2;
 
-/// Neutral recovery dwell before attempt 2, in seconds. Capture/control refresh
-/// measures at ~2 s on hardware; the correction-mode inner loop has an
-/// approximately 10 s dominant time constant. One full time constant lets
-/// restart acquisition settle without adding an unrailed gate. Fixed, not an
-/// operator tuning surface.
+/// Neutral recovery dwell before attempt 2, in seconds: about one dominant time
+/// constant of the correction inner loop. Capture/control refresh measures ~2 s on
+/// hardware.
 pub const PROBE_RETRY_SETTLE_SECS: u64 = 10;
 
-/// Bounded maximum wait, measured from `probe_started_ms`, for
-/// [`HostClock::fill_ready`] to become true continuously before the
-/// AwaitLock settle gate gives up on it and baselines anyway. A startup
-/// deficit is a transient that resolves; a host beyond the lane's own rate
-/// authority can leave the fill perpetually away from rest, and gating this
-/// wait unconditionally would restore the beyond-authority deadlock
-/// `settle_regime_ok` already documents avoiding — that case resolves via
-/// `fill_ready` itself in a few seconds in practice (its own correction
-/// acquires and rails fast; the fill motion this gate watches settles
-/// quickly around that rail), so this bound exists for genuinely large
-/// deficits, not for beyond-authority hosts. 120 s is measured headroom
-/// above the largest deficit this crate's own test suite pins recovering
-/// cleanly (2000 frames settles at ~85 s —
-/// `correction_mode_startup_deficit_never_false_passes_a_noncompliant_host`);
-/// a deficit this bound actually cuts off still lands the baseline on a
-/// STATIONARY correction rail (never mid-swing — `fill_ready` requires the
-/// fill to have stopped moving, and the rail only moves when the fill
-/// does), which `settle_regime_ok`'s own analysis already shows is
-/// fail-biased, not pass-biased, so the timeout cannot reopen the #4659
-/// false pass. Removal condition: none while `ProbePhase::AwaitLock` keeps a
-/// bounded-wait shape; a change to that shape must re-derive this bound
-/// against the harness in this module's test suite. Fixed, not
-/// env-tunable.
+/// Maximum wait, measured from `probe_started_ms`, for the fill to come to rest before
+/// the AwaitLock gate baselines anyway. A host beyond the lane's rate authority can
+/// leave the fill perpetually moving, and an unconditional wait would deadlock its
+/// probe.
+///
+/// The largest deficit the tests pin (2000 frames) settles at ~85 s. A deficit this
+/// bound does cut off lands the baseline on a stationary correction rail, which is
+/// fail-biased (see `settle_regime_ok`), so the timeout cannot reopen the #4659 false
+/// pass. Re-derive it if the AwaitLock wait changes shape.
 pub const PROBE_FILL_SETTLE_TIMEOUT_SECS: u64 = 120;
 
-/// Ceiling (frames) on `|SlopeEstimator::fill_delta_frames|` — the RAW
-/// one-tick fill step, not an EW statistic — for [`HostClock::fill_ready`]
-/// to treat the fill as "not currently moving" (#4659). The rejected
-/// `fill_variance`-based predecessor answered a different question: its EW
-/// variance for a constant per-tick delta of k frames settles to
-/// ≈ 7.78·k² (alpha=0.3), so k≈3.6 frames/tick (~75 ppm residual) already
-/// reads "settled" under that check while still visibly moving every tick,
-/// and a true recovery swing (tens of frames/tick, see the harness's own
-/// traces) stays elevated under it far longer than this crate's
-/// `PROBE_FILL_SETTLE_TIMEOUT_SECS` bound. Checking the raw step instead
-/// answers the actual question with no lag: 8 frames/tick is a ~170 ppm
-/// residual at this crate's 256-frame/48 kHz reference geometry —
-/// comfortably above ordinary tick-to-tick jitter (a resting fill in this
-/// crate's own tests never moves at all) and two orders of magnitude below a
-/// live recovery step (tens of frames/tick). Removal condition: none while
-/// this crate's reference geometry (256 frames, 48 kHz) holds; a different
-/// period/rate needs this re-derived against the harness.
+/// Ceiling (frames) on the RAW one-tick fill step for the fill to count as at rest
+/// (#4659). 8 frames/tick is ~170 ppm at 48 kHz: above ordinary jitter and well below a
+/// live recovery step (tens of frames/tick). Re-derive it for another period or rate.
 pub const FILL_READY_DELTA_FRAMES: f64 = 8.0;
 
 impl HostClock {
-    /// Build the ladder from validated config.
     pub fn new(cfg: HostClockConfig) -> Self {
-        // The slope EW alpha: track over ~a handful of ticks so the probe
-        // measures within its phase windows but a single jittery tick can't
-        // flip a verdict. 0.3 ≈ 3-tick memory.
-        let slope = SlopeEstimator::new(0.3);
+        // ≈ 3-tick memory: the probe can measure within its phase windows, but a single
+        // jittery tick can't flip a verdict.
+        let smoothed = Smoother::new(0.3);
         Self {
             cfg,
-            slope,
-            feed_forward_ppm: 0.0,
-            correction_trim_ppm: 0.0,
+            smoothed,
             commanded_ppm: 0.0,
             last_written_ppm: 0.0,
             last_write_ms: None,
@@ -764,7 +510,6 @@ impl HostClock {
             last_attempt_result: ProbeAttemptResult::None,
             last_attempt_ratio: None,
             probe_retries: 0,
-            l1_high_ticks: 0,
             l2_evidence_ticks: 0,
             hold_ticks: 0,
             last_correction_ppm: 0.0,
@@ -780,8 +525,6 @@ impl HostClock {
         }
     }
 
-    // ---- Accessors for telemetry --------------------------------------------
-
     pub fn ladder(&self) -> Ladder {
         self.ladder
     }
@@ -790,9 +533,6 @@ impl HostClock {
         self.commanded_ppm
     }
 
-    pub fn fill_variance(&self) -> f64 {
-        self.slope.fill_variance()
-    }
     #[cfg(test)]
     pub fn probe_result(&self) -> ProbeResult {
         self.probe_result
@@ -809,19 +549,11 @@ impl HostClock {
     pub fn probe_retries(&self) -> u64 {
         self.probe_retries
     }
-    /// True iff a LIVE session's probe is in the pre-probe wait — `session_active`
-    /// AND `Probing` AND holding neutral in `ProbePhase::AwaitLock` until the
-    /// lane leaves its warmup ramp (locked for the settle window). Distinguishes
-    /// "probing but waiting for the lane to settle" from "probing and actively
-    /// measuring", which the bare `ladder=probing` token cannot. Surfaced in the
-    /// status fragment.
+    /// True iff a LIVE session's probe is still in [`ProbePhase::AwaitLock`].
     ///
-    /// The `session_active` guard matters between sessions: `end_session` parks
-    /// the ladder in `Probing`/`AwaitLock` (that is the armed-for-next-session
-    /// resting state), so WITHOUT this guard an enabled-but-idle box would
-    /// publish `waiting_for_lock:true` forever with nothing playing — reading as
-    /// an active-session claim when no session is in flight. It is `false` while
-    /// idle; it goes `true` only once a session's rising edge re-enters the wait.
+    /// Gated on `session_active`, because `end_session` parks the ladder in
+    /// `Probing`/`AwaitLock`: an enabled-but-idle box would otherwise publish
+    /// `waiting_for_lock:true` forever with nothing playing.
     pub fn probe_waiting_for_lock(&self) -> bool {
         self.session_active
             && self.ladder == Ladder::Probing
@@ -840,16 +572,12 @@ impl HostClock {
         self.transitions
     }
 
-    /// Publish the adapter-owned capture/control lifecycle snapshot. I/O-free;
-    /// the fan-in thread calls this before rendering the status fragment.
     pub fn set_control_status(&mut self, status: ControlStatus) {
         self.control_status = status;
     }
 
-    /// Adapter notification after a concrete write failed during this tick.
-    /// This avoids publishing even a one-tick `L0 + actuator.ready=false`
-    /// contradiction. It performs no I/O; the adapter already invalidated the
-    /// handle and will force neutral as part of its next successful refresh.
+    /// A ctl write failed during this tick. Falls back at once, so STATUS never
+    /// publishes `L0` with an actuator that is not ready.
     pub fn invalidate_control(&mut self, status: ControlStatus) {
         self.control_status = status;
         if self.session_active
@@ -863,10 +591,8 @@ impl HostClock {
         }
     }
 
-    /// The one-time startup neutralize action. Emitted ONCE, unconditionally
-    /// (even when the feature is disabled) so a crashed predecessor that left a
-    /// stale pitch is healed. The owning thread calls this once right after
-    /// opening the ctl. Returns `None` after the first call.
+    /// The startup neutralize, `Some` ONCE: it heals a stale pitch left by a crashed
+    /// predecessor.
     pub fn startup_neutralize(&mut self) -> Option<Action> {
         if self.startup_neutralized {
             return None;
@@ -879,34 +605,25 @@ impl HostClock {
         })
     }
 
-    /// The exit / disable neutralize. Forces a neutral write and drops the
-    /// ladder to Disabled. Idempotent-safe: always emits the reset write so the
-    /// invariant holds even if the last command was already neutral.
+    /// The exit neutralize. Always emits the reset write, even if the last command was
+    /// already neutral.
     pub fn neutralize_for_exit(&mut self, reason: &'static str) -> Action {
         self.transition_to(Ladder::Disabled, reason);
         self.fallback_reason = FallbackReason::None;
         self.commanded_ppm = 0.0;
-        self.feed_forward_ppm = 0.0;
-        self.correction_trim_ppm = 0.0;
         Action::WritePitch {
             ppm: 0.0,
             reset: true,
         }
     }
 
-    /// Advance one control tick. Returns the actions to perform (at most one
-    /// pitch write per tick). `now_ms` is a monotonic millisecond clock (fake in
-    /// tests). When the feature is disabled the ladder stays `Disabled` and this
-    /// returns no actions after the startup neutralize — the loop is inert.
     #[cfg(test)]
     pub fn tick(&mut self, obs: Obs, now_ms: u64) -> Vec<Action> {
         self.tick_with_control(obs, now_ms, ControlStatus::assumed_ready())
     }
 
-    /// Advance one tick with an adapter-owned capture/control snapshot.
-    /// Production fan-in uses this entry point. It remains I/O-free: generation
-    /// binding and readiness arrive as plain data, while returned actions are
-    /// executed by the owning adapter thread.
+    /// Advance one control tick; at most one pitch write. `now_ms` is a monotonic
+    /// millisecond clock.
     pub fn tick_with_control(
         &mut self,
         obs: Obs,
@@ -914,53 +631,31 @@ impl HostClock {
         control: ControlStatus,
     ) -> Vec<Action> {
         self.control_status = control;
-        // Δt for slope scaling: the actual elapsed ticks (fake time in tests may
-        // not be exactly 1 s). frames_per_tick = rate × Δt seconds.
-        let dt_ms = match self.last_tick_ms {
-            Some(prev) => now_ms.saturating_sub(prev).max(1),
-            None => TICK_INTERVAL_MS,
-        };
         self.last_tick_ms = Some(now_ms);
-        let frames_per_tick = f64::from(jasper_pcm::SAMPLE_RATE) * (dt_ms as f64) / 1000.0;
 
         if !self.cfg.enabled {
-            // Inert. The startup neutralize already ran; nothing to command.
             return Vec::new();
         }
 
-        // A measurement only while the caller declares [`Obs::steady`].
-        // `slope.hold` keeps the EW means and drops only the divergence anchor,
-        // so the resumed loop is not re-acquiring.
-        let divergence = (obs.capture_frames as i64) - (obs.playback_frames as i64);
         let session = obs.host_connected && obs.playing && !obs.preempted;
         if obs.steady {
-            self.slope.update(
-                divergence,
-                obs.fill_frames,
-                obs.correction_ppm,
-                frames_per_tick,
-            );
+            self.smoothed.update(obs.fill_frames, obs.correction_ppm);
             self.hold_ticks = 0;
         } else {
-            self.slope.hold();
-            // Only counted inside a session. Idle, `steady` is false because
-            // nothing is playing — not because a ramp was declared — so an
-            // ungated counter reports a stuck refill hold forever on a box that
-            // has never had a session.
+            self.smoothed.hold();
+            // Counted only inside a session: idle, `steady` is false because nothing is
+            // playing, and an ungated counter would report a stuck refill hold.
             self.hold_ticks = if session {
                 self.hold_ticks.saturating_add(1)
             } else {
                 0
             };
         }
-        // The L0 servo reads the same value below.
-        self.last_correction_ppm = self.slope.correction_mean_ppm();
+        self.last_correction_ppm = self.smoothed.correction_mean_ppm();
 
         let mut actions = Vec::new();
 
-        // ---- Session-edge transitions (highest priority) --------------------
         if session && !self.session_active {
-            // A real session boundary resets the bounded attempt budget.
             self.session_active = true;
             self.active_capture_generation = Some(control.capture_generation);
             self.reset_probe_budget();
@@ -970,8 +665,6 @@ impl HostClock {
                 self.enter_actuator_fallback("session_start_unavailable", &mut actions);
             }
         } else if !session && self.session_active {
-            // Session ended (stop / disconnect / preempt): pitch → neutral,
-            // back to armed; L2 → PROBING only happens at THIS idle boundary.
             self.session_active = false;
             let reason = if obs.preempted {
                 "preempted"
@@ -985,14 +678,12 @@ impl HostClock {
         }
 
         if !self.session_active {
-            // Idle between sessions: hold neutral, do nothing.
             return actions;
         }
 
-        // A successful capture reopen creates a new hardware epoch. Old probe or
-        // L0 trust cannot cross it, even if the stale control handle would still
-        // report successful writes. The adapter refreshes first; this pure layer
-        // sees only whether the replacement was neutralized and generation-bound.
+        // A successful capture reopen is a new hardware epoch. Old probe or L0 trust
+        // cannot cross it, even if the stale control handle would still report
+        // successful writes.
         if self.active_capture_generation != Some(control.capture_generation) {
             let previous = self.active_capture_generation;
             self.active_capture_generation = Some(control.capture_generation);
@@ -1012,9 +703,8 @@ impl HostClock {
             return actions;
         }
 
-        // Missing, stale, or write-failed control is local infrastructure, never
-        // host evidence. A deliberately terminal host verdict remains latched in
-        // the same generation; otherwise park safely at neutral L2.
+        // A missing, stale, or write-failed control is local infrastructure, never host
+        // evidence. A terminal host verdict stays latched.
         if !control.ready() {
             if !matches!(
                 self.fallback_reason,
@@ -1025,9 +715,8 @@ impl HostClock {
             return actions;
         }
 
-        // Infrastructure fallback self-heals during the active stream once the
-        // adapter proves a generation-matched, neutralized handle. Preserve the
-        // attempt number: an actuator abort consumes no measurement attempt.
+        // Preserve the attempt number: an actuator abort consumes no measurement
+        // attempt.
         if self.ladder == Ladder::L2Fallback
             && self.fallback_reason == FallbackReason::ActuatorUnavailable
         {
@@ -1041,18 +730,14 @@ impl HostClock {
             return actions;
         }
 
-        // ---- Active-session ladder step -------------------------------------
         match self.ladder {
             Ladder::Probing => self.tick_probe(obs, now_ms, &mut actions),
-            Ladder::L0Locked | Ladder::L1Warn => self.tick_locked(obs, &mut actions),
-            // Disabled/L2 while session_active only occurs transiently; L2 holds
-            // neutral until the idle boundary re-probes (handled above).
+            Ladder::L0Locked => self.tick_locked(obs, &mut actions),
+            // L2 holds neutral until an epoch boundary re-probes.
             Ladder::Disabled | Ladder::L2Fallback => {}
         }
         actions
     }
-
-    // ---- Probe -------------------------------------------------------------
 
     fn reset_probe_budget(&mut self) {
         self.probe_attempt = 1;
@@ -1070,10 +755,7 @@ impl HostClock {
         self.probe_baseline_obs_ppm = 0.0;
         self.probe_step_obs_ppm = 0.0;
         self.probe_step_ppm = 0.0;
-        self.slope.rearm();
-        self.feed_forward_ppm = 0.0;
-        self.correction_trim_ppm = 0.0;
-        // Command neutral for the baseline measurement (forced write).
+        self.smoothed.rearm();
         self.command(0.0, true, actions);
     }
 
@@ -1082,10 +764,8 @@ impl HostClock {
         self.fallback_reason = FallbackReason::None;
         self.probe_result = ProbeResult::None;
         self.response_ratio = None;
-        // Enter the pre-probe wait: hold neutral until the lane reports `playing`
-        // for PROBE_SETTLE_SECS. `probe_started_ms` is (re)seated at the AwaitLock
-        // → Baseline transition, so the 4 s baseline window is measured from lock,
-        // not from this session edge (which would baseline the warmup ramp).
+        // Re-seated at the AwaitLock → Baseline transition, so the baseline window is
+        // measured from there.
         self.probe_started_ms = now_ms;
         self.reset_probe_measurement(actions);
         log::info!(
@@ -1095,9 +775,8 @@ impl HostClock {
         );
     }
 
-    /// Abort any in-flight measurement into local-infrastructure fallback. No
-    /// attempt or demotion is consumed. The adapter continues bounded refreshes;
-    /// a ready snapshot re-enters the same attempt during this active stream.
+    /// Abort any in-flight measurement into local-infrastructure fallback. Consumes no
+    /// attempt and no demotion; a ready control re-enters the same attempt.
     fn enter_actuator_fallback(
         &mut self,
         transition_reason: &'static str,
@@ -1123,11 +802,8 @@ impl HostClock {
         self.fallback_reason = FallbackReason::ActuatorUnavailable;
         self.probe_result = ProbeResult::None;
         self.response_ratio = None;
-        self.feed_forward_ppm = 0.0;
-        self.correction_trim_ppm = 0.0;
-        self.l1_high_ticks = 0;
         self.l2_evidence_ticks = 0;
-        self.slope.rearm();
+        self.smoothed.rearm();
         self.transition_to(Ladder::L2Fallback, transition_reason);
         self.command(0.0, true, actions);
         log::warn!(
@@ -1138,86 +814,43 @@ impl HostClock {
         );
     }
 
-    /// The probe/servo observable: the resampler CORRECTION mean. A compliant
-    /// host commanded +probe_ppm moves the observable +probe_ppm; its neutral
-    /// baseline value is the host's natural excess rate.
+    /// At neutral this is the host's natural excess rate; a compliant host commanded
+    /// +probe_ppm moves it by +probe_ppm.
     fn probe_observable_ppm(&self) -> f64 {
-        self.slope.correction_mean_ppm()
+        self.smoothed.correction_mean_ppm()
     }
 
-    /// Whether the lane is in a SETTLE-ELIGIBLE regime this tick — the gate for
-    /// the pre-probe [`ProbePhase::AwaitLock`] settle window to accrue.
-    /// Lock-only: [`Obs::playing`] is the whole gate.
+    /// Whether the pre-probe settle window accrues this tick. Lock-only: a rail check
+    /// here would be wrong.
     ///
-    /// Lock-only is correct, NOT a missing rail check. A railed CORRECTION-mode
-    /// baseline is still measurable and fail-biased, so gating settle on the rail
-    /// buys nothing and deadlocks beyond-authority hosts:
-    /// - The probe steps AWAY from the nearer inner-authority rail (see
-    ///   [`CORRECTION_PROBE_FLIP_DEADBAND_PPM`]), so a compliant response is
-    ///   visible even when the baseline is clipped at the ±500 ppm rail. Verified
-    ///   on jts.local hardware: a probe from `baseline=500` stepped to `258`,
-    ///   `response_ratio=0.807` PASS.
-    /// - A STEADY-STATE clipped rail is fail-biased, never pass-biased: the
-    ///   baseline is pinned at ±500 and stays there, so it UNDERSTATES demand and
-    ///   shrinks the response numerator. A noncompliant host reads
-    ///   `baseline=500 → step=500 → ratio≈0 → FAIL`. For a stationary rail, no
-    ///   rail guard is needed to prevent a false PASS. A DECAYING transient rail
-    ///   is a different class — its observable slews toward the step direction as
-    ///   it decays, which can INFLATE the ratio — and is closed by root-fixing
-    ///   the transient causes plus the demotion/revocation nets, not here.
-    /// - A rail guard here is a deadlock: a host beyond the ±500 inner authority
-    ///   (jts.local's Mac runs ~+600 ppm fast) rails at +500 STEADY-STATE under
-    ///   the neutral pitch AwaitLock commands. Coming off the rail needs the
-    ///   servo's pitch authority; the servo waits on the probe; the probe (guard)
-    ///   waits on the unrail — observed on hardware as sessions sitting in
-    ///   AwaitLock for 6+ min, correction pinned 500.0, pitch 0.0, no verdict.
+    /// - A railed baseline is still measurable: the probe steps AWAY from the rail, so
+    ///   a compliant response is visible. Measured on a speaker: baseline 500 stepped
+    ///   to 258, `response_ratio=0.807`, PASS.
+    /// - A STATIONARY rail is fail-biased: a noncompliant host reads 500 → 500, a ratio
+    ///   near 0. A DECAYING rail can inflate the ratio, which is what
+    ///   [`HostClock::fill_ready`] waits out.
+    /// - A rail guard would deadlock a host beyond the ±500 ppm inner authority (one
+    ///   Mac runs ~+600 ppm fast): it rails under neutral pitch, only the servo can
+    ///   take it off the rail, and the servo waits for the probe.
     ///
-    /// Deliberately on the lane's raw playing bool, NOT [`Obs::steady`]: a
-    /// declared ramp is exactly the "railed but legitimate" regime this gate must
-    /// keep admitting, so consuming `steady` here would reintroduce that
-    /// beyond-authority deadlock.
+    /// NOT [`Obs::steady`] either: a declared ramp is the same "railed but legitimate"
+    /// regime.
     fn settle_regime_ok(&self, obs: Obs) -> bool {
         obs.playing
     }
 
-    /// Whether the fill has genuinely returned to rest, the AwaitLock settle
-    /// gate's fill-side half (#4659; the lock-side half is
-    /// `settle_regime_ok`/`lock_since_ms`): `|fill_delta_frames| <=
-    /// FILL_READY_DELTA_FRAMES`, the RAW one-tick fill delta (not the EW
-    /// `fill_variance`). Self-referential — no external "target" needed, so
-    /// every existing caller/test that holds fill at whatever constant level
-    /// it chooses is unaffected.
+    /// Whether the fill is at rest, the fill-side half of the AwaitLock gate (#4659).
     ///
-    /// A startup deficit's own DLL recovery keeps moving the fill tick over
-    /// tick — climbing or falling, then overshooting and snapping back —
-    /// until it reaches wherever it rests; checking the CURRENT step size
-    /// directly answers "is it still moving right now," continuously,
-    /// including through the anti-windup snap's secondary transient. The
-    /// rejected `fill_variance` predecessor answered a different question —
-    /// "has it moved recently, EW-lagged and squared" — which stays elevated
-    /// for as long as fill keeps ANY small constant slope (see
-    /// [`FILL_READY_DELTA_FRAMES`]'s doc for the math) and needed a timeout
-    /// to ever fire even for a modest deficit.
-    ///
-    /// No separate rail check: a stationary rail (correction pinned, not
-    /// moving) already reads as `fill_ready` quickly once the fill itself
-    /// stops moving, and per `settle_regime_ok`'s doc a stationary rail is
-    /// measurable and fail-biased, never pass-biased — confirmed here by
-    /// `beyond_authority_railed_host_probes_pass_then_fail` and
-    /// `correction_probe_settle_accrues_at_the_rail`, which pin that a
-    /// railed-but-otherwise-settled correction must NOT wait out
-    /// `PROBE_FILL_SETTLE_TIMEOUT_SECS`.
+    /// A startup deficit's recovery moves the fill tick over tick, overshoot and
+    /// snap-back included, and swings the correction with it. A stationary rail reads
+    /// as ready, which `settle_regime_ok` shows is fail-biased.
     fn fill_ready(&self) -> bool {
-        self.slope.fill_delta_frames().abs() <= FILL_READY_DELTA_FRAMES
+        self.smoothed.fill_delta_frames().abs() <= FILL_READY_DELTA_FRAMES
     }
 
     fn tick_probe(&mut self, obs: Obs, now_ms: u64, actions: &mut Vec<Action>) {
-        // Lane stopped AFTER the wait (during baseline or step) means the
-        // measurement in flight is contaminated, so restart the wait rather than
-        // trust it. Handled first so it takes priority over the phase's own
-        // elapsed-time checks. Raw playing bool for the same reason as
-        // `settle_regime_ok`: a declared ramp is not a lost lane, and restarting
-        // an in-flight probe on one would report a lock loss that never happened.
+        // A lane that stops ends the session before this runs, so this guards a
+        // measurement only against a caller that skips the session edge.
         if !obs.playing && matches!(self.probe_phase, ProbePhase::Baseline | ProbePhase::Step) {
             self.restart_probe_wait("lock_lost", actions);
             return;
@@ -1225,8 +858,6 @@ impl HostClock {
 
         let elapsed_ms = now_ms.saturating_sub(self.probe_started_ms);
         let baseline_ms = PROBE_BASELINE_SECS * 1000;
-        // The step phase holds for the fixed CORRECTION_PROBE_STEP_SECS window
-        // because the inner-loop observable is slow to slew (see its doc).
         let step_secs = CORRECTION_PROBE_STEP_SECS;
         let step_ms = baseline_ms + step_secs * 1000;
 
@@ -1244,22 +875,10 @@ impl HostClock {
             }
             ProbePhase::AwaitLock => {
                 if self.settle_regime_ok(obs) {
-                    // Track when the settle-eligible regime (locked) first became
-                    // continuously true; once it has held for the settle window,
-                    // begin the baseline. The timer is on the tick clock
-                    // (`now_ms`), never wall time.
                     let since = *self.lock_since_ms.get_or_insert(now_ms);
                     let locked_for_ms = now_ms.saturating_sub(since);
 
-                    // Separately, track continuous fill READINESS (#4659):
-                    // the fill has genuinely stopped moving — see
-                    // `fill_ready`'s doc for why a raw motion check (not the
-                    // rejected EW-variance check) is required, and why no
-                    // separate rail check is needed. Bounded by
-                    // PROBE_FILL_SETTLE_TIMEOUT_SECS, measured from THIS
-                    // attempt's start, so a host beyond the lane's rate
-                    // authority (fill never truly at rest) cannot deadlock
-                    // here.
+                    // Bounded, so a fill that never comes to rest cannot deadlock here.
                     if self.fill_ready() {
                         self.fill_ready_since_ms.get_or_insert(now_ms);
                     } else {
@@ -1272,12 +891,11 @@ impl HostClock {
                         || elapsed_ms >= PROBE_FILL_SETTLE_TIMEOUT_SECS * 1000;
 
                     if locked_for_ms >= PROBE_SETTLE_SECS * 1000 && fill_ready {
-                        // Seat the baseline window fresh from HERE and re-anchor the
-                        // slope so the natural-rate measurement starts clean (the
-                        // next tick's slope update is the baseline's first sample).
+                        // Drop the history, so the next tick's sample is the baseline's
+                        // first.
                         self.probe_phase = ProbePhase::Baseline;
                         self.probe_started_ms = now_ms;
-                        self.slope.rearm();
+                        self.smoothed.rearm();
                         log::info!(
                             "event=fanin.host_clock_probe_start ppm={:.0} baseline_s={} step_s={} attempt={}",
                             self.cfg.probe_ppm,
@@ -1287,24 +905,13 @@ impl HostClock {
                         );
                     }
                 } else {
-                    // Not in the settle regime (not locked yet / lock lost): reset
-                    // the timer so the settle window requires CONTINUOUS lock. A
-                    // railed correction does NOT hold here — the probe steps away
-                    // from the rail and reads it fail-biased (see
-                    // `settle_regime_ok`); gating settle on the rail deadlocks a
-                    // beyond-authority host.
+                    // The settle window requires CONTINUOUS lock.
                     self.lock_since_ms = None;
                     self.fill_ready_since_ms = None;
                 }
             }
             ProbePhase::Baseline => {
                 if elapsed_ms >= baseline_ms {
-                    // Baseline done: record the natural resampler-correction
-                    // observable, then command the step. The step steps AWAY from
-                    // the nearer inner-authority rail so a near-rail host still has
-                    // room to show a compliant response (see
-                    // CORRECTION_PROBE_FLIP_DEADBAND_PPM). The signed step is recorded
-                    // so finish_probe normalizes the response by the right magnitude.
                     self.probe_baseline_obs_ppm = self.probe_observable_ppm();
                     self.probe_step_ppm = self.choose_probe_step_ppm();
                     self.probe_phase = ProbePhase::Step;
@@ -1320,13 +927,8 @@ impl HostClock {
         }
     }
 
-    /// The signed pitch step to apply for the probe's step phase: `−probe_ppm`
-    /// when the baseline correction is strongly positive (host already near the
-    /// +rail, so a +step would clamp) and `+probe_ppm` otherwise — stepping
-    /// AWAY from the nearer rail so a compliant response always has inner
-    /// authority to show. The deadband (`CORRECTION_PROBE_FLIP_DEADBAND_PPM`)
-    /// keeps the default `+probe_ppm` for the common near-zero-baseline case (a
-    /// Mac at a small crystal offset).
+    /// The signed pitch step: AWAY from the + rail when the baseline is near it,
+    /// `+probe_ppm` otherwise.
     fn choose_probe_step_ppm(&self) -> f64 {
         if self.probe_baseline_obs_ppm > CORRECTION_PROBE_FLIP_DEADBAND_PPM {
             -self.cfg.probe_ppm
@@ -1335,11 +937,8 @@ impl HostClock {
         }
     }
 
-    /// Lock was lost mid-measurement: drop back to the AwaitLock wait, command
-    /// neutral, rearm the slope, and clear the settle timer so the next lock edge
-    /// must again hold for PROBE_SETTLE_SECS before baselining. Stays in
-    /// [`Ladder::Probing`] (no L2 demotion — a warmup re-entry is not a
-    /// compliance failure).
+    /// Drop back to the AwaitLock wait at neutral, with the settle timer cleared. Stays
+    /// in [`Ladder::Probing`]: a lost lane is not a compliance failure.
     fn restart_probe_wait(&mut self, wait_reason: &'static str, actions: &mut Vec<Action>) {
         self.reset_probe_measurement(actions);
         log::info!(
@@ -1351,18 +950,9 @@ impl HostClock {
     }
 
     fn finish_probe(&mut self, actions: &mut Vec<Action>) {
-        // response_ratio = (step_obs − baseline_obs) / probe_step_ppm, normalized
-        // by the SIGNED step actually applied (`probe_step_ppm`, not the unsigned
-        // `probe_ppm`) so a compliant host reads ≈ +1 regardless of step direction.
-        //
-        // A compliant host commanded `+step` runs faster (or `−step` slower), so
-        // the observable moves by ~the same signed step. A host that ignores the
-        // step moves the observable ~0 ⇒ ratio ≈ 0 (a NON-compliant near-rail
-        // host's natural crystal drift runs OPPOSITE the away-from-rail step ⇒
-        // clearly negative). Pass band is >= 0.5.
-        //
-        // A degenerate `probe_step_ppm == 0` (never produced — the step is always
-        // ±probe_ppm with probe_ppm > 0) would divide by zero; guard it to a fail.
+        // Normalized by the SIGNED step, so a compliant host reads ≈ +1 in either
+        // direction and one that ignores the step reads ≈ 0 (negative when its own
+        // drift runs opposite). Pass is >= 0.5.
         let ratio = if self.probe_step_ppm.abs() > f64::EPSILON {
             (self.probe_step_obs_ppm - self.probe_baseline_obs_ppm) / self.probe_step_ppm
         } else {
@@ -1374,18 +964,10 @@ impl HostClock {
             self.probe_result = ProbeResult::Pass;
             self.response_ratio = Some(ratio);
             self.fallback_reason = FallbackReason::None;
-            // Feed-forward: seed the commanded bias to cancel the measured baseline
-            // rate offset so coarse correction is immediate; the slow integral trim
-            // only trims the residual. A host running FAST shows a POSITIVE
-            // baseline observable (resampler consuming faster ⇒ positive
-            // correction ppm), and must be commanded SLOWER ⇒ negative bias.
-            self.feed_forward_ppm = clamp_bias(-self.probe_baseline_obs_ppm);
-            // The integral trim starts from 0 on L0 entry — the feed-forward
-            // carries the DC crystal cancel and the integrator only trims the
-            // residual around it.
-            self.correction_trim_ppm = 0.0;
+            // Seed the bias to cancel the measured baseline offset. A host running FAST
+            // shows a POSITIVE baseline and must be commanded SLOWER ⇒ negative.
             self.transition_to(Ladder::L0Locked, "probe_pass");
-            self.command(self.feed_forward_ppm, true, actions);
+            self.command(-self.probe_baseline_obs_ppm, true, actions);
             log::info!(
                 "event=fanin.host_clock_probe_result result=pass attempt={} response_ratio={:.3} baseline_obs_ppm={:.1} step_obs_ppm={:.1}",
                 self.probe_attempt,
@@ -1394,8 +976,7 @@ impl HostClock {
                 self.probe_step_obs_ppm,
             );
         } else if self.probe_attempt < MAX_PROBE_ATTEMPTS {
-            // A completed first failure is non-terminal. Stay in Probing, force
-            // neutral, and schedule exactly one retry after the fixed dwell.
+            // Non-terminal: stay in Probing at neutral and schedule the one retry.
             self.last_attempt_result = ProbeAttemptResult::RetryableFail;
             let failed_attempt = self.probe_attempt;
             self.probe_attempt += 1;
@@ -1404,9 +985,7 @@ impl HostClock {
             self.probe_started_ms = self.last_tick_ms.unwrap_or(0);
             self.lock_since_ms = None;
             self.fill_ready_since_ms = None;
-            self.slope.rearm();
-            self.feed_forward_ppm = 0.0;
-            self.correction_trim_ppm = 0.0;
+            self.smoothed.rearm();
             self.command(0.0, true, actions);
             log::warn!(
                 "event=fanin.host_clock_probe_retryable_failure attempt={} next_attempt={} max_attempts={} recovery_s={} response_ratio={:.3} baseline_obs_ppm={:.1} step_obs_ppm={:.1}",
@@ -1425,7 +1004,7 @@ impl HostClock {
             self.fallback_reason = FallbackReason::ProbeNoncompliant;
             self.demotions += 1;
             self.transition_to(Ladder::L2Fallback, "probe_fail");
-            self.command(0.0, true, actions); // pitch → neutral
+            self.command(0.0, true, actions);
             log::warn!(
                 "event=fanin.host_clock_probe_terminal_failure reason=probe_noncompliant attempt={} max_attempts={} response_ratio={:.3} baseline_obs_ppm={:.1} step_obs_ppm={:.1}",
                 self.probe_attempt,
@@ -1437,116 +1016,25 @@ impl HostClock {
         }
     }
 
-    // ---- Locked (L0/L1) -----------------------------------------------------
-
     fn tick_locked(&mut self, obs: Obs, actions: &mut Vec<Action>) {
-        // Hold (see [`Obs::steady`]). The L1/L2 evidence is DISCARDED, not held:
-        // a demotion needs CONSECUTIVE evidence, and resuming a part-built run
-        // across a minutes-long hold would demote on evidence straddling the gap.
-        // Same policy as `end_session` and `SlopeEstimator::hold`.
+        // The L2 evidence is DISCARDED, not held: a demotion needs CONSECUTIVE
+        // evidence, and a part-built run must not resume across a minutes-long hold.
         if !obs.steady {
-            self.l1_high_ticks = 0;
             self.l2_evidence_ticks = 0;
             return;
         }
-        // A POSITIVE error means "host too fast" and the response commands the
-        // host SLOWER (`+error ⇒ trim < 0`) — closed negative feedback.
-        //
-        // `err = correction_ppm` (the resampler's live correction, EW-smoothed),
-        // and the outer control law is a PURE INTEGRAL, NOT a DLL. The lane
-        // resampler pins the fill by its OWN action, so `fill − target` is dead
-        // weight; instead we drive the resampler's correction to 0.
-        // correction > 0 (host faster than DAC, the resampler consuming faster
-        // to hold fill) ⇒ err > 0 ⇒ command host slower ⇒ the host slaves to the
-        // DAC and the correction relaxes to ~0. The plant here is near-unity DC
-        // gain through the inner loop's lag (ppm→ppm, no integrator); a single
-        // slow integrator ([`CORRECTION_INTEGRAL_GAIN`]) around a near-unity
-        // plant is unconditionally stable at this gain, with the feed-forward
-        // carrying the DC crystal cancel. The end-state is correction_ppm ≈ 0:
-        // the resampler carries no CLOCK term and the fill rides its held target
-        // for free.
-        let err = self.slope.correction_mean_ppm();
+        // A POSITIVE error means "host too fast" and steps the command SLOWER. Clamping
+        // the STATE, not only the output, is the anti-windup: the command leaves the
+        // rail on the first tick after the error reverses (ADR-0516).
+        let err = self.probe_observable_ppm();
+        let demand = clamp_bias(self.commanded_ppm - CORRECTION_INTEGRAL_GAIN * err);
 
-        // ---- Outer trim (pure-integral control law) + anti-windup -----------
-        // The ±MAX_BIAS_PPM clamp is a SAFETY bound on the ACTUATOR, not a bound
-        // on the loop's internal integrator — the resampler's `dll` docs call out the
-        // clamped-actuator windup regime. A long railed excursion can leave the
-        // loop demanding correction in the WRONG direction after the error has
-        // crossed back past zero, so the command stays railed the wrong way and
-        // drains the fan-in cushion (the inner lane resampler's authority is only
-        // ±500 ppm — see rust/jasper-fanin/src/config.rs). The "the error is
-        // genuinely non-trivial" gate that arms anti-windup is half the probe
-        // step (err is a ppm, not a frame count).
-        let anti_windup_threshold = self.cfg.probe_ppm / 2.0;
-        // The block yields the anti-windup's own verdict alongside the trim:
-        // a HELD integrator is how a railed command actually presents in this
-        // mode, so the L2 evidence test below needs it (#3609).
-        let (trim_ppm, integrator_frozen) = {
-            // Pure-integral outer law: `trim += −Ki · err` (negative feedback — a
-            // positive correction error commands the host slower).
-            //
-            // Anti-windup by CONDITIONAL INTEGRATION: a pure integrator has no
-            // hidden `z2+z3` to reset, and the ±MAX_BIAS_PPM clamp is applied to
-            // the OUTPUT (`raw` below), not the accumulator — so left unchecked
-            // the accumulator would wind past the rail and, once the error
-            // reverses, take many ticks to unwind while the command stays
-            // pinned. The standard fix is to skip the integration step whenever
-            // the total command is ALREADY railed and this step would push it
-            // FURTHER into the rail (`step` same sign as the railed total).
-            // Steps that move the total back toward zero always apply, so the
-            // integrator unwinds immediately when the error reverses. Gated on a
-            // non-trivial error (probe_ppm/2) so ordinary near-target jitter
-            // doesn't wind the integrator down a rail.
-            let step = -CORRECTION_INTEGRAL_GAIN * err;
-            let candidate = self.correction_trim_ppm + step;
-            let total_raw = self.feed_forward_ppm + candidate;
-            let railed_further = total_raw.is_finite()
-                && total_raw.abs() > MAX_BIAS_PPM
-                && err.abs() >= anti_windup_threshold
-                && total_raw.signum() == step.signum();
-            // Holding the integrator on `railed_further` is the anti-windup;
-            // the output clamp below still bounds the command either way.
-            if !railed_further && candidate.is_finite() {
-                self.correction_trim_ppm = candidate;
-            }
-            (self.correction_trim_ppm, railed_further)
-        };
-
-        // Total raw demand = feed-forward seed + outer trim. The clamp bounds the
-        // COMMAND; the raw demand still drives L1/L2 evidence so a railed host
-        // is visible.
-        let raw = self.feed_forward_ppm + trim_ppm;
-
-        // ---- L2 mid-stream demotion evidence --------------------------------
-        // Saturated command AND the observable still points the WRONG way (the
-        // host is not following) for L2_SUSTAIN_TICKS ⇒ demote. The threshold is
-        // max(probe_ppm/2, L2_SLOPE_FLOOR_PPM) — demotion sensitivity is a
-        // physical question decoupled from the probe STEP magnitude, so a small
-        // probe cannot make demotion hair-trigger nor let a residual wrong-way
-        // drift under a railed command escape it forever.
-        // AT THE ACTUATOR'S LIMIT, by either presentation. `raw` reaching the
-        // bound is the railed-FEED-FORWARD case: a crystal offset beyond
-        // authority, seeded on L0 entry. A host that drifts beyond authority
-        // AFTER the probe passed presents the other way and never reaches the
-        // bound at all — the conditional-integration anti-windup refuses the
-        // step that would cross it, pinning the command one step short. Testing
-        // only `saturated` therefore made this whole net unreachable in the one
-        // mode with a live consumer, because the anti-windup's arming test and
-        // `uncorrected` below are the SAME |err| comparison on the same
-        // quantity: whenever the observable is wrong-way enough to count as
-        // evidence, the integrator is already frozen below saturation
-        // (#3609, ADR-0214).
-        let saturated_by_raw = raw.abs() >= MAX_BIAS_PPM;
-        let saturated = saturated_by_raw || integrator_frozen;
-        let observable = self.probe_observable_ppm();
+        // Mid-stream demotion (ADR-0214).
+        let saturated = demand.abs() >= MAX_BIAS_PPM;
         let l2_slope_threshold = (self.cfg.probe_ppm / 2.0).max(L2_SLOPE_FLOOR_PPM);
-        // "Uncorrected direction": we are commanding to reduce the error, but the
-        // observable magnitude is still worse than the L2 threshold in the
-        // uncorrected direction. Sign check: if commanding negative (slow host) yet
-        // the observable is still strongly positive (host still fast), the host
-        // ignores us — and mutatis mutandis for the other sign.
-        let uncorrected = (raw < 0.0 && observable > l2_slope_threshold)
-            || (raw > 0.0 && observable < -l2_slope_threshold);
+        // Commanding slower while the host is still too fast, or the reverse.
+        let uncorrected = (demand < 0.0 && err > l2_slope_threshold)
+            || (demand > 0.0 && err < -l2_slope_threshold);
         if saturated && uncorrected {
             self.l2_evidence_ticks += 1;
         } else {
@@ -1557,45 +1045,23 @@ impl HostClock {
             self.demotions += 1;
             self.fallback_reason = FallbackReason::LostAuthority;
             self.transition_to(Ladder::L2Fallback, "saturated_slope");
-            self.feed_forward_ppm = 0.0;
-            self.correction_trim_ppm = 0.0;
-            self.command(0.0, true, actions); // pitch → neutral (forced)
+            self.command(0.0, true, actions);
             log::warn!(
-                "event=fanin.host_clock_lost_authority reason=lost_authority capture_generation={} control_generation={} observable_ppm={:.1} saturated_by={}",
+                "event=fanin.host_clock_lost_authority reason=lost_authority capture_generation={} control_generation={} observable_ppm={:.1}",
                 self.control_status.capture_generation,
                 self.control_status.control_generation.unwrap_or(0),
-                observable,
-                if saturated_by_raw { "raw" } else { "frozen" },
+                err,
             );
             return;
         }
 
-        // ---- L0 ↔ L1 warn hysteresis (warn surface only) --------------------
-        if raw.abs() > L1_WARN_PPM {
-            self.l1_high_ticks = self.l1_high_ticks.saturating_add(1);
-        } else if raw.abs() < L1_RELEASE_PPM {
-            self.l1_high_ticks = 0;
-        }
-        if self.ladder == Ladder::L0Locked && self.l1_high_ticks >= L1_SUSTAIN_TICKS {
-            self.transition_to(Ladder::L1Warn, "raw_demand_high");
-        } else if self.ladder == Ladder::L1Warn && self.l1_high_ticks == 0 {
-            self.transition_to(Ladder::L0Locked, "raw_demand_normal");
-        }
-
-        // Command the clamped bias (epsilon/cadence-suppressed).
-        self.command(raw, false, actions);
+        self.command(demand, false, actions);
     }
 
-    // ---- Session boundary ---------------------------------------------------
-
     fn end_session(&mut self, reason: &'static str, actions: &mut Vec<Action>) {
-        // Distinguish a probe that was actively MEASURING (Baseline/Step — a real
-        // measurement in flight, now aborted) from one that never left the
-        // pre-probe AwaitLock wait (no baseline was ever taken — nothing to
-        // abort). Logging "result=aborted" for the latter reads as measurement
-        // churn in the journal and hides the "never started" shape (e.g. a box
-        // stuck in AwaitLock). Emit a distinct token and leave `probe_result`
-        // untouched in the await-lock case, since no verdict was produced.
+        // "aborted" is for a probe that was MEASURING. One that never left AwaitLock
+        // took no baseline and gets its own token, so a box stuck there stays visible
+        // in the journal; `probe_result` is untouched.
         if self.ladder == Ladder::Probing {
             match self.probe_phase {
                 ProbePhase::AwaitLock => {
@@ -1621,40 +1087,27 @@ impl HostClock {
                 }
             }
         }
-        self.feed_forward_ppm = 0.0;
-        self.correction_trim_ppm = 0.0;
-        self.l1_high_ticks = 0;
         self.l2_evidence_ticks = 0;
         self.probe_attempt = 1;
         self.fallback_reason = FallbackReason::None;
         self.active_capture_generation = None;
-        // ANY → PROBING(await-lock) at the idle boundary; pitch → neutral. This
-        // rearms a terminal host-evidence L2 for the next session. The other
-        // legitimate rearm paths are a new capture generation (new hardware
-        // epoch) and same-generation recovery from actuator-unavailable L2.
+        // Rearms a terminal host-evidence L2 for the next session.
         self.transition_to(Ladder::Probing, reason);
         self.probe_phase = ProbePhase::AwaitLock;
         self.lock_since_ms = None;
         self.fill_ready_since_ms = None;
-        self.slope.rearm();
+        self.smoothed.rearm();
         self.command(0.0, true, actions);
-        // The rising edge on the next (session) tick will begin_probe again.
-        // Until then we sit Probing/AwaitLock with neutral pitch; session_active
-        // is false so tick() short-circuits to idle (and probe_waiting_for_lock()
-        // reads false while idle — it is session_active-gated).
         log::info!("event=fanin.host_clock_pitch_reset reason=idle",);
     }
 
-    // ---- Command + write-suppression ---------------------------------------
-
-    /// Clamp the demand, update the commanded telemetry, and (unless suppressed)
-    /// emit a `WritePitch` action. `reset=true` bypasses the epsilon + cadence
-    /// gate (the neutrality-invariant paths).
+    /// Clamp the demand and (unless suppressed) emit a `WritePitch`. `reset=true`
+    /// bypasses the epsilon + cadence gate.
     fn command(&mut self, demand_ppm: f64, reset: bool, actions: &mut Vec<Action>) {
         let clamped = clamp_bias(demand_ppm);
         let was_saturated = self.saturated;
         self.saturated = clamped.abs() >= MAX_BIAS_PPM;
-        // Edge-triggered saturation log (once per episode).
+        // Edge-triggered: once per episode.
         if self.saturated && !was_saturated {
             log::info!("event=fanin.host_clock_saturated ppm={:.0}", clamped);
         }
@@ -1662,11 +1115,9 @@ impl HostClock {
 
         let now_ms = self.last_tick_ms.unwrap_or(0);
         if !reset {
-            // Epsilon: skip if within WRITE_EPSILON_PPM of the last written.
             if (clamped - self.last_written_ppm).abs() < WRITE_EPSILON_PPM {
                 return;
             }
-            // Cadence: skip if the last write was < WRITE_MIN_INTERVAL_MS ago.
             if let Some(last) = self.last_write_ms {
                 if now_ms.saturating_sub(last) < WRITE_MIN_INTERVAL_MS {
                     return;
@@ -1683,8 +1134,7 @@ impl HostClock {
 
     fn transition_to(&mut self, to: Ladder, reason: &'static str) {
         if self.ladder == to {
-            // Not a transition (e.g. probe→probe on re-arm); still record the
-            // reason token so telemetry reflects the latest cause.
+            // Not a transition, but telemetry still reports the latest cause.
             self.last_transition_reason = reason;
             return;
         }
@@ -1709,8 +1159,6 @@ impl HostClock {
             "fallback_reason": self.fallback_reason.as_str(),
             "pitch_ppm_commanded": round_to(self.commanded_ppm, 1),
             "fill_frames": self.published_fill_frames().round_ties_even() as i64,
-            "fill_slope_ppm": round_to(self.published_slope_ppm(), 2),
-            "fill_variance": round_to(self.fill_variance(), 2),
             "correction_ppm": round_to(self.published_correction_ppm(), 2),
             "hold": {
                 "active": holding,
@@ -1724,7 +1172,6 @@ impl HostClock {
                 "refreshes": self.control_status.refreshes,
                 "open_failures": self.control_status.open_failures,
                 "write_failures": self.control_status.write_failures,
-                "readback_ctl_value": self.control_status.readback_ctl_value,
             },
             "probe": {
                 "phase": probing.then(|| self.probe_phase.as_str()),
@@ -1743,10 +1190,7 @@ impl HostClock {
         })
     }
 
-    /// The published resampler correction ppm — the L0 end-state observable
-    /// (drives to ~0 when the host is truly slaved). Published only while a
-    /// session is active (0 between sessions, matching the fill/slope
-    /// publishing convention).
+    /// 0 between sessions, like the published fill.
     fn published_correction_ppm(&self) -> f64 {
         if self.session_active {
             self.last_correction_ppm
@@ -1755,29 +1199,17 @@ impl HostClock {
         }
     }
 
-    /// The published fill: the last observed gadget fill while a session is
-    /// active, else 0. Held on the estimator's mean so the block is coherent
-    /// even between ticks.
+    /// The smoothed lane fill while a session is active, else 0.
     fn published_fill_frames(&self) -> f64 {
         if self.session_active {
-            self.slope.fill_mean
-        } else {
-            0.0
-        }
-    }
-
-    /// Slope is published only while playing && !preempted, else 0.0.
-    fn published_slope_ppm(&self) -> f64 {
-        if self.session_active {
-            self.slope.slope_ppm()
+            self.smoothed.fill_mean
         } else {
             0.0
         }
     }
 }
 
-/// Clamp a demand to the ±[`MAX_BIAS_PPM`] servo window (the Windows validity
-/// window), independent of the wider hardware ctl range. NaN clamps to 0.
+/// NaN clamps to 0.
 fn clamp_bias(ppm: f64) -> f64 {
     if !ppm.is_finite() {
         return 0.0;
@@ -1785,39 +1217,24 @@ fn clamp_bias(ppm: f64) -> f64 {
     ppm.clamp(-MAX_BIAS_PPM, MAX_BIAS_PPM)
 }
 
-/// The actuator side: turn a commanded ppm bias into the pitch ctl integer and
-/// write it. `AlsaPitchCtl` is the real ALSA implementation (feature-gated);
-/// a mock (tests) records every write. The trait keeps the ladder/servo logic
-/// fully testable on a host that cannot link ALSA.
+/// Writes the pitch ctl; tests use a recording fake.
 pub trait PitchCtl {
-    /// Write the raw ctl value (1_000_000 + round(ppm)). Errors are surfaced so
-    /// the owning thread can rate-limit-log them; a failure must NOT crash.
+    /// Write the raw ctl value (1_000_000 + round(ppm)). A failure must NOT crash the
+    /// thread.
     fn write(&mut self, value: i64) -> Result<(), String>;
-
-    /// Read the raw ctl integer when the backend supports it. Readback is
-    /// diagnostic only and must never substitute for capture/control generation
-    /// binding. Backends and test doubles that do not support it return `None`.
-    fn read(&mut self) -> Result<Option<i64>, String> {
-        Ok(None)
-    }
 }
 
-/// Convert a signed ppm bias to the ctl integer value, clamped to the hardware
-/// range as a final defense (the servo clamp already bounds to ±1000 ppm, well
-/// inside 750000..1005000).
+/// Convert a signed ppm bias to the ctl integer value, clamped to the hardware range as
+/// a final defense.
 pub fn ppm_to_ctl_value(ppm: f64) -> i64 {
     let v = PITCH_NEUTRAL + ppm.round() as i64;
     v.clamp(750_000, 1_005_000)
 }
 
-/// Derive the ctl card spec (e.g. `hw:UAC2Gadget`) from the capture device.
-/// The capture device is already `hw:UAC2Gadget` by default; if an operator
-/// overrode it to a plug/dsnoop form we take the `hw:<card>` prefix, and if we
-/// can't parse one we fall back to the capture string verbatim (ALSA will
-/// reject a bad name at open, surfaced as a ctl_error).
+/// Derive the ctl card spec (e.g. `hw:UAC2Gadget`) from the capture device. A form it
+/// can't parse is returned verbatim, and ALSA rejects a bad name at open.
 pub fn ctl_card_from_capture(capture_device: &str) -> String {
     let trimmed = capture_device.trim();
-    // Common shapes: "hw:UAC2Gadget", "hw:CARD=UAC2Gadget,DEV=0", "plughw:UAC2Gadget".
     if let Some(rest) = trimmed.strip_prefix("plughw:") {
         return format!("hw:{}", card_token(rest));
     }
@@ -1827,8 +1244,7 @@ pub fn ctl_card_from_capture(capture_device: &str) -> String {
     trimmed.to_string()
 }
 
-/// Extract the card identifier from an ALSA device tail, handling both
-/// `UAC2Gadget` and `CARD=UAC2Gadget,DEV=0` forms.
+/// Handles both `UAC2Gadget` and `CARD=UAC2Gadget,DEV=0`.
 fn card_token(rest: &str) -> String {
     let rest = rest.trim();
     if let Some(after) = rest.strip_prefix("CARD=") {
@@ -1843,34 +1259,22 @@ mod alsa_ctl {
     use alsa::ctl::{Ctl, ElemId, ElemIface, ElemType, ElemValue};
     use std::ffi::CString;
 
-    /// Real ALSA pitch actuator. Opens the card control device once and reuses
-    /// the `ElemValue` for every write. Held ONLY by the owning thread.
+    /// Real ALSA pitch actuator. `ElemValue` is reused for every write.
     pub struct AlsaPitchCtl {
         ctl: Ctl,
         value: ElemValue,
     }
 
     impl AlsaPitchCtl {
-        /// Open `card` (e.g. `hw:UAC2Gadget`) and prepare the
-        /// iface=PCM, name="Capture Pitch 1000000" element value.
+        /// Open `card` (e.g. `hw:UAC2Gadget`).
         ///
-        /// Resolution is by the (iface, name) tuple ONLY — deliberately NOT
-        /// by numid. `snd_ctl_elem_id_set_numid(id, N)` with a nonzero N makes
-        /// the kernel's `snd_ctl_find_id` match purely on numid and IGNORE the
-        /// name; numid 1 happening to be the pitch ctl today is a
-        /// registration-order artifact of `u_audio.c`, not ABI. Were a future
-        /// kernel to register another writable-integer control first (the most
-        /// plausible neighbor on this card is `PCM Capture Volume`, the one-way
-        /// host-slider input that drives `listening_level`), a numid-pinned
-        /// write would silently retarget it — and the unconditional startup
-        /// neutralize would do so even with the feature OFF. The name is stable
-        /// ABI; matching on it keeps this path aligned with the unit's
-        /// name-based `ExecStopPost` belt-and-braces, so both writers target
-        /// the same element the same way. (As of alsa 0.12, `Ctl` exposes no
-        /// public `ElemInfo` fetch, so an at-open type/count assertion is not
-        /// available at this crate version; the name match plus the hardware
-        /// ctl-range clamp in `ppm_to_ctl_value` are the layered defenses, and
-        /// a bad name simply surfaces as a fail-soft `elem_write` error.)
+        /// Resolution is by the (iface, name) tuple ONLY, deliberately NOT by numid:
+        /// with a nonzero numid the kernel's `snd_ctl_find_id` matches purely on numid
+        /// and IGNORES the name. The pitch ctl's numid is a registration-order artifact
+        /// of `u_audio.c`, not ABI, so a pinned one could silently write another
+        /// control (`PCM Capture Volume`, the host slider that drives
+        /// `listening_level`, is on the same card). The unit's `ExecStopPost` helper
+        /// also matches by name.
         pub fn open(card: &str) -> Result<Self, String> {
             let ctl = Ctl::new(card, false).map_err(|e| format!("open ctl {card}: {e}"))?;
             let mut id = ElemId::new(ElemIface::PCM);
@@ -1892,13 +1296,6 @@ mod alsa_ctl {
                 .map(|_| ())
                 .map_err(|e| format!("elem_write({value}): {e}"))
         }
-
-        fn read(&mut self) -> Result<Option<i64>, String> {
-            self.ctl
-                .elem_read(&mut self.value)
-                .map_err(|e| format!("elem_read: {e}"))?;
-            Ok(self.value.get_integer(0).map(i64::from))
-        }
     }
 }
 
@@ -1909,17 +1306,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn slope_estimator_ignores_non_finite_fill_samples() {
-        let mut slope = SlopeEstimator::new(0.3);
-        slope.update(0, 400.0, 0.0, 48_000.0);
-        let variance_before = slope.fill_variance();
-
-        slope.update(48_000, f64::NAN, 0.0, 48_000.0);
-        slope.update(96_000, f64::INFINITY, 0.0, 48_000.0);
-
-        assert!(slope.fill_mean.is_finite());
-        assert_eq!(slope.fill_mean, 400.0);
-        assert_eq!(slope.fill_variance(), variance_before);
+    fn smoother_ignores_non_finite_fill_samples() {
+        let mut smoothed = Smoother::new(0.3);
+        smoothed.update(400.0, 0.0);
+        smoothed.update(f64::NAN, 0.0);
+        smoothed.update(f64::INFINITY, 0.0);
+        assert_eq!(smoothed.fill_mean, 400.0);
+        assert_eq!(smoothed.fill_delta_frames, 0.0);
     }
 
     fn enabled_cfg() -> HostClockConfig {
@@ -1936,7 +1329,6 @@ mod tests {
             refreshes: generation,
             open_failures: 0,
             write_failures: 0,
-            readback_ctl_value: Some(PITCH_NEUTRAL),
         }
     }
 
@@ -1947,82 +1339,53 @@ mod tests {
             refreshes: 0,
             open_failures: 1,
             write_failures: 0,
-            readback_ctl_value: None,
         }
     }
 
-    /// Build an [`Obs`] with the lane already LOCKED (steady regime). Most tests
-    /// want a lane that has left its warmup ramp, so the probe's AwaitLock wait
-    /// clears after the settle window; `obs_not_steady` covers a declared ramp.
-    fn obs(playing: bool, host: bool, fill: f64, cap: u64, play: u64) -> Obs {
-        obs_steady(playing, host, fill, cap, play, true)
+    /// A lane that is LOCKED and steady.
+    fn obs(playing: bool, host: bool, fill: f64) -> Obs {
+        obs_steady(playing, host, fill, true)
     }
 
-    /// An [`Obs`] whose lane has a DECLARED fill ramp in flight. Used to prove
-    /// the servo and estimators hold while the probe keeps running.
-    fn obs_not_steady(playing: bool, host: bool, fill: f64, cap: u64, play: u64) -> Obs {
-        obs_steady(playing, host, fill, cap, play, false)
+    /// A lane with a DECLARED fill ramp in flight.
+    fn obs_not_steady(playing: bool, host: bool, fill: f64) -> Obs {
+        obs_steady(playing, host, fill, false)
     }
 
-    fn obs_steady(playing: bool, host: bool, fill: f64, cap: u64, play: u64, steady: bool) -> Obs {
+    fn obs_steady(playing: bool, host: bool, fill: f64, steady: bool) -> Obs {
         Obs {
             playing,
             host_connected: host,
             preempted: false,
             steady,
             fill_frames: fill,
-            capture_frames: cap,
-            playback_frames: play,
-            // Default no correction; the servo-sim tests build Obs directly
-            // (or override this field) with a live correction_ppm.
             correction_ppm: 0.0,
         }
     }
 
-    // ---- CORRECTION-mode servo-sim (fan-in combo) --------------------------
+    // These tests close the ladder against the REAL inner loop,
+    // `jasper_resampler::RateController` built as `lane_resampler` builds it. The
+    // fidelity matters: against a one-pole model an outer DLL looks convergent, while
+    // against the real loop (locked-floor τ ≈ 10 s, adaptive bandwidth, clamps) it
+    // LIMIT-CYCLES.
     //
-    // These tests close the CORRECTION-mode ladder against the REAL inner loop —
-    // `jasper_resampler::RateController` constructed EXACTLY as
-    // `jasper-fanin`'s `lane_resampler` builds it (±500 ppm authority, period
-    // 256 @ 48 kHz, `max_resync` disabled) — not a hand-written first-order
-    // tracker. The fidelity matters: a one-pole model of the inner loop makes the
-    // FILL-tuned outer DLL look convergent, while against the real spa_dll
-    // (locked-floor τ ≈ 10 s + adaptive-bw + clamp nonlinearities) that same DLL
-    // law LIMIT-CYCLES. What is pinned is that the pure-integral outer law
-    // ([`CORRECTION_INTEGRAL_GAIN`]) converges and does NOT oscillate against the
-    // real dynamics.
-    //
-    // The host honors commands the way hardware does: it reads the ladder's
-    // `Action::WritePitch` output (so the 10 ppm epsilon + 1 Hz cadence + integer
-    // ctl resolution all apply), applies it after a lag, and the fill integrates
-    // the host-vs-consumer rate difference honestly (the inner loop's lag shows up
-    // as real fill motion). `published_ppm()` mirrors the fan-in adapter's
-    // milli-ppm rounding of the resampler ratio.
+    // The host honors `Action::WritePitch` the way hardware does: after the 10 ppm
+    // epsilon, the 1 Hz cadence, integer ctl resolution and a lag.
 
-    /// The real inner lane: `jasper_resampler::RateController` built exactly as
-    /// `lane_resampler` constructs it, plus the honest fill integration
-    /// (`fill += period·(host − consume)`), so the CORRECTION observable it
-    /// publishes carries the real composite-loop dynamics.
+    /// The real inner lane plus the fill integration `fill += period·(host − consume)`.
     struct RealLane {
         ctl: jasper_resampler::RateController,
         fill: f64,
         corr_ppm: f64,
     }
 
-    /// The held target the fan-in lane disciplines toward in combo mode.
     const CORR_SIM_TARGET_FILL: f64 = 2048.0;
-    /// Inner render period (frames) and rate — the lane_resampler geometry.
     const CORR_SIM_PERIOD: f64 = 256.0;
     const CORR_SIM_RATE: f64 = 48_000.0;
 
     impl RealLane {
         fn new() -> Self {
-            // try_lock() seats fill at the held target and resets the controller;
-            // `with_max_resync(_, _, _, Some(0.0))` is the exact lane_resampler
-            // construction (max_resync disabled so a large valid fill excursion
-            // slews through the ±500 clamp instead of hard-jumping).
-            let ctl =
-                jasper_resampler::RateController::with_max_resync(500.0, 256, 48_000, Some(0.0));
+            let ctl = jasper_resampler::RateController::new(500.0, 256, 48_000);
             Self {
                 ctl,
                 fill: CORR_SIM_TARGET_FILL,
@@ -2030,29 +1393,24 @@ mod tests {
             }
         }
 
-        /// One inner render period: the host delivers at `(1 + host_ppm/1e6)`, the
-        /// resampler consumes at `(1 + corr/1e6)`; the fill integrates the
-        /// difference; the controller updates from `fill − target`.
         fn step(&mut self, host_ppm: f64, noise: f64) {
             self.fill += CORR_SIM_PERIOD * (host_ppm - self.corr_ppm) / 1.0e6 + noise;
             let _ratio = self.ctl.next_ratio(self.fill - CORR_SIM_TARGET_FILL);
             self.corr_ppm = self.ctl.ratio_ppm();
         }
 
-        /// The fan-in adapter's milli-ppm-rounded publish (`ratio_milli_ppm`
-        /// atomic decoded back to ppm), so the ladder sees the same quantized
-        /// signal the daemon would.
+        /// Rounded to milli-ppm like the lane's published gauge.
         fn published_ppm(&self) -> f64 {
             ((self.corr_ppm * 1000.0).round() as i64) as f64 / 1000.0
         }
     }
 
-    /// A host that honors the ladder's `Action::WritePitch` commands after a lag,
-    /// at integer-ppm ctl resolution — or ignores them entirely (non-compliant).
+    /// A host that honors the pitch commands after a lag, at integer-ppm resolution, or
+    /// ignores them (non-compliant).
     struct SimHost {
         crystal_ppm: f64,
         compliant: bool,
-        /// (apply-at-ms, ppm) pending writes.
+        /// (apply-at-ms, ppm)
         pending: std::collections::VecDeque<(u64, f64)>,
         applied_ppm: f64,
         lag_ms: u64,
@@ -2086,8 +1444,7 @@ mod tests {
         }
     }
 
-    /// Deterministic xorshift jitter (bounded ±amp frames), so the noise variant
-    /// is reproducible.
+    /// Deterministic xorshift jitter, ±amp frames.
     fn corr_sim_noise(state: &mut u64, amp: f64) -> f64 {
         if amp == 0.0 {
             return 0.0;
@@ -2098,11 +1455,8 @@ mod tests {
         ((*state as f64 / u64::MAX as f64) - 0.5) * 2.0 * amp
     }
 
-    /// The composite-loop trace of a CORRECTION-mode run against the REAL inner
-    /// controller: for `secs` outer ticks, run one second of inner render periods,
-    /// feed the published correction to the ladder, and route its pitch writes
-    /// back into the host (honored with lag + ctl-integer resolution). Returns the
-    /// HostClock plus the published-correction / commanded-ppm / fill traces.
+    /// Run `secs` outer ticks, each over one second of inner render periods. Returns
+    /// the ladder plus the published-correction / commanded-ppm / fill traces.
     fn run_correction_real(
         crystal: f64,
         compliant: bool,
@@ -2118,7 +1472,6 @@ mod tests {
         let inner_per_outer = (1000.0 / inner_dt_ms).round() as usize; // ≈ 188
         let mut rng: u64 = 0x9E37_79B9_7F4A_7C15;
         let mut now_ms = 0.0f64;
-        let mut cap: u64 = 1_000_000_000;
         let mut corr_trace = Vec::with_capacity(secs);
         let mut cmd_trace = Vec::with_capacity(secs);
         let mut fill_trace = Vec::with_capacity(secs);
@@ -2128,15 +1481,12 @@ mod tests {
                 let h = host.effective_ppm(now_ms as u64);
                 lane.step(h, corr_sim_noise(&mut rng, noise_amp));
             }
-            cap += 48_000;
             let obs = Obs {
                 playing: true,
                 host_connected: true,
                 preempted: false,
                 steady: true,
                 fill_frames: lane.fill,
-                capture_frames: cap,
-                playback_frames: cap,
                 correction_ppm: lane.published_ppm(),
             };
             let t_ms = sec * 1000;
@@ -2150,8 +1500,7 @@ mod tests {
         (hc, corr_trace, cmd_trace, fill_trace)
     }
 
-    /// Peak-to-peak of the last `n` samples (the oscillation magnitude that
-    /// characterises a limit cycle).
+    /// The oscillation magnitude that characterises a limit cycle.
     fn tail_p2p(trace: &[f64], n: usize) -> f64 {
         let tail = &trace[trace.len().saturating_sub(n)..];
         let max = tail.iter().cloned().fold(f64::MIN, f64::max);
@@ -2166,8 +1515,6 @@ mod tests {
 
     #[test]
     fn correction_mode_compliant_host_probes_pass_and_locks_l0() {
-        // A compliant host at a +250 ppm crystal offset, closed against the REAL
-        // inner controller.
         let (hc, ..) = run_correction_real(250.0, true, 200, 0.0, 40);
         assert_eq!(
             hc.probe_result(),
@@ -2184,8 +1531,7 @@ mod tests {
 
     #[test]
     fn correction_mode_noncompliant_host_probes_fail_and_falls_to_l2() {
-        // A host that ignores the pitch command: the real inner loop holds its
-        // correction near the crystal offset regardless of the step.
+        // The correction stays near the crystal offset regardless of the step.
         let (hc, ..) = run_correction_real(250.0, false, 200, 0.0, 70);
         assert_eq!(
             hc.probe_result(),
@@ -2202,51 +1548,36 @@ mod tests {
         );
     }
 
-    /// Same real inner-loop composition as
-    /// `correction_mode_noncompliant_host_probes_fail_and_falls_to_l2`, except
-    /// the lane starts well BELOW its held target (a startup deficit)
-    /// instead of seated exactly at it (#4659). Before the fix, the
-    /// deficit's own DLL recovery swung the correction observable across its
-    /// full authority — a swing large enough that whichever probe attempt's
-    /// baseline+step window happened to land inside it read as a compliant
-    /// response, reaching `L0Locked` despite the host ignoring every pitch
-    /// command. The fix must never let that happen, and must still reach the
-    /// correct terminal verdict once the transient has actually settled.
+    /// A lane that starts well BELOW its held target recovers by swinging the
+    /// correction across its full authority. A probe window that lands inside that
+    /// swing reads as a compliant response (#4659), so a host that ignores every pitch
+    /// command must still reach the FAIL verdict, once the transient has settled.
     ///
-    /// Parametrized over the issue's repro magnitude (256) plus larger
-    /// deficits: 900 is the original reproduction; 2000 is large enough that
-    /// the REJECTED `fill_variance`-gated design (and even a naive
-    /// `FILL_READY_DELTA_FRAMES`-only design with too short a
-    /// `PROBE_FILL_SETTLE_TIMEOUT_SECS`) still false-passes it — confirmed
-    /// by running this exact model against the pre-fix gate before landing
-    /// this test.
+    /// 2000 is large enough that a too short `PROBE_FILL_SETTLE_TIMEOUT_SECS`
+    /// false-passes it.
     #[test]
     fn correction_mode_startup_deficit_never_false_passes_a_noncompliant_host() {
         for deficit in [0.0, 256.0, 900.0, 2000.0] {
             let mut hc = HostClock::new(enabled_cfg());
             hc.startup_neutralize();
             let mut lane = RealLane::new();
-            lane.fill = CORR_SIM_TARGET_FILL - deficit; // startup deficit
+            lane.fill = CORR_SIM_TARGET_FILL - deficit;
             let mut host = SimHost::new(250.0, false, 200); // NON-compliant
             let inner_dt_ms = CORR_SIM_PERIOD / CORR_SIM_RATE * 1000.0;
             let inner_per_outer = (1000.0 / inner_dt_ms).round() as usize;
             let mut now_ms = 0.0f64;
-            let mut cap: u64 = 1_000_000_000;
             for sec in 1..=200u64 {
                 for _ in 0..inner_per_outer {
                     now_ms += inner_dt_ms;
                     let h = host.effective_ppm(now_ms as u64);
                     lane.step(h, 0.0);
                 }
-                cap += 48_000;
                 let obs = Obs {
                     playing: true,
                     host_connected: true,
                     preempted: false,
                     steady: true,
                     fill_frames: lane.fill,
-                    capture_frames: cap,
-                    playback_frames: cap,
                     correction_ppm: lane.published_ppm(),
                 };
                 let t_ms = sec * 1000;
@@ -2272,21 +1603,16 @@ mod tests {
         }
     }
 
-    /// A capture-device reopen is a new hardware epoch, so an L0 lock measured
-    /// against the old one is void: the ladder drops to a FRESH probe with the
-    /// full attempt budget and forces neutral pitch.
+    /// A capture-device reopen is a new hardware epoch: a FRESH probe with the full
+    /// attempt budget, at neutral pitch.
     #[test]
     fn capture_generation_change_invalidates_l0_and_forces_fresh_probe() {
         let mut hc = HostClock::new(enabled_cfg());
         hc.startup_neutralize();
-        let (cap, play) = drive_to_l0_correction(&mut hc, 100.0);
+        drive_to_l0_correction(&mut hc, 100.0);
         assert_eq!(hc.ladder(), Ladder::L0Locked);
 
-        let actions = hc.tick_with_control(
-            obs_corr(0.0, cap + 48_000, play + 48_000),
-            100_000,
-            ready_control(2),
-        );
+        let actions = hc.tick_with_control(obs_corr(0.0), 100_000, ready_control(2));
         assert_eq!(hc.ladder(), Ladder::Probing);
         assert_eq!(hc.probe_attempt(), 1);
         assert_eq!(hc.probe_retries(), 0);
@@ -2298,42 +1624,29 @@ mod tests {
         ));
     }
 
-    /// L2 is a LATCH: a demoted ladder never silently re-probes mid-stream. It
-    /// re-arms — fresh attempt budget, neutral pitch — only on a real epoch
-    /// boundary: the session going idle, or the capture device reopening.
+    /// A demoted ladder never silently re-probes mid-stream; it re-arms only when the
+    /// session goes idle or the capture device reopens.
     #[test]
     fn l2_latches_and_rearms_only_on_a_real_epoch_boundary() {
         for rearm_by_idle in [true, false] {
             let mut hc = HostClock::new(enabled_cfg());
             hc.startup_neutralize();
-            let mut cap = hc_cap_start();
-            let mut play = cap;
             let mut t = 1u64;
-            // Non-compliant: the correction never moves with the step, so both
-            // attempts fail and the ladder latches L2.
+            // The correction never moves with the step, so both attempts fail.
             while t < 140 && hc.ladder() != Ladder::L2Fallback {
-                cap += 48_000;
-                play += 48_000;
-                hc.tick_with_control(obs_corr(200.0, cap, play), t * 1000, ready_control(1));
+                hc.tick_with_control(obs_corr(200.0), t * 1000, ready_control(1));
                 t += 1;
             }
             assert_eq!(hc.ladder(), Ladder::L2Fallback);
             assert_eq!(hc.fallback_reason(), FallbackReason::ProbeNoncompliant);
 
-            // Same epoch, still playing: latched, and nothing is commanded.
             for _ in 0..15 {
-                cap += 48_000;
-                play += 48_000;
-                let actions =
-                    hc.tick_with_control(obs_corr(200.0, cap, play), t * 1000, ready_control(1));
+                let actions = hc.tick_with_control(obs_corr(200.0), t * 1000, ready_control(1));
                 assert!(actions.is_empty(), "no mid-stream re-probe or write");
                 assert_eq!(hc.ladder(), Ladder::L2Fallback);
                 t += 1;
             }
-
-            cap += 48_000;
-            play += 48_000;
-            let mut o = obs_corr(200.0, cap, play);
+            let mut o = obs_corr(200.0);
             let generation = if rearm_by_idle {
                 o.playing = false;
                 1
@@ -2355,37 +1668,26 @@ mod tests {
         }
     }
 
-    /// A crystal offset beyond the ±[`MAX_BIAS_PPM`] actuator authority, so the
-    /// feed-forward seeded on L0 entry rails. This is the only way `raw` itself
-    /// crosses the bound: the pure-integral law's conditional integration
-    /// refuses any step that would push the total past the rail, so the trim
-    /// alone always stops just short of it — which is why the L2 evidence test
-    /// also counts a FROZEN integrator as railed (#3609).
+    /// Beyond the ±[`MAX_BIAS_PPM`] actuator authority, so the seed on L0 entry rails.
     const BEYOND_AUTHORITY_OFFSET_PPM: f64 = 1200.0;
 
-    /// Mid-stream loss of authority: the host stops following while the command
-    /// is railed and the correction stays pinned in the uncorrected direction.
-    /// Sustained for `L2_SUSTAIN_TICKS`, that demotes to L2 and forces neutral
-    /// pitch.
     #[test]
     fn saturated_unfollowed_host_demotes_to_l2_midstream() {
         let mut hc = HostClock::new(enabled_cfg());
         hc.startup_neutralize();
-        let (mut cap, mut play) = drive_to_l0_correction(&mut hc, BEYOND_AUTHORITY_OFFSET_PPM);
+        drive_to_l0_correction(&mut hc, BEYOND_AUTHORITY_OFFSET_PPM);
         assert_eq!(hc.ladder(), Ladder::L0Locked);
         assert_eq!(
             hc.commanded_ppm(),
             -MAX_BIAS_PPM,
-            "a beyond-authority host rails the feed-forward"
+            "a beyond-authority host rails the seed"
         );
         let demotions_before = hc.demotions();
 
         let mut neutral_after_demote = false;
         let mut t = 200u64;
         for _ in 0..(L2_SUSTAIN_TICKS + 5) {
-            cap += 48_000;
-            play += 48_000;
-            let actions = hc.tick(obs_corr(900.0, cap, play), t * 1000);
+            let actions = hc.tick(obs_corr(900.0), t * 1000);
             if hc.ladder() == Ladder::L2Fallback {
                 neutral_after_demote = matches!(
                     actions.last(),
@@ -2400,27 +1702,19 @@ mod tests {
         assert!(neutral_after_demote, "demotion forces neutral pitch");
     }
 
-    /// A host that drifts beyond authority AFTER the probe passed: the
-    /// feed-forward is small, so the command never reaches ±[`MAX_BIAS_PPM`] —
-    /// the anti-windup freezes the integrator one step short of it. Before
-    /// #3609 the L2 net tested `raw` alone and this host was never demoted; it
-    /// steered at up to ±1000 ppm forever instead of standing down to neutral.
+    /// Drift beyond authority AFTER the probe passed: the seed is small, so only the
+    /// integral can rail the command (#3609, ADR-0214).
     #[test]
     fn beyond_authority_drift_after_a_passed_probe_still_demotes_to_l2() {
         let mut hc = HostClock::new(enabled_cfg());
         hc.startup_neutralize();
-        // A COMPLIANT probe: no crystal offset, so the feed-forward is ~0 and
-        // only the trim can rail.
-        let (mut cap, mut play) = drive_to_l0_correction(&mut hc, 0.0);
+        // No crystal offset, so the seed is ~0.
+        drive_to_l0_correction(&mut hc, 0.0);
         assert_eq!(hc.ladder(), Ladder::L0Locked);
 
         let mut demoted = false;
-        let mut ppm_before_demotion = hc.commanded_ppm();
         for t in 200u64..800 {
-            cap += 48_000;
-            play += 48_000;
-            ppm_before_demotion = hc.commanded_ppm();
-            hc.tick(obs_corr(-500.0, cap, play), t * 1000);
+            hc.tick(obs_corr(-500.0), t * 1000);
             if hc.ladder() == Ladder::L2Fallback {
                 demoted = true;
                 break;
@@ -2430,21 +1724,11 @@ mod tests {
             demoted,
             "a wrong-way host past the actuator bound must demote"
         );
-        // Sampled on the tick BEFORE the ladder flips: `commanded_ppm()` after
-        // the flip is forced to 0.0 by demotion itself, which would make this
-        // assertion vacuous.
-        assert!(
-            ppm_before_demotion.abs() < MAX_BIAS_PPM,
-            "the command never reached the bound — the integrator froze short of it"
-        );
         assert_eq!(hc.commanded_ppm(), 0.0, "demotion forces neutral pitch");
     }
 
-    /// Demotion sensitivity is `max(probe_ppm/2, L2_SLOPE_FLOOR_PPM)` — a
-    /// physical question decoupled from the probe STEP magnitude. With a small
-    /// probe the FLOOR governs: the command is railed in BOTH cases, so only
-    /// the floor separates a sub-floor drift (must not hair-trigger a demotion)
-    /// from an above-floor one (must still demote).
+    /// With a small probe the FLOOR governs. The command is railed in BOTH cases, so
+    /// only the floor separates a sub-floor drift from an above-floor one.
     #[test]
     fn l2_demotion_threshold_is_floored_independent_of_probe_magnitude() {
         // probe_ppm/2 = 50 ppm, below the 100 ppm floor.
@@ -2453,30 +1737,24 @@ mod tests {
             cfg.probe_ppm = 100.0;
             let mut hc = HostClock::new(cfg);
             hc.startup_neutralize();
-            // Lock beyond the actuator authority so the feed-forward rails; the
-            // residual left after the railed command is the drift under test.
-            let (mut cap, mut play) = drive_to_l0_correction(&mut hc, MAX_BIAS_PPM + drift_ppm);
+            // Lock beyond the actuator authority so the seed rails; the residual is the
+            // drift under test.
+            drive_to_l0_correction(&mut hc, MAX_BIAS_PPM + drift_ppm);
             assert_eq!(hc.ladder(), Ladder::L0Locked);
             assert_eq!(hc.commanded_ppm(), -MAX_BIAS_PPM, "the command is railed");
 
-            // Settle the EW correction mean onto the drift. The lock transient
-            // decays through the floor FROM ABOVE, so discard the evidence it
-            // accrues on the way down — what is under test is the threshold in
-            // the settled state, not the transient.
+            // Settle the EW mean onto the drift. The lock transient decays through the
+            // floor FROM ABOVE, so discard the evidence it accrues on the way down.
             let mut t = 200u64;
             for _ in 0..40 {
-                cap += 48_000;
-                play += 48_000;
-                hc.tick(obs_corr(drift_ppm, cap, play), t * 1000);
+                hc.tick(obs_corr(drift_ppm), t * 1000);
                 hc.l2_evidence_ticks = 0;
                 t += 1;
             }
             assert_eq!(hc.ladder(), Ladder::L0Locked, "still locked and railed");
 
             for _ in 0..(L2_SUSTAIN_TICKS + 5) {
-                cap += 48_000;
-                play += 48_000;
-                hc.tick(obs_corr(drift_ppm, cap, play), t * 1000);
+                hc.tick(obs_corr(drift_ppm), t * 1000);
                 t += 1;
             }
             assert_eq!(
@@ -2487,21 +1765,17 @@ mod tests {
         }
     }
 
-    /// A host already slaved (correction ≈ 0) barely moves the command, so the
-    /// epsilon/cadence suppression must keep the ctl write rate near zero.
     #[test]
     fn steady_state_suppresses_writes() {
         let mut hc = HostClock::new(enabled_cfg());
         hc.startup_neutralize();
-        let (mut cap, mut play) = drive_to_l0_correction(&mut hc, 0.0);
+        drive_to_l0_correction(&mut hc, 0.0);
         assert_eq!(hc.ladder(), Ladder::L0Locked);
 
         let mut writes = 0usize;
         let mut t = 200u64;
         for _ in 0..60 {
-            cap += 48_000;
-            play += 48_000;
-            let actions = hc.tick(obs_corr(0.0, cap, play), t * 1000);
+            let actions = hc.tick(obs_corr(0.0), t * 1000);
             writes += actions
                 .iter()
                 .filter(|a| matches!(a, Action::WritePitch { reset: false, .. }))
@@ -2514,51 +1788,37 @@ mod tests {
         );
     }
 
-    /// A persistent correction BELOW the L2 wrong-way threshold winds the
-    /// integral trim past `L1_WARN_PPM` without ever satisfying the demotion
-    /// evidence: a tracking-but-high loop must WARN (L1), not demote (L2), and
-    /// the command stays inside the clamp throughout.
+    /// A host that stops following by less than the L2 threshold holds the command at
+    /// the clamp without a demotion, and the command leaves the clamp as soon as the
+    /// error reverses.
     #[test]
-    fn sustained_high_demand_raises_l1_warn_without_demoting() {
+    fn a_long_unfollowed_drift_does_not_wind_the_command_past_the_clamp() {
         let mut hc = HostClock::new(enabled_cfg());
         hc.startup_neutralize();
-        let (mut cap, mut play) = drive_to_l0_correction(&mut hc, 0.0);
-        assert_eq!(hc.ladder(), Ladder::L0Locked);
-
-        let mut saw_l1 = false;
+        drive_to_l0_correction(&mut hc, 0.0);
         let mut t = 200u64;
-        for _ in 0..1200 {
-            cap += 48_000;
-            play += 48_000;
-            hc.tick(obs_corr(100.0, cap, play), t * 1000);
-            if hc.ladder() == Ladder::L1Warn {
-                saw_l1 = true;
+        let mut hold = |hc: &mut HostClock, correction_ppm: f64, ticks: usize| {
+            for _ in 0..ticks {
+                hc.tick(obs_corr(correction_ppm), t * 1000);
+                t += 1;
             }
-            assert_ne!(
-                hc.ladder(),
-                Ladder::L2Fallback,
-                "a tracking-but-high loop must warn, not demote"
-            );
-            assert!(hc.commanded_ppm().abs() <= MAX_BIAS_PPM + 1e-6);
-            t += 1;
-        }
-        assert!(saw_l1, "sustained high demand must raise L1_WARN");
+        };
+        hold(&mut hc, 100.0, 1200);
+        assert_eq!(hc.ladder(), Ladder::L0Locked);
+        assert_eq!(hc.commanded_ppm(), -MAX_BIAS_PPM);
+
+        hold(&mut hc, -100.0, 10);
+        assert!(hc.commanded_ppm() > -MAX_BIAS_PPM);
+        assert_eq!(hc.ladder(), Ladder::L0Locked);
     }
 
-    /// The first failed measurement is not a verdict: it neutralizes the pitch,
-    /// consumes one attempt, and parks in the bounded recovery dwell — still
-    /// Probing, no demotion, no fallback reason.
     #[test]
     fn first_probe_failure_is_retryable_neutral_and_nonterminal() {
         let mut hc = HostClock::new(enabled_cfg());
         hc.startup_neutralize();
-        let mut cap = hc_cap_start();
-        let mut play = cap;
         let mut failure_actions = Vec::new();
         for t in 1u64..60 {
-            cap += 48_000;
-            play += 48_000;
-            let actions = hc.tick(obs_corr(200.0, cap, play), t * 1000);
+            let actions = hc.tick(obs_corr(200.0), t * 1000);
             if hc.last_attempt_result == ProbeAttemptResult::RetryableFail {
                 failure_actions = actions;
                 break;
@@ -2577,25 +1837,20 @@ mod tests {
         ));
     }
 
-    /// A host that only starts following after the first attempt still locks on
-    /// the second — the retry budget is a real second chance, not bookkeeping.
+    /// A host that only starts following after the first attempt.
     #[test]
     fn second_attempt_can_pass_after_one_retry() {
         let mut hc = HostClock::new(enabled_cfg());
         hc.startup_neutralize();
-        let mut cap = hc_cap_start();
-        let mut play = cap;
         let mut follow_command = false;
         for t in 1u64..120 {
-            cap += 48_000;
-            play += 48_000;
             let corr = 200.0
                 + if follow_command {
                     hc.commanded_ppm()
                 } else {
                     0.0
                 };
-            hc.tick(obs_corr(corr, cap, play), t * 1000);
+            hc.tick(obs_corr(corr), t * 1000);
             if hc.last_attempt_result == ProbeAttemptResult::RetryableFail {
                 follow_command = true;
             }
@@ -2610,70 +1865,49 @@ mod tests {
         assert_eq!(hc.demotions(), 0);
     }
 
-    /// A declared fill ramp is not a measurement. The CORRECTION-mode L0 law
-    /// is a pure integrator (`trim += −Ki · err`), so a held observable would
-    /// wind the trim for the whole ramp; the hold must freeze the trim, the EW
-    /// means, the pitch command and the L1/L2 evidence, and must not demote.
+    /// A declared fill ramp is not a measurement: the hold must freeze the command, the
+    /// EW means and the L2 evidence.
     #[test]
     fn a_declared_ramp_holds_the_correction_servo_instead_of_winding_it() {
         let mut hc = HostClock::new(enabled_cfg());
         hc.startup_neutralize();
-        let (mut cap, mut play) = drive_to_l0_correction(&mut hc, 0.0);
+        drive_to_l0_correction(&mut hc, 0.0);
         assert_eq!(hc.ladder(), Ladder::L0Locked, "must lock before the hold");
 
-        // Wind the integrator, then seed a PART-BUILT demotion run: what is
-        // pinned here is that a hold DISCARDS it rather than completing it on
-        // evidence straddling a minutes-long gap.
+        // Wind the integrator, then seed a PART-BUILT demotion run, which the hold must
+        // DISCARD.
         let mut t = 100u64;
         for _ in 0..20 {
-            cap += 48_000;
-            play += 48_000;
-            let mut o = obs(true, true, 384.0, cap, play);
+            let mut o = obs(true, true, 384.0);
             o.correction_ppm = -500.0;
             hc.tick(o, t * 1000);
             t += 1;
         }
-        assert!(
-            hc.correction_trim_ppm.abs() > 1.0,
-            "the servo built no trim"
-        );
+        assert!(hc.commanded_ppm().abs() > 1.0, "the servo built no command");
         hc.l2_evidence_ticks = L2_SUSTAIN_TICKS - 1;
-        hc.l1_high_ticks = L1_SUSTAIN_TICKS - 1;
 
         let held_cmd = hc.commanded_ppm();
-        let held_trim = hc.correction_trim_ppm;
         let held_corr = hc.last_correction_ppm;
-        // The shape a still-locked snap-back produces: the lane's ratio railed at
-        // its own authority, in the wrong direction, for a long window.
+        // A still-locked snap-back: the lane's ratio railed at its own authority for a
+        // long window.
         for t in 500u64..560 {
-            cap += 48_000;
-            play += 48_000;
-            let mut o = obs_not_steady(true, true, 5_000.0, cap, play);
+            let mut o = obs_not_steady(true, true, 5_000.0);
             o.correction_ppm = -500.0;
             hc.tick(o, t * 1000);
         }
         assert_eq!(hc.ladder(), Ladder::L0Locked, "a hold must not demote");
         assert_eq!(hc.commanded_ppm(), held_cmd, "the last command must stand");
         assert_eq!(
-            hc.correction_trim_ppm, held_trim,
-            "the integrator must not wind"
-        );
-        assert_eq!(
             hc.last_correction_ppm, held_corr,
             "a held tick must not move the EW correction mean"
         );
         assert_eq!(
-            (hc.l2_evidence_ticks, hc.l1_high_ticks),
-            (0, 0),
+            hc.l2_evidence_ticks, 0,
             "a hold discards the part-built demotion run rather than resuming it"
         );
 
-        // Feed the unwinding direction so the conditional integration (which
-        // blocks steps deeper into the rail) cannot mask the difference.
         for t in 560u64..565 {
-            cap += 48_000;
-            play += 48_000;
-            let mut o = obs(true, true, 384.0, cap, play);
+            let mut o = obs(true, true, 384.0);
             o.correction_ppm = 500.0;
             hc.tick(o, t * 1000);
         }
@@ -2688,9 +1922,7 @@ mod tests {
         );
     }
 
-    /// `hold` is a SESSION fact. An idle lane is not playing, so `steady` is
-    /// false forever and an ungated counter reports an active refill hold on a
-    /// box that has never had a session.
+    /// An idle lane is never `steady`.
     #[test]
     fn hold_is_reported_only_inside_a_session() {
         for (label, session, steady, active, ticks) in [
@@ -2700,12 +1932,8 @@ mod tests {
         ] {
             let mut hc = HostClock::new(enabled_cfg());
             hc.startup_neutralize();
-            let mut cap = hc_cap_start();
-            let mut play = cap;
             for t in 1u64..=30 {
-                cap += 48_000;
-                play += 48_000;
-                let o = obs_steady(session, session, 384.0, cap, play, steady);
+                let o = obs_steady(session, session, 384.0, steady);
                 hc.tick(o, t * 1000);
             }
             let parsed = hc.status_fragment();
@@ -2719,22 +1947,15 @@ mod tests {
         }
     }
 
-    /// The hold is scoped to the servo and the estimators — it must NOT reach
-    /// the probe's gates. A refill window that opens while the ladder is still
-    /// Probing has to let the probe run to a verdict; consuming it there would
-    /// restore a rail gate and stall the very re-probe a demotion just asked
-    /// for.
+    /// The hold must NOT reach the probe's gates: a refill window that opens while
+    /// Probing would stall the re-probe a demotion just asked for.
     #[test]
     fn a_declared_ramp_while_probing_does_not_stall_the_probe() {
         let mut hc = HostClock::new(enabled_cfg());
         hc.startup_neutralize();
-        let mut cap = hc_cap_start();
-        let mut play = cap;
         // Never steady, for the whole settle + baseline window.
         for t in 1u64..=(PROBE_SETTLE_SECS + PROBE_BASELINE_SECS + 2) {
-            cap += 48_000;
-            play += 48_000;
-            let mut o = obs_not_steady(true, true, 384.0, cap, play);
+            let mut o = obs_not_steady(true, true, 384.0);
             o.correction_ppm = -500.0;
             hc.tick(o, t * 1000);
         }
@@ -2747,12 +1968,6 @@ mod tests {
 
     #[test]
     fn correction_mode_l0_servo_drives_correction_toward_zero() {
-        // The headline L0 convergence test, against the REAL inner controller.
-        // Lock a compliant host
-        // at a range of realistic crystal offsets, run the closed loop, and assert
-        // the pure-integral outer law drives the published correction ppm toward 0
-        // AND does not oscillate (tail peak-to-peak stays tiny — a limit cycle
-        // would show hundreds of ppm of periodic swing).
         for offset in [-250.0, 20.0, 250.0] {
             let (hc, corr, cmd, _fill) = run_correction_real(offset, true, 200, 0.0, 900);
             assert_eq!(
@@ -2760,15 +1975,12 @@ mod tests {
                 Ladder::L0Locked,
                 "must stay L0 through convergence at crystal {offset}"
             );
-            // Tail correction driven to ~0 (host truly slaved).
             let tail_corr = tail_mean(&corr, 300).abs();
             assert!(
                 tail_corr < offset.abs() * 0.25 + 5.0,
                 "L0 servo must drive |correction| well below the initial offset \
                  {offset}; tail |correction| mean was {tail_corr}"
             );
-            // No limit cycle: the published-correction and command tails are
-            // essentially flat.
             let corr_p2p = tail_p2p(&corr, 300);
             let cmd_p2p = tail_p2p(&cmd, 300);
             assert!(
@@ -2779,25 +1991,19 @@ mod tests {
                 cmd_p2p < 40.0,
                 "command must not limit-cycle at crystal {offset}; tail cmd_p2p={cmd_p2p} ppm"
             );
-            // The settled command ~cancels the crystal offset.
             let tail_cmd = tail_mean(&cmd, 300);
             assert!(
                 (tail_cmd + offset).abs() < 60.0,
                 "settled command {tail_cmd} should ~cancel the crystal offset {offset}"
             );
-            // Command never leaves the ±MAX_BIAS_PPM clamp.
             assert!(cmd.iter().all(|c| c.abs() <= MAX_BIAS_PPM + 1e-6));
         }
     }
 
     #[test]
     fn correction_mode_l0_does_not_limit_cycle_under_lag_noise_and_long_soak() {
-        // Robustness matrix: the pure-integral outer law must stay flat (no
-        // fighting-cascade limit cycle) across host application lag, injected fill
-        // jitter, near-authority crystals, and a long soak. Each entry asserts the
-        // tail correction/command are not
-        // oscillating; the noise variant is allowed a wider (but still bounded)
-        // band because the injected jitter itself propagates into the observable.
+        // The noise variant is allowed a wider (but still bounded) band, because the
+        // injected jitter itself propagates into the observable.
         struct Case {
             crystal: f64,
             lag_ms: u64,
@@ -2807,7 +2013,6 @@ mod tests {
             cmd_p2p_max: f64,
         }
         let cases = [
-            // Typical Mac crystal, instant and lagged hosts.
             Case {
                 crystal: 20.0,
                 lag_ms: 0,
@@ -2824,7 +2029,6 @@ mod tests {
                 corr_p2p_max: 40.0,
                 cmd_p2p_max: 40.0,
             },
-            // Larger offsets, both signs.
             Case {
                 crystal: -250.0,
                 lag_ms: 200,
@@ -2850,8 +2054,6 @@ mod tests {
                 corr_p2p_max: 40.0,
                 cmd_p2p_max: 40.0,
             },
-            // Injected fill jitter: the observable wanders but the COMMAND stays
-            // quiet (no self-sustained oscillation the servo is driving).
             Case {
                 crystal: 250.0,
                 lag_ms: 200,
@@ -2896,8 +2098,6 @@ mod tests {
         }
     }
 
-    // ---- Pinned constants --------------------------------------------------
-
     #[test]
     fn pinned_constants_match_contract() {
         assert_eq!(PITCH_NEUTRAL, 1_000_000);
@@ -2905,9 +2105,6 @@ mod tests {
         assert_eq!(WRITE_EPSILON_PPM, 10.0);
         assert_eq!(WRITE_MIN_INTERVAL_MS, 1000);
         assert_eq!(TICK_INTERVAL_MS, 1000);
-        assert_eq!(L1_WARN_PPM, 2500.0);
-        assert_eq!(L1_RELEASE_PPM, 2000.0);
-        assert_eq!(L1_SUSTAIN_TICKS, 30);
         assert_eq!(L2_SUSTAIN_TICKS, 10);
         assert_eq!(L2_SLOPE_FLOOR_PPM, 100.0);
         assert_eq!(MAX_PROBE_ATTEMPTS, 2);
@@ -2919,7 +2116,6 @@ mod tests {
         assert_eq!(ppm_to_ctl_value(0.0), 1_000_000);
         assert_eq!(ppm_to_ctl_value(300.0), 1_000_300);
         assert_eq!(ppm_to_ctl_value(-300.0), 999_700);
-        // Beyond hw range is clamped as a last defense.
         assert_eq!(ppm_to_ctl_value(1.0e9), 1_005_000);
         assert_eq!(ppm_to_ctl_value(-1.0e9), 750_000);
     }
@@ -2944,14 +2140,11 @@ mod tests {
         assert_eq!(clamp_bias(250.0), 250.0);
     }
 
-    // ---- Disabled feature is inert ----------------------------------------
-
     #[test]
     fn disabled_feature_only_neutralizes_at_startup() {
         let mut cfg = enabled_cfg();
         cfg.enabled = false;
         let mut hc = HostClock::new(cfg);
-        // Startup neutralize still runs (heals a crashed predecessor).
         assert_eq!(
             hc.startup_neutralize(),
             Some(Action::WritePitch {
@@ -2960,9 +2153,8 @@ mod tests {
             })
         );
         assert_eq!(hc.startup_neutralize(), None, "startup neutralize is once");
-        // Ticks are inert regardless of session state.
         for t in 0..50 {
-            let a = hc.tick(obs(true, true, 400.0, t * 48000, t * 48000), t * 1000);
+            let a = hc.tick(obs(true, true, 400.0), t * 1000);
             assert!(a.is_empty(), "disabled feature must not command");
         }
         assert_eq!(hc.ladder(), Ladder::Disabled);
@@ -2972,26 +2164,13 @@ mod tests {
     fn actuator_loss_aborts_measurement_without_consuming_attempt_and_recovers() {
         let mut hc = HostClock::new(enabled_cfg());
         hc.startup_neutralize();
-        let mut cap = 0u64;
-        let mut play = 0u64;
         let mut t = 1u64;
         while hc.probe_phase != ProbePhase::Baseline {
-            cap += 48_000;
-            play += 48_000;
-            hc.tick_with_control(
-                obs(true, true, 400.0, cap, play),
-                t * 1000,
-                ready_control(1),
-            );
+            hc.tick_with_control(obs(true, true, 400.0), t * 1000, ready_control(1));
             t += 1;
         }
-        cap += 48_000;
-        play += 48_000;
-        let actions = hc.tick_with_control(
-            obs(true, true, 400.0, cap, play),
-            t * 1000,
-            unavailable_control(1),
-        );
+        let actions =
+            hc.tick_with_control(obs(true, true, 400.0), t * 1000, unavailable_control(1));
         assert_eq!(hc.ladder(), Ladder::L2Fallback);
         assert_eq!(hc.fallback_reason(), FallbackReason::ActuatorUnavailable);
         assert_eq!(hc.probe_attempt(), 1);
@@ -3005,13 +2184,7 @@ mod tests {
         ));
 
         t += 1;
-        cap += 48_000;
-        play += 48_000;
-        let recovered = hc.tick_with_control(
-            obs(true, true, 400.0, cap, play),
-            t * 1000,
-            ready_control(1),
-        );
+        let recovered = hc.tick_with_control(obs(true, true, 400.0), t * 1000, ready_control(1));
         assert_eq!(hc.ladder(), Ladder::Probing);
         assert_eq!(hc.fallback_reason(), FallbackReason::None);
         assert_eq!(hc.probe_attempt(), 1);
@@ -3021,45 +2194,33 @@ mod tests {
         ));
     }
 
-    /// Every new session re-probes (per-session compliance).
     #[test]
     fn every_session_reprobes() {
         let mut hc = HostClock::new(enabled_cfg());
         hc.startup_neutralize();
-        // Session 1: rising edge begins a probe.
-        hc.tick(obs(true, true, 400.0, 48000, 48000), 1000);
+        hc.tick(obs(true, true, 400.0), 1000);
         assert_eq!(hc.ladder(), Ladder::Probing);
-        // Session stop.
-        hc.tick(obs(false, true, 400.0, 96000, 96000), 2000);
+        hc.tick(obs(false, true, 400.0), 2000);
         assert_eq!(hc.ladder(), Ladder::Probing);
         let t1 = hc.transitions();
-        // Session 2 rising edge: a NEW probe begins (transition recorded).
-        hc.tick(obs(true, true, 400.0, 144000, 144000), 3000);
+        hc.tick(obs(true, true, 400.0), 3000);
         assert!(hc.transitions() >= t1, "a new session re-probes");
     }
 
-    /// Preempt while ACTIVELY MEASURING (past AwaitLock, into the baseline)
-    /// aborts the probe: final_result="aborted", pitch neutral, back to armed.
     #[test]
     fn preempt_mid_measurement_aborts() {
         let mut hc = HostClock::new(enabled_cfg());
         hc.startup_neutralize();
-        let mut cap: u64 = 48000;
-        let mut play: u64 = 48000;
         let mut t = 0u64;
-        // Lock + settle + one baseline tick so we are genuinely measuring.
+        // Lock + settle + one baseline tick, so the probe is measuring.
         for _ in 0..(PROBE_SETTLE_SECS + 1) {
             t += 1;
-            cap += 48000;
-            play += 48000;
-            hc.tick(obs(true, true, 400.0, cap, play), t * 1000);
+            hc.tick(obs(true, true, 400.0), t * 1000);
         }
         assert_eq!(hc.ladder(), Ladder::Probing);
         assert!(!hc.probe_waiting_for_lock(), "baseline is in flight");
-        // Preempt mid-baseline: session ends → probe aborted (a measurement WAS
-        // in flight).
         t += 1;
-        let mut ob = obs(true, true, 400.0, cap + 48000, play + 48000);
+        let mut ob = obs(true, true, 400.0);
         ob.preempted = true;
         let actions = hc.tick(ob, t * 1000);
         assert_eq!(hc.probe_result(), ProbeResult::Aborted);
@@ -3069,22 +2230,16 @@ mod tests {
         );
     }
 
-    /// Ending the session while the probe never left AwaitLock is NOT an abort —
-    /// no baseline was ever taken, so there is nothing to abort. `probe_result`
-    /// stays as it was (None on a first session), and the neutral pitch write
-    /// still fires: the journal must not read "result=aborted" for a probe that
-    /// never started measuring.
+    /// No baseline was ever taken, so there is nothing to abort; the neutral pitch
+    /// write still fires.
     #[test]
     fn end_session_in_await_lock_does_not_mark_aborted() {
         let mut hc = HostClock::new(enabled_cfg());
         hc.startup_neutralize();
-        // One tick of a fresh session: enters Probing/AwaitLock and stays there
-        // (one tick is inside the settle window ⇒ never baselines).
-        hc.tick(obs(true, true, 400.0, 48000, 48000), 1000);
+        hc.tick(obs(true, true, 400.0), 1000);
         assert!(hc.probe_waiting_for_lock(), "still in AwaitLock");
         assert_eq!(hc.probe_result(), ProbeResult::None);
-        // Preempt while still in AwaitLock: session ends, but no abort verdict.
-        let mut ob = obs(true, true, 400.0, 96000, 96000);
+        let mut ob = obs(true, true, 400.0);
         ob.preempted = true;
         let actions = hc.tick(ob, 2000);
         assert_eq!(
@@ -3098,33 +2253,19 @@ mod tests {
         );
     }
 
-    // ---- Probe lock-gate (session-start warmup-ramp fix) -------------------
-
-    /// The lane's warmup fill ramp must never be baselined: on hardware it reads
-    /// as a baseline_slope of +1460 ppm that is purely the resampler's
-    /// 0→held-target ramp. The lane does not report `playing` until that ramp has
-    /// seated, so no session exists while it runs and the ladder cannot reach a
-    /// verdict on it.
+    /// On hardware the warmup fill ramp reads as a +1460 ppm rate. The lane does not
+    /// report `playing` until that ramp has seated, so no session exists while it runs.
     #[test]
     fn probe_does_not_baseline_during_the_warmup_ramp() {
         let mut hc = HostClock::new(enabled_cfg());
         hc.startup_neutralize();
-        let mut cap: u64 = 0;
-        let mut play: u64 = 0;
-        // 20 s of the warmup ramp with a huge divergence slope: capture races
-        // ahead of playback. If the probe baselined here it would measure this
-        // ramp and (once stepped) fail. It must not: no session, pitch neutral,
-        // and never a verdict.
         for t in 1u64..=20 {
-            cap += (48000.0 * (1.0 + 1460.0 / 1.0e6)) as u64; // the ramp slope
-            play += 48000;
-            let actions = hc.tick(obs(false, true, 400.0, cap, play), t * 1000);
+            let actions = hc.tick(obs(false, true, 70.0 * t as f64), t * 1000);
             assert_ne!(hc.ladder(), Ladder::L0Locked, "warmup ⇒ never locks");
             assert!(
                 !hc.probe_waiting_for_lock(),
                 "no session while the lane warms up"
             );
-            // Any write while waiting is neutral (never the +probe_ppm step).
             if let Some(Action::WritePitch { ppm, .. }) = actions.last() {
                 assert_eq!(*ppm, 0.0, "await-lock commands only neutral pitch");
             }
@@ -3136,36 +2277,21 @@ mod tests {
         );
     }
 
-    /// The settle timer is on the TICK clock, not wall time: it requires the
-    /// accumulated `now_ms` since lock to reach PROBE_SETTLE_SECS, so a lock
-    /// younger than the settle window keeps waiting and only crossing the window
-    /// in tick time starts the baseline.
     #[test]
     fn settle_timer_uses_tick_clock_not_wall_time() {
         let mut hc = HostClock::new(enabled_cfg());
         hc.startup_neutralize();
-        let mut cap: u64 = 1_000_000_000;
-        let mut play: u64 = cap;
-        // Rising edge at t=10 s → AwaitLock, lock_since=10 s.
         let mut t = 10u64;
-        cap += 48000;
-        play += 48000;
-        hc.tick(obs(true, true, 400.0, cap, play), t * 1000);
+        hc.tick(obs(true, true, 400.0), t * 1000);
         assert!(hc.probe_waiting_for_lock(), "just entered await-lock");
-        // One tick later (t=11 s): only 1 s of lock < 2 s settle ⇒ still waiting.
         t += 1;
-        cap += 48000;
-        play += 48000;
-        hc.tick(obs(true, true, 400.0, cap, play), t * 1000);
+        hc.tick(obs(true, true, 400.0), t * 1000);
         assert!(
             hc.probe_waiting_for_lock(),
             "1 s of lock is below the {PROBE_SETTLE_SECS}s settle ⇒ still waiting"
         );
-        // At t=12 s: 2 s of lock == settle ⇒ baseline begins (no longer waiting).
         t += 1;
-        cap += 48000;
-        play += 48000;
-        hc.tick(obs(true, true, 400.0, cap, play), t * 1000);
+        hc.tick(obs(true, true, 400.0), t * 1000);
         assert!(
             !hc.probe_waiting_for_lock(),
             "at the settle boundary the baseline starts"
@@ -3173,55 +2299,35 @@ mod tests {
         assert_eq!(hc.ladder(), Ladder::Probing, "baselining is still Probing");
     }
 
-    /// A CORRECTION-mode [`Obs`] with the lane LOCKED and a specified live
-    /// correction ppm — the CORRECTION-mode probe observable. `cap`/`play` are
-    /// irrelevant to the CORRECTION observable (the probe uses the correction
-    /// mean, not the fill slope) but supplied so the Obs is well-formed.
-    fn obs_corr(correction_ppm: f64, cap: u64, play: u64) -> Obs {
+    /// A LOCKED lane with this live correction ppm.
+    fn obs_corr(correction_ppm: f64) -> Obs {
         Obs {
             playing: true,
             host_connected: true,
             preempted: false,
             steady: true,
             fill_frames: 400.0,
-            capture_frames: cap,
-            playback_frames: play,
             correction_ppm,
         }
     }
 
-    /// LOCK-ONLY settle in CORRECTION mode: a railed correction that is LOCKED
-    /// does NOT hold the probe in AwaitLock — the settle window accrues AT the
-    /// rail and the probe baselines against it. A rail gate here would deadlock
-    /// beyond-authority hosts: their correction rails at +500 STEADY-STATE under
-    /// the neutral pitch AwaitLock commands and only comes off the rail with the
-    /// servo's pitch authority, which the gate would withhold. A railed baseline
-    /// is fine because the probe steps AWAY from the rail (visible response) and
-    /// clipping is fail-biased. Feed a steady railed correction from lock and
-    /// assert the probe LEAVES AwaitLock after the settle window and reaches a
-    /// verdict, rather than hanging forever.
+    /// A rail gate on the settle would deadlock a host beyond the ±500 ppm inner
+    /// authority (see `settle_regime_ok`).
     #[test]
     fn correction_probe_settle_accrues_at_the_rail() {
         let mut hc = HostClock::new(enabled_cfg());
         hc.startup_neutralize();
-        let mut cap: u64 = 1_000_000_000;
-        let mut play: u64 = cap;
         let mut t = 0u64;
-        // Locked AND railed at −500 from the first tick, for the full settle +
-        // baseline + step window. The correction stays pinned regardless of the
-        // step (a NON-responsive lane) ⇒ FAIL; what is pinned here is that a
-        // VERDICT is reached at all. A COMPLIANT railed host is covered by
+        // Locked AND railed from the first tick, whatever the step ⇒ FAIL; what is
+        // pinned is that a VERDICT is reached. A COMPLIANT railed host is covered by
         // `beyond_authority_railed_host_probes_pass_then_fail`.
         let window = (PROBE_SETTLE_SECS + PROBE_BASELINE_SECS + CORRECTION_PROBE_STEP_SECS)
             * MAX_PROBE_ATTEMPTS as u64
             + PROBE_RETRY_SETTLE_SECS
             + 5;
-        // After the settle window (2 s), the probe must already have left AwaitLock.
         for step in 0..window {
             t += 1;
-            cap += 48000;
-            play += 48000;
-            hc.tick(obs_corr(-500.0, cap, play), t * 1000);
+            hc.tick(obs_corr(-500.0), t * 1000);
             if step == PROBE_SETTLE_SECS {
                 assert!(
                     !hc.probe_waiting_for_lock(),
@@ -3240,35 +2346,15 @@ mod tests {
         assert_eq!(hc.demotions(), 1);
     }
 
-    /// The beyond-authority rail and its fail-bias corollary, in one composition
-    /// test against the real `HostClock::tick` / `SlopeEstimator` probe pipeline
-    /// (the CORRECTION-mode observable is `SlopeEstimator::correction_mean_ppm`).
-    /// Model a host whose excess rate is +600 ppm — BEYOND the lane resampler's
-    /// ±500 ppm inner authority — so the observed correction
-    /// CLIPS at +500 under neutral pitch (the AwaitLock command). The observed
-    /// correction is `excess + applied_pitch` clamped to ±500: at +600 it rails at
-    /// +500 (baseline); a COMPLIANT host commanded −300 (the away-from-rail step,
-    /// since baseline 500 > the flip deadband) shows +300 — unrailed, a visible
-    /// response — while a NON-compliant host ignores the pitch and stays pinned at
-    /// +500.
-    ///
-    /// With lock-only settle the settle accrues at the rail, the probe runs, and
-    /// the two hosts are correctly discriminated — PASS for compliant (a railed
-    /// baseline is measurable via the away-from-rail step), FAIL for non-compliant
-    /// (for a STEADY-STATE rail a stationary clipped baseline understates demand,
-    /// so a non-responsive host reads ratio ≈ 0). A DECAYING transient rail is out
-    /// of scope for this steady-state composition.
+    /// A host +600 ppm fast is BEYOND the ±500 ppm inner authority, so its correction
+    /// (`excess + applied pitch`, clamped) rails at +500 under neutral pitch. Commanded
+    /// −300, a COMPLIANT one shows +300, a visible response; a NON-compliant one stays
+    /// pinned at +500, ratio ≈ 0.
     #[test]
     fn beyond_authority_railed_host_probes_pass_then_fail() {
-        // A beyond-authority lane: observed correction = (excess + applied pitch)
-        // clamped to the ±500 inner authority. Compliant follows the commanded
-        // pitch; non-compliant ignores it. Runs long enough for the full settle +
-        // baseline + step window plus slack.
         fn run(excess_ppm: f64, compliant: bool) -> HostClock {
             let mut hc = HostClock::new(enabled_cfg());
             hc.startup_neutralize();
-            let mut cap: u64 = 1_000_000_000;
-            let mut play: u64 = cap;
             let total = (PROBE_SETTLE_SECS + PROBE_BASELINE_SECS + CORRECTION_PROBE_STEP_SECS)
                 * MAX_PROBE_ATTEMPTS as u64
                 + PROBE_RETRY_SETTLE_SECS
@@ -3276,16 +2362,12 @@ mod tests {
             for t in 1u64..=total {
                 let applied = if compliant { hc.commanded_ppm() } else { 0.0 };
                 let corr = (excess_ppm + applied).clamp(-500.0, 500.0);
-                cap += 48_000;
-                play += 48_000;
-                hc.tick(obs_corr(corr, cap, play), t * 1000);
+                hc.tick(obs_corr(corr), t * 1000);
             }
             hc
         }
 
-        // Compliant beyond-authority host: rails at +500 baseline, unrails to +300
-        // under the −300 away-from-rail step ⇒ response_ratio in the pass band ⇒
-        // PASS and L0. Hardware analogue: baseline 500 → step 258, ratio 0.807.
+        // Hardware analogue: baseline 500 → step 258, ratio 0.807.
         let hc_ok = run(600.0, true);
         assert_eq!(
             hc_ok.probe_result(),
@@ -3304,9 +2386,6 @@ mod tests {
             "compliant railed response_ratio must pass (>= 0.5), got {ratio_ok}"
         );
 
-        // Non-compliant beyond-authority host: pinned at +500 through the step ⇒
-        // response_ratio ≈ 0 ⇒ FAIL. Pins the fail-bias claim: a railed baseline
-        // cannot make a truly non-compliant host pass.
         let hc_bad = run(600.0, false);
         assert_eq!(
             hc_bad.probe_result(),
@@ -3323,49 +2402,26 @@ mod tests {
         );
     }
 
-    /// A ~0-1 s gap between a stream stop and a new stream start must not leave
-    /// the CORRECTION-mode ladder parked in AwaitLock with dead observation. Two
-    /// facts compose here:
-    ///   1. Lock-only settle (`settle_regime_ok == obs.playing`) means a
-    ///      railing-but-locked lane LEAVES AwaitLock and reaches a verdict; a rail
-    ///      gate would hang the probe at the +500 inner-authority rail.
-    ///   2. Across a sub-second stop→start the resampler may never lose lock, so
-    ///      `playing` never goes false at a tick → no session falling edge → no
-    ///      fresh `begin_probe`. That is CORRECT: an uninterrupted session must not
-    ///      re-probe, and it progresses to a verdict on its own.
-    ///
-    /// This test drives the real `HostClock::tick` pipeline through: a railing
-    /// beyond-authority session that reaches a verdict; then the sub-second gap as a
-    /// single stop tick with `playing=false` (lock briefly lost across the micro-gap
-    /// — the falling-edge variant) immediately followed by a start that re-arms the
-    /// probe; and asserts the ladder is NEVER stuck in AwaitLock with a live session
-    /// — the observation feed stays alive (the probe/servo keep running). The
-    /// no-falling-edge variant of fact 2 (lock never lost, so no session edge at
-    /// all) is covered by session 1's own uninterrupted run to a verdict.
+    /// A stop and a new start inside ~1 s must not leave the ladder parked in AwaitLock
+    /// with a live session. Each of the two sessions, railed beyond the inner
+    /// authority, must reach a verdict on its own.
     #[test]
     fn defect_f_fast_stop_start_does_not_deadlock_await_lock() {
-        // A compliant beyond-authority host: correction = (excess + applied pitch)
-        // clamped to ±500. It rails at +500 baseline and unrails under the servo.
+        // Rails at +500 at the baseline and unrails under the servo.
         let excess = 600.0;
         let mut hc = HostClock::new(enabled_cfg());
         hc.startup_neutralize();
-        let mut cap: u64 = 1_000_000_000;
-        let mut play: u64 = cap;
         let mut t = 0u64;
-        let tick_corr = |hc: &mut HostClock, t: &mut u64, cap: &mut u64, play: &mut u64| {
+        let tick_corr = |hc: &mut HostClock, t: &mut u64| {
             *t += 1;
             let applied = hc.commanded_ppm();
             let corr = (excess + applied).clamp(-500.0, 500.0);
-            *cap += 48_000;
-            *play += 48_000;
-            hc.tick(obs_corr(corr, *cap, *play), *t * 1000)
+            hc.tick(obs_corr(corr), *t * 1000)
         };
 
-        // Session 1: run the full settle + baseline + step window. It must leave
-        // AwaitLock within the settle window and reach a verdict.
         let window = PROBE_SETTLE_SECS + PROBE_BASELINE_SECS + CORRECTION_PROBE_STEP_SECS + 4;
         for step in 0..window {
-            tick_corr(&mut hc, &mut t, &mut cap, &mut play);
+            tick_corr(&mut hc, &mut t);
             if step >= PROBE_SETTLE_SECS {
                 assert!(
                     !hc.probe_waiting_for_lock(),
@@ -3377,42 +2433,28 @@ mod tests {
         assert_ne!(
             hc.ladder(),
             Ladder::Probing,
-            "F: session 1 reached a verdict (L0/L1/L2), not stuck Probing/AwaitLock"
+            "F: session 1 reached a verdict (L0/L2), not stuck Probing/AwaitLock"
         );
 
-        // The ~0-1 s gap: ONE stop tick where lock is briefly reported lost
-        // (playing=false), immediately followed by a start. This is the tightest
-        // reproduction of "0-1 s gap between stream stop and new stream start".
-        let mut stop = obs_corr(500.0, cap + 48_000, play + 48_000);
+        // ONE stop tick, immediately followed by a start.
+        let mut stop = obs_corr(500.0);
         stop.playing = false;
         t += 1;
-        cap += 48_000;
-        play += 48_000;
         hc.tick(stop, t * 1000);
-        // The idle boundary parks the ladder armed (Probing/AwaitLock) — that is the
-        // ARMED-for-next-session state, but the session is no longer active.
-        // `probe_waiting_for_lock` is session_active-gated, so it reads false while
-        // idle (the armed-but-not-in-a-live-session state).
         assert!(
             !hc.probe_waiting_for_lock(),
             "F: the stop tick ended the active session (armed for the next, idle)"
         );
 
-        // Session 2 starts immediately (the new stream). The rising edge fires a
-        // fresh begin_probe (session_start), re-entering the AwaitLock wait — the
-        // observable re-arm signal (transitions() is NOT it: end_session already
-        // moved the ladder Probing, so begin_probe's Probing→Probing is a same-state
-        // token update, per every_session_reprobes).
-        tick_corr(&mut hc, &mut t, &mut cap, &mut play);
+        // `transitions()` is not the re-arm signal: the ladder is already Probing.
+        tick_corr(&mut hc, &mut t);
         assert!(
             hc.probe_waiting_for_lock(),
             "F: session 2's rising edge re-armed the probe (session_active + AwaitLock \
              live) — a fresh session_start, not a dead-in-await_lock carryover"
         );
-        // The rest of session 2 must progress the SAME way — leave AwaitLock, reach a
-        // verdict — proving the observation feed is alive across the fast gap.
         for step in 1..window {
-            tick_corr(&mut hc, &mut t, &mut cap, &mut play);
+            tick_corr(&mut hc, &mut t);
             if step >= PROBE_SETTLE_SECS {
                 assert!(
                     !hc.probe_waiting_for_lock(),
@@ -3428,32 +2470,22 @@ mod tests {
         );
     }
 
-    /// Lock loss DURING the baseline restarts the wait: the in-flight measurement
-    /// is contaminated (the lane re-entered its warmup regime), so the ladder
-    /// drops back to AwaitLock, commands neutral, and requires a fresh
-    /// lock+settle before baselining again. It does NOT demote to L2 (a warmup
-    /// re-entry is not a compliance failure).
+    /// A lane that unlocks DURING the baseline ends the session at neutral pitch
+    /// without a demotion, and the next one needs a full settle before it baselines
+    /// again.
     #[test]
     fn lock_loss_during_baseline_restarts_the_wait() {
         let mut hc = HostClock::new(enabled_cfg());
         hc.startup_neutralize();
-        let mut cap: u64 = 1_000_000_000;
-        let mut play: u64 = cap;
         let mut t = 0u64;
-        // Get into the baseline: lock + settle, then one baseline tick.
         for _ in 0..(PROBE_SETTLE_SECS + 1) {
             t += 1;
-            cap += 48000;
-            play += 48000;
-            hc.tick(obs(true, true, 400.0, cap, play), t * 1000);
+            hc.tick(obs(true, true, 400.0), t * 1000);
         }
         assert!(!hc.probe_waiting_for_lock(), "baseline has started");
         assert_eq!(hc.ladder(), Ladder::Probing);
-        // Now lose lock mid-baseline → restart the wait.
         t += 1;
-        cap += 48000;
-        play += 48000;
-        let actions = hc.tick(obs(false, true, 400.0, cap, play), t * 1000);
+        let actions = hc.tick(obs(false, true, 400.0), t * 1000);
         assert!(
             !hc.probe_waiting_for_lock(),
             "the lane stopping ends the session outright"
@@ -3468,12 +2500,8 @@ mod tests {
             matches!(actions.last(), Some(Action::WritePitch { ppm, reset: true }) if *ppm == 0.0),
             "restart forces neutral pitch"
         );
-        // The restarted wait requires a fresh full settle: one lock tick is not
-        // enough to re-baseline.
         t += 1;
-        cap += 48000;
-        play += 48000;
-        hc.tick(obs(true, true, 400.0, cap, play), t * 1000);
+        hc.tick(obs(true, true, 400.0), t * 1000);
         assert!(
             hc.probe_waiting_for_lock(),
             "one lock tick after a restart is below the settle window"
@@ -3490,45 +2518,33 @@ mod tests {
         assert_eq!(hc.status_fragment()["probe"]["waiting_for_lock"], false);
     }
 
-    /// `waiting_for_lock` is gated on a LIVE session: `end_session`
-    /// parks the ladder in Probing/AwaitLock as its armed-for-next-session resting
-    /// state, but with no session flowing the flag must read `false` — otherwise
-    /// an enabled-but-idle box publishes `waiting_for_lock:true` forever, reading
-    /// as an active-session claim. It flips to `true` only once a session's rising
-    /// edge re-enters the wait.
     #[test]
     fn waiting_for_lock_is_false_while_idle_between_sessions() {
         let mut hc = HostClock::new(enabled_cfg());
         hc.startup_neutralize();
-        // Bring a session up (locked lane) then stop it → end_session parks the
-        // ladder in Probing/AwaitLock, but session_active is now false.
-        hc.tick(obs(true, true, 400.0, 48000, 48000), 1000);
+        hc.tick(obs(true, true, 400.0), 1000);
         assert!(
             hc.probe_waiting_for_lock(),
             "live session ⇒ waiting is true"
         );
-        // Session stops (not playing): idle boundary.
-        hc.tick(obs(false, true, 400.0, 96000, 96000), 2000);
+        hc.tick(obs(false, true, 400.0), 2000);
         assert_eq!(hc.ladder(), Ladder::Probing, "parked in Probing while idle");
         assert!(
             !hc.probe_waiting_for_lock(),
             "idle box is NOT waiting for lock (no live session)"
         );
         assert_eq!(hc.status_fragment()["probe"]["waiting_for_lock"], false);
-        // A fresh session re-enters the wait ⇒ true again.
-        hc.tick(obs(true, true, 400.0, 144000, 144000), 3000);
+        hc.tick(obs(true, true, 400.0), 3000);
         assert!(
             hc.probe_waiting_for_lock(),
             "next session's rising edge re-enters the wait"
         );
     }
 
-    // ---- Write suppression -------------------------------------------------
-
     #[test]
     fn reset_writes_bypass_suppression() {
         let mut hc = HostClock::new(enabled_cfg());
-        // Startup neutralize is a forced write even though last==0.
+        // A forced write even though last==0.
         let a = hc.startup_neutralize().unwrap();
         assert_eq!(
             a,
@@ -3537,7 +2553,6 @@ mod tests {
                 reset: true
             }
         );
-        // Exit neutralize also forces a write regardless of last command.
         let exit = hc.neutralize_for_exit("shutdown");
         assert_eq!(
             exit,
@@ -3549,18 +2564,14 @@ mod tests {
         assert_eq!(hc.ladder(), Ladder::Disabled);
     }
 
-    // ---- Pitch reset on every exit path ------------------------------------
-
     #[test]
     fn every_exit_path_forces_neutral_write() {
-        // (a) startup
         let mut hc = HostClock::new(enabled_cfg());
         assert!(matches!(
             hc.startup_neutralize(),
             Some(Action::WritePitch { ppm, reset: true }) if ppm == 0.0
         ));
 
-        // (b) shutdown/disable exit
         let mut hc = HostClock::new(enabled_cfg());
         hc.startup_neutralize();
         assert!(matches!(
@@ -3568,10 +2579,7 @@ mod tests {
             Action::WritePitch { ppm, reset: true } if ppm == 0.0
         ));
 
-        // (c) demotion (probe fail) forces neutral. A non-compliant host against
-        // the real inner loop (same simulation as
-        // `correction_mode_noncompliant_host_probes_fail_and_falls_to_l2`) ends
-        // demoted with the command forced neutral.
+        // Demotion.
         let (hc, ..) = run_correction_real(250.0, false, 200, 0.0, 70);
         assert_eq!(hc.ladder(), Ladder::L2Fallback);
         assert_eq!(hc.commanded_ppm(), 0.0, "demotion forces neutral pitch");
@@ -3579,8 +2587,8 @@ mod tests {
         // (d) idle boundary forces neutral.
         let mut hc = HostClock::new(enabled_cfg());
         hc.startup_neutralize();
-        hc.tick(obs(true, true, 400.0, 48000, 48000), 1000);
-        let idle = hc.tick(obs(false, true, 400.0, 96000, 96000), 2000);
+        hc.tick(obs(true, true, 400.0), 1000);
+        let idle = hc.tick(obs(false, true, 400.0), 2000);
         assert!(
             matches!(idle.last(), Some(Action::WritePitch { ppm, reset: true }) if *ppm == 0.0),
             "idle forces neutral pitch"
@@ -3594,7 +2602,7 @@ mod tests {
         let mut cfg = enabled_cfg();
         cfg.enabled = false;
         let expected: Value = serde_json::from_str(
-            r#"{"enabled":false,"ladder":"disabled","fallback_reason":null,"pitch_ppm_commanded":0.0,"fill_frames":0,"fill_slope_ppm":0.00,"fill_variance":0.00,"correction_ppm":0.00,"hold":{"active":false,"ticks":0,"reason":null},"actuator":{"ready":false,"capture_generation":0,"control_generation":null,"refreshes":0,"open_failures":0,"write_failures":0,"readback_ctl_value":null},"probe":{"phase":null,"attempt":1,"max_attempts":2,"last_attempt_result":"none","last_attempt_response_ratio":null,"final_result":"none","final_response_ratio":null,"retries":0,"waiting_for_lock":false},"demotions":0,"transitions":0,"last_transition_reason":"startup"}"#,
+            r#"{"enabled":false,"ladder":"disabled","fallback_reason":null,"pitch_ppm_commanded":0.0,"fill_frames":0,"correction_ppm":0.00,"hold":{"active":false,"ticks":0,"reason":null},"actuator":{"ready":false,"capture_generation":0,"control_generation":null,"refreshes":0,"open_failures":0,"write_failures":0},"probe":{"phase":null,"attempt":1,"max_attempts":2,"last_attempt_result":"none","last_attempt_response_ratio":null,"final_result":"none","final_response_ratio":null,"retries":0,"waiting_for_lock":false},"demotions":0,"transitions":0,"last_transition_reason":"startup"}"#,
         )
         .unwrap();
         assert_eq!(HostClock::new(cfg).status_fragment(), expected);
@@ -3605,7 +2613,6 @@ mod tests {
         assert_eq!(Ladder::Disabled.as_str(), "disabled");
         assert_eq!(Ladder::Probing.as_str(), "probing");
         assert_eq!(Ladder::L0Locked.as_str(), "l0_locked");
-        assert_eq!(Ladder::L1Warn.as_str(), "l1_warn");
         assert_eq!(Ladder::L2Fallback.as_str(), "l2_fallback");
     }
 
@@ -3658,12 +2665,8 @@ mod tests {
         if let Some(Action::WritePitch { ppm, .. }) = hc.startup_neutralize() {
             ctl.write(ppm_to_ctl_value(ppm)).unwrap();
         }
-        let mut cap = 0u64;
-        let mut play = 0u64;
         for t in 1u64..40 {
-            cap += (48000.0 * (1.0 + 150.0 / 1.0e6)) as u64;
-            play += 48000;
-            let actions = hc.tick(obs(true, true, 400.0, cap, play), t * 1000);
+            let actions = hc.tick(obs(true, true, 400.0), t * 1000);
             // At most one pitch write per tick.
             assert!(
                 actions
@@ -3689,28 +2692,17 @@ mod tests {
 
     // ---- Helpers -----------------------------------------------------------
 
-    fn hc_cap_start() -> u64 {
-        // A large starting cumulative frame count so divergence deltas dominate.
-        1_000_000_000
-    }
-
     /// Fast-forward a HostClock into L0_LOCKED with a compliant probe at the
     /// given crystal offset, so servo tests can isolate the locked loop. The
     /// compliant host's resampler correction follows the commanded pitch
     /// one-for-one (`correction = crystal + commanded`), so the probe reads a
-    /// response ratio of ~1 and passes. Returns the counters so the caller can
-    /// keep stepping.
-    fn drive_to_l0_correction(hc: &mut HostClock, offset_ppm: f64) -> (u64, u64) {
-        let mut cap: u64 = hc_cap_start();
-        let mut play: u64 = cap;
+    /// response ratio of ~1 and passes.
+    fn drive_to_l0_correction(hc: &mut HostClock, offset_ppm: f64) {
         let ticks = PROBE_SETTLE_SECS + PROBE_BASELINE_SECS + CORRECTION_PROBE_STEP_SECS + 3;
         for t in 1u64..=ticks {
-            cap += 48_000;
-            play += 48_000;
-            let mut o = obs(true, true, 384.0, cap, play);
+            let mut o = obs(true, true, 384.0);
             o.correction_ppm = offset_ppm + hc.commanded_ppm();
             hc.tick(o, t * 1000);
         }
-        (cap, play)
     }
 }

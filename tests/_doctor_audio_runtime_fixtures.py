@@ -6,7 +6,6 @@
 
 import json
 
-from jasper.route import observe as route_observe
 from jasper.cli.doctor import _evidence, audio_runtime_fanin, audio_runtime_outputd
 from jasper.cli.doctor._evidence import evidence
 
@@ -123,10 +122,6 @@ def _outputd_status_payload(
     content_buffer_frames: int = 1024,
     period_frames: int = 1024,
     progress_age_ms: int = 2,
-    # THE default, because it is the only source a started daemon reports:
-    # outputd attaches the ring or parks (ADR-0100). `alsa` stays reachable as
-    # an argument so the checks that own the stale-env and split-transport
-    # states can still stage a daemon that came up on the retired route.
     content_source: str = "shm_ring",
     shm_ring_slots: int = 2,
     shm_ring_occupancy: int = 0,
@@ -175,13 +170,7 @@ def _outputd_status_payload(
             "chip_ref_buffer_frames": 256,
             "udp_target": None,
         },
-        # `mode` alone: the fill/ppm/lock counters beside it belonged to the
-        # rate_match bridge, which was deleted with its lane. Tied to
-        # `content_source` so this payload cannot describe a daemon that reads
-        # one transport and reports another.
-        "content_bridge": {
-            "mode": "shm_ring" if content_source == "shm_ring" else "direct",
-        },
+        "content_bridge": {"mode": content_source},
         "tts": {
             "pending_frames": 0,
             "budget_frames": 96000,
@@ -227,28 +216,3 @@ def _patch_status_reader(monkeypatch, payload: bytes):
         return parsed
 
     monkeypatch.setattr(_evidence, "read_status_socket", fake_read)
-    try:
-        decoded = json.loads(payload.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return
-    if not isinstance(decoded, dict):
-        return
-    content = decoded.get("content")
-    if not isinstance(content, dict):
-        return
-    if content.get("source") == "shm_ring":
-        playback_device = "jts_ring_playback"
-        capture_device = "jts_ring_capture"
-    else:
-        playback_device = "outputd_content_playback"
-        capture_device = "plug:jasper_capture"
-    monkeypatch.setattr(
-        route_observe,
-        "output_endpoint_evidence_from_statefiles",
-        lambda *paths: route_observe.OutputEndpointEvidence(
-            devices={
-                "playback_device": playback_device,
-                "capture_device": capture_device,
-            }
-        ),
-    )

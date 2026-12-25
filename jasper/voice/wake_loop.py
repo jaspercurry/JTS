@@ -75,23 +75,18 @@ logger = logging.getLogger(__name__)
 EX_CONFIG_EXIT = 78
 VOICE_PROVIDER_NOT_CONFIGURED_EXIT = EX_CONFIG_EXIT
 VOICE_STARTUP_CONFIG_ERROR_EXIT = EX_CONFIG_EXIT
-# Primary microphone could not be opened at startup (os.EX_NOINPUT). A
-# DISTINCT code from EX_CONFIG (78) so the unit, doctor, and /state can
-# tell "no usable mic" from "no provider configured". Listed in
-# jasper-voice.service's SuccessExitStatus + RestartPreventExitStatus so
-# the daemon parks cleanly (waiting for the AEC reconciler / udev to
-# restart it on plug-in) instead of crash-looping into a `failed` park.
+# os.EX_NOINPUT: no microphone could be opened at startup. Distinct from
+# EX_CONFIG so doctor and /state can tell "no usable mic" from "no provider".
+# jasper-voice.service lists it in SuccessExitStatus + RestartPreventExitStatus,
+# so the daemon parks clean until the AEC reconciler / udev restarts it.
 VOICE_MIC_UNAVAILABLE_EXIT = 66
 
 
-# How long a wake or a manual (button) session start waits out a paused
-# connection before taking the turn anyway. Most pauses are a planned
-# session rotation, whose gap is one teardown plus one connect (p50
-# ~350 ms, p99 5.3 s); refusing instantly turns the common ones into
-# a dead press and a false 'can't connect' cue. The bound keeps the
-# SUCCESS path — which returns as soon as the turn opens — inside
+# How long a wake or a button start waits out a paused connection before
+# giving up. Most pauses are a planned session rotation, one teardown plus one
+# connect (p50 ~350 ms, p99 5.3 s). The bound keeps the button's reply inside
 # jasper.platform.control_client.DEFAULT_TIMEOUT (2.0 s) with room for the
-# round trip. A refusal outlives that either way: it cues first.
+# round trip.
 PAUSED_CONNECTION_WAIT_SEC = 1.2
 
 # Wake fires at the end of "Hey Jarvis". Keep 7 × 80 ms of pre-roll so
@@ -100,14 +95,8 @@ PRE_ROLL_FRAMES = 7
 
 
 class WakeLoop:
-    """Sole consumer of the primary mic. Dispatches each frame to either
-    the wake-word detector (WAKE state) or the active live turn (SESSION
-    state).
-
-    `self._wake_legs` (voice/wake_detect.py) owns wake detection on the one
-    leg, "on" (the chip's cleaned beam, or the direct mic). That leg drives
-    this main loop and carries session audio plus the watchdog heartbeat.
-    """
+    """Sole consumer of the primary mic: each frame goes to the wake-word
+    detector (WAKE state) or to the active live turn (SESSION state)."""
 
     def __init__(
         self,
@@ -135,10 +124,7 @@ class WakeLoop:
         self._assistant_output = AssistantOutput(
             cfg, tts, ducker, cues, volume_coordinator,
         )
-        # Per-pack tool-registration outcomes, already serialized to the
-        # /state.voice.tool_packs wire shape by outcomes_to_state. Opaque
-        # here; held only so session_status can surface which tool
-        # families registered / were gated off / failed to build.
+        # Serialized by outcomes_to_state; opaque here.
         self._tool_packs: list[dict] = tool_packs or []
         self._connection = connection
         self._content_activity = content_activity
@@ -150,9 +136,8 @@ class WakeLoop:
         self._push_to_talk = PushToTalk(
             manual_mics or [], have_wake_legs=self._wake_legs.on is not None,
         )
-        # Absent on a push-to-talk-only speaker: no always-listening
-        # microphone, so `configured_wake_legs` planned no leg and `run()`
-        # branches to a keepalive loop instead of iterating frames.
+        # Absent on a push-to-talk-only speaker, which has no always-listening
+        # microphone.
         _on = self._wake_legs.on
         self._mic = _on.mic if _on is not None else None
         self._usage_store = usage_store
@@ -161,31 +146,23 @@ class WakeLoop:
             store=conversation_store, voice_provider=cfg.voice_provider,
         )
         self._stop_event = stop_event
-        # Bumped on every mic frame — proof that audio capture is alive
-        # AND the async loop is iterating. If either dies (PortAudio
-        # wedge, asyncio deadlock, mic device disappearance), the
-        # heartbeat thread stops patting systemd and
-        # `Restart=on-watchdog` revives us. See jasper/platform/watchdog.py.
+        # Bumped on every mic frame, which proves that audio capture is alive
+        # AND the async loop is iterating.
         self._heartbeat = heartbeat
 
-        # None on a push-to-talk-only daemon: every reader below is already
-        # off on a button turn (barge-in refused, server VAD refused, the
-        # endpointer bypassed), and `SpeechVAD()` is what pulls openwakeword
-        # + onnxruntime into resident memory. See ADR-0217.
+        # None on a push-to-talk-only daemon: a button turn never reads it, and
+        # `SpeechVAD()` is what pulls openwakeword + onnxruntime into resident
+        # memory. See ADR-0217.
         self._vad: SpeechVAD | None = vad
         if self._vad is None and not self._push_to_talk.only:
             self._vad = SpeechVAD()
 
         self._fire_and_forget: set[asyncio.Task] = set()
-        # Populated by run() when it starts the manual-mic consumer loops;
-        # emptied again by its finally sweep.
         self._manual_tasks: list[asyncio.Task[None]] = []
 
-        # Room-correction measurement window. When set, mic frames are
-        # dropped (no wake-word feed, no session forward) and outputd is
-        # asked to ignore content-meter samples so sweeps don't become
-        # the next assistant-loudness baseline. `MeasurementHold` is the
-        # only writer; every path here only reads the gate.
+        # While set, mic frames are dropped so a measurement sweep reaches
+        # neither the wake word nor a session. `MeasurementHold` is the only
+        # writer; every path here only reads the gate.
         self._measurement_active: asyncio.Event = asyncio.Event()
         self.measurement_hold = MeasurementHold(
             self._assistant_output, self._measurement_active, self._content_activity,
@@ -193,13 +170,9 @@ class WakeLoop:
             session_active=lambda: self._turns.state is State.SESSION,
         )
 
-        # User-driven mic mute, set via the MUTE / UNMUTE UDS commands.
-        # When True the wake loop drains frames from the mic queue but
-        # skips wake detection and session forwarding, and any active
-        # session ends at the moment of mute ("stop NOW" semantics).
-        # Persisted to mic_mute_state_path so it survives daemon restarts
-        # (deploy, watchdog, AEC reconciler, web-wizard saves): mute is a
-        # privacy promise, and a silent un-mute on restart breaks it.
+        # While True, mic frames are drained but reach neither wake detection
+        # nor a session. Persisted, because mute is a privacy promise and a
+        # silent un-mute on restart breaks it.
         self._mic_muted = (
             read_mic_muted(cfg.mic_mute_state_path)
             if initial_mic_muted is None else initial_mic_muted
@@ -210,47 +183,29 @@ class WakeLoop:
                 cfg.mic_mute_state_path,
             )
 
-        # Monotonic wallclock at the moment wake fires. Used by
-        # _begin_turn to break the wake→activity_start latency into
-        # named segments (state reset, loudness prepare, duck,
-        # acquire_turn) so a slow turn-acquire can be localized.
-        # 0.0 means "no wake yet this session"; replaced on every fire.
-        # Only a turn the wake path itself opens reads it (passed as
-        # `_begin_turn(anchor_at=...)`), because a wake that opens no turn
-        # leaves it set.
+        # Monotonic time of the last wake fire; 0.0 before the first. Only a
+        # turn the wake path itself opens may read it (`_begin_turn(anchor_at=)`),
+        # because a wake that opens no turn leaves it set.
         self._wake_event_at_monotonic: float = 0.0
 
         self._barge_in_reference_available = contract_from_config(cfg).echo_cancelled
-        # Reconciliation kind for the active provider (resolved once — the
-        # provider is fixed for the daemon's life; a switch restarts us).
-        # Consumed by barge.detected + /state so a durable barge-in
-        # (needs_client_truncate: OpenAI/Grok send response.cancel +
-        # conversation.item.truncate) is distinguishable from a cosmetic one
-        # (server_self_truncates: Gemini no-ops the reconcile, so a real-time
-        # provider may resume).
+        # Reported so that a durable barge-in (needs_client_truncate) can be
+        # told from a cosmetic one (server_self_truncates: the reconcile is a
+        # no-op, so a real-time provider may resume).
         self._barge_in_reconcile = (
             resolve_interrupt_reconcile(cfg.voice_provider)
             if barge_in_reconcile is None else barge_in_reconcile
         )
-        # Firing telemetry surfaced through session_status -> /state.voice.
-        # `count` is a daemon-lifetime running total (NOT per-turn — a
-        # per-turn counter reads 0 between turns, exactly when /state is
-        # polled), so "is barge-in firing a lot?" is answerable from the
-        # dashboard, complementing the per-fire event=barge.detected line.
+        # A daemon-lifetime total, not per turn: a per-turn counter reads 0
+        # between turns, exactly when /state is polled.
         self._barge_in_count: int = 0
         self._barge_in_last_at: str | None = None
         self._barge_in_last_leg: str | None = None
-        # The frozen prefix belongs to the accepted wake/manual start;
-        # only later frames enter the acquire buffer.
+        # The frozen prefix belongs to the accepted wake or manual start; only
+        # later frames enter the acquire buffer.
         self._pre_roll: deque = deque(maxlen=PRE_ROLL_FRAMES)
         self._frozen_pre_roll: tuple | None = None
 
-        # Wake-event telemetry. It owns every store write and the
-        # in-flight event id; the WakeLoop contributes the per-leg
-        # capture rings. Those rings stay separate from `_pre_roll`:
-        # they are sized for offline review (~6 s windows around each
-        # wake event) while the pre-roll is sized for first-phoneme
-        # preservation at turn-open (~560 ms).
         self._wake_telemetry = WakeTelemetry(
             store=wake_event_store,
             wake_model=cfg.wake_model,
@@ -258,7 +213,6 @@ class WakeLoop:
         )
         self._turn_timeline = TurnTimeline(
             self._wake_telemetry,
-            # Late-bound: the label is a live read of the turn in flight.
             endpointer=lambda: self._turns.endpointer_label(),
         )
         self._acquiring: bool = False
@@ -275,9 +229,8 @@ class WakeLoop:
         self._peering = PeeringClient(
             enabled=cfg.peering_enabled, socket_path=cfg.peering_uds_socket,
         )
-        # Every callable is late-bound: a test that rebinds `_play_cue` or
-        # `_create_fire_and_forget_task` on the instance must still be the
-        # one the teardown reaches.
+        # Late-bound: a test that rebinds `_play_cue` or
+        # `_create_fire_and_forget_task` must still be the one teardown reaches.
         self._turns = TurnLifecycle(
             self._assistant_output,
             connection,
@@ -351,11 +304,8 @@ class WakeLoop:
         )
 
     async def _cancel_fire_and_forget_tasks(self) -> None:
-        """Sweep tracked side-work, giving a turn release its close first.
-
-        A cancelled release never reaches the provider's `session.close`,
-        and a live session left open keeps billing per connected minute.
-        """
+        """Sweep tracked side-work, giving a turn release its close first: a
+        live session left open keeps billing per connected minute."""
         if (release := self._turns.take_pending_release()) is not None:
             await asyncio.wait({release}, timeout=SESSION_CLOSE_TIMEOUT_SEC)
         await cancel_tracked_tasks(self._fire_and_forget)
@@ -364,20 +314,11 @@ class WakeLoop:
         return await self._assistant_output.play_cue_admitted(slug)
 
     async def play_supervisor_cue(self, slug: str) -> str:
-        """Cue trigger reserved for proactive notifications from
-        background supervisors (e.g. the GeminiLiveConnection's
-        consecutive-failure escalation).
+        """Cue for a notification from a background supervisor.
 
-        Differs from `play_cue` by skipping if a user-driven turn is
-        in flight: TtsPlayout has one active output stream (the
-        outputd/fan-in TTS IPC connection), so layering an escalation
-        cue on top of an active TTS turn would garble both. Suppressing
-        the cue mid-session is the safe default — if the connection is
-        wedged, the next wake event fires the same cue reactively anyway.
-
-        A measurement window needs no check of its own here: the shared
-        admission answer names it even when output happens to be busy too,
-        and `play_cue` below refuses on it otherwise."""
+        Skips while a turn is in flight: a cue on top of the one TTS output
+        stream would garble both. If the connection is wedged, the next wake
+        plays the same cue anyway."""
         if self._turns.state is State.SESSION:
             return "skipped_session_active"
         if self._output_gate.is_active:
@@ -385,19 +326,10 @@ class WakeLoop:
         return await self.play_cue(slug)
 
     async def announce_timer(self, timer: "Timer") -> None:
-        """Public hook called by `TimerScheduler` when a timer fires.
+        """Speak a timer that fired; the `TimerScheduler` hook.
 
-        Speaks the announcement via dynamic-text TTS. Defers up to
-        5 s if a voice session is currently active (don't cross-talk
-        the LLM's TTS); after the grace window the announcement is
-        skipped — the user is already engaged and a delayed timer
-        chime would be more confusing than a missed one. The user
-        can `list_timers` to recover state in either case.
-
-        A room-correction measurement window drops the announcement
-        wherever the loop below happens to be: output admission is closed
-        for the whole window, so `_play_dynamic_text` refuses the episode
-        and the emission seam refuses any byte that got past it.
+        Waits up to 5 s for an active session, then skips: a late timer chime
+        in the middle of a conversation confuses more than a missed one.
         """
         text = announcement_text(timer)
         deadline = asyncio.get_event_loop().time() + 5.0
@@ -426,9 +358,8 @@ class WakeLoop:
         return await self._assistant_output.play_cue(slug)
 
     def _leg_task_dead(self, task: "asyncio.Task[None]") -> bool:
-        """A manual-mic consumer task that exited on its own — not via
-        cancellation, and not by returning cleanly because `_stop_event` was
-        set (the loop's normal shutdown path, not a death)."""
+        """Exited on its own: not cancelled, and not returned cleanly because
+        `_stop_event` was set."""
         if not task.done() or task.cancelled():
             return False
         return not (task.exception() is None and self._stop_event.is_set())
@@ -436,16 +367,10 @@ class WakeLoop:
     def _on_leg_task_done(
         self, name: str, task: "asyncio.Task[None]",
     ) -> None:
-        """Log a manual-mic consumer loop dying unexpectedly.
+        """Make a dead manual-mic loop visible in the journal.
 
-        Cancellation (shutdown) is not a death, and neither is returning
-        cleanly once `_stop_event` is set — `_leg_task_dead` is the one
-        place that rule lives. No restart, no cue — just the event, so a
-        source going deaf is visible in the journal instead of surfacing
-        only as asyncio's silent "exception never retrieved" warning at task
-        GC. An `asyncio.TaskGroup` would cancel every sibling source the
-        instant one fails; a dead source must not take the others down, so
-        each task is tracked and reaped independently instead.
+        No restart and no cue. Not an `asyncio.TaskGroup`, which would cancel
+        every sibling source the moment one fails.
         """
         if not self._leg_task_dead(task):
             return
@@ -462,9 +387,9 @@ class WakeLoop:
         )
 
     async def run(self) -> None:
-        # The wake leg is this method's main loop below. A death there ends
-        # run(), so the unit exits and Restart= revives it; a stalled feed
-        # stops the heartbeat and WatchdogSec= does the same.
+        # A death of the main loop below ends run(), so the unit exits and
+        # Restart= revives it; a stalled feed stops the heartbeat and
+        # WatchdogSec= does the same.
         self._manual_tasks = []
         for _source_id in self._push_to_talk.sources:
             _manual_task = asyncio.create_task(
@@ -479,20 +404,10 @@ class WakeLoop:
                 "manual_mic.sources_enabled",
                 sources=",".join(sorted(self._push_to_talk.sources)),
             )
-        # A push-to-talk-only speaker has no primary mic to iterate, so the
-        # heartbeat loses its usual liveness proof (a mic frame is evidence
-        # both capture AND the async loop are alive). A keepalive tick
-        # still proves the loop is iterating; audio arrives on the
-        # manual-mic loops instead. Ticks yield None so the frame body
-        # below skips them.
-        #
-        # Branches on `_push_to_talk.only`, not on `_mic is None`, so the
-        # mode has ONE derivation. The two agree on any daemon that
-        # started: `_require_usable_input` (jasper/voice/daemon_main.py)
-        # refuses to run with neither a wake leg nor a manual mic. If that
-        # invariant broke, raising beats keepalive-ing — a daemon patting
-        # its watchdog with no input at all is a deaf speaker that looks
-        # healthy.
+        # A push-to-talk-only speaker has no primary mic to iterate; the ticks
+        # (None) keep the heartbeat fed. Branches on `_push_to_talk.only`, not
+        # on `_mic is None`: with neither a wake leg nor a manual mic, raising
+        # beats a deaf speaker that pats its watchdog and looks healthy.
         if self._push_to_talk.only:
             _frames = keepalive_ticks()
             log_event(
@@ -503,14 +418,9 @@ class WakeLoop:
             )
         else:
             if self._mic is None:
-                # Unreachable by construction (see above); the guard only
-                # chooses the clean park if that invariant breaks.
-                # Without it `self._mic.frames()` raises a bare
-                # AttributeError, which main() does not special-case, so
-                # it exits 1 and Restart=on-failure walks the unit into
-                # a `failed` park instead of the clean
-                # VOICE_MIC_UNAVAILABLE_EXIT park every other input
-                # failure gets.
+                # Unreachable while `_require_usable_input` holds. Raising this
+                # type gives the clean VOICE_MIC_UNAVAILABLE_EXIT park; a bare
+                # AttributeError would walk the unit into `failed`.
                 raise InputDeviceUnavailable(
                     "no primary capture and not push-to-talk-only — "
                     "impossible state; parking"
@@ -525,28 +435,18 @@ class WakeLoop:
                         await self._turns.end("stopping")
                     return
                 if frame is None:
-                    # Keepalive tick, not audio. The bump above was its whole
-                    # purpose; there is no wake detection to run.
+                    # A keepalive tick, not audio.
                     continue
 
-                # Room-correction measurement window: drop the frame
-                # entirely (no wake-word feed, no session dispatch, no
-                # pre-roll append). Dropping pre-roll matters — sweep tail
-                # in the pre-roll would prepend ~1.4 s of test-tone audio
-                # to whatever turn starts right after the window closes.
-                # Active sessions never reach this branch: the measurement
-                # hold refuses to set the event while State.SESSION (BUSY).
+                # No pre-roll append: test-tone audio in it would be prepended
+                # to the turn that starts right after the window closes.
                 if self._measurement_active.is_set():
                     self._input_suspended.add("on")
                     continue
 
-                # User has muted the mic. Drain the frame (don't backpressure
-                # the AEC bridge / mic capture upstream) but skip wake
-                # detection and session forwarding entirely. No pre-roll
-                # append either — when unmuted, the user's first "Hey Jarvis"
-                # is the natural start of their utterance; carrying a mute-
-                # era pre-roll would prepend silence (or whatever room
-                # ambience leaked through) to the next turn.
+                # Drained, not left queued: that would backpressure the AEC
+                # bridge / mic capture. No pre-roll append: it would prepend
+                # mute-era audio to the first turn after unmute.
                 if self._mic_muted:
                     self._input_suspended.add("on")
                     continue
@@ -555,10 +455,8 @@ class WakeLoop:
                 if captured_at < self._input_admit_after:
                     continue
                 self._pre_roll.append(frame)
-                # Independent capture ring for wake-event telemetry —
-                # sized for the 6 s offline-review window, not the 560 ms
-                # turn-open window. Filled in both states so the pre-fire
-                # context is already on hand the moment a wake fires.
+                # Filled in both states, so the pre-fire context is on hand
+                # the moment a wake fires.
                 self._wake_legs.capture_ring_on.append(frame)
 
                 if self._acquiring:
@@ -573,11 +471,8 @@ class WakeLoop:
                         continue
                     await self._handle_session_frame(frame, captured_at=captured_at)
         finally:
-            # Cancel + join every manual-mic loop before sweeping tracked
-            # side-work. Those loops are producers: while they are alive, a
-            # late frame can still enqueue acquire tasks into
-            # _fire_and_forget. Stop producers first so the cancellation sweep
-            # below observes every task created during shutdown.
+            # Producers first: a live manual-mic loop can still enqueue tasks
+            # into _fire_and_forget after its sweep.
             _all_tasks = tuple(self._manual_tasks)
             for _t in _all_tasks:
                 _t.cancel()
@@ -590,7 +485,6 @@ class WakeLoop:
             await self._cancel_fire_and_forget_tasks()
 
     async def _manual_mic_loop(self, source_id: str) -> None:
-        """Session-audio consumer for one push-to-talk mic source."""
         rt = self._push_to_talk.sources[source_id]
         async for frame in rt.mic.frames():
             if self._stop_event.is_set():
@@ -660,7 +554,7 @@ class WakeLoop:
         self._wake_legs.clear_rings()
 
     async def mute_mic(self) -> str:
-        """Pause input and end the active turn; repeated calls are no-ops."""
+        """Mute the mic and end the active turn at once. Idempotent."""
         if self._mic_muted:
             return "ok"
         self._mic_muted = True
@@ -676,7 +570,6 @@ class WakeLoop:
         return "ok"
 
     async def unmute_mic(self) -> str:
-        """Resume listening. Idempotent."""
         if not self._mic_muted:
             return "ok"
         self._mic_muted = False
@@ -687,19 +580,12 @@ class WakeLoop:
         return "ok"
 
     def _read_music_dbfs(self) -> float | None:
-        """Most-recent playback RMS in dBFS, or None when unavailable.
-
-        Cheap cached read, no async I/O, so it is safe on the wake hot path.
-        """
+        """Playback RMS. A cached read, so it is safe on the wake hot path."""
         return self._content_activity.music_dbfs
 
     async def _handle_wake_frame(self, frame) -> None:
-        """Score one WAKE-state frame, and on a fire hand the acquire window
-        to `_arbitrate_acquire_drain`.
-
-        `_wake_legs` owns the decision; what is left here is what a fire
-        costs this loop — the pre-roll freeze that preserves the user's
-        first phoneme, and the background task that opens the turn."""
+        """Score one WAKE-state frame; a fire freezes the pre-roll and opens
+        the turn from a background task."""
         fire = self._wake_legs.score_frame(
             frame,
             capture_event=self._wake_telemetry.store is not None,
@@ -713,17 +599,14 @@ class WakeLoop:
         self._acquiring = True
         self._acquire_buffer.clear()
 
-        # In peering mode `can_serve` is broadcast in the WAKE message so the
-        # fleet's ranking function can prefer a peer that can serve. We bid
-        # even when blocked, so exactly one peer plays the failure cue when
-        # every peer is blocked; that cue plays below only if we win
-        # arbitration and cannot serve.
+        # `can_serve` lets the fleet prefer a peer that can serve. We bid even
+        # when blocked, so exactly one peer plays the failure cue when every
+        # peer is blocked.
         spend_allowed = self._spend_cap.allowed()
         conn_paused = self._connection.is_paused()
         can_serve = spend_allowed and not conn_paused
 
-        # Background task so the main mic loop stays responsive while
-        # input continues to enter the bounded acquire buffer.
+        # In the background, so the mic loop keeps filling the acquire buffer.
         self._create_fire_and_forget_task(
             self._arbitrate_acquire_drain(
                 score=fire.score,
@@ -740,7 +623,7 @@ class WakeLoop:
         return self._wake_telemetry.bind_tool_dispatch()
 
     def _connection_failure_cue_slug(self) -> str:
-        """Unexpected acquire errors are usually local rather than connectivity failures."""
+        """An acquire error on a healthy connection is usually local."""
         return (
             self._connection.wake_cue()
             if self._connection.is_paused() or self._connection.last_failure_detail()
@@ -748,8 +631,8 @@ class WakeLoop:
         )
 
     async def _cleanup_failed_begin_logged(self) -> None:
-        """_release_failed_turn re-raises a stored BaseException after every phase runs;
-        catch cleanup errors so they cannot skip the refusal cue and leave a press unanswered."""
+        """Cleanup errors must not skip the refusal cue and leave a press
+        unanswered."""
         try:
             if self._turns.output_episode is not None:
                 await self._turns.cleanup_after_failed_begin()
@@ -772,19 +655,15 @@ class WakeLoop:
         can_serve: bool,
         wake_event: dict | None = None,
     ) -> None:
-        """Gate cues for a reached spend cap or a paused connection are played
-        by the arbitration winner only, so N peers do not fire N cues.
-        """
+        """Only the arbitration winner plays a cue, so N peers do not fire N."""
         try:
-            # mute_mic / MeasurementHold.pause_response can fire after
-            # _handle_wake_frame spawned this task but before it is scheduled.
-            # Both are user-deliberate "stop listening" signals; a chirp plus
-            # an LLM session after them is wrong. Checked twice — now, and
-            # again after the arbitration await, which can take up to 500 ms.
+            # Mute or a measurement window can land after _handle_wake_frame
+            # spawned this task. Checked twice: now, and again after the
+            # arbitration await, which can take up to 500 ms.
             if self._wake_late_cancelled("pre_arb"):
                 await self._wake_telemetry.stage("late_cancel")
                 await self._wake_telemetry.outcome("late_cancel", "pre_arb")
-                return  # finally clears _acquiring + buffer
+                return
 
             self._check_input_admission(self._acquire_input_epoch)
             if wake_event is not None:
@@ -802,47 +681,40 @@ class WakeLoop:
                 can_serve=can_serve,
             )
             if decision == "LOSE":
-                # Another peer is handling it: losers play no chirp or cue.
                 log_event(logger, "peering.wake.lost", score=f"{score:.2f}")
                 await self._wake_telemetry.stage("peer_lost")
                 await self._wake_telemetry.outcome("peer_lost")
-                return  # finally clears _acquiring + buffer
+                return
 
             if self._wake_late_cancelled("post_arb"):
                 await self._wake_telemetry.stage("late_cancel")
                 await self._wake_telemetry.outcome("late_cancel", "post_arb")
                 return
 
-            # Gate cues: only the arbitration winner pays this cost.
             if not spend_allowed:
                 log_event(logger, "wake.refused", reason="spend_cap_reached")
                 await self._wake_telemetry.stage("gate_blocked")
                 await self._wake_telemetry.outcome("gate_blocked", "spend_cap_reached")
                 await self._play_cue("spend_cap_reached")
                 return
-            # `conn_paused` was snapshotted before arbitration. Re-check
-            # with a bounded wait: a planned session rotation is a pause
-            # that clears on its own, and answering a wake with a
-            # "can't connect" cue during one would be a false alarm.
+            # `conn_paused` was read before arbitration. A planned session
+            # rotation clears on its own, so wait before the "can't connect" cue.
             if conn_paused and not await self._await_connection(
                 PAUSED_CONNECTION_WAIT_SEC,
             ):
                 log_event(logger, "wake.refused", reason="connection_paused")
                 await self._wake_telemetry.stage("gate_blocked")
                 await self._wake_telemetry.outcome("gate_blocked", "connection_paused")
-                # The cue comes first: it is the household's answer, and
-                # nothing after it may be allowed to swallow it. The
-                # early-retry nudge already went out with the wait.
+                # The cue comes first: nothing after it may swallow the
+                # household's answer.
                 await self._play_cue(self._connection.wake_cue())
                 return
 
             await self._begin_turn(
                 listening_feedback=True,
                 anchor_at=self._wake_event_at_monotonic,
-            )  # ends with state = SESSION
+            )
             await self._wake_telemetry.stage("turn_opened")
-            # Starts the winner-only heartbeat. Fire-and-forget: voice's own
-            # session lifecycle is the source of truth.
             await self._peering.session_started(has_turn=self._turns.turn is not None)
 
             await self._drain_acquire_audio()
@@ -862,16 +734,13 @@ class WakeLoop:
             await self._play_cue(self._connection_failure_cue_slug())
             self._acquire_buffer.clear()
         finally:
-            # Flip the flag last: the main loop reads it per mic frame to
-            # choose between buffering and dispatch. With state already
-            # SESSION and the buffer drained, clearing it hands the live
-            # stream to `_handle_session_frame`; on the LOSE, cue and error
-            # paths state is still WAKE, so it returns to wake detection.
+            # Last: clearing it hands the live stream to the frame dispatch,
+            # which needs the state set and the buffer drained.
             self._acquiring = False
             self._acquire_buffer.clear()
             self._frozen_pre_roll = None
-            # Protects against the detector re-firing on the TTS tail (won
-            # path) or on a quick repeat-wake (lost path).
+            # Keeps the detector from re-firing on the TTS tail (won) or on a
+            # quick repeat of the wake word (lost).
             self._wake_legs.refractory_until = max(
                 self._wake_legs.refractory_until,
                 asyncio.get_event_loop().time() + WAKE_REFRACTORY_SEC,
@@ -882,15 +751,9 @@ class WakeLoop:
                 await self._peering.session_ended("refused")
 
     def _wake_late_cancelled(self, phase: str) -> bool:
-        """Whether a user-deliberate "stop listening" gate fired since wake.
+        """Whether mute or a measurement window opened since the wake fired.
 
-        True, with an `event=wake.late_cancel` log, when the mic is muted or a
-        room-correction measurement window is open. `phase` is "pre_arb" or
-        "post_arb", so the log says which side of the peering arbitration
-        await caught it.
-
-        `manual_session_start` bypasses wake detection and so checks the same
-        two gates itself."""
+        `phase` names the side of the arbitration await that caught it."""
         if self._mic_muted:
             log_event(
                 logger,
@@ -910,24 +773,12 @@ class WakeLoop:
         return False
 
     async def _handle_playback_frame(self, frame, *, captured_at: float | None = None) -> None:
-        """In-session barge-in detection while the assistant is speaking.
+        """Barge-in on the AEC-cleaned wake leg while the assistant speaks.
 
-        Reached from ``_handle_session_frame`` once ``_input_ended`` is set
-        AND barge-in is active for the turn. Runs local Silero VAD on the
-        AEC-cleaned "on" leg — the same ``frame`` the live session consumed
-        (leg selection, NOT an AEC topology change) — and, on a sustained
-        speech run at or above ``JASPER_VAD_BARGE_IN_THRESHOLD``, sets the
-        turn's interrupt event so ``play_responses`` flushes local TTS
-        immediately. The felt experience: the user talks over the assistant
-        and the speaker goes quiet.
-
-        Runs INLINE (never a ``_bg_task``): completed ``_bg_tasks`` end the
-        turn, so a fire-once detector task would race turn-end."""
+        Runs inline, never as a background task of the turn: a completed one
+        ends the turn, so a fire-once detector would race turn end."""
         if self._turns.turn is None:
             return
-        # Same primary-leg Silero the in-session EOU detector scores; a
-        # predict error propagates exactly as it does there (unguarded)
-        # rather than being silently swallowed here.
         assert self._vad is not None
         speech_prob = self._vad.predict(frame)
         now = time.monotonic() if captured_at is None else captured_at
@@ -938,16 +789,11 @@ class WakeLoop:
         )
 
     def _signal_barge_in(self, *, silero: float, sustained: float) -> None:
-        """Flush local TTS for one detected barge-in, and record that it fired.
-
-        Both endpointer paths score the same AEC-cleaned "on" leg, so both
-        report it identically: a barge-in only one of them counts is one
-        nobody can debug from /state or the journal.
+        """Flush local TTS for one detected barge-in, and count it.
 
         A turn whose provider owns acoustic interruption only arms and
         measures here: what the local detector scored is as likely to be the
-        assistant's own echo, so it cuts nothing and counts nothing.
-        See ADR-0456.
+        assistant's own echo. See ADR-0456.
         """
         turn = self._turns.turn
         assert turn is not None
@@ -986,18 +832,11 @@ class WakeLoop:
             leg="on",
             silero=f"{silero:.2f}",
             sustained_ms=int(sustained * 1000),
-            # Durable (needs_client_truncate) vs cosmetic (server_self_truncates,
-            # where a real-time provider may resume) — see _barge_in_reconcile.
             reconcile=self._barge_in_reconcile.value,
         )
 
     async def _send_session_audio(self, frame) -> None:
-        """Forward one frame to the live turn; end the turn if it refuses.
-
-        One implementation for both endpointer paths (local Silero,
-        push-to-talk), so the failure handling cannot drift between
-        them.
-        """
+        """Forward one frame to the live turn; end the turn if it refuses."""
         self._turn_timeline.stamp("first_audio_to_provider")
         try:
             assert self._turns.turn is not None
@@ -1007,12 +846,8 @@ class WakeLoop:
             await self._turns.end()
 
     async def _end_session_input(self, where: str) -> None:
-        """Close the user's input side: mark it ended and tell the turn.
-
-        ``where`` names the caller in the failure log so a stuck
-        ``end_input`` is attributable to end-of-utterance, the hard cap,
-        or the push-to-talk cap without a stack trace.
-        """
+        """Close the user's input side. ``where`` names the caller in the
+        failure log."""
         self._turns.input.close()
         self._turn_timeline.stamp("end_input")
         try:
@@ -1122,12 +957,8 @@ class WakeLoop:
         return count, self._turns.input.speech_seen
 
     async def _await_connection(self, timeout_sec: float) -> bool:
-        """Nudge a paused connection and wait a bounded time for it.
-
-        Returns whether the connection became usable. A planned session
-        rotation usually clears in a few hundred ms, so a press landing
-        in one should still get its turn; a real outage never clears,
-        which is what the bound is for."""
+        """Nudge a paused connection and wait a bounded time for it. Returns
+        whether the connection became usable."""
         self._connection.request_reconnect_now()
         loop = asyncio.get_event_loop()
         deadline = loop.time() + timeout_sec
@@ -1138,26 +969,17 @@ class WakeLoop:
         return True
 
     def _spawn_manual_refusal_cue(self, slug: str) -> None:
-        """Play a manual-start refusal cue without holding up the reply.
-
-        `manual_session_start` answers a control-socket command whose
-        caller times out at 5 s (`jasper/platform/uds.py`), while a cue runs ~6 s
-        with duck and drain; awaiting one here answers the button with a
-        503 and writes the real result to a closed socket.
+        """Play a manual-start refusal cue without holding up the reply: the
+        control-socket caller times out at 5 s (`jasper/platform/uds.py`), and a
+        cue runs ~6 s with duck and drain.
         """
         self._create_fire_and_forget_task(
             self._play_cue(slug), name=f"manual-refusal-cue:{slug}",
         )
 
     async def manual_session_start(self, source: str | None = None) -> str:
-        """Trigger a voice session from external IPC (remote hold-to-talk).
-        Bypasses the openWakeWord trigger but honors the same gates
-        wake does: the user-deliberate stop-listening signals
-        (mic-mute, room-correction measurement window), spend cap, and
-        connection-paused. Returns one of
-        OK / BUSY / MUTED / MEASURING / CAP / NOT_READY / PAUSED /
-        UNKNOWN_SOURCE / NO_ROOM_MIC / ERROR for the caller's logging.
-        """
+        """Open a turn from a button instead of the wake word, behind the same
+        gates. The returned code goes to the caller's log."""
         if source and not self._push_to_talk.known(source):
             log_event(
                 logger,
@@ -1183,20 +1005,14 @@ class WakeLoop:
         if self._turns.state is State.SESSION or self._acquiring:
             log_event(logger, "session.manual_refused", reason="busy")
             return "BUSY"
-        # User-deliberate "stop listening" gates — mirror the wake path's
-        # _wake_late_cancelled. Mic-mute and an open room-correction
-        # measurement window both mean the household has asked the speaker
-        # not to listen; opening a paid LLM turn and ducking music from the
-        # remote long-press / POST /session/start would bypass that. Refuse
-        # silently — like the wake path, no cue and no duck, because the
-        # household just asked for exactly this silence.
+        # Refuse silently, with no cue and no duck: the household just asked
+        # for exactly this silence.
         if self._mic_muted:
             log_event(logger, "session.manual_refused", reason="mic_muted")
             return "MUTED"
         if self._measurement_active.is_set():
-            # reason matches the wake path's `event=wake.late_cancel
-            # reason=measurement_active` so one exact-match query covers
-            # both refusal surfaces.
+            # Same reason code as the wake path's `event=wake.late_cancel`, so
+            # one exact-match query covers both.
             log_event(
                 logger,
                 "session.manual_refused",
@@ -1213,8 +1029,7 @@ class WakeLoop:
             return "CAP"
         if source and (not_ready := self._push_to_talk.not_ready(source)):
             # A remote waking from sleep is back by the next press, which is
-            # what the cue asks for (issue #3346). One registered but not
-            # armed is cued here too (ADR-0372).
+            # what the cue asks for (issue #3346, ADR-0372).
             log_event(
                 logger,
                 "manual_mic.hold_failed",
@@ -1235,9 +1050,8 @@ class WakeLoop:
             if self._connection.is_paused() and not await self._await_connection(
                 PAUSED_CONNECTION_WAIT_SEC,
             ):
-                # Still paused after the wait: this is a real outage, not a
-                # rotation. Cued — a press that produces nothing is the
-                # one refusal the household cannot explain to itself.
+                # A real outage, not a rotation. Cued: a press that produces
+                # nothing is the refusal the household cannot explain.
                 log_event(
                     logger,
                     "session.manual_refused",
@@ -1282,19 +1096,15 @@ class WakeLoop:
             self._frozen_pre_roll = None
 
     async def manual_session_end(self) -> str:
-        """Finalize the input side of an in-progress session (remote
-        button release). This is the same operation the silence
-        detector performs at end-of-utterance: send activity_end so
-        Gemini stops listening and starts responding.
-        """
+        """Close the turn's input, as the silence detector does at end of
+        utterance."""
         if self._turns.state is not State.SESSION or self._turns.turn is None:
             return "NO_SESSION"
         if self._turns.input.ended:
             return "OK"
         if self._turns.input.manual and not self._turns.input.manual_frames:
-            # The remote delivered nothing. Close input against late frames
-            # and end the turn off this reply, whose caller times out at 5 s;
-            # the teardown names the failure and cues it.
+            # The remote delivered nothing. The teardown names and cues the
+            # failure, off this reply: its caller times out at 5 s.
             self._turns.input.close()
             self._create_fire_and_forget_task(
                 self._turns.end(), name="manual-hold-no-frames",
@@ -1304,16 +1114,11 @@ class WakeLoop:
         return "OK"
 
     def session_status(self) -> dict:
-        """Diagnostic snapshot — exposed via the control socket so
-        jasper-control clients can render correct state without polling
-        the spend-cap or connection state separately.
-
-        ``duck_active`` is session telemetry, not a volume lock (ADR-0376).
-        """
+        """Snapshot for the control socket. ``duck_active`` is session
+        telemetry, not a volume lock (ADR-0376)."""
         wake_leg = self._wake_legs.on
-        # Neither gate feeds the condition refresh (see the dispatch sites
-        # in run() / _manual_mic_loop), so the level fields below go stale,
-        # not just missing, while either is set.
+        # Muted or measuring, nothing refreshes the level fields below, so they
+        # would be stale values.
         mic_feeding = not (self._mic_muted or self._measurement_active.is_set())
         return {
             "state": self._turns.state.name,
@@ -1334,8 +1139,7 @@ class WakeLoop:
             "spend_allowed": self._spend_cap.allowed(),
             "usage_tracking_degraded": self._usage_store.write_degraded,
             "connection_paused": self._connection.is_paused(),
-            # The provider's own reason for the outage that
-            # connection_paused only reports the existence of.
+            # The provider's own reason for the outage.
             "connection_error": self._connection.last_failure_detail(),
             "mic_muted": self._mic_muted,
             "measurement_active": self._measurement_active.is_set(),
@@ -1347,26 +1151,13 @@ class WakeLoop:
             },
             "push_to_talk": self._push_to_talk.status(),
             "active_manual_mic_source": self._push_to_talk.active_source,
-            # This speaker has no room mic of its own: zero wake legs, every
-            # turn opened by an accessory button. Surfaced because it is a
-            # mode, not an absence — inferring it from an empty `wake_legs`
-            # would read identically to a daemon whose legs all failed to
-            # open, the opposite diagnosis. /state.voice.push_to_talk_only
-            # reads this field verbatim; jasper-doctor's
-            # _push_to_talk_only_speaker re-derives it from the same two
-            # published facts (env tri-state + accessory file) so it still
-            # reports correctly when jasper-voice is down.
+            # A mode, not an absence: an empty `wake_legs` alone would read
+            # like a daemon whose leg failed to open.
             "push_to_talk_only": self._push_to_talk.only,
-            # Who closes the in-flight turn's input — the daemon's own
-            # decision, not a re-derivation, since "the remote cut me off" and
-            # "the remote never cut me off" are the bug reports it answers.
-            # Set at turn start and not cleared at turn end, so while `state`
-            # is WAKE it reports the previous turn's mechanism (`input_ended`
-            # above has the same shape). Read either alongside `state`.
+            # Set at turn start and not cleared at turn end, like
+            # `input_ended`: while `state` is WAKE it reports the previous turn.
             "endpointer": self._turns.endpointer_label(),
-            # The last COMPLETE turn's `event=turn.timeline` deltas
-            # (`anchor` says what ms 0 is). Same not-cleared-at-turn-end
-            # shape as `endpointer`; `{}` until this daemon served a turn.
+            # The last COMPLETE turn; `{}` until this daemon served one.
             "last_turn_ms": dict(self._turn_timeline.last_turn_ms),
             "turn_event_id": (
                 self._turn_timeline.event_id if self._turn_timeline.anchor else None
@@ -1378,10 +1169,8 @@ class WakeLoop:
                 round(self._content_activity.music_dbfs, 1)
                 if self._content_activity.music_dbfs is not None else None
             ),
-            # Epoch-second floats (never ISO strings), or None before the
-            # daemon has seen the signal. last_wake_at is daemon-lifetime
-            # and never nulled; the other two read None while mic_feeding
-            # is false (see above) rather than a stale frozen value.
+            # Epoch seconds, or None before the first signal. last_wake_at is
+            # never nulled; the next two read None while the mic is not feeding.
             "last_wake_at": self._wake_legs.last_wake_at,
             "idle_rms_dbfs": (
                 self._wake_legs.idle_rms_dbfs if mic_feeding else None
@@ -1391,20 +1180,11 @@ class WakeLoop:
                 if mic_feeding else None
             ),
             "wake_legs": ["on"] if wake_leg is not None else [],
-            # Per-pack tool-registration outcomes (registered / skipped /
-            # failed), same motivation as wake_legs: a tool family that
-            # silently failed to build (event=tool_pack.build_failed) is
-            # visible in /state.voice + jasper-doctor, not only the journal.
             "tool_packs": self._tool_packs,
-            # Turns the model was asked to answer and either answered with
-            # nothing or lost the link before finishing. Daemon-lifetime,
-            # like barge_in_count_session below.
+            # Daemon-lifetime totals.
             "silent_responses_session": self._turns.silent_responses_session,
             "turns_pre_response_capped": self._turns.turns_pre_response_capped,
-            # In-session barge-in firing telemetry → /state.voice.barge_in
-            # (the `enabled` flag is read fresh in jasper-control's
-            # aggregator, not here — it can change without restarting this
-            # daemon). count is daemon-lifetime; last_at is UTC ISO.
+            # The `enabled` flag is not here: jasper-control reads it from its file.
             "barge_in_count_session": self._barge_in_count,
             "barge_in_last_at": self._barge_in_last_at,
             "barge_in_last_leg": self._barge_in_last_leg,

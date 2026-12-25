@@ -25,21 +25,20 @@ FEATURE_HALF_OCT = 1.0 / 12.0
 #: Half-width of the neighbourhood a feature is read against, in octaves.
 NEIGHBOURHOOD_OCT = 1.0 / 3.0
 
-#: Complex smoothing for the phase chain, as a fraction of an octave. Finer
-#: than the magnitude chain because excess phase is the quantity under test.
-#: Smoothing magnitude and phase separately would break the pairing the whole
-#: test depends on, which is why this is applied to the complex spectrum.
+#: Complex smoothing for the phase chain, as a fraction of an octave. Finer than
+#: the magnitude chain because excess phase is the quantity under test. Applied
+#: to the complex spectrum: smoothing magnitude and phase separately would break
+#: the pairing the whole test depends on.
 COMPLEX_SMOOTH_OCT = 1.0 / 24.0
 
-#: Half-width of the span the group-delay slope is fitted over. The feature's
-#: own half-width it is paired with is :data:`FEATURE_HALF_OCT`.
+#: Half-width of the span the group-delay slope is fitted over.
 GD_SPAN_OCT = 1.0 / 24.0
 
-#: Normalisation band, Hz. The trusted floor is derived from the gate length.
+#: Normalisation band, Hz.
 NORMALISE_BAND_HZ = EXCESS_PHASE_NORMALISE_BAND_HZ
 
-#: Analysis grid: logarithmic, and dense enough that a 1/12-octave feature has
-#: hundreds of samples across it at every frequency.
+#: Logarithmic, and dense enough that a 1/12-octave feature has hundreds of
+#: samples across it at every frequency.
 CLASSIFICATION_GRID_LO_HZ = 300.0
 CLASSIFICATION_GRID_HI_HZ = 16000.0
 CLASSIFICATION_GRID_POINTS = 12000
@@ -55,11 +54,10 @@ LOGMAG_FLOOR_DB = 60.0
 
 #: Out-of-band log-magnitude is held at the nearest in-band value across this
 #: crossfade. The cepstral transform is a Hilbert transform over the WHOLE
-#: spectrum, so leaving the gate's low-frequency floor and the
-#: deconvolution regulariser's roll-off raw injects a large fake
-#: minimum-phase slope through the features. That holds for a capture, not
-#: for magnitude a synthetic control puts down there deliberately — see
-#: :func:`injection_excess_gd` and issue #3493.
+#: spectrum, so leaving the gate's low-frequency floor and the deconvolution
+#: regulariser's roll-off raw injects a large fake minimum-phase slope through
+#: the features. That holds for a capture, not for a synthetic control: see
+#: :func:`injection_excess_gd`.
 EDGE_LO_HZ = 250.0
 EDGE_HI_HZ = 17000.0
 EDGE_BLEND_OCT = 0.5
@@ -76,16 +74,13 @@ def gate(
     """A FIXED-length window from the IR peak, optionally with a pre-peak lead.
 
     Deliberately not
-    :func:`~jasper.audio_measurement.gating.gate_impulse_response`, whose
-    window is sized from the declared room: the length here is the
-    caller's, so a control's known answer and the capture it is injected into
-    are read through the identical window. Same shape family — flat to the
-    peak, decaying half-Hann after it, raised-cosine fade into any lead.
-
-    This is the PRIMARY and phase window only. The window LADDER has its own
-    shape (:func:`~jasper.audio_measurement.gating.gated_segment`); the two
-    are not interchangeable and their numbers are not comparable (P1 sec 6,
-    rows D and F).
+    :func:`~jasper.audio_measurement.gating.gate_impulse_response`, whose window
+    is sized from the declared room: the length here is the caller's, so a
+    control's known answer and the capture it is injected into are read through
+    the identical window. Flat to the peak, decaying half-Hann after it,
+    raised-cosine fade into any lead. The window LADDER has its own shape
+    (:func:`~jasper.audio_measurement.gating.gated_segment`), and its numbers
+    are not comparable with these.
     """
     if peak is None:
         peak = int(np.argmax(np.abs(ir)))
@@ -111,14 +106,10 @@ def classification_grid() -> np.ndarray:
 def smoothed_curve(
     segment: np.ndarray, sample_rate: int, grid: np.ndarray
 ) -> np.ndarray:
-    """Gated segment to a normalised fractional-octave dB curve on ``grid``.
-
-    Smoothing is the product's own power-mean
-    (:func:`~jasper.audio_measurement.analysis.smooth_fractional_octave`), run
-    on the linear rfft grid it expects and then interpolated onto the log
-    grid. The lab harness used an arithmetic dB mean of its own, so these
-    numbers are this instrument's, not a reproduction of the night's.
-    """
+    """Gated segment to a normalised fractional-octave dB curve on ``grid``:
+    smoothed on the linear rfft grid
+    :func:`~jasper.audio_measurement.analysis.smooth_fractional_octave` expects,
+    then interpolated onto the log grid."""
     freqs, db = magnitude_response(segment.astype(np.float32), sample_rate)
     lo, hi = CLASSIFICATION_GRID_LO_HZ * 0.8, CLASSIFICATION_GRID_HI_HZ * 1.2
     keep = np.isfinite(db) & (freqs >= lo) & (freqs <= hi)
@@ -131,7 +122,6 @@ def smoothed_curve(
 
 
 def _hold_band_edges(freqs: np.ndarray, logmag: np.ndarray, edge_band_hz: tuple[float, float]) -> np.ndarray:
-    """Blend out-of-band log-magnitude to the nearest in-band value."""
     edge_lo, edge_hi = edge_band_hz
     out = logmag.copy()
     lo_ref = float(np.median(logmag[(freqs >= edge_lo) & (freqs <= edge_lo * 1.3)]))
@@ -158,12 +148,8 @@ def _hold_band_edges(freqs: np.ndarray, logmag: np.ndarray, edge_band_hz: tuple[
 
 
 def minimum_phase(logmag_half: np.ndarray, n_fft: int = PHASE_NFFT) -> np.ndarray:
-    """Minimum phase, radians, from a half-spectrum natural-log magnitude.
-
-    Real-cepstrum folding: ln|H| to cepstrum, zero the anticausal quefrencies
-    and double the causal ones, back to frequency; the imaginary part is the
-    minimum phase. Exact for a minimum-phase system.
-    """
+    """Minimum phase, radians, from a half-spectrum natural-log magnitude, by
+    real-cepstrum folding. Exact for a minimum-phase system."""
     full = np.concatenate([logmag_half, logmag_half[-2:0:-1]])
     if full.size != n_fft:
         raise ValueError(f"log-magnitude length {full.size} != n_fft {n_fft}")
@@ -203,11 +189,9 @@ def _window_slopes(
 ) -> np.ndarray:
     """Least-squares slope of ``y`` against sample INDEX in each window.
 
-    The transform grid is uniform, so the regressor is the index and the
-    denominator ``n(n^2-1)/12`` is exact. Doing this by prefix sums rather
-    than a Python loop is what keeps a run bounded: the in-band span is
-    ~21 000 bins and the instrument fits a slope at every one of them,
-    dozens of times per round.
+    The transform grid is uniform, so the denominator ``n(n^2-1)/12`` is exact.
+    Prefix sums rather than a Python loop keep a run bounded: the in-band span
+    is ~21 000 bins, a slope is fitted at every one, dozens of times per round.
     """
     n = y.size
     idx = np.arange(n, dtype=np.float64)
@@ -224,8 +208,7 @@ def _window_slopes(
     return np.where(count >= _MIN_SLOPE_SAMPLES, slope, np.nan)
 
 
-#: Fewest samples a local slope may be fitted through. Below this the fit is
-#: reading two points and a rounding error.
+#: Below this the fit is reading two points and a rounding error.
 _MIN_SLOPE_SAMPLES = 4
 
 
@@ -257,12 +240,9 @@ def excess_group_delay(
 ) -> ExcessPhase:
     """Excess group delay of a gated response, in microseconds.
 
-    In the order that matters: transform with heavy zero-padding; estimate
-    and remove bulk time-of-flight as a linear phase fit, without which the
-    complex smoothing that follows would average rotating phasors to
-    nothing; complex-smooth; take minimum phase from the smoothed
-    log-magnitude with the band edges held; subtract it and remove any
-    residual linear trend; differentiate by a local linear fit.
+    Bulk time-of-flight is removed first, as a linear phase fit, or the complex
+    smoothing would average rotating phasors to nothing. Minimum phase comes
+    from the smoothed log-magnitude with the band edges held.
 
     **What it cannot see, permanently.** Bulk delay removal cannot tell a
     smooth band-wide all-pass from metres of air, so a crossover's own global
@@ -313,11 +293,10 @@ def egd_excursion(
     """A feature's excess-GD excursion against its own neighbourhood.
 
     Two metrics, because one would miss half the physics. ``excursion_us`` is
-    the SIGNED peak departure of the feature band from the neighbourhood
-    median — a local detector, and a cancellation throws exactly that shape.
-    ``p2p_us`` is peak-to-peak across the whole neighbourhood — a broad
-    detector, because a gentle all-pass lifts the neighbourhood together and
-    the local metric would read it as flat. ``clean`` is False when the
+    the SIGNED peak departure of the feature band from the neighbourhood median:
+    a cancellation throws exactly that shape. ``p2p_us`` is peak-to-peak across
+    the whole neighbourhood: a gentle all-pass lifts the neighbourhood together
+    and the local metric would read it as flat. ``clean`` is False when the
     neighbourhood runs off the trusted band.
     """
     freqs, gd = ep.freqs, ep.excess_gd_us
@@ -363,12 +342,8 @@ def egd_excursion(
 def biquad_allpass(
     f0: float, q: float, sample_rate: int
 ) -> tuple[np.ndarray, np.ndarray]:
-    """RBJ 2nd-order all-pass: flat magnitude, pure excess phase.
-
-    The cleanest possible non-minimum-phase control — it changes nothing a
-    magnitude measurement can see, so anything the pipeline reports here is
-    excess phase and nothing else.
-    """
+    """RBJ 2nd-order all-pass: flat magnitude, pure excess phase, so anything the
+    pipeline reports here is excess phase and nothing else."""
     w0 = 2 * np.pi * f0 / sample_rate
     alpha = np.sin(w0) / (2 * q)
     b = np.array([1 - alpha, -2 * np.cos(w0), 1 + alpha])
@@ -382,10 +357,7 @@ def add_delayed_copy(
     """``h(t) + gain*h(t - delay)``.
 
     ``|gain| < 1`` keeps every zero INSIDE the unit circle, so the result is
-    MINIMUM phase; only ``|gain| > 1`` is genuinely non-minimum-phase. That is
-    not a quibble — it is the physics the whole classification turns on, and it
-    is why the research spec's own ``-0.5`` interference case is a NEGATIVE
-    control here.
+    MINIMUM phase; only ``|gain| > 1`` is genuinely non-minimum-phase.
     """
     shift = int(round(delay_ms * 1e-3 * sample_rate))
     out = ir.copy()
@@ -394,12 +366,8 @@ def add_delayed_copy(
 
 
 def tau_for_first_null_ms(fc: float) -> float:
-    """Delay whose first two-path null lands on ``fc``.
-
-    ``h(t) + g*h(t-tau)`` with ``g > 0`` nulls at ``(n + 1/2)/tau``, so the
-    first rung sits at ``1/(2*tau)`` — the same ladder law the shipped
-    interference-null instrument fits.
-    """
+    """Delay whose first two-path null lands on ``fc``: ``h(t) + g*h(t-tau)``
+    with ``g > 0`` nulls at ``(n + 1/2)/tau``."""
     return 1e3 / (2.0 * fc)
 
 
@@ -412,22 +380,18 @@ def injection_excess_gd(
 ) -> ExcessPhase:
     """What this chain reports for a delayed-copy injection ON ITS OWN.
 
-    ``|gain| < 1`` makes ``1 + g*z^-N`` minimum phase, so a correct reading
-    is zero everywhere and whatever comes back is this chain's own artifact —
-    which is what makes subtracting it sound rather than a rubber stamp.
+    ``|gain| < 1`` makes ``1 + g*z^-N`` minimum phase, so a correct reading is
+    zero everywhere and whatever comes back is this chain's own artifact, which
+    is what makes subtracting it sound.
 
     The artifact is :func:`_hold_band_edges`: it replaces the log-magnitude
     below :data:`EDGE_LO_HZ` with a constant while :func:`excess_group_delay`
     keeps the measured phase there. A NEGATIVE gain puts the comb's DC null
     inside that discarded band (-6.0 dB true against -3.1 dB held at
-    ``g = -0.5``), and because the Hilbert relation is global the mismatch
-    lands in the analysed band as excess GD rising roughly as 1/f^2 towards
-    the low edge: 12.7 us at 465 Hz on a bare impulse, against C3's 10.0 us
-    bar. C1 is unity at DC and C4's positive-gain combs sit on a broad DC
-    maximum, so only C3 is touched. See issue #3493.
-
-    Read through the identical chain, so the correction is made the way the
-    reading is and goes to zero exactly when the hold does.
+    ``g = -0.5``), and because the Hilbert relation is global the mismatch lands
+    in the analysed band as excess GD rising roughly as 1/f^2 towards the low
+    edge: 12.7 us at 465 Hz on a bare impulse, against the C3 control's 10.0 us
+    bar. See issue #3493.
     """
     if abs(gain) >= 1.0:
         raise ValueError(

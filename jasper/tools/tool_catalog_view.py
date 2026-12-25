@@ -26,10 +26,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_CATALOG_PATH = "/run/jasper/tools.json"
 CATALOG_SCHEMA_VERSION = 2
 
-# Statuses that mean "backend configured" — the user can turn these on/off,
-# and the wizard CAN re-derive their on/off from the disabled-set.
-# "needs_setup" is config-derived (it needs the live registry to compute),
-# so it is never overlaid — the wizard trusts voice's baked value for it.
+# "Backend configured": the wizard CAN re-derive on/off for these from the
+# disabled set. "needs_setup" needs the live registry, so voice's baked value
+# stands.
 _CONFIGURED = ("active", "off")
 
 
@@ -52,20 +51,16 @@ def _unavailable() -> dict[str, Any]:
 
 
 def read_catalog_json(path: str = DEFAULT_CATALOG_PATH) -> dict[str, Any]:
-    """Read the /run catalog jasper-voice wrote. A missing / unreadable /
-    malformed / wrong-shape file resolves to an explicit `unavailable` empty
-    catalog so callers render an honest "not ready" state rather than
-    erroring (e.g. during the ~seconds-long window a voice restart wipes and
-    rewrites /run/jasper)."""
+    """A missing or malformed file resolves to an explicit `unavailable` empty
+    catalog, e.g. in the seconds while a voice restart rewrites /run/jasper."""
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
     except FileNotFoundError:
         return _unavailable()
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
-        # UnicodeDecodeError (a ValueError, not an OSError) covers a non-UTF-8
-        # / corrupt file — the FS-corruption class the fail-safe exists for;
-        # without it /state, the doctor, and /catalog.json would crash.
+        # UnicodeDecodeError is a ValueError, not an OSError: a corrupt file
+        # must not crash /state or the doctor.
         logger.warning("tool catalog read %s failed: %s", path, e)
         return _unavailable()
     if not isinstance(data, dict) or not isinstance(data.get("tools"), list):
@@ -149,17 +144,9 @@ def overlay(
     state: ToolState | frozenset[str],
     prompt_overrides: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Return a copy of `catalog` with each CONFIGURED tool's status
-    re-derived from `disabled`, plus a top-level `pending` flag — True iff
-    applying `disabled` would change the live registry (some configured
-    tool's desired on/off differs from what voice baked).
-
-    `pending` is computed only over tools present in the catalog. A tool
-    hidden from the catalog (jasper.tools.catalog._CATALOG_HIDDEN, today just
-    home_assistant_confirm) that somehow appears in `disabled` won't be
-    counted — but that's unreachable through the wizard (POST /toggle rejects
-    names absent from the catalog) and benign even if hand-edited (a stranded
-    confirm tool is harmless), so it's intentionally not special-cased here."""
+    """A copy of `catalog` with each CONFIGURED tool's status re-derived from
+    `disabled`. `pending` is True iff applying `disabled` would change what voice
+    baked; it counts only tools present in the catalog."""
     if isinstance(state, frozenset):
         state = ToolState(disabled_tools=state)
     prompt_overrides = prompt_overrides or {}
@@ -231,9 +218,8 @@ def catalog_view(
     state_path: str = TOOL_STATE_ENV_PATH,
     prompt_overrides_path: str = PROMPT_OVERRIDES_PATH,
 ) -> dict[str, Any]:
-    """The /assistant/tools/ wizard's /catalog.json payload: voice's catalog metadata
-    with the fresh disabled-set overlaid + a `pending` flag. Convergent the
-    instant a toggle writes tool_state.env, independent of the restart."""
+    """The wizard's /catalog.json payload. Correct the instant a toggle writes
+    tool_state.env, independent of the restart."""
     return overlay(
         read_catalog_json(catalog_path),
         read_tool_state(state_path),
@@ -246,8 +232,7 @@ def summary(
     state_path: str = TOOL_STATE_ENV_PATH,
     prompt_overrides_path: str = PROMPT_OVERRIDES_PATH,
 ) -> dict[str, Any]:
-    """Compact catalog state for /state + jasper-doctor: presence, counts,
-    the disabled-set, and whether a voice restart is pending."""
+    """Compact catalog state for /state + jasper-doctor."""
     state = read_tool_state(state_path)
     overrides = read_prompt_overrides(prompt_overrides_path)
     view = overlay(read_catalog_json(catalog_path), state, overrides)

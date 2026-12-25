@@ -4,22 +4,16 @@
 
 """Wired measurement-mic capture: the Pi records its own excitation (#2662).
 
-The ONE wired capture kernel: parameterized ALSA capture from a Pi-attached measurement-class
-microphone, with the frame accounting that makes a take gradeable, and
-:func:`mint_wired_answer` — the single place a recording becomes the capture seam's answer (audio
-+ device identity + calibration reference + integrity counters). Every wired take mints here: the
-wizard's plan walk, the engine's play seam. The kernel is a LEAF on purpose — the bass bench and the
-CLI doors reach it without importing :mod:`jasper.active_speaker`, and the emitter already
-imports ``bass_extension``, so a reverse edge would close a cycle. No web/session knowledge
-lives here: host policy (the household calibration reference) arrives already resolved, as the
-minter's ``setup`` mapping. Placing a minted answer in a bundle needs the engine's artifact
-registry and stays there (``active_speaker.crossover_v2.wired_stimulus``).
+Parameterized ALSA capture from a Pi-attached measurement-class microphone, with the frame
+accounting that makes a take gradeable, and :func:`mint_wired_answer`, which turns a recording
+into the capture seam's answer. ``jasper.active_speaker`` imports this module, so it imports
+nothing from there: the household calibration reference arrives already resolved, as the
+minter's ``setup`` mapping.
 
 **Device resolution is registry-anchored, probe-at-use.** :func:`resolve_wired_mic` matches
-``/proc/asound/card*/usbid`` against :data:`jasper.audio_measurement.mic_identity.SUPPORTED_MODELS`
-— the ONLY authority on "this USB device is a measurement microphone" (shared with the
-reconciler's voice-candidate exclusion, #2703), so a voice array or USB DAC can never be
-selected. Probed fresh at session prepare, no reconciler: presence is a per-session fact.
+``/proc/asound/card*/usbid`` against :data:`jasper.audio_measurement.mic_identity.SUPPORTED_MODELS`,
+so a voice array or USB DAC can never be selected. It is probed fresh, since presence is a
+per-session fact.
 
 **Loss sizing.** The mic is its own USB clock master (ASYNC endpoint), drifting against both
 ``CLOCK_MONOTONIC`` and the DAC clock; that drift is the analyzer's business, not "corrected"
@@ -29,19 +23,18 @@ stream started minus the audio it delivered. A read's return time is no anchor: 
 starved of the GIL returns late with audio captured long before (#5632). Drift over one capture
 is milliseconds; any real overrun loses at least the ring.
 
-**Frame accounting.** The report's counters (:mod:`jasper.audio_measurement.frame_ledger`) are
-``capture_gaps`` (EXACT discontinuity count: overruns and zero-length reads) and
-``capture_gap_frames`` (an ESTIMATE sized as above, floored at 1/event; its error can't change a
-verdict since the ledger fails on ANY nonzero value).
+**Frame accounting.** ``capture_gaps`` is the EXACT discontinuity count (overruns and
+zero-length reads); ``capture_gap_frames`` is an ESTIMATE sized as above, floored at 1 per
+event. Its error cannot change a verdict, since the ledger fails on ANY nonzero value.
 
-**Format is preserved end-to-end** — the UMIK-2 descriptor is S32_LE only; the pipeline pins
+**Format is preserved end-to-end**: the UMIK-2 descriptor is S32_LE only; the pipeline pins
 the RATE, not the width.
 
 **Bounds.** ``hw:`` ALSA capture devices are exclusive-open, so a second recorder fails loudly
-(EBUSY). ``max_capture_s`` bounds memory; hitting it is GRADED, not merely disclosed — it books
-one discontinuity so the same render-gap check that fails an overrun fails a truncated take,
-with ``truncated`` naming which class it was. Every wait is bounded: start fails loudly if the
-first chunk never arrives, and a reader thread that will not join is an error, never a hang.
+(EBUSY). ``max_capture_s`` bounds memory; hitting it books one discontinuity, so a truncated
+take fails the same render-gap check as an overrun, with ``truncated`` naming which it was.
+Every wait is bounded: a first chunk that never arrives and a reader thread that will not join
+are errors, never a hang.
 """
 from __future__ import annotations
 
@@ -88,7 +81,7 @@ __all__ = [
     "select_capture_channel",
 ]
 
-#: Disclosure tag: WHICH capture chain produced these counters.
+#: Discloses WHICH capture chain produced these counters.
 WIRED_CAPTURE_CHAIN = "alsa_s32le"
 
 # S32_LE interleaved: 4 bytes per sample per channel.
@@ -97,8 +90,7 @@ BYTES_PER_SAMPLE = 4
 # Long enough to average room transients, short enough to follow a sweep's loudest region.
 LEVEL_WINDOW_S = 0.5
 
-# How long start() waits for the first chunk. Generous relative to a ~21 ms period (1024
-# frames at 48 kHz).
+# How long start() waits for the first chunk.
 START_TIMEOUT_S = 5.0
 
 # Consecutive failed reads before the reader gives up. pyalsaaudio recovers an overrun
@@ -118,48 +110,31 @@ CAPTURE_RING_PERIODS = 32
 #: load (#5632). The stop still judges every period; a batch delays a trip by less than this.
 SPL_BATCH_S = 0.1
 
-#: Post-roll recorded after the play call returns. Derivation, evidence
-#: named: the composed programs already END with 0.5 s of in-program tail
-#: (``program.DEFAULT_MEASURE_TAIL_S`` / ``DEFAULT_VERIFY_TAIL_S``), and the
-#: play call's return leads the acoustic end by the playback chain's
-#: buffered depth — the same tens-to-hundreds-of-ms, device-dependent lead
-#: ``PHASE_LADDER_START_SKEW_S`` (0.35 s) documents at the start edge. 1.0 s
-#: covers that lead plus decay margin beyond the composed tail. A budget
-#: allowance, not a measurement — the hardware smoke is where the real
-#: play-return-to-silence interval gets measured.
+#: Post-roll recorded after the play call returns. The composed programs END with 0.5 s of
+#: in-program tail (``program.DEFAULT_MEASURE_TAIL_S`` / ``DEFAULT_VERIFY_TAIL_S``), and the
+#: play call's return leads the acoustic end by the playback chain's buffered depth (tens to
+#: hundreds of ms, device-dependent). 1.0 s covers that lead plus decay margin. An allowance,
+#: not a measurement.
 WIRED_POST_ROLL_S = 1.0
 
-#: Capture-budget allowance for everything BEFORE the program's first sample:
-#: re-admission, the DSP writer lock, and the program-graph load all run
-#: inside ``on_armed`` while the recorder is already rolling. The play seam's
-#: own transport budget (``correction_runtime.run_async``'s 60 s default)
-#: bounds setup + program + restore together, so 20 s of setup allowance is
-#: safely above the observed graph-load cost and safely inside that bound.
+#: Capture-budget allowance for everything BEFORE the program's first sample: re-admission, the
+#: DSP writer lock wait (up to 10 s, ``DEFAULT_DSP_WRITER_LOCK_TIMEOUT_S``), the live-graph check
+#: and the ``before_play`` hook run while the recorder is already rolling.
 WIRED_PRE_PLAY_ALLOWANCE_S = 20.0
 
-#: The structured code :class:`WiredMicMissing` carries to the journal and the
-#: refused tap.
 CODE_WIRED_MIC_MISSING = "wired_mic_missing"
 
-#: The structured code :class:`WiredCaptureGainUnverified` carries.
 CODE_CAPTURE_GAIN_UNVERIFIED = "mic_capture_gain_unverified"
 
 
 class WiredCaptureError(RuntimeError):
-    """Callers must treat this as a hard failure — never fall back to another source mid-session
-    or synthesize samples.
-    """
+    """Callers must treat this as a hard failure, never fall back to another source or
+    synthesize samples."""
 
 
 class WiredMicMissing(WiredCaptureError):
-    """A session asked to measure and no mic answered.
-
-    The disclosure as a TYPE, so the host and the suite name one thing rather
-    than matching a sentence. Its message carries the way forward (plug a
-    measurement mic in), because the owner ruling is disclose-and-recommend:
-    this refuses to measure without a microphone, never to let the household
-    measure.
-    """
+    """A session asked to measure and no mic answered. Its message carries the way forward
+    (plug a measurement mic in)."""
 
     code = CODE_WIRED_MIC_MISSING
 
@@ -255,16 +230,14 @@ class WiredSplMonitor:
 
 @dataclass(frozen=True)
 class WiredMicDevice:
-    """One resolved measurement-class capture card, probe-time facts only."""
 
     #: ALSA card id (``/proc/asound/cardN/id``), e.g. ``UMIK2``.
     card_id: str
     card_index: int
     #: ``vvvv:pppp`` as the kernel wrote it (lowercased).
     usb_id: str
-    #: The calibration-registry model this usb_id belongs to.
+    #: Key into ``SUPPORTED_MODELS``.
     model_key: str
-    #: The registry's display label for that model.
     model_label: str
 
     @property
@@ -280,16 +253,13 @@ def resolve_wired_mic(
 
     Requires a capture stream (``pcm0c`` present), so a playback-only device with a
     coincidental id can never resolve. Lowest card index wins when several match.
-
-    Fail-soft to ``None`` on any probe error, including an unreadable or non-UTF-8 proc file.
-    ``None`` means "no mic answered", never a source choice — the caller decides what to do.
+    Any probe error, including an unreadable or non-UTF-8 proc file, answers ``None``.
     """
     from jasper.audio_measurement.mic_identity import (
         SUPPORTED_MODELS,
         read_card_usb_id,
     )
 
-    # id -> model, DERIVED per call from the one registry owner.
     known: dict[str, str] = {}
     for registry_key, spec in SUPPORTED_MODELS.items():
         for declared in spec.get("usb_ids") or ():
@@ -332,13 +302,7 @@ def resolve_wired_mic(
 def require_wired_mic(
     *, proc_asound: str | os.PathLike[str] = "/proc/asound",
 ) -> WiredMicDevice:
-    """:func:`resolve_wired_mic`, plus the ONE refusal its callers share.
-
-    Wired is THE acoustic-measurement path (ADR-0188), so absence is disclosed
-    with the way forward rather than measured around. A front end that needs
-    its own exit vocabulary catches :class:`WiredMicMissing` and maps it; none
-    of them re-spells the sentence.
-    """
+    """:func:`resolve_wired_mic`, plus the ONE refusal its callers share (ADR-0188)."""
     device = resolve_wired_mic(proc_asound=proc_asound)
     if device is None:
         raise WiredMicMissing(
@@ -361,7 +325,6 @@ class CapturePcm(Protocol):
 def open_alsa_capture_pcm(
     device: str, *, sample_rate_hz: int, channels: int, period_frames: int,
 ) -> CapturePcm:
-    """The production PCM: blocking ALSA capture, native S32_LE."""
     import alsaaudio  # lazy: ALSA-only dependency, capture path only
 
     try:
@@ -399,16 +362,14 @@ class WiredRecording:
     #: Raw interleaved S32_LE frames, in read order.
     chunks: tuple[bytes, ...]
     frames: int
-    #: Exact count of capture discontinuities (overruns / empty reads).
     gap_count: int
-    #: Monotonic-clock ESTIMATE of frames lost, floored at 1/event.
+    #: Monotonic-clock ESTIMATE, floored at 1 per event.
     gap_frames: int
     #: True when the byte budget stopped the reader before ``stop()`` did.
     truncated: bool
     sample_rate_hz: int
     channels: int
-    #: The capture controls as read back before the stream opened; ``None`` when no
-    #: mixer was consulted.
+    #: The capture controls as read back before the stream opened.
     capture_gain: Mapping[str, Any] | None = None
 
 
@@ -463,8 +424,6 @@ class WiredRecorder:
         self._set_capture_gain = set_capture_gain
         self._capture_gain: Mapping[str, Any] | None = None
 
-    # -- reader thread ------------------------------------------------------ #
-
     def _run_reader(self) -> None:
         assert self._pcm is not None
         frame_bytes = self._channels * BYTES_PER_SAMPLE
@@ -485,7 +444,6 @@ class WiredRecorder:
                         f"wired capture read failed on {self._device}: {exc}"
                     ) from exc
                 if length <= 0:
-                    # Overrun or empty read: one discontinuity.
                     now = self._clock_ns()
                     lost_s = (now - started_ns) / 1e9 - delivered / rate
                     self._gap_count += 1
@@ -509,10 +467,8 @@ class WiredRecorder:
                 if not self._first_chunk.is_set() or sum(map(len, unjudged)) >= batch_bytes:
                     self._judge(unjudged)
                 if self._frames >= self._max_frames:
-                    # Budget guard, not a normal stop — tripping this means the caller's
-                    # play/tail schedule broke. BOOKED as a discontinuity (unknowable size,
-                    # same >=1 floor as an overrun) so the render-gap check fails it too;
-                    # ``truncated`` names which class it was.
+                    # Budget guard, not a normal stop: the caller's play/tail schedule broke.
+                    # Booked at the >=1 floor, its size unknowable.
                     self._truncated = True
                     self._gap_count += 1
                     self._gap_frames += 1
@@ -544,16 +500,14 @@ class WiredRecorder:
             if self.spl_monitor.error is not None:
                 raise self.spl_monitor.error
 
-    # -- caller side -------------------------------------------------------- #
-
     @property
     def failure(self) -> WiredCaptureError | None:
         return self._reader_error
 
     def start(self, *, ready_timeout_s: float = START_TIMEOUT_S) -> None:
-        """Blocks until capture is confirmed live — the pre-roll guarantee: a caller that
-        starts playback after this cannot emit excitation into a dead recorder. Raises
-        :class:`WiredCaptureError` BEFORE any excitation has played."""
+        """Blocks until capture is confirmed live, so a caller that starts playback after this
+        cannot emit excitation into a dead recorder. Raises :class:`WiredCaptureError` BEFORE
+        any excitation has played."""
         if self._thread is not None:
             raise WiredCaptureError("recorder already started")
         if self._set_capture_gain is not None:
@@ -579,10 +533,9 @@ class WiredRecorder:
             raise self._reader_error
 
     def finish(self, *, tail_s: float) -> WiredRecording:
-        """Record the post-roll tail, stop, and hand back the recording."""
         if self._thread is None:
             raise WiredCaptureError("recorder was never started")
-        # Post-roll: a plain finish always grants the full tail; only abort() cuts it short.
+        # Only abort() cuts the tail short.
         if tail_s > 0:
             self._stop.wait(tail_s)
         self._stop.set()
@@ -623,9 +576,6 @@ class WiredRecorder:
             )
 
 
-# -- post-processing (lazy numpy — nothing above needs it) ------------------ #
-
-
 def _as_frames_array(recording: WiredRecording) -> Any:
     """``int32 [frames, channels]`` view of the recording's raw bytes."""
     import numpy as np
@@ -639,11 +589,8 @@ def _as_frames_array(recording: WiredRecording) -> Any:
 def select_capture_channel(
     recording: WiredRecording, *, declared_channel: int | None = None,
 ) -> tuple[int, Any, tuple[float, ...]]:
-    """Pick the channel that actually carries the microphone.
-
-    A declared channel wins; otherwise the highest RMS does. Returns the
-    selected index, its mono samples, and every channel's RMS dBFS.
-    """
+    """A declared channel wins; otherwise the highest RMS does. Returns the selected index,
+    its mono samples, and every channel's RMS dBFS."""
     import numpy as np
 
     if (
@@ -675,9 +622,8 @@ def select_capture_channel(
 
 
 def decode_wav_to_mono(wav_bytes: bytes) -> tuple[Any, int]:
-    """Decode a capture WAV to ``(float64 mono samples, sample_rate_hz)``. :func:`encode_wav_s32`'s
-    inverse; width is read from the container, never assumed, so a phone's 16-bit file and this
-    module's 32-bit file both decode correctly. Channel 0 of a multichannel file."""
+    """Decode a capture WAV to ``(float64 mono samples, sample_rate_hz)``. The width is read
+    from the container; channel 0 of a multichannel file."""
     import io
 
     import numpy as np
@@ -711,9 +657,8 @@ def encode_wav_s32(mono_int32: Any, *, sample_rate_hz: int) -> bytes:
 
 
 def build_capture_integrity_report(recording: WiredRecording) -> dict[str, Any]:
-    """The loss counters spelled through the frame ledger's own constants, plus the chain tag.
-    ``truncated`` is reported only when true (absent means nothing to disclose, never "checked
-    and clean")."""
+    """The loss counters under the frame ledger's keys, plus the chain tag. An absent
+    ``truncated`` means nothing to disclose, never "checked and clean"."""
     report: dict[str, Any] = {
         REPORT_KEY_CAPTURE_GAPS: int(recording.gap_count),
         REPORT_KEY_CAPTURE_GAP_FRAMES: int(recording.gap_frames),
@@ -726,13 +671,8 @@ def build_capture_integrity_report(recording: WiredRecording) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class WiredCaptureAnswer:
-    """The seam's :class:`CaptureAnswer`, minted by the wired source.
-
-    The contract's four fields, plus where the raw bytes were placed —
-    ``wav_path``/``wav_sha256`` stay empty until a bundle-aware caller
-    (``active_speaker.crossover_v2.wired_stimulus.place_wired_answer``) fills
-    them, so this stays a leaf with no artifact registry in reach.
-    """
+    """The seam's :class:`CaptureAnswer`. ``wav_path``/``wav_sha256`` stay empty until
+    ``active_speaker.crossover_v2.wired_stimulus.place_wired_answer`` fills them."""
 
     wav: bytes
     device: Mapping[str, Any] | None = None
@@ -744,8 +684,7 @@ class WiredCaptureAnswer:
 
 
 def _json_safe_dbfs(values: tuple[float, ...]) -> list[float | None]:
-    """Per-channel RMS for the device metadata: rounded, ``None`` for a
-    silent channel (−inf is not JSON)."""
+    """Rounded, with ``None`` for a silent channel (−inf is not JSON)."""
     return [
         round(value, 1) if math.isfinite(value) else None for value in values
     ]
@@ -757,16 +696,10 @@ def mint_wired_answer(
     device: WiredMicDevice,
     setup: Mapping[str, Any] | None = None,
 ) -> WiredCaptureAnswer:
-    """One recording as the seam's full answer — the ONE minter.
-
-    Channel selection, the 32-bit encode, the integrity report in the frame
-    ledger's wire spelling, and the device identity. Every
-    wired take mints here, because the analyzer grades whichever path delivered it.
+    """One recording as the seam's full answer.
 
     ``setup`` is the calibration reference ALREADY resolved by the caller
-    (``household_mic.stored_setup_reference``).
-    Resolving it is host policy, so it stays outside this leaf; a door with no
-    household session simply passes nothing and the take is uncalibrated.
+    (``household_mic.stored_setup_reference``); without it the take is uncalibrated.
     """
     declared_channel = SUPPORTED_MODELS.get(device.model_key, {}).get(
         "capture_channel"
@@ -796,13 +729,7 @@ def mint_wired_answer(
 def make_wired_recorder(
     device: WiredMicDevice, *, sample_rate_hz: int, max_capture_s: float,
 ) -> WiredRecorder:
-    """One recorder for this microphone, at the rate the program declares.
-
-    The channel count is the one fact about a capture card that is neither on
-    the device record nor derivable from the PCM name, so it is read from
-    ``SUPPORTED_MODELS`` where a model declares ``capture_channels``. The
-    default remains 2 so a future mono measurement mic can be registered there.
-    """
+    """One recorder for this microphone, at the rate the program declares."""
     channels = int(
         SUPPORTED_MODELS.get(device.model_key, {}).get("capture_channels", 2)
     )

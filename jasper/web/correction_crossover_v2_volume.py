@@ -135,7 +135,7 @@ def enforce_session_volume_ceiling_if_stale(
     household volume. v2-only. Returns True iff a stale session was drained.
 
     **A LIVE session's claim outranks this drain, and that is not a failure.**
-    This runs on the request thread while a ``TuningSession`` may still hold
+    This runs on the request thread while a level window may still hold
     the fader — the slow-but-alive positioner this exists for. The owner then
     RECORDS the household level behind that claim and lands it on release, so
     the drain answers ``DEFERRED``: nothing is latched and no recovery is

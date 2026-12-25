@@ -17,7 +17,7 @@ from jasper.local_sources.music_sources import Source
 from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.volume.volume_persistence import VolumePersistence
 
-_REAL_PUSHES = (vps_mod.push_spotify_volume, vps_mod.push_bluetooth_volume)
+_REAL_PUSH_SPOTIFY = vps_mod.push_spotify_volume
 
 
 class _FakeCamilla:
@@ -116,45 +116,30 @@ class _FakeBackend:
 
 
 class _Pushes:
-    """Every source push, answered through ``volume_push_sources``' own names."""
+    """Every Spotify push, answered through ``volume_push_sources``' own name."""
 
     def __init__(self) -> None:
-        self.calls: list[tuple[Source, int]] = []
-        self.ok = {Source.SPOTIFY: True, Source.BLUETOOTH: True}
+        self.spotify: list[int] = []
+        self.ok = True
         self.hook: Callable[[Source, int], Awaitable[None]] | None = None
-
-    @property
-    def spotify(self) -> list[int]:
-        return [level for source, level in self.calls if source is Source.SPOTIFY]
-
-    @property
-    def bluetooth(self) -> list[int]:
-        return [level for source, level in self.calls if source is Source.BLUETOOTH]
-
-    async def _push(self, source: Source, level: int) -> bool:
-        self.calls.append((source, level))
-        if self.hook is not None:
-            await self.hook(source, level)
-        return self.ok[source]
 
     @classmethod
     def install(cls, monkeypatch: pytest.MonkeyPatch) -> _Pushes:
         pushes = cls()
 
         async def push_spotify(_router, _device_name: str, level: int) -> bool:
-            return await pushes._push(Source.SPOTIFY, level)
-
-        async def push_bluetooth(level: int) -> bool:
-            return await pushes._push(Source.BLUETOOTH, level)
+            pushes.spotify.append(level)
+            if pushes.hook is not None:
+                await pushes.hook(Source.SPOTIFY, level)
+            return pushes.ok
 
         monkeypatch.setattr(vps_mod, "push_spotify_volume", push_spotify)
-        monkeypatch.setattr(vps_mod, "push_bluetooth_volume", push_bluetooth)
         return pushes
 
 
 @pytest.fixture(autouse=True)
 def pushes(monkeypatch: pytest.MonkeyPatch) -> _Pushes:
-    """Every Spotify/Bluetooth push, delivered unless a test refuses it."""
+    """Every Spotify push, delivered unless a test refuses it."""
     return _Pushes.install(monkeypatch)
 
 
@@ -171,9 +156,8 @@ def measurement_hold_served(monkeypatch) -> measurement_hold.MeasurementHold:
 
 
 def _use_real_pushes(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Undo the recorder, for a test whose subject is the push functions."""
-    monkeypatch.setattr(vps_mod, "push_spotify_volume", _REAL_PUSHES[0])
-    monkeypatch.setattr(vps_mod, "push_bluetooth_volume", _REAL_PUSHES[1])
+    """Undo the recorder, for a test whose subject is the push function."""
+    monkeypatch.setattr(vps_mod, "push_spotify_volume", _REAL_PUSH_SPOTIFY)
 
 
 def _build(

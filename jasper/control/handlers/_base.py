@@ -43,7 +43,6 @@ class ControlHandlerMixin(BaseHTTPRequestHandler):
         camilla_host: str,
         camilla_port: int,
         voice_socket_path: str,
-        airplay_playing_snapshot: Any = None,
         audio_health_snapshot: Any = None,
     ) -> Any:
         """The cross-daemon /state aggregate, as an awaitable.

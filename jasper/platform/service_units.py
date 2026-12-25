@@ -330,7 +330,9 @@ def _change_step(
 
 # The door for a deliberate change of a unit's state (ADR-0487 decision 6). An
 # OFF path stops (blocking), then resets, so the unit ends `inactive` and the
-# recovery sweep leaves it off. A failure path never calls this (ADR-0409).
+# recovery sweep leaves it off. Not jasper-camilla or jasper-outputd: the sweep
+# starts those again unless a deliberate park is recorded (ADR-0501). A failure
+# path never calls this (ADR-0409).
 # The start doors serve the sites that reset before a start. Each returns the
 # verb's exit code (127: no systemctl, 124: timed out) and never raises.
 # `timeout` bounds the verb; None leaves it to the caller unit's TimeoutStartSec.

@@ -20,13 +20,8 @@ def classify_mic_meter(
     observed_dbfs: Any = None,
     clipping: bool = False,
 ) -> dict[str, Any]:
-    """Classify a future microphone meter reading into coarse guidance.
-
-    The thresholds are intentionally in capture dBFS, not SPL. SPL depends on
-    microphone sensitivity and calibration provenance, while clipping/usable
-    capture headroom is the first safety signal this contract can own
-    deterministically.
-    """
+    """Coarse level guidance in capture dBFS, not SPL: SPL depends on microphone sensitivity
+    and calibration provenance."""
 
     observed = finite_float(observed_dbfs)
     if clipping:

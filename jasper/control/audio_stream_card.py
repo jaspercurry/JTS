@@ -124,8 +124,6 @@ def _receiver_latency(
         mode_label = "stable fallback"
     elif phase == "checking":
         mode_label = "timing check in progress"
-    elif phase == "clock_adjusting":
-        mode_label = "clock adjusting"
     elif phase == "buffer_adjusting":
         mode_label = "latency adjusting"
     elif phase == "buffer_held":

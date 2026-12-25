@@ -11,7 +11,6 @@ import http
 import json
 import logging
 import re
-import sys
 import tempfile
 import textwrap
 import urllib.parse
@@ -426,10 +425,7 @@ _TABLED_WIZARD_FACTORIES = {
         "loudness_seed_fn": lambda *a, **k: None,
     }),
     "wake_setup": lambda: wake_setup._make_handler(
-        {
-            "state_path": str(_SCRATCH / "wake.env"),
-            "control_base": "http://127.0.0.1:8780",
-        },
+        {"state_path": str(_SCRATCH / "wake.env")},
     ),
     "weather_setup": lambda: weather_setup._make_handler({
         "state_path": str(_SCRATCH / "weather.env"),
@@ -447,7 +443,6 @@ _HEADER_CSRF_WIZARDS = frozenset({
     "rooms_setup",
     "sound_setup",
     "sources_setup",
-    "system_setup",
     "tools_setup",
     "wifi_setup",
 })
@@ -545,17 +540,6 @@ def _post_route_table(handler_cls) -> dict:
     return fn.__closure__[fn.__code__.co_freevars.index("_POST_ROUTES")].cell_contents
 
 
-# `csrf_mode` per POST route — the marker `form_guarded` / `header_guarded` /
-# `read_guarded` stamp on the wrapper they return, so a wizard whose guard
-# varies per route declares its axis there rather than in a list kept here.
-_POST_ROUTE_CSRF_MODES = {
-    (name, path): mode
-    for name, cls, _, posts in TABLED_WIZARDS if posts
-    for path, fn in _post_route_table(cls).items()
-    if (mode := getattr(fn, "csrf_mode", None)) is not None
-}
-
-
 # POST routes whose body parses through `_common.json_body` — the decorator
 # marks its wrapper, so this tracks the routes themselves rather than a
 # hand-kept wizard list.
@@ -581,14 +565,9 @@ def test_tabled_post_route_without_a_csrf_token_is_forbidden(
     )
     req.do_POST()
     assert req.status == int(http.HTTPStatus.FORBIDDEN)
-    if (
-        module_name in _HEADER_CSRF_WIZARDS
-        or _POST_ROUTE_CSRF_MODES.get((module_name, path)) == "header"
-    ):
+    if module_name in _HEADER_CSRF_WIZARDS:
         # The guard runs before any body read, so a rejected POST leaves the
-        # request body unconsumed and cannot have mutated anything. Header
-        # CSRF is a per-module fact for the wizards that guard in their
-        # dispatcher and a per-route one for those that guard per body.
+        # request body unconsumed and cannot have mutated anything.
         assert req.rfile.tell() == 0
 
 
@@ -707,7 +686,7 @@ def test_page_access_log_drops_the_query_under_the_page_logger(
             '"%s" %s %s', "GET /callback?code=SECRET123&state=x HTTP/1.1", "302", "-",
         )
     (record,) = caplog.records
-    assert record.name == sys.modules[handler_cls.__module__].logger.name
+    assert record.name == handler_cls.__module__
     assert record.name.startswith("jasper.web.") and "_common" not in record.name
     assert "SECRET123" not in record.getMessage()
     assert "/callback" in record.getMessage()

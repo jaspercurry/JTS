@@ -27,6 +27,7 @@ import pytest
 
 from jasper.audio_hardware import reconcile as reconcile_module
 from jasper.audio_hardware import reconcile_env_files, reconcile_units
+from jasper.output.classify import load_state
 from jasper.output.dac import final_edge_format_for, physical_output_count_for
 from jasper.platform.env_file import read_env_file
 from jasper.audio_hardware.output_probe import observe as _REAL_OBSERVE
@@ -653,9 +654,7 @@ APPLE_RENDERED_ASOUND = (
 
 _APPLE_STEADY_OUTPUTD_ENV: tuple[tuple[str, str], ...] = (
     ("JASPER_OUTPUTD_BACKEND", "alsa"),
-    ("JASPER_OUTPUTD_SINK", "single_alsa"),
     ("JASPER_OUTPUTD_DAC_PCM", "outputd_dac"),
-    ("JASPER_OUTPUTD_CONTENT_FORMAT", "S32_LE"),
     ("JASPER_OUTPUTD_DAC_FORMAT", "S24_3LE"),
     ("JASPER_OUTPUTD_ACTIVE_CHANNELS", "''"),
     ("JASPER_OUTPUTD_ACTIVE_LANE", "''"),
@@ -1265,7 +1264,6 @@ def test_reconcile_arms_each_recognized_single_dac_role(
     outputd_env = _outputd_env(tmp_path)
     _assert_states(
         outputd_env,
-        "JASPER_OUTPUTD_SINK=single_alsa",
         f"JASPER_OUTPUTD_DAC_FORMAT={dac_format}",
         # No active baseline loaded => an ordinary stereo speaker, never the
         # wide active lane (fail-closed: the gate kept it stereo).
@@ -1465,7 +1463,6 @@ def test_reconcile_names_why_it_stayed_passive_and_stays_passive(
     runtime = stderr_events(result.stderr, "audio_hardware_reconcile.runtime_env")
     assert {e["active_graph"] for e in runtime} == {expected}
     outputd_env = _outputd_env(tmp_path)
-    assert "JASPER_OUTPUTD_SINK=single_alsa" in outputd_env
     assert "JASPER_OUTPUTD_CONTENT_PCM" not in outputd_env
     assert "JASPER_OUTPUTD_ACTIVE_CHANNELS=\n" in outputd_env
     assert "JASPER_OUTPUTD_ACTIVE_LANE=\n" in outputd_env
@@ -1864,7 +1861,6 @@ def test_reconcile_arms_the_active_lane_at_the_graphs_own_width(
     assert result.returncode == 0, result.stderr
     outputd_env = _outputd_env(tmp_path)
     assert "JASPER_OUTPUTD_BACKEND=alsa" in outputd_env
-    assert "JASPER_OUTPUTD_SINK=single_alsa" in outputd_env
     assert "JASPER_OUTPUTD_DAC_PCM=outputd_dac" in outputd_env
     # A ROLEFUL box reaches outputd over the ACTIVE RING, which outputd reads
     # as a FILE — it opens no content PCM at all, and ADR-0100 retired the key
@@ -1949,7 +1945,6 @@ def test_reconcile_dac8x_width_two_graph_arms_the_active_ring(
 
     assert result.returncode == 0, result.stderr
     outputd_env = _outputd_env(tmp_path)
-    assert "JASPER_OUTPUTD_SINK=single_alsa" in outputd_env
     assert "outputd_active_content_capture" not in outputd_env
     assert "JASPER_OUTPUTD_ACTIVE_CHANNELS=2" in outputd_env
     assert "JASPER_OUTPUTD_ACTIVE_LANE=1" in outputd_env
@@ -2027,7 +2022,6 @@ def test_reconcile_dac8x_active_graph_over_cap_stays_stereo(tmp_path: Path):
 
     assert result.returncode == 0, result.stderr
     outputd_env = _outputd_env(tmp_path)
-    assert "JASPER_OUTPUTD_SINK=single_alsa" in outputd_env
     assert "JASPER_OUTPUTD_ACTIVE_CHANNELS=\n" in outputd_env
     runtime = stderr_events(result.stderr, "audio_hardware_reconcile.runtime_env")
     assert "single_alsa_active" not in {e["mode"] for e in runtime}
@@ -2063,14 +2057,14 @@ def test_reconcile_active_graph_does_not_render_route_aliases(tmp_path: Path):
 
 
 def _assert_publications_agree(tmp_path: Path) -> None:
-    """After one reconcile pass, JASPER_AUDIO_DAC_ID names what the record's
-    ``active_profile_id`` names — the one contract between the two."""
+    """After one reconcile pass, JASPER_AUDIO_DAC_ID names the DAC of a record
+    that is ready with a selected card, else ``unknown``."""
     from jasper.platform.env_load import parse_env_file
-    from jasper.output.classify import active_dac_profile_id
 
     env = parse_env_file(str(tmp_path / "jasper.env"))
-    recorded = active_dac_profile_id(tmp_path / "output_hardware.json")
-    assert env["JASPER_AUDIO_DAC_ID"] == (recorded or "unknown")
+    record = load_state(tmp_path / "output_hardware.json")
+    driven = record.status == "ready" and record.selected_card_id
+    assert env["JASPER_AUDIO_DAC_ID"] == ((driven and record.observed_profile_id) or "unknown")
 
 
 def test_reconcile_publishes_the_management_transport_verdict_as_a_marker(
@@ -2142,7 +2136,6 @@ def test_two_apple_dongles_park_like_any_two_dacs(
     assert "JASPER_AUDIO_DAC_ID=unknown" in env_text
     outputd_env = read_env_file(str(tmp_path / "outputd.env"))
     assert outputd_env["JASPER_OUTPUTD_BACKEND"] == "fake"
-    assert outputd_env["JASPER_OUTPUTD_SINK"] == "single_alsa"
     assert outputd_env["JASPER_OUTPUTD_DAC_PCM"] == "outputd_dac"
     assert not any("DUAL_DAC" in key for key in outputd_env)
     assert not (tmp_path / "tts.env").exists()
@@ -2749,7 +2742,6 @@ def _override_store(tmp_path: Path, **values: str) -> dict[str, str]:
         pytest.param(
             INNOMAKER_LISTING,
             "JASPER_OUTPUTD_BACKEND=alsa\n"
-            "JASPER_OUTPUTD_SINK=single_alsa\n"
             "JASPER_OUTPUTD_CONTENT_PCM=outputd_active_content_capture\n"
             "JASPER_OUTPUTD_ACTIVE_CHANNELS=8\n"
             "JASPER_OUTPUTD_ACTIVE_LANE=1\n"
@@ -2761,7 +2753,6 @@ def _override_store(tmp_path: Path, **values: str) -> dict[str, str]:
         pytest.param(
             APPLE_LISTING,
             "JASPER_OUTPUTD_BACKEND=alsa\n"
-            "JASPER_OUTPUTD_SINK=single_alsa\n"
             "JASPER_OUTPUTD_DAC_BUFFER_FRAMES=256\n",
             {"JASPER_OUTPUTD_DAC_BUFFER_FRAMES": "200"},
             "JASPER_OUTPUTD_DAC_BUFFER_FRAMES_200",
@@ -2826,7 +2817,6 @@ def test_a_rejected_outputd_candidate_still_leaves_the_topology_unproved(
         initial_env="JASPER_AUDIO_ROUTE_PROFILE=usb_low_latency_48k\n",
         initial_outputd_env=(
             "JASPER_OUTPUTD_BACKEND=alsa\n"
-            "JASPER_OUTPUTD_SINK=single_alsa\n"
             "JASPER_OUTPUTD_DAC_BUFFER_FRAMES=256\n"
         ),
         extra_env={
@@ -2846,51 +2836,6 @@ def test_a_rejected_outputd_candidate_still_leaves_the_topology_unproved(
     assert read_topology_fingerprint_stamp(
         statefile_unproved_stamp_path(statefile)
     ) == topology_fingerprint_stamp(topology)
-
-
-def test_the_note_prefix_the_reconciler_matches_is_the_one_the_validator_emits(
-    tmp_path: Path
-) -> None:
-    """The validator's literal note prefix is the only link to the stage
-    reader's transient-result classification."""
-    from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
-    from tests.test_ring_active_endpoint import (
-        _active_topology,
-        _emit_active_baseline,
-        _mono_two_way_preset,
-        _run_validate_outputd_env,
-    )
-
-    # A REAL emitted graph, not a hand-written stanza: the validator demotes
-    # any active-endpoint graph failing `outputd_active_lane_decision` to
-    # devices=None, and a stub stanza fails it — reporting a bare "ok" and
-    # making this contract vacuous.
-    rc, out = _run_validate_outputd_env(
-        tmp_path,
-        graph_yaml=_emit_active_baseline(
-            _mono_two_way_preset(), RING_ACTIVE_PLAYBACK_DEVICE
-        ),
-        topology=_active_topology("mono", "active_2_way"),
-        marker=None,
-        content_bridge="direct",
-    )
-
-    assert rc == 0, out
-    assert out.startswith("ok note="), out
-    # The reconciler's own reader of that prefix, over the same literal.
-    run = reconcile_module.Pass(reason="test", print_env=False)
-    run.outputd_env_stage = str(tmp_path / "candidate.env")
-    with (
-        mock.patch(
-            "jasper.route.observe.validate_outputd_env",
-            lambda **_kwargs: (True, (out.strip(),)),
-        ),
-        _captured_events() as events,
-    ):
-        assert reconcile_env_files.validate_outputd_env_stage(run) is True
-    assert stderr_event(
-        events.getvalue(), "audio_hardware_reconcile.outputd_env_note"
-    )["detail"] == _log_token(out.strip()[len("ok note=") :])
 
 
 # --- per-box shm-ring conf.d render -------------------------------------------
@@ -3216,61 +3161,26 @@ def test_reconcile_renders_the_golden_when_no_topology_is_saved(tmp_path: Path):
     assert "commission_mute" not in rendered
 
 
-# --- the content-lane format axis ---------------------------------------------
-# The reconciler is the single writer of JASPER_OUTPUTD_CONTENT_FORMAT, and its
-# value comes from the SAME function that decides what CamillaDSP emits
-# (jasper.route.ring_wire.content_lane_format_for_coupling) — so outputd cannot
-# ask for a width the emitters do not produce.
-
-
-def test_reconcile_emits_the_wide_content_format(tmp_path: Path):
-    """The content wire stays S32 independently of the DAC edge format."""
-    result = _run_reconcile(
-        tmp_path,
-        APPLE_LISTING,
-        "--reason",
-        "test",
-    )
-
-    assert result.returncode == 0, result.stderr
-    outputd_env = _outputd_env(tmp_path)
-    assert "JASPER_OUTPUTD_CONTENT_FORMAT=S32_LE" in outputd_env
-    # The content lane and the DAC edge are separate hops with separate
-    # declarations, and on this box they legitimately differ: an S32 lane into
-    # the Apple dongle's packed S24_3LE edge, the widest it advertises.
-    assert "JASPER_OUTPUTD_DAC_FORMAT=S24_3LE" in outputd_env
-    runtime = stderr_events(result.stderr, "audio_hardware_reconcile.runtime_env")
-    assert {e["content_format"] for e in runtime} == {"S32_LE"}
-
-
-@pytest.mark.parametrize(
-    "spelling", ["rate_match", "ratematch", "rate-matched", "rate_matched"]
-)
-def test_reconcile_no_longer_narrows_for_the_removed_rate_match_bridge(
-    tmp_path: Path, spelling: str
+@pytest.mark.parametrize("listing", [APPLE_LISTING, ""], ids=["armed", "parked"])
+def test_reconcile_keeps_the_content_format_an_older_outputd_reads(
+    tmp_path: Path, listing: str
 ):
-    """outputd refuses every spelling of the retired rate_match bridge."""
+    """An install that stops halfway leaves this code beside the older daemon,
+    which cannot attach without the line. See ADR-0518."""
     result = _run_reconcile(
         tmp_path,
-        APPLE_LISTING,
+        listing,
         "--reason",
         "test",
-        initial_outputd_env=f"JASPER_OUTPUTD_CONTENT_BRIDGE={spelling}\n",
+        initial_outputd_env="JASPER_OUTPUTD_CONTENT_FORMAT=S32_LE\n",
     )
 
     assert result.returncode == 0, result.stderr
-    outputd_env = _outputd_env(tmp_path)
-    # The loopback coupling's own width, NOT the narrowed S16_LE.
-    assert "JASPER_OUTPUTD_CONTENT_FORMAT=S32_LE" in outputd_env
-    assert not {"audio_hardware_reconcile.content_format_narrowed", "audio_hardware_reconcile.rate_match_content_bridge"} & set(_event_names(result.stderr))
+    env = read_env_file(str(tmp_path / "outputd.env"))
+    assert env["JASPER_OUTPUTD_CONTENT_FORMAT"] == "S32_LE"
 
 
-# The two registry/policy probes that must degrade rather than write a guess.
-_CONTENT_FORMAT_PROBE_FAILS = {
-    "jasper.route.ring_wire.content_lane_format_for_coupling": _raises(
-        RuntimeError("coupling policy unavailable")
-    )
-}
+# The registry probe that must degrade rather than write a guess.
 _EDGE_FORMAT_PROBE_FAILS = {
     "jasper.output.dac.final_edge_format_for": _raises(
         RuntimeError("registry unavailable")
@@ -3302,7 +3212,6 @@ _PROBE_FAILURES = {
     ),
     "active_lane_cap": (_lane_cap(_raises(RuntimeError("registry gone"))), 0),
     "edge_format": (_EDGE_FORMAT_PROBE_FAILS, 0),
-    "content_format": (_CONTENT_FORMAT_PROBE_FAILS, 0),
     "route_plan": (
         {"jasper.route.plan.route_owned_env_actions": _raises(ValueError("x"))},
         0,
@@ -3357,42 +3266,17 @@ def test_a_pass_whose_probes_all_answered_is_not_marked_degraded(
     assert not degraded_marker_path().exists()
 
 
-def test_reconcile_leaves_content_format_alone_when_the_policy_probe_is_absent(
-    tmp_path: Path,
-):
-    """No answer == no write."""
-    result = _run_reconcile(
-        tmp_path,
-        APPLE_LISTING,
-        "--reason",
-        "test",
-        initial_outputd_env="JASPER_OUTPUTD_CONTENT_FORMAT=S32_LE\n",
-        patches=_CONTENT_FORMAT_PROBE_FAILS,
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert "JASPER_OUTPUTD_CONTENT_FORMAT=S32_LE" in _outputd_env(tmp_path)
-    assert {e["reason"] for e in stderr_events(result.stderr, "audio_hardware_reconcile.content_format_skip")} == {"coupling_probe_unavailable"}
-    runtime = stderr_events(result.stderr, "audio_hardware_reconcile.runtime_env")
-    assert {e["content_format"] for e in runtime} == {"unset"}
-
-
 def test_reconcile_leaves_the_edge_format_alone_when_the_registry_probe_is_absent(
     tmp_path: Path,
 ):
-    """Empty means S16_LE to outputd. Preserve the old format and sink when
-    the registry cannot answer, even when they are stale; an explicit
-    unrecognized-DAC verdict is a separate path."""
-    stale_sink = "stale"
+    """Empty means S16_LE to outputd. Preserve the old format when the registry
+    cannot answer; an explicit unrecognized-DAC verdict is a separate path."""
     result = _run_reconcile(
         tmp_path,
         APPLE_LISTING,
         "--reason",
         "test",
-        initial_outputd_env=(
-            "JASPER_OUTPUTD_DAC_FORMAT=S24_3LE\n"
-            f"JASPER_OUTPUTD_SINK={stale_sink}\n"
-        ),
+        initial_outputd_env="JASPER_OUTPUTD_DAC_FORMAT=S24_3LE\n",
         patches=_EDGE_FORMAT_PROBE_FAILS,
     )
 
@@ -3402,7 +3286,6 @@ def test_reconcile_leaves_the_edge_format_alone_when_the_registry_probe_is_absen
     # spelling the unrecognized-DAC branch writes.
     assert "JASPER_OUTPUTD_DAC_FORMAT=S24_3LE" in outputd_env
     assert "JASPER_OUTPUTD_DAC_FORMAT=\n" not in outputd_env
-    assert f"JASPER_OUTPUTD_SINK={stale_sink}" in outputd_env
     assert {(e["reason"], e["dac_id"], e["preserved"]) for e in stderr_events(result.stderr, "audio_hardware_reconcile.dac_format_skip")} == {
         ("registry_probe_unavailable", "apple_usb_c_dongle", "S24_3LE")
     }
@@ -3751,7 +3634,7 @@ def test_changed_check_reruns_while_the_degraded_marker_is_present(
         "--print-env",
         initial_boot_config=boot_config,
         extra_env=common,
-        patches=_CONTENT_FORMAT_PROBE_FAILS,
+        patches=_EDGE_FORMAT_PROBE_FAILS,
     )
     assert print_env.returncode == 0, print_env.stderr
     assert (tmp_path / "reconcile.inputs").read_bytes() == manifest_before

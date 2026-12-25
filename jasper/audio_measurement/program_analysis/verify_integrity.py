@@ -45,12 +45,8 @@ def _capture_overrun_check(ledger: FrameLedger) -> IntegrityCheck:
 
 
 def _log_frame_ledger(program: ExcitationProgram, ledger: FrameLedger) -> None:
-    """One structured line per analyzed capture — the self-report itself.
-
-    Emitted on every phase, including a clean capture (at INFO), so "no
-    loss reported" and "no capture analysed" stay distinguishable. A short
-    capture is the same line at WARNING.
-    """
+    """One line per analyzed capture, clean or not, so "no loss reported" and
+    "no capture analysed" stay distinguishable in the journal."""
     lost = ledger.lost_at
     log_event(
         logger,
@@ -71,7 +67,6 @@ def _verify_capture_integrity(
     locations: Sequence[SegmentLocation],
     frame_ledger: FrameLedger,
 ) -> CaptureIntegrity:
-    """Check lost frames, located sweeps and clipping."""
     sweeps = [loc for loc in locations if loc.kind == KIND_SUMMED_SWEEP]
     stimuli = [loc for loc in locations if loc.kind in STIMULUS_KINDS]
     clipped_segments = tuple(loc.segment_id for loc in stimuli if loc.clipped)
@@ -108,8 +103,7 @@ def _verify_capture_integrity(
             else INTEGRITY_PASS,
         ))
     if not stimuli:
-        # No stimulus segment to inspect is not "nothing was clipped" — it is
-        # the same "nobody looked" a bare False would have been.
+        # No stimulus to inspect is not "nothing was clipped".
         checks.append(IntegrityCheck(
             INTEGRITY_CHECK_CLIPPED_RUN, INTEGRITY_NOT_EVALUATED,
             _INTEGRITY_NO_STIMULUS,
@@ -127,9 +121,6 @@ def _verify_capture_integrity(
         clipped_segments=clipped_segments,
     )
     if integrity.glitched:
-        # The VERIFY twin of ``program_analysis.glitch``, at the same level
-        # and for the same reason: the capture this fired on is about to be
-        # refused, and the journal should say which measurement said so.
         log_event(
             logger,
             "program_analysis.capture_integrity",

@@ -17,10 +17,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-/// Maximum `poll(2)` wait for the accept loop. Socket readiness wakes it
-/// immediately; the timeout only bounds how long shutdown waits. Do not
-/// replace this with a blind sleep: that added ~500 ms to every short-lived
-/// connection in production.
+/// Maximum `poll(2)` wait for the accept loop: it bounds only how long shutdown waits.
+/// A blind sleep in its place added ~500 ms to every short-lived connection.
 const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 /// What one command exchange may cost. Both are the hosting daemon's policy:
@@ -92,8 +90,8 @@ impl UdsCommandServer {
         })
     }
 
-    /// Answer commands until `shutdown` is set, then unlink the socket.
-    /// Intended to be run on a dedicated thread.
+    /// Answer commands until `shutdown` is set, then unlink the socket. Blocks, so give
+    /// it a dedicated thread.
     pub fn serve(&self, shutdown: &AtomicBool, dispatch: impl Fn(&str) -> String) {
         let prefix = self.event_prefix;
         while !shutdown.load(Ordering::Relaxed) {
@@ -115,21 +113,17 @@ impl UdsCommandServer {
         log::info!("event={prefix}.state_server.stopped");
     }
 
-    /// `Break` when a persistent accept failure is what ended the drain, so the
-    /// caller paces the next attempt: an fd- or buffer-exhaustion error
-    /// (EMFILE, ENOBUFS) leaves the connection pending, so poll reports ready
-    /// again immediately and an unpaced loop would spin at CPU rate emitting
-    /// one log line per iteration.
+    /// `Break` when a persistent accept failure ended the drain: EMFILE or ENOBUFS
+    /// leaves the connection pending and poll ready, so the caller must back off or it
+    /// spins at CPU rate with one log line per iteration.
     fn drain_ready_connections(
         &self,
         shutdown: &AtomicBool,
         dispatch: &impl Fn(&str) -> String,
     ) -> ControlFlow<()> {
         let prefix = self.event_prefix;
-        // Re-check shutdown between clients. A continuously replenished local
-        // accept queue must not trap the audio daemon here until systemd's
-        // SIGKILL deadline; one in-flight client remains bounded by the read
-        // deadline.
+        // Re-check shutdown between clients: a replenished accept queue must not hold
+        // the daemon here until systemd's SIGKILL deadline.
         while !shutdown.load(Ordering::Relaxed) {
             match self.listener.accept() {
                 Ok((stream, _)) => {
@@ -150,8 +144,6 @@ impl UdsCommandServer {
     }
 }
 
-/// Pace the accept loop after a failure that leaves the listener readable, so
-/// a persistent error cannot become a hot loop.
 fn back_off() {
     std::thread::sleep(ACCEPT_POLL_INTERVAL);
 }
@@ -204,10 +196,9 @@ fn wait_for_listener(listener: &UnixListener, timeout: Duration) -> io::Result<b
     }
 }
 
-/// Read one newline-delimited command under both a byte cap and a total
-/// monotonic deadline. Re-applying the *remaining* timeout before each read is
-/// load-bearing: a client that trickles one byte per socket timeout cannot keep
-/// the single state-server thread occupied indefinitely.
+/// Read one newline-delimited command under both a byte cap and a total monotonic
+/// deadline. The *remaining* timeout is re-applied before each read, so a client that
+/// trickles one byte per socket timeout cannot hold the single state-server thread.
 fn read_bounded_command(
     stream: &mut UnixStream,
     timeout: Duration,
@@ -347,8 +338,6 @@ mod tests {
             .drain_ready_connections(&shutdown, &echo)
             .is_continue());
 
-        // The pending connection remains untouched: shutdown won over draining
-        // the ready backlog, so the outer serve loop can exit promptly.
         assert!(server.listener.accept().is_ok());
         let _ = std::fs::remove_file(path);
     }
@@ -390,8 +379,6 @@ mod tests {
             .expect("invalid UTF-8 must return JSON");
         assert_eq!(invalid_utf8["code"].as_str(), Some("command_not_utf8"));
 
-        // A client that disappears before sending a command is normal local
-        // IPC churn, not a daemon fault that should emit handle_failed spam.
         let (abandoned, server_stream) = UnixStream::pair().expect("socket pair");
         drop(abandoned);
         LIMITS

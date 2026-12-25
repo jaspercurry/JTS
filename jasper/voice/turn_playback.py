@@ -19,8 +19,7 @@ from .session import AudioOutChunk, Interruptible, LiveTurn
 
 logger = logging.getLogger(__name__)
 
-#: `_end_turn` reason for a turn the pre-response cap below released: the
-#: model was asked a question, kept making progress, and never answered.
+#: End reason of a turn that the pre-response cap below released.
 PRE_RESPONSE_CAPPED_REASON = "pre_response_capped"
 
 
@@ -62,9 +61,8 @@ async def _flush_for_interrupt(turn: LiveTurn, tts: TtsPlayout) -> bool:
     if dropped:
         log_event(logger, "barge.dropped_pending_audio", chunks=dropped)
     if not isinstance(turn, Interruptible):
-        # Gate is the `Interruptible` seam, not `continuous_input` directly
-        # — their exclusivity per catalog provider is pinned by
-        # tests/test_voice_barge_in_contract.py. See ADR-0294.
+        # `Interruptible`, not `continuous_input`: they are exclusive per
+        # catalog provider (tests/test_voice_barge_in_contract.py). See ADR-0294.
         return confirmed
     await turn.cancel_response("barge_in")
     if confirmed and ack is not None:
@@ -194,39 +192,20 @@ async def idle_watchdog(
     timeout: float,
     response_stall_timeout: float,
 ) -> str | None:
-    """Close the turn based on explicit server-side signals where
-    possible, falling back to a timer when the server stays silent.
-    Returns the `_end_turn` reason when this watchdog is the one that
-    chose the ending, else None for the ordinary "ended".
+    """Close the turn on the server's own signals, with a timer as fallback.
+    Returns the end reason when this watchdog chose the ending, else None.
 
-    Three cases:
-      * `turn.server_turn_complete()` is True → server says "model is
-        done speaking". Canonical clean close; the loop below holds the
-        turn open while playout is still moving.
-      * No chunks received yet → model hasn't started speaking; wait
-        the full `timeout` for the turn to make any PROGRESS at all. The
-        activity anchor advances on content and tool events only, so
-        this measures a stalled turn, not a slow generation (Live API
-        can take 3-5 s to first audio, sometimes longer). Capped at
-        `response_stall_timeout` measured from `end_input()`, so a
-        server that keeps working without ever producing audio still
-        releases the duck.
-      * Chunks arriving but turn_complete hasn't fired → mid-response
-        chunk gaps can be > 1.5 s during normal speech pauses, so a
-        short timer here would race with real output. A separate,
-        generous last-resort cap handles the wedged-provider case:
-        if no new output chunk arrives for `response_stall_timeout`
-        seconds and the server never sends turn_complete, end the turn
-        through the normal teardown path.
-
-    Coordinates with ``play_responses``: the consumer awaits
-    ``tts.wait_drained()`` after its final write, while this watchdog
-    polls ``expected_drain_at()`` cooperatively. Both consult the same
-    drain anchor, so whichever observes "drained" first completes its
-    background task and lets WakeLoop schedule ``_end_turn``. The
-    session-frame done-task check remains as a backup for always-on mic
-    frames. End-of-turn drain timing is logged by ``_end_turn`` itself
-    so observability is symmetric across whichever side wins the race."""
+      * `turn.server_turn_complete()`: a clean close, held open while playout
+        is still moving.
+      * No chunk received yet: wait the full `timeout` for any PROGRESS. The
+        activity anchor advances on content and tool events, so this measures
+        a stalled turn, not a slow generation (a Live API can take 3-5 s to
+        first audio, sometimes longer). Capped at `response_stall_timeout`
+        from `end_input()`, so a server that works without ever producing
+        audio still releases the duck.
+      * Chunks but no turn_complete: gaps > 1.5 s are normal speech pauses, so
+        only `response_stall_timeout` without a new chunk ends the turn.
+    """
     playout_pending: int | None = None
     progressed_at = time.monotonic()
     while True:
@@ -238,11 +217,10 @@ async def idle_watchdog(
         idle_for = now - turn.last_activity_at()
         if turn.server_turn_complete():
             # Defer while the inter-task buffer is still MOVING, never on
-            # depth alone. The progress signal is this turn's own pending
-            # count, which falls exactly when the consumer dequeues;
-            # `expected_drain_at` is shared TtsPlayout state a cue or a
-            # flush can advance, so reading it as progress would mask a
-            # wedged consumer. See ADR-0254.
+            # depth alone. This turn's own pending count falls exactly when
+            # the consumer dequeues; `expected_drain_at` is shared state that a
+            # cue or a flush can advance, which would mask a wedged consumer.
+            # See ADR-0254.
             pending = turn.audio_chunks_pending()
             if pending != playout_pending:
                 playout_pending = pending
@@ -274,13 +252,10 @@ async def idle_watchdog(
             and (end_input_at := turn.end_input_at()) > 0
             and now - end_input_at > response_stall_timeout
         ):
-            # The anchor above advances on tool calls and transcript
-            # deltas, so a model that keeps working without ever
-            # producing audio — the recorded no-audio-after-a-tool-call
-            # shape (issue #4534) — can hold the duck open indefinitely.
-            # Same last-resort ceiling the mid-response branch applies,
-            # measured from end-of-input so the user's own utterance
-            # cannot consume the model's budget.
+            # The activity anchor advances on tool calls and transcript deltas,
+            # so a model that works without ever producing audio (issue #4534)
+            # would hold the duck open. Measured from end-of-input, so the
+            # user's own utterance cannot consume the model's budget.
             # Removal condition: drop this branch when /state shows zero
             # voice.turns_pre_response_capped over 30 days.
             log_event(

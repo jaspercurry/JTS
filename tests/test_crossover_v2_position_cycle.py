@@ -8,17 +8,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
-from jasper.active_speaker.crossover_v2.evidence_packet.positions import banked_takes
+from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
+from jasper.active_speaker.crossover_v2.evidence_packet import build_crossover_evidence_packet
 from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL
-from jasper.active_speaker.crossover_v2.position_cycle import (
-    POSITION_EVIDENCE_KIND,
-    read_lateral_take,
-    select_pose_curve_pair,
-)
+from jasper.active_speaker.crossover_v2.position_cycle import select_pose_curve_pair
 from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER
 from jasper.active_speaker.crossover_v2.spatial import (
     MARK_DISTANCE_M,
@@ -83,27 +79,25 @@ def _bank(root: Path, records, *, capture: str = "capture-1") -> Path:
     return root
 
 
-@pytest.mark.parametrize("extra, expected", [
-    ({"notes.json": json.dumps({"phase": PHASE_LATERAL})}, [("lateral_01_a01", "cand-a", 20)]),
-    ({"lateral_03_a01.json": "{ truncated"}, [("lateral_01_a01", "cand-a", 20)]),
-    ({"cloud_02_a01.json": json.dumps({"kind": POSITION_EVIDENCE_KIND, "phase": "cloud_measure",
-                                       "take_id": "cloud_02_a01"})}, [("lateral_01_a01", "cand-a", 20)]),
-    ({}, [("lateral_01_a01", "cand-a", 20)]),
-], ids=["foreign_json", "corrupt_sidecar", "cloud_position", "carried_fields"])
-def test_the_lateral_accept_rule_keeps_only_real_takes_and_their_fields(tmp_path, extra, expected):
-    """``read_lateral_take`` refuses what is not a lateral take; ``banked_takes``
-    drops those and keeps every good take beside them."""
+@pytest.mark.parametrize("extra", [
+    {},
+    {"notes.json": json.dumps({"phase": PHASE_LATERAL})},
+    {"lateral_03_a01.json": "{ truncated"},
+    {"cloud_02_a01.json": json.dumps({"kind": POSITION_EVIDENCE_KIND, "phase": "cloud_measure", "vertical_deg": 0,
+                                      "pose_kind": "bearing", "position_deg": 7, "take_id": "cloud_02_a01"})},
+], ids=["carried_fields", "foreign_json", "corrupt_sidecar", "cloud_position"])
+def test_the_packet_keeps_only_real_lateral_takes_and_their_fields(tmp_path, extra):
+    """One file the packet cannot use costs none of the takes beside it."""
     _bank(tmp_path, [_record(1, 7, vertical_deg=20, candidate_id="cand-a")])
-    positions = tmp_path / "bundle" / "sess-1" / _BANKED_ARTIFACTS / "capture-1" / "positions"
+    session = tmp_path / "bundle" / "sess-1"
+    (session / "info.json").write_text(json.dumps({"session_id": "sess-1"}))
     for name, text in extra.items():
-        (positions / name).write_text(text)
-    rows = [SimpleNamespace(path=path.relative_to(positions.parents[2]).as_posix(), phase=PHASE_LATERAL)
-            for path in sorted(positions.iterdir())]
+        (session / _BANKED_ARTIFACTS / "capture-1" / "positions" / name).write_text(text)
 
-    takes = banked_takes(tmp_path / "bundle" / "sess-1", rows, PHASE_LATERAL, read_lateral_take)
+    take, = build_crossover_evidence_packet(session)["lateral_poses"]["takes"]
 
-    assert [(t["take_id"], t["candidate_id"], t["vertical_deg"]) for t in takes] == expected
-    assert all(isinstance(t["position_deg"], int) for t in takes)
+    assert (take["take_id"], take["candidate_id"], take["position_deg"], take["vertical_deg"]) == (
+        "lateral_01_a01", "cand-a", 7, 20)
 
 
 def test_the_evidence_packet_finds_a_record_the_REAL_store_wrote(tmp_path):
@@ -113,9 +107,6 @@ def test_the_evidence_packet_finds_a_record_the_REAL_store_wrote(tmp_path):
     from jasper.active_speaker.bundles import open_bundle
     from jasper.active_speaker.commissioning_evidence_store import (
         CommissioningEvidenceStore,
-    )
-    from jasper.active_speaker.crossover_v2.evidence_packet import (
-        build_crossover_evidence_packet,
     )
     from tests.active_speaker_fixtures import mono_output_topology
 

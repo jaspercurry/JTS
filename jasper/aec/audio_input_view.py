@@ -2,12 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""User-facing microphone settings view model.
-
-This module is the translation boundary between the read-only ``/aec``
-status payload and the ``/assistant/wake/`` page's microphone and echo
-cards. It is side-effect-free so policy stays out of browser JavaScript.
-"""
+"""The ``/assistant/wake/`` page's microphone and echo cards, built from the
+read-only ``/aec`` status payload, so policy stays out of browser JavaScript."""
 from __future__ import annotations
 
 from typing import Any, Mapping
@@ -20,7 +16,6 @@ from jasper.platform.json_fields import as_mapping as _mapping
 
 
 def build_microphone_settings_view(status: Mapping[str, Any]) -> dict[str, Any]:
-    """Build the backend-owned view contract for the microphone UI."""
 
     mic = _mapping(status.get("microphone"))
     profile = _mapping(status.get("audio_profile"))
@@ -95,9 +90,8 @@ def _echo_view(
     active = str(profile.get("active") or "")
     state = str(profile.get("state") or "unknown")
     reason = str(profile.get("reason") or "")
-    # The page renders its commission button on the same chip-AEC capability
-    # fact, so drop the SSH remedy the button replaces only where that button
-    # will be there to replace it. Doctor keeps the instruction either way.
+    # The page renders its commission button on the same chip-AEC capability fact,
+    # so drop the SSH remedy only where that button replaces it.
     action = (
         ""
         if profile.get("commission_recommended") and mic_view.get("chip_aec_capable")

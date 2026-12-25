@@ -61,7 +61,7 @@ MUSIC_SOURCE_SPECS: tuple[MusicSourceSpec, ...] = (
         fanin_label="bluealsa",
         renderer_active_key="btactive",
         wizard_key="bluetooth",
-        volume_mode=VolumeMode.PUSH,
+        volume_mode=VolumeMode.CAMILLA_MASTER,
         display_name="Bluetooth",
     ),
     MusicSourceSpec(

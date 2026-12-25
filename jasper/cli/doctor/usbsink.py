@@ -4,30 +4,18 @@
 
 """jasper-doctor checks — usbsink domain.
 
-Originally re-homed verbatim from the monolithic ``jasper/cli/doctor.py``;
-reworked for the composite-gadget model. The gadget is now
-``jasper-usbgadget.service`` — a single ConfigFS owner that
-composes up to two functions onto one UDC: ``ncm.usb0`` (the USB
-management network) and ``uac2.usb0`` (the wizard-toggled USB Audio Input,
-whose readiness marker is ``jasper-usbsink.service``). The old invariant
-"libcomposite loaded <=> usbsink active" no longer holds — libcomposite can be
-loaded for the network function alone with USB audio fully off. The checks below
-compare observed gadget/function state against the *composed intent*
-(network kill-switch + canonical audio authorization), mirroring the truth table
-``jasper-usbgadget-up``/``jasper-usbgadget-wanted`` compute. Derived lifecycle
-readiness is reported, never composed on (ADR-0191).
-``check_usbsink_low_latency_contract`` reads the actual fan-in direct-capture
-lane; the oneshot marker is lifecycle/readiness state, not data-plane liveness
-or latency evidence."""
+``jasper-usbgadget.service`` composes up to two functions onto one UDC:
+``ncm.usb0`` (the USB management network) and ``uac2.usb0`` (USB Audio Input,
+whose readiness marker is ``jasper-usbsink.service``).
+:func:`check_usbgadget_composition` alone judges whether what is composed is
+what the household asked for; every other row here ``needs=`` it and reports
+only what it adds."""
 from __future__ import annotations
 
-import json
-import math
 import os
 from pathlib import Path
 import re
 import subprocess
-import time
 from collections.abc import Mapping
 from typing import Any, NamedTuple
 
@@ -45,6 +33,9 @@ from jasper.output.classify import current_usb_data_role
 from jasper.platform.status_socket import FANIN_STATUS_SOCKET
 from jasper.local_sources.source_intent import source_intent_enabled
 from jasper.platform.service_units import USBGADGET_SERVICE
+from jasper.platform.source_intent_units import (
+    RECONCILE_UNIT as SOURCE_INTENT_RECONCILE_UNIT,
+)
 from jasper.output.usbgadget import (
     DEFAULT_UDC_CLASS_DIR,
     GADGET_CONFIGFS_PATH,
@@ -55,17 +46,13 @@ from jasper.output.usbgadget import (
 )
 from jasper.usbsink.live_route import route_live_state_issues
 from jasper.usbsink.usb_mic import (
-    RELAY_STATUS_FRESH_SECONDS,
     RELAY_STATUS_PATH,
     USB_MIC_BCD_DEVICE,
     USB_MIC_LATENCY_WARN_MS,
-    USB_MIC_RELAY_SCHEMA_VERSION,
-    USB_MIC_SOURCE_AGE_BASIS,
-    USB_MIC_SOURCE_AGE_SCOPE,
     USB_NO_MIC_BCD_DEVICE,
     USBMIC_UNIT,
     read_intent as read_usb_mic_intent,
-    relay_audio_issue,
+    read_relay_report,
 )
 
 from ._evidence import evidence
@@ -81,22 +68,7 @@ REASON_DATA_ROLE_REBOOT_REQUIRED = "data_role_reboot_required"
 REASON_DATA_ROLE_HOST_ONLY = "data_role_host_only"
 REASON_DATA_ROLE_GADGET_UNAVAILABLE = "data_role_gadget_unavailable"
 
-REASON_STATE_HARDWARE_MISMATCH = "state_hardware_mismatch"
-REASON_STATE_HARDWARE_UNAVAILABLE = "state_hardware_unavailable"
-REASON_STATE_PARKED_STILL_ACTIVE = "state_parked_still_active"
-REASON_STATE_PARKED = "state_parked"
-REASON_STATE_SPLIT_BRAIN = "state_split_brain"
-REASON_STATE_RAM_DRIFT = "state_ram_drift"
-REASON_STATE_DISABLED = "state_disabled"
-REASON_STATE_HOST_CONNECTED = "state_host_connected"
-REASON_STATE_HOST_DISCONNECTED = "state_host_disconnected"
-REASON_STATE_MARKER_ACTIVE_NO_FUNCTION = "state_marker_active_no_function"
-
-# The readiness marker is not active, so the card, its device name and the
-# composed modules have nothing to observe — one code behind
-# `_skip_when_usbsink_inactive` for all three.
-REASON_USBSINK_SERVICE_INACTIVE = "usbsink_service_inactive"
-
+REASON_AUDIO_NOT_COMPOSED = "audio_not_composed"
 REASON_CARD_MISSING = "card_missing"
 
 REASON_HOST_STREAM_NO_CONTROL = "host_stream_no_control"
@@ -121,11 +93,8 @@ REASON_MIC_EXPORT_DESCRIPTOR_STALE = "mic_export_descriptor_stale"
 REASON_MIC_EXPORT_UNIT_INACTIVE = "mic_export_unit_inactive"
 REASON_MIC_EXPORT_RELAY_STALE = "mic_export_relay_stale"
 REASON_MIC_EXPORT_AUDIO_UNHEALTHY = "mic_export_audio_unhealthy"
-REASON_MIC_EXPORT_METRIC_CONTRACT_UNSUPPORTED = "mic_export_metric_contract_unsupported"
-REASON_MIC_EXPORT_LATENCY_UNAVAILABLE = "mic_export_latency_unavailable"
 REASON_MIC_EXPORT_LATENCY_HIGH = "mic_export_latency_high"
 
-REASON_COMBO_UNIT_FAILED = "combo_unit_failed"
 REASON_COMBO_NOT_APPLICABLE = "combo_not_applicable"
 REASON_COMBO_UNARMED = "combo_unarmed"
 REASON_COMBO_STALE_ARM = "combo_stale_arm"
@@ -138,19 +107,25 @@ REASON_NAME_OVERRIDE_UNREADABLE = "name_override_unreadable"
 REASON_NAME_PATCHED = "name_patched"
 REASON_NAME_STALE = "name_stale"
 
-REASON_ACTIVE_MODULES_UNLOADED = "active_modules_unloaded"
 
 REASON_COMPOSITION_STALE_HARDWARE_MISMATCH = "composition_stale_hardware_mismatch"
 REASON_COMPOSITION_NOT_APPLICABLE = "composition_not_applicable"
 REASON_COMPOSITION_AUDIO_DURING_TRANSITION = "composition_audio_during_transition"
 REASON_COMPOSITION_NO_UDC = "composition_no_udc"
-REASON_COMPOSITION_STALE = "composition_stale"
+REASON_COMPOSITION_RAM_DRIFT = "composition_ram_drift"
 REASON_COMPOSITION_ZERO_RAM = "composition_zero_ram"
 REASON_COMPOSITION_MISMATCH = "composition_mismatch"
 REASON_COMPOSITION_RETAINED_PENDING_REBOOT = "composition_retained_pending_reboot"
 
 USBSINK_UNIT = "jasper-usbsink.service"
 USBGADGET_UNIT = USBGADGET_SERVICE
+# PartOf= passes a gadget restart only to an ACTIVE readiness marker. The source
+# coordinator starts or stops the marker, and publishes the permission from
+# which the gadget composes audio.
+RECOMPOSE_COMMAND = (
+    f"sudo systemctl restart {USBGADGET_UNIT}; "
+    f"sudo systemctl start {SOURCE_INTENT_RECONCILE_UNIT}"
+)
 USBSINK_GADGET_PATH = Path(GADGET_CONFIGFS_PATH)
 UAC2_EXPECTED_LOW_LATENCY_ATTRS = UAC2_LOW_LATENCY_EXPECTED_ATTRS
 USB_NAME_PATCH_SCHEMA = "3"
@@ -160,29 +135,6 @@ USB_NAME_PATCH_SCHEMA = "3"
 _UAC2_RATE_NUMID_RE = re.compile(r"numid=(\d+),iface=PCM,name='Capture Rate'")
 _UAC2_CTL_VALUE_RE = re.compile(r"^\s*: values=(\d+)", re.MULTILINE)
 
-
-def _unit_active(unit: str) -> bool:
-    """A unit's ActiveState off the shared evidence cache (ADR-0233 rule 4) —
-    the usbsink unit alone is asked about from four checks in this module, so
-    this costs one ``systemctl show`` per run rather than one per call.
-    Systemctl-unavailable (None) reads as not-active rather than crashing."""
-    return bool(evidence.unit_active(unit))
-
-def _unit_failed(unit: str) -> bool:
-    """True when the unit's ActiveState is ``failed``, off the same cache."""
-    state = evidence.unit_state(unit)
-    return bool(state and state.get("active_state") == "failed")
-
-def _skip_when_usbsink_inactive(label: str) -> CheckResult | None:
-    """The `skipped` row for a check whose evidence only exists while the
-    readiness marker is active, or ``None`` when it is active."""
-    if _unit_active(USBSINK_UNIT):
-        return None
-    return CheckResult(
-        label, "skipped",
-        f"{USBSINK_UNIT} inactive — nothing to observe",
-        reason=REASON_USBSINK_SERVICE_INACTIVE,
-    )
 
 def _lsmod_modules() -> set[str]:
     """Every loaded kernel module name, from one ``lsmod`` per run."""
@@ -334,118 +286,150 @@ def check_usb_data_role() -> CheckResult:
         reason=REASON_DATA_ROLE_GADGET_UNAVAILABLE,
     )
 
-@doctor_check(probe=True)
-def check_usbsink_state() -> CheckResult:
-    """Check the USB readiness marker against observed gadget state.
-
-    When the service is inactive, verify the host-visible *audio* function
-    (uac2.usb0) is also absent. A composed uac2.usb0 with the marker down is
-    a split-brain source state: computers still see JTS as USB audio while
-    /sources can otherwise appear off. The composite gadget itself
-    (jasper-usbgadget.service / ConfigFS dir) legitimately persists for the
-    hardware-permitted management network even when audio is off — that alone is
-    never a drift signal here; check_usbgadget_composition owns the
-    gadget-vs-network-intent story. A leftover libcomposite module with
-    NEITHER function composed is RAM drift (network kill-switched + audio
-    off, but the module never unloaded)."""
-    active = _unit_active(USBSINK_UNIT)
-    uac2_present = _uac2_present()
-    libcomp = _module_loaded("libcomposite")
+@doctor_check()
+def check_usbgadget_composition() -> CheckResult:
+    """The composed gadget and its readiness marker must match the *intent*:
+    the network kill-switch, and USB Audio Input's saved choice with the role
+    gate applied. ``deploy/usbsink/jasper-usbgadget-compose.sh`` holds the truth
+    table this recomputes. A missing UDC is a skip: :func:`check_usb_data_role`
+    owns that gap."""
+    label = "usbgadget composition"
     usb_role = _usb_data_role()
-    if not usb_role.gadget_available:
-        if active or uac2_present:
+    ncm_present = _ncm_present()
+    uac2_present = _uac2_present()
+    # None when systemctl gave no answer; then the marker is not judged.
+    marker_active = evidence.unit_active(USBSINK_UNIT)
+    if not usb_role.management_transport_available:
+        if _gadget_dir_present() or marker_active:
             return CheckResult(
-                "usbsink state",
+                label,
                 "fail",
-                "USB gadget hardware is unavailable but USB Audio Input is "
-                f"still active/advertised (active={active}, uac2={uac2_present}).",
-                reason=REASON_STATE_HARDWARE_MISMATCH,
+                "gadget is composed while the resolved USB hardware role is "
+                f"unavailable ({usb_role.reason}); stop {USBGADGET_UNIT} and "
+                "reboot if a role change is pending.",
+                reason=REASON_COMPOSITION_STALE_HARDWARE_MISMATCH,
             )
         return CheckResult(
-            "usbsink state",
+            label,
             "skipped",
-            f"USB Audio Input unavailable as resolved ({usb_role.reason})",
-            reason=REASON_STATE_HARDWARE_UNAVAILABLE,
+            f"nothing composed; USB gadget unavailable ({usb_role.reason})",
+            reason=REASON_COMPOSITION_NOT_APPLICABLE,
         )
-
-    if evidence.parked_bonded_follower():
-        if active or uac2_present:
-            details: list[str] = []
-            if active:
-                details.append(f"{USBSINK_UNIT}=active")
-            if uac2_present:
-                details.append("uac2.usb0 function present")
-            return CheckResult(
-                "usbsink state",
-                "fail",
-                "parked (bonded follower) but USB Audio Input is still "
-                f"running/advertised ({', '.join(details)}). Run "
-                "jasper-grouping-reconcile or unpair/re-pair so the "
-                "local-source park plan recomposes the gadget without "
-                "uac2.usb0.",
-                reason=REASON_STATE_PARKED_STILL_ACTIVE,
-            )
+    if not usb_role.gadget_available and (uac2_present or marker_active):
         return CheckResult(
-            "usbsink state",
-            "ok",
-            "parked (bonded follower) — readiness marker and uac2.usb0 function down"
-            + (" (gadget may still carry ncm.usb0 for the management network)"
-               if _gadget_dir_present() else ""),
-            reason=REASON_STATE_PARKED,
-        )
-
-    if not active:
-        if uac2_present:
-            return CheckResult(
-                "usbsink state",
-                "fail",
-                "readiness marker inactive but USB Audio Input is still advertised "
-                "(uac2.usb0 function present in the composite gadget). "
-                "Toggle USB Audio Input off in /sources/ or run "
-                "`sudo systemctl restart jasper-usbgadget.service` so "
-                "hosts stop seeing the audio device.",
-                reason=REASON_STATE_SPLIT_BRAIN,
-            )
-        if libcomp and not _gadget_dir_present():
-            return CheckResult(
-                "usbsink state", "warn",
-                "service inactive, uac2.usb0 absent, but libcomposite still "
-                "loaded with no gadget directory — RAM drift from a failed "
-                "stop. Reboot or `sudo rmmod u_audio libcomposite` to "
-                "recover.",
-                reason=REASON_STATE_RAM_DRIFT,
-            )
-        return CheckResult(
-            "usbsink state", "ok",
-            "USB Audio Input disabled (uac2.usb0 not composed; the "
-            "composite gadget/libcomposite may still be resident for the "
-            "hardware-conditional USB management network — see "
-            "check_usbgadget_composition)",
-            reason=REASON_STATE_DISABLED,
-        )
-
-    if not uac2_present:
-        return CheckResult(
-            "usbsink state",
+            label,
             "fail",
-            "readiness marker active but uac2.usb0 is absent — restart "
-            f"{USBGADGET_UNIT} so the marker re-runs its bounded card gate.",
-            reason=REASON_STATE_MARKER_ACTIVE_NO_FUNCTION,
+            "USB audio remains composed during a management-only role "
+            f"transition ({usb_role.reason}). Run: {RECOMPOSE_COMMAND}",
+            reason=REASON_COMPOSITION_AUDIO_DURING_TRANSITION,
         )
-    connected = udc_host_connected(
-        os.environ.get("JASPER_UDC_CLASS_DIR", DEFAULT_UDC_CLASS_DIR),
+    udc_dir = Path(os.environ.get("JASPER_UDC_CLASS_DIR", DEFAULT_UDC_CLASS_DIR))
+    try:
+        has_udc = udc_dir.is_dir() and any(udc_dir.iterdir())
+    except OSError:
+        has_udc = False
+    if not has_udc:
+        return CheckResult(
+            label, "skipped",
+            "no UDC present (fresh install pre-reboot, or non-gadget-"
+            "capable hardware) — see check_usb_data_role",
+            reason=REASON_COMPOSITION_NO_UDC,
+        )
+
+    want_network = network_wanted()
+    audio = (
+        _audio_wanted() if usb_role.gadget_available
+        else _AudioIntent(False, usb_role.reason)
     )
+    if audio.reason == REASON_SOURCE_INTENT_INVALID:
+        return CheckResult(
+            label,
+            "fail",
+            "USB Audio Input source intent is invalid or unreadable: "
+            + audio.detail,
+            reason=REASON_SOURCE_INTENT_INVALID,
+        )
+    intent = f"network={want_network} audio={audio.wanted} ({audio.reason})"
+    observed = (
+        f"ncm.usb0={ncm_present} uac2.usb0={uac2_present} "
+        f"marker_active={marker_active}"
+    )
+    if uac2_present:
+        # Consumer state is DISCLOSED here, never a gate (ADR-0191). A composed
+        # endpoint with no fan-in DIRECT lane plays into a void, which the
+        # household can see and reason about; withdrawing the endpoint instead
+        # is the invisible failure. Informational only: an idle box legitimately
+        # reads consumed=False, so this must never become a warn.
+        observed += (
+            f" consumed={fanin_usbsink_lane_is_direct(evidence.fanin_status().payload)}"
+        )
+
+    mismatches: list[str] = []
+    if want_network != ncm_present:
+        mismatches.append(
+            "network wanted but ncm.usb0 missing" if want_network
+            else "network not wanted but ncm.usb0 present"
+        )
+    if audio.wanted != uac2_present:
+        mismatches.append(
+            "audio wanted but uac2.usb0 missing" if audio.wanted
+            else "audio not wanted but computers still see uac2.usb0"
+        )
+    if marker_active is not None and marker_active != uac2_present:
+        mismatches.append(
+            f"{USBSINK_UNIT} active with no uac2.usb0" if marker_active
+            else f"uac2.usb0 composed but {USBSINK_UNIT} did not pass its card gate"
+        )
+    nothing_wanted = not want_network and not audio.wanted
+    if nothing_wanted and not mismatches and _gadget_dir_present():
+        mismatches.append("gadget directory present but no function is wanted")
+    if mismatches:
+        return CheckResult(
+            label, "fail",
+            f"{'; '.join(mismatches)} ({intent}; observed {observed}). "
+            f"Run: {RECOMPOSE_COMMAND}",
+            reason=REASON_COMPOSITION_MISMATCH,
+        )
+    if nothing_wanted and _module_loaded("libcomposite"):
+        return CheckResult(
+            label, "warn",
+            f"nothing wanted and nothing composed ({intent}), but libcomposite is "
+            "still loaded after a failed stop. Reboot, or run: sudo rmmod u_audio "
+            "libcomposite",
+            reason=REASON_COMPOSITION_RAM_DRIFT,
+        )
+    if nothing_wanted:
+        return CheckResult(
+            label, "ok",
+            f"nothing composed, nothing wanted ({intent}) — zero-RAM "
+            "contract intact",
+            reason=REASON_COMPOSITION_ZERO_RAM,
+        )
+    detail = f"composition matches intent ({intent}; observed {observed})"
+    if usb_role.reboot_required:
+        return CheckResult(
+            label, "ok",
+            detail + "; NCM retained only until the pending host-role reboot",
+            reason=REASON_COMPOSITION_RETAINED_PENDING_REBOOT,
+        )
+    return CheckResult(label, "ok", detail)
+
+
+def _skip_when_not_composed(label: str) -> CheckResult | None:
+    """The `skipped` row for a check whose evidence only exists while the USB
+    audio function is composed, or ``None`` when it is."""
+    if _uac2_present():
+        return None
     return CheckResult(
-        "usbsink state", "ok",
-        "readiness marker active; uac2.usb0 composed; "
-        f"host_connected={connected} (activity/level owned by fan-in STATUS)",
-        reason=REASON_STATE_HOST_CONNECTED if connected else REASON_STATE_HOST_DISCONNECTED,
+        label, "skipped", "USB Audio Input is not composed — nothing to observe",
+        reason=REASON_AUDIO_NOT_COMPOSED,
     )
 
-def _usbsink_host_stream_finding() -> tuple[str, str]:
-    """Disclose whether the HOST has actually started the USB audio stream,
-    once the gadget card is confirmed present (the caller,
-    :func:`check_usbsink_card`, already established that).
+
+@doctor_check(probe=True, needs=("check_usbgadget_composition",))
+def check_usbsink_state() -> CheckResult:
+    """The gadget's ALSA card, the USB host, and whether the HOST has started
+    the audio stream.
 
     Descriptor composed, card present, marker active, lane armed — none of
     that can see the one state #3194 produced: the host enumerates and its
@@ -459,57 +443,46 @@ def _usbsink_host_stream_finding() -> tuple[str, str]:
     idle host also reads 0, so the Pi cannot tell "host idle" from "host
     playing into a wedged data path" — the honest disclosure is the number
     plus the recovery, never a verdict, which is why this never fails."""
+    label = "usbsink state"
+    if (skip := _skip_when_not_composed(label)) is not None:
+        return skip
+    if not Path(UAC2_CARD_PATH).is_dir():
+        return CheckResult(
+            label, "fail",
+            f"uac2.usb0 is composed but {UAC2_CARD_PATH} is missing — "
+            f"{USBGADGET_UNIT} did not bind it. Check "
+            f"`systemctl status {USBGADGET_UNIT}` for the failure mode.",
+            reason=REASON_CARD_MISSING,
+        )
+    connected = udc_host_connected(
+        os.environ.get("JASPER_UDC_CLASS_DIR", DEFAULT_UDC_CLASS_DIR),
+    )
     rate = _uac2_capture_rate()
     if rate is None:
-        return (
+        stream, reason = (
             "host stream state not observable (kernel does not expose the "
             f"u_audio 'Capture Rate' control on {UAC2_CARD_NAME})",
             REASON_HOST_STREAM_NO_CONTROL,
         )
-    if rate > 0:
-        return f"host stream running (capture_rate={rate})", REASON_HOST_STREAM_ACTIVE
-    return (
-        "host is not streaming (capture_rate=0). Normal while the host is "
-        "idle. If the host IS playing, the ISO data path never started: "
-        f"`systemctl restart {USBGADGET_UNIT}`, then restart jasper-fanin and "
-        f"{USBMIC_UNIT} to drop their stale card handles (#3194).",
-        REASON_HOST_STREAM_IDLE,
-    )
-
-
-@doctor_check(probe=True)
-def check_usbsink_card() -> CheckResult:
-    """When jasper-usbsink is enabled, the UAC2Gadget ALSA card MUST
-    be present — otherwise jasper-usbgadget.service either didn't run
-    or failed to compose/bind the uac2.usb0 function to the UDC.
-
-    Once present, also folds in whether the HOST has actually started the
-    stream (:func:`_usbsink_host_stream_finding`) — a fact only meaningful
-    once the card itself is confirmed there. The card is checked before the
-    readiness-marker gate: a composed, bound uac2.usb0 can keep host-streaming
-    or sit wedged (#3194) even with the marker down, and that is exactly the
-    state this disclosure exists to surface."""
-    if Path(UAC2_CARD_PATH).is_dir():
-        stream_detail, stream_reason = _usbsink_host_stream_finding()
-        return CheckResult(
-            "usbsink card", "ok",
-            f"UAC2Gadget card present (host will see the speaker as USB audio); "
-            f"{stream_detail}",
-            reason=stream_reason,
+    elif rate > 0:
+        stream, reason = (
+            f"host stream running (capture_rate={rate})", REASON_HOST_STREAM_ACTIVE,
         )
-    inactive = _skip_when_usbsink_inactive("usbsink card")
-    if inactive is not None:
-        return inactive
+    else:
+        stream, reason = (
+            "host is not streaming (capture_rate=0). Normal while the host is "
+            "idle. If the host IS playing, the ISO data path never started: "
+            f"`systemctl restart {USBGADGET_UNIT}`, then restart jasper-fanin and "
+            f"{USBMIC_UNIT} to drop their stale card handles (#3194).",
+            REASON_HOST_STREAM_IDLE,
+        )
     return CheckResult(
-        "usbsink card", "fail",
-        "service active but /proc/asound/UAC2Gadget missing — "
-        f"{USBGADGET_UNIT} didn't compose/bind uac2.usb0. Check "
-        f"`systemctl status {USBGADGET_UNIT}` for the failure mode.",
-        reason=REASON_CARD_MISSING,
+        label, "ok", f"card present; host_connected={connected}; {stream}",
+        reason=reason,
     )
 
 
-@doctor_check()
+@doctor_check(needs=("check_usbgadget_composition",))
 def check_usbsink_low_latency_contract() -> CheckResult:
     """When the route claims low latency, verify the live USB data plane."""
 
@@ -535,13 +508,6 @@ def check_usbsink_low_latency_contract() -> CheckResult:
 
     audio = _audio_wanted()
     if not audio.wanted:
-        if audio.reason == REASON_SOURCE_INTENT_INVALID:
-            return CheckResult(
-                "usbsink low-latency contract",
-                "fail",
-                f"USB source intent is invalid: {audio.detail}",
-                reason=REASON_SOURCE_INTENT_INVALID,
-            )
         return CheckResult(
             "usbsink low-latency contract",
             "skipped",
@@ -616,7 +582,7 @@ def check_usbsink_low_latency_contract() -> CheckResult:
     return CheckResult("usbsink low-latency contract", "ok", detail)
 
 
-@doctor_check()
+@doctor_check(needs=("check_usbgadget_composition",))
 def check_usb_mic_export() -> CheckResult:
     """Cross-check USB-microphone intent, descriptor, relay, and privacy."""
 
@@ -703,101 +669,51 @@ def check_usb_mic_export() -> CheckResult:
             f"restart {USBGADGET_UNIT}",
             reason=REASON_MIC_EXPORT_DESCRIPTOR_STALE,
         )
-    if not _unit_active(USBMIC_UNIT):
+    if not evidence.unit_active(USBMIC_UNIT):
         return CheckResult(
             "USB microphone export",
             "fail",
             f"host microphone is advertised but {USBMIC_UNIT} is inactive",
             reason=REASON_MIC_EXPORT_UNIT_INACTIVE,
         )
-    try:
-        relay_payload = json.loads(
-            Path(RELAY_STATUS_PATH).read_text(encoding="utf-8")
-        )
-        relay = relay_payload if isinstance(relay_payload, dict) else {}
-        age = time.time() - float(relay.get("updated_epoch_sec", 0))
-    except (OSError, ValueError, TypeError, json.JSONDecodeError):
-        relay = {}
-        age = float("inf")
-    if age > RELAY_STATUS_FRESH_SECONDS:
+    fresh, relay = read_relay_report(RELAY_STATUS_PATH)
+    if not fresh:
         return CheckResult(
             "USB microphone export",
             "warn",
             f"{USBMIC_UNIT} is active but relay status is missing or stale",
             reason=REASON_MIC_EXPORT_RELAY_STALE,
         )
-    audio_issue = relay_audio_issue(relay)
-    if audio_issue:
+    host_streaming = relay["host_streaming"]
+    if relay["relay_audio_issue"]:
         return CheckResult(
             "USB microphone export",
             "warn",
-            f"advertised but audio progress is unhealthy: {audio_issue} "
-            f"host_streaming={bool(relay.get('host_streaming'))}, "
-            f"queue_drops={relay.get('periods_dropped', 0)}, "
-            f"drop_rate={relay.get('drop_rate_periods_per_sec', 0)} periods/s",
+            f"advertised but audio progress is unhealthy: {relay['relay_audio_issue']} "
+            f"host_streaming={host_streaming}, "
+            f"queue_drops={relay['periods_dropped']}, "
+            f"drop_rate={relay['drop_rate_periods_per_sec']} periods/s",
             reason=REASON_MIC_EXPORT_AUDIO_UNHEALTHY,
         )
-    host_streaming = bool(relay.get("host_streaming"))
-    source_age_p95 = relay.get("source_age_ms_p95")
-    try:
-        source_age_p95_ms = (
-            float(source_age_p95) if source_age_p95 is not None else None
-        )
-    except (TypeError, ValueError):
-        source_age_p95_ms = None
-    if source_age_p95_ms is not None and (
-        not math.isfinite(source_age_p95_ms) or source_age_p95_ms < 0
-    ):
-        source_age_p95_ms = None
-    metric_contract_ok = bool(
-        relay.get("schema_version") == USB_MIC_RELAY_SCHEMA_VERSION
-        and relay.get("source_age_basis") == USB_MIC_SOURCE_AGE_BASIS
-        and relay.get("source_age_scope") == USB_MIC_SOURCE_AGE_SCOPE
-    )
-    if host_streaming and not metric_contract_ok:
+    p95 = relay["source_age_ms_p95"] if host_streaming else None
+    latency = "" if p95 is None else f", source_age_p95={p95:.1f} ms"
+    if p95 is not None and p95 > USB_MIC_LATENCY_WARN_MS:
         return CheckResult(
             "USB microphone export",
             "warn",
-            "advertised and relay healthy, but active capture latency "
-            "telemetry uses an unsupported schema or measurement scope",
-            reason=REASON_MIC_EXPORT_METRIC_CONTRACT_UNSUPPORTED,
-        )
-    if host_streaming and source_age_p95_ms is None:
-        return CheckResult(
-            "USB microphone export",
-            "warn",
-            "advertised and relay healthy, but active capture latency "
-            "telemetry is not yet available",
-            reason=REASON_MIC_EXPORT_LATENCY_UNAVAILABLE,
-        )
-    if (
-        host_streaming
-        and source_age_p95_ms is not None
-        and source_age_p95_ms > USB_MIC_LATENCY_WARN_MS
-    ):
-        return CheckResult(
-            "USB microphone export",
-            "warn",
-            "advertised and relay healthy, but active capture latency is high: "
-            f"source_age_p95={source_age_p95_ms:.1f} ms "
-            f"(budget {USB_MIC_LATENCY_WARN_MS:.0f} ms)",
+            "advertised and relay healthy, but active capture latency is high"
+            f"{latency} (budget {USB_MIC_LATENCY_WARN_MS:.0f} ms)",
             reason=REASON_MIC_EXPORT_LATENCY_HIGH,
         )
-    latency_detail = (
-        f", source_age_p95={source_age_p95_ms:.1f} ms"
-        if host_streaming and source_age_p95_ms is not None
-        else ""
-    )
     return CheckResult(
         "USB microphone export",
         "ok",
-        "advertised and relay healthy; "
-        f"host_streaming={host_streaming}, "
-        f"queue_drops={int(relay.get('periods_dropped', 0))}"
-        f"{latency_detail}",
+        f"advertised and relay healthy; host_streaming={host_streaming}, "
+        f"queue_drops={relay['periods_dropped']}{latency}",
     )
 
-@doctor_check()
+
+@doctor_check(needs=("check_usbgadget_composition",))
 def check_usb_combo_consistency() -> CheckResult:
     """Cross-check canonical USB permission against the resolved combo state.
 
@@ -806,52 +722,25 @@ def check_usb_combo_consistency() -> CheckResult:
     1. EFFECTIVE PERMISSION — canonical ``source_intent.env`` says USB Audio
        Input is On *and* the current grouping role allows local sources.
        Desired-On on a bonded follower is intentionally parked, not drift.
-       ``jasper-usbsink.service`` enablement is a derived composition mirror,
-       not a second preference store. Invalid intent remains a loud failure.
     2. RESOLVED — ``fanin.env`` carries ``JASPER_FANIN_USB_DIRECT=enabled`` (the
        reconciler armed the combo so fan-in DIRECT-captures the gadget).
 
     Reported outcomes:
 
-    - ``fail`` — ``jasper-usbsink.service`` is in the ``failed`` state (its
-      composed-function or bounded ALSA-card readiness gate failed; USB audio is
-      unavailable until the gadget is reconciled).
     - ``warn`` — USB audio is effectively wanted + gadget present but the combo
       was never armed (the coupling kick did not land — a failed wizard kick
       otherwise leaves no durable surface), or the combo is armed while
       canonical permission is Off.
-    - ``ok`` — armed coherently, or cleanly disarmed (USB audio off / non-gadget
-      box), with no failed unit.
-
-    Skip-if-not-applicable: a box whose resolved USB role cannot carry a gadget
-    reports ok with a skip note (check_usb_data_role owns the reason)."""
+    - ``ok`` — armed coherently, or cleanly disarmed (USB audio off).
+    - ``skipped`` — the resolved USB role cannot carry a gadget
+      (:func:`check_usb_data_role` owns the reason)."""
     from jasper.route.coupling_auto import (
         combo_armed_from_env,
         read_usb_gadget_available,
     )
 
-    # 1. A failed readiness-marker unit is the most actionable state — report first.
-    if _unit_failed(USBSINK_UNIT):
-        return CheckResult(
-            "USB combo consistency", "fail",
-            f"{USBSINK_UNIT} is in the failed state — the USB readiness marker "
-            "did not pass its composed-function/card gate. USB audio is unavailable "
-            "until recovery: "
-            "`sudo systemctl reset-failed jasper-usbsink && sudo systemctl restart "
-            "jasper-usbgadget`.",
-            reason=REASON_COMBO_UNIT_FAILED,
-        )
-
     gadget = read_usb_gadget_available()
     audio = _audio_wanted()
-    if audio.reason == REASON_SOURCE_INTENT_INVALID:
-        return CheckResult(
-            "USB combo consistency",
-            "fail",
-            "USB Audio Input source intent is invalid or unreadable: "
-            + audio.detail,
-            reason=REASON_SOURCE_INTENT_INVALID,
-        )
     # Off the per-run memo instead of a second fanin.env read (ADR-0233 rule 4).
     armed = combo_armed_from_env(evidence.fanin_env() or {})
 
@@ -895,7 +784,7 @@ def check_usb_combo_consistency() -> CheckResult:
         reason=REASON_COMBO_DISARMED,
     )
 
-@doctor_check()
+@doctor_check(needs=("check_usbgadget_composition",))
 def check_usbsink_name(modules_root: str = "/lib/modules") -> CheckResult:
     """When jasper-usbsink is enabled, verify the host-visible device
     name has been patched to track the Speaker Name.
@@ -910,9 +799,8 @@ def check_usbsink_name(modules_root: str = "/lib/modules") -> CheckResult:
 
     ``modules_root`` is injectable for tests; production uses the real
     /lib/modules tree."""
-    inactive = _skip_when_usbsink_inactive("usbsink name")
-    if inactive is not None:
-        return inactive
+    if (skip := _skip_when_not_composed("usbsink name")) is not None:
+        return skip
 
     # Reuse the canonical speaker-name reader (single source of truth for
     # how the name is parsed/validated) rather than re-implementing it.
@@ -995,173 +883,3 @@ def check_usbsink_name(modules_root: str = "/lib/modules") -> CheckResult:
         f"{USBGADGET_UNIT} to re-apply.",
         reason=REASON_NAME_STALE,
     )
-
-@doctor_check(probe=True)
-def check_usbsink_active_libcomposite() -> CheckResult:
-    """The mirror of check_usbsink_state's RAM-drift check: when the
-    readiness marker IS active but libcomposite is NOT loaded, the marker will
-    appear active to systemd but audio won't flow (no gadget = no
-    capture endpoint) regardless of whether the composite gadget also
-    carries the network function. This asymmetry can happen if a user
-    manually `rmmod libcomposite` while the daemon is up, or if
-    jasper-usbgadget.service succeeded its modprobe but a subsequent
-    reload unloaded the module. The jasper-usbgadget ↔ marker
-    PartOf=/After= chain normally prevents this, but a manual
-    override breaks the invariant."""
-    inactive = _skip_when_usbsink_inactive("usbsink active+modules")
-    if inactive is not None:
-        return inactive
-    if _module_loaded("libcomposite"):
-        return CheckResult(
-            "usbsink active+modules", "ok",
-            "service active, libcomposite loaded — consistent",
-        )
-    return CheckResult(
-        "usbsink active+modules", "fail",
-        "service active but libcomposite NOT loaded — audio won't "
-        "flow even though the readiness marker appears healthy to systemd. "
-        f"Run `systemctl restart {USBGADGET_UNIT}` to "
-        "re-load the kernel module and re-compose the gadget.",
-        reason=REASON_ACTIVE_MODULES_UNLOADED,
-    )
-
-@doctor_check()
-def check_usbgadget_composition() -> CheckResult:
-    """The composed gadget functions must match the composed *intent*.
-
-    deploy/usbsink/jasper-usbgadget-compose.sh holds the one function truth
-    table; jasper-usbgadget-up computes it from there at start, and
-    jasper-usbgadget-converge computes it again to decide whether a rebind is
-    needed at all:
-
-      network intent   audio authorized+ready    composed functions
-      --------------   ------------------------  --------------------
-      enabled          yes                       ncm.usb0 + uac2.usb0
-      enabled          no / not ready            ncm.usb0
-      disabled         yes                       uac2.usb0 (legacy shape)
-      disabled         no / not ready            none (ExecCondition skip)
-
-    This check recomputes the same desired composition in Python: network
-    kill-switch plus canonical USB source intent/role authorization, the
-    coordinator-derived unit-enablement mirror, and live fan-in DIRECT
-    readiness. It compares that against the observed ConfigFS function
-    directories. It is the composite-era
-    replacement for the old "libcomposite loaded <=> usbsink active"
-    invariant, which stopped holding the moment the network function could
-    be composed alone. check_usbsink_state/check_usbsink_active_libcomposite
-    own the *audio*-function split-brain/RAM-drift stories in more per-daemon
-    detail; this check owns the *composition-as-a-whole* story, including the
-    "gadget present but neither function should exist" and "network intent
-    on but ncm.usb0 missing" cases those per-daemon checks can't see.
-
-    A missing UDC (`/sys/class/udc` empty — pre-reboot fresh install, no
-    peripheral role applied yet) is reported as ok/skip: check_usb_data_role
-    already owns that gap, and jasper-usbgadget-wanted cleanly skips the
-    unit in this state (not a unit failure), so there is nothing to compose
-    yet regardless of intent."""
-    label = "usbgadget composition"
-    usb_role = _usb_data_role()
-    if not usb_role.management_transport_available:
-        stale = _gadget_dir_present() or _ncm_present() or _uac2_present()
-        if stale:
-            return CheckResult(
-                label,
-                "fail",
-                "gadget is composed while the resolved USB hardware role is "
-                f"unavailable ({usb_role.reason}); stop {USBGADGET_UNIT} and "
-                "reboot if a role change is pending.",
-                reason=REASON_COMPOSITION_STALE_HARDWARE_MISMATCH,
-            )
-        return CheckResult(
-            label,
-            "skipped",
-            f"nothing composed; USB gadget unavailable ({usb_role.reason})",
-            reason=REASON_COMPOSITION_NOT_APPLICABLE,
-        )
-    if not usb_role.gadget_available and _uac2_present():
-        return CheckResult(
-            label,
-            "fail",
-            "USB audio remains composed during a management-only role "
-            f"transition ({usb_role.reason}); restart {USBGADGET_UNIT}.",
-            reason=REASON_COMPOSITION_AUDIO_DURING_TRANSITION,
-        )
-    udc_dir = Path(os.environ.get("JASPER_UDC_CLASS_DIR", DEFAULT_UDC_CLASS_DIR))
-    try:
-        has_udc = udc_dir.is_dir() and any(udc_dir.iterdir())
-    except OSError:
-        has_udc = False
-    if not has_udc:
-        return CheckResult(
-            label, "skipped",
-            "no UDC present (fresh install pre-reboot, or non-gadget-"
-            "capable hardware) — see check_usb_data_role",
-            reason=REASON_COMPOSITION_NO_UDC,
-        )
-
-    want_network = network_wanted()
-    audio = _audio_wanted()
-    if audio.reason == REASON_SOURCE_INTENT_INVALID:
-        return CheckResult(
-            label,
-            "fail",
-            "USB Audio Input source intent is invalid or unreadable: "
-            + audio.detail,
-            reason=REASON_SOURCE_INTENT_INVALID,
-        )
-    ncm_present = _ncm_present()
-    uac2_present = _uac2_present()
-    intent = f"network={want_network} audio={audio.wanted} ({audio.reason})"
-    observed = f"ncm.usb0={ncm_present} uac2.usb0={uac2_present}"
-    if uac2_present:
-        # Consumer state is DISCLOSED here, never a gate (ADR-0191). A composed
-        # endpoint with no fan-in DIRECT lane plays into a void, which the
-        # household can see and reason about; withdrawing the endpoint instead
-        # is the invisible failure. Informational only: an idle box legitimately
-        # reads consumed=False, so this must never become a warn.
-        observed += (
-            f" consumed={fanin_usbsink_lane_is_direct(evidence.fanin_status().payload)}"
-        )
-
-    if not want_network and not audio.wanted:
-        if ncm_present or uac2_present or _gadget_dir_present():
-            return CheckResult(
-                label, "fail",
-                f"gadget present but neither function should exist "
-                f"({intent}; observed {observed}). Run "
-                f"`systemctl restart {USBGADGET_UNIT}` to recompose (or "
-                "tear down) the gadget.",
-                reason=REASON_COMPOSITION_STALE,
-            )
-        return CheckResult(
-            label, "ok",
-            f"nothing composed, nothing wanted ({intent}) — zero-RAM "
-            "contract intact",
-            reason=REASON_COMPOSITION_ZERO_RAM,
-        )
-
-    mismatches: list[str] = []
-    if want_network and not ncm_present:
-        mismatches.append("network wanted but ncm.usb0 missing")
-    if not want_network and ncm_present:
-        mismatches.append("network not wanted but ncm.usb0 present")
-    if audio.wanted and not uac2_present:
-        mismatches.append("audio wanted but uac2.usb0 missing")
-    if not audio.wanted and uac2_present:
-        mismatches.append("audio not wanted but uac2.usb0 present")
-
-    if mismatches:
-        return CheckResult(
-            label, "fail",
-            f"{'; '.join(mismatches)} ({intent}; observed {observed}). "
-            f"Run `systemctl restart {USBGADGET_UNIT}` to recompose.",
-            reason=REASON_COMPOSITION_MISMATCH,
-        )
-    detail = f"composition matches intent ({intent}; observed {observed})"
-    if usb_role.reboot_required:
-        return CheckResult(
-            label, "ok",
-            detail + "; NCM retained only until the pending host-role reboot",
-            reason=REASON_COMPOSITION_RETAINED_PENDING_REBOOT,
-        )
-    return CheckResult(label, "ok", detail)

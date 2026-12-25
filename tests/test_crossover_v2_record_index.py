@@ -29,7 +29,7 @@ from jasper.active_speaker.crossover_v2.journey import (
     PHASE_MEASURE,
 )
 from jasper.active_speaker.crossover_v2.position_cycle import select_pose_curve_pair
-from jasper.active_speaker.crossover_v2.record_index import bundle_measurements
+from jasper.active_speaker.crossover_v2.record_index import bundle_measurements, measurement_documents
 from jasper.active_speaker.crossover_v2.record_store import BankedRecordStore
 from jasper.active_speaker.run_manifest import RUN_MANIFEST_KIND
 from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
@@ -99,6 +99,20 @@ async def test_a_banked_walk_pose_carries_the_candidate_it_measured(store):
     found = _found(store, phase=PHASE_LATERAL)
 
     assert {row.path: row.candidate_id for row in found} == {first: "fp-a", second: "fp-b"}
+
+
+async def test_a_take_outside_the_asked_paths_is_never_opened(store):
+    """A round's readers ask for the takes it kept; one it did not keep cannot refuse them."""
+    kept = await store.bank(_builder_take(take_id="pose_00_a02"))
+    dropped = await store.bank(_builder_take(take_id="pose_00_a01"))
+    record = _artifacts(store) / dropped
+    record.write_text(json.dumps({**json.loads(record.read_text()), "vertical_deg": None}))
+    with pytest.raises(EvidenceUnavailable):
+        _found(store)
+
+    documents = measurement_documents(store.evidence.bundle_dir, paths={kept})
+
+    assert [row.path for row, _ in documents] == [kept]
 
 
 @pytest.mark.parametrize("phase", [PHASE_LATERAL, PHASE_TIMING])

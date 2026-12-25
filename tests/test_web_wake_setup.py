@@ -8,7 +8,6 @@ from __future__ import annotations
 from jasper.control.service_restart import RestartResult
 
 import io
-import json
 import shutil
 import subprocess
 import urllib.parse
@@ -69,10 +68,8 @@ def test_render_emits_app_header():
     assert 'href="/assistant/" aria-label="Assistant"' in html
 
 
-def test_render_carries_csrf_meta_and_form_field():
+def test_render_carries_the_csrf_form_field():
     html = _render()
-    # canonical_page emits the meta tag for the JS module to read.
-    assert 'name="jts-csrf"' in html
     # The model-picker form carries the hidden field for the form POST.
     assert _common.CSRF_FORM_FIELD in html
 
@@ -113,7 +110,7 @@ def test_render_custom_row_when_active_model_off_registry():
 
 
 # ----------------------------------------------------------------------
-# HTTP handler — routes + behaviour, with proxy/restart mocked.
+# HTTP handler — routes + behaviour, with the restart mocked.
 # ----------------------------------------------------------------------
 
 
@@ -121,10 +118,7 @@ def _make_request(method, path, *, body=b"", headers=None, cookie=None):
     """Build a real Handler instance (skipping the socket-binding __init__)
     with a fake request I/O surface, so the real route dispatch runs.
     """
-    cfg = {
-        "state_path": _make_request.state_path,
-        "control_base": "http://127.0.0.1:8780",
-    }
+    cfg = {"state_path": _make_request.state_path}
     handler_cls = wake_setup._make_handler(cfg)
     h = handler_cls.__new__(handler_cls)  # bypass BaseHTTPRequestHandler.__init__
 
@@ -185,100 +179,6 @@ def test_get_root_shows_the_flash_a_save_left(tmp_path):
     assert chrome.canonical_banner(flash).encode() in cap["body"]
 
 
-def test_get_detection_json_proxies_aec(tmp_path, monkeypatch):
-    _make_request.state_path = str(tmp_path / "wake_model.env")
-    captured = {}
-
-    def fake_proxy_get(path, *, control_base, timeout):
-        captured["path"] = path
-        return 200, b'{"mode":"auto","bridge_active":true}'
-
-    monkeypatch.setattr(wake_setup, "proxy_get", fake_proxy_get)
-    h, cap = _make_request("GET", "/detection.json")
-    h.do_GET()
-    assert captured["path"] == "/aec"
-    assert cap["status"] == 200
-    assert b'"mode":"auto"' in cap["body"]
-
-
-def test_post_usb_mic_proxies_boolean_to_control(tmp_path, monkeypatch):
-    _make_request.state_path = str(tmp_path / "wake_model.env")
-    captured = {}
-
-    monkeypatch.setattr(_common, "guard_mutating_request", lambda *_a: True)
-
-    def fake_proxy_post(path, *, control_base, timeout, body=b""):
-        captured["path"] = path
-        captured["body"] = json.loads(body.decode())
-        return 200, b'{"usb_mic":{"enabled":true}}'
-
-    monkeypatch.setattr(wake_setup, "proxy_post", fake_proxy_post)
-    h, cap = _make_request(
-        "POST",
-        "/usb-mic",
-        body=b'{"enabled":true}',
-        headers={"Content-Type": "application/json"},
-    )
-    h.do_POST()
-
-    assert captured == {
-        "path": "/aec/usb-mic",
-        "body": {"enabled": True},
-    }
-    assert cap["status"] == 200
-    assert b'"enabled":true' in cap["body"]
-
-
-def test_post_usb_mic_leg_proxies_choice(tmp_path, monkeypatch):
-    _make_request.state_path = str(tmp_path / "wake_model.env")
-    captured = {}
-    monkeypatch.setattr(_common, "guard_mutating_request", lambda *_a: True)
-
-    def fake_proxy_post(path, *, control_base, timeout, body=b""):
-        captured["path"] = path
-        captured["body"] = json.loads(body.decode())
-        return 200, b'{"usb_mic":{"source_selection":{"requested":"primary"}}}'
-
-    monkeypatch.setattr(wake_setup, "proxy_post", fake_proxy_post)
-    h, cap = _make_request(
-        "POST",
-        "/usb-mic-leg",
-        body=b'{"leg":"primary"}',
-        headers={"Content-Type": "application/json"},
-    )
-    h.do_POST()
-
-    assert captured == {
-        "path": "/aec/usb-mic-leg",
-        "body": {"leg": "primary"},
-    }
-    assert cap["status"] == 200
-    assert b'"requested":"primary"' in cap["body"]
-
-
-def test_post_commission_proxies_action(tmp_path, monkeypatch):
-    _make_request.state_path = str(tmp_path / "wake_model.env")
-    captured = {}
-    monkeypatch.setattr(_common, "guard_mutating_request", lambda *_a: True)
-
-    def fake_proxy_post(path, *, control_base, timeout, body=b""):
-        captured["path"] = path
-        return 200, b'{"commission":{"running":true}}'
-
-    monkeypatch.setattr(wake_setup, "proxy_post", fake_proxy_post)
-    h, cap = _make_request(
-        "POST",
-        "/commission",
-        body=b"{}",
-        headers={"Content-Type": "application/json"},
-    )
-    h.do_POST()
-
-    assert captured == {"path": "/aec/commission"}
-    assert cap["status"] == 200
-    assert b'"running":true' in cap["body"]
-
-
 def test_commission_button_visibility_and_confirm_gate():
     """tests/js/wake_commission_button_test.mjs — the button follows the mic
     view model's chip-AEC capability, and a dismissed confirm posts nothing.
@@ -307,18 +207,6 @@ def test_post_unknown_path_404(tmp_path):
     h, cap = _make_request("POST", "/nope")
     h.do_POST()
     assert cap["status"] == 404
-
-
-def test_post_sensitivity_validates_range(tmp_path, monkeypatch):
-    _make_request.state_path = str(tmp_path / "wake_model.env")
-    monkeypatch.setattr(_common, "guard_mutating_request", lambda *a, **k: True)
-    h, cap = _make_request(
-        "POST", "/sensitivity",
-        body=json.dumps({"value": 5.0}).encode(),
-        headers={"Content-Type": "application/json"},
-    )
-    h.do_POST()
-    assert cap["status"] == 400  # out of [0, 1]
 
 
 def test_post_save_writes_env_and_restarts(tmp_path, monkeypatch):

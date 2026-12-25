@@ -77,14 +77,14 @@ async def test_a_wake_fire_records_the_on_leg_and_its_audio(monkeypatch):
     class _Store:
         def __init__(self):
             self.begun: dict = {}
-            self.attached: dict = {}
+            self.attached: tuple = ()
 
         async def begin_event(self, **kwargs):
             self.begun = kwargs
             return True
 
-        async def attach_audio(self, **kwargs):
-            self.attached = kwargs
+        async def attach_audio(self, *args):
+            self.attached = args
             return True
 
     async def _no_wait(_sec):
@@ -111,8 +111,7 @@ async def test_a_wake_fire_records_the_on_leg_and_its_audio(monkeypatch):
     assert store.begun["trigger_kind"] == "fire_aec_on"
     assert store.begun["peak_score_aec_on"] == pytest.approx(0.9)
     assert isinstance(store.begun["mic_rms_dbfs_on"], float)
-    assert store.attached["event_id"] == event_id
-    assert store.attached["audio_on"] == frame.tobytes() * 2
+    assert store.attached == (event_id, frame.tobytes() * 2)
 
 
 async def test_subthreshold_frame_does_not_fire():

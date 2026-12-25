@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pure analysis of a crossover excitation-program capture (design §5.6).
+"""Pure analysis of a crossover excitation-program capture.
 
 ``analyze_program_capture(program, samples, sample_rate) -> ProgramAnalysis``
 derives segment locations, per-segment integrity, in-capture clock drift,
@@ -13,9 +13,8 @@ policy, and no ``jasper.active_speaker`` import
 crossover transfers arrive as host-evaluated per-role callables on
 :class:`MeasurementPriors`.
 
-The analysis is split across this package by phase. This module lists only the
-names product code reads through the package; a test reaches any other name
-through the submodule that defines it.
+This module lists only the names product code reads through the package; a test
+reaches any other name through the submodule that defines it.
 """
 
 from __future__ import annotations

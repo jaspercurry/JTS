@@ -64,14 +64,6 @@ def applied_box(tmp_path, monkeypatch):
     return topology, applied
 
 
-@pytest.fixture
-def commissioning_box():
-    """The roleful bench shape the commissioning emitter is driven with."""
-    from tests.test_ring_active_endpoint import _active_topology, _mono_two_way_preset
-
-    return _active_topology("mono", "active_2_way"), _mono_two_way_preset()
-
-
 def _point_statefile_at(tmp_path: Path, monkeypatch, graph_text: str, *, name: str):
     """Publish ``graph_text`` and point the durable statefile at it."""
     graph = tmp_path / name
@@ -100,10 +92,6 @@ def _preference_filters(profile_path: Path):
     from jasper.sound.profile import build_sound_filter_slots, load_profile
 
     return build_sound_filter_slots(load_profile(profile_path))
-
-
-def _codes(payload: dict) -> set[str]:
-    return {issue.get("code") for issue in payload.get("issues") or []}
 
 
 # --------------------------------------------------------------------------
@@ -273,58 +261,6 @@ async def test_sound_carrier_forwards_the_derived_endpoint(applied_box):
     assert _both_halves(result.yaml) == (RING_CAPTURE_DEVICE, RING_ACTIVE_PLAYBACK_DEVICE)
 
 
-# --------------------------------------------------------------------------
-# 5. #2344 / #2412 — the commissioning emitter's graphs on an armed box.
-#
-# The safety property is the PAIR: the sink is the ring the caller asked for AND
-# the source is Ring A.
-# --------------------------------------------------------------------------
-
-
-def _recorded_commissioning_emit(monkeypatch) -> list[dict]:
-    """Record every commissioning-emitter call as ``{"preset", "kwargs"}`` and
-    pass it through. The preset recorded is the BOUND one: staging binds it to
-    the topology, which relabels the outputs."""
-    from jasper.active_speaker import camilla_yaml, staging
-
-    calls: list[dict] = []
-    real = camilla_yaml.emit_active_speaker_commissioning_config
-
-    def recording(preset_arg, **kwargs):
-        calls.append({"preset": preset_arg, "kwargs": dict(kwargs)})
-        return real(preset_arg, **kwargs)
-
-    monkeypatch.setattr(staging, "emit_active_speaker_commissioning_config", recording)
-    return calls
-
-
-def _blockers(payload: dict) -> list[dict]:
-    return [i for i in payload.get("issues") or [] if i.get("severity") == "blocker"]
-
-
-def _anchor_yaml(topology, preset, out_dir, device) -> str:
-    """Stage the durable boot anchor at ``device``; return the emitted YAML."""
-    from jasper.active_speaker.staging import stage_protected_startup_config
-
-    payload = stage_protected_startup_config(
-        topology,
-        preset=preset,
-        playback_device=device,
-        config_dir=out_dir,
-        # Pinned to tmp_path like every other call site: the default is the real
-        # `/var/lib/jasper/active_speaker_staged_config.json`, so omitting it
-        # makes a Pi-side run overwrite a live speaker's staged metadata.
-        metadata_path=out_dir / "staged_metadata.json",
-        run_config_check=False,
-    )
-    assert payload["status"] == "staged" and not _blockers(payload), payload
-    # The audible emit's transport refusal never reaches the anchor: a speaker
-    # that cannot refresh its own boot config is a worse failure than the one
-    # #2412 fixed, so the retired rung is asserted absent at every call site.
-    assert "commissioning_ring_transport_unsupported" not in _codes(payload), payload
-    return Path(payload["config"]["path"]).read_text(encoding="utf-8")
-
-
 async def test_every_ring_pcm_shares_one_capture_transport():
     """Ring A is the source for EVERY ring sink, so a ring emit's pair is
     coherent whichever member it names (ADR-0100)."""
@@ -338,96 +274,8 @@ async def test_every_ring_pcm_shares_one_capture_transport():
 
 
 # --------------------------------------------------------------------------
-# 7. THE BOOT ANCHOR'S DEVICE BLOCK (#2364).
-#
-# `stage_protected_startup_config` forwarded only the device NAME, so a box
-# re-staged at the ACTIVE ring got a ring sink over `plug:jasper_capture` — the
-# tap fan-in STOPS feeding under `shm_ring` — with the loopback chunk/target/
-# queue geometry, in the artifact it BOOTS from, and nothing downstream
-# inspected it. It now routes through `active_emit_devices`, the derivation the
-# recomposer already reads.
-# --------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("route", ["marker", "explicit"])
-async def test_boot_anchor_derives_the_ring_device_block(
-    commissioning_box, tmp_path, route,
-):
-    """On a ring box the anchor is NOT refused, and every half of its device
-    contract is the ring's — each value asserted against its OWNER, since a
-    literal would pass against a graph that had drifted from what fan-in
-    declares."""
-    from jasper.active_speaker.camilla_yaml import active_emit_devices
-    from jasper.fanin.coupling import (
-        RING_CAMILLA_CHUNKSIZE,
-        RING_CAMILLA_ENABLE_RATE_ADJUST,
-        RING_CAMILLA_QUEUELIMIT,
-        RING_CAMILLA_TARGET_LEVEL,
-    )
-    from jasper.route.ring_wire import resolve_ring_wire
-
-    topology, preset = commissioning_box
-    yaml = _anchor_yaml(
-        topology,
-        preset,
-        tmp_path / route,
-        RING_ACTIVE_PLAYBACK_DEVICE if route == "explicit" else None,
-    )
-    wire = resolve_ring_wire(topology).sample_format
-
-    assert (
-        active_emit_devices(RING_ACTIVE_PLAYBACK_DEVICE, topology=topology).capture_device
-        == RING_CAPTURE_DEVICE
-    )
-    assert f'device: "{RING_CAPTURE_DEVICE}"' in yaml
-    assert f'device: "{RING_ACTIVE_PLAYBACK_DEVICE}"' in yaml
-    # Both ends of one wire: the three rings share one format, so a graph
-    # carrying two is a sheared attach waiting at the arm.
-    assert yaml.count(f"format: {wire}") == 2, yaml
-    assert f"chunksize: {RING_CAMILLA_CHUNKSIZE}" in yaml
-    assert f"target_level: {RING_CAMILLA_TARGET_LEVEL}" in yaml
-    assert f"queuelimit: {RING_CAMILLA_QUEUELIMIT}" in yaml
-    assert f"enable_rate_adjust: {str(RING_CAMILLA_ENABLE_RATE_ADJUST).lower()}" in yaml
-    # The tap is GONE, not merely outnumbered.
-    assert "plug:jasper_capture" not in yaml, yaml
-
-
-@pytest.mark.parametrize(
-    "device",
-    [ACTIVE_OUTPUTD_PLAYBACK_DEVICE, "hw:CARD=Lab,DEV=0"],
-    ids=["aloop_active_lane", "lab_override"],
-)
-async def test_the_derived_device_block_is_byte_identical_off_the_ring(
-    commissioning_box, tmp_path, monkeypatch, device,
-):
-    """Off the ring the derived block reproduces the PRE-CHANGE bytes exactly."""
-    from jasper.active_speaker.camilla_yaml import emit_active_speaker_commissioning_config
-    from jasper.active_speaker.camilla_yaml.devices import ActiveEmitDevices
-
-    device_fields = {f.name for f in dataclasses.fields(ActiveEmitDevices)}
-    assert device_fields, "ActiveEmitDevices lost its fields; this test is vacuous"
-    topology, preset = commissioning_box
-    emits = _recorded_commissioning_emit(monkeypatch)
-    derived = _anchor_yaml(topology, preset, tmp_path / "derived", device)
-
-    assert len(emits) == 1, "staging never reached the emitter; this proves nothing"
-    replay = {
-        key: value
-        for key, value in emits[0]["kwargs"].items()
-        if key not in device_fields
-    }
-    replay["out_path"] = tmp_path / "replay.yml"
-    assert derived == emit_active_speaker_commissioning_config(
-        emits[0]["preset"], **replay
-    ), "the derived device block changed a NON-ring boot anchor emit"
-
-
-# --------------------------------------------------------------------------
-# 9. #2412 Wave 5 — the hearing-safety evidence, made mechanical.
-#
-# No production change. These turn the design's §1.6 argument — "moving
-# commissioning onto the ring changes the TRANSPORT and touches no protection" —
-# into assertions the suite re-runs.
+# 5. The hearing-safety evidence, made mechanical (#2412): moving a graph onto the
+# ring changes the TRANSPORT and touches no protection.
 # --------------------------------------------------------------------------
 
 
@@ -445,9 +293,7 @@ def _leaf_paths(node, prefix: str = "") -> dict[str, Any]:
     return out
 
 
-async def test_the_ring_emit_changes_the_transport_and_nothing_else(
-    commissioning_box, tmp_path,
-):
+async def test_the_ring_emit_changes_the_transport_and_nothing_else(applied_box):
     """Only transport device/geometry fields may change; hearing and graph fields stay."""
     from jasper.fanin.coupling import (
         RING_CAMILLA_CHUNKSIZE,
@@ -459,13 +305,8 @@ async def test_the_ring_emit_changes_the_transport_and_nothing_else(
     from jasper.fanin.coupling import RING_WIRE_FORMAT_WIDE
 
     wire = RING_WIRE_FORMAT_WIDE
-    topology, preset = commissioning_box
     flat = {
-        lane: _leaf_paths(
-            yaml_parser.safe_load(
-                _anchor_yaml(topology, preset, tmp_path / lane, sink)
-            )
-        )
+        lane: _leaf_paths(yaml_parser.safe_load(_graph_for(*applied_box, sink)))
         for lane, sink in (
             ("aloop", ACTIVE_OUTPUTD_PLAYBACK_DEVICE),
             ("ring", RING_ACTIVE_PLAYBACK_DEVICE),

@@ -34,6 +34,7 @@ from tests.crossover_v2_fixtures import (
     FakeSeams,
     _alignment,
     _conductor,
+    _run_phase,
     _driver_response,
     _loc,
     _measure_analysis,
@@ -297,10 +298,9 @@ def test_mic_meter_grade_is_a_disclosure(phase, status):
 @pytest.mark.parametrize("phase", ["check", "verify"])
 def test_clip_auto_retry_comes_from_the_registry_without_a_gain_target(phase):
     take = cd.assess(_analysis(locations=(_loc("sweep_w", clipped=True),)), phase=phase)
-    result = refusal_copy.PhaseVerdict.from_take(take)
-    assert result.code == refusal_copy.REASON_CLIPPED
-    assert refusal_copy.REASON_REGISTRY[result.code].template == refusal_copy.TEMPLATE_SILENT_AUTO_RETRY
-    assert result.next == "retake_quieter" and result.next_gain_db is None
+    assert take.fault == refusal_copy.REASON_CLIPPED
+    assert refusal_copy.REASON_REGISTRY[take.fault].template == refusal_copy.TEMPLATE_SILENT_AUTO_RETRY
+    assert take.next == "retake_quieter" and take.next_gain_db is None
 
 
 @pytest.mark.parametrize("glitch_inputs,frame_loss,fault", [
@@ -479,7 +479,7 @@ async def test_round_retake_banks_played_levels_and_measured_shortfalls(
         asked = verdict.next_gain_db
         manifest.judge = AsyncMock(return_value=(verdict, {}))
         record_id = await manifest.bank({**record, "analysis": analysis_json(analysis)})
-        (banked, _), = manifest.pending_records
+        banked, _ = manifest.pending
         await manifest.append(banked, record_id, verdict, complete=True, level_observation={})
     rows, _ = round_alignment(manifest.joined(), {})
     pair, = rows
@@ -534,12 +534,21 @@ def test_check_gates(changes, code):
     assert cd.assess(_analysis(**changes), phase="check").fault == code
 
 
-@pytest.mark.parametrize("ok", [False, True])
-def test_phase_verdict_publishes_take_fields(ok):
-    take = cd.assess(_analysis(glitch_detected=not ok), phase="measure")
-    result = refusal_copy.PhaseVerdict.from_take(take)
-    for field in ("evidence", "capabilities", "next", "next_gain_db", "charge"):
-        assert getattr(result, field) == getattr(take, field)
+@pytest.mark.parametrize("changes, fault, next_step", [
+    ({}, None, "accept"),
+    ({"channel_map_ok": False}, refusal_copy.REASON_CHANNEL_MAP_MISMATCH, "stop"),
+    ({"gain_plan": None}, refusal_copy.REASON_SNR_FLOOR, "fix_and_retake"),
+    ({"locations": (_loc("sweep_w", clipped=True),)}, refusal_copy.REASON_CLIPPED, "retake_quieter"),
+])
+def test_a_check_take_is_kept_only_when_the_run_accepts_it(changes, fault, next_step):
+    """A swapped channel map leaves a readable take, so the recording grades ok;
+    the run stops on it and keeps neither the take nor its gain plan."""
+    conductor = _conductor(FakeSeams(check=lambda _program: _analysis(**changes)))
+
+    verdict = _run_phase(conductor, 1, 1)
+
+    assert (verdict.ok, verdict.fault, verdict.next) == (fault is None, fault, next_step)
+    assert (conductor.gain_plan_db is not None) is verdict.ok
 
 
 @pytest.mark.parametrize("same_pose,delta,accepted", [(True, 1.9, True), (True, 2.1, False),
@@ -717,7 +726,6 @@ def test_a_stopped_probe_leaves_out_only_the_burst_its_stop_cut(heard, stopped_i
 
 def test_run_host_passes_the_excitation_caps_and_preset_spl_stop_unchanged(monkeypatch):
     from jasper.web import correction_run_host
-    from tests.crossover_v2_fixtures import _run_phase
 
     conductor = _conductor(
         FakeSeams(), gain_plan_db=GAINS, index_phase_map={1: "measure"}

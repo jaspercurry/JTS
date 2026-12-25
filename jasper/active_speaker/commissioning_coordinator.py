@@ -85,7 +85,7 @@ def build_commissioning_view(
     passive = PURPOSE_SPEAKER not in programs
     has_layout = bool(topology.speaker_groups)
     design_ready = passive or draft.get("status") == "ready_for_review"
-    preview_ready = passive or preview.get("status") == "ready_for_protected_staging"
+    preview_ready = passive or preview.get("status") == "ready"
     safety_ready = passive or bool(draft.get("driver_safety_profile")) and not driver_floor_issues(draft["driver_safety_profile"])
     values_ready = design_ready and preview_ready and safety_ready
     profile_applied = applied_profile is not None and applied_profile_verdict != APPLIED_PROFILE_DISPLACED

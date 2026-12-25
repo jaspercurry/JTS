@@ -9,10 +9,10 @@ import re
 import pytest
 
 from jasper.control import audio_signal_path, audio_state_issues
-from jasper.control.audio_health import compose_audio_health
 from jasper.control.audio_health_sampler import AudioHealthSampler
 
 from .audio_health_fixtures import (
+    compose_audio_health,
     _CAMILLA_CLEAN_STOP,
     _ROUTE_DISCONNECTED,
     _FakeAirPlay,
@@ -239,7 +239,6 @@ def _household_shapes() -> dict[str, dict]:
             }},
         ),
         "usb_latency_fallback": _compose(selected="usbsink", ladder="l2_fallback"),
-        "usb_clock_tracking_warn": _compose(selected="usbsink", ladder="l1_warn"),
         "usb_clock_unavailable": _compose(selected="usbsink"),
         "usb_route_unavailable": compose_audio_health(
             airplay=_airplay(selected="usbsink", ladder="l0_locked"),
@@ -322,7 +321,6 @@ def _every_incident_row() -> list[dict]:
     }
     latencies = (
         {"status": "unknown", "runtime": {"raw_mode": "l2_fallback"}},
-        {"status": "ok", "runtime": {"raw_mode": "l1_warn"}},
         {"status": "ok", "runtime": {"raw_mode": "disabled"}},
     )
     without_fanin = _airplay(selected="usbsink")
@@ -384,7 +382,6 @@ def test_every_incident_row_stays_out_of_operator_register() -> None:
         "path.outputd_unavailable",
         "path.outputd_watchdog_stale",
         "path.tts_queue_full",
-        "usbsink.clock_tracking_warn",
         "usbsink.host_clock_unavailable",
         "usbsink.input_unavailable",
         "usbsink.latency_fallback",

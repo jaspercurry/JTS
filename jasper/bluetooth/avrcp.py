@@ -4,9 +4,9 @@
 
 """BlueZ AVRCP transport control and the A2DP-sink presence probe.
 
-One ObjectManager read answers both questions: whether a phone has an A2DP
-transport to us (mux and the source-state poll), and which MediaPlayer1 to
-drive (Play/Pause/Next).
+One ObjectManager read answers each question: whether a phone has an A2DP
+transport to us (mux and the source-state poll), its volume, and which
+MediaPlayer1 to drive (Play/Pause/Next).
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ BLUEZ_PLAYER_IFACE = "org.bluez.MediaPlayer1"
 BLUEZ_TRANSPORT_IFACE = "org.bluez.MediaTransport1"
 
 # BlueZ answers GetManagedObjects out of its own cache, so this bounds a
-# wedged bus, not a slow one. Both callers are on hot paths: every mux BT
+# wedged bus, not a slow one. Two callers are on hot paths: every mux BT
 # transport command, and the per-tick source-state poll.
 BLUEZ_PROBE_TIMEOUT_SEC = 2.0
 
@@ -51,8 +51,8 @@ async def _bluez_objects(session: BluezSession | None = None) -> dict[str, Any] 
         return None
 
 
-def _a2dp_sink_device(objects: dict[str, Any]) -> str | None:
-    """The Device1 path owning the first A2DP-sink transport, in any state.
+def _a2dp_sink_transport(objects: dict[str, Any]) -> dict[str, Any] | None:
+    """The first A2DP-sink transport with a Device1 path, in any state.
 
     Such a ``MediaTransport1`` exists exactly while a phone has the A2DP sink
     profile connected — the same fact the bluealsa PCM list used to report —
@@ -72,17 +72,17 @@ def _a2dp_sink_device(objects: dict[str, Any]) -> str | None:
             continue
         device = getattr(transport.get("Device"), "value", None)
         if isinstance(device, str) and device:
-            return device
+            return transport
     return None
 
 
 def _player_path(objects: dict[str, Any]) -> str | None:
     """The active A2DP device's MediaPlayer1 path, else the first player."""
     players = sorted(path for path, ifaces in objects.items() if BLUEZ_PLAYER_IFACE in ifaces)
-    device = _a2dp_sink_device(objects)
-    if device is not None:
+    transport = _a2dp_sink_transport(objects)
+    if transport is not None:
         for path in players:
-            if path.startswith(device + "/"):
+            if path.startswith(transport["Device"].value + "/"):
                 return path
     return players[0] if players else None
 
@@ -103,7 +103,16 @@ async def a2dp_sink_playing(session: BluezSession | None = None) -> bool | None:
     objects = await _bluez_objects(session)
     if objects is None:
         return None
-    return _a2dp_sink_device(objects) is not None
+    return _a2dp_sink_transport(objects) is not None
+
+
+async def a2dp_sink_volume() -> int | None:
+    """The phone's volume (0-127), or None with no phone or no BlueZ.
+
+    BlueZ answers 127 until it has a level from this phone.
+    """
+    transport = _a2dp_sink_transport(await _bluez_objects() or {})
+    return None if transport is None else getattr(transport.get("Volume"), "value", None)
 
 
 async def bluetooth_avrcp_call(method: str, session: BluezSession | None = None) -> None:

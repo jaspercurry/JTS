@@ -20,40 +20,27 @@ logger = logging.getLogger(__name__)
 async def serve(
     wake_loop: WakeLoop, socket_path: str, *, mode: int = 0o660,
 ) -> asyncio.AbstractServer:
-    """Listen for one-line commands on a Unix domain socket so external
-    daemons (jasper-control, in particular) can drive voice-session
-    state without going through the wake word.
+    """Listen for one-line commands from external daemons.
 
     Wire format: line of ASCII, terminated by `\\n`. Response: a single
     JSON object terminated by `\\n`.
 
     Commands:
-        START [source]      → manual_session_start  (long-press begin)
-        END                 → manual_session_end    (long-press release)
-        STATUS              → session_status        (diagnostic snapshot)
-        CUE_PLAY <slug>     → play a registered audio cue through the
-                              daemon's fan-in-backed TtsPlayout. Routed
-                              here so a standalone CLI doesn't have to
-                              recreate the output path or gain policy.
-        MEASURE_PAUSE       → open a room-correction measurement
-                              window. Drops mic frames, pauses the
-                              outputd content meter, and reports additive
-                              `drained` evidence while keeping the compatible
-                              `result=ok` whenever cleanup is owned. Refuses
-                              (BUSY) if a session is active. Auto-clears after
-                              voice_lease.MEASUREMENT_AUTOCLEAR_SEC
-                              if RESUME is never sent.
-        MEASURE_RESUME      → close the measurement window.
-                              Idempotent.
-        MUTE                → user-driven mic mute. Drops mic frames
-                              at the wake-loop gate, ends any active
-                              session, plays a low-pitch click. Runtime
-                              state is persisted. Idempotent.
-        UNMUTE              → resume listening. Plays a higher-pitch
-                              click. Idempotent.
-
-    The socket lives in /run (tmpfs) so it gets created fresh each boot
-    via systemd's RuntimeDirectory=jasper."""
+        START [source]      manual turn begins (long-press)
+        END                 manual turn ends (release)
+        STATUS              diagnostic snapshot
+        CUE_PLAY <slug>     play a registered audio cue
+        MEASURE_PAUSE       open a measurement window: drops mic frames and
+                            pauses the content meter. `result=ok` whenever
+                            cleanup is owned, with additive `drained`
+                            evidence; BUSY if a session is active.
+                            Auto-clears after
+                            voice_lease.MEASUREMENT_AUTOCLEAR_SEC.
+        MEASURE_RESUME      close that window. Idempotent.
+        MUTE                drop mic frames and end any active session.
+                            Persisted. Idempotent.
+        UNMUTE              resume listening. Idempotent.
+    """
 
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         try:
@@ -103,8 +90,7 @@ async def serve(
             except Exception:  # noqa: BLE001
                 pass
 
-    # Unix-domain-socket: stale file from a crashed prior run blocks
-    # bind(). Best-effort unlink first.
+    # A stale file from a crashed prior run blocks bind().
     try:
         os.unlink(socket_path)
     except FileNotFoundError:
@@ -124,7 +110,6 @@ CONTROL_SOCKET_CLOSE_TIMEOUT_SEC = 2.0
 
 
 async def close(server: asyncio.AbstractServer) -> None:
-    """Bounded counterpart to `Server.__aexit__`, which awaits
-    `wait_closed()` unbounded."""
+    """`Server.__aexit__` awaits `wait_closed()` unbounded."""
     server.close()
     await asyncio.wait_for(server.wait_closed(), CONTROL_SOCKET_CLOSE_TIMEOUT_SEC)

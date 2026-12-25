@@ -87,7 +87,7 @@ def load_tuning_declaration(
         protection = confirmed_protection_sections(safety)
     except ValueError as exc:
         raise MeasurementGraphRefused("driver_protection_invalid", str(exc)) from exc
-    preset = resolve_commission_preset(topology, crossover_preview=build_crossover_preview(draft))
+    preset = resolve_commission_preset(topology, build_crossover_preview(draft))
     return MeasurementGraphProfile(
         preset, topology, {},
         playback_device=str(resolve_active_playback_device(

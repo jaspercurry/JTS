@@ -15,12 +15,8 @@ CONTENT_ACTIVITY_POLL_SEC = 1.0
 
 
 class ContentActivityTracker:
-    """Cheap observer for music/activity telemetry.
-
-    It never sets TTS gain. Outputd owns the final assistant loudness
-    decision; this tracker only keeps a recent best-effort playback RMS
-    value for ``/state`` and the wake-event columns.
-    """
+    """A recent best-effort playback RMS for ``/state`` and the wake-event
+    columns. It never sets TTS gain."""
 
     def __init__(self, camilla: CamillaController) -> None:
         self._camilla = camilla

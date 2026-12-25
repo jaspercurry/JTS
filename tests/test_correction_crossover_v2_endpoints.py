@@ -1067,7 +1067,7 @@ def test_recover_session_volume_routes_to_the_plan(monkeypatch):
 
 def test_web_binding_carries_declared_protection_and_the_same_graph(monkeypatch, tmp_path):
     from jasper.active_speaker.crossover_v2 import composition, door
-    from jasper.active_speaker.staging import DEFAULT_CAMILLA_CONFIG_DIR
+    from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
 
     bound = {}
     graph = SimpleNamespace(installed_graph_yaml=lambda: "graph", level_reference_yaml="graph")
@@ -1089,7 +1089,7 @@ def test_web_binding_carries_declared_protection_and_the_same_graph(monkeypatch,
     )
     assert play.graph is graph and play.compose == "composer"
     assert bound["profile"].protection_sections_by_role is protection
-    assert bound["graph_dir"] == bound["composer"]["config_dir"] == str(DEFAULT_CAMILLA_CONFIG_DIR)
+    assert bound["graph_dir"] == bound["composer"]["config_dir"] == str(CANONICAL_CAMILLA_CONFIG_DIR)
     assert bound["composer"]["graph_yaml"]() == "graph"
 
 
@@ -1159,7 +1159,7 @@ def _seed_baseline_apply_environment(monkeypatch, tmp_path):
         "JASPER_DSP_APPLY_STATE_PATH", str(tmp_path / "dsp_apply_state.json")
     )
 
-    preset, issues, _gates = compile_preset_from_crossover_preview(topology, preview)
+    preset, issues = compile_preset_from_crossover_preview(topology, preview)
     assert preset is not None, issues
     return topology, preset
 
@@ -1235,7 +1235,7 @@ def _seed_alternative_apply(
     preview = ensure_crossover_preview_ready()
     from jasper.active_speaker.preset_binding import compile_preset_from_crossover_preview
 
-    configured_preset, issues, _ = compile_preset_from_crossover_preview(
+    configured_preset, issues = compile_preset_from_crossover_preview(
         topology, preview,
     )
     assert configured_preset is not None, issues
@@ -1340,7 +1340,7 @@ def test_an_as_declared_apply_leaves_the_declaration_alone(monkeypatch, tmp_path
 
     _seed_alternative_apply(monkeypatch, tmp_path)
     preview = ensure_crossover_preview_ready()
-    configured_preset, issues, _gates = compile_preset_from_crossover_preview(
+    configured_preset, issues = compile_preset_from_crossover_preview(
         load_output_topology(), preview,
     )
     assert configured_preset is not None, issues
@@ -1725,13 +1725,8 @@ def test_v2_session_start_ensures_preview_and_survives_start_over_then_reapply(
     )
     assert payload["status"] == "applied", payload.get("issues")
 
-    # Start-over — the REAL handle_reset (real reset_measurement_journey;
-    # only the envelope-rendering tail is stubbed, mirroring
-    # test_correction_crossover_reset.py's real-clear pattern). The other
-    # measurement-journey artifacts route to tmp_path too so the real clear
-    # never touches /var/lib/jasper.
-    env_name = "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH"
-    monkeypatch.setenv(env_name, str(tmp_path / f"{env_name.lower()}.json"))
+    # Start-over — the REAL handle_reset; only the envelope-rendering tail is
+    # stubbed.
     monkeypatch.setattr(reset_flow, "handle_status", lambda *, capture=None: ({}, 200))
     monkeypatch.setattr(
         "jasper.web.correction_crossover_flow._build_envelope_logged",
@@ -1742,9 +1737,9 @@ def test_v2_session_start_ensures_preview_and_survives_start_over_then_reapply(
 
     assert reset_status == 200
     reensured = ensure_crossover_preview_ready()
-    assert reensured["status"] == "ready_for_protected_staging"
+    assert reensured["status"] == "ready"
 
-    preset_again, issues, _gates = compile_preset_from_crossover_preview(
+    preset_again, issues = compile_preset_from_crossover_preview(
         topology, reensured,
     )
     assert preset_again is not None, issues
@@ -2118,7 +2113,7 @@ def test_inline_preparation_binds_the_real_engine_without_fitting(monkeypatch, t
     monkeypatch.setattr(v2host, "_build_wired_run", build)
     opened = prepared.open()
     assert opened.pi_session.session_id == prepared.session_id
-    assert not bound["door"].is_open
+    assert bound["door"].isolation is None
     assert len(prepared.entries) == len(bound["captures"])
     assert tuple(capture.spec.program_phase for capture in bound["captures"]) == ("timing", "lateral", "lateral")
 
@@ -2220,7 +2215,7 @@ def test_a_restore_by_fingerprint_moves_the_declaration_back(monkeypatch, tmp_pa
     from jasper.active_speaker.design_draft import load_design_draft
 
     selected = _seed_alternative_apply(monkeypatch, tmp_path)
-    preset, _, _ = compile_preset_from_crossover_preview(load_output_topology(), build_crossover_preview(load_design_draft()))
+    preset, _ = compile_preset_from_crossover_preview(load_output_topology(), build_crossover_preview(load_design_draft()))
     previous = _run6_measured_candidate(preset)
     cam = _FakeApplyCam()
     applied = _apply({"candidate": previous.to_dict(), "expected_candidate_fingerprint": previous.fingerprint},
@@ -2505,7 +2500,7 @@ async def test_refused_door_bundle_closes_only_after_restore(monkeypatch, tmp_pa
     prepared, store = _inline_prepared(monkeypatch, tmp_path)
     v2volume.set_volume_plan_for_tests(SimpleNamespace(set_wall_clock_ceiling_s=lambda _: None))
     monkeypatch.setattr(wired, "resolve_v2_wired_mic", _device)
-    tuning = SimpleNamespace(isolation=None, is_open=False)
+    tuning = SimpleNamespace(isolation=None)
 
     async def execute(*args, **kwargs):
         if restore is None:

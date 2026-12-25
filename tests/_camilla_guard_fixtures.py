@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared filesystem fixtures for the two Camilla start guards."""
+"""Shared filesystem fixtures for the Camilla start-guard tests."""
 
 from __future__ import annotations
 

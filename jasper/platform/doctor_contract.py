@@ -54,8 +54,9 @@ class CheckResult:
     #   - intentionally off by operator intent (a disabled provider, grouping
     #     off): `ok` with a reason — the off state WAS observed and is the
     #     correct state;
-    #   - the role or hardware makes the check inapplicable on this box (a
-    #     streambox with no mic, no USB gadget): `skipped`;
+    #   - the role, the hardware or the setup makes the check inapplicable on
+    #     this box (a streambox with no mic, no USB gadget, an integration that
+    #     nobody set up): `skipped`;
     #   - the evidence source is unreachable — a probe that could not run,
     #     an absent source, a timeout with no partial reading (no systemd, an
     #     unreadable statefile): nothing was observed, so it's `skipped`

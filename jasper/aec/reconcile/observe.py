@@ -30,10 +30,9 @@ def card_id(spec: str) -> str:
     return match.group(1) if match else spec
 
 
-# udev reconciles on a card's controlC* add, which snd-usb-audio publishes a
-# moment before the card's stream0. A card directory without stream0 is still
-# registering, not absent; a pass that read that gap parked voice and nothing
-# re-ran it.
+# udev reconciles on a card's controlC* add, which snd-usb-audio publishes a moment
+# before the card's stream0. A card directory without stream0 is still registering, not
+# absent: a pass that read that gap would park voice, and nothing would re-run it.
 CARD_SETTLE_BUDGET_SEC = 3.0
 CARD_SETTLE_POLL_SEC = 0.1
 

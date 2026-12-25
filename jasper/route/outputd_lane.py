@@ -13,10 +13,8 @@ from typing import Any
 from jasper.platform import paths
 from jasper.active_speaker.environment import parse_camilla_statefile_config_path
 from jasper.active_speaker.graph_types import (
-    GRAPH_ALL_MUTED_ACTIVE_STARTUP,
     GRAPH_APPROVED_ACTIVE_RUNTIME,
     GRAPH_DRIVER_DOMAIN_BASELINE,
-    GRAPH_GUARDED_COMMISSIONING,
     GRAPH_PROGRAM_BAKE_PIPE,
     GraphSafety,
 )
@@ -36,8 +34,6 @@ OUTPUTD_LEGAL_ENDPOINT_DEVICES = frozenset((
     RING_ACTIVE_PLAYBACK_DEVICE,
 ))
 OUTPUTD_ENDPOINT_GRAPH_CLASSIFICATIONS = frozenset((
-    GRAPH_ALL_MUTED_ACTIVE_STARTUP,
-    GRAPH_GUARDED_COMMISSIONING,
     GRAPH_APPROVED_ACTIVE_RUNTIME,
     GRAPH_DRIVER_DOMAIN_BASELINE,
     # GRAPH_PARKED_ALL_MUTED is deliberately ABSENT: a parked graph's sink is a
@@ -151,7 +147,6 @@ def outputd_active_lane_decision(
     topology: OutputTopology | None = None,
     topology_path: str | Path | None = None,
     applied_baseline_path: str | Path | None = None,
-    staged_metadata_path: str | Path | None = None,
 ) -> OutputdActiveLaneDecision:
     """Decide whether outputd may open its active content lane.
 
@@ -171,8 +166,6 @@ def outputd_active_lane_decision(
         return OutputdActiveLaneDecision(
             ok=False, width=None, reason=f"active_graph_cap_channels_invalid:{cap}",
         )
-
-    from jasper.active_speaker.staging import staged_metadata_path as default_staged_path  # lazy: test_ring_active_endpoint patches staging.staged_metadata_path
 
     primary_statefile = paths.camilla_statefile(statefile_path)
     _selected, primary_problem = _config_path_from_statefile_with_reason(
@@ -194,13 +187,11 @@ def outputd_active_lane_decision(
             ok=False, width=None, reason="saved_hardware_mismatch",
         )
     baseline_path = Path(applied_baseline_path or baseline_profile_state_path())
-    staged_path = Path(staged_metadata_path or default_staged_path())
     primary_graph = classify_bass_extension_graph(
         topology,
         evidence_source="persisted_boot",
         statefile_path=primary_statefile,
         applied_baseline_path=baseline_path,
-        staged_metadata_path=staged_path,
     )
     width, problem, endpoint_device = _outputd_endpoint_width(primary_graph, cap)
     if width is not None:
@@ -238,7 +229,6 @@ def outputd_active_lane_decision(
         evidence_source="persisted_boot",
         statefile_path=crossover_statefile,
         applied_baseline_path=baseline_path,
-        staged_metadata_path=staged_path,
     )
     if not crossover_graph.allowed:
         _unused, crossover_problem = _config_path_from_statefile_with_reason(

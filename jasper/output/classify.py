@@ -218,29 +218,10 @@ class OutputHardwareState:
         says about its usability — the right question for diagnostics
         (jasper-doctor's hardware checks) and the topology wizard, both of
         which must describe attached hardware even when it is only partly
-        usable. See :attr:`active_profile_id` for "what does the box drive".
+        usable. The box drives it only while this record is ``ready`` and
+        names a selected card.
         """
         return None if self.profile_id in ("", "unknown") else self.profile_id
-
-    @property
-    def active_profile_id(self) -> str | None:
-        """The profile the reconciler DRIVES, or None.
-
-        Answers "what does the box play through" — the right question for
-        config emission (the conf.d floor render), never for diagnostics,
-        which want :attr:`observed_profile_id` instead. Mirrors
-        ``apply_observed_single_policy`` in
-        ``jasper/audio_hardware/reconcile_hardware.py`` bit for bit: a DAC
-        counts only while this record is ``ready`` AND names the card it
-        selected. Pinned against the reconciler by
-        ``test_env_publication_names_the_dac_the_record_names``.
-        """
-        observed = self.observed_profile_id
-        if observed is None:
-            return None
-        if self.status == "ready" and self.selected_card_id:
-            return observed
-        return None
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any]) -> "OutputHardwareState":
@@ -579,26 +560,6 @@ def mixer_pins_for_state(
     if not card:
         return ()
     return tuple((card, control) for control in mixer_controls_for(profile_id))
-
-
-def active_dac_profile_id(path: str | Path | None = None) -> str | None:
-    """The output DAC the audio-hardware reconciler DRIVES, or None.
-
-    The ONE answer to "what does the box play through" for a live decision
-    (config emission, the conf.d floor render): the record the reconciler
-    writes, read through :attr:`OutputHardwareState.active_profile_id`. For
-    "what hardware did the reconciler see" (doctor's hardware diagnostics,
-    the topology wizard) read
-    :attr:`OutputHardwareState.observed_profile_id` instead — see that
-    property for the difference. ``JASPER_AUDIO_DAC_ID`` in ``jasper.env`` is
-    the same driven decision republished by the same pass for consumers that
-    can only read env (jasper-outputd's ExecCondition, the bash AEC
-    reconciler); it persists across a reboot while this ``/run`` record does
-    not, so it can name a DAC that is no longer fitted.
-    """
-
-    state = load_state(path)
-    return None if state is None else state.active_profile_id
 
 
 def current_usb_data_role(

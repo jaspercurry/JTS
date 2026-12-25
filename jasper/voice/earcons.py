@@ -24,37 +24,24 @@ from jasper.platform.log_event import log_event
 
 logger = logging.getLogger(__name__)
 
-# 24 kHz mono — what TtsPlayout.write() / outputd accept, and the rate every
-# supported voice provider streams. The SAMPLE WIDTH is the box's, not this
-# module's: int16 on a narrow wire, int32 at spine scale on a wide one (see
-# `_to_pcm32`).
+# 24 kHz mono, the rate every supported voice provider streams. The SAMPLE WIDTH
+# is the box's: int16 on a narrow wire, int32 at spine scale on a wide one.
 _SR = 24000
 
-# The narrow bake's full-scale constant promoted by the exact 2^16 the Rust
-# `widen_i16_to_i32` shifts by. Deliberately NOT `2**31 - 1`.
-#
-# The payoff is ROUND-TRIP IDENTITY, not loudness. `2**31 - 1` would make the
-# wide earcon louder by 1 part in 32768 — about 0.0003 dB, which nobody could
-# hear and which would not be worth a constant on its own. What it WOULD break
-# is the exactness of the two conversions the whole width axis rests on:
-# `widen_i16_to_i32` and `narrow_i32_to_i16_round` are inverses only on this
-# grid, so a wide bake normalized to the container's top code would no longer
-# narrow back to the narrow bake, and every equivalence this module's tests
-# assert — and every lossless conversion a width mismatch relies on — would
-# become approximate.
+# The narrow bake's full-scale constant times the exact 2^16 the Rust
+# `widen_i16_to_i32` shifts by. Deliberately NOT `2**31 - 1`: that and
+# `narrow_i32_to_i16_round` are inverses only on this grid, so another scale
+# would no longer narrow back to the narrow bake.
 _PCM32_FULL_SCALE = 32767 * 65536
 _I32_MIN = -(2 ** 31)
 _I32_MAX = 2 ** 31 - 1
 
-# Final peak the rendered buffer is normalized to (~-6 dBFS). Outputd's
-# loudness stage matches perceived level to the room's silence target
-# regardless, so this only sets clean headroom + a healthy signal for the
-# source-loudness measurement in `synthetic_audio_profile`.
+# Final peak the rendered buffer is normalized to (~-6 dBFS). The loudness stage
+# of the TTS IPC owner sets the level, so this only sets headroom.
 _TARGET_PEAK = 0.5
 
-# Raised-cosine fade applied to the very end of every earcon so the final
-# sample is exactly zero — belt-and-braces against a tail-truncation click
-# even though the exp decay already ends near silence.
+# Raised-cosine fade to an exact zero at the very end, against a tail-truncation
+# click.
 _TAIL_FADE_SEC = 0.005
 
 
@@ -71,16 +58,9 @@ def synthetic_audio_profile(
     fallback_source_lufs: float = -24.0,
     fallback_peak_dbfs: float = -12.0,
 ) -> AssistantLoudnessProfile:
-    """Build source-loudness metadata for generated earcons.
-
-    These sounds are not provider TTS, so using the active assistant
-    voice profile would misdescribe their source level. Outputd still
-    owns the final gain decision; this profile only tells it what
-    loudness/peak the synthetic source PCM starts with.
-
-    `wide` says which width `pcm` was baked at; the measurement normalizes
-    both to the same sample units, so an earcon's profile is identical on a
-    narrow and a wide box.
+    """Source-loudness metadata for generated earcons, which the active
+    assistant voice profile would misdescribe. `wide` is the width `pcm` was
+    baked at; the profile is identical for both.
     """
     try:
         measurement = measure_pcm_24k_mono(pcm, wide=wide)
@@ -115,8 +95,7 @@ def synthetic_audio_profile(
 
 @dataclass(frozen=True)
 class _ToneLayer:
-    """One sine voice in a recipe. Mirrors cuelume's ToneLayer: an
-    exponential attack→decay envelope on a single frequency, delayed by
+    """One sine voice: an exponential attack->decay envelope, delayed by
     `offset` seconds relative to the recipe start."""
     frequency: float
     offset: float
@@ -127,9 +106,8 @@ class _ToneLayer:
 
 @dataclass(frozen=True)
 class _Shimmer:
-    """A lowpass feedback-delay (echo) tail — cuelume's `shimmer`. Adds
-    air and a soft ring-out so the earcon reads as "designed" rather than
-    a bare beep. Purely linear, so it survives peak normalization."""
+    """A lowpass feedback-delay (echo) tail. Purely linear, so it survives peak
+    normalization."""
     delay: float
     feedback: float
     wet: float
@@ -142,15 +120,11 @@ class _Recipe:
     shimmer: _Shimmer | None = field(default=None)
 
 
-# --- Recipes (ported from cuelume chime/sparkle) ---
+# Ported from cuelume chime/sparkle.
 #
-# Note frequencies (equal temperament): C5 523.25, G5 783.99, C6 1046.5,
-# E6 1318.51, G6 1568.0, A4 440.0, C#5 554.37, E5 659.25, A5 880.0,
-# A6 1760.0, C#7 2217.46, E7 2637.02, A7 3520.0.
-#
-# CHIME — a two-note bell. Wake is cuelume's chime verbatim: an ascending
-# perfect fifth C6→G6. End-of-turn mirrors it: a descending fifth one
-# octave lower (G5→C5) so "closing" reads as both downward and lower.
+# CHIME: a two-note bell. Wake is cuelume's chime verbatim, an ascending perfect
+# fifth C6-G6. End-of-turn is a descending fifth one octave lower (G5-C5), so
+# "closing" reads as both downward and lower.
 _CHIME_SHIMMER = _Shimmer(delay=0.12, feedback=0.25, wet=0.18, lowpass=4000.0)
 _CHIME_ASCENDING = _Recipe(
     layers=(
@@ -167,17 +141,12 @@ _CHIME_DESCENDING = _Recipe(
     shimmer=_CHIME_SHIMMER,
 )
 
-# Promoted (not renamed — `_CHIME_ASCENDING` stays this module's own name)
-# for `jasper.voice.cues.generator.ChimeTTSGenerator`, the only consumer outside
-# this module: a provider-free cue fallback needs a designed chime with no
-# committed asset and no cloud TTS call (issue #4814), and this is the same
-# ascending-fifth "listening chirp" wake earcon already tuned for the box.
+# Also the provider-free cue fallback of
+# `jasper.voice.cues.generator.ChimeTTSGenerator` (issue #4814).
 LISTENING_CHIRP_RECIPE = _CHIME_ASCENDING
 
-# SPARKLE — a quick four-note arpeggio twinkle. Unmute is cuelume's
-# sparkle verbatim: an ascending A-major arpeggio A6→C#7→E7→A7. Mute
-# mirrors it: the same arpeggio one octave lower, descending A6→E6→C#6→A5,
-# so pausing reads as downward and lands below the resume cue.
+# SPARKLE: a quick four-note arpeggio. Unmute is cuelume's sparkle verbatim,
+# ascending A6-C#7-E7-A7. Mute is one octave lower, descending A6-E6-C#6-A5.
 _SPARKLE_SHIMMER = _Shimmer(delay=0.07, feedback=0.35, wet=0.22, lowpass=6000.0)
 _SPARKLE_ASCENDING = _Recipe(
     layers=(
@@ -200,13 +169,8 @@ _SPARKLE_DESCENDING = _Recipe(
 
 
 def _render_layers(layers: tuple[_ToneLayer, ...]) -> list[float]:
-    """Sum every layer's enveloped sine into one float buffer.
-
-    Envelope matches cuelume's exponential ramp: from near-silence up to
-    `peak` over `attack`, then back down to near-silence over `decay`.
-    Because both ends approach ~0, the note starts and stops with no
-    amplitude step — no click. Phase runs from the note's own onset, so
-    each sine begins at 0.
+    """Every envelope starts and ends near silence and every sine begins at
+    phase 0, so there is no click.
     """
     eps = 1e-4  # cuelume's exponentialRamp floor (~-80 dBFS)
     end_sample = 0
@@ -234,11 +198,8 @@ def _render_layers(layers: tuple[_ToneLayer, ...]) -> list[float]:
 
 
 def _apply_shimmer(dry: list[float], sh: _Shimmer) -> list[float]:
-    """Lowpass feedback-delay echo — cuelume's shimmer. The dry signal is
-    injected into a delay line that feeds back on itself through a one-pole
-    lowpass (damping), and the echo content is mixed to the output at
-    `wet`. The buffer is extended so the echoes ring out to near-silence
-    (bounded so a high-feedback recipe can't run away)."""
+    """The dry signal feeds a delay line that feeds back on itself through a
+    one-pole lowpass; the echo is mixed in at `wet`."""
     n_dry = len(dry)
     delay = max(1, int(round(sh.delay * _SR)))
     if sh.feedback <= 0.0 or sh.wet <= 0.0:
@@ -264,14 +225,9 @@ def _apply_shimmer(dry: list[float], sh: _Shimmer) -> list[float]:
 
 
 def _normalized(buf: list[float]):
-    """Yield the recipe's samples normalized to `_TARGET_PEAK` with the short
-    raised-cosine tail fade applied — the shape both bakes pack, in ±1.0 units.
-
-    Extracted so the narrow and wide bakes share ONE normalization and ONE
-    fade. The float operations happen here in exactly the order `_to_pcm16`
-    always applied them, which is why the narrow bake's bytes are unchanged;
-    `test_earcons_wire_width.py` pins that against a committed golden rather
-    than against this argument.
+    """Samples normalized to `_TARGET_PEAK` with the tail fade applied, in ±1.0
+    units, so the narrow and wide bakes share ONE normalization and ONE fade.
+    `test_earcons_wire_width.py` pins the narrow bake against a golden.
     """
     peak = max((abs(x) for x in buf), default=0.0)
     scale = (_TARGET_PEAK / peak) if peak > 0.0 else 0.0
@@ -286,13 +242,9 @@ def _normalized(buf: list[float]):
 
 
 def _to_pcm16(buf: list[float]) -> bytes:
-    """Bake to little-endian int16 — the narrow wire, byte-for-byte as shipped.
-
-    `int(v * 32767.0)` truncates toward zero. Kept exactly, including that:
-    these bytes are what every narrow box has always emitted, and rounding them
-    "better" would change the earcon on the whole fleet for no reason this
-    change needs.
-    """
+    """Little-endian int16 for the narrow wire. `int(v * 32767.0)` truncates
+    toward zero; keep it, because rounding would change the earcon on every
+    narrow box."""
     out = bytearray(len(buf) * 2)
     for i, v in enumerate(_normalized(buf)):
         s = int(v * 32767.0)
@@ -306,19 +258,9 @@ def _to_pcm16(buf: list[float]) -> bytes:
 
 
 def _to_pcm32(buf: list[float]) -> bytes:
-    """Bake to little-endian int32 at the i32 spine scale — the wide wire.
-
-    The scale is the narrow bake's own full-scale constant PROMOTED by the
-    exact 2^16 `widen_i16_to_i32` shifts by (`_PCM32_FULL_SCALE`), not
-    `i32::MAX`. That keeps the wide earcon the same signal at the same level as
-    the narrow one, differing only in the bits below the S16 grid — which is
-    the whole claim. Using the container's own top code instead would make the
-    wide earcon a hair louder and break the equivalence the tests assert.
-
-    Round-to-nearest saturating, per the campaign's rule for a JTS-owned
-    quantizer; no dither. This is a NEW edge, so unlike `_to_pcm16` it has no
-    shipped bytes to preserve.
-    """
+    """Little-endian int32 at the i32 spine scale for the wide wire: the same
+    signal at the same level as the narrow bake (`_PCM32_FULL_SCALE`).
+    Round-to-nearest saturating, no dither."""
     out = bytearray(len(buf) * 4)
     for i, v in enumerate(_normalized(buf)):
         s = round(v * _PCM32_FULL_SCALE)
@@ -331,15 +273,11 @@ def _to_pcm32(buf: list[float]) -> bytes:
 
 
 def _bake(buf: list[float], *, wide: bool) -> bytes:
-    """Pack a rendered recipe onto the box's assistant wire."""
     return _to_pcm32(buf) if wide else _to_pcm16(buf)
 
 
 def render_recipe(recipe: _Recipe, *, wide: bool = False) -> bytes:
-    """Render one tone recipe to plain PCM. Public: the one seam a caller
-    outside this module (`jasper.voice.cues.generator.ChimeTTSGenerator`, issue
-    #4814) can hand a recipe through, rather than reimplementing a
-    sine+envelope synthesizer as a third concern."""
+    """Render one tone recipe to plain PCM."""
     buf = _render_layers(recipe.layers)
     if recipe.shimmer is not None:
         buf = _apply_shimmer(buf, recipe.shimmer)
@@ -347,25 +285,16 @@ def render_recipe(recipe: _Recipe, *, wide: bool = False) -> bytes:
 
 
 def generate_mute_click(*, going_on: bool, wide: bool = False) -> bytes:
-    """Sparkle earcon as 24 kHz mono PCM at the box's wire width — the
-    shape `TtsPlayout.write()` accepts. `going_on=True` (unmute / assistant
-    resumed) is the ascending arpeggio; `going_on=False` (mute / paused)
-    is the descending arpeggio one octave lower.
-
-    Rendered once at startup and cached by the caller; not a registered
-    TTS cue (those are spoken text)."""
+    """`going_on=True` (unmute) is the ascending arpeggio, `False` (mute) the
+    descending one."""
     return render_recipe(
         _SPARKLE_ASCENDING if going_on else _SPARKLE_DESCENDING, wide=wide
     )
 
 
 def generate_listening_chirp(*, going_on: bool, wide: bool = False) -> bytes:
-    """Chime earcon as 24 kHz mono PCM at the box's wire width — the
-    shape `TtsPlayout.write()` accepts. `going_on=True` (wake) is the ascending
-    perfect fifth; `going_on=False` (end of turn) is the descending fifth
-    one octave lower, so "closing" reads as downward and lower.
-
-    Rendered once at startup and cached by the caller."""
+    """`going_on=True` (wake) is the ascending fifth, `False` (end of turn) the
+    descending one."""
     return render_recipe(
         _CHIME_ASCENDING if going_on else _CHIME_DESCENDING, wide=wide
     )

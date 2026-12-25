@@ -4,11 +4,10 @@
 
 //! USB frame-flow edge detector and best-effort mux wake adapter.
 //!
-//! The helper samples an existing atomic counter at 20 Hz. It never runs on the
-//! audio thread and never chooses a source: an edge publishes `direct.streaming`
-//! and sends `NOTIFY usbsink` to mux, whose one reconciler re-probes reality and
-//! owns all policy. Failed/lost notifications are expected; mux's patrol repairs
-//! them from the published state.
+//! The helper samples an existing atomic counter at 20 Hz, never on the audio thread,
+//! and never chooses a source: an edge publishes `direct.streaming` and sends
+//! `NOTIFY usbsink` to mux, which owns all policy. Lost notifications are expected;
+//! mux's patrol repairs them from the published state.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -38,7 +37,6 @@ struct FlowDetector {
 }
 
 impl FlowDetector {
-    /// Return `Some(new_streaming_state)` only on an edge.
     fn observe(&mut self, frames: u64) -> Option<bool> {
         let previous = self.previous_frames.replace(frames)?;
         if frames > previous {

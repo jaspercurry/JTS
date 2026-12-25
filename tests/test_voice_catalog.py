@@ -39,6 +39,18 @@ def test_every_provider_builds_from_its_catalog_entry(entry, monkeypatch):
     assert callable(resolve(entry.model_lister))
 
 
+@pytest.mark.parametrize("provider, key_env, delay_sec", [
+    ("openai", "OPENAI_API_KEY", 55 * 60), ("grok", "XAI_API_KEY", 0),
+])
+def test_only_the_provider_with_a_session_cap_reconnects_ahead_of_it(
+    monkeypatch, provider, key_env, delay_sec,
+):
+    """OpenAI closes a session at 60 minutes; xAI publishes no cap."""
+    monkeypatch.setenv("JASPER_VOICE_PROVIDER", provider)
+    monkeypatch.setenv(key_env, "test-key")
+    assert _make_connection(Config.from_env())._watchdog_delay_sec() == delay_sec
+
+
 def test_an_unknown_provider_is_refused():
     """Config refuses an unknown id first (tests/test_config.py); the
     catalog lookups behind it refuse one too."""

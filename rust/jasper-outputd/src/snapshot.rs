@@ -6,6 +6,7 @@ use super::{
     frames_to_ms_opt, rate_per_hour, unpack_optional_u64, OutputdState, CHIP_REF_RECENT_WRITES,
 };
 use crate::aec_clock::{verdict_reason_for, AecClockVerdict, SroStatus};
+use crate::config::CONTENT_FORMAT;
 use jasper_daemon::json::{event_age_ms, round_to};
 use jasper_tts_protocol::loudness::render_assistant_loudness;
 use serde_json::{json, Value};
@@ -21,7 +22,7 @@ impl OutputdState {
             "sched_policy": self.sched_policy(),
             "rt_lock_skips": self.rt_lock_skips_json(),
             "content": self.content_json(),
-            "content_bridge": { "mode": self.content_bridge_mode },
+            "content_bridge": { "mode": self.content_source() },
             "shm_ring": self.shm_ring_json(),
             "dac_content": self.dac_content_json(),
             "tts": self.tts_json(),
@@ -53,10 +54,18 @@ impl OutputdState {
         })
     }
 
+    fn content_source(&self) -> &'static str {
+        if self.dac_content_lane.is_some() {
+            "dac_content_ring"
+        } else {
+            "shm_ring"
+        }
+    }
+
     fn content_json(&self) -> Value {
         let mut content = json!({
-            "source": self.content_bridge_mode,
-            "format": self.declared_content_format,
+            "source": self.content_source(),
+            "format": CONTENT_FORMAT.as_str(),
             "period_frames": self.content_period_frames,
             // Period-sized: outputd opens no content PCM. The ring's true
             // capacity is `content.ring`.
@@ -85,10 +94,11 @@ impl OutputdState {
         };
         let ring = self.shm_ring.read();
         // One cell, so format and channels always come from the same source.
-        let (format, channels) = self.shm_ring_wire.get().copied().unwrap_or((
-            self.declared_content_format.as_str(),
-            self.declared_content_channels,
-        ));
+        let (format, channels) = self
+            .shm_ring_wire
+            .get()
+            .copied()
+            .unwrap_or((CONTENT_FORMAT.as_str(), self.declared_content_channels));
         json!({
             "enabled": true,
             "path": path,

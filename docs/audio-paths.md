@@ -109,15 +109,15 @@ separate and survive: hearing safety, not transport arbitration.
 | fan-in | main | read, mix and publish loop | FIFO 30 |
 | outputd | main | playout loop to the DAC | FIFO 35 |
 | outputd | `outputd-chip-ref` | writes the chip AEC reference PCM | FIFO 35 |
-| fan-in | `fanin-state-server`, `-heartbeat`, `-ring-log`, `-direct-opener`, `-source-notify`, `-host-clock`, `-output-clock` | STATUS, watchdog, logs, PCM open, mux hints, USB clock servo, pacing poll | OTHER |
+| fan-in | `fanin-state-server`, `-heartbeat`, `-direct-opener`, `-source-notify`, `-host-clock`, `-output-clock` | STATUS, watchdog, PCM open, mux hints, USB clock servo, pacing poll | OTHER |
 | outputd | `outputd-state`, `-heartbeat` | STATUS, watchdog | OTHER |
 | both | `<daemon>-tts-ipc`, `-tts-client`, `-assistant-reference-writer` | TTS socket, reference file | OTHER |
 
 The units give the whole process FIFO. Audio threads keep it; every other
 thread starts through `jasper_daemon::spawn_helper`, which drops it to OTHER.
 Real-time code only `try_lock`s a lock a helper shares, and outputd counts each
-skip under `rt_lock_skips` in STATUS. Two known exceptions can still wait
-briefly: the stderr lock on edge-event logs and the std `mpsc` waker mutex.
+skip under `rt_lock_skips` in STATUS. One known exception can still wait
+briefly: the std `mpsc` waker mutex.
 
 ## Manual source selection
 
@@ -167,11 +167,11 @@ Ownership is deliberately split:
   mux keeps answering its **last committed** name instead. That is what lets a
   reader treat a plain `idle` as *true* idle: the volume coordinator maps it to
   `Source.IDLE` and takes the attenuating Camilla-master carrier rather than
-  resolving a carrier against a lane mux is about to leave. Two names `/state`
-  will not report are `idle` itself and the fan-in test lane's label (a
-  measurement holding the lease); both fall through to the raw probes. Every reader is fail-soft: an
-  unreachable mux, an unparseable reply or a missing field is `None`, never an
-  error. `active_renderers()` stays the raw per-renderer view.
+  resolving a carrier against a lane mux is about to leave.
+  `/state.active_source` is this field verbatim, `idle` and the test lane's
+  label included, and `null` when mux does not answer (ADR-0512). Every reader
+  is fail-soft: an unreachable mux, an unparseable reply or a missing field is
+  `None`, never an error. `active_renderers()` stays the raw per-renderer view.
 - One source can be silenced through mux from outside: `PREEMPT airplay`.
   Deliberately AirPlay-only — its escalation is bounded by two 2 s `busctl`
   calls a socket client can wait out, while Spotify's tier-2 `try-restart` is an
@@ -190,7 +190,7 @@ Ownership is deliberately split:
   already moved logs `event=source.handoff_finalize_failed` with that same
   `id`, and the terminal record carries `result=finalize_failed`. So a switch
   is correlatable across journal, dashboard and control API without
-  phase-by-phase log spam. When a Spotify or Bluetooth winner stops, mux runs
+  phase-by-phase log spam. When a Spotify winner stops, mux runs
   the same handoff to idle before the gate closes, so Camilla carries the
   listening level again. Mux also runs the volume observer and the boot
   restore (ADR-0455).
@@ -277,8 +277,8 @@ introduces no second mixer, second output device or new volume model.
    `jasper/local_sources/music_sources.py`; add the landing-page button in
    `deploy/index.html` and keep `/sources/` as the on/off surface.
 9. **Teach the coordinator source-specific volume I/O.** Handoff safety policy
-   comes from `volume_mode`, but a push-mode source still needs one
-   `_set_<source>` dispatcher. Add inbound observation only if the source has a
+   comes from `volume_mode`, but a push-mode source still needs one writer in
+   `volume_push_sources.py`. Add inbound observation only if the source has a
    reliable user-facing volume surface.
 10. **Decide transport/metadata truthfully.** If voice `pause`, `next`,
     `previous` or `now playing` can control the source, wire
@@ -302,7 +302,8 @@ introduces no second mixer, second output device or new volume model.
 |------|----------------|-------|----------------------------|
 | CamillaDSP `main_volume` (listening level/source volume) | DSP, websocket port 1234 | yes | yes on pre-DSP fan-in; already upstream of passive outputd TTS |
 | fan-in program duck | `jasper-fanin` TTS socket | yes | no |
-| Source slider (iPhone, Spotify Connect, BT phone, host USB) | Renderer-side, before the fan-in lane | yes | no |
+| Source slider (Spotify Connect) | Renderer-side, before the fan-in lane | yes | no |
+| Source slider (AirPlay, Bluetooth phone, host USB) | Moves `listening_level`, applied by CamillaDSP `main_volume` | yes | as `main_volume` |
 | Source amplitude (PCM data) | The WAV / TTS PCM buffer | yes | yes |
 | Assistant loudness matcher (auto) | jasper-fanin + provider profiles | n/a | yes |
 | Apple dongle Headphone | Hardware mixer | (pinned 100%) | (pinned 100%) |
@@ -323,8 +324,8 @@ Notes:
   transitions as `event=fanin.program_duck`, and takes the depth from
   `JASPER_DUCK_DB` (cues: a fixed -6 dB).
 - `listening_level` is the canonical user-facing volume in the
-  VolumeCoordinator. It maps to `main_volume` for IDLE, AirPlay, and
-  USB; for Spotify and BT, `main_volume` stays pinned at 0 dB and
+  VolumeCoordinator. It maps to `main_volume` for IDLE, AirPlay, Bluetooth,
+  and USB; for Spotify, `main_volume` stays pinned at 0 dB and
   the source slider carries `listening_level`. `listening_level=0` is special on
   every music source: Camilla also asserts `main_mute` and the calibrated
   volume floor (default −50 dB) so content mute means silent content

@@ -7,16 +7,9 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Any, Collection, Mapping, Sequence
+from typing import Any, Collection, Mapping
 
 from jasper.platform.json_fields import JsonFields, issue
-
-if TYPE_CHECKING:
-    from jasper.output.topology import SpeakerGroup
-
-
-# Float round-trip noise only; must never bridge a real crossover setting change.
-REGION_FC_MATCH_TOLERANCE_HZ = 1e-6
 
 
 # See ADR-0019: a changed topology is a disclosure.
@@ -65,24 +58,8 @@ MANUAL_CANDIDATE_FIELDS = {
 }
 
 
-def software_guard_needed(groups: Sequence[SpeakerGroup]) -> bool:
-    return any(
-        channel.role == "tweeter"
-        for group in groups for channel in group.channels
-    )
-
-
 def blocker_issue(code: str, message: str) -> dict[str, str]:
     return issue("blocker", code, message)
-
-
-def gate(gate_id: str, *, label: str, passed: bool, message: str) -> dict[str, Any]:
-    return {
-        "id": gate_id,
-        "label": label,
-        "passed": bool(passed),
-        "message": message,
-    }
 
 
 def coerce_finite_float(value: Any) -> float | None:

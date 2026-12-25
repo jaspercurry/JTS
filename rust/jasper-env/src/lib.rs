@@ -2,18 +2,12 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! Shared, policy-light environment parsing for JTS Rust daemons.
+//! Shared, policy-light environment parsing for the JTS Rust daemons.
 //!
-//! This crate owns the parsing shapes both daemons share: string reads default
-//! only when unset and otherwise preserve the configured value; scalar parsers
-//! default when unset or blank, numeric parse failures name the key and raw
-//! value, and floating-point values must be finite.
-//!
-//! A configured `0` on a value a daemon later divides by is a config fault in
-//! both of them: [`env_u32_positive_or_bail`] fails the parse, and the caller
-//! classes that as EX_CONFIG. Both daemons read on/off keys through
-//! [`env_switch`]; what an unknown word does stays with the caller. The list
-//! and optional-string shapes stay with the daemon that owns them.
+//! String reads default only when unset and otherwise preserve the configured value;
+//! scalar parsers default when unset or blank; a numeric parse failure names the key
+//! and the raw value; floating-point values must be finite. What an unknown on/off word
+//! means stays with the caller.
 
 use std::str::FromStr;
 
@@ -42,21 +36,16 @@ where
     }
 }
 
-/// Parse a `u32`, treating an unset or blank variable as `default`.
-///
-/// A configured `0` parses. Callers that divide by the value take
-/// [`env_u32_positive_or_bail`] instead.
+/// Parse a `u32`, treating an unset or blank variable as `default`. A configured `0`
+/// parses: a caller that divides by the value takes [`env_u32_positive_or_bail`].
 pub fn env_u32(name: &str, default: u32) -> Result<u32> {
     env_parse(name, default, "a non-negative integer")
 }
 
-/// A strictly-positive dimension whose configured `0` fails the parse — both
-/// daemons' rates and frame counts, which each caller classes as EX_CONFIG.
-///
-/// A parsed `0` is a legal `u32` yet a nonsensical dimension: the per-period
-/// math divides by it, unguarded, and release builds compile out the
-/// `debug_assert!`s. Failing the parse parks the unit on the config fault
-/// instead of dividing by zero.
+/// A strictly-positive dimension (a rate, a frame count) whose configured `0` fails the
+/// parse. The per-period math divides by it unguarded, and release builds compile out
+/// the `debug_assert!`s, so the caller classes the error as EX_CONFIG and the unit
+/// parks.
 pub fn env_u32_positive_or_bail(name: &str, default: u32) -> Result<u32> {
     let parsed = env_parse(name, default, "a positive integer")?;
     if parsed == 0 {
@@ -87,7 +76,6 @@ fn parse_switch(name: &str, raw: &str) -> Result<bool> {
     }
 }
 
-/// Parse a finite `f32`, treating an unset or blank variable as `default`.
 pub fn env_f32(name: &str, default: f32) -> Result<f32> {
     match std::env::var(name) {
         Ok(raw) if !raw.trim().is_empty() => parse_f32(name, &raw),
@@ -95,7 +83,6 @@ pub fn env_f32(name: &str, default: f32) -> Result<f32> {
     }
 }
 
-/// Parse and validate one finite `f32` value already obtained from an env var.
 pub fn parse_f32(name: &str, raw: &str) -> Result<f32> {
     let parsed = raw
         .trim()
@@ -114,9 +101,8 @@ mod tests {
 
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-    /// Set several variables for one closure. `ENV_LOCK` is a plain (non-
-    /// reentrant) mutex, so this is the only place that takes it: nesting two
-    /// fixtures on one thread would deadlock.
+    /// `ENV_LOCK` is a plain (non-reentrant) mutex, so this is the only place that
+    /// takes it: nesting two fixtures on one thread would deadlock.
     fn with_envs<T>(vars: &[(&str, Option<&str>)], f: impl FnOnce() -> T) -> T {
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let restore: Vec<_> = vars

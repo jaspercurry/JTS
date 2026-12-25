@@ -10,12 +10,9 @@ import argparse
 import json
 from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any, assert_never
+from typing import Any
 
-from jasper.active_speaker.graph_types import (
-    GRAPH_ALL_MUTED_ACTIVE_STARTUP,
-    GRAPH_APPROVED_ACTIVE_RUNTIME,
-)
+from jasper.active_speaker.graph_types import GRAPH_APPROVED_ACTIVE_RUNTIME
 from jasper.active_speaker import baseline_profile
 from jasper.active_speaker.baseline_reemit import reemit_applied_baseline
 from jasper.active_speaker.candidate_bank import CandidateBankRefusal
@@ -30,18 +27,13 @@ from jasper.active_speaker.environment import (
 from jasper.active_speaker.graph_selector import (
     DEFAULT_FLAT_OUTPUTD_CONFIG,
     PARKED_MUTED_STATUS,
+    SafeGraphDecision,
     parked_muted_exits,
     safe_graph_for_current_topology,
     write_camilla_statefile,
 )
 from jasper.active_speaker.runtime_convergence import (
     converge_boot_statefile,
-)
-from jasper.active_speaker.startup_load import (
-    ReemitAnchorReport,
-    describe_safe_graph_for_refusal,
-    reemit_staged_startup_anchor,
-    startup_anchor_from_decision,
 )
 from jasper.output.topology import OutputTopology, OutputTopologyError
 from jasper.output.topology_store import load_output_topology_strict
@@ -155,7 +147,7 @@ def _print_runtime_safe_graph_summary(
         # the blocker wall stays for a genuinely unsafe graph.
         #
         # Through the capability-aware helper, not the bare constant: on a DAC
-        # with no active outputd lane "finish crossover preview" can never
+        # with no active outputd lane "save the driver values" can never
         # succeed, and offering an impossible action is worse than offering
         # none. The doctor and `/state` already resolve it this way, so this is
         # the third of the three surfaces that name the same exits agreeing on
@@ -171,7 +163,6 @@ def _cmd_runtime_safe_graph(args: argparse.Namespace) -> int:
         current_config_path=args.current_config,
         flat_config_path=args.flat_config,
         applied_baseline_path=args.applied_baseline_state,
-        staged_metadata_path=args.staged_metadata,
         consider_applied_baseline=not args.no_applied_baseline,
         write_statefile=args.write_statefile,
     )
@@ -215,66 +206,25 @@ def _baseline_reemit_endpoint(
     return resolve_active_playback_device(topology)
 
 
-def _print_startup_anchor_reemit(
-    report: ReemitAnchorReport, args: argparse.Namespace
-) -> int:
-    """Render one anchor re-emit report; operator text lives here, not in the engine."""
-    if report.reason is None:
-        if args.json:
-            print(json.dumps({
-                "playback_device": report.device,
-                "playback_device_source": report.source,
-                "classification": report.classification,
-                "preview": report.preview,
-                "written_path": str(report.written_path),
-                "statefile_path": str(args.statefile),
-                "statefile_written": report.statefile_written,
-                "bytes": report.byte_count,
-                "reemitted": "staged_startup_anchor",
-            }, indent=2, sort_keys=True))
-            return 0
-        print(f"Re-staged all-muted startup anchor against playback_device={report.device}")
-        print(f"  source:         {report.source}")
-        print(f"  classification: {report.classification}")
-        print(f"  bytes:          {report.byte_count}")
-        if report.preview:
-            print(f"  PREVIEW only:   {report.written_path}")
-            print("  (live artifact, staged metadata and statefile untouched)")
-        else:
-            print(f"  wrote:          {report.written_path}")
-            print("  statefile:      " + (
-                f"repointed -> {report.written_path}"
-                if report.statefile_written
-                else "already correct"
-            ))
-        return 0
-
-    if report.reason == "stage_failed":
-        print(
-            "ERROR: could not re-stage the all-muted startup anchor against "
-            f"{report.device}; NOTHING was written"
+def describe_safe_graph_for_refusal(decision: SafeGraphDecision) -> str:
+    """What this box was actually found on, in one line an operator can act on."""
+    seen = [
+        f"{label}={graph.classification}"
+        for label, graph in (
+            ("current", decision.current_graph),
+            ("preferred", decision.preferred_graph),
+            ("fallback", decision.fallback_graph),
         )
-    elif report.reason == "reproof_failed":
-        print(
-            "ERROR: the re-staged startup anchor did not re-prove as "
-            f"{GRAPH_ALL_MUTED_ACTIVE_STARTUP}; NOTHING was written"
-        )
-        print(f"  found:  {report.detail}")
-    elif report.reason == "out_parent_missing":
-        print(f"ERROR: parent directory does not exist: {report.detail}")
-    elif report.reason == "lock_contended":
-        print(
-            "ERROR: another writer is publishing the startup anchor "
-            f"({report.detail}); NOTHING was written"
-        )
-    else:
-        assert_never(report.reason)
-    _print_issues(report.issues)
-    return 1
+        if graph is not None
+    ]
+    detail = f"safe-graph status={decision.status}"
+    if seen:
+        detail += " (" + ", ".join(seen) + ")"
+    return detail
 
 
 def _cmd_baseline_reemit(args: argparse.Namespace) -> int:
-    """Re-emit the applied baseline, or re-stage the saved startup anchor."""
+    """Re-emit the applied baseline."""
     topology = load_output_topology_strict(args.topology)
     applied = baseline_profile.load_applied_baseline_profile_state(args.applied_baseline_state)
     device, source = _baseline_reemit_endpoint(topology, args.endpoint)
@@ -286,10 +236,6 @@ def _cmd_baseline_reemit(args: argparse.Namespace) -> int:
         return 1
 
     if not applied:
-        # No applied baseline is the fleet-typical MID-COMMISSION state, not a
-        # broken one — so ask what this box is actually booting from before
-        # refusing. An all-muted startup anchor is a legal roleful boot graph and
-        # gets step 1; anything else is named and refused.
         decision = safe_graph_for_current_topology(
             topology,
             statefile_path=args.statefile,
@@ -297,26 +243,15 @@ def _cmd_baseline_reemit(args: argparse.Namespace) -> int:
                 args.applied_baseline_state
             ),
         )
-        if startup_anchor_from_decision(decision) is not None:
-            report = reemit_staged_startup_anchor(
-                topology, device=device, source=source, out=args.out,
-                statefile=args.statefile,
-                applied_baseline_state=args.applied_baseline_state,
-            )
-            return _print_startup_anchor_reemit(report, args)
         print(
-            "ERROR: no APPLIED active-speaker baseline profile is saved, and this "
-            "box is not on the all-muted active startup graph either, so there is "
-            "nothing to re-emit"
+            "ERROR: no APPLIED active-speaker baseline profile is saved, so there "
+            "is nothing to re-emit"
         )
         print(f"  found:  {describe_safe_graph_for_refusal(decision)}")
+        print(f"  accepts: an applied baseline ({GRAPH_APPROVED_ACTIVE_RUNTIME})")
         print(
-            f"  accepts: an applied baseline ({GRAPH_APPROVED_ACTIVE_RUNTIME}) or "
-            f"the all-muted startup anchor ({GRAPH_ALL_MUTED_ACTIVE_STARTUP})"
-        )
-        print(
-            "  next:   commission the speaker at http://jts.local/sound/speaker/ "
-            "(stage a protected startup config), then re-run this command"
+            "  next:   save the driver values and press Save to speaker at "
+            "http://jts.local/sound/speaker/, then re-run this command"
         )
         return 1
 
@@ -444,13 +379,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="ignore any saved applied active-speaker baseline profile",
     )
     runtime.add_argument(
-        "--staged-metadata",
-        help=(
-            "active-speaker staged metadata path "
-            "(default: JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH or /var/lib/jasper)"
-        ),
-    )
-    runtime.add_argument(
         "--write-statefile",
         action="store_true",
         help="write --statefile to the selected safe config path",
@@ -460,11 +388,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     reemit = sub.add_parser(
         "baseline-reemit",
-        help="re-emit the active baseline or all-muted startup anchor (--endpoint ring)",
+        help="re-emit the applied active baseline (--endpoint ring)",
         description=(
-            f"Re-emit '{GRAPH_APPROVED_ACTIVE_RUNTIME}' from its applied snapshot, "
-            f"or re-stage '{GRAPH_ALL_MUTED_ACTIVE_STARTUP}' from the saved design "
-            "draft and crossover preview. An applied baseline takes precedence; "
+            f"Re-emit '{GRAPH_APPROVED_ACTIVE_RUNTIME}' from its applied snapshot; "
             "other graph classes are refused. Use --endpoint ring before hardware "
             "and fan-in coupling reconciliation: the endpoint marker follows the "
             "loaded graph. No rollback endpoint is supported."

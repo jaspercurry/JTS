@@ -3,13 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """jasper-voice's assistant output: every path that puts assistant audio
-on the wire, and sole owner of the output gate and the duck transport.
-
-Cues, dynamic text, mute clicks and the listening chirp each take an
-episode from the gate, prime loudness context, duck, play, drain and
-release it here. The wake loop keeps only the turn episode it
-snapshot-compares through teardown; nothing here reads loop state.
-"""
+on the wire, and sole owner of the output gate and the duck transport."""
 
 from __future__ import annotations
 
@@ -21,6 +15,7 @@ from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any
 
 from jasper.platform.log_event import log_event
+from jasper.platform.owned_task import await_cleanup_owned
 
 from jasper.voice.assistant_loudness import active_voice_identity
 from jasper.volume.assistant_volume import (
@@ -39,7 +34,7 @@ from .cues.manager import (
 )
 from jasper.fanin.tts_routing import resolve_tts_routing_snapshot
 from jasper.volume.volume_coordinator import VolumeCoordinator
-from ._tasks import await_cleanup_owned, capture_cleanup_error, run_cleanup_phases
+from ._tasks import capture_cleanup_error, run_cleanup_phases
 from .earcons import (
     generate_listening_chirp,
     generate_mute_click,
@@ -55,15 +50,10 @@ INTERNAL_ERROR_CUE_SLUG = "internal_error"
 
 
 class FanInDucker:
-    """Voice-session duck transport for the pre-DSP TTS topology.
+    """Voice-session duck transport over the connection ``TtsPlayout`` holds.
 
-    The voice loop owns the duck/restore lifecycle; fan-in owns both where
-    the attenuation happens and how deep it goes. This keeps TTS out of the
-    attenuated program lane while sending the final mixed signal through
-    CamillaDSP crossover/protection.
-
-    The verb rides the TTS connection ``TtsPlayout`` already holds, so this
-    class opens no second socket to the same daemon.
+    The voice loop owns the duck/restore lifecycle; fan-in owns where the
+    attenuation happens and how deep it goes.
     """
 
     def __init__(self, playout: TtsPlayout) -> None:
@@ -77,40 +67,19 @@ class FanInDucker:
     async def duck(self) -> None:
         if self._ducked:
             return
-        worker = asyncio.create_task(
-            self._playout.program_duck(True),
-            name="fanin-program-duck-on",
-        )
-        deferred_cancel = False
-        current = asyncio.current_task()
-        while not worker.done():
+
+        async def duck_on() -> None:
             try:
-                await asyncio.wait({worker})
-            except asyncio.CancelledError:
-                if current is None or current.cancelling() == 0:
-                    break
-                deferred_cancel = True
-                current.uncancel()
-        if worker.cancelled():
-            raise asyncio.CancelledError
-        error = worker.exception()
-        ok = worker.result() if error is None else False
-        # Once the bounded worker ran, False and unexpected failures are
-        # ambiguous: the ON may have been delivered before the reported
-        # error. Conservatively own one idempotent OFF so every caller's
-        # cleanup restores the remote state before releasing output.
-        self._ducked = True
-        if error is not None:
-            if deferred_cancel:
-                raise asyncio.CancelledError from None
-            raise error
-        if not ok:
-            if deferred_cancel:
-                raise asyncio.CancelledError
-            return
-        log_event(logger, "voice.duck", on="true")
-        if deferred_cancel:
-            raise asyncio.CancelledError
+                ok = await self._playout.program_duck(True)
+            finally:
+                # False and an error are ambiguous: the ON may have been
+                # delivered. Own one idempotent OFF, so every caller's cleanup
+                # restores the remote state before it releases output.
+                self._ducked = True
+            if ok:
+                log_event(logger, "voice.duck", on="true")
+
+        await await_cleanup_owned(duck_on(), task_name="fanin-program-duck-on")
 
     async def restore(self) -> None:
         if not self._ducked:
@@ -144,13 +113,9 @@ class AssistantOutput:
         self._closing_feedback: tuple[
             AssistantOutputEpisode | None, asyncio.Task[None]
         ] | None = None
-        # One admission authority for assistant audio, asked twice: the gate
-        # refuses an episode that has not started yet, this hook refuses the
-        # bytes of one that already had (issue #1913).
+        # One admission authority, asked twice: the gate refuses an episode
+        # that has not started, this hook the bytes of one that has (#1913).
         tts.set_emission_admission(self.admission_refusal)
-        # One-shot latch for the "cue requested but no cue manager"
-        # WARN in play_cue — see that method for why it must not be
-        # silent, and why it logs once rather than per-cue.
         self._warned_cues_unconfigured = False
 
         # Bake at spine precision before any S16 rounding can discard detail.
@@ -196,13 +161,9 @@ class AssistantOutput:
         return self._output_gate
 
     def admission_refusal(self) -> str | None:
-        """The one answer to "may assistant audio be heard right now?".
-
-        Wired into `TtsPlayout.set_emission_admission`, so every emitter is
-        asked when its bytes would leave, not when its task started (issue
-        #1913). `MeasurementHold.pause_response` is the only caller that
-        closes admission.
-        """
+        """The one answer to "may assistant audio be heard right now?". Every
+        emitter is asked when its bytes would leave, not when its task started
+        (issue #1913)."""
         if self._output_gate.admission_paused:
             return "measurement_active"
         return None
@@ -211,11 +172,8 @@ class AssistantOutput:
         """Wait out assistant audio that was already playing when PAUSE
         landed, so its tail cannot enter the window's first capture.
 
-        `MeasurementHold` caps `timeout_sec` at
-        `MEASUREMENT_INFLIGHT_DRAIN_SEC`. On timeout the pause and
-        cleanup ownership stay armed and the response reports
-        ``drained=false``; the coordinator refuses to capture and still
-        sends RESUME.
+        On timeout the pause stays armed and the reply says ``drained=false``;
+        the coordinator then refuses to capture and still sends RESUME.
 
         Returns without yielding to the event loop when the gate is idle.
         """
@@ -252,15 +210,10 @@ class AssistantOutput:
         return False
 
     async def play_cue_admitted(self, slug: str) -> str:
-        """Public wrapper for `play_cue`, callable via the control
-        socket so external clients (jasper-control HTTP, the
-        `jasper-cues play` CLI) can play cues through the daemon's
-        fan-in-backed TtsPlayout.
+        """Play a cue for an external client of the control socket.
 
-        Answers `measurement_active` while a room-correction measurement
-        window is open. Refusal is structural either way — the episode
-        below cannot be admitted — so this early read exists only to keep
-        that distinct code on the wire, which a plain `busy` would hide."""
+        The gate would refuse during a measurement window anyway; the early
+        read keeps `measurement_active` on the wire, not a plain `busy`."""
         if not slug:
             return "missing_slug"
         cues = self._cues
@@ -296,8 +249,6 @@ class AssistantOutput:
         return "ok" if played else "play_failed"
 
     async def play_dynamic_text(self, text: str) -> bool:
-        """Speak arbitrary `text` through the cue manager, ducking around
-        the playback."""
         if self._cues is None:
             logger.warning("dynamic text play skipped: cues unavailable")
             return False
@@ -356,25 +307,16 @@ class AssistantOutput:
                 logger.warning("dynamic text drain cleanup failed: %s", e)
 
     async def play_cue(self, slug: str) -> bool:
-        """Best-effort cue playback, ducking music via CamillaDSP for the
-        cue's duration. Without ducking the cue is drowned out by playing
-        music; TTS-side level math alone cannot make it audible over a
-        non-ducked stream.
-
-        No tracker/volume-coordinator manipulation: those exist for
-        multi-second voice sessions where the user may adjust volume mid-turn,
-        and a ~6 s cue is short enough for plain duck/restore.
+        """Best-effort cue playback over ducked music: TTS-side level alone
+        cannot make a cue audible over a loud stream.
 
         The cue plays even if ducking fails: unducked but audible beats
-        silence on a wake-blocking condition. The finally restores
-        unconditionally — a duck that reported failure may still have
-        delivered the attenuation, so the release has to run anyway."""
+        silence on a wake-blocking condition. The restore is unconditional,
+        because a duck that reported failure may still have been delivered."""
         cues = self._cues
         if cues is None:
-            # Cues are how the user hears why the speaker did not respond.
-            # With no cue manager the speaker is silent on every failure, so
-            # make that state diagnosable in the journal. Once per daemon
-            # lifetime: the condition is static config.
+            # Without a cue manager the speaker is silent on every failure, so
+            # say so in the journal. Once: the condition is static config.
             if not self._warned_cues_unconfigured:
                 self._warned_cues_unconfigured = True
                 log_event(
@@ -409,8 +351,7 @@ class AssistantOutput:
         slug: str,
         episode: AssistantOutputEpisode,
     ) -> bool:
-        # Callers (play_cue, play_cue_admitted) already refuse a None cue
-        # manager before reaching here; this guard mirrors theirs for mypy.
+        # Callers already refuse this; the guard is for mypy.
         cues = self._cues
         if cues is None:
             return False
@@ -491,14 +432,9 @@ class AssistantOutput:
         self,
         episode: AssistantOutputEpisode,
     ) -> None:
-        """Retain output ownership until accepted PCM is physically silent.
-
-        Socket writes running in worker threads cannot be revoked by task
-        cancellation. Once a cue path may have queued PCM, repeated caller
-        cancellation is therefore deferred by an ``asyncio.wait`` ownership
-        loop until one cleanup task reaches the playout deadline and releases
-        the exact episode token.
-        """
+        """Retain output ownership until accepted PCM is physically silent:
+        task cancellation cannot revoke socket writes that run in worker
+        threads."""
 
         async def _drain_and_release() -> None:
             try:
@@ -512,8 +448,7 @@ class AssistantOutput:
         )
 
     async def play_mute_click(self, *, going_on: bool) -> None:
-        """Best-effort. If the TTS stream isn't open or write fails,
-        the visual feedback on the web UI is enough — never raise."""
+        """Never raises: the web UI's visual feedback is enough."""
         episode = await self._output_gate.begin_if_idle("feedback")
         if episode is None:
             log_event(
@@ -556,14 +491,9 @@ class AssistantOutput:
         kind: str,
         slug: str | None = None,
     ) -> None:
-        """Prime fan-in/outputd loudness context for standalone feedback.
-
-        Reactive/proactive cues and mute clicks play outside the turn flow
-        that would otherwise prepare this context, so they prime it here:
-        content loudness before ducking, or the listening-level-derived
-        silence target when the room is quiet. Failure is non-fatal — a cue at
-        the wrong loudness beats a silent failure path.
-        """
+        """Cues and mute clicks play outside the turn flow that would prepare
+        the loudness context. Failure is non-fatal: a cue at the wrong
+        loudness beats a silent failure path."""
         try:
             await self.prepare_loudness()
         except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as e:
@@ -610,11 +540,9 @@ class AssistantOutput:
             "voice": voice,
             "tts_envelope_lufs": tts_envelope,
         }
-        # Attach the absolute volume context when the active TTS route
-        # interprets it: the pre-DSP fan-in mix (solo/leader) or the confirmed
-        # post-DSP outputd mix (a reconciled passive member). The same wire
-        # message is sent either way — the post-DSP consumer owns the
-        # structural downstream-is-zero fact. Ambiguous/legacy routes stay off.
+        # Two TTS routes interpret the absolute volume context: the pre-DSP
+        # fan-in mix (solo/leader) and the confirmed post-DSP outputd mix (a
+        # reconciled passive member). Every other route stays off.
         route_consumes_context = resolved_route_consumes_volume_context(
             resolve_tts_routing_snapshot(os.environ),
         )
@@ -716,9 +644,8 @@ class AssistantOutput:
         self,
         current: AssistantOutputEpisode | None,
     ) -> AssistantOutputEpisode:
-        """The turn's episode: the caller's own if it still holds the
-        gate, otherwise a fresh one. The wake loop keeps the field so its
-        teardown compares the snapshot it took, not a live read."""
+        """The caller's own episode if it still holds the gate, else a fresh
+        one."""
         if current is not None and self._output_gate.is_current(current):
             return current
         return await self._output_gate.begin_turn()

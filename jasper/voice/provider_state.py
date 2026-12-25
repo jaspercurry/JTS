@@ -4,9 +4,8 @@
 
 """Single source of truth for the active voice provider in ``voice_provider.env``.
 
-``select_voice`` is the one writer (ADR-0350). There is no fallback default:
-unset means "not configured" and every surface shows that; the voice daemon
-parks (ADR-0293). Readers
+``select_voice`` is the one writer (ADR-0350). Unset means "not configured",
+never a fallback default, and the voice daemon parks (ADR-0293). Readers
 re-read the file on every call and never use ``os.environ``, which is frozen
 at start in every daemon except the restarted ``jasper-voice``.
 """
@@ -40,31 +39,19 @@ from .catalog import (
 
 logger = logging.getLogger(__name__)
 
-# The single source of truth for active-provider state. The path (not the
-# provider value) may be overridden with JASPER_VOICE_PROVIDER_FILE, mirroring
-# the wizard's own --state default. That env var is a static deploy constant,
-# so reading it once is fine — only the file's *contents* are read fresh on
-# every call.
-#
-# This file is deliberately KEPT broad (group `jasper`, under the /var/lib/jasper
-# StateDirectory). It holds only the non-secret selectors (JASPER_VOICE_PROVIDER + the
-# per-provider model / voice). The high-value API keys live separately in KEYS_FILE
-# below, in the group-`jasper-secrets` dir that only jasper-voice + jasper-web can read.
-# So jasper-control keeps reading the active provider/model here for /system/ (this
-# module) without gaining access to the LLM keys.
+# The path may be overridden with JASPER_VOICE_PROVIDER_FILE. The file is
+# deliberately readable by the broad `jasper` group: it holds only the
+# non-secret selectors, so jasper-control can read them without gaining access
+# to the LLM keys in KEYS_FILE.
 PROVIDER_FILE_MODE = 0o640
 VOICE_PROVIDER_ENV_OWNER = (
     "jasper.voice.provider_state; change it at /assistant/voice/ or with jasper-settings"
 )
 
-# The three provider API keys (GEMINI/OPENAI/XAI) split out of the provider file into a
-# sibling secret dir narrowed to the `jasper-secrets` group {jasper-voice, jasper-web}.
-# The /voice wizard writes it; jasper-voice sources it via EnvironmentFile.
-# Outside the /var/lib/jasper StateDirectory on purpose — systemd's recursive
-# StateDirectory chown would otherwise force its group back to `jasper`, re-exposing the
-# keys to every jasper daemon. In this module only keys_set reads it, for presence only
-# (names, never values), on behalf of the wizard and the root CLI; jasper-control never
-# calls it.
+# The provider API keys, in a directory narrowed to the `jasper-secrets` group
+# {jasper-voice, jasper-web}. Outside the /var/lib/jasper StateDirectory on
+# purpose: systemd's recursive StateDirectory chown would force its group back
+# to `jasper`, re-exposing the keys to every jasper daemon.
 KEYS_FILE = VOICE_KEYS_ENV_PATH
 
 ProviderStateStatus = Literal[
@@ -110,30 +97,20 @@ def _resolve_path(path: str | None) -> str:
 
 
 def resolve_active_provider(env: dict[str, str]) -> str:
-    """Select+validate the active provider id from an already-parsed env
-    mapping. Returns ``""`` (unconfigured) when the value is unset or is
-    not a recognized provider id — **never** a guessed default. Pure; no
-    IO, so the wizard (which already has the env loaded) and the file
-    readers below share one validation rule."""
+    """``""`` when the value is unset or not a recognized provider id,
+    **never** a guessed default."""
     provider = (env.get("JASPER_VOICE_PROVIDER") or "").strip()
     return provider if provider in VALID_PROVIDER_IDS else ""
 
 
 def read_active_provider(path: str | None = None) -> str:
-    """Read the active provider id fresh from the SSOT file. ``""`` when
-    unconfigured. Best-effort: a missing or unreadable file reads as
-    unconfigured rather than raising."""
+    """``""`` when unconfigured, or when the file is missing or unreadable."""
     return read_active_provider_state(path).provider
 
 
 def read_active_provider_state(path: str | None = None) -> ActiveProviderState:
-    """Read the active provider id and its diagnostic status.
-
-    This is still fail-soft, but unlike :func:`read_active_provider` it
-    does not erase the difference between a legitimate first-time setup
-    state and a bad diagnostic context such as a non-root process being
-    unable to traverse ``/var/lib/jasper``.
-    """
+    """Unlike :func:`read_active_provider`, this tells first-time setup from a
+    file that this process cannot read."""
     resolved = _resolve_path(path)
     file_state = read_env_file_state(resolved)
     if file_state.status == "missing":
@@ -168,40 +145,18 @@ def read_active_provider_state(path: str | None = None) -> ActiveProviderState:
 def read_active_model_from_env_files(
     provider: str, paths: "tuple[str, ...] | None" = None,
 ) -> str:
-    """The model ``provider`` resolves to from the merged env FILES
-    (:func:`jasper.platform.env_load.merged_env_files`) — never from this
-    process's own ``os.environ``.
+    """The model ``provider`` resolves to from the merged env FILES, else the
+    catalog default; ``""`` for an unknown provider id.
 
-    The model's documented home is ``jasper.env`` (the operator base
-    file; ``.env.example`` ships the keys there), but :func:`select_voice`
-    (the wizard and ``jasper-settings voice --model``) writes it to *this*
-    module's file instead — the later file wins, which
-    is exactly what merging the full env-file set (operator file first,
-    wizard file after — the same order ``jasper-voice`` sources them in)
-    gives you. That is why this doesn't just read this module's file
-    alone: a model an operator pinned only in ``jasper.env`` would read
-    back as the catalog default there.
-
-    Bypassing ``os.environ`` matters because a calling-shell export of
-    ``JASPER_GEMINI_MODEL``/``JASPER_OPENAI_MODEL``/``JASPER_GROK_MODEL``
-    outranks both files there (``jasper.platform.env_load.load_env_files`` uses
-    ``setdefault``), so a reader built on ``Config``/``os.environ`` —
-    jasper-doctor invoked as ``sudo -E jasper-doctor``, say — can name a
-    model ``jasper-voice`` does not actually run. Same drift class
-    :func:`read_active_provider_state` closes for the provider selector
-    itself (issue #3133).
-
-    Falls back to the catalog default when neither file pins one,
-    matching what ``jasper-voice`` resolves from a clean environment.
-    ``""`` for an unknown provider id."""
+    Never from ``os.environ``: a calling-shell export of
+    ``JASPER_GEMINI_MODEL`` (``sudo -E jasper-doctor``, say) would name a model
+    ``jasper-voice`` does not actually run (issue #3133). All the files,
+    because an operator may pin the model only in ``jasper.env``."""
     entry = provider_by_id(provider)
     if entry is None:
         return ""
     value = merged_env_files(paths).get(entry.model_env, "").strip()
     return value or default_model_id(provider)
-
-
-# --- The voice selection's one writer (ADR-0350) ------------------------
 
 
 class VoiceSelectionRefused(ValueError):
@@ -214,8 +169,6 @@ class VoiceSelectionRefused(ValueError):
 
 @dataclass(frozen=True)
 class VoiceSelection:
-    """The saved selection and the fields it changed."""
-
     provider: str
     model: str
     changed: tuple[str, ...]
@@ -226,8 +179,7 @@ class VoiceSelection:
 def voice_env_files(
     path: str | None = None, keys_path: str | None = None,
 ) -> tuple[str, ...]:
-    """The env files a provider's key and model can come from, in
-    ``jasper-voice``'s ``EnvironmentFile=`` order (later wins)."""
+    """In ``jasper-voice``'s ``EnvironmentFile=`` order (later wins)."""
     return (BASE_ENV_PATH, _resolve_path(path), keys_path or KEYS_FILE)
 
 
@@ -265,13 +217,10 @@ def select_voice(
     keys_path: str | None = None,
     discovery_path: str | None = None,
 ) -> VoiceSelection:
-    """Select ``provider`` (default: the active one) and ``model`` (default:
-    the one it already runs) for every front end.
+    """Save a selection; an omitted ``provider`` or ``model`` stays as it is.
 
     The catalog is not a runtime allow-list, so a model is accepted when the
     wizard offers it (:func:`offered_models`) or it is already in effect.
-    Refuses (:class:`VoiceSelectionRefused`) an unknown provider or model, and
-    a provider whose API key no env file sets — checking presence only.
     ``via`` names the front end on the ``event=voice.save`` line. Raises
     OSError when a file cannot be read or written.
     """
@@ -337,22 +286,13 @@ def select_voice(
     return VoiceSelection(target, after, changed, chosen_voice, chosen_barge_in)
 
 
-# --- Per-provider barge-in enable flag ---------------------------------
-#
-# Full-duplex barge-in (the user talking over the assistant flushes local
-# TTS) is opt-in **per provider** with defaults declared in the catalog. It is a provider
-# selector, so it lives alongside JASPER_VOICE_PROVIDER + the model/voice
-# selectors in the broad-group SSOT file (read fresh on every call), NOT
-# in the typed ``Config``: a long-lived reader that is not restarted on a
-# wizard toggle (jasper-control's ``/state``) would otherwise show a stale
-# value. jasper-voice IS restarted on a *provider* switch, but the
-# barge-in toggle can change without one, so jasper-voice also resolves it
-# fresh (once per turn) rather than from its start-time ``Config``.
+# The per-provider barge-in toggle lives in this file, NOT in the typed
+# ``Config``: jasper-control's ``/state`` is not restarted on a wizard save and
+# would otherwise show a stale value.
 
 
 def barge_in_env_key(provider: str) -> str:
-    """The SSOT env key carrying ``provider``'s barge-in enable flag,
-    e.g. ``JASPER_BARGE_IN_GEMINI``."""
+    """E.g. ``JASPER_BARGE_IN_GEMINI``."""
     return f"JASPER_BARGE_IN_{provider.upper()}"
 
 
@@ -365,15 +305,9 @@ def resolve_barge_in_enabled(provider: str, env: Mapping[str, str]) -> bool:
     return parse_bool_value(raw) is True
 
 
-# read_barge_in_enabled runs once per turn-open on jasper-voice's event
-# loop. A full open+read+parse of the SSOT file every turn would expose the
-# latency-sensitive turn-open path to a stalled /var/lib FS even when
-# barge-in is OFF (the common case). Gate the parse on the file's mtime+size:
-# the steady state is a single os.stat, and a wizard/operator toggle (which
-# rewrites the file) bumps the mtime and forces a re-parse — so live toggle
-# still works without a daemon restart. Keyed by path; in production it holds
-# a single entry (one SSOT file), and the mtime+size key makes a stale read
-# impossible.
+# read_barge_in_enabled runs once per turn-open on jasper-voice's event loop.
+# Keyed on mtime+size, the steady state is a single os.stat instead of a full
+# read that a stalled /var/lib could hold up.
 _ENV_FILE_STATE_CACHE: dict[str, tuple[tuple[int, int], object]] = {}
 
 
@@ -381,8 +315,7 @@ def _read_env_file_state_mtime_cached(path: str):
     try:
         st = os.stat(path)
     except OSError:
-        # Missing/unreadable: drop any stale entry and let the uncached
-        # reader return its fail-soft FileState(loaded=False).
+        # The uncached reader returns its fail-soft EnvFileState (not loaded).
         _ENV_FILE_STATE_CACHE.pop(path, None)
         return read_env_file_state(path)
     key = (st.st_mtime_ns, st.st_size)

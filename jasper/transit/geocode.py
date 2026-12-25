@@ -20,19 +20,16 @@ from typing import TYPE_CHECKING
 
 from jasper.platform.log_event import log_event
 
-# httpx is imported lazily inside `geocode()` and the per-service
-# request helpers — this module is imported at the top of the /assistant/transit/
-# and /assistant/weather/ wizards, which are socket-activated and must stay light
-# (same documented convention as jasper/transit/providers/nyc_bus.py).
+# The socket-activated /assistant/transit/ and /assistant/weather/ wizards import
+# this module and must stay light, so httpx is imported where it is used.
 if TYPE_CHECKING:
     import httpx
 
 logger = logging.getLogger(__name__)
 
 
-# Nominatim policy: "Make sure you are using a User-Agent or HTTP-Referer
-# that identifies your application." The repo URL lets OSMF reach the
-# project if usage ever becomes a problem.
+# Nominatim policy requires a User-Agent that identifies the application; the
+# repo URL lets OSMF reach the project.
 USER_AGENT = (
     "JTS-Speaker/1.0 (https://github.com/jaspercurry/JTS) "
     "open-source smart-speaker setup"
@@ -42,9 +39,7 @@ NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 PHOTON_URL = "https://photon.komoot.io/api/"
 HTTP_TIMEOUT = 6.0
 
-# 1 req/sec is the documented Nominatim ceiling. We enforce this
-# process-wide so concurrent requests (multiple browser tabs open
-# on the wizard) serialise rather than burst.
+# The documented Nominatim ceiling, enforced process-wide.
 _RATE_LIMIT_SEC = 1.0
 
 
@@ -57,10 +52,8 @@ class GeocodeResult:
 
 
 class GeocodeError(Exception):
-    """Both geocoders failed or returned no match. Caller surfaces the
-    message to the user; transient causes (rate-limit, timeout) are
-    rolled into a single user-facing failure mode by design — the
-    fix is the same either way ("try again, or enter coords manually")."""
+    """Both geocoders failed or returned no match. One failure mode by design:
+    the fix is always "try again, or enter coords manually"."""
 
 
 _rate_lock = threading.Lock()
@@ -69,13 +62,9 @@ _cache: dict[str, GeocodeResult] = {}
 
 
 def _throttle() -> None:
-    """Sleep just enough that successive Nominatim calls are ≥ 1 s apart.
-
-    Held under `_rate_lock` across the sleep on purpose: Nominatim's
-    policy is "single thread", not "1 req/sec per thread". With two
-    concurrent geocode requests, the second must wait for the first
-    to complete + the rate window — releasing the lock around sleep
-    would let both fire simultaneously."""
+    """Keep successive Nominatim calls ≥ 1 s apart. `_rate_lock` is held across
+    the sleep on purpose: the policy is "single thread", not "1 req/sec per
+    thread"."""
     global _last_call_mono
     with _rate_lock:
         elapsed = time.monotonic() - _last_call_mono
@@ -86,17 +75,13 @@ def _throttle() -> None:
 
 
 def _normalise(query: str) -> str:
-    """Cache key: lowercase, collapse whitespace. Two slightly different
-    free-form spellings should hit the same cache entry."""
     return " ".join(query.lower().split())
 
 
 def geocode(query: str, *, http: httpx.Client | None = None) -> GeocodeResult:
-    """Geocode `query` to coordinates. Raises GeocodeError on full failure.
-
-    Try order: cache → Nominatim → Photon. The cache is shared across
-    requests in the same process, so the wizard's "redirect-after-save"
-    round-trip doesn't burn rate budget."""
+    """Cache, then Nominatim, then Photon. Raises GeocodeError when both fail.
+    The cache is process-wide, so a wizard's redirect-after-save doesn't burn
+    rate budget."""
     query = query.strip()
     if not query:
         raise GeocodeError("address is empty")
@@ -110,7 +95,7 @@ def geocode(query: str, *, http: httpx.Client | None = None) -> GeocodeResult:
             source="cache",
         )
 
-    import httpx  # lazy — see import comment at top of module
+    import httpx  # lazy: see the note at the top
 
     owns_client = http is None
     client = http or httpx.Client(
@@ -129,10 +114,7 @@ def geocode(query: str, *, http: httpx.Client | None = None) -> GeocodeResult:
             try:
                 result = _photon(query, client)
             except GeocodeError as photon_err:
-                # Compose both failures so the user sees what happened.
-                # Chain to photon_err explicitly so the daemon log
-                # surfaces the photon traceback; nominatim_err is
-                # captured in the message text.
+                # Chained to photon_err; nominatim_err is in the message text.
                 log_event(
                     logger,
                     "transit.geocode.error",
@@ -158,7 +140,7 @@ def geocode(query: str, *, http: httpx.Client | None = None) -> GeocodeResult:
 
 
 def _nominatim(query: str, client: httpx.Client) -> GeocodeResult:
-    import httpx  # lazy — see import comment at top of module
+    import httpx  # lazy: see the note at the top
 
     _throttle()
     try:
@@ -190,7 +172,7 @@ def _nominatim(query: str, client: httpx.Client) -> GeocodeResult:
 
 
 def _photon(query: str, client: httpx.Client) -> GeocodeResult:
-    import httpx  # lazy — see import comment at top of module
+    import httpx  # lazy: see the note at the top
 
     try:
         r = client.get(PHOTON_URL, params={"q": query, "limit": 1})
@@ -222,8 +204,6 @@ def _photon(query: str, client: httpx.Client) -> GeocodeResult:
 
 
 def _reset_cache_for_tests() -> None:
-    """Test-only helper. Clears the module-level cache so a test can
-    drive cache-miss paths deterministically."""
     _cache.clear()
     global _last_call_mono
     _last_call_mono = 0.0

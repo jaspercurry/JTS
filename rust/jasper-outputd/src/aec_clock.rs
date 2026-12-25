@@ -2,85 +2,36 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! Passive sample-rate-offset (SRO) estimator for the chip-AEC reference.
+//! Passive sample-rate-offset (SRO) estimator for the chip-AEC reference. The output
+//! DAC and the XVF3800 mic can run on different physical clocks; when the DAC drifts,
+//! the 16 kHz chip reference de-aligns from what the mic hears and hardware echo
+//! cancellation degrades. This module only MEASURES that drift, for `/state` and
+//! `jasper-doctor`.
 //!
-//! Layer 0 of chip-AEC DAC portability: a purely *observational* drift
-//! measurement. The output DAC and the XVF3800 mic run on potentially
-//! different physical clocks; when the DAC drifts relative to the XVF, the
-//! 16 kHz chip reference de-aligns from what the mic actually hears and
-//! hardware echo cancellation degrades. This module MEASURES that drift in
-//! ppm. It owns no control loop, no resampler, and never warps any audio —
-//! it is fed periodic counter snapshots and returns an estimate plus a
-//! status/verdict for `/state` and `jasper-doctor`.
+//! Consumed frames = `frames_written - snd_pcm_delay_frames`, converted to seconds in
+//! each endpoint's OWN nominal clock. `sro_ppm = (slope - 1) * 1e6`, where
+//! `slope = d(dac_seconds) / d(chip_ref_seconds)`. **Positive ppm means the DAC clock
+//! runs fast relative to the XVF clock**; a shared physical clock reads ~0.
 //!
-//! The struct is decoupled from ALSA and threads so its unit tests run on
-//! any host (the rest of the crate links libasound, which is Linux-only).
-//!
-//! ## What is measured
-//!
-//! For each endpoint, "consumed frames" = `frames_written -
-//! snd_pcm_delay_frames` (frames the device has actually clocked out, net of
-//! the buffer still in flight). Converting each to seconds *in its own
-//! nominal clock* gives:
-//!
-//! - `dac_seconds      = dac_consumed / 48000`
-//! - `chip_ref_seconds = chip_ref_consumed / chip_ref_rate`
-//!
-//! If both endpoints share one physical clock (e.g. an Apple dongle whose
-//! output and the XVF are clock-coherent), these two timelines advance in
-//! lockstep and their ratio is 1.0 → 0 ppm. If the DAC's physical clock runs
-//! fast, it clocks out *more* frames per real second, so `dac_seconds`
-//! (computed with the nominal 48000) advances faster than `chip_ref_seconds`,
-//! and the slope of `dac_seconds` vs `chip_ref_seconds` exceeds 1.0.
-//!
-//! ## Sign convention
-//!
-//! `sro_ppm = (slope - 1) * 1e6`, where `slope = d(dac_seconds) /
-//! d(chip_ref_seconds)`. **Positive ppm means the DAC clock is running fast
-//! relative to the XVF clock.** A clock-coherent pair reads ≈ 0 ppm; a DAC
-//! running 50 ppm fast reads ≈ +50 ppm.
-//!
-//! ## Estimation
-//!
-//! A fixed-size ring of recent `(dac_seconds, chip_ref_seconds)` samples
-//! (no per-update heap allocation). The slope is a least-squares fit of
-//! `dac_seconds` against `chip_ref_seconds` over the window. We use a window
-//! rather than a single long-baseline delta so a one-off implausible sample
-//! does not dominate, while still being simple and allocation-free.
-//!
-//! ## Why this is least-squares, not the shared `jasper_resampler::dll::Dll`
-//!
-//! The Inc-3 convergence put the *content-bridge rate controller* — a genuine
-//! control loop — onto the shared DLL. This estimator stays least-squares on
-//! purpose. It is a pure *wide-range offset measurement*, not a loop: it must
-//! report any plausible drift across the full ±`MAX_PLAUSIBLE_PPM` band
-//! faithfully. A DLL tuned for small audio drifts (its `max_error` slew clamp +
-//! `max_resync` hard-jump) collapses mid-range offsets (≈500–5000 ppm) toward
-//! zero — verified empirically while prototyping the conversion — which would
-//! silently report a genuinely *compensable* clock mismatch as *coherent*. That
-//! is a regression on the chip-AEC path, so least-squares (which measures the
-//! whole range without convergence dynamics) is kept here. The shared primitive
-//! is for loops; this is an observer.
+//! A least-squares fit over a window, so one bad sample does not dominate. Not
+//! `jasper_resampler`'s delay-locked loop: its slew clamp collapses offsets of
+//! ~500-5000 ppm toward zero, which would report a compensable mismatch as coherent.
 
-/// Below this absolute ppm a locked estimate is treated as clock-coherent;
-/// the chip reference needs no compensation. (Layer-1 verdict threshold.)
-/// PROVISIONAL: validate/tune per DAC profile on hardware (JTS3 HiFiBerry
-/// first). JTS3's HiFiBerry DAC8x measured 0.157 ppm mean over ~18 min.
+/// Up to this absolute ppm the chip reference needs no compensation. PROVISIONAL: tune
+/// per DAC profile on hardware. The HiFiBerry DAC8x measured 0.157 ppm mean over ~18
+/// min.
 pub const SRO_COHERENT_PPM: f64 = 5.0;
 
-/// Ring capacity. At one sample per ~second this is a ~32 s window — long
-/// enough that quantization in the per-endpoint frame counters averages out
-/// to a stable sub-ppm slope, short enough to follow a genuine clock change.
+/// At one sample per ~second a ~32 s window: long enough that frame-counter
+/// quantization averages out to a sub-ppm slope, short enough to follow a genuine clock
+/// change.
 const WINDOW: usize = 32;
 
-/// Minimum samples before the slope is trustworthy. Below this the estimator
-/// is still `Observing` and returns `None`.
+/// Fewer samples than this do not give a trustworthy slope.
 const MIN_SAMPLES: usize = 8;
 
-/// A drift slope this far from coherent is implausible for two free-running
-/// crystals (real clock pairs are within a few hundred ppm); reading it means
-/// a counter glitched, so the estimate is marked untrusted rather than
-/// reported as a real measurement.
+/// Real clock pairs are within a few hundred ppm, so a slope beyond this means a
+/// counter glitched.
 const MAX_PLAUSIBLE_PPM: f64 = 5_000.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,14 +55,12 @@ impl SroStatus {
     }
 }
 
-/// Layer-1 verdict: a thin classifier over the SRO estimate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AecClockVerdict {
     /// Locked and within `SRO_COHERENT_PPM`: the reference needs no
     /// compensation.
     Coherent,
-    /// Locked but beyond `SRO_COHERENT_PPM`: a real, steady offset that a
-    /// future resampling layer could compensate.
+    /// A real, steady offset beyond `SRO_COHERENT_PPM`.
     Compensable,
     /// Untrusted estimate: drift cannot be measured right now.
     Fallback,
@@ -133,8 +82,7 @@ struct Sample {
     chip_ref_seconds: f64,
 }
 
-/// Pure, allocation-light SRO estimator. Fed periodic counter snapshots;
-/// never panics; fails soft to `Untrusted` + `None` on bad input.
+/// Never panics; fails soft to `Untrusted` + `None` on bad input.
 #[derive(Debug)]
 pub struct SroEstimator {
     ring: [Sample; WINDOW],
@@ -168,14 +116,8 @@ impl SroEstimator {
         }
     }
 
-    /// Feed one periodic snapshot of the two endpoints' counters.
-    ///
-    /// `*_frames_written` and `*_delay_frames` are the per-endpoint
-    /// `frames_written` and `snd_pcm_delay_frames` already tracked in state.
-    /// `chip_ref_rate` is the chip reference sample rate (e.g. 16000).
-    ///
-    /// Returns the current `(estimate, status)`. The estimate is `None` while
-    /// observing or when untrusted.
+    /// `*_delay_frames` is `snd_pcm_delay`. The estimate is `None` while observing or
+    /// untrusted.
     pub fn update(
         &mut self,
         dac_frames_written: u64,
@@ -184,12 +126,10 @@ impl SroEstimator {
         chip_ref_delay_frames: u64,
         chip_ref_rate: u32,
     ) -> (Option<f64>, SroStatus) {
-        // A zero chip-ref rate would divide by zero; treat as unmeasurable.
         if chip_ref_rate == 0 {
             return self.mark_untrusted();
         }
-        // Consumed = written - in-flight. A negative result (delay exceeds
-        // written) is implausible; fail soft.
+        // Delay greater than written is implausible; fail soft.
         let dac_consumed = match (dac_frames_written).checked_sub(dac_delay_frames) {
             Some(v) => v as f64,
             None => return self.mark_untrusted(),
@@ -199,8 +139,8 @@ impl SroEstimator {
             None => return self.mark_untrusted(),
         };
 
-        // Monotonicity guard: consumed counts only advance. A decrease means
-        // a counter reset or a snapshot tear — drop the history and re-observe.
+        // Consumed counts only advance: a decrease is a counter reset or a snapshot
+        // tear, so drop the history.
         if let (Some(prev_dac), Some(prev_chip)) =
             (self.last_dac_consumed, self.last_chip_ref_consumed)
         {
@@ -214,9 +154,7 @@ impl SroEstimator {
         self.last_dac_consumed = Some(dac_consumed);
         self.last_chip_ref_consumed = Some(chip_ref_consumed);
 
-        // u64->f64 is lossless below 2^53 frames (~6000 years at 48 kHz), and
-        // the slope below uses mean-centered values, so ppm precision stays
-        // safe even at multi-billion cumulative frame counts.
+        // u64->f64 is lossless below 2^53 frames (~6000 years at 48 kHz).
         let sample = Sample {
             dac_seconds: dac_consumed / f64::from(jasper_pcm::SAMPLE_RATE),
             chip_ref_seconds: chip_ref_consumed / f64::from(chip_ref_rate),
@@ -239,9 +177,6 @@ impl SroEstimator {
         self.sro_ppm
     }
 
-    /// Layer-1 verdict over the current estimate. Delegates to the pure
-    /// [`verdict_for`] so callers (and the /state serializer) can classify
-    /// from a `(status, ppm)` snapshot without holding an `SroEstimator`.
     pub fn verdict(&self) -> AecClockVerdict {
         verdict_for(self.status, self.sro_ppm)
     }
@@ -263,7 +198,7 @@ impl SroEstimator {
                     self.sro_ppm = Some(ppm);
                 }
             }
-            // Degenerate window (no spread on the x axis): keep observing.
+            // No spread on the x axis.
             None => {
                 self.status = SroStatus::Observing;
                 self.sro_ppm = None;
@@ -271,8 +206,7 @@ impl SroEstimator {
         }
     }
 
-    /// Least-squares slope of `dac_seconds` (y) vs `chip_ref_seconds` (x)
-    /// over the window. `None` when x has no spread (cannot fit a slope).
+    /// Least-squares slope of `dac_seconds` (y) vs `chip_ref_seconds` (x).
     fn least_squares_slope(&self) -> Option<f64> {
         let n = self.len as f64;
         let mut sum_x = 0.0;
@@ -314,9 +248,8 @@ impl SroEstimator {
     }
 }
 
-/// Pure Layer-1 classification of a `(status, ppm)` snapshot. Free function so the /state
-/// serializer and any future consumer can classify without holding an `SroEstimator`.
-/// Observes only; Layer 2 decides how to *act* on a `Compensable` verdict.
+/// Free function so the `/state` serializer can classify a snapshot without an
+/// `SroEstimator`.
 pub fn verdict_for(status: SroStatus, sro_ppm: Option<f64>) -> AecClockVerdict {
     match status {
         SroStatus::Untrusted | SroStatus::Observing => AecClockVerdict::Fallback,
@@ -329,8 +262,7 @@ pub fn verdict_for(status: SroStatus, sro_ppm: Option<f64>) -> AecClockVerdict {
     }
 }
 
-/// Human-readable one-liner for a `(status, ppm)` snapshot. Allocates a
-/// `String`, so callers MUST invoke this OUTSIDE any estimator lock.
+/// Allocates, so call it OUTSIDE any estimator lock.
 pub fn verdict_reason_for(status: SroStatus, sro_ppm: Option<f64>) -> String {
     match verdict_for(status, sro_ppm) {
         AecClockVerdict::Coherent => format!(
@@ -356,24 +288,17 @@ mod tests {
 
     const CHIP_RATE: u32 = 16_000;
 
-    /// Drive `samples` periodic snapshots where the DAC clock runs `ppm`
-    /// fast relative to the XVF. Each step advances ~1 s of real (XVF) time.
-    /// Returns the final `(estimate, status)`.
+    /// Each step advances ~1 s of XVF time; the DAC clock runs `ppm` fast.
     fn drive(estimator: &mut SroEstimator, samples: usize, ppm: f64) -> (Option<f64>, SroStatus) {
         let mut chip_written: u64 = 0;
-        // Fixed in-flight buffer depth on each endpoint (constant → does not
-        // affect the slope, but mirrors the real counters).
+        // A constant in-flight depth does not affect the slope.
         let dac_delay: u64 = 1024;
         let chip_delay: u64 = 320;
         let mut out = (None, SroStatus::Observing);
         for step in 1..=samples {
-            // One second of XVF time advances chip_ref by its rate exactly...
             chip_written += u64::from(CHIP_RATE);
-            // ...and the DAC by 48000 scaled up by the drift (fast clock
-            // clocks out more nominal frames per real second). Round the
-            // CUMULATIVE target, not the per-step increment, so the integer
-            // counter tracks the true ppm instead of accumulating a one-sided
-            // rounding bias.
+            // Round the CUMULATIVE target, not the per-step increment, or the counter
+            // accumulates a one-sided rounding bias.
             let dac_written = (48_000.0 * step as f64 * (1.0 + ppm / 1.0e6)).round() as u64;
             out = estimator.update(dac_written, dac_delay, chip_written, chip_delay, CHIP_RATE);
         }
@@ -403,11 +328,9 @@ mod tests {
     #[test]
     fn non_monotonic_counter_marks_untrusted_or_resets() {
         let mut est = SroEstimator::new();
-        // Build a locked history first.
         let (_, status) = drive(&mut est, WINDOW, 50.0);
         assert_eq!(status, SroStatus::Locked);
-        // A snapshot where consumed goes negative (delay exceeds written) is
-        // implausible and must be marked untrusted, never panic.
+        // Delay exceeds written.
         let (ppm, status) = est.update(100, 200, 16_000, 320, CHIP_RATE);
         assert_eq!(status, SroStatus::Untrusted);
         assert!(ppm.is_none());

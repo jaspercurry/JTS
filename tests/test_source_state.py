@@ -223,41 +223,15 @@ async def test_airplay_metadata_transport_failure_is_unknown_to_mux():
 # ----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("lane", "audible", "streaming"),
-    [
-        # Loud and streaming: both predicates agree.
-        (
-            {"rms_dbfs": -12.0, "direct": {"health": "capturing",
-                                           "streaming": True}},
-            True,
-            True,
-        ),
-        # A quiet passage on a streaming host: arbitration keeps the source,
-        # the level predicate does not claim it is audible. This split is the
-        # faint-audio fix — never re-couple them.
-        (
-            {"rms_dbfs": -90.0, "direct": {"health": "capturing",
-                                           "streaming": True}},
-            False,
-            True,
-        ),
-        # Host went away: neither.
-        (
-            {"rms_dbfs": -90.0, "direct": {"health": "idle",
-                                           "streaming": False}},
-            False,
-            False,
-        ),
-    ],
-)
-async def test_usbsink_predicates_split_level_from_arbitration(
-    monkeypatch, lane, audible, streaming,
-):
-    status = {"inputs": [{"label": "usbsink", "source": "direct", **lane}]}
+@pytest.mark.parametrize("streaming", [True, False])
+async def test_usbsink_streaming_ignores_the_audio_level(monkeypatch, streaming):
+    """A quiet passage on a streaming host must not drop the source."""
+    status = {"inputs": [{
+        "label": "usbsink", "source": "direct", "rms_dbfs": -90.0,
+        "direct": {"health": "capturing", "streaming": streaming},
+    }]}
     monkeypatch.setattr(source_state, "read_fanin_status", lambda: status)
 
-    assert source_state.usbsink_direct_audible(status) is audible
     assert await source_state.usbsink_streaming() is streaming
 
 

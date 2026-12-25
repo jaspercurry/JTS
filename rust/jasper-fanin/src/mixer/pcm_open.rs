@@ -11,25 +11,19 @@ use jasper_pcm::hw::{prepare_hw_params, BufferSize, HwRequest};
 
 use super::*;
 
-/// PCM sample format for this daemon's snd-aloop capture lanes — the
-/// per-renderer inputs, the only aloop lanes left since ADR-0100. It is the
-/// program wire's own width: lane ingress is not a separate axis.
+/// PCM sample format of the snd-aloop capture lanes: the program wire's own width.
 ///
-/// snd-aloop pins both halves of a cable to one format, so the renderer
-/// aliases' slaves in `deploy/alsa/asoundrc.jasper` declare the same width;
+/// snd-aloop pins both halves of a cable to one format, so the renderer aliases' slaves
+/// in `deploy/alsa/asoundrc.jasper` declare the same width;
 /// `tests/test_fanin_wiring.py` and `check_fanin_asound_wiring` pin that side.
 pub(super) const LANE_CAPTURE_FORMAT: Format = Format::S32LE;
 
-/// Compute the direct capture buffer for a given open period, honoring the
-/// deep-buffer safety floor (≥ `DIRECT_BUFFER_MIN_PERIODS` periods AND ≥
-/// `DIRECT_BUFFER_MIN_FRAMES`), then rounded UP to a whole period multiple so
-/// the negotiated geometry is period-aligned (a fractional buffer would shear;
-/// `direct_open_params_ok` rejects it). Pure so the floor math is unit-testable
-/// without ALSA.
+/// The direct capture buffer for an open period: the deep-buffer safety floor (≥
+/// `DIRECT_BUFFER_MIN_PERIODS` periods AND ≥ `DIRECT_BUFFER_MIN_FRAMES`), rounded UP to
+/// a whole period multiple because a fractional buffer would shear.
 pub(super) fn resolve_direct_buffer_frames(period: u32) -> u32 {
     let by_periods = period.saturating_mul(DIRECT_BUFFER_MIN_PERIODS);
     let floor = by_periods.max(DIRECT_BUFFER_MIN_FRAMES);
-    // Round up to the next whole period so buffer % period == 0.
     let period = period.max(1);
     floor.div_ceil(period).saturating_mul(period)
 }
@@ -40,14 +34,12 @@ pub(super) fn open_input(
     config: &Config,
     resampler: Option<LaneResampler>,
 ) -> Result<Input> {
-    // Non-blocking so a silent renderer's substream doesn't stall the work loop;
-    // read_input handles -EAGAIN as "no data, treat as silence".
+    // Non-blocking, so a silent renderer's substream cannot stall the work loop.
     let pcm = PCM::new(pcm_name, Direction::Capture, true)
         .with_context(|| format!("opening capture PCM {}", pcm_name))?;
     configure_pcm(&pcm, config, config.input_buffer_frames)
         .with_context(|| format!("configuring capture PCM {}", pcm_name))?;
-    // Start the stream so reads return data (or EAGAIN) instead of
-    // blocking forever in the PREPARED state.
+    // Reads would block forever in the PREPARED state.
     pcm.start()
         .with_context(|| format!("starting capture PCM {}", pcm_name))?;
     Ok(lane_input(
@@ -60,11 +52,8 @@ pub(super) fn open_input(
     ))
 }
 
-/// Build the USB lane with NO capture device: `JASPER_FANIN_USB_DIRECT` is off,
-/// so there is no gadget capture to read, and the aloop substream that used to
-/// stand in for it has had no writer since the usbsink bridge was deleted.
-/// `read_input` renders a `pcm: None` lane as silence, so the lane keeps its
-/// roster slot (mux addresses lanes by label) at the cost of one memset.
+/// The USB lane with `JASPER_FANIN_USB_DIRECT` off: no capture device. It renders
+/// silence and keeps its roster slot, because mux addresses lanes by label.
 pub(super) fn disabled_input(
     label: &str,
     config: &Config,
@@ -80,9 +69,8 @@ pub(super) fn disabled_input(
     )
 }
 
-/// The per-lane `Input` every lane is built from; the DIRECT lane overrides the
-/// few fields that differ. `pcm_name` is what STATUS reports as this lane's
-/// device — empty when the lane opens none.
+/// `pcm_name` is what STATUS reports as this lane's device; empty when the lane opens
+/// none.
 pub(super) fn lane_input(
     pcm: Option<PCM>,
     pcm_name: &str,
@@ -104,18 +92,13 @@ pub(super) fn lane_input(
         resampler,
         direct_obs: None,
         lane_fade: LaneFade::for_lane(label, sample_rate),
-        log: None,
         xrun_log_suppressed: AtomicU64::new(0),
     }
 }
 
-/// Build the USB DIRECT lane. Opens `hw:UAC2Gadget` (or the override) with the
-/// proven envelope; on failure the lane starts `Absent` and renders silence with
-/// a bounded reopen retry, so a gadget-absent box never fails the daemon. This
-/// lane has no aloop substream at all (`pcm: None`): its audio comes only from
-/// the gadget capture, which is also what STATUS reports as its `pcm`. Never
-/// returns `Err` — the fail-hard "every input required" contract is exempted for
-/// this lane alone.
+/// Build the USB DIRECT lane. On a failed open the lane starts `Absent` and renders
+/// silence with a bounded reopen retry, so a gadget-absent box never fails the daemon:
+/// the "every input required" contract is exempted for this lane alone.
 pub(super) fn open_direct_input(
     label: &str,
     config: &Config,
@@ -128,11 +111,8 @@ pub(super) fn open_direct_input(
         period_frames: open_period,
         ..Default::default()
     });
-    // The buffer the lane ACTUALLY negotiated at open; the request is
-    // `resolve_direct_buffer_frames(open_period)`, but the kernel may round
-    // `set_buffer_size_near` up, so seed from the request and overwrite with the
-    // negotiated size on a successful open. Absent-at-startup keeps the request
-    // as a best-effort placeholder (present=false makes the number advisory).
+    // Seeded from the request and overwritten with the negotiated size on a successful
+    // open; advisory while `present=false`.
     obs.buffer_frames.store(
         resolve_direct_buffer_frames(open_period) as u64,
         Ordering::Relaxed,
@@ -150,9 +130,8 @@ pub(super) fn open_direct_input(
             DirectCapture::Present(pcm)
         }
         Err(e) => {
-            // Gadget absent at startup (source not yet advertised, unplugged
-            // host, or another process holds hw:UAC2Gadget). Not fatal: the lane
-            // renders silence and retries on its own cadence.
+            // The source is not advertised yet, the host is unplugged, or another
+            // process holds hw:UAC2Gadget.
             warn!(
                 "event=fanin.usb_direct.absent device={} errno={} detail={:#} (startup; will retry ~every {}s)",
                 device,
@@ -165,10 +144,9 @@ pub(super) fn open_direct_input(
             }
         }
     };
-    // The deferred device-open channel (#2533). Spawned at construction, before
-    // `main` calls `mlockall`, like every other fan-in helper thread. A spawn
-    // failure leaves the lane WITHOUT self-heal rather than restoring an inline
-    // `snd_pcm_open` inside the render loop's 5.33 ms period budget.
+    // Spawned before `main` calls `mlockall`. A spawn failure leaves the lane WITHOUT
+    // self-heal rather than run a `snd_pcm_open` inside the render loop's 5.33 ms
+    // period budget (#2533).
     let direct_opener = match direct_capture::DirectOpener::spawn(Arc::clone(&obs)) {
         Ok(opener) => Some(opener),
         Err(e) => {
@@ -181,8 +159,6 @@ pub(super) fn open_direct_input(
             None
         }
     };
-    // The direct lane has no aloop substream — its only source is the gadget
-    // capture in `direct`, so that device is also its reported `pcm`.
     let base = lane_input(
         None,
         &device,
@@ -200,18 +176,11 @@ pub(super) fn open_direct_input(
     }
 }
 
-/// Open the USB DIRECT capture PCM with the hardware-validated gadget envelope —
-/// deliberately NOT fanin's aloop-tuned `configure_pcm`, which sets an exact
-/// buffer. S32_LE 2ch 48k, `set_period_size(open_period, Nearest)`,
-/// `set_buffer_size_near(resolve_direct_buffer_frames(open_period))`, then the
-/// post-negotiation checks. `open_period` is 256 (the on-device-proven value) or
-/// the `JASPER_FANIN_USB_DIRECT_PERIOD_FRAMES` override. Non-blocking and
-/// `start()`ed so reads return data / EAGAIN.
+/// Open the USB DIRECT capture PCM with the hardware-validated gadget envelope,
+/// deliberately NOT the aloop-tuned `configure_pcm`, which sets an exact buffer.
 ///
-/// Returns `(open PCM, negotiated buffer frames)`; the second element is the live
-/// `hwp.get_buffer_size()`, so STATUS reports the buffer the PCM is really
-/// running rather than the requested size. On failure returns an `alsa::Error`
-/// the caller maps to the `Absent` state.
+/// Returns the PCM and the buffer (frames) the kernel REALLY negotiated. On failure the
+/// caller goes to the `Absent` state.
 pub(super) fn open_direct_capture(
     device: &str,
     open_period: u32,
@@ -234,16 +203,15 @@ pub(super) fn open_direct_capture(
         let period = hwp.get_period_size()? as u32;
         let buffer = hwp.get_buffer_size()? as u32;
         pcm.hw_params(&hwp)?;
-        // Rate/period MUST land exactly; the buffer is warn-on-near-mismatch but
-        // must clear the deep-buffer + alignment floor. A validation failure
-        // drops the PCM and returns an error, so the lane goes Absent.
+        // Rate/period MUST land exactly; the buffer may differ but must clear the
+        // deep-buffer + alignment floor.
         if let Err(reason) = direct_open_params_ok(rate, period, buffer, open_period) {
             warn!(
                 "event=fanin.usb_direct.open_rejected device={} rate={} period={} buffer={} reason={}",
                 device, rate, period, buffer, reason,
             );
-            // An errno-bearing alsa::Error keeps the caller's Absent-path log
-            // shape consistent. EINVAL = "negotiated an unusable geometry".
+            // EINVAL = "negotiated an unusable geometry"; an errno keeps the caller's
+            // Absent-path log shape consistent.
             return Err(alsa::Error::new("direct_open_params", libc::EINVAL));
         }
         if buffer != want_buffer {
@@ -258,12 +226,9 @@ pub(super) fn open_direct_capture(
     Ok((pcm, negotiated_buffer))
 }
 
-/// Pure post-negotiation validation of the direct capture geometry,
-/// unit-testable without ALSA. Rate must be exactly 48000 and period exactly the
-/// requested `want_period`; buffer must clear the deep-buffer floor (≥
-/// `DIRECT_BUFFER_MIN_PERIODS` periods AND ≥ `DIRECT_BUFFER_MIN_FRAMES`) and be
-/// a whole multiple of the period, since a fractional buffer would shear.
-/// Returns the rejection reason string on failure.
+/// Validate the negotiated direct capture geometry; `Err` is the rejection reason. The
+/// buffer must be a whole multiple of the period, since a fractional buffer would
+/// shear.
 pub(super) fn direct_open_params_ok(
     rate: u32,
     period: u32,
@@ -291,8 +256,6 @@ pub(super) fn direct_open_params_ok(
     Ok(())
 }
 
-/// Pull the errno out of an `alsa::Error` for logging. It matches the `libc::E*`
-/// constants the read paths compare against.
 pub(super) fn errno_of(e: &alsa::Error) -> i32 {
     e.errno()
 }
@@ -317,19 +280,16 @@ mod tests {
 
     #[test]
     fn direct_open_params_accepts_bridge_envelope() {
-        // Default geometry: period 256, buffer 768 = 3×period (the deep-buffer
-        // floor).
+        // Default geometry: the deep-buffer floor.
         assert!(direct_open_params_ok(48_000, 256, 768, 256).is_ok());
-        // Open period 64 with a DEEP buffer (768 = 12 periods, well over the
-        // 3-period + 768-frame floor).
+        // Open period 64 with a DEEP buffer (12 periods).
         assert!(direct_open_params_ok(48_000, 64, 768, 64).is_ok());
-        // A larger negotiated buffer at the default period is fine (period-aligned).
+        // Larger than the floor, period-aligned.
         assert!(direct_open_params_ok(48_000, 256, 1024, 256).is_ok());
     }
 
     #[test]
     fn direct_open_params_rejects_off_envelope() {
-        // Baseline passes; each of the following fails for the noted reason.
         assert!(direct_open_params_ok(48_000, 256, 768, 256).is_ok());
         // Wrong rate.
         assert!(direct_open_params_ok(44_100, 256, 768, 256).is_err());
@@ -348,18 +308,13 @@ mod tests {
     fn resolve_direct_buffer_frames_holds_deep_floor() {
         // Default period lands exactly on the 768-frame floor.
         assert_eq!(resolve_direct_buffer_frames(256), 768);
-        // Small period is floored to ≥768 AND ≥3 periods, period-aligned:
-        // 64 → 768 (12 periods, 768 ≥ max(192, 768)).
+        // Floored by the 768 frames (12 periods).
         assert_eq!(resolve_direct_buffer_frames(64), 768);
-        // A period whose 3× exceeds 768 is driven by the period floor:
-        // 512 → 1536 (3×512), still period-aligned.
+        // Driven by the 3-period floor.
         assert_eq!(resolve_direct_buffer_frames(512), 1536);
-        // 320 → max(960, 768) = 960, already a whole multiple of 320? 960/320=3.
         assert_eq!(resolve_direct_buffer_frames(320), 960);
-        // A period where the 768 floor is NOT a whole multiple rounds UP:
-        // 200 → max(600, 768)=768 → ceil(768/200)*200 = 4*200 = 800.
+        // 768 is not a whole multiple of 200, so it rounds UP.
         assert_eq!(resolve_direct_buffer_frames(200), 800);
-        // Every resolved buffer must pass its own validator at that period.
         for p in [32u32, 64, 128, 200, 256, 320, 512, 1024] {
             let b = resolve_direct_buffer_frames(p);
             assert!(

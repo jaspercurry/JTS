@@ -18,13 +18,10 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-# Keep in lockstep with the reconciler's AEC_BRIDGE_READY_MARKER default and
-# jasper-aec-bridge.service's ConditionPathExists path.
 DEFAULT_AEC_BRIDGE_READY_MARKER = "/run/jasper-aec-reconcile/aec-bridge-ready"
 
 
 def aec_bridge_ready_marker_path() -> str:
-    """Resolved marker path (env override wins, for tests/odd layouts)."""
     return os.environ.get(
         "JASPER_AEC_BRIDGE_READY_MARKER", DEFAULT_AEC_BRIDGE_READY_MARKER
     )
@@ -32,22 +29,16 @@ def aec_bridge_ready_marker_path() -> str:
 
 @dataclass(frozen=True)
 class AecBridgeReady:
-    """The published verdict, display-ready.
-
-    ``ready`` is the only fact PID 1 acts on; ``reason`` names the reconcile
-    pass that published it, for surfaces that want to say which one.
-    """
+    """``ready`` is the only fact PID 1 acts on; ``reason`` names the reconcile pass
+    that published it."""
 
     ready: bool
     reason: str = ""
 
 
 def read_aec_bridge_ready() -> AecBridgeReady:
-    """Read the marker. Never raises.
-
-    Presence is the whole verdict — the same fact PID 1 acts on — so the body
-    is best-effort enrichment and an unreadable one costs only the reason.
-    """
+    """Never raises. Presence is the whole verdict, so an unreadable body costs only the
+    reason."""
     path = Path(aec_bridge_ready_marker_path())
     if not path.exists():
         return AecBridgeReady(ready=False)

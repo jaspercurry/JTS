@@ -246,19 +246,16 @@ MONO_SUM_GAIN_DB = 20.0 * math.log10(0.5)  # -6.020599913…
 _CHANNEL_ROUTE_GAIN_DB = 0.0
 
 
-def mono_sum_sources(*, inverted: bool = False) -> list[tuple[int, float, bool]]:
+def mono_sum_sources() -> list[tuple[int, float, bool]]:
     """The clip-safe L+R mono-sum mixer sources: two :data:`MONO_SUM_GAIN_DB`
     feeds so identical L==R sums to exactly 0 dBFS.
 
     The one recipe for "sum L and R without gaining toward the clip ceiling",
     composed by both speaker axes: the INTER-speaker channel-select (when a whole
     box plays the mono program) and the INTRA-speaker active split (when a mono
-    cabinet feeds the summed program to its drivers). ``inverted`` flips both
-    feeds' polarity — the channel-select never inverts; the active split passes a
-    per-driver polarity. Keeping it here means the clip-safe sum has ONE
-    definition that cannot drift between the two callers.
+    cabinet feeds the summed program to its drivers). Neither inverts.
     """
-    return [(0, MONO_SUM_GAIN_DB, inverted), (1, MONO_SUM_GAIN_DB, inverted)]
+    return [(0, MONO_SUM_GAIN_DB, False), (1, MONO_SUM_GAIN_DB, False)]
 
 
 def channel_select_sources(channel: str) -> list[tuple[int, float, bool]]:

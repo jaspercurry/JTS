@@ -22,9 +22,6 @@ from jasper.active_speaker import graph_selector
 from jasper.active_speaker.graph import bass_extension
 from jasper.active_speaker.graph.active_verifier import LINEARIZATION_HEADROOM_UNPROVEN_CODE
 from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
-from jasper.active_speaker.camilla_yaml.emit_commissioning import (
-    emit_active_speaker_commissioning_config,
-)
 from jasper.active_speaker.camilla_yaml.emit_program_bake import (
     ACTIVE_PROGRAM_BAKE_SOURCE,
     emit_active_speaker_program_bake_config,
@@ -37,11 +34,12 @@ from jasper.active_speaker.environment import (
     CAMILLA_CLASS_ACTIVE_PARKED,
     read_camilla_statefile_config_path,
 )
-from jasper.active_speaker.commission_wiring import resolve_capture_preset
+from jasper.active_speaker.commission_wiring import resolve_commission_preset
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate
 from jasper.active_speaker.measurement_emit import MeasurementGraphProfile, compile_tuning_graph
 from jasper.camilla.emit import MONO_SUM_GAIN_DB, mono_sum_sources
 from jasper.active_speaker.output_contract import (
+    ACTIVE_PROGRAM_SOURCE,
     CONTRACT_ACTIVE_MONO_2WAY,
     CONTRACT_ACTIVE_MONO_3WAY,
     CONTRACT_ACTIVE_STEREO_2WAY,
@@ -55,10 +53,8 @@ from jasper.route.outputd_lane import OUTPUTD_ENDPOINT_GRAPH_CLASSIFICATIONS
 from jasper.sound.flat_verifier import FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER, FLAT_PROGRAM_GRAPH_UNCONFIGURED, flat_program_graph_block, flat_program_graph_blocked_reason
 from jasper.active_speaker.graph_types import (
     GRAPH_APPROVED_ACTIVE_RUNTIME,
-    GRAPH_ALL_MUTED_ACTIVE_STARTUP,
     GRAPH_DRIVER_DOMAIN_BASELINE,
     GRAPH_FLAT_FULL_RANGE,
-    GRAPH_GUARDED_COMMISSIONING,
     GRAPH_PARKED_ALL_MUTED,
     GRAPH_PROGRAM_BAKE_PIPE,
     GRAPH_UNSAFE,
@@ -126,7 +122,6 @@ def classify_camilla_graph(*args, **kwargs):
 def _write_authority(
     tmp_path: Path,
     *,
-    staged: dict | None = None,
     applied_config: Path | None = None,
 ) -> dict[str, Path]:
     applied = tmp_path / "applied-baseline.json"
@@ -135,12 +130,7 @@ def _write_authority(
             json.dumps({"config": {"path": str(applied_config)}}),
             encoding="utf-8",
         )
-    staged_path = tmp_path / "staged-metadata.json"
-    staged_path.write_text(json.dumps(staged or {}), encoding="utf-8")
-    return {
-        "applied_baseline_path": applied,
-        "staged_metadata_path": staged_path,
-    }
+    return {"applied_baseline_path": applied}
 
 
 def _flat_yaml() -> str:
@@ -156,15 +146,6 @@ def _flat_yaml() -> str:
         "  flat:\n"
         "    type: Gain\n"
         "    parameters: { gain: 0.0, mute: false }\n"
-    )
-
-
-def _active_yaml(layout: str, way: int, audible: set[int] | frozenset[int]) -> str:
-    raw = _two_way_preset(layout) if way == 2 else _three_way_preset(layout)
-    return emit_active_speaker_commissioning_config(
-        ActiveSpeakerPreset.from_mapping(raw),
-        playback_device=ACTIVE_PCM,
-        audible_outputs=audible,
     )
 
 
@@ -188,6 +169,16 @@ def _active_baseline_yaml(
     )
 
 
+def _unproved_split_yaml() -> str:
+    """An active split graph from no emitter that a proof covers."""
+    return _from_source(_active_baseline_yaml("mono", 2), "jasper.unknown.emitter")
+
+
+def _from_source(text: str, source: str | None) -> str:
+    line = next(line for line in text.splitlines(True) if line.startswith("# Source:"))
+    return text.replace(line, f"# Source: {source}\n" if source else "")
+
+
 def _driver_domain_yaml(
     layout: str,
     way: int,
@@ -203,43 +194,6 @@ def _driver_domain_yaml(
         program_channel=channel,
         pair_trim_db=pair_trim_db,
         bass_extension=bass_extension,
-    )
-
-
-def _staged_metadata(topology: OutputTopology, path: Path) -> dict:
-    targets = []
-    for group in topology.speaker_groups:
-        for channel in group.channels:
-            targets.append({
-                "speaker_group_id": group.id,
-                "role": channel.role,
-                **({"output_variant": channel.output_variant} if channel.output_variant != "primary" else {}),
-                "physical_output_index": channel.physical_output_index,
-                "startup_muted": channel.startup_muted,
-                "protection_required": channel.protection_required,
-            })
-    return {
-        "status": "staged",
-        "topology": {"topology_id": topology.topology_id},
-        "hardware": {
-            "device_id": topology.hardware.device_id,
-            "card_id": topology.hardware.card_id,
-            "physical_output_count": topology.hardware.physical_output_count,
-            "clock_domain_id": topology.hardware.clock_domain_id,
-        },
-        "targets": targets,
-        "config": {"path": str(path)},
-        "software_guard": {"passed": True, "no_load": True, "no_playback": True},
-    }
-
-
-def _classify_staged_active(topology: OutputTopology, text: str):
-    config_path = Path("/var/lib/camilladsp/configs/test-staged-active.yml")
-    return classify_camilla_graph(
-        topology=topology,
-        text=text,
-        config_path=str(config_path),
-        staged_config=_staged_metadata(topology, config_path),
     )
 
 
@@ -262,14 +216,11 @@ def _persisted_boundary(
         f"config_path: {config}\nvolume: -18.0\nmute: false\n",
         encoding="utf-8",
     )
-    staged_path = tmp_path / "staged-metadata.json"
-    staged_path.write_text("{}\n", encoding="utf-8")
     return {
         "topology": topology,
         "config": config,
         "applied": applied,
         "applied_baseline_path": applied_path,
-        "staged_metadata_path": staged_path,
         "statefile_path": statefile,
     }
 
@@ -300,7 +251,7 @@ async def test_compare_trim_cannot_become_durable_headroom_proof(tmp_path, monke
     for text in (applied, compare):
         assert cam._admit_graph(text, source="test", best_effort=False)
     authority = _persisted_boundary(tmp_path, topology=topology, graph_text=applied)
-    paths = [authority[key] for key in ("config", "statefile_path", "applied_baseline_path", "staged_metadata_path")]
+    paths = [authority[key] for key in ("config", "statefile_path", "applied_baseline_path")]
     before = [path.read_bytes() for path in paths]
     proof = Mock(side_effect=AssertionError("live compare reached durable proof"))
     monkeypatch.setattr(bass_extension, "_classify_bass_extension_snapshot", proof)
@@ -309,7 +260,7 @@ async def test_compare_trim_cannot_become_durable_headroom_proof(tmp_path, monke
     graph = await classify_active_bass_extension_graph(
         topology, statefile_path=authority["statefile_path"], read_active_graph_text=active,
         canonicalize_graph_text=camilla_canonicalize,
-        applied_baseline_path=authority["applied_baseline_path"], staged_metadata_path=authority["staged_metadata_path"])
+        applied_baseline_path=authority["applied_baseline_path"])
     assert not graph.allowed
     assert graph.issues[0]["code"] == "bass_extension_active_snapshot_unstable"
     proof.assert_not_called()
@@ -333,7 +284,6 @@ def test_persisted_dynamic_graph_matches_saved_descriptor(
         "evidence_source": "persisted_boot",
         "statefile_path": authority["statefile_path"],
         "applied_baseline_path": authority["applied_baseline_path"],
-        "staged_metadata_path": authority["staged_metadata_path"],
     }
     accepted = classify_bass_extension_graph(topology, **kwargs)
     assert accepted.allowed is True, accepted.issues
@@ -421,65 +371,10 @@ def test_persisted_boot_boundary_accepts_saved_baseline_without_extension(
         evidence_source="persisted_boot",
         statefile_path=authority["statefile_path"],
         applied_baseline_path=authority["applied_baseline_path"],
-        staged_metadata_path=authority["staged_metadata_path"],
     )
 
     assert graph.allowed is True
     assert graph.details["bass_extension"] == {}
-
-
-@pytest.mark.parametrize(
-    ("audible_outputs", "graph_class"),
-    [
-        (frozenset(), GRAPH_ALL_MUTED_ACTIVE_STARTUP),
-        (frozenset({0}), GRAPH_GUARDED_COMMISSIONING),
-    ],
-)
-@pytest.mark.parametrize(
-    ("authority_mutation", "expected_issue"),
-    [
-        ("missing", "active_staged_metadata_missing"),
-        ("locator", "active_staged_locator_mismatch"),
-        ("topology", "active_staged_metadata_mismatch"),
-        ("guard", "active_staged_guard_not_ready"),
-    ],
-)
-def test_persisted_guarded_graphs_require_complete_staged_authority(
-    tmp_path: Path,
-    audible_outputs: frozenset[int],
-    graph_class: str,
-    authority_mutation: str,
-    expected_issue: str,
-) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=_active_yaml("mono", 2, audible_outputs),
-    )
-    staged_path = authority["staged_metadata_path"]
-    if authority_mutation == "missing":
-        staged_path.unlink()
-    else:
-        staged = _staged_metadata(topology, authority["config"])
-        if authority_mutation == "locator":
-            staged["config"]["path"] = str(tmp_path / "other.yml")
-        elif authority_mutation == "topology":
-            staged["topology"]["topology_id"] = "wrong-topology"
-        else:
-            staged["software_guard"]["passed"] = False
-        staged_path.write_text(json.dumps(staged), encoding="utf-8")
-
-    graph = classify_bass_extension_graph(
-        topology,
-        evidence_source="persisted_boot",
-        statefile_path=authority["statefile_path"],
-        applied_baseline_path=authority["applied_baseline_path"],
-        staged_metadata_path=staged_path,
-    )
-
-    assert graph.allowed is False, graph_class
-    assert expected_issue in {issue["code"] for issue in graph.issues}
 
 
 def test_desired_boundary_is_disk_free_and_rejects_persisted_paths(
@@ -614,7 +509,6 @@ def test_persisted_boundaries_reject_in_memory_applied_evidence(
         evidence_source="persisted_boot",
         statefile_path=authority["statefile_path"],
         applied_baseline_path=authority["applied_baseline_path"],
-        staged_metadata_path=authority["staged_metadata_path"],
         applied_baseline_state=authority["applied"],
     )
     candidate = classify_bass_extension_graph(
@@ -623,7 +517,6 @@ def test_persisted_boundaries_reject_in_memory_applied_evidence(
         candidate_kind="explicit",
         candidate_path=authority["config"],
         applied_baseline_path=authority["applied_baseline_path"],
-        staged_metadata_path=authority["staged_metadata_path"],
         applied_baseline_state=authority["applied"],
     )
 
@@ -654,7 +547,6 @@ def test_persisted_candidate_boundary_derives_only_declared_provenance(
         candidate_kind=candidate_kind,
         candidate_path=candidate_path,
         applied_baseline_path=authority["applied_baseline_path"],
-        staged_metadata_path=authority["staged_metadata_path"],
     )
     invalid = classify_bass_extension_graph(
         topology,
@@ -662,7 +554,6 @@ def test_persisted_candidate_boundary_derives_only_declared_provenance(
         candidate_kind="applied_baseline",
         candidate_path=authority["config"],
         applied_baseline_path=authority["applied_baseline_path"],
-        staged_metadata_path=authority["staged_metadata_path"],
     )
 
     assert graph.allowed is True
@@ -670,18 +561,9 @@ def test_persisted_candidate_boundary_derives_only_declared_provenance(
     assert invalid.issues[0]["code"] == "bass_extension_candidate_invalid"
 
 
-@pytest.mark.parametrize(
-    "authority_key",
-    [
-        "applied_baseline_path",
-        "staged_metadata_path",
-    ],
-    ids=["applied-baseline", "staged-metadata"],
-)
 def test_persisted_boundary_retries_once_then_refuses_unstable_authority(
     tmp_path: Path,
     monkeypatch,
-    authority_key: str,
 ) -> None:
     topology = _active_topology("mono", "active_2_way")
     authority = _persisted_boundary(
@@ -689,7 +571,7 @@ def test_persisted_boundary_retries_once_then_refuses_unstable_authority(
         topology=topology,
         graph_text=_active_baseline_yaml("mono", 2),
     )
-    changing_path = authority[authority_key]
+    changing_path = authority["applied_baseline_path"]
     calls = 0
 
     from jasper.active_speaker.graph import bass_extension as contract_module
@@ -709,7 +591,6 @@ def test_persisted_boundary_retries_once_then_refuses_unstable_authority(
         evidence_source="persisted_boot",
         statefile_path=authority["statefile_path"],
         applied_baseline_path=authority["applied_baseline_path"],
-        staged_metadata_path=authority["staged_metadata_path"],
     )
 
     assert calls == 4
@@ -760,7 +641,6 @@ def test_persisted_boundary_refuses_selected_authority_mutation(
         evidence_source="persisted_boot",
         statefile_path=statefile_path,
         applied_baseline_path=authority["applied_baseline_path"],
-        staged_metadata_path=authority["staged_metadata_path"],
     )
 
     assert calls == 4
@@ -774,8 +654,6 @@ def test_persisted_boundary_refuses_selected_authority_mutation(
         ("explicit", "bytes"),
         ("applied_baseline", "bytes"),
         ("applied_baseline", "locator"),
-        ("staged_all_muted", "bytes"),
-        ("staged_all_muted", "locator"),
     ],
 )
 def test_persisted_candidate_boundary_refuses_each_mutating_seam(
@@ -792,10 +670,6 @@ def test_persisted_candidate_boundary_refuses_each_mutating_seam(
         graph_text=text,
     )
     selected_path = authority["config"]
-    authority["staged_metadata_path"].write_text(
-        json.dumps(_staged_metadata(topology, selected_path)),
-        encoding="utf-8",
-    )
     alternate = tmp_path / "alternate-candidate.yml"
     alternate.write_text(text, encoding="utf-8")
     calls = 0
@@ -833,7 +707,6 @@ def test_persisted_candidate_boundary_refuses_each_mutating_seam(
         candidate_kind=candidate_kind,
         candidate_path=selected_path if candidate_kind == "explicit" else None,
         applied_baseline_path=authority["applied_baseline_path"],
-        staged_metadata_path=authority["staged_metadata_path"],
     )
 
     assert calls == 4
@@ -841,23 +714,11 @@ def test_persisted_candidate_boundary_refuses_each_mutating_seam(
     assert graph.issues[0]["code"] == "bass_extension_snapshot_unstable"
 
 
-@pytest.mark.parametrize(
-    "candidate_kind",
-    ["explicit", "applied_baseline", "staged_all_muted"],
-)
-@pytest.mark.parametrize(
-    "authority_key",
-    [
-        "applied_baseline_path",
-        "staged_metadata_path",
-    ],
-    ids=["applied-baseline", "staged-metadata"],
-)
-def test_persisted_candidate_refuses_each_authority_mutation(
+@pytest.mark.parametrize("candidate_kind", ["explicit", "applied_baseline"])
+def test_persisted_candidate_refuses_an_authority_mutation(
     tmp_path: Path,
     monkeypatch,
     candidate_kind: str,
-    authority_key: str,
 ) -> None:
     topology = _active_topology("mono", "active_2_way")
     text = _active_baseline_yaml("mono", 2)
@@ -867,23 +728,10 @@ def test_persisted_candidate_refuses_each_authority_mutation(
         graph_text=text,
     )
     selected_path = authority["config"]
-    authority["staged_metadata_path"].write_text(
-        json.dumps(_staged_metadata(topology, selected_path)),
-        encoding="utf-8",
-    )
-    changing_path = authority[authority_key]
-    first = {"snapshot_marker": "first"}
-    second = {"snapshot_marker": "second"}
-    if authority_key == "applied_baseline_path":
-        first = {**authority["applied"], **first}
-        second = {**authority["applied"], **second}
-    elif authority_key == "staged_metadata_path":
-        staged = _staged_metadata(topology, selected_path)
-        first = {**staged, **first}
-        second = {**staged, **second}
-    alternating_bytes = (
-        json.dumps(first).encode("utf-8"),
-        json.dumps(second).encode("utf-8"),
+    changing_path = authority["applied_baseline_path"]
+    alternating_bytes = tuple(
+        json.dumps({**authority["applied"], "snapshot_marker": marker}).encode("utf-8")
+        for marker in ("first", "second")
     )
     calls = 0
 
@@ -906,7 +754,6 @@ def test_persisted_candidate_refuses_each_authority_mutation(
         candidate_kind=candidate_kind,
         candidate_path=selected_path if candidate_kind == "explicit" else None,
         applied_baseline_path=authority["applied_baseline_path"],
-        staged_metadata_path=authority["staged_metadata_path"],
     )
 
     assert calls == 4
@@ -933,7 +780,6 @@ def test_persisted_boundary_refuses_embedded_nul_locator_without_raising(
         evidence_source="persisted_boot",
         statefile_path=authority["statefile_path"],
         applied_baseline_path=authority["applied_baseline_path"],
-        staged_metadata_path=authority["staged_metadata_path"],
     )
 
     assert graph.allowed is False
@@ -967,24 +813,14 @@ async def test_live_boundary_keeps_readback_inside_whole_snapshot_sandwich(
         read_active_graph_text=active_readback,
         canonicalize_graph_text=camilla_canonicalize,
         applied_baseline_path=authority["applied_baseline_path"],
-        staged_metadata_path=authority["staged_metadata_path"],
     )
 
     assert callback_count == 1
     assert graph.allowed is True
 
 
-@pytest.mark.parametrize(
-    "authority_key",
-    [
-        "applied_baseline_path",
-        "staged_metadata_path",
-    ],
-    ids=["applied-baseline", "staged-metadata-guard"],
-)
-async def test_live_boundary_refuses_each_authority_mutation_across_await(
+async def test_live_boundary_refuses_an_authority_mutation_across_await(
     tmp_path: Path,
-    authority_key: str,
 ) -> None:
     topology = _active_topology("mono", "active_2_way")
     text = _active_baseline_yaml("mono", 2)
@@ -995,24 +831,16 @@ async def test_live_boundary_refuses_each_authority_mutation_across_await(
     )
     alternate = tmp_path / "alternate-active-speaker-baseline.yml"
     alternate.write_text(text, encoding="utf-8")
-    changing_path = authority[authority_key]
     callback_count = 0
 
     async def active_readback() -> str:
         nonlocal callback_count
         callback_count += 1
-        if authority_key == "applied_baseline_path":
-            applied = dict(authority["applied"])
-            applied["config"] = {
-                "path": str(
-                    alternate if callback_count % 2 else authority["config"]
-                )
-            }
-            changing_path.write_text(json.dumps(applied), encoding="utf-8")
-        else:
-            staged = _staged_metadata(topology, authority["config"])
-            staged["software_guard"]["passed"] = callback_count % 2 == 0
-            changing_path.write_text(json.dumps(staged), encoding="utf-8")
+        applied = dict(authority["applied"])
+        applied["config"] = {
+            "path": str(alternate if callback_count % 2 else authority["config"])
+        }
+        authority["applied_baseline_path"].write_text(json.dumps(applied), encoding="utf-8")
         return camilla_default_filled(text)
 
     graph = await classify_active_bass_extension_graph(
@@ -1021,7 +849,6 @@ async def test_live_boundary_refuses_each_authority_mutation_across_await(
         read_active_graph_text=active_readback,
         canonicalize_graph_text=camilla_canonicalize,
         applied_baseline_path=authority["applied_baseline_path"],
-        staged_metadata_path=authority["staged_metadata_path"],
     )
 
     assert callback_count == 2
@@ -1055,7 +882,6 @@ async def test_live_boundary_refuses_mismatched_live_yaml_as_unstable(
         read_active_graph_text=active_readback,
         canonicalize_graph_text=camilla_canonicalize,
         applied_baseline_path=authority["applied_baseline_path"],
-        staged_metadata_path=authority["staged_metadata_path"],
     )
 
     assert callback_count == 2
@@ -1095,7 +921,6 @@ async def test_live_boundary_refuses_invalid_live_result_with_stable_selected_fi
         read_active_graph_text=active_readback,
         canonicalize_graph_text=camilla_canonicalize,
         applied_baseline_path=authority["applied_baseline_path"],
-        staged_metadata_path=authority["staged_metadata_path"],
     )
 
     assert callback_count == 2
@@ -1133,7 +958,6 @@ async def test_live_boundary_refuses_changed_selector_as_unstable(
         read_active_graph_text=active_readback,
         canonicalize_graph_text=camilla_canonicalize,
         applied_baseline_path=authority["applied_baseline_path"],
-        staged_metadata_path=authority["staged_metadata_path"],
     )
 
     assert callback_count == 2
@@ -1168,7 +992,6 @@ async def test_live_boundary_refuses_changed_selected_file_as_unstable(
         read_active_graph_text=active_readback,
         canonicalize_graph_text=camilla_canonicalize,
         applied_baseline_path=authority["applied_baseline_path"],
-        staged_metadata_path=authority["staged_metadata_path"],
     )
 
     assert callback_count == 2
@@ -1200,7 +1023,6 @@ async def test_live_boundary_refuses_unparseable_selected_file_as_unstable(
         read_active_graph_text=active_readback,
         canonicalize_graph_text=camilla_canonicalize,
         applied_baseline_path=authority["applied_baseline_path"],
-        staged_metadata_path=authority["staged_metadata_path"],
     )
 
     assert callback_count == 2
@@ -1234,7 +1056,6 @@ async def test_live_boundary_refuses_embedded_nul_locator_without_raising(
         read_active_graph_text=active_readback,
         canonicalize_graph_text=camilla_canonicalize,
         applied_baseline_path=authority["applied_baseline_path"],
-        staged_metadata_path=authority["staged_metadata_path"],
     )
 
     assert callback_count == 0
@@ -1265,7 +1086,6 @@ async def test_live_boundary_refuses_recursive_yaml_without_raising(
         read_active_graph_text=active_readback,
         canonicalize_graph_text=camilla_canonicalize,
         applied_baseline_path=authority["applied_baseline_path"],
-        staged_metadata_path=authority["staged_metadata_path"],
     )
 
     assert callback_count == 2
@@ -1293,7 +1113,6 @@ async def test_live_boundary_preserves_stable_selected_classifier_issue(
         evidence_source="persisted_boot",
         statefile_path=authority["statefile_path"],
         applied_baseline_path=authority["applied_baseline_path"],
-        staged_metadata_path=authority["staged_metadata_path"],
     )
     active = await classify_active_bass_extension_graph(
         topology,
@@ -1303,7 +1122,6 @@ async def test_live_boundary_preserves_stable_selected_classifier_issue(
         ),
         canonicalize_graph_text=camilla_canonicalize,
         applied_baseline_path=authority["applied_baseline_path"],
-        staged_metadata_path=authority["staged_metadata_path"],
     )
 
     assert synchronous.allowed is False
@@ -1334,7 +1152,6 @@ async def test_live_boundary_fails_closed_on_arbitrary_reader_error(
         read_active_graph_text=active_readback,
         canonicalize_graph_text=camilla_canonicalize,
         applied_baseline_path=authority["applied_baseline_path"],
-        staged_metadata_path=authority["staged_metadata_path"],
     )
 
     assert callback_count == 2
@@ -1360,7 +1177,6 @@ async def test_live_boundary_propagates_reader_cancellation(tmp_path: Path) -> N
             read_active_graph_text=active_readback,
             canonicalize_graph_text=camilla_canonicalize,
             applied_baseline_path=authority["applied_baseline_path"],
-            staged_metadata_path=authority["staged_metadata_path"],
         )
 
 
@@ -1388,7 +1204,6 @@ async def test_live_boundary_propagates_canonicalizer_cancellation(
             ),
             canonicalize_graph_text=canonicalize,
             applied_baseline_path=authority["applied_baseline_path"],
-            staged_metadata_path=authority["staged_metadata_path"],
         )
 
 
@@ -1793,81 +1608,23 @@ def test_flat_graph_muted_outputs_declines_where_index_mapping_is_unproven() -> 
     assert flat_graph_muted_outputs(_full_range_mono_on(4), width=2) == frozenset()
 
 
-def test_mono_active_2way_rejects_flat_and_allows_guarded_graphs() -> None:
-    topology = _active_topology("mono", "active_2_way")
-
+@pytest.mark.parametrize(("layout", "way", "classification", "tweeters"), [
+    ("mono", 2, CONTRACT_ACTIVE_MONO_2WAY, [1]),
+    ("mono", 3, CONTRACT_ACTIVE_MONO_3WAY, [2]),
+    ("stereo", 2, CONTRACT_ACTIVE_STEREO_2WAY, [1, 3]),
+    ("stereo", 3, CONTRACT_ACTIVE_STEREO_3WAY, [2, 5]),
+])
+def test_active_layout_rejects_flat_and_allows_its_baseline(layout, way, classification, tweeters) -> None:
+    topology = _active_topology(layout, f"active_{way}_way")
     flat = classify_camilla_graph(topology=topology, text=_flat_yaml())
-    startup = _classify_staged_active(
-        topology, _active_yaml("mono", 2, frozenset())
-    )
-    woofer = _classify_staged_active(topology, _active_yaml("mono", 2, {0}))
-    tweeter = _classify_staged_active(topology, _active_yaml("mono", 2, {1}))
+    baseline = classify_camilla_graph(topology=topology, text=_active_baseline_yaml(layout, way))
 
-    assert classify_output_contract(topology).classification == CONTRACT_ACTIVE_MONO_2WAY
+    assert classify_output_contract(topology).classification == classification
     assert flat.allowed is False
-    assert "flat_full_range_graph_illegal" in flat.issues[0]["code"]
-    assert startup.classification == GRAPH_ALL_MUTED_ACTIVE_STARTUP
-    assert startup.allowed is True
-    assert woofer.classification == GRAPH_GUARDED_COMMISSIONING
-    assert woofer.allowed is True
-    assert tweeter.classification == GRAPH_GUARDED_COMMISSIONING
-    assert tweeter.allowed is True
-
-
-@pytest.mark.parametrize("channel", [0, 1], ids=["woofer", "tweeter"])
-def test_guarded_commissioning_rejects_post_mute_filter(channel: int) -> None:
-    base = _active_yaml("mono", 2, {channel})
-    payload = yaml.safe_load(base)
-    payload["filters"]["forged_post_mute_peq"] = {
-        "type": "Biquad",
-        "parameters": {
-            "type": "Peaking",
-            "freq": 100.0,
-            "q": 1.0,
-            "gain": 60.0,
-        },
-    }
-    payload["pipeline"].append({
-        "type": "Filter",
-        "channels": [channel],
-        "names": ["forged_post_mute_peq"],
-    })
-
-    graph = classify_camilla_graph(
-        topology=_active_topology("mono", "active_2_way"),
-        text=_dump_baseline(base, payload),
-    )
-
-    assert graph.allowed is False
-    assert "active_commissioning_chain_unrecognized" in _baseline_codes(graph)
-
-
-def test_guarded_commissioning_rejects_second_active_split() -> None:
-    base = _active_yaml("mono", 2, {0})
-    payload = yaml.safe_load(base)
-    payload["pipeline"].append({"type": "Mixer", "name": "split_active_2way"})
-
-    graph = classify_camilla_graph(
-        topology=_active_topology("mono", "active_2_way"),
-        text=_dump_baseline(base, payload),
-    )
-
-    assert graph.allowed is False
-    assert "active_graph_mixer_sequence_invalid" in _baseline_codes(graph)
-
-
-def test_mono_active_2way_allows_approved_baseline_runtime() -> None:
-    topology = _active_topology("mono", "active_2_way")
-
-    graph = classify_camilla_graph(
-        topology=topology,
-        text=_active_baseline_yaml("mono", 2),
-    )
-
-    assert graph.classification == GRAPH_APPROVED_ACTIVE_RUNTIME
-    assert graph.allowed is True
-    assert graph.details["baseline_candidate"] is True
-    assert graph.details["unmuted_outputs"] == [0, 1]
+    assert _baseline_codes(flat) == {"flat_full_range_graph_illegal_for_roleful_topology"}
+    assert baseline.allowed is True
+    assert baseline.classification == GRAPH_APPROVED_ACTIVE_RUNTIME
+    assert baseline.details["tweeter_outputs"] == tweeters
 
 
 def _baseline_codes(graph) -> set[str]:
@@ -1903,14 +1660,14 @@ def _dump_baseline(base: str, payload: dict) -> str:
     (("filters", "as_full_range_baseline_limiter", "parameters", "clip_limit"), 1.0, "active_baseline_limiter_invalid"),
     (("filters", "active_baseline_headroom", "parameters", "gain"), 1.0, "active_baseline_headroom_invalid"),
     (("filters", "active_baseline_headroom", "parameters", "gain"), float("nan"), "active_baseline_headroom_invalid"),
-    (("filters", "as_out0_commission_mute"), {"type": "Gain", "parameters": {"gain": -1, "mute": True}}, "active_graph_commission_mute_not_hard_mute"),
+    (("filters", "as_out0_commission_mute"), {"type": "Gain", "parameters": {"gain": -1, "mute": True}}, "active_graph_commission_mute_present"),
     (("mixers", "split_active_1way", "channels", "out"), 0, "active_graph_output_count_mismatch"),
-    (("mixers", "split_active_1way", "channels", "out"), 3, "active_graph_unmutes_unknown_outputs"),
+    (("mixers", "split_active_1way", "channels", "out"), 3, "active_baseline_routes_unknown_outputs"),
 ])
 def test_passive_tuning_graph_keeps_the_active_proof(layout, scope, path, value, code):
     topology = (mono_output_topology(mode="full_range_passive") if layout == "mono"
                 else passive_stereo_output_topology())
-    preset = resolve_capture_preset(topology)
+    preset = resolve_commission_preset(topology, None)
     profile = MeasurementGraphProfile(preset, topology, {"full_range": 0}, ACTIVE_PCM, empty_protection(preset))
     candidate = MeasuredCrossoverCandidate(
         program_id="way1", analysis={"source": "prescribed"}, source_preset=preset,
@@ -1931,7 +1688,6 @@ def test_passive_tuning_graph_keeps_the_active_proof(layout, scope, path, value,
         assert graph.classification == GRAPH_APPROVED_ACTIVE_RUNTIME
         assert graph.issues == ()
         assert graph.details["required_outputs"] == ([0] if layout == "mono" else [0, 1])
-        assert graph.details["unmuted_roles"] == ["full_range"]
 
 
 # --- #1668 CD-horn linearization: Lowshelf-led + trailing-taper re-proof -----
@@ -2037,8 +1793,7 @@ def test_cd_horn_positive_gain_at_taper_slot_fails_closed() -> None:
 # than the allowance baked into their own bytes. Two things have to be true for
 # that to be survivable, and both are pinned here: the refusal has to SAY it is
 # arithmetic (an operator sent after a chain-order defect looks in the wrong
-# place), and the selector must not take such a box silently to the all-muted
-# startup graph on a green deploy.
+# place), and the selector must not silently park such a box on a green deploy.
 
 
 def _under_charged_boosted_baseline() -> str:
@@ -2070,15 +1825,12 @@ def test_a_graph_that_stops_proving_its_headroom_blocks_instead_of_silencing(
     topology = _active_topology("mono", "active_2_way")
     current = tmp_path / "active_speaker_baseline.yml"
     current.write_text(_under_charged_boosted_baseline(), encoding="utf-8")
-    staged_path = tmp_path / "active_speaker_staged_startup.yml"
-    staged_path.write_text(_active_yaml("mono", 2, frozenset()), encoding="utf-8")
 
     decision = safe_graph_for_current_topology(
         topology,
         current_config_path=current,
         **_write_authority(
             tmp_path,
-            staged=_staged_metadata(topology, staged_path),
             # A COMMISSIONED box: the applied-baseline authority points at the
             # same artifact the statefile loads, so both classifications carry
             # the identical refusal. That is the shape a real regressed box has,
@@ -2099,147 +1851,58 @@ def test_a_graph_that_stops_proving_its_headroom_blocks_instead_of_silencing(
     ]
 
 
-def test_an_ordinary_mid_commission_box_still_selects_its_startup_graph(
-    tmp_path: Path,
-) -> None:
-    """Control 1: no applied baseline and a graph that is not this box's — the
-    fleet-typical mid-commission state, and a SHAPE refusal.
-    """
-    topology = _active_topology("mono", "active_2_way")
-    current = tmp_path / "not-an-active-graph.yml"
-    current.write_text(_flat_yaml(), encoding="utf-8")
-    staged_path = tmp_path / "active_speaker_staged_startup.yml"
-    staged_path.write_text(_active_yaml("mono", 2, frozenset()), encoding="utf-8")
-
-    decision = safe_graph_for_current_topology(
-        topology,
-        current_config_path=current,
-        **_write_authority(
-            tmp_path, staged=_staged_metadata(topology, staged_path)
-        ),
-    )
-
-    assert decision.status == "select_active_startup"
-    assert decision.ok is True
-
-
-def _isolated_baseline_yaml(
-    layout: str,
-    way: int,
-    audible_outputs: set[int],
-) -> str:
-    base = _active_baseline_yaml(layout, way)
-    payload = yaml.safe_load(base)
-    output_count = way if layout == "mono" else way * 2
-    for index in range(output_count):
-        name = f"as_out{index}_commission_mute"
-        is_audible = index in audible_outputs
-        payload["filters"][name] = {
-            "type": "Gain",
-            "parameters": {
-                "gain": 0.0 if is_audible else STARTUP_MUTE_GAIN_DB,
-                "inverted": False,
-                "mute": not is_audible,
-            },
-        }
+def _with_commission_mute(text: str, *, muted: bool, wired: bool) -> str:
+    payload = yaml.safe_load(text)
+    payload["filters"]["as_out1_commission_mute"] = {
+        "type": "Gain",
+        "parameters": {
+            "gain": STARTUP_MUTE_GAIN_DB if muted else 0.0, "inverted": False, "mute": muted,
+        },
+    }
+    if wired:
         payload["pipeline"].append(
-            {"type": "Filter", "channels": [index], "names": [name]}
+            {"type": "Filter", "channels": [1], "names": ["as_out1_commission_mute"]}
         )
-    return _dump_baseline(base, payload)
+    return _dump_baseline(text, payload)
 
 
-def test_baseline_commissioning_allows_one_exact_adjacent_pair() -> None:
-    topology = _active_topology("stereo", "active_3_way")
+@pytest.mark.parametrize("carrier", ["baseline", "driver_domain"])
+@pytest.mark.parametrize(("change", "code"), [
+    (lambda text: text, None),
+    (lambda text: _from_source(text, None), "active_graph_source_unproven"),
+    (lambda text: _from_source(text, "jasper.unknown.emitter"), "active_graph_source_unproven"),
+    (lambda text: _from_source(text, ACTIVE_PROGRAM_SOURCE), "active_graph_program_shape_unproven"),
+    (lambda text: _with_commission_mute(text, muted=True, wired=True), "active_graph_commission_mute_present"),
+    (lambda text: _with_commission_mute(text, muted=False, wired=True), "active_graph_commission_mute_present"),
+    (lambda text: _with_commission_mute(text, muted=True, wired=False), "active_graph_commission_mute_present"),
+], ids=[
+    "proved", "no_source", "unknown_source", "program_source",
+    "muted", "audible", "defined_only",
+])
+def test_a_split_graph_outside_the_two_proved_shapes_is_refused(carrier, change, code) -> None:
+    """Default refusal: a split graph needs a proof, not the absence of a fault."""
+    text = {"baseline": _active_baseline_yaml, "driver_domain": _driver_domain_yaml}[carrier]("mono", 2)
+    graph = _classify_baseline(change(text))
 
-    graph = _classify_staged_active(
-        topology,
-        _isolated_baseline_yaml("stereo", 3, {1, 2}),
+    assert graph.allowed is (code is None)
+    if code:
+        assert graph.classification == GRAPH_UNSAFE
+        assert code in _baseline_codes(graph)
+
+
+def test_the_flat_graphs_file_name_does_not_prove_a_split_graph() -> None:
+    graph = classify_camilla_graph("/etc/camilladsp/outputd-cutover.yml", _full_range_stereo(), text=_unproved_split_yaml())
+
+    assert (graph.classification, graph.allowed) == (GRAPH_UNSAFE, False)
+    assert _baseline_codes(graph) == {"active_graph_source_unproven"}
+
+    # The name does not refuse a proved one either.
+    proved = classify_camilla_graph(
+        "/etc/camilladsp/outputd-cutover.yml",
+        _active_topology("mono", "active_2_way"),
+        text=_active_baseline_yaml("mono", 2),
     )
-
-    assert graph.allowed is True
-    assert graph.classification == GRAPH_GUARDED_COMMISSIONING
-    assert graph.details["baseline_candidate"] is False
-    assert graph.details["baseline_commissioning_candidate"] is True
-    assert graph.details["baseline_commissioning_group"] == "left"
-    assert graph.details["baseline_commissioning_roles"] == ["mid", "tweeter"]
-
-
-@pytest.mark.parametrize(
-    "mutation",
-    [
-        "missing",
-        "extra",
-        "channel_drift",
-        "parameter_drift",
-        "tail_reorder",
-        "tail_not_final",
-    ],
-)
-def test_baseline_commissioning_refuses_mute_definition_or_tail_drift(
-    mutation: str,
-) -> None:
-    topology = _active_topology("stereo", "active_3_way")
-    base = _isolated_baseline_yaml("stereo", 3, {1, 2})
-    payload = yaml.safe_load(base)
-    if mutation == "missing":
-        del payload["filters"]["as_out5_commission_mute"]
-        payload["pipeline"] = payload["pipeline"][:-1]
-    elif mutation == "extra":
-        payload["filters"]["as_out6_commission_mute"] = {
-            "type": "Gain",
-            "parameters": {
-                "gain": STARTUP_MUTE_GAIN_DB,
-                "inverted": False,
-                "mute": True,
-            },
-        }
-        payload["pipeline"].append(
-            {
-                "type": "Filter",
-                "channels": [6],
-                "names": ["as_out6_commission_mute"],
-            }
-        )
-    elif mutation == "channel_drift":
-        payload["pipeline"][-3]["channels"] = [2]
-    elif mutation == "parameter_drift":
-        payload["filters"]["as_out0_commission_mute"]["parameters"][
-            "gain"
-        ] = STARTUP_MUTE_GAIN_DB + 1.0
-    elif mutation == "tail_reorder":
-        payload["pipeline"][-2:] = reversed(payload["pipeline"][-2:])
-    else:
-        payload["pipeline"].append(
-            {
-                "type": "Filter",
-                "channels": [0],
-                "names": ["as_woofer_limiter"],
-            }
-        )
-
-    graph = classify_camilla_graph(
-        topology=topology,
-        text=_dump_baseline(base, payload),
-    )
-
-    assert graph.allowed is False
-    assert any(
-        code.startswith("active_baseline_commissioning_mute")
-        for code in _baseline_codes(graph)
-    )
-
-
-@pytest.mark.parametrize("audible_outputs", [{0, 2}, {1, 5}])
-def test_baseline_commissioning_refuses_nonadjacent_or_cross_group_pair(
-    audible_outputs: set[int],
-) -> None:
-    graph = classify_camilla_graph(
-        topology=_active_topology("stereo", "active_3_way"),
-        text=_isolated_baseline_yaml("stereo", 3, audible_outputs),
-    )
-
-    assert graph.allowed is False
-    assert "active_baseline_commissioning_target_invalid" in _baseline_codes(graph)
+    assert (proved.classification, proved.allowed) == (GRAPH_APPROVED_ACTIVE_RUNTIME, True)
 
 
 @pytest.mark.parametrize(
@@ -2281,6 +1944,20 @@ def test_baseline_commissioning_refuses_nonadjacent_or_cross_group_pair(
             "    parameters:\n      soft_clip: false\n      clip_limit: 1.0000",
             "active_baseline_limiter_invalid",
             id="positive_limiter_clip",
+        ),
+        pytest.param(
+            "as_tweeter_baseline_limiter:\n    type: Limiter\n"
+            "    parameters:\n      soft_clip: false\n      clip_limit: -1.0000",
+            "as_tweeter_baseline_limiter:\n    type: Limiter\n"
+            "    parameters:\n      soft_clip: false\n      clip_limit: 6.0000",
+            "active_baseline_limiter_invalid",
+            id="positive_tweeter_limiter_clip",
+        ),
+        pytest.param(
+            "channels: { in: 2, out: 2 }",
+            "channels: { in: 2, out: 3 }",
+            "active_baseline_routes_unknown_outputs",
+            id="unknown_output_routed",
         ),
         pytest.param(
             "as_woofer_baseline_limiter:\n    type: Limiter",
@@ -2434,36 +2111,18 @@ def test_baseline_second_active_split_mixer_is_blocked(position: str) -> None:
     assert "active_graph_mixer_sequence_invalid" in _baseline_codes(graph)
 
 
-@pytest.mark.parametrize(
-    "filter_type,value",
-    [
-        ("Gain", False),
-        ("Gain", "0"),
-        ("Delay", False),
-        ("Delay", "0"),
-    ],
-    ids=["gain-bool", "gain-string", "delay-bool", "delay-string"],
-)
-def test_baseline_runtime_tail_requires_exact_numeric_type(
-    filter_type: str,
-    value: object,
-) -> None:
+@pytest.mark.parametrize(("name", "definition"), [
+    ("as_out0_rear_pending_mute", {"type": "Gain", "parameters": {"gain": False, "inverted": False, "mute": False}}),
+    ("as_out0_rear_pending_mute", {"type": "Gain", "parameters": {"gain": "0", "inverted": False, "mute": False}}),
+    ("as_out0_rear_pending_mute", {"type": "Delay", "parameters": {"delay": 1.0, "unit": "ms"}}),
+    ("as_out1_rear_pending_mute", {"type": "Gain", "parameters": {"gain": 0.0, "inverted": False, "mute": True}}),
+    ("as_commission_trim", {"type": "Gain", "parameters": {"gain": -3.0, "inverted": False, "mute": False}}),
+], ids=["gain_bool", "gain_string", "a_delay", "another_output", "another_name"])
+def test_only_an_exact_rear_pending_mute_may_follow_the_limiter(name: str, definition: dict) -> None:
     base = _active_baseline_yaml("mono", 2)
     payload = yaml.safe_load(base)
-    name = "as_commission_malformed_tail"
-    if filter_type == "Gain":
-        parameters = {"gain": value, "inverted": False, "mute": False}
-    else:
-        parameters = {"delay": value, "unit": "ms"}
-    payload["filters"][name] = {
-        "type": filter_type,
-        "parameters": parameters,
-    }
-    payload["pipeline"].append({
-        "type": "Filter",
-        "channels": [0],
-        "names": [name],
-    })
+    payload["filters"][name] = definition
+    payload["pipeline"].append({"type": "Filter", "channels": [0], "names": [name]})
 
     graph = _classify_baseline(_dump_baseline(base, payload))
 
@@ -2520,7 +2179,7 @@ def test_baseline_stacked_post_split_delays_exceeding_ceiling_are_blocked() -> N
     base = _active_baseline_yaml("mono", 2)
     payload = yaml.safe_load(base)
     for index in (1, 2):
-        payload["filters"][f"as_commission_forged_delay_{index}"] = {
+        payload["filters"][f"forged_delay_{index}"] = {
             "type": "Delay",
             "parameters": {"delay": 15.0, "unit": "ms"},
         }
@@ -2528,8 +2187,8 @@ def test_baseline_stacked_post_split_delays_exceeding_ceiling_are_blocked() -> N
         "type": "Filter",
         "channels": [0],
         "names": [
-            "as_commission_forged_delay_1",
-            "as_commission_forged_delay_2",
+            "forged_delay_1",
+            "forged_delay_2",
         ],
     })
 
@@ -2543,14 +2202,14 @@ def test_baseline_delay_plus_runtime_tail_exceeding_ceiling_is_blocked() -> None
     base = _active_baseline_yaml("mono", 2)
     payload = yaml.safe_load(base)
     payload["filters"]["as_woofer_delay"]["parameters"]["delay"] = 10.0
-    payload["filters"]["as_commission_forged_delay"] = {
+    payload["filters"]["forged_delay"] = {
         "type": "Delay",
         "parameters": {"delay": 15.0, "unit": "ms"},
     }
     payload["pipeline"].append({
         "type": "Filter",
         "channels": [0],
-        "names": ["as_commission_forged_delay"],
+        "names": ["forged_delay"],
     })
 
     graph = _classify_baseline(_dump_baseline(base, payload))
@@ -2839,42 +2498,14 @@ def test_the_emitter_emits_the_bands_it_is_given() -> None:
     assert "pref_noop" in emitted
 
 
-def test_tweeter_commissioning_requires_protective_highpass() -> None:
-    topology = _active_topology("mono", "active_2_way")
-    unsafe = _active_yaml("mono", 2, {1}).replace("as_tweeter_protective_hp", "as_tweeter_missing_hp")
-
-    graph = classify_camilla_graph(topology=topology, text=unsafe)
-
-    assert graph.allowed is False
-    assert graph.classification == "unsafe"
-    assert "active_graph_tweeter_guard_missing" in {
-        issue["code"] for issue in graph.issues
-    }
-
-
-def test_tweeter_commissioning_requires_protective_limiter() -> None:
-    topology = _active_topology("mono", "active_2_way")
-    unsafe = _active_yaml("mono", 2, {1}).replace(
-        "clip_limit: -12.0000",
-        "clip_limit: 6.0000",
-    )
-
-    graph = classify_camilla_graph(topology=topology, text=unsafe)
-
-    assert graph.allowed is False
-    assert "active_graph_tweeter_guard_missing" in {
-        issue["code"] for issue in graph.issues
-    }
-
-
 def test_unparseable_active_candidate_is_rejected() -> None:
-    # A config that classifies as an active-speaker startup candidate (it carries
-    # the recognised marker, here in a comment) but is not parseable YAML must
-    # fail closed — never read as "safe" — with the precise camilla_yaml_unparseable
-    # code. classify_camilla_config_text keys on a substring marker, not a full
-    # parse, so a malformed body still reaches the runtime contract's own parse.
+    # A config that classifies as an active-speaker candidate (it names the split
+    # mixer) but is not parseable YAML must fail closed — never read as "safe" —
+    # with the precise camilla_yaml_unparseable code. classify_camilla_config_text
+    # keys on the mixer name, not a full parse, so a malformed body still reaches
+    # the runtime contract's own parse.
     topology = _active_topology("mono", "active_2_way")
-    text = "# Auto-generated active-speaker startup config\nfilters: {unterminated\n"
+    text = "mixers:\n  split_active_2way:\nfilters: {unterminated\n"
 
     graph = classify_camilla_graph(topology=topology, text=text)
 
@@ -2887,87 +2518,12 @@ def test_non_object_active_candidate_is_rejected() -> None:
     # with camilla_yaml_not_object — kept DISTINCT from the unparseable code so the
     # caller can report which one fired.
     topology = _active_topology("mono", "active_2_way")
-    text = "# Auto-generated active-speaker startup config\n- a\n- b\n"
+    text = "# split_active_2way\n- a\n- b\n"
 
     graph = classify_camilla_graph(topology=topology, text=text)
 
     assert graph.allowed is False
     assert "camilla_yaml_not_object" in {issue["code"] for issue in graph.issues}
-
-
-def test_active_graph_rejects_unassigned_unmuted_output() -> None:
-    topology = _active_topology("mono", "active_2_way")
-    unsafe = _active_yaml("mono", 2, frozenset()).replace(
-        "channels: 2\n    device:",
-        "channels: 3\n    device:",
-    ).replace(
-        "channels: { in: 2, out: 2 }",
-        "channels: { in: 2, out: 3 }",
-    )
-    unsafe = unsafe.replace(
-        "  as_out1_commission_mute:\n"
-        "    type: Gain\n"
-        "    parameters: { gain: -120.0000, inverted: false, mute: true }\n",
-        "  as_out1_commission_mute:\n"
-        "    type: Gain\n"
-        "    parameters: { gain: -120.0000, inverted: false, mute: true }\n"
-        "  as_out2_commission_mute:\n"
-        "    type: Gain\n"
-        "    parameters: { gain: 0.0000, inverted: false, mute: false }\n",
-    )
-    unsafe = unsafe + (
-        "  - type: Filter\n"
-        "    channels: [2]\n"
-        "    names: [as_out2_commission_mute]\n"
-    )
-
-    graph = classify_camilla_graph(topology=topology, text=unsafe)
-
-    assert graph.allowed is False
-    assert "active_graph_unmutes_unknown_outputs" in {
-        issue["code"] for issue in graph.issues
-    }
-
-
-def test_mono_active_3way_rejects_flat_and_allows_all_muted_startup() -> None:
-    topology = _active_topology("mono", "active_3_way")
-    flat = classify_camilla_graph(topology=topology, text=_flat_yaml())
-    startup = _classify_staged_active(
-        topology,
-        _active_yaml("mono", 3, frozenset()),
-    )
-
-    assert classify_output_contract(topology).classification == CONTRACT_ACTIVE_MONO_3WAY
-    assert flat.allowed is False
-    assert startup.allowed is True
-    assert startup.classification == GRAPH_ALL_MUTED_ACTIVE_STARTUP
-
-
-def test_stereo_active_2way_rejects_flat_and_requires_all_tweeters_guarded() -> None:
-    topology = _active_topology("stereo", "active_2_way")
-    flat = classify_camilla_graph(topology=topology, text=_flat_yaml())
-    startup = _classify_staged_active(
-        topology,
-        _active_yaml("stereo", 2, frozenset()),
-    )
-
-    assert classify_output_contract(topology).classification == CONTRACT_ACTIVE_STEREO_2WAY
-    assert flat.allowed is False
-    assert startup.allowed is True
-    assert startup.details["tweeter_outputs"] == [1, 3]
-
-
-def test_stereo_active_3way_rejects_flat_and_allows_all_muted_startup() -> None:
-    topology = _active_topology("stereo", "active_3_way")
-    flat = classify_camilla_graph(topology=topology, text=_flat_yaml())
-    startup = _classify_staged_active(
-        topology,
-        _active_yaml("stereo", 3, frozenset()),
-    )
-
-    assert classify_output_contract(topology).classification == CONTRACT_ACTIVE_STEREO_3WAY
-    assert flat.allowed is False
-    assert startup.allowed is True
 
 
 def test_subwoofer_topology_is_roleful_and_fails_closed() -> None:
@@ -2980,50 +2536,76 @@ def test_subwoofer_topology_is_roleful_and_fails_closed() -> None:
     assert graph.allowed is False
 
 
-def test_safe_graph_decision_selects_staged_active_startup(tmp_path: Path) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    staged_path = tmp_path / "active_speaker_staged_startup.yml"
-    staged_path.write_text(_active_yaml("mono", 2, frozenset()), encoding="utf-8")
-    flat_path = tmp_path / "outputd-cutover.yml"
-    flat_path.write_text(_flat_yaml(), encoding="utf-8")
-
-    decision = safe_graph_for_current_topology(
-        topology,
-        current_config_path=flat_path,
-        flat_config_path=flat_path,
-        **_write_authority(
-            tmp_path, staged=_staged_metadata(topology, staged_path)
-        ),
-    )
-
-    assert decision.status == "select_active_startup"
-    assert decision.selected_config_path == str(staged_path)
+_BOOT_GRAPHS = {
+    "flat": lambda: _flat_yaml(),
+    "unproved_split": _unproved_split_yaml,
+    "approved": lambda: _active_baseline_yaml("mono", 2),
+    "headroom_unproven": lambda: _under_charged_boosted_baseline(),
+    "driver_domain": lambda: _driver_domain_yaml("mono", 2),
+    "parked": lambda: build_parked_muted_graph(_active_topology("mono", "active_2_way"))[0],
+}
 
 
-def test_safe_graph_decision_does_not_persist_guarded_commissioning(
+@pytest.mark.parametrize(
+    ("layout", "applied", "loaded", "status", "selected"),
+    [
+        ("active", None, "missing", "parked_muted", "parked"),
+        ("active", None, "flat", "parked_muted", "parked"),
+        ("active", None, "unproved_split", "parked_muted", "parked"),
+        ("active", None, "driver_domain", "parked_muted", "parked"),
+        ("active", None, "parked", "parked_muted", "parked"),
+        ("active", None, "headroom_unproven", "blocked", None),
+        ("active", None, "approved", "preserve_current", "loaded"),
+        ("active", "approved", "missing", "select_active_baseline", "applied"),
+        ("active", "approved", "flat", "select_active_baseline", "applied"),
+        ("active", "approved", "unproved_split", "select_active_baseline", "applied"),
+        ("active", "approved", "parked", "select_active_baseline", "applied"),
+        ("active", "approved", "approved", "preserve_current", "loaded"),
+        ("active", "headroom_unproven", "unproved_split", "blocked", None),
+        ("active", "headroom_unproven", "parked", "blocked", None),
+        ("active", "unproved_split", "unproved_split", "parked_muted", "parked"),
+        ("active", "driver_domain", "missing", "parked_muted", "parked"),
+        ("active", "missing", "missing", "parked_muted", "parked"),
+        ("passive", None, "missing", "select_flat", "flat"),
+        ("passive", None, "flat", "preserve_current", "loaded"),
+        ("passive", None, "parked", "select_flat", "flat"),
+        ("passive", None, "unproved_split", "select_flat", "flat"),
+        ("passive", "approved", "approved", "select_flat", "flat"),
+        ("unconfigured", None, "flat", "parked_muted", "parked"),
+        ("unconfigured", "approved", "approved", "parked_muted", "parked"),
+    ],
+)
+def test_boot_graph_decision_table(
     tmp_path: Path,
+    layout: str,
+    applied: str | None,
+    loaded: str,
+    status: str,
+    selected: str | None,
 ) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    current_path = tmp_path / "tweeter_commission.yml"
-    current_path.write_text(_active_yaml("mono", 2, {1}), encoding="utf-8")
-    staged_path = tmp_path / "active_speaker_staged_startup.yml"
-    staged_path.write_text(_active_yaml("mono", 2, frozenset()), encoding="utf-8")
+    """The parked graph is the only silent graph a box may boot (ADR-0504)."""
+    paths = {name: tmp_path / f"{name}.yml" for name in ("loaded", "applied", "flat", "parked")}
+    paths["flat"].write_text(_flat_yaml(), encoding="utf-8")
+    for name, kind in (("loaded", loaded), ("applied", applied)):
+        if kind in _BOOT_GRAPHS:
+            paths[name].write_text(_BOOT_GRAPHS[kind](), encoding="utf-8")
+    statefile = tmp_path / "outputd-statefile.yml"
+    statefile.write_text(f"config_path: {paths['loaded']}\n", encoding="utf-8")
 
     decision = safe_graph_for_current_topology(
-        topology,
-        current_config_path=current_path,
-        **_write_authority(
-            tmp_path, staged=_staged_metadata(topology, staged_path)
-        ),
+        {
+            "active": lambda: _active_topology("mono", "active_2_way"),
+            "passive": _full_range_stereo,
+            "unconfigured": lambda: _topology([]),
+        }[layout](),
+        statefile_path=statefile,
+        flat_config_path=paths["flat"],
+        parked_config_path=paths["parked"],
+        **_write_authority(tmp_path, applied_config=paths["applied"] if applied else None),
     )
 
-    assert decision.status == "select_active_startup"
-    assert decision.current_graph is not None
-    assert decision.current_graph.classification == GRAPH_UNSAFE
-    assert "active_staged_locator_mismatch" in {
-        issue["code"] for issue in decision.current_graph.issues
-    }
-    assert decision.selected_config_path == str(staged_path)
+    assert decision.status == status
+    assert decision.selected_config_path == (str(paths[selected]) if selected else None)
 
 
 def test_safe_graph_decision_preserves_approved_active_baseline(
@@ -3032,15 +2614,11 @@ def test_safe_graph_decision_preserves_approved_active_baseline(
     topology = _active_topology("mono", "active_2_way")
     current_path = tmp_path / "active_speaker_baseline.yml"
     current_path.write_text(_active_baseline_yaml("mono", 2), encoding="utf-8")
-    staged_path = tmp_path / "active_speaker_staged_startup.yml"
-    staged_path.write_text(_active_yaml("mono", 2, frozenset()), encoding="utf-8")
 
     decision = safe_graph_for_current_topology(
         topology,
         current_config_path=current_path,
-        **_write_authority(
-            tmp_path, staged=_staged_metadata(topology, staged_path)
-        ),
+        **_write_authority(tmp_path),
     )
 
     assert decision.status == "preserve_current"
@@ -3049,41 +2627,12 @@ def test_safe_graph_decision_preserves_approved_active_baseline(
     assert decision.selected_config_path == str(current_path)
 
 
-def test_safe_graph_decision_prefers_applied_baseline_over_staged_current(
+def test_safe_graph_decision_parks_active_topology_without_an_approved_graph(
     tmp_path: Path,
 ) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    current_path = tmp_path / "active_speaker_staged_startup.yml"
-    current_path.write_text(_active_yaml("mono", 2, frozenset()), encoding="utf-8")
-    baseline_path = tmp_path / "active_speaker_baseline.yml"
-    baseline_path.write_text(_active_baseline_yaml("mono", 2), encoding="utf-8")
-
-    decision = safe_graph_for_current_topology(
-        topology,
-        current_config_path=current_path,
-        preferred_config_path=baseline_path,
-        **_write_authority(
-            tmp_path,
-            staged=_staged_metadata(topology, current_path),
-            applied_config=baseline_path,
-        ),
-    )
-
-    assert decision.status == "select_active_baseline"
-    assert decision.current_graph is not None
-    assert decision.current_graph.classification == GRAPH_ALL_MUTED_ACTIVE_STARTUP
-    assert decision.preferred_graph is not None
-    assert decision.preferred_graph.classification == GRAPH_APPROVED_ACTIVE_RUNTIME
-    assert decision.selected_config_path == str(baseline_path)
-
-
-def test_safe_graph_decision_parks_active_topology_without_staged_graph(
-    tmp_path: Path,
-) -> None:
-    # #2135: a declared-but-uncommissioned roleful topology used to end BLOCKED,
-    # which failed the whole deploy for as long as the household left
-    # commissioning half-finished. It now PARKS: the deploy succeeds, the speaker
-    # holds silence, and the operator gets the two exits instead of a blocker wall.
+    # #2135: a declared-but-uncommissioned roleful topology PARKS: the deploy
+    # succeeds, the speaker holds silence, and the operator gets the two exits
+    # instead of a blocker wall.
     topology = _active_topology("mono", "active_2_way")
     flat_path = tmp_path / "outputd-cutover.yml"
     flat_path.write_text(_flat_yaml(), encoding="utf-8")
@@ -3141,7 +2690,7 @@ def test_statefile_repair_preserves_existing_volume_and_mute(tmp_path: Path) -> 
 
 @pytest.mark.parametrize(
     "graph_kind",
-    ["flat", "approved_active", "all_muted_active"],
+    ["flat", "approved_active"],
 )
 def test_preserve_current_uses_exact_persisted_boot_snapshot(
     monkeypatch,
@@ -3149,24 +2698,13 @@ def test_preserve_current_uses_exact_persisted_boot_snapshot(
     graph_kind: str,
 ) -> None:
     proved = tmp_path / f"proved-{graph_kind}.yml"
+    authority = _write_authority(tmp_path)
     if graph_kind == "flat":
         topology = _full_range_stereo()
         proved.write_text(_flat_yaml(), encoding="utf-8")
-        authority = _write_authority(tmp_path)
     else:
         topology = _active_topology("mono", "active_2_way")
-        if graph_kind == "approved_active":
-            proved.write_text(_active_baseline_yaml("mono", 2), encoding="utf-8")
-            authority = _write_authority(tmp_path)
-        else:
-            proved.write_text(
-                _active_yaml("mono", 2, frozenset()),
-                encoding="utf-8",
-            )
-            authority = _write_authority(
-                tmp_path,
-                staged=_staged_metadata(topology, proved),
-            )
+        proved.write_text(_active_baseline_yaml("mono", 2), encoding="utf-8")
 
     stale = tmp_path / "stale-preliminary.yml"
     stale.write_text(_flat_yaml(), encoding="utf-8")
@@ -3466,11 +3004,8 @@ def test_driver_domain_not_persistable_as_solo_fallback(tmp_path: Path) -> None:
     # selection (that is Slice 3, gated by S0-sync). Even when a driver-domain graph is
     # the current/preferred candidate for a roleful solo topology, the selector never
     # persists it as a deploy/restart fallback — keeps invariant 7 (no new solo
-    # selection path). staged_config={} keeps this hermetic.
-    #
-    # Since #2135 the run then PARKS (the roleful no-staged-graph fallback) instead of
-    # ending BLOCKED. The invariant this test guards is unchanged and is now asserted
-    # directly: whatever the selector picks, it is not the driver-domain config.
+    # selection path). The box parks: whatever the selector picks, it is not the
+    # driver-domain config.
     config = tmp_path / "follower.yml"
     config.write_text(_driver_domain_yaml("mono", 2), encoding="utf-8")
     parked = tmp_path / "active_speaker_parked.yml"
@@ -3635,11 +3170,10 @@ def test_program_bake_not_selectable_as_solo_graph(tmp_path: Path) -> None:
 
 
 # --- #2135: the PARKED graph — the third statefile-seeding outcome ------------
-# A roleful/protected topology that declared drivers but never staged a startup
-# graph used to leave every deploy BLOCKED. It now parks: a DAC-less, all-muted
-# graph that lets the deploy finish while the speaker holds silence. These pin
-# the two independent silence proofs (File sink, per-output hard mute), the
-# decision matrix around it, and that recovery needs no operator action.
+# A roleful/protected topology with no approved graph parks: a DAC-less,
+# all-muted graph that lets the deploy finish while the speaker holds silence.
+# These pin the two independent silence proofs (File sink, per-output hard mute)
+# and the decision matrix around it.
 
 
 def _innomaker_active_2way() -> OutputTopology:
@@ -3912,46 +3446,6 @@ def test_parked_write_refuses_a_config_camilladsp_rejects(
     assert "config_path: /nonexistent.yml" in statefile.read_text(encoding="utf-8")
 
 
-def test_staged_startup_graph_supersedes_parked_with_no_operator_action(
-    tmp_path: Path,
-) -> None:
-    """Recovery handoff: parked never shadows a staged graph."""
-    topology = _active_topology("mono", "active_2_way")
-    parked_path = tmp_path / "active_speaker_parked.yml"
-    statefile = tmp_path / "outputd-statefile.yml"
-    statefile.write_text("config_path: /nonexistent.yml\n", encoding="utf-8")
-
-    parked_decision = safe_graph_for_current_topology(
-        topology,
-        statefile_path=statefile,
-        parked_config_path=parked_path,
-        **_write_authority(tmp_path),
-    )
-    assert parked_decision.status == PARKED_MUTED_STATUS
-    apply_safe_graph_decision_to_statefile(
-        parked_decision, statefile_path=statefile, topology=topology
-    )
-    assert read_camilla_statefile_config_path(statefile) == str(parked_path)
-
-    staged_path = tmp_path / "active_speaker_staged_startup.yml"
-    staged_path.write_text(_active_yaml("mono", 2, frozenset()), encoding="utf-8")
-    recovered = safe_graph_for_current_topology(
-        topology,
-        statefile_path=statefile,
-        parked_config_path=parked_path,
-        **_write_authority(
-            tmp_path, staged=_staged_metadata(topology, staged_path)
-        ),
-    )
-
-    assert recovered.status == "select_active_startup"
-    assert recovered.selected_config_path == str(staged_path)
-    assert apply_safe_graph_decision_to_statefile(
-        recovered, statefile_path=statefile, topology=topology
-    ) is True
-    assert read_camilla_statefile_config_path(statefile) == str(staged_path)
-
-
 def test_passive_topology_still_takes_the_flat_cutover_not_parked(
     tmp_path: Path,
 ) -> None:
@@ -3969,31 +3463,6 @@ def test_passive_topology_still_takes_the_flat_cutover_not_parked(
 
     assert decision.status == "select_flat"
     assert decision.selected_config_path == str(flat_path)
-
-
-def test_unsafe_staged_graph_still_blocks_and_is_never_parked_over(
-    tmp_path: Path,
-) -> None:
-    """Decision matrix row 4 is unchanged: an UNSAFE staged graph still blocks."""
-    topology = _active_topology("mono", "active_2_way")
-    staged_path = tmp_path / "active_speaker_staged_startup.yml"
-    # A guarded-commissioning graph (tweeter audible) is legal only for a live
-    # session, never as a persisted boot graph.
-    staged_path.write_text(_active_yaml("mono", 2, {1}), encoding="utf-8")
-
-    decision = safe_graph_for_current_topology(
-        topology,
-        statefile_path=tmp_path / "outputd-statefile.yml",
-        parked_config_path=tmp_path / "active_speaker_parked.yml",
-        **_write_authority(
-            tmp_path, staged=_staged_metadata(topology, staged_path)
-        ),
-    )
-
-    assert decision.status == "blocked"
-    assert decision.ok is False
-    assert decision.issues
-    assert not (tmp_path / "active_speaker_parked.yml").exists()
 
 
 def test_parked_graph_is_not_an_outputd_endpoint() -> None:
@@ -4238,7 +3707,6 @@ def test_parked_path_reports_each_topology_issue_exactly_once(
     # refuse on — not the "no candidate at this path" noise a parked box is
     # expected to produce.
     assert "bass_extension_snapshot_unstable" not in codes
-    assert "active_startup_graph_missing" not in codes
 
 
 def test_blocked_path_still_dedupes_topology_issues_when_parking_fails(
@@ -4272,7 +3740,6 @@ def test_blocked_path_still_dedupes_topology_issues_when_parking_fails(
     assert codes["parked_graph_width_too_narrow"] == 1
     # ...and the topology blocker it carries alongside is still printed ONCE.
     assert codes["tweeter_must_start_muted"] == 1
-    assert codes["active_startup_graph_missing"] == 1
     assert not (tmp_path / "active_speaker_parked.yml").exists()
 
 
@@ -4340,7 +3807,7 @@ def test_parked_exemption_is_scoped_to_the_parked_verdict(tmp_path: Path) -> Non
     }
 
     active = classify_camilla_graph(
-        topology=broken, text=_active_yaml("mono", 2, set())
+        topology=broken, text=_active_baseline_yaml("mono", 2)
     )
     assert active.classification != GRAPH_PARKED_ALL_MUTED
     assert active.allowed is False
@@ -4663,7 +4130,6 @@ async def test_live_boundary_refuses_a_lone_bypassed_divergence(
         read_active_graph_text=lambda: asyncio.sleep(0, result=running_text),
         canonicalize_graph_text=camilla_canonicalize,
         applied_baseline_path=authority["applied_baseline_path"],
-        staged_metadata_path=authority["staged_metadata_path"],
     )
 
     assert graph.allowed is expected_allowed
@@ -4689,17 +4155,11 @@ def test_applied_baseline_is_selected_without_channel_identity(
     )
     baseline_path = tmp_path / "active_speaker_baseline.yml"
     baseline_path.write_text(_active_baseline_yaml("mono", 2), encoding="utf-8")
-    staged_path = tmp_path / "active_speaker_staged_startup.yml"
-    staged_path.write_text(_active_yaml("mono", 2, frozenset()), encoding="utf-8")
 
     decision = safe_graph_for_current_topology(
         topology,
-        current_config_path=baseline_path if already_loaded else staged_path,
-        **_write_authority(
-            tmp_path,
-            applied_config=baseline_path,
-            staged=_staged_metadata(topology, staged_path),
-        ),
+        current_config_path=baseline_path if already_loaded else tmp_path / "missing.yml",
+        **_write_authority(tmp_path, applied_config=baseline_path),
     )
 
     assert decision.status == expected_status

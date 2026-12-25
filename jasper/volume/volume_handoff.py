@@ -78,7 +78,7 @@ class VolumeHandoff:
         self._set_camilla = write_level
         # Camilla's main-volume ramp is 400 ms; settle before opening the lane.
         self._handoff_settle_sec = max(0.0, float(handoff_settle_sec))
-        # Spotify/AVRCP can acknowledge before their attenuator is audible.
+        # Spotify can acknowledge before its attenuator is audible.
         self._push_settle_sec = max(0.0, float(push_settle_sec))
 
     async def guard_camilla_after_push_failure(
@@ -503,7 +503,7 @@ class VolumeHandoff:
     ) -> tuple[bool, bool]:
         """Keep Camilla's final carrier consistent for push-mode sources.
 
-        For 1-100%, Spotify/Bluetooth carry volume and Camilla returns
+        For 1-100%, the source carries volume and Camilla returns
         to an unmuted 0 dB pin. At 0%, the source slider is still pushed
         to zero, but Camilla also asserts `main_mute` so content/music
         silence does not depend on the renderer's idea of "zero".

@@ -66,7 +66,7 @@ def test_a_three_role_session_is_still_refused():
             fc_hz=None,
             driver_caps_dbfs={"full_range": 0.0},
             session_volume_db=-20.0,
-            seams=FakeSeams().seams(),
+            analyze=FakeSeams().analyze,
             index_phase_map={},
             measurement_protection_sections_by_role={},
         )
@@ -201,7 +201,7 @@ def _way1_ready_to_apply_payload(tmp_path):
         FakeSeams(),
         index_phase_map=_WAY1_INDEX_PHASE_MAP,
         gain_plan_db={"full_range": -11.0},
-        source_preset=commission_wiring.resolve_capture_preset(topology),
+        source_preset=commission_wiring.resolve_commission_preset(topology, None),
     )
     candidate = _way1_candidate(conductor,
         _way1_measure_analysis(_phase_program(conductor, PHASE_MEASURE))

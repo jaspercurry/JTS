@@ -2,24 +2,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! The real assistant-audio render/gain engine, plus the DAC-write sink
-//! `OutputCore` calls unconditionally each period.
-//!
-//! `AssistantSource` is not a test double despite the `Fake*` company it keeps
-//! here: it is the per-period gain-ramp/mute/reference render path
-//! `OutputCore` runs on every real assistant reply, on both the
-//! ALSA daemon path (`OutputCore::new_for_daemon`, `main.rs::run_alsa`) and
-//! the parked runtime (`main.rs::run_fake`) the audio-hardware reconciler
-//! selects when it recognizes no output DAC.
-//!
-//! `FakeDacSink` keeps its name: the only daemon-reachable construction
-//! (`OutputCore::new_for_daemon`, used by both `run_alsa` and `run_fake`)
-//! always passes `discarding()`, which sets `max_periods = Some(0)` — so
-//! `write_period` returns immediately without storing anything, behaviorally
-//! inert in every configuration the real binary can reach. The plain
-//! accumulating constructor (`FakeDacSink::new()`, `max_periods = None`) is
-//! reachable only from direct unit-test construction via `OutputCore::new()`,
-//! never from `main.rs`.
+//! The assistant-audio render engine `OutputCore` runs each period: gain ramp,
+//! mute, and the playout facts of a drained segment.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -32,10 +16,9 @@ use jasper_tts_protocol::loudness::{
 };
 use jasper_tts_protocol::VolumeContext;
 
-/// The playout facts captured when an assistant segment finishes rendering,
-/// needed to complete its learned quiet-room reference: the decision, the
-/// linear gain actually applied to its last frame (post any mid-segment live
-/// re-gain), and the volume context in force at that frame.
+/// What completes a segment's learned quiet-room reference: the decision, the linear
+/// gain of its last frame (after any live re-gain), and the volume context at that
+/// frame.
 #[derive(Debug, Clone)]
 pub struct SegmentPlayback {
     pub decision: Arc<AssistantGainDecision>,
@@ -43,29 +26,22 @@ pub struct SegmentPlayback {
     pub context: VolumeContext,
 }
 
-/// Emitted by `read_period_into` when an assistant-reference-eligible segment's
-/// audio fully drains this period. `playback` is `None` when the segment must
-/// NOT learn a reference — it was muted at some point, or had no volume context
-/// to anchor to. The owner (`OutputCore`) pairs this with SEGMENT_END before
-/// committing the reference.
+/// An assistant segment that drained this period. `playback` is `None` when it must NOT
+/// train the reference: it was muted at some point, or had no volume context.
+/// `OutputCore` pairs this with SEGMENT_END before committing.
 #[derive(Debug, Clone)]
 pub struct DrainedPlayback {
     pub id: SegmentId,
     pub playback: Option<SegmentPlayback>,
 }
 
-/// The assistant playout source. Each segment carries its gain *policy*
-/// (base gain, peak-cap ceiling, and the loudness decision), and the gain is
-/// resolved PER PERIOD in `read_period_into` through a shared [`GainRamp`],
-/// mute-force-silence, and the live re-gain residual — mirroring fan-in's
-/// `mix_period`. This gives outputd the same mute, live re-gain, and
-/// learned-envelope behaviour fan-in has, so a grouped follower's replies
-/// track volume and mute exactly like a solo speaker's.
+/// The assistant playout source. Gain is resolved PER PERIOD, as fan-in's `mix_period`
+/// does, so a grouped follower's replies track volume and mute like a solo speaker's.
 pub struct AssistantSource {
     segments: VecDeque<AssistantSegment>,
     channels: usize,
-    /// One continuous ramp across segment boundaries, so a mid-turn volume
-    /// change glides and mute→unmute always ramps from silence.
+    /// One ramp across segment boundaries: a mid-turn volume change glides, and unmute
+    /// always ramps from silence.
     gain_ramp: GainRamp,
 }
 
@@ -73,28 +49,20 @@ struct AssistantSegment {
     id: SegmentId,
     samples: Vec<ProgramSample>,
     cursor_samples: usize,
-    /// Loudness-decided gain for this segment before any live adjustment.
+    /// Loudness-decided gain, before any live adjustment.
     base_gain_db: f32,
-    /// Hearing/clip-safety ceiling (dB) — the ramp target is clamped to it.
     peak_cap_gain_db: f32,
-    /// Precomputed linear form of `peak_cap_gain_db`, applied as a hard
-    /// per-frame ceiling so a ramp can never overshoot the cap.
+    /// A hard per-frame ceiling for hearing/clip safety: a ramp can never overshoot it.
     peak_cap_linear: f32,
-    /// The gain decision, used to compute the live re-gain residual for an
-    /// absolute volume change since the segment started. `None` on the legacy
-    /// GAIN+AUDIO32 path (no live tracking).
+    /// `None` means no live tracking.
     decision: Option<Arc<AssistantGainDecision>>,
-    /// Whether this segment may train the learned quiet-room reference (true
-    /// only for Assistant-kind segments — cues/chirps never learn).
+    /// True only for Assistant segments; cues and chirps never train the reference.
     reference_eligible: bool,
-    /// Linear gain applied to the most recently rendered frame — the effective
-    /// gain the reference is computed from at completion.
+    /// Of the last rendered frame; the reference is computed from it.
     last_gain_linear: f32,
-    /// Volume context in force at the last rendered frame (`None` until a
-    /// context exists — no reference is learned without one).
+    /// At the last rendered frame; no reference is learned without one.
     last_context: Option<VolumeContext>,
-    /// Set if any rendered frame was muted; disqualifies the reference so a
-    /// silenced reply never trains loudness.
+    /// Any muted frame: a silenced reply must never train loudness.
     disqualified: bool,
 }
 
@@ -139,15 +107,10 @@ impl AssistantSource {
         });
     }
 
-    /// Render one period of gained assistant audio into `out`, recording the
-    /// per-segment written-frame counts in `writes` and any assistant segments
-    /// that finished draining this period in `drained` (for reference
-    /// learning). Gain is applied HERE, before the caller mixes `out` with the
-    /// content period (so both the DAC and the AEC reference carry the gained
-    /// speech — inv-A). The volume context is drained once per period before
-    /// this call, so `muted` and the live residual are constant across the
-    /// period; only the ramp advances per frame, exactly as fan-in's
-    /// `mix_period` does.
+    /// Render one period of gained assistant audio into `out`. Gain is applied BEFORE
+    /// the caller mixes in the content, so the DAC and the AEC reference carry the same
+    /// speech. The volume context is drained before this call, so `muted` and the live
+    /// residual are constant across the period; only the ramp advances per frame.
     pub fn read_period_into(
         &mut self,
         out: &mut [ProgramSample],
@@ -163,10 +126,8 @@ impl AssistantSource {
 
         let mut current_write: Option<SegmentWrite> = None;
         for frame in out.chunks_exact_mut(channels) {
-            // Advance to the front segment that still has samples, resolving
-            // its (period-constant) target gain and peak-cap ceiling. Finished
-            // segments are eager-popped as their last frame renders, so a
-            // finished front here only occurs defensively (skip it).
+            // Segments are popped as their last frame renders, so a finished front here
+            // is defensive.
             let (target_gain_db, peak_cap_linear, seg_id) = loop {
                 let Some(front) = self.segments.front() else {
                     if let Some(write) = current_write.take() {
@@ -181,10 +142,8 @@ impl AssistantSource {
                     }
                     continue;
                 }
-                // Live re-gain residual for an absolute volume change since the
-                // gain was decided. Post-DSP the downstream term is zeroed
-                // inside `live_gain_delta_db`, so a canonical/envelope change is
-                // carried IN FULL here (nothing downstream will apply it).
+                // Post-DSP, `live_gain_delta_db` zeroes the downstream term, so a
+                // volume change is carried IN FULL here.
                 let residual = front
                     .decision
                     .as_deref()
@@ -196,9 +155,8 @@ impl AssistantSource {
                 break (target, front.peak_cap_linear, front.id);
             };
 
-            // Mute forces silence and re-arms the ramp; otherwise glide to the
-            // target and clamp to the hard peak-cap ceiling every frame so
-            // attenuation for hearing/clip safety takes effect immediately.
+            // Clamped to the ceiling every frame, so attenuation takes effect
+            // immediately.
             let gain = if muted {
                 self.gain_ramp.force_silent();
                 0.0
@@ -218,9 +176,6 @@ impl AssistantSource {
                     *slot = apply_gain(front.samples[front.cursor_samples + channel], gain);
                 }
                 front.cursor_samples += channels;
-                // Reference-completion telemetry: remember the effective gain
-                // and context of the last rendered frame; a muted frame
-                // permanently disqualifies the segment from learning.
                 if front.reference_eligible {
                     if muted {
                         front.disqualified = true;
@@ -235,9 +190,6 @@ impl AssistantSource {
                 self.finalize_front_completion(drained);
             }
 
-            // Record this frame against the current run of writes. Borrow the
-            // option in place so the Copy `SegmentWrite` is not mutated only
-            // in a temporary match value.
             match current_write.as_mut() {
                 Some(write) if write.id == seg_id => write.frames += 1,
                 _ => {
@@ -256,9 +208,6 @@ impl AssistantSource {
         }
     }
 
-    /// Pop the finished front segment and, if it is reference-eligible, record
-    /// its completion. `playback` is `None` (no learning) when the segment was
-    /// muted, never had a volume context, or carried no decision.
     fn finalize_front_completion(&mut self, drained: &mut Vec<DrainedPlayback>) {
         let Some(front) = self.segments.pop_front() else {
             return;
@@ -282,8 +231,8 @@ impl AssistantSource {
 
     pub fn flush(&mut self) {
         self.segments.clear();
-        // Reset the ramp so the first reply after a barge-in snaps to its
-        // decided gain instead of gliding from the flushed segment's level.
+        // The first reply after a barge-in snaps to its decided gain instead of gliding
+        // from the flushed segment's level.
         self.gain_ramp = GainRamp::new();
     }
 
@@ -295,44 +244,5 @@ impl AssistantSource {
                 (remaining_samples / self.channels) as u64
             })
             .sum()
-    }
-}
-
-pub struct FakeDacSink {
-    pub periods: VecDeque<Vec<ProgramSample>>,
-    max_periods: Option<usize>,
-}
-
-impl FakeDacSink {
-    pub fn new() -> Self {
-        Self {
-            periods: VecDeque::new(),
-            max_periods: None,
-        }
-    }
-
-    pub fn discarding() -> Self {
-        Self {
-            periods: VecDeque::new(),
-            max_periods: Some(0),
-        }
-    }
-
-    pub fn write_period(&mut self, samples: &[ProgramSample]) {
-        if self.max_periods == Some(0) {
-            return;
-        }
-        if let Some(max_periods) = self.max_periods {
-            while self.periods.len() >= max_periods {
-                self.periods.pop_front();
-            }
-        }
-        self.periods.push_back(samples.to_vec());
-    }
-}
-
-impl Default for FakeDacSink {
-    fn default() -> Self {
-        Self::new()
     }
 }

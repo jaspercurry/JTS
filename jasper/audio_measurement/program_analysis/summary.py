@@ -23,18 +23,16 @@ def gate_window_ms(response: "DriverResponse | None") -> float | None:
 
 def driver_snr_verdict(response: "DriverResponse | None") -> str | None:
     """This branch's worst relevant MAGNITUDE-class capture-SNR verdict
-    (``ok``/``reduced``/``insufficient``/``unknown``). ``None`` when no
-    verdict was computed (a CHECK with no ambient window). The alignment
-    refusal reads the OTHER verdict — see :func:`driver_alignment_snr_verdict`.
+    (``ok``/``reduced``/``insufficient``/``unknown``), or ``None`` when none was
+    computed. The alignment refusal reads :func:`driver_alignment_snr_verdict`.
     """
     return _snr_verdict_of(response.snr if response is not None else None)
 
 
 def driver_alignment_snr_verdict(response: "DriverResponse | None") -> str | None:
     """This branch's worst relevant ALIGNMENT-class capture-SNR verdict: 35 dB
-    (``DRIVER.alignment_snr_ok_db``), ok-or-insufficient with no reduced
-    rung. ``None`` when no verdict was computed — never guessed.
-    """
+    (``DRIVER.alignment_snr_ok_db``), ok-or-insufficient with no reduced rung.
+    ``None`` when none was computed."""
     snr = response.snr if response is not None else None
     if not snr:
         return None
@@ -42,7 +40,6 @@ def driver_alignment_snr_verdict(response: "DriverResponse | None") -> str | Non
 
 
 def _snr_verdict_of(block: Mapping[str, Any] | None) -> str | None:
-    """``block["worst_relevant"]["verdict"]`` when it is a string, else None."""
     if not block:
         return None
     worst = block.get("worst_relevant") or {}
@@ -82,10 +79,8 @@ def timing_fit_json(candidate: Any) -> dict[str, Any]:
 
 
 def analysis_diagnostic_summary(analysis: Any) -> dict[str, Any]:
-    """Flat, JSON-safe numeric diagnostics from one :class:`ProgramAnalysis`,
-    compared against a banked corpus by the distortion replays. Reads only
-    existing fields, nothing recomputed. Deliberately duck-typed and
-    defensive (``getattr(..., None)`` throughout) so a malformed or foreign
+    """Flat, JSON-safe numeric diagnostics from one :class:`ProgramAnalysis`.
+    Duck-typed (``getattr(..., None)`` throughout), so a malformed or foreign
     ``analysis`` degrades to an emptier summary rather than raising.
     """
     out: dict[str, Any] = {"phase": getattr(analysis, "phase", None)}
@@ -109,7 +104,6 @@ def analysis_diagnostic_summary(analysis: Any) -> dict[str, Any]:
         out["discontinuity_after_segment"] = getattr(
             drift, "discontinuity_after_segment", "",
         )
-        # Diagnostic-only, never gated.
         for role, eps in (getattr(drift, "per_role_epsilon_ppm", None) or {}).items():
             out[f"{role}_repeat_epsilon_ppm"] = round(float(eps), 3)
 
@@ -131,10 +125,7 @@ def analysis_diagnostic_summary(analysis: Any) -> dict[str, Any]:
                 float(alignment.delay_us) - float(seed_delay_us), 3,
             )
         out["polarity"] = alignment.polarity
-        # The polarity half of the same seed-vs-committed pair the two lines
-        # above report for the delay. ``None`` on an estimate nothing
-        # cross-checked; the sidecar carries the tri-state rather than
-        # flattening "correlation agreed" and "nobody asked" together.
+        # ``None`` when nothing cross-checked it, which is not "correlation agreed".
         out["polarity_agrees_with_sum"] = getattr(
             alignment, "polarity_agrees_with_sum", None,
         )
@@ -173,8 +164,7 @@ def analysis_diagnostic_summary(analysis: Any) -> dict[str, Any]:
             out[f"{role}_snr_db"] = worst.get("estimated_snr_db")
             out[f"{role}_snr_verdict"] = driver_snr_verdict(resp)
             out[f"{role}_snr_band"] = worst.get("band_id")
-            # The ALIGNMENT-class trio, beside the MAGNITUDE one — a
-            # separate law (35 dB, no reduced rung) from magnitude's 25 dB.
+            # A separate law (35 dB, no reduced rung) from magnitude's 25 dB.
             alignment = resp.snr.get(DRIVER_SNR_ALIGNMENT_KEY) or {}
             alignment_worst = alignment.get("worst_relevant") or {}
             out[f"{role}_alignment_snr_db"] = alignment_worst.get(
@@ -215,7 +205,6 @@ def analysis_diagnostic_summary(analysis: Any) -> dict[str, Any]:
         if value is not None:
             out[flag] = value
 
-    # Absent, not empty, on CHECK/MEASURE (whose glitch verdict is `drift` above).
     integrity = getattr(analysis, "capture_integrity", None)
     if integrity is not None:
         out["integrity_failed"] = ",".join(getattr(integrity, "failed", ()) or ())
@@ -254,8 +243,6 @@ def analysis_diagnostic_summary(analysis: Any) -> dict[str, Any]:
         if isinstance(band, (list, tuple)) and len(band) == 2:
             out["tracking_band_lo_hz"] = band[0]
             out["tracking_band_hi_hz"] = band[1]
-        # Frame terms ride the sidecar BESIDE the raw scalars, never instead
-        # of them; present with None terms when no frame could be fitted.
         frame = tracking.get("frame")
         if isinstance(frame, Mapping):
             out["frame_offset_db"] = frame.get("offset_db")

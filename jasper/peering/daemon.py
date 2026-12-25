@@ -65,14 +65,7 @@ logger = logging.getLogger(__name__)
 
 
 class PeeringDaemon:
-    """Long-running peering coordinator. Owned by jasper-control.
-
-    Lifecycle:
-      d = PeeringDaemon(cfg)
-      await d.start()      # no-op if cfg.mode is OFF
-      ...
-      await d.stop()
-    """
+    """Owned by jasper-control."""
 
     def __init__(self, cfg: PeeringConfig) -> None:
         self._cfg = cfg
@@ -81,25 +74,17 @@ class PeeringDaemon:
         self._uds_server: Optional[asyncio.AbstractServer] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._timers: dict[str, asyncio.TimerHandle] = {}
-        # Future that resolves to "WIN" or "LOSE". Created on each
-        # ARBITRATE RPC, resolved when StartSession/StandDown fires.
+        # "WIN" or "LOSE"; one per ARBITRATE RPC.
         self._pending_decision: Optional[asyncio.Future[str]] = None
-        # Epoch of the in-flight arbitration, echoed to voice in the
-        # ARBITRATE reply so its SESSION_STARTED/ENDED name the same
-        # session. Only one arbitration is ever in flight.
+        # Echoed to voice in the ARBITRATE reply, so its SESSION_STARTED/ENDED
+        # name the same session. Only one arbitration is ever in flight.
         self._pending_epoch: Optional[str] = None
         self._send_tasks: set[asyncio.Task[None]] = set()
         self._running = False
         self._start_attempted = False
-        # R18 (#4416): a failed multicast bind (#4391) is retried by the
-        # caller re-invoking start() on a supervisor tick. The Avahi advert
-        # is unaffected by that failure — avahi.render_and_install
-        # atomic-writes the service file and Avahi picks up the change via
-        # inotify — so it must render once per daemon lifetime, not once
-        # per retry.
+        # A failed multicast bind makes the caller retry start(), but the advert
+        # is independent of the bind and renders once per daemon lifetime.
         self._advert_installed = False
-
-    # ---------- public lifecycle ----------
 
     async def start(self) -> None:
         if not self._cfg.enabled:
@@ -125,13 +110,8 @@ class PeeringDaemon:
             heartbeat_timeout_sec=DEFAULT_HEARTBEAT_TIMEOUT_SEC,
         ))
 
-        # Install the Avahi service file (best-effort — non-fatal if
-        # the template is missing; we'll still arbitrate). Off the loop:
-        # it does file I/O (reads the template, atomic-writes the
-        # rendered file), and this loop is shared with jasper-control's
-        # supervisors. Once per daemon lifetime — a multicast-bind retry
-        # (below) must not re-render/re-install an advert that hasn't
-        # changed.
+        # Best-effort: without the template we still arbitrate. Off the loop,
+        # which jasper-control's supervisors share, because it does file I/O.
         if not self._advert_installed:
             await asyncio.to_thread(
                 avahi.render_and_install,
@@ -141,7 +121,6 @@ class PeeringDaemon:
             )
             self._advert_installed = True
 
-        # Multicast transport.
         self._transport = MulticastTransport()
         try:
             await self._transport.start(on_message=self._on_multicast_message)
@@ -156,13 +135,9 @@ class PeeringDaemon:
             self._transport = None
             raise
 
-        # UDS server for voice ↔ peering RPC. Run to completion under a
-        # shield even if THIS coroutine is cancelled mid-bind (e.g. peering
-        # stopping while a retry is in flight): otherwise a cancellation
-        # landing right as asyncio.start_unix_server finishes discards its
-        # result, self._uds_server is never assigned, and stop() can never
-        # close the socket it just bound. Mirrors
-        # jasper.active_speaker.restore_wait's shield-loop idiom.
+        # Shielded to completion even if THIS coroutine is cancelled mid-bind:
+        # a cancellation that lands as start_unix_server finishes would discard
+        # its result, and stop() could never close the socket it just bound.
         uds_task = asyncio.ensure_future(uds.serve(
             path=PEERING_UDS_PATH,
             arbitrate=self._handle_arbitrate,
@@ -192,16 +167,15 @@ class PeeringDaemon:
         )
 
     async def stop(self) -> None:
-        # A start that failed partway still owns an advert and possibly a
-        # bound socket; every step below is null-guarded and idempotent, so
-        # the gate is start_attempted rather than _running. See #4332.
+        # A start that failed partway still owns an advert and possibly a bound
+        # socket, so the gate is start_attempted rather than _running; every step
+        # below is null-guarded.
         if not self._start_attempted:
             return
         self._start_attempted = False
         self._running = False
         log_event(logger, "peering.daemon.stopping")
 
-        # Cancel all timers.
         for handle in self._timers.values():
             handle.cancel()
         self._timers.clear()
@@ -227,14 +201,11 @@ class PeeringDaemon:
                 logger.exception("peering: transport stop failed")
             self._transport = None
 
-        # Unpublish Avahi so peers stop seeing us promptly. Off the loop
-        # for the same reason as the install (file I/O): the unlink
-        # itself must not eat jasper-control's shutdown budget.
+        # Off the loop: file I/O must not eat jasper-control's shutdown budget.
         await asyncio.to_thread(avahi.uninstall)
         self._advert_installed = False
 
-        # Resolve any in-flight decision as WIN — voice falls back to
-        # solo mode rather than hanging.
+        # WIN: voice falls back to solo mode rather than hanging.
         if self._pending_decision is not None and not self._pending_decision.done():
             self._pending_decision.set_result("WIN")
         self._pending_decision = None
@@ -242,12 +213,8 @@ class PeeringDaemon:
 
         log_event(logger, "peering.daemon.stopped")
 
-    # ---------- inbound: multicast ----------
-
     async def _on_multicast_message(self, msg: IncomingMessage) -> None:
-        # Filter our own loopback first (IP_MULTICAST_LOOP=1 makes
-        # the kernel echo every send back to us). Every message type
-        # carries a sender peer id, just at different attribute paths.
+        # IP_MULTICAST_LOOP=1 makes the kernel echo every send back to us.
         if _sender_peer_id(msg) == self._cfg.peer_id:
             return
         now = self._loop.time()  # type: ignore[union-attr]
@@ -268,14 +235,11 @@ class PeeringDaemon:
                 reason=msg.reason, now=now,
             ))
 
-    # ---------- inbound: UDS RPC from voice ----------
-
     async def _handle_arbitrate(self, req: dict) -> dict:
         if not self._running:
             return {"result": "WIN", "epoch": ""}  # daemon not active
 
-        # Cancel any previous pending decision (shouldn't happen — wake
-        # refractory prevents concurrent ARBITRATEs — but be defensive).
+        # Voice asks one arbitration at a time, so this is only defensive.
         if self._pending_decision is not None and not self._pending_decision.done():
             logger.warning("peering: stale pending decision; resolving as WIN")
             self._pending_decision.set_result("WIN")
@@ -288,10 +252,8 @@ class PeeringDaemon:
         future: asyncio.Future[str] = self._loop.create_future()  # type: ignore[union-attr]
         self._pending_decision = future
 
-        # Dispatch the LocalWake — state machine will emit BroadcastWake
-        # + ScheduleTimer(arb_window). When the timer fires, the
-        # machine emits StartSession or StandDown and we resolve the
-        # future from inside _execute.
+        # _execute resolves the future when the machine emits StartSession or
+        # StandDown.
         self._dispatch(LocalWake(
             score=score,
             snr_db=as_float(snr_db),
@@ -300,7 +262,6 @@ class PeeringDaemon:
             now=self._loop.time(),  # type: ignore[union-attr]
         ))
 
-        # The current epoch is whatever the state machine set up.
         self._pending_epoch = self._sm.current_epoch if self._sm else None
 
         try:
@@ -329,8 +290,6 @@ class PeeringDaemon:
             epoch=epoch, reason=reason or "ended",
             now=self._loop.time(),  # type: ignore[union-attr]
         ))
-
-    # ---------- dispatch + action execution ----------
 
     def _dispatch(self, event: Event) -> None:
         if self._sm is None:
@@ -363,12 +322,10 @@ class PeeringDaemon:
                 self._cancel_timer(tid)
 
     def _resolve_pending(self, decision: str) -> None:
-        """Resolve the in-flight ARBITRATE RPC future."""
         if self._pending_decision is None:
             return
         if self._pending_decision.done():
-            # The state machine decided after the RPC failed open —
-            # voice already acted on the fail-open WIN.
+            # The RPC already failed open: voice acted on that WIN.
             log_event(
                 logger,
                 "peering.arbitrate.late_resolution",
@@ -379,14 +336,11 @@ class PeeringDaemon:
         self._pending_decision.set_result(decision)
 
     def _spawn_send(self, payload: bytes) -> None:
-        # stop() clears _running before it yields to cancellation. Refuse any
-        # action that races in after that quiesce point so a late send cannot
-        # appear after stop's task snapshot and escape its drain.
+        # stop() clears _running before it yields. A send that races in after
+        # that would escape its drain.
         if not self._running or self._transport is None or self._loop is None:
             return
-        # Best-effort fire-and-forget; the recv side has its own error
-        # handling. Spawn a task rather than awaiting so the state
-        # machine's action loop isn't blocked.
+        # Fire-and-forget, so the state machine's action loop isn't blocked.
         task = self._loop.create_task(
             self._transport.send(payload),
             name="peering-send",
@@ -397,8 +351,6 @@ class PeeringDaemon:
     def _schedule_timer(self, timer_id: str, at_monotonic: float) -> None:
         if self._loop is None:
             return
-        # If an existing timer of this id is pending, cancel it first
-        # so we don't fire twice.
         self._cancel_timer(timer_id)
         delay = max(0.0, at_monotonic - self._loop.time())
         handle = self._loop.call_later(
@@ -412,9 +364,8 @@ class PeeringDaemon:
             handle.cancel()
 
     def _on_timer_fired(self, timer_id: str) -> None:
-        # The TimerHandle has already fired; remove it from the table
-        # before dispatching (so the handler can schedule a fresh timer
-        # under the same id without double-cancellation surprises).
+        # Remove the fired handle before dispatching, so the handler can schedule
+        # a fresh timer under the same id.
         self._timers.pop(timer_id, None)
         if self._loop is None:
             return

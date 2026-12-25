@@ -63,16 +63,3 @@ def _output_count(preset: ActiveSpeakerPreset) -> int:
     if preset.local_subwoofer is not None:
         indexes.append(preset.local_subwoofer.physical_output_index)
     return max(indexes) + 1
-
-
-def audible_outputs_for_role(preset: ActiveSpeakerPreset, role: str) -> frozenset[int]:
-    """All physical output indices carrying ``role`` (both sides for stereo).
-
-    A convenience for callers isolating a whole role (e.g. a mono test, or the
-    summed check). Single-output isolation is just ``{index}``.
-    """
-    return frozenset(
-        output.index
-        for output in preset.channel_map.outputs
-        if output.driver_role == role
-    )

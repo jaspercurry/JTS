@@ -22,6 +22,7 @@ from jasper.aec.wake_ports import parse_udp_device
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import (
+    REASON_MIC_ABSENT_DEFERRED,
     REASON_TOPOLOGY_UNREADABLE,
     CheckResult,
     parked_follower_result,
@@ -33,7 +34,6 @@ REASON_ALSA_TOOL_MISSING = "alsa_tool_missing"
 REASON_ALSA_CARD_ABSENT = "alsa_card_absent"
 
 REASON_MIC_ABSENT = "mic_absent"
-REASON_MIC_ABSENT_DEFERRED = "mic_absent_deferred"
 REASON_MIC_UDP_TRANSPORT = "mic_udp_transport"
 REASON_MIC_DEVICE_UNNAMED = "mic_device_unnamed"
 REASON_MIC_DEVICE_MALFORMED = "mic_device_malformed"
@@ -539,9 +539,8 @@ def _output_hardware_state_or_none() -> OutputHardwareState | None:
 
 def _observed_output_dac_id(state: OutputHardwareState | None) -> str:
     """The DAC the reconciler last SAW, or ``unknown`` — never an env or Apple
-    default. Hardware diagnostics ask this, not whether the box drives it
-    (:attr:`OutputHardwareState.active_profile_id`) — a record the reconciler
-    parked still names the hardware it observed."""
+    default. A record that the reconciler parked still names the hardware it
+    observed."""
     return (state.observed_profile_id if state is not None else None) or "unknown"
 
 

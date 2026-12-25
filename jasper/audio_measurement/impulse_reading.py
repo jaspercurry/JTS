@@ -5,10 +5,9 @@
 """What one measured impulse says: its onset against the noise before it, how
 its energy decays, and its timing by frequency.
 
-Pure functions of an impulse and its sample rate. Each takes the window it
-reads through as an argument, since a phase or a group delay means nothing
-without one (ADR-0355), and reads through :func:`~.gating.gated_segment`, the
-shape a banked curve and a forecast use.
+Each takes the window it reads through as an argument, since a phase or a group
+delay means nothing without one (ADR-0355), and reads through
+:func:`~.gating.gated_segment`, the shape a banked curve and a forecast use.
 """
 
 from __future__ import annotations
@@ -38,8 +37,6 @@ MIN_BAND_RATIO = 1.5
 
 @dataclass(frozen=True)
 class ImpulseShape:
-    """An impulse's peak, onset and decay, in samples and dB."""
-
     peak_index: int
     onset_index: int
     polarity: int
@@ -82,7 +79,7 @@ def impulse_shape(samples: np.ndarray, sample_rate: int, *, peak_index: int | No
 
 
 def step_response(samples: np.ndarray) -> np.ndarray:
-    """The running sum of an impulse, scaled so its largest excursion is 1."""
+    """The running sum, scaled so its largest excursion is 1."""
     step = np.cumsum(np.asarray(samples, dtype=np.float64))
     extreme = float(np.max(np.abs(step))) if step.size else 0.0
     return step / extreme if extreme else step
@@ -107,7 +104,6 @@ class TimingByFrequency:
 
 
 def log_grid_hz(band_hz: tuple[float, float], points_per_octave: int) -> np.ndarray:
-    """``points_per_octave`` log-spaced frequencies across ``band_hz``, both ends included."""
     lo, hi = band_hz
     return np.geomspace(lo, hi, max(2, int(round(np.log2(hi / lo) * points_per_octave)) + 1))
 
@@ -132,7 +128,6 @@ def timing_by_frequency(
     band_hz: tuple[float, float],
     points_per_octave: int = 24,
 ) -> TimingByFrequency:
-    """Read ``samples`` through a fixed window from its peak over ``band_hz``."""
     segment, lead = gated_segment(samples, sample_rate, gate_ms=window_ms, peak_idx=peak_index, lead_ms=lead_ms)
     freqs = np.fft.rfftfreq(PHASE_NFFT, d=1.0 / sample_rate)
     omega = 2 * np.pi * freqs
@@ -171,9 +166,7 @@ def magnitude_db(
     grid_hz: np.ndarray,
     smoothing_fraction: int | None = None,
 ) -> np.ndarray:
-    """The magnitude of ``samples`` read through a fixed window from its peak,
-    power-smoothed to 1/``smoothing_fraction`` octave when given, on ``grid_hz``.
-    Uncalibrated dB."""
+    """Uncalibrated dB, read through a fixed window from the peak."""
     segment, _ = gated_segment(samples, sample_rate, gate_ms=window_ms, peak_idx=peak_index, lead_ms=lead_ms)
     freqs, db = magnitude_response(segment, sample_rate, normalize=False,
                                    n_fft=max(PHASE_NFFT, 1 << (segment.size - 1).bit_length()))

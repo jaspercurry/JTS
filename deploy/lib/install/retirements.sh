@@ -54,6 +54,9 @@ JASPER_RETIRED_FILES=(
     "/var/lib/jasper/wifi_guardian.env"
     "/var/lib/jasper/active_speaker_path_safety.json"
     "/var/lib/jasper/active_speaker_startup_load.json"
+    "/var/lib/jasper/active_speaker_staged_config.json"
+    "/var/lib/camilladsp/configs/active_speaker_staged_startup.yml"
+    "/var/lib/camilladsp/configs/active_speaker_staged_startup.yml.lock"
     "/var/lib/jasper/active_speaker_calibration_level.json"
     "/var/lib/jasper/rate-storms"
     "/var/lib/jasper/aec_mode.env"
@@ -83,8 +86,12 @@ JASPER_RETIRED_FILES=(
     "/etc/systemd/system/sockets.target.wants/jasper-bluetooth-web.socket"
     "/etc/systemd/system/jasper-grouping-reconcile-trailing.service"
     "/usr/local/sbin/jasper-grouping-reconcile-trailing"
+    "/usr/local/sbin/jasper-camilla-crossover-guard"
     /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3
     /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3-*.dist-info
+    /opt/jasper/.venv/lib/python3*/site-packages/apiclient
+    /opt/jasper/.venv/lib/python3*/site-packages/googleapiclient
+    /opt/jasper/.venv/lib/python3*/site-packages/google_api_python_client-*.dist-info
 )
 
 # Units of earlier installs. Each is stopped and disabled before its file is
@@ -114,6 +121,13 @@ JASPER_RETIRED_UNITS=(
     "jasper-bluetooth-web.service"
 )
 
+# Lines of outputd.env that the daemon no longer reads. Same removal condition.
+JASPER_RETIRED_OUTPUTD_KEYS=(
+    "JASPER_OUTPUTD_SINK"
+    "JASPER_OUTPUTD_CONTENT_BRIDGE"
+    "JASPER_OUTPUTD_CONTENT_FORMAT"
+)
+
 retire_leftovers() {
     local unit
     for unit in "${JASPER_RETIRED_UNITS[@]}"; do
@@ -121,4 +135,10 @@ retire_leftovers() {
         systemctl reset-failed "${unit}" 2>/dev/null || true
     done
     rm -rf -- "${JASPER_RETIRED_FILES[@]}" || true
+    # Only here, after the `outputd` step: an older outputd reads an unset
+    # content format as S16_LE, which cannot attach to the ring (ADR-0518).
+    local key
+    for key in "${JASPER_RETIRED_OUTPUTD_KEYS[@]}"; do
+        jasper_env_file_unset "${JASPER_OUTPUTD_ENV_FILE:-/var/lib/jasper/outputd.env}" "${key}" 0640 || true
+    done
 }

@@ -68,38 +68,6 @@ class V2PreparedSession:
     staged: Mapping[str, Any] = field(default_factory=dict)
 
 
-def bind_v2_engine_seams(
-    *, session_graph: Any, compose_stimulus: Any, capture_stimulus: Any,
-    records: Any, volume_claim: Any,
-) -> Any:
-    """Bind the shared take owner to this host's session volume plan."""
-    from jasper.active_speaker.crossover_v2.composition import bind_engine_seams
-
-    if volume_claim is None:
-        raise v2volume._refuse_without_a_volume_owner("session")
-    return bind_engine_seams(
-        session_graph=session_graph, records=records,
-        volume_claim=volume_claim, session_volume_plan=v2volume.session_volume_plan(),
-        compose_stimulus=compose_stimulus, capture_stimulus=capture_stimulus,
-    )
-
-
-def bind_v2_stage_seams(
-    *,
-    evidence_store: Any,
-    # ``dict``, not ``Mapping``: the analyze seam writes each phase's
-    # calibration and provenance into it.
-    refs: dict[str, Any],
-) -> Any:
-    """Build one stage's :class:`V2FlowSeams`."""
-    from jasper.active_speaker.crossover_v2_flow import V2FlowSeams  # lazy: avoid measurement-stack import cost on unused paths
-
-    return V2FlowSeams(
-        summed_alignment_reference=partial(session_reference, Path(evidence_store.bundle_dir)),
-        analyze=v2evidence.bind_production_analyze(meta=refs),
-    )
-
-
 def _resolve_prepare_wired_mic() -> Any:
     """Resolve once at admission and keep the microphone's refusal code."""
     from jasper.audio_measurement.wired_capture import WiredCaptureError
@@ -244,9 +212,6 @@ def prepare_v2_session(
             provenance=capture_provenance,
             program_for_spec=lambda spec, gain: compose_plan_program(conductor, spec, gain),
         )
-        seams = bind_v2_stage_seams(
-            evidence_store=evidence_store, refs=refs,
-        )
         conductor = CrossoverV2Session(
             session_id=session_id,
             source_preset=context.preset,
@@ -257,7 +222,8 @@ def prepare_v2_session(
             target_bands=context.driver_bands,
             # The fader a run opens at when no level is asked; the run door replaces it at the first level window.
             session_volume_db=probe_fader_db(context.driver_caps_dbfs),
-            seams=seams,
+            analyze=v2evidence.bind_production_analyze(meta=refs),
+            read_reference=partial(session_reference, Path(evidence_store.bundle_dir)),
             index_phase_map=stage1_index_phase,
             driver_spacing_m=context.driver_spacing_m,
             lateral_prompts=lateral_prompts,
@@ -301,7 +267,6 @@ def prepare_v2_session(
             restored = (state.get("execution") or {}).get("volume_restore")
             if (
                 state.get("session_id") == pi_session.session_id
-                and not held.tuning.is_open
                 and restored in {
                     SessionVolumeRestoreResult.EXACT_RESTORED,
                     SessionVolumeRestoreResult.EMERGENCY_ATTENUATED,

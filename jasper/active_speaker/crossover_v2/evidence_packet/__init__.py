@@ -34,7 +34,7 @@ from ..prescription_contract import (
     contract_programs,
     prescription_contracts,
 )
-from ..record_index import Measurement, bundle_measurements
+from ..record_index import Measurement, measurement_documents
 from ..round_inputs import (
     NO_ROUND_ARTIFACTS_REASON,
     ROUND_INPUT_ERRORS,
@@ -241,7 +241,7 @@ def build_crossover_evidence_packet(
     draft_reason, draft_detail = "source_absent", "no driver design draft was supplied"
     if driver_draft_path is not None:
         draft_raw, draft_reason, draft_detail = read_json(driver_draft_path)
-    take_rows = bundle_measurements(session_dir)
+    takes = list(measurement_documents(session_dir))
     packet: dict[str, Any] = {
         "artifact_schema_version": PACKET_SCHEMA_VERSION,
         "kind": PACKET_KIND,
@@ -255,9 +255,9 @@ def build_crossover_evidence_packet(
             ),
         },
         "incumbent": _incumbent_block(applied_profile, profile_reason, profile_detail),
-        "lateral_poses": _lateral_poses_block(session_dir, take_rows),
-        "candidates": _candidates_block(take_rows),
-        "capture_snr": _capture_snr_block(session_dir, take_rows),
+        "lateral_poses": _lateral_poses_block(takes),
+        "candidates": _candidates_block([row for row, _ in takes]),
+        "capture_snr": _capture_snr_block(takes),
         "drivers": _drivers_block(as_mapping(draft_raw), draft_reason, draft_detail),
         "contracts": _contract_digests(inputs, as_mapping(draft_raw), applied_profile),
         DERIVED_VIEWS: _derived_views_block(inputs),

@@ -52,9 +52,9 @@ def prepare_plan_captures(
         )))
     for stop, prompt, spec in zip(request.stops, prompts, placed):
         if spec is None:
-            spec = MeasureSpec(kind=MEASURE_KIND_CANDIDATE, positions=(stop.pose.azimuth_deg,),
+            spec = MeasureSpec(kind=MEASURE_KIND_CANDIDATE, position_deg=stop.pose.azimuth_deg,
                                vertical_deg=stop.pose.elevation_deg, stimulus=stop.stimulus,
-                               pose_prompts=(prompt.text,),
+                               prompt=prompt.text,
                                branch_target_ids=(stop.pose.driver,) if stop.pose.driver else (),
                                sweeps_per_take=stop.sweeps_per_take, side=stop.pose.side)
         captures.append(PlanCapture(stop, replace(spec, program_phase=(

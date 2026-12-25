@@ -2,17 +2,13 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! Output-owner core. `assistant` is the real production render/gain engine
-//! (`assistant_source::AssistantSource`); `content`/`dac` are fake transports
-//! for tests and safe developer runs.
+//! Output-owner core: mixes one content period with the assistant's audio and
+//! keeps the playout ledger. Its caller reads the content and writes the DAC.
 
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
-use crate::assistant_source::{
-    AssistantSource, DrainedPlayback, FakeDacSink, SegmentPlayback, SegmentWrite,
-};
-use crate::fake::FakeContentSource;
+use crate::assistant_source::{AssistantSource, DrainedPlayback, SegmentPlayback, SegmentWrite};
 use crate::ledger::{PlayoutEvent, PlayoutLedger, SegmentId, DEFAULT_TERMINAL_SEGMENT_RETENTION};
 use crate::mixer::{mix_saturating, sanitize_tts_gain_db};
 use crate::types::{narrow_period, AssistantProfile, AudioFormat, SegmentKind};
@@ -33,42 +29,29 @@ pub struct PeriodReport {
 pub struct OutputCore {
     period_frames: u32,
     format: AudioFormat,
-    content: FakeContentSource,
     assistant: AssistantSource,
-    dac: FakeDacSink,
     next_reference_sequence: u64,
     ledger: PlayoutLedger,
     loudness: AssistantLoudness,
-    /// The most recent segment's gain decision, kept so appended audio for the
-    /// currently-open segment can carry its peak-cap ceiling and live re-gain
-    /// residual into the per-period mix (matched by segment id).
+    /// The most recent segment's decision, so audio appended to it carries its peak cap
+    /// and live re-gain residual.
     active_assistant_decision: Option<(SegmentId, Arc<AssistantGainDecision>)>,
-    /// Persistence sink for the learned quiet-room assistant reference. `None`
-    /// (the default / fake-run case) simply drops learned references.
+    /// `None` drops learned references.
     assistant_reference_tx: Option<Sender<HeldLoudnessReference>>,
-    /// Reusable scratch for the per-period drained-segment completions from the
-    /// assistant source (kept to keep the audio loop allocation-free).
+    /// Reused each period, so the audio loop does not allocate.
     drained_playbacks: Vec<DrainedPlayback>,
-    /// Segments whose audio drained before SEGMENT_END arrived: their playout
-    /// facts wait here until END fires, then the reference is committed.
+    /// Segments that drained before SEGMENT_END arrived; END commits their reference.
     drained_pending_end: Vec<(SegmentId, Option<SegmentPlayback>)>,
-    /// Shared STATUS snapshot cell (the daemon's TtsMetrics), published each
-    /// period. `None` on the fake/developer path.
+    /// The daemon's `TtsMetrics` cell, published each period.
     loudness_sink: Option<Arc<LoudnessCell>>,
-    /// Count of stale/invalid VolumeContext updates the engine rejected,
-    /// surfaced in the snapshot like fan-in's `volume_context_rejected`.
+    /// VolumeContext updates rejected as stale or invalid.
     volume_context_rejected: u64,
     content_buf: Vec<ProgramSample>,
     assistant_buf: Vec<ProgramSample>,
     output_buf: Vec<ProgramSample>,
-    /// S16 scratch for the loudness meter's content observation, sized once.
-    ///
-    /// `AssistantLoudness::observe_content_period` is shared with jasper-fanin,
-    /// whose mixer is i16, so its signature stays `&[i16]` — outputd narrows into
-    /// this buffer instead of changing a cross-daemon interface. The narrowing is
-    /// only ever read by a loudness METER (an LUFS estimate over ~3 s), never
-    /// written to a speaker, so the half-LSB it costs is far below the
-    /// measurement's own noise floor.
+    /// S16 scratch for the loudness meter, sized once:
+    /// `AssistantLoudness::observe_content_period` takes `&[i16]`. Only the meter reads
+    /// it, so this narrowing never reaches the DAC.
     content_meter_buf: Vec<i16>,
     segment_writes: Vec<SegmentWrite>,
     pending_clipped_samples: u32,
@@ -79,23 +62,7 @@ pub struct OutputCore {
 }
 
 impl OutputCore {
-    pub fn new(period_frames: u32) -> Self {
-        Self::with_dac(
-            period_frames,
-            FakeDacSink::new(),
-            AssistantLoudnessConfig::default(),
-        )
-    }
-
-    pub fn new_for_daemon(period_frames: u32, loudness_config: AssistantLoudnessConfig) -> Self {
-        Self::with_dac(period_frames, FakeDacSink::discarding(), loudness_config)
-    }
-
-    fn with_dac(
-        period_frames: u32,
-        dac: FakeDacSink,
-        loudness_config: AssistantLoudnessConfig,
-    ) -> Self {
+    pub fn new(period_frames: u32, loudness_config: AssistantLoudnessConfig) -> Self {
         // PANIC-AUDITED: period_frames is the daemon's own period-size config, not external input
         assert!(period_frames > 0, "period frames must be > 0");
         let format = AudioFormat::default();
@@ -103,9 +70,7 @@ impl OutputCore {
         Self {
             period_frames,
             format,
-            content: FakeContentSource::new(),
             assistant: AssistantSource::new(CHANNELS as usize),
-            dac,
             next_reference_sequence: 0,
             ledger: PlayoutLedger::new(SAMPLE_RATE),
             loudness: AssistantLoudness::new_with_stage(loudness_config, MixStage::PostDsp),
@@ -128,24 +93,6 @@ impl OutputCore {
         }
     }
 
-    pub fn push_content_period(&mut self, samples: Vec<ProgramSample>) {
-        // PANIC-AUDITED: output_buf is sized once at construction from the same period config
-        assert_eq!(samples.len(), self.output_buf.len());
-        self.content.push_period(samples);
-    }
-
-    pub fn enqueue_assistant_segment(
-        &mut self,
-        provider_item_id: Option<String>,
-        kind: SegmentKind,
-        samples: Vec<ProgramSample>,
-    ) -> SegmentId {
-        let id = self.start_assistant_segment(provider_item_id, kind);
-        self.append_assistant_audio_with_segment_gain(id, samples);
-        self.end_assistant_segment(id);
-        id
-    }
-
     pub fn start_assistant_segment(
         &mut self,
         provider_item_id: Option<String>,
@@ -166,8 +113,6 @@ impl OutputCore {
         let id = self
             .ledger
             .start_segment(provider_item_id, kind, clamped_gain, self.monotonic_ns);
-        // Retain the decision so this segment's appended audio can carry its
-        // peak cap + live re-gain residual into the per-period mix.
         self.active_assistant_decision = Some((id, Arc::new(decision)));
         id
     }
@@ -179,8 +124,7 @@ impl OutputCore {
     ) {
         let segment = self.ledger.segment(id);
         let base_gain_db = segment.gain;
-        // Only Assistant-kind segments train the learned quiet-room reference;
-        // cues and chirps never do.
+        // Cues and chirps never train the learned quiet-room reference.
         let reference_eligible = segment.kind == SegmentKind::Assistant;
         let decision = match &self.active_assistant_decision {
             Some((decision_id, decision)) if *decision_id == id => Some(Arc::clone(decision)),
@@ -209,8 +153,8 @@ impl OutputCore {
             return;
         }
         let base_gain_db = sanitize_tts_gain_db(base_gain_db);
-        // The peak-cap ceiling comes from the decision; without one, the
-        // segment renders at exactly its base gain (cap == base).
+        // Without a decision the segment renders at exactly its base gain (cap ==
+        // base).
         let peak_cap_gain_db = decision
             .as_deref()
             .map_or(base_gain_db, |decision| decision.peak_cap_gain_db);
@@ -228,8 +172,7 @@ impl OutputCore {
 
     pub fn end_assistant_segment(&mut self, id: SegmentId) {
         self.ledger.end_segment(id, self.monotonic_ns);
-        // If this segment's audio already drained (END arrived after playout),
-        // its playout facts are waiting — commit the learned reference now.
+        // The audio already drained: END arrived after playout.
         if let Some(pos) = self
             .drained_pending_end
             .iter()
@@ -240,57 +183,23 @@ impl OutputCore {
         }
     }
 
-    pub fn step(&mut self) -> PeriodReport {
-        self.prepare_period();
-        self.commit_prepared_period()
-    }
-
-    pub fn step_with_content_period(&mut self, samples: &[ProgramSample]) -> PeriodReport {
-        self.prepare_period_with_content(samples);
-        self.commit_prepared_period()
-    }
-
-    pub fn prepare_period(&mut self) -> u32 {
-        self.assert_no_prepared_period();
-        self.content.read_period(&mut self.content_buf);
-        self.prepare_from_buffered_content()
-    }
-
     pub fn prepare_period_with_content(&mut self, samples: &[ProgramSample]) -> u32 {
-        self.assert_no_prepared_period();
-        // PANIC-AUDITED: content_buf is sized once at construction from the same period config
-        assert_eq!(samples.len(), self.content_buf.len());
-        self.content_buf.copy_from_slice(samples);
-        self.prepare_from_buffered_content()
-    }
-
-    fn assert_no_prepared_period(&self) {
         // PANIC-AUDITED: the daemon's period loop calls prepare then commit in strict alternation
         assert!(
             !self.prepared_period_ready,
             "prepared output period was not committed"
         );
-    }
-
-    fn prepare_from_buffered_content(&mut self) -> u32 {
+        // PANIC-AUDITED: content_buf is sized once at construction from the same period config
+        assert_eq!(samples.len(), self.content_buf.len());
+        self.content_buf.copy_from_slice(samples);
         if !self.content_meter_paused {
-            // The shared (fan-in + outputd) loudness meter is i16; narrow into the
-            // pre-sized scratch rather than change a cross-daemon signature. See
-            // `content_meter_buf`. A length mismatch here cannot happen without a
-            // resize of `content_buf` that skipped the scratch, and the meter is
-            // observe-only, so degrade by SKIPPING this period's observation
-            // rather than failing the audio path: a missed LUFS sample changes a
-            // future TTS gain decision by a hair, while returning an error here
-            // would silence the speaker.
+            // The meter is observe-only, so a length mismatch skips this observation
+            // rather than silence the speaker.
             if narrow_period(&self.content_buf, &mut self.content_meter_buf).is_ok() {
                 self.loudness
                     .observe_content_period(&self.content_meter_buf);
             }
         }
-        // The loudness engine is passed in so the mix applies mute + live
-        // re-gain per period (the volume context was drained before this).
-        // Assistant segments that finish draining this period are reported in
-        // `drained_playbacks` for reference learning.
         self.assistant.read_period_into(
             &mut self.assistant_buf,
             &mut self.segment_writes,
@@ -298,8 +207,6 @@ impl OutputCore {
             &mut self.drained_playbacks,
         );
         self.process_drained_playbacks();
-        // Publish the loudness snapshot for STATUS once per period (after
-        // observe + any completions this period). No-op without a sink.
         self.publish_loudness_snapshot();
 
         let mix_stats =
@@ -309,18 +216,12 @@ impl OutputCore {
         mix_stats.clipped_samples
     }
 
-    pub fn commit_prepared_period(&mut self) -> PeriodReport {
-        self.commit_prepared_period_with_dac_delay(0)
-    }
-
     pub fn commit_prepared_period_with_dac_delay(&mut self, dac_delay_frames: u64) -> PeriodReport {
         // PANIC-AUDITED: the daemon's period loop calls prepare then commit in strict alternation
         assert!(
             self.prepared_period_ready,
             "output period must be prepared before commit"
         );
-        self.dac.write_period(&self.output_buf);
-
         let period_start_frame = self.frames_written;
         let mut segment_cursor_frame = period_start_frame;
         for write in &self.segment_writes {
@@ -353,18 +254,13 @@ impl OutputCore {
     pub fn flush_assistant(&mut self) -> Vec<PlayoutEvent> {
         self.assistant.flush();
         self.active_assistant_decision = None;
-        // A barge-in discards the reply: no reference is learned from truncated
-        // or in-flight speech.
+        // A barge-in discards the reply: no reference is learned from truncated speech.
         self.drained_playbacks.clear();
         self.drained_pending_end.clear();
         let events = self.ledger.flush_open_segments(self.monotonic_ns);
         self.ledger
             .prune_terminal_segments(DEFAULT_TERMINAL_SEGMENT_RETENTION);
         events
-    }
-
-    pub fn dac(&self) -> &FakeDacSink {
-        &self.dac
     }
 
     pub fn output_period(&self) -> &[ProgramSample] {
@@ -392,12 +288,9 @@ impl OutputCore {
         &self.ledger
     }
 
-    /// Accept an absolute speaker-volume context from the voice daemon.
-    ///
-    /// Returns whether the update won the boot-clock stale-stamp guard (the
-    /// same guard fan-in uses). Post-DSP, the stored downstream_db is retained
-    /// verbatim for observability; only its *use* inside the engine is zeroed
-    /// (see MixStage) so this lane never inherits pre-DSP compensation.
+    /// Returns whether the update passed the boot-clock stale-stamp guard. The stored
+    /// `downstream_db` is for observability only: post-DSP the engine zeroes its use
+    /// (see `MixStage`), so this lane never inherits pre-DSP compensation.
     pub fn update_volume_context(&mut self, context: VolumeContext) -> bool {
         let accepted = self.loudness.update_volume_context(context);
         if !accepted {
@@ -406,14 +299,10 @@ impl OutputCore {
         accepted
     }
 
-    /// Arm the shared STATUS snapshot cell (from the daemon's `TtsMetrics`).
-    /// Once set, the audio loop publishes the loudness snapshot each period.
     pub fn set_loudness_sink(&mut self, sink: Arc<LoudnessCell>) {
         self.loudness_sink = Some(sink);
     }
 
-    /// Publish the current engine snapshot into the shared STATUS cell. Called
-    /// once per period. No-op when no sink is armed (fake/developer path).
     fn publish_loudness_snapshot(&self) {
         if let Some(sink) = &self.loudness_sink {
             sink.publish(
@@ -431,15 +320,12 @@ impl OutputCore {
         self.loudness.clear_volume_context();
     }
 
-    /// Arm the persistence sink for the learned quiet-room assistant reference.
-    /// The daemon spawns the writer thread and hands its sender here; the fake
-    /// developer/test path leaves it unset (learned references are dropped).
     pub fn set_assistant_reference_sink(&mut self, tx: Sender<HeldLoudnessReference>) {
         self.assistant_reference_tx = Some(tx);
     }
 
-    /// Seed the learned quiet-room reference at startup (from disk). Validated
-    /// and ±24 LU-clamped inside the engine.
+    /// Seed the learned quiet-room reference from disk. The engine discards one that is
+    /// not finite or is past ±24 LU.
     pub fn set_held_assistant_reference(&mut self, reference: Option<HeldLoudnessReference>) {
         self.loudness.set_held_assistant(reference);
     }
@@ -449,14 +335,12 @@ impl OutputCore {
         self.loudness.held_assistant()
     }
 
-    /// Pair each drained assistant segment with SEGMENT_END: complete the
-    /// reference now if END already fired, else defer until it does.
+    /// Complete the reference if SEGMENT_END already fired, else defer until it does.
     fn process_drained_playbacks(&mut self) {
         if self.drained_playbacks.is_empty() {
             return;
         }
-        // Take the scratch out to satisfy the borrow checker, then restore it
-        // (empty) so its capacity is reused across periods.
+        // Restored below, so its capacity is reused across periods.
         let mut drained = std::mem::take(&mut self.drained_playbacks);
         for completion in drained.drain(..) {
             if self.ledger.is_ended(completion.id) {
@@ -469,10 +353,9 @@ impl OutputCore {
         self.drained_playbacks = drained;
     }
 
-    /// Commit one completed segment's learned reference. `None` playback means
-    /// the segment was disqualified (muted, or no volume context) and must not
-    /// learn. The engine itself returns `None` for music-anchored references
-    /// (only first-use / held-assistant quiet-room speech trains the offset).
+    /// `None` playback must not learn. The engine also returns `None` for
+    /// music-anchored references: only first-use and held-assistant quiet-room speech
+    /// trains the offset.
     fn complete_assistant_reference(&mut self, playback: Option<SegmentPlayback>) {
         let Some(playback) = playback else {
             return;
@@ -554,18 +437,11 @@ mod tests {
         vec![w(value); frames * (CHANNELS as usize)]
     }
 
-    /// One S16 LSB expressed at the spine's scale — the natural unit for "the
-    /// wide path changed the resolution, not the level".
+    /// One S16 LSB at the spine's scale.
     const S16_LSB: ProgramSample = 1 << 16;
 
-    /// Assert every sample of `period` is the spine representation of the value
-    /// the pre-widening S16 path produced here, to within `lsbs` S16 LSBs.
-    ///
-    /// This is how the pre-widening expectations are CARRIED rather than
-    /// replaced: the old literal is the claim, and the tolerance is the honest
-    /// consequence of the change — the S16 path rounded each gained sample onto
-    /// the S16 grid, so it can differ from the wide path by at most half an S16
-    /// LSB per sample. A wrong gain, a wrong mix, or a wrong width all break it.
+    /// Every sample of `period` is `old_s16` at the spine's scale, to within `lsbs` S16
+    /// LSBs: the wide path does not round a gained sample onto the S16 grid.
     fn assert_period_matches_s16_level(period: &[ProgramSample], old_s16: i16, lsbs: i64) {
         let want = w(old_s16) as i64;
         let bound = lsbs * (S16_LSB as i64);
@@ -579,44 +455,51 @@ mod tests {
         }
     }
 
+    fn new_core(period_frames: u32) -> OutputCore {
+        OutputCore::new(period_frames, AssistantLoudnessConfig::default())
+    }
+
+    fn step(core: &mut OutputCore, content: &[ProgramSample]) -> PeriodReport {
+        core.prepare_period_with_content(content);
+        core.commit_prepared_period_with_dac_delay(0)
+    }
+
+    fn enqueue(core: &mut OutputCore, kind: SegmentKind, samples: Vec<ProgramSample>) -> SegmentId {
+        let id = core.start_assistant_segment(None, kind);
+        core.append_assistant_audio_with_segment_gain(id, samples);
+        core.end_assistant_segment(id);
+        id
+    }
+
     fn authorize_unmuted_assistant(core: &mut OutputCore) {
         assert!(core.update_volume_context(vc(-30.0, -30.0, -41.0, false, 1)));
     }
 
     #[test]
     fn step_mixes_content_and_assistant_and_advances_reference_sequence() {
-        let mut core = OutputCore::new(4);
+        let mut core = new_core(4);
         authorize_unmuted_assistant(&mut core);
-        core.push_content_period(stereo(10_000, 4));
-        core.enqueue_assistant_segment(
-            Some("item-1".to_string()),
-            SegmentKind::Assistant,
-            stereo(5000, 4),
-        );
+        enqueue(&mut core, SegmentKind::Assistant, stereo(5000, 4));
 
-        let report = core.step();
+        let report = step(&mut core, &stereo(10_000, 4));
 
         assert_eq!(report.reference_sequence, 0);
         assert_eq!(report.clipped_samples, 0);
-        // The pre-widening path produced 10_706 here (content 10_000 plus the
-        // assistant's 5000 at the decided -17 dB). Same level, finer grid.
-        assert_period_matches_s16_level(&core.dac().periods[0], 10_706, 1);
+        // Content 10_000 plus the assistant's 5000 at the decided -17 dB.
+        assert_period_matches_s16_level(core.output_period(), 10_706, 1);
     }
 
     #[test]
     fn step_reports_clipping_and_preserves_sequence_numbers() {
-        let mut core = OutputCore::new(2);
+        let mut core = new_core(2);
         authorize_unmuted_assistant(&mut core);
-        core.push_content_period(stereo(30_000, 2));
-        core.enqueue_assistant_segment(None, SegmentKind::Cue, stereo(30_000, 2));
+        enqueue(&mut core, SegmentKind::Cue, stereo(30_000, 2));
 
-        let first = core.step();
-        let second = core.step();
+        let first = step(&mut core, &stereo(30_000, 2));
+        let second = step(&mut core, &stereo(0, 2));
 
-        // Still all four samples: 30_000 of content leaves 2_767 S16 LSBs of
-        // headroom and the assistant contributes ~4_238 at the decided -17 dB,
-        // so the sum is past full scale at ANY width — the wide spine adds
-        // resolution below the rail, not headroom above it.
+        // 30_000 of content leaves 2_767 S16 LSBs of headroom and the assistant adds
+        // ~4_238 at the decided -17 dB.
         assert_eq!(first.clipped_samples, 4);
         assert_eq!(first.reference_sequence, 0);
         assert_eq!(second.reference_sequence, 1);
@@ -629,43 +512,18 @@ mod tests {
                 max_peak_dbfs: ceiling,
                 ..AssistantLoudnessConfig::default()
             };
-            let mut core = OutputCore::new_for_daemon(2, config);
+            let mut core = OutputCore::new(2, config);
             authorize_unmuted_assistant(&mut core);
-            let segment = core.enqueue_assistant_segment(
-                Some("item-1".to_string()),
-                SegmentKind::Assistant,
-                stereo(10_000, 2),
-            );
-            core.step();
+            let segment = enqueue(&mut core, SegmentKind::Assistant, stereo(10_000, 2));
+            step(&mut core, &stereo(0, 2));
             assert_eq!(core.ledger().segment(segment).gain, gain);
             assert_period_matches_s16_level(core.output_period(), sample, 1);
         }
     }
 
-    #[test]
-    fn step_with_content_period_uses_caller_supplied_content() {
-        let mut core = OutputCore::new(2);
-
-        let report = core.step_with_content_period(&stereo(123, 2));
-
-        // No assistant audio: content reaches the sink EXACTLY, bit for bit.
-        // This is the pipeline half of the transparency proof — see
-        // `the_content_path_is_bit_transparent_from_spine_ingress_to_sink`.
-        assert_eq!(report.frames_written, 2);
-        assert_eq!(core.output_period(), stereo(123, 2).as_slice());
-        assert_eq!(core.dac().periods[0], stereo(123, 2));
-    }
-
-    /// **The transparency proof, pipeline level.** An S16 content period widened
-    /// at ingest passes observe → mix → output and narrows back to the SAME S16
-    /// bytes, sample for sample, with no assistant audio.
-    ///
-    /// Together with
-    /// `jasper_pcm::s16_widened_then_narrowed_is_bit_identical` (the
-    /// primitive round trip) this is the whole argument that the i32 spine ships
-    /// byte-identically on the S16-edge fleet: every stage between the two
-    /// conversions is exercised here, and the conversions themselves are exact.
-    /// The fixture covers full scale both signs, ±1 LSB, a ramp, and silence.
+    /// **The transparency proof, pipeline level.** With no assistant audio, an S16
+    /// content period widened at ingest narrows back to the SAME S16 samples after
+    /// observe, mix and output.
     #[test]
     fn the_content_path_is_bit_transparent_from_spine_ingress_to_sink() {
         let mut fixture: Vec<i16> = vec![i16::MAX, i16::MIN, 1, -1, 0, 0, 32_766, -32_767];
@@ -676,21 +534,17 @@ mod tests {
         }
         let frames = fixture.len() / (CHANNELS as usize);
 
-        let mut core = OutputCore::new(frames as u32);
-        // A volume context is present and unmuted, so nothing about this run is
-        // a special "no assistant configured" shortcut — the mix stage runs.
+        let mut core = new_core(frames as u32);
+        // With a volume context present, the mix stage really runs.
         authorize_unmuted_assistant(&mut core);
 
         let mut wide = vec![0 as ProgramSample; fixture.len()];
         crate::types::widen_period(&fixture, &mut wide).unwrap();
-        let report = core.step_with_content_period(&wide);
+        let report = step(&mut core, &wide);
 
         assert_eq!(report.clipped_samples, 0, "unity content must not clip");
-        let written = &core.dac().periods[0];
-        assert_eq!(
-            written, &wide,
-            "the spine period must reach the sink intact"
-        );
+        let written = core.output_period();
+        assert_eq!(written, wide, "the spine period must reach the sink intact");
 
         let mut back = vec![0i16; fixture.len()];
         crate::types::narrow_period(written, &mut back).unwrap();
@@ -700,23 +554,15 @@ mod tests {
         );
     }
 
-    /// The loudness meter must actually SEE the spine's content, and see it as the
-    /// same samples the pre-spine i16 buffer carried.
-    ///
-    /// Nothing else in the crate pins this wiring, and the meter is fed
-    /// through a narrowing scratch rather than the buffer itself, so this path
-    /// can break silently: a blind meter would mis-decide every assistant gain
-    /// (too loud or too quiet replies) with no failing test and no log line.
-    ///
-    /// The assertion is equality against the shared meter fed the SAME audio at
-    /// i16 directly, so it pins not just "the meter ran" but "the narrowing
-    /// delivered the right samples".
+    /// The meter is fed through a narrowing scratch, so this path can break silently: a
+    /// blind meter would mis-decide every assistant gain with no log line. Equality
+    /// with a meter fed the SAME audio at i16 pins that the narrowing delivers the
+    /// right samples.
     #[test]
     fn the_content_meter_observes_the_spine_content_as_its_i16_equivalent() {
         use jasper_tts_protocol::loudness::{AssistantLoudness, AssistantLoudnessConfig, MixStage};
 
-        // The short-term window is 3 s; step a 1 kHz tone through enough periods
-        // to fill it, then one more so the window is genuinely complete.
+        // The short-term window is 3 s; one more period makes it complete.
         const PERIOD: u32 = 4_800; // 100 ms
         const PERIODS: usize = 31;
         let tone = |i: usize| -> i16 {
@@ -724,7 +570,7 @@ mod tests {
             (8_000.0 * (2.0 * std::f64::consts::PI * 1_000.0 * t).sin()) as i16
         };
 
-        let mut core = OutputCore::new(PERIOD);
+        let mut core = new_core(PERIOD);
         let mut reference = AssistantLoudness::new_with_stage(
             AssistantLoudnessConfig::default(),
             MixStage::PostDsp,
@@ -741,9 +587,8 @@ mod tests {
             }
             let mut spine = vec![0 as ProgramSample; i16_period.len()];
             crate::types::widen_period(&i16_period, &mut spine).unwrap();
-            // The reference meter gets the ORIGINAL i16; the core gets the spine.
             reference.observe_content_period(&i16_period);
-            core.step_with_content_period(&spine);
+            step(&mut core, &spine);
         }
 
         let observed = core
@@ -762,43 +607,37 @@ mod tests {
 
     #[test]
     fn pending_assistant_frames_tracks_queue_depth() {
-        let mut core = OutputCore::new(2);
-        core.enqueue_assistant_segment(None, SegmentKind::Assistant, stereo(100, 4));
+        let mut core = new_core(2);
+        enqueue(&mut core, SegmentKind::Assistant, stereo(100, 4));
 
         assert_eq!(core.pending_assistant_frames(), 4);
 
-        core.step();
+        step(&mut core, &stereo(0, 2));
 
         assert_eq!(core.pending_assistant_frames(), 2);
     }
 
     #[test]
     fn prepare_does_not_publish_or_mark_playout_until_commit() {
-        let mut core = OutputCore::new(2);
+        let mut core = new_core(2);
         authorize_unmuted_assistant(&mut core);
-        let segment = core.enqueue_assistant_segment(
-            Some("item-1".to_string()),
-            SegmentKind::Assistant,
-            stereo(5000, 2),
-        );
+        let segment = enqueue(&mut core, SegmentKind::Assistant, stereo(5000, 2));
 
         let clipped = core.prepare_period_with_content(&stereo(100, 2));
 
         assert_eq!(clipped, 0);
         assert_period_matches_s16_level(core.output_period(), 806, 1);
         assert_eq!(core.frames_written(), 0);
-        assert!(core.dac().periods.is_empty());
         assert_eq!(core.ledger().segment(segment).written_frames, 0);
         assert_eq!(
             core.ledger().segment(segment).status,
             crate::ledger::SegmentStatus::Queued
         );
 
-        let report = core.commit_prepared_period();
+        let report = core.commit_prepared_period_with_dac_delay(0);
 
         assert_eq!(report.frames_written, 2);
         assert_eq!(report.reference_sequence, 0);
-        assert_period_matches_s16_level(&core.dac().periods[0], 806, 1);
         assert_eq!(core.ledger().segment(segment).written_frames, 2);
         assert_eq!(
             core.ledger().segment(segment).status,
@@ -808,14 +647,10 @@ mod tests {
 
     #[test]
     fn dac_delay_defers_playout_drain_accounting() {
-        let mut core = OutputCore::new(48);
-        let segment = core.enqueue_assistant_segment(
-            Some("item-1".to_string()),
-            SegmentKind::Assistant,
-            stereo(1000, 96),
-        );
+        let mut core = new_core(48);
+        let segment = enqueue(&mut core, SegmentKind::Assistant, stereo(1000, 96));
 
-        core.prepare_period();
+        core.prepare_period_with_content(&stereo(0, 48));
         let _ = core.commit_prepared_period_with_dac_delay(48);
         assert_eq!(core.ledger().segment(segment).written_frames, 48);
         assert_eq!(core.ledger().segment(segment).estimated_drained_frames, 0);
@@ -824,7 +659,7 @@ mod tests {
             crate::ledger::SegmentStatus::Playing
         );
 
-        core.prepare_period();
+        core.prepare_period_with_content(&stereo(0, 48));
         let _ = core.commit_prepared_period_with_dac_delay(48);
         assert_eq!(core.ledger().segment(segment).written_frames, 96);
         assert_eq!(core.ledger().segment(segment).estimated_drained_frames, 48);
@@ -833,30 +668,20 @@ mod tests {
 
     #[test]
     fn steady_state_reuses_segment_write_buffer_capacity() {
-        let mut core = OutputCore::new(2);
-        core.enqueue_assistant_segment(None, SegmentKind::Assistant, stereo(1000, 8));
+        let mut core = new_core(2);
+        enqueue(&mut core, SegmentKind::Assistant, stereo(1000, 8));
 
-        core.step();
+        step(&mut core, &stereo(0, 2));
         let capacity = core.segment_write_capacity();
-        core.step();
-        core.step();
+        step(&mut core, &stereo(0, 2));
+        step(&mut core, &stereo(0, 2));
 
         assert_eq!(core.segment_write_capacity(), capacity);
     }
 
     #[test]
-    fn daemon_core_does_not_retain_fake_dac_history() {
-        let mut core = OutputCore::new_for_daemon(2, AssistantLoudnessConfig::default());
-
-        core.step();
-        core.step();
-
-        assert!(core.dac().periods.is_empty());
-    }
-
-    #[test]
     fn resuming_content_meter_clears_prepared_loudness_context() {
-        let mut core = OutputCore::new(2);
+        let mut core = new_core(2);
         core.prepare_assistant_context(
             "openai".to_string(),
             "gpt-realtime-2".to_string(),
@@ -878,35 +703,25 @@ mod tests {
             }),
         );
 
-        // `resume_content_meter()` cleared the prepared context, so the prepared
-        // silence target (-20.0) is discarded and the decision falls back to the
-        // default envelope. With no observed content:
-        // baseline_lufs=target_lufs=-41.0; the profile supplies
-        // source_lufs=-30.0, so requested_gain=-41.0-(-30.0)=-11.0; the peak
-        // cap (-3.0-(-18.0)=+15.0) leaves -11.0 unchanged. Had the context not
-        // been cleared, baseline=-20.0 would drive the gain to the dynamic peak
-        // cap instead of the quiet-room target.
+        // The prepared -20.0 target is discarded, so the default envelope (-41.0) minus
+        // the profile's source_lufs (-30.0) decides -11.0, below the +15.0 peak cap.
         assert_eq!(core.ledger().segment(segment).gain, -11.0);
     }
 
     #[test]
     fn flush_clears_queued_assistant_audio_and_reports_played_ms() {
-        let mut core = OutputCore::new(48);
-        let segment = core.enqueue_assistant_segment(
-            Some("item-1".to_string()),
-            SegmentKind::Assistant,
-            stereo(1000, 96),
-        );
+        let mut core = new_core(48);
+        let segment = enqueue(&mut core, SegmentKind::Assistant, stereo(1000, 96));
 
-        core.step();
+        step(&mut core, &stereo(0, 48));
         let events = core.flush_assistant();
-        core.step();
+        step(&mut core, &stereo(0, 48));
 
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].local_segment_id, segment);
         assert_eq!(events[0].audio_played_ms, 1);
         assert_eq!(events[0].flushed_frames, 48);
-        assert_eq!(core.dac().periods[1], stereo(0, 48));
+        assert_eq!(core.output_period(), stereo(0, 48));
         assert_eq!(
             core.ledger().segment(segment).status,
             crate::ledger::SegmentStatus::Flushed
@@ -942,9 +757,9 @@ mod tests {
 
     #[test]
     fn post_dsp_muted_forces_silent_then_ramps_on_unmute() {
-        let mut core = OutputCore::new(4);
-        // Post-DSP: downstream is ignored, and envelope(-41) == source(-41) so
-        // the decided gain is 0 dB — the assistant passes at full amplitude.
+        let mut core = new_core(4);
+        // Downstream is ignored and envelope(-41) == source(-41), so the decided gain
+        // is 0 dB.
         assert!(core.update_volume_context(vc(-30.0, -30.0, -41.0, false, 1)));
         core.prepare_assistant_context(
             "openai".to_string(),
@@ -961,35 +776,28 @@ mod tests {
         core.append_assistant_audio_with_segment_gain(id, stereo(8000, 12));
         core.end_assistant_segment(id);
 
-        core.push_content_period(stereo(0, 4));
-        core.step();
-        // At 0 dB the gain is exactly unity, so the widened wire sample reaches
-        // the sink EXACTLY — no tolerance needed, and the equality is the proof
-        // that the widen-then-gain order does not perturb an unattenuated reply.
+        step(&mut core, &stereo(0, 4));
+        // At exactly unity gain the widened wire sample reaches the sink EXACTLY.
         assert!(
-            core.dac().periods[0].iter().all(|&s| s == w(8000)),
+            core.output_period().iter().all(|&s| s == w(8000)),
             "unmuted assistant passes at full amplitude: {:?}",
-            core.dac().periods[0]
+            core.output_period()
         );
 
-        // Mute mid-turn: the follower reply is silenced downstream even though
-        // frames remain queued — the real safety edge (a Camilla mute upstream
-        // cannot silence a reply mixed after CamillaDSP).
+        // Mute with frames still queued: a Camilla mute upstream cannot silence a reply
+        // mixed after CamillaDSP.
         assert!(core.update_volume_context(vc(-30.0, -30.0, -41.0, true, 2)));
-        core.push_content_period(stereo(0, 4));
-        core.step();
+        step(&mut core, &stereo(0, 4));
         assert!(
-            core.dac().periods[1].iter().all(|&s| s == 0),
+            core.output_period().iter().all(|&s| s == 0),
             "muted assistant is silent: {:?}",
-            core.dac().periods[1]
+            core.output_period()
         );
 
-        // Unmute: ramps back up from silence — audible but below full on the
-        // first frame (never a loud snap).
+        // Unmute ramps up from silence, never a loud snap.
         assert!(core.update_volume_context(vc(-30.0, -30.0, -41.0, false, 3)));
-        core.push_content_period(stereo(0, 4));
-        core.step();
-        let unmuted = &core.dac().periods[2];
+        step(&mut core, &stereo(0, 4));
+        let unmuted = core.output_period();
         assert!(
             unmuted[0] > 0 && unmuted[0] < w(8000),
             "unmute ramps from silence: {}",
@@ -1004,7 +812,7 @@ mod tests {
         };
 
         const PERIOD: u32 = LIVE_VOLUME_RAMP_FRAMES; // ramp completes in one period
-        let mut core = OutputCore::new(PERIOD);
+        let mut core = new_core(PERIOD);
         assert!(core.update_volume_context(vc(-30.0, -30.0, -41.0, false, 1)));
         core.prepare_assistant_context(
             "openai".to_string(),
@@ -1012,8 +820,8 @@ mod tests {
             "v".to_string(),
             -41.0,
         );
-        // Ample peak headroom (source_peak -20 → cap +17 dB) so a +6 dB re-gain
-        // is not clamped; decided gain is 0 dB (envelope == source).
+        // Source_peak -20 gives a +17 dB cap, so a +6 dB re-gain is not clamped; the
+        // decided gain is 0 dB (envelope == source).
         let id = core.start_assistant_segment_with_profile(
             Some("s".to_string()),
             SegmentKind::Assistant,
@@ -1023,22 +831,16 @@ mod tests {
         core.append_assistant_audio_with_segment_gain(id, stereo(8000, (PERIOD as usize) * 2));
         core.end_assistant_segment(id);
 
-        core.push_content_period(stereo(0, PERIOD as usize));
-        core.step();
-        assert!(core.dac().periods[0].iter().all(|&s| s == w(8000)));
+        step(&mut core, &stereo(0, PERIOD as usize));
+        assert!(core.output_period().iter().all(|&s| s == w(8000)));
 
-        // Raise the room target +6 dB (envelope -41 → -35) mid-turn. Post-DSP
-        // the downstream is ignored, so the mixer carries the full +6 dB.
+        // +6 dB on the envelope (-41 to -35); the mixer carries all of it.
         assert!(core.update_volume_context(vc(-30.0, -30.0, -35.0, false, 2)));
-        core.push_content_period(stereo(0, PERIOD as usize));
-        core.step();
-        let regained = &core.dac().periods[1];
-        // "No step discontinuity at the ramp start" — bound derived from
-        // `GainRamp::retarget`: step_linear = (target - current) /
-        // LIVE_VOLUME_RAMP_FRAMES, so the first frame's gain is 1 +
-        // (10^(6/20) - 1)/4800 ≈ 1 + 2.074e-4, and the sample moves by
-        // w(8000) * 2.074e-4 ≈ 1.087e5 spine LSBs ≈ 1.66 S16 LSBs. Two S16
-        // LSBs is that derivation plus rounding margin.
+        step(&mut core, &stereo(0, PERIOD as usize));
+        let regained = core.output_period();
+        // The first frame's gain is 1 + (10^(6/20) - 1)/4800 ≈ 1 + 2.074e-4
+        // (`GainRamp::retarget`), which moves w(8000) by ~1.66 S16 LSBs. Two is that
+        // plus rounding margin.
         let one_ramp_step = (f64::from(gain_db_to_linear(6.0)) - 1.0)
             / f64::from(jasper_tts_protocol::loudness::LIVE_VOLUME_RAMP_FRAMES);
         let derived_first_frame_delta = (f64::from(w(8000)) * one_ramp_step).abs();
@@ -1051,16 +853,13 @@ mod tests {
             "ramp starts without a step discontinuity: {}",
             regained[0]
         );
-        // The ramp completes on the period's LAST frame (PERIOD ==
-        // LIVE_VOLUME_RAMP_FRAMES, and `next_frame` assigns the exact target when
-        // the countdown hits zero), so the final sample is EXACTLY the target
-        // gain, no slack needed.
+        // The ramp assigns the exact target on the period's LAST frame, so no slack is
+        // needed.
         let expected = apply_gain(w(8000), gain_db_to_linear(6.0));
         let last = *regained.last().unwrap();
         assert_eq!(last, expected, "ramp reaches +6 dB louder exactly");
-        // Independent arithmetic on the same claim, so the line above cannot pass
-        // by both sides sharing one wrong gain: +6 dB of 8000 is ~15_962 in S16
-        // terms.
+        // Independent arithmetic, so the line above cannot pass by both sides sharing
+        // one wrong gain.
         assert!(
             last > w(15_900) && last < w(16_020),
             "+6 dB of 8000 is ~15_962 in S16 terms: {last}"
@@ -1069,7 +868,7 @@ mod tests {
 
     #[test]
     fn post_dsp_learns_and_persists_reference_on_segment_completion() {
-        let mut core = OutputCore::new(4);
+        let mut core = new_core(4);
         let (tx, rx) = std::sync::mpsc::channel();
         core.set_assistant_reference_sink(tx);
         // Nonzero downstream that must be ignored when learning post-DSP.
@@ -1080,8 +879,7 @@ mod tests {
             "v".to_string(),
             -41.0,
         );
-        // FirstUseFallback with source -25 → decided gain -16 dB; ample peak
-        // headroom so nothing clamps.
+        // Source -25 gives a decided gain of -16 dB; the peak headroom clamps nothing.
         let id = core.start_assistant_segment_with_profile(
             Some("s".to_string()),
             SegmentKind::Assistant,
@@ -1089,16 +887,14 @@ mod tests {
         );
         assert_eq!(core.ledger().segment(id).gain, -16.0);
         core.append_assistant_audio_with_segment_gain(id, stereo(8000, 4));
-        // END arrives before the audio drains; the reference commits once the
-        // audio finishes playing this period.
+        // END arrives before the audio drains.
         core.end_assistant_segment(id);
 
-        core.push_content_period(stereo(0, 4));
-        core.step();
+        step(&mut core, &stereo(0, 4));
 
         let reference = rx.try_recv().expect("a completed reply learns a reference");
-        // speaker = source(-25) + gain(-16) + downstream(ignored, 0) = -41,
-        // which equals the envelope, so the calibration offset is ~0.
+        // speaker = source(-25) + gain(-16) + downstream(ignored) = -41, the envelope,
+        // so the calibration offset is ~0.
         assert!((reference.speaker_lufs - -41.0).abs() < 0.05);
         assert_eq!(reference.canonical_db, -30.0);
         assert!((reference.calibration_offset_lu - 0.0).abs() < 0.05);
@@ -1107,7 +903,7 @@ mod tests {
 
     #[test]
     fn post_dsp_muted_reply_does_not_learn_a_reference() {
-        let mut core = OutputCore::new(4);
+        let mut core = new_core(4);
         let (tx, rx) = std::sync::mpsc::channel();
         core.set_assistant_reference_sink(tx);
         assert!(core.update_volume_context(vc(-30.0, -30.0, -41.0, false, 1)));
@@ -1125,13 +921,9 @@ mod tests {
         core.append_assistant_audio_with_segment_gain(id, stereo(8000, 8));
         core.end_assistant_segment(id);
 
-        // First period unmuted, then mute before the reply finishes: a silenced
-        // reply must never train the learned reference.
-        core.push_content_period(stereo(0, 4));
-        core.step();
+        step(&mut core, &stereo(0, 4));
         assert!(core.update_volume_context(vc(-30.0, -30.0, -41.0, true, 2)));
-        core.push_content_period(stereo(0, 4));
-        core.step();
+        step(&mut core, &stereo(0, 4));
 
         assert!(
             rx.try_recv().is_err(),

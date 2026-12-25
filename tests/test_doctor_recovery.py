@@ -214,11 +214,7 @@ def test_bootloop_guard_warns_on_a_reload_failure(monkeypatch, tmp_path):
     assert res.reason == recovery.REASON_BOOTLOOP_GUARD_RELOAD_FAILED
 
 
-def test_bootloop_guard_tripped_names_the_units_and_the_recovery(
-    monkeypatch, tmp_path
-):
-    """StartLimitAction=none parks the sick unit failed; reset-failed + start
-    is what actually recovers it."""
+def test_bootloop_guard_tripped_is_a_warning(monkeypatch, tmp_path):
     _bootloop_marker(
         monkeypatch,
         tmp_path,

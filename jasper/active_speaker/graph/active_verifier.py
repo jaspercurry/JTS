@@ -26,7 +26,7 @@ from jasper.output.speaker_layout import (
     measurement_target_id,
 )
 from jasper.camilla.emit import CHANNEL_SELECT_MIXER as _channel_select_mixer_name
-from ..camilla_yaml import BASELINE_LIMITER_CLIP_LIMIT_DB, STARTUP_LIMITER_CLIP_LIMIT_DB
+from ..camilla_yaml import BASELINE_LIMITER_CLIP_LIMIT_DB
 from ..camilla_names import (
     STARTUP_MUTE_GAIN_DB,
     baseline_protection_name,
@@ -34,17 +34,13 @@ from ..camilla_names import (
     driver_baseline_gain_name as _baseline_gain_name,
     driver_baseline_limiter_name as _baseline_limiter_name,
     driver_delay_name as _driver_delay_name,
-    driver_limiter_name,
     driver_linearization_peak_name as _linearization_peak_name,
     driver_linearization_shelf_name as _linearization_shelf_name,
     driver_linearization_taper_name as _linearization_taper_name,
-    output_commission_mute_name as _commission_mute_name,
     output_rear_pending_mute_name as _rear_pending_mute_name,
-    protective_tweeter_hp_name,
     sub_baseline_gain_name as _sub_baseline_gain_name,
     sub_baseline_limiter_name as _sub_baseline_limiter_name,
     sub_lowpass_name as _sub_lowpass_name,
-    sub_startup_limiter_name as _sub_startup_limiter_name,
 )
 from ..graph_evidence import filter_params as _filter_params, filter_type as _filter_type
 from ..graph_safety import (
@@ -52,15 +48,12 @@ from ..graph_safety import (
     GraphView,
     bass_extension_block_valid,
     bass_management_corner_matched,
-    filter_param_matches,
     mains_highpass_present,
     mixer_output_proved as _mixer_output_proved,
     output_terminally_muted,
     pipeline_contains_chain,
-    sub_audible_guard_present,
     sub_guard_present,
     truthy_bool as _truthy_bool,
-    tweeter_guard_present,
     view_from_yaml_dict,
 )
 from ..graph_transfer import GraphTransferError
@@ -80,12 +73,10 @@ from ..rear_calibration import RearCalibrationError, compile_rear_stages, read_r
 
 logger = logging.getLogger(__name__)
 
-# Both emitted baseline-shaped sources run every output live through a
+# The only split graphs this door can prove. Both run every output live through a
 # protective per-driver chain; they differ only in the pre-split prefix
 # (program-domain headroom + preference EQ vs inter-speaker channel-select).
-# Summed commissioning may derive a narrowly verified final mute tail from the
-# primary baseline source; the driver-domain source never may.
-_BASELINE_LIKE_SOURCES = (ACTIVE_BASELINE_SOURCE, ACTIVE_DRIVER_DOMAIN_SOURCE)
+_PROVABLE_SOURCES = (ACTIVE_BASELINE_SOURCE, ACTIVE_DRIVER_DOMAIN_SOURCE)
 
 ACTIVE_SPLIT_MIXER_PREFIX = "split_active_"
 
@@ -400,37 +391,17 @@ def _post_split_gain_issues(payload: dict[str, Any]) -> list[dict[str, str]]:
     )]
 
 
-def _safe_commissioning_tail_filter(payload: dict[str, Any], name: str) -> bool:
-    runtime_lane = name.startswith("as_commission_")
-    output_mute = False
-    if name.startswith("as_out"):
-        index_s = name.removeprefix("as_out").partition("_")[0]
-        try:
-            index = int(index_s)
-        except ValueError:
-            pass
-        else:
-            output_mute = name in (_rear_pending_mute_name(index), _commission_mute_name(index))
-    if not runtime_lane and not output_mute:
+def _safe_rear_pending_mute(payload: dict[str, Any], name: str, *, channel: int) -> bool:
+    if name != _rear_pending_mute_name(channel) or _filter_type(payload, name) != "Gain":
         return False
-    filter_type = _filter_type(payload, name)
     params = _filter_params(payload, name)
-    if filter_type == "Delay":
-        delay_ms = finite_float(params.get("delay"))
-        return (
-            params.get("unit") == "ms"
-            and delay_ms is not None
-            and 0.0 <= delay_ms <= MAX_DSP_DELAY_US / 1000.0
-        )
-    if filter_type == "Gain":
-        gain = finite_float(params.get("gain"))
-        return (
-            gain is not None
-            and gain <= 0.0
-            and type(params.get("inverted")) is bool
-            and type(params.get("mute")) is bool
-        )
-    return False
+    gain = finite_float(params.get("gain"))
+    return (
+        gain is not None
+        and gain <= 0.0
+        and type(params.get("inverted")) is bool
+        and type(params.get("mute")) is bool
+    )
 
 
 def _post_limiter_tail_issues(
@@ -445,8 +416,8 @@ def _post_limiter_tail_issues(
     if limiter_count:
         start = names.index(limiter_name) + 1
         for name in names[start:]:
-            if name != limiter_name and not _safe_commissioning_tail_filter(
-                payload, name
+            if name != limiter_name and not _safe_rear_pending_mute(
+                payload, name, channel=channel
             ):
                 unsafe.add(name)
     issues: list[dict[str, str]] = []
@@ -792,119 +763,6 @@ def _baseline_output_chain(
     return tuple(crossovers)
 
 
-def _commissioning_output_chain(
-    payload: dict[str, Any],
-    *,
-    assignment: OutputAssignment,
-    channel: int,
-    bass_management_highpass: bool,
-) -> tuple[tuple[str, str], ...] | None:
-    """Prove one exact commissioning chain through its per-output mute."""
-
-    names = _post_split_filter_names(payload, channel=channel)
-    mute_name = _commission_mute_name(channel)
-    mute_params = _filter_params(payload, mute_name)
-    mute_gain = finite_float(mute_params.get("gain"))
-    mute_safe = (
-        _filter_type(payload, mute_name) == "Gain"
-        and mute_gain is not None
-        and mute_gain <= 0.0
-        and type(mute_params.get("inverted")) is bool
-        and type(mute_params.get("mute")) is bool
-    )
-    if assignment.role == "subwoofer":
-        limiter_name = _sub_startup_limiter_name()
-        expected = (_sub_lowpass_name(), limiter_name, mute_name)
-        limiter = _filter_params(payload, limiter_name)
-        clip_limit = finite_float(limiter.get("clip_limit"))
-        return (
-            ()
-            if (
-                names == expected
-                and mute_safe
-                and _bass_management_filter_safe(
-                    payload,
-                    name=_sub_lowpass_name(),
-                    direction="lowpass",
-                )
-                and _filter_type(payload, limiter_name) == "Limiter"
-                and clip_limit is not None
-                and clip_limit <= 0.0
-            )
-            else None
-        )
-
-    cursor = 0
-    if bass_management_highpass:
-        bass_name = _bass_management_hp_name(assignment.role)
-        if (
-            not names
-            or names[0] != bass_name
-            or not _bass_management_filter_safe(
-                payload,
-                name=bass_name,
-                direction="highpass",
-            )
-        ):
-            return None
-        cursor += 1
-    protective_name = protective_tweeter_hp_name(assignment.role)
-    if cursor < len(names) and names[cursor] == protective_name:
-        protective = _filter_params(payload, protective_name)
-        protective_order = protective.get("order")
-        if not (
-            _filter_type(payload, protective_name) == "BiquadCombo"
-            and protective.get("type") == "LinkwitzRileyHighpass"
-            and (
-                finite_float(protective.get("freq")) or 0.0
-            ) >= TWEETER_PROTECTIVE_HP_MIN_CORNER_HZ
-            and not isinstance(protective_order, bool)
-            and isinstance(protective_order, int)
-            and protective_order in SUPPORTED_LR_ORDERS
-        ):
-            return None
-        cursor += 1
-    directions = _crossover_directions(assignment)
-    if directions is None:
-        return None
-    crossovers: list[tuple[str, str]] = []
-    for direction in directions:
-        if cursor >= len(names):
-            return None
-        name = names[cursor]
-        if not _crossover_filter_safe(
-            payload,
-            name=name,
-            role=assignment.role,
-            direction=direction,
-        ):
-            return None
-        crossovers.append((direction, name))
-        cursor += 1
-    delay_name = _driver_delay_name(assignment.role)
-    limiter_name = driver_limiter_name(assignment.role)
-    expected_tail = (delay_name, limiter_name, mute_name) + (
-        (_rear_pending_mute_name(channel),) if assignment.output_variant == "rear" else ()
-    )
-    delay = _filter_params(payload, delay_name)
-    delay_ms = finite_float(delay.get("delay"))
-    limiter = _filter_params(payload, limiter_name)
-    clip_limit = finite_float(limiter.get("clip_limit"))
-    if (
-        names[cursor:] != expected_tail
-        or not mute_safe
-        or _filter_type(payload, delay_name) != "Delay"
-        or delay.get("unit") != "ms"
-        or delay_ms is None
-        or not 0.0 <= delay_ms <= MAX_DSP_DELAY_US / 1000.0
-        or _filter_type(payload, limiter_name) != "Limiter"
-        or clip_limit is None
-        or clip_limit > 0.0
-    ):
-        return None
-    return tuple(crossovers)
-
-
 def _excited_rear_protected(
     payload: dict[str, Any],
     contract: OutputContract,
@@ -919,21 +777,17 @@ def _excited_rear_protected(
     sweep. What replaces the mute is proof that the signal reaching the rear
     passes exactly the chain its role's primary output passes — the same
     filters, in ONE grouped step over both outputs, carrying that role's
-    limiter (either emitter's spelling). Never an authority for a household
-    graph: the caller hands in the take's own excited targets, which no saved
-    file can claim.
+    limiter. Never an authority for a household graph: the caller hands in the
+    take's own excited targets, which no saved file can claim.
     """
     role_outputs = {
         item.physical_output_index for item in contract.assignments
         if item.role == assignment.role and item.physical_output_index is not None
     }
     chain = _post_split_filter_names(payload, channel=index)
-    if chain and chain[-1] == _commission_mute_name(index):
-        chain = chain[:-1]
     return (
         len(role_outputs) > 1
-        and bool({driver_limiter_name(assignment.role),
-                  _baseline_limiter_name(assignment.role)} & set(chain))
+        and _baseline_limiter_name(assignment.role) in chain
         and _canonical_chain_grouped(
             payload, expected_channels=role_outputs, expected_names=chain,
         )
@@ -1042,150 +896,6 @@ def _driver_domain_pair_trim_safe(
     )
 
 
-def _commission_mute_states(view: GraphView) -> dict[int, bool]:
-    """Map each ``as_out{N}_commission_mute`` filter's output index to its
-    ``mute`` boolean, read from the shared view's parsed filters.
-
-    The ``as_out{N}_commission_mute`` name pattern is runtime_contract-specific
-    (``graph_safety``'s predicates take a single ``mute_name``, never a pattern),
-    so the scan stays here — but it now reads the already-parsed
-    ``GraphView.filters`` instead of re-walking the raw config dict.
-    """
-    out: dict[int, bool] = {}
-    for name, fdef in view.filters.items():
-        if not name.startswith("as_out") or not name.endswith("_commission_mute"):
-            continue
-        index_s = name.removeprefix("as_out").removesuffix("_commission_mute")
-        try:
-            index = int(index_s)
-        except ValueError:
-            continue
-        out[index] = bool(fdef.params.get("mute"))
-    return out
-
-
-def _baseline_commissioning_pair(
-    contract: OutputContract,
-    unmuted_outputs: set[int],
-) -> tuple[str, tuple[str, str]] | None:
-    """Infer one exact adjacent pair in one active speaker group."""
-
-    if len(unmuted_outputs) != 2:
-        return None
-    by_output = _assignment_by_output(contract)
-    assignments = [by_output.get(index) for index in sorted(unmuted_outputs)]
-    if any(item is None for item in assignments):
-        return None
-    exact = [item for item in assignments if item is not None]
-    group_ids = {item.speaker_group_id for item in exact}
-    modes = {item.speaker_mode for item in exact}
-    if len(group_ids) != 1 or len(modes) != 1:
-        return None
-    mode = next(iter(modes))
-    way_count = WAY_COUNT_BY_MAIN_MODE.get(mode)
-    if way_count not in {2, 3}:
-        return None
-    roles = {item.role for item in exact}
-    pair = next(
-        (
-            candidate
-            for candidate in ADJACENT_PAIRS_BY_WAY[way_count]
-            if set(candidate) == roles
-        ),
-        None,
-    )
-    if pair is None:
-        return None
-    return next(iter(group_ids)), pair
-
-
-def _baseline_commissioning_isolation_issues(
-    payload: dict[str, Any],
-    contract: OutputContract,
-    *,
-    graph_indexes: set[int],
-    mutes: dict[int, bool],
-    unmuted_outputs: set[int],
-) -> tuple[list[dict[str, str]], tuple[str, tuple[str, str]] | None]:
-    """Independently prove the runtime-owned final per-output mute tail."""
-
-    issues: list[dict[str, str]] = []
-    if set(mutes) != graph_indexes:
-        issues.append(_issue(
-            "blocker",
-            "active_baseline_commissioning_mute_set_invalid",
-            (
-                "summed commissioning baseline must define exactly one mute "
-                "filter for every graph output"
-            ),
-        ))
-    filters = payload.get("filters")
-    pipeline = payload.get("pipeline")
-    expected_steps: list[dict[str, Any]] = []
-    for index in sorted(graph_indexes):
-        name = _commission_mute_name(index)
-        is_audible = index in unmuted_outputs
-        expected_filter = {
-            "type": "Gain",
-            "parameters": {
-                "gain": 0.0 if is_audible else STARTUP_MUTE_GAIN_DB,
-                "inverted": False,
-                "mute": not is_audible,
-            },
-        }
-        definition = filters.get(name) if isinstance(filters, dict) else None
-        if definition != expected_filter:
-            issues.append(_issue(
-                "blocker",
-                "active_baseline_commissioning_mute_invalid",
-                (
-                    "summed commissioning output mute is not the exact canonical "
-                    f"state for DAC output {index + 1}"
-                ),
-            ))
-        expected_steps.append(
-            {"type": "Filter", "channels": [index], "names": [name]}
-        )
-        if not _canonical_chain_grouped(
-            payload,
-            expected_channels={index},
-            expected_names=(name,),
-        ):
-            issues.append(_issue(
-                "blocker",
-                "active_baseline_commissioning_mute_step_invalid",
-                (
-                    "summed commissioning must wire one exact output mute step "
-                    f"for DAC output {index + 1}"
-                ),
-            ))
-    tail = (
-        pipeline[-len(expected_steps):]
-        if isinstance(pipeline, list) and expected_steps
-        else []
-    )
-    if tail != expected_steps:
-        issues.append(_issue(
-            "blocker",
-            "active_baseline_commissioning_mute_tail_invalid",
-            (
-                "summed commissioning output mutes must be the final ordered "
-                "pipeline tail"
-            ),
-        ))
-    pair = _baseline_commissioning_pair(contract, unmuted_outputs)
-    if pair is None:
-        issues.append(_issue(
-            "blocker",
-            "active_baseline_commissioning_target_invalid",
-            (
-                "summed commissioning may unmute exactly two adjacent roles "
-                "within one active speaker group"
-            ),
-        ))
-    return issues, pair
-
-
 def _assignment_by_output(contract: OutputContract) -> dict[int, OutputAssignment]:
     out: dict[int, OutputAssignment] = {}
     for item in contract.assignments:
@@ -1275,46 +985,15 @@ def _output_count_issues(required_indexes: set[int], split_channels: Any) -> lis
     return issues
 
 
-def _commission_mute_issues(
-    view: GraphView, required_indexes: set[int], mutes: dict[int, bool], *, baseline_like: bool,
-) -> list[dict[str, str]]:
-    issues: list[dict[str, str]] = []
-    missing_mutes = sorted(index for index in required_indexes if index not in mutes)
-    if missing_mutes and not baseline_like:
-        issues.append(_issue(
-            "blocker", "active_graph_missing_commission_mutes",
-            "active graph is missing per-output mute filters for DAC outputs "
-            + ", ".join(str(index + 1) for index in missing_mutes),
-        ))
-    weak_mutes = sorted(
-        index for index in required_indexes
-        if mutes.get(index) is True
-        and not filter_param_matches(
-            view,
-            _commission_mute_name(index),
-            filter_type="Gain",
-            params={"gain": STARTUP_MUTE_GAIN_DB},
-        )
-    )
-    if weak_mutes:
-        issues.append(_issue(
-            "blocker", "active_graph_commission_mute_not_hard_mute",
-            "active graph mute filters are not at the expected hard-mute floor for DAC outputs "
-            + ", ".join(str(index + 1) for index in weak_mutes),
-        ))
-    unwired_mutes = sorted(
-        index for index in required_indexes
-        if not pipeline_contains_chain(
-            view, channels={index}, required_names=(_commission_mute_name(index),),
-        )
-    )
-    if unwired_mutes and not baseline_like:
-        issues.append(_issue(
-            "blocker", "active_graph_unwired_commission_mutes",
-            "active graph does not wire per-output mutes for DAC outputs "
-            + ", ".join(str(index + 1) for index in unwired_mutes),
-        ))
-    return issues
+def _commission_mute_issues(view: GraphView) -> list[dict[str, str]]:
+    carried = sorted(name for name in view.filters if name.endswith("_commission_mute"))
+    if not carried:
+        return []
+    return [_issue(
+        "blocker", "active_graph_commission_mute_present",
+        "a baseline or driver-domain graph must not carry a commission mute: "
+        + ", ".join(carried),
+    )]
 
 
 def _bass_extension_issues(
@@ -1373,134 +1052,6 @@ def _passive_main_routing_issues(
                 "blocker", "active_graph_output_routing_unproven",
                 f"Passive main output {index + 1} does not preserve its program feed",
             ))
-    return issues
-
-
-def _tweeter_guard_issues(view: GraphView, tweeter_outputs: set[int]) -> list[dict[str, str]]:
-    if not tweeter_outputs or tweeter_guard_present(
-        view,
-        channels=tweeter_outputs,
-        hp_name=protective_tweeter_hp_name("tweeter"),
-        limiter_name=driver_limiter_name("tweeter"),
-        limiter_clip_ceiling_db=STARTUP_LIMITER_CLIP_LIMIT_DB,
-    ):
-        return []
-    return [_issue(
-        "blocker", "active_graph_tweeter_guard_missing",
-        "active graph does not prove tweeter outputs are wrapped by "
-        "the protective high-pass and limiter",
-    )]
-
-
-def _unmute_scope_issues(
-    unmuted_outputs: set[int], *, known_indexes: set[int], unmuted_roles: set[str],
-    tweeter_outputs: set[int], tweeter_guard_missing: bool, baseline_like: bool,
-) -> list[dict[str, str]]:
-    issues: list[dict[str, str]] = []
-    unknown_unmuted = sorted(index for index in unmuted_outputs if index not in known_indexes)
-    if unknown_unmuted:
-        issues.append(_issue(
-            "blocker", "active_graph_unmutes_unknown_outputs",
-            "active graph unmutes outputs not assigned by the saved topology: "
-            + ", ".join(str(index + 1) for index in unknown_unmuted),
-        ))
-    if len(unmuted_roles) > 1 and not baseline_like:
-        issues.append(_issue(
-            "blocker", "active_graph_unmutes_multiple_roles",
-            "guarded commissioning may unmute only one driver role at a time",
-        ))
-    if unmuted_outputs & tweeter_outputs and tweeter_guard_missing:
-        issues.append(_issue(
-            "blocker", "active_graph_unprotected_tweeter_audible",
-            "active graph unmutes a tweeter output without proving software protection",
-        ))
-    return issues
-
-
-def _unmuted_sub_guard_issues(view: GraphView, unmuted_subs: set[int]) -> list[dict[str, str]]:
-    """An UNMUTED sub output MUST be band-limited (a Linkwitz-Riley low-pass at
-    or below SUB_CROSSOVER_HZ_HI whose order, if stated, is >= 2) and
-    excursion-limited, because a full-range feed to a powered sub is the
-    tampered-statefile hazard this re-proof exists to catch. The commissioning
-    sub lane has no gain filter, so only LP + limiter are provable here; a
-    baseline-shaped graph proves the sub with its non-positive gain in
-    :func:`_bass_management_issues` instead."""
-    issues: list[dict[str, str]] = []
-    for index in sorted(unmuted_subs):
-        if not sub_audible_guard_present(
-            view,
-            channels={index},
-            lowpass_name=_sub_lowpass_name(),
-            # The corner ceiling is load-bearing: a sub LOW-pass at a high
-            # corner (e.g. 20 kHz) is full-range to a bass driver, so cap it
-            # at the legal sub-crossover ceiling. The baseline class bounds
-            # the corner via bass_management_corner_matched instead.
-            lowpass_freq_ceiling_hz=SUB_CROSSOVER_HZ_HI,
-            limiter_name=_sub_startup_limiter_name(),
-            limiter_clip_ceiling_db=STARTUP_LIMITER_CLIP_LIMIT_DB,
-        ):
-            issues.append(_issue(
-                "blocker", "active_graph_unprotected_sub_audible",
-                "active graph unmutes a subwoofer output without proving "
-                "the band-limit + excursion limiter on DAC output "
-                f"{index + 1}",
-            ))
-    return issues
-
-
-def _commissioning_chain_issues(
-    payload: dict[str, Any], contract: OutputContract, *,
-    by_output: dict[int, OutputAssignment], mains_low_outputs: set[int], way_counts: set[int],
-) -> list[dict[str, str]]:
-    issues: list[dict[str, str]] = []
-    commissioning_crossovers: dict[str, tuple[tuple[str, str], ...]] = {}
-    for index in sorted(by_output):
-        assignment = by_output[index]
-        role = assignment.role
-        crossovers = _commissioning_output_chain(
-            payload, assignment=assignment, channel=index,
-            bass_management_highpass=contract.subwoofer_present and index in mains_low_outputs,
-        )
-        if crossovers is None:
-            issues.append(_issue(
-                "blocker", "active_commissioning_chain_unrecognized",
-                "active graph does not use the exact ordered commissioning "
-                f"chain through its mute on DAC output {index + 1} ({role})",
-            ))
-            continue
-        prior = commissioning_crossovers.setdefault(role, crossovers)
-        if prior != crossovers:
-            issues.append(_issue(
-                "blocker", "active_commissioning_chain_unrecognized",
-                f"active graph uses inconsistent {role} commissioning chains",
-            ))
-        role_channels = {output for output, item in by_output.items() if item.role == role}
-        post_split_names = _post_split_filter_names(payload, channel=index)
-        role_chain_names = post_split_names[:-(2 if assignment.output_variant == "rear" else 1)]
-        if index == min(role_channels) and not _canonical_chain_grouped(
-            payload, expected_channels=role_channels, expected_names=role_chain_names,
-        ):
-            issues.append(_issue(
-                "blocker", "active_commissioning_chain_not_grouped",
-                f"active graph must wire one exact grouped {role} "
-                "commissioning chain across its current outputs",
-            ))
-        if not _canonical_chain_grouped(
-            payload, expected_channels={index}, expected_names=(_commission_mute_name(index),),
-        ):
-            issues.append(_issue(
-                "blocker", "active_commissioning_mute_step_invalid",
-                "active graph must end each physical output with one exact "
-                f"commission mute step on DAC output {index + 1}",
-            ))
-    for lower_role, upper_role in _mismatched_crossover_pairs(
-        payload, commissioning_crossovers, way_counts,
-    ):
-        issues.append(_issue(
-            "blocker", "active_commissioning_crossover_pair_mismatch",
-            f"active graph {lower_role}/{upper_role} commissioning "
-            "crossovers must share one finite corner and LR order",
-        ))
     return issues
 
 
@@ -1805,6 +1356,19 @@ def _active_graph_evidence(
             "blocker", "camilla_yaml_not_object",
             "CamillaDSP YAML did not parse to an object",
         )], "safe": False}
+    source = str(summary.get("source") or "")
+    if source not in _PROVABLE_SOURCES:
+        return {"issues": [
+            _issue(
+                "blocker", "active_graph_program_shape_unproven",
+                "a measurement program graph has no proof arm in this door",
+            ) if source == ACTIVE_PROGRAM_SOURCE else _issue(
+                "blocker", "active_graph_source_unproven",
+                "only a baseline or driver-domain split graph has a proof in this "
+                f"door, not one from {source or 'an unnamed source'}",
+            )
+        ], "safe": False}
+    is_driver_domain = source == ACTIVE_DRIVER_DOMAIN_SOURCE
     view = view_from_yaml_dict(payload)
     rear_lead, rear_stage_mixers, rear_unproven = _rear_stage_evidence(
         payload, contract=contract, document=rear_calibration,
@@ -1823,32 +1387,13 @@ def _active_graph_evidence(
     split_channels = split.get("mixer_output_channels")
     issues += _output_count_issues(required_indexes, split_channels)
     issues += _post_split_gain_issues(payload)
-    source = str(summary.get("source") or "")
-    is_baseline = source == ACTIVE_BASELINE_SOURCE
-    is_driver_domain = source == ACTIVE_DRIVER_DOMAIN_SOURCE
-    is_baseline_like = source in _BASELINE_LIKE_SOURCES
-    mutes = _commission_mute_states(view)
     graph_indexes = (
         set(range(split_channels))
         if isinstance(split_channels, int) and split_channels >= 0
         else set(required_indexes)
     )
-    issues += _commission_mute_issues(
-        view, required_indexes, mutes, baseline_like=is_baseline_like,
-    )
-    if source == ACTIVE_PROGRAM_SOURCE:
-        return {"issues": [_issue(
-            "blocker", "active_graph_program_shape_unproven",
-            "a measurement program graph has no proof arm in this door",
-        )], "safe": False}
-    is_baseline_commissioning = is_baseline and bool(mutes)
-    if is_driver_domain and mutes:
-        issues.append(_issue(
-            "blocker", "active_driver_domain_commission_mutes_present",
-            "driver-domain baseline must not carry runtime commissioning mutes",
-        ))
-    if is_baseline_like:
-        issues += _bass_extension_issues(view, bass_profile_summary)
+    issues += _commission_mute_issues(view)
+    issues += _bass_extension_issues(view, bass_profile_summary)
     mixer_names = _pipeline_mixer_names(payload)
     active_way_counts = {
         way_count
@@ -1865,44 +1410,15 @@ def _active_graph_evidence(
         driver_domain=is_driver_domain, rear_stage_mixers=rear_stage_mixers,
     )
     issues += _passive_main_routing_issues(payload, contract, by_output, expected_split)
-    unmuted_outputs = (
-        set(graph_indexes)
-        if is_baseline_like and not is_baseline_commissioning
-        else {
-            index for index in graph_indexes
-            if index in mutes and mutes[index] is False
-        }
-    )
-    muted_outputs = {
-        index for index in required_indexes
-        if index in mutes and mutes[index] is True
-    }
-    all_muted = bool(required_indexes) and muted_outputs == required_indexes
-    baseline_commissioning_pair: tuple[str, tuple[str, str]] | None = None
-    if is_baseline_commissioning:
-        isolation_issues, baseline_commissioning_pair = (
-            _baseline_commissioning_isolation_issues(
-                payload,
-                contract,
-                graph_indexes=graph_indexes,
-                mutes=mutes,
-                unmuted_outputs=unmuted_outputs,
-            )
-        )
-        issues.extend(isolation_issues)
-
     tweeter_outputs = {
         int(item.physical_output_index)
         for item in contract.protected_assignments
         if item.physical_output_index is not None and item.role == "tweeter"
     }
-    tweeter_guard = [] if is_baseline_like else _tweeter_guard_issues(view, tweeter_outputs)
-    issues += tweeter_guard
-
     # All physical outputs the saved topology assigns (roleful drivers + sub +
     # full-range passive mains). A bass-managed passive main is a full_range
-    # output — legitimately unmuted/routed but NOT roleful — so the unknown-output
-    # guards below must treat it as known, not as an unexpected leak.
+    # output — legitimately routed but NOT roleful — so the unknown-output
+    # guard below must treat it as known, not as an unexpected leak.
     known_indexes = {
         int(item.physical_output_index)
         for item in contract.assignments
@@ -1910,62 +1426,29 @@ def _active_graph_evidence(
     }
     sub_outputs = _subwoofer_output_indexes(contract)
     mains_low_outputs = _mains_lowest_driver_indexes(contract)
-    unmuted_roles = {
-        by_output[index].role
-        for index in unmuted_outputs
-        if index in by_output
-    }
-    issues += _unmute_scope_issues(
-        unmuted_outputs, known_indexes=known_indexes, unmuted_roles=unmuted_roles,
-        tweeter_outputs=tweeter_outputs, tweeter_guard_missing=bool(tweeter_guard),
-        baseline_like=is_baseline_like,
+    issues += (
+        _driver_domain_prefix_issues(payload, view, mixer_names) if is_driver_domain
+        else _program_prefix_issues(payload, view)
     )
-    if not is_baseline_like:
-        issues += _unmuted_sub_guard_issues(view, unmuted_outputs & sub_outputs)
-        issues += _commissioning_chain_issues(
-            payload, contract, by_output=by_output,
-            mains_low_outputs=mains_low_outputs, way_counts=active_way_counts,
+    issues += _baseline_output_scope_issues(graph_indexes, known_indexes)
+    if contract.subwoofer_present:
+        issues += _bass_management_issues(
+            payload, view, by_output=by_output,
+            sub_outputs=sub_outputs, mains_low_outputs=mains_low_outputs,
         )
-    else:
-        issues += (
-            _program_prefix_issues(payload, view) if is_baseline
-            else _driver_domain_prefix_issues(payload, view, mixer_names)
-        )
-        issues += _baseline_output_scope_issues(graph_indexes, known_indexes)
-        if contract.subwoofer_present:
-            issues += _bass_management_issues(
-                payload, view, by_output=by_output,
-                sub_outputs=sub_outputs, mains_low_outputs=mains_low_outputs,
-            )
-        issues += _baseline_driver_chain_issues(
-            payload, contract, by_output=by_output, rear_lead=rear_lead,
-            mains_low_outputs=mains_low_outputs, tweeter_outputs=tweeter_outputs,
-            way_counts=active_way_counts,
-        )
-        if not issues:
-            issues.extend(_program_headroom_issues(payload))
+    issues += _baseline_driver_chain_issues(
+        payload, contract, by_output=by_output, rear_lead=rear_lead,
+        mains_low_outputs=mains_low_outputs, tweeter_outputs=tweeter_outputs,
+        way_counts=active_way_counts,
+    )
+    if not issues:
+        issues.extend(_program_headroom_issues(payload))
 
     return {
         "safe": not issues,
         "issues": issues,
         "required_outputs": sorted(required_indexes),
-        "unmuted_outputs": sorted(unmuted_outputs),
-        "muted_outputs": sorted(muted_outputs),
-        "all_muted": all_muted,
-        "baseline_candidate": is_baseline and not is_baseline_commissioning,
-        "baseline_commissioning_candidate": is_baseline_commissioning,
-        "baseline_commissioning_group": (
-            baseline_commissioning_pair[0]
-            if baseline_commissioning_pair is not None
-            else None
-        ),
-        "baseline_commissioning_roles": (
-            list(baseline_commissioning_pair[1])
-            if baseline_commissioning_pair is not None
-            else []
-        ),
         "driver_domain_candidate": is_driver_domain,
-        "unmuted_roles": sorted(unmuted_roles),
         "tweeter_outputs": sorted(tweeter_outputs),
         "subwoofer_present": contract.subwoofer_present,
         "subwoofer_outputs": sorted(sub_outputs),

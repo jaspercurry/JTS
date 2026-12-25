@@ -4,26 +4,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from pathlib import Path
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from jasper.audio_measurement.evidence_reasons import unavailable
 from jasper.platform.json_fields import as_mapping
 
-from ..contracts import POSITION_EVIDENCE_KIND
 from ..prescription_contract import CONTRACT_COMMAND, snr_shape
 from ..record_index import Measurement
-from .offline_reads import exact_json_value, read_json
-from .positions import POSITIONS_SUBDIR, banked_takes
-
-#: What :func:`_capture_snr_block` reads off one banked take: the two
-#: identities the packet's other take rows carry, the digest of the stimulus
-#: that was PLAYED (not ``wav_sha256``, the captured audio's), the phase that
-#: says which capture it was, and the analysis block holding the SNR columns.
-_TAKE_DIAGNOSTIC_FIELDS = (
-    "take_id", "wav_sha256", "stimulus_wav_sha256", "phase", "diagnostic",
-)
+from .offline_reads import exact_json_value
+from .positions import POSITIONS_SUBDIR
 
 #: The substring that identifies a signal-to-noise field in a banked take's
 #: flat ``diagnostic`` block. A substring, not a name list: the producer
@@ -32,22 +22,7 @@ _TAKE_DIAGNOSTIC_FIELDS = (
 _DIAGNOSTIC_SNR_MARKER = "snr"
 
 
-def _read_take_diagnostic(path: Path) -> dict[str, Any] | None:
-    """One banked take narrowed to its identity and its analysis, or ``None``.
-
-    Takes every phase: an SNR is an SNR whichever capture produced it.
-    """
-    raw = read_json(path)[0]
-    if not isinstance(raw, dict):
-        return None
-    if raw.get("kind") != POSITION_EVIDENCE_KIND:
-        return None
-    return {field: raw.get(field) for field in _TAKE_DIAGNOSTIC_FIELDS}
-
-
-def _capture_snr_block(
-    session_dir: Path, rows: Sequence[Measurement],
-) -> dict[str, Any]:
+def _capture_snr_block(takes: Sequence[tuple[Measurement, Mapping[str, Any]]]) -> dict[str, Any]:
     """Per-capture signal-to-noise, off the round's own banked takes.
 
     Publishes the SNR columns out of the analysis's flat ``diagnostic`` block,
@@ -60,9 +35,7 @@ def _capture_snr_block(
     non_finite: set[str] = set()
     undeclared: set[str] = set()
     declared_as: dict[str, str] = {}
-    seen = 0
-    for take in banked_takes(session_dir, rows, None, _read_take_diagnostic):
-        seen += 1
+    for _row, take in takes:
         diagnostic = as_mapping(take.get("diagnostic"))
         if not diagnostic:
             continue
@@ -85,12 +58,12 @@ def _capture_snr_block(
         })
     return {
         **({"status": "available"} if captures else unavailable("field_null", (
-            f"this round banked {seen} take(s) and none of them carries a "
+            f"this round banked {len(takes)} take(s) and none of them carries a "
             "diagnostic block — the round was banked before a take carried "
             "its own analysis, or every analysis it ran produced none"
         ))),
         "n_captures": len(captures),
-        "n_takes_seen": seen,
+        "n_takes_seen": len(takes),
         "captures": captures,
         "non_finite_fields": sorted(non_finite),
         "undeclared_fields": sorted(undeclared),

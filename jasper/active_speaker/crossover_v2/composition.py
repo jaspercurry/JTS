@@ -238,10 +238,7 @@ def bind_program_composer(
     ordinals = count()
     bundle_dir = Path(store.bundle_dir)
 
-    async def compose(
-        *, spec: Any, position_deg: int | None = None, prompt: str = "",
-        level_db: float, stimulus_dbfs: float | None = None,
-    ) -> ProgramForStimulus:
+    async def compose(*, spec: Any, level_db: float) -> ProgramForStimulus:
         expected_graph = graph_yaml()
         if not expected_graph:
             raise ValueError("playback has no installed measurement graph")
@@ -256,7 +253,7 @@ def bind_program_composer(
         evidence = graph_evidence_for_spec(spec) if graph_evidence_for_spec else None
         spec = replace(spec, scope_gains_db=gains, **({"bass_reserve_db": bass_reserve_db(
             topology, evidence, spec.branch_target_ids)} if spec.branch_levels_dbfs else {}))
-        program = program_for_spec(spec, stimulus_dbfs)
+        program = program_for_spec(spec, spec.level_dbfs)
         phase = spec.program_phase or program.phase
         if phase == PHASE_CHECK or spec.graph_scope != GRAPH_SCOPE_DRIVERS:
             log_event(logger, "active_speaker.scope_level", scope=spec.graph_scope, phase=phase, scope_gains_db=gains)

@@ -19,8 +19,9 @@ from jasper.active_speaker.candidate_bank import BankedCandidate, bank_candidate
 from jasper.active_speaker.design_draft import DRIVER_RESEARCH_KIND, build_design_draft
 from jasper.active_speaker.driver_safety import driver_research_targets
 from jasper.active_speaker.output_contract import ACTIVE_BASELINE_SOURCE, ACTIVE_DRIVER_DOMAIN_SOURCE
-from jasper.active_speaker.profile import required_driver_roles
+from jasper.active_speaker.profile import ActiveSpeakerPreset, required_driver_roles
 from jasper.active_speaker.rear_recipe import rear_recipe
+from jasper.active_speaker.tone_plan import load_active_speaker_preset
 from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
 from jasper.output import dac as dac_registry
 from jasper.cli import tune_document
@@ -48,6 +49,12 @@ FRONT_AND_BEHIND_POSES = json.dumps([{"azimuth_deg": 0, "elevation_deg": 0},
 def rear_recipe_document(**overrides) -> dict:
     """That cabinet's one-sided rear recipe, the document rear tests start from."""
     return {**rear_recipe(REAR_RECIPE_GEOMETRY, sides=1, sample_rate=48000), **overrides}
+
+
+def epique_preset() -> ActiveSpeakerPreset:
+    """A mono 2-way preset file: 2500 Hz corner, drivers of a real box."""
+    return load_active_speaker_preset(
+        Path(__file__).parent / "fixtures" / "epique_e150he44_eminence_f110m8_safe_v1.json")
 
 
 def full_band_rear_document(bass: dict, cancellation: dict) -> dict:

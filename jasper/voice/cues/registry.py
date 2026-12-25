@@ -15,26 +15,16 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class CueDef:
-    """Definition of a single audio cue.
-
-    `template` is a .format() string. The only variable currently
-    supported is `{hostname}` (resolved from JASPER_MANAGEMENT_URL).
-    Add more variables as they're needed; just remember each addition
-    must also flow through `cue_hash` so cache busting stays correct.
-    """
+    """`template` is a .format() string whose only variable is `{hostname}`. A
+    new variable must also flow through `cue_hash`."""
     slug: str
     template: str
     description: str
-    # Played instead while this cue has no baked WAV of its own — e.g. a
-    # cue whose outage announcement needs the very provider it is
-    # reporting down, or a newer slug an older install hasn't baked yet.
-    # A never-configured box does not need this: build_env_cue_manager
-    # bakes every slug with a provider-free chime instead (issue #4814).
+    # Played instead while this cue has no baked WAV of its own, e.g. a cue
+    # whose bake needs the very provider it reports down.
     fallback: str | None = None
 
 
-# Slug vocabulary shared by every player. Named here, beside the CueDef each
-# one keys, so a failure path and its registry entry cannot drift.
 VOICE_NOT_SET_UP_CUE_SLUG = "voice_not_set_up"
 VOICE_ASSETS_MISSING_CUE_SLUG = "voice_assets_missing"
 
@@ -173,11 +163,10 @@ CUES: tuple[CueDef, ...] = (
             "malformed env value, so sending the household to that wizard "
             "would waste the one thing the speaker gets to say."
         ),
-        # The install step that bakes cues (deploy/install.sh `audio_cues`)
-        # runs near the end, so the very failure this cue announces — assets
-        # that did not stage — can be the reason it has no WAV of its own.
-        # Speaking the older, already-baked cue beats parking in silence
-        # (non-negotiable 6), even though it names a narrower remedy.
+        # The install step that bakes cues runs near the end, so the failure
+        # this cue announces can be the reason it has no WAV of its own.
+        # Speaking the older cue beats parking in silence (non-negotiable 6),
+        # even though it names a narrower remedy.
         fallback=VOICE_NOT_SET_UP_CUE_SLUG,
     ),
 )

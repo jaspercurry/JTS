@@ -534,9 +534,8 @@ def carrier_for_loaded_config(current_path, *, config_dir):
     re-emitted through the stereo template and lose its crossover/limiter/
     protective HP. Within the active branch, the ``# Source:`` header decides
     whether it is the EQ-hostable *baseline* (keyed on the same
-    ``ACTIVE_BASELINE_SOURCE`` the verifier's ``is_baseline`` branch uses, so
-    they cannot disagree) or a transient startup/commissioning graph that
-    refuses. The ``is_jts_generated_config`` name match runs only after the
+    ``ACTIVE_BASELINE_SOURCE`` the verifier uses, so they cannot disagree) or
+    another split graph, such as a measurement program, that refuses. The ``is_jts_generated_config`` name match runs only after the
     content check.
     """
     if not current_path:

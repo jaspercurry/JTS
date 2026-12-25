@@ -154,7 +154,6 @@ async def test_handoff_push_failure_keeps_camilla_guarded(carrier):
     assert cam.set_calls[-1] == pytest.approx(percent_to_db(40))
 
 
-@pytest.mark.parametrize("source", [Source.SPOTIFY, Source.BLUETOOTH])
 @pytest.mark.parametrize(
     "level,live_db,saved_db,muted,include_live,write_ok,expected,writes",
     [
@@ -168,7 +167,7 @@ async def test_handoff_push_failure_keeps_camilla_guarded(carrier):
     ],
 )
 async def test_push_confirmation_reports_only_completed_carrier_changes(
-    carrier, source, level, live_db, saved_db, muted, include_live,
+    carrier, level, live_db, saved_db, muted, include_live,
     write_ok, expected, writes,
 ):
     owner, cam, persistence = carrier
@@ -178,7 +177,8 @@ async def test_push_confirmation_reports_only_completed_carrier_changes(
     owner._set_camilla_db.return_value = write_ok
 
     assert await owner.confirm_push_mode_carrier_with_mutation(
-        source, level, context="test_confirm", include_live_guard=include_live,
+        Source.SPOTIFY, level, context="test_confirm",
+        include_live_guard=include_live,
     ) == expected
     assert [call.args[0] for call in owner._set_camilla_db.await_args_list] == writes
     owner._set_camilla.assert_not_awaited()
@@ -299,7 +299,7 @@ async def test_set_volume_spotify_failure_updates_camilla_guard(tmp_path, pushes
     """If the active push source cannot accept volume, normal user
     volume changes still keep the audible path guarded by Camilla."""
     coord, cam, _ = _coord(tmp_path, active={"spotactive": True})
-    pushes.ok[Source.SPOTIFY] = False
+    pushes.ok = False
 
     await coord.set_listening_level(25)
 
@@ -316,11 +316,11 @@ def _assert_push_failure_warning(
 
 
 def _refuse_push_and_guard(
-    pushes, cam, source: Source, guard_confirmed: bool, caplog,
+    pushes, cam, guard_confirmed: bool, caplog,
 ) -> None:
     """Refuse the source push; an unconfirmed guard is Camilla refusing the
     mute half, so the guard's dB and context still show."""
-    pushes.ok[source] = False
+    pushes.ok = False
     cam.mute_accepted = guard_confirmed
     caplog.set_level(logging.DEBUG, logger="jasper")
 
@@ -337,26 +337,16 @@ def _assert_guard(cam, caplog, persistence, *, guard_db, context, confirmed):
     _assert_persisted(persistence, db=round(guard_db, 2) if confirmed else -7.5)
 
 
-@pytest.mark.parametrize(
-    ("source", "active_key", "context"),
-    [
-        (Source.SPOTIFY, "spotactive", "dispatch_spotify_degraded"),
-        (Source.BLUETOOTH, "btactive", "dispatch_bluetooth_degraded"),
-    ],
-)
 @pytest.mark.parametrize("guard_confirmed", [True, False])
 async def test_push_dispatch_failure_guard_preserves_guard_and_warning(
     tmp_path,
     caplog,
     pushes,
-    source: Source,
-    active_key: str,
-    context: str,
     guard_confirmed: bool,
 ):
-    coord, cam, persistence = _coord(tmp_path, active={active_key: True}, level=70)
+    coord, cam, persistence = _coord(tmp_path, active={"spotactive": True}, level=70)
     persistence.save_now(-7.5)
-    _refuse_push_and_guard(pushes, cam, source, guard_confirmed, caplog)
+    _refuse_push_and_guard(pushes, cam, guard_confirmed, caplog)
     level = 25
     guard_db = percent_to_db(level)
 
@@ -364,13 +354,14 @@ async def test_push_dispatch_failure_guard_preserves_guard_and_warning(
 
     _assert_guard(
         cam, caplog, persistence,
-        guard_db=guard_db, context=context, confirmed=guard_confirmed,
+        guard_db=guard_db, context="dispatch_spotify_degraded",
+        confirmed=guard_confirmed,
     )
     _assert_push_failure_warning(
         caplog,
         guard_confirmed=guard_confirmed,
         unconfirmed_warning=(
-            f"{source.value} volume dispatch failed and camilla guard could "
+            "spotify volume dispatch failed and camilla guard could "
             f"not be confirmed for {guard_db:.1f} dB"
         ),
     )

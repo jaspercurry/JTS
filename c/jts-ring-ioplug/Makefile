@@ -2,32 +2,21 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-# JTS Ring B — ALSA ioplug + writer core Makefile.
-#
 # Targets:
 #   make test    — build + run the host core unit test (NO ALSA; any host).
 #   make plugin  — build the ALSA ioplug .so (Pi/Linux ONLY; needs alsa-lib).
+#                  deploy/lib/install/ring-platform.sh runs it on the Pi.
 #   make clean
-#
-# The host-safe target (test) never links libasound, so it builds on
-# macOS + Linux. `plugin` needs alsa-lib; deploy/lib/install/ring-platform.sh
-# runs `make plugin` on the Pi and installs the .so itself.
 
 CC ?= cc
-# -std=c11 keeps the language strict (no silent GNU language extensions), but
-# _GNU_SOURCE is required for the POSIX/GNU LIBRARY symbols the core uses under
-# glibc's strict-c11 feature-macro gating: clock_gettime/CLOCK_MONOTONIC,
-# nanosleep, ftruncate, O_CLOEXEC, PATH_MAX. It also resolves alsa-lib's
-# global.h `struct timespec` fallback redefinition (glibc's is hidden without
-# it under bare -std=c11). macOS exposes these by default, so the host targets
-# built even without it; the Pi's glibc does not — `make plugin` failed with
-# "implicit declaration of ftruncate" / "O_CLOEXEC undeclared" before this.
+# _GNU_SOURCE: under bare -std=c11 the Pi's glibc hides clock_gettime,
+# nanosleep, ftruncate, O_CLOEXEC and PATH_MAX, and alsa-lib's global.h
+# redefines `struct timespec`. macOS exposes them all, so only `make plugin`
+# shows the failure.
 CFLAGS ?= -std=c11 -D_GNU_SOURCE -O2 -Wall -Wextra -Werror -fPIC
 LDFLAGS ?=
-# Host tests need a writable, portable owned root to exercise successful and
-# failed torn-file reclamation without assuming Linux /dev/shm exists. The
-# test-only build reads its per-process root from JTS_RING_TEST_OWNED_DIR;
-# the plugin build compiles out that override entirely.
+# The test-only build reads its owned root from JTS_RING_TEST_OWNED_DIR, since a
+# host may have no /dev/shm; the plugin build compiles that override out.
 TEST_CPPFLAGS ?= -DJTS_RING_TESTING
 
 PLUGIN_SO := libasound_module_pcm_jts_ring.so
@@ -36,7 +25,7 @@ CORE := jts_ring_shm.c
 
 .PHONY: all test plugin clean
 
-# Default: the host-safe target only (so `make` on a dev laptop just works).
+# Default: the host-safe target only.
 all: test
 
 # --- Host-safe (no ALSA) ---
@@ -49,12 +38,9 @@ test: test_ring_core
 
 # --- Pi-only (needs alsa-lib) ---
 
-# -DPIC is load-bearing, not redundant with -fPIC: alsa/global.h keys
-# SND_PCM_PLUGIN_SYMBOL on the PIC *preprocessor* macro (#ifdef PIC).
-# -fPIC alone does not define it, so without -DPIC the macro expands to
-# the static-build snd_dlsym_start registration path and the .so fails
-# at dlopen with "undefined symbol: snd_dlsym_start". libtool passes
-# -DPIC implicitly; hand-rolled Makefiles must do it themselves.
+# -DPIC is not redundant with -fPIC: alsa/global.h keys SND_PCM_PLUGIN_SYMBOL on
+# the PIC *preprocessor* macro, which -fPIC does not define. Without -DPIC the
+# .so fails at dlopen with "undefined symbol: snd_dlsym_start".
 plugin: pcm_jts_ring.c $(CORE) jts_ring_shm.h
 	$(CC) $(CFLAGS) -DPIC -shared -o $(PLUGIN_SO) pcm_jts_ring.c $(CORE) -lasound $(LDFLAGS)
 

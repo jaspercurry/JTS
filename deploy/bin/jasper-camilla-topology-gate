@@ -48,7 +48,7 @@ set -uo pipefail
 # shellcheck disable=SC2034  # the sourced common guard library's log() reads it
 JASPER_CAMILLA_GUARD_EVENT=camilla_topology_gate
 
-# Parameter expansion, not $(dirname): the two ExecStartPre guards can afford a
+# Parameter expansion, not $(dirname): the ExecStartPre guard can afford a
 # subshell, an ExecCondition on every CamillaDSP start should not (ADR-0226).
 COMMON_LIB="${JASPER_CAMILLA_GUARD_COMMON_LIB:-}"
 if [ -z "$COMMON_LIB" ]; then

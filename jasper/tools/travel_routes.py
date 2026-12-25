@@ -112,10 +112,8 @@ read untrusted_external_text markers aloud.
 
 
 def make_travel_routes_tools(client):
-    """Build the Google Routes travel-time tool.
-
-    Returns [] when the daemon has no configured Routes client, so the model
-    never sees a tool whose every call would fail setup.
+    """[] without a configured Routes client, so the model never sees a tool
+    whose every call would fail.
     """
     if client is None:
         return []

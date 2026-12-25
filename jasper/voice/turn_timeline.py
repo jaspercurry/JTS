@@ -38,7 +38,6 @@ _TURN_TIMELINE_STAGES = (
 
 
 class TurnTimeline:
-    """Stage stamps for the in-flight turn, and the last one published."""
 
     def __init__(
         self,
@@ -46,9 +45,7 @@ class TurnTimeline:
         *,
         endpointer: Callable[[], str],
     ) -> None:
-        # stage -> time.monotonic(); reset at turn start, rendered as
-        # integer-ms deltas from `anchor`. `anchor` 0.0 means no turn is
-        # being timed, which is what closes a timeline at teardown.
+        # stage -> time.monotonic(). `anchor` 0.0 means no turn is being timed.
         self.stages: dict[str, float] = {}
         self.event_id: str | None = None
         self.anchor: float = 0.0
@@ -67,12 +64,9 @@ class TurnTimeline:
         self.anchor_kind = "wake" if at else "manual"
 
     def stamp(self, stage: str, *, first: bool = True) -> None:
-        """Record one latency stage of the in-flight turn.
-
-        A `time.monotonic()` assignment and nothing else — every caller is
-        on a hot path (wake frame, session frame, response playout).
-        `first=False` keeps the LAST occurrence, which is what the
-        end-of-utterance silence clock wants after a mid-sentence pause.
+        """Every caller is on a hot path (wake frame, session frame, response
+        playout). `first=False` keeps the LAST occurrence, for the
+        end-of-utterance silence clock.
         """
         if self.anchor == 0.0:
             return
@@ -81,8 +75,7 @@ class TurnTimeline:
         self.stages[stage] = time.monotonic()
 
     def deltas_ms(self) -> dict[str, int]:
-        """Integer-ms deltas from this turn's anchor, stages that did not
-        happen omitted. Empty when no turn has been anchored."""
+        """Empty when no turn has been anchored."""
         if self.anchor == 0.0:
             return {}
         deltas = {

@@ -15,8 +15,7 @@ from jasper.platform import env_load
 from jasper.cli.doctor import audio_runtime_ring
 from jasper.control import transport_eligibility
 from jasper.control.audio_signal_path import (
-    PARKED_DETAIL,
-    PARKED_HEADLINE,
+    SIGNAL_PATH_CODES,
     park_detail,
     transport_park_signal,
 )
@@ -29,6 +28,8 @@ from jasper.fanin.coupling import OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR
 from jasper.output.topology import OutputTopology
 
 from tests.active_speaker_fixtures import _active_group, _active_topology, _full_range_mono, _full_range_stereo, _subwoofer_topology
+
+_PARKED = SIGNAL_PATH_CODES["transport_unservable"]
 
 #: The ring transport's arming marker, spelled as a LITERAL for the same
 #: reason the issue numbers below are: a case built from the constant it
@@ -128,10 +129,6 @@ def _apple_active_2_way_mono() -> OutputTopology:
         "speaker_groups": [_active_group("mono", "active_2_way", 0)],
         "routing": {"mono_group_id": "mono"},
     })
-
-
-def _classes(parks) -> set[str]:
-    return {park["park_class"] for park in parks}
 
 
 def _by_class(parks, park_class):
@@ -267,20 +264,6 @@ def test_a_marker_armed_member_is_served_and_does_not_park(env):
     assert transport_eligibility.snapshot(_full_range_stereo(), env)["status"] == "ok"
 
 
-def test_the_marker_beside_a_declared_bridge_parks_under_its_own_name():
-    """OUTPUTD REFUSES THIS PAIR, so the box is silent with every unit green.
-    See ADR-0220.
-    """
-    parks = transport_eligibility.snapshot(
-        _full_range_stereo(),
-        {"JASPER_OUTPUTD_CONTENT_BRIDGE": "shm_ring", _LANE_ENV: "1"},
-    )["parks"]
-    assert _classes(parks) == {transport_eligibility.PARK_DAC_CONTENT_MARKER_BESIDE_BRIDGE}
-    park = _by_class(parks, transport_eligibility.PARK_DAC_CONTENT_MARKER_BESIDE_BRIDGE)
-    assert park["issue"] == "#3118"
-    assert park["remedy"] == transport_eligibility.BRIDGE_BESIDE_MARKER_REMEDY
-
-
 @pytest.mark.parametrize(
     "env",
     [
@@ -342,19 +325,6 @@ def test_a_ring_eligible_box_still_reports_ok():
     state = transport_eligibility.snapshot(_full_range_stereo(), {})
     assert state["status"] == "ok"
     assert state["parks"] == []
-
-
-def test_a_box_in_two_classes_reports_both():
-    """A bonded mono speaker waits on #3117 AND #3118; a first-match verdict
-    would hide one of them from the operator who has to clear both."""
-    parks = transport_eligibility.snapshot(
-        _mono_awaiting_its_output(),
-        {"JASPER_OUTPUTD_CONTENT_BRIDGE": "shm_ring", _LANE_ENV: "1"},
-    )["parks"]
-    assert _classes(parks) == {
-        PARK_MONO_FULL_RANGE,
-        transport_eligibility.PARK_DAC_CONTENT_MARKER_BESIDE_BRIDGE,
-    }
 
 
 def test_a_corrupt_topology_file_is_not_a_healthy_box(tmp_path, monkeypatch):
@@ -504,7 +474,7 @@ def test_an_unproven_endpoint_reaches_no_household_surface():
     ]
 
 
-# --- the fifth shape: ring-eligible, converge refused ------------------------
+# --- ring-eligible, converge refused -----------------------------------------
 
 
 def _loaded_graph(monkeypatch, *, note="", converged=True, detail="elsewhere"):
@@ -563,12 +533,12 @@ def test_a_converged_or_unreadable_graph_claims_no_refusal(monkeypatch, kwargs):
     assert state["converge_refused"] is None
 
 
-@pytest.mark.parametrize("leader", [False, True])
+@pytest.mark.parametrize("route", ["ungrouped", "follower", "leader"])
 @pytest.mark.parametrize(
     "fault", [None, "missing", "capture_device", "capture_format", "capture_channels",
               "playback_device", "playback_format", "playback_channels", "pipe"],
 )
-def test_grouped_active_endpoint_checks_the_complete_route(tmp_path, monkeypatch, leader, fault):
+def test_active_endpoint_checks_the_complete_route(tmp_path, monkeypatch, route, fault):
     import yaml
 
     from jasper.route import ring_readiness
@@ -578,8 +548,12 @@ def test_grouped_active_endpoint_checks_the_complete_route(tmp_path, monkeypatch
     topology = _active_topology("stereo", "active_2_way")
     monkeypatch.setattr(ring_readiness, "load_topology_for_wire", lambda: topology)
     wire = resolve_ring_wire(topology)
+    leader = route == "leader"
+    ring_a = {"type": "Alsa", "device": "jts_ring_capture",
+              "format": wire.sample_format, "channels": wire.ring_a_channels}
     endpoint = {
-        "capture": {"type": "Alsa", "device": "jts_ring_grouping", "format": "S16_LE", "channels": 2},
+        "capture": dict(ring_a) if route == "ungrouped" else
+                   {"type": "Alsa", "device": "jts_ring_grouping", "format": "S16_LE", "channels": 2},
         "playback": {"type": "Alsa", "device": "jts_ring_active_playback",
                      "format": wire.sample_format, "channels": wire.ring_active_channels},
     }
@@ -595,8 +569,7 @@ def test_grouped_active_endpoint_checks_the_complete_route(tmp_path, monkeypatch
     if leader:
         primary = tmp_path / "primary.yml"
         primary.write_text(yaml.safe_dump({"devices": {
-            "capture": {"type": "Alsa", "device": "jts_ring_capture",
-                        "format": wire.sample_format, "channels": wire.ring_a_channels},
+            "capture": ring_a,
             "playback": {"type": "File", "filename": "/dev/null" if fault == "pipe" else SNAPFIFO,
                          "format": "S16_LE", "channels": 2},
         }}))
@@ -758,9 +731,8 @@ def test_the_remedy_converges_the_marker_it_reads():
             {"ACTIVE_ENDPOINT_REMEDY"}, id="recognized_and_ready",
         ),
         pytest.param(
-            # active_profile_id needs ready+card-selected; observed_profile_id
-            # does not — a recognized-but-not-ready DAC keeps the normal
-            # remedy, never the reconciler's DRIVEN question.
+            # Recognized is enough: the remedy does not ask whether the box
+            # drives the DAC (ready with a selected card).
             "hifiberry_dac8x", "blocked",
             lambda: _active_topology("stereo", "active_2_way"),
             {"ACTIVE_ENDPOINT_REMEDY"}, id="recognized_but_not_ready",
@@ -850,7 +822,7 @@ def test_a_live_park_takes_the_household_headline():
     signal = transport_park_signal(state)
     assert signal is not None
     assert signal["status"] == "issue"
-    assert signal["headline"] == PARKED_HEADLINE
+    assert signal["headline"] == _PARKED.headline
 
 
 @pytest.mark.parametrize(
@@ -868,7 +840,7 @@ def test_a_live_park_says_which_shape_parked_the_box(
         )
     }
     row = rows[f"path.transport_park.{park_class}"]
-    assert row["detail"] != PARKED_DETAIL
+    assert row["detail"] != _PARKED.detail
     assert row["detail"] in transport_park_signal(state)["detail"]
     if issue is not None:
         assert issue in row["detail"]
@@ -889,11 +861,11 @@ def test_each_park_class_gets_its_own_household_sentence():
             [park for park in state["parks"] if park["park_class"] == park_class]
         ))
     assert len(details) == len(_PARK_CASES)
-    assert PARKED_DETAIL not in details
+    assert _PARKED.detail not in details
 
 
 def test_an_unnamed_park_class_keeps_the_canned_sentence():
-    """A fifth class the classifier grows before the message table does."""
+    """A class the classifier grows before the message table does."""
     state = {
         "status": "parked",
         "parked": True,
@@ -905,8 +877,8 @@ def test_an_unnamed_park_class_keeps_the_canned_sentence():
         }],
     }
     signal = transport_park_signal(state)
-    assert signal["headline"] == PARKED_HEADLINE
-    assert signal["detail"] == PARKED_DETAIL
+    assert signal["headline"] == _PARKED.headline
+    assert signal["detail"] == _PARKED.detail
     rows = state_issues(
         {"warmup_active": True}, None, {}, {}, None, transport_park=state
     )
@@ -914,4 +886,4 @@ def test_an_unnamed_park_class_keeps_the_canned_sentence():
         row["detail"]
         for row in rows
         if str(row["key"]).startswith("path.transport_park.")
-    ] == [PARKED_DETAIL]
+    ] == [_PARKED.detail]

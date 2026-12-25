@@ -302,7 +302,8 @@ ls logs/   # the latest journal is linked as *-latest.log
 Open `http://jts.local/system/`; it shows the same checks with fixes. Or run
 `sudo /opt/jasper/.venv/bin/jasper-doctor --probe` on the Pi.
 
-- **XVF firmware 6-ch** warns: the speaker hears with no echo cancel. See
+- **AEC bridge service** warns that the XVF chip does not offer 6 capture
+  channels: the speaker hears with no echo cancel. See
   [the firmware section](#xvf-firmware-switch-to-6-channel-variant-via-dfu).
 - **Voice provider not configured**: paste a key at `/assistant/voice/`.
 - **Apple USB-C dongle not detected**: plug something into its 3.5 mm jack.
@@ -337,7 +338,21 @@ doctor's grouping check reports a half-set voice lane.
 ### The phone's volume slider does nothing
 
 Look for `event=volume.observer_tick_failed` in
-`journalctl -u jasper-voice -f`.
+`journalctl -u jasper-mux -f`, and for a Bluetooth phone also
+`event=source_event.adapter_unavailable`.
+
+A Bluetooth phone's volume scales the level that you set on the speaker
+([ADR-0503](adr/0503-bluetooth-volume-is-applied-by-the-one-master-fader.md)).
+Set the speaker to 30 % while the phone is at 100 %: the phone at 50 % gives 15 %,
+and back at 100 % gives 30 %. Set it to 30 % while the phone is at 50 %: the phone
+at 100 % gives 60 %.
+The slider can do nothing when:
+
+- The phone has just connected. Its first press can do nothing. Press again.
+- The speaker was at 0 % when the phone connected. Only a press up brings the
+  sound back, so turn a phone that is at 100 % down first, then up.
+- The phone is at 100 % and the speaker is too quiet, or someone set the speaker
+  to 0 %. Set the speaker by voice or on the web page.
 
 ### More logs
 

@@ -2,26 +2,22 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Every code-computed limit on a Layer-3 room candidate, as pure numpy.
+"""Every code-computed limit on a Layer-3 room candidate.
 
-Three families, one owner: the per-frequency cut depth the cross-position
-spread supports; the taper that returns the correction to flat below the
-ceiling (`See ADR-0256` rules 1-2 — the ceiling is the applied tune's trusted
-floor and arrives here as an argument, never derived); and the evidence a
-proposed low-frequency BOOST should show to be admitted. A preference
-tilt is Layer 4 and is never measured, so no target curve lives here.
+The per-frequency cut depth the cross-position spread supports; the taper that
+returns the correction to flat below the ceiling (ADR-0256 rules 1-2: the
+ceiling is the applied tune's trusted floor and arrives as an argument, never
+derived); and the evidence a proposed low-frequency BOOST should show to be
+admitted. A preference tilt is Layer 4 and is never measured, so no target curve
+lives here.
 
-The boost rule (`See ADR-0369`): a boost spends headroom, so it is admitted
-on the room's own spatial evidence — a dip that persists across
-positions, shaped like a room mode rather than an interference null (which EQ
-cannot fill), within bounded headroom. One seat cannot establish persistence:
-repeating one seat reduces random error but is no spatial survey. A gated
-high-frequency interference registry cannot classify a low-frequency room
-null. A boost that is not admitted is reported, not refused (`See ADR-0461`).
-
-Nothing here reads a file, knows what a candidate is, or decides policy: a
-caller supplies the median, the spread and the ceiling, and gets arrays and
-findings back.
+The boost rule (See ADR-0369): a boost spends headroom, so it is admitted on the
+room's own spatial evidence: a dip that persists across positions, shaped like a
+room mode rather than an interference null (which EQ cannot fill), within bounded
+headroom. One seat cannot establish persistence: repeating it reduces random
+error but is no spatial survey. A gated high-frequency interference registry
+cannot classify a low-frequency room null. A boost that is not admitted is
+reported, not refused (See ADR-0461).
 """
 
 from __future__ import annotations
@@ -73,16 +69,14 @@ __all__ = [
 #: The strategy's own cut floor, dB, which the spread scales per frequency.
 ROOM_MAX_CUT_DB: float = -10.0
 
-# A spatial spread needs at least two position samples.
 ROOM_SPREAD_MIN_POSITIONS: int = 2
 
-#: Q range for a room bell — ``design_peq``'s range, roughly one octave
-#: wide down to 1/8 octave.
+#: Q range for a room bell: roughly one octave wide down to 1/8 octave.
 ROOM_PEQ_Q_MIN: float = 1.0
 ROOM_PEQ_Q_MAX: float = 8.0
 
 #: The cross-position sigma, dB, at or below which a bin keeps its whole cut
-#: depth — the room layer's "medium repeatability" threshold. `See ADR-0256`.
+#: depth. See ADR-0256.
 TOLERABLE_STD_DB: float = 6.0
 
 #: Guards the division for a bin whose positions agree exactly (sigma 0).
@@ -120,11 +114,8 @@ def spatial_support(n_positions: int) -> dict[str, Any]:
 def depth_fraction(std_db: Any) -> np.ndarray:
     """The fraction of a strategy's cut depth this spread supports, in [0, 1].
 
-    ``min(1, TOLERABLE_STD_DB / max(sigma, eps))``, elementwise. Exactly
-    ``1.0`` at or below the tolerance, so an ordinary room's allowed depth is
-    bit-identical to the strategy's own scalar. Unknown spread (``None``)
-    earns only the symmetric boost envelope. Always an ``ndarray``,
-    including 0-d for a scalar input.
+    Exactly ``1.0`` at or below the tolerance. Unknown spread (``None``) earns
+    only the symmetric boost envelope.
     """
     if std_db is None:
         return np.asarray(ROOM_MAX_FILTER_BOOST_DB / abs(ROOM_MAX_CUT_DB), dtype=np.float64)
@@ -178,7 +169,7 @@ def cut_floor_db(
 
 
 def boost_cap_db(freqs_hz: Any, ceiling_hz: float) -> np.ndarray:
-    """The per-bin boost ceiling, dB, non-negative: the cap times the taper."""
+    """The per-bin boost ceiling, dB, non-negative."""
     return np.asarray(
         ROOM_MAX_FILTER_BOOST_DB * ceiling_taper(freqs_hz, ceiling_hz),
         dtype=np.float64,
@@ -191,9 +182,7 @@ class BoostAdmission:
 
     ``db`` is the median at the evaluated bin against its 0 dB (a dip is
     negative), ``width_octaves`` the dip's half-depth width. ``reason`` is ``""``
-    when admitted and otherwise one of ``too_few_positions``,
-    ``insufficient_presence``, ``dip_too_shallow``, ``dip_too_deep``,
-    ``dip_too_narrow``.
+    when admitted.
     """
 
     freq_hz: float
@@ -207,7 +196,6 @@ class BoostAdmission:
     reason: str
 
     def to_dict(self) -> dict[str, Any]:
-        """JSON-safe record of the finding."""
         return dataclasses.asdict(self)
 
 
@@ -287,14 +275,10 @@ def admit_boost(
 ) -> BoostAdmission:
     """Whether the cloud's evidence admits a boost at ``freq_hz``.
 
-    ``deviations_db`` is positions x bins, each row a position's deviation
-    FROM ``median_db`` on the ``freqs_hz`` grid. A bin is judged by the dip
-    that holds it: the run of bins at or below ``-ROOM_BOOST_MIN_DIP_DB``
-    around the nearest grid bin, evaluated at its bottom, so a null's flank
-    shares the null's verdict. Misses are ordered: enough positions, then a dip deep
-    enough to matter and shallow enough to be a mode rather than a null, then
-    wide enough for a Q <= 8 bell, then present at enough positions. Never
-    raises: an unusable input is an un-admitted finding with a reason.
+    ``deviations_db`` is positions x bins, each row a position's deviation FROM
+    ``median_db`` on the ``freqs_hz`` grid. A bin is judged by the dip that holds
+    it, evaluated at its bottom, so a null's flank shares the null's verdict.
+    Never raises: an unusable input is an un-admitted finding with a reason.
     """
     freqs = np.asarray(freqs_hz, dtype=np.float64)
     median = np.asarray(median_db, dtype=np.float64)
@@ -333,9 +317,8 @@ def admit_boost(
 
 
 def seats_present(median_db: np.ndarray, deviations_db: np.ndarray, index: int) -> int:
-    """The positions that show the median's feature at bin ``index``: their own level at least
-    ``ROOM_BOOST_MIN_DIP_DB`` from 0 dB on the median's side (a dip below, a peak above), and within
-    ``ROOM_BOOST_DEPTH_AGREEMENT_DB`` of the median. ``deviations_db`` is positions x bins, FROM ``median_db``."""
+    """The positions that show the median's feature at bin ``index``, on the median's side of 0 dB (a dip
+    below, a peak above). ``deviations_db`` is positions x bins, FROM ``median_db``."""
     at_bin = deviations_db[:, index]
     level = median_db[index] + at_bin
     seen = level >= ROOM_BOOST_MIN_DIP_DB if median_db[index] > 0.0 else level <= -ROOM_BOOST_MIN_DIP_DB

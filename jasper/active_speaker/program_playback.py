@@ -4,8 +4,8 @@
 
 """Play an admitted excitation artifact under the shared DSP writer lock.
 
-The session owns volume and graph selection. Bound playback seams prove the
-selected graph and fader live before emitting the admitted WAV bytes.
+The measurement door holds the fader and the graph (ADR-0510). Bound playback
+seams prove both live before emitting the admitted WAV bytes.
 """
 
 from __future__ import annotations

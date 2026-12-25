@@ -2,12 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Policy-free WAV process mechanics.
+"""WAV process mechanics.
 
 Feature owners choose the ALSA lane, target, admission evidence, and repeat
-policy.  This leaf emits the exact bytes an owner already admitted, and bounds
-process diagnostics and cleanup without retaining a powerful audio or DSP host
-object.
+policy. This leaf emits the exact bytes an owner already admitted.
 """
 
 from __future__ import annotations
@@ -29,8 +27,6 @@ logger = logging.getLogger("jasper.audio_measurement.playback")
 
 
 class PlaybackFailureCode(str, Enum):
-    """Closed failure vocabulary for a WAV emission attempt."""
-
     INVALID_REQUEST = "invalid_request"
     START_FAILED = "start_failed"
     TIMEOUT = "timeout"
@@ -39,8 +35,6 @@ class PlaybackFailureCode(str, Enum):
 
 
 class PlaybackCleanupState(str, Enum):
-    """Observed cleanup state for an emitted child process."""
-
     NOT_NEEDED = "not_needed"
     KILLED_AND_REAPED = "killed_and_reaped"
     KILL_SENT_REAP_UNCONFIRMED = "kill_sent_reap_unconfirmed"
@@ -67,8 +61,6 @@ class WavPlaybackCancelled(asyncio.CancelledError):
 
 @dataclass(frozen=True)
 class PlaybackResult:
-    """Successful, fully reaped WAV emission result."""
-
     wav_path: Path
     alsa_device: str
     returncode: int
@@ -77,8 +69,6 @@ class PlaybackResult:
 
 
 class PlaybackError(RuntimeError):
-    """Typed WAV-process failure."""
-
     def __init__(
         self,
         message: str,
@@ -126,7 +116,7 @@ class _CleanupOutcome:
 
 
 class _ProcessWaitFailure(RuntimeError):
-    """Internal wrapper that keeps process/pipe failures catchable narrowly."""
+    """Keeps process/pipe failures catchable narrowly."""
 
 
 async def _read_diagnostic_tail(stream: asyncio.StreamReader | None) -> str:
@@ -174,8 +164,7 @@ async def _settle_after_kill(
     *,
     cleanup_timeout_s: float,
 ) -> _CleanupOutcome:
-    """Observe killed-process cleanup despite repeated caller cancellation."""
-
+    """Rides out repeated caller cancellation until the kill settles or times out."""
     waiter = asyncio.create_task(asyncio.wait({task}, timeout=cleanup_timeout_s))
     cancellation: asyncio.CancelledError | None = None
     while not waiter.done():

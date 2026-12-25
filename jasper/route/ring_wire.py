@@ -13,7 +13,6 @@ from __future__ import annotations
 from typing import Any
 
 from jasper.fanin.coupling import (
-    DEFAULT_PLAYBACK_FORMAT,
     RING_A_CHANNELS,
     RING_CAPTURE_DEVICE,
     RING_PLAYBACK_DEVICE,
@@ -104,24 +103,3 @@ def capture_kwargs_for_coupling() -> dict[str, object]:
         "playback_device": RING_PLAYBACK_DEVICE,
         "playback_format": wire.sample_format,
     }
-
-
-def content_lane_format_for_coupling() -> str:
-    """The CamillaDSP→outputd content-hop sample format the ring carries.
-
-    ONE definition of that hop's width, for both of its ends: CamillaDSP's
-    emitted ``playback: format:`` and outputd's requested
-    ``JASPER_OUTPUTD_CONTENT_FORMAT``. Read back OUT of the emit kwargs rather
-    than from the resolver directly, so an emit that stopped forcing the ring's
-    own width shows up here instead of being papered over by a second read of
-    the same resolver.
-
-    NOT a sink-type axis: a bonded leader's File/pipe sink is pinned to
-    ``DEFAULT_PIPE_SINK_FORMAT`` and does not write this hop at all. Callers that
-    need the format for an arbitrary sink want
-    ``jasper.camilla.config_contract`` instead.
-    """
-    value = capture_kwargs_for_coupling().get("playback_format")
-    if isinstance(value, str) and value:
-        return value
-    return DEFAULT_PLAYBACK_FORMAT

@@ -100,32 +100,15 @@ def test_heal_makes_shared_dbs_group_writable(tmp_path):
 
 
 def test_heal_repairs_state_the_de_rooted_wizard_units_left_behind(tmp_path):
-    """jasper-correction-web dropped from root to jasper-web, so the
-    state their root incarnation created must move with them: OWNED for the
-    SQLite ledger it modifies in place ("attempt to write a readonly database"
-    otherwise)."""
-    tuning_db = _mk(tmp_path / "usage-tuning.db", 0o600)
     # A capture tree a root measurement arm made with a bare mkdir under
     # UMask=0077 — 0700, which the dropped writer cannot even traverse.
     captures = tmp_path / "active_speaker_captures"
     captures.mkdir(mode=0o700)
 
-    _run_heal(tmp_path, stubs=JASPER_GROUP_STUBS)
+    _run_heal(tmp_path)
 
-    assert _mode(tuning_db) == 0o644
-    assert tuning_db.stat().st_uid == os.getuid()  # the stubbed jasper-web uid
     # setgid so anything measured into it keeps inheriting group `jasper`.
     assert captures.stat().st_mode & 0o7777 == 0o2770
-
-
-def test_heal_leaves_owner_alone_when_the_web_user_does_not_exist(tmp_path):
-    """No jasper-web uid to move to: the pass must degrade to a group/mode
-    heal instead of failing the install."""
-    tuning_db = _mk(tmp_path / "usage-tuning.db", 0o600)
-
-    _run_heal(tmp_path)  # stubs resolve no `jasper-web` passwd entry
-
-    assert _mode(tuning_db) == 0o644
 
 
 # `install -d` for real, minus the -o/-g an unprivileged runner cannot honour,

@@ -25,10 +25,8 @@ DEFAULT_PATH = "/var/lib/jasper/tool_prompt_overrides.json"
 def read_prompt_overrides(
     path: str | os.PathLike = DEFAULT_PATH,
 ) -> dict[str, str]:
-    """Return tool name -> model-facing prompt override.
-
-    Empty dict on missing/unreadable/malformed file. Blank override values are
-    ignored; reset is represented by deleting the key.
+    """Tool name -> model-facing prompt override. Blank values are ignored;
+    reset deletes the key.
     """
     p = Path(path)
     try:
@@ -56,8 +54,8 @@ def write_prompt_overrides(
     path: str | os.PathLike,
     overrides: dict[str, str],
 ) -> None:
-    """Atomically write prompt overrides. Mode 0644: prompt text is not a
-    secret, and doctor/control surfaces may inspect it."""
+    """Mode 0644: prompt text is not a secret, and doctor/control may inspect
+    it."""
     cleaned = {
         str(name).strip(): str(value)
         for name, value in overrides.items()

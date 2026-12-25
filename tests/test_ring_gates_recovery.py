@@ -179,27 +179,6 @@ def test_wire_gate_names_the_end_that_disagrees(
         assert substring in detail
 
 
-def test_wire_gate_reads_an_absent_outputd_key_as_the_daemon_default(monkeypatch):
-    """An unset ``JASPER_OUTPUTD_CONTENT_FORMAT`` DECLARES ``S16_LE``."""
-    import jasper.route.ring_assets as ra
-
-    monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
-    reconciled = "JASPER_OUTPUTD_BACKEND=alsa\n"
-
-    ok, detail = ring_edge_width_ready(outputd_text=reconciled)
-    assert ok is False
-    assert "outputd (Ring B reader)" in detail
-    # The gate read the ABSENT key as the daemon's own token, not as "unknown".
-    assert "S16_LE" in detail
-
-    # Positive control: the key the hardware reconciler writes agrees with the
-    # resolved wire, and the same gate is silent.
-    ok, detail = ring_edge_width_ready(
-        outputd_text=reconciled + "JASPER_OUTPUTD_CONTENT_FORMAT=S32_LE\n",
-    )
-    assert ok is True, detail
-
-
 def test_wire_gate_defers_an_absent_conf_d_to_the_asset_gate(monkeypatch, tmp_path):
     """One missing file, one reason. ``ring_assets_ready`` owns the absent
     conf.d; a second refusal here would bury the one that names the fix."""

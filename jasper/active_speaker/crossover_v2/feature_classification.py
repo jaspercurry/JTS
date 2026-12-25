@@ -39,7 +39,6 @@ __all__ = [
     "UNCERTAINTY_SYSTEMATIC",
     "UNCERTAINTY_UNSEPARATED",
     "UNRESOLVED",
-    "VERDICT_MATCH_TOLERANCE_OCTAVES",
     "FeatureVerdict",
     "read_feature_verdicts",
 ]
@@ -82,15 +81,6 @@ CLASSIFICATIONS = frozenset({
     DEFECT_BOOSTABLE,
     UNRESOLVED,
 })
-
-
-#: How far a prescribed centre frequency may sit from the classified feature
-#: it claims to be aimed at, in octaves either side. A sixth of an octave: the
-#: verdicts are read off fractional-octave-smoothed curves, so a centre is not
-#: locatable finer than the smoothing width. It does NOT keep a filter away
-#: from its neighbours. Symmetric in octaves, like every other frequency
-#: tolerance here.
-VERDICT_MATCH_TOLERANCE_OCTAVES = 1.0 / 6.0
 
 
 #: Every column a classification row carries, in the order the instrument

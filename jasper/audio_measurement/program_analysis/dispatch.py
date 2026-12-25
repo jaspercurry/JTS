@@ -112,20 +112,18 @@ def analyze_program_capture(
     priors: MeasurementPriors | None = None,
     capture_report: Mapping[str, Any] | None = None,
 ) -> ProgramAnalysis:
-    """Analyze a program capture into a :class:`ProgramAnalysis` (design §5.6).
+    """Analyze a program capture into a :class:`ProgramAnalysis`.
 
-    ``capture_report`` is the recorder's own per-take account; the resulting
-    :class:`~.frame_ledger.FrameLedger` rides every returned analysis.
-    ``None`` leaves its counts unreported, grading as not-evaluated rather
-    than loss.
+    ``capture_report`` is the recorder's own per-take account; ``None`` leaves the
+    :class:`~.frame_ledger.FrameLedger`'s counts unreported, which grades as
+    not-evaluated rather than loss.
     """
     if sample_rate != program.sample_rate_hz:
         raise ValueError(
             f"capture rate {sample_rate} != program rate {program.sample_rate_hz}"
         )
     capture = np.asarray(samples, dtype=np.float64).ravel()
-    # BEFORE the truncation below, a legitimate transform that must never
-    # read as loss.
+    # BEFORE the truncation below, which must never read as loss.
     frame_ledger = reconcile_capture_frames(
         capture_report, received_frames=int(capture.size),
     )
@@ -178,8 +176,7 @@ def analyze_program_capture(
         for pilot in analysis.pilots
     )
     statuses = {pilot.mic_meter_status for pilot in pilots}
-    # A loud pilot takes precedence over a quiet one; per-role grades stay
-    # on the observations so the journal does not misattribute the aggregate.
+    # A loud pilot takes precedence over a quiet one; per-role grades stay on the pilots.
     mic_meter_status = next(
         (status for status in ("too_loud", "too_quiet", "low", "usable", "unmeasured")
          if status in statuses), None,
@@ -245,8 +242,6 @@ def _analyze_check(
     linearity_ok = _aggregate_linearity_ok(pilots)
     channel_map_ok = _aggregate_tri_state_ok([p.channel_map_ok for p in pilots])
     pilot_snr_ok = _aggregate_tri_state_ok([p.snr_valid for p in pilots])
-    # Any pilot's gap no wiring can produce (#2647) -- CHECK's ladder routes
-    # this to mis-anchoring evidence ahead of `channel_map_mismatch`.
     delta_implausible = any(p.delta_implausible for p in pilots)
     gain_plan = _solve_gain_plan(program, pilots, ambient_report, priors)
     return ProgramAnalysis(
@@ -272,12 +267,10 @@ def _compose_configured_path_ir(
 ) -> np.ndarray:
     """Replace exact emitted protection ``P`` with configured crossover ``C``.
 
-    ``S = M*C/P`` (design §4.2) as ONE filter across the whole rfft support,
-    never spliced into a sub-band. The conditioning policy binds ONLY on
-    §4.2's candidate-required bins (the DRIVEN band intersected with
-    ``priors.candidate_required_band_hz_by_role``); outside them the same
-    exact ratio applies, saturated at +12 dB. A segment declaring no sweep
-    bounds is missing evidence, not ill-conditioning.
+    ``S = M*C/P`` as ONE filter across the whole rfft support, never spliced into a
+    sub-band. The conditioning policy binds ONLY on the DRIVEN band intersected
+    with ``priors.candidate_required_band_hz_by_role``; outside it the same exact
+    ratio applies, saturated at +12 dB.
     """
     maps = (
         priors.measurement_protection_response_by_role,
@@ -372,8 +365,8 @@ def _repeat_driver_responses(
     return tuple(out)
 
 
-#: :attr:`ProgramAnalysis.measure_pair_not_evaluated`'s only value today: one
-#: driver, so no pair to align or to build a candidate across.
+#: :attr:`ProgramAnalysis.measure_pair_not_evaluated` for one driver: no pair to align or
+#: to build a candidate across.
 MEASURE_PAIR_SINGLE_DRIVER = "single_driver_no_pair"
 
 
@@ -381,8 +374,7 @@ def _analyze_measure(
     program, capture, sample_rate, global_offset, locations,
     calibration, geometry, priors,
 ) -> ProgramAnalysis:
-    # ``None`` is legal for exactly one shape: a 1-way passive main. On a
-    # TWO-branch program it still raises below, where ``seg_t`` is known.
+    # ``None`` is legal for a single-branch program only; a pair without it raises below.
     fc_hz = None if priors.crossover_fc_hz is None else float(priors.crossover_fc_hz)
     drift = estimate_drift(program, capture, sample_rate, locations)
 
@@ -442,7 +434,7 @@ def _analyze_measure(
         for seg, full_ir in branches
     )
 
-    # ONE branch: nothing to align across, so both come back absent WITH A REASON.
+    # One branch has nothing to align across, so both stay absent WITH A REASON.
     alignment: AlignmentEstimate | None = None
     candidate: CrossoverCandidate | None = None
     predicted_sum: tuple[np.ndarray, np.ndarray] | None = None
@@ -455,8 +447,7 @@ def _analyze_measure(
             woofer_role=seg_w.role,
         )
 
-        # Reads BOTH branches' ALIGNMENT-class verdict (the 35 dB law), not
-        # the magnitude one every surface displays.
+        # The ALIGNMENT-class verdict (the 35 dB law), not the magnitude one.
         alignment_roles = {seg_w.role, seg_t.role}
         branch_snr_insufficient = tuple(sorted({resp.role for resp in responses
             if resp.role in alignment_roles
@@ -534,11 +525,9 @@ def _build_candidate(
     lo, hi = overlap_band_hz(
         fc_hz, tweeter_sweep_lo_hz=tweeter_sweep_lo_hz, woofer_sweep_hi_hz=woofer_sweep_hi_hz,
     )
-    # Gating-consistent prediction: a branch near a reflective mic position
-    # can be valid only above a floor HIGHER than the nominal Fc+/-1-oct
-    # band. Clamp every W/T-derived quantity to the worse of the two
-    # branches' floors; if the floor consumes the whole band,
-    # solve_branch_trims/_ripple_db raise into the internal_error seam.
+    # A branch near a reflective mic position can be valid only above a floor HIGHER
+    # than the nominal Fc+/-1-oct band, so every W/T-derived quantity is clamped to the
+    # worse of the two branches' floors; a floor that consumes the whole band raises.
     branch_floor_hz = max(
         (f for f in (_gate_floor_hz(gate_w), _gate_floor_hz(gate_t)) if f is not None),
         default=None,
@@ -548,10 +537,8 @@ def _build_candidate(
         if branch_floor_hz is not None and math.isfinite(branch_floor_hz)
         else lo
     )
-    # The LEVEL MATCH reads a different span: each branch on its own side of
-    # Fc, its own excited-and-gated span (see solve_branch_trims), floored
-    # by the shared reflection floor. Missing sweep bound falls back to the
-    # nominal Fc-octave edge.
+    # The LEVEL MATCH reads each branch on its own side of Fc, over its own
+    # excited-and-gated span (see solve_branch_trims).
     def _span(lo_hz: float | None, hi_hz: float | None) -> tuple[float, float]:
         lo = float(lo_hz) if lo_hz is not None else fc_hz / OVERLAP_OCTAVE_RATIO
         hi = float(hi_hz) if hi_hz is not None else fc_hz * OVERLAP_OCTAVE_RATIO
@@ -561,16 +548,13 @@ def _build_candidate(
 
     woofer_span = _span(woofer_sweep_lo_hz, woofer_sweep_hi_hz)
     tweeter_span = _span(tweeter_sweep_lo_hz, tweeter_sweep_hi_hz)
-    # The one trim solver; no second pass on top. See ADR-0466.
+    # The one trim solver; no second pass on top (ADR-0466).
     trim_w, trim_t, level_w, level_t = solve_branch_trims(
         freqs, W, T, fc_hz, woofer_span_hz=woofer_span, tweeter_span_hz=tweeter_span,
     )
     (w_band_lo, w_band_hi), (t_band_lo, t_band_hi) = branch_level_bands_hz(
         fc_hz, woofer_span_hz=woofer_span, tweeter_span_hz=tweeter_span,
     )
-    # The level match's own inputs. A large disagreement with the per-role
-    # target_level_db in crossover_v2_linearization_giveback is the
-    # signature of a level-frame defect.
     log_event(
         logger, "program_analysis.branch_level_match",
         woofer_role=woofer_role, tweeter_role=tweeter_role,
@@ -580,7 +564,6 @@ def _build_candidate(
         tweeter_band_hz=(round(t_band_lo, 1), round(t_band_hi, 1)),
         trim_db=round(float(trim_t), 3),
     )
-    # --- the (polarity, delay) pair, on one objective ---
     seed_delay_us = alignment.delay_us
     anchor_delay_us = None
     snap_found = False
@@ -650,12 +633,8 @@ def _build_candidate(
               fit_band_hz=fit.band_hz if fit else None, timing_needs=timing_needs,
               polarity_agrees_with_sum=polarity_agrees_with_sum)
     snap_delta_us = None if anchor_delay_us is None else delay_us - anchor_delay_us
-    # TWO sums, two questions, two owners.
-    #
-    # `predicted_aligned` — the flattest-achievable, INDEPENDENTLY ALIGNED sum.
-    # It answers "how coherently can this capture's two branches sum at all?",
-    # a property of the measurement and not of the delay selection. It is the
-    # ONLY input to `predicted_ripple_db`.
+    # INDEPENDENTLY ALIGNED: how coherently this capture's two branches can sum at all, a
+    # property of the measurement and not of the delay selection.
     predicted_aligned = predicted_branch_sum(
         W,
         T,
@@ -664,17 +643,9 @@ def _build_candidate(
         polarity_sign,
     )
     ripple = _ripple_db(freqs, predicted_aligned, lo_clamped, hi)
-    # `predicted_applied` — the same two branches under the delay this candidate
-    # actually COMMITS. This is what gets persisted as
-    # `ProgramAnalysis.predicted_sum` and becomes VERIFY's tracking reference,
-    # so that comparison grades measured-vs-the-applied-model (model fidelity)
-    # rather than measured against a target no realizable delay produces.
-    #
-    # The RESIDUAL relative to the argmax-referenced frame, never the
-    # applied delay itself (see `summed_model_residual_delay_us`'s
-    # double-count hazard). Gated on the aligner's own status rather than
-    # the snap block's condition, so a hand-built refused estimate is never
-    # modelled as though a delay ran.
+    # The same two branches under the delay this candidate COMMITS, phased by the RESIDUAL
+    # (see `summed_model_residual_delay_us`). Gated on the aligner's own status, so a
+    # refused estimate is never modelled as though a delay ran.
     residual_delay_us = summed_model_residual_delay_us(
         alignment.anchor_delay_us if alignment.status == ALIGNMENT_OK else None,
         delay_us,
@@ -709,8 +680,7 @@ def _build_candidate(
     return candidate, (freqs, predicted_db)
 
 
-#: ``verify_absolute["not_evaluated"]`` reasons: "nobody graded this" must
-#: never render as "this passed".
+#: ``verify_absolute["not_evaluated"]`` reasons.
 ABSOLUTE_NO_FC = "no_crossover_fc"
 ABSOLUTE_NO_TARGET = "no_candidate_crossover_target"
 ABSOLUTE_NO_TRUSTED_BAND = "no_trusted_crossover_region"
@@ -719,20 +689,16 @@ ABSOLUTE_NO_TRUSTED_BAND = "no_trusted_crossover_region"
 def _verify_absolute_result(
     summed, segment, fc_hz, priors, measured_db=None,
 ) -> dict[str, Any]:
-    """Measured summed response vs the CANDIDATE'S OWN crossover target across
-    the crossover region — the absolute half of "did this crossover hand off
-    as designed?".
+    """Measured summed response vs the crossover's OWN target across the crossover region.
 
-    The target is ``20log10|sum_role sign_role*C_role(f)|``: the coherent
-    sum of the committed crossover transfers. ``priors.predicted_sum`` is
-    built from the MEASURED branches (null included); this curve is built
-    from the crossover alone and says what the candidate is SUPPOSED to sum
-    to. No level or trim enters it — the grader below is offset-invariant.
+    The target is ``20log10|sum_role sign_role*C_role(f)|``: the coherent sum of
+    the configured crossover transfers, where ``priors.predicted_sum`` is built
+    from the MEASURED branches (null included). No level or trim enters it: the
+    grader below is offset-invariant.
 
-    Numbers only; tolerance and verdict belong to ``crossover_v2_flow``.
-    ``worst_db`` is SIGNED with its frequency, since a dip and a peak are
-    opposite defects. Measured is smoothed, the target is not (an analytic
-    response with no noise to smooth).
+    Numbers only, no verdict. ``worst_db`` is SIGNED with its frequency, since a
+    dip and a peak are opposite defects. Measured is smoothed; the target is an
+    analytic response with no noise to smooth.
     """
     transfers = priors.configured_crossover_response_by_role
     if fc_hz is None:
@@ -760,8 +726,6 @@ def _verify_absolute_result(
         measured_db = analysis_mod.smooth_fractional_octave(
             freqs, summed.magnitude_db, VERIFY_TRACKING_SMOOTHING_FRACTION,
         )
-    # The SAME offset-invariant grader the tracking pair uses, so two numbers
-    # on one screen mean the same kind of thing.
     rms_db, max_db = analysis_mod.tracking_error_db(
         freqs, measured_db, target_db, band,
     )
@@ -798,8 +762,8 @@ def _analyze_verify(
         summed, late_energy=impulse_late_energy(full_ir, sample_rate_hz=sample_rate),
         impulse=recorded_impulse(full_ir, pre, seg, sample_rate),
     )
-    # Tracking is a single-position claim: both sides share that geometry. A
-    # spatial average here would read spatial variation as a tracking failure.
+    # Tracking is a single-position claim: a spatial average here would read spatial
+    # variation as a tracking failure.
     ripple = None
     reverse_null_depth = None
     tracking = None
@@ -810,15 +774,13 @@ def _analyze_verify(
         radiated_band_hz=_radiated_band_hz(seg),
         measure_excited_band_hz=priors.measure_excited_band_hz,
     )
-    # The ripple and the reverse null are statements about a handoff, so they
-    # stay behind the corner rather than behind the band.
+    # The ripple and the reverse null are statements about a handoff, so they need a corner.
     if fc_hz is not None and band is not None:
         lo, hi = band
         ripple = _ripple_db(summed.freqs_hz, summed.complex_tf, lo, hi)
-        # Guarded: depth is read at Fc/2 and 2*Fc, np.interp CLAMPS outside
-        # the data, so a curve not reaching both shoulders (or below the
-        # gate's validity floor) would return an edge-value number with
-        # nothing saying so. No number is the honest answer there.
+        # Depth is read at Fc/2 and 2*Fc, and np.interp CLAMPS outside the data, so a curve
+        # not reaching both shoulders (or below the gate's validity floor) would return an
+        # edge-value number with nothing saying so.
         from jasper.audio_measurement.analysis import crossover_null_depth_db
 
         lower_shoulder_hz = fc_hz / 2.0
@@ -844,11 +806,8 @@ def _analyze_verify(
             predicted_db_interp,
             VERIFY_TRACKING_SMOOTHING_FRACTION,
         )
-        # Validity-floor clamp: this capture's own reflection gate can be
-        # tighter than the band above at a reflective mic position — bins
-        # below it are a truncated-gate artifact, not a measurement, and
-        # must not decide PASS/FAIL. Composes with notch exclusion (clamp
-        # first, then still exclude a genuine deep predicted notch above it).
+        # This capture's own reflection gate can be tighter than the band above; bins
+        # below its floor are a truncated-gate artifact, not a measurement.
         floor_hz = summed.validity_floor_hz
         lo_clamped = (
             max(lo, floor_hz) if floor_hz is not None and math.isfinite(floor_hz) else lo
@@ -857,17 +816,15 @@ def _analyze_verify(
         rms, max_abs = analysis_mod.tracking_error_db(
             summed.freqs_hz, measured_db, predicted_db, tracking_band,
         )
-        # Notch-excluded: the actual gating comparator reads max_db_notch_excluded.
         rms_excl, max_excl = analysis_mod.notch_excluded_tracking_error_db(
             summed.freqs_hz, measured_db, predicted_db, tracking_band,
             notch_exclusion_db=VERIFY_NOTCH_EXCLUSION_DB,
             notch_reference_db=predicted_db_interp,
         )
-        # Raw full-band (pre-floor-clamp), DIAGNOSTIC only, never gated on.
+        # Before the floor clamp: DIAGNOSTIC only.
         raw_rms, raw_max = analysis_mod.tracking_error_db(
             summed.freqs_hz, measured_db, predicted_db, (lo, hi),
         )
-        # Hand the delta probe the same curves these scalars were reduced from.
         tracking_curve = (summed.freqs_hz, measured_db, predicted_db)
         tracking = {
             "rms_db": rms,
@@ -878,21 +835,16 @@ def _analyze_verify(
             "rms_db_full_band": raw_rms,
             "max_db_full_band": raw_max,
         }
-        # FRAME DISCIPLINE. predicted_db (on-axis, MEASURE sitting) and
-        # measured_db (in-room, VERIFY sitting) are not in the same frame —
-        # on one corpus a -0.79 dB/octave tilt between them accounted for
-        # 84% of a "predictions are optimistic" headline. So the frame is
-        # fitted and the residual reported BOTH ways; max_db_notch_excluded
-        # still gates, since a measured tilt is EVIDENCE, not permission to
-        # re-grade without attribution.
+        # predicted_db (on-axis, MEASURE sitting) and measured_db (in-room, VERIFY
+        # sitting) are not in the same frame: on one corpus a -0.79 dB/octave tilt between
+        # them accounted for 84% of a "predictions are optimistic" headline. So the frame
+        # is fitted and the residual reported BOTH ways.
         #
-        # FITTED OVER TRUSTED BINS ONLY (validity-floor band minus
-        # deep-predicted-notch bins): inside a modelled notch the depth is
-        # hypersensitive, and a straight line through one lets the notch
-        # lever the slope (measured: a 25 dB edge notch flips an injected
-        # -0.800 dB/octave frame to +0.226). This reduces the lever without
-        # removing it — a wide surviving skirt still biases the estimate,
-        # so ``tilt_removed <= raw`` is not a theorem.
+        # FITTED OVER TRUSTED BINS ONLY (validity-floor band minus deep-predicted-notch
+        # bins): a straight line through a modelled notch lets the notch lever the slope
+        # (measured: a 25 dB edge notch flips an injected -0.800 dB/octave frame to
+        # +0.226). A wide surviving skirt still biases the estimate, so
+        # ``tilt_removed <= raw`` is not a theorem.
         frame_mask = analysis_mod.notch_excluded_band_mask(
             summed.freqs_hz, predicted_db, tracking_band,
             notch_exclusion_db=VERIFY_NOTCH_EXCLUSION_DB,
@@ -906,10 +858,8 @@ def _analyze_verify(
         tilt_removed_rms_db: float | None = None
         tilt_removed_max_db: float | None = None
         if frame.fitted:
-            # One frame, removed from the measured curve, then each grade
-            # re-taken by its own grader. Both graders mean-centre their
-            # error, so the frame's OFFSET term cannot move either number;
-            # only the TILT can — hence "tilt_removed".
+            # Both graders mean-centre their error, so the frame's OFFSET term cannot move
+            # either number; only the TILT can.
             deframed_db = measured_db - frame.frame_db(summed.freqs_hz)
             tilt_removed_rms_db = analysis_mod.tracking_error_db(
                 summed.freqs_hz, deframed_db, predicted_db, tracking_band,
@@ -919,19 +869,16 @@ def _analyze_verify(
                 notch_exclusion_db=VERIFY_NOTCH_EXCLUSION_DB,
                 notch_reference_db=predicted_db_interp,
             )[1]
-        # raw_max_db is the NOTCH-EXCLUDED max (what the tolerance gates
-        # on), not max_abs — pairing a tilt-removed excluded max against a
-        # raw non-excluded one would be two bin sets under one label.
+        # raw_max_db is the NOTCH-EXCLUDED max: the tilt-removed one is, and pairing it
+        # with max_abs would put two bin sets under one label.
         tracking["frame"] = FrameComparison(
             fit=frame,
             raw_rms_db=rms,
             raw_max_db=max_excl,
             tilt_removed_rms_db=tilt_removed_rms_db,
             tilt_removed_max_db=tilt_removed_max_db,
-            # The GRADED band's bin count beside the fit's TRUSTED one, so the
-            # exclusion fraction is derivable from the record alone (#1990).
-            # `notch_excluded_band_mask`'s own in-band term, not a second
-            # opinion about which bins are in band.
+            # The GRADED band's bin count beside the fit's TRUSTED one, so the exclusion
+            # fraction is derivable from the record alone (#1990).
             band_n_bins=int(np.count_nonzero(
                 analysis_mod._band_mask(summed.freqs_hz, tracking_band)
             )),
@@ -939,8 +886,8 @@ def _analyze_verify(
     pilots, linearity_ok, channel_map_ok, pilot_snr_ok = _pilot_verdicts(
         program, capture, sample_rate, locations, global_offset=global_offset,
     )
-    # Computed on EVERY verify-shaped analysis: the tracking comparison
-    # above is exactly what a spliced/clipped recording invalidates.
+    # On EVERY verify-shaped analysis: a spliced or clipped recording invalidates the
+    # tracking comparison above.
     integrity = _verify_capture_integrity(program, sample_rate, locations, frame_ledger)
     ambient = _pilot_ambient_samples(program, capture, global_offset)
     return ProgramAnalysis(

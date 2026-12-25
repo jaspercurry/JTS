@@ -6,8 +6,6 @@ import os
 from pathlib import Path
 import subprocess
 
-import pytest
-
 from tests._camilla_guard_fixtures import (
     write_pipe_config,
     write_runtime_safe_graph_script,
@@ -16,26 +14,20 @@ from tests._camilla_guard_fixtures import (
 
 ROOT = Path(__file__).resolve().parents[1]
 PIPE_GUARD = ROOT / "deploy/bin/jasper-camilla-pipe-guard"
-GUARDS = (
-    PIPE_GUARD,
-    ROOT / "deploy/bin/jasper-camilla-crossover-guard",
-)
 
 
-def test_missing_common_library_fails_open_with_each_guard_event(tmp_path: Path) -> None:
+def test_missing_common_library_fails_open(tmp_path: Path) -> None:
     env = dict(os.environ)
     env["JASPER_CAMILLA_GUARD_COMMON_LIB"] = str(tmp_path / "missing-common.sh")
-    for guard in GUARDS:
-        result = subprocess.run(
-            ["bash", str(guard)],
-            capture_output=True,
-            text=True,
-            env=env,
-            timeout=10,
-        )
-        assert result.returncode == 0
-        event = "camilla_crossover_guard" if "crossover" in guard.name else "camilla_pipe_guard"
-        assert f"event={event}.skip reason=common_lib_unavailable" in result.stderr
+    result = subprocess.run(
+        ["bash", str(PIPE_GUARD)],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=10,
+    )
+    assert result.returncode == 0
+    assert "event=camilla_pipe_guard.skip reason=common_lib_unavailable" in result.stderr
 
 
 def test_incomplete_common_library_fails_open_before_dead_pipe(tmp_path: Path) -> None:
@@ -47,34 +39,27 @@ def test_incomplete_common_library_fails_open_before_dead_pipe(tmp_path: Path) -
     statefile = tmp_path / "statefile.yml"
     statefile.write_text(f'config_path: "{config}"\n')
 
-    for guard in GUARDS:
-        env = dict(os.environ)
-        env["JASPER_CAMILLA_GUARD_COMMON_LIB"] = str(common)
-        env["JASPER_GROUPING_SNAPFIFO"] = str(fifo)
-        if "crossover" in guard.name:
-            env["JASPER_CAMILLA2_STATEFILE"] = str(statefile)
-            event = "camilla_crossover_guard"
-        else:
-            env["JASPER_CAMILLA_STATEFILE"] = str(statefile)
-            event = "camilla_pipe_guard"
-        result = subprocess.run(
-            ["bash", str(guard)],
-            capture_output=True,
-            text=True,
-            env=env,
-            timeout=10,
-        )
-        assert result.returncode == 0
-        assert f"event={event}.skip reason=common_lib_invalid" in result.stderr
-        assert "command not found" not in result.stderr
+    env = dict(os.environ)
+    env["JASPER_CAMILLA_GUARD_COMMON_LIB"] = str(common)
+    env["JASPER_GROUPING_SNAPFIFO"] = str(fifo)
+    env["JASPER_CAMILLA_STATEFILE"] = str(statefile)
+    result = subprocess.run(
+        ["bash", str(PIPE_GUARD)],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=10,
+    )
+    assert result.returncode == 0
+    assert "event=camilla_pipe_guard.skip reason=common_lib_invalid" in result.stderr
+    assert "command not found" not in result.stderr
 
 
-@pytest.mark.parametrize("guard", GUARDS, ids=lambda path: path.name)
 def test_dead_pipe_repair_spawns_the_runtime_contract_once_across_a_restart_burst(
-    tmp_path: Path, guard: Path,
+    tmp_path: Path,
 ) -> None:
-    """Both camilla units are Restart=always/RestartSec=2, so a start that
-    keeps failing runs the guard once per start.
+    """jasper-camilla is Restart=always/RestartSec=2, so a start that keeps
+    failing runs the guard once per start.
     """
     fifo = tmp_path / "snapfifo"  # never created: the measured dead-pipe mode
     statefile = write_statefile(tmp_path, write_pipe_config(tmp_path, fifo))
@@ -86,7 +71,6 @@ def test_dead_pipe_repair_spawns_the_runtime_contract_once_across_a_restart_burs
     calls = tmp_path / "runtime-calls"
     env = dict(os.environ)
     env["JASPER_CAMILLA_STATEFILE"] = str(statefile)
-    env["JASPER_CAMILLA2_STATEFILE"] = str(statefile)
     env["JASPER_CAMILLA_BASE_CONFIG"] = str(repaired)
     env["JASPER_GROUPING_SNAPFIFO"] = str(fifo)
     env["JASPER_RUNTIME_SAFE_GRAPH"] = str(
@@ -96,7 +80,7 @@ def test_dead_pipe_repair_spawns_the_runtime_contract_once_across_a_restart_burs
 
     for _ in range(3):
         result = subprocess.run(
-            ["bash", str(guard)],
+            ["bash", str(PIPE_GUARD)],
             capture_output=True,
             text=True,
             env=env,

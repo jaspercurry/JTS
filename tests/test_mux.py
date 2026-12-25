@@ -1258,7 +1258,7 @@ async def test_a_failed_auto_handoff_is_retried_unless_a_newer_start_wins(
 
 
 @pytest.mark.parametrize(
-    ("winner", "handed_back"), [(S, True), (B, True), (A, False)],
+    ("winner", "handed_back"), [(S, True), (B, False), (A, False)],
 )
 async def test_a_push_mode_winner_stopping_hands_camilla_the_idle_level(
     mux, probes, winner, handed_back,
@@ -1282,8 +1282,8 @@ async def test_run_restores_the_level_once_then_starts_the_one_observer(
     mux, monkeypatch,
 ):
     """jasper-mux owns the boot restore and the slider observer (ADR-0455):
-    the restore lands before the first reconcile, the observer stops with
-    `run()`."""
+    the restore lands before the first reconcile, a phone's signalled volume
+    reaches the observer (ADR-0503), and the observer stops with `run()`."""
     lifecycle: list[str] = []
     reconciled = asyncio.Event()
     coord = mux._volume_coordinator
@@ -1297,6 +1297,9 @@ async def test_run_restores_the_level_once_then_starts_the_one_observer(
             assert coordinator is coord
             lifecycle.append("observer")
 
+        def note_bluetooth_volume(self, pcm, volume):
+            lifecycle.append(f"{pcm}={volume}")
+
         async def start(self):
             lifecycle.append("observer_start")
 
@@ -1307,16 +1310,22 @@ async def test_run_restores_the_level_once_then_starts_the_one_observer(
         lifecycle.append(trigger)
         reconciled.set()
 
+    def start_event_tasks(_notify, notify_bluetooth_volume, **_kwargs):
+        notify_bluetooth_volume("phone", 64)
+        return []
+
     coord.initialize = initialize
     monkeypatch.setattr(mux_module, "VolumeObserver", _Observer)
     task = _run(mux, monkeypatch, reconcile, patrol_sec=30.0)
+    monkeypatch.setattr(mux_module, "start_source_event_tasks", start_event_tasks)
     try:
         await wait_signalled(reconciled, "startup reconcile", producer=task)
     finally:
         await _stop(task)
 
     assert lifecycle == [
-        "observer", "initialize", "observer_start", "startup", "observer_stop",
+        "observer", "phone=64", "initialize", "observer_start", "startup",
+        "observer_stop",
     ]
 
 

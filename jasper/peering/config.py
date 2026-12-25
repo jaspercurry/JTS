@@ -30,74 +30,43 @@ from jasper.identity.speaker_name import default_room
 logger = logging.getLogger(__name__)
 
 
-# ---------- Constants — wire/protocol level ----------
-
-# RFC 2365 admin-local scope (239.192.0.0/14). Won't cross any
-# configured admin boundary, scopes naturally to the LAN.
+# RFC 2365 admin-local scope (239.192.0.0/14): stays on the LAN.
 MULTICAST_GROUP = "239.192.0.1"
 MULTICAST_PORT = 5354
 
-# TTL=1 guarantees the packet dies at the first router hop even if
-# a misconfigured network would otherwise forward it. Wake arbitration
-# is a single-subnet concern by definition.
+# The packet dies at the first router hop: wake arbitration is a single-subnet
+# concern.
 MULTICAST_TTL = 1
 
-# Arbitration window — how long each peer waits after the first WAKE
-# message before applying the ranking function. The window absorbs
-# detection-time jitter across the fleet (typically 30-150 ms on Pi 5).
-# 150 ms is the canonical default from the commercial multi-speaker
-# literature. Tunable per install
-# via JASPER_PEER_ARB_WINDOW_MS but most users should leave it alone.
+# How long each peer collects reports after the first WAKE message. It absorbs
+# detection-time jitter across the fleet (typically 30-150 ms on Pi 5); 150 ms is
+# the usual value in the commercial multi-speaker literature.
 DEFAULT_ARB_WINDOW_MS = 150
 
-# Safe clamp bounds for the arbitration window. A value outside this
-# range is clamped (never rejected — fail-safe). MAX_ARB_WINDOW_MS is
-# the ceiling the fail-open ARBITRATE RPC timeout must stay strictly
-# above (see ARBITRATE_RPC_TIMEOUT_SEC below): the timeout has
-# to leave the state machine room to emit StartSession/StandDown even
-# at the widest configured window, or a fail-open WIN could race the
-# real decision at the window boundary.
+# A value outside this range is clamped, never rejected.
 MIN_ARB_WINDOW_MS = 50
 MAX_ARB_WINDOW_MS = 500
 
-# Hard timeout for an ARBITRATE RPC. Single owner for both sides of the
-# voice<->peering UDS: jasper.peering.daemon uses it to fail open (WIN)
-# when the state machine hasn't decided in time. On timeout, voice was
-# going to proceed anyway in single-device mode, so a wedged peering
-# daemon shouldn't silence the speaker (ADR-0128). See
-# jasper.voice.peering_client.DEFAULT_RPC_TIMEOUT_SEC for the client's
-# read budget, derived from this value.
-#
-# ARBITRATE_RPC_TIMEOUT_SEC must sit strictly ABOVE MAX_ARB_WINDOW_MS,
-# not merely equal it: the state machine only emits StartSession/
-# StandDown when the arb-window timer fires, so a timeout equal to the
-# window max could fire the fail-open WIN in the same tick as (or ahead
-# of) the real decision — a race between a stale fail-open WIN and the
-# real StartSession/StandDown. The fixed margin guarantees the real
-# decision always wins that race even at the maximum window.
+# Hard timeout for an ARBITRATE RPC, the one owner for both sides of the
+# voice<->peering socket. On timeout the daemon fails open (WIN), so a wedged
+# peering daemon can't silence the speaker (ADR-0128). It must sit strictly ABOVE
+# MAX_ARB_WINDOW_MS: the state machine decides only when the window timer fires,
+# so an equal timeout would race the real decision.
 ARBITRATE_RPC_MARGIN_SEC = 0.15
 ARBITRATE_RPC_TIMEOUT_SEC = MAX_ARB_WINDOW_MS / 1000.0 + ARBITRATE_RPC_MARGIN_SEC
 
-# A locally-detected wake at or above this score breaks an in-flight
-# foreign session (re-enters arbitration). Below this, the local peer
-# stays suppressed. 0.85 is high enough that "real, deliberate wake at
-# this device" clears it without TV/music false fires breaking
-# sessions on every peer.
+# A local wake at or above this score breaks an in-flight foreign session. 0.85:
+# a deliberate wake at this device clears it, a TV/music false fire doesn't.
 DEFAULT_BREAK_THRESHOLD = 0.85
 
-# Heartbeats every 1 s; after 2 s without one, peers conclude the
-# winner crashed and un-suppress. Mid-session re-arbitration won't
-# happen on the next wake event — by then peers are already idle.
+# After 2 s without a heartbeat, peers conclude the winner crashed and
+# un-suppress.
 DEFAULT_HEARTBEAT_INTERVAL_SEC = 1.0
 DEFAULT_HEARTBEAT_TIMEOUT_SEC = 2.0
 
 
-# ---------- File layout ----------
-
-# UDS where jasper-control's peering daemon listens for voice→peering
-# arbitration requests. jasper-control runs non-root and owns
-# RuntimeDirectory=jasper-control, so the server socket must live under
-# /run/jasper-control rather than the voice-owned /run/jasper directory.
+# jasper-control runs non-root and owns RuntimeDirectory=jasper-control, so its
+# server socket cannot live in the voice-owned /run/jasper.
 PEERING_UDS_PATH = "/run/jasper-control/peering.sock"
 
 
@@ -108,11 +77,8 @@ class PeeringMode(str, Enum):
 
 @dataclass(frozen=True)
 class PeeringConfig:
-    """Resolved peering configuration.
-
-    Construct via `load_config()` rather than directly so the env-file
-    precedence and validation happen in one place.
-    """
+    """Construct via `load_config()`, which owns the env-file precedence and
+    validation."""
 
     mode: PeeringMode
     peer_id: str          # stable UUID, persists across reboots
@@ -127,14 +93,8 @@ class PeeringConfig:
 
 
 def read_state(path: str = PEERING_ENV_FILE) -> dict[str, str]:
-    """Read the peering EnvironmentFile as a plain dict.
-
-    This is the small public helper for web/doctor surfaces that need to
-    display or update the current peering setting without constructing a full
-    :class:`PeeringConfig` (which may create a missing peer id). Missing or
-    unreadable files resolve to ``{}``, matching ``load_config``'s fail-soft
-    default-off posture.
-    """
+    """The peering env file as a dict; {} when missing or unreadable. For web and
+    doctor surfaces: unlike ``load_config`` it never creates a peer id."""
     return dict(read_env_file_or_warn(path, logger=logger))
 
 
@@ -145,22 +105,15 @@ def state_enabled(state: Mapping[str, str]) -> bool:
 
 
 def state_primary(state: Mapping[str, str]) -> bool:
-    """Return whether the state mapping marks this speaker primary."""
     raw = state.get("JASPER_PEER_PRIMARY", os.environ.get("JASPER_PEER_PRIMARY", ""))
     return parse_bool_value(raw) is True
 
 
 def _ensure_peer_id(path: str = PEER_ID_FILE) -> str:
-    """Read or generate the stable peer_id.
+    """The stable peer_id, created on first use.
 
-    Idempotent: subsequent calls return the same UUID. First call on a
-    fresh install creates the file (mode 0644, owned by whoever is
-    running).
-
-    A peer_id is just a UUID4 string. We don't use the MAC address
-    because the user might re-image the SD card on the same Pi and
-    expect the fleet to forget the old "instance"; UUID lets the user
-    `rm /var/lib/jasper/peer_id` to force a clean re-introduction.
+    A UUID, not the MAC address, so `rm /var/lib/jasper/peer_id` or a re-imaged
+    SD card makes the fleet forget the old instance.
     """
     try:
         existing = open(path).read().strip()
@@ -169,8 +122,7 @@ def _ensure_peer_id(path: str = PEER_ID_FILE) -> str:
     except FileNotFoundError:
         pass
     except OSError as e:
-        # Permission / FS error — log and fall through to generate a
-        # transient one rather than crashing the daemon at startup.
+        # An ephemeral id rather than a crash of the daemon at startup.
         logger.warning("could not read %s (%s); using ephemeral peer_id", path, e)
         return str(uuid.uuid4())
 
@@ -185,9 +137,8 @@ def _ensure_peer_id(path: str = PEER_ID_FILE) -> str:
 def _parse_mode(raw: str) -> PeeringMode:
     if parse_bool_value(raw) is True:
         return PeeringMode.ON
-    # Everything else (including the empty string, "off", anything
-    # malformed) means off. We don't fail hard on a typo here — a
-    # broken file should never silently leave peering ON, only OFF.
+    # Anything else, a typo included, means off: a broken file must never leave
+    # peering ON.
     return PeeringMode.OFF
 
 
@@ -213,17 +164,11 @@ def load_config(
     peer_id_file: str = PEER_ID_FILE,
     overrides: Mapping[str, str] | None = None,
 ) -> PeeringConfig:
-    """Load PeeringConfig with the standard precedence ladder.
+    """Precedence (highest wins): `overrides` (tests), the wizard-owned env_file
+    (read fresh on each call), the process environment, compiled defaults.
 
-    Precedence (highest wins):
-      1. `overrides` arg (test injection)
-      2. wizard-owned env_file, read fresh on each call
-      3. process environment, for keys absent from the file
-      4. compiled defaults
-
-    Malformed values fall through to defaults rather than crashing
-    the daemon at startup. A broken JASPER_PEERING value silently
-    resolves to `off` — fail-safe, never fail-on.
+    Malformed values fall back to defaults rather than crash the daemon; a broken
+    JASPER_PEERING means off.
     """
     src = {k: v for k, v in os.environ.items() if k.startswith("JASPER_PEER")}
     src.update(read_state(env_file))

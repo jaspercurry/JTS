@@ -26,34 +26,21 @@ logger = logging.getLogger(__name__)
 #   "jasperine jams" vs "jaspany jams"    → 77   (above, mishear-tolerant)
 #   exact match (any)                      → 100
 _PLAY_THRESHOLD = 75
-_TRACK_PLAY_THRESHOLD = 55  # Looser gate for the explicit kind="track" path.
-                           # The user already told us it's a song, so reject
-                           # only egregious mismatches — e.g. a misrouted
-                           # "new song by <artist>" recency query that returns
-                           # an unrelated track. Sits in the empty band between
-                           # unrelated (~24-31) and mishear-tolerant legit
-                           # matches (~77+). Conservative on purpose; raise
-                           # toward _PLAY_THRESHOLD if wrong tracks slip through.
-_PLAYLIST_THRESHOLD = 55   # very loose: voice-to-text on user-coined
-                           # playlist names is brutal ("Jaspany Jams" →
-                           # "Jazz Knee Jams"). User said the word
-                           # "playlist", so we know the intent and the
-                           # candidate pool is their personal library —
-                           # false-positive risk is low.
-_PLAYLIST_BEST_BY_FAR_GAP = 15   # if the top library match scores at
-                                  # least this many points above #2 AND
-                                  # clears the floor below, take it even
-                                  # at sub-threshold absolute score —
-                                  # there's a clear winner.
-_PLAYLIST_BEST_BY_FAR_FLOOR = 35  # absolute floor that the best-by-far
-                                  # rule must still clear. Stops a single-
-                                  # playlist library from matching every
-                                  # unrelated query (top.score=20, gap=20
-                                  # — clear winner of nothing).
-_TIEBREAK_GAP = 5          # within this score gap, fall back to the
-                           # preference order rather than picking by score.
+# Looser gate for the explicit kind="track" path, in the empty band between
+# unrelated (~24-31) and mishear-tolerant matches (~77+): it rejects only
+# egregious mismatches, e.g. a misrouted "new song by <artist>" query.
+_TRACK_PLAY_THRESHOLD = 55
+# Very loose: voice-to-text on user-coined playlist names is brutal ("Jaspany
+# Jams" -> "Jazz Knee Jams"), and the candidate pool is the personal library.
+_PLAYLIST_THRESHOLD = 55
+# A top library match this many points above #2 is a clear winner even below the
+# threshold, if it clears the floor. The floor stops a single-playlist library
+# from matching every unrelated query.
+_PLAYLIST_BEST_BY_FAR_GAP = 15
+_PLAYLIST_BEST_BY_FAR_FLOOR = 35
+# Within this score gap, the preference order decides instead of the score.
+_TIEBREAK_GAP = 5
 
-# Order matters — first listed wins on close-score tiebreak.
 _TIEBREAK_ORDER = ("artist", "playlist", "track", "album")
 
 _NOT_UNDERSTOOD = (
@@ -72,10 +59,8 @@ SPOTIFY_PLAY_LLM_DESCRIPTION = (
 
 
 def format_name_list(names: "list[str]") -> str:
-    """English list join for spoken output: ['jasper'] → 'jasper';
-    ['jasper', 'brittany'] → 'jasper and brittany';
-    ['a', 'b', 'c'] → 'a, b, and c'. Lowercased — voice tool error
-    messages are lowercase by convention (see other tool errors)."""
+    """English list join for spoken output: 'jasper and brittany', 'a, b, and
+    c'."""
     lowered = [n.lower() for n in names]
     if not lowered:
         return ""
@@ -87,21 +72,15 @@ def format_name_list(names: "list[str]") -> str:
 
 
 def _playlist_score(query: str, name: str) -> int:
-    """Fuzzy score (0-100) for a playlist name against the user's spoken
-    query.
+    """Fuzzy score (0-100) for a playlist name against the spoken query.
 
-    We use plain Levenshtein-based `fuzz.ratio` rather than `WRatio`:
+    `fuzz.ratio`, not the alternatives:
 
-    - `WRatio` includes `partial_ratio`, which fires ~83% on
-      'discover weekly' vs 'covers' because 'covers' looks like a
-      substring of 'discover'. False positive.
-    - `token_set_ratio` / `token_sort_ratio` look for word-level
-      overlap, which misses character-level voice-to-text errors:
-      'jazz bunny jams' vs 'jaspany jamz' scores only 44 there
-      despite being a phonetically reasonable mishear.
-    - `fuzz.ratio` (raw Levenshtein, normalised) splits the difference:
-      'discover weekly' vs 'covers' = 47 (correctly below threshold),
-      'jazz bunny jams' vs 'jaspany jamz' = 59 (correctly above).
+    - `WRatio` includes `partial_ratio`, which scores 'discover weekly' vs
+      'covers' at ~83, because 'covers' looks like a substring of 'discover'.
+      Here it is 47, below threshold.
+    - `token_set_ratio` / `token_sort_ratio` miss character-level mishears:
+      'jazz bunny jams' vs 'jaspany jamz' scores only 44 there, but 59 here.
     """
     return int(fuzz.ratio(query.lower(), name.lower()))
 
@@ -109,18 +88,12 @@ def _playlist_score(query: str, name: str) -> int:
 async def _user_library_ranked(
     sp, query: str, configured: "dict[str, str] | None" = None,
 ) -> "list[tuple[str, str, int]]":
-    """Return playlists ranked by fuzzy match against `query`. Pool =
-    `configured` (per-account map of uri→name set via the web UI) +
-    everything from `sp.current_user_playlists`. Configured entries
-    appear first on score ties (stable sort), so a manually-pinned
-    Discover Weekly URI wins over a same-named library entry.
-
-    Each entry is (uri, name, score), sorted high-to-low. Empty list
-    when both pools are empty / unreachable."""
+    """(uri, name, score) of every playlist, high to low. The pool is
+    `configured` (the uri->name map set in the web UI) plus the account's
+    library; configured entries win score ties (stable sort)."""
     ranked: list[tuple[str, str, int]] = []
     seen_uris: set[str] = set()
 
-    # Configured first — for stable-sort tiebreak in the user's favour.
     if configured:
         for uri, name in configured.items():
             if not (uri and name):
@@ -151,15 +124,9 @@ async def _user_library_ranked(
 async def _spotify_owned_playlist_match(
     sp, query: str
 ) -> "tuple[str, str, int] | None":
-    """Search Spotify's public catalog for playlists whose owner is
-    Spotify itself, fuzzy-match against `query`. Catches personalized
-    auto-generated playlists (Discover Weekly, Release Radar, Daily Mix
-    N, Repeat Rewind) and curated featured playlists, while filtering
-    out the noise of random user playlists like 'Jaslene's Jams' that
-    happen to share keywords with the query.
-
-    Returns (uri, name, score) for the best Spotify-owned match, or
-    None if no Spotify-owned result clears the playlist threshold."""
+    """Best catalog playlist owned by Spotify itself (Discover Weekly, Release
+    Radar, Daily Mix N, curated playlists), or None. Strangers' playlists that
+    share keywords with the query are filtered out."""
     try:
         results = await asyncio.to_thread(
             sp.search, q=query, type="playlist", limit=10
@@ -203,8 +170,7 @@ async def _spotify_owned_playlist_match(
 async def _user_library_match(
     sp, query: str, configured: "dict[str, str] | None" = None,
 ) -> "tuple[str, str, int] | None":
-    """Top fuzzy match from the user's library + configured playlists,
-    or None if empty/unreachable. Thin wrapper for the auto-path."""
+    """Top entry of `_user_library_ranked`, or None."""
     ranked = await _user_library_ranked(sp, query, configured=configured)
     return ranked[0] if ranked else None
 
@@ -213,12 +179,9 @@ async def _resolve_query(
     sp, query: str, kind: str,
     configured_playlists: "dict[str, str] | None" = None,
 ) -> "tuple[str, str, str] | None":
-    """Resolve a 'play X' query to (uri, resolved_kind, display_name); a
-    kind other than playlist/artist/album/track resolves as "auto".
-
-    Returns None when no candidate clears the confidence bar — caller
-    should surface a clarification error to the user.
-    """
+    """Resolve a 'play X' query to (uri, resolved_kind, display_name), or None
+    when no candidate clears the confidence bar. An unknown kind resolves as
+    "auto"."""
     if kind == "playlist":
         return await _resolve_playlist(sp, query, configured_playlists)
     if kind in ("artist", "album"):
@@ -254,20 +217,10 @@ async def _resolve_playlist(
 ) -> "tuple[str, str, str] | None":
     """Fuzzy-match the user's own playlists (loose threshold, tolerant of
     voice-to-text mishears), then Spotify-owned catalog playlists."""
-    # Defensive query normalization: strip a trailing "playlist" /
-    # "playlists" before fuzzy-matching. The tool docstring tells
-    # the model to set `kind="playlist"` and pass just the playlist
-    # NAME (e.g. user says "play my Covers playlist" → query="Covers"),
-    # but in practice the model sometimes leaves the word "playlist"
-    # in the query string. That breaks fuzz.ratio: e.g. against the
-    # library [Covers, untitled playlist], query="covers playlist"
-    # scores ('untitled playlist', 62) > ('Covers', 57) because the
-    # shared word "playlist" tips the Levenshtein balance toward
-    # OTHER names that happen to contain "playlist". After this
-    # strip, query="covers playlist" → "covers" → ('Covers', 100).
-    # We only strip TRAILING occurrences so playlist names that
-    # actually start with "Playlist" (e.g. "Playlist Best of 2026")
-    # match correctly.
+    # The model sometimes leaves the word "playlist" in the query, which tips
+    # fuzz.ratio toward OTHER names that contain it: "covers playlist" scores
+    # ('untitled playlist', 62) > ('Covers', 57). Only TRAILING occurrences are
+    # stripped, so "Playlist Best of 2026" still matches.
     playlist_q = query.strip()
     lower = playlist_q.lower()
     for suffix in (" playlists", " playlist"):
@@ -275,18 +228,11 @@ async def _resolve_playlist(
             playlist_q = playlist_q[: -len(suffix)].rstrip()
             break
 
-    # User said the word "playlist". First try THEIR pool — the
-    # account's configured-via-web-UI playlists merged with their
-    # Spotify library. Configured wins ties (stable sort).
-    # Fall back to Spotify-owned catalog search (Discover Weekly,
-    # Release Radar, Daily Mix N) — but that endpoint does not
-    # return the real Spotify-owned versions
-    # for newly-issued credentials, so the configured map is the
-    # only reliable path for those. Kept for the rare account that
-    # still has access.
-    # We do NOT fall back to general public playlist search —
-    # 'Jaspany Jams' would otherwise fuzzy-match strangers' 'Jaslene's
-    # Jams', which is exactly what we don't want.
+    # The Spotify-owned search below does not return the real Discover Weekly /
+    # Release Radar / Daily Mix N for newly-issued credentials, so the
+    # configured map is the only reliable path for those. There is deliberately
+    # NO fallback to public playlist search: 'Jaspany Jams' would fuzzy-match a
+    # stranger's 'Jaslene's Jams'.
     ranked = await _user_library_ranked(sp, playlist_q, configured=configured_playlists)
     if ranked:
         logger.info(
@@ -296,9 +242,6 @@ async def _resolve_playlist(
         top = ranked[0]
         if top[2] >= _PLAYLIST_THRESHOLD:
             return top[0], "playlist", top[1]
-        # Best-by-far: take the top match even at low absolute score
-        # if it's well clear of #2. Single-playlist libraries naturally
-        # hit this; so do users with 3-10 distinctively-named playlists.
         runner_up_score = ranked[1][2] if len(ranked) > 1 else 0
         if (
             top[2] >= _PLAYLIST_BEST_BY_FAR_FLOOR
@@ -311,12 +254,6 @@ async def _resolve_playlist(
             )
             return top[0], "playlist", top[1]
 
-    # Library miss: try Spotify-owned playlists. Discover Weekly /
-    # Release Radar / Daily Mix N are owned by 'spotify' and are
-    # personalized to the listener when fetched with a user token.
-    # Use the normalized query here too — searching Spotify's
-    # catalog for "covers playlist" matches differently than
-    # "covers".
     spotify_owned = await _spotify_owned_playlist_match(sp, playlist_q)
     if spotify_owned and spotify_owned[2] >= _PLAYLIST_THRESHOLD:
         logger.info(
@@ -328,7 +265,6 @@ async def _resolve_playlist(
 
 
 async def _resolve_named(sp, query: str, kind: str) -> "tuple[str, str, str] | None":
-    """artist/album: a field-qualified search."""
     top = _top_hit(await _safe_search(sp, _field_query(kind, query), kind), kind)
     if top is None:
         return None
@@ -341,11 +277,8 @@ async def _resolve_track(sp, query: str) -> "tuple[str, str, str] | None":
     if top is None:
         return None
     name = top.get("name") or ""
-    # Relevance gate — mirror the auto-path's WRatio check so a misrouted
-    # query (e.g. a "new song by <artist>" recency request that lands here
-    # instead of spotify_play_latest_by_artist) refuses rather than playing
-    # whatever Spotify's search happened to return. Only gate when we have a
-    # name to score against; a missing name can't be assessed.
+    # Relevance gate: a misrouted query (e.g. a "new song by <artist>" recency
+    # request) must refuse rather than play whatever the search returned.
     if name:
         score = int(fuzz.WRatio(query.lower(), name.lower()))
         if score < _TRACK_PLAY_THRESHOLD:
@@ -370,9 +303,6 @@ def _top_candidate(results, type_: str, q_lower: str) -> "tuple[str, str, str, i
 async def _resolve_auto(
     sp, query: str, configured_playlists: "dict[str, str] | None",
 ) -> "tuple[str, str, str] | None":
-    """Fan out artist + track + album + library scans, score with
-    rapidfuzz, gate on the confidence threshold, tiebreak by preference
-    order."""
     artist_res, track_res, album_res, lib_match = await asyncio.gather(
         _safe_search(sp, _field_query("artist", query), "artist"),
         _safe_search(sp, query, "track"),
@@ -415,11 +345,8 @@ async def _resolve_auto(
 
 
 def no_account_msg(router, setup_url: str) -> str:
-    """Pick the right user-facing message based on why the router is
-    empty. Spoken verbatim by the LLM, so the phrasing is tuned for
-    speech: short, no jargon, names the affected account(s) so a
-    multi-household speaker tells the user *which* account to re-link
-    rather than a generic "your spotify session"."""
+    """The LLM speaks this verbatim, so it is short, has no jargon and names the
+    affected account(s)."""
     reason = router.empty_reason() if router is not None else "no_accounts"
     if reason == "revoked":
         names = router.revoked_account_names() if router is not None else []
@@ -437,13 +364,9 @@ def no_account_msg(router, setup_url: str) -> str:
 def _device_not_linked_error(librespot_name: str) -> dict[str, str]:
     """The answer when the account resolved but has no device to play on.
 
-    The speaker's librespot is running and advertising via mDNS but isn't
-    in this account's Spotify Web API device list. That happens when no
-    one has tapped the speaker in their Spotify app since the last
-    librespot restart — pure-zeroconf devices are invisible to the Web API
-    until they've been claimed at least once. The system prompt instructs
-    the model to read the `error` field verbatim, so the message below IS
-    the user-facing fix instruction."""
+    A pure-zeroconf librespot is invisible to the account's Web API device list
+    until someone has tapped the speaker in their Spotify app since the last
+    librespot restart. The model reads `error` verbatim."""
     return {
         "error": (
             "Spotify Connect on the speaker isn't linked to your "
@@ -454,10 +377,8 @@ def _device_not_linked_error(librespot_name: str) -> dict[str, str]:
 
 
 async def ensure_clients(router) -> bool:
-    """Per-call client availability check. Returns True iff the
-    router has at least one usable client after attempting a
-    lazy rebuild. Cheap when clients are already loaded; rate-
-    limited inside Router.refresh_if_empty for the empty path."""
+    """True iff the router has a usable client, after a lazy rebuild that
+    Router.refresh_if_empty rate-limits."""
     if router is None:
         return False
     if router.clients:
@@ -468,21 +389,13 @@ async def ensure_clients(router) -> bool:
 async def _resolve_for_play(
     router, renderer, librespot_name: str,
 ) -> "tuple[Any, str | None, list[str], str, dict[str, str]] | None":
-    """Pick the active account and decide where to start_playback.
-    Returns (sp, device_id, stop_renderers, account_name,
-    configured_playlists) or None if no account / device combination
-    can be reached. `configured_playlists` is a uri→name map populated
-    via the web UI for that account (typically empty).
+    """Pick the active account and decide where to start_playback: (sp,
+    device_id, stop_renderers, account_name, configured_playlists), or None.
 
-    AirPlay-carrying-Spotify short-circuit: if the title-match already
-    identified the AirPlay sender's account, target that account's
-    currently-playing Spotify Connect device (the sender's phone)
-    directly. start_playback to that device just changes the track
-    riding the existing AirPlay stream — no need to stop anything,
-    and no dependency on whether the on-Pi librespot endpoint is
-    visible to that account. resolve_target's heuristics (which
-    re-derive the AirPlay→Spotify match from the renderer's
-    currentsong) only run for cold-start cases."""
+    When AirPlay carries Spotify and the title matches an account, target that
+    account's current Connect device (the sender's phone): start_playback there
+    only changes the track that rides the existing AirPlay stream, so nothing
+    needs to stop."""
     if not await ensure_clients(router):
         return None
     renderers = await renderer.active_renderers()
@@ -522,30 +435,24 @@ async def _resolve_for_play(
 
 
 async def _start_playback(sp, device_id, uri: str, kind: str, shuffle: bool) -> None:
-    """Start a resolved pick on ``device_id`` the way its kind plays."""
     if kind == "track":
         await asyncio.to_thread(sp.start_playback, device_id=device_id, uris=[uri])
     elif kind == "playlist":
-        # Standard Spotify playback: set shuffle state, then start
-        # the playlist via its context_uri. Spotify Web API has no
-        # sort/order parameter; the playlist plays in its native
-        # stored order (or shuffled, when shuffle=True). "Newest
-        # first" is not an API capability.
+        # The Web API has no sort/order parameter, so "newest first" is not
+        # possible.
         try:
             await asyncio.to_thread(sp.shuffle, state=shuffle, device_id=device_id)
         except Exception as e:  # noqa: BLE001
             logger.warning("could not set shuffle=%s: %s", shuffle, e)
         await asyncio.to_thread(sp.start_playback, device_id=device_id, context_uri=uri)
     else:
-        # artist / album: context_uri-only; Spotify picks reasonable
-        # ordering (top tracks for artist, track 1 for album).
+        # Spotify picks the order (top tracks for artist, track 1 for album).
         await asyncio.to_thread(sp.start_playback, device_id=device_id, context_uri=uri)
 
 
 def _play_confirm(kind: str, name: str, shuffle: bool) -> str:
-    """The `confirm` sentence the model speaks verbatim. It names what the
-    resolver actually picked, which may be spelled or pronounced
-    differently than the user expected (e.g. "Jaspany Jamz" with a Z)."""
+    """Spoken verbatim. Names what the resolver actually picked, which may
+    differ from what the user expected."""
     if kind == "playlist":
         return (
             f"Shuffling your {name} playlist."
@@ -570,12 +477,9 @@ async def _find_artist(sp, artist: str) -> "tuple[str, str] | None":
 async def _artist_releases(sp, artist_id: str, artist_name: str) -> "list[dict] | None":
     """The artist's singles and albums, or None when the first page fails.
 
-    Paged rather than one big call: the API caps `limit` at 10 per page
-    (published max=10; the live endpoint returns HTTP 400 'Invalid limit'
-    above it, and spotipy's own default of 20 is stale), and the sort
-    order is undocumented, so the newest release may not be on the first
-    page. Capped at 100 items (10 pages) so a freak artist with thousands
-    of releases doesn't stall the turn."""
+    The live endpoint returns HTTP 400 'Invalid limit' above 10 per page
+    (spotipy's own default of 20 is stale), and the sort order is undocumented,
+    so the newest release may not be on the first page. Capped at 100 items."""
     releases: list[dict] = []
     try:
         page = await asyncio.to_thread(
@@ -597,9 +501,8 @@ async def _artist_releases(sp, artist_id: str, artist_name: str) -> "list[dict] 
 
 
 def _release_date_key(release: dict) -> str:
-    """Sort key for a release's date. Spotify reports "day" (2026-05-15),
-    "month" (2026-05) or "year" (2026) precision; the shorter forms pad to
-    the START of their period so every key compares as a full date."""
+    """Spotify reports "day" (2026-05-15), "month" (2026-05) or "year" (2026)
+    precision; the shorter forms pad to the START of their period."""
     date_str = release.get("release_date") or "0000-01-01"
     precision = release.get("release_date_precision") or "day"
     if precision == "year":
@@ -743,9 +646,7 @@ def _make_spotify_play_latest_by_artist(router, renderer, librespot_name: str, s
         newest = releases[0]
         uri = newest.get("uri")
         name = newest.get("name") or artist_name
-        # album_type ∈ {"album", "single"} (compilation excluded via
-        # include_groups). Used to phrase the spoken confirmation
-        # naturally — "Playing X, the newest single from Y".
+        # "album" or "single"; include_groups excludes compilations.
         album_type = newest.get("album_type") or "release"
         if not uri:
             return {"error": _NOT_UNDERSTOOD}

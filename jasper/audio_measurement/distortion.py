@@ -6,20 +6,16 @@
 
 The program's sweeps are Novak-synchronized by construction, so the order-``N``
 harmonic image sits exactly ``L·ln(N)`` seconds AHEAD of the linear impulse
-response in every deconvolution. :mod:`jasper.audio_measurement.deconv` owns
-the windowing kernels and :func:`jasper.audio_measurement.analysis.thd_curve`
-the ratio; this module composes them and adds how much pre-guard the
-deconvolution needs so the images exist at all.
-:data:`jasper.audio_measurement.excitation.DECONV_PRE_GUARD_S` (0.25 s)
-is far SMALLER than those advances (the shipped 150-4000 Hz MEASURE woofer
-sweep has ``L = 1.2200 s``: H2 leads by ≈0.85 s, H3 by ≈1.34 s) and
-deconvolution is circular, so analysis re-deconvolves the SAME capture bytes at
-:func:`required_pre_guard_s`. Production windows are untouched.
+response in every deconvolution. The production pre-guard
+(:data:`jasper.audio_measurement.excitation.DECONV_PRE_GUARD_S`, 0.25 s) is far
+SMALLER than those advances (the shipped 150-4000 Hz MEASURE woofer sweep has
+``L = 1.2200 s``: H2 leads by ≈0.85 s, H3 by ≈1.34 s) and deconvolution is
+circular, so analysis re-deconvolves the SAME capture bytes at
+:func:`required_pre_guard_s`.
 
 ``relative_db[order]`` is the harmonic's level MINUS the fundamental's at the
 same EXCITATION frequency, negative for a well-behaved driver. The absolute
-magnitudes are deconvolution units, meaningful only as a difference, and the
-drive level that produced them travels in :class:`DriveLevel`. Microphone
+magnitudes are deconvolution units, meaningful only as a difference. Microphone
 calibration is applied at each curve's own acoustic frequency, so the ratio is
 NOT cal-invariant: it carries an error of ``C(N·f) − C(f)``.
 """
@@ -70,15 +66,14 @@ BAND_EDGE_TRIM_OCTAVES = 0.25
 
 @dataclass(frozen=True, slots=True)
 class DriveLevel:
-    """The level a distortion reading was taken at, in every reference it has.
+    """The level a distortion reading was taken at.
 
     ``stimulus_peak_dbfs`` is the sweep's digital peak on the program channel;
     ``effective_peak_dbfs`` folds the declared downstream gain in. Both are
     dBFS re digital full scale and describe what was PLAYED.
     ``capture_peak_dbfs`` / ``capture_rms_dbfs`` describe what was RECORDED,
     dBFS re the capture device's full scale, over the scheduled sweep window.
-    They are NOT SPL -- this path has no acoustic reference; anything that does
-    belongs in ``notes`` verbatim.
+    They are NOT SPL; an acoustic reference belongs in ``notes``.
     """
 
     stimulus_peak_dbfs: float
@@ -93,14 +88,11 @@ class HarmonicReading:
     """One sweep segment's harmonic-distortion read-out.
 
     ``freqs_hz`` is the EXCITATION-frequency grid masked to ``band_hz``;
-    ``relative_db[order]`` that order's level below the fundamental at the same
-    excitation frequency; ``thd_percent`` the root-sum-square of the requested
-    orders over the fundamental, in percent. ``floor_relative_db[order]`` is the
-    measured noise floor in the SAME units.
+    ``thd_percent`` the root-sum-square of the requested orders over the
+    fundamental. ``floor_relative_db[order]`` is the measured noise floor in the
+    SAME units as ``relative_db[order]``.
 
-    ``pre_guard_s`` is what the deconvolution actually got and
-    ``preceding_silence_s`` how much program silence sat in front of the sweep,
-    so ``clearance_s = preceding_silence_s − required_pre_guard_s`` is negative
+    ``clearance_s = preceding_silence_s − required_pre_guard_s`` is negative
     when the H-``N`` window reaches back into the previous segment's audio: the
     read is still returned but is no longer clean.
     """
@@ -123,12 +115,10 @@ class HarmonicReading:
 
     @property
     def clearance_s(self) -> float:
-        """Program silence in front of the sweep, minus what the images need."""
         return self.preceding_silence_s - self.required_pre_guard_s
 
     @property
     def images_clean(self) -> bool:
-        """True when every harmonic window sits in silence, not in prior audio."""
         return self.clearance_s >= 0.0
 
     def floor_limited(
@@ -144,11 +134,8 @@ class HarmonicReading:
         return floor_limited_mask(self.relative_db[order], self.floor_relative_db[order], margin_db)
 
     def harmonic_db(self, order: int) -> np.ndarray:
-        """Absolute level of order ``order`` -- ``fundamental_db + relative_db``.
-
-        Consult this before believing a peak in ``relative_db``: the ratio also
-        rises wherever the FUNDAMENTAL dips.
-        """
+        """Consult this before believing a peak in ``relative_db``: the ratio
+        also rises wherever the FUNDAMENTAL dips."""
         return np.asarray(self.fundamental_db, dtype=np.float64) + np.asarray(
             self.relative_db[order], dtype=np.float64
         )
@@ -156,12 +143,9 @@ class HarmonicReading:
     def worst(
         self, order: int, *, above_floor: bool = True
     ) -> tuple[float, float]:
-        """``(frequency_hz, relative_db)`` of this order's worst (highest) point.
-
-        With ``above_floor`` (the default) only points clear of the measured
-        floor are eligible; an order that never clears its floor returns
-        ``(nan, nan)``.
-        """
+        """``(frequency_hz, relative_db)`` of this order's worst (highest) point,
+        ``(nan, nan)`` when none is eligible. ``above_floor`` drops the points
+        :meth:`floor_limited` marks."""
         return worst_clear_of_floor(
             self.freqs_hz,
             self.relative_db[order],
@@ -184,12 +168,8 @@ def worst_clear_of_floor(
     relative_db: np.ndarray,
     floor_limited: np.ndarray | None = None,
 ) -> tuple[float, float]:
-    """``(frequency_hz, relative_db)`` of the worst (highest) eligible point.
-
-    The one owner of the eligibility policy every summary shares: a point counts
-    only while it is finite (inside the order's own band) and, when a mask is
-    supplied, not floor-limited. No eligible point returns ``(nan, nan)``.
-    """
+    """``(frequency_hz, relative_db)`` of the worst (highest) finite point that is
+    not floor-limited, else ``(nan, nan)``."""
     values = np.asarray(relative_db, dtype=np.float64)
     eligible = np.isfinite(values)
     if floor_limited is not None:
@@ -210,9 +190,8 @@ def order_band_hz(meta: SweepMeta, order: int) -> tuple[float, float]:
     inversion divides by ``|X(f)|² + ε`` and the sweep puts no energy above
     ``f2``, so the order-``N`` product of excitation ``f`` survives only while
     ``N·f ≤ f2``. A woofer swept 150-4000 Hz yields honest H2 to 2000 Hz and H3
-    to 1333 Hz; a tweeter swept 1600-20000 Hz, H2 to 10 kHz and H3 to 6667 Hz.
-    ``SweepMeta`` already forbids ``f2 ≥ nyquist``, so this bound always binds.
-    The lower edge carries :data:`BAND_EDGE_TRIM_OCTAVES` of trim above ``f1``.
+    to 1333 Hz. The lower edge carries :data:`BAND_EDGE_TRIM_OCTAVES` of trim
+    above ``f1``.
     """
     if type(order) is not int or order < 1:
         raise ValueError("harmonic order must be a positive integer")
@@ -229,11 +208,10 @@ def order_band_hz(meta: SweepMeta, order: int) -> tuple[float, float]:
 def analysis_band_hz(
     meta: SweepMeta, orders: Sequence[int] = DEFAULT_HARMONIC_ORDERS
 ) -> tuple[float, float]:
-    """The band over which EVERY requested order is real -- ``[f1, f2/max]``.
+    """The band over which EVERY requested order is real, ``[f1, f2/max]``.
 
     What a summed figure such as THD needs: a total that silently dropped an
-    order above its own edge would read as a falling distortion curve. Per-order
-    curves reach further and use :func:`order_band_hz` instead.
+    order above its own edge would read as a falling distortion curve.
     """
     return order_band_hz(meta, max(validated_orders(orders)))
 
@@ -241,8 +219,7 @@ def analysis_band_hz(
 def sweep_covers_band(
     meta: SweepMeta, band_hz: tuple[float, float], orders: Sequence[int] = DEFAULT_HARMONIC_ORDERS,
 ) -> bool:
-    """Whether EVERY requested order is real somewhere inside ``band_hz``, which
-    a harmonic reading over ``band_hz`` needs."""
+    """Whether EVERY requested order is real somewhere inside ``band_hz``."""
     lo, hi = _order_edges_hz(meta, max(validated_orders(orders)))
     return max(lo, float(band_hz[0])) < min(hi, float(band_hz[1]))
 
@@ -260,13 +237,9 @@ def _magnitude_on_excitation_axis(
     smoothing_fraction: int,
     n_fft: int,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """One windowed image's calibrated, smoothed magnitude on the excitation axis.
-
-    Calibration is applied at the ACOUSTIC frequency ``order · f``, and only
-    then is the axis divided down to the excitation grid. Smoothing runs on the
-    curve's own linear grid and before the ratio, so both sides of the ratio are
-    smoothed identically.
-    """
+    """Calibration is applied at the ACOUSTIC frequency ``order · f``, and only
+    then is the axis divided down to the excitation grid. Smoothing runs before
+    the ratio, so both sides of the ratio are smoothed identically."""
     excitation_freqs, magnitude_db = deconv.harmonic_magnitude_response(
         harmonic_ir, sample_rate, order, n_fft
     )
@@ -287,17 +260,15 @@ def _phantom_floor_ir(
     meta: SweepMeta,
     order: int,
 ) -> tuple[np.ndarray, float]:
-    """A window where no harmonic image can be -- the read's own noise floor.
+    """A window where no harmonic image can be: the read's own noise floor.
 
-    Returns ``(windowed_ir, length_ratio)``. The window is centred at
-    ``L·ln(order − ½)``, strictly between image ``order−1`` and image ``order``
-    per :func:`~.deconv.phantom_window_s`, and widened until it just clears BOTH of
-    their windows (times :data:`~.deconv.PHANTOM_WINDOW_SAFETY`). It is necessarily
-    NARROWER than the image window it describes, so ``length_ratio`` is
+    Returns ``(windowed_ir, length_ratio)``. The window of
+    :func:`~.deconv.phantom_window_s` is necessarily NARROWER than the image
+    window it describes, so ``length_ratio`` is
     ``image_half_width / phantom_half_width`` and the caller adds
     ``10·log10(length_ratio)`` to bring the floor onto the image's scale. That
-    correction assumes a spectrally flat floor, so the result is an estimate
-    rather than a bound and is never used to modify a harmonic value.
+    correction assumes a spectrally flat floor, so the result is an estimate,
+    not a bound, and never modifies a harmonic value.
     """
     if not 0 <= direct_peak_idx < len(full_ir):
         raise ValueError("direct peak is outside the impulse response")
@@ -334,19 +305,16 @@ def harmonic_reading_from_ir(
 ) -> HarmonicReading:
     """Read H-``orders`` out of one already-deconvolved impulse response.
 
-    Pure: no I/O, no device, no schedule lookup. ``full_ir`` must come from a
-    deconvolution whose pre-guard was at least :func:`required_pre_guard_s`.
-    ``band_hz`` defaults to :func:`order_band_hz` of the LOWEST requested order
-    (178-2000 Hz for the shipped woofer sweep at orders ``(2, 3)``) and a
-    supplied band is intersected with that; each higher order is then NaN-masked
-    to its own shorter edge, and THD to :func:`analysis_band_hz`.
-    ``pre_guard_s`` / ``preceding_silence_s`` are recorded, not used.
+    ``full_ir`` must come from a deconvolution whose pre-guard was at least
+    :func:`required_pre_guard_s`. ``band_hz`` defaults to :func:`order_band_hz`
+    of the LOWEST requested order (178-2000 Hz for the shipped woofer sweep at
+    orders ``(2, 3)``) and a supplied band is intersected with that; each higher
+    order is then NaN-masked to its own shorter edge, and THD to
+    :func:`analysis_band_hz`. ``pre_guard_s`` / ``preceding_silence_s`` are
+    recorded, not used.
     """
     orders = validated_orders(orders)
 
-    # The reported GRID reaches as far as the LOWEST order does, while each
-    # order is masked to its own edge below and the summed THD to the
-    # all-orders band. One grid, three honest extents.
     derived_lo, derived_hi = order_band_hz(meta, min(orders))
     if band_hz is not None:
         derived_lo = max(derived_lo, float(band_hz[0]))
@@ -407,15 +375,12 @@ def harmonic_reading_from_ir(
             f"band {band[0]:g}-{band[1]:g} Hz contains no FFT bins; "
             f"raise n_fft or widen the band"
         )
-    # Every order's own axis spans [0, nyquist/order] and `band` is capped at
-    # nyquist/max(orders), so this interpolation never extrapolates in-band.
+    # Order N's own axis spans [0, nyquist/N], past its edge f2/N, so this interpolation
+    # never extrapolates where the value is kept.
     def _on_grid(order: int, source: tuple[np.ndarray, np.ndarray]) -> np.ndarray:
-        """One order's curve on the reported grid, NaN past its own edge.
-
-        NaN rather than a clipped band because the grid is shared: a reader
-        indexing by frequency must get "not measurable here" instead of a value
-        borrowed from the regularization floor.
-        """
+        """NaN past the order's own edge: a reader indexing by frequency must get
+        "not measurable here" instead of a value borrowed from the
+        regularization floor."""
         values = np.interp(freqs, source[0], source[1]) - fundamental_db
         return np.where(freqs <= order_band_hz(meta, order)[1], values, np.nan)
 
@@ -425,8 +390,7 @@ def harmonic_reading_from_ir(
     floor_relative_db = {
         order: _on_grid(order, source) for order, source in floors.items()
     }
-    # THD needs every order present, so it is computed on the all-orders band
-    # and placed back on the shared grid, never extended past it.
+    # THD needs every order present, so it covers the all-orders band only.
     thd_percent = np.full(freqs.shape, np.nan, dtype=np.float64)
     if all_orders_hi > band[0]:
         thd_freqs, ratio = thd_curve(
@@ -459,12 +423,8 @@ def capture_drive_level(
     *,
     notes: Mapping[str, object] | None = None,
 ) -> DriveLevel:
-    """Level metadata for one sweep, played-side and recorded-side.
-
-    The recorded side is measured over the SCHEDULED sweep window, the same
-    anchor the deconvolution uses. A window that falls outside the capture
-    yields ``-inf`` rather than raising.
-    """
+    """The recorded side is measured over the SCHEDULED sweep window, the anchor
+    the deconvolution uses. A window outside the capture yields ``-inf``."""
     lo = max(0, int(anchor))
     hi = min(int(capture.size), max(lo, int(anchor) + int(segment.n_samples)))
     window = np.asarray(capture[lo:hi], dtype=np.float64)
@@ -504,8 +464,7 @@ def read_segment_distortion(
     ``anchor`` is the capture-domain sample where the segment's stimulus was
     scheduled (``global_offset + segment.start_sample``). ``epsilon`` is the
     measured clock drift, divided out of the reference before inversion so a
-    drifted capture does not smear the images. The ONLY function here that
-    windows a capture; production behaviour is untouched.
+    drifted capture does not smear the images.
     """
     from .program_analysis import deconvolve_window
 
@@ -522,11 +481,9 @@ def read_segment_distortion(
         pre_guard_s=needed,
         tail_s=tail_s,
     )
-    # Compared in SAMPLES against the window's own rounding of the same request,
-    # not in seconds: `deconvolve_window` takes `int(round(...))`, so a
-    # seconds-domain comparison fails by one sample's worth of float on a window
-    # that clamped nothing. Only the head clamp makes these differ, and that is
-    # exactly the condition worth refusing -- the images then wrapped.
+    # Compared in SAMPLES, with `deconvolve_window`'s own `int(round(...))`: in seconds the
+    # comparison fails by one sample's worth of float on a window that clamped nothing.
+    # Only the head clamp makes these differ, and the images then wrapped.
     requested_samples = int(round(needed * sample_rate))
     if pre_effective < requested_samples:
         raise deconv.HarmonicWindowOutOfRange(
@@ -536,8 +493,7 @@ def read_segment_distortion(
             f"starts too close to this sweep."
         )
     pre_guard_got_s = pre_effective / float(sample_rate)
-    # The direct arrival, located as `deconv.direct_arrival_window` locates it.
-    # Searching the whole IR keeps the acoustic delay out of the caller's hands.
+    # The direct arrival, as `deconv.direct_arrival_window` locates it.
     direct_peak_idx = int(np.argmax(np.abs(full_ir)))
     return harmonic_reading_from_ir(
         full_ir,

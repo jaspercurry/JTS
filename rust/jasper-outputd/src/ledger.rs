@@ -2,11 +2,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! Assistant/cue playout ledger.
-//!
-//! The ledger records what Python asked to play and what the output
-//! clock actually wrote/drained. Provider-specific truncation can stay
-//! in Python as long as it receives the core datum here:
+//! Assistant/cue playout ledger: what Python asked to play and what the output clock
+//! wrote and drained. Provider-specific truncation stays in Python, which needs only
 //! `audio_played_ms`.
 
 use crate::types::SegmentKind;
@@ -44,11 +41,7 @@ pub struct PlayoutSegment {
     pub flush_monotonic_ns: Option<u64>,
 }
 
-/// Immutable snapshot emitted when a segment is flushed.
-///
-/// The newtype preserves the event/segment distinction without duplicating the
-/// segment's complete field schema. Field access transparently dereferences to
-/// the captured [`PlayoutSegment`].
+/// Snapshot emitted when a segment is flushed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlayoutEvent(PlayoutSegment);
 
@@ -112,10 +105,6 @@ impl PlayoutLedger {
         segment.queued_frames = segment.queued_frames.saturating_add(frames);
     }
 
-    pub fn mark_written_frames(&mut self, id: SegmentId, frames: u64) {
-        self.mark_written_frames_at(id, frames, 0);
-    }
-
     pub fn mark_written_frames_at(&mut self, id: SegmentId, frames: u64, output_start_frame: u64) {
         let segment = self.segment_mut(id);
         if frames == 0 {
@@ -131,15 +120,6 @@ impl PlayoutLedger {
         if segment.written_frames > 0 && segment.status == SegmentStatus::Queued {
             segment.status = SegmentStatus::Playing;
         }
-    }
-
-    pub fn mark_drained_frames(&mut self, id: SegmentId, frames: u64) {
-        let sample_rate = self.sample_rate;
-        let segment = self.segment_mut(id);
-        let capped = frames.min(segment.written_frames);
-        segment.estimated_drained_frames = segment.estimated_drained_frames.max(capped);
-        segment.audio_played_ms = frames_to_ms(segment.estimated_drained_frames, sample_rate);
-        maybe_mark_drained(segment);
     }
 
     pub fn mark_drained_through(&mut self, output_frame: u64) {
@@ -222,9 +202,8 @@ impl PlayoutLedger {
             .expect("unknown playout segment id")
     }
 
-    /// Whether `id`'s segment has received SEGMENT_END (or was flushed).
-    /// Returns false for an unknown id (e.g. pruned), so a late completion for
-    /// a long-gone segment is simply dropped rather than panicking.
+    /// Whether `id`'s segment has received SEGMENT_END (or was flushed). False for an
+    /// unknown (pruned) id, so a late completion does not panic.
     pub fn is_ended(&self, id: SegmentId) -> bool {
         self.segments
             .iter()
@@ -275,8 +254,8 @@ mod tests {
         let id = ledger.start_segment(Some("item-1".to_string()), SegmentKind::Assistant, 0.8, 100);
 
         ledger.queue_frames(id, 96_000);
-        ledger.mark_written_frames(id, 48_000);
-        ledger.mark_drained_frames(id, 24_000);
+        ledger.mark_written_frames_at(id, 48_000, 0);
+        ledger.mark_drained_through(24_000);
 
         let segment = ledger.segment(id);
         assert_eq!(segment.status, SegmentStatus::Playing);
@@ -291,8 +270,8 @@ mod tests {
         let id = ledger.start_segment(None, SegmentKind::Cue, 1.0, 100);
 
         ledger.queue_frames(id, 96_000);
-        ledger.mark_written_frames(id, 24_000);
-        ledger.mark_drained_frames(id, 96_000);
+        ledger.mark_written_frames_at(id, 24_000, 0);
+        ledger.mark_drained_through(96_000);
 
         let segment = ledger.segment(id);
         assert_eq!(segment.estimated_drained_frames, 24_000);
@@ -329,8 +308,8 @@ mod tests {
         let id = ledger.start_segment(Some("item-1".to_string()), SegmentKind::Assistant, 0.7, 100);
 
         ledger.queue_frames(id, 96_000);
-        ledger.mark_written_frames(id, 48_000);
-        ledger.mark_drained_frames(id, 48_000);
+        ledger.mark_written_frames_at(id, 48_000, 0);
+        ledger.mark_drained_through(48_000);
 
         let events = ledger.flush_open_segments(200);
 
@@ -347,8 +326,8 @@ mod tests {
         let mut ledger = PlayoutLedger::new(48_000);
         let old_drained = ledger.start_segment(None, SegmentKind::Assistant, -6.0, 1);
         ledger.queue_frames(old_drained, 48);
-        ledger.mark_written_frames(old_drained, 48);
-        ledger.mark_drained_frames(old_drained, 48);
+        ledger.mark_written_frames_at(old_drained, 48, 0);
+        ledger.mark_drained_through(48);
         ledger.end_segment(old_drained, 2);
 
         let old_flushed = ledger.start_segment(None, SegmentKind::Assistant, -6.0, 2);
@@ -360,14 +339,14 @@ mod tests {
 
         let recent_a = ledger.start_segment(None, SegmentKind::Assistant, -6.0, 5);
         ledger.queue_frames(recent_a, 48);
-        ledger.mark_written_frames(recent_a, 48);
-        ledger.mark_drained_frames(recent_a, 48);
+        ledger.mark_written_frames_at(recent_a, 48, 0);
+        ledger.mark_drained_through(48);
         ledger.end_segment(recent_a, 6);
 
         let recent_b = ledger.start_segment(None, SegmentKind::Assistant, -6.0, 6);
         ledger.queue_frames(recent_b, 48);
-        ledger.mark_written_frames(recent_b, 48);
-        ledger.mark_drained_frames(recent_b, 48);
+        ledger.mark_written_frames_at(recent_b, 48, 0);
+        ledger.mark_drained_through(48);
         ledger.end_segment(recent_b, 7);
 
         ledger.prune_terminal_segments(2);

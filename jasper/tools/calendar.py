@@ -8,7 +8,6 @@ Errors return ``{ok: false, error}`` dicts so the model speaks the reason.
 """
 from __future__ import annotations
 
-import asyncio
 from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -20,29 +19,23 @@ if TYPE_CHECKING:
     from jasper.tools.google_creds import GoogleClients
 
 
-# Cap on items per response. Voice output is slow (~3 words/second) and
-# the model condenses anyway; sending more events just costs latency
-# and tokens. 20 covers a packed work day with margin.
+_EVENTS_URL = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
+
+# More events just cost latency and tokens; 20 covers a packed work day.
 _MAX_EVENTS = 20
 
 
 def _format_clock_time(dt: datetime) -> str:
-    """Render a datetime in 12-hour wall-clock form ('9:30 AM') in the
-    Pi's local timezone. The model speaks this verbatim, so we want
-    the natural-language form Siri/Alexa use, not ISO."""
+    """12-hour wall-clock form ('9:30 AM') in the Pi's local timezone, which the
+    model speaks verbatim."""
     local = dt.astimezone()
-    # %-I is GNU strftime for "no leading zero on hour"; safe on Linux,
-    # which is the only target. macOS dev would need %#I.
+    # %-I is GNU strftime for "no leading zero on hour".
     return local.strftime("%-I:%M %p").lstrip("0")
 
 
 def _parse_event_dt(start_or_end: dict) -> tuple[datetime | None, bool]:
-    """Pull a datetime out of a Google Calendar event start/end block.
-
-    Returns (datetime, all_day). For all-day events Google sends
-    ``{"date": "2026-05-09"}`` and we parse it as midnight in the
-    Pi's local timezone — the model will use the all_day flag to
-    word the response correctly ("Picnic — all day Saturday")."""
+    """(datetime, all_day) from a Google Calendar start/end block. An all-day
+    event arrives as ``{"date": "2026-05-09"}`` and becomes local midnight."""
     raw = start_or_end or {}
     iso_dt = raw.get("dateTime")
     if iso_dt:
@@ -61,14 +54,11 @@ def _parse_event_dt(start_or_end: dict) -> tuple[datetime | None, bool]:
 
 
 def _serialise_event(item: dict) -> dict:
-    """Tool-response shape for one event. Includes both raw ISO and
-    pre-formatted clock times so the model doesn't need to parse
+    """Raw ISO plus pre-formatted clock times, so the model doesn't parse
     timezones."""
     start_dt, start_all_day = _parse_event_dt(item.get("start") or {})
     end_dt, _end_all_day = _parse_event_dt(item.get("end") or {})
-    # summary + location are attacker-controllable third-party text (the
-    # organiser of an invite someone else sent you), so fence them — same
-    # baseline as gmail. Times / flags are computed by us and stay raw.
+    # The organiser of an invite controls summary + location, so fence them.
     out: dict[str, Any] = {
         "summary": fence_untrusted((item.get("summary") or "").strip(), source="calendar")
         or "(no title)",
@@ -84,38 +74,34 @@ def _serialise_event(item: dict) -> dict:
     location = (item.get("location") or "").strip()
     if location:
         out["location"] = fence_untrusted(location, source="calendar")
-    # Google sends conferenceData when the event is a Hangouts/Meet
-    # call. Surface a hint so the model can mention "video call" when
-    # relevant without having to introspect the full block.
+    # Google sends conferenceData when the event is a Meet call.
     if item.get("conferenceData"):
         out["video_call"] = True
     return out
 
 
-def _list_events_sync(service, *, time_min: datetime, time_max: datetime) -> list[dict]:
-    """Blocking call into the discovery client. Run in a thread via
-    asyncio.to_thread so the voice loop's event loop isn't blocked."""
-    resp = service.events().list(
-        calendarId="primary",
-        timeMin=time_min.isoformat(),
-        timeMax=time_max.isoformat(),
-        singleEvents=True,
-        orderBy="startTime",
-        maxResults=_MAX_EVENTS,
-    ).execute()
-    return list(resp.get("items") or [])
-
-
-async def _calendar_events(service, account: str, start: datetime, end: datetime, scope: str, monitor) -> dict:
+async def _calendar_events(
+    clients: "GoogleClients", setup_url: str, account: str,
+    start: datetime, end: datetime, scope: str, monitor,
+) -> dict:
     try:
-        items = await asyncio.to_thread(
-            _list_events_sync, service, time_min=start, time_max=end,
-        )
+        async with clients.session(account) as get:
+            if get is None:
+                return no_credentials_error(account, setup_url)
+            reply = await get(
+                _EVENTS_URL,
+                timeMin=start.isoformat(),
+                timeMax=end.isoformat(),
+                singleEvents=True,
+                orderBy="startTime",
+                maxResults=_MAX_EVENTS,
+            )
+        items = reply.get("items") or []
     except Exception as e:  # noqa: BLE001
         return api_error("calendar", account, e)
     events = [_serialise_event(it) for it in items]
     if events and monitor is not None:
-        # Arm home_assistant's consequential-action confirmation window because calendar summary and location are untrusted third-party text.
+        # Arm home_assistant's consequential-action confirmation window.
         monitor.mark()
     return {"ok": True, "account": account, "scope": scope, "count": len(events), "events": events}
 
@@ -153,19 +139,14 @@ def _make_calendar_today_summary(clients: "GoogleClients", setup_url: str, monit
         canonical = clients.resolve_account(account)
         if canonical is None:
             return no_account_error(clients, account, setup_url)
-        service = await asyncio.to_thread(clients.build_calendar, canonical)
-        if service is None:
-            return no_credentials_error(canonical, setup_url)
         now = datetime.now().astimezone()
-        # End-of-day in local time so events that started yesterday
-        # but extend into today still surface (Google's timeMin filter
-        # is on event END, not START — events crossing the boundary
-        # will be returned).
+        # Google's timeMin filter is on event END, not START, so events that
+        # started yesterday but extend into today still surface.
         end_of_day = datetime.combine(
             now.date(), time(23, 59, 59), tzinfo=now.tzinfo,
         )
         return await _calendar_events(
-            service, canonical, now, end_of_day, "today", monitor,
+            clients, setup_url, canonical, now, end_of_day, "today", monitor,
         )
 
     return calendar_today_summary
@@ -206,17 +187,12 @@ def _make_calendar_upcoming(clients: "GoogleClients", setup_url: str, monitor):
             return {"ok": False, "error": "hours must be a whole number."}
         if window_hours <= 0:
             return {"ok": False, "error": "hours must be positive."}
-        # Cap the window so a runaway hours=10000 doesn't make a
-        # multi-megabyte response (Google enforces 250-event maxResults
-        # but we cap earlier for predictable latency).
+        # A runaway hours=10000 must not make a multi-megabyte response.
         window_hours = min(window_hours, 24 * 30)
-        service = await asyncio.to_thread(clients.build_calendar, canonical)
-        if service is None:
-            return no_credentials_error(canonical, setup_url)
         now = datetime.now().astimezone()
         cutoff = now + timedelta(hours=window_hours)
         return await _calendar_events(
-            service, canonical, now, cutoff, f"next_{window_hours}h", monitor,
+            clients, setup_url, canonical, now, cutoff, f"next_{window_hours}h", monitor,
         )
 
     return calendar_upcoming

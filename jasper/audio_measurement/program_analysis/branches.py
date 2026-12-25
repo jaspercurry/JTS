@@ -44,7 +44,6 @@ def analyze_branches(program, capture, sample_rate, global_offset, locations, ca
             "scheduled_start_sample": seg.start_sample, "pre_guard_samples": pre,
             "clock_shift_samples": shift, "gate": response.gating,
             "band_hz": list(band) if band is not None else None,
-            "impulse": ir[:pre + round(.1 * sample_rate)].tolist(),
         })
     pilots, linearity, channel_map, pilot_snr = _pilot_verdicts(
         program, capture, sample_rate, locations, global_offset=global_offset,

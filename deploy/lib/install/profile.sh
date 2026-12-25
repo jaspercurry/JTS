@@ -49,16 +49,10 @@ detect_default_install_profile() {
     esac
 }
 
-# See docs/adr/0315-hardware-tier-and-direct-updates.md.
+# See ADR-0315.
 detect_hardware_tier() {
-    local meminfo="${JASPER_HW_MEMINFO_FILE:-/proc/meminfo}"
     local mem_kb
-    mem_kb="$(awk '/^MemTotal:/ { print $2; exit }' "${meminfo}" 2>/dev/null || true)"
-    case "${mem_kb}" in
-        ""|*[!0-9]*) mem_kb=0 ;;
-    esac
-    # Declare then assign (not `local x="$(...)"`) so ShellCheck SC2155
-    # doesn't fire and a subshell failure can't be masked.
+    mem_kb="$(host_memtotal_kb)"
     local cpus
     cpus="${JASPER_HW_NPROC:-$(nproc 2>/dev/null || echo 1)}"
     case "${cpus}" in
@@ -68,14 +62,10 @@ detect_hardware_tier() {
     arch="${JASPER_HW_ARCH:-$(uname -m 2>/dev/null || echo unknown)}"
     [[ -n "${arch}" ]] || arch="unknown"
 
-    # The low boundary REUSES build-sandbox.sh's threshold (one source of
-    # truth) so the label can't drift from the build knob it describes —
-    # below it, the Rust low-memory build profile is already active.
-    local low_kb="${RUST_LOW_MEMORY_BUILD_THRESHOLD_KB}"
     local tier
     if (( mem_kb == 0 )); then
         tier="unknown"
-    elif (( mem_kb < low_kb )); then
+    elif (( mem_kb < LOW_MEMORY_HOST_KB )); then
         tier="low"
     elif (( mem_kb < 2097152 )); then
         tier="constrained"
@@ -85,11 +75,8 @@ detect_hardware_tier() {
     printf 'ram_mb=%d cpus=%s arch=%s tier=%s\n' "$(( mem_kb / 1024 ))" "${cpus}" "${arch}" "${tier}"
 }
 
-# True when the detected/injected arch is a 64-bit ARM target JTS ships
-# prebuilt binaries for (CamillaDSP aarch64, librespot arm64 .deb).
-# 32-bit Pi OS (armv7l/armhf) — an easy Imager
-# mis-pick on a Zero 2 W, which is arm64-capable but often imaged 32-bit
-# — has no prebuilt path and fails deep in a fetch today.
+# CamillaDSP and librespot are prebuilt for 64-bit ARM only. A 32-bit Pi OS on a
+# Zero 2 W is an easy mistake in Raspberry Pi Imager.
 _hardware_tier_arch_supported() {
     local arch
     arch="${JASPER_HW_ARCH:-$(uname -m 2>/dev/null || echo unknown)}"
@@ -99,11 +86,8 @@ _hardware_tier_arch_supported() {
     esac
 }
 
-# Real-install preflight: log the detected tier (so the deploy transcript
-# names it — closes the "failure wasn't self-evident" gap when a later
-# build OOMs) and fail fast on an unsupported architecture before any
-# mutation. A read-only preflight, like require_root; runs after the
-# --dry-run early return so it never trips on x86 CI dry-runs.
+# Name the hardware in the transcript, and stop before any change on a host that
+# has no prebuilt binaries. Not for --dry-run, which CI runs on x86.
 hardware_tier_preflight() {
     local tier_line
     tier_line="$(detect_hardware_tier)"
@@ -132,8 +116,7 @@ EOF
     return 2
 }
 
-# Test helpers pass an alternate marker path directly; production calls use the
-# canonical marker. Shellcheck only sees the production path.
+# Only tests pass the marker path.
 # shellcheck disable=SC2120
 resolve_install_profile() {
     local marker="${1:-${INSTALL_PROFILE_MARKER}}"
@@ -160,10 +143,7 @@ persist_install_profile() {
     local profile="$1"
     local marker="${2:-${INSTALL_PROFILE_MARKER}}"
     profile="$(normalize_install_profile "${profile}")" || return $?
-    # `install -d -m` re-chmods an EXISTING dir — the marker's parent is
-    # STATE_DIR itself on the default marker path, so this briefly narrowed
-    # an already-widened 0770 STATE_DIR to 0750 on every deploy, the same
-    # trap ensure_state_dir closed (#3879). Only create, never re-chmod.
+    # The parent is STATE_DIR (mode 0770): create it, but never re-chmod it (#3879).
     local marker_dir
     marker_dir="$(dirname "${marker}")"
     [[ -d "${marker_dir}" ]] || install -d -m 0750 "${marker_dir}"

@@ -6,12 +6,11 @@
 jasper-control.
 
 The hot loop stays cheap (fan-in STATUS is a short-timeout local read; journal
-and DBus probes run less often), history is in memory only, and every failure
-is soft: observability must never break ``/system/snapshot`` or audio.
+scans run less often), history is in memory only, and every failure is soft:
+observability must never break ``/system/snapshot`` or audio.
 """
 from __future__ import annotations
 
-import asyncio
 import copy
 import logging
 import math
@@ -36,8 +35,6 @@ from jasper.control.camilla_health import CamillaHealth
 from jasper.control.fanin_view import FaninView
 from jasper.platform.json_fields import as_float
 from jasper.platform.service_units import SHAIRPORT_SYNC_SERVICE, JournalctlUnavailable, run_journalctl_json
-from jasper.platform.status_socket import work_loop_progress
-from jasper.local_sources.source_state import airplay_playing
 
 logger = logging.getLogger(__name__)
 
@@ -47,13 +44,12 @@ JOURNAL_INTERVAL_SEC = 30.0
 # AirPlay session in sight. Once no session has been active for
 # JOURNAL_IDLE_THRESHOLD_SEC, SHAIRPORT's scan widens to
 # JOURNAL_IDLE_INTERVAL_SEC; the connect-grace re-arm on the next
-# idle->active transition (_tick) puts the 30 s cadence right back for the
+# idle->active transition puts the 30 s cadence right back for the
 # session that follows. CAMILLA's scan is unaffected — CamillaDSP sits on
 # every source's audio path, not only AirPlay's, so it always runs at
 # JOURNAL_INTERVAL_SEC.
 JOURNAL_IDLE_THRESHOLD_SEC = 5 * 60.0
 JOURNAL_IDLE_INTERVAL_SEC = 120.0
-MPRIS_INTERVAL_SEC = 30.0
 BUCKET_SECONDS = 10.0
 HISTORY_SECONDS = 30 * 60.0
 EVENT_RING_SIZE = 20
@@ -61,10 +57,10 @@ EVENT_RING_SIZE = 20
 # Boot warmup: suppress transient audio-path event RECORDING for the
 # first DEFAULT_WARMUP_SEC after the sampler starts (~ jasper-control
 # start ~ boot). A reboot's AirPlay-resync settling would
-# otherwise flip the dashboard straight to "issue: recent audio-path
-# recovery event". Mirrors the cold_start gate in system_supervisor
-# (120 s) / shairport_supervisor (60 s). Sustained/real problems still
-# surface after the window (doctor + persistent counters unaffected).
+# otherwise show as incidents. Mirrors the cold_start gate in
+# system_supervisor (120 s) / shairport_supervisor (60 s).
+# Sustained/real problems still surface after the window (doctor +
+# persistent counters unaffected).
 DEFAULT_WARMUP_SEC = 120.0
 # Per-session grace armed when AirPlay transitions idle->active: the
 # PTP-anchor settle at session establish emits expected sync-correction
@@ -74,10 +70,6 @@ DEFAULT_CONNECT_GRACE_SEC = 45.0
 
 SUBPROCESS_TIMEOUT_SEC = 2.0
 MAINTENANCE_SUPPRESS_UNTIL_PATH = "/run/jasper-airplay-health-suppress-until"
-
-# Fan-in's 4096-frame input buffer is load-bearing for AirPlay burst
-# absorption.
-MIN_AIRPLAY_INPUT_BUFFER_FRAMES = 4096
 
 # The link baseline is the median rx_bytes_per_sec of the last
 # LINK_BASELINE_SAMPLES ticks where AirPlay was selected and its lane was
@@ -262,8 +254,7 @@ def _read_link_counters() -> dict[str, Any]:
 class AirPlayHealthSampler:
     """Collector for recent AirPlay health.
 
-    Tests inject probe functions and call _tick() directly. Production
-    drives it via sample_once(), composed into AudioHealthSampler's loop.
+    Composed into AudioHealthSampler's loop, which calls sample_once().
     """
 
     def __init__(
@@ -272,14 +263,12 @@ class AirPlayHealthSampler:
         journal_interval_sec: float = JOURNAL_INTERVAL_SEC,
         journal_idle_threshold_sec: float = JOURNAL_IDLE_THRESHOLD_SEC,
         journal_idle_interval_sec: float = JOURNAL_IDLE_INTERVAL_SEC,
-        mpris_interval_sec: float = MPRIS_INTERVAL_SEC,
         bucket_seconds: float = BUCKET_SECONDS,
         history_seconds: float = HISTORY_SECONDS,
         journal_reader: (
             Callable[[tuple[str, ...], float, float], list[tuple[str, str]]]
             | None
         ) = None,
-        mpris_probe: Callable[[], dict[str, Any] | None] | None = None,
         link_probe: Callable[[], dict[str, Any]] | None = None,
         camilla_host: str = "127.0.0.1",
         camilla_port: int = DEFAULT_CAMILLA_PORT,
@@ -293,11 +282,9 @@ class AirPlayHealthSampler:
         self._journal_interval = journal_interval_sec
         self._journal_idle_threshold = journal_idle_threshold_sec
         self._journal_idle_interval = journal_idle_interval_sec
-        self._mpris_interval = mpris_interval_sec
         self._bucket_seconds = bucket_seconds
         self._history_points = max(1, int(math.ceil(history_seconds / bucket_seconds)))
         self._journal_reader = journal_reader or self._read_journal_lines
-        self._mpris_probe = mpris_probe or self._read_airplay_mpris
         self._link_probe = link_probe or _read_link_counters
         self._maintenance_suppress_path = maintenance_suppress_path
         self._time = time_fn
@@ -306,6 +293,7 @@ class AirPlayHealthSampler:
         self._connect_grace_sec = connect_grace_sec
         self._started_at = time_fn()
         self._connect_grace_until: float | None = None
+        self._playing: bool | None = None
         self._airplay_active = False
         # Idle-widen clock for the journal scan (R21, #4416): starts at
         # construction so a box that never sees a session widens too.
@@ -320,55 +308,46 @@ class AirPlayHealthSampler:
         self._lock = threading.Lock()
         self._buckets: deque[dict[str, Any]] = deque(maxlen=self._history_points)
         self._events: deque[dict[str, Any]] = deque(maxlen=EVENT_RING_SIZE)
-        self._current_mpris: dict[str, Any] | None = None
         self._current_link: dict[str, Any] | None = None
         self._last_sample_at: float | None = None
         self._last_shairport_scan_at = 0.0
         self._shairport_journal_since = self._time()
-        self._last_mpris_sample_at = 0.0
         self._last_link_counts: dict[str, Any] | None = None
         # Reset when the selected source leaves AirPlay.
         self._link_baseline: deque[float] = deque(maxlen=LINK_BASELINE_SAMPLES)
-        self._maintenance_suppressed = False
-        self._maintenance_suppressed_until: float | None = None
-
-    def sample_once(self) -> None:
-        """The speaker-wide audio-health sampler composes this AirPlay-specific
-        collector and calls it from the one existing monitoring loop.
-        """
-        self._tick()
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
             fanin = self._fanin.current  # read once: FaninView publishes outside self._lock
-            summary_5m = self._summary_locked(5 * 60.0)
-            summary_30m = self._summary_locked(30 * 60.0)
-            status, reason = self._status_locked(fanin, summary_5m, summary_30m)
             return {
                 "last_sample_at": self._last_sample_at,
-                "maintenance_suppressed": self._maintenance_suppressed,
-                "maintenance_suppressed_until": self._maintenance_suppressed_until,
                 "warmup_active": self._warmup_active,
-                "connect_grace_until": self._connect_grace_until,
                 "suppressed_reason": self._suppressed_reason,
-                "status": status,
-                "reason": reason,
                 "current": {
                     "fanin": copy.deepcopy(fanin),
-                    "mpris": copy.deepcopy(self._current_mpris),
+                    "playing": self._playing,
                     "camilla": copy.deepcopy(self._camilla.current),
                     "link": copy.deepcopy(self._current_link),
                 },
-                "summary_5m": summary_5m,
-                "summary_30m": summary_30m,
+                "summary_5m": self._summary_locked(5 * 60.0),
+                "summary_30m": self._summary_locked(30 * 60.0),
                 "events": [dict(event) for event in self._events],
             }
 
-    def _tick(self) -> None:
+    def sample_once(self, playing: bool | None) -> None:
+        """One sample. ``playing`` is mux's AirPlay activity, never the fan-in
+        frame rate: that lane runs at 48 kHz of silence with no sender.
+        ``None`` (mux did not answer) is no session edge."""
         now = self._time()
         suppress_until = self._read_maintenance_suppress_until(now)
         within_warmup = (now - self._started_at) < self._warmup_sec
         suppress_base = suppress_until is not None or within_warmup
+        if playing is not None:
+            if playing and not self._airplay_active:
+                self._connect_grace_until = now + self._connect_grace_sec
+            self._airplay_active = playing
+        if self._airplay_active:
+            self._last_airplay_active_at = now
         in_connect_grace = (
             self._connect_grace_until is not None
             and now < self._connect_grace_until
@@ -380,24 +359,8 @@ class AirPlayHealthSampler:
             suppress_events=(suppress_base or in_connect_grace),
         )
         self._sample_link(now)
-
-        if now - self._last_mpris_sample_at >= self._mpris_interval:
-            self._sample_mpris(now)
         self._camilla.sample(now)
 
-        # PTP-anchor settle emits expected shairport sync-correction /
-        # out-of-sequence bursts. Arm after MPRIS sampling so the grace
-        # covers this tick's shairport journal scan.
-        active = self._airplay_active_now()
-        if active and not self._airplay_active:
-            self._connect_grace_until = now + self._connect_grace_sec
-        if active:
-            self._last_airplay_active_at = now
-        self._airplay_active = active
-        in_connect_grace = (
-            self._connect_grace_until is not None
-            and now < self._connect_grace_until
-        )
         # R21 (#4416): no AirPlay session in sight for a while widens
         # SHAIRPORT's scan cadence — the next idle->active transition
         # re-arms the connect grace above, which covers the 30 s cadence
@@ -436,43 +399,9 @@ class AirPlayHealthSampler:
 
         with self._lock:
             self._last_sample_at = now
-            # Keep maintenance_suppressed meaning the maintenance FILE
-            # only (existing consumer semantics); warmup/connect surface
-            # via suppressed_reason / warmup_active below.
-            self._maintenance_suppressed = suppress_until is not None
-            self._maintenance_suppressed_until = suppress_until
+            self._playing = playing
             self._warmup_active = within_warmup
             self._suppressed_reason = reason
-
-    def airplay_streaming(self) -> bool | None:
-        """Authoritative "is a sender streaming?" — shairport's MPRIS
-        PlaybackStatus. Single source of truth shared by the dashboard
-        status (`_status_locked`), the connect-grace (`_airplay_active_now`)
-        and `/state`'s AirPlay renderer row.
-
-        NOT the fan-in frame rate: the airplay input lane free-runs at
-        ~48 kHz of SILENCE whenever the pipeline is up (fan-in clocks every
-        lane off the always-on DAC loop), so the rate reads "active" even at
-        idle. Returns ``True``/``False``, or ``None`` when the MPRIS probe is
-        unavailable — so callers can tell idle from unknown. Freshness is
-        bounded by the MPRIS sample interval (~30 s).
-        """
-        mpris = self._current_mpris if isinstance(self._current_mpris, dict) else None
-        if not mpris:
-            return None
-        playing = mpris.get("playing")
-        return playing if isinstance(playing, bool) else None
-
-    def _airplay_active_now(self) -> bool:
-        """Whether a sender is actively streaming, for arming the connect
-        grace. Keyed on `airplay_streaming()` (shairport MPRIS) — never the
-        always-on silent frame rate — so the idle->active transition the
-        grace watches reflects a real session start, not the pipeline simply
-        coming up. Detection therefore lags up to one MPRIS sample interval;
-        the boot warmup is the primary post-restart smoother, the connect
-        grace a best-effort session-establish one.
-        """
-        return self.airplay_streaming() is True
 
     def _sample_link(self, now: float) -> None:
         """Wireless link rates. Pure reads, no subprocess (ADR-0226); fails
@@ -549,16 +478,6 @@ class AirPlayHealthSampler:
         }
         with self._lock:
             self._current_link = current_link
-
-    def _sample_mpris(self, now: float) -> None:
-        try:
-            current = self._mpris_probe()
-        except Exception:  # noqa: BLE001
-            logger.debug("airplay MPRIS probe failed", exc_info=True)
-            current = None
-        with self._lock:
-            self._current_mpris = current if isinstance(current, dict) else None
-        self._last_mpris_sample_at = now
 
     def _scan_journal(
         self,
@@ -656,74 +575,6 @@ class AirPlayHealthSampler:
                 totals[key] += as_int(bucket.get(key))
         return totals
 
-    def _status_locked(
-        self,
-        fanin: dict[str, Any] | None,
-        summary_5m: dict[str, int],
-        summary_30m: dict[str, int],
-    ) -> tuple[str, str]:
-        if fanin is None:
-            return "unknown", "fan-in status unavailable"
-
-        if as_int(fanin.get("input_buffer_frames")) < MIN_AIRPLAY_INPUT_BUFFER_FRAMES:
-            return "issue", "fan-in input buffer below 4096 frames"
-
-        if work_loop_progress(fanin, "fanin").state == "stale":
-            return "issue", "fan-in watchdog stale"
-
-        if (
-            summary_5m["shairport_packet_drops"] > 0
-            or summary_5m["shairport_sync_errors"] > 0
-            or summary_5m["shairport_underruns"] > 0
-            or summary_5m["camilla_playback_underruns"] > 0
-            or summary_5m["fanin_airplay_xruns"] > 0
-        ):
-            return "issue", "recent audio-path recovery event"
-
-        # Is AirPlay actually streaming? Use the authoritative MPRIS signal
-        # (`airplay_streaming`) — NOT the fan-in frame rate, which free-runs
-        # ~48 kHz of silence whenever the pipeline is up and so reads
-        # "active" even at idle. The frame rate is only a corroborating
-        # fault check once we know audio *should* be flowing.
-        mpris_playing = self.airplay_streaming()
-        airplay = fanin.get("airplay", {})
-        airplay_rate = (
-            as_float(airplay.get("frames_per_sec"))
-            if isinstance(airplay, dict) else None
-        )
-
-        if mpris_playing is False:
-            # Nothing streaming. Idle-pipeline artifacts — benign Camilla
-            # short reads, content EAGAIN, the silent 48 kHz frame flow —
-            # must NOT escalate to "watch"/"ok": they are the always-on
-            # loopback clocking silence, not anything a listener can hear.
-            # Returning here, before the non-fatal-warning branch below,
-            # keeps an idle speaker reading "inactive".
-            return "inactive", "AirPlay not currently streaming"
-        if mpris_playing is None:
-            # shairport PlaybackStatus unavailable (probe error / before the
-            # first MPRIS sample). The silent free-running rate can't stand
-            # in for it, so report unknown rather than guess "ok".
-            return "unknown", "AirPlay playback status unavailable"
-
-        # shairport reports it IS playing from here.
-        if airplay_rate is None:
-            return "unknown", "waiting for fan-in frame-rate baseline"
-        if airplay_rate < 1000.0:
-            return "issue", "AirPlay reports playing but fan-in is not receiving frames"
-
-        # Streaming and receiving frames: surface recent non-fatal warnings
-        # (short reads, soft events) that happened *while actively
-        # streaming* — meaningful now, unlike the idle case above.
-        if (
-            summary_30m["shairport_events"] > 0
-            or summary_30m["fanin_airplay_xruns"] > 0
-            or summary_5m["camilla_short_reads"] > 0
-            or summary_30m["camilla_playback_underruns"] > 0
-        ):
-            return "watch", "recent non-fatal audio-path warning"
-        return "ok", "AirPlay path clean"
-
     @staticmethod
     def _read_journal_lines(
         units: tuple[str, ...], since: float, now: float,
@@ -754,11 +605,3 @@ class AirPlayHealthSampler:
             if unit is not None and isinstance(message, str):
                 entries.append((unit, message))
         return entries
-
-    @staticmethod
-    def _read_airplay_mpris() -> dict[str, Any] | None:
-        try:
-            playing = asyncio.run(airplay_playing())
-        except Exception:  # noqa: BLE001
-            return None
-        return {"playing": bool(playing)}

@@ -2,12 +2,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! Shared assistant/content loudness policy.
-//!
-//! The control target is K-weighted loudness, not raw PCM RMS. The
-//! implementation intentionally keeps the state small: two biquads per
-//! channel, period-level rolling windows, and no heap churn in the audio
-//! loop beyond the bounded deques.
+//! Shared assistant/content loudness policy. The control target is K-weighted loudness,
+//! not raw PCM RMS.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -108,32 +104,19 @@ pub struct HeldLoudnessReference {
     pub calibration_offset_lu: f32,
 }
 
-/// Where in the output chain the assistant lane this engine governs is mixed.
-///
-/// The one structural difference between fan-in (solo/leader, pre-DSP) and
-/// outputd (passive grouped follower, post-DSP) is whether CamillaDSP's gain
-/// is *downstream* of the assistant lane. Fan-in mixes assistant audio
-/// **before** CamillaDSP, so ``VolumeContext::downstream_db`` (Camilla's gain)
-/// genuinely attenuates the assistant lane and the mixer must pre-compensate
-/// for it. Outputd mixes assistant audio **after** CamillaDSP, so nothing
-/// applies volume after the mix — the effective downstream attenuation of the
-/// assistant lane is structurally **zero**. Every difference between the two
-/// daemons' loudness behaviour collapses to that single fact, so it is the
-/// single parameter this engine takes: `PostDsp` treats `downstream_db` as
-/// 0.0 wherever the code converts between mixer-lane loudness and achieved
-/// speaker loudness (the "subtract/add downstream" positions), while still
-/// honouring `canonical_db`, `tts_envelope_lufs`, and `muted` unchanged.
-/// `PreDsp` (the default) is byte-identical to the pre-`MixStage` engine.
+/// Where in the output chain the assistant lane this engine governs is mixed: the one
+/// structural difference between fan-in and outputd. `canonical_db`,
+/// `tts_envelope_lufs` and `muted` count the same in both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MixStage {
-    /// Assistant audio is mixed before CamillaDSP (fan-in solo/leader). The
-    /// downstream Camilla gain attenuates the assistant lane and is
-    /// compensated for.
+    /// Assistant audio is mixed before CamillaDSP (fan-in), whose gain
+    /// ([`VolumeContext::downstream_db`]) then attenuates the lane and is compensated
+    /// for.
     #[default]
     PreDsp,
-    /// Assistant audio is mixed after CamillaDSP (outputd passive grouped
-    /// follower). No stage applies volume after the mix, so `downstream_db`
-    /// is treated as 0.0 in every mixer-to-speaker conversion.
+    /// Assistant audio is mixed after CamillaDSP (outputd on a bonded member). No stage
+    /// applies volume after the mix, so `downstream_db` counts as 0.0 in every
+    /// mixer-to-speaker conversion.
     PostDsp,
 }
 
@@ -173,15 +156,10 @@ pub struct AssistantLoudness {
 }
 
 impl AssistantLoudness {
-    /// Construct a pre-DSP engine (fan-in solo/leader). Byte-identical to the
-    /// pre-`MixStage` engine — the default.
     pub fn new(config: AssistantLoudnessConfig) -> Self {
         Self::new_with_stage(config, MixStage::PreDsp)
     }
 
-    /// Construct an engine for an explicit mix stage. `PostDsp` is the
-    /// outputd passive-follower path: `downstream_db` is treated as 0.0 in
-    /// every mixer-to-speaker conversion (see [`MixStage`]).
     pub fn new_with_stage(config: AssistantLoudnessConfig, mix_stage: MixStage) -> Self {
         Self {
             config,
@@ -198,15 +176,8 @@ impl AssistantLoudness {
         }
     }
 
-    /// The downstream attenuation to apply for `context` at this mix stage.
-    ///
-    /// Pre-DSP, CamillaDSP sits after the assistant mixer, so its gain
-    /// (`downstream_db`) genuinely attenuates the assistant lane and every
-    /// mixer-to-speaker conversion must account for it. Post-DSP, nothing
-    /// applies volume after the mix, so the effective downstream attenuation
-    /// is structurally 0.0 — the single fact that distinguishes the two
-    /// daemons. The stored wire value is left untouched; only its *use* here
-    /// is stage-aware, so `/state` still reports the honest Camilla gain.
+    /// The downstream attenuation at this mix stage (see [`MixStage`]). The stored wire
+    /// value stays untouched, so `/state` still reports the real Camilla gain.
     fn effective_downstream_db(&self, context: &VolumeContext) -> f32 {
         match self.mix_stage {
             MixStage::PreDsp => context.downstream_db,
@@ -249,16 +220,10 @@ impl AssistantLoudness {
         if context.muted {
             return;
         }
-        // `speaker_lufs` is the observed content loudness converted to the
-        // achieved-at-the-speaker scale. Pre-DSP the mixer's output is later
-        // attenuated by `downstream_db`, so add it back; post-DSP the content
-        // outputd observes is ALREADY at speaker level (post-Camilla), so the
-        // effective downstream is 0.0 and the two representations coincide.
-        // This must stay consistent with the HeldContent branch of
-        // `decide_gain`, which subtracts the same effective downstream — the
-        // round trip cancels, so a stale Camilla gain can never inflate the
-        // held-content target post-DSP (the double-compensation this fix
-        // exists to prevent).
+        // Content loudness on the achieved-at-the-speaker scale: outputd observes
+        // content that is ALREADY post-Camilla. The HeldContent branch of `decide_gain`
+        // must subtract the same effective downstream, so that a stale Camilla gain
+        // cannot inflate the held-content target.
         self.held_content = Some(HeldLoudnessReference {
             speaker_lufs: content_lufs + self.effective_downstream_db(&context),
             canonical_db: context.canonical_db,
@@ -387,9 +352,9 @@ impl AssistantLoudness {
                     None,
                 )
             } else if let (Some(reference), Some(current)) = (self.held_assistant, volume_context) {
-                // Quiet-room speech follows one product curve at every knob
-                // position. The last achieved turn contributes only a bounded
-                // calibration correction; it never becomes a second curve.
+                // Quiet-room speech follows one product curve at every knob position;
+                // the last achieved turn contributes only a bounded calibration
+                // correction.
                 let baseline = current.tts_envelope_lufs;
                 let offset = reference.calibration_offset_lu.clamp(
                     -self.config.assistant_envelope_offset_limit_lu,
@@ -529,20 +494,15 @@ impl AssistantLoudness {
         }
     }
 
-    /// Residual mixer gain needed after an absolute user-volume update.
-    ///
-    /// If Camilla already carried the user change, canonical and downstream
-    /// deltas cancel to zero. Push-mode sources leave downstream at 0 dB, so
-    /// fan-in carries the canonical delta while TTS is active.
+    /// Residual mixer gain needed after an absolute user-volume update. If Camilla
+    /// already carried the change, the canonical and downstream deltas cancel.
+    /// Push-mode sources leave downstream at 0 dB, so the mixer carries the canonical
+    /// delta while TTS is active.
     pub fn live_gain_delta_db(&self, decision: &AssistantGainDecision) -> f32 {
         let (Some(initial), Some(current)) = (decision.volume_context, self.current_volume_context)
         else {
             return 0.0;
         };
-        // Post-DSP the downstream (Camilla) delta is not applied to the
-        // assistant lane at all, so it cannot cancel a canonical/envelope
-        // change — the mixer itself must carry the full user delta. Zeroing
-        // the effective downstream at both endpoints makes that term vanish.
         let downstream_delta =
             self.effective_downstream_db(&current) - self.effective_downstream_db(&initial);
         match decision.reference_kind {
@@ -555,17 +515,7 @@ impl AssistantLoudness {
         }
     }
 
-    /// Capture only completed assistant speech as the no-music reference.
-    /// Cues and chirps never call this method.
-    pub fn complete_assistant_segment(
-        &mut self,
-        decision: &AssistantGainDecision,
-        effective_gain_db: f32,
-    ) -> Option<HeldLoudnessReference> {
-        let current = self.current_volume_context?;
-        self.complete_assistant_segment_at(decision, effective_gain_db, current)
-    }
-
+    /// Learn the no-music reference from completed assistant speech.
     pub fn complete_assistant_segment_at(
         &mut self,
         decision: &AssistantGainDecision,
@@ -634,32 +584,9 @@ pub fn linear_to_db(gain_linear: f32) -> f32 {
     }
 }
 
-pub fn apply_gain_i16(sample: i16, gain_linear: f32) -> i16 {
-    let scaled = (sample as f32) * gain_linear;
-    scaled.round().clamp(i16::MIN as f32, i16::MAX as f32) as i16
-}
-
-/// Apply a linear gain to one sample at outputd's i32 program-spine width, in
-/// **f64**.
-///
-/// The wide sibling of [`apply_gain_i16`], which still serves the narrow
-/// assistant payload this crate accepts.
-///
-/// f64, not f32, and that is the entire reason this function exists separately
-/// instead of the caller reusing `apply_gain_i16`'s math at a wider type: an f32
-/// mantissa is 24 bits, so `sample as f32` on an i32 sample **discards the bottom
-/// 7 bits before the multiply even happens**. Every gain application would quietly
-/// throw away more resolution than the wide spine was introduced to keep. f64's
-/// 53-bit mantissa represents every i32 exactly.
-///
-/// The gain itself arrives as f32 (the loudness engine's `GainRamp` and the dB
-/// helpers are f32 throughout — a gain is a control value, not a sample, and its
-/// own precision was never the problem); it is widened here so the *product* is
-/// computed at f64.
-///
-/// Rounds to nearest and saturates at the spine's rails, matching
-/// [`apply_gain_i16`]'s shape so a reader comparing the two sees only the width
-/// change.
+/// Apply a linear gain to one spine-scale sample, rounded to nearest and saturated at
+/// the spine's rails. In **f64**: an f32 mantissa is 24 bits, so `sample as f32` would
+/// discard the bottom 7 bits of an i32 before the multiply.
 pub fn apply_gain(sample: i32, gain_linear: f32) -> i32 {
     let scaled = (sample as f64) * f64::from(gain_linear);
     scaled.round().clamp(i32::MIN as f64, i32::MAX as f64) as i32
@@ -699,7 +626,6 @@ pub struct LoudnessCell {
 }
 
 impl LoudnessCell {
-    /// A skipped publish leaves STATUS one period stale.
     pub fn publish(&self, snapshot: TtsLoudnessSnapshot) {
         match self.snapshot.try_lock() {
             Ok(mut slot) => *slot = snapshot,
@@ -721,7 +647,6 @@ impl LoudnessCell {
     }
 }
 
-/// The `tts.assistant_loudness` STATUS object of both daemons.
 pub fn render_assistant_loudness(snapshot: &TtsLoudnessSnapshot) -> Value {
     let db = |value: Option<f64>| value.map(|value| round_to(value, 1));
     let held = |reference: Option<HeldLoudnessReference>| {
@@ -768,12 +693,9 @@ pub fn render_assistant_loudness(snapshot: &TtsLoudnessSnapshot) -> Value {
 /// Frames over which a live gain change ramps to its new target (100 ms).
 pub const LIVE_VOLUME_RAMP_FRAMES: u32 = SAMPLE_RATE / 10;
 
-/// A per-frame linear gain ramp shared by the fan-in and outputd mix loops.
-///
-/// The first target snaps in (no ramp from zero); later targets glide over
-/// [`LIVE_VOLUME_RAMP_FRAMES`] so a mid-turn volume change is inaudible.
-/// `force_silent` collapses to zero and re-arms so the next non-muted target
-/// always ramps back up from silence — even at the gain floor.
+/// A per-frame linear gain ramp shared by the fan-in and outputd mix loops. The first
+/// target snaps in (no ramp from zero); a changed target glides over
+/// [`LIVE_VOLUME_RAMP_FRAMES`], so a mid-turn volume change is inaudible.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct GainRamp {
     initialized: bool,
@@ -789,21 +711,19 @@ impl GainRamp {
         Self::default()
     }
 
-    /// Force the ramp to silence and re-arm, so the next non-muted `retarget`
-    /// always ramps up from zero (mute → unmute never snaps loud).
+    /// Force silence and re-arm: the next `retarget` always ramps up from zero, so mute
+    /// → unmute never snaps loud.
     pub fn force_silent(&mut self) {
         self.initialized = true;
         self.current_linear = 0.0;
         self.target_linear = 0.0;
         self.step_linear = 0.0;
         self.remaining_frames = 0;
-        // NaN forces the next `retarget` through, even when the new target is
-        // the -60 dB floor, so unmute always ramps from zero.
+        // NaN forces the next `retarget` through, even when the new target is the -60
+        // dB floor.
         self.target_db = f32::NAN;
     }
 
-    /// Point the ramp at a new target. The first ever target snaps in; a
-    /// changed target glides over `LIVE_VOLUME_RAMP_FRAMES`.
     pub fn retarget(&mut self, target_db: f32) {
         if self.initialized && (target_db - self.target_db).abs() < 0.01 {
             return;
@@ -822,7 +742,6 @@ impl GainRamp {
         self.step_linear = (target_linear - self.current_linear) / (LIVE_VOLUME_RAMP_FRAMES as f32);
     }
 
-    /// Advance one frame and return the current linear gain.
     pub fn next_frame(&mut self) -> f32 {
         if self.remaining_frames > 0 {
             self.current_linear += self.step_linear;
@@ -834,7 +753,6 @@ impl GainRamp {
         self.current_linear
     }
 
-    /// The current linear gain without advancing (diagnostics/tests).
     pub fn current_linear(&self) -> f32 {
         self.current_linear
     }
@@ -945,8 +863,7 @@ impl KWeightingChannel {
     }
 }
 
-/// Allocation-free Direct-Form-I biquad shared by loudness metering and the
-/// output daemon's crossover filters. Coefficients are normalized (`a0 = 1`).
+/// Allocation-free Direct-Form-I biquad. Coefficients are normalized (`a0 = 1`).
 #[derive(Debug, Clone, Copy)]
 pub struct Biquad {
     b0: f64,
@@ -1015,6 +932,15 @@ mod tests {
         samples
     }
 
+    fn complete_now(
+        loudness: &mut AssistantLoudness,
+        decision: &AssistantGainDecision,
+        effective_gain_db: f32,
+    ) -> Option<HeldLoudnessReference> {
+        let context = loudness.current_volume_context().expect("volume context");
+        loudness.complete_assistant_segment_at(decision, effective_gain_db, context)
+    }
+
     #[test]
     fn silence_has_no_loudness() {
         let mut meter = KWeightedWindow::new(SHORT_TERM_FRAMES);
@@ -1025,9 +951,7 @@ mod tests {
 
     #[test]
     fn bs1770_impulse_matches_cross_language_golden() {
-        // Shared with tests/test_assistant_loudness.py. This compact golden pins
-        // both coefficient sets, stereo energy summing, full-scale scaling, and
-        // the BS.1770 offset across the Rust runtime and Python profiler.
+        // Shared with `tests/test_assistant_loudness.py`.
         let mut meter = KWeightedWindow::new(256);
         let mut samples = vec![0i16; 256 * (CHANNELS as usize)];
         samples[0] = 1000;
@@ -1043,10 +967,9 @@ mod tests {
             meter.push_interleaved(&stereo_sine(0.25, SAMPLE_RATE as usize));
         }
         let lufs = meter.short_lufs().unwrap();
-        // A 0.25-amplitude sine is ~-15.05 dBFS RMS per channel; the 1 kHz
-        // K-weighting adds ~+0.7 dB, the BS.1770 channel sum of two identical
-        // channels adds +10*log10(2) = +3.01 dB, and the BS.1770 -0.691 dB
-        // absolute offset applies, landing at ~-12.03 LUFS.
+        // A 0.25-amplitude sine is ~-15.05 dBFS RMS per channel; 1 kHz K-weighting adds
+        // ~0.7 dB, two identical channels +3.01 dB, and the BS.1770 offset -0.691 dB:
+        // ~-12.03 LUFS.
         assert!((-13.0..-11.0).contains(&lufs), "lufs={lufs}");
     }
 
@@ -1449,8 +1372,7 @@ mod tests {
         assert_eq!(first.envelope_offset_lu, Some(0.0));
         assert_eq!(first.target_speaker_lufs, Some(-41.0));
 
-        let clamped = loudness
-            .complete_assistant_segment(&first, first.final_gain_db - 20.0)
+        let clamped = complete_now(&mut loudness, &first, first.final_gain_db - 20.0)
             .expect("completed turn");
         assert_eq!(clamped.calibration_offset_lu, -8.0);
 
@@ -1465,8 +1387,7 @@ mod tests {
         assert_eq!(second.target_speaker_lufs, Some(-49.0));
 
         for _ in 0..3 {
-            let reference = loudness
-                .complete_assistant_segment(&second, second.final_gain_db)
+            let reference = complete_now(&mut loudness, &second, second.final_gain_db)
                 .expect("completed replay");
             assert_eq!(reference.calibration_offset_lu, -8.0);
         }
@@ -1496,7 +1417,7 @@ mod tests {
         );
         let decision = loudness.decide_gain(Some(profile(-25.0, -30.0)));
         assert_eq!(
-            loudness.complete_assistant_segment(&decision, decision.final_gain_db),
+            complete_now(&mut loudness, &decision, decision.final_gain_db),
             None
         );
     }
@@ -1520,7 +1441,7 @@ mod tests {
         let decision = loudness.decide_gain(Some(profile(-25.0, -30.0)));
         assert_eq!(decision.reference_kind, ReferenceKind::LiveContent);
         assert_eq!(
-            loudness.complete_assistant_segment(&decision, decision.final_gain_db),
+            complete_now(&mut loudness, &decision, decision.final_gain_db),
             None
         );
         assert_eq!(
@@ -1553,9 +1474,7 @@ mod tests {
 
     #[test]
     fn post_dsp_decide_gain_zeroes_downstream_but_honors_canonical_envelope_muted() {
-        // Downstream is structurally zero post-DSP: a large Camilla gain is
-        // NOT compensated, so first-use speech lands on the envelope itself
-        // (a PRE-DSP engine would add |downstream| back and target -11 LUFS).
+        // A PRE-DSP engine would add |downstream| back and target -11 LUFS.
         let mut loudness = post_dsp();
         loudness.prepare_context_with_volume(
             "openai".to_string(),
@@ -1570,7 +1489,6 @@ mod tests {
         assert_eq!(decision.target_lufs, -41.0);
         assert_eq!(decision.requested_gain_db, -16.0);
 
-        // The envelope (tts_envelope_lufs) still drives the target one-for-one.
         loudness.prepare_context_with_volume(
             "openai".to_string(),
             "m".to_string(),
@@ -1581,15 +1499,14 @@ mod tests {
         let louder = loudness.decide_gain(Some(profile(-25.0, -30.0)));
         assert_eq!(louder.target_lufs, -35.0);
 
-        // Canonical user-delta is still tracked through a held-content
-        // reference: raising the knob +6 dB raises the target +6 dB, and the
-        // downstream term is zeroed at BOTH the store (observe) and the decide,
-        // so it cannot inflate the held target (the double-compensation guard).
+        // Canonical user-delta still tracks through a held-content reference: the knob
+        // at +6 dB raises the target +6 dB, and the downstream term is zeroed at BOTH
+        // the store (observe) and the decide.
         let mut held = post_dsp();
         held.update_volume_context(volume_context(-30.0, -30.0, -41.0, 1));
         held.observe_content_period(&stereo_sine(0.08, (SAMPLE_RATE as usize) * 3));
-        // A brief silence makes content no longer "currently audible", so the
-        // next decision uses HeldContent (not LiveContent) — but never expires.
+        // A brief silence ends "currently audible" without expiry, so the next decision
+        // uses HeldContent, not LiveContent.
         held.observe_content_period(&vec![
             0i16;
             (SAMPLE_RATE as usize) / 2 * (CHANNELS as usize)
@@ -1613,22 +1530,18 @@ mod tests {
             at_low.target_lufs,
         );
 
-        // Mute still blocks learning post-DSP — the follower safety guard.
         let mut muted_ctx = volume_context(-30.0, -30.0, -41.0, 3);
         muted_ctx.muted = true;
         loudness.update_volume_context(muted_ctx);
         assert_eq!(
-            loudness.complete_assistant_segment(&decision, decision.final_gain_db),
+            complete_now(&mut loudness, &decision, decision.final_gain_db),
             None
         );
     }
 
     #[test]
     fn post_dsp_and_pre_dsp_decide_differently_with_nonzero_downstream() {
-        // The core "no double-compensation" property at the engine level: the
-        // SAME VolumeContext with a nonzero downstream yields a different gain
-        // pre- vs post-DSP. Pre-DSP compensates for Camilla (+14 dB); post-DSP
-        // must not (-16 dB).
+        // Pre-DSP compensates for Camilla (+14 dB); post-DSP must not (-16 dB).
         let ctx = volume_context(-30.0, -30.0, -41.0, 1);
         let decide = |stage| {
             let mut loudness =
@@ -1654,7 +1567,6 @@ mod tests {
     #[test]
     fn post_dsp_learns_and_reuses_clamped_envelope_offset_without_progressive_quieting() {
         let mut loudness = post_dsp();
-        // Nonzero Camilla downstream that must be IGNORED when learning.
         loudness.prepare_context_with_volume(
             "o".to_string(),
             "m".to_string(),
@@ -1666,16 +1578,12 @@ mod tests {
         assert_eq!(first.reference_kind, ReferenceKind::FirstUseFallback);
         assert_eq!(first.target_speaker_lufs, Some(-41.0));
 
-        // Achieved gain -20 dB → speaker = source(-25) + (-20) + downstream(0)
-        // = -45 LUFS vs envelope -41 → offset -4, comfortably inside the ±8
-        // clamp. A PRE-DSP engine would fold the -30 downstream in and saturate
-        // the clamp at -8 instead — so this value proves downstream is ignored.
-        let learned = loudness
-            .complete_assistant_segment(&first, -20.0)
-            .expect("completed turn");
+        // speaker = source(-25) + gain(-20) + downstream(0) = -45 LUFS vs envelope -41
+        // → offset -4, inside the ±8 clamp. A PRE-DSP engine would fold the -30
+        // downstream in and saturate the clamp at -8.
+        let learned = complete_now(&mut loudness, &first, -20.0).expect("completed turn");
         assert!((learned.calibration_offset_lu - -4.0).abs() < 1e-4);
 
-        // Reuse: the next turn targets envelope+offset, no re-application.
         loudness.prepare_context_with_volume(
             "o".to_string(),
             "m".to_string(),
@@ -1689,11 +1597,8 @@ mod tests {
         assert_eq!(second.target_speaker_lufs, Some(-45.0));
         assert_eq!(second.target_lufs, -45.0);
 
-        // Replaying the achieved gain does not drift the offset (no
-        // progressive quieting).
         for _ in 0..3 {
-            let replay = loudness
-                .complete_assistant_segment(&second, second.final_gain_db)
+            let replay = complete_now(&mut loudness, &second, second.final_gain_db)
                 .expect("completed replay");
             assert!((replay.calibration_offset_lu - -4.0).abs() < 1e-4);
         }
@@ -1701,14 +1606,11 @@ mod tests {
 
     #[test]
     fn gain_ramp_snaps_first_target_then_ramps_from_silence_on_unmute() {
-        // First target snaps in — no ramp-up from zero on the first frame, so a
-        // steady segment renders at its decided gain from sample one.
         let mut ramp = GainRamp::new();
         ramp.retarget(0.0);
         assert_eq!(ramp.next_frame(), 1.0);
 
-        // Mute collapses to silence and re-arms; unmute ramps up from zero even
-        // when the new target is the -60 dB floor (never a loud snap).
+        // Unmute ramps up from zero even when the new target is the -60 dB floor.
         ramp.force_silent();
         ramp.retarget(MIN_TTS_GAIN_DB);
         let first = ramp.next_frame();
@@ -1831,10 +1733,7 @@ mod tests {
     }
 
     #[test]
-    fn gain_helpers_preserve_existing_scaling_and_clipping() {
-        assert_eq!(apply_gain_i16(10_000, 0.5), 5000);
-        assert_eq!(apply_gain_i16(i16::MAX, 2.0), i16::MAX);
-        assert_eq!(apply_gain_i16(i16::MIN, 2.0), i16::MIN);
+    fn gain_converts_between_db_and_linear() {
         assert_eq!(linear_to_db(0.0), MIN_TTS_GAIN_DB);
         assert!((gain_db_to_linear(-6.0) - 0.5011872).abs() < 0.000001);
     }
@@ -1850,16 +1749,8 @@ mod tests {
 
     #[test]
     fn wide_gain_carries_the_low_bits_f32_would_have_discarded() {
-        // The whole reason `apply_gain` exists beside `apply_gain_i16` instead of
-        // the caller reusing its math at a wider type. An f32 mantissa is 24
-        // bits, so `sample as f32` rounds an i32 to a 24-bit grid BEFORE the
-        // multiply; at unity gain that alone is a visible error near full scale.
-        // f64 is exact for every i32, so unity gain is the identity.
         let sample = i32::MAX - 3; // 0x7FFF_FFFC — needs all 31 significant bits
         assert_eq!(apply_gain(sample, 1.0), sample);
-        // Demonstrate the f32 path really does lose it, so the claim above is
-        // measured rather than asserted: this is what the naive widening of
-        // `apply_gain_i16`'s body would have produced.
         let via_f32 = ((sample as f32) * 1.0f32).round() as i64;
         assert_ne!(
             via_f32, sample as i64,

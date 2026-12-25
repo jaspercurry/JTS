@@ -33,7 +33,7 @@ import numpy as np
 import pytest
 
 from jasper.active_speaker.measurement_programs import RUNNABLE_PROGRAMS, programs_for_topology
-from jasper.active_speaker import playback_route
+from jasper.active_speaker import commission_wiring, playback_route
 from jasper.active_speaker.crossover_v2 import conductor_context
 from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused
 from jasper.active_speaker.measurement import active_driver_targets
@@ -106,6 +106,7 @@ from .active_speaker_fixtures import (
     PASSIVE_ONLY_DAC_ID,
     PASSIVE_ONLY_DAC_LABEL,
     register_passive_only_dac,
+    epique_preset,
     mono_output_topology,
     rear_recipe_document,
 )
@@ -1041,8 +1042,6 @@ _ACTIVE_SPEAKER_STATE_FILENAMES = {
     "JASPER_OUTPUT_TOPOLOGY_PATH": "output_topology.json",
     "JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE": "design_draft.json",
     "JASPER_ACTIVE_SPEAKER_TONE_ARTIFACT_DIR": "tone-artifacts",
-    "JASPER_ACTIVE_SPEAKER_STAGED_CONFIG_PATH": "active_staged.yml",
-    "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH": "active_staged.json",
     "JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE": "baseline_profile.json",
     "JASPER_ACTIVE_SPEAKER_BASELINE_CONFIG_PATH": "active_speaker_baseline.yml",
 }
@@ -1973,12 +1972,7 @@ def test_reset_adopts_hardware_read_after_parking(monkeypatch):
     assert load_output_topology().speaker_groups == ()
 
 
-def test_reset_after_a_normal_save_clears_the_layout(
-    monkeypatch, tmp_path: Path,
-):
-    monkeypatch.setenv(
-        "JASPER_ACTIVE_SPEAKER_STAGED_CONFIG_PATH", str(tmp_path / "staged.yml")
-    )
+def test_reset_after_a_normal_save_clears_the_layout(monkeypatch):
     monkeypatch.setattr(
         "jasper.active_speaker.reset.clear_active_speaker_setup_state",
         lambda: {"status": "cleared", "removed": []},
@@ -1996,7 +1990,6 @@ def test_reset_after_a_normal_save_clears_the_layout(
 #: The artifacts ``clear_active_speaker_setup_state`` unlinks that an env var redirects.
 _RESET_UNLINKED_STATE_ENVS = (
     "JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE",
-    "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH",
     "JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE",
 )
 
@@ -2010,7 +2003,6 @@ def _stale_setup_state(
     paths = _set_active_speaker_state_paths(
         monkeypatch,
         tmp_path,
-        "JASPER_ACTIVE_SPEAKER_STAGED_CONFIG_PATH",
         *_RESET_UNLINKED_STATE_ENVS,
     )
     rig = tmp_path / "measurement_geometry.json"
@@ -4584,6 +4576,7 @@ def test_a_speaker_in_use_lists_what_the_run_door_refuses(monkeypatch, shape, re
     monkeypatch.setattr('jasper.active_speaker.design_draft.load_design_draft',
                         lambda path=None, *, topology=None, computed=True: {'driver_safety_profile': profile} if computed else {})
     monkeypatch.setattr(conductor_context, 'ensure_crossover_preview_ready', lambda draft: None)
+    monkeypatch.setattr(commission_wiring, 'resolve_commission_preset', lambda topology, preview: epique_preset())
     with pytest.raises(CrossoverV2Refused) as refused:
         conductor_context.resolve_conductor_context(
             {'active': True, 'targets': {'drivers': active_driver_targets(topology)}}, topology=topology)

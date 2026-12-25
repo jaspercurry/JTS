@@ -62,20 +62,6 @@ def test_airplay_cleanup_projects_mux_outcome(fact, status, reason):
     assert (result.status, result.reason) == (status, reason)
 
 
-def _patch_shairport_conf(monkeypatch, conf_text: str, tmp_path: Path):
-    """Read a synthetic shairport-sync.conf instead of the host file."""
-    target = tmp_path / "shairport-sync.conf"
-    target.write_text(conf_text)
-    real_path_cls = Path
-
-    def fake_path(arg):
-        if arg == "/etc/shairport-sync.conf":
-            return target
-        return real_path_cls(arg)
-
-    monkeypatch.setattr(renderers, "Path", fake_path)
-
-
 def _seed_bt_agent_running():
     _seed_unit_states(
         **{"bt-agent.service": {"load_state": "loaded", "active_state": "active",
@@ -167,27 +153,6 @@ def test_check_bluetooth_pairing_policy_verdicts(
     assert r.reason == (getattr(renderers, reason) if reason else "")
 
 
-@pytest.mark.parametrize(
-    "conf, status, reason",
-    [
-        ('output_device = "shairport_substream";', "ok", "REASON_SHAIRPORT_ALOOP_OK"),
-        (
-            '// was plughw:Loopback,0,0\noutput_device = "shairport_substream";',
-            "ok", "REASON_SHAIRPORT_ALOOP_OK",
-        ),
-        ('output_device = "plughw:Loopback,0,0";', "warn", "REASON_SHAIRPORT_DEVICE_UNRECOGNIZED"),
-        ("output_rate = 44100;", "warn", "REASON_SHAIRPORT_DEVICE_UNRECOGNIZED"),
-    ],
-    ids=["substream", "comment-ignored", "other-device", "no-directive"],
-)
-def test_shairport_output_device_verdicts(monkeypatch, tmp_path, conf, status, reason):
-    _patch_shairport_conf(monkeypatch, f"alsa = {{\n    {conf}\n}};\n", tmp_path)
-
-    r = renderers.check_shairport_output_device()
-
-    assert (r.status, r.reason) == (status, getattr(renderers, reason))
-
-
 _AIRPLAY_RESOLVED_ROW = (
     '=;wlan0;IPv4;JTS3;AirPlay Remote Video;local;jts3.local;'
     '192.168.1.50;7000;"fv=1"\n'
@@ -272,51 +237,83 @@ def test_check_airplay_advert_resolves_verdicts(
     assert r.reason == expected_reason
 
 
+def _spotify_cfg(monkeypatch, tmp_path, tokens):
+    """One registered account per ``tokens`` entry; a true value has a cache."""
+    accounts = []
+    for name, has_token in tokens.items():
+        cache = tmp_path / f"{name}.json"
+        if has_token:
+            cache.write_text("{}")
+        accounts.append({"name": name, "cache_path": str(cache)})
+    path = tmp_path / "accounts.json"
+    path.write_text(json.dumps({"accounts": accounts}))
+    return _fresh_cfg(
+        monkeypatch,
+        GEMINI_API_KEY="AIzaSyTest",
+        SPOTIFY_CLIENT_ID="test-client-id",
+        JASPER_SPOTIFY_ACCOUNTS_PATH=str(path),
+    )
+
+
 @pytest.mark.parametrize(
-    "seed_registry",
+    ("tokens", "status", "reason"),
     [
-        pytest.param(True, id="registered_no_caches"),
-        pytest.param(False, id="no_registry"),
+        pytest.param({}, "skipped", renderers.REASON_SPOTIFY_NOT_CONFIGURED, id="none"),
+        pytest.param({"a": True}, "ok", "", id="linked"),
+        pytest.param({"a": False}, "warn", renderers.REASON_SPOTIFY_NO_TOKENS, id="no-token"),
+        pytest.param(
+            {"a": True, "b": False}, "warn", renderers.REASON_SPOTIFY_NO_TOKENS,
+            id="one-of-two",
+        ),
     ],
 )
-def test_spotify_cache_missing_is_ok(monkeypatch, tmp_path, seed_registry):
-    """A configured account with no linked token yet, or no account at
-    all, is a setup step remaining — not a fault (ADR-0233)."""
-    accounts_path = tmp_path / "accounts.json"
-    if seed_registry:
-        accounts_path.write_text(json.dumps({
-            "accounts": [
-                {"name": "jasper", "cache_path": str(tmp_path / "missing.json")},
-            ],
-        }))
-    cfg = _fresh_cfg(
-        monkeypatch,
-        GEMINI_API_KEY="AIzaSyTest",
-        SPOTIFY_CLIENT_ID="test-client-id",
-        JASPER_SPOTIFY_ACCOUNTS_PATH=str(accounts_path),
+def test_an_account_with_no_token_is_one_warning(
+    monkeypatch, tmp_path, tokens, status, reason,
+):
+    result = renderers.check_spotify_cache(_spotify_cfg(monkeypatch, tmp_path, tokens))
+
+    assert (result.status, result.reason) == (status, reason)
+
+
+@pytest.mark.parametrize(
+    ("states", "status", "reason"),
+    [
+        # "Spotify auth" already warns on this account.
+        pytest.param(
+            {"a": "needs_oauth"}, "skipped", renderers.REASON_SPOTIFY_NOT_CONFIGURED,
+            id="no-token",
+        ),
+        pytest.param(
+            {"a": "revoked"}, "warn", renderers.REASON_SPOTIFY_RELINK_NEEDED, id="revoked",
+        ),
+        pytest.param(
+            {"a": "ok", "b": "revoked"}, "warn", renderers.REASON_SPOTIFY_RELINK_NEEDED,
+            id="one-of-two-revoked",
+        ),
+        pytest.param(
+            {"a": "error"}, "warn", renderers.REASON_SPOTIFY_LOGIN_UNCHECKED, id="no-network",
+        ),
+    ],
+)
+def test_the_connect_row_asks_for_a_new_link_only_when_a_login_is_dead(
+    monkeypatch, tmp_path, states, status, reason,
+):
+    from jasper.local_sources import spotify_router
+
+    cfg = _spotify_cfg(monkeypatch, tmp_path, {n: s != "needs_oauth" for n, s in states.items()})
+    devices = {"devices": [{"name": cfg.spotify_device_name}]}
+    built = spotify_router.BuildResult(
+        clients={
+            n: SimpleNamespace(sp=SimpleNamespace(devices=lambda: devices))
+            for n, s in states.items() if s == "ok"
+        },
+        statuses=[spotify_router.AccountStatus(n, s) for n, s in states.items()],
     )
+    monkeypatch.setattr(spotify_router, "build_clients", lambda *_a, **_k: built)
 
-    r = renderers.check_spotify_cache(cfg)
+    result = renderers.check_spotify_connect_device(cfg)
 
-    assert r.status == "ok"
-    assert r.reason == renderers.REASON_SPOTIFY_CACHE_MISSING
-
-
-def test_spotify_connect_device_no_tokens_is_ok(monkeypatch, tmp_path):
-    """No account has a token cache yet — nothing to verify against
-    librespot, not a fault (ADR-0233)."""
-    cfg = _fresh_cfg(
-        monkeypatch,
-        GEMINI_API_KEY="AIzaSyTest",
-        SPOTIFY_CLIENT_ID="test-client-id",
-        JASPER_SPEAKER_NAME="JTS",
-        JASPER_SPOTIFY_ACCOUNTS_PATH=str(tmp_path / "no-such-accounts.json"),
-    )
-
-    r = renderers.check_spotify_connect_device(cfg)
-
-    assert r.status == "ok"
-    assert r.reason == renderers.REASON_SPOTIFY_NO_TOKENS
+    assert (result.status, result.reason) == (status, reason)
 
 
 # ---- renderer ALSA device resolvable (PR #223 — the bug-class catch) ---
@@ -539,7 +536,10 @@ def test_probe_verdict_and_check_status(
         renderers, "_renderer_device_librespot", lambda: device
     )
     monkeypatch.setattr(
-        renderers, "_systemd_unit_user", lambda unit: ("librespot", "loaded")
+        renderers, "_systemd_unit_user",
+        lambda unit: (
+            ("librespot", "loaded") if unit == "librespot.service" else (None, "not-found")
+        ),
     )
     monkeypatch.setattr(
         renderers, "_resolve_systemd_env_vars", lambda dev, unit: dev
@@ -611,7 +611,8 @@ def test_absent_unit_is_not_a_root_probe(monkeypatch, load_state, expect_status)
         renderers, "_resolve_systemd_env_vars", lambda dev, unit: dev
     )
     monkeypatch.setattr(
-        renderers, "_systemd_unit_user", lambda unit: (None, load_state)
+        renderers, "_systemd_unit_user",
+        lambda unit: (None, load_state if unit == "librespot.service" else "not-found"),
     )
     probed: list[list[str]] = []
 
@@ -745,7 +746,10 @@ def test_renderer_resolvable_skips_missing_renderers(monkeypatch):
     monkeypatch.setattr(
         renderers,
         "_systemd_unit_user",
-        lambda unit: ("shairport-sync", "loaded"),
+        lambda unit: (
+            "shairport-sync",
+            "loaded" if unit == "shairport-sync.service" else "not-found",
+        ),
     )
     monkeypatch.setattr(
         renderers,
@@ -760,6 +764,32 @@ def test_renderer_resolvable_skips_missing_renderers(monkeypatch):
         "librespot": renderers.PROBE_NOT_CONFIGURED,
         "bluealsa-aplay": renderers.PROBE_NOT_CONFIGURED,
     }
+
+
+@pytest.mark.parametrize("device", ["plughw:Loopback,0,0", None])
+def test_a_renderer_off_its_own_lane_is_a_warning(monkeypatch, device):
+    """The device opens, but fan-in reads nothing from it, so the source is
+    silent. No device at all means the renderer plays to the ALSA default."""
+    monkeypatch.setattr(renderers, "_renderer_device_shairport", lambda: device)
+    monkeypatch.setattr(
+        renderers, "_renderer_device_librespot", lambda: "librespot_substream"
+    )
+    monkeypatch.setattr(
+        renderers, "_renderer_device_bluealsa", lambda: "bluealsa_substream"
+    )
+    monkeypatch.setattr(renderers, "_systemd_unit_user", lambda unit: (None, "loaded"))
+    monkeypatch.setattr(
+        renderers,
+        "_probe_open_as_user",
+        lambda d, u: (renderers.ProbeOutcome.OPENED, ""),
+    )
+
+    r = renderers.check_renderer_device_resolvable()
+
+    assert (r.status, r.reason) == ("warn", renderers.REASON_RENDERER_DEVICE_OFF_LANE)
+    assert [p.outcome for p in renderers.renderer_probes()] == [
+        renderers.PROBE_OFF_LANE, renderers.PROBE_RESOLVED, renderers.PROBE_RESOLVED,
+    ]
 
 
 def test_renderer_resolvable_no_renderers_at_all_is_warn(monkeypatch):

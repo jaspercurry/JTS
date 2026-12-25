@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared measurement step helpers."""
+"""The bounds on one level step toward an SPL target."""
 
 from __future__ import annotations
 

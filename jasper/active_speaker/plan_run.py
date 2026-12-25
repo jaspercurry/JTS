@@ -104,15 +104,10 @@ class RunDoor:
     sensitivity: Any
     device: Any
     ceiling_db_spl: float | None
-    current: TuningSession | None = None
     isolation: IsolationHold | None = None
     program_for_spec: Callable[..., ExcitationProgram] | None = None
     #: The session's driver caps; a door that states them finds its run's fader (ADR-0403 §4).
     caps_dbfs: Mapping[str, float] | None = None
-
-    @property
-    def is_open(self) -> bool:
-        return self.current is not None and self.current.is_open
 
 
 @dataclass(frozen=True)
@@ -245,11 +240,10 @@ async def publish_sweeps(progress: dict[str, Any], gate: PositionGate, before: i
 
 
 async def run_plan(
-    request: AngleCaptureRequest, *, session: TuningSession | None = None, manifest: RunManifest,
-    door: RunDoor | None = None,
+    request: AngleCaptureRequest, *, manifest: RunManifest, door: RunDoor,
     analyze: Analyze, gate: PositionGate | None = None,
     aborts: Mapping[type[BaseException], str],
-    signals: RunSignals | None = None, spl_monitor: str = "",
+    signals: RunSignals | None = None,
     clock: Callable[[], float] = time.monotonic,
     gain_ceiling_db: Mapping[str, float] | None = None,
     captures: Sequence[PlanCapture],
@@ -260,7 +254,6 @@ async def run_plan(
     from .candidate_parts import baseline_candidate_id  # lazy: baseline composition loads DSP analysis
 
     manifest.preset, manifest.layout = request.program, request.layout
-    manifest.spl_monitor = spl_monitor
     manifest.planned = [_planned_row(index, stop) for index, stop in enumerate(request.stops, 1)]
     try:
         resolve_request(request)
@@ -284,10 +277,7 @@ async def run_plan(
     scopes = [spec.graph_scope for spec in specs]
     level_starts = level_sets(angle_stops, scopes)
     level = request.level.level_db
-    if level is None and session is not None:
-        level = session.measurement_level_db
-    finds = door is not None and bool(door.caps_dbfs)
-    if (level is None and not finds) or (door is None and (session is None or level != session.measurement_level_db)):
+    if level is None and not door.caps_dbfs:
         raise LateralWalkRefused(WALK_LEVEL_POLICY_INVALID, "The plan needs a level or a probe to find one")
     specs = announce_run(specs)
     manifest.level = {"run": {"level_db": level, "level_source": request.level_source}}
@@ -316,7 +306,7 @@ async def run_plan(
                                     "title": resolved_stop.prompt.headline, "body": resolved_stop.prompt.detail,
                                     **position_screen_keys(resolved_stop.prompt), **screens.get(index + 1, {})})
             work.append(_Work(played_spec, stop, pose_index, config, len(expanded_rows), entry, rule, level_set))
-    return await _run(work, session=session, door=door, level=level, manifest=manifest, analyze=analyze, gate=gate,
+    return await _run(work, door=door, level=level, manifest=manifest, analyze=analyze, gate=gate,
                       mover=request.mover, aborts=aborts, signals=signals or RunSignals(),
                       clock=clock, gain_ceiling_db=gain_ceiling_db, admit=admit, assessor=assessor, measure=measure)
 
@@ -348,8 +338,8 @@ async def _grant(gate: PositionGate | None, index: int, attempt: int, entry: Any
 
 
 async def _run(
-    work: Sequence[_Work], *, session: TuningSession | None, manifest: RunManifest, analyze: Analyze,
-    door: RunDoor | None = None, level: float | None = None, mover: str,
+    work: Sequence[_Work], *, manifest: RunManifest, analyze: Analyze,
+    door: RunDoor, level: float | None, mover: str,
     gate: PositionGate | None, aborts: Mapping[type[BaseException], str], signals: RunSignals,
     clock: Callable[[], float], gain_ceiling_db: Mapping[str, float] | None,
     admit: Callable[[int, int, Any, SlotAttempts], None] | None = None,
@@ -364,8 +354,8 @@ async def _run(
         code = classified[0] if classified else getattr(exc, "code", None) or getattr(exc, "reason", None)
         return code if isinstance(code, str) and code in REASON_REGISTRY else REASON_INTERNAL_ERROR
 
-    def attempt_records() -> list[tuple[Mapping[str, Any], str]]:
-        return manifest.pending_records or [({"take_id": manifest.allocate_take_id()}, "")]
+    def attempt_record() -> tuple[Mapping[str, Any], str]:
+        return manifest.pending or ({"take_id": manifest.allocate_take_id()}, "")
 
     level_observations: dict[str, TakeVerdict] = {}
 
@@ -420,7 +410,6 @@ async def _run(
         return await asyncio.to_thread(grade, item, spec, record, level_verdict), level_verdict.evidence
 
     admit = admit or default_admit
-    manifest.specs = {item.stop["index"]: item.spec for item in work}
     aborting: tuple[type[BaseException], ...] = (*_OWN_CODE, *aborts, CaptureStopped, asyncio.CancelledError)
     ledgers = {item.pose_index: SlotAttempts() for item in work}
     attempts = [0] * len(work)
@@ -438,7 +427,7 @@ async def _run(
     # Until then only takes that level themselves play, at the probe fader; no plan places a take
     # at its fader first. The fader held is the one the probe solves, never above the level the
     # plan states (ADR-0403 §4, ADR-0432).
-    caps, cap = (door.caps_dbfs if door is not None else None), level
+    caps, cap = door.caps_dbfs, level
     probe_at = probe_start = None
 
     def hold_fader(found: float, source: str) -> float:
@@ -470,18 +459,17 @@ async def _run(
     verdict: TakeVerdict | None = None
     schedule: dict[str, Any] = schedule_facts([(item.stop["pose"], playing[index] if index == probe_at else item.spec)
                                                for index, item in enumerate(work)], door.program_for_spec,
-                              mover=mover, program=manifest.preset or "") if door and door.program_for_spec else {"poses": len(ledgers)}
+                              mover=mover, program=manifest.preset or "") if door.program_for_spec else {"poses": len(ledgers)}
     sweep_offsets = list(accumulate(schedule.get("work_sweeps", [0] * len(work)), initial=0))
     progress: dict[str, Any] = {}
     stack, window = AsyncExitStack(), AsyncExitStack()
-    hold: IsolationHold | None = None
+    session: TuningSession | None = None
     try:
         await manifest.persist()
-        if door is not None:
-            if door.ceiling_db_spl is None:
-                raise LateralWalkRefused(WALK_COMMISSIONING_STOP_UNSET, "Preflight supplied no SPL ceiling")
-            hold = door.isolation = await stack.enter_async_context(door.hold)
-            await stack.enter_async_context(window)
+        if door.ceiling_db_spl is None:
+            raise LateralWalkRefused(WALK_COMMISSIONING_STOP_UNSET, "Preflight supplied no SPL ceiling")
+        hold = door.isolation = await stack.enter_async_context(door.hold)
+        await stack.enter_async_context(window)
         while offset < len(work):
             if signals.complete.is_set():
                 manifest.reason = "complete_requested"
@@ -603,15 +591,11 @@ async def _run(
                         manifest.mic_moves += 1
                         moved.add(item.pose_index)
                 if session is None:
-                    assert door is not None and door.ceiling_db_spl is not None
-                    assert hold is not None and level is not None
+                    assert level is not None
                     monitor, manifest.spl_monitor = spl_watch(
                         ceiling_db_spl=door.ceiling_db_spl, sensitivity=door.sensitivity, device=door.device)
                     opened = await window.enter_async_context(level_window(level, hold=hold, spl_monitor=monitor))
                     session = door.build_session(opened, manifest.allocate_take_id)
-                    door.current = session
-                    await window.enter_async_context(session)
-                assert session is not None
                 take_started = clock()
                 attempts[offset] = attempt
                 manifest.begin(item.stop, attempt=attempt, pose_index=item.pose_index,
@@ -624,33 +608,27 @@ async def _run(
                 finally:
                     playback_observer.reset(token)
                     manifest.judge = None
-                manifest.detail = next((s.detail for s in outcome.stimuli if s.detail), "")
-                verdict = None
-                records = attempt_records()
-                for ordinal, (record, record_id) in enumerate(records):
-                    level_verdict = observe_level(item, record)
-                    if record_id:
-                        if (failure := failures.pop(str(record["take_id"]), None)) is not None:
-                            if not isinstance(failure, _ASSESSMENT_FAILURES):
-                                raise failure
-                            manifest.detail = exception_detail(failure)
-                        assessed = TakeVerdict(**record["verdict"])
-                    else:
-                        incident = next((s.incident for s in outcome.stimuli if s.incident), "")
-                        assessed = TakeVerdict(False, fault=incident if incident in REASON_REGISTRY else REASON_INTERNAL_ERROR,
-                                               next="stop", evidence={"incident": incident,
-                                                                       **next((s.evidence for s in outcome.stimuli if s.evidence), {})})
-                    if not outcome.complete:
-                        incident = str(record.get("incident") or next((s.incident for s in outcome.stimuli if s.incident), ""))
-                        assessed = replace(assessed, ok=False,
-                                           fault=assessed.fault or (incident if incident in REASON_REGISTRY else REASON_INTERNAL_ERROR),
-                                           next="stop" if assessed.next == "accept" else assessed.next,
-                                           evidence={**assessed.evidence, "incident": incident})
-                    await manifest.append(record, record_id, assessed, complete=outcome.complete,
-                                          level_observation=level_verdict.evidence, ordinal=ordinal)
-                    if verdict is None or (verdict.next != "stop" and assessed.next != "accept"):
-                        verdict = assessed
-                assert verdict is not None
+                manifest.detail = outcome.detail
+                record, record_id = attempt_record()
+                level_verdict = observe_level(item, record)
+                if record_id:
+                    if (failure := failures.pop(str(record["take_id"]), None)) is not None:
+                        if not isinstance(failure, _ASSESSMENT_FAILURES):
+                            raise failure
+                        manifest.detail = exception_detail(failure)
+                    verdict = TakeVerdict(**record["verdict"])
+                else:
+                    verdict = TakeVerdict(False, fault=outcome.incident if outcome.incident in REASON_REGISTRY
+                                          else REASON_INTERNAL_ERROR,
+                                          next="stop", evidence={"incident": outcome.incident, **outcome.evidence})
+                if not outcome.complete:
+                    incident = str(record.get("incident") or outcome.incident)
+                    verdict = replace(verdict, ok=False,
+                                      fault=verdict.fault or (incident if incident in REASON_REGISTRY else REASON_INTERNAL_ERROR),
+                                      next="stop" if verdict.next == "accept" else verdict.next,
+                                      evidence={**verdict.evidence, "incident": incident})
+                await manifest.append(record, record_id, verdict, complete=outcome.complete,
+                                      level_observation=level_verdict.evidence)
                 ledger.note(verdict)
                 if gate:
                     gate.publish({**progress, "fault": verdict.fault, "next_action": verdict.next})
@@ -664,13 +642,12 @@ async def _run(
                     break
                 if verdict.next != "accept":
                     retry = verdict
-                    retry_was_measured = outcome.complete and any(record_id for _, record_id in records)
+                    retry_was_measured = outcome.complete
                     if offset == probe_at and verdict.next in _LEVEL_RETAKES and verdict.next_gain_db is not None:
                         # The run holds the fader its probe found and plays its placement from its
                         # first take (ADR-0403 §4).
                         assert caps is not None and probe_start is not None
-                        probe = ExcitationProgram.from_dict(next(
-                            record["program"] for record, _ in records if record.get("program")))
+                        probe = ExcitationProgram.from_dict(record["program"])
                         solved = run_fader_db(probe, verdict.next_gain_db, caps)
                         level = hold_fader(solved, "probe")
                         manifest.level["run"]["probe_level_db"] = solved
@@ -694,8 +671,7 @@ async def _run(
                             retry = replace(verdict, next_gain_db=min(levels) - BRANCH_SUM_MARGIN_DB)
                     elif spec.branch_levels_dbfs and verdict.next in _LEVEL_RETAKES and verdict.next_gain_db is not None:
                         # Its own retake names the take's new peak (ADR-0407).
-                        played = ExcitationProgram.from_dict(next(
-                            record["program"] for record, _ in records if record.get("program")))
+                        played = ExcitationProgram.from_dict(record["program"])
                         relevelled[offset] = _relevelled(spec, played, set_probes[item.level_set], verdict.next_gain_db)
                         retry = replace(verdict, next_gain_db=relevelled[offset].level_dbfs)
                     continue
@@ -729,10 +705,8 @@ async def _run(
                     manifest.begin(item.stop, attempt=attempt, pose_index=item.pose_index,
                                    replay=_is_replay(attempt, ledger, spent))
                 fault = manifest.reason if manifest.reason in REASON_REGISTRY else REASON_INTERNAL_ERROR
-                already_banked = {take["record_id"] for take in manifest.takes}
-                for record, record_id in attempt_records():
-                    if record_id and record_id in already_banked:
-                        continue
+                record, record_id = attempt_record()
+                if not record_id or record_id not in {take["record_id"] for take in manifest.takes}:
                     await manifest.append(record, record_id, TakeVerdict(False, fault=fault, next="stop",
                                           evidence={"incident": manifest.reason}), complete=False,
                                           level_observation=observe_level(item, record).evidence)

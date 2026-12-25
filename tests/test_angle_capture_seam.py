@@ -736,8 +736,8 @@ def test_each_summed_stop_gets_a_spec_at_its_own_pose_and_a_per_driver_stop_none
 
     assert ac.stop_specs(request, baseline_id="banked-base", prompts=prompts) == (
         None,
-        MeasureSpec(kind=MEASURE_KIND_CANDIDATE, positions=(20,), vertical_deg=5,
-                    pose_prompts=(prompts[1].text,), candidate_id="fp-a", graph_scope="candidate"),
+        MeasureSpec(kind=MEASURE_KIND_CANDIDATE, position_deg=20, vertical_deg=5,
+                    prompt=prompts[1].text, candidate_id="fp-a", graph_scope="candidate"),
     )
 
 
@@ -759,8 +759,8 @@ def test_request_document_and_capture_schedule(repeats, candidates):
     assert {spec.kind for spec in specs if spec.candidate_id == "banked-base"} == {MEASURE_KIND_VERIFY}
     assert all(spec.kind == MEASURE_KIND_CANDIDATE for spec in specs if spec.candidate_id == "room-fp")
     assert len(specs) == 3 * max(1, len(candidates)) * repeats
-    assert [spec.positions for spec in specs] == [
-        (angle,) for angle in (0, -20, 20) for _ in range(max(1, len(candidates)) * repeats)
+    assert [spec.position_deg for spec in specs] == [
+        angle for angle in (0, -20, 20) for _ in range(max(1, len(candidates)) * repeats)
     ]
     captures = prepare_plan_captures(request)
     assert (len(captures), mp.mic_moves(capture.stop.pose for capture in captures)) == (len(specs), 3)

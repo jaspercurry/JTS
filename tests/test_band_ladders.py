@@ -25,7 +25,7 @@ from tests.test_active_speaker_crossover_v2_round_views import gate_sweep_round 
 from tests.test_crossover_v2_round_frequency_view import summed_capture_bundle as summed_capture_bundle
 from tests.test_crossover_v2_gate_sweep import direct_only_report as direct_only_report
 from tests.test_flat_spec_views import _position
-from tests.test_round_views_rear import _branch_diagnostic, _pair_curves
+from tests.test_round_views_rear import _pair_curves, pair_solos, pair_take_blocks
 
 
 def test_ladder_edges_are_frozen_at_the_measured_values():
@@ -103,11 +103,11 @@ def test_band_payloads_name_the_registry_edges(builder, ladder, rows_key, edge_k
             swept_hz=(20, 5000), bearing={"pose"} if builder == "rear_front_guard" else set(),
         )["pose"]
     elif builder in ("rear_pair", "rear_preview"):
-        result = rear_views._pair_position([{"curves": _pair_curves()}], ceiling_hz=500)
+        result = rear_views._pair_position(tmp_path, [{"curves": _pair_curves()}], ceiling_hz=500)
         assert result is not None
         payload, _ = result
         if builder == "rear_preview":
-            takes = rear_views.pair_takes([{"branch_diagnostic": _branch_diagnostic(), "pose_kind": "bearing"}])
+            takes = rear_views.pair_takes(tmp_path, [pair_take_blocks(tmp_path, "t", pair_solos())])
             payload = rear_preview._position(takes, payload, rear_recipe_document())
         else:
             low, high = payload["coverage_hz"]

@@ -194,9 +194,10 @@ acceptance campaign. The separate Room acceptance loop retains its own policy.
 
 ## Architecture and ownership
 
-The common session is
-[TuningSession](../jasper/active_speaker/crossover_v2/session.py): `open`,
-`measure`, and `close`. Its
+The [measurement door](../jasper/active_speaker/crossover_v2/door.py) holds the
+fader and the graph for a run ([ADR-0510](adr/0510-one-owner-holds-the-fader-and-the-graph-during-a-measurement.md)).
+[TuningSession](../jasper/active_speaker/crossover_v2/session.py) has one verb,
+`measure`. Its
 [four seams](../jasper/active_speaker/crossover_v2/session_seams.py) supply
 graph, volume, records, and playback. CLI and web entry points are adapters;
 analysis and candidate tools own their outputs outside the capture lifetime.

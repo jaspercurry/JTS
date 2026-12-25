@@ -15,21 +15,16 @@ from dataclasses import dataclass, field
 from typing import Literal, Protocol, runtime_checkable
 
 
-# Reserved/forward-looking metadata: declared by every provider (required
-# by the TransitProvider Protocol) but not currently read by the wizard,
-# daemon, or any test — wizard card dispatch is by `p.id`, not `.kind`.
-# Open set — add new values when introducing a new mode (e.g. "tram",
-# "metro", "cable_car") if/when this is wired into real behavior.
+# Declared by every provider but read by nothing yet: wizard card dispatch is by
+# `p.id`. Open set.
 ProviderKind = Literal["subway", "bus", "rail", "ferry", "bike", "metro"]
 
 
 @dataclass(frozen=True)
 class BoundingBox:
-    """Lat/lon rectangle. Used as a cheap first-pass coverage check
-    before doing the real (network) stop-lookup. Rectangles are
-    coarse — a user just outside the metro area can still match the
-    bbox, so the wizard double-checks by dropping providers whose
-    nearest stop is unreasonably far."""
+    """Lat/lon rectangle: a cheap first-pass coverage check before the network
+    stop lookup. The wizard then drops a provider whose nearest stop is too far
+    away."""
 
     lat_min: float
     lat_max: float
@@ -45,11 +40,8 @@ class BoundingBox:
 
 @dataclass(frozen=True)
 class CredentialSpec:
-    """One credential the provider needs to perform live queries.
-
-    The wizard renders one input per spec on the provider's card.
-    Providers with empty `credentials` are keyless — no input shown.
-    """
+    """One credential for live queries; the wizard renders one input per spec.
+    A provider with empty `credentials` is keyless."""
 
     env_key: str         # e.g. "JASPER_MTA_BUSTIME_KEY"
     label: str           # human-readable input label
@@ -59,33 +51,19 @@ class CredentialSpec:
 
 @dataclass(frozen=True)
 class Stop:
-    """One stop returned by `find_stops_near`. Provider-agnostic shape
-    so the wizard can render any provider's results the same way.
+    """One stop returned by `find_stops_near`.
 
-    `lines` is what the user picks AT this stop. **This field is
-    overloaded across providers and the overload is undocumented at the
-    call sites — read this before adding a provider.** Two distinct
-    meanings live in the same tuple:
+    `lines` is overloaded; a new provider follows the convention its card
+    renderer expects:
 
-      - Route-id list (nyc_subway, nyc_bus): one route identifier per
-        element — subway lines (`("D", "N", "R")`) or bus route
-        short-names (`("B70", "B35")`). The bus wizard card treats it
-        as exactly that, unioning it with SIRI-probed routes into a
-        set of route ids (`_bus_card_html`: `live or s.lines`); the
-        subway display formatter joins it as labels.
-      - Display string (citibike): a SINGLE element holding a
-        human-readable snapshot, not a route id — e.g.
-        `("3 classic, 2 e-bikes, 5 docks",)`. `_citibike_card_html`
-        joins it straight to text for the picker.
+      - nyc_subway, nyc_bus: one route id per element (`("D", "N", "R")`,
+        `("B70", "B35")`). The bus card unions it with the SIRI-probed routes.
+      - citibike: a SINGLE display string, e.g.
+        `("3 classic, 2 e-bikes, 5 docks",)`.
 
-    Empty tuple means "not applicable" or "couldn't determine". A new
-    provider should follow whichever convention its card renderer
-    expects; if it needs both route ids and a display blurb, add a
-    dedicated field rather than overloading this one further.
+    Empty means "not applicable" or "couldn't determine".
 
-    `direction_hint` carries provider-specific direction context that's
-    too fragmentary for `lines` (e.g. "Northbound" on a bus stop). The
-    wizard surfaces it in the display name; the daemon ignores it.
+    `direction_hint` (e.g. "Northbound" on a bus stop) shows in the wizard only.
     """
 
     stop_id: str
@@ -95,31 +73,24 @@ class Stop:
     distance_mi: float
     lines: tuple[str, ...] = field(default_factory=tuple)
     direction_hint: str = ""
-    # Raw name field as the provider's source reports it (e.g.
-    # "7 AV/42 ST"). Used by the wizard to cluster opposing-direction
-    # stops at the same intersection — MTA gives both sides the same
-    # name and disambiguates via `direction_hint`. Empty string =
-    # provider doesn't expose a name (defaults to `display_name`).
+    # Raw name as the source reports it ("7 AV/42 ST"). The wizard clusters
+    # opposing-direction stops by it: MTA gives both sides the same name. Empty =
+    # the provider exposes no name.
     name: str = ""
 
 
 class TransitError(Exception):
-    """Provider-side failure during a transit query (credential rejected,
-    upstream API down, malformed response). The wizard catches these
-    and surfaces the message text to the user."""
+    """Provider-side failure (credential rejected, upstream down, malformed
+    response). The wizard shows the message to the user."""
 
 
 @runtime_checkable
 class TransitProvider(Protocol):
-    """Structural type every provider satisfies. Not an ABC — providers
-    are plain classes (or even modules with the right attributes) that
-    happen to expose these names. `runtime_checkable` so the wizard's
-    test suite can `isinstance(p, TransitProvider)` cheaply.
+    """Structural type every provider satisfies.
 
     `id` is the short slug used in URLs and form fields ("nyc_subway").
-    `env_keys` enumerates every variable this provider owns — used by
-    install.sh's migration to know which keys to move from the operator
-    env into the wizard-owned env file.
+    `env_keys` names every variable this provider owns; the wizard writes them
+    to its env file.
     """
 
     id: str
@@ -145,54 +116,39 @@ class TransitProvider(Protocol):
         credentials: dict[str, str] | None = None,
         count: int = 5,
     ) -> list[Stop]:
-        """Return up to `count` nearest stops, sorted by distance ascending.
+        """Up to `count` nearest stops, by distance ascending.
 
-        `credentials` carries the user's pasted values keyed by env_key —
-        the wizard supplies these mid-flow before persisting, so a
-        freshly-typed key can be tested without writing to disk yet.
+        `credentials` carries the user's pasted values keyed by env_key, so a
+        freshly-typed key can be tested before it is written to disk.
 
-        Raises `TransitError` for caller-visible failures (bad credentials,
-        upstream down). Returns an empty list when there genuinely are no
-        stops nearby (rare — usually means the user is outside coverage)."""
+        Raises `TransitError` for bad credentials or a dead upstream; an empty
+        list means there are no stops nearby."""
         ...
 
     def validate_credentials(
         self, credentials: dict[str, str],
     ) -> dict[str, str] | None:
-        """Probe the provider's API to confirm credentials work.
+        """None on success, or `{env_key: error_message}` per rejected
+        credential. A dict because some providers (London TfL) need two
+        credentials that cannot be tested one by one.
 
-        Returns `None` on success, or `{env_key: error_message}` for
-        every credential the provider rejects. The dict-keyed-by-env_key
-        shape is intentional: providers like London TfL need
-        `app_id` + `app_key` together — a one-key signature would force
-        the wizard to test each in isolation (and TfL doesn't expose
-        single-key checks). NYC Bus is single-cred but uses the same
-        shape for uniformity.
-
-        Implementations should pick a low-cost endpoint (no parameters
-        where possible) and return error messages rather than raising —
-        the wizard's UX is "show error and let the user retry"; raising
-        kills the redirect path. Unknown env_keys (typos) may raise
-        `NotImplementedError` since those are programming errors, not
-        user-facing conditions."""
+        Pick a low-cost endpoint, and return error messages rather than raise:
+        the wizard shows the error and lets the user retry. Unknown env_keys are
+        a programming error and may raise `NotImplementedError`."""
         ...
 
     def build_client(self, env: Mapping[str, str]) -> object | None:
-        """Build this provider's runtime client when its mode is configured,
-        else return None.
+        """The provider's runtime client when its mode is configured, else None.
 
         Takes the raw env MAPPING (the daemon passes `os.environ`) and parses
-        its OWN keys — the same keys it declares in `env_keys` — rather than
-        reading a typed field off the central `Config`. That's the boundary
-        that makes a provider truly self-contained: adding a new provider (or
-        city) needs no edit to `jasper/voice/config.py`, only this module. Parse with
-        the same canonical helpers `Config` uses (`jasper.transit.bus.parse_bus_stops`,
-        `jasper.transit.citibike.parse_saved_stations`) so behaviour is identical.
+        its OWN `env_keys`, so a new provider or city needs no edit to
+        `jasper/voice/config.py`. Use the canonical parsers
+        (`jasper.transit.bus.parse_bus_stops`,
+        `jasper.transit.citibike.parse_saved_stations`).
 
-        Implementations LAZY-import the client inside the method (e.g.
-        `from ...subway import SubwayClient`) so importing the discovery layer
-        — which the socket-activated /assistant/transit/ wizard does — never drags in the
-        voice-runtime stack."""
+        LAZY-import the client inside the method: the socket-activated
+        /assistant/transit/ wizard imports the discovery layer and must not load
+        the voice-runtime stack."""
         ...
 
 
@@ -200,11 +156,8 @@ _EARTH_RADIUS_MI = 3958.8  # WGS84 mean radius
 
 
 def haversine_miles(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """Great-circle distance in miles between two lat/lon points.
-
-    Used to sort stops by distance from the user's home coords. The
-    spherical-earth approximation is fine at our scale (errors well
-    under 0.5% within a metro area)."""
+    """Great-circle distance in miles. The spherical-earth error is well under
+    0.5% within a metro area."""
     phi1, phi2 = math.radians(lat1), math.radians(lat2)
     dphi = phi2 - phi1
     dlambda = math.radians(lon2 - lon1)

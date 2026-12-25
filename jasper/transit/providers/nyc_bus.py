@@ -15,12 +15,9 @@ import logging
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
-# httpx is imported lazily inside `_client()` and the request methods —
-# this provider module is imported by `jasper.transit.registry` in every
-# process that builds the registry, including the socket-activated wizards,
-# which must stay light.
-# This is the documented provider convention; the top-level import here
-# was the one violation that dragged httpx onto config's import chain.
+# Every process that builds `jasper.transit.registry` imports this module,
+# including the socket-activated wizards, which must stay light, so httpx is
+# imported where it is used.
 if TYPE_CHECKING:
     import httpx
 
@@ -38,10 +35,8 @@ BUSTIME_SIRI_URL = (
 )
 HTTP_TIMEOUT = 4.0
 
-# A 0.01° span is ~1 km at NYC latitudes. Dense enough to surface
-# plenty of candidates in Manhattan, narrow enough to keep the
-# response under ~30 KB. BusTime caps the response anyway and we
-# take the closest N.
+# A 0.01° span is ~1 km at NYC latitudes: plenty of candidates in Manhattan, and
+# a response under ~30 KB.
 DEFAULT_LAT_SPAN = 0.01
 DEFAULT_LON_SPAN = 0.01
 
@@ -61,31 +56,22 @@ class _NycBus:
     bbox = NYC_BBOX
     env_keys = (
         "JASPER_MTA_BUSTIME_KEY",
-        # Multi-stop list. Value is "id|label,id|label" — see
-        # `jasper.transit.bus.parse_bus_stops` for the parser. Opposing-
-        # direction stops at one intersection are saved as two
-        # separate entries (they have distinct MTA stop IDs).
+        # "id|label,id|label". Opposing-direction stops at one intersection have
+        # distinct MTA stop IDs, so they are two entries.
         "JASPER_BUS_STOPS",
     )
     credentials = (CREDENTIAL,)
 
     def __init__(self, http: httpx.Client | None = None) -> None:
-        # `http` is a TEST-ONLY injection point — pass an
-        # httpx.MockTransport-wired Client to drive the request flow
-        # offline. Production callers leave it None; the methods then
-        # build a short-lived client per call so resources don't leak
-        # across the 10-min wizard idle window. Don't reuse this seam
-        # for a long-lived production client without re-thinking the
-        # resource lifecycle.
+        # A TEST-ONLY seam. None builds a short-lived client per call, so nothing
+        # leaks across the 10-min wizard idle window.
         self._http = http
 
     def _client(self) -> tuple[httpx.Client, bool]:
-        """Return (client, owns) where owns=True means the caller must
-        close it. Lets the method body stay simple — one cleanup pattern
-        regardless of whether http was injected at construction."""
+        """(client, owns); owns=True means the caller must close it."""
         if self._http is not None:
             return self._http, False
-        import httpx  # lazy — see import comment at top of module
+        import httpx  # lazy: see the note at the top
         return httpx.Client(timeout=HTTP_TIMEOUT), True
 
     def find_stops_near(
@@ -98,11 +84,8 @@ class _NycBus:
     ) -> list[Stop]:
         key = (credentials or {}).get(CREDENTIAL.env_key, "").strip()
         if not key:
-            # The wizard locks the bus card until a key is entered, so
-            # this path is defensive — but if a future caller forgets,
-            # the failure is loud and the message is actionable.
             raise TransitError("MTA BusTime API key required")
-        import httpx  # lazy — see import comment at top of module
+        import httpx  # lazy: see the note at the top
         params: dict[str, str | float] = {
             "key": key,
             "lat": f"{lat:.6f}",
@@ -118,9 +101,9 @@ class _NycBus:
             r.raise_for_status()
             data = r.json()
         except httpx.HTTPError as e:
-            # `e` may stringify with the full URL including ?key=…; scrub
-            # before surfacing — this message lands in the wizard's error
-            # banner where any LAN viewer would see it.
+            # `e` may stringify with the full URL including ?key=…, and this
+            # message reaches the wizard's error banner, which any LAN viewer can
+            # see.
             raise TransitError(f"BusTime request failed: {redact_secrets(str(e))}")
         except ValueError as e:
             raise TransitError(f"BusTime returned non-JSON: {redact_secrets(str(e))}")
@@ -131,8 +114,7 @@ class _NycBus:
         # OBA envelope: {code, data: {stops, references: {routes}}}.
         body = (data or {}).get("data") or {}
         if isinstance(body, list):
-            # Defensive — the documented shape is dict but older
-            # OBA deployments returned a bare list.
+            # Older OBA deployments returned a bare list.
             body = {"stops": body, "references": {}}
         raw_stops = body.get("stops") or []
         route_map = {
@@ -145,11 +127,8 @@ class _NycBus:
         for s in raw_stops:
             sid = str(s.get("id") or "").strip()
             if not sid:
-                # OBA has historically always populated `id`, but
-                # being defensive costs us nothing and a missing id
-                # would otherwise propagate as a Stop with empty
-                # stop_id — the daemon would then look up routes by
-                # empty string forever.
+                # An empty stop_id would make the daemon look up routes by empty
+                # string forever.
                 continue
             try:
                 slat = float(s["lat"])
@@ -157,13 +136,9 @@ class _NycBus:
             except (KeyError, TypeError, ValueError):
                 continue
             d = haversine_miles(lat, lon, slat, slon)
-            # OBA-flavoured shapes vary: `routeIds` is a list of string
-            # IDs we look up in route_map; `routes` (the shape MTA's
-            # BusTime actually returns) is a list of dicts with their
-            # own shortName field already attached. Handle both — the
-            # dict path was broken in the first cut of this provider
-            # ("unhashable type: dict" when route_map.get was passed a
-            # dict as the key, surfaced live in production).
+            # OBA shapes vary: `routeIds` is a list of ids for route_map;
+            # `routes`, which MTA's BusTime actually returns, is a list of dicts
+            # with their own shortName.
             route_entries = s.get("routeIds") or s.get("routes") or []
             short_names: list[str] = []
             for r in route_entries:
@@ -173,7 +148,6 @@ class _NycBus:
                     short_names.append(str(
                         r.get("shortName") or r.get("longName") or r.get("id") or ""
                     ).strip())
-                # Anything else (None, int) silently skipped — defensive.
             short_names = [n for n in short_names if n]
             name = str(s.get("name") or sid)
             direction_hint = str(s.get("direction") or "").strip()
@@ -182,8 +156,6 @@ class _NycBus:
 
         results: list[Stop] = []
         for d, sid, name, slat, slon, short_names, direction_hint in ranked[:count]:
-            # Display: "Name (direction) — Routes". Each section
-            # omitted if empty so single-route stops stay concise.
             display = name
             if direction_hint:
                 display += f" ({direction_hint})"
@@ -206,24 +178,15 @@ class _NycBus:
         *,
         credentials: dict[str, str] | None = None,
     ) -> tuple[str, ...]:
-        """Probe SIRI for the routes currently dispatching at a stop.
+        """Distinct `PublishedLineName` values SIRI shows at a stop now, or ()
+        on any failure, when the wizard falls back to the OBA `routes` field.
 
-        Returns a deduplicated tuple of distinct `PublishedLineName`
-        values observed in the last few `MonitoredStopVisit` entries.
-        On any failure returns an empty tuple — the caller (wizard)
-        falls back to the OBA `routes` field for display when this
-        comes up empty (quiet stop, off-peak hours, network blip).
-
-        Why this exists: MTA's OBA `stops-for-location` returns only
-        GTFS-static-scheduled routes per stop, which lags real-world
-        dispatch. A stop the user sees serving B35 + B70 in person
-        may show as B35-only in OBA. SIRI reflects what's actually
-        coming.
-        """
+        OBA `stops-for-location` returns only GTFS-static routes, which lag
+        real dispatch: a stop that serves B35 and B70 may show as B35 only."""
         key = (credentials or {}).get(CREDENTIAL.env_key, "").strip()
         if not key or not stop_id:
             return ()
-        import httpx  # lazy — see import comment at top of module
+        import httpx  # lazy: see the note at the top
         bare = stop_id.removeprefix("MTA_").strip()
         params = {
             "key": key,
@@ -274,7 +237,7 @@ class _NycBus:
         if not value:
             return {CREDENTIAL.env_key: "key is empty"}
 
-        import httpx  # lazy — see import comment at top of module
+        import httpx  # lazy: see the note at the top
         c, owns = self._client()
         try:
             r = c.get(
@@ -293,9 +256,7 @@ class _NycBus:
         finally:
             if owns:
                 c.close()
-        # Non-200 = transient infra issue or explicit auth reject.
-        # Either way the user can't proceed; we report the same
-        # message and let them re-try.
+        # A transient infra issue or an auth reject: the user can only retry.
         if r.status_code != 200:
             log_event(
                 logger,
@@ -313,17 +274,12 @@ class _NycBus:
         return None
 
     def build_client(self, env: Mapping[str, str]) -> object | None:
-        # Parse our own keys (mirrors Config.bus_*): empty key OR empty stops
-        # disables the tool. Use the canonical parser so behaviour matches
-        # Config exactly (labels can contain commas/spaces).
         from ..bus import BusClient, parse_bus_stops  # lazy: keep wizard light
 
         stops = tuple(parse_bus_stops(env.get("JASPER_BUS_STOPS", "")))
         api_key = env.get("JASPER_MTA_BUSTIME_KEY", "")
         if not (stops and api_key):
             return None
-        # stops is (stop_id, label) pairs: ids drive the SIRI fan-out; labels
-        # name the stop in the voice answer.
         return BusClient(
             stop_ids=[sid for sid, _ in stops],
             api_key=api_key,

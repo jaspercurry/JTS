@@ -2,20 +2,14 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! An armed bonded member's return ring (ADR-0220).
+//! An armed bonded member's return ring (ADR-0220): snapclient writes through the C
+//! ioplug, outputd reads one DAC period at a time. Starvation emits silence, with no
+//! replay or fallback.
 //!
-//! snapclient writes through the C ioplug; outputd reads one DAC period at
-//! a time. Transport identity belongs to `jasper.route.dac_content_ring`.
-//! An armed ring is the sole content source: starvation emits silence, with
-//! no last-good replay or fallback. Health is reported in STATUS.
+//! The DAC write is the sole pacer: each period makes one non-blocking try-consume.
 //!
-//! The DAC write is the sole pacer. Each period makes one non-blocking
-//! try-consume; it never waits for the producer.
-//!
-//! Channel selection happens here, without an ALSA channel-split hop:
-//! `left`/`right` duplicate that program channel onto both DAC channels;
-//! `mono` averages (the clip-safe L+R sum at −6.02 dB, matching
-//! `jasper.camilla.emit.MONO_SUM_GAIN_DB`); `stereo` is passthrough.
+//! Channel selection happens here: `mono` averages (the L+R sum at −6.02 dB, as
+//! `jasper.camilla.emit.MONO_SUM_GAIN_DB`).
 
 use std::io;
 
@@ -28,20 +22,14 @@ use jasper_pcm::ProgramSample;
 /// Which channel of the shared stereo program this speaker plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChannelPick {
-    /// Passthrough — both program channels as-is (solo / lab use).
     Stereo,
-    /// Program channel 0 duplicated to both DAC channels (a LEFT member).
     Left,
-    /// Program channel 1 duplicated to both DAC channels (a RIGHT member).
     Right,
-    /// Clip-safe average of both program channels (a mono member).
     Mono,
 }
 
 impl ChannelPick {
-    /// Stable wire name for STATUS/logs — the `BackendMode::as_str`
-    /// precedent (never a Debug-derived string, which silently changes
-    /// if a variant is renamed).
+    /// Stable wire name for STATUS/logs.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Stereo => "stereo",
@@ -51,10 +39,8 @@ impl ChannelPick {
         }
     }
 
-    /// Parse the channel-split vocabulary. Unknown values are a
-    /// configuration error — fail loud at startup, never guess a channel
-    /// (playing the WRONG channel is the silent failure class
-    /// `check_grouping_channel_pick` exists for).
+    /// Unknown values are a configuration error: playing the WRONG channel is a silent
+    /// failure.
     pub fn parse(raw: &str) -> Result<Self, String> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "" | "stereo" => Ok(Self::Stereo),
@@ -68,18 +54,13 @@ impl ChannelPick {
         }
     }
 
-    /// Clip-safe mono average of one interleaved-stereo frame: (L+R)/2 in
-    /// i64 then narrow to the spine width — the same −6.02 dB sum `Mono` uses,
-    /// so a full-scale-correlated pair stays full scale with no overflow.
-    ///
-    /// i64, not i32: two i32 samples sum past the i32 rail, and a wrap there
-    /// would turn a loud correlated pair into full-scale opposite polarity.
+    /// (L+R)/2 in i64: two i32 samples sum past the i32 rail, and a wrap there turns a
+    /// loud correlated pair into full-scale opposite polarity.
     #[inline]
     fn mono_avg(frame: &[ProgramSample]) -> ProgramSample {
         (((frame[0] as i64) + (frame[1] as i64)) / 2) as ProgramSample
     }
 
-    /// Apply the pick in place to one interleaved-stereo period.
     fn apply(self, period: &mut [ProgramSample]) {
         match self {
             Self::Stereo => {}
@@ -104,32 +85,19 @@ impl ChannelPick {
     }
 }
 
-/// Counters + gauges for the STATUS `dac_content` block.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DacContentMetrics {
-    /// True when the lane filled the LAST period with real audio.
-    ///
-    /// **The name is the wire's, and it is load-bearing.** Python reads
-    /// `dac_content.serving_fifo` (`jasper.multiroom.state`,
-    /// `jasper.control.grouping_supervisor`), where it means "bytes are
-    /// flowing" and explicitly NOT "sample lock proven".
-    /// The field keeps this name because renaming it would break those
-    /// readers.
-    ///
-    /// A per-period fact, not a damped mode: under D4 there is no mode to be
-    /// in, so a poll landing on a starved period honestly reports false.
+    /// True when the lane filled the LAST period with real audio. The name is the
+    /// STATUS key that Python reads (`jasper.multiroom.state`,
+    /// `jasper.control.grouping_supervisor`): "bytes are flowing", NOT "sample lock
+    /// proven".
     pub serving_fifo: bool,
     /// Periods the lane filled with real audio.
     pub fifo_periods: u64,
 }
 
-/// The DAC-content source. One instance per daemon, owned by the DAC loop;
-/// all I/O non-blocking on that thread.
-///
-/// The ring is read through the SAME reader the central content hop uses
-/// ([`ShmRingSource`]) rather than a second attach/widen/counter
-/// implementation: it already is "attach a declared geometry, try-consume one
-/// slot per DAC period, zero-fill on empty, never block".
+/// Owned by the DAC loop; all I/O is non-blocking. Reads through the central hop's
+/// reader, [`ShmRingSource`].
 pub struct DacContentSource {
     reader: ShmRingSource,
     channel: ChannelPick,
@@ -139,17 +107,9 @@ pub struct DacContentSource {
 }
 
 impl DacContentSource {
-    /// Attach (or create) the return ring at `path` at the lane's pinned
-    /// geometry.
-    ///
-    /// The geometry is NOT negotiated here: the wire is S16LE stereo by
-    /// contract (snapclient decodes to the snapserver-pinned `48000:16:2`)
-    /// and the slot is one DAC period, so the only free field is `n_slots`,
-    /// which the caller passes from the same constant the conf.d block and
-    /// `jasper.route.dac_content_ring` spell. `RingReader::create_or_attach`
-    /// compares every field against the live header and refuses a mismatch
-    /// with `InvalidData`, so a writer that disagrees on ANY of them parks
-    /// this daemon instead of being reinterpreted at the wrong stride.
+    /// Attach (or create) the return ring. The wire is S16LE stereo by contract
+    /// (snapclient decodes to the snapserver-pinned `48000:16:2`); a writer that
+    /// disagrees on any field is refused with `InvalidData`, which parks the daemon.
     pub fn ring(
         path: &str,
         channel: ChannelPick,
@@ -166,28 +126,18 @@ impl DacContentSource {
         })
     }
 
-    /// Fill `out` with this lane's period. Never blocks.
+    /// Fill `out` with this lane's period: real audio, or SILENCE when the producer did
+    /// not keep up. Never blocks.
     ///
-    /// An armed lane IS the content source, so it always answers: real audio
-    /// when the producer kept up, SILENCE when it did not (D4 — no replay, no
-    /// fallback, a counter instead). The caller therefore has no "not served"
-    /// branch to take.
-    ///
-    /// The `Err` is the ring's slot-length contract — a destination that is
-    /// not exactly one slot would emit a short or stale period, so it fails
-    /// loud rather than playing it. Publish [`Self::metrics`] before
-    /// propagating it, as the central ring's call site does, so `/state`'s
-    /// last sample stays honest through a fatal period.
+    /// `Err` means `out` is not exactly one slot. Publish [`Self::metrics`] before
+    /// propagating it, so `/state`'s last sample stays honest.
     pub fn fill_period(&mut self, out: &mut [ProgramSample]) -> Result<()> {
-        // `read_period` zero-fills on an empty ring, so `out` is left complete
-        // either way.
         let served = self.reader.read_period(out)? > 0;
         self.last_period_served = served;
         if served {
             self.served_periods += 1;
         } else if !self.logged_first_starvation {
-            // Once per process, so a chronically dry producer cannot spam
-            // the journal.
+            // Once per process, so a dry producer cannot spam the journal.
             log::warn!(
                 "event=outputd.dac_content.starved transport=ring action=emit_silence \
                  detail=D4: the return lane has no fallback source"
@@ -211,18 +161,14 @@ mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    /// One S16 wire sample at the program spine's scale — the ring's S16 wire
-    /// is an ingress into the spine.
+    /// One S16 wire sample at the program spine's scale.
     fn w(sample: i16) -> ProgramSample {
         jasper_pcm::widen_i16_to_i32(sample)
     }
 
-    /// A whole period of wire samples at the spine's scale.
     fn wv(samples: &[i16]) -> Vec<ProgramSample> {
         samples.iter().copied().map(w).collect()
     }
-
-    // ---------- pure: ChannelPick ----------
 
     #[test]
     fn channel_pick_parses_the_channel_split_vocabulary() {
@@ -260,10 +206,7 @@ mod tests {
 
     #[test]
     fn mono_average_cannot_overflow_at_the_spine_rails() {
-        // The i64 accumulator's reason to exist: two i32 samples sum past the
-        // i32 rail. In i32 this wraps — a correlated full-scale pair would come
-        // out full-scale OPPOSITE polarity, the loudest defect a mono fold can
-        // produce. The old i16 version had the same argument one width down.
+        // An i32 sum would wrap a correlated full-scale pair to OPPOSITE polarity.
         let mut p = [ProgramSample::MAX, ProgramSample::MAX];
         ChannelPick::Mono.apply(&mut p);
         assert_eq!(p, [ProgramSample::MAX, ProgramSample::MAX]);
@@ -272,14 +215,10 @@ mod tests {
         ChannelPick::Mono.apply(&mut p);
         assert_eq!(p, [ProgramSample::MIN, ProgramSample::MIN]);
 
-        // And the -6.02 dB sum of an anti-correlated full-scale pair is silence,
-        // not a wrap to a rail.
         let mut p = [ProgramSample::MAX, ProgramSample::MIN];
         ChannelPick::Mono.apply(&mut p);
         assert_eq!(p, [0, 0]);
     }
-
-    // ---------- the ring transport ----------
 
     use jasper_ring::{Geometry, TestRingWriter, SAMPLE_FORMAT_S16LE, SAMPLE_FORMAT_S32LE};
 
@@ -324,7 +263,6 @@ mod tests {
         }
     }
 
-    /// The lane's wire at test scale: S16LE stereo, `TEST_PERIOD_FRAMES` slots.
     fn ring_geometry(period_frames: u32, n_slots: u32) -> Geometry {
         Geometry {
             rate: jasper_pcm::SAMPLE_RATE,
@@ -347,7 +285,6 @@ mod tests {
             TestRingWriter::create_or_attach(ring.path_str(), ring_geometry(TEST_PERIOD_FRAMES, 2))
                 .unwrap();
 
-        // Two slots published; each period must take exactly ONE of them.
         assert!(writer.try_publish_slot(&[1i16; 8]));
         assert!(writer.try_publish_slot(&[2i16; 8]));
 
@@ -380,8 +317,7 @@ mod tests {
         assert_eq!(out, vec![w(i16::MAX); 8]);
         assert!(src.metrics().serving_fifo);
 
-        // Ring now empty: silence, a counter, and NO replay of the loud
-        // period just served (D4 — the whole point of the ruling).
+        // No replay of the loud period just served.
         for i in 1..=3 {
             src.fill_period(&mut out).unwrap();
             assert_eq!(
@@ -395,13 +331,9 @@ mod tests {
         }
     }
 
-    /// A geometry the ring cannot serve is refused at construction, typed —
-    /// the class `main` maps to a config-class park (exit 78) rather than a
-    /// restart loop.
+    /// `main` maps this class to a park (exit 78).
     #[test]
     fn ring_geometry_mismatch_is_refused_typed() {
-        // Every axis the writer can disagree on, one at a time, against a
-        // reader that declares S16 / 2ch / TEST_PERIOD_FRAMES / 2 slots.
         let cases: [(&str, Geometry); 3] = [
             ("period", ring_geometry(TEST_PERIOD_FRAMES * 2, 2)),
             ("slots", ring_geometry(TEST_PERIOD_FRAMES, 4)),
@@ -430,10 +362,6 @@ mod tests {
         }
     }
 
-    /// The pick reaches the DAC through the ring: what comes out of a served
-    /// period is the widened wire with the pick applied, for every pick. A ring
-    /// arm that forgot the pick, or applied it at a different point in the
-    /// chain, differs here on the first frame.
     #[test]
     fn the_pick_reaches_the_dac_through_the_ring() {
         let wire: [i16; 8] = [100, -200, 3000, -4000, i16::MAX, i16::MIN, 0, 7];
@@ -462,9 +390,6 @@ mod tests {
         }
     }
 
-    /// A starved period REPLACES whatever the caller left in the buffer:
-    /// the lane's silence is exactly zeros, which is the D4 half that says an
-    /// outage is silence rather than a replay.
     #[test]
     fn a_starved_period_replaces_the_callers_buffer_with_silence() {
         let ring = TempRing::create("starved-silence");

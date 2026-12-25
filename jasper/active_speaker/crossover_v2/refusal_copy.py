@@ -1347,25 +1347,3 @@ class TakeVerdict:
     next_gain_db: float | None = None
     charge: TakeCharge = "none"
     screens: list[dict[str, Any]] = field(default_factory=list)
-
-
-@dataclass(frozen=True)
-class PhaseVerdict:
-    """A phase verdict: acceptance plus the internal reason (if any)."""
-
-    accepted: bool
-    code: str | None = None
-    payload: dict[str, Any] = field(default_factory=dict)
-    evidence: dict[str, float | bool | str] = field(default_factory=dict)
-
-    capabilities: dict[str, bool] = field(default_factory=dict)
-    next: TakeNext | None = None
-    next_gain_db: float | None = None
-    charge: TakeCharge = "operator"
-
-    @classmethod
-    def from_take(cls, take: TakeVerdict) -> PhaseVerdict:
-        return cls(take.ok and take.fault is None and take.next == "accept", take.fault,
-                   payload={"screens": take.screens} if take.screens else {},
-                   evidence=take.evidence, capabilities=take.capabilities, next=take.next,
-                   next_gain_db=take.next_gain_db, charge=take.charge)

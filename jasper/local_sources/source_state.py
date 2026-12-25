@@ -31,7 +31,6 @@ from jasper.fanin.status import (
     fanin_usbsink_input,
     read_fanin_status,
 )
-from jasper.platform.json_fields import finite_float
 
 if TYPE_CHECKING:
     from jasper.platform.status_types import FaninStatus
@@ -48,13 +47,6 @@ GNOME_REMOTE_IFACE = "org.gnome.ShairportSync.RemoteControl"
 
 _AIRPLAY_TITLE_RE = re.compile(rb'"xesam:title"\s+s\s+"([^"]+)"')
 
-# Display/renderer-status threshold for fan-in's USB DIRECT lane. Mux source
-# arbitration is deliberately level-independent: it uses frame-flow liveness so
-# faint audio and quiet passages cannot drop the source. This value survives for
-# ``usbsink_direct_audible`` consumers such as the aggregate ``/state`` surface.
-# ``tests/test_usbsink_playing_rms_contract.py`` pins both that ownership and the
-# invariant that mux does not import this constant.
-USBSINK_PLAYING_RMS_DBFS = -60.0
 
 def _airplay_nonzero_observation(stderr: bytes) -> bool | None:
     """Classify a failed AirPlay property call without inventing a stop.
@@ -193,9 +185,7 @@ async def usbsink_streaming() -> bool:
     No audio-level component: a faint passage and a loud one both stream, so
     quiet content cannot drop the source. This is the answer mux arbitrates
     on, and therefore the one every "which source owns the speaker" fallback
-    must use so the two cannot disagree. The LEVEL predicate is
-    :func:`usbsink_direct_audible`, which ``/state`` applies to a STATUS it
-    already holds. Missing/old snapshots fail soft.
+    must use so the two cannot disagree. Missing/old snapshots fail soft.
     """
 
     status = await asyncio.to_thread(read_fanin_status)
@@ -223,45 +213,6 @@ def usbsink_direct_streaming(
         return None
     value = direct.get("streaming")
     return value if isinstance(value, bool) else None
-
-
-def usbsink_direct_rms_dbfs(
-    fanin_status: FaninStatus | None,
-) -> float | None:
-    """Most-recent-period content level (dBFS) on fan-in's USB DIRECT lane, else
-    ``None``.
-
-    A value is returned only when the usbsink lane is in direct mode (``source == "direct"``), i.e. fan-in owns the
-    live gadget capture and reports its pre-mute level directly.
-    ``None`` when there is no direct lane, the STATUS is missing / malformed, or
-    the lane carries no numeric ``rms_dbfs`` (an older fan-in build predating the
-    per-lane level)."""
-    lane = fanin_usbsink_input(fanin_status)
-    if not (
-        isinstance(lane, dict)
-        and lane.get("source") == FANIN_INPUT_SOURCE_DIRECT
-    ):
-        return None
-    return finite_float(lane.get("rms_dbfs"))
-
-
-def usbsink_direct_audible(
-    fanin_status: FaninStatus | None,
-    *,
-    threshold_dbfs: float = USBSINK_PLAYING_RMS_DBFS,
-) -> bool | None:
-    """Whether fan-in's USB DIRECT lane is emitting audible content right now.
-
-    ``True`` / ``False`` from the direct lane's most-recent-period ``rms_dbfs``
-    vs the shared :data:`USBSINK_PLAYING_RMS_DBFS` threshold. ``None`` when
-    there is no direct lane or no numeric level to compare (older fan-in) —
-    callers pick the fail-soft direction. This is display/renderer-status
-    telemetry only; mux arbitration uses frame-flow liveness and never gates a
-    source on instantaneous audio level."""
-    rms = usbsink_direct_rms_dbfs(fanin_status)
-    if rms is None:
-        return None
-    return rms > threshold_dbfs
 
 
 async def bluetooth_playing_observed() -> bool | None:

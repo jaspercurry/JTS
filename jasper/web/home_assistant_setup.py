@@ -270,7 +270,7 @@ async def _verify_async(
 
     client = _ha_mod.HAClient(url=url, token=token, verify_ssl=verify_ssl)
     try:
-        health, cfg, agents = await client.probe(with_agents=True)
+        health, cfg, agents = await client.probe()
     finally:
         await client.aclose()
     if not health.ok:

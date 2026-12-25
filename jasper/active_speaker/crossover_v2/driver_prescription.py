@@ -599,7 +599,7 @@ def _check_displaced(
     It DISCLOSES and never refuses: dropping an incumbent cut adds nothing to
     the cascade the emitter charges, and a driver's protective corners are not
     in this map at all (they are ``required_protection_filters``, enforced by
-    ``graph_safety``, ``path_safety`` and ``excitation_safety_plan``).
+    ``graph_safety`` and ``excitation_safety_plan``).
 
     Measured against the INCUMBENT, which at authoring time is what the speaker
     is playing. A PER-BRANCH number: removing an incumbent BOOST also releases

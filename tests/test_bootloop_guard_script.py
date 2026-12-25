@@ -116,11 +116,6 @@ def test_threshold_boot_in_window_trips_and_writes_dropins(tmp_path):
     r = h.run(now=600)
     assert r.returncode == 0
     assert "event=bootloop_guard.tripped" in r.stderr
-    # Operator copy must carry the true StartLimitAction=none semantics:
-    # the sick unit parks failed once its burst is exhausted (it does
-    # NOT keep restart-looping), and reset-failed + start recovers it.
-    assert "parks failed" in r.stderr
-    assert "systemctl reset-failed" in r.stderr
     m = h.marker()
     assert m["tripped"] is True
     assert m["reload_ok"] is True

@@ -4,11 +4,8 @@
 
 """Resolve the effective speech-input policy for voice providers.
 
-The hardware/reconciler layer owns devices and audio profiles. Provider
-adapters own wire-format translation. This module is the small contract
-between them: it turns the currently selected input stream into facts a
-provider can safely consume.
-
+The contract between the reconciler layer, which owns devices and audio
+profiles, and the provider adapters, which own wire-format translation.
 """
 from __future__ import annotations
 
@@ -48,7 +45,6 @@ NOISE_REDUCTION_VALUES = (
 
 @dataclass(frozen=True)
 class SpeechInputContract:
-    """Facts about the stream the provider receives."""
 
     profile: str
     source: str
@@ -90,11 +86,8 @@ def validate_openai_noise_reduction(value: str) -> None:
 
 
 def contract_from_config(cfg: Any) -> SpeechInputContract:
-    """Classify the active mic stream from runtime config facts.
-
-    This intentionally consumes the reconciler's applied env, not raw
-    hardware identity. If a custom operator points JASPER_MIC_DEVICE at
-    their own source, we describe the selected stream conservatively.
+    """Consumes the reconciler's applied env, not raw hardware identity. A
+    custom JASPER_MIC_DEVICE is described conservatively.
     """
 
     mic_device = str(getattr(cfg, "mic_device", "") or "")

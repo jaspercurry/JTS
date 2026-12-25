@@ -60,10 +60,10 @@ def emit_active_speaker_parked_config(
 ) -> str:
     """Build the PARKED (all-muted, DAC-less) active-speaker graph.
 
-    The third statefile-seeding outcome, for a box whose saved topology declares
-    roleful outputs but has not yet staged an all-muted startup graph: a flat
-    full-range graph would put program into a declared tweeter, and refusing
-    failed the whole deploy. This graph is silent twice over:
+    The boot graph of a box whose saved topology declares roleful outputs but
+    has no approved active graph yet (ADR-0504): a flat full-range graph would
+    put program into a declared tweeter, and refusing failed the whole deploy.
+    This graph is silent twice over:
 
     * **The sink is a ``File``, not a DAC** (:data:`PARKED_SINK_PATH`) — no DAC
       attached, so no driver can be over-driven regardless of the saved
@@ -140,12 +140,11 @@ def emit_active_speaker_parked_config(
 # Source: {ACTIVE_PARKED_SOURCE}
 {metadata_yaml}
 # DO NOT HAND-EDIT. The saved output topology declares roleful/protected
-# outputs but no all-muted active startup graph has been staged yet, so this
-# graph parks every physical output hard-muted behind a File sink. It claims no
-# crossover and no driver protection; it exists so the speaker holds SILENCE
-# instead of running an illegal full-range graph. Finish crossover preview to
-# stage a startup graph, or reset output setup and choose an explicit passive
-# layout.
+# outputs but has no approved active-speaker graph yet, so this graph parks
+# every physical output hard-muted behind a File sink. It claims no crossover
+# and no driver protection; it exists so the speaker holds SILENCE instead of
+# running an illegal full-range graph. Save the driver values and press Save to
+# speaker, or reset output setup and choose an explicit passive layout.
 
 {devices_yaml}
 

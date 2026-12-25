@@ -16,11 +16,11 @@ from jasper.audio_measurement.gating import FLOOR_SEARCH_BOUND
 from jasper.active_speaker.crossover_v2 import pose_curve, spatial
 from jasper.active_speaker.crossover_v2.contracts import (
     MEASURE_KINDS,
-    REFERENCE_MARK_DESIGN_AXIS,
 )
 from jasper.active_speaker.crossover_v2.journey import PHASE_VERIFY
+from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
 from jasper.active_speaker.crossover_v2.position_cycle import (
-    POSITION_EVIDENCE_KIND, parse_curve_complex, parse_curve_magnitude,
+    parse_curve_complex, parse_curve_magnitude,
 )
 from jasper.active_speaker.measurement_programs import POSE_KIND_BEARING, POSE_KIND_SEAT, gate_exemption
 from jasper.audio_measurement import program
@@ -121,7 +121,6 @@ def _entry_record(**overrides):
     """One retained timing take, with only the field under test named."""
     fields = {
         "index": 9, "attempt": 1, "run_id": "sess", "stimulus_id": "prog",
-        "reference_mark": REFERENCE_MARK_DESIGN_AXIS,
         "graph_fingerprint": "fp", "captured_at": "2026-08-11T00:00:00Z",
         "validity_floor_hz": 100.0, "gate_window_ms": 12.0,
         "summed_ripple_db": 1.0, "glitch_detected": False, "wav_sha256": "abc",
@@ -157,7 +156,7 @@ def test_two_walks_at_one_pose_are_told_apart_by_the_applied_candidate():
 
 
 #: Every fact the engine's own record carries
-#: (``session.TuningSession._record``), under the name a retained take spells
+#: (``session.TuningSession._bank``), under the name a retained take spells
 #: it. A take banked by the flow and a take banked by the engine must be ONE
 #: shape: offline re-analysis (ruling S3) reads the bank, and a reader that had
 #: to ask which of two shapes it was holding could not run the same analysis

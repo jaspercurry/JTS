@@ -315,7 +315,7 @@ def record_captures(
     # which still carries the role's band (ADR-0400 §2).
     curves = {role: take_curve(doc, role, program_window(doc)) or take_curve(doc, role, OWN_WINDOW) or {}
               for role in roles}
-    responses = [_capture_response(doc, role, wav, kept=kept, curve=curves[role]) for role in roles]
+    responses = [_capture_response(role, wav, kept=kept, curve=curves[role]) for role in roles]
     pose_kind, seat_offset_m = _doc_pose_category(doc)
     return [
         PoseCapture(
@@ -352,48 +352,22 @@ def _role_band(curve: Mapping[str, Any]) -> tuple[float, float] | None:
 
 
 def _capture_response(
-    doc: Mapping[str, Any], role: str, wav: Path, *, kept: tuple[TakeImpulse, ...] | None,
-    curve: Mapping[str, Any],
+    role: str, wav: Path, *, kept: tuple[TakeImpulse, ...] | None, curve: Mapping[str, Any],
 ) -> tuple[np.ndarray, int, tuple[float, float] | None, dict[str, Any]]:
-    """One role's impulse: the one the take kept, else the one its branch
-    diagnostic retained, both on the take's recording clock. A take that kept
-    neither refuses by that field; nothing is rebuilt from its recording."""
-    try:
-        stored = None if kept is None else impulse_for(kept, role)
-        if stored is not None:
-            return stored.samples, stored.sample_rate_hz, _role_band(curve), {
-                "role": role, "impulse_source": "kept", "segment_id": stored.segment_id,
-                "pre_guard_samples": stored.origin_index,
-                "clock_shift_samples": stored.clock_shift_samples,
-                "microphone_correction": False,
-            }
-        found = doc.get("branch_diagnostic")
-        diagnostic: Mapping[str, Any] = found if isinstance(found, Mapping) else {}
-        responses = diagnostic["responses"] if diagnostic else None
-        if kept is None and responses is None:
-            raise EvidenceUnavailable(TAKE_CURVES_NOT_BANKED, {"capture": str(wav), "field": IMPULSES_KEY, "role": role})
-        retained = next((r for r in responses or () if r["role"] == role), None)
-        if retained is None:
-            raise EvidenceUnavailable(REFUSE_ROLE_NOT_RECORDED, {
-                "role": role, "capture": str(wav),
-                "roles": sorted({one.role for one in kept or ()} | {r["role"] for r in responses or ()}),
-            })
-        preprocessing = {
-            "role": role, "timing_reference": diagnostic["timing_reference"],
-            "clock_epsilon_ppm": diagnostic["clock_epsilon_ppm"],
-            "clock_shift_samples": retained["clock_shift_samples"],
-            "segment_id": retained["segment_id"],
-            "pre_guard_samples": retained["pre_guard_samples"],
-            "scheduled_start_sample": retained["scheduled_start_sample"],
-            "global_offset_samples": diagnostic["global_offset_samples"],
-            "microphone_correction": False, "impulse_source": "branch_diagnostic",
-        }
-        ir = np.asarray(retained["impulse"], dtype=np.float64)
-        return ir, int(diagnostic["sample_rate_hz"]), tuple(retained["band_hz"]), preprocessing
-    except (KeyError, TypeError, ValueError) as exc:
-        raise EvidenceUnavailable(REFUSE_CAPTURE_UNREADABLE, {
-            "capture": str(wav), "role": role, "detail": str(exc),
-        }) from exc
+    """The impulse the take kept for one role, on the take's recording clock.
+    Nothing is rebuilt from its recording."""
+    if kept is None:
+        raise EvidenceUnavailable(TAKE_CURVES_NOT_BANKED, {"capture": str(wav), "field": IMPULSES_KEY, "role": role})
+    stored = impulse_for(kept, role)
+    if stored is None:
+        raise EvidenceUnavailable(REFUSE_ROLE_NOT_RECORDED, {
+            "role": role, "capture": str(wav), "roles": sorted({one.role for one in kept})})
+    return stored.samples, stored.sample_rate_hz, _role_band(curve), {
+        "role": role, "impulse_source": "kept", "segment_id": stored.segment_id,
+        "pre_guard_samples": stored.origin_index,
+        "clock_shift_samples": stored.clock_shift_samples,
+        "microphone_correction": False,
+    }
 
 
 # Published names the shared selector raises (ADR-0366 §5).
@@ -476,7 +450,7 @@ def capture_row(capture: PoseCapture) -> dict[str, Any]:
 
 
 def capture_fingerprint(capture: PoseCapture) -> str:
-    """Bind audio, retained analysis and exact context, independent of storage paths."""
+    """Bind audio, kept impulses and exact context, independent of storage paths."""
     document = capture.record_document
     provenance = document.get("provenance") or {}
     return json_fingerprint({
@@ -488,6 +462,6 @@ def capture_fingerprint(capture: PoseCapture) -> str:
         "sample_rate_hz": capture.sample_rate,
         "pose": [capture.azimuth_deg, capture.vertical_deg, capture.mark_distance_m,
                  capture.pose_kind, list(capture.seat_offset_m) if capture.seat_offset_m else None],
-        "branch_diagnostic": document.get("branch_diagnostic"),
+        "impulses_sha256": (document.get(IMPULSES_KEY) or {}).get("sha256"),
         "volume_db": {key: provenance.get(key) for key in ("main_volume_db", "session_volume_db")},
     })

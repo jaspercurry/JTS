@@ -30,6 +30,7 @@ from jasper.accessories import status as accessory_status
 from jasper.output.dac import APPLE_DONGLE_USB_ID
 from jasper.aec import chip_init as aec_init
 from jasper.multiroom import reconcile as multiroom_reconcile
+from tests.install_surface import create_service_users
 from tests.systemd_unit_helpers import (
     seconds_for,
     value_for,
@@ -68,9 +69,7 @@ RECONCILE_ONESHOT_TIMEOUTS = {
     "jasper-fanin-coupling-auto": str(
         int(units.COUPLING_AUTO_TIMEOUT_START_SEC)
     ),
-    "jasper-grouping-reconcile": str(
-        int(multiroom_reconcile._RECONCILE_SYSTEMD_TIMEOUT_SEC)
-    ),
+    "jasper-grouping-reconcile": "6194",
     "jasper-source-intent-reconcile": str(int(units.RECONCILE_SYSTEMD_TIMEOUT_SECONDS)),
 }
 
@@ -286,24 +285,13 @@ def test_hotplug_burst_reconcilers_disable_start_rate_limit(unit, path):
     )
 
 
-def test_grouping_timeout_covers_every_bounded_owner_handoff_step():
-    """The outer oneshot must outlast its complete sequential child budget."""
-    required_before_margin = (
-        multiroom_reconcile._BASE_RECONCILE_BUDGET_SEC
-        + multiroom_reconcile._MAX_SOURCE_RECONCILE_STARTS
-        * multiroom_reconcile._SOURCE_RECONCILE_START_TIMEOUT_SEC
-        + multiroom_reconcile._OWNER_CONTROL_CALLS_PER_HANDOFF
-        * multiroom_reconcile._SYSTEMCTL_CONTROL_TIMEOUT_SEC
-    )
-    assert multiroom_reconcile._OWNER_CONTROL_CALLS_PER_HANDOFF == 2
-    assert multiroom_reconcile._RECONCILE_SYSTEMD_TIMEOUT_SEC == (
-        required_before_margin + multiroom_reconcile._RECONCILE_TIMEOUT_MARGIN_SEC
-    )
-    assert multiroom_reconcile._RECONCILE_TIMEOUT_MARGIN_SEC > 0
-
+def test_grouping_timeout_outlasts_two_source_passes_and_the_snapcast_install():
+    """The source reconciler's own ceiling is computed and can grow (#4416)."""
     grouping_unit = RECONCILE_ONESHOTS["jasper-grouping-reconcile"]
-    configured = dict(_directives(grouping_unit))["TimeoutStartSec"]
-    assert float(configured) == multiroom_reconcile._RECONCILE_SYSTEMD_TIMEOUT_SEC
+    configured = float(dict(_directives(grouping_unit))["TimeoutStartSec"])
+    assert configured > (
+        2 * multiroom_reconcile._SOURCE_RECONCILE_START_TIMEOUT_SEC + 420
+    )
 
 
 def test_accessory_parallel_budget_matches_owner_and_caller_barriers():
@@ -352,8 +340,7 @@ DROPPED = {
     # client secret/token tree in /var/lib/jasper-secrets (mux/control/input are
     # NOT in it — exact-set assertion below is the exclusion guard). 4b:
     # `jasper-intsecrets` grants HA + Spotify integration secrets to
-    # voice/control/mux/web (input excluded). `audio` = ALSA, and for mux the
-    # bluealsa D-Bus policy grant.
+    # voice/control/mux/web (input excluded). `audio` = ALSA.
     "jasper-voice": ("jasper-voice", {"audio", "jasper-secrets", "jasper-intsecrets"}),
     "jasper-mux": ("jasper-mux", {"audio", "jasper-intsecrets"}),
     # NOT `bluetooth`, even though ADR-0225 folded the accessory mic adapter
@@ -468,33 +455,43 @@ def test_web_owns_the_active_speaker_runtime_dir():
     assert ("RuntimeDirectoryPreserve", "yes") in pairs
 
 
-SERVICE_USERS_SH = ROOT / "deploy/lib/install/service-users.sh"
-
-
 def test_install_creates_every_dropped_user():
-    """The install↔unit contract: every User= a dropped unit declares must be
-    created by service-users.sh, with matching supplementary groups — a unit
-    referencing a user the installer didn't create fails to start (brick)."""
-    sh = SERVICE_USERS_SH.read_text()
-    assert "groupadd -r jasper" in sh, "must create the shared `jasper` group"
-    lines = sh.splitlines()
+    """A unit whose User= the installer did not create fails to start, and
+    D-Bus reads a group grant from the user database, not from the unit."""
+    rc, _, users = create_service_users()
+    assert rc == 0
     for unit, (user, supp) in DROPPED.items():
-        useradd = [ln for ln in lines if "useradd" in ln and f" {user}" in ln]
-        assert useradd, f"service-users.sh must `useradd ... {user}` (for {unit})"
-        line = useradd[0]
-        assert "-g jasper" in line, f"{user} primary group must be jasper"
-        for g in supp:
-            # Always-present groups (audio / input / systemd-journal) land via
-            # the useradd -G. A package-owned group — bluetooth, created by bluez
-            # during install_deps, which runs AFTER create_jasper_service_users —
-            # is added via a guarded `usermod -aG` instead, so a missing group
-            # can't fail the useradd and abort the fresh install under `set -e`.
-            in_useradd = f"-G {g}" in line or f"-G {g}," in line or f",{g}" in line
-            in_usermod = f"usermod -aG {g} {user}" in sh
-            assert in_useradd or in_usermod, (
-                f"{user} must be in supplementary group {g} (via useradd -G or a "
-                "guarded usermod -aG, matching the unit's SupplementaryGroups=)"
-            )
+        primary, groups = users[user]
+        assert primary == "jasper", unit
+        assert supp <= groups, unit
+    assert users["jasper-recon"] == ("jasper", {"audio"})
+
+
+@pytest.mark.parametrize(
+    "absent", ["audio", "bluetooth", "input", "systemd-journal", "video"]
+)
+def test_only_the_package_owned_group_may_be_absent(absent):
+    """bluez makes `bluetooth` later in the install; without any other group a
+    daemon would start without its access."""
+    rc, _, users = create_service_users(absent=absent)
+    if absent == "bluetooth":
+        assert rc == 0
+        assert all("bluetooth" not in groups for _, groups in users.values())
+    else:
+        assert rc != 0
+
+
+def test_only_the_named_users_join_a_secrets_compartment():
+    _, made, users = create_service_users()
+    members = {
+        group: {user for user, (_, groups) in users.items() if group in groups}
+        for group in ("jasper-secrets", "jasper-intsecrets")
+    }
+    assert set(members) <= made
+    assert members == {
+        "jasper-secrets": {"jasper-voice", "jasper-web"},
+        "jasper-intsecrets": {"jasper-voice", "jasper-control", "jasper-mux", "jasper-web"},
+    }
 
 
 def test_web_sources_only_the_operator_env_file():
@@ -508,23 +505,17 @@ def test_web_sources_only_the_operator_env_file():
 def test_secrets_compartment_phase4a():
     """The high-value secrets (LLM API keys, Google client secret/token tree, Google Routes API key)
     live in the group-`jasper-secrets` compartment, readable only by jasper-voice + jasper-web. Pin:
-    (1) the group is created; (2) voice sources the files — jasper-web reads them per request
+    (1) voice sources the files — jasper-web reads them per request
     through the group instead (test_web_sources_only_the_operator_env_file);
-    (3) only jasper-web (which WRITES the compartment via the /voice + /google
+    (2) only jasper-web (which WRITES the compartment via the /voice + /google
     wizards) gets it in ReadWritePaths — jasper-voice only READS (keys via EnvironmentFile, Google
-    tree via the group), so under ProtectSystem=strict it needs NO write grant; (4) the daemons that
+    tree via the group), so under ProtectSystem=strict it needs NO write grant; (3) the daemons that
     must NOT see the keys (mux/control/input) don't source voice_keys.env."""
     secret_keys = "/var/lib/jasper-secrets/voice_keys.env"
     secret_google = "/var/lib/jasper-secrets/google_credentials.env"
     secret_routes = "/var/lib/jasper-secrets/google_routes.env"
 
-    # (1) group created in service-users.sh (before the useradd -G that uses it).
-    sh = SERVICE_USERS_SH.read_text()
-    assert "groupadd -r jasper-secrets" in sh, (
-        "service-users.sh must create the jasper-secrets group"
-    )
-
-    # (2) voice sources the secret files it consumes from the environment.
+    # (1) voice sources the secret files it consumes from the environment.
     #     (Both units are in the group, asserted by test_user_drop's exact-set check.)
     voice_envfiles = " ".join(
         v for k, v in _directives(TIER_A["jasper-voice"]) if k == "EnvironmentFile"
@@ -536,7 +527,7 @@ def test_secrets_compartment_phase4a():
         "jasper-voice still sources the pre-4a broad google_credentials.env path"
     )
 
-    # (3) WRITE grant is asymmetric on purpose: web writes the compartment (OAuth
+    # (2) WRITE grant is asymmetric on purpose: web writes the compartment (OAuth
     #     + wizard saves) so it needs ReadWritePaths; voice only reads, so it must
     #     NOT have the write grant (least privilege + no hard dep on a
     #     non-StateDirectory path for the most critical daemon).
@@ -555,7 +546,7 @@ def test_secrets_compartment_phase4a():
         "Google tree via the group); it must NOT get a write grant"
     )
 
-    # (4) the excluded daemons must NOT source the secret env files.
+    # (3) the excluded daemons must NOT source the secret env files.
     for unit in ("jasper-mux", "jasper-control", "jasper-input"):
         pairs = list(_directives(TIER_A[unit]))
         envfiles = " ".join(v for k, v in pairs if k == "EnvironmentFile")
@@ -569,19 +560,14 @@ def test_secrets_compartment_phase4a():
 
 def test_secrets_compartment_phase4b():
     """Integration secrets (Home Assistant token + Spotify credentials/cache tree) live in the
-    group-`jasper-intsecrets` compartment. Pin: (1) the group is created; (2) Spotify creds are
+    group-`jasper-intsecrets` compartment. Pin: (1) Spotify creds are
     sourced from the relocated file by every daemon that plays (jasper-web reads the file per
-    request, test_web_sources_only_the_operator_env_file); (3) the old broad env paths are gone;
-    (4) voice/control/mux/web all have the write grant because spotipy can persist refreshed tokens
-    from each; (5) jasper-input is excluded."""
+    request, test_web_sources_only_the_operator_env_file); (2) the old broad env paths are gone;
+    (3) voice/control/mux/web all have the write grant because spotipy can persist refreshed tokens
+    from each; (4) jasper-input is excluded."""
     int_spotify = "/var/lib/jasper-intsecrets/spotify_credentials.env"
     int_ha = "/var/lib/jasper-intsecrets/home_assistant.env"
     int_dir = "/var/lib/jasper-intsecrets"
-
-    sh = SERVICE_USERS_SH.read_text()
-    assert "groupadd -r jasper-intsecrets" in sh, (
-        "service-users.sh must create the jasper-intsecrets group"
-    )
 
     for unit in ("jasper-voice", "jasper-control", "jasper-mux", "jasper-web"):
         pairs = list(_directives(TIER_A[unit]))
@@ -909,20 +895,6 @@ def test_dac_mixer_units_run_as_recon_user(unit, path):
     )
     assert ("NoNewPrivileges", "true") in pairs, (
         f"{unit}: must set NoNewPrivileges=true."
-    )
-
-
-def test_install_creates_recon_user_for_dac_mixer_slice():
-    sh = SERVICE_USERS_SH.read_text()
-    lines = sh.splitlines()
-    useradd = [ln for ln in lines if "useradd" in ln and " jasper-recon" in ln]
-    assert useradd, "service-users.sh must create jasper-recon for DAC mixer units"
-    assert "-g jasper" in useradd[0], "jasper-recon primary group must be jasper"
-    assert "-G audio" in useradd[0], (
-        "jasper-recon must be in supplementary group audio for amixer."
-    )
-    assert "usermod -aG audio jasper-recon" in sh, (
-        "upgrade path must add audio to an existing jasper-recon user."
     )
 
 

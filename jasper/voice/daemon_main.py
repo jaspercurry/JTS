@@ -111,12 +111,7 @@ def _wire_billable_activity_meter(
     provider: str,
     flat_per_hour_usd: float,
 ) -> None:
-    """Wire flat-rate realtime billing into a provider connection.
-
-    Token-billed providers skip this entirely. For flat-rate realtime
-    providers, the provider adapter owns what "billable activity" means
-    by marking the meter at the right lifecycle points.
-    """
+    """Wire flat-rate realtime billing. A token-billed provider needs none."""
     if flat_per_hour_usd <= 0:
         return
 
@@ -130,7 +125,6 @@ def _wire_billable_activity_meter(
 
 
 def _active_voice(cfg: Config) -> str:
-    """Return the voice id for the currently selected provider."""
     provider, _model, voice = active_voice_identity(cfg)
     return voice or f"<unknown:{provider}>"
 
@@ -142,18 +136,10 @@ def _require_usable_input(
 ) -> None:
     """Refuse to run a daemon that can never hear anything.
 
-    No wake leg AND no manual mic means every input this daemon could have
-    opened is gone. A planned primary leg that fails to open already raises
-    in the leg factory, so this is the backstop for the *other* shape: a
-    speaker with no room mic (so no leg was planned at all — issue #2205)
-    whose accessory sources then all failed to open. That loop deliberately
-    SKIPS a bad source rather than raising, so without this the daemon would
-    come up, log "ready", pat its watchdog on the keepalive tick, and be
-    permanently deaf — the exact silent failure the house rule forbids.
-
-    Fails the same fatal-but-CLEAN way a primary mic-open failure does:
-    `InputDeviceUnavailable` → `main()` exits VOICE_MIC_UNAVAILABLE_EXIT →
-    systemd parks the unit instead of crash-looping into `failed`.
+    A primary leg that fails to open raises in the leg factory. This is the
+    backstop for a speaker with no room mic (issue #2205) whose accessory
+    sources all failed to open: `_open_manual_mics` skips a bad source, so
+    without this the daemon would log "ready", pat its watchdog and be deaf.
     """
     if legs or manual_mics:
         return
@@ -166,15 +152,8 @@ def _require_usable_input(
 def _wake_detection_supported() -> bool:
     """Whether the install profile grants always-on wake inference.
 
-    ``read_install_profile()`` raises ``ValueError`` on an unparseable
-    marker token; letting that propagate would climb
-    ``Restart=on-failure`` into a ``failed`` park (`main()` only
-    parks on the exceptions in ``_BOOT_PARK_ARMS``). Fail OPEN instead
-    (pre-ADR-0217 behaviour: wake detection supported, legs planned as
-    always) rather than park a speaker over a corrupt marker file.
-    Mirrors ``jasper.control.server._control_install_profile``, which
-    fails the opposite way because its stakes are a route allowlist,
-    not a daemon crash.
+    Fails OPEN on an unparseable marker: a raised ``ValueError`` would climb
+    ``Restart=on-failure`` into a ``failed`` park over a corrupt marker file.
     """
     try:
         profile = read_install_profile()
@@ -192,13 +171,9 @@ def _wake_detection_supported() -> bool:
 def _wake_ready_detail(cfg: Config, planned_wake_legs: list) -> str:
     """The startup line's ``wake=`` field.
 
-    Keyed on the RESOLVED leg plan, never on ``cfg.wake_model`` alone: on a
-    speaker with no room mic the plan is empty and no detector is built, and
-    naming the model there would tell an operator wake detection is live on a
-    box that will never wake.
-
-    Issue #2205's hardware verification greps the journal for this exact
-    string, hence its own test.
+    Keyed on the RESOLVED leg plan, never on ``cfg.wake_model`` alone: naming
+    the model on a speaker with no wake leg would tell an operator that wake
+    detection is live on a box that will never wake.
     """
     return cfg.wake_model if planned_wake_legs else "disabled(no wake leg)"
 
@@ -214,12 +189,8 @@ def _make_connection(
     *,
     speech_policy: EffectiveSpeechInputPolicy | None = None,
 ) -> LiveConnection:
-    """Construct the long-lived voice connection for the active provider.
-
-    Code above this call is provider-agnostic; code below it talks only to
-    the `LiveConnection` / `LiveTurn` Protocols. The catalog entry names the
-    adapter, imported here so the daemon loads only the selected provider's
-    SDK (ADR-0226)."""
+    """The catalog entry names the adapter, imported here so the daemon loads
+    only the selected provider's SDK (ADR-0226)."""
     if speech_policy is None:
         speech_policy = build_effective_speech_input_policy(cfg)
     entry = provider_by_id(cfg.voice_provider)
@@ -232,16 +203,8 @@ def _make_connection(
 def _build_cues_manager(
     cfg: Config, tts: TtsPlayout | None = None,
 ) -> AudioCueManager:
-    """Construct the audio-cue manager. Hostname for templates is
-    extracted from JASPER_MANAGEMENT_URL ("http://jts.local" →
-    "jts.local") so cues say "visit jts.local" rather than reading
-    out the full URL with scheme/path. Backend via the shared
-    `build_cue_tts_backend` so the daemon and `jasper-cues` dispatch
-    identically (ADR-0153).
-
-    `tts` may be None at construction time when the daemon needs to
-    register cue-aware tools (timer pre-render) before the
-    TtsPlayout has opened. Call `attach_tts` later once it does."""
+    """`tts` may be None: cue-aware tools (timer pre-render) register before
+    the TtsPlayout opens, and `attach_tts` wires it later."""
     import urllib.parse
     hostname = (
         urllib.parse.urlparse(cfg.management_url).hostname or "this speaker"
@@ -265,9 +228,8 @@ def _schedule_cue_regen(
     manager: AudioCueManager,
     task_set: set[asyncio.Task],
 ) -> None:
-    """Background task: bake any missing / stale cues. Failures
-    (network down, API key wrong, quota) are logged but never raised
-    — the daemon should still come up if regeneration can't run."""
+    """Bake any missing / stale cues in the background. A failure is logged,
+    never raised: the daemon must still come up."""
     async def _run() -> None:
         try:
             written = await asyncio.to_thread(manager.regenerate)
@@ -293,12 +255,8 @@ def _schedule_assistant_loudness_seed(
     cfg: Config,
     task_set: set[asyncio.Task],
 ) -> None:
-    """Opt-in background silent provider test that seeds the loudness profile.
-
-    This can spend a small provider TTS request, so it never runs by
-    default. Passive live-response measurement still refines the profile
-    after real replies without extra API calls.
-    """
+    """Seed the loudness profile with a silent provider TTS request. Opt-in,
+    because the request is paid."""
     if not cfg.assistant_loudness_auto_seed:
         return
 
@@ -329,8 +287,8 @@ def _schedule_assistant_loudness_seed(
 
 
 def _build_router(cfg: Config) -> Router | None:
-    """`build_router_or_none` from this daemon's config, logging an empty
-    start so a "Spotify tools are silent" report has a trail."""
+    """Logs an empty start, so a "Spotify tools are silent" report has a
+    trail."""
     router = build_router_or_none(
         client_id=cfg.spotify_client_id,
         redirect_uri=cfg.spotify_redirect_uri,
@@ -360,19 +318,10 @@ def _build_registry(
     wake_event_store: "WakeEventStore | None" = None,
 ) -> ToolRegistry:
     registry = ToolRegistry()
-    # One shared "did we read untrusted content recently?" monitor: the
-    # gmail/calendar packs stamp it when they return third-party text; the
-    # home_assistant pack reads it so a clean voice session runs "unlock the
-    # door" directly and only the post-email window asks to confirm. Threaded
-    # to the relevant packs via ToolDeps below. See
-    # jasper/tools/untrusted.py UntrustedContentMonitor.
+    # One shared monitor: the gmail/calendar packs stamp it when they return
+    # third-party text, and the home_assistant pack asks to confirm only in
+    # the window after that.
     untrusted_monitor = UntrustedContentMonitor()
-    # Tool registration is data-driven: the ordered TOOL_PACKS registry
-    # in jasper.tools.packs decides what's included. Per-tool gates
-    # (timer's `is not None`, calendar/gmail's `list_account_names()`)
-    # live in each pack's `gate` predicate; the rest self-gate inside
-    # their factory. The walk is fault-isolated per pack — see
-    # register_packs.
     deps = ToolDeps(
         volume_coordinator=volume_coordinator,
         renderer=renderer,
@@ -389,11 +338,7 @@ def _build_registry(
         wake_event_store=wake_event_store,
         untrusted_monitor=untrusted_monitor,
     )
-    # Stash the per-pack registration outcomes on the registry (the object
-    # that crosses back to run()) so a silently-missing tool family is
-    # observable via STATUS -> /state.voice.tool_packs + jasper-doctor,
-    # not just the journal. register_packs already mutates `registry.tools`;
-    # the outcome record rides alongside it.
+    # For STATUS -> /state.voice.tool_packs and jasper-doctor.
     registry.pack_outcomes = register_packs(registry, deps)
     return registry
 
@@ -404,12 +349,9 @@ async def _serve_while_connecting(
 ) -> None:
     """Serve wake while the first provider connect is still dialling.
 
-    Hearing must not wait on the WAN: mics, cues and ``READY=1`` are up
-    before this is reached, so a boot with the link down answers a wake
-    with a cue instead of silence. A connect that raises ends the run; a
-    connect that returns leaves the daemon serving with the supervisor
-    retrying. Whichever finishes first, the other is cancelled on the
-    way out.
+    Hearing must not wait on the WAN: a boot with the link down answers a wake
+    with a cue instead of silence. A connect that raises ends the run; one that
+    returns leaves the daemon serving with the supervisor retrying.
     """
     connect_task = asyncio.create_task(connect())
     serve_task = asyncio.create_task(serve())
@@ -569,7 +511,6 @@ class _Integrations:
 async def _open_integrations(
     stack: contextlib.AsyncExitStack, cfg: Config,
 ) -> _Integrations:
-    """Every third-party service behind a tool pack or a prompt nudge."""
     weather = WeatherClient(
         cfg.weather_units,
         default_lat=cfg.weather_default_lat,
@@ -632,14 +573,10 @@ def _build_volume_coordinator(
     camilla: CamillaController,
     renderer: RendererClient,
 ) -> tuple[VolumeCoordinator, Router | None]:
-    """The fader coordinator, plus the Spotify router it shares with the tools.
-
-    One router for both, so the coordinator's outbound Web API volume and the
-    transport / spotify packs share one OAuth refresh cycle per account.
-    """
-    # No release registered: the coordinator owns no async resource, so
-    # there is nothing for the stack to close at shutdown. The boot restore
-    # and the slider observer run in jasper-mux (ADR-0455).
+    """The fader coordinator, plus the Spotify router it shares with the tools:
+    one router means one OAuth refresh cycle per account."""
+    # No release registered: the coordinator owns no async resource. The boot
+    # restore and the slider observer run in jasper-mux (ADR-0455).
     spotify_router = _build_router(cfg)
     coordinator = build_volume_coordinator(
         camilla=camilla, backend=renderer, spotify_router=spotify_router,
@@ -650,12 +587,9 @@ def _build_volume_coordinator(
 def _open_wake_event_store(
     stack: contextlib.AsyncExitStack, cfg: Config,
 ) -> WakeEventStore | None:
-    """Wake-event telemetry, or None when the DB will not open.
-
-    Opened synchronously so a first-ever boot cannot race `begin_event`
-    against `CREATE TABLE`. A failure disables telemetry alone: only
-    `flag_recent_issue` is withheld from the model.
-    """
+    """Opened synchronously so a first-ever boot cannot race `begin_event`
+    against `CREATE TABLE`. A failure withholds only `flag_recent_issue` from
+    the model."""
     try:
         store = WakeEventStore(
             cfg.wake_events_dir,
@@ -674,11 +608,9 @@ def _open_wake_event_store(
 
 
 def _publish_tool_catalog(registry: ToolRegistry) -> None:
-    """Apply the user's prompt overrides, then write the /run catalog.
-
-    Runs before any provider serializes the registry. The catalog the
-    /assistant/tools/ wizard reads includes EVERY tool (needs_setup ones via
-    sentinel deps), not just the live ones.
+    """Must run before any provider serializes the registry. The catalog
+    includes EVERY tool (needs_setup ones via sentinel deps), not just the live
+    ones.
     """
     tool_state = read_tool_state()
     prompt_overrides = read_prompt_overrides()
@@ -718,25 +650,19 @@ def _open_live_session(
     registry: ToolRegistry,
     integrations: _Integrations,
 ) -> tuple[LiveConnection, Callable[[], Coroutine[Any, Any, None]]]:
-    """Open the one live connection, metered for the spend cap, and its dial.
+    """The connection is held for the daemon's lifetime. Its release is
+    registered later (see `_wire_wake_loop`).
 
-    Opened once and held for the daemon's lifetime: wake events acquire turns
-    against it rather than opening new WebSockets. Its release is registered
-    later, at the escalation-callback site (see `_wire_wake_loop`). The
-    prompt is a callable, not a rendered string, so the time injection
-    inside `build_system_instruction` stays accurate across context resets
-    and reconnects — the connection re-renders it on every fresh open. The
-    location and the linked Google accounts are snapshotted instead:
+    The prompt is a callable, so the time in it stays accurate on every fresh
+    open. The location and the linked Google accounts are snapshotted instead:
     changing either needs a jasper-voice restart, which the wizards trigger.
     """
     connection = _make_connection(cfg, speech_policy=speech_policy)
     record_backend = getattr(connection, "set_background_usage_recorder", None)
     if record_backend is not None:
         record_backend(usage_store.record_background_usage)
-    # Time-billed providers (Grok: flat $/hour) price their per-turn token
-    # rows to $0. Wire the meter before start() so the connection records the
-    # active turn intervals spend queries fold in. Token-billed providers
-    # have flat_per_hour_usd == 0 and get none.
+    # Wire the meter before start(), so the connection records every active
+    # turn interval.
     _wire_billable_activity_meter(
         connection=connection,
         usage_store=usage_store,
@@ -772,17 +698,11 @@ async def _open_wake_legs(
 ) -> list[LegRuntime]:
     """Open one mic + detector per planned wake leg.
 
-    `make_mic_capture` routes a `udp:PORT` device (the AEC bridge's UDP
-    transport) to UdpMicCapture and anything else (`Array` chip-direct, a
-    `hw:` USB mic) to the PortAudio MicCapture.
-
-    The one leg ("on") carries session audio plus the watchdog heartbeat, so a
-    mic-open failure is fatal-but-CLEAN — re-raised as
-    `InputDeviceUnavailable` so `main()` parks the unit rather than
-    crash-loop into `failed`. It is the backstop for what
-    the AEC reconciler's marker gate cannot pre-empt (custom mic,
-    present-but-unopenable, first boot); recovery is udev →
-    jasper-aec-reconcile → restart_voice.
+    A mic-open failure is fatal-but-CLEAN: re-raised as
+    `InputDeviceUnavailable` so `main()` parks the unit rather than crash-loop
+    into `failed`. It is the backstop for what the AEC reconciler's marker gate
+    cannot pre-empt (custom mic, present-but-unopenable, first boot); recovery
+    is udev -> jasper-aec-reconcile -> restart_voice.
     """
     legs: list[LegRuntime] = []
     for spec, device in planned_wake_legs:
@@ -812,11 +732,8 @@ async def _open_wake_legs(
 async def _open_manual_mics(
     stack: contextlib.AsyncExitStack, cfg: Config,
 ) -> list[ManualMicRuntime]:
-    """Open every declared push-to-talk source, skipping the ones that fail.
-
-    Best-effort by design — `_require_usable_input` refuses a daemon this
-    loop has left with no input at all.
-    """
+    """Skips a source that fails: `_require_usable_input` refuses a daemon that
+    this loop has left with no input at all."""
     manual_mics: list[ManualMicRuntime] = []
     for source_id, device in cfg.manual_mic_sources.items():
         try:
@@ -858,7 +775,6 @@ async def _open_assistant_output(
     cues_manager: AudioCueManager,
     startup_tasks: set[asyncio.Task],
 ) -> tuple[TtsPlayout, FanInDucker, ContentActivityTracker]:
-    """Everything assistant audio leaves through."""
     tts = await _aenter(stack, "tts", TtsPlayout(
         socket_path=cfg.tts_outputd_socket,
         drain_tail_sec=cfg.tts_drain_tail_sec,
@@ -889,7 +805,6 @@ def _wire_wake_loop(
     connection: LiveConnection,
     wake_loop: WakeLoop,
 ) -> None:
-    """Hand the loop to the registry and the connection, releases included."""
     _release(stack, "wake_loop", wake_loop.close_conversation_store)
     registry.set_dispatch_observer(
         wake_loop.bind_tool_dispatch,
@@ -914,7 +829,6 @@ async def _serve_until_stopped(
     timer_scheduler: TimerScheduler,
     connect_live_session: Callable[[], Coroutine[Any, Any, None]],
 ) -> None:
-    """Start the schedulers and the control socket, then serve wake."""
     # Before every source of assistant audio (restored timers, the control
     # socket's CUE_PLAY/START/MUTE) and the first mic frame: a restart inside
     # a run must not speak through the fader the run holds, nor listen until
@@ -943,8 +857,7 @@ async def _serve_until_stopped(
 async def run() -> None:
     cfg = Config.from_env()
     configure_logging()
-    # DEBUG for the in-RAM ring, INFO for the journal, plus the /system
-    # Debug card toggle. See jasper/platform/flight_recorder.py.
+    # See jasper/platform/flight_recorder.py.
     flight_recorder.install("voice")
     speech_policy = _log_speech_input_policy(cfg)
     pricing, pricing_overrides = _resolve_pricing(cfg)
@@ -974,17 +887,14 @@ async def run() -> None:
         set_canonical_target_db_provider(
             volume_coordinator.get_camilla_target_db,
         )
-        # This daemon INJECTS its owner, so it needs no registration to work.
-        # It registers the SAME instance anyway: leaving `volume_owner()`
-        # answering None in a process that has one is how a later caller ends
-        # up minting the second.
+        # This daemon injects its owner. It registers the SAME instance anyway,
+        # so a later `volume_owner()` caller does not mint a second.
         install_volume_owner(volume_coordinator.volume_owner)
 
-        # Constructed here because `_build_registry` below needs it for the
-        # timer tools; started once the wake loop it announces through exists.
-        timer_scheduler = TimerScheduler(db_path=cfg.timer_db_path)
-        # Built before the playout so timer tools can pre-render at set_timer
-        # time; `attach_tts` wires playback once the playout is up.
+        # Started once the wake loop it announces through exists.
+        timer_scheduler = TimerScheduler()
+        # Before the playout, so timer tools can pre-render; `attach_tts` wires
+        # playback later.
         cues_manager = _build_cues_manager(cfg, tts=None)
         # Opened BEFORE `_build_registry`: make_diagnostic_tools gates on the
         # store, and `session.update` is sent once at WS handshake — a tool
@@ -1004,19 +914,15 @@ async def run() -> None:
         timer_scheduler.set_pre_render(partial(_prerender_timer, cues_manager))
 
         startup_fire_and_forget: set[asyncio.Task] = set()
-        # Scheduled HERE, above the mic open and the SpeechVAD construction
-        # below: configuration failures park with an audible cue, and `announce_park`
-        # can only play a cue that already has a baked WAV. `regenerate`
-        # needs the TTS backend only, and writes each WAV atomically, so a
-        # park that overtakes it reads a whole file or none.
+        # Above the mic open and the SpeechVAD construction: a configuration
+        # failure there parks with a cue, and `announce_park` can only play a
+        # baked WAV. `regenerate` writes each WAV atomically.
         _schedule_cue_regen(cues_manager, startup_fire_and_forget)
         stop_event = asyncio.Event()
         _install_shutdown_signals(stop_event)
 
-        # Resolved once: the mics below are opened from this same list, and
         # `wake=` must report what the daemon DOES rather than what the config
-        # names (see `_wake_ready_detail`). The install marker is static for
-        # the process, so it is read once here too. See ADR-0217.
+        # names (see `_wake_ready_detail`). See ADR-0217.
         planned_wake_legs = configured_wake_legs(
             cfg,
             wake_detection_supported=_wake_detection_supported(),
@@ -1048,9 +954,8 @@ async def run() -> None:
             startup_tasks=startup_fire_and_forget,
         )
 
-        # Watchdog heartbeat (ADR-0487): bumped on every mic frame inside
-        # WakeLoop.run, paired with `Type=notify` + `WatchdogSec=30s` in
-        # jasper-voice.service. See jasper/platform/watchdog.py.
+        # Paired with `WatchdogSec=30s` in jasper-voice.service (ADR-0487). See
+        # jasper/platform/watchdog.py.
         heartbeat = Heartbeat(stale_threshold_sec=HEARTBEAT_STALE_THRESHOLD_SEC, interval_sec=10.0)
         heartbeat.start()
         _release(stack, "heartbeat", heartbeat.stop)
@@ -1084,9 +989,8 @@ class _BootParkArm:
     exit_code: int
     cue_slug: str | None
     level: int
-    # Structured, not prose glued onto `reason=`, so a reader/log-shipper can
-    # act on it without parsing English. Nothing restarts a parked unit on
-    # its own (jasper-voice.service RestartPreventExitStatus=78).
+    # Structured, so a log-shipper can act on it without parsing English.
+    # Nothing restarts a parked unit on its own.
     remedy: str | None = None
 
 

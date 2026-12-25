@@ -7,18 +7,12 @@ across CamillaDSP and outputd that shape implies."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
-from jasper.camilla.config_contract import (
-    DEFAULT_SAMPLE_RATE,
-    POST_DSP_PLAYBACK_DEVICES,
-)
+from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 from jasper.route.ring_readiness import load_topology_for_wire
 from jasper.fanin.coupling import (
     COUPLING_SHM_RING,
-    OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
-    OUTPUTD_CONTENT_FORMAT_ENV_VAR,
     OUTPUTD_RING_PATH_ENV_VAR,
     RING_ACTIVE_PLAYBACK_DEVICE,
     RING_CAPTURE_DEVICE,
@@ -26,12 +20,9 @@ from jasper.fanin.coupling import (
     RING_PLAYBACK_DEVICE,
     RING_TRANSPORT_SHAPES,
     TRANSPORT_DAC_CONTENT_RING,
-    TRANSPORT_OFF_RING,
     TRANSPORT_SHM_RING_ACTIVE,
     TransportTopology,
-    dac_content_marker_contradicted,
-    dac_content_ring_served,
-    outputd_content_is_central_ring,
+    dac_content_lane_marker_armed,
     resolve_outputd_ring_path,
     resolve_ring_path,
     ring_active_endpoint_armed,
@@ -54,17 +45,13 @@ def transport_topology_for_coupling(
 ) -> TransportTopology:
     """Return the concrete transport topology this box's env implies.
 
-    The four shapes and what each is: see
+    The three shapes and what each is: see
     :data:`jasper.fanin.coupling.TRANSPORT_SHAPES`' constants.
     They are told apart by the two markers in ``outputd_env`` — see those
     constants for why the observed playback device is not the discriminator.
 
-    THE FAN-IN -> CAMILLADSP HOP DOES NOT BRANCH. Since ADR-0100 it is Ring A on
-    every box, so only the POST-DSP end can be off the ring; outputd answers for
-    itself through :func:`outputd_content_is_central_ring`, and off-ring there
-    gives :data:`TRANSPORT_OFF_RING`. UNDECLARED IS THE RING, so a box the
-    reconciler has not written yet resolves the ring rather than a route this
-    repo deleted.
+    THE FAN-IN -> CAMILLADSP HOP DOES NOT BRANCH: it is Ring A on every box
+    (ADR-0100).
 
     ``read_saved_topology`` replaces the saved-topology read the ACTIVE width
     needs, so one pass's consumers can share a single memoized read.
@@ -72,26 +59,20 @@ def transport_topology_for_coupling(
 
     fanin_values: Mapping[str, str] = fanin_env or {}
     outputd_values: Mapping[str, str] = outputd_env or {}
-    # `outputd_content_is_central_ring`, not the bridge key alone: a marker
-    # declared beside a bridge is the pair outputd refuses at startup, and
-    # resolving it as the healthy central ring would let /state and the doctor
-    # describe a daemon that cannot run.
-    on_ring = outputd_content_is_central_ring(outputd_values)
     # The MARKER, not the observed device, selects the post-DSP shape. On an
     # armed active endpoint the post-DSP hop is the ACTIVE ring: a different
     # device, a different file, and a per-driver width the topology decides,
     # where Ring B is a full-range stereo program.
     active_endpoint = ring_active_endpoint_armed(outputd_values)
-    # SERVED, not merely armed: the marker beside a DECLARED bridge is the pair
-    # outputd refuses at startup, so it is not this shape. It resolves off-ring
-    # and `jasper.control.transport_eligibility` names it under its own class.
-    dac_content_lane = dac_content_ring_served(outputd_values)
+    dac_content_lane = dac_content_lane_marker_armed(outputd_values)
     # Read the saved topology ONLY where an axis actually depends on it: the
     # ACTIVE ring's width, which only the ring arm publishes. Every other axis —
     # the format, Ring A's width, Ring B's — is topology-free, so the other
     # arms answer for the shipped geometry without touching the disk.
     read = read_saved_topology or load_topology_for_wire
-    wire = resolve_ring_wire(read() if active_endpoint and on_ring else None)
+    wire = resolve_ring_wire(
+        read() if active_endpoint and not dac_content_lane else None
+    )
     wire_format = wire.sample_format
     # Ring A (fan-in -> CamillaDSP, jts_ring_capture). Its wire comes from the
     # one resolver every declaring end reads, so /state reports the geometry the
@@ -123,85 +104,50 @@ def transport_topology_for_coupling(
                 "sample_rate": DEFAULT_SAMPLE_RATE,
             },
             camilla={"capture_resampler": None},
-            # `content.source` mirrors outputd's own resolved bridge mode
-            # (`rust/jasper-outputd/src/state.rs`), not a re-derived guess.
+            # outputd's own STATUS spelling (`rust/jasper-outputd/src/snapshot.rs`).
             outputd_content_source="dac_content_ring",
         )
-    if on_ring:
-        # Ring B (CamillaDSP -> outputd, jts_ring_playback), or the ACTIVE ring
-        # on an armed roleful box.
-        post_dsp_path = resolve_outputd_ring_path(
-            outputd_values.get(OUTPUTD_RING_PATH_ENV_VAR)
-        )
-        if active_endpoint:
-            post_dsp_device = RING_ACTIVE_PLAYBACK_DEVICE
-            post_dsp_channels: int | None = wire.ring_active_channels
-        else:
-            post_dsp_device = RING_PLAYBACK_DEVICE
-            post_dsp_channels = wire.ring_b_channels
-        return TransportTopology(
-            name=TRANSPORT_SHM_RING_ACTIVE if active_endpoint else COUPLING_SHM_RING,
-            fanin_to_camilla=fanin_to_camilla,
-            camilla_to_outputd={
-                "transport": "shm_ring",
-                "path": post_dsp_path,
-                "camilla_playback_device": post_dsp_device,
-                "reader": "jasper-outputd",
-                "format": wire_format,
-                "channels": post_dsp_channels,
-                "sample_rate": DEFAULT_SAMPLE_RATE,
-            },
-            # NO latency geometry here. A transport shape is one answer for
-            # every ring box, and the graphs on those boxes carry different
-            # chunk/target (a floor clamped to the ring's capacity, or the
-            # certified pair on an end-to-end ring graph). The plan answers
-            # that axis twice, per box: `settings` for policy and
-            # `camilla_emitted` for what the loaded config declares.
-            camilla={"capture_resampler": None},
-            outputd_content_source="shm_ring",
-        )
+    # Ring B (CamillaDSP -> outputd, jts_ring_playback), or the ACTIVE ring
+    # on an armed roleful box.
+    post_dsp_path = resolve_outputd_ring_path(
+        outputd_values.get(OUTPUTD_RING_PATH_ENV_VAR)
+    )
+    if active_endpoint:
+        post_dsp_device = RING_ACTIVE_PLAYBACK_DEVICE
+        post_dsp_channels: int | None = wire.ring_active_channels
+    else:
+        post_dsp_device = RING_PLAYBACK_DEVICE
+        post_dsp_channels = wire.ring_b_channels
     return TransportTopology(
-        name=TRANSPORT_OFF_RING,
+        name=TRANSPORT_SHM_RING_ACTIVE if active_endpoint else COUPLING_SHM_RING,
         fanin_to_camilla=fanin_to_camilla,
-        # No CamillaDSP -> outputd pair to report: this bridge declaration is
-        # one `rust/jasper-outputd/src/config.rs` parks outputd on rather than
-        # starts (EX_CONFIG), so no live daemon ever reports a `content.source`
-        # here. `alsa` is just a sentinel outside outputd's real vocabulary
-        # (`shm_ring`/`dac_content_ring`), so the doctor's comparison against
-        # this shape can never spuriously pass.
-        camilla_to_outputd={"transport": None},
+        camilla_to_outputd={
+            "transport": "shm_ring",
+            "path": post_dsp_path,
+            "camilla_playback_device": post_dsp_device,
+            "reader": "jasper-outputd",
+            "format": wire_format,
+            "channels": post_dsp_channels,
+            "sample_rate": DEFAULT_SAMPLE_RATE,
+        },
+        # NO latency geometry here. A transport shape is one answer for
+        # every ring box, and the graphs on those boxes carry different
+        # chunk/target (a floor clamped to the ring's capacity, or the
+        # certified pair on an end-to-end ring graph). The plan answers
+        # that axis twice, per box: `settings` for policy and
+        # `camilla_emitted` for what the loaded config declares.
         camilla={"capture_resampler": None},
-        outputd_content_source="alsa",
+        outputd_content_source="shm_ring",
     )
 
 
-@dataclass(frozen=True)
-class TransportCoherenceReport:
-    """One transport comparison's contradictions AND its non-error observations.
-
-    ``errors`` are contradictions: a caller that reports them refuses, parks, or
-    fails. ``notes`` are states that are coherent but not steady — the graph
-    rung of the ACTIVE-ring arm ladder on a box still off the ring — so a
-    caller PROCEEDS while still saying what the box is sitting in. The split
-    exists because the two need opposite dispositions from the same
-    comparison: collapsing that rung into ``errors`` deadlocks the ladder.
-
-    Notes are not "soft errors". A note means the state is safe-by-construction
-    at this instant and has a documented next step, not that a contradiction was
-    downgraded.
-    """
-
-    errors: tuple[str, ...] = ()
-    notes: tuple[str, ...] = ()
-
-
-def transport_coherence_report(
+def transport_coherence_errors(
     *,
     outputd_env: Mapping[str, str] | None = None,
     camilla_devices: Mapping[str, Any] | None = None,
     read_saved_topology: Callable[[], Any] | None = None,
     allow_grouping_capture: bool = False,
-) -> TransportCoherenceReport:
+) -> tuple[str, ...]:
     """Return contradictions across the complete Camilla/outputd transport.
 
     ``TransportTopology`` is the policy source. This function compares its two
@@ -216,9 +162,6 @@ def transport_coherence_report(
     :data:`TRANSPORT_SHM_RING_ACTIVE` differ in WHICH post-DSP endpoint they
     expect, and the endpoint comparison reads that from the resolved topology
     rather than re-deriving it.
-
-    Returns a :class:`TransportCoherenceReport`: contradictions in ``errors``,
-    coherent-but-transient states in ``notes``.
     """
 
     outputd_values: Mapping[str, str] = outputd_env or {}
@@ -230,15 +173,6 @@ def transport_coherence_report(
         read_saved_topology=read_saved_topology,
     )
     errors: list[str] = []
-    notes: list[str] = []
-    normalized = topology.name
-    # Only what a message PRINTS; every decision is the predicate's. Undeclared
-    # IS the ring, the same rule route policy applies, so this report cannot
-    # call a healthy box's pair split.
-    bridge_label = (
-        str(outputd_values.get(OUTPUTD_CONTENT_BRIDGE_ENV_VAR) or "").strip().lower()
-        or "(unset, = the ring)"
-    )
 
     def _compare_lane_channels(lane: Mapping[str, Any], hop: str) -> None:
         """Compare one hop's declared channel count against Camilla's loaded one."""
@@ -255,114 +189,28 @@ def transport_coherence_report(
                 "so the ioplug open fails"
             )
 
-    if dac_content_marker_contradicted(outputd_values):
-        # THE PAIR OUTPUTD REFUSES. Reported here as well as parked, because a
-        # caller that refuses on errors must not proceed onto a box whose daemon
-        # will bail EX_CONFIG the moment it restarts.
-        errors.append(
-            "the dac-content lane marker is armed while "
-            f"{OUTPUTD_CONTENT_BRIDGE_ENV_VAR}={bridge_label} is declared beside "
-            "it; outputd refuses that pair at startup and parks. Remove the "
-            f"{OUTPUTD_CONTENT_BRIDGE_ENV_VAR} line from outputd.env: run "
-            "jasper-audio-hardware-reconcile"
+    if not (allow_grouping_capture and capture_device == GROUPING_RING_PCM):
+        expected_capture = str(
+            topology.fanin_to_camilla.get("camilla_capture_device") or ""
         )
-    elif normalized == TRANSPORT_OFF_RING:
-        # OFF-RING. Reached when the post-DSP end is off the one transport, so
-        # the ring comparisons below have no ring to compare against.
-        if playback_device == RING_ACTIVE_PLAYBACK_DEVICE:
-            # BY NAME, and BEFORE the membership test below. The ACTIVE ring
-            # under an off-ring bridge is the arm ladder's own step-1 state, so a
-            # note: an error here refuses the state the next rung consumes
-            # (#2285).
-            #
-            # Name-only on purpose — `outputd_active_lane_decision` is the ONE
-            # arm authority, and a second derivation here is the drift that
-            # produced the defect.
-            notes.append(
-                f"Camilla playback={playback_device!r} while this box is off the "
-                "ring is the ACTIVE-ring arm waypoint: the graph on disk names "
-                "the active ring while outputd is still attached to the ring its "
-                "unconverged env names. The running CamillaDSP may still be on "
-                "the previously-loaded graph, so this box goes silent at the next "
-                "CamillaDSP load and stays silent until the ladder finishes. "
-                "Complete it with `systemctl start "
-                "jasper-audio-hardware-reconcile` then "
-                "`jasper-fanin-coupling-reconcile shm_ring`. There is no rollback "
-                "direction: the ring is the one legal ACTIVE endpoint, and an "
-                "off-ring roleful box has no content transport at all."
-            )
-        elif playback_device in POST_DSP_PLAYBACK_DEVICES:
-            # MEMBERSHIP, not one `==`: the retired snd-aloop ACTIVE lane
-            # (#2534) and the stereo ring under an off-ring plan are two
-            # contradictions with no documented next step, and both must be
-            # reported. The retired snd-aloop STEREO lane is deliberately not a
-            # member (ADR-0262): an unreconciled box still carrying that graph
-            # is stale, not contradictory.
+        if capture_device and capture_device != expected_capture:
             errors.append(
-                f"post-DSP route has no registered outputd capture for "
-                f"Camilla playback={playback_device!r}"
+                f"transport plan is shm_ring but Camilla capture={capture_device!r}; "
+                f"expected {expected_capture!r}"
             )
-    elif normalized in RING_TRANSPORT_SHAPES or normalized == TRANSPORT_DAC_CONTENT_RING:
-        if not (allow_grouping_capture and capture_device == GROUPING_RING_PCM):
-            expected_capture = str(
-                topology.fanin_to_camilla.get("camilla_capture_device") or ""
-            )
-            if capture_device and capture_device != expected_capture:
-                errors.append(
-                    f"transport plan is shm_ring but Camilla capture={capture_device!r}; "
-                    f"expected {expected_capture!r}"
-                )
-            _compare_lane_channels(topology.fanin_to_camilla, "capture")
+        _compare_lane_channels(topology.fanin_to_camilla, "capture")
 
-        # A DUMB BONDED MEMBER (:data:`TRANSPORT_DAC_CONTENT_RING`) contributes
-        # only the Ring A pair above. CamillaDSP does not drive its post-DSP hop
-        # — its snapclient does — so the endpoint, bridge and post-DSP-width
-        # comparisons below have no subject, and an armed member declares no
-        # bridge by construction.
-        if normalized in RING_TRANSPORT_SHAPES:
-            expected_playback = str(
-                topology.camilla_to_outputd.get("camilla_playback_device") or ""
+    # A DUMB BONDED MEMBER (:data:`TRANSPORT_DAC_CONTENT_RING`) contributes only
+    # the Ring A pair above. CamillaDSP does not drive its post-DSP hop — its
+    # snapclient does — so the comparisons below have no subject.
+    if topology.name in RING_TRANSPORT_SHAPES:
+        expected_playback = str(
+            topology.camilla_to_outputd.get("camilla_playback_device") or ""
+        )
+        if playback_device and playback_device != expected_playback:
+            errors.append(
+                f"transport plan is shm_ring but Camilla playback={playback_device!r}; "
+                f"expected {expected_playback!r}"
             )
-            if playback_device and playback_device != expected_playback:
-                errors.append(
-                    f"transport plan is shm_ring but Camilla playback={playback_device!r}; "
-                    f"expected {expected_playback!r}"
-                )
-            # D5 belt-and-suspenders (wide-output-path program): an ARMED ring's
-            # DECLARING ENDS must agree with the wire the resolver resolved.
-            # jasper.route.ring_readiness's ring_edge_width_ready gate
-            # refuses to ARM when the emitter's override path is broken; this is
-            # the standing coherence check for a box already armed, and it asks
-            # a different question — not "does the emitter still force the
-            # ring's width" but "do the ends this function can actually observe
-            # declare that width".
-            #
-            # That distinction is why the comparison is against per-end evidence
-            # and not against another derivation of the same constant: outputd's
-            # declared JASPER_OUTPUTD_CONTENT_FORMAT (the reader's own env — the
-            # value that decides which sample_format its attach demands) and
-            # CamillaDSP's observed channel counts from the config actually
-            # loaded. An end that shears from the resolved wire fails the ring
-            # attach; an end this function cannot see (key absent, no Camilla
-            # evidence) is not itself an error, matching this module's
-            # missing-evidence doctrine.
-            #
-            # Deliberately equality on every axis, never a "wider/narrower"
-            # claim — see ring_edge_width_ready's docstring for why: no
-            # width-ranking primitive exists in-repo, and a directional claim
-            # would stop being reliably true once a third live format exists
-            # (D9, S24_3LE).
-            ring_format = str(topology.camilla_to_outputd.get("format") or "")
-            outputd_format = str(
-                outputd_values.get(OUTPUTD_CONTENT_FORMAT_ENV_VAR, "") or ""
-            ).strip()
-            if ring_format and outputd_format and outputd_format != ring_format:
-                errors.append(
-                    f"transport plan is shm_ring with wire format={ring_format!r}, "
-                    f"but {OUTPUTD_CONTENT_FORMAT_ENV_VAR}={outputd_format!r}; outputd "
-                    "attaches Ring B demanding its own declared format, so the ends "
-                    "shear and the attach fails — see ring_edge_width_ready "
-                    "(jasper.route.ring_readiness)"
-                )
-            _compare_lane_channels(topology.camilla_to_outputd, "playback")
-    return TransportCoherenceReport(errors=tuple(errors), notes=tuple(notes))
+        _compare_lane_channels(topology.camilla_to_outputd, "playback")
+    return tuple(errors)

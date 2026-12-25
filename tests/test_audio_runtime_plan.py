@@ -25,7 +25,6 @@ from jasper.route.settings import (
 )
 from jasper.route.observe import output_endpoint_evidence_from_statefiles, validate_outputd_env
 from jasper.route.plan import (
-    ROUTE_POLICY_OUTPUTD_OFF_RING,
     apply_capture_precedence,
     build_audio_runtime_plan,
     outputd_latency_floor_actions,
@@ -33,18 +32,16 @@ from jasper.route.plan import (
     route_owned_env_actions,
 )
 from jasper.route.transport_coherence import (
-    transport_coherence_report,
+    transport_coherence_errors,
     transport_topology_for_coupling,
 )
 from jasper.platform.env_load import EnvFileState
 from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
 from jasper.fanin.coupling import (
     COUPLING_SHM_RING,
-    OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
     RING_ACTIVE_PLAYBACK_DEVICE,
     RING_CAPTURE_DEVICE,
     TRANSPORT_DAC_CONTENT_RING,
-    TRANSPORT_OFF_RING,
 )
 from jasper.route.ring_wire import capture_kwargs_for_coupling
 
@@ -384,43 +381,6 @@ def test_usb_low_latency_route_identity_carries_direct_capture_and_resampler():
     assert identity["uac2_gadget_attrs"]["c_sync"] == "async"
 
 
-def test_usb_low_latency_route_rejects_any_non_ring_bridge_literal():
-    """The route policy compares the RAW outputd bridge literal, so a box
-    carrying a stale declaration is refused whatever the value spells.
-    """
-    for bridge in (
-        "direct",
-        "rate_match",
-        "ratematch",
-        "rate-matched",
-        "rate_matched",
-        "pipewire",
-    ):
-        plan = build_audio_runtime_plan(
-            base_env={AUDIO_ROUTE_PROFILE_KEY: ROUTE_USB_LOW_LATENCY_48K},
-            outputd_env={OUTPUTD_CONTENT_BRIDGE_ENV_VAR: bridge},
-            route_mode="solo",
-        )
-
-        assert any(
-            "requires JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring" in error
-            for error in plan.errors
-        ), f"{bridge} must not certify: {plan.errors}"
-
-    # Positive control: the one COHERENT transport still certifies, so the loop
-    # above is not passing because everything errors. Both spellings of it —
-    # the token the reconciler writes, and the ABSENCE that resolves to the
-    # same running transport on a box it has not written yet. A control staged
-    # on `direct` would sit inside the refused set above and pass vacuously.
-    for outputd_env in ({OUTPUTD_CONTENT_BRIDGE_ENV_VAR: "shm_ring"}, {}):
-        ok = build_audio_runtime_plan(
-            base_env={AUDIO_ROUTE_PROFILE_KEY: ROUTE_USB_LOW_LATENCY_48K},
-            outputd_env=outputd_env,
-            route_mode="solo",
-        )
-        assert ok.route_policy_errors == (), (outputd_env, ok.route_policy_errors)
-
-
 def test_route_config_hash_includes_fanin_direct_period():
     base_env = {AUDIO_ROUTE_PROFILE_KEY: ROUTE_USB_LOW_LATENCY_48K}
     default_plan = build_audio_runtime_plan(base_env=base_env, route_mode="solo")
@@ -680,19 +640,6 @@ def test_each_unarmed_member_cell_names_which_condition_refused_it():
             assert decision.reason == LANE_REFUSED_FLAT_OUTPUT_DENIED, label
 
 
-def test_an_off_ring_box_still_publishes_ring_a_and_no_post_dsp_hop():
-    """ADR-0100: the fan-in -> CamillaDSP hop does not branch."""
-    topology = transport_topology_for_coupling(
-        outputd_env={"JASPER_OUTPUTD_CONTENT_BRIDGE": "direct"}
-    ).to_dict()
-
-    assert topology["name"] == TRANSPORT_OFF_RING
-    assert topology["outputd_content_source"] == "alsa"
-    assert topology["camilla_to_outputd"] == {"transport": None}
-    assert topology["fanin_to_camilla"]["transport"] == "shm_ring"
-    assert topology["fanin_to_camilla"]["camilla_capture_device"] == "jts_ring_capture"
-
-
 def test_an_unwritten_box_is_the_ring():
     """The defect this replaced: an unset key resolved to a route ADR-0100
     deleted, so a healthy box the reconciler had not written yet was described
@@ -769,7 +716,6 @@ def test_usb_low_latency_accepts_coherent_shm_ring_pair():
     # ring-armed box's shipped low-latency claim goes permanently red (gap 8).
     plan = build_audio_runtime_plan(
         base_env={AUDIO_ROUTE_PROFILE_KEY: ROUTE_USB_LOW_LATENCY_48K},
-        outputd_env={OUTPUTD_CONTENT_BRIDGE_ENV_VAR: "shm_ring"},
         route_mode="solo",
     )
     assert plan.route_policy_errors == ()
@@ -790,7 +736,6 @@ def test_coherent_shm_ring_preserves_camilla_device_mismatch_errors(tmp_path):
 
     plan = build_audio_runtime_plan(
         base_env={AUDIO_ROUTE_PROFILE_KEY: ROUTE_USB_LOW_LATENCY_48K},
-        outputd_env={OUTPUTD_CONTENT_BRIDGE_ENV_VAR: "shm_ring"},
         route_mode="solo",
         correction_config_path=str(config),
     )
@@ -798,27 +743,6 @@ def test_coherent_shm_ring_preserves_camilla_device_mismatch_errors(tmp_path):
     assert len(plan.route_policy_errors) == 2
     assert any("wrong_ring_capture" in error for error in plan.route_policy_errors)
     assert any("wrong_ring_playback" in error for error in plan.route_policy_errors)
-
-
-def test_usb_low_latency_refuses_an_outputd_bridge_off_the_ring():
-    # The route's measured pair is Ring A plus a CENTRAL post-DSP ring; a bridge
-    # naming anything else is not that pair.
-    plan = build_audio_runtime_plan(
-        base_env={AUDIO_ROUTE_PROFILE_KEY: ROUTE_USB_LOW_LATENCY_48K},
-        outputd_env={OUTPUTD_CONTENT_BRIDGE_ENV_VAR: "direct"},
-        route_mode="solo",
-    )
-    assert ROUTE_POLICY_OUTPUTD_OFF_RING in plan.route_policy_reason_codes
-
-
-def test_usb_low_latency_accepts_the_one_transport():
-    """A reconciled box — the ring named at both ends — certifies."""
-    plan = build_audio_runtime_plan(
-        base_env={AUDIO_ROUTE_PROFILE_KEY: ROUTE_USB_LOW_LATENCY_48K},
-        outputd_env={OUTPUTD_CONTENT_BRIDGE_ENV_VAR: COUPLING_SHM_RING},
-        route_mode="solo",
-    )
-    assert plan.route_policy_errors == ()
 
 
 def test_transport_topology_for_shm_ring_names_both_ring_devices():
@@ -834,52 +758,6 @@ def test_transport_topology_for_shm_ring_names_both_ring_devices():
     # what the loaded config declares).
     assert set(topo["camilla"]) == {"capture_resampler"}
     assert topo["outputd_content_source"] == "shm_ring"
-
-
-# --- D5 (wide-output-path program): shm_ring format-coherence axis -----------
-
-
-def test_transport_coherence_shm_ring_format_axis_is_quiet_with_no_outputd_evidence():
-    """An end with no format evidence is not a contradiction."""
-    errors = transport_coherence_report(
-        outputd_env={OUTPUTD_CONTENT_BRIDGE_ENV_VAR: "shm_ring"},
-        camilla_devices={
-            "capture_device": "jts_ring_capture",
-            "playback_device": "jts_ring_playback",
-        },
-    ).errors
-    assert errors == ()
-
-
-def test_transport_coherence_shm_ring_flags_a_ring_end_that_declares_another_wire(
-    monkeypatch,
-):
-    """The axis can still fail (the doctor-can-fail / mutation rule)."""
-    import jasper.fanin.coupling as coupling
-    import jasper.route.transport_coherence as transport_coherence
-
-    monkeypatch.setattr(
-        transport_coherence,
-        "resolve_ring_wire",
-        lambda topology=None: coupling.RingWire(
-            sample_format="S32_LE",
-            ring_a_channels=2,
-            ring_b_channels=2,
-            period_frames=coupling.RING_SLOT_FRAMES,
-        ),
-    )
-    errors = transport_coherence_report(
-        outputd_env={
-            OUTPUTD_CONTENT_BRIDGE_ENV_VAR: "shm_ring",
-            "JASPER_OUTPUTD_CONTENT_FORMAT": "S16_LE",
-        },
-        camilla_devices={
-            "capture_device": "jts_ring_capture",
-            "playback_device": "jts_ring_playback",
-        },
-    ).errors
-    assert len(errors) == 1
-    assert "S16_LE" in errors[0] and "S32_LE" in errors[0]
 
 
 # --- shm_ring transport WIRE: resolved, and compared against per-end evidence --
@@ -905,70 +783,17 @@ def test_shm_ring_transport_reports_the_resolved_wire_not_a_literal(monkeypatch)
     assert topo["camilla_to_outputd"]["channels"] == 6
 
 
-def test_shm_ring_format_axis_fails_on_a_sheared_outputd_declaration():
-
-    errors = transport_coherence_report(
-        outputd_env={
-            OUTPUTD_CONTENT_BRIDGE_ENV_VAR: "shm_ring",
-            "JASPER_OUTPUTD_CONTENT_FORMAT": "S16_LE",
-        },
-        camilla_devices={
-            "capture_device": "jts_ring_capture",
-            "playback_device": "jts_ring_playback",
-        },
-    ).errors
-    assert len(errors) == 1
-    assert "JASPER_OUTPUTD_CONTENT_FORMAT='S16_LE'" in errors[0]
-    assert "S32_LE" in errors[0]
-
-
-def test_shm_ring_format_axis_is_quiet_when_the_declaration_agrees():
-
-    assert (
-        transport_coherence_report(
-            outputd_env={
-                OUTPUTD_CONTENT_BRIDGE_ENV_VAR: "shm_ring",
-                "JASPER_OUTPUTD_CONTENT_FORMAT": "S32_LE",
-            },
-            camilla_devices={
-                "capture_device": "jts_ring_capture",
-                "playback_device": "jts_ring_playback",
-            },
-        ).errors
-        == ()
-    )
-
-
-def test_shm_ring_format_axis_is_quiet_when_outputd_declares_nothing():
-    # An end this function cannot see is not a contradiction — the module's
-    # missing-evidence doctrine, same as an absent Camilla config.
-    assert (
-        transport_coherence_report(
-            outputd_env={OUTPUTD_CONTENT_BRIDGE_ENV_VAR: "shm_ring"},
-            camilla_devices={
-                "capture_device": "jts_ring_capture",
-                "playback_device": "jts_ring_playback",
-            },
-        ).errors
-        == ()
-    )
-
-
 def test_shm_ring_channel_axis_fails_on_a_sheared_camilla_config():
     # The ring header's channel count is compared field-by-field at attach, so a
     # Camilla config declaring another width fails the ioplug open.
-    errors = transport_coherence_report(
-        outputd_env={
-            OUTPUTD_CONTENT_BRIDGE_ENV_VAR: "shm_ring",
-            "JASPER_OUTPUTD_CONTENT_FORMAT": "S32_LE",
-        },
+    errors = transport_coherence_errors(
         camilla_devices={
             "capture_device": "jts_ring_capture",
             "playback_device": "jts_ring_playback",
             "capture_channels": 2,
             "playback_channels": 6,
         },
-    ).errors
+    )
     assert len(errors) == 1
     assert "playback channels=2" in errors[0]
     assert "declares 6" in errors[0]
@@ -976,18 +801,14 @@ def test_shm_ring_channel_axis_fails_on_a_sheared_camilla_config():
 
 def test_shm_ring_channel_axis_is_quiet_when_camilla_agrees():
     assert (
-        transport_coherence_report(
-            outputd_env={
-                OUTPUTD_CONTENT_BRIDGE_ENV_VAR: "shm_ring",
-                "JASPER_OUTPUTD_CONTENT_FORMAT": "S32_LE",
-            },
+        transport_coherence_errors(
             camilla_devices={
                 "capture_device": "jts_ring_capture",
                 "playback_device": "jts_ring_playback",
                 "capture_channels": 2,
                 "playback_channels": 2,
             },
-        ).errors
+        )
         == ()
     )
 
@@ -996,7 +817,7 @@ _MARKER_ARMED_ENV = {"JASPER_OUTPUTD_DAC_CONTENT_LANE": "1"}
 
 
 def test_a_bonded_member_resolves_its_own_shape_and_declares_no_ring_b():
-    """A DUMB bonded member is a shape of its own, not the off-ring one."""
+    """A bonded member is a shape of its own."""
     from jasper.route.dac_content_ring import (
         DAC_CONTENT_RING_FILE,
         DAC_CONTENT_RING_PCM,
@@ -1024,55 +845,28 @@ def test_a_bonded_member_keeps_ring_a_checked_and_claims_no_post_dsp_pair():
     """The coherence report's branch for the bonded shape."""
     from jasper.fanin.coupling import RING_CAPTURE_DEVICE
 
-    healthy = transport_coherence.transport_coherence_report(
+    healthy = transport_coherence.transport_coherence_errors(
         outputd_env=_MARKER_ARMED_ENV,
         camilla_devices={
             "capture_device": RING_CAPTURE_DEVICE,
             "playback_device": "jts_ring_playback",
         },
     )
-    assert healthy.errors == (), healthy
-    assert healthy.notes == (), healthy
+    assert healthy == ()
 
     # The SAME call with only the capture device changed: the one error is
     # produced by that difference and nothing else.
-    stranded = transport_coherence.transport_coherence_report(
+    stranded = transport_coherence.transport_coherence_errors(
         outputd_env=_MARKER_ARMED_ENV,
         camilla_devices={
             "capture_device": "jasper_content_capture",
             "playback_device": "jts_ring_playback",
         },
     )
-    assert len(stranded.errors) == 1, stranded
-    assert stranded.notes == ()
+    assert len(stranded) == 1, stranded
 
 
-_CONTRADICTED_ENV = {
-    "JASPER_OUTPUTD_CONTENT_BRIDGE": "shm_ring",
-    "JASPER_OUTPUTD_DAC_CONTENT_LANE": "1",
-}
-
-
-def test_the_marker_beside_a_declared_bridge_is_a_coherence_error():
-    """The pair outputd bails EX_CONFIG on must reach a caller that refuses."""
-    report = transport_coherence.transport_coherence_report(
-        outputd_env=_CONTRADICTED_ENV
-    )
-
-    assert len(report.errors) == 1, report
-    assert report.notes == ()
-    # THE EXACT SHAPE, not "anything but the served one": resolving the central
-    # ring here would let /state and the doctor describe a daemon that cannot
-    # start as the healthy Ring A + Ring B pair.
-    assert (
-        transport_coherence.transport_topology_for_coupling(
-            outputd_env=_CONTRADICTED_ENV
-        ).name
-        == TRANSPORT_OFF_RING
-    )
-
-
-def test_the_low_latency_route_names_the_bond_not_a_bridge_to_set():
+def test_the_low_latency_route_names_the_bond():
     """A bonded member has no CENTRAL ring, so the measured pair is unavailable."""
     plan = audio_plan.build_audio_runtime_plan(
         base_env={audio_settings.AUDIO_ROUTE_PROFILE_KEY: ROUTE_USB_LOW_LATENCY_48K},
@@ -1082,28 +876,6 @@ def test_the_low_latency_route_names_the_bond_not_a_bridge_to_set():
     assert plan.route_policy_reason_codes == (audio_plan.ROUTE_POLICY_BONDED_MEMBER,), (
         plan.route_policy_errors
     )
-    # NOT the bridge refusal: that one would tell the operator to set a key
-    # whose presence beside the marker is what parks the daemon.
-    assert (
-        audio_plan.ROUTE_POLICY_OUTPUTD_OFF_RING not in plan.route_policy_reason_codes
-    )
-
-
-@pytest.mark.parametrize("marker", ["", "1"], ids=["stereo", "active"])
-def test_an_undeclared_bridge_under_a_ring_plan_is_coherent(marker):
-    """THE CONTROL for the guard above, and the defect it was inverted on."""
-    report = transport_coherence.transport_coherence_report(
-        outputd_env={
-            "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT": marker,
-            "JASPER_OUTPUTD_SHM_RING_PATH": (
-                "/dev/shm/jts-ring/active-content.ring"
-                if marker
-                else "/dev/shm/jts-ring/content.ring"
-            ),
-        },
-    )
-
-    assert [e for e in report.errors if "must move together" in e] == [], report
 
 
 def test_a_shared_topology_reader_reads_once_and_changes_no_verdict(monkeypatch):
@@ -1126,11 +898,11 @@ def test_a_shared_topology_reader_reads_once_and_changes_no_verdict(monkeypatch)
     monkeypatch.setattr(transport_coherence, "load_topology_for_wire", _load)
     monkeypatch.setattr(rh, "load_topology_for_wire", _load)
 
-    unshared = transport_coherence.transport_coherence_report(outputd_env=outputd_env)
+    unshared = transport_coherence.transport_coherence_errors(outputd_env=outputd_env)
     assert len(reads) == 1
 
     reads.clear()
-    shared = transport_coherence.transport_coherence_report(
+    shared = transport_coherence.transport_coherence_errors(
         outputd_env=outputd_env,
         read_saved_topology=read_saved_topology,
     )

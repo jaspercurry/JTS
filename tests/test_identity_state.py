@@ -26,7 +26,6 @@ def _write_identity(path, *, os_host="jts3", avahi="jts3.local",
         f"JASPER_IDENTITY_AVAHI_AVAILABLE={avahi_available}\n"
         f"JASPER_IDENTITY_COLLISION={collision}\n"
         f"JASPER_IDENTITY_DRIFT={drift}\n"
-        "JASPER_IDENTITY_CHECKED_AT=2026-06-11T12:00:00Z\n"
     )
 
 
@@ -104,7 +103,7 @@ def test_snapshot_ok(tmp_path):
     assert snap["avahi_hostname"] == "jts3.local"
     assert snap["configured_hostname"] == "jts3.local"
     assert snap["avahi_available"] is True
-    assert snap["checked_at"] == "2026-06-11T12:00:00Z"
+    assert snap["checked_at"] is None
 
 
 def test_snapshot_collision_wins_over_drift(tmp_path):

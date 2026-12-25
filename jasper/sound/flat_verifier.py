@@ -127,15 +127,8 @@ def _flat_output_terminally_muted(
     view: GraphView,
     index: int,
 ) -> bool:
-    """This module's binding of :func:`output_terminally_muted` for a flat graph.
-
-    The three-fact proof itself was PROMOTED to ``graph_safety`` when a second
-    caller appeared — the ring arm's anchor acceptance
-    (``jasper.route.ring_readiness._anchor_is_all_muted``) needs the same
-    three facts about the same shape of graph, and a mirrored copy would be a
-    drift site on a hearing-safety path. What stays here is the binding this
-    module owns: the flat graph's commission-mute NAME for ``index`` and the
-    startup mute floor. Behaviour is unchanged.
+    """This module's binding of :func:`output_terminally_muted` for a flat graph:
+    the flat graph's commission-mute NAME for ``index`` and the startup mute floor.
     """
 
     return output_terminally_muted(

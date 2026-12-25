@@ -559,37 +559,33 @@ def test_a_stomped_graph_is_still_reported_as_a_reinstall(tmp_path, caplog):
 # bytes under its own captures moved.
 
 
-def _reenter(tmp_path, first: str, second: str):
-    """Enter on ``first``, step aside for a summed sweep, re-enter on ``second``."""
+def _reenter(tmp_path, caplog, first: str, second: str) -> list[tuple[int, dict]]:
+    """Enter on ``first``, step aside for a summed sweep, re-enter on ``second``;
+    return each entry-graph event."""
     entry = tmp_path / ENTRY_PATH_NAME
     entry.write_text(first, encoding="utf-8")
     cam = FakeCam(entry_path=str(entry))
     graph = _graph(cam, tmp_path=tmp_path)
 
-    asyncio.run(graph.install())
-    banked = graph.entry_scope_fingerprint
-    asyncio.run(graph.restore())
-    entry.write_text(second, encoding="utf-8")
-    asyncio.run(graph.install())
-    return graph, banked
+    with caplog.at_level(logging.INFO, logger=_LOGGER):
+        asyncio.run(graph.install())
+        asyncio.run(graph.restore())
+        entry.write_text(second, encoding="utf-8")
+        asyncio.run(graph.install())
+    events = [(record.levelno, parse_event(record.getMessage())[1])
+              for record in event_records(caplog, "active_speaker.session_graph")]
+    return [(level, fields) for level, fields in events if fields["action"] == "entry_graph"]
 
 
 def test_a_preference_eq_save_between_two_captures_is_not_a_boundary(tmp_path, caplog):
     """The false boundary #3489 exists to prevent."""
-    with caplog.at_level(logging.INFO, logger=_LOGGER):
-        graph, banked = _reenter(
-            tmp_path,
-            household_graph(build_sound_filters(FLAT)),
-            household_graph(build_sound_filters(SAVED)),
-        )
+    [(_, banked)] = _reenter(
+        tmp_path, caplog,
+        household_graph(build_sound_filters(FLAT)),
+        household_graph(build_sound_filters(SAVED)),
+    )
 
-    assert banked
-    assert graph.entry_scope_fingerprint == banked
-    assert not [
-        record
-        for record in event_records(caplog, "active_speaker.session_graph")
-        if parse_event(record.getMessage())[1]["result"] == COMPARABILITY_BOUNDARY
-    ]
+    assert banked["result"] == "banked" and banked["entry_scope_fingerprint"]
 
 
 def test_a_tuning_layer_change_between_two_captures_latches_the_boundary(
@@ -597,29 +593,19 @@ def test_a_tuning_layer_change_between_two_captures_latches_the_boundary(
 ):
     """The boundary that must fire, and the anchor that must NOT move with it."""
     saved = build_sound_filters(SAVED)
-    with caplog.at_level(logging.INFO, logger=_LOGGER):
-        graph, banked = _reenter(
-            tmp_path,
-            household_graph(saved),
-            household_graph(saved, woofer_gain_db=-4.0),
-        )
+    (_, banked), (level, moved) = _reenter(
+        tmp_path, caplog, household_graph(saved), household_graph(saved, woofer_gain_db=-4.0),
+    )
 
-    assert graph.entry_scope_fingerprint == banked
-    disclosed = [
-        record
-        for record in event_records(caplog, "active_speaker.session_graph")
-        if parse_event(record.getMessage())[1]["result"] == COMPARABILITY_BOUNDARY
-    ]
-    assert len(disclosed) == 1
-    assert disclosed[0].levelno == logging.WARNING
+    assert (moved["result"], level) == (COMPARABILITY_BOUNDARY, logging.WARNING)
+    assert moved["entry_scope_fingerprint"] == banked["entry_scope_fingerprint"] != moved["current_scope_fingerprint"]
 
 
-def test_an_unnameable_entry_graph_makes_no_comparison_at_all(tmp_path):
+def test_an_unnameable_entry_graph_makes_no_comparison_at_all(tmp_path, caplog):
     """An absent measurement is not evidence of a defect."""
-    graph, banked = _reenter(tmp_path, "- not: a mapping\n", "- still: not one\n")
+    entered = _reenter(tmp_path, caplog, "- not: a mapping\n", "- still: not one\n")
 
-    assert banked == ""
-    assert graph.entry_scope_fingerprint == ""
+    assert [fields["result"] for _, fields in entered] == ["unnameable"] * 2
 
 
 @pytest.mark.parametrize("state", ["explicit", "invalid_explicit", "absent", "missing_path", "stale_path", "bank_missing", "undeclared"])

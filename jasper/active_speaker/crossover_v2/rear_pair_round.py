@@ -11,22 +11,24 @@ from jasper.active_speaker.candidate_bank import _directories
 from jasper.active_speaker.measurement_programs import PURPOSE_REAR
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 from jasper.platform.json_fields import parse_utc_iso
-from .rear_views import front_on_axis, pair_diagnostic
+from .rear_views import _pair_set, front_on_axis, pair_diagnostic
 from .room_selection import purpose_take_records
 from .round_captures import doc_pose_key
-from .round_inputs import _read_json_mapping, round_inputs
+from .round_inputs import _read_json_mapping, read_run_manifest, round_inputs
+from .take_impulses import IMPULSES_KEY
 
 
-# Pair at index 29 of 232 rounds: 128 gives margin at ~8 s cold (2.46 s/40 on Pi 5).
+# The pair was at index 29 of 232 rounds: 128 gives margin.
 _ROUND_LIMIT = 128
 
 
 @lru_cache(maxsize=_ROUND_LIMIT)
 def _front_pair_round(directory: Path) -> bool:
-    return any(
+    inputs = round_inputs(directory)
+    return _pair_set(read_run_manifest(inputs)) is not None and any(
         front_on_axis(doc_pose_key(record), row.pose_kind)
-        and pair_diagnostic(record) is not None
-        for row, record in purpose_take_records(round_inputs(directory).session_dir, purpose=PURPOSE_REAR)
+        and pair_diagnostic(record) is not None and record.get(IMPULSES_KEY)
+        for row, record in purpose_take_records(inputs.session_dir, purpose=PURPOSE_REAR)
     )
 
 

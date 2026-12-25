@@ -451,7 +451,7 @@ def output_highpass_protected(
 
     Any qualifying LR high-pass counts, including the crossover's own; this is
     deliberately looser than :func:`tweeter_guard_present`, which also pins a
-    named protective HP + limiter for the commissioning re-prove.
+    named protective HP + limiter for the program graph.
     """
     allowed = frozenset(int(c) for c in allowed_channels)
     for step in view.pipeline_steps:
@@ -640,9 +640,9 @@ def tweeter_guard_present(
 ) -> bool:
     """True iff a protective high-pass + limiter wrap ``channels`` (LOOSE).
 
-    The loose policy ``runtime_contract`` uses when re-proving a candidate
-    commissioning graph: it only needs the tweeter *protected enough to be
-    audible*, not bit-identical to the emitter, so the bounds are tolerances —
+    The loose policy of the program graph's emit gate: it only needs the tweeter
+    *protected enough to be audible*, not bit-identical to the emitter, so the
+    bounds are tolerances —
     any positive LR high-pass ``freq`` with ``order`` absent or ``>= 2``, and a
     ``clip_limit <= limiter_clip_ceiling_db`` (a CEILING, not equality), both
     wired to exactly ``channels`` in one step.
@@ -725,53 +725,6 @@ def sub_guard_present(
         required_names=(lowpass_name, gain_name, limiter_name),
     )
     return lp_ok and gain_ok and limiter_ok and wired
-
-
-def sub_audible_guard_present(
-    view: GraphView,
-    *,
-    channels: set[int] | frozenset[int],
-    lowpass_name: str,
-    lowpass_freq_ceiling_hz: float,
-    limiter_name: str,
-    limiter_clip_ceiling_db: float,
-) -> bool:
-    """True iff an AUDIBLE subwoofer output is band-limited AND excursion-limited
-    (LOOSE, fail-closed) — the commissioning/startup analogue of
-    :func:`sub_guard_present`.
-
-    The commissioning/startup sub lane carries no ``Gain`` filter (the hard mute
-    and startup limiter own the level), so only the band-limit and the excursion
-    limiter are proved here.
-
-    The low-pass corner CEILING is load-bearing, not cosmetic: for a tweeter
-    high-pass a higher corner is MORE protective, but for a sub low-pass it is
-    LESS — a 20 kHz "low-pass" passes full-range energy to a bass driver — so an
-    upper bound on the corner is required."""
-    lowpass = view.filters.get(lowpass_name)
-    limiter = view.filters.get(limiter_name)
-    lp_params = lowpass.params if lowpass else {}
-    limiter_params = limiter.params if limiter else {}
-    lp_freq = as_float(lp_params.get("freq"))
-    lp_order = as_float(lp_params.get("order"))
-    limiter_clip = as_float(limiter_params.get("clip_limit"))
-    lp_ok = (
-        (lowpass.type if lowpass else None) == "BiquadCombo"
-        and str(lp_params.get("type") or "") == "LinkwitzRileyLowpass"
-        and lp_freq is not None
-        and lp_freq > 0.0
-        and lp_freq <= lowpass_freq_ceiling_hz
-        and (lp_order is None or lp_order >= 2.0)
-    )
-    limiter_ok = (
-        (limiter.type if limiter else None) == "Limiter"
-        and limiter_clip is not None
-        and limiter_clip <= limiter_clip_ceiling_db
-    )
-    wired = pipeline_contains_chain(
-        view, channels=channels, required_names=(lowpass_name, limiter_name)
-    )
-    return lp_ok and limiter_ok and wired
 
 
 def mains_highpass_present(

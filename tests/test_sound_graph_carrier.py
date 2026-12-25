@@ -186,16 +186,15 @@ def test_parked_graph_is_never_reemitted_as_a_stereo_sound_config(tmp_path):
 
 
 def test_non_baseline_active_graph_is_content_fenced(tmp_path):
-    # Startup/commissioning graphs are also roleful and must be content-fenced,
-    # not filename-fenced: a commissioning config misnamed like a sound config
-    # must still resolve to the refusing active carrier — never a stereo host.
-    # Closes the non-baseline crossover-drop fence the review flagged.
-    from tests.test_active_speaker_runtime_contract import _active_yaml
+    # Any split graph is roleful and must be content-fenced, not
+    # filename-fenced: one misnamed like a sound config must still resolve to
+    # the refusing active carrier — never a stereo host.
+    from tests.test_active_speaker_runtime_contract import _unproved_split_yaml
 
     config_dir = tmp_path / "configs"
     config_dir.mkdir()
     path = config_dir / "sound_current.yml"  # deliberately a sound-like name
-    path.write_text(_active_yaml("mono", 2, {1}))  # a commissioning graph
+    path.write_text(_unproved_split_yaml())
 
     carrier = carrier_for_loaded_config(str(path), config_dir=config_dir)
     assert carrier.kind == "active"

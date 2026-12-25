@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract tests for the cross-position band statistics and the analysis-grid decimation."""
+"""Contract tests for the cross-position band statistics."""
 from __future__ import annotations
 
 import math
@@ -10,11 +10,7 @@ import math
 import numpy as np
 import pytest
 
-from jasper.audio_measurement.spatial_combine import (
-    MAX_ANALYSIS_BINS,
-    _band_spread,
-    decimate_curve_to_analysis_grid,
-)
+from jasper.audio_measurement.spatial_combine import _band_spread
 from tests._flat_lin_corpus import sweep_anchor
 
 SAMPLE_RATE = 48_000
@@ -109,43 +105,6 @@ def test_band_spread_numerics_are_pinned_on_a_hand_checkable_case():
     assert band.sigma_db == pytest.approx(0.42262503, abs=1e-8)
     assert band.max_sigma_db == pytest.approx(10.0 / math.sqrt(2.0), abs=1e-12)
     assert _band_spread(freqs, quiet.reshape(1, -1)) == ()
-
-
-def test_decimation_preserves_the_linear_grid_contract_and_band_energy():
-    """Decimation is block averaging, not subsampling, and the result is still
-    a legal linear grid.
-    """
-    fine = np.fft.rfftfreq(2**18, 1.0 / SAMPLE_RATE)
-    fine_step = float(fine[1] - fine[0])
-    block = 8  # ceil(131073 / 16385)
-
-    grid, _ = decimate_curve_to_analysis_grid(fine, np.zeros(fine.size))
-    steps = np.diff(grid)
-    assert np.allclose(steps, steps[0], rtol=1e-9), "decimated grid must stay linear"
-    assert float(steps[0]) == pytest.approx(block * fine_step)
-    # Each decimated bin sits at its block's CENTRE, which is what the block's
-    # averaged power is the level of — not at the block's first bin.
-    assert grid[0] == pytest.approx(fine_step * (block - 1) / 2.0)
-    assert grid[0] != pytest.approx(float(fine[0]), abs=1e-6)
-    # A trailing partial block is dropped.
-    assert grid[-1] < fine[-1]
-    assert float(fine[-1] - grid[-1]) < 2.0 * float(steps[0])
-
-    # Energy, not samples: one deep notch on an otherwise flat curve.
-    fine = np.linspace(0.0, 24_000.0, 4 * MAX_ANALYSIS_BINS)
-    flat = np.zeros(fine.size)
-    flat[1234] = -20.0
-    coarse_grid, decimated = decimate_curve_to_analysis_grid(fine, flat)
-    block = 4
-    assert coarse_grid.size == fine.size // block
-    dip_index = 1234 // block
-    expected_db = 10.0 * math.log10(((block - 1) * 1.0 + 10.0 ** (-20.0 / 10.0)) / block)
-    assert decimated[dip_index] == pytest.approx(expected_db, abs=1e-9)
-    assert decimated[dip_index] == pytest.approx(-1.2, abs=0.05)
-    # Neither lost (a subsample could have skipped it) nor still -20 dB.
-    assert -2.0 < decimated[dip_index] < -0.5
-    neighbours = np.delete(np.asarray(decimated), dip_index)
-    assert np.allclose(neighbours, 0.0, atol=1e-9)
 
 
 # Deliberately NOT ``@requires_corpus``: every corpus reading above rests on

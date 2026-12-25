@@ -2,26 +2,15 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! jasper-fanin — JTS renderer fan-in daemon.
+//! jasper-fanin: JTS renderer fan-in daemon.
 //!
-//! Reads the per-renderer snd-aloop capture lanes — plus the USB gadget
-//! capture directly, when the direct lane is armed — sums them sample-wise,
-//! and publishes the result to CamillaDSP over Ring A, the SPSC shared-memory
-//! ring that is this daemon's only transport toward the DSP (ADR-0100). No
-//! ALSA playback PCM is opened; the ring publish is what paces the loop.
-//!
-//! This file is the entry point. Module layout:
-//!
-//! - `config` — `JASPER_FANIN_*` parsing and the compile-time defaults.
-//! - `mixer` — the read/sum/publish work loop, its lanes, and their recovery.
-//! - `lane_resampler`, `usb_clock` — the USB lane's rate reconciliation.
-//! - `tts`, `playout` — the assistant/cue mix-in and its playout ledger.
-//! - `source_notify`, `state` — mux wakeups and the UDS STATUS endpoint
-//!   `/state` aggregates.
+//! Reads the per-renderer snd-aloop capture lanes, plus the USB gadget capture when the
+//! direct lane is armed, sums them, and publishes the result to CamillaDSP over Ring A,
+//! the SPSC shared-memory ring that is this daemon's only transport toward the DSP
+//! (ADR-0100). No ALSA playback PCM is opened; the ring publish paces the loop.
 
 mod config;
 mod lane_resampler;
-mod log_writer;
 mod mixer;
 mod output_clock;
 mod playout;
@@ -50,13 +39,10 @@ use crate::tts::{spawn_tts_server, tts_channels, TtsInput};
 
 pub(crate) use jasper_daemon::{ConfigClassError, EXIT_CONFIG};
 
-/// Fan-in's `event=` and helper-thread prefix for shared code.
 pub(crate) const EVENT_PREFIX: &str = "fanin";
 
-/// [`EXIT_CONFIG`] when `error` carries the [`ConfigClassError`] marker
-/// ANYWHERE in its context chain, `None` otherwise. anyhow walks the whole
-/// chain, so the marker survives the `.context(...)` layers the call sites add
-/// above it on the way out.
+/// [`EXIT_CONFIG`] when `error` carries the [`ConfigClassError`] marker ANYWHERE in its
+/// context chain.
 fn config_class_exit_code(error: &anyhow::Error) -> Option<i32> {
     if error.downcast_ref::<ConfigClassError>().is_some() {
         Some(EXIT_CONFIG)
@@ -65,14 +51,11 @@ fn config_class_exit_code(error: &anyhow::Error) -> Option<i32> {
     }
 }
 
-/// Exit [`EXIT_CONFIG`] for a config-class error; return normally otherwise so
-/// every other failure keeps the ordinary `Restart=on-failure` path.
+/// Every other failure returns, and keeps the ordinary `Restart=on-failure` path.
 fn park_on_config_class(error: &anyhow::Error) {
     if let Some(code) = config_class_exit_code(error) {
-        // Both remediations are named, because "fix the config and restart" is
-        // only right for HALF of this class. A stale ring file on tmpfs is not
-        // a config value anyone can edit — an operator who only re-reads the
-        // env file finds nothing wrong and restarts into the same park.
+        // Both remediations are named: a stale ring file on tmpfs is not a config value
+        // anyone can edit.
         error!(
             "event=fanin.config_park exit={} detail={:#} — the unit does not \
              restart on config errors (RestartPreventExitStatus=78). If the \
@@ -89,10 +72,8 @@ fn park_on_config_class(error: &anyhow::Error) {
 
 fn main() -> Result<()> {
     let result = run();
-    // A config-class fault anywhere in startup or the work loop exits
-    // EX_CONFIG so the unit parks rather than climbing the restart burst into
-    // StartLimitAction=reboot. Placed here, around the whole daemon, so every
-    // `?` inside `run` is covered by one decision site.
+    // EX_CONFIG parks the unit instead of climbing the restart burst into
+    // StartLimitAction=reboot.
     if let Err(e) = &result {
         park_on_config_class(e);
     }
@@ -100,8 +81,8 @@ fn main() -> Result<()> {
 }
 
 fn run() -> Result<()> {
-    // JASPER_FANIN_LOG_LEVEL=debug surfaces the direct lane's per-retry open
-    // failures; anything unparsable keeps the default `info`.
+    // `debug` surfaces the direct lane's per-retry open failures; anything unparsable
+    // keeps the default `info`.
     jasper_daemon::init_logging(
         std::env::var("JASPER_FANIN_LOG_LEVEL")
             .ok()
@@ -120,24 +101,15 @@ fn run() -> Result<()> {
         config.input_buffer_frames,
     );
 
-    // The mixer loop bumps the heartbeat once per period. READY=1 is sent
-    // later, after the ring and the STATUS endpoint are up.
-    //
-    // ORDER MATTERS: spawn this BEFORE mlockall. Thread creation
-    // mmaps a stack; with MCL_FUTURE active, that mmap is locked,
-    // which fails with EAGAIN if RLIMIT_MEMLOCK is below the stack
-    // size. systemd's LimitMEMLOCK=infinity handles this in
-    // production, but local dev / cargo run / unit tests run under
-    // the default ulimit (64 KB on most distros) and fail without
-    // this ordering. Caught by the chunk 3 smoke test.
+    // Helper threads are spawned BEFORE mlockall: thread creation mmaps a stack,
+    // and with MCL_FUTURE active that locked mmap fails with EAGAIN when RLIMIT_MEMLOCK
+    // is below the stack size. The unit sets LimitMEMLOCK=infinity; a local run has the
+    // default ulimit.
     let heartbeat = Arc::new(Heartbeat::new(EVENT_PREFIX));
     heartbeat
         .spawn()
         .context("spawning fanin-heartbeat thread")?;
 
-    // Shutdown signal — caught from SIGTERM (systemd stop) and SIGINT
-    // (Ctrl-C during `cargo run`). The work loop checks this every
-    // iteration and exits cleanly.
     let shutdown = Arc::new(AtomicBool::new(false));
     install_signal_handlers(&shutdown)?;
 
@@ -177,10 +149,6 @@ fn run() -> Result<()> {
         assistant_loudness: AssistantLoudnessConfig::default(),
         assistant_reference,
         assistant_reference_tx,
-        // `Mixer::new` overrides this with the real
-        // `fanin-ring-log` sender (issue #4787) — main.rs never
-        // sees that channel, which does not exist until then.
-        log_tx: None,
     };
 
     let mut mixer = Mixer::new(&config, tts_input).context("opening ALSA PCMs")?;
@@ -191,10 +159,7 @@ fn run() -> Result<()> {
     );
     let source_notify_signals = mixer.source_notify_signals();
 
-    // USB source-flow wake adapter. It samples the direct lane's existing
-    // frame counter on a non-audio helper thread and sends edge-only hints to
-    // mux. Mux owns policy and patrol recovery; fan-in never selects a source.
-    // Spawn before mlockall, like every other helper thread in this process.
+    // Sends edge-only hints; mux owns policy and patrol recovery.
     let source_notify_thread = source_notify_signals
         .map(|signals| {
             let mux_socket = PathBuf::from("/run/jasper-mux/control.sock");
@@ -206,29 +171,15 @@ fn run() -> Result<()> {
         })
         .transpose()?;
 
-    // Combo-mode host-slaved USB clock (C5). DEFAULT-OFF. When
-    // JASPER_FANIN_HOST_CLOCK=enabled AND USB DIRECT is armed, a dedicated
-    // `fanin-host-clock` thread steers the gadget's Capture Pitch ctl toward the
-    // DAC clock (the `usb_clock` ladder). The direct-off gate is
-    // resolved HERE so a `enabled`+direct-off box logs one noop line and never
-    // opens the ctl (the process that owns direct gadget capture also owns its
-    // pitch control).
-    //
-    // The STATUS fragment Arc is created regardless (initialized to the
-    // disabled block) so /state carries a definite host_clock from boot; the
-    // thread updates it once per tick when armed.
-    // The servo runs only when host-clock AND USB-direct are both armed
-    // (`host_clock_servo_armed`).
+    // The process that owns the direct gadget capture also owns its pitch control, so
+    // `enabled` + direct-off is inert and never opens the ctl.
     let host_clock_enabled_effective = config.host_clock_servo_armed();
     if config.host_clock_enabled && !host_clock_enabled_effective {
-        // enabled + direct-off: inert, one warn, zero ctl writes. No process
-        // owns direct gadget capture or its clock in this state.
         warn!("event=fanin.host_clock.noop reason=usb_direct_off");
     }
     let host_clock_signals = mixer.host_clock_signals();
-    // Reported once on the `armed` line below: the resampler's held target at
-    // arm time (the ceiling, before any cushion decay). Falls back to the config
-    // sum when the mixer has no direct-lane resampler.
+    // The `armed` line below reports the held target at arm time, before any cushion
+    // decay.
     let host_clock_setpoint = host_clock_signals
         .as_ref()
         .map(|s| {
@@ -244,16 +195,11 @@ fn run() -> Result<()> {
     let host_clock_fragment = Arc::new(std::sync::Mutex::new(crate::usb_clock::initial_fragment(
         host_clock_config,
     )));
-    // Spawn the servo thread ONLY when armed AND the mixer exposes the direct
-    // lane's signals. `enabled` without signals (resampler construction failed
-    // → fail-soft) or direct-off both fall through to inert: no thread, the
-    // fragment stays the disabled block. Spawned BEFORE lock_memory(), per
-    // `jasper_daemon::lock_memory`.
+    // `enabled` without signals means the resampler construction failed: no thread.
     let host_clock_thread = match (host_clock_enabled_effective, host_clock_signals) {
         (true, Some(signals)) => {
-            // The ctl card the servo thread opens — computed here (cheap string
-            // op) and moved in, because the `AlsaPitchCtl` handle is `!Send` and
-            // must be constructed inside the thread.
+            // The `AlsaPitchCtl` handle is `!Send`, so it must be opened inside the
+            // thread.
             let ctl_card =
                 crate::usb_clock::servo::ctl_card_from_capture(&config.usb_direct_device);
             let hc_fragment = Arc::clone(&host_clock_fragment);
@@ -279,11 +225,8 @@ fn run() -> Result<()> {
         }
         (true, None) => {
             warn!("event=fanin.host_clock.noop reason=no_direct_resampler");
-            // The fragment was seeded from the effective (enabled) config, but no
-            // thread will ever update it here — so overwrite it with the DISABLED
-            // rendering, or `/state.fanin.host_clock.enabled` would read `true`
-            // forever while nothing runs (review N4). Build a disabled config
-            // with the same knobs so only `enabled` flips.
+            // The fragment was seeded from the enabled config and no thread will update
+            // it, so `/state.fanin.host_clock.enabled` would read `true` forever.
             let disabled = crate::usb_clock::build_config(false);
             *host_clock_fragment
                 .lock()
@@ -293,26 +236,7 @@ fn run() -> Result<()> {
         (false, _) => None,
     };
 
-    // mlockall — pin pages in RAM so the audio path is never paged
-    // out under memory pressure. Belt to the systemd unit's
-    // LimitMEMLOCK=infinity + Slice=jts-audio.slice MemorySwapMax=0
-    // suspenders. Non-fatal if it fails (e.g., local dev under default
-    // ulimit); the slice membership is the load-bearing protection
-    // in production.
-    //
-    // Called AFTER all helper threads spawn — see the heartbeat
-    // comment above. mlockall's MCL_FUTURE locks future mmaps, which
-    // collides with pthread_create's stack mmap if RLIMIT_MEMLOCK is
-    // small. By the time we get here, the heartbeat thread is up;
-    // the state-server thread spawns next; mlockall moves to after those.
-    // (Continued below.)
-
-    // UDS STATUS endpoint — surfaces daemon state for jasper-control's
-    // /state aggregator and for jasper-doctor's check_fanin_service.
-    // The server moves into its own thread; we share `shutdown` via
-    // Arc clone.
-    // The unit asks for SCHED_FIFO process-wide (CPUSchedulingPolicy=fifo) and
-    // the work loop runs on this thread; a box that lost RT scheduling says so
+    // The unit asks for SCHED_FIFO process-wide; a box that lost RT scheduling says so
     // in STATUS instead of only in its xrun rate.
     let sched_policy = jasper_daemon::sched_policy_name();
     info!("event=fanin.sched_policy policy={sched_policy}");
@@ -340,8 +264,8 @@ fn run() -> Result<()> {
     })
     .context("spawning state-server thread")?;
 
-    // READY=1 only once the ring and the STATUS endpoint are up: earlier lets
-    // dependent units race a daemon that cannot yet mix.
+    // READY=1 only once the ring and the STATUS endpoint are up: earlier lets dependent
+    // units race a daemon that cannot yet mix.
     match jasper_daemon::notify(NotifyState::Ready) {
         Ok(()) => info!("event=fanin.sd_notify_ready_sent"),
         Err(e) => warn!("event=fanin.sd_notify_ready_failed detail={}", e),
@@ -349,38 +273,24 @@ fn run() -> Result<()> {
 
     jasper_daemon::lock_memory(EVENT_PREFIX);
 
-    // Run the work loop. Returns Ok on graceful shutdown; Err on
-    // structural failure (which systemd's Restart=on-failure handles
-    // by bringing us back fresh).
     let result = mixer.run(&shutdown, &heartbeat);
-    // A structural failure returns without the signal handler having set the
-    // flag, and every helper below loops on it — so set it here or the joins
-    // wait out the systemd watchdog instead of restarting promptly.
+    // A structural failure returns without the signal handler having set the flag, and
+    // every helper loops on it: without this the joins wait out the systemd watchdog.
     shutdown.store(true, std::sync::atomic::Ordering::Relaxed);
 
-    // Take the ring-stall-log writer's handle before dropping the mixer: it
-    // lives on the `Mixer`, and once taken the mixer is free to drop.
-    let ring_stall_log_writer = mixer.take_ring_stall_log_writer();
-    // Drop the mixer (and its ring-stall-log sender) so the writer thread's
-    // recv loop terminates. Then join the helper threads with a
-    // best-effort timeout — if one hangs, systemd's TimeoutStopSec=5s will
-    // SIGKILL us anyway.
+    // Dropping the mixer ends the assistant-reference writer's loop. A helper that hangs
+    // here meets the unit's TimeoutStopSec=5s.
     drop(mixer);
     if let Some(handle) = assistant_reference_writer {
         let _ = handle.join();
     }
     let _ = state_thread.join();
     let _ = output_clock_thread.join();
-    if let Some(handle) = ring_stall_log_writer {
-        let _ = handle.join();
-    }
     if let Some(handle) = source_notify_thread {
         let _ = handle.join();
     }
-    // Join the host-clock thread last: its loop exited on the shutdown flag and
-    // forced a neutral pitch write on the way out (the neutrality invariant),
-    // so by the time we return the host is un-slaved. `None` when the feature
-    // was off / inert (no thread was spawned).
+    // Last: its loop forces a neutral pitch write on the way out, so the host is
+    // un-slaved by the time we return.
     if let Some(handle) = host_clock_thread {
         let _ = handle.join();
     }
@@ -390,9 +300,6 @@ fn run() -> Result<()> {
             info!("event=fanin.shutdown reason=signal graceful=true");
         }
         Err(e) => {
-            // Log with the full anyhow context chain. systemd captures
-            // stderr to journald so the post-mortem evidence survives
-            // even if we're being reaped.
             error!("event=fanin.shutdown reason=error detail={:#}", e);
         }
     }
@@ -405,9 +312,6 @@ fn run() -> Result<()> {
 fn install_signal_handlers(shutdown: &Arc<AtomicBool>) -> Result<()> {
     use signal_hook::consts::{SIGINT, SIGTERM};
     use signal_hook::flag;
-    // signal_hook's `flag::register` is async-signal-safe and sets
-    // the AtomicBool from inside the signal handler. The main loop
-    // polls the atomic.
     flag::register(SIGTERM, Arc::clone(shutdown))?;
     flag::register(SIGINT, Arc::clone(shutdown))?;
     Ok(())
@@ -419,11 +323,9 @@ mod tests {
 
     use crate::mixer::ring_output::ring_open_error;
 
-    /// The park decision must survive the `.context(...)` layers the real call
-    /// sites stack ABOVE the marker. `Mixer::new`'s ring error is wrapped twice
-    /// on the way out ("opening fan-in→camilla SHM ring …" then "opening ALSA
-    /// PCMs"), so a downcast that only inspected the outermost error would miss
-    /// it and the daemon would restart-loop into a reboot instead of parking.
+    /// `Mixer::new`'s ring error is wrapped twice on the way out, so a downcast that
+    /// only inspected the outermost error would restart-loop into a reboot instead of
+    /// parking.
     #[test]
     fn config_class_marker_survives_the_real_context_depth() {
         let error = anyhow::Error::new(std::io::Error::new(
@@ -436,8 +338,8 @@ mod tests {
         assert_eq!(config_class_exit_code(&error), Some(EXIT_CONFIG));
     }
 
-    /// The marker is narrow on purpose: the transient hardware faults that
-    /// `Restart=on-failure` exists to ride out must NOT park the unit.
+    /// The transient hardware faults `Restart=on-failure` exists to ride out must NOT
+    /// park the unit.
     #[test]
     fn ordinary_startup_errors_keep_the_restart_path() {
         let error = anyhow::Error::new(std::io::Error::new(
@@ -449,27 +351,15 @@ mod tests {
     }
 
     /// Drive the REAL ring-open classifier over the `io::ErrorKind`s
-    /// `RingWriter::create_or_attach` can actually return, and assert which
-    /// ones park.
-    ///
-    /// This is the guard on the narrowing. An earlier revision tagged EVERY
-    /// `create_or_attach` failure config-class, which parks the speaker's audio
-    /// on faults that clear themselves — a `.open.lock` still held by the
-    /// outgoing daemon (`WouldBlock`), or a tmpfs directory whose
-    /// mode/group systemd-tmpfiles has not applied yet (`PermissionDenied`).
-    /// Both cases park a unit that `Restart=on-failure` would have recovered in
-    /// 5 s, and the park is silent until someone reads `/state`.
-    ///
-    /// The scenarios are the ones the review probed on a real ring: a stale
-    /// wide ring file (`InvalidData`, parks — correct), a held `.open.lock`
-    /// (`WouldBlock`, restarts), and an unwritable ring directory
-    /// (`PermissionDenied`, restarts).
+    /// `RingWriter::create_or_attach` can return. Parking on a fault that clears itself
+    /// (a `.open.lock` still held by the outgoing daemon, a tmpfs directory whose mode
+    /// systemd-tmpfiles has not applied yet) is a silent outage that a restart would
+    /// have recovered in 5 s.
     #[test]
     fn only_config_class_ring_open_errors_park_the_unit() {
         // PARK: no restart can repair either of these.
         for (kind, detail) in [
-            // A ring file created against a different geometry (stale wide ring
-            // surviving a deploy; a conf.d and daemon that disagree).
+            // A ring file created against a different geometry.
             (
                 std::io::ErrorKind::InvalidData,
                 "ring header sample_format mismatch: file has 2, expected 1",
@@ -491,8 +381,7 @@ mod tests {
             );
         }
 
-        // RESTART: transient, and the restart ladder is exactly what clears
-        // them. A park here is a silent outage over a self-healing fault.
+        // RESTART: transient.
         for (kind, detail) in [
             (
                 std::io::ErrorKind::WouldBlock,

@@ -82,3 +82,20 @@ def servers(conf: str) -> list[tuple[frozenset[int], dict]]:
     parsed = sum(len(locations) for _, locations in out)
     assert found == parsed, f"{found} location lines, {parsed} parsed"
     return out
+
+
+def upstream(profile: str, path: str) -> str:
+    """``host:port/uri`` that the profile's conf proxies ``path`` to."""
+    [(_ports, locations)] = servers(conf_text(profile))
+    matched = path
+    if ("=", path) in locations:
+        body = locations[("=", path)]
+    else:
+        matched = max(
+            (p for mod, p in locations if not mod and path.startswith(p)), key=len,
+        )
+        body = locations[("", matched)]
+    target = re.search(r"proxy_pass +http://([^/;\s]+)(/[^;\s]*)?;", body)
+    assert target, f"{path} is not proxied"
+    address, uri = target.groups()
+    return address + (path if uri is None else uri + path[len(matched):])

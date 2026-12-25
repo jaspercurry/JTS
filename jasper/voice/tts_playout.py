@@ -41,29 +41,23 @@ _OUTPUTD_SAMPLE_RATE = 48_000
 _SPINE_SCALE = 65_536
 _I32_MIN = -(2 ** 31)
 _I32_MAX = 2 ** 31 - 1
-# MEASURE_PAUSE is a rare safety-control request, not an audio hot path. Its
-# canonical adapter call runs synchronously so it cannot outlive the reply;
-# 250 ms covers two IPC audio chunks and leaves ample room inside the daemon's
-# aggregate pause budget without stalling the event loop for a full IPC second.
+# The measurement pause runs synchronously so it cannot outlive the reply.
+# 250 ms covers two IPC audio chunks and stays inside the daemon's aggregate
+# pause budget.
 _OUTPUTD_MEASUREMENT_CONTROL_SLICE_SEC = 0.25
 # 125 ms of stereo S32_LE; below the daemon's 2 MiB allocation cap.
 _OUTPUTD_MAX_AUDIO_CHUNK_BYTES = (
     _OUTPUTD_SAMPLE_RATE * _OUTPUTD_AUDIO_FRAME_BYTES // 8
 )
-# Pace sustained writes so the IPC owner's pending-audio queue never
-# overflows. The owner drops whole audio commands that
-# arrive while its queue is full — it cannot block the socket reader,
-# because a blocked reader would also stall FLUSH (barge-in) behind queued
-# audio. OpenAI Realtime delivers replies faster than realtime (~11 s of
-# audio in ~4 s), so an unpaced writer overflows the budget and the
-# surviving chunks play as garbled "fast-forward" audio
-# (event=fanin.tts_command_dropped).
-# The 1.2 s watermark leaves room for a 125 ms chunk and a concurrent
-# listening chirp (~0.3 s) within the owner's 2 s queue budget.
+# Pace sustained writes: the IPC owner drops whole audio commands that arrive
+# while its queue is full (event=fanin.tts_command_dropped). It cannot block
+# the socket reader, which would stall FLUSH (barge-in) behind queued audio.
+# OpenAI Realtime delivers ~11 s of audio in ~4 s. The 1.2 s watermark leaves
+# room for a 125 ms chunk and a concurrent listening chirp (~0.3 s) within the
+# owner's 2 s queue budget.
 _OUTPUTD_PACE_AHEAD_SEC = 1.2
 
-# Pacing sleeps go through this alias so tests can substitute a spy
-# without patching the global asyncio module.
+# An alias, so tests can substitute a spy without patching asyncio.
 _pace_sleep = asyncio.sleep
 
 
@@ -92,19 +86,10 @@ def _quantize_to_wire(arr):
 
 
 class TtsPlayout:
-    """Assistant-audio playout: drain-deadline timing and the fan-in TTS IPC
-    client.
+    """Provider PCM enters as 24 kHz mono and leaves as 48 kHz stereo on the
+    TTS IPC socket. The IPC owner decides the gain from segment loudness
+    metadata and applies the final clamp at its mix boundary."""
 
-    Provider PCM enters as 24 kHz mono; write() polyphase-upsamples it 2x to
-    the fan-in socket's fixed 48 kHz, duplicates mono to stereo, updates the
-    drain deadline, and writes bytes to this class's socket adapter. The TTS
-    IPC owner decides the gain from segment loudness metadata and applies the
-    final clamp at its mix boundary.
-    """
-
-    # The two ends of this class's resample, published so callers that count
-    # frames on either side read the rate from the code that converts them.
-    # The fan-in wire is fixed at the rate this module writes.
     INPUT_RATE = ASSISTANT_INPUT_RATE
     OUTPUT_RATE = _OUTPUTD_SAMPLE_RATE
 
@@ -118,20 +103,16 @@ class TtsPlayout:
         voice: str = "",
         profile_path: str = ASSISTANT_LOUDNESS_PROFILE_PATH,
     ) -> None:
-        # Cumulative pacing-sleep time since the last take_paced_sec().
+        # Since the last take_paced_sec().
         self._paced_total_sec = 0.0
         self._stream: tts_client.TtsStream | None = None
-        # One-shot latch so a write() before __aenter__ (no stream yet) is
-        # audible in the journal instead of a silent no-op.
         self._closed_stream_warned = False
-        # Drain tracking — see `expected_drain_at`. None (not 0.0)
-        # because CLOCK_MONOTONIC's reference is platform-defined; 0.0
-        # is briefly a legitimate now() value on a freshly-booted Pi.
+        # None, not 0.0: CLOCK_MONOTONIC's reference is platform-defined, and
+        # 0.0 is briefly a legitimate now() value on a freshly booted Pi.
         self._drain_tail_sec = float(drain_tail_sec)
         self._ring_end_monotonic: float | None = None
         # One per segment: the next segment is different audio.
         self._upsampler = StreamResampler(2, 1)
-        # Emission-time admission authority — see set_emission_admission.
         self._emission_admission: "Callable[[], str | None] | None" = None
         self._emission_refusal_logged = False
         self._socket_path = socket_path
@@ -142,25 +123,19 @@ class TtsPlayout:
         self._assistant_meter: AssistantSourceMeter | None = None
         self._profile_cache_key: tuple[str, str, str, str] | None = None
         self._profile_cache: AssistantLoudnessProfile | None = None
-        # Keeps references so scheduled profile-save tasks (see
-        # _schedule_assistant_source_profile_save) aren't garbage-collected
-        # mid-flight.
+        # Strong references, or asyncio may collect a task mid-flight.
         self._profile_save_tasks: set[asyncio.Task] = set()
-        # One publisher owns reconnect. Without this lock, simultaneous meter
-        # and audio callers can each connect after the same poisoned adapter
-        # and leave one live but unreachable socket behind.
+        # One publisher owns reconnect: two callers that each reconnect after
+        # the same poisoned adapter would leave one live, unreachable socket.
         self._reconnect_lock = asyncio.Lock()
 
     def set_emission_admission(
         self,
         admission: "Callable[[], str | None] | None",
     ) -> None:
-        """Install the authority asked before every write.
-
-        `admission` returns a refusal code while assistant audio must not
-        be heard at all (an armed room-correction window), else None. It is
-        asked per write, not per episode, so a caller that passed an earlier
-        check and is already mid-playout is refused too (issue #1913)."""
+        """Install the authority asked before every write; it returns a refusal
+        code or None. Asked per write, not per episode, so a caller already
+        mid-playout is refused too (issue #1913)."""
         self._emission_admission = admission
 
     async def write_segment(
@@ -180,8 +155,7 @@ class TtsPlayout:
         refusal = admission() if admission is not None else None
         if refusal is not None:
             # Once per refusal streak: a burst-delivery provider hands over a
-            # whole response as many chunks, and one line each would flood the
-            # journal for the length of a held measurement session.
+            # whole response as many chunks.
             if not self._emission_refusal_logged:
                 self._emission_refusal_logged = True
                 log_event(
@@ -202,30 +176,20 @@ class TtsPlayout:
         )
 
     def expected_drain_at(self) -> float:
-        """Monotonic deadline at which the last-queued sample's tail
-        will have cleared the OS audio stack — i.e. the speaker is
-        silent. Returns ``0.0`` when nothing is queued (the sentinel
-        naturally compares as "already drained" against
-        ``time.monotonic()``)."""
+        """Monotonic deadline at which the tail of the last queued sample has
+        cleared the OS audio stack. ``0.0`` when nothing is queued, which
+        compares as "already drained"."""
         if self._ring_end_monotonic is None:
             return 0.0
         return self._ring_end_monotonic + self._drain_tail_sec
 
     async def wait_drained(self) -> None:
-        """Block until ``expected_drain_at`` has passed. Cheap when
-        nothing is queued (the 0.0 sentinel yields negative remaining,
-        which skips the sleep). Single ``asyncio.sleep`` otherwise —
-        deadline is known up-front, no polling."""
         remaining = self.expected_drain_at() - time.monotonic()
         if remaining > 0.0:
             await asyncio.sleep(remaining)
 
     def take_paced_sec(self) -> float:
-        """Pacing-sleep seconds accumulated since the last call; resets.
-
-        The voice daemon reads this once per turn for the turn-ended
-        accounting line.
-        """
+        """Pacing-sleep seconds accumulated since the last call; resets."""
         v = self._paced_total_sec
         self._paced_total_sec = 0.0
         return v
@@ -244,8 +208,7 @@ class TtsPlayout:
         if stream is not None and stream.closed:
             async with self._reconnect_lock:
                 # Another waiter may have published the replacement while we
-                # queued for the reconnect lock. Re-read inside ownership so
-                # every caller shares that adapter and no loser socket exists.
+                # queued for the lock.
                 stream = self._stream
                 if stream is None or not stream.closed:
                     return stream
@@ -273,16 +236,12 @@ class TtsPlayout:
         return stream
 
     async def program_duck(self, on: bool) -> bool:
-        """Switch fan-in's program duck on/off over this playout's connection.
-
-        Fan-in owns the duck depth; this only asks for the state. Goes through
-        the same reconnect path as every other command, so the first turn
-        after a fan-in restart ducks rather than playing over undimmed music.
-        Returns False when there is no live connection to ask on or the ask
-        failed, so the caller can own its own restore.
+        """Fan-in owns the duck depth; this only asks for the state, through
+        the reconnect path, so the first turn after a fan-in restart ducks.
+        False when the ask did not go through: the caller owns its restore.
         """
-        # A silent duck failure means music does not step back under the
-        # assistant, so every path out of here says why.
+        # A silent failure means music does not step back under the assistant,
+        # so every path out of here says why.
         def failed(reason: str, **fields: str) -> bool:
             log_event(
                 logger,
@@ -317,9 +276,8 @@ class TtsPlayout:
         self._provider = provider
         self._model = model
         self._voice = voice
-        # New turn: force a fresh profile read even if identity is unchanged
-        # from the last turn, since a mid-turn save under that same identity
-        # (see _save_assistant_source_profile) may have rewritten it since.
+        # Read the profile fresh even under the same identity: a save during
+        # the last turn may have rewritten it.
         self._profile_cache_key = None
         self._profile_cache = None
         prepare_kwargs = {
@@ -348,15 +306,13 @@ class TtsPlayout:
         await self._send_control("pause_content_meter")
 
     async def refresh_connection(self) -> None:
-        """Replace a stream whose fan-in end is gone, through the ordinary
-        reconnect path. Fan-in restarts on every layout save, and the socket
-        only learns of it on its next send; the measurement pause calls this
-        when a window opens, before :meth:`pause_content_meter_for_measurement`,
-        which never reconnects itself.
+        """Replace a stream whose fan-in end is gone. Fan-in restarts on every
+        layout save, and the socket only learns of it on its next send. The
+        measurement pause calls this when a window opens, because
+        :meth:`pause_content_meter_for_measurement` never reconnects.
 
-        It retries a stream an earlier call dropped as ``peer_closed`` (fan-in
-        was still restarting then). A stream poisoned for any other reason is
-        left as it is, so that pause still fails closed on it."""
+        It also retries a stream dropped earlier as ``peer_closed``. A stream
+        poisoned for any other reason stays, so that pause fails closed on it."""
         stream = self._stream
         if stream is not None and (
             stream.drop_if_peer_closed()
@@ -368,12 +324,8 @@ class TtsPlayout:
         self,
         deadline_monotonic: float,
     ) -> None:
-        """Fail-closed meter pause that cannot outlive MEASURE_PAUSE.
-
-        Do not reconnect here: a missing or closed adapter (`stream is None
-        or stream.closed`) fails the window closed instead; ordinary access,
-        :meth:`refresh_connection` first of all, owns reconnection.
-        """
+        """Meter pause that cannot outlive MEASURE_PAUSE. It does not
+        reconnect: a missing or closed adapter fails the window closed."""
 
         stream = self._stream
         if stream is None or stream.closed:
@@ -431,15 +383,9 @@ class TtsPlayout:
         pcm_wide: bool = False,
         on_first_write: Callable[[], Awaitable[None]] | None = None,
     ) -> bool:
-        """Send un-gained 48 kHz stereo PCM to the TTS IPC owner.
-
-        The TTS IPC owner decides the gain from segment loudness metadata
-        and enforces its final mix clamp. Drain accounting mirrors TtsPlayout.write so the voice
-        daemon's turn-ending contract stays identical.
-
-        ``pcm`` is 24 kHz mono: provider input is S16, while generated earcons
-        use S32_LE with ``pcm_wide=True``. Wide input is divided by 2^16 into
-        i16 sample units before the shared resampler and quantizer.
+        """``pcm`` is 24 kHz mono: S16 from a provider, S32_LE from the
+        generated earcons with ``pcm_wide=True``. Wide input is divided by 2^16
+        into i16 sample units before the shared resampler and quantizer.
         """
         if not pcm:
             return False
@@ -462,9 +408,7 @@ class TtsPlayout:
             return False
 
         if pcm_wide:
-            # /2^16 is exact in binary floating point (it changes the exponent
-            # only), so this costs nothing beyond the float32 mantissa the
-            # whole path already runs at.
+            # Exact in binary floating point: it changes the exponent only.
             arr = np.frombuffer(pcm, dtype=np.int32).astype(np.float32)
             arr = arr / np.float32(_SPINE_SCALE)
         else:
@@ -558,14 +502,13 @@ class TtsPlayout:
                     )
                 raise
         queued_at = time.monotonic()
-        # Exclude deliberate pacing sleeps so the warning keeps meaning
-        # "the IPC itself is slow", not "the writer paced as designed".
+        # Without the deliberate pacing sleeps, so the warning keeps meaning
+        # "the IPC itself is slow".
         write_ms = (queued_at - write_start) * 1000 - paced_sec * 1000
         chunk_ms = chunk_duration_sec * 1000
         if write_ms > chunk_ms + 100:
-            # This timer is LOCAL — setup, scheduling, locks, socket writes and
-            # callbacks all land in it. It says nothing about when the provider
-            # sent the audio; pair it with `provider.output_deficit` to tell a
+            # A LOCAL timer: setup, scheduling, locks, socket writes and
+            # callbacks. Pair it with `provider.output_deficit` to tell a
             # network gap from a local delivery stall (#5091).
             log_event(
                 logger,
@@ -615,12 +558,8 @@ class TtsPlayout:
         return meter
 
     def _schedule_assistant_source_profile_save(self) -> None:
-        """Run the profile save off the chirp's critical path.
-
-        The meter is popped now, by value, so a segment that starts before
-        this task gets to run cannot steal it from the segment that just
-        ended.
-        """
+        """Run the profile save off the chirp's critical path. The meter is
+        popped now, so a segment that starts first cannot take it."""
         meter = self._pop_assistant_meter()
         task = asyncio.create_task(self._save_assistant_source_profile(meter))
         self._profile_save_tasks.add(task)
@@ -648,12 +587,9 @@ class TtsPlayout:
             )
         except Exception as e:  # noqa: BLE001
             logger.warning("assistant loudness profile save failed: %s", e)
-        # Deliberately does not touch _profile_cache{,_key}: this measurement
-        # is from a segment already spoken in the running turn, and the gain
-        # for the rest of the turn must stay pinned to what
-        # `prepare_assistant_context` loaded at turn start (else the reply
-        # audibly slides mid-turn as each segment's save rewrites the source
-        # this call rereads).
+        # Does not touch _profile_cache: the gain stays pinned to the profile
+        # that `prepare_assistant_context` loaded at turn start, or the reply
+        # audibly slides mid-turn as each segment's save rewrites the source.
 
     async def flush(self) -> dict | None:
         self._upsampler = StreamResampler(2, 1)

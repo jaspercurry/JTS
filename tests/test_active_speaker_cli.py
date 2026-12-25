@@ -91,62 +91,6 @@ def test_environment_probe_cli_json_reports_payload(monkeypatch, capsys):
     assert payload["camilla_config"]["classification"] == "jts_outputd_stereo"
 
 
-@pytest.mark.parametrize(
-    "explicit_staged_metadata",
-    [True, False],
-    ids=["explicit", "default"],
-)
-def test_runtime_safe_graph_cli_writes_staged_config_for_active_topology(
-    tmp_path: Path,
-    capsys,
-    monkeypatch,
-    explicit_staged_metadata: bool,
-):
-    from tests.test_active_speaker_runtime_contract import _active_yaml, _flat_yaml, _staged_metadata
-    from tests.active_speaker_fixtures import _active_topology
-
-    topology = _active_topology("mono", "active_2_way")
-    topology_path = tmp_path / "output_topology.json"
-    save_output_topology(topology, path=topology_path)
-    flat = tmp_path / "outputd-cutover.yml"
-    flat.write_text(_flat_yaml(), encoding="utf-8")
-    staged = tmp_path / "active_speaker_staged_startup.yml"
-    staged.write_text(_active_yaml("mono", 2, frozenset()), encoding="utf-8")
-    metadata = tmp_path / "active_speaker_staged_config.json"
-    metadata.write_text(
-        json.dumps(_staged_metadata(topology, staged)),
-        encoding="utf-8",
-    )
-    statefile = tmp_path / "outputd-statefile.yml"
-    statefile.write_text(f"config_path: {flat}\n", encoding="utf-8")
-
-    argv = [
-        "runtime-safe-graph",
-        "--topology",
-        str(topology_path),
-        "--statefile",
-        str(statefile),
-        "--flat-config",
-        str(flat),
-    ]
-    if explicit_staged_metadata:
-        argv.extend(["--staged-metadata", str(metadata)])
-    else:
-        monkeypatch.setenv(
-            "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH",
-            str(metadata),
-        )
-    argv.extend(["--write-statefile", "--json"])
-
-    code = main(argv)
-
-    payload = json.loads(capsys.readouterr().out)
-    assert code == 0
-    assert payload["status"] == "select_active_startup"
-    assert payload["statefile_written"] is True
-    assert f"config_path: {staged}" in statefile.read_text(encoding="utf-8")
-
-
 def test_runtime_safe_graph_cli_composes_flat_before_writing_statefile(
     tmp_path: Path,
     capsys,
@@ -198,7 +142,7 @@ def test_runtime_safe_graph_cli_prefers_applied_baseline_state(
     capsys,
 ):
     from tests.test_active_speaker_runtime_contract import (
-        _active_baseline_yaml, _active_yaml, _flat_yaml, _staged_metadata,
+        _active_baseline_yaml, _flat_yaml,
     )
     from tests.active_speaker_fixtures import _active_topology
 
@@ -207,22 +151,15 @@ def test_runtime_safe_graph_cli_prefers_applied_baseline_state(
     save_output_topology(topology, path=topology_path)
     flat = tmp_path / "outputd-cutover.yml"
     flat.write_text(_flat_yaml(), encoding="utf-8")
-    staged = tmp_path / "active_speaker_staged_startup.yml"
-    staged.write_text(_active_yaml("mono", 2, frozenset()), encoding="utf-8")
     baseline = tmp_path / "active_speaker_baseline.yml"
     baseline.write_text(_active_baseline_yaml("mono", 2), encoding="utf-8")
-    metadata = tmp_path / "active_speaker_staged_config.json"
-    metadata.write_text(
-        json.dumps(_staged_metadata(topology, staged)),
-        encoding="utf-8",
-    )
     profile_state = tmp_path / "active_speaker_baseline_profile.json"
     profile_state.write_text(
         json.dumps({"status": "applied", "config": {"path": str(baseline)}}),
         encoding="utf-8",
     )
     statefile = tmp_path / "outputd-statefile.yml"
-    statefile.write_text(f"config_path: {staged}\n", encoding="utf-8")
+    statefile.write_text(f"config_path: {flat}\n", encoding="utf-8")
 
     code = main([
         "runtime-safe-graph",
@@ -232,8 +169,6 @@ def test_runtime_safe_graph_cli_prefers_applied_baseline_state(
         str(statefile),
         "--flat-config",
         str(flat),
-        "--staged-metadata",
-        str(metadata),
         "--applied-baseline-state",
         str(profile_state),
         "--write-statefile",
@@ -250,9 +185,7 @@ def test_runtime_safe_graph_cli_prefers_applied_baseline_state(
 
 def _parked_config_dir(monkeypatch, tmp_path: Path) -> Path:
     """Point the parked graph's generated-config dir at tmp_path."""
-    from jasper.active_speaker import staging as staging_mod
-
-    monkeypatch.setattr(staging_mod, "DEFAULT_CAMILLA_CONFIG_DIR", tmp_path)
+    monkeypatch.setattr("jasper.platform.paths.CANONICAL_CAMILLA_CONFIG_DIR", tmp_path)
     return tmp_path / "active_speaker_parked.yml"
 
 
@@ -273,8 +206,6 @@ def test_runtime_safe_graph_cli_parks_and_exits_success(
     save_output_topology(topology, path=topology_path)
     flat = tmp_path / "outputd-cutover.yml"
     flat.write_text(_flat_yaml(), encoding="utf-8")
-    metadata = tmp_path / "active_speaker_staged_config.json"
-    metadata.write_text("{}\n", encoding="utf-8")
     statefile = tmp_path / "outputd-statefile.yml"
     statefile.write_text(f"config_path: {flat}\n", encoding="utf-8")
     parked = _parked_config_dir(monkeypatch, tmp_path)
@@ -287,8 +218,6 @@ def test_runtime_safe_graph_cli_parks_and_exits_success(
         str(statefile),
         "--flat-config",
         str(flat),
-        "--staged-metadata",
-        str(metadata),
         "--write-statefile",
     ])
 
@@ -338,8 +267,6 @@ def test_runtime_safe_graph_cli_parks_a_blocker_bearing_draft_and_prints_it(
     save_output_topology(draft, path=topology_path)
     flat = tmp_path / "outputd-cutover.yml"
     flat.write_text(_flat_yaml(), encoding="utf-8")
-    metadata = tmp_path / "active_speaker_staged_config.json"
-    metadata.write_text("{}\n", encoding="utf-8")
     statefile = tmp_path / "outputd-statefile.yml"
     statefile.write_text(f"config_path: {flat}\n", encoding="utf-8")
     parked = _parked_config_dir(monkeypatch, tmp_path)
@@ -352,8 +279,6 @@ def test_runtime_safe_graph_cli_parks_a_blocker_bearing_draft_and_prints_it(
         str(statefile),
         "--flat-config",
         str(flat),
-        "--staged-metadata",
-        str(metadata),
         "--write-statefile",
     ])
 
@@ -423,8 +348,6 @@ def test_runtime_safe_graph_cli_names_capability_aware_exits(
     save_output_topology(topology, path=topology_path)
     flat = tmp_path / "outputd-cutover.yml"
     flat.write_text(_flat_yaml(), encoding="utf-8")
-    metadata = tmp_path / "active_speaker_staged_config.json"
-    metadata.write_text("{}\n", encoding="utf-8")
     statefile = tmp_path / "outputd-statefile.yml"
     statefile.write_text(f"config_path: {flat}\n", encoding="utf-8")
     _parked_config_dir(monkeypatch, tmp_path)
@@ -437,8 +360,6 @@ def test_runtime_safe_graph_cli_names_capability_aware_exits(
         str(statefile),
         "--flat-config",
         str(flat),
-        "--staged-metadata",
-        str(metadata),
     ])
 
     printed = capsys.readouterr().out
@@ -447,15 +368,14 @@ def test_runtime_safe_graph_cli_names_capability_aware_exits(
     assert profile.label in printed
 
 
-def test_runtime_safe_graph_cli_still_fails_on_an_unsafe_staged_graph(
+def test_runtime_safe_graph_cli_still_fails_on_an_unproven_baseline(
     tmp_path: Path,
     capsys,
     monkeypatch,
 ):
-    # The other half of the matrix: a staged graph that EXISTS but fails its
-    # safety proof keeps exiting nonzero with its blockers. Parking is only for
-    # "no staged graph at all".
-    from tests.test_active_speaker_runtime_contract import _active_yaml, _flat_yaml, _staged_metadata
+    # The other half of the matrix: a commissioned graph that stops proving its
+    # headroom keeps exiting nonzero with its blockers instead of going silent.
+    from tests.test_active_speaker_runtime_contract import _flat_yaml, _under_charged_boosted_baseline
     from tests.active_speaker_fixtures import _active_topology
 
     topology = _active_topology("mono", "active_2_way")
@@ -463,15 +383,10 @@ def test_runtime_safe_graph_cli_still_fails_on_an_unsafe_staged_graph(
     save_output_topology(topology, path=topology_path)
     flat = tmp_path / "outputd-cutover.yml"
     flat.write_text(_flat_yaml(), encoding="utf-8")
-    staged = tmp_path / "active_speaker_staged_startup.yml"
-    staged.write_text(_active_yaml("mono", 2, {1}), encoding="utf-8")
-    metadata = tmp_path / "active_speaker_staged_config.json"
-    metadata.write_text(
-        json.dumps(_staged_metadata(topology, staged)),
-        encoding="utf-8",
-    )
+    baseline = tmp_path / "active_speaker_baseline.yml"
+    baseline.write_text(_under_charged_boosted_baseline(), encoding="utf-8")
     statefile = tmp_path / "outputd-statefile.yml"
-    statefile.write_text(f"config_path: {flat}\n", encoding="utf-8")
+    statefile.write_text(f"config_path: {baseline}\n", encoding="utf-8")
     parked = _parked_config_dir(monkeypatch, tmp_path)
 
     code = main([
@@ -482,8 +397,6 @@ def test_runtime_safe_graph_cli_still_fails_on_an_unsafe_staged_graph(
         str(statefile),
         "--flat-config",
         str(flat),
-        "--staged-metadata",
-        str(metadata),
         "--write-statefile",
     ])
 
@@ -492,7 +405,7 @@ def test_runtime_safe_graph_cli_still_fails_on_an_unsafe_staged_graph(
     assert "Runtime graph decision: blocked" in printed
     assert "[blocker]" in printed
     assert not parked.exists()
-    assert f"config_path: {flat}" in statefile.read_text(encoding="utf-8")
+    assert f"config_path: {baseline}" in statefile.read_text(encoding="utf-8")
 
 
 def test_runtime_safe_graph_cli_rejects_corrupt_topology_without_repair(

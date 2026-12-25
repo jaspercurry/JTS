@@ -25,14 +25,9 @@ from jasper.platform.log_event import log_event
 logger = logging.getLogger(__name__)
 
 
-# LLM-backed HA conversation agents (OpenAI Conversation, Anthropic,
-# Google Generative AI inside HA) legitimately take 30-60s for a
-# tool-using turn, so HAClient's read timeout is 90s. The dispatch-seam
-# budget must outlive that read timeout — otherwise every slow HA turn
-# trips the generic 12s tool timeout and the model never sees HA's real
-# answer (the bug this fixes). +5s margin lets the HTTP layer surface
-# its own timeout/error first. Derived from the client so the 90s number
-# stays single-sourced in home_assistant.py.
+# Must outlive HAClient's read timeout: LLM-backed HA agents legitimately take
+# 30-60 s, and the generic tool timeout would hide HA's real answer. The +5 s
+# margin lets the HTTP layer surface its own error first.
 _HA_TOOL_TIMEOUT_SEC = DEFAULT_READ_TIMEOUT_SEC + 5.0
 
 HOME_ASSISTANT_LLM_DESCRIPTION = (
@@ -49,28 +44,21 @@ HOME_ASSISTANT_LLM_DESCRIPTION = (
     "summarize error_detail. Skip the preamble."
 )
 
-# How long a pending consequential action waits for the user's spoken
-# confirmation before it expires. Long enough for "Do you want me to…?"
-# → user reply, short enough that a stale pending can't execute if the
-# household wandered off mid-exchange.
+# Seconds. Short enough that a stale pending can't execute if the household
+# wandered off mid-exchange.
 _CONFIRM_TTL_SEC = 90.0
 
 
-# Consequential smart-home actions: high-impact, security/safety-relevant,
-# hard to reverse. An injected "unlock the door" / "disarm the alarm" is the
-# dangerous confused-deputy payload, so these get an explicit user
-# confirmation before JTS relays them to Home Assistant.
+# High-impact, security-relevant, hard-to-reverse actions, which need an
+# explicit user confirmation.
 #
-# This is a best-effort English-keyword safety net, NOT a complete
-# classifier — HA owns NLU and entity names, so an obfuscated household
-# sentence-trigger (e.g. "good night" wired to unlock a door) can bypass it.
-# It deliberately errs toward confirming: a spurious confirm is a minor
-# annoyance; a silent unlock is not. Base verb forms ("unlock", not
-# "unlocked") keep state queries ("is the door unlocked?") from over-firing.
-# First match wins; order garage/gate before the generic door rule.
-# Labels are written to read naturally in the spoken question "Do you want me
-# to {label}?" — and kept generic (not echoing the raw, possibly-untrusted
-# query) so the confirmation prompt never reads attacker text aloud.
+# A best-effort English-keyword safety net, NOT a complete classifier: HA owns
+# NLU, so a household sentence-trigger ("good night" wired to unlock a door) can
+# bypass it. It deliberately errs toward confirming. Base verb forms ("unlock",
+# not "unlocked") keep state queries from over-firing. First match wins; order
+# garage/gate before the generic door rule.
+# Labels complete the spoken question "Do you want me to {label}?" and never
+# echo the raw, possibly-untrusted query.
 _CONSEQUENTIAL_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bunlock(s)?\b"), "unlock the door"),
     (re.compile(r"\bdisarm(s)?\b"), "disarm the alarm"),
@@ -88,9 +76,7 @@ _CONSEQUENTIAL_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 
 
 def classify_consequential(query: str) -> str | None:
-    """Return a short human label if `query` names a consequential
-    smart-home action that should be confirmed before execution, else
-    None. Conservative + best-effort — see `_CONSEQUENTIAL_PATTERNS`."""
+    """The human label of the consequential action `query` names, or None."""
     q = (query or "").lower()
     for pat, label in _CONSEQUENTIAL_PATTERNS:
         if pat.search(q):
@@ -106,15 +92,9 @@ class _Pending:
 
 
 class _ConfirmationStore:
-    """Single-slot store for one consequential action awaiting the user's
-    spoken confirmation.
-
-    - single-use: `take()` clears the slot, so one "yes" runs one action;
-    - TTL-bounded: an expired pending must not execute if the household
-      wandered off mid-exchange;
-    - latest-wins: a fresh consequential request replaces an unconfirmed
-      older one rather than queuing.
-    Injectable clock mirrors HAClient so TTL is testable without sleeping."""
+    """Single-slot store for one action that awaits the user's confirmation:
+    `take()` clears the slot, so one "yes" runs one action, and a fresh request
+    replaces an unconfirmed older one."""
 
     def __init__(self, *, ttl_sec: float = _CONFIRM_TTL_SEC, clock=time.monotonic) -> None:
         self._pending: _Pending | None = None
@@ -132,35 +112,28 @@ class _ConfirmationStore:
         return p
 
     def clear(self) -> None:
-        """Drop any pending action — a fresh non-confirming command has
-        superseded it, so a later 'yes' must not trigger the abandoned one."""
         self._pending = None
 
 
 def _confirmation_gate(query: str, store: _ConfirmationStore, monitor) -> dict | None:
-    """The structural gate: a consequential `query` while untrusted content
-    was read recently (or no monitor is wired: fail-safe) is stashed in
-    `store` for home_assistant_confirm and answered with a question, never
-    executed in the call that requests it. None means run it now — a clean
-    voice-only session pays no confirmation cost outside the risk window."""
+    """Never executes a consequential `query` in the call that requests it while
+    untrusted content was read recently: the query is stashed for
+    home_assistant_confirm and answered with a question. No monitor counts as
+    tainted (fail-safe). None means run it now."""
     label = classify_consequential(query)
     tainted = monitor is None or monitor.is_tainted()
     if label is not None and tainted:
         store.arm(query, label)
         log_event(logger, "ha.confirm_gate", action=label)
-        # A plain yes/no question, nothing more: the needs_confirmation rule
-        # in SYSTEM_INSTRUCTION owns the wait/confirm protocol.
+        # The needs_confirmation rule in SYSTEM_INSTRUCTION owns the
+        # wait/confirm protocol.
         return {"needs_confirmation": True, "action": label,
                 "spoken_response": f"Do you want me to {label}?"}
-    # Non-arming path: a fresh command supersedes any unconfirmed pending (the
-    # household moved on), so a later "yes" can't fire an abandoned action.
-    # The tool has no turn context (no per-turn trace context reaches
-    # production tools; jasper/voice/trace.py's sink is only installed by the
-    # voice-eval harness), so this and the TTL are what bound a stale pending.
+    # A fresh command supersedes any unconfirmed pending, so a later "yes" can't
+    # fire an abandoned action. The tool has no turn context, so only this and
+    # the TTL bound a stale pending.
     store.clear()
     if label is not None:
-        # Consequential in a clean session, so it runs without asking; DEBUG
-        # for forensics ("why no confirm?") without journal spam.
         log_event(logger, "ha.consequential_direct", action=label, level=logging.DEBUG)
     return None
 
@@ -289,21 +262,8 @@ def _home_assistant_confirm_tool(ha: HAClient, store: _ConfirmationStore):
 
 
 def make_home_assistant_tools(ha: HAClient | None, *, monitor=None, clock=time.monotonic):
-    """Build the home_assistant tool factory.
-
-    Returns an empty list when `ha` is None (HA not configured) so the
-    model never sees a tool whose every call would fail. Mirrors the
-    gating pattern of `make_bus_tools` and `make_subway_tools`.
-
-    `monitor` (an `UntrustedContentMonitor`, optional) makes the
-    consequential-action confirmation *conditional*: a consequential action
-    confirms only when untrusted content (email/calendar) was read recently
-    — a clean voice-only session runs it directly, no prompt. `monitor=None`
-    is the fail-safe (always confirm consequential actions), so a wiring
-    miss errs toward more caution, never less.
-
-    `clock` is injectable so the confirmation TTL is testable; production
-    callers use the default monotonic clock."""
+    """[] when HA is not configured, so the model never sees a tool whose every
+    call would fail. `monitor=None` is the fail-safe: always confirm."""
     if ha is None:
         return []
     store = _ConfirmationStore(clock=clock)

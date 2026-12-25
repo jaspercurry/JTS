@@ -14,6 +14,8 @@ from jasper.aec.bridge_telemetry import BRIDGE_STATS_SCHEMA_VERSION, BRIDGE_STAT
 from jasper.chip_aec import health as chip_aec_health
 from jasper.aec.audio_profile_state import MicProbe, RuntimeAecEnv
 from jasper.cli.doctor import _evidence, aec
+from jasper.mics import xvf3800
+from jasper.voice.mic_presence import MicPresence
 
 from .doctor_test_support import _stub_unit_active_states
 
@@ -981,12 +983,11 @@ def test_aec_bridge_down_separates_a_withheld_verdict_from_a_dead_bridge(
     job, so a down bridge is a reconciler problem; with it, the bridge itself
     failed. Same severity, different diagnosis and different remedy — the row
     has to name which."""
-    from jasper.mics import xvf3800
-
     marker = tmp_path / "aec-bridge-ready"
     monkeypatch.setenv("JASPER_AEC_BRIDGE_READY_MARKER", str(marker))
     monkeypatch.setattr(aec, "parked_follower_result", lambda _label: None)
     _stub_unit_active_states(monkeypatch, {})
+    monkeypatch.setattr(xvf3800, "is_present", lambda: True)
     monkeypatch.setattr(
         xvf3800,
         "capture_channels",
@@ -1001,6 +1002,46 @@ def test_aec_bridge_down_separates_a_withheld_verdict_from_a_dead_bridge(
     assert admitted.status == "fail"
     assert withheld.reason == aec.REASON_BRIDGE_DOWN_READY_ABSENT
     assert admitted.reason == aec.REASON_BRIDGE_DOWN_READY_PRESENT
+
+
+@pytest.mark.parametrize(
+    "check",
+    [aec.check_aec_bridge_running, aec.check_xvf_mixer_state, aec.check_audio_profile_runtime],
+)
+def test_a_box_with_no_chip_defers_to_the_microphone_row(monkeypatch, check):
+    """See ADR-0340 and ADR-0450."""
+    _stub_unit_active_states(monkeypatch, {})
+    monkeypatch.setattr(xvf3800, "is_present", lambda: False)
+    _evidence.evidence.seed("mic_presence", MicPresence(present=False))
+
+    result = check()
+
+    assert (result.status, result.reason) == ("skipped", aec.REASON_MIC_ABSENT_DEFERRED)
+
+
+@pytest.mark.parametrize("check", [aec.check_aec_bridge_running, aec.check_xvf_mixer_state])
+def test_a_direct_microphone_has_no_echo_cancel_by_design(monkeypatch, check):
+    _stub_unit_active_states(monkeypatch, {})
+    monkeypatch.setattr(xvf3800, "is_present", lambda: False)
+    _evidence.evidence.seed("mic_presence", MicPresence(present=True))
+
+    result = check()
+
+    assert (result.status, result.reason) == ("skipped", aec.REASON_DIRECT_MIC_BY_DESIGN)
+
+
+@pytest.mark.parametrize("capture_channels", [None, 2])
+def test_a_chip_on_the_bus_without_its_six_channels_still_warns(
+    monkeypatch, capture_channels
+):
+    _stub_unit_active_states(monkeypatch, {})
+    monkeypatch.setattr(xvf3800, "is_present", lambda: True)
+    monkeypatch.setattr(xvf3800, "capture_channels", lambda: capture_channels)
+    _evidence.evidence.seed("mic_presence", MicPresence(present=False))
+
+    result = aec.check_aec_bridge_running()
+
+    assert (result.status, result.reason) == ("warn", aec.REASON_BRIDGE_WRONG_FIRMWARE)
 
 
 _CHIP_ENV = {

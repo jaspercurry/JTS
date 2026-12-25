@@ -4,9 +4,9 @@
 
 """Picks the cue TTS backend that matches the active voice provider.
 
-The daemon and the ``jasper-cues`` CLI (which ``install.sh`` runs) both use
-this one factory, so cached cues and runtime synthesis never come from
-different providers.
+Shared by the daemon and the ``jasper-cues`` CLI (which ``install.sh`` runs), so
+cached cues and runtime synthesis never come from different providers
+(ADR-0153).
 """
 from __future__ import annotations
 
@@ -40,12 +40,8 @@ def build_provider_tts_backend(
     max_attempts: int | None = None,
     retry_backoff_sec: float | None = None,
 ) -> "tuple[TTSBackend | None, str]":
-    """Build one provider's TTS backend without choosing a fallback.
-
-    This is the provider-to-generator dispatch owner shared by cue rendering
-    and assistant-loudness seeding. Optional retry bounds are used by the
-    startup seed path; omitting them preserves each generator's defaults.
-    """
+    """Build one provider's TTS backend without choosing a fallback. Shared by
+    cue rendering and assistant-loudness seeding."""
     attempts = (
         TTS_MAX_ATTEMPTS
         if max_attempts is None
@@ -78,13 +74,8 @@ def build_provider_tts_backend(
 def build_cue_tts_backend(
     cfg: "Config",
 ) -> "tuple[TTSBackend | None, str]":
-    """Returns ``(backend, voice_label)``:
-
-    - `backend` is the synthesiser passed to AudioCueManager, or
-      None when the active provider has no key (cue regen disabled; playback
-      works off any cached files).
-    - `voice_label` flows into the cue cache hash so flipping
-      provider or voice automatically invalidates baked WAVs.
+    """Returns ``(backend, voice_label)``. ``backend`` is None when the active
+    provider has no key; playback then works off any cached files.
     """
     backend, voice_label = build_provider_tts_backend(cfg, cfg.voice_provider)
     if backend is not None:
@@ -97,14 +88,9 @@ def build_cue_tts_backend(
 
 
 def _warn_structured(message: str, *, err: str = "") -> None:
-    """Default `warn` sink: one structured event on the caller's logger.
-
-    The daemon's boot-park path has no console to write prose to — its output
-    is the journal — so the degraded-backend warning has to be greppable
-    there. `jasper-cues` overrides this with its own stderr printer. `err`
-    is the caught exception's type name, carried as its own field rather
-    than folded into `detail` prose, so a dashboard can filter on it.
-    """
+    """Default `warn` sink: the daemon's boot-park path has no console, so the
+    degraded-backend warning has to be greppable in the journal. `err` is the
+    caught exception's type name."""
     log_event(
         logger, "cue.factory.degraded", detail=message, err=err,
         level=logging.WARNING,
@@ -119,33 +105,13 @@ def build_env_cue_manager(
     """Build a cue manager from the environment, with no usable Config needed.
 
     Shared by `jasper-cues` and the voice daemon's boot-park cue
-    (`park.play_park_cue`). Both run where
-    `Config.from_env()` can raise `VoiceProviderNotConfigured` — no provider
-    chosen yet, or its key is transiently unreadable (a secrets file read
-    without sudo comes back empty the same way `_env(required=True)` sees a
-    truly-unset var) — and both still need cue audio, so ONLY that specific
-    exception degrades to a `ChimeTTSGenerator`-backed manager. A chime only
-    ever fills a hole (`AudioCueManager.regenerate`): a box with real spoken
-    WAVs already cached keeps them even if this fires from a transient
-    misread, and configuring a provider later re-bakes real speech into any
-    hole the chime filled (issue #4814; adversarial follow-up on the same
-    issue closed the "wipes real cues" and "any other config error" gaps).
+    (`park.play_park_cue`). ONLY `VoiceProviderNotConfigured` (no provider
+    chosen, or its key is unreadable, as without sudo) degrades to a
+    `ChimeTTSGenerator`-backed manager. Any OTHER `RuntimeError` (an invalid
+    config value) leaves no backend, so `regenerate()` raises: a chime there
+    would mask a real misconfiguration. See issue #4814.
 
-    Any OTHER `RuntimeError` (a provider IS chosen but some other config
-    value is invalid, e.g. `JASPER_WAKE_THRESHOLD` out of range) keeps the
-    pre-chime behavior: no backend, so `regenerate()` raises and callers see
-    a clean non-zero exit with no file touched — substituting a chime there
-    would silently mask a real misconfiguration instead of surfacing it.
-
-    Auto-loads /etc/jasper/jasper.env and /var/lib/jasper/voice_provider.env
-    so install.sh's `jasper-cues regenerate` invocation sees the same
-    provider/voice the daemon does — including web-wizard overrides.
-
-    `tts_playout` is None for callers that only touch disk (`list`,
-    `regenerate`).
-
-    `warn` receives each degradation notice, unprefixed, so the daemon gets a
-    structured event and the CLI gets the operator prose it prints today.
+    `tts_playout` is None for callers that only touch disk.
     """
     load_env_files()
     try:

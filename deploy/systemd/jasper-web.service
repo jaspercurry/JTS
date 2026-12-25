@@ -9,13 +9,12 @@ Wants=network-online.target time-sync.target
 # wizard surface after systemd's tiny default burst.
 StartLimitIntervalSec=600
 StartLimitBurst=20
-# time-sync.target gate: Pi 5 has no battery-backed RTC, so on first
-# boot the clock can be in 1970 until NTP catches up. The Spotify
-# (and Google) token-exchange POSTs fail cert validation when the
-# system clock is too far off, and the user-visible symptom would be
-# "Auth exchange failed: certificate has expired" right at the end
-# of an otherwise-successful OAuth flow. Waiting on time-sync.target
-# makes that race impossible.
+# time-sync.target gate: on first boot the clock can be in 1970 until NTP
+# catches up. The Spotify (and Google) token-exchange POSTs fail cert
+# validation when the system clock is too far off, and the user-visible
+# symptom would be "Auth exchange failed: certificate has expired" right at
+# the end of an otherwise-successful OAuth flow. Waiting on
+# time-sync.target makes that race impossible.
 
 [Service]
 # Type=notify — daemon sends READY=1 after binding so nginx's

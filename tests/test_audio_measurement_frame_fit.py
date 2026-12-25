@@ -281,9 +281,7 @@ def test_an_unfitted_comparison_reports_absent_grades_not_its_raw_twins():
 
 
 def test_the_disclosure_record_is_json_safe_scalars_only():
-    """It rides a ``PhaseVerdict`` payload to the phone AND into the durable
-    state file, so one leaked ``numpy.float64`` would break both — silently on
-    the wire, loudly at persist time."""
+    """It is banked as JSON, so one leaked ``numpy.float64`` would break the write."""
     freqs = np.geomspace(800.0, 3200.0, 400)
     reference = _shape(freqs)
     measured = reference + np.float64(1.5) - np.float64(0.8) * np.log2(freqs / 2000.0)

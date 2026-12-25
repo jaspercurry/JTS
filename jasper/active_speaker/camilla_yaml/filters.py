@@ -13,7 +13,6 @@ from jasper.camilla.stereo_prefix import emit_filter_spec
 from jasper.output.speaker_layout import SUB_CROSSOVER_ORDER
 
 from ..camilla_names import (
-    STARTUP_MUTE_GAIN_DB,
     bass_management_hp_name,
     blend_correction_name,
     driver_baseline_gain_name,
@@ -23,17 +22,13 @@ from ..camilla_names import (
     driver_linearization_peak_name,
     driver_linearization_shelf_name,
     driver_linearization_taper_name,
-    driver_mute_name,
     name_token,
     output_commission_mute_name,
     program_protection_name,
-    protective_tweeter_hp_name,
     room_peq_name,
     sub_baseline_gain_name,
     sub_baseline_limiter_name,
     sub_lowpass_name,
-    sub_startup_limiter_name,
-    sub_startup_mute_name,
 )
 from ..profile import (
     ActiveSpeakerConfigError,
@@ -42,7 +37,6 @@ from ..profile import (
     lowest_driver_role,
     required_driver_roles,
 )
-from ..test_signal_plan import protective_tweeter_highpass_frequency_hz
 
 from ..crossover_section import CrossoverSection
 from .devices import _finite_float
@@ -53,15 +47,7 @@ from .ledger import (
 )
 from .topology import _ordered_regions, _output_count
 
-STARTUP_HEADROOM_DB = 40.0
-
-COMMISSIONING_HEADROOM_DB = 0.0
-
 STARTUP_LIMITER_CLIP_LIMIT_DB = -12.0
-
-COMMISSIONING_FILTER_MODE = "protected_startup"
-
-APPLIED_RESPONSE_FILTER_MODE = "applied_crossover_response"
 
 BASELINE_LIMITER_CLIP_LIMIT_DB = -1.0
 
@@ -100,73 +86,6 @@ def _crossover_filter_name(
 ) -> str:
     suffix = "hp" if highpass else "lp"
     return f"as_{name_token(role)}_{name_token(region.id)}_{suffix}"
-
-
-def crossover_highpass_for_role(
-    preset: ActiveSpeakerPreset, role: str
-) -> tuple[str, float, int] | None:
-    """Return the applied crossover high-pass protecting ``role``."""
-
-    for region in _ordered_regions(preset):
-        if region.upper_driver == role:
-            return (
-                _crossover_filter_name(role, region, highpass=True),
-                region.fc_hz,
-                region.order,
-            )
-    return None
-
-
-def _protective_tweeter_hp_frequency(
-    preset: ActiveSpeakerPreset,
-    role: str,
-) -> float | None:
-    return protective_tweeter_highpass_frequency_hz(preset, role)
-
-
-def _emit_filter_definitions(
-    preset: ActiveSpeakerPreset,
-    *,
-    startup_headroom_db: float,
-) -> str:
-    lines: list[str] = []
-    lines.extend(emit_gain_filter("active_startup_headroom", -startup_headroom_db))
-    for region in _ordered_regions(preset):
-        lines.extend(emit_linkwitz_riley(
-            _crossover_filter_name(region.lower_driver, region, highpass=False),
-            highpass=False,
-            freq_hz=region.fc_hz,
-            order=region.order,
-        ))
-        lines.extend(emit_linkwitz_riley(
-            _crossover_filter_name(region.upper_driver, region, highpass=True),
-            highpass=True,
-            freq_hz=region.fc_hz,
-            order=region.order,
-        ))
-    lines.extend(_emit_bass_management_hp_definition(preset))
-    for role in required_driver_roles(preset.way_count):
-        protective_freq = _protective_tweeter_hp_frequency(preset, role)
-        if protective_freq is not None:
-            lines.extend(emit_linkwitz_riley(
-                protective_tweeter_hp_name(role),
-                highpass=True,
-                freq_hz=protective_freq,
-                order=4,
-            ))
-        lines.extend(emit_delay_filter(driver_delay_name(role), delay_ms=0.0))
-        lines.extend(emit_gain_filter(
-            driver_mute_name(role),
-            STARTUP_MUTE_GAIN_DB,
-            mute=True,
-        ))
-        lines.extend(_emit_limiter_filter(
-            driver_limiter_name(role),
-            clip_limit_db=STARTUP_LIMITER_CLIP_LIMIT_DB,
-        ))
-    if preset.local_subwoofer is not None:
-        lines.extend(_emit_sub_startup_definitions(preset.local_subwoofer.crossover_fc_hz))
-    return "\n".join(lines)
 
 
 def _validated_driver_corrections(
@@ -519,7 +438,7 @@ def _emit_bass_management_hp_definition(preset: ActiveSpeakerPreset) -> list[str
     """The LR4 bass-management high-pass filter def on the lowest driver, or [].
 
     The complementary upper half of the single sub crossover at the sub corner.
-    Shared by every emitter (startup/commissioning/baseline) so the HP corner +
+    Shared by every emitter so the HP corner +
     order have ONE definition that cannot drift between them."""
     sub = preset.local_subwoofer
     if sub is None:
@@ -530,47 +449,6 @@ def _emit_bass_management_hp_definition(preset: ActiveSpeakerPreset) -> list[str
         freq_hz=sub.crossover_fc_hz,
         order=SUB_CROSSOVER_ORDER,
     )
-
-
-def _emit_sub_startup_definitions(crossover_fc_hz: float) -> list[str]:
-    """The local-sub startup/commissioning lane definitions: LR4 low-pass +
-    limiter + hard mute.
-
-    The sub starts muted for commissioning safety; the band-limit and excursion
-    limiter are still present so an un-muting path arms a protected output."""
-    return [
-        *emit_linkwitz_riley(
-            sub_lowpass_name(),
-            highpass=False,
-            freq_hz=crossover_fc_hz,
-            order=SUB_CROSSOVER_ORDER,
-        ),
-        *_emit_limiter_filter(
-            sub_startup_limiter_name(),
-            clip_limit_db=STARTUP_LIMITER_CLIP_LIMIT_DB,
-        ),
-        *emit_gain_filter(sub_startup_mute_name(), STARTUP_MUTE_GAIN_DB, mute=True),
-    ]
-
-
-def _emit_sub_commissioning_definitions(crossover_fc_hz: float) -> list[str]:
-    """The local-sub commissioning lane definitions: LR4 low-pass + limiter only.
-
-    The lane's own startup mute is dropped (the per-output commission mute does
-    the muting), so no orphan mute filter is emitted; the band-limit and
-    excursion limiter stay so the output is protected when the mute is lifted."""
-    return [
-        *emit_linkwitz_riley(
-            sub_lowpass_name(),
-            highpass=False,
-            freq_hz=crossover_fc_hz,
-            order=SUB_CROSSOVER_ORDER,
-        ),
-        *_emit_limiter_filter(
-            sub_startup_limiter_name(),
-            clip_limit_db=STARTUP_LIMITER_CLIP_LIMIT_DB,
-        ),
-    ]
 
 
 def _emit_sub_baseline_definitions(crossover_fc_hz: float) -> list[str]:
@@ -660,72 +538,26 @@ def _emit_baseline_filter_definitions(
     return "\n".join(lines)
 
 
-def _emit_commissioning_filter_definitions(
+def _emit_program_filter_definitions(
     preset: ActiveSpeakerPreset,
-    *,
-    startup_headroom_db: float,
-    audible_outputs: frozenset[int],
-    audible_gain_db: float = STARTUP_MUTE_GAIN_DB,
-    filter_mode: str = COMMISSIONING_FILTER_MODE,
-    protection_sections_by_role: Mapping[str, Sequence[CrossoverSection]] | None = None,
+    protection_sections_by_role: Mapping[str, Sequence[CrossoverSection]],
 ) -> str:
-    lines: list[str] = []
-    lines.extend(emit_gain_filter("active_startup_headroom", -startup_headroom_db))
-    for region in (() if protection_sections_by_role is not None else _ordered_regions(preset)):
-        lines.extend(emit_linkwitz_riley(
-            _crossover_filter_name(region.lower_driver, region, highpass=False),
-            highpass=False,
-            freq_hz=region.fc_hz,
-            order=region.order,
-        ))
-        lines.extend(emit_linkwitz_riley(
-            _crossover_filter_name(region.upper_driver, region, highpass=True),
-            highpass=True,
-            freq_hz=region.fc_hz,
-            order=region.order,
-        ))
-    # The bass-management HP is referenced by the lowest driver's commissioning
-    # chain (it preserves the running graph's protection), so its definition must
-    # be present here too.
-    if protection_sections_by_role is None:
-        lines.extend(_emit_bass_management_hp_definition(preset))
+    # 0 dB: the session-volume plan and admission share main_volume + program
+    # peak as the effective peak, so the graph hides no attenuation. The sign
+    # stays because session records hash the emitted text.
+    lines = emit_gain_filter("active_startup_headroom", -0.0)
     for role in required_driver_roles(preset.way_count):
-        for index, section in enumerate((protection_sections_by_role or {}).get(role, ())):
+        for index, section in enumerate(protection_sections_by_role[role]):
             lines.extend(emit_linkwitz_riley(
                 program_protection_name(role, index),
                 highpass=section.highpass,
                 freq_hz=section.fc_hz,
                 order=section.order,
             ))
-        protective_freq = _protective_tweeter_hp_frequency(preset, role)
-        if filter_mode == COMMISSIONING_FILTER_MODE and protective_freq is not None:
-            lines.extend(emit_linkwitz_riley(
-                protective_tweeter_hp_name(role),
-                highpass=True,
-                freq_hz=protective_freq,
-                order=4,
-            ))
-        if protection_sections_by_role is None:
-            lines.extend(emit_delay_filter(driver_delay_name(role), delay_ms=0.0))
         lines.extend(_emit_limiter_filter(
             driver_limiter_name(role),
             clip_limit_db=STARTUP_LIMITER_CLIP_LIMIT_DB,
         ))
-    # The local-sub lane definitions (LR4 low-pass + limiter): the sub
-    # output is band-limited AND excursion-limited even in the commissioning
-    # graph. Its muting is the per-output commission mask below.
-    if preset.local_subwoofer is not None:
-        lines.extend(_emit_sub_commissioning_definitions(preset.local_subwoofer.crossover_fc_hz))
-    # Per-output commissioning mute: only audible outputs pass, so exactly one
-    # physical driver is excited through the real graph; the empty default is
-    # fully muted. An audible output carries ``audible_gain_db``, which defaults
-    # to the silent mute floor, so an un-ramped commission load arms the target
-    # at {gain: -120, mute: off}. Muted outputs stay at -120 dB regardless.
     for index in range(_output_count(preset)):
-        is_audible = index in audible_outputs
-        lines.extend(emit_gain_filter(
-            output_commission_mute_name(index),
-            audible_gain_db if is_audible else STARTUP_MUTE_GAIN_DB,
-            mute=not is_audible,
-        ))
+        lines.extend(emit_gain_filter(output_commission_mute_name(index), 0.0))
     return "\n".join(lines)

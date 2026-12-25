@@ -23,6 +23,7 @@ from typing import Any
 from jasper.voice.assistant_loudness import AssistantLoudnessProfile, measure_pcm_24k_mono
 from jasper.platform.json_fields import age_seconds
 from jasper.platform.log_event import log_event
+from jasper.platform.owned_task import await_cleanup_owned
 from .generator import (
     CHIME_MODEL,
     backend_model,
@@ -77,8 +78,8 @@ _DYNAMIC_TEXT_SLUG = "text"
 
 
 def _preview(text: str, limit: int = 40) -> str:
-    """Short, log-safe repr of dynamic cue text — first `limit` chars, so
-    persistent INFO logs don't carry full (possibly personal) result content."""
+    """Log-safe: persistent INFO logs must not carry full (possibly personal)
+    text."""
     text = text or ""
     return repr(text if len(text) <= limit else text[:limit] + "…")
 
@@ -86,35 +87,12 @@ def _preview(text: str, limit: int = 40) -> str:
 async def wait_tts_drained_owned(tts: Any) -> None:
     """Wait through the physical tail and defer repeated cancellation.
 
-    Cue and feedback callers use this once PCM may have been accepted. A
-    cancelled coroutine cannot revoke worker-thread socket writes, so the
-    caller retains duck/output ownership until the real drain waiter finishes,
-    then receives cancellation.
+    A cancelled coroutine cannot revoke worker-thread socket writes, so the
+    caller keeps duck/output ownership until the real drain finishes, then
+    receives cancellation.
     """
 
-    async def _wait() -> None:
-        await tts.wait_drained()
-
-    drain = asyncio.create_task(_wait(), name="tts-physical-drain")
-    deferred_cancel = False
-    current = asyncio.current_task()
-    while not drain.done():
-        try:
-            await asyncio.wait({drain})
-        except asyncio.CancelledError:
-            if current is None or current.cancelling() == 0:
-                break
-            deferred_cancel = True
-            current.uncancel()
-    if drain.cancelled():
-        raise asyncio.CancelledError
-    error = drain.exception()
-    if error is not None:
-        if deferred_cancel:
-            raise asyncio.CancelledError from None
-        raise error
-    if deferred_cancel:
-        raise asyncio.CancelledError
+    await await_cleanup_owned(tts.wait_drained(), task_name="tts-physical-drain")
 
 
 def _profile_token(value: str, fallback: str) -> str:
@@ -131,12 +109,8 @@ def _cue_source_profile(
     fallback_source_lufs: float = -24.0,
     fallback_peak_dbfs: float = -6.0,
 ) -> AssistantLoudnessProfile:
-    """Describe the PCM source loudness for a cached/spoken cue.
-
-    The final gain decision still belongs to fan-in/outputd. This profile only
-    tells that owner what loudness/peak this exact cue WAV starts with, so cues
-    do not have to borrow the active live-assistant profile.
-    """
+    """What loudness/peak this exact WAV starts with. The final gain decision
+    belongs to fan-in/outputd."""
     model = _profile_token(model, "cue")
     voice = _profile_token(voice, "voice")
     try:
@@ -183,45 +157,33 @@ class AudioCueManager:
         self._hostname = hostname
         self._voice = voice
         self._backend = backend
-        # Cache-key model: the backend's actual synthesis model, so a
-        # JASPER_GEMINI_TTS_MODEL flip (or a provider TTS-default bump)
-        # invalidates baked WAVs the same way a voice change does.
-        # Falls back to the legacy constant when backend is None
-        # (playback-only manager) — `play()`'s any-cached-version
-        # fallback keeps cues audible either way.
+        # The backend's actual synthesis model, so a JASPER_GEMINI_TTS_MODEL
+        # flip invalidates baked WAVs. With backend None, `play()`'s
+        # any-cached-version fallback keeps cues audible.
         self._model = backend_model(backend)
         self._tts = tts_playout
         self._outcome_counts: dict[str, int] = {outcome: 0 for outcome in _OUTCOMES}
         self._last_outcome: dict[str, Any] | None = None
 
     def attach_tts(self, tts_playout: Any) -> None:
-        """Set the playback target after construction. Useful when
-        the manager is built before the daemon's TtsPlayout is open
-        (so timer tools / cue regen can use the synthesis path
-        without waiting for ALSA to come up)."""
+        """The manager is built before the daemon's TtsPlayout is open."""
         self._tts = tts_playout
 
-    # --- delivery health (for /state + jasper-doctor) ---
-
     def _record(self, outcome: str, reason: str, slug: str) -> None:
-        """Track one play()/speak_text() terminal result. `slug` is the
-        registry slug, or `_DYNAMIC_TEXT_SLUG` for dynamic speech — never
-        the spoken text itself."""
+        """`slug` is the registry slug, or `_DYNAMIC_TEXT_SLUG` for dynamic
+        speech, never the spoken text itself."""
         self._outcome_counts[outcome] += 1
         self._last_outcome = {
             "outcome": outcome, "reason": reason, "slug": slug, "at": time.time(),
         }
 
     def note_skipped(self, reason: str, slug: str) -> None:
-        """Record a cue the CALLER refused to hand over (an output gate
-        that would not admit it), so `/state` and jasper-doctor see the
-        deafness this manager was never asked about."""
+        """Record a cue the CALLER refused to hand over (an output gate that
+        would not admit it)."""
         self._record(OUTCOME_SKIPPED, reason, slug)
 
     def snapshot(self) -> dict[str, Any]:
-        """Bounded cue-delivery health: counts by outcome plus the last
-        outcome, for /state and jasper-doctor. Never the cue/dynamic text
-        itself — see `_record`."""
+        """For /state and jasper-doctor. Never the spoken text."""
         last = None
         if self._last_outcome is not None:
             last = {
@@ -232,8 +194,6 @@ class AudioCueManager:
             }
         return {"counts": dict(self._outcome_counts), "last": last}
 
-    # --- introspection ---
-
     def expected_path(self, cue: CueDef) -> str:
         return cue_path(
             self._sounds_dir, cue, self._hostname, self._voice, self._model,
@@ -243,9 +203,7 @@ class AudioCueManager:
         return os.path.isfile(self.expected_path(cue))
 
     def status(self) -> list[dict]:
-        """Snapshot for ``jasper-cues list``. Each
-        entry is {slug, rendered_text, expected_filename, cached,
-        description}."""
+        """For ``jasper-cues list``."""
         out = []
         for cue in CUES:
             out.append({
@@ -257,34 +215,22 @@ class AudioCueManager:
             })
         return out
 
-    # --- regeneration ---
-
     def regenerate(
         self, slug: str | None = None, force: bool = False,
     ) -> list[str]:
-        """Synthesise missing cues (or just `slug` if given). With
-        `force=True`, re-render even when the file is already cached.
-        Returns the list of slugs that were newly written.
+        """Synthesise missing cues (or just `slug`) and return the slugs newly
+        written. Raises ValueError on an unknown slug and RuntimeError with no
+        TTS backend.
 
-        Raises ValueError on an unknown slug; raises RuntimeError if
-        no TTS backend was configured.
+        A cue that exhausts its retries is logged and skipped: Gemini TTS
+        failures are often text-specific, so one bad cue must not leave the
+        healthy ones uncached.
 
-        Per-cue synthesis failures (network errors, TTS API failures)
-        are ISOLATED: a single cue that exhausts its retries is logged
-        at WARNING and skipped, so its siblings still get a chance to
-        generate on the same pass. Gemini TTS failures are often
-        text-specific rather than a categorical outage, so aborting the
-        whole batch on the first bad cue would needlessly leave later,
-        healthy cues uncached (and thus silent at play time).
-
-        A chime-backed manager (`build_env_cue_manager`'s fallback when no
-        provider is configured) only ever fills a hole: it writes a slug
-        that has NO cached WAV at any hash, never overwrites one that does,
-        and never prunes — `force` has no effect on this. Otherwise a
-        transient config hiccup that briefly loses the active provider's
-        key (e.g. secrets unreadable without sudo) would wipe every real
-        spoken cue and replace it with a chime (issue #4814 adversarial
-        follow-up)."""
+        A chime-backed manager only ever fills a hole: it writes a slug that
+        has NO cached WAV at any hash and never prunes, and `force` does not
+        change that. Otherwise a transient loss of the provider's key (secrets
+        unreadable without sudo) would replace every spoken cue with a chime
+        (issue #4814)."""
         if self._backend is None:
             raise RuntimeError(
                 "AudioCueManager has no TTS backend — can't regenerate. "
@@ -346,14 +292,9 @@ class AudioCueManager:
             )
         return written
 
-    # --- playback ---
-
     async def play(self, slug: str) -> bool:
-        """Queue the named cue's audio onto TtsPlayout. Returns True
-        on success, False on any error (no TtsPlayout, no cached
-        file, IO error). Never raises except on cancellation, which
-        stays propagated — failure-path callers must be able to call
-        this without further error handling."""
+        """Never raises except on cancellation, so failure-path callers need no
+        error handling. False on any error."""
         return await self._record_attempt(self._play_inner(slug, set()), slug)
 
     async def _record_attempt(
@@ -361,12 +302,8 @@ class AudioCueManager:
         attempt: Awaitable[tuple[str, str, str, bool]],
         slug: str,
     ) -> bool:
-        """Run one attempt and write exactly one record for it.
-
-        Cancellation propagates (and is recorded as skipped); every
-        other exception is swallowed, so a failure-path caller can play
-        a cue without error handling of its own.
-        """
+        """Write exactly one record for one attempt. Cancellation propagates
+        (recorded as skipped); every other exception is swallowed."""
         try:
             outcome, reason, record_slug, ok = await attempt
         except asyncio.CancelledError:
@@ -392,11 +329,9 @@ class AudioCueManager:
     async def _play_inner(
         self, slug: str, seen: set[str],
     ) -> tuple[str, str, str, bool]:
-        """One play attempt as (outcome, reason, recorded slug, ok), fallback
-        delegation included, so `play()` writes exactly one record per
-        attempt. A failing delegate reports ITS slug: that is the cue whose
-        regeneration would fix the silence. `seen` carries the slugs already
-        tried on this attempt so a cyclic registry terminates."""
+        """One play attempt as (outcome, reason, recorded slug, ok). A failing
+        fallback reports ITS slug: that is the cue whose regeneration would fix
+        the silence. `seen` terminates a cyclic registry."""
         if slug in seen:
             logger.warning("cue play: fallback cycle at %r", slug)
             return OUTCOME_FAILED, REASON_NO_CACHE, slug, False
@@ -409,12 +344,8 @@ class AudioCueManager:
             logger.warning("cue play: no TtsPlayout configured (slug=%s)", slug)
             return OUTCOME_FAILED, REASON_NO_PLAYOUT, slug, False
 
-        # Prefer the current-hash file. If missing, fall back to ANY
-        # cached version under the same slug — stale audio beats
-        # silent failure (per the project's silent-failure-is-bad
-        # design memo). The mismatch usually means a config change
-        # since the last regen; the daemon's startup task will fix
-        # it on the next restart.
+        # Without the current-hash file, play ANY cached version of the slug:
+        # stale audio beats silent failure.
         path = self.expected_path(cue)
         stale_used = False
         if not os.path.isfile(path):
@@ -468,16 +399,9 @@ class AudioCueManager:
         )
 
     async def prerender_text(self, text: str) -> bool:
-        """Synthesise + cache `text` ahead of time without playing it.
-
-        Used by callers that know they'll speak `text` later and want
-        the eventual `speak_text(...)` call to be a cache hit (so the
-        audio fires instantly with no synthesis-attempt latency
-        eating the user's expected timing — the timer fire path
-        especially). Idempotent: returns True without re-rendering
-        if already cached. Returns False on any failure (no backend,
-        synthesis error); never raises.
-        """
+        """Synthesise + cache `text` without playing it, so a later
+        `speak_text` has no synthesis latency (the timer fire path). Returns
+        False on any failure; never raises."""
         if self._backend is None:
             return False
         path = dynamic_text_path(
@@ -503,23 +427,12 @@ class AudioCueManager:
         text: str,
         should_play: Callable[[], bool] | None = None,
     ) -> bool:
-        """Render arbitrary `text` via TTS and play through TtsPlayout.
+        """Synthesise arbitrary `text` and play it. Cached by (text, voice,
+        model); the first synthesis takes ~1 s of network round-trip. Fails
+        like `play()`.
 
-        Used for dynamic content — timer fire announcements with the
-        elapsed duration, etc. — where a static CueDef would have to
-        enumerate every variant. Cached by hash of (text, voice, model)
-        so repeated identical phrases reuse the same WAV across daemon
-        restarts.
-
-        First synthesis takes ~1 s of network round-trip to Gemini TTS;
-        subsequent plays of the same text are instant (cache hit).
-
-        Failure semantics match `play()` — returns False on any error (no
-        backend, no TtsPlayout, network failure, IO error) and raises only
-        on cancellation. Callers should not need extra error handling.
-
-        `should_play` is re-asked either side of synthesis: a caller
-        whose output episode ended meanwhile must not be spoken.
+        `should_play` is re-asked either side of synthesis: a caller whose
+        output episode ended meanwhile must not be spoken.
         """
         return await self._record_attempt(
             self._speak_inner(text, should_play=should_play),
@@ -532,7 +445,6 @@ class AudioCueManager:
         *,
         should_play: Callable[[], bool] | None,
     ) -> tuple[str, str, str, bool]:
-        """One speak_text attempt, shaped as `_play_inner`'s result."""
         if self._tts is None:
             logger.warning("cue speak_text: no TtsPlayout configured")
             return OUTCOME_FAILED, REASON_NO_PLAYOUT, _DYNAMIC_TEXT_SLUG, False
@@ -575,9 +487,8 @@ class AudioCueManager:
             return OUTCOME_FAILED, REASON_WRITE_ERROR, _DYNAMIC_TEXT_SLUG, False
         finally:
             await wait_tts_drained_owned(self._tts)
-        # Dynamic cue text (timer labels) can be personal and
-        # the journal is persistent — log a short preview + length at INFO, full
-        # text only at DEBUG.
+        # Dynamic cue text (timer labels) can be personal and the journal is
+        # persistent: full text only at DEBUG.
         logger.info(
             "cue speak_text: %s (%d chars, %d bytes pcm, audio=%.1fs)",
             _preview(text), len(text), len(pcm), audio_duration_sec,
@@ -600,9 +511,7 @@ class AudioCueManager:
             await tts.write(pcm)
 
     def find_any_cached(self, cue: CueDef) -> str | None:
-        """A cached WAV for `cue`'s slug at any hash, if one exists — the
-        same stale-cache lookup `play()` performs when the current-hash
-        file is missing."""
+        """A cached WAV for `cue`'s slug at any hash."""
         if not os.path.isdir(self._sounds_dir):
             return None
         prefix = f"{cue.slug}-"
@@ -611,12 +520,8 @@ class AudioCueManager:
                 return os.path.join(self._sounds_dir, entry)
         return None
 
-    # --- internals ---
-
     def _read_wav_pcm(self, path: str) -> "tuple[bytes, float]":
-        """Strip the WAV header, return (raw PCM bytes, duration in
-        seconds). Duration comes from the WAV header so we don't need
-        to assume what rate the generator wrote at."""
+        """(PCM bytes, duration in seconds from the WAV header)."""
         with wave.open(path, "rb") as f:
             nframes = f.getnframes()
             rate = f.getframerate()

@@ -5,10 +5,10 @@ Description=Disarm StartLimitAction=reboot escalation when boots are looping
 # minutes forever via the per-unit StartLimitAction=reboot ladder. On
 # the Nth boot inside the window, this oneshot writes RUNTIME drop-ins
 # (/run/systemd/system/<unit>.d) setting StartLimitAction=none: the sick
-# unit then parks failed once its StartLimitBurst is exhausted (recover
-# with systemctl reset-failed + start) instead of rebooting the Pi,
-# which stays reachable. /run is wiped at
-# boot, so a healthy boot self-clears the guard with no operator action.
+# unit then parks failed once its StartLimitBurst is exhausted instead of
+# rebooting the Pi, which stays reachable, and jasper-recover starts it again
+# every 3 minutes. /run is wiped at boot, so a healthy boot self-clears the
+# guard with no operator action.
 #
 # Ordered before the reboot-escalating daemons so the drop-ins land
 # ahead of any restart spiral. The script discovers guarded units

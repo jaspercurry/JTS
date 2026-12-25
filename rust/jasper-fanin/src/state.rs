@@ -2,39 +2,21 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! UDS STATUS endpoint — surfaces daemon state for the
-//! `/state` aggregator (`jasper-control`) and `jasper-doctor`.
+//! UDS control endpoint: STATUS for `jasper-control`'s `/state` aggregator and
+//! `jasper-doctor`, and mux's lane commands.
 //!
-//! Listens on a Unix domain socket (default
-//! `/run/jasper-fanin/control.sock`). Accepts one command per
-//! connection:
+//! One command per connection:
 //!
-//!   `STATUS\n`  → responds with a JSON snapshot, closes connection.
-//!   `SELECT <label>\n` → pass only one renderer lane to the sum.
-//!   `NONE\n`    → pass no renderer lanes (correction/test still passes).
-//!   `MUTE <label>\n` / `UNMUTE <label>\n` → drop / restore one lane's
-//!     contribution to the sum WITHOUT gating its capture telemetry
-//!     (`frames_read` / `rms_dbfs`). mux's latest-source-wins arbitration
-//!     primitive for the USB lane — the only USB-silencing mechanism now that
-//!     fan-in owns the sole USB audio path and its mix-mute.
+//! - `STATUS\n`: a JSON snapshot.
+//! - `SELECT <label>\n`: pass only one renderer lane to the sum.
+//! - `NONE\n`: pass no renderer lanes (correction/test still passes).
+//! - `MUTE <label>\n` / `UNMUTE <label>\n`: drop / restore one lane's contribution to
+//!   the sum WITHOUT gating its capture telemetry.
 //!
-//! Other input is rejected with `{"error": "unknown command"}`.
+//! The unit's `Group=jasper` + `UMask=0007` make the socket root:jasper 0770.
 //!
-//! ## Design choices
-//!
-//! - **UDS, not HTTP.** Lower overhead, no port conflict, easier to
-//!   permission-gate to the `jasper` group (the unit's `Group=jasper` +
-//!   `UMask=0007` make the socket root:jasper 0770), idiomatic for local-only
-//!   IPC. Matches `jasper-voice`'s control socket pattern.
-//!
-//! - **Shared transport.** Bind, the readiness-driven accept loop, the bounded
-//!   single-command read and the reply write are `jasper_daemon::uds`; this
-//!   module owns only the command vocabulary and the STATUS shape.
-//!
-//! - **Shared gauges.** Each part of the mixer has one `*Observability` struct of
-//!   atomics behind an `Arc`. The work loop writes it and this server reads it,
-//!   both `Relaxed` and without a lock; a few milliseconds of skew do not matter
-//!   to a STATUS reader.
+//! The gauges are atomics the work loop writes and this server reads, both `Relaxed`; a
+//! few milliseconds of skew do not matter to a STATUS reader.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
@@ -58,53 +40,40 @@ use crate::mixer::{
 };
 use crate::tts::TtsMetrics;
 
-/// What one control exchange may cost fan-in's single server thread. The cap
-/// leaves room to spare over the longest command (`SELECT`/`MUTE` + a lane
-/// label); the timeout defends against a client that connects and then never
-/// finishes a line.
+/// The timeout defends the single server thread against a client that connects and
+/// never finishes a line.
 const COMMAND_LIMITS: CommandLimits = CommandLimits {
     max_command_bytes: 1024,
     read_timeout: Duration::from_secs(2),
 };
 
 pub struct StateServer {
-    /// Process start instant — for uptime in the snapshot.
     started_at: Instant,
-    /// Path to the UDS socket file.
     socket_path: PathBuf,
-    /// Per-input state (shared with the mixer).
     inputs: Vec<InputSnapshotSource>,
-    /// Output state (shared with the mixer).
     output_frames_written: Arc<AtomicU64>,
-    /// [`jasper_daemon::sched_policy_name`] as `main` sampled it before this
-    /// server spawned.
+    /// [`jasper_daemon::sched_policy_name`], sampled by `main`.
     sched_policy: String,
     ring: Arc<RingObservability>,
     selected_input_index: Arc<AtomicI32>,
-    /// Watchdog handle for the heartbeat metrics.
     heartbeat: Arc<Heartbeat>,
-    /// Echo of config knobs in the snapshot.
     sample_rate: u32,
     period_frames: u32,
     input_buffer_frames: u32,
     tts_metrics: Option<TtsMetrics>,
-    /// The `host_clock` STATUS block. `main` seeds the disabled one; the
-    /// `fanin-host-clock` thread, the only writer after that, publishes a new
-    /// one per tick.
+    /// Seeded by `main`; then the `fanin-host-clock` thread is the only writer.
     host_clock_fragment: Arc<Mutex<Value>>,
 }
 
 pub struct InputSnapshotSource {
     pub label: String,
     pub pcm_name: String,
-    /// Which transport this lane's audio arrives over — published verbatim as
-    /// STATUS `source`. The mixer derives it from the lane-source `Option`
-    /// itself (`Input::lane_source`), so it cannot disagree with the read path.
+    /// Published verbatim as STATUS `source`.
     pub source: LaneSource,
     /// `Some` only on the USB DIRECT lane.
     pub direct: Option<Arc<DirectObservability>>,
     pub obs: Arc<LaneObservability>,
-    /// USB capture crosses the host/DAC clock boundary; aloop lanes do not.
+    /// `Some` only on the USB DIRECT lane; aloop lanes cross no clock boundary.
     pub resampler: Option<Arc<LaneResamplerObservability>>,
 }
 
@@ -114,9 +83,7 @@ pub struct StateServerConfig {
     pub period_frames: u32,
     pub input_buffer_frames: u32,
     pub tts_metrics: Option<TtsMetrics>,
-    /// See [`StateServer::host_clock_fragment`].
     pub host_clock_fragment: Arc<Mutex<Value>>,
-    /// [`jasper_daemon::sched_policy_name`], sampled by `main` at startup.
     pub sched_policy: String,
 }
 
@@ -160,12 +127,10 @@ impl StateServer {
         }
     }
 
-    /// Run the accept loop. Blocks until `shutdown` is set; intended
-    /// to be run on a dedicated thread.
+    /// Blocks until `shutdown` is set.
     pub fn run(&self, shutdown: &AtomicBool) -> Result<()> {
-        // Ensure parent dir exists. systemd's RuntimeDirectory= handles this in
-        // production; for local dev / tests we create. A failure here is not
-        // fatal on its own — the bind below reports what actually went wrong.
+        // systemd's RuntimeDirectory= handles this in production. Not fatal: the bind
+        // below reports what actually went wrong.
         if let Some(parent) = self.socket_path.parent() {
             if let Err(e) = std::fs::create_dir_all(parent) {
                 warn!(
@@ -231,20 +196,10 @@ impl StateServer {
         }
     }
 
-    /// Handle a `MUTE <label>` (`muted=true`) / `UNMUTE <label>` (`muted=false`)
-    /// control command. Sets the target lane's shared `muted` flag; the mixer
-    /// work loop reads it at the SUM stage (`lane_mix_contributes`) and fades the
-    /// lane's contribution out over `mixer::lane_fade`'s 10 ms window — a mute
-    /// lands within a period or two, not within a sample — WITHOUT touching the
-    /// lane's `frames_read` / `rms_dbfs_x100` telemetry, so mux still sees a
-    /// muted-but-streaming host as active (the combo-arbitration invariant).
-    ///
-    /// Idempotent: re-issuing the same state is a no-op store; the transition is
-    /// logged ONCE (only when the flag actually flips), so mux's per-tick
-    /// reassertion of the mute produces no steady-state journal spam. Mirrors the
-    /// SELECT/NONE idiom (a control write to a shared atomic; the work loop
-    /// owns the audio effect). Unknown label → an error object; the mute state is
-    /// unchanged. Returns the STATUS snapshot on success.
+    /// Set or clear one lane's mix mute. The work loop fades the lane out WITHOUT
+    /// touching its `frames_read` / `rms_dbfs`, so mux still sees a muted-but-streaming
+    /// host as active. Only a real flip is logged, because mux reasserts the mute on
+    /// every tick.
     fn mute_input_json(&self, label: &str, muted: bool) -> String {
         if let Some(input) = self.inputs.iter().find(|input| input.label == label) {
             let previous = input.obs.muted.swap(muted, Ordering::Relaxed);
@@ -266,8 +221,8 @@ impl StateServer {
 
     fn snapshot(&self) -> Value {
         let selected = self.selected_input_index.load(Ordering::Relaxed);
-        // One clock read for the whole array, so two lanes stamped in the same
-        // period cannot age apart by the render cost.
+        // One clock read for the whole array, so two lanes stamped in the same period
+        // cannot age apart by the render cost.
         let now_ms = event_stamp_ms();
         let inputs: Vec<Value> = self
             .inputs
@@ -307,8 +262,7 @@ impl StateServer {
             "sample_rate": self.sample_rate,
             "period_frames": self.period_frames,
             "frames_written": *self.output_frames_written,
-            // The only fan-in → CamillaDSP transport (ADR-0100); the doctor
-            // reads the key.
+            // The doctor reads the key (ADR-0100).
             "transport": "shm_ring",
             "ring": {
                 "nominal_clock": ring.nominal_clock,
@@ -323,7 +277,6 @@ impl StateServer {
                 "stall_active": ring.stall_active,
                 "last_stall_ms": ring.last_stall_ms,
                 "clockless_paces": ring.clockless_paces,
-                "stall_log_dropped": ring.stall_log_dropped,
             },
         })
     }
@@ -355,14 +308,13 @@ impl StateServer {
             "starved_long_frames": metrics.starved_long_frames(),
             "boundary_gap_runs": metrics.boundary_gap_runs(),
             "boundary_gap_frames": metrics.boundary_gap_frames(),
-            "log_dropped": metrics.log_dropped(),
             "program_duck_active": metrics.program_duck_active(),
             "assistant_loudness": render_assistant_loudness(&metrics.loudness.read()),
         })
     }
 }
 
-/// One lane. `resampler` and `direct` are absent, not null, on a lane without one.
+/// `resampler` and `direct` are absent, not null, on a lane without one.
 fn input_json(input: &InputSnapshotSource, now_ms: u64) -> Value {
     let obs = &input.obs;
     let mut lane = json!({
@@ -463,12 +415,11 @@ mod tests {
     use jasper_tts_protocol::TTS_MAX_CLIENTS;
     use std::sync::atomic::AtomicI64;
 
-    /// How long ago the fixture's one stamped lane xrun'd. Any value renders the
-    /// same code path; seconds keep the assertion clear of clock noise.
+    /// Any value renders the same code path; seconds keep the assertion clear of clock
+    /// noise.
     const FIXTURE_XRUN_AGE_MS: u64 = 5_000;
 
-    /// Drive one command through the SAME transport production uses, so these
-    /// pin the reply a client actually reads off the socket.
+    /// Drive one command through the SAME transport production uses.
     fn exchange(server: &StateServer, command: &[u8]) -> Value {
         use std::io::{Read, Write};
         use std::net::Shutdown;
@@ -505,7 +456,7 @@ mod tests {
                     }),
                     resampler: None,
                 },
-                // A resampler whose decay is off.
+                // Decay off.
                 InputSnapshotSource {
                     label: "airplay".to_string(),
                     pcm_name: "hw:Loopback,1,1".to_string(),
@@ -536,7 +487,7 @@ mod tests {
                         ..Default::default()
                     })),
                 },
-                // A resampler in mid-descent from its ceiling to its floor.
+                // Mid-descent from its ceiling to its floor.
                 InputSnapshotSource {
                     label: "usbsink".to_string(),
                     pcm_name: "hw:UAC2Gadget".to_string(),
@@ -587,7 +538,6 @@ mod tests {
                 stall_active: AtomicBool::new(true),
                 last_stall_ms: AtomicU64::new(1500),
                 clockless_paces: AtomicU64::new(7),
-                stall_log_dropped: AtomicU64::new(2),
                 ..Default::default()
             }),
             selected_input_index: Arc::new(AtomicI32::new(-2)),
@@ -602,8 +552,7 @@ mod tests {
         }
     }
 
-    /// The fixture's every lane shape, unselected and selected, is what the
-    /// committed contract the Python STATUS readers check against is derived from.
+    /// The committed contract the Python STATUS readers check against.
     #[test]
     fn status_contract_is_committed() {
         let server = make_test_server();
@@ -760,7 +709,6 @@ mod tests {
                     "stall_active": true,
                     "last_stall_ms": 1500,
                     "clockless_paces": 7,
-                    "stall_log_dropped": 2,
                 },
             })
         );
@@ -784,7 +732,6 @@ mod tests {
         repeat(7, &|| metrics.mark_starved_run(20));
         repeat(8, &|| metrics.mark_starved_long_run(1000));
         repeat(9, &|| metrics.mark_boundary_gap(50));
-        repeat(10, &|| metrics.mark_log_dropped());
         // One client over the ceiling is refused.
         let clients: Vec<_> = (0..=TTS_MAX_CLIENTS)
             .map(|_| counters.slots().try_acquire())
@@ -818,14 +765,12 @@ mod tests {
                 "starved_long_frames": 8000,
                 "boundary_gap_runs": 9,
                 "boundary_gap_frames": 450,
-                "log_dropped": 10,
                 "program_duck_active": true,
                 "assistant_loudness": null,
             })
         );
     }
 
-    /// Every command answers over the socket, with STATUS or an error object.
     #[test]
     fn select_and_none_answer_with_the_new_selection() {
         let server = make_test_server();
@@ -840,8 +785,8 @@ mod tests {
         assert_eq!(server.selected_input_index.load(Ordering::Relaxed), -2);
     }
 
-    /// A muted lane keeps its captured `frames_read` and `rms_dbfs`: mux reads
-    /// them, and a mute that zeroed them would look like the host had stopped.
+    /// mux's streaming edge comes from the frame counter: a mute that stopped it would
+    /// look like the host had stopped.
     #[test]
     fn mute_flips_only_its_lane_and_leaves_the_telemetry_alone() {
         let server = make_test_server();

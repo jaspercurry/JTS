@@ -14,7 +14,6 @@ import pytest
 from jasper.active_speaker.baseline_profile import profile_blend_correction
 from jasper.active_speaker.camilla_yaml import emit_active_speaker_baseline_config
 from jasper.active_speaker.profile import ActiveSpeakerConfigError
-from jasper.active_speaker.crossover_v2 import blend_correction as bc
 from jasper.audio_measurement.comparison_bands import (
     crossover_region_band_hz,
     overlap_band_hz,
@@ -63,17 +62,6 @@ def test_the_region_is_the_summed_bands_owner_not_the_per_branch_ones():
 # --------------------------------------------------------------------------- #
 # 6-10. the clamps
 # --------------------------------------------------------------------------- #
-
-
-def test_the_bounds_are_the_numbers_the_evidence_earned():
-    """The bounds, as LITERALS — this tests the policy, so reading the
-    constant would make it a tautology that passes at any value.
-    """
-
-    assert bc.BLEND_MAX_FILTER_CUT_DB == 3.0
-    assert bc.BLEND_MAX_FILTERS == 2
-    assert bc.BLEND_MIN_CUT_DB == 0.5
-    assert bc.BLEND_FILTER_Q == 2.0
 
 
 def test_the_emitter_refuses_a_boost_rather_than_clamping_it():

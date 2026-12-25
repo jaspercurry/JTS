@@ -2,11 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper-voice's turn: how one opens, what is open, and how it ends.
-
-Loop-side reads are injected as late-bound callables, so a test that rebinds
-``WakeLoop._play_cue`` still intercepts the teardown cue.
-"""
+"""jasper-voice's turn: how one opens, what is open, and how it ends."""
 
 from __future__ import annotations
 
@@ -19,11 +15,10 @@ from enum import Enum
 from typing import NoReturn
 
 from jasper.platform.log_event import log_event
+from jasper.platform.owned_task import await_cleanup_owned
 
 from jasper.voice.usage import SpendCap, UsageStore
-from ._tasks import (
-    await_cleanup_owned, cancel_tracked_tasks, capture_cleanup_error, run_cleanup_phases,
-)
+from ._tasks import cancel_tracked_tasks, capture_cleanup_error, run_cleanup_phases
 from .assistant_output import (
     INTERNAL_ERROR_CUE_SLUG,
     AssistantOutput,
@@ -132,9 +127,8 @@ class TurnLifecycle:
         self.turn: LiveTurn | None = None
         self.state: State = State.WAKE
         self.session_id: int | None = None
-        # Re-entrancy guard for `end`. A bare flag, deliberately NOT an
-        # early `state` flip — `state` must stay SESSION through the
-        # teardown so output-stream gates hold.
+        # Re-entrancy guard for `end`, NOT an early `state` flip: `state` must
+        # stay SESSION through the teardown so output-stream gates hold.
         self.ending: bool = False
         # The previous turn's provider teardown, still in flight. The user's
         # closure never waits on it; the next acquire does, so one provider
@@ -148,16 +142,14 @@ class TurnLifecycle:
         self.input = TurnInputState()
 
         # Turns since daemon start that were asked a question and produced no
-        # answer. Published as /state.voice.silent_responses_session.
+        # answer, and those of them that the idle watchdog's pre-response cap
+        # released (issue #4532). The cap's removal condition reads the second.
         self.silent_responses_session: int = 0
-        # The subset of those the idle watchdog's pre-response cap released
-        # (issue #4532). Published as /state.voice.turns_pre_response_capped;
-        # the cap's removal condition reads it.
         self.turns_pre_response_capped: int = 0
 
         self._bg_end_scheduled: bool = False
         self._transition_lock = asyncio.Lock()
-        # Once per daemon, not per turn: see `_resolve_barge_in_for_turn`.
+        # Once per daemon, not per turn.
         self._barge_in_no_ref_warned: bool = False
         self._barge_in_ptt_warned: bool = False
 
@@ -233,9 +225,8 @@ class TurnLifecycle:
             pending_release_ms,
             connect_ms,
         )
-        # Drain the recent-mic ring into the turn so the user's first phoneme,
-        # which preceded the wake firing, reaches the model. The frame that
-        # fired the wake is the most-recently-appended entry and is included.
+        # The user's first phoneme precedes the wake fire. The newest entry is
+        # the frame that fired it.
         if pre_roll_frames:
             self._timeline.stamp("first_audio_to_provider")
         for frame in pre_roll_frames:
@@ -287,31 +278,22 @@ class TurnLifecycle:
         """Take the turn's output episode, or abandon the turn to a measurement.
 
         `AssistantOutputGate.begin_turn` queues behind paused admission with
-        no bound, and `MeasurementHold` closes admission and sets
-        `_measurement_active` without awaiting in between — so a wake that
-        cleared `_check_input_admission` a moment earlier would otherwise wait
-        here for the whole window (up to MEASUREMENT_AUTOCLEAR_SEC), deaf and
-        uncued. Arbitrating the two bounds that wait by the window's opening
-        instead.
+        no bound, so a wake that passed the admission check a moment before a
+        measurement window opened would wait here for the whole window (up to
+        MEASUREMENT_AUTOCLEAR_SEC), deaf and uncued. The race against the
+        window's opening bounds that wait.
 
-        Which side wins is a real race, and both outcomes are safe. A wake
-        that loses is dropped silently, like one `_wake_late_cancelled`
-        catches at a checkpoint. A wake whose claim lands in the SAME wait as
-        the pause keeps its episode and proceeds — the window closed input
-        admission before it set `_measurement_active`, so that turn is refused
-        at the next `_check_input_admission` and every emission through the
-        episode is refused at the seam `play_responses` reads
-        (`AssistantOutputGate.admission_refusal`): no audio escapes into the
-        capture either way.
+        Both outcomes are safe: a claim that lands in the SAME wait as the
+        pause keeps its episode, but the next admission check refuses the turn
+        and `AssistantOutput.admission_refusal` refuses every emission.
         """
         if self._measurement_active.is_set():
             self._refuse_output_episode_for_measurement()
         gate = self._output.gate
         if not gate.admission_paused and not gate.is_active:
-            # Uncontended: `begin_turn` cannot suspend, so the claim lands in
-            # this same event-loop turn — no task, no extra hop for a turn
-            # that races nothing. The gate's lock is never held across an
-            # await, so the two reads above are still true when it acquires.
+            # Uncontended: `begin_turn` cannot suspend, so this needs no task.
+            # The gate's lock is never held across an await, so the two reads
+            # above are still true when it acquires.
             self.output_episode = (
                 await self._output.begin_turn_episode(
                     self.output_episode,
@@ -338,7 +320,6 @@ class TurnLifecycle:
                 self.output_episode = taking.result()
         if not taking.done():
             self._refuse_output_episode_for_measurement()
-        # The episode is already stored; this only re-raises a real failure.
         taking.result()
 
     @staticmethod
@@ -352,33 +333,17 @@ class TurnLifecycle:
         raise InputAdmissionClosed("MEASURING")
 
     def _resolve_barge_in_for_turn(self) -> None:
-        """Decide whether in-session barge-in is active for the turn about
-        to open. `reset_input`, called earlier in `begin_inner`, owns the
-        per-turn speech-run reset.
+        """Decide whether in-session barge-in is active for the opening turn.
 
-        Reads the per-provider enable flag from the SSOT file (not the
-        start-time ``Config``) so a wizard / operator toggle takes effect
-        without a daemon restart — jasper-voice is restarted on a *provider*
-        switch but not on a barge-in toggle. The read is mtime-gated
-        (``read_barge_in_enabled``), so the steady-state per-turn cost is a
-        single ``os.stat``, not a full open+read+parse. DEFAULT OFF.
-
-        Self-interrupt-loop guard: when barge-in is requested but the
-        primary mic leg has no AEC reference (the ``direct_mic`` profile),
-        hard-disable it for the turn and WARN once per daemon, rather than
-        let un-cancelled TTS bleed self-trip the gate every turn.
-
-        Push-to-talk turns refuse it loudly for a related reason: the frames
-        ``_handle_playback_frame`` would score come from the accessory's mic,
-        while ``_barge_in_reference_available`` was computed from
-        ``cfg.mic_device`` — a different stream — so the self-interrupt guard
-        has not cleared the audio barge-in would run on."""
+        Without an AEC reference (the ``direct_mic`` profile) it is refused:
+        un-cancelled TTS bleed would self-trip the gate every turn. A
+        push-to-talk turn is refused too: its frames come from the accessory's
+        mic, while the reference check was made for ``cfg.mic_device``."""
         want = read_barge_in_enabled(self._output.cfg.voice_provider)
         if want and self.input.manual:
-            # Its own latch, not `_barge_in_no_ref_warned`: on a speaker with
-            # both a room mic and a remote, sharing one would let a
-            # push-to-talk turn swallow the different no-reference warning a
-            # later wake turn owes the operator.
+            # Its own latch: sharing `_barge_in_no_ref_warned` would let a
+            # push-to-talk turn swallow the other warning that a later wake
+            # turn owes the operator.
             if not self._barge_in_ptt_warned:
                 self._barge_in_ptt_warned = True
                 log_event(
@@ -421,8 +386,7 @@ class TurnLifecycle:
         turn = self.turn
         session_id = self.session_id
         episode = self.output_episode
-        # First, so `total_ms` is the failure moment rather than the failure
-        # plus the cleanup awaits below.
+        # First, so `total_ms` excludes the cleanup awaits below.
         phases: list[tuple[str, Callable[[], object]]] = [
             ("turn_timeline", lambda: self._timeline.emit("aborted")),
             ("peering_end", lambda: self._peering.session_ended("acquire_error")),
@@ -441,12 +405,9 @@ class TurnLifecycle:
             raise first_base_error
 
     def arm_background_end(self) -> None:
-        """End the turn when a response/playback background task completes.
-
-        The primary mic loop also checks ``bg_tasks`` on each session
-        frame, but a manual source stops producing frames after button
-        release, so teardown must be anchored to response completion
-        rather than to a later button press tickling the frame loop.
+        """End the turn when a background task completes. The primary mic loop
+        checks ``bg_tasks`` on each session frame too, but a manual source
+        produces no frames after button release.
         """
         self._bg_end_scheduled = False
         for task in self.bg_tasks:
@@ -459,8 +420,7 @@ class TurnLifecycle:
             return "playback_failed"
         if not done:
             return None
-        # `idle_watchdog` names its own ending when it chose one; both
-        # background tasks return None on the ordinary paths.
+        # A watchdog names its own ending when it chose one.
         chosen = [r for t in done if not t.cancelled() and isinstance(r := t.result(), str)]
         return chosen[0] if chosen else (self.playback_report.stop_reason or "ended")
 
@@ -485,14 +445,9 @@ class TurnLifecycle:
     def endpointer_label(self) -> str:
         """Which mechanism closes the current turn's user input.
 
-        One vocabulary, two readers: ``/state.voice.endpointer`` (live)
-        and the wake-events ``endpointer`` column (at turn end). Kept in
-        one place so a new endpointer can't be named two things.
-
-        ``push_to_talk`` is only observable on the ``/state`` side today.
-        The corpus row is created by ``begin_event`` on the wake path, and
-        a button turn never takes that path, so it has no row to label —
-        see ``corpus_endpointer_label``.
+        One vocabulary for ``/state.voice.endpointer`` and the wake-events
+        ``endpointer`` column. A button turn has no wake event, so
+        ``push_to_talk`` shows only in ``/state``.
         """
         if self.input.manual:
             return "push_to_talk"
@@ -500,14 +455,8 @@ class TurnLifecycle:
         return "continuous_audio" if continuous else "silero_aec"
 
     def corpus_endpointer_label(self, *, user_speech_seen: bool) -> str:
-        """The wake-events ``endpointer`` value for the finished turn.
-
-        Same vocabulary as ``endpointer_label`` plus ``no_speech_abort``,
-        which is a verdict about *listening* and so only meaningful when
-        something was listening for speech. Keyed on the resolved label so
-        that if button turns ever gain corpus rows, one cannot be recorded
-        as a no-speech abort it never performed.
-        """
+        """``endpointer_label`` plus ``no_speech_abort``, a verdict that only
+        means something when the daemon was listening for speech."""
         label = self.endpointer_label()
         if label in {"silero_aec", "continuous_audio"} and not user_speech_seen:
             return "no_speech_abort"
@@ -647,11 +596,8 @@ class TurnLifecycle:
             )
 
     async def _release_turn(self, turn: LiveTurn) -> None:
-        """Tear the provider turn down off the closure path, and time it.
-
-        The user's chirp, duck restore and return to wake listening run
-        while this is in flight; `_begin_turn` is what waits for it.
-        """
+        """Tear the provider turn down off the closure path, and time it. The
+        next turn's acquire is what waits for it."""
         started = time.monotonic()
         error = await capture_cleanup_error(turn.release)
         fields: dict[str, object] = {
@@ -670,13 +616,10 @@ class TurnLifecycle:
     async def _release_and_capture(
         self, turn: LiveTurn, *, session_id: int, mic_muted: bool,
     ) -> None:
-        """Release the turn, then persist what it transcribed.
-
-        Transcript deltas keep arriving through the provider's close
-        handshake, so a capture read before `release()` returns loses the
-        tail of the assistant's line. The turn's own session id and mute
-        state are passed in: `_reset` clears them, and the next turn
-        opens its session before it awaits this task.
+        """Transcript deltas keep arriving through the provider's close
+        handshake, so a capture read before `release()` returns loses the tail
+        of the assistant's line. The session id and mute state are passed in,
+        because `_reset` and the next turn change them meanwhile.
         """
         try:
             await self._release_turn(turn)
@@ -705,9 +648,8 @@ class TurnLifecycle:
     ) -> bool:
         drain_wait_sec: float | None = None
         if self.turn is not None and (last_chunk_at := self.turn.last_chunk_at()) > 0:
-            # From the last audio chunk, not the last activity of any kind:
-            # the anchor also moves on transcript deltas and turn_complete,
-            # which arrive after the audio and would shorten the tail.
+            # The last audio chunk, not the last activity: transcript deltas
+            # and turn_complete arrive after the audio and would shorten it.
             drain_wait_sec = max(0.0, time.monotonic() - last_chunk_at)
         turn = self.turn
         assert turn is not None
@@ -774,8 +716,7 @@ class TurnLifecycle:
                 turn_lost=lost_mid_reply,
             )
         elif self.input.manual and not self.input.manual_frames:
-            # The same typed failure a press the remote cannot carry ends in
-            # (issue #3346): a hold is a question the household asked.
+            # A hold is a question the household asked (issue #3346).
             play_no_answer_cue = self._log_no_answer(
                 "manual_mic.hold_failed",
                 end_reason=reason,
