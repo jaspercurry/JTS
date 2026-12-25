@@ -49,10 +49,9 @@ RuntimeDirectoryMode=0755
 # any time librespot has restarted since the last claim.
 CacheDirectory=librespot
 CacheDirectoryMode=0700
-# Volume curve: --volume-ctrl log + --volume-range 60 gives a
-# perceptually linear slider over 60 dB. go-librespot's hardcoded
-# cubic curve packed all useful loudness into the bottom third —
-# unusable on real speakers.
+# Volume curve: --volume-ctrl log is linear in dB, and --volume-range 50 is the
+# household curve's default floor of -50 dB (jasper/volume/volume_curve.py), so
+# one percent is one gain for Spotify and for the other sources.
 #
 # Format: S24_3 + tpdf dither = 24-bit packed output with triangular-
 # distribution dither, ~141 dB SNR, well below any DAC noise floor.
@@ -73,7 +72,7 @@ ExecStart=/usr/bin/librespot \
     --dither tpdf \
     --mixer softvol \
     --volume-ctrl log \
-    --volume-range 60 \
+    --volume-range 50 \
     --initial-volume 50 \
     --enable-volume-normalisation \
     --system-cache /var/cache/librespot \
