@@ -2,12 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared timing-locked null-walk specification primitive.
-
-Active-speaker driver alignment and bass-management sub-to-mains timing share
-the specification and frozen :class:`DspPredecessor` rollback identity without
-sharing either subsystem's DSP or web orchestration.
-"""
+"""A bounded relative-delay search (:class:`NullWalkSpec`), and a frozen JSON payload
+(:class:`DspPredecessor`)."""
 
 from __future__ import annotations
 
@@ -30,7 +26,7 @@ _SPEC_SCHEMA_VERSION = 2
 
 
 class NullWalkError(ValueError):
-    """The walk specification or evidence violates the timing contract."""
+    """The specification or payload violates the timing contract."""
 
 
 def _canonical_state(
@@ -38,9 +34,6 @@ def _canonical_state(
     *,
     field_name: str,
 ) -> tuple[str, str]:
-    """Freeze one JSON-domain DSP state and return JSON plus SHA-256; an
-    ambiguous shape (:func:`freeze_json`) is refused before any DSP mutation."""
-
     if not isinstance(state, Mapping) or not state:
         raise NullWalkError(f"{field_name} must be a non-empty mapping")
     canonical = canonical_json_bytes(freeze_json(state, field=field_name, error=NullWalkError))
@@ -49,14 +42,10 @@ def _canonical_state(
 
 @dataclass(frozen=True, init=False)
 class DspPredecessor:
-    """Frozen, host-owned identity and payload for the exact entry DSP state.
+    """One JSON payload, frozen, with a stable identity.
 
-    The shared walk does not interpret the payload. Active-speaker and bass
-    orchestration may carry a CamillaDSP path plus active-graph snapshot (or a
-    transaction object with equivalent authority), while ``fingerprint`` gives
-    the journal a stable, non-secret identity. The payload is canonicalized into
-    immutable JSON before any candidate mutation, and ``state`` returns a fresh
-    copy, so a mutable caller object cannot silently move the rollback target.
+    ``state`` returns a fresh copy, so a mutable caller object cannot silently
+    move what was frozen. An ambiguous shape (:func:`freeze_json`) is refused.
     """
 
     _state_json: str = field(repr=False)
@@ -72,8 +61,6 @@ class DspPredecessor:
 
     @property
     def state(self) -> dict[str, Any]:
-        """Return a fresh copy of the frozen host payload."""
-
         state = json.loads(self._state_json)
         assert isinstance(state, dict)  # guaranteed by _canonical_state
         return state
@@ -85,12 +72,11 @@ def geometry_seed_us(
     signed_transport_difference_us: Any = 0.0,
     sound_speed_m_s: Any = DEFAULT_SOUND_SPEED_M_S,
 ) -> float:
-    """Convert signed geometry plus known transport into an a-priori seed.
+    """An a-priori relative delay from signed geometry plus known transport.
 
-    Both signed differences are ``negative target minus positive target``.
-    A positive result therefore means the positive target needs that much DSP
-    delay; a negative result means the negative target needs its absolute
-    value. This estimate bounds the host-owned walk.
+    Both signed differences are ``negative target minus positive target``. A
+    positive result therefore means the positive target needs that much DSP
+    delay; a negative result means the negative target needs its absolute value.
     """
 
     path = _finite(signed_path_difference_m, field="signed_path_difference_m")
@@ -109,8 +95,6 @@ def _finite(value: Any, *, field: str) -> float:
 
 
 def _canonical_payload(payload: Mapping[str, Any]) -> bytes:
-    """Serialize one already-validated JSON payload for strict identity."""
-
     try:
         return canonical_json_bytes(dict(payload))
     except (TypeError, ValueError) as exc:
@@ -123,7 +107,8 @@ def _payload_fingerprint(payload: Mapping[str, Any]) -> str:
 
 @dataclass(frozen=True)
 class NullWalkSpec(FingerprintedRecord):
-    """A geometry-seeded, single-cycle-safe relative-delay search."""
+    """A geometry-seeded relative-delay search, held to half a crossover period
+    either side of the seed."""
 
     crossover_fc_hz: float
     geometry_seed_us: float
@@ -167,14 +152,10 @@ class NullWalkSpec(FingerprintedRecord):
 
     @property
     def candidate_count(self) -> int:
-        """Return the grid size without allocating the grid."""
-
         return 1 + 2 * self.steps_each_side
 
     @property
     def steps_each_side(self) -> int:
-        """Return the number of aligned fine-grid steps on either side."""
-
         return math.floor((self.half_period_us + self.step_us * 1e-9) / self.step_us)
 
     @property
@@ -190,8 +171,6 @@ class NullWalkSpec(FingerprintedRecord):
         return _payload_fingerprint(self._core())
 
     def fine_grid_coordinate(self, index: Any) -> float:
-        """Return one canonical aligned coordinate without allocating the grid."""
-
         if type(index) is not int:
             raise NullWalkError("fine-grid index must be an integer")
         if not self.fine_grid_index_min <= index <= self.fine_grid_index_max:

@@ -4,25 +4,16 @@
 
 """The household's remembered measurement microphone.
 
-This module owns exactly ONE durable JSON record —
-``/var/lib/jasper/correction/household_mic.json`` — recording the mic and
-calibration that most recently succeeded. :func:`save_household_mic` is its
-only writer, called from the two points a calibration is ESTABLISHED
-(``jts-tune setup mic fetch`` / ``upload``), and nowhere else: without it
-every session made the household re-select a mic model and re-supply the
-calibration (re-type a serial or re-upload a file) from scratch. A session
-that establishes a DIFFERENT mic is never blocked; the new success simply
-replaces the record (``correction.household_mic_replaced``).
+One durable JSON record, ``/var/lib/jasper/correction/household_mic.json``, holds the mic and
+calibration that most recently succeeded. :func:`save_household_mic` is its only writer.
 
-No secrets land in the record: ``serial_hash`` is the same one-way hash the
-calibration record itself carries, and ``serial_display`` is at most the
-raw serial's last 4 characters, purely for the UI. The full serial is never
-persisted here (or anywhere else in the calibration registry — see
-``jasper/audio_measurement/calibration.py``).
+No secrets land in the record: ``serial_hash`` is the same one-way hash the calibration record
+carries, and ``serial_display`` is at most the raw serial's last 4 characters. The full serial
+is never persisted here or in the calibration registry.
 
 A capture carries the record as a ``setup.calibration`` reference, which
-:func:`stored_setup_reference` mints and :func:`resolve_setup_calibration`
-turns back into a ``CalibrationRecord`` for the analysis.
+:func:`stored_setup_reference` mints and :func:`resolve_setup_calibration` turns back into a
+``CalibrationRecord`` for the analysis.
 """
 from __future__ import annotations
 
@@ -64,14 +55,8 @@ _REQUIRED_STRING_FIELDS = (
 
 @dataclass(frozen=True)
 class HouseholdMicRecord:
-    """The household's remembered measurement mic + calibration.
-
-    ``calibration_id``/``file_sha256`` point back at the persisted
-    calibration in ``jasper/audio_measurement/calibration.py``'s registry —
-    ``file_sha256`` is the same content hash as that module's
-    ``CalibrationRecord.file_sha256``, kept under the canonical name so the
-    field greps identically across both layers.
-    """
+    """``calibration_id``/``file_sha256`` point back at the calibration persisted in
+    ``jasper/audio_measurement/calibration.py``'s registry."""
 
     model_key: str
     label: str
@@ -100,9 +85,7 @@ class HouseholdMicRecord:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> HouseholdMicRecord:
-        """Strictly parse a persisted record. Raises ``ValueError`` on any
-        drift — callers that want fail-soft behavior use ``read_household_mic``,
-        which catches this and returns ``None``."""
+        """Raises ``ValueError`` on any drift."""
         if not isinstance(data, Mapping):
             raise ValueError("household mic record must be an object")
         if data.get("schema") != SCHEMA_VERSION:
@@ -135,13 +118,7 @@ class HouseholdMicRecord:
 
 
 def serial_display_from_raw(serial: str | None) -> str | None:
-    """A privacy-safe last-4-characters display form of a raw serial.
-
-    The raw serial is never persisted — the calibration record itself only
-    ever stores a one-way hash of it (``jasper.audio_measurement.calibration
-    .serial_hash``); this is the matching posture for the household record's
-    UI label.
-    """
+    """A last-4-characters display form; the raw serial is never persisted."""
     if not serial:
         return None
     stripped = re.sub(r"\s+", "", serial.strip())
@@ -155,13 +132,8 @@ def household_mic_from_calibration(
     *,
     serial: str | None = None,
 ) -> HouseholdMicRecord:
-    """Build a ``HouseholdMicRecord`` from a just-established
-    ``CalibrationRecord`` (``jasper.audio_measurement.calibration``).
-
-    ``serial`` is the RAW serial that produced a vendor lookup, when
-    available (never available for an upload) — used only to derive
-    ``serial_display``; it is not itself stored.
-    """
+    """``serial`` is the RAW serial of a vendor lookup, or ``None`` for an upload; it is not
+    itself stored."""
     return HouseholdMicRecord(
         model_key=str(record.model),
         label=str(record.label),
@@ -178,14 +150,8 @@ def household_mic_from_calibration(
 def read_household_mic(
     *, path: Path = DEFAULT_HOUSEHOLD_MIC_PATH,
 ) -> HouseholdMicRecord | None:
-    """Read the durable household mic record.
-
-    Fail-soft: a missing file returns ``None`` silently (the normal state
-    for a fresh install or a household that has never measured). A PRESENT
-    but malformed file also returns ``None`` — never raises — but logs one
-    WARN event so an operator can notice a corrupted state file; the wizard
-    degrades to "no remembered mic" rather than crashing.
-    """
+    """Fail-soft: a missing file is ``None``, silently (the normal state before a first
+    measurement); a malformed or unreadable one is ``None`` with one WARN event."""
     try:
         raw = path.read_text()
     except FileNotFoundError:
@@ -216,15 +182,7 @@ def read_household_mic(
 def write_household_mic(
     record: HouseholdMicRecord, *, path: Path = DEFAULT_HOUSEHOLD_MIC_PATH,
 ) -> None:
-    """Persist the household mic record.
-
-    Atomic tempfile+rename (``jasper.platform.atomic_io.atomic_write_text``), mode
-    0644 — the record carries no secrets (a hash plus an optional last-4
-    serial display), so it is world-readable like the rest of
-    ``/var/lib/jasper``. Raises ``OSError`` on failure; callers that want
-    fail-soft behavior (a save must never block the calibration that
-    triggered it) wrap this themselves.
-    """
+    """World-readable: the record carries no secrets. Raises ``OSError`` on failure."""
     atomic_write_text(
         path,
         json.dumps(record.to_dict(), indent=2, sort_keys=True) + "\n",
@@ -241,20 +199,13 @@ def household_mic_path() -> Path:
 
 
 def save_household_mic(record: Any, *, serial: str | None = None) -> None:
-    """Persist a just-established calibration as the household's default
-    measurement mic.
+    """Persist a just-established calibration as the household's default measurement mic.
 
-    Called from the two points a calibration is NEWLY established —
-    ``jts-tune setup mic fetch`` and ``upload``. A caller that merely
-    LOADS an already-established ``calibration_id`` without the household
-    saying so does not call this, and neither does a capture resolving the
-    reference minted from this record: the household record only moves on a
-    new success.
+    Called only where a calibration is NEWLY established (``jts-tune setup mic fetch`` and
+    ``upload``), never by a caller that merely loads one. A different mic than the remembered
+    one replaces the record.
 
-    Fail-soft: a write failure must never block the calibration that
-    triggered it. A different mic than the currently-remembered one is
-    never refused — the new success simply replaces the record: logged as
-    ``correction.household_mic_replaced`` rather than blocked.
+    Fail-soft: a write failure must never block the calibration that triggered it.
     """
     path = household_mic_path()
     try:
@@ -271,11 +222,9 @@ def save_household_mic(record: Any, *, serial: str | None = None) -> None:
             reason=type(exc).__name__,
         )
         return
-    # A replace is any change of mic IDENTITY: the model, or — within the
-    # same model — a different physical unit (serial_hash). The hashes
-    # themselves stay out of the log line (they are stable per-unit
-    # identifiers; the event only needs to say WHAT kind of change
-    # happened), so `changed=` is the minimal discriminator.
+    # A replace is any change of mic IDENTITY: the model, or a different physical unit
+    # (serial_hash) of the same model. The hashes stay out of the log line: they are stable
+    # per-unit identifiers.
     changed: list[str] = []
     if previous is not None:
         if previous.model_key != new_record.model_key:
@@ -304,32 +253,19 @@ def resolve_household_mic_calibration(
     root: Path | None = None,
 ) -> Any | None:
     """Resolve the household record's ``calibration_id`` back to the stored
-    ``CalibrationRecord``.
-
-    Tries the direct ID lookup first (works for both vendor- and
-    content-derived upload IDs); falls back to a content-hash scan
-    (``find_stored_calibration_by_content_hash`` — additive, upload-safe,
-    see that function's docstring) if the ID lookup misses, e.g. a future
-    ID-scheme change. Fail-soft: returns ``None`` rather than raising when
-    neither resolves, so a stale/rotated calibration on disk leaves a take
-    uncalibrated instead of stopping it.
+    ``CalibrationRecord``: by ID, then by content hash. ``None`` when neither resolves, so a
+    stale calibration leaves a take uncalibrated instead of stopping it.
     """
     calibration_root = root if root is not None else DEFAULT_CALIBRATION_DIR
     try:
         return load_calibration_record(record.calibration_id, root=calibration_root)
     except FileNotFoundError:
-        # Nothing filed under that ID: the ordinary miss the content-hash
-        # lookup below answers.
         pass
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        # OSError/ValueError: a metadata file that EXISTS and cannot be used —
-        # unreadable (a root-written 0600 file under a group-readable root) or
-        # malformed. KeyError/TypeError: a corrupt file missing/mistyping a
-        # required field (CalibrationRecord.from_dict indexes required keys
-        # directly). Any of these means "can't use this ID" — fall through to
-        # the content-hash lookup rather than raising into a caller that
-        # documented this function as fail-soft, and journal one line, because
-        # the alternative is measuring uncalibrated with no trace.
+        # A metadata file that EXISTS and cannot be used: unreadable (a root-written 0600 file
+        # under a group-readable root), malformed, or missing/mistyping a required field. Fall
+        # through to the content-hash lookup, and journal one line: the alternative is
+        # measuring uncalibrated with no trace.
         log_event(
             logger,
             "correction.calibration_unresolvable",
@@ -343,11 +279,7 @@ def resolve_household_mic_calibration(
 
 
 def resolved_household_mic() -> tuple[HouseholdMicRecord, Any] | None:
-    """Read + resolve the household mic record in one fail-soft step.
-
-    ``(HouseholdMicRecord, CalibrationRecord)`` when a household default
-    exists AND its calibration is still resolvable on disk, else ``None``.
-    """
+    """The household default and its calibration, or ``None`` unless both resolve."""
     household = read_household_mic(path=household_mic_path())
     if household is None:
         return None
@@ -370,7 +302,7 @@ def household_sensitivity() -> MicSensitivity | None:
 
 
 def resolved_household_sensitivity(device: WiredMicDevice) -> MicSensitivity | None:
-    """Resolve household sensitivity, rejecting known mic model mismatches."""
+    """``None`` when the household calibration is known to be for a different mic model."""
     found = resolved_household_mic()
     if found is None or _wrong_mic(found[1], {"label": device.model_label}) is not None:
         return None
@@ -378,29 +310,20 @@ def resolved_household_sensitivity(device: WiredMicDevice) -> MicSensitivity | N
 
 
 def _label_token(value: str) -> str:
-    """Lowercase, punctuation-stripped comparison key for a device label.
-
-    Shared normalization so ``"UMIK-2 (2752:002b)"`` and an alias of
-    ``"umik-2"`` compare equal regardless of casing, hyphenation, or the
-    parenthetical USB descriptor suffix the OS appends.
-    """
+    """Comparison key: ``"UMIK-2 (2752:002b)"`` and an alias ``"umik-2"`` match regardless of
+    casing, hyphenation, or the USB descriptor suffix the OS appends."""
     return re.sub(r"[^a-z0-9]", "", value.lower())
 
 
 def _wrong_mic(record: Any, device: Mapping[str, Any] | None) -> str | None:
-    """Whether ``record``'s calibration is for a DIFFERENT mic than ``device``.
+    """Why ``record``'s calibration is for a DIFFERENT mic than ``device``, or ``None``.
 
-    Calibration is frequency-magnitude, so applying the wrong mic's curve
-    corrupts a same-frequency measurement (concretely: a Dayton iMM-6C
-    capture once silently carried a remembered UMIK-2 calibration).
+    A wrong mic's curve corrupts the measurement (a Dayton iMM-6C capture once silently
+    carried a remembered UMIK-2 calibration).
 
-    Conservative and anchored, never a fuzzy label guess: it reuses the SAME
-    curated ``SUPPORTED_MODELS``/``model_label_aliases`` registry the wizard's
-    own label-based auto-inference uses. It trips only when the device's
-    reported label positively matches a DIFFERENT registered model's aliases
-    than the record's own. An unrecognized model on either side, or a label
-    that matches nothing (or matches its OWN model), is not a mismatch —
-    there is nothing concrete to contradict the remembered pairing with.
+    Conservative, never a fuzzy guess: it trips only when the device's label matches a
+    DIFFERENT registered model's aliases than the record's own. An unrecognized model on
+    either side, or a label that matches nothing, is not a mismatch.
     """
     model_key = str(getattr(record, "model", "") or "")
     if model_key not in SUPPORTED_MODELS:
@@ -412,7 +335,7 @@ def _wrong_mic(record: Any, device: Mapping[str, Any] | None) -> str | None:
         return None
     token = _label_token(label)
     if any(_label_token(alias) in token for alias in model_label_aliases(model_key)):
-        return None  # matches its own model — fine
+            return None
     for other_key, spec in SUPPORTED_MODELS.items():
         if other_key == model_key:
             continue
@@ -438,12 +361,9 @@ def _wrong_mic(record: Any, device: Mapping[str, Any] | None) -> str | None:
 
 
 def stored_setup_reference() -> Mapping[str, Any] | None:
-    """The calibration reference a capture carries in its ``setup``.
-
-    ``None`` when the household has no microphone whose calibration resolves:
-    the take is then analyzed as uncalibrated. The identity comes from the
-    household record, never from the USB serial: a real UMIK-2 reports the
-    generic "00000".
+    """The calibration reference a capture carries in its ``setup``, or ``None`` when no
+    household calibration resolves. The identity comes from the household record, never from
+    the USB serial: a real UMIK-2 reports the generic "00000".
     """
     found = resolved_household_mic()
     if found is None:
@@ -465,17 +385,14 @@ def resolve_setup_calibration(
 ) -> Any | None:
     """Materialize a capture's ``setup.calibration`` reference as a record.
 
-    No reference, or one declaring no calibration, answers ``None`` — the
-    analysis then runs annotated-uncalibrated rather than blocked.
+    ``None`` when there is no reference, or one declaring no calibration.
 
-    ``device`` is the capture's REALIZED input device. A reference is a
-    passive carry-over the household never re-selects a mic for, so it is the
-    one place a different physical mic can ride a stale pairing: a detected
-    mismatch is journalled and answered ``None``, so no caller applies it.
+    ``device`` is the capture's REALIZED input device. The household never re-selects a mic
+    for a reference, so a different physical mic can ride a stale pairing: a detected mismatch
+    is journalled and answered ``None``.
 
-    A reference naming a calibration that is no longer on disk raises
-    ``ValueError`` — it is a stale claim about this household's own record,
-    not a household that chose nothing.
+    A reference naming a calibration that is no longer on disk raises ``ValueError``: a stale
+    claim, not a household that chose nothing.
     """
     calibration = setup.get("calibration") if isinstance(setup, Mapping) else None
     if not isinstance(calibration, Mapping):
@@ -488,9 +405,8 @@ def resolve_setup_calibration(
     calibration_id = str(calibration.get("calibration_id") or "").strip()
     if not calibration_id:
         raise ValueError("calibration_id is required for a stored calibration")
-    # The reference echoes only calibration_id + model. Thread the household's
-    # own file_sha256 through when the id still matches the current record, so
-    # resolution gets the same content-hash fallback a full record carries.
+    # The household's own file_sha256, when the id still matches the current record, gives
+    # resolution its content-hash fallback.
     previous = read_household_mic(path=path)
     if previous is not None and previous.calibration_id != calibration_id:
         previous = None

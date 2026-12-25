@@ -6,17 +6,15 @@
 
 A domestic room contaminates a far-field capture with a floor/wall/ceiling reflection a few
 milliseconds after the direct sound, so any quantity derived from the deconvolved impulse
-response is trustworthy only above ``f_valid ~= 1 / window_seconds`` — see
+response is trustworthy only above ``f_valid ~= 1 / window_seconds``; see
 docs/active-crossover-information-design.md "Measurement validity: gating and the low-frequency
 floor".
 
-Pipeline stage: **derive**. No I/O, no state. The gate window ends at :func:`search_bound_ms`
-after the direct peak: the declared room's first bounce at the capture's distance, or
-:data:`SEARCH_T_MAX_MS` with no room declared. JTS never searches the impulse for the
-reflection; the declared geometry is the bound.
+JTS never searches the impulse for the reflection; the declared geometry is the bound
+(:func:`search_bound_ms`).
 
-``scipy`` is imported lazily inside :func:`analytic_signal`, so the socket-activated
-``/sound/`` wizard stays light until a measurement runs.
+``scipy`` and ``numpy`` are imported lazily, so the socket-activated ``/sound/`` wizard stays
+light until a measurement runs.
 """
 
 from __future__ import annotations
@@ -42,20 +40,16 @@ TAPER_FRACTION = 0.25
 # deep (P1).
 PHASE_GATE_LEAD_MS = 1.0
 
-# Stricter floor DISCLOSED beside the nominal 1/T one (~2.5/T is where a gated magnitude is
-# actually trustworthy; on jts3 the 1-4 kHz crossover-band magnitude MOVED 2.1 dB across
-# 3/5/7/10 ms gates below this floor, holding to <=0.006 dB above it,
-# captures/gating-experiments-20260731 §4).
-#
-# SIZES NO WINDOW, and no refusal rule reads it.
+# Stricter floor DISCLOSED beside the nominal 1/T one: ~2.5/T is where a gated magnitude is
+# actually trustworthy (on jts3 the 1-4 kHz crossover-band magnitude MOVED 2.1 dB across
+# 3/5/7/10 ms gates below this floor, holding to <=0.006 dB above it). SIZES NO WINDOW.
 TRUSTED_FLOOR_MULTIPLIER = 2.5
 
 
 FLOOR_SEARCH_BOUND = "search_span_bound"
 #: Where a declared geometry's entanglement floor (:func:`f_entanglement_floor_hz`) came from.
 ENTANGLEMENT_SOURCE_DECLARED = "declared_geometry"
-#: Where a gate's search bound came from: the declared room's first bounce at the
-#: capture's distance, or :data:`SEARCH_T_MAX_MS` with no room declared.
+#: Where a gate's search bound came from.
 SEARCH_BOUND_DECLARED = ENTANGLEMENT_SOURCE_DECLARED
 SEARCH_BOUND_DEFAULT = "search_default"
 NEAR_FIELD_EXEMPT = "near_field"
@@ -70,8 +64,7 @@ def f_valid_floor_hz(window_s: float) -> float:
 
 
 def f_trusted_floor_hz(window_s: float) -> float:
-    """``f_trusted ~= 2.5 / window_s``, disclosed beside :func:`f_valid_floor_hz`. Nothing in
-    the gate or refusal rules reads this (see :data:`TRUSTED_FLOOR_MULTIPLIER`)."""
+    """``f_trusted ~= 2.5 / window_s``; see :data:`TRUSTED_FLOOR_MULTIPLIER`."""
     return TRUSTED_FLOOR_MULTIPLIER * f_valid_floor_hz(window_s)
 
 
@@ -93,9 +86,7 @@ def intersect_bands(a: tuple[float, float], b: tuple[float, float]) -> tuple[flo
 
 
 def analytic_signal(x: np.ndarray) -> np.ndarray:
-    """scipy's Hilbert transform. The module's only ``scipy`` import site, kept out of module
-    scope for the socket-activated wizard. :func:`analytic_envelope` is this function's
-    magnitude; a caller that also needs the PHASE uses this one."""
+    """scipy's Hilbert transform; :func:`analytic_envelope` is its magnitude."""
     import numpy as np  # lazy: import cost
     from scipy.signal import hilbert
 
@@ -103,14 +94,13 @@ def analytic_signal(x: np.ndarray) -> np.ndarray:
 
 
 def analytic_envelope(x: np.ndarray) -> np.ndarray:
-    """Analytic-signal magnitude envelope (the ETC magnitude) of ``x``."""
+    """The ETC magnitude of ``x``."""
     import numpy as np  # lazy: import cost
 
     return np.abs(analytic_signal(x))
 
 
 def _idx_to_ms(idx: int, sample_rate: float) -> float:
-    """Sample index to milliseconds; guards the divide for a degenerate rate."""
     if sample_rate <= 0 or not math.isfinite(sample_rate):
         return 0.0
     return 1000.0 * idx / sample_rate
@@ -129,9 +119,8 @@ def _fragment(
     bound_ms: float | None = None,
     bound_source: str | None = None,
 ) -> dict[str, Any]:
-    """THE single writer of a gating block's shape (everything but ``applied``/
-    ``exempt_reason``, which the caller supplies). ``direct_peak_ms`` is from the analysed IR's
-    start; ``search_bound_ms`` is from the direct peak."""
+    """``direct_peak_ms`` is from the analysed IR's start; ``search_bound_ms`` is from the
+    direct peak."""
     return {
         "direct_peak_ms": direct_peak_ms,
         "window_ms": window_ms,
@@ -152,14 +141,13 @@ def build_gate_window(
     taper_fraction: float = TAPER_FRACTION,
     lead: int | None = None,
 ) -> np.ndarray:
-    """Unity from the head through ``peak_idx``, a flat plateau, then a half-Hann tail
-    ``0.5 * (1 + cos(pi t))`` over the last ``taper_fraction`` of ``span`` samples, zero past
-    ``peak_idx + span``. The single owner of that shape.
+    """Unity from the head through ``peak_idx``, a flat plateau, then a half-Hann tail over the
+    last ``taper_fraction`` of ``span`` samples, zero past ``peak_idx + span``.
 
-    ``lead=None`` is the shipped path: rectangular to index 0. An integer starts the window
-    ``lead`` samples before the peak with a raised-cosine fade, for a FORCED span (an unbounded
-    head would make the fade edge itself a spectral feature). Raises ``ValueError`` when the
-    window would not fit inside ``n`` rather than silently truncating.
+    ``lead=None`` is rectangular to index 0. An integer starts the window ``lead`` samples
+    before the peak with a raised-cosine fade, for a FORCED span (an unbounded head would make
+    the fade edge itself a spectral feature). Raises ``ValueError`` rather than silently
+    truncating a window that does not fit inside ``n``.
     """
     import numpy as np  # lazy: import cost
 
@@ -184,7 +172,6 @@ def build_gate_window(
     idx = np.arange(flat_end, end + 1)
     t = (idx - flat_end) / tail_len
     win[flat_end : end + 1] = 0.5 * (1.0 + np.cos(np.pi * t))
-    # win[end + 1:] stays 0 from initialization.
     return win
 
 
@@ -230,15 +217,13 @@ def gate_impulse_response(
     taper_fraction: float = TAPER_FRACTION,
     declared_first_bounce_s: float | None = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
-    """Returns ``(gated_ir, fragment)``. ``gated_ir`` is the SAME length as ``ir``: 1.0 through
-    the direct peak, a flat plateau, a half-Hann taper into :func:`search_bound_ms` of
-    ``declared_first_bounce_s`` (or the IR's end, if sooner), then 0. ``fragment`` is the block
-    MINUS ``applied``/``exempt_reason`` (caller derives: ``applied = fragment["floor_source"] is
-    not None``).
+    """Returns ``(gated_ir, fragment)``. ``gated_ir`` is the SAME length as ``ir``, under
+    :func:`build_gate_window` out to :func:`search_bound_ms` (or the IR's end, if sooner).
+    ``fragment`` is the block MINUS ``applied``/``exempt_reason`` (caller derives:
+    ``applied = fragment["floor_source"] is not None``).
 
-    ``direct_peak_idx`` defaults to ``argmax(|ir|)``. A silent/NaN IR, a degenerate rate, or no
-    span after the peak is returned unchanged, with every fragment field except
-    ``direct_peak_ms`` ``None``.
+    A silent/NaN IR, a degenerate rate, or no span after the peak is returned unchanged, with
+    ``floor_source`` ``None``.
     """
     import numpy as np  # lazy: import cost
 

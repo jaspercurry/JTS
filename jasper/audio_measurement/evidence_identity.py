@@ -2,13 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Strict pure identities for measurement artifacts and DSP graphs.
-
-Feature bundles retain ownership of paths, manifests, envelopes, and verdicts.
-These small immutable values only bind exact feature-owned artifacts at a
-shared measurement boundary; they perform no file I/O and do not reinterpret
-feature evidence.
-"""
+"""Strict pure identities for measurement artifacts and DSP graphs. Feature
+bundles keep their paths, manifests, envelopes and verdicts."""
 
 from __future__ import annotations
 
@@ -38,8 +33,6 @@ def _text(value: Any, *, field_name: str) -> str:
 
 
 def json_fingerprint(value: Mapping[str, Any], *, field_name: str = "payload") -> str:
-    """Canonicalize one exact JSON object and return its SHA-256."""
-
     if not isinstance(value, Mapping) or not value:
         raise EvidenceIdentityError(f"{field_name} must be a non-empty mapping")
     return json_fields.json_fingerprint(
@@ -102,10 +95,7 @@ class ArtifactIdentity(FingerprintedRecord):
 class NormalizedActiveRawIdentity(FingerprintedRecord):
     """Typed/versioned identity for one normalized CamillaDSP ``active_raw``.
 
-    The owning host performs normalization and supplies the resulting JSON
-    graph.  This class freezes that graph with :class:`DspPredecessor`'s exact
-    JSON rules and binds its content to one closed normalization domain,
-    algorithm, and version.  It performs no CamillaDSP I/O or normalization.
+    The caller performs the normalization.
     """
 
     normalization_domain: str

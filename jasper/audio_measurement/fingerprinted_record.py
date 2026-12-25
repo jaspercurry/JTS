@@ -13,8 +13,8 @@ from typing import Any
 class FingerprintedRecord(abc.ABC):
     """A frozen dataclass's `to_dict`: `_core()` plus its `fingerprint`.
 
-    Readers of persisted records depend on that exact key set -- changing
-    it breaks every already-written record.
+    Readers of persisted records depend on that exact key set: changing it
+    breaks every already-written record.
     """
 
     __slots__ = ()

@@ -6,9 +6,8 @@
 
 Synchronized rather than vanilla Farina ESS: harmonic-distortion impulses fall
 at integer-fraction offsets of the linear IR, so deconvolution can discard them
-(JAES 61(7), Novak, Lotton, Simon). Generated at the playback rate (48 kHz, to
-match CamillaDSP). The sweep only, no inverse filter: :mod:`.deconv` inverts at
-IR-extract time.
+(JAES 61(7), Novak, Lotton, Simon). The sweep only, no inverse filter:
+:mod:`.deconv` inverts at IR-extract time.
 """
 from __future__ import annotations
 
@@ -28,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class SweepMeta:
-    """What deconvolution needs to recover the IR, persisted beside the sweep WAV."""
+    """What deconvolution needs to recover the IR."""
     f1: float
     f2: float
     L: float
@@ -54,13 +53,9 @@ def synchronized_swept_sine(
     sample_rate: int = 48000,
     amplitude_dbfs: float = AUTOMATIC_MEASUREMENT_STIMULUS_PEAK_DBFS,
 ) -> tuple[np.ndarray, SweepMeta]:
-    """Generate a synchronized exponential swept-sine.
-
-    ``f2`` must be < ``sample_rate`` / 2; pin ``sample_rate`` to 48 kHz to match
-    CamillaDSP. ``duration_approx_s`` is rounded so the sweep holds an integer
-    number of cycles at ``f1`` (Novak's synchronization condition). Returns
-    float32 in [-amp, amp], amp = 10**(amplitude_dbfs/20), plus the metadata
-    deconvolution needs.
+    """Pin ``sample_rate`` to 48 kHz to match CamillaDSP. ``duration_approx_s`` is
+    rounded so the sweep holds an integer number of cycles at ``f1`` (Novak's
+    synchronization condition).
     """
     import numpy as np  # lazy: import cost
 
@@ -96,12 +91,8 @@ def synchronized_sweep_metadata(
     sample_rate: int = 48000,
     amplitude_dbfs: float = AUTOMATIC_MEASUREMENT_STIMULUS_PEAK_DBFS,
 ) -> SweepMeta:
-    """Return exact synchronized-sweep metadata without allocating PCM.
-
-    Excitation admission must bind the realized, phase-rounded duration before a
-    signal may be generated.
-    """
-
+    """The realized, phase-rounded sweep without its PCM: excitation admission
+    must bind that duration before a signal may be generated."""
     peak_dbfs = finite_float(amplitude_dbfs)
     if peak_dbfs is None or peak_dbfs > 0.0:
         raise ValueError("amplitude_dbfs must be a finite non-positive number")
@@ -116,9 +107,7 @@ def synchronized_sweep_metadata(
             f"increase sample_rate or lower f2"
         )
 
-    # Novak's synchronization condition: choose L (rate constant) so the cycle
-    # count at f1 (T*f1, with T = L*ln(f2/f1)) is an integer, which makes the
-    # harmonic-impulse offsets predictable.
+    # The integer cycle count at f1 makes the harmonic-impulse offsets predictable.
     L_initial = duration_approx_s / math.log(f2 / f1)
     n_cycles_at_f1 = round(L_initial * f1)
     if n_cycles_at_f1 < 1:

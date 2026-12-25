@@ -64,7 +64,6 @@ class EvidenceUnavailable(Exception):
 
 
 def evidence_code(exc: Exception) -> str:
-    """The code an evidence error carries, else :data:`REASON_UNREADABLE`."""
     return str(getattr(exc, "code", REASON_UNREADABLE))
 
 

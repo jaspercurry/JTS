@@ -4,16 +4,13 @@
 
 """Neutral artifact-manifest primitives for acoustic evidence bundles.
 
-Owns only the byte-level manifest contract active-speaker commissioning and
-the tooling on top of it share; feature packages own their bundle schema,
-directory, retention, validation, and authority rules. A bundle is forensic
-evidence: reading it never grants playback or apply authority.
+Feature packages own their bundle schema, directory, retention, validation,
+and authority rules. A bundle is forensic evidence: reading it never grants
+playback or apply authority.
 
-It also owns the one artifact-``kind`` vocabulary. WRITING: a kind carries its
-owner -- ``jts_<owner>_<name>`` -- and :func:`validate_artifact_kind` refuses
-one that does not. READING: an unknown kind is data, not an error -- count it,
-show it, pass it through; only a reader that has already found the kind it
-needs may act on it.
+An artifact ``kind`` carries its owner, ``jts_<owner>_<name>``, when WRITTEN
+(:func:`validate_artifact_kind`). When READ, an unknown kind is data, not an
+error: count it, show it, pass it through.
 """
 
 from __future__ import annotations
@@ -43,12 +40,8 @@ class BundleError(RuntimeError):
 
 
 def is_namespaced_kind(kind: str) -> bool:
-    """Whether ``kind`` carries an owner, as ``jts_<owner>_<name>``.
-
-    Three underscore-separated parts is the floor, so ``jts_room`` -- a prefix
-    with no artifact name -- does not pass. The parts are not decomposed: this
-    asks whether a kind names its owner, not which owner it names.
-    """
+    """Three underscore-separated parts is the floor, so ``jts_room``, a prefix
+    with no artifact name, does not pass."""
 
     if not kind.startswith(KIND_NAMESPACE_PREFIX):
         return False
@@ -57,12 +50,8 @@ def is_namespaced_kind(kind: str) -> bool:
 
 
 def validate_artifact_kind(kind: str) -> str:
-    """Return ``kind`` if it may be written, else raise :class:`BundleError`.
-
-    A programming-error guard on an internal API: every kind in the tree is a
-    source literal, so a violation surfaces the first time the writing path is
-    exercised, never from anything a household does.
-    """
+    """Every kind in the tree is a source literal, so a violation is a programming
+    error that surfaces the first time the writing path is exercised."""
 
     if not isinstance(kind, str) or not kind:
         raise BundleError("artifact kind must be a non-empty string")
@@ -110,11 +99,7 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 
 def relative_artifact_path(bundle_dir: Path, artifact_path: Path | str) -> str:
-    """Return one canonical bundle-relative artifact path.
-
-    Feature readers get the same traversal and manifest-self-reference checks as
-    the neutral writers.
-    """
+    """The canonical bundle-relative path; refuses traversal and the manifest itself."""
 
     bundle_root = bundle_dir.resolve()
     path = Path(artifact_path)
@@ -167,14 +152,11 @@ def _read_manifest_artifacts(bundle_dir: Path) -> list[dict[str, Any]]:
 
 
 def read_artifact_manifest(bundle_dir: Path) -> dict[str, Any]:
-    """Read ``artifact_manifest.json`` for callers needing raw details."""
-
     return _read_json(_manifest_path(bundle_dir))
 
 
 def _bundle_schema_version(bundle_dir: Path, info: dict[str, Any] | None = None) -> int:
-    """The feature-owned bundle schema ``info.json`` states (``info`` when it
-    is the payload about to be written there)."""
+    """``info`` when it is the ``info.json`` payload about to be written."""
 
     if info is None:
         info = _read_json(bundle_dir / "info.json")
@@ -192,13 +174,9 @@ def record_artifact(
     dependencies: Iterable[str] = (),
     schema_version: int | None = None,
 ) -> dict[str, Any]:
-    """Record one artifact in the owning feature's manifest.
-
-    Entries are upserted by normalized relative path; per-file writes are
-    atomic, and callers must still serialize writes to one bundle. The manifest
-    is an integrity surface, not a source of runtime authority. The feature
-    schema comes from the bundle's ``info.json``, and ``kind`` must be
-    namespaced.
+    """Record one artifact in the owning feature's manifest, upserted by
+    normalized relative path. Per-file writes are atomic, but callers must still
+    serialize writes to one bundle.
     """
 
     validate_artifact_kind(kind)
@@ -271,11 +249,8 @@ def write_json_artifact(
     schema_version: int | None = None,
     file_mode: int | None = None,
 ) -> None:
-    """Atomically write JSON and update its manifest entry.
-
-    ``kind`` and the bundle schema are validated before the payload is
-    written, so a refused write leaves no unrecorded file behind.
-    """
+    """``kind`` and the bundle schema are validated before the payload is written,
+    so a refused write leaves no unrecorded file behind."""
 
     validate_artifact_kind(kind)
     rel_path = relative_artifact_path(bundle_dir, relative_path)

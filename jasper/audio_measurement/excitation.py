@@ -2,16 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Digital excitation contract shared by automatic acoustic measurements.
+"""The digital excitation contract the measurement programs share: the source peak
+a sweep has unless its program states a gain, the silences a program keeps and
+the sweeps a take plays.
 
-The automatic level tone and the ESS it calibrates must have the same source
-peak.  Keeping that value here prevents a quiet/loud handoff between the level
-stage and the measurement stage.  Per-driver attenuation is a separate,
-explicit graph gain recorded in the active-speaker excitation ledger.
-
-The silences an excitation keeps, and the sweeps a take plays, live here too,
-with no numpy, so the measurement registry checks a plan's stimulus against
-them on the web's import path.
+No numpy, so the measurement registry checks a plan's stimulus against these on
+the web's import path.
 """
 
 AUTOMATIC_MEASUREMENT_STIMULUS_PEAK_DBFS = -12.0

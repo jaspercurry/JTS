@@ -2,9 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Frequency-response smoothing for the magnitude response display + filter
-design. Power-mean (RMS-of-amplitude) smoothing, not dB-mean, which over-emphasizes deep nulls
-(Toole, *Sound Reproduction* 3rd ed. Ch. 4; Welti; REW and Acourate default to it too).
+"""Magnitude-response reductions. Smoothing is power-mean (RMS-of-amplitude), not dB-mean,
+which over-emphasizes deep nulls (Toole, *Sound Reproduction* 3rd ed. Ch. 4; Welti; REW and
+Acourate default to it too).
 """
 from __future__ import annotations
 
@@ -16,9 +16,7 @@ import numpy as np
 
 from jasper.audio_measurement.band_ladders import THIRD_OCTAVE_BASS_BANDS_HZ as THIRD_OCTAVE_BASS_BANDS_HZ
 
-#: The canonical shoulders, as multiples of Fc (one octave either side). THE
-#: one statement of the span: consumers multiply Fc by these rather than
-#: restating them, so moving the canon is this line.
+#: The canonical shoulders, as multiples of Fc (one octave either side).
 CANONICAL_SHOULDER_RATIOS: tuple[float, float] = (0.5, 2.0)
 
 #: Samples a shoulder read needs strictly either side of Fc. Two, because
@@ -92,9 +90,7 @@ class ShoulderSpan:
 def shoulder_span(
     freqs, *, crossover_fc_hz: float, overlap_hz: tuple[float, float]
 ) -> ShoulderSpan:
-    """``overlap_hz`` is the band both branches carry evidence over. One owner, beside the
-    subtraction that consumes it, so a proposal and an acoustic confirm agree."""
-
+    """``overlap_hz`` is the band both branches carry evidence over."""
     lower_ratio, upper_ratio = CANONICAL_SHOULDER_RATIOS
     grid = np.asarray(freqs, dtype=float)
     return ShoulderSpan(
@@ -119,13 +115,8 @@ def crossover_null_depth_db(
     """THE definition of null depth in this repo: the mean of the two shoulders minus the level
     at Fc, read off an already calibrated, already gated magnitude curve. Positive is a notch.
 
-    Shoulders default to :data:`CANONICAL_SHOULDER_RATIOS` times Fc; a caller may narrow them
-    with ``shoulders_hz`` (from :func:`shoulder_span`) rather than letting :func:`numpy.interp`
-    clamp silently at the grid edge.
-
-    Homed here, not beside its acoustic caller, because its consumer
-    (``crossover_v2.delay_landscape``) lives ABOVE this package and
-    ``jasper.audio_measurement`` may not import it (the boundary SSOT guard).
+    A caller may narrow the shoulders with ``shoulders_hz`` (from :func:`shoulder_span`)
+    rather than letting :func:`numpy.interp` clamp silently at the grid edge.
     """
     lower_hz, upper_hz = (
         (
@@ -164,7 +155,6 @@ def smooth_fractional_octave(
         raise ValueError(
             f"length mismatch: freqs={len(freqs)} magnitude={len(magnitude_db)}"
         )
-    # dB -> linear power for averaging; dB-mean would over-emphasize deep nulls.
     power = 10.0 ** (magnitude_db / 10.0)
 
     smoothed = np.empty_like(power)
@@ -176,7 +166,6 @@ def smooth_fractional_octave(
     if finite and np.any(positive):
         lo_idx, hi_idx = fractional_octave_windows(freqs, freqs[positive], fraction)
 
-        # Prefix sums reduce every power mean to two indexed reads and a subtraction.
         prefix_dtype = np.result_type(power.dtype, np.float64)
         prefix = np.empty(n + 1, dtype=prefix_dtype)
         prefix[0] = 0
@@ -201,7 +190,7 @@ def smooth_fractional_octave(
                 reverse_prefix[n - lo_idx] + reverse_prefix[n - hi_idx],
                 prefix[hi_idx] + prefix[lo_idx],
             )
-            # If even the better-direction subtraction is ill-conditioned, fall back per-window.
+            # Even the better-direction subtraction can be ill-conditioned.
             suspect = (subtraction_scale > 0) & (
                 window_sum
                 <= np.finfo(prefix_dtype).eps * 1e12 * subtraction_scale
@@ -215,7 +204,7 @@ def smooth_fractional_octave(
                 )
 
     if not finite:
-        # Prefix subtraction can contaminate windows after NaN/+inf or overflow; scalar fallback.
+        # Prefix subtraction can contaminate windows after NaN/+inf or overflow.
         for i in range(n):
             if freqs[i] <= 0:
                 smoothed[i] = power[i]
@@ -225,7 +214,6 @@ def smooth_fractional_octave(
             lo, hi = fractional_octave_windows(freqs, freqs[i:i + 1], fraction)
             smoothed[i] = float(np.mean(power[lo[0]:hi[0]]))
 
-    # Clamp before log to avoid -inf for any all-zero windows.
     return 10.0 * np.log10(np.maximum(smoothed, 1e-12))
 
 
@@ -237,8 +225,6 @@ def band_levels_from_magnitude(
     magnitude_db,
     bands,
 ) -> tuple[float, ...]:
-    """Return the power-mean magnitude in each requested band."""
-
     frequencies = np.asarray(freqs, dtype=np.float64)
     magnitude = np.asarray(magnitude_db, dtype=np.float64)
     if frequencies.ndim != 1 or magnitude.ndim != 1 or len(frequencies) != len(magnitude):
@@ -261,8 +247,6 @@ def thd_curve(
     noise_floor: tuple[np.ndarray, np.ndarray] | None = None,
     min_fund_snr_db: float = 10.0,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return total-harmonic-distortion ratio on the fundamental grid."""
-
     frequencies = np.asarray(fund_freqs, dtype=np.float64)
     fundamental_db = np.asarray(fund_db, dtype=np.float64)
     if frequencies.ndim != 1 or len(frequencies) != len(fundamental_db):
@@ -304,8 +288,7 @@ def _offset_invariant_rms_and_max(
     difference (mic sensitivity, session volume) does not by itself read as a tracking error.
 
     **Pass a REAL prediction.** A CONSTANT ``predicted`` array collapses this into plain
-    flatness-vs-band-mean on ``measured`` alone — the retired per-capture construction PR-5
-    removed. That reading is single-position, exclusion-blind, and NOT the speaker's flatness.
+    flatness-vs-band-mean on ``measured`` alone, which is NOT the speaker's flatness.
     """
     error = measured - predicted
     error -= float(np.mean(error))
@@ -325,8 +308,6 @@ def tracking_error_db(
     predicted_db,
     band,
 ) -> tuple[float, float]:
-    """Return level-offset-invariant RMS and max-absolute tracking error."""
-
     frequencies = np.asarray(freqs, dtype=np.float64)
     measured = np.asarray(measured_db, dtype=np.float64)
     predicted = np.asarray(predicted_db, dtype=np.float64)
@@ -348,19 +329,15 @@ def notch_excluded_tracking_error_db(
     notch_reference_db=None,
 ) -> tuple[float, float]:
     """Same as :func:`tracking_error_db`, but first drops any bin whose PREDICTED level sits
-    more than ``notch_exclusion_db`` below the band's own predicted median — inside a deep
+    more than ``notch_exclusion_db`` below the band's own predicted median: inside a deep
     predicted notch, depth is hypersensitive to sub-dB branch differences and is not a
-    meaningful tracking signal (a 27.8 dB "max" tracking error was entirely a
-    shifted predicted notch).
+    meaningful tracking signal (a 27.8 dB "max" tracking error was entirely a shifted
+    predicted notch).
 
-    Deliberately asymmetric: keys on the PREDICTED level only, never measured — a deep MEASURED
+    Deliberately asymmetric: keys on the PREDICTED level only, never measured. A deep MEASURED
     notch where the prediction is flat is the wrong-polarity/wrong-alignment discriminant and
-    must count in full (pinned by the case-A/case-B fixtures in
-    ``tests/test_audio_measurement_harmonics.py``). ``notch_reference_db`` supplies the
-    unsmoothed predicted curve when ``predicted_db`` has been smoothed.
-
-    Falls back to the full band when every bin would be excluded. Bin set owned by
-    :func:`notch_excluded_band_mask`.
+    must count in full. ``notch_reference_db`` supplies the unsmoothed predicted curve when
+    ``predicted_db`` has been smoothed.
     """
     frequencies = np.asarray(freqs, dtype=np.float64)
     measured = np.asarray(measured_db, dtype=np.float64)
@@ -385,15 +362,10 @@ def notch_excluded_band_mask(
     notch_exclusion_db: float,
     notch_reference_db=None,
 ) -> np.ndarray:
-    """A **full-grid** boolean mask: in-band, minus any bin whose PREDICTED level sits more
-    than ``notch_exclusion_db`` below the band's own predicted median (see
-    :func:`notch_excluded_tracking_error_db`). Falls back to the whole band when every bin
-    would be excluded.
+    """A **full-grid** boolean mask of the bins :func:`notch_excluded_tracking_error_db` keeps,
+    or the whole band when every bin would be excluded.
 
-    **The single owner of that bin choice** — a second consumer, rung P1's frame fit
-    (:func:`jasper.audio_measurement.frame_fit.fit_frame`), must use the same bins: fitting a
-    straight line through a deep predicted notch lets the notch's depth lever the slope
-    (measured: a 25 dB notch flipped an injected -0.800 dB/octave frame to +0.226).
+    :func:`jasper.audio_measurement.frame_fit.fit_frame` must be given the same bins.
     """
     frequencies = np.asarray(freqs, dtype=np.float64)
     predicted = np.asarray(predicted_db, dtype=np.float64)

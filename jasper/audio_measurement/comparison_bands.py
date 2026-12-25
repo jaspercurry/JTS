@@ -2,10 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The bands a measurement comparison may be judged over.
-
-Dependency direction: :mod:`.program_analysis` imports this, never the reverse.
-"""
+"""The bands a measurement comparison may be judged over."""
 
 from __future__ import annotations
 
@@ -30,11 +27,11 @@ def overlap_band_hz(
     tweeter_sweep_lo_hz: float | None = None,
     woofer_sweep_hi_hz: float | None = None,
 ) -> tuple[float, float]:
-    """SSOT overlap band ``Fc ± 1 octave``, clamped to the true driver-sweep overlap.
+    """``Fc ± 1 octave``, clamped to the true driver-sweep overlap.
 
-    A driver's MEASURE sweep covers only its own declared band (design §5.4), so
-    outside it that branch is deconvolution noise. ``None`` bounds leave that
-    side at the nominal edge.
+    A driver's MEASURE sweep covers only its own declared band, so outside it
+    that branch is deconvolution noise. ``None`` bounds leave that side at the
+    nominal edge.
     """
     lo = fc_hz / OVERLAP_OCTAVE_RATIO
     hi = fc_hz * OVERLAP_OCTAVE_RATIO
@@ -68,11 +65,11 @@ def branch_snr_band_hz(
     """The band ONE branch's capture-SNR verdict may be judged over.
 
     A kept row can still be wider than the sweep's coverage of it, understating
-    SNR by ``10*log10(row_width / covered_width)`` — always toward REFUSING.
-    An empty intersection (``lo >= hi``) is returned AS-IS, never narrowed to
-    ``None`` as the two functions below do: ``snr_policy.worst_band_verdict``
-    tests ``row_hi > lo`` and ``row_lo < hi`` independently, so an inverted
-    interval is a narrower franchise, not "no verdict".
+    SNR by ``10*log10(row_width / covered_width)``, always toward REFUSING. An
+    empty intersection (``lo >= hi``) is returned AS-IS, never narrowed to
+    ``None``: ``snr_policy.worst_band_verdict`` tests ``row_hi > lo`` and
+    ``row_lo < hi`` independently, so an inverted interval is a narrower
+    franchise, not "no verdict".
     """
     if fc_hz is None:
         return radiated_band_hz
@@ -115,7 +112,6 @@ def verify_tracking_band_hz(
     radiated_band_hz: tuple[float, float] | None,
     measure_excited_band_hz: tuple[float, float] | None,
 ) -> tuple[float, float] | None:
-    """The band a VERIFY capture's tracking comparison may be graded over."""
     if fc_hz is not None:
         sweep_lo_hz, sweep_hi_hz = measure_excited_band_hz or (None, None)
         return overlap_band_hz(

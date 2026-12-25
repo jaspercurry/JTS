@@ -17,10 +17,8 @@ GATED_SPEC_LOWER_EDGE_HZ: float = 250.0
 # shipped Toole-aligned modal/transition boundary.
 ROOM_BOUNDARY_DEFAULT_HZ: float = 350.0
 
-# Clamp bounds for a per-room ceiling estimate. The floor is the gated spec's
-# lower edge BY DEFINITION (see the module docstring); the ceiling is the widest
-# room-correction band the project admits, and is also the `assertive`
-# strategy's band.
+# Clamp bounds for a per-room ceiling estimate; the maximum is the widest
+# room-correction band the project admits.
 ROOM_BOUNDARY_MIN_HZ: float = GATED_SPEC_LOWER_EDGE_HZ
 ROOM_BOUNDARY_MAX_HZ: float = 500.0
 

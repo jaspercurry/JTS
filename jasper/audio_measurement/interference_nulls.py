@@ -2,14 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Dip measurement on a response curve, and the two readings built on it.
-
-A dip's depth is read against its own two flanking maxima (:func:`_measure_candidates`).
-:func:`feature_position_variance` tracks one prescribed filter's extremum across position curves;
-:func:`branch_gap_null_depth_ceiling_db` bounds how deep an inverted pair can cancel.
-
-Pure computation: no I/O, no logging, no globals, no randomness, no product policy.
-"""
+"""Dip measurement on a response curve, and the two readings built on it."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -32,13 +25,11 @@ FLANK_SEARCH_MAX_OCT = 0.50
 
 
 def branch_gap_null_depth_ceiling_db(gap_db: float) -> float:
-    """``-20*log10(1 - 10**(-gap/20))`` — the residual when the quieter branch is inverted
-    against the louder one: two SOURCES whose levels differ, the bound a reverse-null
-    confirmation is read against — a pair 10 dB apart cannot cancel deeper than ~3.3 dB however
-    right the delay is.
+    """``-20*log10(1 - 10**(-gap/20))``: the residual when the quieter branch is inverted
+    against the louder one, the bound a reverse-null confirmation is read against. A pair 10 dB
+    apart cannot cancel deeper than ~3.3 dB however right the delay is.
 
-    Disclosure, never a refusal. ``gap_db`` at or below 0 returns ``inf``; large enough that the
-    quieter branch contributes nothing saturates at 0.0.
+    Disclosure, never a refusal. ``gap_db`` at or below 0 returns ``inf``.
     """
     if gap_db <= 0.0:
         return float("inf")
@@ -48,15 +39,9 @@ def branch_gap_null_depth_ceiling_db(gap_db: float) -> float:
     return float(-20.0 * np.log10(residual))
 
 
-# --------------------------------------------------------------------------- #
-# Candidate location and depth
-# --------------------------------------------------------------------------- #
-
 
 @dataclass(frozen=True)
 class _Candidate:
-    """One located minimum with its depth and interval. Internal."""
-
     f_hz: float
     index: int
     depth_db: float
@@ -75,9 +60,7 @@ def _locate_minima(diag: np.ndarray, band_idx: np.ndarray, min_sep_oct: float,
                    freqs: np.ndarray) -> list[int]:
     """Local minima of ``diag`` inside the band, thinned to one per ``min_sep_oct``, keeping
     the lowest. Thinning is by *level*, not depth: depth needs flanks, flanks need the
-    neighbouring minima, so choosing by depth would close that loop. Separation is one
-    smoothing window (``1/diag_fraction`` octaves) — closer minima are not independently
-    resolved by the curve."""
+    neighbouring minima, so choosing by depth would close that loop."""
     y = diag[band_idx]
     if y.size < 3:
         return []
@@ -98,18 +81,15 @@ def _measure_candidates(
     band_idx: np.ndarray,
     min_sep_oct: float,
 ) -> tuple[list[_Candidate], list[float]]:
-    """Locate the band's minima and measure each one's depth and interval. Returns the
-    measurable candidates plus the frequencies of ones with no flanking maximum on one side —
-    only reachable on a grid coarse enough that ``FLANK_SEARCH_MAX_OCT`` falls inside one bin.
-    Refuses rather than reading a flank from whichever bin was nearest.
-    """
+    """Each minimum's depth and interval, plus the frequencies of the ones with no flanking
+    maximum on one side: only reachable on a grid coarse enough that ``FLANK_SEARCH_MAX_OCT``
+    falls inside one bin, and refused rather than read from whichever bin was nearest."""
     positions = _locate_minima(diag, band_idx, min_sep_oct, freqs)
     y = diag[band_idx]
     out: list[_Candidate] = []
     unmeasurable: list[float] = []
     for j, p in enumerate(positions):
         f0 = float(freqs[band_idx[p]])
-        # Bound by the neighbouring minima (can't step over one null) and FLANK_SEARCH_MAX_OCT.
         lo_bound = positions[j - 1] if j > 0 else 0
         hi_bound = positions[j + 1] if j + 1 < len(positions) else int(band_idx.size - 1)
         lo_bound = max(

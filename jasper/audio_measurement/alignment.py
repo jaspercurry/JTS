@@ -25,13 +25,11 @@ from jasper.platform.biquad import RESPONSE_SAMPLE_RATE_HZ
 
 # Not empirically derived; tuning needs on-device sweeps.
 DEFAULT_CONFIDENCE_THRESHOLD = 0.40
-# Exclude the main correlation lobe (~a few ms) when picking the competing peak.
+# Excludes the main correlation lobe when picking the competing peak.
 DEFAULT_EXCLUDE_RADIUS_S = 0.005
-# Cost/memory backstop mirroring deconv.DEFAULT_MAX_CAPTURE_SECONDS; the
-# stimulus always lands well within it, so truncation never drops it.
+# Cost/memory backstop; never below the stimulus length (:func:`correlation`).
 DEFAULT_MAX_CAPTURE_S = 20.0
 
-# GCC-PHAT sub-sample refinement (design §5.6.5).
 GCC_UPSAMPLE = 16
 
 
@@ -48,7 +46,6 @@ class AlignmentResult:
 
 
 def _strongest(values: np.ndarray, offset: int) -> tuple[int, float]:
-    """Index (in the parent array) and height of the tallest of ``values``."""
     if not values.size:
         return offset, 0.0
     idx = int(np.argmax(values))
@@ -57,7 +54,7 @@ def _strongest(values: np.ndarray, offset: int) -> tuple[int, float]:
 
 def _normalize(signal: np.ndarray) -> np.ndarray:
     x = np.asarray(signal, dtype=np.float64).ravel()
-    # A NaN/inf-laden capture must not poison the norm (and the reported peak).
+    # A NaN/inf-laden capture must not poison the norm.
     x = np.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0)
     x = x - x.mean() if x.size else x
     norm = np.linalg.norm(x)
@@ -128,11 +125,7 @@ def cross_correlation_alignment(
     exclude_radius: int | None = None,
     max_capture_s: float = DEFAULT_MAX_CAPTURE_S,
 ) -> AlignmentResult:
-    """Locate ``stimulus`` inside ``captured`` and score that lag's confidence.
-
-    ``exclude_radius`` defaults to ``DEFAULT_EXCLUDE_RADIUS_S * sample_rate``
-    (the main lobe); pass an override only for tests.
-    """
+    """``exclude_radius`` defaults to the main lobe, :data:`DEFAULT_EXCLUDE_RADIUS_S`."""
     corr = correlation(
         captured, stimulus, sample_rate=sample_rate, max_capture_s=max_capture_s
     )
@@ -163,7 +156,7 @@ def parabolic_peak(values: np.ndarray, idx: int) -> float:
 
 
 def _bandlimit(ir: np.ndarray, sample_rate: int, lo_hz: float, hi_hz: float) -> np.ndarray:
-    """Zero-phase band-pass an IR by masking its spectrum to ``[lo, hi]``."""
+    """Zero-phase: masks the spectrum to ``[lo, hi]``."""
     n = ir.size
     spectrum = np.fft.rfft(ir)
     freqs = np.fft.rfftfreq(n, d=1.0 / sample_rate)
@@ -190,10 +183,9 @@ def _gcc_correlation(
     """Band-limited GCC-PHAT of ``a`` vs ``b``, ×``upsample`` FFT-interpolated.
 
     Returns ``(cc, m)`` on the circular-lag axis (index ``i`` -> lag ``i`` for
-    ``i <= m/2`` else ``i - m``; native lag = index / ``upsample``). The
-    cross-power is phase-transform weighted **only inside ``band_hz``** --
-    whitening the near-zero out-of-band bins piles a spurious peak near zero
-    lag.
+    ``i <= m/2`` else ``i - m``; native lag = index / ``upsample``). Weighted
+    **only inside ``band_hz``**: whitening the near-zero out-of-band bins piles
+    a spurious peak near zero lag.
     """
     a = np.asarray(a, dtype=np.float64)
     b = np.asarray(b, dtype=np.float64)
@@ -279,18 +271,15 @@ def _gcc_local_peak_snap(
 
     Returns the refined native lag of the nearest interior local maximum of the
     correlation MAGNITUDE whose BIN lies within the radius (the parabolic refine
-    may nudge the returned lag up to one upsampled bin past it), or ``None``
-    when the radius holds none (the caller then keeps the bare anchor).
-    Ianniello's gated correlator: the anchor owns
-    comb-lobe selection, so this refines inside one λ/6 lobe instead of
-    trusting the global correlation peak.
+    may nudge it up to one upsampled bin past), or ``None`` when the radius holds
+    none. Ianniello's gated correlator: the anchor owns comb-lobe selection, so
+    this refines inside one λ/6 lobe instead of trusting the global peak.
     """
     cc, m = _gcc_correlation(
         a, b, sample_rate=sample_rate, band_hz=band_hz, upsample=upsample,
     )
     abs_cc = np.abs(cc)
-    # Circular array read modularly (upsampled lag ℓ -> index ℓ % m); a local
-    # maximum is a bin strictly greater than both neighbours.
+    # Circular array read modularly: upsampled lag ℓ -> index ℓ % m.
     anchor_up = anchor_lag_samples * upsample
     radius_up = abs(radius_samples) * upsample
     lo = int(math.floor(anchor_up - radius_up))
@@ -298,8 +287,7 @@ def _gcc_local_peak_snap(
     best_ell: int | None = None
     best_dist = float("inf")
     for ell in range(lo, hi + 1):
-        # The integer sweep brackets the fractional radius; keep only bins
-        # genuinely inside it.
+        # The integer sweep brackets the fractional radius.
         if abs(ell - anchor_up) > radius_up:
             continue
         idx = ell % m
@@ -317,7 +305,7 @@ def _gcc_local_peak_snap(
 
 
 def fractional_shift(x: np.ndarray, samples: float) -> np.ndarray:
-    """Shift ``x`` right by ``samples`` (may be fractional) via linear phase."""
+    """Shift ``x`` right by ``samples`` via linear phase."""
     n = x.size
     spectrum = np.fft.rfft(x)
     freqs = np.fft.rfftfreq(n)

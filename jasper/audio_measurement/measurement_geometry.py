@@ -6,10 +6,8 @@
 
 JTS never measures the first bounce: :mod:`.gating` ends its window at the
 bounce this geometry declares, and the entanglement floor is DERIVED from it
-(#3502).
-:meth:`DeclaredGeometry.save` is the single writer of :data:`DEFAULT_PATH`
-(``jts-tune setup geometry set`` and the speaker page's placement form call it);
-consumers read it at the point of use and never cache it.
+(#3502). :meth:`DeclaredGeometry.save` is the single writer of
+:data:`DEFAULT_PATH`; consumers read it at the point of use and never cache it.
 """
 from __future__ import annotations
 
@@ -26,7 +24,6 @@ from jasper.platform.json_fields import finite_float
 
 DEFAULT_PATH = "/var/lib/jasper/measurement_geometry.json"
 
-#: 1 international inch, exactly.
 METERS_PER_INCH = 0.0254
 
 MIN_HEIGHT_M = 0.1
@@ -52,7 +49,6 @@ _NULL_FLOOR_MAGNITUDE = 10.0 ** (BOUNDARY_PRIOR_NULL_FLOOR_DB / 20.0)
 
 
 class GeometryFieldError(ValueError):
-    """A refusal that names the offending field as data, not only as prose."""
 
     def __init__(self, field: str, message: str, *, declared: Mapping[str, float] | None = None) -> None:
         super().__init__(message)
@@ -131,11 +127,9 @@ class DeclaredGeometry:
         """Excess time-of-arrival of the earliest room reflection, over direct.
 
         ``distance_m`` evaluates this rig at ONE capture's own speaker-to-mic
-        distance; ``None`` alone falls back to the declared :attr:`distance_m`,
-        while a non-finite or non-positive override raises
-        :class:`GeometryFieldError`. The two heights are the DECLARED ones at
-        every elevation -- nothing in a round measures where the capsule
-        actually ended up.
+        distance; ``None`` falls back to the declared :attr:`distance_m`. The two
+        heights are the DECLARED ones at every elevation: nothing in a round
+        measures where the capsule actually ended up.
         """
         if distance_m is None:
             distance = self.distance_m
@@ -173,12 +167,10 @@ class DeclaredGeometry:
         return (min(bounce_paths_m) - direct_m) / DEFAULT_SOUND_SPEED_M_S
 
     def entanglement_floor_hz(self, distance_m: float | None = None) -> float:
-        """This rig's entanglement floor, from :meth:`first_bounce_s`."""
         return f_entanglement_floor_hz(self.first_bounce_s(distance_m))
 
     def boundary_walls(self) -> tuple[dict[str, float], str]:
-        """Baffle-reference distances for the advisory prior, :meth:`first_bounce_s` and the rear views;
-        never a measured calibration.
+        """Baffle-reference distances, never a measured calibration.
 
         The derived front distance is to the front-panel centre, not an assumed
         acoustic centre for every driver. A directivity fit needs source geometry.
@@ -202,7 +194,6 @@ class DeclaredGeometry:
 
     @classmethod
     def from_dict(cls, doc: Mapping[str, Any]) -> "DeclaredGeometry":
-        """:meth:`to_dict`'s inverse, through the constructor's own refusals."""
         if "front_wall_m" in doc:
             declared = {name: number for name in _REDECLARED_FIELDS
                         if (number := finite_float(doc.get(name))) is not None}
@@ -255,10 +246,10 @@ def boundary_prior(
     four sources -- direct, one image per wall, and the corner image. What it
     does approximate is equal image amplitudes (no ``1/r`` spreading loss) and
     perpendicular rigid walls; each wall's curve is then clamped at
-    :data:`BOUNDARY_PRIOR_NULL_FLOOR_DB`, which the product no longer models.
+    :data:`BOUNDARY_PRIOR_NULL_FLOOR_DB`, below which that identity does not hold.
 
-    No declared wall is not a flat 0 dB claim, it is no claim: the returned
-    grid and curve are then empty.
+    No declared wall is not a flat 0 dB claim: the returned grid and curve are
+    then empty.
     """
     speed = DEFAULT_SOUND_SPEED_M_S
     grid = [float(hz) for hz in freqs_hz]
@@ -289,11 +280,10 @@ def boundary_prior(
 
 
 def load_declared_geometry(path: str | Path | None = None) -> DeclaredGeometry | None:
-    """The declared rig at ``path`` or :data:`DEFAULT_PATH`, or ``None`` when the operator has declared none.
-
-    Nothing declared is the ORDINARY state; a file that EXISTS and does not
-    parse raises instead. Wizard-owned and rewritten from a separate process,
-    so a long-lived daemon must never cache what it returns.
+    """The declared rig at ``path`` or :data:`DEFAULT_PATH`, or ``None`` when the
+    operator has declared none, the ORDINARY state. A file that EXISTS and does
+    not parse raises. It is rewritten from a separate process, so a long-lived
+    daemon must never cache what this returns.
     """
     try:
         return DeclaredGeometry.load(DEFAULT_PATH if path is None else path)
@@ -302,11 +292,8 @@ def load_declared_geometry(path: str | Path | None = None) -> DeclaredGeometry |
 
 
 def read_declared_geometry(path: str | Path | None) -> tuple[DeclaredGeometry | None, Exception | None]:
-    """A round's declared rig at ``path``, and the error when that file exists and does not parse.
-
-    ``(None, None)`` is the ordinary undeclared state: no path, or no file. Each reader decides what an
-    unreadable file means to it.
-    """
+    """A round's declared rig at ``path``, and the error when that file exists and does not
+    parse. ``(None, None)`` is the ordinary undeclared state."""
     if path is None:
         return None, None
     try:

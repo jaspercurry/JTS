@@ -4,11 +4,9 @@
 
 """Measurement-microphone calibration registry and parser.
 
-Two input paths -- a vendor file fetched by serial
-(:mod:`jasper.cli._vendor_calibration`) and a bring-your-own uploaded
-REW/HouseCurve-style text curve -- normalize into ``correction_db``: an
-additive dB offset applied to the measured response before target
-normalization.
+A vendor file fetched by serial (:mod:`jasper.cli._vendor_calibration`) or an uploaded
+REW/HouseCurve-style text curve normalizes into ``correction_db``: an additive dB offset
+applied to the measured response before target normalization.
 
 The quirk that matters is the SIGN. A measurement mic's calibration file states
 the microphone's own *response*, so the correction is its negation; the
@@ -30,12 +28,8 @@ from typing import TYPE_CHECKING, Any, Iterable, Iterator, Mapping
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.platform.json_fields import finite_float, sha256_text
 
-# The model registry -- SUPPORTED_MODELS, DEFAULT_SIGN_CONVENTION,
-# measurement_mic_usb_ids, mic_tier_for_model -- lives in the numpy-free leaf
-# module jasper.audio_measurement.mic_identity, so the reconciler's hotplug
-# bridge can read it without paying this module's numpy import. Re-exported
-# here (the `X as X` form) because this module is the established import
-# surface for the wizard/web consumers; the leaf stays the one owner.
+# Re-exported here (the `X as X` form). The owner is the numpy-free leaf, so the reconciler's
+# hotplug path does not pay this module's import cost.
 from jasper.audio_measurement.mic_identity import (
     DEFAULT_SIGN_CONVENTION as DEFAULT_SIGN_CONVENTION,
     SUPPORTED_MODELS as SUPPORTED_MODELS,
@@ -54,12 +48,9 @@ DEFAULT_CALIBRATION_DIR = Path("/var/lib/jasper/correction/calibration_mics")
 
 
 def model_label_aliases(model_key: str) -> list[str]:
-    """OS device-label tokens that identify this mic for label-based inference.
-
-    Matched case- and punctuation-insensitively, so an alias need only be a
-    distinctive substring of the device label (``iMM-6`` matches ``iMM-6C``).
-    A registry entry may set ``label_aliases``; the default is the vendor model.
-    """
+    """OS device-label tokens that identify this mic, matched case- and
+    punctuation-insensitively, so an alias need only be a distinctive substring of the device
+    label (``iMM-6`` matches ``iMM-6C``)."""
     spec = SUPPORTED_MODELS.get(model_key, {})
     aliases = spec.get("label_aliases") or [spec.get("vendor_model", "")]
     return [str(a) for a in aliases if a]
@@ -78,8 +69,6 @@ class CalibrationCurve:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "CalibrationCurve":
-        """Strictly parse the curve shared by records and replay evidence."""
-
         if not isinstance(data, Mapping):
             raise ValueError("calibration curve must be an object")
 
@@ -184,7 +173,6 @@ def serial_hash(serial: str | None) -> str | None:
 
 
 def _public_source(source: str) -> str:
-    """Redact source details that may carry serial numbers."""
     if source.startswith(("http://", "https://")):
         return "vendor_lookup"
     if source.startswith("uploaded:"):
@@ -202,8 +190,8 @@ _NUMBER_RE = re.compile(
 )
 
 
-#: A tag anywhere makes the text a page: markup is never a calibration file,
-#: however many of its lines open with a number (a CSS keyframe does).
+#: A tag anywhere makes the text a page, never a calibration file, however many of its lines
+#: open with a number (a CSS keyframe does).
 _MARKUP_RE = re.compile(r"<[A-Za-z!/]")
 
 
@@ -214,11 +202,10 @@ def parse_calibration_text(
 ) -> CalibrationCurve:
     """Parse a broad REW/HouseCurve-style calibration text file.
 
-    Accepted rows start with a numeric frequency and carry at least frequency +
-    dB; further columns (a vendor phase column) are read past, because the
-    correction this feeds is magnitude-only. ``sign_convention`` of
-    ``correction`` means the second column is already the dB value to add;
-    ``response`` means it is the mic response, so the correction is negated.
+    Accepted rows start with a numeric frequency and carry at least frequency + dB; further
+    columns (a vendor phase column) are read past, because the correction is magnitude-only.
+    ``sign_convention`` of ``correction`` means the second column is already the dB value to
+    add; ``response`` means it is the mic response, so the correction is negated.
     """
     if sign_convention not in {"correction", "response"}:
         raise ValueError(
@@ -288,15 +275,13 @@ class MicSensitivity:
 
         dB SPL = dBFS - sens_factor_db + 94
 
-    Precondition, per REW's own cal-file documentation: the factor is valid
-    only at the same mic interface gain and input volume it was measured at,
-    which is capture input volume at MAXIMUM. Capture gain below that reads
-    LOW, which would push a closed-loop level ramp LOUDER than the operator
-    asked for, so any consumer that drives a speaker from this number must
-    carry its own level-domain ceiling. ``analog_gain_db`` (the UMIK-2's
-    ``AGain``, absent on a UMIK-1) is carried verbatim for that disclosure,
-    never folded into the arithmetic -- it is already inside the vendor's
-    measured ``sens_factor_db``.
+    Precondition, per REW's own cal-file documentation: the factor is valid only at the mic
+    interface gain and input volume it was measured at, which is capture input volume at
+    MAXIMUM. Capture gain below that reads LOW, which would push a closed-loop level ramp
+    LOUDER than asked, so any consumer that drives a speaker from this number must carry its
+    own level-domain ceiling. ``analog_gain_db`` (the UMIK-2's ``AGain``, absent on a UMIK-1)
+    is carried for disclosure, never folded into the arithmetic: it is already inside
+    ``sens_factor_db``.
     """
 
     sens_factor_db: float
@@ -304,11 +289,9 @@ class MicSensitivity:
     serial: str | None = None
 
     def db_spl_from_dbfs(self, dbfs: float) -> float:
-        """Convert one capture dBFS reading to dB SPL at the microphone."""
         return float(dbfs) - self.sens_factor_db + CALIBRATOR_REFERENCE_DB_SPL
 
     def dbfs_from_db_spl(self, db_spl: float) -> float:
-        """Convert a dB SPL target to the capture dBFS that realizes it."""
         return float(db_spl) + self.sens_factor_db - CALIBRATOR_REFERENCE_DB_SPL
 
     def to_dict(self) -> dict[str, Any]:
@@ -323,15 +306,13 @@ class MicSensitivity:
 def parse_calibration_sensitivity(text: str) -> MicSensitivity | None:
     """Read the absolute-level header of a REW/miniDSP calibration file.
 
-    The header is the file's first line and the ONE line
-    :func:`parse_calibration_text` deliberately skips (it does not start with a
-    number). Verbatim shapes::
+    The header is the file's first line. Verbatim shapes::
 
         "Sens Factor =-12.07dB, AGain =18dB, SERNO: 0000001"   # UMIK-2
         "Sens Factor =-.9099dB, SERNO: 7031234"                # UMIK-1, no AGain
 
-    Returns ``None`` when no parseable ``Sens Factor`` is present -- a mic with
-    no absolute reference. Callers must refuse, never default.
+    ``None`` when no parseable ``Sens Factor`` is present: a mic with no absolute reference.
+    Callers must refuse, never default.
     """
     match = _SENS_FACTOR_RE.search(text)
     if match is None:
@@ -364,10 +345,9 @@ def _resolve_calibration_source(
 ) -> tuple[Path, str, str] | None:
     """``(path, text, sign convention)`` for this run's mic, or ``None``.
 
-    An explicit file wins; otherwise the stored record for this serial is used,
-    and that record's OWN recorded convention is authoritative. An explicit
-    file has no record behind it, so the model registry's declaration is the
-    best available statement of which way its second column points.
+    An explicit file wins; otherwise the stored record for this serial is used, with the
+    convention it recorded. An explicit file has no record behind it, so the model registry's
+    declaration is the best available statement of which way its second column points.
     """
     path: Path | None = None
     convention = str(
@@ -417,7 +397,6 @@ def apply_calibration_curve(
     magnitude_db: np.ndarray,
     curve: CalibrationCurve | None,
 ) -> np.ndarray:
-    """Apply an additive mic-correction curve on the given grid."""
     import numpy as np  # lazy: import cost
 
     if curve is None:
@@ -477,11 +456,9 @@ def store_calibration(
     dest_dir.mkdir(parents=True, exist_ok=True, mode=0o750)
     raw_path = dest_dir / f"{calibration_id}.txt"
     metadata_path = dest_dir / f"{calibration_id}.json"
-    # 0640 + the parent directory's group. The registry root is installed
-    # `2770 -g jasper` and the writer (`jts-tune setup mic`) runs under
-    # sudo, so a root-owned 0600 file is unreadable to every daemon that
-    # resolves a calibration. The curve carries no secrets: the serial is
-    # stored only as a one-way hash.
+    # 0640 + the parent directory's group. The registry root is installed `2770 -g jasper` and
+    # the writer (`jts-tune setup mic`) runs under sudo, so a root-owned 0600 file is
+    # unreadable to every daemon that resolves a calibration.
     atomic_write_text(raw_path, text, mode=0o640)
 
     record = CalibrationRecord(
@@ -570,15 +547,9 @@ def find_stored_calibration_by_content_hash(
     file_sha256: str,
     root: Path = DEFAULT_CALIBRATION_DIR,
 ) -> CalibrationRecord | None:
-    """A stored calibration matching this content hash, regardless of provider,
-    model, or serial.
-
-    The additive counterpart to :func:`find_stored_calibration`: a manual upload
-    carries no serial, so only the content hash of the file that produced it can
-    reach it again. Used by ``jasper.audio_measurement.household_mic`` to resolve a
-    remembered upload back to its stored file. Corrupt records are skipped, not
-    fatal; returns the most recently fetched match.
-    """
+    """The most recently fetched calibration matching this content hash, regardless of
+    provider, model, or serial: a manual upload carries no serial, so only its content hash can
+    reach it again."""
     if not file_sha256:
         return None
     matches = (
@@ -589,12 +560,8 @@ def find_stored_calibration_by_content_hash(
 
 
 def configured_calibration_root() -> Path:
-    """The calibration store this speaker actually uses.
-
-    ``DEFAULT_CALIBRATION_DIR`` is only the default: the measurement daemon
-    resolves its root through ``JASPER_CORRECTION_CALIBRATION_DIR``, and a
-    reader that ignored the override would scan an empty directory.
-    """
+    """The store this speaker uses; ``JASPER_CORRECTION_CALIBRATION_DIR`` overrides the
+    default."""
     return Path(
         os.environ.get(
             "JASPER_CORRECTION_CALIBRATION_DIR", str(DEFAULT_CALIBRATION_DIR),

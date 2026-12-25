@@ -14,35 +14,27 @@ import os
 from pathlib import Path
 from typing import Any
 
-# Closed vocabulary (design doc "Microphone doctrine").
+# Closed vocabulary.
 MIC_TIERS: tuple[str, ...] = ("reference", "consumer", "phone")
 
-# Single source of truth for supported measurement mics. Adding a mic here
-# wires the vendor lookup, the model picker, the wrong-mic guard, AND the
-# wizard's label-based auto-inference (see model_label_aliases in
-# jasper.audio_measurement.calibration). Optional `label_aliases` overrides the
-# default (the vendor_model) when a mic's OS device label does not contain its
-# vendor model string.
+# Single source of truth for supported measurement mics: the vendor lookup, the model list and
+# the wrong-mic guard read it. Optional `label_aliases` overrides the default (the
+# vendor_model) when a mic's OS device label does not contain its vendor model string.
 #
 # `tier` is the correction-envelope trust tier, one of MIC_TIERS.
 #
 # `usb_ids` is the device's USB `vid:pid` as the kernel spells it in
-# `/proc/asound/<card>/usbid`, so the rest of JTS can recognise measurement
-# hardware — chiefly so `deploy/bin/jasper-aec-reconcile` never selects one as
-# the voice/wake input (see `measurement_mic_usb_ids`). USB id, not serial: a
-# UMIK-2's USB serial descriptor is the literal "00000" on every unit. An empty
-# tuple means "this project has not measured this model's id", never a guess —
-# a wrong id could exclude somebody's voice array.
+# `/proc/asound/<card>/usbid`. USB id, not serial: a UMIK-2's USB serial descriptor is the
+# literal "00000" on every unit. An empty tuple means "this project has not measured this
+# model's id", never a guess: a wrong id could exclude somebody's voice array.
 #
 # `sign_convention` is what the VENDOR's file states, and therefore how
-# `fetch_vendor_calibration` must parse it; per-entry rather than one hardcode
-# in the fetcher, which stored every vendor record as an already-negated
-# correction and made the pipeline ADD what it should have SUBTRACTED (an error
-# of exactly twice the file's value, |4.85| dB worst case on the live JTS3
-# UMIK-2 file across 20 Hz-20 kHz). Every entry today is "response": miniDSP by
-# physical proof (one UMIK-2's 0° and 90° files differ ~9.4 dB at 20 kHz with
-# the 90° file MORE negative, which only a response can be), Dayton by REW's
-# documented cal-file semantics, which both vendors publish for.
+# `fetch_vendor_calibration` must parse it: the wrong sign makes the pipeline ADD what it
+# should SUBTRACT, an error of exactly twice the file's value (|4.85| dB worst case on the live
+# JTS3 UMIK-2 file across 20 Hz-20 kHz). Every entry today is "response": miniDSP by physical
+# proof (one UMIK-2's 0° and 90° files differ ~9.4 dB at 20 kHz with the 90° file MORE
+# negative, which only a response can be), Dayton by REW's documented cal-file semantics, which
+# both vendors publish for.
 SUPPORTED_MODELS: dict[str, dict[str, Any]] = {
     "dayton_imm6": {
         "provider": "dayton_audio",
@@ -92,21 +84,14 @@ SUPPORTED_MODELS: dict[str, dict[str, Any]] = {
     },
 }
 
-# What a measurement-mic calibration file states when nothing says otherwise:
-# the microphone's own response, which JTS negates into `correction_db`. Used
-# for a registry entry that declared none (kept explicit by
-# `test_supported_models_declare_a_sign_convention`) and for an upload whose
-# page has no sign control.
+# What a measurement-mic calibration file states when nothing says otherwise: the microphone's
+# own response, which JTS negates into `correction_db`.
 DEFAULT_SIGN_CONVENTION = "response"
 
 
 def measurement_mic_usb_ids() -> tuple[str, ...]:
-    """Every USB ``vid:pid`` this registry declares for a measurement mic.
-
-    Lower-cased and de-duplicated, matching how the
-    kernel writes ``/proc/asound/<card>/usbid`` (``%04x:%04x``); order follows
-    the registry.
-    """
+    """Every USB ``vid:pid`` this registry declares, in the kernel's spelling. The reconciler
+    never selects one of these as the voice/wake input."""
     ids: list[str] = []
     for spec in SUPPORTED_MODELS.values():
         for usb_id in spec.get("usb_ids") or ():
@@ -119,16 +104,10 @@ def measurement_mic_usb_ids() -> tuple[str, ...]:
 def read_card_usb_id(card_dir: str | os.PathLike[str]) -> str:
     """The lower-cased USB ``vid:pid`` of one ``/proc/asound`` card, or "".
 
-    Empty means "this card declares no USB id I can read": an absent, I2S or
-    virtual capture device exposes no ``usbid`` file at all, and a proc read
-    can fail or return bytes that are not UTF-8. It is never "no measurement
-    mic is present" — one card's unreadable id must not decide anything about
-    another's, and it must never be able to leave a speaker with no
-    microphone.
-
-    The kernel writes ``%04x:%04x``, so the normalisation only tidies a
-    hand-made fixture (and a future kernel). Sole reader of that file, so
-    readers compare against one spelling.
+    Empty means "this card declares no USB id I can read": an absent, I2S or virtual capture
+    device exposes no ``usbid`` file at all, and a proc read can fail or return bytes that are
+    not UTF-8. One card's unreadable id must not decide anything about another's, and must
+    never leave a speaker with no microphone.
     """
     try:
         return (Path(card_dir) / "usbid").read_text().strip().lower()
@@ -137,14 +116,11 @@ def read_card_usb_id(card_dir: str | os.PathLike[str]) -> str:
 
 
 def mic_tier_for_model(model_key: str | None) -> str:
-    """Resolve a calibration model key to its correction-envelope trust tier.
+    """The correction-envelope trust tier of a calibration model key.
 
-    ``None`` (no measurement mic selected/known) resolves to "phone", the most
-    conservative tier — absence of mic information must never read as "trust it
-    like a reference mic". ``"other"`` (the wizard's bring-your-own-curve
-    option) and an unrecognized non-``None`` key both resolve to "consumer":
-    this is a display/trust-tier seam, not a safety gate, so a conservative
-    answer beats a KeyError.
+    ``None`` (no measurement mic known) resolves to "phone", the most conservative tier: absent
+    mic information must never read as "trust it like a reference mic". ``"other"`` (a
+    bring-your-own curve) and an unrecognized key resolve to "consumer".
     """
     if model_key is None:
         return "phone"
