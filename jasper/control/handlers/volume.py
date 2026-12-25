@@ -278,8 +278,7 @@ class VolumeRoutes(ControlHandlerMixin):
         # every level write is refused for the life of the hold, and MUTE
         # stays open as the emergency door.
         # The two answers differ by contract, not by policy: a SOURCE-OBSERVED
-        # write gets the ESTABLISHED `observation_applied: false` 200 that the
-        # USB bridge already understands and retries against, while an
+        # write gets an `observation_applied: false` 200, while an
         # AUTHORITATIVE one gets /measurement/hold's own 409 envelope.
         if measurement_hold.held():
             if not source_name:
@@ -327,9 +326,8 @@ class VolumeRoutes(ControlHandlerMixin):
             source=source_name or "authoritative",
             observation_applied=observation_applied,
             client=self.address_string(),
-            # A declined observation is a no-op (state unchanged) — an
-            # inactive-source host slider can retry for hours, and INFO
-            # would spam the journal for something that changed nothing.
+            # A declined observation is a no-op (state unchanged), and a
+            # slider drag of an inactive source sends many of them.
             # Every other outcome (authoritative set, applied observation)
             # is a real state change and stays at the default INFO level.
             level=(

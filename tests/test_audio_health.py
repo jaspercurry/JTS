@@ -317,7 +317,6 @@ def _every_incident_row() -> list[dict]:
         "jasper-camilla.service": _CAMILLA_CLEAN_STOP,
         "jasper-usbgadget.service": failed,
         "jasper-usbsink.service": running,
-        "jasper-usbsink-volume.service": running,
     }
     latencies = (
         {"status": "unknown", "runtime": {"raw_mode": "l2_fallback"}},
@@ -387,6 +386,5 @@ def test_every_incident_row_stays_out_of_operator_register() -> None:
         "usbsink.latency_fallback",
         "usbsink.latency_state_unavailable",
         "usbsink.service.jasper-usbgadget.service",
-        "usbsink.service.jasper-usbsink-volume.service.off_drift",
         "usbsink.service.jasper-usbsink.service.off_drift",
     }

@@ -83,10 +83,6 @@ MANAGED_UNITS = frozenset({
     "nqptp.service",
     LIBRESPOT_SERVICE,
     "jasper-usbsink.service",
-    # The UAC2 host-volume observer. jasper.local_sources.registry declares it a
-    # USB-sink runtime/park/audio-refresh unit, so every restart path the
-    # registry drives (dashboard audio refresh, follower parking) targets it.
-    "jasper-usbsink-volume.service",
     # Durable, naturally-debounced USB microphone descriptor/producer apply.
     # jasper-control restarts it after persisting intent; the root oneshot owns
     # the delayed recompose so an in-process timer cannot be lost on exit.
@@ -667,9 +663,8 @@ def request_restart(
             # OSError. A peer that has fully closed makes the read below
             # return at once, whereas a send that TIMED OUT would buy a
             # second full socket deadline on top of the first — settimeout is
-            # per-operation — and the source-intent budget has no room for
-            # it: 2567 s + a 5 s margin, doubled, is 5144 s against nginx's
-            # derived proxy_read_timeout of 5700s.
+            # per-operation — and nginx's proxy_read_timeout has no room for
+            # it beside two source-intent passes.
             #
             # The honest cost of narrowing: a send failing ENOBUFS under
             # memory pressure could in principle have an answer waiting and

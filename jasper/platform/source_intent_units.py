@@ -56,7 +56,6 @@ _SOURCE_UNIT_SYSTEMD_TIMEOUT_SEC: dict[str, tuple[float, float]] = {
     "bt-agent.service": (2.0, 10.0),
     USBGADGET_SERVICE: (5.0, 5.0),
     "jasper-usbsink.service": (40.0, 5.0),
-    "jasper-usbsink-volume.service": (2.0, 5.0),
 }
 _CONTROL_UNIT_SYSTEMD_TIMEOUT_SEC: dict[str, tuple[float, float]] = {
     BLUETOOTH_SERVICE: (10.0, 10.0),
@@ -106,9 +105,6 @@ _USB_GADGET_START_DEPENDENCY_SEC: dict[str, float] = {
 # gadget pays the same way for the three units above.
 _SOURCE_UNIT_START_DEPENDENCY_TIMEOUT_SEC: dict[str, float] = {
     SHAIRPORT_SYNC_SERVICE: _SOURCE_UNIT_SYSTEMD_TIMEOUT_SEC["nqptp.service"][0],
-    "jasper-usbsink.service": _SOURCE_UNIT_SYSTEMD_TIMEOUT_SEC[
-        "jasper-usbsink-volume.service"
-    ][0],
     USBGADGET_SERVICE: sum(_USB_GADGET_START_DEPENDENCY_SEC.values()),
 }
 # `reset-failed` is a bookkeeping call against PID 1 with no unit transition to
@@ -337,8 +333,8 @@ _NON_SYSTEMD_RECONCILE_BUDGET_SEC = 15.0
 _MAX_ENABLEMENT_TRANSITIONS = 7
 _MAX_ENSURE_ACTIVE_TRANSITIONS = len(_WORST_CASE_ORDINARY_START_ACTIONS)
 # Ordinary/Bluetooth appliers converge every runtime unit. USB converges only
-# its intent unit through _ensure_active; gadget/volume are ordered
-# dependencies. Equals sum(1 if lifecycle.source == Source.USBSINK else
+# its intent unit through _ensure_active; the gadget is an ordered
+# dependency. Equals sum(1 if lifecycle.source == Source.USBSINK else
 # len(lifecycle.runtime_units) for lifecycle in local_source_lifecycles())
 # over the fixed 4-source registry (airplay 2, spotify 1, bluetooth 3, usbsink
 # 1) — frozen rather than computed so this leaf stays near-stdlib (no

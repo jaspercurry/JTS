@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from jasper.active_speaker import session_volume_plan
 from jasper.local_sources.source_events import bluetooth_volume_from_signal
 from jasper.camilla.client import CamillaUnavailable
 from jasper.camilla.volume_floor import RECONCILE_DRIFT_DB
@@ -19,10 +20,12 @@ from jasper.local_sources.music_sources import Source
 from jasper.volume.volume_curve import percent_to_db
 from jasper.volume.volume_observers import VolumeObserver
 from jasper.volume.volume_scales import PhoneScale
+from jasper.volume.volume_state import VolumeState
 
 from tests._async_wait import wait_signalled
 from tests._librespot_state import write_librespot_state
 from tests._log_events import event_field_maps
+from tests.fake_clock_fixtures import FakeClock
 from tests.volume_coordinator_fixtures import _FakeBackend, _coord
 
 
@@ -60,6 +63,8 @@ class _FakeCoordinator:
         self.reconcile_sources: list[Source | None] = []
         self.observation_revision: str | None = None
         self.accept_observations = True
+        self.initials: list[bool] = []
+        self.level = 50
         self.observed_once = asyncio.Event()
 
     async def active_source(self):
@@ -68,8 +73,12 @@ class _FakeCoordinator:
     def source_observation_revision(self, source):
         return self.observation_revision
 
+    def get_volume_state(self):
+        return VolumeState(self.level)
+
     async def observe_source_volume(self, source, value, *, initial=False):
         self.observed.append((source, float(value)))
+        self.initials.append(initial)
         self.observed_once.set()
         return self.accept_observations
 
@@ -459,15 +468,21 @@ async def test_maybe_observe_retries_declined_unchanged_value():
 
 
 @pytest.mark.parametrize(
-    ("hold", "value", "forwarded"),
+    ("source", "hold", "value", "forwarded"),
     [
-        pytest.param("held", 40.0, False, id="held_level_waits"),
-        pytest.param("held", 0.0, True, id="held_mute_lands"),
-        pytest.param("unreadable", 40.0, True, id="unreadable_lands"),
+        pytest.param(Source.SPOTIFY, "held", 40.0, False, id="held_level_waits"),
+        pytest.param(Source.SPOTIFY, "held", 0.0, True, id="held_mute_lands"),
+        pytest.param(Source.SPOTIFY, "unreadable", 60.0, True, id="unreadable_lands"),
+        # The speaker is at 50 %, and the fader is the USB host's only
+        # attenuator.
+        pytest.param(Source.USBSINK, "held", 40.0, False, id="usb_held_level_waits"),
+        pytest.param(Source.USBSINK, "held", 0.0, True, id="usb_held_mute_lands"),
+        pytest.param(Source.USBSINK, "unreadable", 60.0, False, id="usb_unreadable_raise_waits"),
+        pytest.param(Source.USBSINK, "unreadable", 40.0, True, id="usb_unreadable_lowering_lands"),
     ],
 )
 async def test_a_held_fader_holds_back_a_nonzero_reading(
-    fader_hold, hold, value, forwarded,
+    fader_hold, source, hold, value, forwarded,
 ):
     """jasper-mux gets no MEASURE_PAUSE, so the hold stands in for it: a
     non-zero reading waits, uncached, while a measurement holds the fader
@@ -476,12 +491,72 @@ async def test_a_held_fader_holds_back_a_nonzero_reading(
     coord = _FakeCoordinator()
     obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
 
-    await obs._maybe_observe(Source.SPOTIFY, value)
-    assert coord.observed == ([(Source.SPOTIFY, value)] if forwarded else [])
+    await obs._maybe_observe(source, value)
+    assert coord.observed == ([(source, value)] if forwarded else [])
 
     fader_hold["hold"] = None
-    await obs._maybe_observe(Source.SPOTIFY, value)
-    assert coord.observed == [(Source.SPOTIFY, value)]
+    await obs._maybe_observe(source, value)
+    assert coord.observed == [(source, value)]
+
+
+# ---------- the USB host's slider (ADR-0513) --------------------------------
+
+
+async def test_a_host_move_lands_once_when_usb_becomes_active(tmp_path):
+    """A move waits for USB. After it has landed, USB starting again must not
+    undo a level that someone set since."""
+    backend = _FakeBackend(active={"aplactive": True})
+    coord, cam, _ = _coord(tmp_path, backend=backend, level=30)
+    obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
+
+    obs.note_host_volume(64)
+    await obs._tick()
+    assert coord.get_volume_state().listening_level == 30
+
+    backend._active = {"usbsinkactive": True}
+    await obs._tick()
+    assert coord.get_volume_state().listening_level == 64
+    assert cam._db == pytest.approx(percent_to_db(64))
+
+    await coord.set_listening_level(20)
+    for playing in (False, True):
+        backend._active = {"usbsinkactive": playing}
+        await obs._tick()
+    assert coord.get_volume_state().listening_level == 20
+
+    obs.note_host_volume(64)  # moved, and back where it was
+    await obs._tick()
+    assert coord.get_volume_state().listening_level == 64
+
+
+async def test_a_hosts_first_move_ends_a_mute(tmp_path):
+    """Only a move comes here, so none of them is a first reading."""
+    backend = _FakeBackend(active={"usbsinkactive": True})
+    coord, _, _ = _coord(tmp_path, backend=backend, level=30)
+    await coord.set_muted(True)
+    obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
+
+    obs.note_host_volume(40)
+    await obs._tick()
+
+    assert coord.get_volume_state().effective_percent == 40
+
+
+async def test_a_host_move_is_forgotten_after_an_hour(monkeypatch):
+    """It must outlive the longest measurement, and no more than that: USB can
+    start much later, at a level that someone set in between."""
+    assert observer_mod.HOST_MOVE_KEEP_SEC >= session_volume_plan.MAX_WALL_CLOCK_CEILING_S
+    clock = FakeClock()
+    monkeypatch.setattr(observer_mod.time, "monotonic", clock.monotonic)
+    coord = _FakeCoordinator(active=Source.IDLE)
+    obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
+
+    obs.note_host_volume(64)
+    clock.now += observer_mod.HOST_MOVE_KEEP_SEC
+    coord.active = Source.USBSINK
+    await obs._tick()
+
+    assert coord.observed == []
 
 
 # ---------- full tick -------------------------------------------------------
@@ -491,7 +566,7 @@ async def test_a_held_fader_holds_back_a_nonzero_reading(
     ("active", "expected_observed"),
     [
         (Source.IDLE, []),
-        (Source.USBSINK, []),
+        (Source.USBSINK, [(Source.USBSINK, 64.0)]),
         (Source.AIRPLAY, []),
         (Source.SPOTIFY, [(Source.SPOTIFY, 100.0)]),
         (Source.BLUETOOTH, [(Source.BLUETOOTH, 50.0)]),
@@ -507,6 +582,7 @@ async def test_tick_observes_only_the_active_source(
     )
     obs = VolumeObserver(coord, librespot_state_path=str(state))
     obs.note_bluetooth_volume(_PHONE_PCM, 64)
+    obs.note_host_volume(64)
 
     await obs._tick()
 

@@ -41,7 +41,6 @@ JASPER_SERVICE_GROUPS = {
     "jasper-mux.service": "Audio",
     USBGADGET_SERVICE: "Audio",
     "jasper-usbsink.service": "Audio",
-    "jasper-usbsink-volume.service": "Audio",
     "jasper-control.service": "Control",
     "jasper-web.service": "Control",
     "jasper-input.service": "Hardware",

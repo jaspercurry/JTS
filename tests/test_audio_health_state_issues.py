@@ -81,11 +81,6 @@ def test_usb_off_ignores_always_on_management_gadget() -> None:
             "active_state": "inactive",
             "result": "success",
         },
-        "jasper-usbsink-volume.service": {
-            "load_state": "loaded",
-            "active_state": "inactive",
-            "result": "success",
-        },
     }
     health = _compose(
         service_states=service_states,

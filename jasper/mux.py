@@ -28,6 +28,7 @@ from jasper.platform.log_event import log_event
 from jasper.local_sources import librespot_state
 from jasper.local_sources import mux_mode_persistence
 from jasper.local_sources.airplay_session import AirplaySessionCleanup
+from jasper.local_sources.markers import marker_path
 from .bluetooth.avrcp import bluetooth_avrcp_call
 from jasper.camilla.client import primary_controller
 from jasper.platform import restart_broker
@@ -55,6 +56,8 @@ from jasper.local_sources.source_state import (
 )
 from jasper.local_sources.spotify_oauth import resolved_spotify_redirect_uri
 from jasper.local_sources.spotify_router import Router, build_router_or_none
+from jasper.output.usbgadget import UAC2_CARD_NAME
+from jasper.volume.volume_bridge import VolumeBridge
 from jasper.volume.volume_coordinator import build_volume_coordinator
 from jasper.volume.volume_observers import VolumeObserver
 from jasper.platform.logging_setup import configure_logging
@@ -278,6 +281,12 @@ class Mux:
             observer.note_bluetooth_volume,
             spotify_state_path=self._librespot_state_path,
         )
+        bridge = VolumeBridge(
+            observer.note_host_volume,
+            enabled_marker=marker_path(Source.USBSINK.value),
+            card_name=os.environ.get("JASPER_USBSINK_MIXER_CARD", UAC2_CARD_NAME),
+        )
+        bridge_task = asyncio.create_task(bridge.run())
         try:
             await self._restore_listening_level()
             await observer.start()
@@ -348,7 +357,7 @@ class Mux:
                     logger.warning("mux reconcile failed: %s", e)
         finally:
             await observer.stop()
-            tasks = [control_task, *event_tasks]
+            tasks = [control_task, bridge_task, *event_tasks]
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)

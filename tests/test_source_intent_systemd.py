@@ -42,9 +42,6 @@ SOURCE_UNIT_FILES = {
     "bt-agent.service": ROOT / "deploy/systemd/bt-agent.service",
     "jasper-usbgadget.service": ROOT / "deploy/systemd/jasper-usbgadget.service",
     "jasper-usbsink.service": ROOT / "deploy/systemd/jasper-usbsink.service",
-    "jasper-usbsink-volume.service": (
-        ROOT / "deploy/systemd/jasper-usbsink-volume.service"
-    ),
 }
 CONTROL_UNIT_FILES = {
     "bluetooth.service": (ROOT / "deploy/systemd/bluetooth.service.d/jts-timeout.conf"),
@@ -217,12 +214,8 @@ def test_source_cold_start_dependencies_are_preordered_or_budgeted() -> None:
         0
     ]
     nqptp_start = units._SOURCE_UNIT_SYSTEMD_TIMEOUT_SEC["nqptp.service"][0]
-    usb_volume_start = units._SOURCE_UNIT_SYSTEMD_TIMEOUT_SEC[
-        "jasper-usbsink-volume.service"
-    ][0]
     assert units._SOURCE_UNIT_START_DEPENDENCY_TIMEOUT_SEC == {
         "shairport-sync.service": nqptp_start,
-        "jasper-usbsink.service": usb_volume_start,
         "jasper-usbgadget.service": sum(
             units._USB_GADGET_START_DEPENDENCY_SEC.values()
         ),
@@ -254,14 +247,6 @@ def test_source_cold_start_dependencies_are_preordered_or_budgeted() -> None:
         dependencies(SOURCE_UNIT_FILES["jasper-usbsink.service"])
         - {
             "jasper-usbgadget.service",
-            "jasper-usbsink-volume.service",
-        }
-        <= coordinator_after
-    )
-    assert (
-        dependencies(SOURCE_UNIT_FILES["jasper-usbsink-volume.service"])
-        - {
-            "jasper-usbsink.service",
         }
         <= coordinator_after
     )

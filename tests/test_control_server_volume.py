@@ -199,14 +199,14 @@ def test_set_missing_field_400(server_with_coordinator):
     assert status == 400
 
 
-def test_volume_set_with_usbsink_source_routes_to_observe(server_with_coordinator):
-    """/volume/set with `source: usbsink` should go through
+def test_volume_set_with_airplay_source_routes_to_observe(server_with_coordinator):
+    """/volume/set with `source: airplay` should go through
     observe_source_volume so the coordinator's echo-prevention applies.
     Without `source`, the request is authoritative (set path)."""
     base, fake = server_with_coordinator
     status, body = _post(
         f"{base}/volume/set",
-        {"percent": 42, "source": "usbsink"},
+        {"percent": 42, "source": "airplay"},
     )
     assert status == 200
     assert body["percent"] == 42
@@ -223,7 +223,7 @@ def test_volume_set_routes_initial_observation_metadata(server_with_coordinator)
         f"{base}/volume/set",
         {
             "percent": 42,
-            "source": "usbsink",
+            "source": "airplay",
             "observation_initial": True,
         },
     )
@@ -238,7 +238,7 @@ def test_volume_set_rejects_non_boolean_initial_metadata(server_with_coordinator
         f"{base}/volume/set",
         {
             "percent": 42,
-            "source": "usbsink",
+            "source": "airplay",
             "observation_initial": "true",
         },
     )
@@ -252,9 +252,7 @@ def test_volume_set_event_log_level_tracks_state_change(
 ):
     """event=volume.set stays INFO for anything that actually changes state
     (an authoritative set, or an applied observation) and drops to DEBUG for
-    a declined observation — a no-op that the usbsink volume bridge can
-    retry for hours (jasper/volume/volume_bridge.py), which would otherwise
-    spam the journal at INFO for something that changed nothing."""
+    a declined observation: a no-op that a slider drag sends many of."""
     import logging
 
     base, fake = server_with_coordinator
@@ -263,7 +261,7 @@ def test_volume_set_event_log_level_tracks_state_change(
     # the observed value).
     with caplog.at_level(logging.DEBUG, logger="jasper.control"):
         status, body = _post(
-            f"{base}/volume/set", {"percent": 42, "source": "usbsink"},
+            f"{base}/volume/set", {"percent": 42, "source": "airplay"},
         )
     assert status == 200
     assert body["observation_applied"] is True
@@ -281,7 +279,7 @@ def test_volume_set_event_log_level_tracks_state_change(
     fake.observe_source_volume = _decline
     with caplog.at_level(logging.DEBUG, logger="jasper.control"):
         status, body = _post(
-            f"{base}/volume/set", {"percent": 43, "source": "usbsink"},
+            f"{base}/volume/set", {"percent": 43, "source": "airplay"},
         )
     assert status == 200
     assert body["observation_applied"] is False
@@ -290,7 +288,7 @@ def test_volume_set_event_log_level_tracks_state_change(
     assert records[0].levelno == logging.DEBUG
     fields = event_fields(caplog, "volume.set")
     assert "new_pct" in fields
-    assert fields["source"] == "usbsink"
+    assert fields["source"] == "airplay"
     assert fields["observation_applied"] == "false"
     caplog.clear()
 

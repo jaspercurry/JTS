@@ -1283,7 +1283,8 @@ async def test_run_restores_the_level_once_then_starts_the_one_observer(
 ):
     """jasper-mux owns the boot restore and the slider observer (ADR-0455):
     the restore lands before the first reconcile, a phone's signalled volume
-    reaches the observer (ADR-0503), and the observer stops with `run()`."""
+    and a USB host's move reach the observer (ADR-0503, ADR-0513), and the
+    observer stops with `run()`."""
     lifecycle: list[str] = []
     reconciled = asyncio.Event()
     coord = mux._volume_coordinator
@@ -1300,6 +1301,9 @@ async def test_run_restores_the_level_once_then_starts_the_one_observer(
         def note_bluetooth_volume(self, pcm, volume):
             lifecycle.append(f"{pcm}={volume}")
 
+        def note_host_volume(self, percent):
+            lifecycle.append(f"host={percent}")
+
         async def start(self):
             lifecycle.append("observer_start")
 
@@ -1314,8 +1318,16 @@ async def test_run_restores_the_level_once_then_starts_the_one_observer(
         notify_bluetooth_volume("phone", 64)
         return []
 
+    class _Bridge:
+        def __init__(self, on_move, *, enabled_marker, card_name):
+            on_move(30)
+
+        async def run(self):
+            await asyncio.Future()
+
     coord.initialize = initialize
     monkeypatch.setattr(mux_module, "VolumeObserver", _Observer)
+    monkeypatch.setattr(mux_module, "VolumeBridge", _Bridge)
     task = _run(mux, monkeypatch, reconcile, patrol_sec=30.0)
     monkeypatch.setattr(mux_module, "start_source_event_tasks", start_event_tasks)
     try:
@@ -1324,8 +1336,8 @@ async def test_run_restores_the_level_once_then_starts_the_one_observer(
         await _stop(task)
 
     assert lifecycle == [
-        "observer", "phone=64", "initialize", "observer_start", "startup",
-        "observer_stop",
+        "observer", "phone=64", "host=30", "initialize", "observer_start",
+        "startup", "observer_stop",
     ]
 
 

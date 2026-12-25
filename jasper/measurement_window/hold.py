@@ -281,14 +281,10 @@ class MeasurementHold:
         that lapsed between them would name a stale owner or mis-rank the line.
 
         ``is_first`` exists because the transition is the signal and the
-        repetition is not. The declined caller is the USB volume bridge, which
-        re-presents the host's slider on a backoff schedule for as long as the
-        decline lasts — up to ~720 posts/hour against the bridge's 5 s ceiling
-        (``volume.volume_bridge.POST_RETRY_CEILING_SEC``), i.e. ~360 lines in
-        one 30-minute measurement, which is this feature's ORDINARY case rather
-        than an edge one. Logging every one at INFO would re-create the journal
-        spam #2791 removed one commit earlier. The count is not lost: the
-        release/expiry lines report it as ``declined_observations``.
+        repetition is not. The declined caller is AirPlay's volume hook, which
+        posts up to 5 times a second while a sender's slider moves (ADR-0206).
+        The count is not lost: the release/expiry lines report it as
+        ``declined_observations``.
         """
         with self._lock:
             owner = self._live_owner_locked()

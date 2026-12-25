@@ -385,7 +385,6 @@ install_usbsink_unit_files() {
     _install_file_rows \
         "0644 deploy/systemd/jasper-usbsink-name-index.service ${SYSTEMD_DIR}/jasper-usbsink-name-index.service" \
         "0644 deploy/systemd/jasper-usbsink.service ${SYSTEMD_DIR}/jasper-usbsink.service" \
-        "0644 deploy/systemd/jasper-usbsink-volume.service ${SYSTEMD_DIR}/jasper-usbsink-volume.service" \
         "0644 deploy/systemd/jasper-usbmic.service ${SYSTEMD_DIR}/jasper-usbmic.service" \
         "0644 deploy/systemd/jasper-usbmic-apply.service ${SYSTEMD_DIR}/jasper-usbmic-apply.service" \
         "0644 deploy/systemd/jasper-usbnet-dhcp.service ${SYSTEMD_DIR}/jasper-usbnet-dhcp.service" \
@@ -844,7 +843,6 @@ JASPER_LOCAL_SOURCE_REFRESH_UNITS=(
     librespot.service
     bt-agent.service
     jasper-usbsink.service
-    jasper-usbsink-volume.service
 )
 
 # Second phase of the low-memory build park: the core graph itself plus the

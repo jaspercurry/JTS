@@ -28,7 +28,7 @@ from jasper.platform.secret_redaction import redact_secrets
 
 # No module logger by design: the client's failure surface is the ControlError
 # it raises (which carries method + path + cause); callers log it with their
-# own context (event=knob.adjust.failed, event=usbsink.volume_post_failed, …).
+# own context (event=knob.adjust.failed, …).
 # A client-side log would just duplicate that without the caller's context.
 
 def _connect_host(bind_host: str) -> str:
@@ -367,17 +367,3 @@ class AsyncControlClient:
 
     async def adjust_volume(self, delta_percent: int) -> ControlResponse:
         return await self.post("/volume/adjust", {"delta_percent": delta_percent})
-
-    async def set_volume(
-        self,
-        percent: int,
-        *,
-        source: str | None = None,
-        observation_initial: bool | None = None,
-    ) -> ControlResponse:
-        body: dict = {"percent": percent}
-        if source is not None:
-            body["source"] = source
-        if observation_initial is not None:
-            body["observation_initial"] = observation_initial
-        return await self.post("/volume/set", body)
