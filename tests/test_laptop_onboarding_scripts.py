@@ -698,10 +698,9 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         )
         self.assertNotIn("RSYNC", fake.calls())
 
-    def test_skip_restart_skips_the_restarts_and_still_runs_the_gates(self):
-        """SKIP_RESTART=1 leaves the daemons on prior code — it is not a
-        verification switch, so the post-deploy probes still run.
-        """
+    def test_deploy_restarts_nothing_after_the_install_and_runs_the_gates(self):
+        """install.sh owns every restart: a second one here is a second gap in
+        voice."""
         fake = FakeRemote(self)
         result = self.run_deploy(
             fake,
@@ -709,13 +708,12 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
             PI_HOST="jts3.local",
             PI_USER="pi",
             JASPER_HOSTNAME="jts3.local",
-            SKIP_RESTART="1",
         )
 
         calls = fake.calls()
         sha_full = git_head("HEAD")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn("systemctl\\ restart", calls)
+        self.assertNotRegex(calls, r"sudo\\ -n\\ systemctl\\ (re)?start")
         self.assertIn("/system/data.json", calls)
         # The asset probe carries the cache key of the build just deployed;
         # the character class absorbs the log's shell quoting of `?`.

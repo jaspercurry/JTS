@@ -32,7 +32,6 @@ from jasper.platform.service_units import (
     SYSTEMCTL_TIMEOUT_SEC, restart_for_change, run_systemctl, stop_for_change,
 )
 from jasper.mics.input_presence import voice_input_absent_marker_path
-from jasper.identity.install_profile import BUILD_MANIFEST_FILE
 from jasper.platform.paths import VOICE_PROVIDER_IDS_FILE
 
 
@@ -77,7 +76,6 @@ class Reconcile:
         self.systemctl = os.environ.get("JASPER_SYSTEMCTL", "systemctl")
         self.start_env = read_env_file(self.env_path)
         self.values = dict(os.environ) | self.start_env
-        self.installed_build = _text(_path("JASPER_INSTALL_MANIFEST", str(BUILD_MANIFEST_FILE)))
         self.group_text, self.group_error = read_env_file_text(self.group_path)
         self.voice_restart_needed = False
         self.outputd_restart_needed = False
@@ -156,7 +154,7 @@ class Reconcile:
         self.system("enable", "jasper-voice.service")
 
     def voice_inputs(self) -> str:
-        return f"{self.installed_build}\naccessory_mic_sources={','.join(self.facts.accessory_sources)}\ngrouping_voice_env:\n{(self.group_text or '').rstrip(chr(10))}"
+        return f"accessory_mic_sources={','.join(self.facts.accessory_sources)}\ngrouping_voice_env:\n{(self.group_text or '').rstrip(chr(10))}"
 
     def voice_skip(self) -> bool:
         return (
@@ -187,9 +185,6 @@ class Reconcile:
             return
         self.restart("jasper-voice.service", no_block=True)
         try:
-            if not self.installed_build:
-                _unlink(self.restart_stamp)
-                return
             self.restart_stamp.parent.mkdir(parents=True, exist_ok=True)
             self.restart_stamp.write_text(self.voice_inputs() + "\n")
         except OSError:
@@ -395,11 +390,12 @@ class Reconcile:
 
     def run(self) -> int:
         self.ready(False)
+        if self.reason == "install":
+            # New code: a pass that ends before its voice restart leaves it to the next one.
+            _unlink(self.restart_stamp)
+            self.log(f"event=aec_reconcile.voice_restart_intent reason={self.reason}")
         if self.commission_active() and not self.arm:
             return 0
-        if not self.arm and self.reason == "install":
-            self.voice_restart_needed = True
-            self.log(f"event=aec_reconcile.voice_restart_intent reason={self.reason}")
         self.facts = observe(self.values, _path("JASPER_ASOUND_ROOT", "/proc/asound"), self.log)
         mic = self.facts.mic
         self.aec_mic = self.values.get("JASPER_AEC_MIC_DEVICE", "")

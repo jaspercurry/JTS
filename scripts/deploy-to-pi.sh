@@ -804,14 +804,10 @@ JASPER_HOSTNAME=$(shell_quote "$HOSTNAME_FOR_INSTALL")"
 if [[ -n "${JASPER_INSTALL_PROFILE:-}" ]]; then
     install_env="${install_env} JASPER_INSTALL_PROFILE=$(shell_quote "$JASPER_INSTALL_PROFILE")"
 fi
-# Forward selected env vars into the remote install.sh (non-empty only).
-# SKIP_RESTART rides along with the install env, but install.sh does not read
-# it: its only reader is this script's own post-install restart policy below,
-# and install.sh restarts the always-on daemons either way.
+# The opt-in build limits of ADR-0163.
 for key in \
     JASPER_BUILD_SANDBOX_MEMORY_MAX \
-    JASPER_BUILD_SANDBOX_RUNTIME_MAX \
-    SKIP_RESTART
+    JASPER_BUILD_SANDBOX_RUNTIME_MAX
 do
     if [[ -n "${!key:-}" ]]; then
         install_env="${install_env} ${key}=$(shell_quote "${!key}")"
@@ -914,38 +910,6 @@ case "$REMOTE_INSTALL_PROFILE" in
         ;;
 esac
 echo "==> Installed profile: ${REMOTE_INSTALL_PROFILE}"
-
-# Restart/reconcile the Python daemons that run application code so a
-# code change in this deploy actually takes effect. install.sh already
-# restarts jasper-control + jasper-input + the wizard sockets on both
-# profiles, so SKIP_RESTART=1 below skips only what is left here: the
-# jasper-web restart and the per-profile reconciler. Socket activation
-# does not replace an already-warm wizard process, so restart jasper-web
-# explicitly after installing code. Voice is
-# mic-hardware-dependent, so do not restart jasper-voice directly here:
-# `jasper-aec-reconcile` restarts it when a valid mic path exists and
-# parks it cleanly when no configured mic is present.
-#
-# Notable omissions:
-#   - jasper-camilla — runs the Rust camilladsp binary, no Python.
-#     No restart needed for Python code changes.
-if [[ "${SKIP_RESTART:-}" == "1" ]]; then
-    echo "==> SKIP_RESTART=1 — skipping the jasper-web + reconciler restarts; install.sh already restarted jasper-control, jasper-input and the wizard sockets"
-else
-    echo "==> Restarting web setup service: jasper-web.service"
-    run_remote_sudo "systemctl restart jasper-web.service jasper-web.socket" || \
-        echo "  (jasper-web restart returned non-zero — see scripts/fetch-pi-logs.sh)"
-
-    if [[ "$REMOTE_INSTALL_PROFILE" == "streambox" ]]; then
-        echo "==> Reconciling grouping state"
-        run_remote_sudo "systemctl restart jasper-grouping-reconcile.service" || \
-            echo "  (jasper-grouping-reconcile returned non-zero — see scripts/fetch-pi-logs.sh)"
-    else
-        echo "==> Reconciling mic/AEC/voice state"
-        run_remote_sudo "systemctl start jasper-aec-reconcile.service" || \
-            echo "  (jasper-aec-reconcile returned non-zero — see scripts/fetch-pi-logs.sh)"
-    fi
-fi
 
 # Post-deploy verification: the management surface must answer through
 # nginx under the speaker's real hostname. This exercises the exact
