@@ -102,7 +102,8 @@ No API repairs a revoked token. The user must link the account again.
   open and has a **Re-link *name*** button. This is the reliable sign, but it
   can come up to an hour late: the speaker learns of a revoked token only when
   it renews the hourly access token.
-- A voice command does not always name the sign-out:
+- A voice command does not always name the sign-out. For "play X", and for
+  "next song" on Spotify Connect:
   - If no account worked when the daemon last built its clients, the answer is
     *"spotify signed *name* out. tell the user to re-link at
     http://jts.local/spotify."* It names every revoked account.
@@ -111,6 +112,10 @@ No API repairs a revoked token. The user must link the account again.
   - If the token was revoked after that and the command picks that account,
     "play X" says that Spotify Connect isn't linked to your account, and "next
     song" says *"transport failed: … invalid_grant …"*.
+- "Next song" or "pause" over AirPlay does not name the sign-out. A signed-out
+  account matches no track, so the command goes to the sender. If the sender
+  takes no remote control, the answer is *"the airplay sender isn't playing a
+  track from any configured spotify account …"*.
 - `journalctl -u jasper-voice` has
   `event=spotify.startup_empty statuses="[('jasper', 'revoked')]" setup_url=...`
   when no account worked at daemon start.
@@ -121,8 +126,8 @@ No API repairs a revoked token. The user must link the account again.
 **How recovery works.** Click Re-link and finish the OAuth flow. The wizard
 overwrites the token file and restarts `jasper-voice`, `jasper-control` and
 `jasper-mux`. If no account works, a daemon also builds its clients again at
-the next command, at most every 30 seconds, so a token file that changed some
-other way is picked up without a restart.
+the next "play X" or Spotify Connect command, at most every 30 seconds, so a
+token file that changed some other way is picked up without a restart.
 
 **Debugging "Spotify isn't working":**
 
@@ -217,7 +222,8 @@ On `http://jts.local/spotify/`:
 
 - **Add**: type a label and link the account.
 - **Remove account**: deletes the token file and the registry entry.
-- **Set default**: the account for a command when no account matches or plays.
+- **Set default**: the account for "play X" and for Spotify Connect commands
+  when no account matches or plays.
 - **Custom playlists**: add a playlist by URL that the Web API hides, such as
   Discover Weekly.
 
