@@ -46,9 +46,8 @@ from jasper.platform.service_units import (
 )
 from jasper.platform.source_intent_units import (
     RECONCILE_SYSTEMD_TIMEOUT_SECONDS as SOURCE_RECONCILE_SYSTEMD_TIMEOUT_SECONDS,
-    operation_ceiling_sec,
+    RECONCILE_UNIT as SOURCE_INTENT_RECONCILE_UNIT,
 )
-from jasper.platform.source_intent_units import RECONCILE_UNIT as SOURCE_INTENT_RECONCILE_UNIT
 from jasper.platform.boot_id import normalise_boot_id, read_current_boot_id
 from jasper.platform.systemd_probe import state_is_live, unit_query, unit_state
 from jasper.grouping import config
@@ -96,40 +95,6 @@ _SYSTEMCTL_BLOCKING_TIMEOUT_SEC = 60.0
 # activation is only a barrier (it joins and waits), bounded just beyond the
 # target unit's own TimeoutStartSec.
 _SOURCE_RECONCILE_START_TIMEOUT_SEC = SOURCE_RECONCILE_SYSTEMD_TIMEOUT_SECONDS + 5.0
-_MAX_SOURCE_RECONCILE_STARTS = 2  # drain prior pass, then run fresh role pass
-
-
-# Conservative *sequential* ceilings, not typical latency: a steady-state pass
-# normally performs no blocking work.
-_MAX_PLAN_UNIT_INTENTS = 2  # snapserver + snapclient; sources have one owner
-_SNAPCAST_PROVISION_BUDGET_SEC = 420.0  # apt update 120 + install 300
-_MAX_POST_PLAN_BLOCKING_ACTIONS = 6
-# _plan_changes_units probes each plan intent's unit (one ActiveState read) BEFORE
-# _apply runs it.
-_UNIT_CHANGE_PROBE_CALLS = _MAX_PLAN_UNIT_INTENTS
-# The plan-intent and post-plan slots are costed at the broker ceiling even
-# though _apply's own start/stop calls never reach the broker: the model is a
-# generic "N blocking actions" tally, not a per-call enumeration, so every
-# slot in it is priced at the worst any one of them can legally cost.
-_BASE_RECONCILE_BUDGET_SEC = (
-    _MAX_PLAN_UNIT_INTENTS * operation_ceiling_sec(
-        _SYSTEMCTL_BLOCKING_TIMEOUT_SEC, reset_failed=True
-    )
-    + _SNAPCAST_PROVISION_BUDGET_SEC
-    + _MAX_POST_PLAN_BLOCKING_ACTIONS
-    * operation_ceiling_sec(
-        _SYSTEMCTL_BLOCKING_TIMEOUT_SEC, reset_failed=True
-    )
-    + _UNIT_CHANGE_PROBE_CALLS * _SYSTEMCTL_CONTROL_TIMEOUT_SEC
-)
-_OWNER_CONTROL_CALLS_PER_HANDOFF = 2  # reset-failed + ActiveState probe
-_RECONCILE_TIMEOUT_MARGIN_SEC = 30.0
-_RECONCILE_SYSTEMD_TIMEOUT_SEC = (
-    _BASE_RECONCILE_BUDGET_SEC
-    + _MAX_SOURCE_RECONCILE_STARTS * _SOURCE_RECONCILE_START_TIMEOUT_SEC
-    + _OWNER_CONTROL_CALLS_PER_HANDOFF * _SYSTEMCTL_CONTROL_TIMEOUT_SEC
-    + _RECONCILE_TIMEOUT_MARGIN_SEC
-)
 
 # ---------- the leader's music producer ----------
 #
