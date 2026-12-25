@@ -324,7 +324,8 @@ def classify_camilla_graph(
             # _flat_graph_allowed can clear it regardless of topology.
             CAMILLA_CLASS_PROGRAM_BAKE,
         }
-        or path_name == "outputd-cutover.yml"
+        # A name never proves a split graph.
+        or (path_name == "outputd-cutover.yml" and camilla_class != "active_startup_candidate")
     )
     if is_flat:
         # Detect the File/pipe playback ONCE here (this scope has the config

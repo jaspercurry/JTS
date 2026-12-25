@@ -1890,6 +1890,13 @@ def test_a_split_graph_outside_the_two_proved_shapes_is_refused(carrier, change,
         assert code in _baseline_codes(graph)
 
 
+def test_the_flat_graphs_file_name_does_not_prove_a_split_graph() -> None:
+    graph = classify_camilla_graph("/etc/camilladsp/outputd-cutover.yml", _full_range_stereo(), text=_unproved_split_yaml())
+
+    assert (graph.classification, graph.allowed) == (GRAPH_UNSAFE, False)
+    assert _baseline_codes(graph) == {"active_graph_source_unproven"}
+
+
 @pytest.mark.parametrize(
     "old,new,code",
     [
