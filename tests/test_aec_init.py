@@ -28,10 +28,10 @@ from jasper.chip_aec.health import AlignmentHealth, alignment_health
 from jasper.aec import chip_init as aec_init
 from jasper.platform.env_load import parse_env_file
 from jasper.mics import xvf3800
+from tests._status_contract import contract_at
 from tests.systemd_unit_helpers import seconds_for
 from tests._log_events import event_fields, event_records
 from tests._socket_paths import short_socket_path_fixture as _short_sock_path_fixture
-from tests._status_contract import contract_at
 
 _IMPORTED_FIXTURES = (_short_sock_path_fixture,)
 
