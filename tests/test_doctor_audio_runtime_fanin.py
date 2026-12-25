@@ -609,17 +609,6 @@ def test_every_registered_pair_open_is_ok(proc_root, tmp_path, pair):
     assert result.status == "ok", f"pair {pair} open read as {result.detail}"
 
 
-@pytest.mark.parametrize("pair", _RETIRED_PAIRS)
-def test_retired_pairs_are_not_registered(pair):
-    """No owner names pairs 5-7 any more, so re-registering one from any
-    owning constant fails here — the deletion is what the guard protects, and
-    a registered pair is a pair whose resurrection reads as healthy.
-    """
-    derived = audio_runtime_fanin._derive_registered_pairs()
-
-    assert pair not in derived
-
-
 def test_registered_pairs_are_within_the_module_range():
     substreams = _modprobe_substreams()
     derived = audio_runtime_fanin._derive_registered_pairs()

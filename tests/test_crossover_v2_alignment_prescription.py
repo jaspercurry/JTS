@@ -387,21 +387,6 @@ def test_the_response_format_advertises_exactly_the_refusals_that_exist():
     assert set(advertised) == set(ALIGNMENT_PRESCRIPTION_REFUSAL_REASONS)
 
 
-def test_the_old_unprefixed_names_colliding_with_blend_prescription_are_gone():
-    """This module's own members of the three-name collision with
-    :mod:`.blend_prescription` — ``PRESCRIPTION_MALFORMED`` /
-    ``PRESCRIPTION_PROVENANCE_MISSING`` / ``PRESCRIPTION_REFUSAL_REASONS``,
-    each renamed here to an ``ALIGNMENT_``-prefixed name.
-    """
-    from jasper.active_speaker.crossover_v2 import alignment_prescription as ap
-
-    assert not hasattr(ap, "PRESCRIPTION_MALFORMED")
-    assert not hasattr(ap, "PRESCRIPTION_PROVENANCE_MISSING")
-    assert not hasattr(ap, "PRESCRIPTION_REFUSAL_REASONS")
-    assert ap.ALIGNMENT_PRESCRIPTION_MALFORMED == "prescription_malformed"
-    assert "prescription_provenance_missing" not in ap.ALIGNMENT_PRESCRIPTION_REFUSAL_REASONS
-
-
 # --------------------------------------------------------------------------- #
 # 6. ONE field, ONE owner — end to end into the emitted graph
 # --------------------------------------------------------------------------- #

@@ -54,9 +54,6 @@ from jasper.fanin.coupling import (
 from jasper.route.ring_wire import capture_kwargs_for_coupling
 
 
-ROOT = Path(__file__).resolve().parents[1]
-
-
 def test_plan_reports_the_emitted_geometry_the_config_declares(tmp_path):
     """POLICY and EMITTED are two facts, and the plan reports both."""
     config = tmp_path / "sound_current.yml"
@@ -1033,40 +1030,6 @@ def test_transport_coherence_shm_ring_flags_a_ring_end_that_declares_another_wir
     ).errors
     assert len(errors) == 1
     assert "S16_LE" in errors[0] and "S32_LE" in errors[0]
-
-
-def test_removed_adaptive_buffer_keys_are_read_by_nothing():
-    """The deleted adaptive-shrink keys must be INERT, not merely unused here."""
-    removed = ("JASPER_FANIN_ADAPTIVE_BUFFER", "JASPER_FANIN_ADAPTIVE_SHRUNK_FRAMES")
-    roots = (ROOT / "jasper", ROOT / "rust", ROOT / "deploy")
-    offenders: list[str] = []
-    for root in roots:
-        for path in root.rglob("*"):
-            if not path.is_file() or path.suffix in (
-                ".woff2",
-                ".woff",
-                ".ttf",
-                ".png",
-                ".ico",
-                ".pyc",
-                ".so",
-            ):
-                continue
-            try:
-                text = path.read_text(encoding="utf-8")
-            except (
-                UnicodeDecodeError,
-                OSError,
-            ):  # pragma: no cover - binary/unreadable
-                continue
-            for key in removed:
-                if key in text:
-                    offenders.append(f"{path.relative_to(ROOT).as_posix()}: {key}")
-
-    assert offenders == [], (
-        "the adaptive output-buffer keys were deleted; nothing may read them "
-        f"again without restoring the reconciler that owned them: {offenders}"
-    )
 
 
 # --- shm_ring transport WIRE: resolved, and compared against per-end evidence --

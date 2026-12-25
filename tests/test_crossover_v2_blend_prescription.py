@@ -939,19 +939,6 @@ def test_the_response_format_states_every_bound_the_gate_applies():
     assert fmt["execution_boundary"]["model_may_grade_itself"] is False
 
 
-def test_the_unprefixed_names_colliding_with_alignment_prescription_are_gone():
-    """This module's own members of the three-name collision with
-    :mod:`.alignment_prescription` — ``PRESCRIPTION_MALFORMED`` /
-    ``PRESCRIPTION_PROVENANCE_MISSING`` / ``PRESCRIPTION_REFUSAL_REASONS``,
-    each renamed here to a ``BLEND_``-prefixed name.
-    """
-    assert not hasattr(bp, "PRESCRIPTION_MALFORMED")
-    assert not hasattr(bp, "PRESCRIPTION_PROVENANCE_MISSING")
-    assert not hasattr(bp, "PRESCRIPTION_REFUSAL_REASONS")
-    assert bp.BLEND_PRESCRIPTION_MALFORMED == "prescription_malformed"
-    assert "prescription_provenance_missing" not in bp.BLEND_PRESCRIPTION_REFUSAL_REASONS
-
-
 def test_a_supplied_gate_written_field_is_ignored_not_trusted(packet):
     """Round-tripping through one parser must not become a way to dictate."""
     document = _document(

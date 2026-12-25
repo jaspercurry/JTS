@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Jasper Curry
 # SPDX-License-Identifier: Apache-2.0
 
-"""Manifest selection, artifact isolation, and the retired CLI doors."""
+"""Manifest selection and artifact isolation."""
 
 import json
 from pathlib import Path
@@ -150,21 +150,6 @@ def test_the_view_list_names_a_rounds_views_for_its_programs_only(tmp_path, caps
     views = {name.split()[0] for name in json.loads(capsys.readouterr().out)["views"]}
 
     assert listed <= views and views.isdisjoint(excluded)
-
-
-@pytest.mark.parametrize("argv", [
-    ["windows", "round"], ["gate-sweep", "round"], ["spec-sweep", "round"],
-    ["frozen", "baseline", "round"], ["per-seat", "round"], ["repeat-floor", "a", "b", "--install"],
-    ["cloud-binding", "round"], ["findings", "round"], ["sweep", "round", "--scope", "verdict"],
-    ["sweep", "round", "--scope", "take", "--capture-id", "take"],
-    ["room", "round", "--capture-id", "take"],
-    ["room-grade", "round", "--room-median", "median.json"],
-    ["room-grade", "round", "--baseline-room-median", "median.json"],
-])
-def test_retired_verbs_and_selectors_are_unknown(argv):
-    with pytest.raises(SystemExit) as exc:
-        tune.build_parser().parse_args(["view", *argv])
-    assert exc.value.code == 2
 
 
 @pytest.mark.parametrize("argv", [

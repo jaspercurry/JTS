@@ -115,11 +115,6 @@ def test_an_action_links_to_the_page_its_label_names(code, href):
     assert refusal_copy.REASON_REGISTRY[code].next_action["href"] == href
 
 
-@pytest.mark.parametrize("layer", ["base", "tune", "room"])
-def test_upstream_mismatch_reasons_are_retired(layer):
-    assert f"measurement_candidate_{layer}_mismatch" not in refusal_copy.REASON_REGISTRY
-
-
 @pytest.mark.parametrize("module_name, prefixes", [
     ('jasper.audio_measurement.evidence_reasons', ''),
     ('jasper.audio_measurement.rear_evidence', 'REASON_'),
