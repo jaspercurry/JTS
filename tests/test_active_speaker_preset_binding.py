@@ -38,20 +38,6 @@ def _topology() -> OutputTopology:
     return mono_output_topology()
 
 
-def _three_way_topology() -> OutputTopology:
-    return mono_output_topology(
-        mode="active_3_way",
-        topology_id="bench_mono_3way",
-    )
-
-
-def _topology_with_subwoofer() -> OutputTopology:
-    return mono_output_topology(
-        with_subwoofer=True,
-        topology_id="bench_mono_with_sub", sub_label="Bench subwoofer",
-    )
-
-
 def _stereo_topology(*, way_count: int) -> OutputTopology:
     """The mono fixture's stereo twin: one group per side, lanes contiguous."""
 
@@ -399,6 +385,28 @@ def test_compile_preset_from_crossover_preview_stereo_delay_mismatch_blocks() ->
     assert "crossover_preview_stereo_values_differ" in {
         issue["code"] for issue in issues
     }
+
+
+@pytest.mark.parametrize(
+    ("overrides", "sub_output", "code"),
+    [
+        ({"status": "blocked"}, 2, "crossover_preview_not_ready"),
+        # Mains hold outputs 0 and 1, so a subwoofer is legal on output 2 only.
+        ({}, 5, "active_subwoofer_output_not_contiguous"),
+    ],
+)
+def test_a_refused_declaration_compiles_to_no_preset(overrides, sub_output, code) -> None:
+    raw = mono_output_topology(with_subwoofer=True).to_dict()
+    raw["speaker_groups"][1]["channels"][0]["physical_output_index"] = sub_output
+    topology = OutputTopology.from_mapping(raw)
+    preview = _crossover_preview(topology) | overrides
+
+    preset, issues, _gates = preset_binding.compile_preset_from_crossover_preview(
+        topology, preview
+    )
+
+    assert preset is None
+    assert [issue["code"] for issue in issues] == [code]
 
 
 # --- Manual /sound/ form entry path, end to end ------------------------------
