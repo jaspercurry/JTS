@@ -53,6 +53,8 @@ def _line_value(text: str, key: str) -> str:
 
 def test_asoundrc_declares_the_private_renderer_substreams():
     rc = _non_comment((REPO / "deploy" / "alsa" / "asoundrc.jasper").read_text())
+    # See ADR-0508.
+    assert 'defaults.pcm.rate_converter "samplerate_medium"' in rc
     # No usbsink_substream: USB audio is DIRECT-captured by jasper-fanin from
     # hw:UAC2Gadget. Pair 3 has neither a write alias nor a fan-in reader — with
     # USB Audio Input off the usbsink lane is absent and renders silence.
