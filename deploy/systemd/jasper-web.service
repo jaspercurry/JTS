@@ -2,19 +2,13 @@
 Description=Jasper smart-speaker web settings host (setup wizards, system dashboard, chat history, Bluetooth)
 # Socket-activated by jasper-web.socket — daemon exits after 10 min idle.
 Requires=jasper-web.socket
-After=jasper-web.socket network-online.target time-sync.target
-Wants=network-online.target time-sync.target
+After=jasper-web.socket network-online.target
+Wants=network-online.target
 # Socket-activated but recoverable: if a request arrives during transient
 # memory pressure and the daemon is OOM-killed repeatedly, do not park the
 # wizard surface after systemd's tiny default burst.
 StartLimitIntervalSec=600
 StartLimitBurst=20
-# time-sync.target gate: on first boot the clock can be in 1970 until NTP
-# catches up. The Spotify (and Google) token-exchange POSTs fail cert
-# validation when the system clock is too far off, and the user-visible
-# symptom would be "Auth exchange failed: certificate has expired" right at
-# the end of an otherwise-successful OAuth flow. Waiting on
-# time-sync.target makes that race impossible.
 
 [Service]
 # Type=notify — daemon sends READY=1 after binding so nginx's
