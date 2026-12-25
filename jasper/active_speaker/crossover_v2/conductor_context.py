@@ -112,7 +112,7 @@ def ensure_crossover_preview_ready(design_draft: Mapping[str, Any] | None = None
     from jasper.active_speaker.design_draft import load_design_draft  # lazy: reader boundary is patched by conductor tests
 
     preview = build_crossover_preview(load_design_draft() if design_draft is None else design_draft)
-    if preview.get("status") != "ready_for_protected_staging":
+    if preview.get("status") != "ready":
         messages = [
             str(issue.get("message") or issue.get("code"))
             for issue in (preview.get("issues") or [])

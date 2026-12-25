@@ -38,7 +38,7 @@ def resolve_commission_inputs(preset: Any = None) -> tuple[Any, dict[str, Any] |
         return preset, None
 
     preview = current_crossover_preview()
-    if preview.get("status") == "ready_for_protected_staging":
+    if preview.get("status") == "ready":
         return None, preview
     return None, None
 
@@ -57,7 +57,7 @@ def _passive_mains_preset(topology: Any) -> Any:
     """
     from jasper.active_speaker.preset_binding import build_passive_mains_preset  # lazy: import cost — jasper-web loads this module
 
-    compiled, raw_issues, _gates = build_passive_mains_preset(topology)
+    compiled, raw_issues = build_passive_mains_preset(topology)
     if compiled is not None:
         return compiled
     raise CommissionPresetResolutionError(
@@ -114,7 +114,7 @@ def resolve_commission_preset(
     if crossover_preview is not None:
         from jasper.active_speaker.preset_binding import compile_preset_from_crossover_preview  # lazy: test_active_speaker_capture_preset patches preset_binding
 
-        compiled, raw_issues, _gates = compile_preset_from_crossover_preview(
+        compiled, raw_issues = compile_preset_from_crossover_preview(
             topology,
             crossover_preview,
         )

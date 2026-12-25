@@ -26,7 +26,7 @@ def test_capture_preset_prefers_resolved_preset(monkeypatch) -> None:
 
 def test_capture_preset_compiles_ready_preview(monkeypatch) -> None:
     topology = object()
-    preview = {"status": "ready_for_protected_staging"}
+    preview = {"status": "ready"}
     compiled = object()
     monkeypatch.setattr(
         commission_wiring,
@@ -38,7 +38,6 @@ def test_capture_preset_compiles_ready_preview(monkeypatch) -> None:
         "compile_preset_from_crossover_preview",
         lambda got_topology, got_preview: (
             compiled if (got_topology, got_preview) == (topology, preview) else None,
-            [],
             [],
         ),
     )
@@ -62,7 +61,6 @@ def test_capture_preset_reports_first_two_compile_issues(monkeypatch) -> None:
                 {"code": "second_problem"},
                 {"message": "not surfaced"},
             ],
-            [],
         ),
     )
 

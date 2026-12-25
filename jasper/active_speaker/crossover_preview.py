@@ -510,7 +510,7 @@ def build_crossover_preview(
     elif active_crossover_count == 0:
         status = "not_applicable"
     else:
-        status = "ready_for_protected_staging"
+        status = "ready"
 
     preview = {
         "artifact_schema_version": SCHEMA_VERSION,

@@ -66,15 +66,6 @@ def blocker_issue(code: str, message: str) -> dict[str, str]:
     return issue("blocker", code, message)
 
 
-def gate(gate_id: str, *, label: str, passed: bool, message: str) -> dict[str, Any]:
-    return {
-        "id": gate_id,
-        "label": label,
-        "passed": bool(passed),
-        "message": message,
-    }
-
-
 def coerce_finite_float(value: Any) -> float | None:
     """Accept numeric strings and booleans; ``json_fields.finite_float`` refuses both."""
 

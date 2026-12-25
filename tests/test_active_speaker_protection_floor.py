@@ -117,7 +117,7 @@ def _preview(
 
 
 def _preset(topology: OutputTopology, preview: dict[str, Any]):
-    preset, issues, _gates = compile_preset_from_crossover_preview(topology, preview)
+    preset, issues = compile_preset_from_crossover_preview(topology, preview)
     assert issues == [], issues
     assert preset is not None
     return preset
@@ -170,7 +170,7 @@ def test_preview_discloses_a_below_floor_candidate_without_blocking() -> None:
     # Preview stays advisory: the hard refusal is the load gate's, so the
     # candidate still compiles and the household still sees its own design.
     assert crossover["proposed_frequency_hz"] == 2000.0
-    assert preview["status"] == "ready_for_protected_staging"
+    assert preview["status"] == "ready"
 
 
 def test_preview_is_silent_when_the_candidate_honours_the_floor() -> None:

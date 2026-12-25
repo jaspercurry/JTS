@@ -76,7 +76,7 @@ def test_fresh_computed_crossover_preview_is_the_commissioning_source(
 
     resolved_preset, resolved_preview = resolve_commission_inputs()
 
-    assert saved_preview["status"] == "ready_for_protected_staging"
+    assert saved_preview["status"] == "ready"
     assert resolved_preset is None
     assert resolved_preview is not saved_preview
     assert resolved_preview["groups"] == saved_preview["groups"]

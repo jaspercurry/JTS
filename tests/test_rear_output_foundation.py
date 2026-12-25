@@ -25,7 +25,7 @@ from jasper.active_speaker.output_contract import (
 from jasper.active_speaker.safe_playback import playback_target_signature
 from jasper.bass_extension.dynamic_graph import validated_base_graph
 from jasper.output.speaker_layout import cardioid_cabinets
-from jasper.active_speaker.preset_binding import _bind_preset_to_topology, compile_preset_from_crossover_preview
+from jasper.active_speaker.preset_binding import compile_preset_from_crossover_preview
 from jasper.output.topology import (
     OutputTopology, OutputTopologyError,
     topology_config_fingerprint,
@@ -84,14 +84,12 @@ def test_rear_identity_roundtrip_and_width(layout, width):
     for group in topology.speaker_groups:
         assert f"{group.id}:woofer" in {t["target_id"] for t in targets}
         assert f"{group.id}:woofer:rear" in {t["target_id"] for t in targets}
-    bound, issues, _, _ = _bind_preset_to_topology(preset, topology)
-    assert not [i for i in issues if i["severity"] == "blocker"]
-    assert [(o.index, o.side, o.driver_role, o.output_variant) for o in bound.channel_map.outputs] == [
+    preview = _crossover_preview(topology, frequency_hz=2370, way_count=2)
+    compiled, issues = compile_preset_from_crossover_preview(topology, preview)
+    assert issues == []
+    assert [(o.index, o.side, o.driver_role, o.output_variant) for o in compiled.channel_map.outputs] == [
         (o.index, o.side, o.driver_role, o.output_variant) for o in preset.channel_map.outputs
     ]
-    preview = _crossover_preview(topology, frequency_hz=2370, way_count=2)
-    compiled, issues, _ = compile_preset_from_crossover_preview(topology, preview)
-    assert compiled.channel_map == bound.channel_map
     assert compiled.crossover_regions[0].fc_hz == 2370
 
 
