@@ -2,10 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Cross-position band statistics and analysis-grid helpers.
+"""Cross-position band statistics.
 
-:class:`BandSpread` states how far a cloud's positions disagree per octave band;
-:func:`decimate_curve_to_analysis_grid` block-averages a too-fine grid in linear power.
+:class:`BandSpread` states how far a cloud's positions disagree per octave band.
 
 Pure computation: no I/O, no logging, no globals, no randomness, no product policy.
 """
@@ -18,12 +17,6 @@ import numpy as np
 from jasper.audio_measurement.band_ladders import OCTAVE_BAND_CENTERS_HZ as OCTAVE_BAND_CENTERS_HZ, OCTAVE_BANDS_HZ
 
 MIN_BAND_BINS = 4
-
-# Upper bound on the analysis grid; a finer canonical grid is block-averaged in linear power
-# onto a coarser one first. No resolution lost: 16385 bins over 24 kHz is ~1.46 Hz spacing
-# against a ~29 Hz narrowest window (1/6-octave at 250 Hz). Averaging, never subsampling —
-# subsampling a combed curve aliases onto whichever bins land on peaks or nulls.
-MAX_ANALYSIS_BINS = 16385
 
 
 @dataclass(frozen=True)
@@ -46,46 +39,6 @@ class BandSpread:
     sigma_db: float
     max_sigma_db: float
     n_bins: int
-
-
-def _decimate_to_analysis_grid(
-    grid: np.ndarray, stacked: np.ndarray, *, max_bins: int | None = None
-) -> tuple[np.ndarray, np.ndarray]:
-    """Block-average a too-fine analysis grid down to ``max_bins`` in **linear power**, so
-    decimation composes with the power mean instead of biasing it (subsampling would alias a
-    combed curve onto whichever bins land on peaks or nulls; see ``MAX_ANALYSIS_BINS``).
-    ``max_bins=None`` reads that constant fresh per call, staying monkeypatchable.
-
-    Blocks are fixed-width so the decimated grid stays exactly linear; a trailing partial
-    block is dropped (at most ``block - 1`` bins lost) rather than averaged at a different
-    centre. Identity when the grid is already within the bound.
-    """
-    if max_bins is None:
-        max_bins = MAX_ANALYSIS_BINS
-    n_bins = int(grid.size)
-    if n_bins <= max_bins:
-        return grid, stacked
-    block = -(-n_bins // max_bins)  # ceil division
-    n_blocks = n_bins // block
-    kept = n_blocks * block
-    coarse_grid = grid[:kept].reshape(n_blocks, block).mean(axis=1)
-    power = 10.0 ** (stacked[:, :kept] / 10.0)
-    coarse_stacked = 10.0 * np.log10(
-        power.reshape(stacked.shape[0], n_blocks, block).mean(axis=2)
-    )
-    coarse_grid.flags.writeable = False
-    return coarse_grid, coarse_stacked
-
-
-def decimate_curve_to_analysis_grid(
-    grid: np.ndarray, magnitude_db: np.ndarray, *, max_bins: int | None = None
-) -> tuple[np.ndarray, np.ndarray]:
-    """The 1-D public face of :func:`_decimate_to_analysis_grid`. Identity when already within
-    ``max_bins``."""
-    coarse_grid, coarse_stacked = _decimate_to_analysis_grid(
-        grid, np.asarray(magnitude_db, dtype=float).reshape(1, -1), max_bins=max_bins,
-    )
-    return coarse_grid, coarse_stacked[0]
 
 
 def octave_bands_hz(
