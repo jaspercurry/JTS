@@ -288,6 +288,7 @@ class Pass:
 
             decision = outputd_active_lane_decision(
                 cap_channels,
+                dac_id=self.output_dac_id,
                 statefile_path=self.camilla_statefile,
                 crossover_statefile_path=self.camilla2_statefile,
                 topology=self.saved_topology(),
