@@ -1498,14 +1498,14 @@ pub(crate) mod tests {
     }
 
     /// The ring transport's block names its own path key and keeps every field
-    /// the pair-lock verdict reads — and the box says the return lane is where
+    /// the bond health readers use — and the box says the return lane is where
     /// its content comes from, with no central ring beside it.
     ///
     /// `serving_fifo` is the load-bearing one: `jasper.multiroom.state` and
     /// `jasper.control.grouping_supervisor` read it to decide whether bytes are
     /// flowing, and they must keep working when a member moves onto the ring.
     #[test]
-    fn snapshot_json_dac_content_ring_keeps_the_pair_lock_fields() {
+    fn snapshot_json_dac_content_ring_keeps_the_bond_health_fields() {
         let cfg = Config {
             dac_content_ring: Some(crate::config::DEFAULT_DAC_CONTENT_RING_PATH.to_string()),
             dac_content_channel: crate::dac_content::ChannelPick::Right,
