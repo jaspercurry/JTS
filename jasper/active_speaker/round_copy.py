@@ -19,7 +19,8 @@ from .tuning_calls import tune_call
 CHOOSE_PROGRAM = "Start a measurement round when you are ready."
 #: The headline of a walk that no tuning program's row words (``TuningProgram.run_headline``).
 RUN_UNDER_WAY = "JTS is measuring. Follow the step below."
-RUN_ENDED = "The round is complete. No more sound plays until a new round starts."
+RUN_ENDED = ("The round is complete. No more sound plays until a new round starts. "
+             "Tell your AI assistant that the round is done.")
 PLACE_MICROPHONE = "Place the microphone. Confirm it is placed to play this pose's measurements."
 #: What a play at one driver's pose is doing: its level probe, or a take at the level it found (ADR-0365).
 LEVEL_STEP_LINES = {

@@ -256,6 +256,8 @@ def _not_applicable_envelope(status: Mapping[str, Any]) -> dict[str, Any]:
         verdict, shown = str(capture.get("error") or _failure_verdict(code, status)), None
     elif code := _unfinished_fault(capture):
         verdict, shown = f"{ROUND_UNFINISHED} {_failure_verdict(code, status)}", None
+    elif capture.get("status") == CAPTURE_COMPLETE:
+        verdict = RUN_ENDED
     return {
         "schema_version": CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION,
         "flow": "v2",
@@ -327,10 +329,11 @@ def build_crossover_envelope_v2(status: Mapping[str, Any]) -> dict[str, Any]:
     if terminal in SESSION_ENDED_STATUSES:
         if terminal == CAPTURE_FAILED or _unfinished_fault(capture):
             return _failure_envelope(failure_code, status)
-        verdict = RUN_ENDED if terminal == CAPTURE_COMPLETE else "Measurement stopped."
+        verdict, action = (RUN_ENDED, {**_reset_action(), "label": "New measurement"}) \
+            if terminal == CAPTURE_COMPLETE else ("Measurement stopped.", _reset_action())
         return _envelope(
             screen="finished", active_step="done", terminal_status=str(terminal),
-            verdict=verdict, next_action=_reset_action(), alternate_actions=_undo_actions(status),
+            verdict=verdict, next_action=action, alternate_actions=_undo_actions(status),
             status=status, advertise_capture=False,
         )
     if failure_code:

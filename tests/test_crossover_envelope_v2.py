@@ -140,7 +140,7 @@ def test_legacy_env_still_serves_v2_envelope(monkeypatch):
 
 
 @pytest.mark.parametrize("capture, verdict", [
-    (None, NOT_APPLICABLE_IDLE), ({"status": "complete"}, NOT_APPLICABLE_IDLE),
+    (None, NOT_APPLICABLE_IDLE), ({"status": "complete"}, RUN_ENDED), ({"status": "stopped"}, NOT_APPLICABLE_IDLE),
     ({"status": "awaiting_join"}, NOT_APPLICABLE_LIVE), (LIVE, NOT_APPLICABLE_LIVE)])
 def test_inactive_speaker_gets_not_applicable(capture, verdict):
     """A normal speaker's room or bass run holds on this page: the page names the run and passes the
@@ -353,7 +353,7 @@ def test_retaking_a_failure_requires_a_live_run(capture_status, expected_action)
 ])
 def test_finished_run_uses_the_registry_action_and_reset(terminal, fault):
     env = build_crossover_envelope_v2(_status({"status": terminal, "run": {"status": terminal, "fault": fault}}))
-    reset = {"id": "reset", "label": "Start over",
+    reset = {"id": "reset", "label": "New measurement" if terminal == "complete" else "Start over",
              "endpoint": "/sound/speaker/crossover/reset", "body": {}}
     spec = REASON_REGISTRY.get(fault)
     action = dict(spec.own_action) if spec and spec.own_action else None
