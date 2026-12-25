@@ -57,19 +57,11 @@ from .model import (
 from .signals import _peak_dbfs
 
 
-# How much of the scheduled ambient window must actually be present in the
-# capture for it to count as evidence. A capture that started late clips the
-# window's HEAD (never its tail — the pilots follow it), and RMS is
-# length-independent, so a shortened window is still an honest floor estimate;
-# what this rejects is the degenerate case where a couple of hundred samples
-# survive and the estimate is noise about noise. Below the fraction the caller
-# gets ``None`` and pilot linearity stays unknown.
-#
-# ONE policy, both windows: CHECK's 12 s session-ambient window
-# (`_ambient_from_capture`) and MEASURE/VERIFY's 1 s pilot-ambient window
-# (`_pilot_ambient_samples`) ask the same question of the same kind of
-# evidence, so they share this constant rather than each carrying a number that
-# can drift from the other.
+# How much of a scheduled ambient window must be present in the capture for it to count
+# as evidence: CHECK's 12 s one and the 1 s pre-pilot one. A capture that started late
+# clips the window's HEAD (never its tail, the pilots follow it), and RMS is
+# length-independent, so a shortened window is still an honest floor estimate; this
+# rejects the case where a couple of hundred samples survive.
 AMBIENT_MIN_USABLE_FRACTION = 0.5
 
 
@@ -79,22 +71,18 @@ def _ambient_from_capture(
     """CHECK's session-ambient window and its band-floor report.
 
     The window is CLIPPED to the capture, never SLID along it: ``end`` is
-    computed from the window's own (possibly negative) schedule position,
-    not the clamped start — sliding forward would read whatever the
-    schedule put AFTER the window (on the shipped CHECK program, the
-    courtesy beep) as if it were room floor, 39.5 dB hot on a 0.6 s late
-    start. That number feeds BOTH `clears_snr_floor` and `_solve_gain_plan`.
+    computed from the window's own (possibly negative) schedule position.
+    Sliding forward would read what the schedule put AFTER the window as if it
+    were room floor (the courtesy beep: 39.5 dB hot on a 0.6 s late start).
 
-    Below :data:`AMBIENT_MIN_USABLE_FRACTION` of the window this degrades
-    the same honest way `_pilot_ambient_samples` does: ``None`` samples
+    Below :data:`AMBIENT_MIN_USABLE_FRACTION` of the window: ``None`` samples
     plus an EMPTY band report (fail-closed, never a fabricated floor).
     """
     begin = global_offset + ambient_seg.start_sample
     start = max(0, begin)
     end = min(capture.size, begin + ambient_seg.n_samples)
     if end - start < AMBIENT_MIN_USABLE_FRACTION * ambient_seg.n_samples:
-        # Never a silent degrade: distinguishes "the room was quiet" from
-        # "we never heard the room", which costs a commissioning attempt.
+        # Tells "the room was quiet" from "we never heard the room".
         log_event(
             logger,
             "program_analysis.ambient_window_unusable",
@@ -114,12 +102,10 @@ def _pilot_ambient_samples(
 ) -> np.ndarray | None:
     """The program's own room-listening window, or ``None`` if it has none.
 
-    Located by SCHEDULE offset, not correlation (it is silence). Clipped to
-    the capture, never slid along it, sharing :data:`AMBIENT_MIN_USABLE_FRACTION`
-    with `_ambient_from_capture`. A too-loud "ambient" reads as low SNR and
-    makes the step read long; `PILOT_STEP_MIN_SNR_DB` bounds that, and a
-    failed or unknown step under `PILOT_MIN_SNR_DB` names the room, never a
-    false AGC accusation.
+    Located by SCHEDULE offset, not correlation (it is silence), and clipped
+    like `_ambient_from_capture`'s. A too-loud "ambient" reads as low SNR and
+    makes the step read long; `PILOT_STEP_MIN_SNR_DB` bounds that, and a failed
+    or unknown step under `PILOT_MIN_SNR_DB` names the room, never an AGC.
     """
     try:
         seg = program.segment(AMBIENT_SEGMENT_ID)
@@ -137,13 +123,10 @@ def _band_power(samples: np.ndarray, sample_rate: int, f1_hz: float, f2_hz: floa
     """Mean-square (linear power) of ``samples`` restricted to ``[f1_hz, f2_hz]``.
 
     Hann-windowed before :func:`_bandlimit`'s zero-phase FFT bandpass: a raw
-    slice rarely starts/ends at a zero crossing, so an un-windowed
-    brick-wall filter leaks broadband energy from that boundary into every
-    band. The Hann taper's constant windowing loss cancels out of every
-    comparison that reads both sides through this same function.
-
-    Returned as LINEAR power (not dB) so a caller can SUBTRACT an ambient
-    noise-power estimate before converting to dB.
+    slice rarely starts/ends at a zero crossing, so an un-windowed brick-wall
+    filter leaks broadband energy from that boundary into every band. The Hann
+    taper's constant loss cancels out of every comparison that reads both sides
+    through this function.
     """
     x = np.asarray(samples, dtype=np.float64)
     if x.size < 8:
@@ -153,8 +136,6 @@ def _band_power(samples: np.ndarray, sample_rate: int, f1_hz: float, f2_hz: floa
 
 
 def _band_rms_dbfs(samples: np.ndarray, sample_rate: int, f1_hz: float, f2_hz: float) -> float:
-    """RMS level (dBFS) of ``samples`` restricted to ``[f1_hz, f2_hz]``.
-    Thin dB wrapper over :func:`_band_power`."""
     power = _band_power(samples, sample_rate, f1_hz, f2_hz)
     if power <= 0 or not math.isfinite(power):
         return DBFS_FLOOR
@@ -162,11 +143,8 @@ def _band_rms_dbfs(samples: np.ndarray, sample_rate: int, f1_hz: float, f2_hz: f
 
 
 def _pilot_trim_fade(samples: np.ndarray, sample_rate: int) -> np.ndarray:
-    """Drop the composer's fixed edge fade (`PILOT_FADE_TRIM_S`) from a
-    located pilot segment. Falls back to the untrimmed segment when
-    trimming would leave nothing; downstream SNR/linearity gates still
-    catch a genuinely bad capture.
-    """
+    """Drop the composer's fixed edge fade (`PILOT_FADE_TRIM_S`) from a located
+    pilot segment; a segment too short to trim is returned whole."""
     trim = int(round(PILOT_FADE_TRIM_S * sample_rate))
     if samples.size <= 2 * trim:
         return samples
@@ -174,10 +152,8 @@ def _pilot_trim_fade(samples: np.ndarray, sample_rate: int) -> np.ndarray:
 
 
 def _ambient_subtracted_dbfs(power: float, ambient_power: float) -> float:
-    """dB of ``power`` after subtracting ``ambient_power`` (power domain).
-    ``ambient_power`` is 0.0 with no ambient evidence (see
-    `_pilot_ambient_samples`), degrading to plain in-band RMS.
-    """
+    """dB of ``power`` after subtracting ``ambient_power`` (power domain), which
+    is 0.0 with no ambient evidence."""
     signal_power = power - ambient_power if ambient_power > 0 else power
     if signal_power <= 0 or not math.isfinite(signal_power):
         return DBFS_FLOOR
@@ -186,10 +162,9 @@ def _ambient_subtracted_dbfs(power: float, ambient_power: float) -> float:
 
 def _pilot_in_band_snr_db(power: float, ambient_power: float) -> float:
     """SNR (dB) of the ambient-subtracted estimate: ``(P - N) / N`` = ``S / N``
-    in the ``P = S + N`` model, the linear SNR `PILOT_MIN_SNR_DB` is stated
-    in. ``+inf`` with no ambient evidence; ``-inf`` when measured power
-    does not even exceed ambient.
-    """
+    in the ``P = S + N`` model, the SNR `PILOT_MIN_SNR_DB` is stated in.
+    ``+inf`` with no ambient evidence; ``-inf`` when measured power does not
+    even exceed ambient."""
     if ambient_power <= 0 or not math.isfinite(ambient_power):
         return math.inf
     ratio = power / ambient_power - 1.0
@@ -203,10 +178,8 @@ def _band_exclusive_pieces(
 ) -> list[tuple[float, float]]:
     """The part(s) of ``other_band`` that fall OUTSIDE ``own_band``.
 
-    Declared bands legitimately overlap around the crossover point (design
-    §5.2/§5.4), and that shared part carries no map-discrimination signal —
-    the CROSS test (`_channel_map_ok`) only asks about the EXCLUSIVE
-    remainder (interval subtraction; 0, 1, or 2 pieces).
+    Declared bands legitimately overlap around the crossover point, and that
+    shared part carries no map-discrimination signal.
     """
     o1, o2 = other_band
     a1, a2 = own_band
@@ -227,48 +200,26 @@ def _pilot_observations(
     ambient_samples: np.ndarray | None = None,
     channel_map_ambient_samples: np.ndarray | None = None,
 ) -> list[PilotObservation]:
-    """Per-role pilot level/linearity/channel-map observations (design §3.4).
+    """Per-role pilot level/linearity/channel-map observations.
 
-    Level is measured band-relative (each pilot's OWN declared band via
-    `_band_power`) and, when an ambient window is available,
-    ambient-power-subtracted before converting to dB — a full-band PEAK
-    estimate would let LF room rumble inflate the quiet pilot's level and
-    compress the captured delta. With no window (``ambient_samples=None``)
-    subtraction is a no-op; SNR validity and linearity are unknown.
+    Level is measured in each pilot's OWN declared band and, with an ambient
+    window, ambient-power-subtracted: a full-band PEAK estimate would let LF
+    room rumble inflate the quiet pilot's level and compress the captured delta.
+    With no window (``ambient_samples=None``), SNR validity and linearity are
+    unknown.
 
-    Two ambient parameters: ``ambient_samples`` feeds level/SNR;
-    ``channel_map_ambient_samples`` feeds `_channel_map_ok`'s TARGET/CROSS
-    rise test. CHECK passes the same 12 s window to both; MEASURE/VERIFY
-    pass only the first, since their ~1 s pre-pilot window was never
-    calibrated for the rise thresholds — their channel-map check keeps the
-    total-in-band-energy-fraction fallback instead.
-
-    The composer's fixed edge fade (`_pilot_trim_fade`) is trimmed before
-    measuring so the RMS rides the steady-state portion, not the ramp.
+    ``ambient_samples`` feeds level/SNR; ``channel_map_ambient_samples`` feeds
+    `_channel_map_ok`'s TARGET/CROSS rise test. CHECK passes its 12 s window to
+    both; MEASURE/VERIFY pass only the first, since the rise thresholds were
+    never calibrated on their 1 s pre-pilot window.
 
     The step decides ``linearity_ok`` once the quiet (lo) pilot's in-band SNR
-    (`_pilot_in_band_snr_db`) reaches `PILOT_STEP_MIN_SNR_DB` (#6113); under
-    it, or with no ambient window, ``linearity_ok`` is ``None``. Under
-    `PILOT_MIN_SNR_DB`, ``snr_valid=False`` routes a step that fails or is
-    unknown to the room or the level, never the phone's AGC.
-
-    ``peak_lo_dbfs``/``peak_hi_dbfs`` are a SEPARATE, non-ambient-subtracted
-    full-band `_peak_dbfs`: `_solve_gain_plan` uses a pilot level
-    ABSOLUTELY, so an ambient-subtracted level would shift that reference
-    by however much power was subtracted (measured 13-17 dB on real
-    captures).
-
-    ``delta_implausible`` (#2647) flags a captured/programmed gap no real
-    wiring can produce -- CHECK's ladder reads that as mis-anchoring
-    evidence rather than a `channel_map_mismatch` wiring finding, belt to
-    the near-tie guard's suspenders (`anchor_ambiguous`). Deliberately NOT
-    gated on `snr_valid`: a low-SNR reading can itself be an artifact of the
-    wrong window being read.
+    reaches `PILOT_STEP_MIN_SNR_DB` (#6113). Under `PILOT_MIN_SNR_DB`,
+    ``snr_valid=False`` routes a step that fails or is unknown to the room or
+    the level, never to an AGC.
     """
     by_id = {loc.segment_id: loc for loc in locations}
     roles = sorted({seg.role for seg in program.segments if seg.kind == KIND_PILOT and seg.role})
-    # Every role's declared band, for the CROSS test's "did energy also
-    # rise in every OTHER role's band" question.
     role_bands: dict[str, tuple[float, float]] = {}
     for role in roles:
         hi_seg = program.segment(f"pilot_{role}_hi")
@@ -313,15 +264,13 @@ def _pilot_observations(
             step_gap_db <= LINEARITY_TOLERANCE_DB
             if has_ambient and lo_snr_db >= PILOT_STEP_MIN_SNR_DB else None
         )
-        # A gap this large is not evidence about wiring at all (#2647) --
-        # see `DELTA_IMPLAUSIBLE_GAP_DB`'s derivation: one of the two readings
-        # floored (fell at/below ambient) while the other did not, which is
-        # either a mis-anchored window or a room too noisy to trust either
-        # way -- both route to the same retriable finding, never the wiring
-        # hard stop.
+        # Past this gap one of the two readings floored (at or below ambient) and the
+        # other did not: a mis-anchored window, or a room too noisy to trust (#2647).
+        # Not gated on `snr_valid`: a low SNR can itself come from the wrong window.
         delta_implausible = step_gap_db > DELTA_IMPLAUSIBLE_GAP_DB
 
-        # Gain-solve reference: full-band peak, NOT the ambient-subtracted level.
+        # Gain-solve reference: `_solve_gain_plan` uses it ABSOLUTELY, so full-band
+        # peak, NOT the ambient-subtracted level (13-17 dB apart on real captures).
         peak_lo = _peak_dbfs(lo_samples)
         peak_hi = _peak_dbfs(hi_samples)
 
@@ -360,10 +309,8 @@ def _aggregate_tri_state_ok(
 ) -> bool | None:
     """Reduce per-role tri-state verdicts to one, FAILURE-dominant.
 
-    A FAILURE anywhere is the verdict; otherwise an UNKNOWN anywhere makes
-    the whole verdict unknown ("the roles we could read were fine" is not
-    "every role was fine"). ``None`` for no roles at all. Written out
-    rather than ``all(...)``, which folds ``None`` to False — for
+    Otherwise an UNKNOWN anywhere makes the whole verdict unknown, and so does
+    no role at all. Not ``all(...)``, which folds ``None`` to False: for
     ``channel_map_ok`` that would be a hard stop on evidence never there.
     """
     if not verdicts:
@@ -378,7 +325,6 @@ def _aggregate_tri_state_ok(
 def _aggregate_linearity_ok(
     pilots: Sequence[PilotObservation],
 ) -> bool | None:
-    """Per-pilot ``linearity_ok`` over the roles, through the shared fold."""
     return _aggregate_tri_state_ok([p.linearity_ok for p in pilots])
 
 
@@ -390,15 +336,8 @@ def _pilot_verdicts(
     *,
     global_offset: int,
 ) -> tuple[tuple[PilotObservation, ...], bool | None, bool | None, bool | None]:
-    """Pilot observations + the aggregate linearity/channel-map/SNR verdicts.
-
-    ``None`` verdicts when the program carries no pilots, so a caller can
-    distinguish "no pilot evidence" from "pilot evidence, all clean".
-    Shared by v2 MEASURE/VERIFY, whose leading pilot pair (design §5.2)
-    reads its own pre-pilot ambient window so ``pilot_snr_ok`` is a real
-    verdict; the channel-map check still uses
-    `_channel_map_ok`'s one-sided fallback (see `_pilot_observations`).
-    """
+    """Pilot observations + the aggregate linearity/channel-map/SNR verdicts,
+    each ``None`` when the program carries no pilots."""
     pilots = _pilot_observations(
         program, capture, sample_rate, locations,
         ambient_samples=_pilot_ambient_samples(program, capture, global_offset),
@@ -417,40 +356,29 @@ def _channel_map_ok(
     ambient_samples: np.ndarray | None = None,
     other_bands: Sequence[tuple[float, float]] = (),
 ) -> tuple[bool | None, float | None, float | None]:
-    """Band-relative channel-map sanity (design note above `CHANNEL_MAP_*`).
+    """Band-relative channel-map sanity: ``(ok, target_rise_db, cross_rise_db)``.
 
-    Given an ambient window, asks two independent questions per pilot
-    rather than a single total-energy fraction a concurrent unrelated
-    room-noise band can veto:
+    Given an ambient window, asks two independent questions, since a total-energy
+    fraction can be vetoed by an unrelated room-noise band:
 
     1. TARGET: did THIS driver's own declared band rise
-       ``CHANNEL_MAP_TARGET_RISE_DB`` above that band's ambient level?
+       ``CHANNEL_MAP_TARGET_RISE_DB`` above that band's ambient level? Catches a
+       dead, missing, or bridged channel, not a swap under a realistic rolloff
+       (#2800).
     2. CROSS: did every OTHER driver's band stay at least
-       ``CHANNEL_MAP_MIN_ISOLATION_DB`` below this driver's own rise (the
-       ISOLATION RATIO)? Guards ABNORMAL CROSS-BAND ENERGY (bleed, skirt,
-       nonlinearity). TARGET (rung 1) catches a dead, missing, or bridged
-       channel, not a swap under a realistic rolloff — that gap is #2800
-       (parked). A ratio rather than an additive bound because honest
-       cross-band content sits at a roughly fixed RELATIVE level (see
-       ``CHANNEL_MAP_MIN_ISOLATION_DB``'s derivation). Judged only once the
-       CROSS band itself rose ``CHANNEL_MAP_TARGET_RISE_DB`` — the bar a
-       driver that PLAYED has to clear — so a merely quiet capture cannot
-       manufacture a rewire hard stop out of a retriable ``snr_floor``
-       (#2801).
+       ``CHANNEL_MAP_MIN_ISOLATION_DB`` below this driver's own rise? Judged only
+       once the CROSS band itself rose ``CHANNEL_MAP_TARGET_RISE_DB``, the bar a
+       driver that PLAYED has to clear, so a merely quiet capture cannot turn a
+       retriable ``snr_floor`` into a rewire hard stop (#2801).
 
-    Without an ambient window, falls back to the fraction test (energy in
-    the declared band must exceed half the pilot window's total spectral
-    energy) — the path v2 MEASURE/VERIFY and a windowless program take.
-    That fallback is ONE-SIDED: a cleared fraction is ``None`` (UNKNOWN,
-    since broadband room noise clears it too); a failed fraction keeps its
-    ``False``.
+    Without an ambient window (MEASURE/VERIFY), energy in the declared band must
+    exceed half the pilot's total spectral energy. That fallback is ONE-SIDED: a
+    cleared fraction is ``None`` (UNKNOWN, since broadband room noise clears it
+    too); a failed one is ``False``.
 
-    Returns ``(ok, target_rise_db, cross_rise_db)`` — the two RAW rise
-    numbers, so an operator can see WHICH half moved (the ratio is derived
-    by `channel_map_isolation_db`). ``cross_rise_db`` is the rise that
-    failed CROSS when ``ok`` is False, or the worst rise observed when
-    ``ok`` is True; both are ``None`` on the fallback path or with no
-    ``other_bands``.
+    ``cross_rise_db`` is the rise that failed CROSS when ``ok`` is False, or the
+    worst rise observed when ``ok`` is True. Both rises are ``None`` on the
+    fallback path.
     """
     x = np.asarray(samples, dtype=np.float64)
     if x.size < 8 or seg.f1_hz is None or seg.f2_hz is None:
@@ -483,9 +411,6 @@ def _channel_map_ok(
         )
         if worst_cross_rise is None or cross_rise > worst_cross_rise:
             worst_cross_rise = cross_rise
-        # Cross rises are always MEASURED; a rise under the TARGET floor is
-        # not JUDGED — nothing that quiet cleared the bar a driver that played
-        # has to clear, so its ratio decides nothing (#2801).
         if cross_rise < CHANNEL_MAP_TARGET_RISE_DB:
             continue
         isolation = channel_map_isolation_db(target_rise, cross_rise)
@@ -498,11 +423,8 @@ def _channel_map_ok(
 def channel_map_isolation_db(
     target_rise_db: float | None, cross_rise_db: float | None
 ) -> float | None:
-    """The channel-map ISOLATION RATIO: this driver's rise minus the cross
-    rise. ONE definition, read by both `_channel_map_ok`'s decision and
-    every reporting surface. ``None`` whenever either rise is absent — a
-    caller must treat that as "no evidence", never a pass.
-    """
+    """The channel-map ISOLATION RATIO: this driver's rise minus the cross rise.
+    ``None`` whenever either rise is absent: "no evidence", never a pass."""
     if target_rise_db is None or cross_rise_db is None:
         return None
     return target_rise_db - cross_rise_db
@@ -518,10 +440,8 @@ def ambient_rows_in_band(
     band_hz: tuple[float, float],
     ambient_bands: Sequence[Any],
 ) -> list[tuple[float, float, float]]:
-    """The ``(lo_hz, hi_hz, level_dbfs)`` ambient rows overlapping ``band_hz``.
-    A row this cannot read is skipped rather than raised on, never crashing
-    inside CHECK's accept path.
-    """
+    """The ``(lo_hz, hi_hz, level_dbfs)`` ambient rows overlapping ``band_hz``;
+    a row this cannot read is skipped, never raised on."""
     lo, hi = band_hz
     rows: list[tuple[float, float, float]] = []
     for entry in ambient_bands or ():
@@ -546,19 +466,13 @@ def ambient_rows_in_band(
 def _band_required_snr_db(
     lo_hz: float, hi_hz: float, overlap_hz: tuple[float, float] | None
 ) -> float:
-    """The SNR the fit needs in one band, per the split SNR policy.
+    """The SNR the fit needs in one band.
 
-    ``jasper.audio_measurement.snr_policy`` splits SNR trust by what a number
-    is used FOR: a magnitude/trim decision is usable at
-    ``DRIVER.snr_ok_db``, while a null/alignment decision (MEASURE's GCC
-    delay + polarity estimate, which reads the crossover overlap band) needs
-    ``DRIVER.alignment_snr_ok_db``. A band inside the overlap window carries
-    the alignment requirement; every other band carries the magnitude one.
-
-    ``overlap_hz`` is ``None`` when no Fc prior reached this analysis. That
-    resolves to the alignment requirement EVERYWHERE — the conservative
-    direction, since a higher requirement means a LOUDER solve. An unknown Fc
-    must never buy a quieter measurement.
+    A band inside the overlap window feeds MEASURE's delay + polarity estimate
+    and carries ``DRIVER.alignment_snr_ok_db``; every other band feeds magnitude
+    and carries ``DRIVER.snr_ok_db``. An unknown overlap (no Fc prior) resolves
+    to the alignment requirement EVERYWHERE: a higher requirement means a LOUDER
+    solve, and an unknown Fc must never buy a quieter measurement.
     """
     if overlap_hz is None or _bands_overlap(
         lo_hz, hi_hz, overlap_hz[0], overlap_hz[1]
@@ -580,36 +494,30 @@ def _solve_role_gain(
     """The quietest MEASURE gain for one driver that still serves the fit.
 
     ``k_db`` is this driver's measured chain gain (captured peak minus the
-    digital gain that produced it), so a target capture peak ``C`` is
-    reached at digital gain ``C - k_db``. Three floors compete and the
-    LOUDEST wins. Every arm is peak-expressed via
-    :func:`sweep_band_crest_factor_db`, since ambient levels and SNR
-    requirements are RMS.
+    digital gain that produced it), so a target capture peak ``C`` is reached at
+    digital gain ``C - k_db``. Three floors compete and the LOUDEST wins, all
+    peak-expressed via :func:`sweep_band_crest_factor_db`, since ambient levels
+    and SNR requirements are RMS.
 
-    * **room SNR** — worst ``ambient + required_snr`` across ambient bands
-      overlapping this driver's own measurement band (band-scoped so a
-      tweeter needs less drive than a woofer). The ambient table
-      (``snr_policy.CROSSOVER_SNR_BANDS_HZ``) is coarse in two known ways,
-      both erring LOUD: wide rows near a sweep's edge inherit the row's
-      full level, and the table stops at 12 kHz (room noise there is below
-      every lower band anyway).
-    * **pilot SNR** — keeps the quiet side of MEASURE's leading pilot pair
-      over ``PILOT_MIN_SNR_DB`` in its band, where room noise moves its step
-      by under half ``LINEARITY_TOLERANCE_DB``; applied to every role as a
-      floor so it stays correct even if the composer moves the pair.
-    * **capture floor** — ``DRIVER.peak_too_low_dbfs``, a TRIPWIRE not a
-      shippable bound: if it wins, both other arms have resolved below an
-      unmeasurable level, so the solve is REFUSED (falls back to
-      ``flat_target_gain_db`` with ``bound_by=GAIN_BOUND_DEGENERATE_AMBIENT``
-      and a WARNING) rather than shipping a level that once solved a real
-      driver to -45 dBFS, 34 dB below the flat level.
+    * **room SNR**: worst ``ambient + required_snr`` across ambient bands
+      overlapping this driver's own measurement band. The ambient table
+      (``snr_policy.CROSSOVER_SNR_BANDS_HZ``) is coarse in two known ways, both
+      erring LOUD: wide rows near a sweep's edge inherit the row's full level, and
+      the table stops at 12 kHz (room noise there is below every lower band).
+    * **pilot SNR**: keeps the quiet side of MEASURE's leading pilot pair over
+      ``PILOT_MIN_SNR_DB`` in its band; applied to every role, so it holds
+      whichever role carries the pair.
+    * **capture floor**: ``DRIVER.peak_too_low_dbfs``, a TRIPWIRE. If it wins,
+      both other arms resolved below an unmeasurable level, so the solve is
+      REFUSED: ``flat_target_gain_db`` with ``GAIN_BOUND_DEGENERATE_AMBIENT``.
+      Shipped as a level it once solved a real driver to -45 dBFS, 34 dB below
+      the flat level.
 
     The result is clamped by ``flat_target_gain_db``: this solve can only
     make MEASURE quieter than the level-only figure, never louder.
     """
     rows = ambient_rows_in_band(band_hz, ambient_bands) if band_hz else []
     if not rows:
-        # Disclosed fallback: no ambient evidence to solve against.
         return RoleGainSolve(
             role=role,
             gain_db=flat_target_gain_db,
@@ -623,8 +531,7 @@ def _solve_role_gain(
         required_snr = (
             _band_required_snr_db(lo, hi, overlap_hz) + MEASURE_SNR_SOLVE_MARGIN_DB
         )
-        # level + required_snr is band-RMS; carry the crest factor so both
-        # sides of the eventual peak comparison are peak-expressed.
+        # level + required_snr is band-RMS; the crest factor makes it a capture peak.
         crest = sweep_band_crest_factor_db(band_hz, (lo, hi)) if band_hz else 0.0
         demands.append((level + required_snr + crest, level, required_snr, crest))
     required_capture_dbfs, ambient_dbfs, required_snr_db, crest_factor_db = max(
@@ -648,8 +555,6 @@ def _solve_role_gain(
         key=lambda item: item[0],
     )
     if bound_by == GAIN_BOUND_CAPTURE_FLOOR:
-        # A floor-bound solve is not a level, it is evidence the ambient
-        # report cannot be solved against — refuse, keep the flat target.
         log_event(
             logger,
             "program_analysis.measure_level_solve_refused",
@@ -668,7 +573,7 @@ def _solve_role_gain(
             flat_target_gain_db=flat_target_gain_db,
             bound_by=GAIN_BOUND_DEGENERATE_AMBIENT,
             band_hz=band_hz,
-            # Retained deliberately: what the ambient report claimed, not just that it was rejected.
+            # What the ambient report claimed, not just that it was rejected.
             ambient_dbfs=ambient_dbfs,
             required_snr_db=required_snr_db,
             required_capture_dbfs=required_capture_dbfs,
@@ -701,8 +606,8 @@ def _solve_gain_plan(
     ambient_bands = (
         ambient_report.get("bands") if isinstance(ambient_report, Mapping) else None
     ) or ()
-    # The nominal Fc +/- 1 octave window, UNCLAMPED: a narrower band would
-    # buy a quieter solve on a technicality. Wider is the safe read here.
+    # The nominal Fc +/- 1 octave window, UNCLAMPED: a narrower band would buy a quieter
+    # solve on a technicality.
     overlap_hz = (
         overlap_band_hz(float(priors.crossover_fc_hz))
         if priors.crossover_fc_hz else None
@@ -713,18 +618,18 @@ def _solve_gain_plan(
     for pilot in pilots:
         lo_seg = program.segment(f"pilot_{pilot.role}_lo")
         hi_seg = program.segment(f"pilot_{pilot.role}_hi")
-        # captured = digital_gain + K (unit slope). K from the two pilots,
-        # deliberately the PEAK-referenced levels, not the ambient-subtracted ones.
+        # captured = digital gain + K (unit slope); K from the two PEAK-referenced
+        # pilot levels, not the ambient-subtracted ones.
         k_lo = pilot.peak_lo_dbfs - lo_seg.gain_db
         k_hi = pilot.peak_hi_dbfs - hi_seg.gain_db
         k = (k_lo + k_hi) / 2.0
-        # The level-only answer, and the CEILING of the solve below.
+        # The level-only answer, and the CEILING of the solve below; keeps the >=6 dB guard.
         flat_gain = min(target - k, GAIN_MAX_DIGITAL_PEAK_DBFS)  # >=6 dB guard
         solve = _solve_role_gain(
             role=pilot.role,
             k_db=k,
             flat_target_gain_db=flat_gain,
-            # A CHECK pilot's band IS the role's MEASURE sweep band.
+            # A CHECK pilot's band is the role's MEASURE sweep band, unless a spec narrows the sweep.
             band_hz=(
                 (float(lo_seg.f1_hz), float(lo_seg.f2_hz))
                 if lo_seg.f1_hz is not None and lo_seg.f2_hz is not None
@@ -739,9 +644,8 @@ def _solve_gain_plan(
         predicted_peaks.append(solve.gain_db)
     predicted_peak = max(predicted_peaks) if predicted_peaks else GAIN_MAX_DIGITAL_PEAK_DBFS
 
-    # Deliberately judged at `target_capture_dbfs`, NOT the solved level —
-    # this is the room-quality gate ("is this room quiet enough at all"),
-    # a different question from the per-driver solve above.
+    # Judged at `target_capture_dbfs`, NOT the solved level: "is this room quiet enough
+    # at all" is a different question from the per-driver solve above.
     snr_floor_ok = clears_snr_floor(
         ambient_report, target,
         [solve.band_hz for solve in solves.values() if solve.band_hz is not None],

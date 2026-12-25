@@ -31,7 +31,7 @@ def build_branch_program(summed: ExcitationProgram, branch_channels: Mapping[str
         type(channel) is not int for channel in branch_channels.values()
     ) or set(branch_channels.values()) != {0, 1}:
         raise ValueError("branch diagnostic requires two distinct branch identities on separate stereo input channels")
-    # Retain existing program identities, including reversed legacy input routing.
+    # Woofer first whichever channel each plays on: segment order is part of the program's stimulus_id.
     first, second = ("woofer", "tweeter") if set(branch_channels) == {"woofer", "tweeter"} else sorted(branch_channels, key=branch_channels.__getitem__)
     sweep = summed.segment("sweep_verify")
     tail = summed.segment("tail")
@@ -40,7 +40,7 @@ def build_branch_program(summed: ExcitationProgram, branch_channels: Mapping[str
                 if seg.channel is not None else seg
                 for seg in summed.segments if seg.start_sample < sweep.start_sample]
     cursor = sweep.start_sample
-    # The two exact repeats let the existing drift reader fit the recording clock.
+    # Two exact repeats, so the drift reader can fit the recording clock.
     for name, role in (("sweep_w", first), ("sweep_t", second),
                        ("sweep_w_rep", first), ("sweep_t_rep", second),
                        ("sweep_verify", "summed")):

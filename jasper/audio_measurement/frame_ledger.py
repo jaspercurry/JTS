@@ -21,7 +21,6 @@ __all__ = [
     "reconcile_capture_frames",
 ]
 
-#: The keys read from a capture's ``capture_integrity`` report.
 REPORT_KEY_CAPTURE_GAPS = "capture_gaps"
 REPORT_KEY_CAPTURE_GAP_FRAMES = "capture_gap_frames"
 
@@ -51,7 +50,6 @@ class FrameLedger:
 
     @property
     def lost_at(self) -> tuple[str, ...]:
-        """Where this capture is short; empty when clean."""
         return (LOST_AT_CAPTURE_OVERRUN,) if self.capture_gap_frames else ()
 
     def to_dict(self) -> dict[str, Any]:

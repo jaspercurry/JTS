@@ -6,9 +6,8 @@
 isochronous capture can gain/lose whole samples with no ALSA error (Stage-0 bank, jts3: 3/577
 captures at +1.986 to +7.008 samples), biasing woofer-vs-tweeter timing in the interleaved
 ``w1 t1 w2 t2 w3 t3`` schedule (at 2 kHz, 41 us is ~30 degrees against a 10-15 degree budget).
-The shipped spread guard (``program_analysis.model.GLITCH_RESIDUAL_SAMPLES``) stays calibrated
-as-is; this module estimates the step directly and requires it to explain the capture. Pure and
-hardware-free: plain float sequences, never an ``ExcitationProgram`` or ``SegmentLocation``.
+The spread guard (``program_analysis.model.GLITCH_RESIDUAL_SAMPLES``) is a second, separate
+instrument; this one estimates the step directly and requires it to explain the capture.
 """
 from __future__ import annotations
 
@@ -27,8 +26,8 @@ __all__ = [
     "slip_rejects_capture",
 ]
 
-#: A NEW ``glitch_inputs`` key, distinct from the spread guard's ``residual_desync`` — one name
-#: for two instruments would leave a reader unable to tell which fired.
+#: Distinct from the spread guard's ``residual_desync``: one name for two instruments would
+#: leave a reader unable to tell which fired.
 GLITCH_INPUT_TIMELINE_SLIP = "timeline_slip"
 
 #: The step must also EXPLAIN the capture: residual sum of squares must fall to this fraction
@@ -39,8 +38,7 @@ STEP_RSS_RATIO = 0.25
 #: sd=0.10 operating point (reproduces the 0.038-0.299-sample spread measured on 28 real
 #: captures): 0.00/0.00/0.00/0.78 % false-reject at sd=0.05/0.10/0.20/0.30; 99.83 %/100.00 %
 #: detection of the Stage-0 bank's +1.986/+7.008-sample slips. One-sample slips are not
-#: reliably caught (0.20 %); both directions pinned by
-#: ``tests/test_audio_measurement_timeline_slip.py``.
+#: reliably caught (0.20 %).
 SLIP_GATE_SAMPLES = 1.5
 
 
@@ -100,7 +98,7 @@ def fit_timeline_step(
         if rss < best_rss:
             best_rss, best_step, best_cut = rss, float(coef[-1]), cut
 
-    # Divide-by-zero guard only; unreachable on real input. 1.0 fails the RSS rule either way.
+    # 1.0 fails the RSS rule either way.
     ratio = 1.0 if no_step_rss <= 0.0 else best_rss / no_step_rss
     return TimelineStepFit(
         step_samples=best_step,

@@ -16,15 +16,13 @@ from .spatial_combine import octave_bands_hz
 
 
 def power_mean_db(values_db: np.ndarray) -> float:
-    """``10*log10(mean(10**(dB/10)))`` — power (energy) mean, NOT a linear
-    average of dB values."""
+    """Power (energy) mean, NOT a linear average of dB values."""
     linear = np.power(10.0, values_db / 10.0)
     return float(10.0 * np.log10(np.mean(linear)))
 
 
 def power_mean_across_db(stack_db: np.ndarray) -> np.ndarray:
-    """Per-column power mean across the rows of a dB matrix: curves pooled to
-    a curve, where :func:`power_mean_db` pools one curve to a scalar."""
+    """Per-column power mean across the rows of a dB matrix: curves pooled to a curve."""
     return 10.0 * np.log10(np.mean(np.power(10.0, stack_db / 10.0), axis=0))
 
 

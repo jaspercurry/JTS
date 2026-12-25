@@ -2,20 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Decision-class + band-specific SNR gate — the split SNR policy.
+"""Decision-class + band-specific SNR verdicts.
 
 docs/active-crossover-information-design.md ("Level control and SNR") splits SNR trust by what
 the number is used FOR: magnitude/trim decisions need 25 dB SNR (confident), 20-25 dB (reduced
 confidence), refused below 20 dB; null/alignment decisions need roughly 35 dB in the overlap
 band (a null of depth D needs about D + 10 dB), and a scalar noise-floor reading is NOT
-sufficient evidence there — only a real per-band measurement is.
-
-Two halves: :func:`band_levels_dbfs` (the FFT band-power estimator, shared with room correction)
-and :func:`band_snr_verdicts` (the decision-class verdict builder).
-
-Pure-data/pure-function: no I/O, no product policy, no CamillaDSP or playback awareness. numpy
-is module-level (the FFT needs it); callers that must stay numpy/scipy-free until a measurement
-runs import this module LAZILY inside a function instead.
+sufficient evidence there; only a real per-band measurement is.
 """
 from __future__ import annotations
 
@@ -34,7 +27,6 @@ from jasper.platform.json_fields import as_float
 
 DBFS_FLOOR = DRIVER.dbfs_floor
 
-# Decision-class vocabulary for band_snr_verdicts.
 DECISION_CLASS_MAGNITUDE = "magnitude"
 DECISION_CLASS_ALIGNMENT = "alignment"
 DECISION_CLASSES = frozenset({DECISION_CLASS_MAGNITUDE, DECISION_CLASS_ALIGNMENT})
@@ -47,8 +39,8 @@ _ALIGNMENT_BAND_METHODS = frozenset({
 
 # Per-band verdict severity, worst last; "unknown" is deliberately absent (no evidence, never
 # outranks a real verdict). NOT quality_model's TrustLevel, despite reading the same two
-# magnitude thresholds: a TrustLevel LABELS a number, this REFUSES a decision and is scoped per
-# decision class, so one capture is legitimately magnitude-"ok" and alignment-"insufficient".
+# magnitude thresholds: a TrustLevel LABELS a number, this REFUSES a decision per decision
+# class, so one capture is legitimately magnitude-"ok" and alignment-"insufficient".
 _VERDICT_RANK: dict[str, int] = {"ok": 0, "reduced": 1, "insufficient": 2}
 
 
@@ -61,21 +53,19 @@ def band_levels_dbfs(
 ) -> list[dict[str, Any]]:
     """Band-INTEGRATED level of ``samples``, in true dBFS, per band with bins.
 
-    Each entry's ``level_dbfs`` is ``20*log10`` of the band's RMS amplitude — what a band-pass
-    filter followed by an RMS meter would read.
+    ``level_dbfs`` is what a band-pass filter followed by an RMS meter would read.
 
     Parseval-exact: one-sided ``rfft`` bins weighted to two-sided energy, Hann window-energy
     loss divided out by its own ``sum(w**2)``. UNBIASED against closed-form white-noise band
     power; residual spread (chi-square, up to ~0.8 dB on a 60-bin band) is not an accuracy
-    budget — a full-band total matches true RMS to <0.05 dB.
+    budget: a full-band total matches true RMS to <0.05 dB.
 
-    ``window="rectangular"`` is a non-stationary-input escape hatch, not free choice: Hann
-    re-weights a swept sine's energy by WHEN it occurs, reading a 4 s sweep's band split wrong
-    by tens of dB and varying with capture length (#1847). Pass ``rectangular`` for a
-    sweep/chirp capture.
+    Pass ``window="rectangular"`` for a sweep/chirp capture, and only there: Hann re-weights a
+    swept sine's energy by WHEN it occurs, reading a 4 s sweep's band split wrong by tens of dB
+    and varying with capture length (#1847).
 
-    Bounds the FFT input via ``deconv.cap_capture_length``, since callers pass uploaded WAVs
-    limited only by the HTTP body cap — unbounded would drive rfft+hanning to OOM on the 1 GB Pi.
+    ``deconv.cap_capture_length`` bounds the FFT input, which would otherwise run the 1 GB Pi
+    out of memory.
     """
     if window not in ("hann", "rectangular"):
         raise ValueError(f"band_levels_dbfs: unknown window {window!r}")
@@ -88,7 +78,6 @@ def band_levels_dbfs(
         windowed = x * win
         window_energy = float(np.sum(win ** 2))
     else:
-        # rectangular: x * ones(N) == x and sum(ones(N)**2) == N, so both are skipped outright.
         windowed = x
         window_energy = float(x.size)
     spectrum = np.fft.rfft(windowed)
@@ -99,7 +88,6 @@ def band_levels_dbfs(
     power[0] = power[0] / 2.0
     if x.size % 2 == 0:
         power[-1] = power[-1] / 2.0
-    # Parseval + window-energy normalization.
     denom = float(x.size) * window_energy
     out: list[dict[str, Any]] = []
     for band_id, low, high in bands:
@@ -122,8 +110,7 @@ def framed_ambient_band_report(
     *,
     percentile: float,
 ) -> dict[str, Any]:
-    """One-second-frame ambient PSD statistic, independent of total duration."""
-
+    """The per-band ``percentile`` over one-second frames, independent of total duration."""
     x = np.asarray(samples, dtype=np.float64)
     ladder = band_ladder_name([(lo, hi) for _, lo, hi in bands])
     if sample_rate <= 0 or x.size < 8:
@@ -161,8 +148,6 @@ def magnitude_band_levels(
     magnitude_db: np.ndarray,
     bands: Sequence[tuple[str, float, float]] = CROSSOVER_SNR_BANDS_HZ,
 ) -> list[dict[str, Any]]:
-    """Power-mean levels for a deconvolved magnitude response."""
-
     freqs = np.asarray(frequencies_hz, dtype=np.float64)
     mag = np.asarray(magnitude_db, dtype=np.float64)
     out: list[dict[str, Any]] = []
@@ -202,11 +187,10 @@ def _band_overlaps(band_hz: Any, lo_hz: float, hi_hz: float) -> bool:
 
 
 def _worst_snr_key(band: Mapping[str, Any]) -> float:
-    """Lower sorts worse. A missing/unparseable number sorts ``+inf`` (most PERMISSIVE) so it
-    never displaces a real number — the safe direction, since electing a numberless band would
-    silently remove the cap. ``-inf`` shares that bucket too: it's a degenerate sentinel, not a
-    measurement, and unreachable anyway (:func:`band_snr_verdicts` always verdicts it
-    "insufficient", so verdict RANK selects it before this key is consulted)."""
+    """Lower sorts worse. A missing or unparseable number sorts ``+inf``, so it never displaces
+    a real one. ``-inf`` shares that bucket: a degenerate sentinel, not a measurement, and
+    :func:`band_snr_verdicts` always verdicts it "insufficient", so verdict RANK selects it
+    before this key is consulted."""
     snr = as_float(band.get("estimated_snr_db"))
     if snr is None or not math.isfinite(snr):
         return math.inf
@@ -220,14 +204,12 @@ def worst_band_verdict(
 ) -> dict[str, Any] | None:
     """The single worst entry in ``bands`` overlapping ``[lo_hz, hi_hz]``.
 
-    ``verdict`` (insufficient > reduced > ok) dominates the selection — one ``insufficient``
-    band vetoes its ``ok`` siblings regardless of SNR. Among entries of EQUAL verdict rank the
-    LOWEST ``estimated_snr_db`` wins (the minimum over the window, not table order — #2026: a
-    positional pick graded against a band up to 17 dB too permissive). See :func:`_worst_snr_key`
-    for the ``+inf``/``-inf`` tie-break.
+    ``verdict`` (insufficient > reduced > ok) dominates: one ``insufficient`` band vetoes its
+    ``ok`` siblings regardless of SNR. Among entries of EQUAL rank the LOWEST
+    ``estimated_snr_db`` wins, not table order (#2026: a positional pick graded against a band
+    up to 17 dB too permissive).
 
-    An entry whose ``verdict`` is "unknown" never wins. Returns ``None`` when no evidenced band
-    overlaps the window — callers read that as "unknown" for the whole window.
+    ``None`` when no evidenced band overlaps the window, which callers read as "unknown".
     """
     worst: dict[str, Any] | None = None
     worst_rank = -1
@@ -256,18 +238,16 @@ def _band_verdict(
     estimated_snr_db: float | None,
     model: QualityModel,
 ) -> tuple[str, float | None]:
-    """(verdict, raw shortfall_db); ``shortfall_db`` is unrounded here, rounded by the caller."""
+    """(verdict, unrounded shortfall_db)."""
     if estimated_snr_db is None:
         return "unknown", None
     if decision_class == DECISION_CLASS_ALIGNMENT:
-        # A scalar noise floor is not sufficient evidence for a null/alignment call, even when
-        # computable — degrade to "unknown" rather than gate on an untrustworthy figure.
+        # A scalar noise floor is not sufficient evidence for a null/alignment call.
         if method not in _ALIGNMENT_BAND_METHODS:
             return "unknown", None
         if estimated_snr_db >= model.alignment_snr_ok_db:
             return "ok", None
         return "insufficient", model.alignment_snr_ok_db - estimated_snr_db
-    # Magnitude / trim decision class: scalar evidence is acceptable.
     if estimated_snr_db >= model.snr_ok_db:
         return "ok", None
     if estimated_snr_db >= model.snr_warn_db:
@@ -286,16 +266,13 @@ def band_snr_verdicts(
     band_method: str = "fft_band_power_difference",
     ladder: str | None = None,
 ) -> dict[str, Any]:
-    """The SC-1 per-band SNR verdict block for one decision.
+    """The per-band SNR verdict block for one decision.
 
-    ``noise_floor_dbfs_scalar`` is usable evidence for "magnitude" but never sufficient alone
-    for "alignment" (see :func:`_band_verdict`). ``estimated_snr_db`` is populated whenever
-    computable, even when ``verdict`` reads "unknown" — ``verdict``, not the number's presence,
-    is what callers must gate on.
+    ``estimated_snr_db`` is populated whenever computable, even when ``verdict`` reads
+    "unknown": ``verdict``, not the number's presence, is what callers must gate on.
 
-    ``relevant_hz`` scopes which bands can veto the OVERALL verdict: every band gets its own
-    entry, but ``worst_relevant``/``verdict`` only reduce over bands overlapping ``relevant_hz``
-    — a bad octave outside the window a decision depends on must not refuse the whole capture.
+    ``relevant_hz`` scopes which bands can veto the OVERALL verdict: a bad octave outside the
+    window a decision depends on must not refuse the whole capture.
     """
     if decision_class not in DECISION_CLASSES:
         raise ValueError(f"unknown decision_class: {decision_class!r}")

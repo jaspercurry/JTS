@@ -47,18 +47,15 @@ def _earliest_strong_peak(
 ) -> int:
     """Index of the EARLIEST normalized-correlation peak within ``frac`` of max.
 
-    A locally energy-normalized matched filter (cosine similarity per lag),
-    so a quieter-but-identical first occurrence (MEASURE's woofer repeat) or
-    a shape-sharing different-level segment (CHECK's lo/hi pilot pair)
-    scores the same as a louder later one; taking the earliest lag within
-    ``frac`` of the max picks the true first occurrence.
+    The similarity is energy-normalized per lag, so a quieter-but-identical
+    first occurrence (MEASURE's woofer repeat) or a shape-sharing
+    different-level segment (CHECK's lo/hi pilot pair) scores the same as a
+    louder later one; the earliest lag picks the true first occurrence.
 
-    ``band_hz`` restricts similarity to the stimulus's OWN declared band —
-    without it, room noise the stimulus never occupied suppresses a quiet
-    member's score (a quiet pilot once scored below gate despite better
-    in-band SNR than a passing round, latching onto the wrong pilot and
-    sliding every analysis window one pilot spacing). A caller with no band
-    to declare keeps the full-band behavior.
+    ``band_hz`` restricts similarity to the stimulus's OWN declared band.
+    Without it, room noise the stimulus never occupied suppresses a quiet
+    member's score, which can latch onto the wrong pilot and slide every
+    analysis window one pilot spacing.
     """
     cap = np.asarray(capture, dtype=np.float64)
     stim = np.asarray(stimulus, dtype=np.float64)
@@ -75,8 +72,7 @@ def _earliest_strong_peak(
     ):
         cap_b = _bandlimit(cap, sample_rate, band_hz[0], band_hz[1])
         stim_b = _bandlimit(stim, sample_rate, band_hz[0], band_hz[1])
-        # A band with no surviving bin zeroes both sides; fall back rather
-        # than correlate silence against silence.
+        # A band with no surviving bin zeroes both sides: silence against silence.
         if float(np.linalg.norm(stim_b)) > 0.0 and float(np.linalg.norm(cap_b)) > 0.0:
             cap, stim = cap_b, stim_b
     if float(np.linalg.norm(stim)) <= 0.0:
@@ -94,20 +90,18 @@ def _normalized_correlation(capture: np.ndarray, stimulus: np.ndarray) -> np.nda
     num = correlate(capture, stimulus, mode="valid", method="fft")
     local_energy = correlate(capture * capture, np.ones(stimulus.size), mode="valid", method="fft")
     local_norm = np.sqrt(np.maximum(local_energy, 0.0))
-    # Floor the denominator so silent (near-zero-energy) windows don't blow the
-    # ratio up; a floor at a small fraction of the loudest window is enough.
+    # Keeps silent (near-zero-energy) windows from blowing the ratio up.
     floor = 1e-6 * float(local_norm.max()) + 1e-12
     return np.abs(num) / (local_norm * float(np.linalg.norm(stimulus)) + floor)
 
 
 def _stimulus_shape(segment: ProgramSegment) -> tuple[float | None, float | None, int]:
-    """A stimulus segment's waveform identity — everything
-    :func:`segment_stimulus` regenerates it from EXCEPT its level.
+    """A stimulus segment's waveform identity: everything :func:`segment_stimulus`
+    regenerates it from EXCEPT its level.
 
-    Two segments sharing this triple differ only by amplitude, and
-    :func:`_earliest_strong_peak`'s correlation is scale-invariant by
-    design, so it cannot distinguish them — the exact ambiguity set
-    :func:`_resolve_anchor` arbitrates.
+    Two segments sharing this triple differ only by amplitude, which
+    :func:`_earliest_strong_peak`'s scale-invariant correlation cannot see: the
+    ambiguity set :func:`_resolve_anchor` arbitrates.
     """
     return (segment.f1_hz, segment.f2_hz, segment.n_samples)
 
@@ -142,8 +136,8 @@ def _score_anchor_witness(
         (row for index, row in enumerate(scored) if index != best_index),
         key=lambda item: item[0],
     )
-    # Two candidates above the floor with presence within the ratio: the argmax
-    # carries no information. Multiplication, so a zero runner-up presence resolves.
+    # Two candidates above the floor with presence within the ratio: the argmax carries no
+    # information. Multiplication, so a zero runner-up presence resolves.
     ambiguous = (
         best[1] >= SWEEP_LOCATE_CONFIDENCE_FLOOR
         and runner_up[1] >= SWEEP_LOCATE_CONFIDENCE_FLOOR
@@ -199,45 +193,33 @@ def _resolve_anchor(
     """Decide WHICH shape-identical stimulus the located ``arrival`` really is,
     and say so when the evidence cannot decide.
 
-    ``_earliest_strong_peak`` answers "where is a stimulus of this shape?"
-    but not "which occurrence?", and is level-blind by construction
-    (:func:`_stimulus_shape`). Its earliest-lag tie-break is robust for
-    equal-level shape-siblings, but the v2 pilot pair is deliberately
-    UNEQUAL (VERIFY lo is 10 dB under hi), so the quiet member's local SNR
-    can snap the anchor onto the wrong sibling and shift the whole timeline
-    by one pilot spacing — beyond the ±30 ms per-segment search window, so
+    :func:`_earliest_strong_peak` is level-blind, and the pilot pair is
+    deliberately UNEQUAL (lo is 10 dB under hi), so the quiet member's local SNR
+    can snap the anchor onto the wrong sibling and shift the whole timeline by
+    one pilot spacing. That is beyond the ±30 ms per-segment search window, so
     the rest of the program then reads "not found" on an audible capture.
 
-    So rather than trust one level-blind gate, this enumerates the (few)
-    interpretations the schedule permits and asks the capture which one the
-    REST of the program agrees with: for each shape-sibling of ``first``,
-    reinterpret ``arrival`` as that segment and score the resulting timeline
-    by locating an independent WITNESS (the longest stimulus outside the
-    ambiguity set) through the same :func:`_locate_in_window` the
-    downstream locate uses. Readings are ranked by ``presence``, never
-    confidence, since only presence says whether the witness is there.
+    So each shape-sibling of ``first`` reinterprets ``arrival`` as itself, and
+    the resulting timeline is scored by locating an independent WITNESS (the
+    longest stimulus outside the ambiguity set) through the same
+    :func:`_locate_in_window` the downstream locate uses. Readings are ranked by
+    ``presence``, never confidence, since only presence says whether the witness
+    is there. A program with no shape-sibling or no independent witness keeps
+    the unarbitrated reading.
 
     This CANNOT manufacture a passing capture: it only changes WHERE the
-    analyzer looks; every downstream gate reads the real measured
-    correlation. Re-anchoring requires POSITIVE evidence — the winning
-    candidate's witness locate must clear ``SWEEP_LOCATE_CONFIDENCE_FLOOR``
-    — so a capture with no locatable program declines to move. A program
-    with no shape-sibling or no independent witness keeps the unarbitrated
-    behavior.
+    analyzer looks, and re-anchoring requires the winning witness locate to
+    clear ``SWEEP_LOCATE_CONFIDENCE_FLOOR``.
 
-    When the witness cannot tell the interpretations apart, this says so:
-    if a near-tie pair (both above the confidence floor, presence within
-    :data:`ANCHOR_DISCRIMINATION_RATIO` of each other) separates far less
-    than a genuine witness reading does, an argmax between them is a coin
-    flip. That holds where the schedule can put a copy of the witness in the
-    rival's window (CHECK's twin pilots, #2644). Where it cannot, the rival
-    window reads an empty window's floor, which a reverberant seat can bring
-    within the ratio of a present witness (#5632), so the anchor pair's own
-    schedule is scored jointly with it: each reading predicts where the
-    other's anchor segment plays, and the near-tie clears only when the
+    A near-tie pair (both above the confidence floor, presence within
+    :data:`ANCHOR_DISCRIMINATION_RATIO` of each other) is ambiguous: an argmax
+    between them is a coin flip. That holds where the schedule can put a copy of
+    the witness in the rival's window (CHECK's twin pilots, #2644). Where it
+    cannot, the rival window reads an empty window's floor, which a reverberant
+    seat can bring within the ratio of a present witness (#5632), so the anchor
+    pair's own schedule is scored jointly with it: each reading predicts where
+    the other's anchor segment plays, and the near-tie clears only when the
     witness and the pair each separate the readings by the root of the ratio.
-    The returned evidence carries that ambiguity and whether the witness
-    corroborated the anchor at all.
 
     Branch programs try equally long witnesses in schedule order only on
     ambiguity; if none resolves it, the first witness's evidence stands.
@@ -247,14 +229,11 @@ def _resolve_anchor(
         seg for seg in program.segments
         if seg.kind in STIMULUS_KINDS and _stimulus_shape(seg) == shape
     ]
-    # Longest wins (correlation SNR grows with length); `max` holds its
-    # FIRST maximum, so an equal-length tie keeps the earliest segment in
-    # schedule order — load-bearing, since a witness confusable with itself
-    # under the shift being arbitrated (CHECK's same-duration pilot pairs)
-    # would score both hypotheses alike and coin-flip the timeline. Taking
-    # the earliest of a tied pair avoids that pair (`_append_leading_pilot_pair`
-    # always appends lo-then-hi). This covers only one of the two shift
-    # directions; the near-tie guard below covers the other.
+    # Longest wins (correlation SNR grows with length); `max` holds its FIRST maximum, so
+    # an equal-length tie keeps the earliest segment in schedule order. That is
+    # load-bearing: of CHECK's same-duration pilot pairs it takes the lo, which one of the
+    # two shift directions cannot confuse with its own hi. The near-tie guard covers the
+    # other.
     witness = max(
         (seg for seg in program.segments
          if seg.kind in STIMULUS_KINDS and _stimulus_shape(seg) != shape),
@@ -268,7 +247,9 @@ def _resolve_anchor(
         witness, candidates, capture, sample_rate, arrival, stimuli,
     )
     witnesses_tried = 1
-    # CHECK's pilot_tweeter_hi is 1.3003 s after its witness vs 1.3048 s pilot spacing: 4.5 ms within ±30 ms can confirm the wrong anchor.
+    # Branch programs only: CHECK's pilot_tweeter_hi is 1.3003 s after its witness against
+    # a 1.3048 s pilot spacing, and 4.5 ms inside the ±30 ms window can confirm the wrong
+    # anchor.
     if ambiguous and is_branch_program(program):
         for alternate in program.segments:
             if (alternate == witness or alternate.kind not in STIMULUS_KINDS
@@ -302,10 +283,7 @@ def _resolve_anchor(
     if not corroborated:
         best_seg, best_offset = first, arrival - first.start_sample
     corrected = best_seg.segment_id != first.segment_id
-    # One line per analyzed capture, naming the losing interpretation too —
-    # a reader triaging an ambiguous anchor needs to know which timeline
-    # nearly won. `presence=` is the term the choice is made on;
-    # `confidence=` is the peakedness margin.
+    # `presence=` is the term the choice is made on; `confidence=` is the peakedness margin.
     runner_up_shift_ms = round(
         (runner_up_offset - (arrival - first.start_sample)) / sample_rate * 1000.0, 1
     )
@@ -349,11 +327,10 @@ def locate_global_offset(
 ) -> tuple[int, ProgramSegment, dict[str, np.ndarray], AnchorEvidence | None]:
     """Locate the anchor stimulus -> integer global offset G. Caches stimuli.
 
-    The whole-capture matched filter runs at :data:`LOCATOR_RATE_HZ`; the
-    coarse arrival is then refined at the full rate inside a tiny window, so
-    the returned offset is full-rate-exact. That locate answers WHERE, not
-    WHICH occurrence: :func:`_resolve_anchor` answers which. The fourth
-    return value carries the measured evidence.
+    The whole-capture matched filter runs at :data:`LOCATOR_RATE_HZ`; the coarse
+    arrival is then refined at the full rate inside a tiny window, so the returned
+    offset is full-rate-exact. That says WHERE; :func:`_resolve_anchor` says WHICH
+    occurrence.
     """
     stimuli: dict[str, np.ndarray] = {}
     first = next((seg for seg in program.segments if seg.kind in STIMULUS_KINDS), None)
@@ -374,7 +351,7 @@ def locate_global_offset(
         capture_lo, stim_lo, band_hz=band_hz, sample_rate=sample_rate // down,
     ) * down
 
-    # Full-rate refinement in a +/-4*down window: bounded cost, full-rate precision.
+    # Full-rate refinement in a +/-4*down window: bounded cost.
     margin = 4 * down
     lo = max(0, coarse - margin)
     hi = min(capture.size, coarse + stim.size + margin)
@@ -449,15 +426,15 @@ def _locate_in_window(
     sample_rate: int,
     band_hz: tuple[float, float] | None = None,
 ) -> tuple[int, float, float]:
-    """Matched-filter ``stim`` at ``scheduled`` +/- :data:`SEGMENT_SEARCH_S`.
+    """Matched-filter ``stim`` at ``scheduled`` +/- :data:`SEGMENT_SEARCH_S`:
+    ``(located, confidence, presence)``.
 
-    Returns BOTH scores, since they answer different questions: ``confidence``
-    is the peakedness margin (is the winning lag sharp against its own
-    neighbourhood — :data:`SWEEP_LOCATE_CONFIDENCE_FLOOR` grades this, NOT
-    whether ``stim`` is here at all, since over ~61 ms of lags two room-noise
-    correlations already ratio 0.6-0.8); ``presence`` is the normalized
-    correlation similarity, which does say. A window too short to hold
-    ``stim`` yields ``(scheduled, 0.0, 0.0)``, never a located claim.
+    ``confidence`` is the peakedness margin: is the winning lag sharp against its
+    own neighbourhood. :data:`SWEEP_LOCATE_CONFIDENCE_FLOOR` grades it, but it does
+    NOT say whether ``stim`` is here at all: over ~61 ms of lags two room-noise
+    correlations already ratio 0.6-0.8. ``presence``, the normalized correlation
+    similarity, does. A window too short to hold ``stim`` yields
+    ``(scheduled, 0.0, 0.0)``, never a located claim.
     """
     search = int(round(SEGMENT_SEARCH_S * sample_rate))
     lo = max(0, scheduled - search)
@@ -504,10 +481,9 @@ def locate_segments(
         scheduled = global_offset + seg.start_sample
         if seg.kind in STIMULUS_KINDS:
             stim = _cached_stimulus(stimuli, seg)
-            # `presence` is the anchor arbitration's term, not this one's: every
-            # gate on `SegmentLocation.confidence` is calibrated on the
-            # peakedness margin, so recording the other would move all of them.
-            # A summed sweep uses the sweep-witness rule, so a sweep the anchor heard is heard here (#5632).
+            # Every gate on `SegmentLocation.confidence` is calibrated on the peakedness
+            # margin, so `presence` must not be recorded in its place. A summed sweep uses
+            # the sweep-witness rule, so a sweep the anchor heard is heard here (#5632).
             located, confidence, _presence = (
                 _locate_sweep(capture, stim, scheduled, seg, sample_rate=sample_rate)
                 if seg.kind == KIND_SUMMED_SWEEP else

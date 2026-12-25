@@ -4,12 +4,9 @@
 
 """Greedy peak-fit parametric-EQ designer for the modal range.
 
-Defaults follow the known-good REW workflow: 20 Hz to the room-correction
-ceiling (owned by jasper.audio_measurement.room_boundary, 350 Hz today), at
-most 5 filters, cuts only, -10 dB max cut, +3 dB per-filter boost when
-``cuts_only=False``, Q in [1.0, 8.0]. Each filter maps 1:1 to a CamillaDSP
-``Biquad {type: Peaking, freq, q, gain}``; biquad coefficients are CamillaDSP's
-job at config-load time, not this module's.
+The defaults follow the known-good REW workflow for room modes. Each filter
+maps 1:1 to a CamillaDSP ``Biquad {type: Peaking, freq, q, gain}``; biquad
+coefficients are CamillaDSP's job at config-load time, not this module's.
 """
 from __future__ import annotations
 
@@ -27,17 +24,13 @@ MIN_FILTER_GAIN_DB: float = 0.5
 
 @dataclass(frozen=True)
 class PEQ:
-    """A single peaking-EQ filter (parametric EQ biquad).
-
-    Maps 1:1 to a CamillaDSP `Biquad / Peaking` filter.
-    """
     freq: float    # Hz — the bell's center frequency
     q: float       # quality factor; ~1 ≈ octave wide, ~8 ≈ 1/8 oct
     gain: float    # dB — negative = cut, positive = boost
 
 
 def bell_half_width_oct(q: float) -> float:
-    """RBJ peaking half-gain width, in octaves."""
+    """RBJ peaking half-gain width: from the center to one side."""
     return math.asinh(1.0 / (2.0 * max(q, 1e-3))) / math.log(2.0)
 
 
@@ -47,18 +40,14 @@ def _bell_response_db(
     q: float,
     gain_db: float,
 ) -> np.ndarray:
-    """Approximate magnitude response of a peaking bell, in dB.
-
-    A Lorentzian in log-frequency: ``gain_db / (1 + (delta_oct / bw)**2)`` with
-    ``bw = asinh(1/(2Q)) / ln(2)``, the RBJ peaking half-bandwidth in octaves,
-    so the model's half-gain width matches the biquad CamillaDSP realizes. The
-    far skirts stay an approximation; the half-width is what the greedy
+    """Approximate magnitude response of a peaking bell, in dB: a Lorentzian in
+    log-frequency whose half-gain width matches the biquad CamillaDSP realizes.
+    The far skirts stay an approximation; the half-width is what the greedy
     residual subtraction needs to pick a sensible next peak.
     """
     if fc <= 0:
         return np.zeros_like(eval_freqs)
     omega = eval_freqs / fc
-    # Avoid log of 0 / negative
     safe = np.where(omega > 0, omega, 1.0)
     delta_oct = np.log2(safe)
     bw = bell_half_width_oct(q)
@@ -75,10 +64,8 @@ def _estimate_q(
     q_min: float,
     q_max: float,
 ) -> float:
-    """Estimate Q from the -3 dB width around a peak.
-
-    ``Q = fc / bandwidth``, within ``[q_min, q_max]``; 2.0 (~half-octave) there when the
-    peak is under 3 dB and the -3 dB rule does not apply.
+    """Q from the -3 dB width around a peak; 2.0 (~half-octave) when the peak is under
+    3 dB and the -3 dB rule does not apply.
     """
     peak_db = band_residual_db[peak_idx]
     abs_peak = abs(peak_db)
@@ -126,15 +113,10 @@ def design_peq(
     """Greedy peak-fit PEQ designer.
 
     ``measured_db`` / ``target_db`` are dB on the strictly increasing ``freqs``
-    grid; no filter is placed outside ``[f_low, f_high]``. ``max_cut_db`` and
-    ``max_boost_db`` are each either a scalar per-filter bound or a per-bin
-    envelope on ``freqs``, interpolated at each candidate peak so an array
-    need not share the grid. ``cuts_only`` fits only negative gains. Design
-    stops at ``max_filters`` or when residual RMS in band drops below
-    ``flatness_target_db``, and a filter whose absolute gain would fall below
-    ``min_filter_gain_db`` is not added.
+    grid. ``max_cut_db`` and ``max_boost_db`` are each either a scalar per-filter
+    bound or a per-bin envelope on ``freqs``.
 
-    ``leave`` marks bins (on ``freqs``) no filter may be centred on. A peak there gets the filter the loop would
+    ``leave`` marks bins no filter may be centred on. A peak there gets the filter the loop would
     place uncapped: it is applied to the residual, appended to ``left``, never returned and never counted against
     ``max_filters``, so the search goes on past it.
 
@@ -164,7 +146,6 @@ def design_peq(
     if not band_mask.any():
         return []
 
-    # Work on a copy — design_peq is pure with respect to its inputs.
     residual = (measured_db - target_db).astype(np.float64).copy()
     peqs: list[PEQ] = []
 
@@ -178,7 +159,6 @@ def design_peq(
             break
         band_residual = residual[band_mask]
 
-        # cuts_only -> consider only positive excursions; else absolute peak.
         if cuts_only:
             search = np.where(band_residual > 0, band_residual, 0.0)
         else:
@@ -186,8 +166,7 @@ def design_peq(
         peak_idx = int(np.argmax(search))
         peak_db = float(band_residual[peak_idx])
 
-        # Stop early only when BOTH the band RMS is low and no narrow peak
-        # remains: RMS alone would miss a sharp narrow mode.
+        # Both, because RMS alone would miss a sharp narrow mode.
         rms = float(np.sqrt(np.mean(band_residual ** 2)))
         if rms < flatness_target_db and abs(peak_db) < flatness_target_db * 2:
             break
@@ -209,8 +188,6 @@ def design_peq(
                 left.append(PEQ(freq=peak_freq, q=q_est, gain=-peak_db))
             continue
 
-        # Per-bin caps: interpolate the array at this peak's frequency; a
-        # scalar cap applies unchanged.
         cut_floor = (
             float(np.interp(peak_freq, freqs, max_cut_db))
             if max_cut_is_array else max_cut_db
@@ -232,8 +209,6 @@ def design_peq(
         peq = PEQ(freq=peak_freq, q=q_est, gain=gain_db)
         peqs.append(peq)
 
-        # A peaking filter adds `bell(f, gain_db)` to the response, so the new
-        # residual is old_residual + bell.
         bell = _bell_response_db(freqs, peak_freq, q_est, gain_db)
         residual = residual + bell
 
@@ -244,7 +219,7 @@ def predicted_response(
     peqs: list[PEQ],
     freqs: np.ndarray,
 ) -> np.ndarray:
-    """The dB shift the PEQ chain applies at each frequency (sum of bells)."""
+    """The dB shift the PEQ chain applies at each frequency."""
     if not peqs:
         return np.zeros_like(freqs, dtype=np.float64)
     out = np.zeros_like(freqs, dtype=np.float64)

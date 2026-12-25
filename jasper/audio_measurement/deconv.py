@@ -30,15 +30,13 @@ DEFAULT_PRE_ARRIVAL_MS = 5.0
 DEFAULT_POST_ARRIVAL_MS = 500.0
 DEFAULT_EPSILON_RELATIVE = 5e-4
 
-# Upper bound on captured-signal length fed to the FFT, in seconds. The
-# correction HTTP layer caps the WAV body at 32 MB (~350 s of 48 kHz mono),
-# which would drive n_pad to 2**25 and a ~1.3 GB FFT working set: an OOM on the
-# 1 GB Pi. This bound keeps n_pad at ~2**21 (~100-150 MB peak).
+# Upper bound on captured-signal length fed to the FFT, in seconds. ~350 s of 48 kHz mono
+# would drive n_pad to 2**25 and a ~1.3 GB FFT working set: an OOM on the 1 GB Pi. This
+# bound keeps n_pad at ~2**21 (~100-150 MB peak).
 DEFAULT_MAX_CAPTURE_SECONDS = 30.0
 
 
 def _next_power_of_two(value: int) -> int:
-    """Return the smallest power of two greater than or equal to ``value``."""
     return 1 << (max(int(value), 1) - 1).bit_length()
 
 
@@ -122,8 +120,6 @@ def direct_arrival_window(
     pre_arrival_ms: float = DEFAULT_PRE_ARRIVAL_MS,
     post_arrival_ms: float = DEFAULT_POST_ARRIVAL_MS,
 ) -> tuple[int, int]:
-    """Return the deterministic signal-derived ``[start, end)`` IR window."""
-
     if full_ir.ndim != 1 or full_ir.size == 0:
         raise ValueError("full_ir must be non-empty 1-D data")
     peak_idx = (
@@ -143,8 +139,6 @@ def direct_arrival_window(
 def apply_arrival_window(
     full_ir: np.ndarray, window: tuple[int, int]
 ) -> np.ndarray:
-    """Apply an explicit arrival window without inspecting ``full_ir``."""
-
     start, end = int(window[0]), int(window[1])
     if full_ir.ndim != 1 or not (0 <= start < end <= len(full_ir)):
         raise ValueError("arrival window is outside the full impulse response")
@@ -158,19 +152,15 @@ def magnitude_response(
     n_fft: int | None = None,
     normalize: bool = True,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Magnitude response of an impulse response, in dB.
-
-    ``n_fft`` defaults to the next power of two >= max(8192, len(ir)); the 8192
-    floor gives 5.86 Hz/bin at 48 kHz, enough bass resolution for 1/48-octave
-    smoothing. ``normalize`` subtracts the peak; set False to keep the absolute
-    deconvolution amplitude.
+    """In dB. ``n_fft``'s 8192 floor gives 5.86 Hz/bin at 48 kHz, enough bass
+    resolution for 1/48-octave smoothing. ``normalize`` subtracts the peak; set
+    False to keep the absolute deconvolution amplitude.
     """
     if n_fft is None:
         n_fft = max(8192, _next_power_of_two(len(ir)))
     H = np.fft.rfft(ir, n=n_fft)
     freqs = np.fft.rfftfreq(n_fft, d=1.0 / sample_rate)
     magnitude = np.abs(H)
-    # Floor before log to avoid -inf at deep nulls.
     magnitude_db = 20 * np.log10(np.maximum(magnitude, 1e-12))
     if normalize:
         magnitude_db = magnitude_db - float(np.max(magnitude_db))
@@ -178,9 +168,8 @@ def magnitude_response(
 
 
 # How far a harmonic window reaches from its center, as a fraction of the
-# distance to the NEAREST neighbouring order's center. Below 0.5 by
-# construction, so two adjacent windows cannot touch. Also read by
-# `required_pre_guard_s`, which predicts this window's leading edge.
+# distance to the NEAREST neighbouring order's center. Below 0.5, so two
+# adjacent windows cannot touch.
 HARMONIC_WINDOW_GAP_FRACTION = 0.4
 
 # Radius of the local-peak search around a harmonic image's predicted center;
@@ -194,8 +183,7 @@ class HarmonicWindowOutOfRange(ValueError):
 
 
 def harmonic_time_advance_s(meta: SweepMeta, order: int) -> float:
-    """Return how far the order-N harmonic image leads the linear IR."""
-
+    """How far the order-N harmonic image leads the linear IR."""
     if type(order) is not int or order < 1:
         raise ValueError("harmonic order must be a positive integer")
     if not np.isfinite(meta.L) or meta.L <= 0.0:
@@ -266,8 +254,7 @@ def harmonic_magnitude_response(
     order,
     n_fft=None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return harmonic magnitude on the excitation-frequency axis."""
-
+    """On the EXCITATION-frequency axis."""
     if type(order) is not int or order < 1:
         raise ValueError("harmonic order must be a positive integer")
     output_freqs, magnitude_db = magnitude_response(
@@ -298,7 +285,6 @@ PHANTOM_WINDOW_SAFETY = 0.9
 
 
 def validated_orders(orders: Sequence[int]) -> tuple[int, ...]:
-    """The requested orders, or a refusal naming what is wrong with them."""
     checked = tuple(int(order) for order in orders)
     if not checked:
         raise ValueError("at least one harmonic order is required")
@@ -310,12 +296,9 @@ def validated_orders(orders: Sequence[int]) -> tuple[int, ...]:
 
 
 def image_half_width_s(meta: SweepMeta, order: int) -> float:
-    """Half-width :func:`extract_harmonic_ir` gives order ``order``.
-
-    Computed from the PREDICTED centre; the runtime function measures its gap
-    from the SEARCHED one, so the two differ by at most 0.6× the ±2 ms search
-    radius, which :data:`PRE_GUARD_SEARCH_MARGIN_S` absorbs.
-    """
+    """Half-width :func:`extract_harmonic_ir` gives order ``order``, from the
+    PREDICTED centre; the runtime function measures its gap from the SEARCHED
+    one, so the two differ by at most 0.6× the ±2 ms search radius."""
     return (
         HARMONIC_WINDOW_GAP_FRACTION
         * meta.L
@@ -334,9 +317,6 @@ def phantom_window_s(meta: SweepMeta, order: int) -> tuple[float, float]:
     6 dB "clear" of its own floor. The lower gap over-estimates instead, so the
     reading errs toward refusing to claim distortion.
 
-    The one owner of this geometry: :func:`required_pre_guard_s` sizes the
-    deconvolution from it and the distortion reading's phantom floor cuts the
-    window with it.
     """
     if order < 2:
         raise ValueError("a phantom floor is only defined for orders above 1")
@@ -355,15 +335,9 @@ def phantom_window_s(meta: SweepMeta, order: int) -> tuple[float, float]:
 def required_pre_guard_s(
     meta: SweepMeta, orders: Sequence[int] = DEFAULT_HARMONIC_ORDERS
 ) -> float:
-    """Seconds of pre-guard every window the harmonic reading cuts needs.
-
-    The order-``N`` image sits ``L·ln(N)`` ahead of the linear IR and is
-    windowed to ``±`` :func:`image_half_width_s`, so its leading edge sits at
-    ``L·ln(N) + half_width`` before the direct arrival; the maximum over the
-    requested orders binds, plus :data:`PRE_GUARD_SEARCH_MARGIN_S` for the
-    local-peak search. The fundamental's window and the phantom-floor windows
-    are enumerated too, though neither binds, so the guard follows the window
-    geometry if it ever moves.
+    """Seconds of pre-guard every window the harmonic reading cuts needs. The
+    fundamental's window and the phantom-floor windows are enumerated too, though
+    neither binds, so the guard follows the window geometry if it ever moves.
     """
     orders = validated_orders(orders)
     edges = [

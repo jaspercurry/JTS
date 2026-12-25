@@ -20,8 +20,8 @@ from jasper.audio_measurement.quality_model import DRIVER, TRUST_UNAVAILABLE
 from jasper.audio_measurement.recorded_impulse import RecordedImpulse
 
 
-# ``__package__``, not ``__name__``: every submodule logs under the one
-# pre-split name that caplog filters cite.
+# ``__package__``, not ``__name__``: every submodule logs under the one name that
+# caplog filters cite.
 logger = logging.getLogger(__package__)
 
 # --- locator / drift / alignment tuning ---
@@ -31,8 +31,8 @@ SEGMENT_SEARCH_S = 0.030
 # A stuck recording is truncated to program duration + this margin (1 GB Pi;
 # mirrors deconv.cap_capture_length) before any full-rate FFT runs.
 CAPTURE_BOUND_MARGIN_S = 10.0
-# Downsampled rate for the global-offset locate, so the whole-capture
-# correlation never allocates hundreds of MB.
+# Downsampled rate for the global-offset locate: keeps the whole-capture correlation
+# from allocating hundreds of MB.
 LOCATOR_RATE_HZ = 16_000
 # Room modal tails below ~200 Hz put tall competitors inside the ±30 ms
 # search window; the witness only needs to prove the timeline.
@@ -55,7 +55,7 @@ class ConfiguredPathConditioningError(ValueError):
         super().__init__(f"{self.slug}: {detail}")
 
 
-# Max disagreement between drift baselines, samples-equivalent (§5.6.3):
+# Max disagreement between drift baselines, samples-equivalent:
 # measured floor of `drift._separations` over a 28-capture corpus is
 # 0.04-0.30 samples; a +4-sample insertion rejects, +2 passes.
 GLITCH_RESIDUAL_SAMPLES = 1.5
@@ -71,20 +71,19 @@ SWEEP_LOCATE_CONFIDENCE_FLOOR = 0.3
 BURST_PRESENCE_RATIO = 3.0
 BURST_FAR_LAGS_S = (0.1, 0.5)
 
-# How many TIMES more present the winning anchor hypothesis's evidence must
-# be than its runner-up's before `_resolve_anchor` may call it RESOLVED.
-# Cannot-discriminate readings measure 1.07-12.4 (CHECK's twin 3.5). The
-# witness alone separated 42-505x on 70 resolved jts3 VERIFY takes at 1 m but
-# 22-49x at seats (#5632), so a twin-free near-tie also scores the anchor pair.
+# How many TIMES more present the winning anchor hypothesis's evidence must be than its
+# runner-up's before `_resolve_anchor` calls it RESOLVED. Cannot-discriminate readings
+# measure 1.07-12.4 (CHECK's twin 3.5). The witness alone separated 42-505x on 70 resolved
+# jts3 VERIFY takes at 1 m but 22-49x at seats (#5632), so a twin-free near-tie also
+# scores the anchor pair.
 ANCHOR_DISCRIMINATION_RATIO = 50.0
 
 # Max residual, ms, between a located sweep and its scheduled slot:
 # measured glitches at -25..-28 ms vs clean captures at <=1.5 ms.
 SWEEP_SCHEDULE_RESIDUAL_CEILING_MS = 5.0
 
-# Sentinel for "no located sweeps were trustworthy enough to fit a step",
-# distinct from 0.0 ("confidently no step"); a str so it can't be mistaken
-# for a vanishingly small step.
+# "No located sweeps were trustworthy enough to fit a step", distinct from 0.0
+# ("confidently no step"); a str so it cannot be mistaken for a vanishingly small step.
 DISCONTINUITY_UNRESOLVED = "unresolved"
 
 # --- VERIFY capture integrity ---
@@ -93,14 +92,11 @@ INTEGRITY_PASS = "pass"
 INTEGRITY_FAIL = "fail"
 INTEGRITY_NOT_EVALUATED = "not_evaluated"
 
-# Lost frames, asked before anything about the signal.
 INTEGRITY_CHECK_CAPTURE_OVERRUN = LOST_AT_CAPTURE_OVERRUN
-# The checks a single summed sweep CAN answer.
 INTEGRITY_CHECK_SWEEP_HEARD = "summed_sweep_heard"
 INTEGRITY_CHECK_SWEEP_SCHEDULE = "summed_sweep_schedule"
 INTEGRITY_CHECK_CLIPPED_RUN = "clipped_run"
 
-# Why each unevaluated check could not run, stored on the check itself.
 _INTEGRITY_NO_SUMMED_SWEEP = "no summed sweep located in this capture"
 _INTEGRITY_NO_STIMULUS = "no stimulus segment located in this capture"
 _INTEGRITY_NO_CAPTURE_REPORT = "the recorder reported no capture-gap counters"
@@ -112,21 +108,18 @@ _INTEGRITY_SWEEP_NOT_HEARD = (
 DEFAULT_ALIGN_SEARCH_MS = 2.0  # geometry prior bound on |relative delay|
 
 # Gated local-peak snap radius, as a fraction of the crossover period at Fc.
-# period/6 = lambda/6 is the GPS integer-ambiguity lobe-selection budget
-# (Teunissen): error <= lambda/6 picks the correct comb lobe with >=99.7%
-# probability. PROVISIONAL.
+# period/6 = lambda/6 is the GPS integer-ambiguity lobe-selection budget (Teunissen):
+# error <= lambda/6 picks the correct comb lobe with >=99.7% probability. PROVISIONAL.
 GCC_SNAP_RADIUS_PERIODS = 1.0 / 6.0
 
-# Alignment estimator status vocabulary.
 ALIGNMENT_OK = "ok"
 ALIGNMENT_DELAY_EXCEEDS_SEARCH_WINDOW = "delay_exceeds_search_window"
 
-# --- Joint (polarity, delay) alignment selection ---
 # The timing fit's coarse search span: +/- one period at Fc.
 ALIGNMENT_FLATNESS_SPAN_PERIODS = 1.0
 ALIGNMENT_FLATNESS_STEP_US = 10.0
-# Point-count cap for bounded CPU: a low Fc widens the step to fit rather
-# than scaling count as 1/Fc. Inactive at Fc >= ~500 Hz.
+# Point-count cap for bounded CPU: a low Fc widens the step instead of adding points.
+# Inactive at Fc >= ~500 Hz.
 ALIGNMENT_FLATNESS_MAX_STEPS = 200
 
 ALIGNMENT_COMMITTED_SUMMED_FIT = "summed_fit_committed"
@@ -159,11 +152,10 @@ def fit_held_back(margin_db: float, repeat_spread_db: float | None, left_seed_lo
 #: ``reduced`` rung); ``unknown``/absent means never computed.
 ALIGNMENT_SNR_REFUSAL_VERDICT = "insufficient"
 
-#: Where :func:`_driver_snr_block` files its ALIGNMENT-class verdict; read by :func:`driver_alignment_snr_verdict`.
 DRIVER_SNR_ALIGNMENT_KEY = "alignment"
 
-# Direct-arrival window, ms, isolating each driver's IR before deconvolution
-# magnitude / alignment (mirrors deconv defaults).
+# Direct-arrival window, ms, isolating each driver's IR before deconvolution magnitude
+# and alignment (mirrors the deconv defaults).
 IR_PRE_MS = 5.0
 IR_POST_MS = 60.0
 
@@ -171,18 +163,13 @@ IR_POST_MS = 60.0
 #: transformed is 505 ms, 24,240 samples at 48 kHz; more points only pad it with zeros.
 ANALYSIS_NFFT = 1 << 16
 
-# Gain solve: land the MEASURE capture peak in [-12, -9] dBFS with >=6 dB
-# guard. A CEILING rather than a target — see `_solve_role_gain`.
+# Gain solve: land the MEASURE capture peak in [-12, -9] dBFS with >=6 dB guard. A
+# CEILING rather than a target: see `_solve_role_gain`.
 DEFAULT_TARGET_CAPTURE_DBFS = -10.5
 GAIN_GUARD_DB = 6.0
 GAIN_MAX_DIGITAL_PEAK_DBFS = -GAIN_GUARD_DB  # digital peak must sit ≤ this
 
-# --- SNR-solved MEASURE level ---
-# MEASURE is the only phase whose level is solved (others ride
-# program.BASE_STIMULUS_PEAK_DBFS clamped by the driver cap); the room's
-# noise floor decides the fit, from CHECK's own measurement.
-# This margin is the solve's own insurance on top of a band's SNR
-# requirement; ambient evidence is CHECK's 12 s window.
+# The MEASURE level solve's own insurance on top of a band's SNR requirement.
 MEASURE_SNR_SOLVE_MARGIN_DB = 6.0
 
 # Peak-to-RMS of the excitation, dB: every stimulus is a constant-amplitude
@@ -196,64 +183,54 @@ def sweep_band_crest_factor_db(
 ) -> float:
     """dB from a swept sine's PEAK down to its RMS inside ``band_hz``.
 
-    Converts the MEASURE level solve's capture-PEAK budget into the
-    ambient-band-RMS terms its SNR demand is stated in. Two terms, exact
-    for the constant-amplitude exponential sweep
-    ``program.segment_stimulus`` renders: :data:`SWEEP_PEAK_TO_RMS_DB`
-    (peak to full-band RMS) plus ``10*log10(ln(f2/f1) / ln(hi/lo))`` (band
-    occupancy — the sweep dwells in ``[lo, hi]`` for that fraction of its
-    duration, and dilution does not cancel after deconvolution).
-    ``band_hz`` is clipped to ``sweep_hz`` first.
+    Two terms, exact for the constant-amplitude exponential sweep
+    ``program.segment_stimulus`` renders: :data:`SWEEP_PEAK_TO_RMS_DB` (peak to
+    full-band RMS) plus ``10*log10(ln(f2/f1) / ln(hi/lo))`` (band occupancy: the
+    sweep dwells in ``[lo, hi]`` for that fraction of its duration, and dilution
+    does not cancel after deconvolution). ``band_hz`` is clipped to ``sweep_hz``.
 
     Validated against the rendered stimulus to within 0.03 dB on both
-    production MEASURE sweeps. Erring LOUD: an ambient row wider than the
-    sweep's slice of it (`snr_policy.CROSSOVER_SNR_BANDS_HZ`) over-states
-    the demand, keeping MEASURE louder — the safe direction, same as
-    :func:`_solve_role_gain`'s row-width coarseness.
+    production MEASURE sweeps. An ambient row wider than the sweep's slice of it
+    (`snr_policy.CROSSOVER_SNR_BANDS_HZ`) over-states the demand, keeping MEASURE
+    louder: the safe direction.
     """
     lo = max(float(band_hz[0]), float(sweep_hz[0]))
     hi = min(float(band_hz[1]), float(sweep_hz[1]))
     f1, f2 = float(sweep_hz[0]), float(sweep_hz[1])
     if not (hi > lo > 0.0 and f2 > f1 > 0.0):
-        # No overlap, or a degenerate band — no occupancy term to compute.
-        # `ambient_rows_in_band` only yields overlapping rows, so this is
-        # defense against a malformed band, not a live path.
+        # No overlap, or a degenerate band: no occupancy term to compute.
         return SWEEP_PEAK_TO_RMS_DB
     return SWEEP_PEAK_TO_RMS_DB + 10.0 * math.log10(
         math.log(f2 / f1) / math.log(hi / lo)
     )
 
 
-# Vocabulary for `RoleGainSolve.bound_by` — which limit chose the level.
+# `RoleGainSolve.bound_by`: which limit chose the level.
 GAIN_BOUND_FLAT_TARGET = "flat_target"          # room too noisy to back off
 GAIN_BOUND_ROOM_SNR = "room_snr"                # the fit's own SNR need
 GAIN_BOUND_PILOT_SNR = "pilot_snr"              # the quiet pilot's SNR guard
 GAIN_BOUND_CAPTURE_FLOOR = "capture_floor"      # `DRIVER.peak_too_low_dbfs`
 GAIN_BOUND_NO_AMBIENT_EVIDENCE = "no_ambient_evidence"  # disclosed fallback
-# Every SNR arm resolved below `DRIVER.peak_too_low_dbfs`: a disclosed
-# refusal to solve, never a shipped level — see `_solve_role_gain`.
+# Every SNR arm resolved below `DRIVER.peak_too_low_dbfs`: a disclosed refusal to
+# solve, never a shipped level.
 GAIN_BOUND_DEGENERATE_AMBIENT = "degenerate_ambient"
 
-# Behavioral linearity tolerance, dB (design §3.4). Measured band-relative +
-# ambient-compensated (`_pilot_observations`), never full-band peak: LF room
-# rumble otherwise inflates the quiet pilot's peak and compresses the delta.
+# Behavioral linearity tolerance, dB. Measured band-relative + ambient-compensated
+# (`_pilot_observations`), never full-band peak: LF room rumble inflates the quiet
+# pilot's peak and compresses the delta.
 LINEARITY_TOLERANCE_DB = 0.5
 
-# Pilot edge-fade trim, s: `sweep.synchronized_swept_sine` applies a fixed
-# 5 ms fade-in/out to every stimulus; trimming that span before measuring
-# level keeps the RMS estimate to the pilot's steady-state portion.
+# Pilot edge-fade trim, s: `sweep.synchronized_swept_sine` fades every stimulus in and
+# out over 5 ms; trimming it keeps the RMS estimate to the pilot's steady-state portion.
 PILOT_FADE_TRIM_S = 0.005
 
-# Low-SNR honest routing (`_pilot_observations`): ambient power subtraction
-# only removes the room's noise-floor bias when the quiet pilot's own
-# in-band power clears ambient power by enough margin that residual bias
-# from ambient nonstationarity stays a small fraction of
-# `LINEARITY_TOLERANCE_DB`. Solving for the minimum trustworthy in-band SNR
-# gives `PILOT_MIN_SNR_DB` ≈ 12.4 dB. It routes a step that fails, and sets
-# the CHECK gain solve's pilot arm. `PILOT_STEP_MIN_SNR_DB` ≈ 9.4 dB is where
-# the same bias spends the whole tolerance: from it up, a step read inside
-# tolerance keeps a take (#6113); under it the step is unknown, because a
-# phone's AGC lifts the silent window and squeezes the step, and they cancel.
+# Ambient power subtraction removes the room's bias only while the quiet pilot's in-band
+# power clears ambient power by enough that ambient nonstationarity stays a small
+# fraction of `LINEARITY_TOLERANCE_DB`. That minimum is `PILOT_MIN_SNR_DB` ≈ 12.4 dB: it
+# routes a step that fails, and sets the CHECK gain solve's pilot arm.
+# `PILOT_STEP_MIN_SNR_DB` ≈ 9.4 dB is where the same bias spends the whole tolerance:
+# from it up, a step read inside tolerance keeps a take (#6113); under it the step is
+# unknown, because an AGC that lifts the silent window and squeezes the step can cancel.
 AMBIENT_NONSTATIONARITY_DB = 3.0
 LINEARITY_SNR_BIAS_BUDGET_FRACTION = 0.5
 _pilot_snr_k = 10.0 ** (AMBIENT_NONSTATIONARITY_DB / 10.0)
@@ -263,61 +240,45 @@ _pilot_snr_linear_min = (10.0 / math.log(10.0)) * (_pilot_snr_k - 1.0) / (
 PILOT_MIN_SNR_DB = 10.0 * math.log10(_pilot_snr_linear_min)
 PILOT_STEP_MIN_SNR_DB = 10.0 * math.log10(_pilot_snr_linear_min * LINEARITY_SNR_BIAS_BUDGET_FRACTION)
 
-# Channel-map discriminator TARGET rise, dB (`_channel_map_ok`): an absolute
-# floor — a driver whose declared band never rose over the room did not play.
-# Derived from a jts3 hardware table (woofer +22-30 dB, tweeter +27 dB).
+# Channel-map discriminator TARGET rise, dB (`_channel_map_ok`): an absolute floor. A
+# driver whose declared band never rose over the room did not play. Derived from a jts3
+# hardware table (woofer +22-30 dB, tweeter +27 dB).
 CHANNEL_MAP_TARGET_RISE_DB = 12.0
 
-# The CROSS test is a RATIO, not an additive bound: an additive bound is
-# tuned against one frame's room floor and a healthy speaker fails it at a
-# louder session level (measured on hardware: target/cross rise tracks a
-# roughly fixed relative level, not an absolute one, across a 10.5 dB level
-# span). This half guards abnormal cross-band energy (bleed, skirt,
-# nonlinearity) — mis-wiring is caught by the TARGET floor above, not this
-# ratio (seven wiring shapes moved cross rise by only +/-0.4 dB). 12.0 gives
-# >=32 dB margin under the hardware table while still refusing the
-# degenerate both-bands case. PROVISIONAL.
+# The CROSS test is a RATIO: an additive bound tuned against one frame's room floor fails
+# a healthy speaker at a louder session level (measured: target/cross rise tracks a
+# roughly fixed relative level across a 10.5 dB level span). It guards abnormal
+# cross-band energy (bleed, skirt, nonlinearity), not mis-wiring, which the TARGET floor
+# catches (seven wiring shapes moved cross rise by only +/-0.4 dB). 12.0 gives >=32 dB
+# margin under the hardware table and still refuses the degenerate both-bands case.
+# PROVISIONAL.
 CHANNEL_MAP_MIN_ISOLATION_DB = 12.0
 
 
-# A captured/programmed pilot-delta gap past this is not evidence about
-# wiring at all (#2647): whatever driver is actually wired still carries the
-# SAME commanded step between the lo/hi pilots, so a real wiring fault can
-# only mute or misdirect that step (hardware-measured wiring shapes moved
-# `CHANNEL_MAP_MIN_ISOLATION_DB`'s cross rise by only +/-0.4 dB) -- it cannot
-# invert it by tens of dB. Set at double `CHANNEL_MAP_TARGET_RISE_DB +
-# CHANNEL_MAP_MIN_ISOLATION_DB` (the discriminator's own two hardware-derived
-# margins stacked): comfortably above any hardware-measured wiring effect,
-# comfortably below the 77 dB gap a mis-anchored capture once measured (+10 dB
-# commanded, -67 dB captured). NOT gated on pilot SNR validity -- that
-# capture's own SNR reading was itself corrupted by the same wrong window,
-# so waiting on it would blind this exact case. PROVISIONAL.
+# A captured/programmed pilot-delta gap past this is not evidence about wiring (#2647): a
+# wiring fault can mute or misdirect the commanded step (measured shapes moved cross rise
+# by only +/-0.4 dB) but not invert it by tens of dB. Double the two channel-map margins
+# stacked: above any measured wiring effect, below the 77 dB gap a mis-anchored capture
+# measured (+10 dB commanded, -67 dB captured). NOT gated on pilot SNR validity: that
+# capture's SNR came from the same wrong window. PROVISIONAL.
 DELTA_IMPLAUSIBLE_GAP_DB = 2.0 * (CHANNEL_MAP_TARGET_RISE_DB + CHANNEL_MAP_MIN_ISOLATION_DB)
 
-# VERIFY tracking-error smoothing: 1/6-octave (design §5.2).
+# VERIFY tracking-error smoothing: 1/6-octave.
 VERIFY_TRACKING_SMOOTHING_FRACTION = 6
 
-# VERIFY tracking MAX comparator: a bin is excluded when the predicted sum
-# sits more than this many dB below its own median over the tracking band —
-# inside a predicted notch, depth agreement is hypersensitive and not a
-# meaningful tracking signal (one hardware failure at 3.05 dB rms / 27.83 dB
-# max was a shifted predicted notch, not a broadband divergence). RMS stays
-# full-band — see `_analyze_verify`.
+# VERIFY tracking MAX comparator: a bin is excluded when the predicted sum sits more than
+# this many dB below its own median over the tracking band. Inside a predicted notch,
+# depth agreement is hypersensitive (one hardware reading of 3.05 dB rms / 27.83 dB max
+# was a shifted predicted notch, not a broadband divergence). RMS stays full-band.
 VERIFY_NOTCH_EXCLUSION_DB = 12.0
-
-# Two claims, fixed ownership: "did THIS crossover track its prediction?" is
-# `verify_tracking` below; "did THIS crossover hand off as designed?" is
-# `verify_absolute` below. Neither says the speaker is flat.
 
 
 @dataclass(frozen=True)
 class MeasurementGeometry:
     """Declared physical geometry the analysis corrects for.
 
-    ``mic_distance_m`` is the prescribed on-axis mic distance (~1 m, design
-    §5.2); ``driver_spacing_m`` is the declared woofer↔tweeter spacing. Their
-    deterministic parallax ``(√(r²+d²)−r)/c`` is subtracted from the measured
-    delay so what remains is the electrical branch delay to apply.
+    ``mic_distance_m`` is the on-axis mic distance; ``driver_spacing_m`` is the
+    woofer-tweeter spacing. Both feed :meth:`parallax_us`.
     """
 
     driver_spacing_m: float = 0.0
@@ -337,10 +298,9 @@ class MeasurementGeometry:
     def parallax_us(self) -> float:
         """The deterministic mic-parallax term, in µs.
 
-        Aim assumption (design §5.2): the mic sits on the tweeter axis at
-        distance ``r``, so the woofer's off-axis excess ``sqrt(r^2+d^2) - r``
-        inflates the measured arrival difference; subtracting it leaves the
-        electrical branch delay.
+        The mic is assumed on the tweeter axis at distance ``r``, so the
+        woofer's off-axis excess ``sqrt(r^2+d^2) - r`` inflates the measured
+        arrival difference; subtracting it leaves the electrical branch delay.
         """
         r = float(self.mic_distance_m)
         d = float(self.driver_spacing_m)
@@ -415,25 +375,20 @@ class MeasurementPriors:
 
     ``crossover_fc_hz`` scopes the overlap band and the VERIFY window;
     ``align_search_ms`` bounds the delay search; ``target_capture_dbfs`` is
-    the MEASURE capture-peak target the CHECK gain solve aims for.
-    ``predicted_sum`` is the MEASURE-predicted summed magnitude VERIFY
-    compares against, overridden with a LINEARIZED-branch prediction
-    whenever Layer-1a linearization was fitted (an un-linearized prediction
-    reads a deterministic ~1.7 dB mismatch against a ±1.5 dB tolerance).
+    the capture-peak ceiling of the CHECK gain solve. ``predicted_sum`` is the
+    summed magnitude VERIFY's tracking compares against, and
+    ``measure_excited_band_hz`` the band it was built in (``None`` leaves the
+    tracking band unclamped).
 
-    ``measure_excited_band_hz`` is the band every MEASURE branch actually
-    swept, forwarded so VERIFY's tracking comparison trusts the same band
-    ``predicted_sum`` was built in; ``None`` falls back to the unclamped
-    band. ``alignment_delay_bounds_us`` is the declaration-derived
-    applied-delay magnitude range the flatness refinement may search;
-    ``None`` keeps GCC as the applied-delay estimate.
+    ``alignment_delay_bounds_us`` is the declaration-derived applied-delay
+    magnitude range the timing fit may search; ``None`` leaves the search
+    unbounded and seeds it with the GCC delay.
 
     ``applied_alignment`` holds the saved timing record. Its absence permits
     a decision; its presence permits verification only.
 
     ``mic_tier`` is the correction-envelope trust tier
-    (``mic_identity.MIC_TIERS``); ``None`` means "no tier known",
-    which the v2 session's Layer-1a gate treats as ineligible, never a guess.
+    (``mic_identity.MIC_TIERS``); ``None`` means "no tier known".
     """
 
     crossover_fc_hz: float | None = None
@@ -454,19 +409,16 @@ class MeasurementPriors:
         str, Callable[[np.ndarray], np.ndarray]
     ] | None = None
     configured_polarity_sign_by_role: Mapping[str, int] | None = None
-    # §4.2's candidate-required bins per role (host-owned).
+    # Per role, the bins `_compose_configured_path_ir`'s conditioning policy binds on.
     candidate_required_band_hz_by_role: Mapping[
         str, tuple[float, float]
     ] | None = None
-    # Whether a mic calibration curve was applied; ``None`` means "not
-    # resolved either way". See ``ProgramAnalysis.mic_calibrated``.
+    # Whether a mic calibration curve was applied; ``None`` means "not resolved".
     mic_calibrated: bool | None = None
 
 
 @dataclass(frozen=True)
 class SegmentLocation:
-    """Where one program segment landed in the capture, and its integrity."""
-
     segment_id: str
     kind: str
     role: str | None
@@ -480,12 +432,8 @@ class SegmentLocation:
 
 @dataclass(frozen=True)
 class IntegrityCheck:
-    """One capture-integrity question, and what this capture said about it.
-
-    ``status`` is one of :data:`INTEGRITY_PASS`/:data:`INTEGRITY_FAIL`/
-    :data:`INTEGRITY_NOT_EVALUATED`; ``reason`` is filled only on
-    ``not_evaluated``, so "did not run" and "ran and passed" stay distinct.
-    """
+    """``reason`` is filled only on :data:`INTEGRITY_NOT_EVALUATED`, so "did not
+    run" and "ran and passed" stay distinct."""
 
     name: str
     status: str
@@ -496,14 +444,10 @@ class IntegrityCheck:
 class CaptureIntegrity:
     """What a VERIFY capture's own timeline says about whether it is usable.
 
-    The evidence fields (``locate_confidence_min``,
-    ``schedule_residual_ms_worst``, ``clipped_segments``) are reported
-    whether or not the check drawn from it ran, so a reader never infers a
-    splice from a number that is really just noise. ``failed``/
-    ``not_evaluated``/``glitched`` derive from ``checks`` rather than being
-    stored. ``checks`` is ordered most-fundamental-first (a sweep nobody
-    heard explains its own residual). ``None`` on :class:`ProgramAnalysis`
-    means "no evidence", never "clean".
+    The evidence fields are reported whether or not the check drawn from them
+    ran. ``checks`` is ordered most-fundamental-first (a sweep nobody heard
+    explains its own residual). ``None`` on :class:`ProgramAnalysis` means "no
+    evidence", never "clean".
     """
 
     checks: tuple[IntegrityCheck, ...] = ()
@@ -524,24 +468,18 @@ class CaptureIntegrity:
 
     @property
     def glitched(self) -> bool:
-        """True when at least one EVALUATED check failed.
-
-        A record of nothing but ``not_evaluated`` is not glitched — it is
-        unexamined, and the ``not_evaluated`` list is how a reader tells the
-        two apart.
-        """
+        """True when at least one EVALUATED check failed. A record of nothing but
+        ``not_evaluated`` is unexamined, not glitched."""
         return bool(self.failed)
 
     def to_dict(self) -> dict[str, Any]:
-        """JSON-safe record for a verdict payload / durable evidence."""
         return {
             "glitched": self.glitched,
             "checks": [
                 {
                     "name": c.name,
                     "status": c.status,
-                    # Present only where there IS one, so a consumer cannot
-                    # read an empty string as a stated reason.
+                    # Present only where there IS one: an empty string is not a reason.
                     **({"reason": c.reason} if c.reason else {}),
                 }
                 for c in self.checks
@@ -554,19 +492,16 @@ class CaptureIntegrity:
 
 @dataclass(frozen=True)
 class DriftEstimate:
-    """In-capture clock-drift estimate + the glitch verdict (design §5.6.3).
+    """In-capture clock-drift estimate + the glitch verdict.
 
     ``repeat_level_delta_db`` and ``per_role_epsilon_ppm`` are diagnostic only.
 
-    ``discontinuity_samples``/``discontinuity_after_segment`` describe a
-    single timeline step: signed size in samples (positive => LATE) and the
-    segment id it landed after. ``0.0``/``""`` when no step is resolved on a
-    confidently-located capture; ``DISCONTINUITY_UNRESOLVED`` (a str)
-    instead when a located sweep fell below
-    ``SWEEP_LOCATE_CONFIDENCE_FLOOR`` — a fabricated step gets a distinct
-    sentinel rather than a silent ``0.0``. Populate exactly when
-    ``timeline_slip`` fires; read the MAGNITUDE only (sign/segment ambiguous
-    at an even schedule index).
+    ``discontinuity_samples`` is a single timeline step's signed size in
+    samples (positive => LATE) and ``discontinuity_after_segment`` the segment
+    id it landed after; ``0.0``/``""`` when no step is resolved. It is
+    ``DISCONTINUITY_UNRESOLVED`` when a located sweep fell below
+    ``SWEEP_LOCATE_CONFIDENCE_FLOOR``. Read the MAGNITUDE only (sign/segment
+    ambiguous at an even schedule index).
     """
 
     epsilon_ppm: float
@@ -584,10 +519,10 @@ class DriftEstimate:
 class DriverResponse:
     """One driver's gated complex response, calibrated if a cal was supplied.
 
-    ``repeat_responses`` holds this same driver's additional located sweep
-    occurrences (``repeat_index`` 1, 2, ...), populated only on the PRIMARY
-    response (``sweep_w``/``sweep_t``). The timing fit consumes every paired
-    repeat; the trim solve uses the primary response.
+    ``repeat_responses`` holds this driver's later sweep occurrences
+    (``repeat_index`` 1, 2, ...), populated only on the PRIMARY response
+    (``sweep_w``/``sweep_t``). The timing fit consumes every paired repeat; the
+    trim solve uses the primary response.
     """
 
     role: str
@@ -613,37 +548,32 @@ class DriverResponse:
 
 @dataclass(frozen=True)
 class AlignmentEstimate:
-    """Tweeter-vs-woofer relative delay + polarity (design §5.6.5).
+    """Tweeter-vs-woofer relative delay + polarity.
 
     Sign convention: ``delay_us`` is ``(D_woofer - D_tweeter)`` after
-    parallax removal — POSITIVE means the tweeter's acoustic arrival is
+    parallax removal: POSITIVE means the tweeter's acoustic arrival is
     EARLIER and its branch must be delayed by that amount.
+    ``delay_us == raw_delay_us - parallax_us``.
 
-    GCC is the capture-quality seed: ``seed_delay_us`` records that
-    corrected delay, while ``delay_us`` is whatever
-    the saved timing or this read's proposed timing.
-    ``confidence_source='gcc_phat_seed'`` marks that ``confidence`` belongs
-    to the seed, not the commitment. ``raw_delay_us`` is the pre-parallax
-    coordinate, so ``delay_us == raw_delay_us - parallax_us``.
+    On an analyzed MEASURE, ``delay_us`` and ``polarity`` are the candidate's
+    (the saved timing or this read's proposal) and ``seed_delay_us`` keeps the
+    GCC delay. ``confidence_source='gcc_phat_seed'`` marks that ``confidence``
+    belongs to that seed, not to the commitment.
 
     ``anchor_delay_us`` and ``snapped_delay_us`` combine per-order medians
-    of physical peak gaps and local GCC-PHAT snaps within +/-(period/6) at Fc
-    (:data:`GCC_SNAP_RADIUS_PERIODS`). Missing values do not participate.
+    of physical peak gaps and local GCC-PHAT snaps within
+    :data:`GCC_SNAP_RADIUS_PERIODS`. Missing values do not participate.
     ``alignment_pair_count`` counts contributing snaps, or anchors when no
     snap exists; ``alignment_pair_spread_us`` is their peak-to-peak span.
     ``alignment_drift_residual_us`` is forward minus reverse snap median,
     absent when only one order contributes. Gap weights cancel linear drift.
 
-    ``status`` is :data:`ALIGNMENT_OK` for a trustworthy estimate; when the
-    correlation peak lands at the +/-search-window edge (a likely clamped
-    artifact), ``status`` is :data:`ALIGNMENT_DELAY_EXCEEDS_SEARCH_WINDOW`
-    and ``confidence`` is forced to 0.0 — callers must not apply ``delay_us``
-    then.
+    A correlation peak at the search-window edge is a likely clamped artifact:
+    ``status`` is then :data:`ALIGNMENT_DELAY_EXCEEDS_SEARCH_WINDOW` and
+    ``confidence`` 0.0, and callers must not apply ``delay_us``.
 
-    Polarity follows the same seed-then-selection shape as the delay.
-    ``polarity_agrees_with_sum`` is ``True``/``False`` once a committed
-    timing fit has answered it, ``None`` on a fresh/hand-built estimate; a
-    disagreement is ordinary operation, recorded rather than raised.
+    ``polarity_agrees_with_sum`` is ``None`` until a committed timing fit
+    answers it; a disagreement is ordinary operation, recorded not raised.
     """
 
     delay_us: float
@@ -665,30 +595,24 @@ class AlignmentEstimate:
 
 @dataclass(frozen=True)
 class CrossoverCandidate:
-    """The proposed measured candidate (design §5.6.6).
+    """The proposed measured candidate.
 
     ``alignment_objective`` names the joint delay/polarity commitment.
     ``seed_polarity_sign`` retains correlation's answer. ``left_anchor_lobe``
     records a fit more than half a period at Fc from the physical anchor.
     ``timing_fit`` is the measured-sum fit, also beside a saved timing;
-    ``timing_needs`` says why no fit ran (ADR-0464). Timing confidence
-    compares the fit's polarity margin with its repeat spread, both in dB.
-    Missing repeats cannot establish confidence.
+    ``timing_needs`` says why no fit ran (ADR-0464).
 
     ``anchor_delay_us`` is the bare anchor; ``snap_delta_us`` is
     ``committed - anchor``; ``snap_found`` records whether a local
     correlation peak existed inside the snap radius.
 
     ``predicted_ripple_db`` is measured on the INDEPENDENTLY ALIGNED
-    (zero-residual) branch sum at the committed polarity — deliberately not
-    the committed-delay model ``ProgramAnalysis.predicted_sum`` uses, since
-    it asks a capture-quality question (how coherently these branches sum at
-    all).
+    (zero-residual) branch sum at the committed polarity, not on the
+    committed-delay model ``ProgramAnalysis.predicted_sum`` uses: it asks how
+    coherently these branches sum at all.
 
-    It stores no trim: the forecast reads ``solve_branch_trims`` in memory, and
-    the trim code shows is the one solver's after the driver fit (ADR-0466).
-    A persisted candidate is evidence, not config, and is never migrated
-    across a frame change.
+    It stores no trim (ADR-0466).
     """
 
     polarity: str
@@ -715,33 +639,25 @@ class CrossoverCandidate:
 
 @dataclass(frozen=True)
 class PilotObservation:
-    """One driver's CHECK pilot pair — level, linearity, channel-map sanity.
+    """One driver's CHECK pilot pair: level, linearity, channel-map sanity.
 
     ``level_lo_dbfs``/``level_hi_dbfs`` are band-relative and
-    ambient-compensated; they feed ONLY the linearity verdict
-    (``captured_delta_db``'s ambient-subtraction bias cancels between the
-    two levels) and must never feed an ABSOLUTE-level consumer — ambient
-    subtraction moved `_solve_gain_plan`'s captured-peak target 13-17 dB
-    hotter when tried. ``peak_lo_dbfs``/``peak_hi_dbfs`` are the dedicated
-    NON-ambient-subtracted levels `_solve_gain_plan` reads instead.
+    ambient-compensated; they feed ONLY the linearity verdict and must never
+    feed an ABSOLUTE-level consumer: ambient subtraction moved
+    `_solve_gain_plan`'s captured-peak target 13-17 dB hotter when tried. It
+    reads the NON-ambient-subtracted ``peak_lo_dbfs``/``peak_hi_dbfs``.
 
-    ``snr_valid`` is None without usable ambient; otherwise it reports whether SNR clears `PILOT_MIN_SNR_DB`.
+    ``snr_valid`` is ``None`` without usable ambient; otherwise it reports
+    whether SNR clears `PILOT_MIN_SNR_DB`.
 
     ``channel_map_ok`` is tri-state like ``linearity_ok``: ``None`` means
-    no evidence, never a pass. ``channel_map_target_rise_db``/
-    ``channel_map_cross_rise_db`` are the raw rise numbers
-    `_channel_map_ok` computed on the way to the verdict; ``None`` on the
-    fallback total-energy-fraction path (v2 MEASURE/VERIFY) or with no
-    other role to compare against — published raw since the isolation
-    ratio is derivable from them but not the reverse.
+    no evidence, never a pass. The two raw rises are published because the
+    isolation ratio derives from them and not the reverse; both are ``None`` on
+    the fallback energy-fraction path.
 
-    ``delta_implausible`` is True when ``captured_delta_db`` diverges from
-    ``programmed_delta_db`` by more than `DELTA_IMPLAUSIBLE_GAP_DB` (#2647) --
-    a gap no real wiring can produce, so CHECK's ladder reads it as
-    mis-anchoring evidence, not a wiring finding. UNGATED by ``snr_valid``:
-    a gap this size means one of the two readings floored while the other
-    did not, and a floored reading's own ``snr_valid`` can itself be an
-    artifact of the wrong window being read.
+    ``delta_implausible``: ``captured_delta_db`` diverges from
+    ``programmed_delta_db`` by more than `DELTA_IMPLAUSIBLE_GAP_DB`, which is
+    mis-anchoring evidence, not a wiring finding. UNGATED by ``snr_valid``.
     """
 
     role: str
@@ -765,30 +681,17 @@ class PilotObservation:
 class RoleGainSolve:
     """One driver's MEASURE level solve, and the evidence it rests on.
 
-    ``gain_db`` is the digital gain the MEASURE composer will actually schedule
-    for this role; ``flat_target_gain_db`` is the level-only figure (land the
-    capture peak on ``MeasurementPriors.target_capture_dbfs``, clamped by the
-    ≥6 dB digital guard). The solve never exceeds that flat figure, so the pair
-    is also the disclosure of how much quieter this session's MEASURE got.
+    ``gain_db`` never exceeds ``flat_target_gain_db``, the level-only figure
+    (land the capture peak on ``MeasurementPriors.target_capture_dbfs``, clamped
+    by the ≥6 dB digital guard). ``bound_by`` names which ``GAIN_BOUND_*`` limit
+    chose the number.
 
-    ``bound_by`` names which limit chose the number — one of the
-    ``GAIN_BOUND_*`` constants. It is the honesty field: a
-    ``GAIN_BOUND_NO_AMBIENT_EVIDENCE`` solve is the disclosed fallback to the
-    flat target, never a silent guess, and ``GAIN_BOUND_FLAT_TARGET`` means the
-    room was noisy enough that the SNR requirement wanted at least the flat
-    level, so nothing moved.
-
-    ``ambient_dbfs`` / ``required_snr_db`` / ``crest_factor_db`` /
-    ``required_capture_dbfs`` are the ROOM-SNR demand and only that: the worst
-    overlapping ambient band's level, the SNR this solve demanded above it, the
-    stimulus crest factor that converts that band-RMS demand into the
-    capture-PEAK units everything else here uses (see
-    :func:`sweep_band_crest_factor_db`), and their sum. A coherent quadruple —
-    the last is the first three added — and they stay the room demand even when
-    a DIFFERENT arm won, so on ``GAIN_BOUND_PILOT_SNR`` or
-    ``GAIN_BOUND_DEGENERATE_AMBIENT`` ``required_capture_dbfs`` is the room
-    demand that arm overrode, not the capture peak aimed at. All four are
-    ``None`` on the no-evidence fallback — a missing number is never a zero.
+    ``ambient_dbfs``, ``required_snr_db`` and ``crest_factor_db`` are the worst
+    overlapping ambient band's level, the SNR demanded above it and
+    :func:`sweep_band_crest_factor_db`; ``required_capture_dbfs`` is their sum, a
+    capture PEAK. They stay the ROOM demand even when a different arm won, so on
+    ``GAIN_BOUND_PILOT_SNR`` or ``GAIN_BOUND_DEGENERATE_AMBIENT`` that sum is not
+    the capture peak aimed at. All four are ``None`` with no ambient evidence.
     """
 
     role: str
@@ -803,7 +706,6 @@ class RoleGainSolve:
 
     @property
     def reduction_db(self) -> float:
-        """How much quieter than the flat target this solve is (≥ 0)."""
         return self.flat_target_gain_db - self.gain_db
 
     def to_dict(self) -> dict[str, Any]:
@@ -837,11 +739,7 @@ class RoleGainSolve:
 
 @dataclass(frozen=True)
 class GainPlan:
-    """Solved MEASURE digital gains (design §5.2).
-
-    ``role_solves`` carries the per-role derivation behind ``gain_db`` — see
-    :class:`RoleGainSolve`.
-    """
+    """Solved MEASURE digital gains."""
 
     gain_db: Mapping[str, float]
     predicted_peak_dbfs: float
@@ -866,8 +764,6 @@ class AnchorEvidence:
 
 @dataclass(frozen=True)
 class ProgramAnalysis:
-    """The deterministic result of one ``(program, capture)`` pair."""
-
     phase: str
     stimulus_id: str
     locations: tuple[SegmentLocation, ...]
@@ -876,10 +772,10 @@ class ProgramAnalysis:
     alignment: AlignmentEstimate | None = None
     candidate: CrossoverCandidate | None = None
     ambient_report: dict[str, Any] | None = None
-    # Passthrough of MeasurementPriors.mic_tier; set only by _analyze_measure.
+    # Passthrough of MeasurementPriors.mic_tier, on MEASURE and branch programs only.
     mic_tier: str | None = None
-    # True when §4.2's `M*C/P` composition ran, so these responses carry the
-    # crossover shoulders the fitter's branch-input invariant assumes.
+    # True when `_compose_configured_path_ir` composed ``M*C/P``, so these responses carry
+    # the crossover shoulders the fitter's branch-input invariant assumes.
     configured_path_composed: bool = False
     pilots: tuple[PilotObservation, ...] = ()
     linearity_ok: bool | None = None
@@ -896,64 +792,47 @@ class ProgramAnalysis:
     summed_ripple_db: float | None = None
     # Notch depth at Fc below the shoulders on THIS capture's summed curve.
     reverse_null_depth_db: float | None = None
-    # Measured-vs-predicted scalars for one VERIFY capture, plus the "frame"
-    # the curves were compared across (tilt disclosed rather than corrected
-    # for — see :func:`_analyze_verify`'s frame-discipline block).
+    # Measured-vs-predicted scalars for one VERIFY capture, plus the "frame" the curves
+    # were compared across (tilt disclosed, not corrected for).
     verify_tracking: dict[str, Any] | None = None
-    # The ABSOLUTE crossover-region result for one VERIFY capture — see
-    # `_verify_absolute_result`; own field since it has a different
-    # reference/presence condition than `verify_tracking`. Always a dict on
-    # a VERIFY analysis (numbers or ``{"not_evaluated": <reason>}``); ``None`` elsewhere.
+    # The ABSOLUTE crossover-region result: numbers or ``{"not_evaluated": <reason>}``
+    # from `_analyze_verify`; ``None`` on every other analysis.
     verify_absolute: dict[str, Any] | None = None
-    # Why a MEASURE analysis carries no ``alignment``/``candidate``; ``None``
-    # on every analysis that has them.
+    # Why an analysis carries no ``alignment``/``candidate``; ``None`` where it has them,
+    # and on phases that never do.
     measure_pair_not_evaluated: str | None = None
-    # The SMOOTHED (freqs_hz, measured_db, predicted_db) triple the tracking
-    # scalars were reduced from — own field since `verify_tracking` travels
-    # to the phone and these are full curves. ``None`` whenever
-    # `verify_tracking` is.
+    # The SMOOTHED (freqs_hz, measured_db, predicted_db) triple the tracking scalars were
+    # reduced from. ``None`` whenever `verify_tracking` is.
     verify_tracking_curve: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
-    # MEASURE-predicted summed magnitude at the candidate's COMMITTED trim
-    # and delay, handed to VERIFY as `MeasurementPriors.predicted_sum` so
-    # VERIFY's pass is |measured - predicted| <= +/-1.5 dB (design §5.2).
+    # (freqs_hz, dB) of the branches summed at the candidate's COMMITTED trim and delay,
+    # or of the one branch a single-driver MEASURE has.
     predicted_sum: tuple[np.ndarray, np.ndarray] | None = None
-    # Set by MEASURE from `drift.glitch_detected`, by VERIFY from
-    # `capture_integrity.glitched` — a one-bit projection of the record that owns the fact.
+    # From `drift.glitch_detected` on MEASURE and branch programs, from
+    # `capture_integrity.glitched` on VERIFY.
     glitch_detected: bool = False
-    # The per-check VERIFY capture-integrity record `glitch_detected`
-    # summarizes. Set by `_analyze_verify` on every VERIFY-phase analysis
-    # (incl. spatial-cloud positions). ``None`` on CHECK/MEASURE means "no
-    # evidence", never "clean" — see :class:`CaptureIntegrity`.
+    # Set by `_analyze_verify` alone. ``None`` means "no evidence", never "clean".
     capture_integrity: CaptureIntegrity | None = None
-    # The recorder's lost-frame counters, set on EVERY phase by
-    # `analyze_program_capture` (unlike `capture_integrity`, which only
-    # VERIFY turns into graded checks). ``None`` only on analyses built
-    # directly rather than through `analyze_program_capture`.
+    # The recorder's lost-frame counters. ``None`` only on an analysis built without
+    # `analyze_program_capture`.
     frame_ledger: FrameLedger | None = None
     anchor_ambiguous: bool = False
     anchor: AnchorEvidence | None = None
     # An unresolved drift step has no numeric measurement.
     discontinuity_samples: float | None = None
     mic_meter_status: str | None = None
-    # Any pilot's `PilotObservation.delta_implausible` (#2647) -- set ONLY by
-    # `_analyze_check`, a second, independent signal alongside
-    # `anchor_ambiguous` that this capture's timeline is not trustworthy. Never
-    # written by `locate_global_offset`/`_resolve_anchor`, so this field has exactly
-    # one writer. ``False`` default: implausible by construction otherwise.
+    # Any pilot's `PilotObservation.delta_implausible`: beside `anchor_ambiguous`, a
+    # second, independent signal that this timeline is not trustworthy. CHECK only.
     delta_implausible: bool = False
-    # Passthrough of MeasurementPriors.mic_calibrated, set at the same site
-    # as `mic_tier`. ``None`` means "not resolved either way", never a guess.
+    # Passthrough of MeasurementPriors.mic_calibrated. ``None`` means "not resolved".
     mic_calibrated: bool | None = None
-    # dBFS, one driver's located sweeps in their band, one reading per gain
-    # (ADR-0364). Set only by `analyze_program_capture`; empty unless one driver swept.
+    # dBFS, one driver's located sweeps in their band, one reading per gain (ADR-0364);
+    # empty unless one driver swept.
     stimulus_levels: tuple[LevelReading, ...] = ()
     # dB, VERIFY only: see `response._sweep_over_ambient_db`. ``None`` without an ambient window.
     sweep_over_ambient_db: float | None = None
-    # The bass view's reading of a summed sweep, which the capture host's
-    # analysis seam takes from the same samples (#5737 C4). ``None`` for any
-    # other program, and outside that seam.
+    # The bass view's reading of a summed sweep, which the capture host's analysis seam
+    # takes from the same samples. ``None`` for any other program, and outside that seam.
     bass: dict[str, Any] | None = None
-    # The distortion view's reading of the per-driver sweeps, taken in the
-    # same seam (ADR-0394). ``None`` for any other program, a level probe,
-    # and outside that seam.
+    # The distortion view's reading of the per-driver sweeps, taken in the same seam
+    # (ADR-0394). ``None`` for any other program, a level probe, and outside that seam.
     distortion: dict[str, Any] | None = None

@@ -4,20 +4,19 @@
 
 """Excitation-program model + composers for the crossover session flow.
 
-Pure data (design §5.3): :class:`ExcitationProgram` stores no PCM;
-:func:`render_program_pcm` regenerates it from the schedule. Composers take
-per-segment digital gains as input — safety admission lives elsewhere and
-this module never imports ``jasper.active_speaker``.
+Pure data: :class:`ExcitationProgram` stores no PCM; :func:`render_program_pcm`
+regenerates it from the schedule. Composers take per-segment digital gains as
+input: safety admission lives elsewhere and this module never imports
+``jasper.active_speaker``.
 
-Channel routing (§5.4): CHECK/MEASURE are 2-channel (ch0 woofer, ch1
-tweeter); VERIFY is mono through the applied production graph.
+Channel routing: CHECK/MEASURE give each driver its own channel; VERIFY is mono
+through the applied production graph.
 
 Courtesy-tone prelude ordering (issues #1677, #1810, #1812): nothing audible
-may precede the first beep; only the settle plus the pre-pilot ambient
-window may follow it. Its
-kind (``KIND_COURTESY_TONE``) stays out of ``STIMULUS_KINDS`` so
-``program_analysis.py`` never correlates/deconvolves against it, but it
-joins ``KNOWN_AUDIBLE_KINDS`` since it is real audible content.
+may precede the first beep; only the settle plus the pre-pilot ambient window
+may follow it. ``KIND_COURTESY_TONE`` stays out of ``STIMULUS_KINDS`` so
+``program_analysis`` never correlates or deconvolves against it, but joins
+``KNOWN_AUDIBLE_KINDS`` since it is real audible content.
 """
 from __future__ import annotations
 
@@ -50,9 +49,7 @@ logger = logging.getLogger(__name__)
 PROGRAM_SCHEMA_VERSION = 3
 PROGRAM_KIND = "jts_excitation_program"
 
-# Phase vocabulary, distinct from crossover_v2.journey's PHASE_* family
-# — string VALUES must match between the two, NAMES must stay
-# disjoint; test_audio_measurement_program.py pins this.
+# String VALUES match crossover_v2.journey's PHASE_* family; NAMES stay disjoint from it.
 PROGRAM_PHASE_CHECK = "check"
 PROGRAM_PHASE_MEASURE = "measure"
 PROGRAM_PHASE_VERIFY = "verify"
@@ -65,16 +62,15 @@ KIND_PILOT = "pilot"
 KIND_SWEEP = "sweep"
 KIND_SUMMED_SWEEP = "summed_sweep"
 STIMULUS_KINDS = frozenset({KIND_PILOT, KIND_SWEEP, KIND_SUMMED_SWEEP})
-# See the module docstring (courtesy-tone prelude ordering).
 KIND_COURTESY_TONE = "courtesy_tone"
 # Segments program_admission.py's energy check must expect as non-silent.
 KNOWN_AUDIBLE_KINDS = STIMULUS_KINDS | frozenset({KIND_COURTESY_TONE})
 
-# Looked up by program_analysis for the pilot SNR guard (issue #1810).
+# Looked up by program_analysis for the pilot SNR guard.
 AMBIENT_SEGMENT_ID = "ambient"
 
-# [150 Hz, 23 kHz] (design §5.2); upper edge pinned equal to
-# test_signal_plan.MAX_DRIVER_TEST_FREQUENCY_HZ (#1668) by a test.
+# [150 Hz, 23 kHz]; the upper edge equals test_signal_plan.MAX_DRIVER_TEST_FREQUENCY_HZ
+# (#1668).
 MEASURE_SWEEP_F_LO_HZ = 150.0
 MEASURE_SWEEP_F_HI_HZ = 23_000.0
 MEASURE_SWEEP_BAND_HZ = (MEASURE_SWEEP_F_LO_HZ, MEASURE_SWEEP_F_HI_HZ)
@@ -87,51 +83,46 @@ LEVEL_PROBE_BURST_S = 0.5
 #: Each next burst is at least this much longer, in whole cycles at the band's floor.
 LEVEL_PROBE_GROWTH_S = 0.125
 
-# Unit-peak reference level the per-segment digital gain applies ON TOP of.
+# A segment's digital peak when its caller states no gain, dBFS.
 BASE_STIMULUS_PEAK_DBFS = AUTOMATIC_MEASUREMENT_STIMULUS_PEAK_DBFS
 
 # Finite floor recorded as a silence segment's peak (JSON is nan/inf-free).
 SILENCE_PEAK_DBFS = -120.0
 
-# --- CHECK phase defaults ---
 DEFAULT_CHECK_AMBIENT_S = 12.0
 DEFAULT_PILOT_DURATION_S = 0.8
 DEFAULT_PILOT_GAP_S = 0.5
-# 10 dB apart, for the behavioral linearity check (design §3.4).
+# 10 dB apart, for the behavioral linearity check.
 DEFAULT_PILOT_LEVELS_DB = (-10.0, 0.0)
 
-# Pre-pilot ambient silence (issue #1810), 1 s: stable RMS estimate at the
-# lowest pilot edge (150-200 Hz). NAMED RESIDUAL: more transient-sensitive
-# than CHECK's estimator, accepted since the failure mode is a retryable
-# false negative and jts3 hardware measured ~26-30 dB margin over the floor.
+# Pre-pilot ambient silence (#1810): 1 s gives a stable RMS estimate at the lowest pilot
+# edge (150-200 Hz). More transient-sensitive than CHECK's 12 s, accepted since the failure
+# mode is a retryable false negative and jts3 measured ~26-30 dB margin over the floor.
 PILOT_AMBIENT_WINDOW_S = 1.0
 
-# --- MEASURE phase defaults ---
 DEFAULT_MEASURE_GUARD_S = 2.0
 DEFAULT_WOOFER_SWEEP_S = 4.0
 DEFAULT_TWEETER_SWEEP_S = 3.0
 DEFAULT_MEASURE_TAIL_S = 0.5
 
-# --- MESM inter-sweep gap rule (design §5.3), see mesm_gap_samples ---
+# MESM inter-sweep gap rule, see mesm_gap_samples.
 DEFAULT_IR_TAIL_S = 0.5
 MESM_MAX_HARMONIC_ORDER = 3
 MESM_GAP_FLOOR_S = 1.0
 
-# --- VERIFY phase defaults ---
 DEFAULT_VERIFY_GUARD_S = 1.5
 DEFAULT_VERIFY_SWEEP_S = 6.0
 DEFAULT_VERIFY_TAIL_S = 0.5
 VERIFY_F_LO_HZ = 150.0
 VERIFY_F_HI_HZ = AUDIO_BAND_TOP_HZ
 
-# Leading VERIFY pilot's OWN band:
-# 200-800 Hz PROVISIONAL flat region, clamped to fc/VERIFY_PILOT_FC_CLEARANCE_RATIO,
-# falling back to [fc/8, fc/4].
+# Leading VERIFY pilot's OWN band, below the crossover notch: a 200-800 Hz PROVISIONAL flat
+# region, clamped to fc/VERIFY_PILOT_FC_CLEARANCE_RATIO, falling back to [fc/8, fc/4].
 VERIFY_PILOT_F_LO_HZ = 200.0
 VERIFY_PILOT_F_HI_HZ = 800.0
 VERIFY_PILOT_FC_CLEARANCE_RATIO = 2.5
 
-# --- courtesy-tone prelude (issue #1677): fixed shape, opt-in via courtesy_prelude=True ---
+# Courtesy-tone prelude (#1677).
 COURTESY_TONE_BEEP_COUNT = 3
 COURTESY_TONE_BEEP_HZ = 1000.0
 COURTESY_TONE_BEEP_DURATION_S = 0.12
@@ -145,8 +136,8 @@ COURTESY_GAP_SEGMENT_ID = "courtesy_gap"
 class RoleBand:
     """One driver's routing + declared band, the composer's per-driver input.
 
-    ``channel`` is the program-WAV channel (ch0 woofer, ch1 tweeter, §5.4).
-    ``band`` is intersected with the phase's swept window at compose time.
+    ``channel`` is the program-WAV channel. ``band`` is intersected with the
+    phase's swept window at compose time.
     """
 
     role: str
@@ -283,7 +274,6 @@ class ExcitationProgram:
         return tuple(s for s in self.segments if s.kind in STIMULUS_KINDS)
 
     def known_audible_segments(self) -> tuple[ProgramSegment, ...]:
-        """Stimulus segments plus the courtesy-tone prelude — see ``KNOWN_AUDIBLE_KINDS``."""
         return tuple(s for s in self.segments if s.kind in KNOWN_AUDIBLE_KINDS)
 
     def to_dict(self) -> dict[str, Any]:
@@ -446,11 +436,7 @@ def _intersect_band(band: FrequencyBand, lo_hz: float, hi_hz: float) -> tuple[fl
 def _sweep_meta(
     f1_hz: float, f2_hz: float, duration_s: float, gain_db: float
 ) -> SweepMeta:
-    """Realized synchronized-sweep metadata for a band/duration/gain triple.
-
-    ``gain_db`` becomes the sweep's ``amplitude_dbfs`` and must be
-    non-positive (:func:`synchronized_sweep_metadata` enforces this).
-    """
+    """``gain_db`` becomes the sweep's ``amplitude_dbfs`` and must be non-positive."""
     return synchronized_sweep_metadata(
         f1=f1_hz,
         f2=f2_hz,
@@ -506,8 +492,6 @@ def _stimulus(
 def _append_pilot_ambient_window(
     segments: list[ProgramSegment], cursor: int,
 ) -> int:
-    """Append the pre-pilot ambient window (:data:`AMBIENT_SEGMENT_ID`, issue
-    #1810); return the cursor."""
     n = _seconds_to_samples(PILOT_AMBIENT_WINDOW_S, PROGRAM_SAMPLE_RATE_HZ)
     segments.append(_silence(AMBIENT_SEGMENT_ID, cursor, n))
     return cursor + n
@@ -529,8 +513,8 @@ def _append_leading_pilot_pair(
     """Append a two-level pilot pair (lo then hi) + trailing gaps; return cursor.
 
     Same segment-id shape as CHECK's pilots (``pilot_{role}_lo``/``_hi``) so
-    ``program_analysis`` reuses one pilot reader across all phases.
-    ``gains_db`` is ``(lo, hi)`` absolute digital gains (dBFS, non-positive).
+    ``program_analysis`` reuses one pilot reader across all phases. ``gains_db``
+    is ``(lo, hi)`` absolute digital gains (dBFS, non-positive).
     """
     gap_n = _seconds_to_samples(pilot_gap_s, PROGRAM_SAMPLE_RATE_HZ)
     for suffix, gain_db in (("lo", gains_db[0]), ("hi", gains_db[1])):
@@ -573,11 +557,8 @@ def mesm_gap_samples(
     floor_s: float = MESM_GAP_FLOOR_S,
     sample_rate: int = PROGRAM_SAMPLE_RATE_HZ,
 ) -> int:
-    """Inter-sweep gap that satisfies the MESM constraint for ``preceding``.
-
-    ``gap_s = max(floor_s, ir_tail_s + L*ln(max_harmonic_order))`` — clears
-    both the IR/reverb tail and the harmonic pre-ring (design §5.3).
-    """
+    """Inter-sweep gap that satisfies the MESM constraint for ``preceding``:
+    clears both the IR/reverb tail and the harmonic pre-ring."""
     if max_harmonic_order < 2:
         raise ValueError("max_harmonic_order must be at least 2")
     if not (ir_tail_s >= 0) or not math.isfinite(ir_tail_s):
@@ -587,28 +568,21 @@ def mesm_gap_samples(
     return _seconds_to_samples(gap_s, sample_rate)
 
 
-# courtesy-tone prelude (issue #1677)
-
-
 def courtesy_tone_gain_db(
     reference_gain_db: float, *, margin_db: float = COURTESY_TONE_MARGIN_DB,
 ) -> float:
-    """Courtesy tone gain: ``margin_db`` below ``reference_gain_db``, clamped
-    to never equal/exceed it and never positive."""
+    """Clamped so the tone never exceeds ``reference_gain_db`` and is never positive."""
     return min(reference_gain_db - margin_db, reference_gain_db, 0.0)
 
 
 def _courtesy_tone_n_samples() -> int:
-    """Total samples of one courtesy-tone segment (beeps + inter-beep gaps,
-    excluding the trailing silence)."""
+    """Beeps plus inter-beep gaps, without the trailing silence."""
     beep_n = _seconds_to_samples(COURTESY_TONE_BEEP_DURATION_S, PROGRAM_SAMPLE_RATE_HZ)
     gap_n = _seconds_to_samples(COURTESY_TONE_BEEP_GAP_S, PROGRAM_SAMPLE_RATE_HZ)
     return COURTESY_TONE_BEEP_COUNT * beep_n + (COURTESY_TONE_BEEP_COUNT - 1) * gap_n
 
 
 def _courtesy_tone_burst(gain_db: float):
-    """Synthesize the courtesy tone's float32 PCM: fixed beep count/frequency/gaps,
-    deterministic from ``gain_db`` alone."""
     import numpy as np
 
     sr = PROGRAM_SAMPLE_RATE_HZ
@@ -633,8 +607,6 @@ def _courtesy_tone_burst(gain_db: float):
 
 
 def courtesy_tone_stimulus(segment: ProgramSegment):
-    """Regenerate the exact float32 courtesy-tone PCM for one prelude segment.
-    A length mismatch means a corrupt schedule."""
     if segment.kind != KIND_COURTESY_TONE:
         raise ValueError(
             "courtesy_tone_stimulus is only defined for courtesy-tone segments"
@@ -658,9 +630,8 @@ def _insert_courtesy_prelude(
 ) -> tuple[list[ProgramSegment], int]:
     """Splice the courtesy-tone prelude in at ``at_sample``, shifting the rest.
 
-    One tone segment per channel, gain derived from that channel's own
-    loudest scheduled stimulus (:func:`courtesy_tone_gain_db`), followed by
-    :data:`COURTESY_TONE_TRAILING_SILENCE_S`.
+    One tone segment per channel, its gain derived from that channel's own
+    loudest scheduled stimulus.
     """
     tone_n = _courtesy_tone_n_samples()
     at = int(at_sample)
@@ -709,14 +680,11 @@ def build_check_program(
     role_base_peak_dbfs: Mapping[str, float] | None = None,
     courtesy_prelude: bool = False,
 ) -> ExcitationProgram:
-    """Compose the CHECK program (design §5.2): ambient silence + per-driver pilots.
+    """Compose the CHECK program: ambient silence + per-driver pilots.
 
     Leading silence is the session ambient measurement. Then, per driver,
     two band-limited pilot ESS chirps at ``pilot_levels_db`` (RELATIVE
     offsets: pilot digital gain = ``base_peak_dbfs + level``).
-    ``role_base_peak_dbfs`` opt-in overrides ``base_peak_dbfs`` PER ROLE.
-    ``courtesy_prelude`` opt-in prepends the beep-beep-beep warning (module
-    docstring); both opt-ins default to byte-identical without them.
     """
     roles = _validate_roles(roles_bands)
     if len(pilot_levels_db) != 2:
@@ -769,10 +737,6 @@ def build_check_program(
 
 
 def _occurrence_suffix(index: int) -> str:
-    """Segment-ID suffix for the ``index``-th (0-based) occurrence of a
-    repeated MEASURE sweep: bare for the first (``sweep_w``), ``_rep`` for
-    the second, ``_rep{n}`` for the (n+1)-th thereafter.
-    """
     if index <= 0:
         return ""
     if index == 1:
@@ -785,7 +749,7 @@ _OCCURRENCE_SUFFIX_RE = re.compile(r"_rep(\d*)$")
 
 def occurrence_index(segment_id: str) -> int:
     """The 0-based occurrence a MEASURE segment id names, :func:`_occurrence_suffix`
-    read back: a bare id is the first."""
+    read back."""
     match = _OCCURRENCE_SUFFIX_RE.search(segment_id)
     return 0 if match is None else int(match.group(1) or 1)
 
@@ -810,21 +774,20 @@ def build_measure_program(
     gap_s: float | None = None,
     channels: int | None = None,
 ) -> ExcitationProgram:
-    """Compose the MEASURE program (design §5.2/§5.4): ``repeat_count``
-    interleaved sweep cycles, one per declared driver. ``roles_bands[0]`` is
-    the lower driver (woofer, ch0); on a 2-way ``roles_bands[1]`` is the
-    upper (tweeter, ch1). Repeats beyond a driver's first are bit-identical
-    (in-capture drift/glitch estimator, §3.1). ``gain_plan`` maps role to
-    digital gain (dBFS, non-positive). ``sweep_duration_limits_s`` maps role
-    to the longest ONE sweep its safety limits allow; a nominal duration can
-    round up past it (150-4000 Hz asked for 4.0 s realizes 4.00577 s), so
-    this fits the longest phase-closing sweep at or below it instead
-    (:func:`~jasper.audio_measurement.sweep.phase_closing_duration_s`,
-    logging ``event=measure_program.sweep_fitted``) at ~0.024 dB SNR cost.
-    Segment IDs: each driver's first occurrence keeps exactly ``sweep_w``/
-    ``sweep_t``; later ones follow :func:`_occurrence_suffix`.
-    ``leading_pilot_gains_db`` and ``courtesy_prelude`` are opt-ins (module
-    docstring), byte-identical to the pre-v2 shape when omitted.
+    """Compose the MEASURE program: ``repeat_count`` interleaved sweep cycles,
+    one sweep per declared driver.
+
+    ``roles_bands[0]`` is the lower driver (``sweep_w``); on a 2-way
+    ``roles_bands[1]`` is the upper (``sweep_t``). Repeats beyond a driver's
+    first are bit-identical, for the in-capture drift/glitch estimator, and
+    named by :func:`_occurrence_suffix`.
+
+    ``gain_plan`` maps role to digital gain (dBFS, non-positive).
+    ``sweep_duration_limits_s`` maps role to the longest ONE sweep its safety
+    limits allow; a nominal duration can round up past it (150-4000 Hz asked for
+    4.0 s realizes 4.00577 s), so this fits the longest phase-closing sweep at or
+    below it instead, at ~0.024 dB SNR cost.
+
     ``sweep_band_hz`` bounds every sweep and pilot inside each role's own
     band. ``gap_s`` replaces the MESM inter-sweep rule (:func:`mesm_gap_samples`)
     for a take that reads no harmonics. ``channels`` widens the program past
@@ -853,7 +816,6 @@ def build_measure_program(
 
     def _band(rb: RoleBand) -> tuple[float, float]:
         f1, f2 = _intersect_band(rb.band, *sweep_band_hz)
-        # Defense in depth: MEASURE_SWEEP_F_HI_HZ < Nyquist today (#1668).
         nyquist_hz = PROGRAM_SAMPLE_RATE_HZ / 2.0
         if not f2 < nyquist_hz:
             raise ValueError(
@@ -864,11 +826,8 @@ def build_measure_program(
         return f1, f2
 
     def _fitted_meta(rb: RoleBand, f1: float, f2: float) -> SweepMeta:
-        """This role's sweep, shortened to its duration limit when it overruns.
-
-        Writes the fitted length back into ``durations`` so every occurrence
-        of this role composes at it.
-        """
+        """This role's sweep, shortened to its duration limit when it overruns;
+        the fitted length goes back into ``durations`` for every occurrence."""
         gain_db = gain_plan[rb.role]
         meta = _sweep_meta(f1, f2, durations[rb.role], gain_db)
         limit = (
@@ -927,7 +886,6 @@ def build_measure_program(
                 )
             pilot_rb = matches[0]
         p_f1, p_f2 = _band(pilot_rb)
-        # Full-gain audible stimulus: beeps go at sample 0 (#1812).
         prelude_at = cursor
         cursor = _append_pilot_ambient_window(segments, cursor)
         cursor = _append_leading_pilot_pair(
@@ -945,7 +903,6 @@ def build_measure_program(
     segments.append(_silence("guard", cursor, guard_n))
     cursor += guard_n
     if prelude_at is None:
-        # No leading pilot pair: beeps land directly in front of the sweep.
         prelude_at = cursor
 
     def _sweep(segment_id: str, rb: RoleBand, f1: float, f2: float, dur: float) -> ProgramSegment:
@@ -969,7 +926,6 @@ def build_measure_program(
         segments.append(sweep_w)
         cursor += sweep_w.n_samples
         if tweeter is None or t_band is None:
-            # One declared driver: only silence between cycles is the MESM settle.
             if cycle < repeat_count - 1:
                 segments.append(_silence(f"gap_w_w{suffix}", cursor, gap_w_n))
                 cursor += gap_w_n
@@ -1018,15 +974,13 @@ def build_verify_program(
     roles: Sequence[RoleBand] = (),
     sweep_duration_limits_s: Mapping[str, float] | None = None,
 ) -> ExcitationProgram:
-    """Compose the VERIFY program (design §5.2): a mono full-band summed
-    sweep played through the applied production graph. ``fc_hz`` widens the
-    low bound when the crossover is low: ``f1 = min(VERIFY_F_LO_HZ, fc/2)``.
-    ``fc_hz=None`` is the NO-CROSSOVER mode, requiring ``measurement_band_hz``.
-    ``sweep_band_hz`` overrides the sweep while retaining the crossover's pilot band.
-    ``leading_pilot_gains_db`` and ``courtesy_prelude`` are opt-ins (module
-    docstring); the pilot rides its own band to avoid the
-    crossover notch. Scoped measurement callers also re-admit the rendered WAV
-    against their selected protected graph before playback.
+    """Compose the VERIFY program: a mono summed sweep played through the
+    applied production graph.
+
+    ``fc_hz`` widens the low bound when the crossover is low:
+    ``f1 = min(VERIFY_F_LO_HZ, fc/2)``. ``fc_hz=None`` is the NO-CROSSOVER mode,
+    requiring ``measurement_band_hz``. ``sweep_band_hz`` overrides the sweep while
+    retaining the crossover's pilot band.
     """
     if fc_hz is None:
         if measurement_band_hz is None:
@@ -1063,7 +1017,6 @@ def build_verify_program(
     if leading_pilot_gains_db is not None:
         if len(leading_pilot_gains_db) != 2:
             raise ValueError("leading_pilot_gains_db must be exactly two levels")
-        # See VERIFY_PILOT_* constants for the band-clamp rationale.
         if fc_hz is None:
             pilot_lo = max(VERIFY_PILOT_F_LO_HZ, band_lo)
             pilot_hi = min(VERIFY_PILOT_F_HI_HZ, band_hi)
@@ -1194,8 +1147,6 @@ def is_level_probe(program: ExcitationProgram) -> bool:
 
 
 class SummedSweepUnavailable(ValueError):
-    """Carries the reason a summed sweep could not be composed."""
-
     def __init__(self, reason: str, message: str) -> None:
         super().__init__(message)
         self.reason = reason
@@ -1209,9 +1160,8 @@ def summed_sweep_duration_s(
     *,
     nominal_s: float = DEFAULT_VERIFY_SWEEP_S,
 ) -> float:
-    """How long the summed sweep may run: the longest phase-closing
-    duration at or below the tightest role limit, or ``nominal_s`` when
-    nothing binds (#2921)."""
+    """The longest phase-closing duration at or below the tightest role limit, or
+    ``nominal_s`` when nothing binds (#2921)."""
     if not sweep_duration_limits_s:
         return nominal_s
     # A PARTIAL mapping is refused: an unlisted role would be fitted to no limit.
@@ -1241,8 +1191,8 @@ def summed_sweep_duration_s(
 
 
 def segment_stimulus(segment: ProgramSegment):
-    """Regenerate the exact float32 mono stimulus for one stimulus segment.
-    Raises for a silence segment or a sample-count mismatch (a corrupt schedule)."""
+    """The exact float32 mono stimulus of one segment; a sample-count mismatch is
+    a corrupt schedule."""
     import numpy as np
 
     if segment.kind not in STIMULUS_KINDS:
@@ -1265,7 +1215,6 @@ def segment_stimulus(segment: ProgramSegment):
 
 
 def render_program_pcm(program: ExcitationProgram):
-    """Regenerate the interleaved float32 PCM for a program, shape (N, channels)."""
     import numpy as np
 
     pcm = np.zeros((program.total_samples, program.channels), dtype=np.float32)
@@ -1282,8 +1231,6 @@ def render_program_pcm(program: ExcitationProgram):
 
 
 def write_program_wav(path: str | Path, program: ExcitationProgram) -> None:
-    """Write a program as an interleaved S16_LE WAV at the program channel
-    count (matches the sweep cache and ``aplay`` playback path)."""
     import numpy as np
     from scipy.io import wavfile
 
@@ -1297,11 +1244,8 @@ def write_program_wav(path: str | Path, program: ExcitationProgram) -> None:
 
 
 def segment_sweep_meta(segment: ProgramSegment) -> SweepMeta:
-    """The synchronized-sweep metadata for one scheduled stimulus segment.
-
-    Reconstructed from the schedule the same way :func:`segment_stimulus`
-    reconstructs the PCM, so ``L`` here is the ``L`` that was played.
-    """
+    """Reconstructed from the schedule the way :func:`segment_stimulus`
+    reconstructs the PCM, so ``L`` here is the ``L`` that was played."""
     if segment.f1_hz is None or segment.f2_hz is None:
         raise ValueError(
             f"segment {segment.segment_id!r} declares no sweep band"
@@ -1324,11 +1268,9 @@ def segment_sweep_meta(segment: ProgramSegment) -> SweepMeta:
 def preceding_silence_s(program: ExcitationProgram, segment: ProgramSegment) -> float:
     """Seconds of scheduled silence immediately before ``segment`` starts.
 
-    Read off the schedule, never assumed from a default: the MESM gaps are sized
-    by the PRECEDING sweep's ``L`` while the FOLLOWING sweep's harmonic windows
-    are sized by its own, and on the shipped MEASURE program that difference
-    decides whether a woofer repeat's H3 window is clean. A segment with nothing
-    audible before it returns its own start time.
+    The MESM gaps are sized by the PRECEDING sweep's ``L`` while the FOLLOWING
+    sweep's harmonic windows are sized by its own, and on the shipped MEASURE
+    program that difference decides whether a woofer repeat's H3 window is clean.
     """
     start = int(segment.start_sample)
     ends = [

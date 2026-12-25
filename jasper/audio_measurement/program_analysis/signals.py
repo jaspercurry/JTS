@@ -42,13 +42,11 @@ def _peak_dbfs(x: np.ndarray) -> float:
 def _has_clipped_run(
     x: np.ndarray, *, threshold: float = CLIP_ABS_THRESHOLD, run: int = CLIP_RUN_SAMPLES
 ) -> bool:
-    """True if ``x`` has a run of ``run`` consecutive samples at ≥ full scale."""
     if x.size < run:
         return False
     at_fs = np.abs(x) >= threshold
     if not bool(np.any(at_fs)):
         return False
-    # Longest run of True via reset-on-False cumulative counting.
     count = 0
     for flag in at_fs:
         if flag:
@@ -67,7 +65,6 @@ def _locate(
     sample_rate: int,
     max_capture_s: float,
 ):
-    """Matched-filter ``stimulus`` in ``capture``; return the alignment result."""
     return cross_correlation_alignment(
         capture,
         stimulus,
@@ -77,7 +74,6 @@ def _locate(
 
 
 def _analytic_envelope(x: np.ndarray) -> np.ndarray:
-    """Delegates to :func:`gating.analytic_envelope` — one implementation."""
     return gating.analytic_envelope(x)
 
 
@@ -89,9 +85,8 @@ def _subsample_separation(
 ) -> float:
     """Sub-sample separation ``arrival_b − arrival_a`` of two identical stimuli.
 
-    Cross-correlates the two captured windows (same stimulus + same room IR, so
-    the peak is sharp) and refines it on the upsampled analytic envelope —
-    Gamper's repeat-ratio idea. Returns the refined ``(arrival_b − arrival_a)``.
+    Same stimulus + same room IR, so the cross-correlation peak is sharp; it is
+    refined on the analytic envelope (Gamper's repeat-ratio idea).
     """
     from scipy.signal import correlate
 
