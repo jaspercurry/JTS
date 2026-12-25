@@ -173,41 +173,11 @@ That narrows the claim; it does not require an automatic near-field splice or
 prevent a safe trial. Gate-window comparison is an optional diagnostic. Room
 measurement deliberately retains reflections because they are its subject.
 
-#### Low-frequency reconstruction: retained scientific limits
-
-Near-field pressure is not a free-field response. Near-field splicing is
-outside ADR-0260's toolbox scope. The physical limits below still bound any
-reconstruction.
-
-A restricted reconstruction model assumes one sealed circular radiator, with
-measured effective radius `a`, baffle width `w`, height `h`, and near/far
-microphone distances. It excludes ports, passive radiators, and coupled cones.
-A nominal placement instruction or driver frame diameter is not a measured
-geometry value.
-
-The ARTA approximation uses square-equivalent baffle dimension
-`d_eq = w (h/w)^(1/3)`, with dimensions in metres, and `f0 = 34.16/d_eq` Hz.
-Its correction is
-
-`B_db(f) = 20 log10 |(1 + j f/f0) / (2 + j f/f0)|`.
-
-This models the broad transition from about −6 dB at low frequency to 0 dB at
-high frequency. It does not predict edge ripple, off-axis response, or arbitrary
-cabinet radiation. Its domain is `0 < r_nf < a/20`, `r_ff > 6a`,
-`ka = 2πfa/c <= 0.8` with `c = 343 m/s`, and
-`1/40 <= (a/d_eq)^2 <= 1/10`. These are model assumptions, not measurements of
-any JTS installation or a new playback permission.
-
-A defensible splice needs common calibrated amplitude, compatible played
-settings, continuous overlap above the far-field floor and below the near-field
-model limit, and an explicit residual check. Align with one scalar, not a
-frequency-shaped fit learned from the overlap. Preserve the source curves,
-bounds, offset, and residuals. Missing coverage is not extrapolated silently.
-
-The result is magnitude evidence only. Do not synthesize usable inter-driver
-phase from the model, infer shared-clock timing, or call it an isolated natural
-driver response when the played electrical filters remain included. The
-sources below retain the scientific basis.
+A near-field reading is not a free-field response. A near-to-far splice stays a
+laptop aid over banked takes
+([ADR-0366](adr/0366-a-round-is-a-geometry-over-declared-roles-and-driver-facts-shape-every-band.md)):
+it gives magnitude evidence only, never inter-driver phase. The Keele and ARTA
+sources below hold its limits.
 
 ### Review, apply, and acoustic checks
 
@@ -236,13 +206,6 @@ Measurement access uses `TuningSession.measure` through
 program admission and playback: the rendered WAV is read once, checked against
 its recorded identity, admitted, and those same bytes are played. The live transaction records
 emission and cleanup observations.
-
-### Slice 0: measurement-validity substrate
-
-Shared gating, SNR, calibration, and response calculations remain useful Python
-tools. A retired host does not make those numerical capabilities dead. Preserve
-their typed inputs and evidence limits without rebuilding the old delivery
-slices or making every analysis a capture prerequisite.
 
 ## Durable evidence and observability
 
