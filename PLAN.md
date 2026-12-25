@@ -5,7 +5,7 @@ is in Git, issues, pull requests and [decision records](docs/adr/).
 
 ## Now
 
-- The first real tuning session on hardware, with the current
+- The first real tuning session on hardware, bass included, with the current
   [tuning Skill](jasper/skills/jts-tuning/SKILL.md). The checks that need the
   owner at a speaker are on
   [#6407](https://github.com/jaspercurry/JTS/issues/6407).
@@ -16,8 +16,6 @@ is in Git, issues, pull requests and [decision records](docs/adr/).
 
 - Keep the last active renderer resumable for a bounded time after a pause; the
   transport toggle loses that source today.
-- Bass-extension commissioning, after the limiter evidence and hardware gates of
-  [ADR-0257](docs/adr/0257-bass-extension-resumes-rebased-on-wired-capture-and-validated-in-room-below-the-ceiling.md).
 
 ## Later
 
