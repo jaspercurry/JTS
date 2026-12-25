@@ -43,7 +43,7 @@ Grep before adding a class or a helper. A second implementation is a defect.
 | capability gating (`[data-requires]`) + live `status-*` sublabels | `deploy/assets/shared/js/settings-status.js` (`initSettingsStatus`) |
 
 Page CSS is a static sheet under `deploy/assets/<page>/` passed as
-`page_css_href=`, never an inline `page_css=`, and never re-declares an
+`page_css_href=`, never an inline `<style>`, and never re-declares an
 `app.css` selector. Page behaviour is one ES module, never an inline
 `<script>`. Build DOM with `dom.js`, not `innerHTML`; hide with `hidden`, not
 `display:none` or a `.hidden` class; no inline `style=`.

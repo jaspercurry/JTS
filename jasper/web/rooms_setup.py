@@ -26,7 +26,6 @@ GET /grouping; POST /grouping/set rechecks the same target-side guard.
 """
 from __future__ import annotations
 
-import asyncio  # noqa: F401 — kept so tests can patch rooms_setup.asyncio.run
 import logging
 import math
 import time

@@ -29,10 +29,7 @@ def _focus_ring_css_sources() -> list[Path]:
     ]
     paths.extend(sorted((ROOT / "deploy" / "assets").rglob("*.css")))
     paths.extend(sorted((ROOT / "deploy").glob("*.html")))
-    # Wizard modules carry per-page CSS (the `page_css` argument to
-    # canonical_page()) as inline strings — AGENTS.md's "do not add
-    # page-level focus outlines" promise covers those too, not just the
-    # shared sheet and the static per-page .css files.
+    # The page modules hold markup, so an inline <style> can appear there.
     paths.extend(sorted((ROOT / "jasper" / "web").glob("*.py")))
     return list(dict.fromkeys(paths))
 
@@ -59,7 +56,7 @@ OWNED_BARE_SELECTORS = (
 def test_page_css_does_not_redeclare_owned_selectors():
     offenders = []
     # The same inventory used by the focus-contract guards includes static
-    # sheets/HTML and every jasper.web module that can carry a page_css string.
+    # sheets/HTML and every jasper.web module.
     for path in _focus_ring_css_sources():
         if path == APP_CSS:
             continue
@@ -185,7 +182,7 @@ def test_pages_do_not_invent_their_own_text_tiers():
 OFF_LADDER_HELD: dict[str, set[str]] = {
     "deploy/index.html": {"0.86rem", "0.88rem", "0.92rem"},
     "deploy/assets/bluetooth/bluetooth.css": {"0.7rem", "0.85rem", "0.95rem"},
-    "deploy/assets/correction/crossover.css": {"0.95rem", "0.9rem", "1.05rem"},
+    "deploy/assets/correction/crossover.css": {"0.9rem", "1.05rem"},
     "deploy/assets/sound-profile/sound.css": {"10px", "9px"},
     "deploy/assets/spotify/spotify.css": {"17px"},
     "deploy/assets/system-status/system.css": {

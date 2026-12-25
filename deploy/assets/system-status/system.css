@@ -260,15 +260,6 @@ a.link:hover { text-decoration: underline; text-underline-offset: 2px; }
   font-size: 13px;
   line-height: 1.45;
 }
-.current-incident__meta {
-  display: flex;
-  flex-wrap: wrap;
-  margin-top: 8px !important;
-  color: var(--muted);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-.current-incident__meta > [aria-hidden="true"] { margin-inline: 3px; }
 .current-incident .deflist { margin-top: 16px !important; }
 
 .issue-history { display: grid; gap: 16px; }

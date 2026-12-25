@@ -175,17 +175,6 @@ def _index_html(csrf_token: str = "") -> bytes:
     )
 
 
-def _tool_name_from_path(path: str) -> str | None:
-    """Return the URL-decoded tool slug from /tool/<name>, if valid."""
-    prefix = "/tool/"
-    if not path.startswith(prefix):
-        return None
-    raw = path[len(prefix):].strip("/")
-    if not raw or "/" in raw:
-        return None
-    return urllib.parse.unquote(raw)
-
-
 def _pack_id_from_path(path: str) -> str | None:
     """Return the URL-decoded pack id from /pack/<id>, if valid."""
     prefix = "/pack/"
@@ -225,20 +214,15 @@ def _get_detail(handler: BaseHTTPRequestHandler, pack_id: str) -> None:
 
 @resolve_samples({
     "/pack/sample": functools.partial(_get_detail, pack_id="sample"),
-    "/tool/sample": functools.partial(_get_detail, pack_id="tool:sample"),
 })
 def _detail_route(path: str) -> Callable[[BaseHTTPRequestHandler], None] | None:
-    """Bind /pack/<id> — and the old /tool/<name> links, which render the same
-    page — to a route callable, so do_GET resolves before it guards. None when
-    `path` is neither.
+    """Bind /pack/<id> to a route callable, so do_GET resolves before it
+    guards. None when `path` is not one.
 
     Hand-rolled rather than `prefix_route`: the id is a path segment this
     hook extracts and binds into the route, and a nested `/pack/a/b` is not
     this family at all."""
     pack_id = _pack_id_from_path(path)
-    if pack_id is None:
-        name = _tool_name_from_path(path)
-        pack_id = None if name is None else "tool:" + name
     if pack_id is None:
         return None
     return functools.partial(_get_detail, pack_id=pack_id)
@@ -673,9 +657,9 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
     cfg.setdefault("prompt_overrides_path", PROMPT_OVERRIDES_FILE)
 
     # The tables stay local to this closure because they bind each route
-    # body to `cfg`. GET's two detail routes (/pack/<id>, /tool/<name>) carry
-    # a path parameter, so `_detail_route` binds them through the seam's
-    # `get_resolve` hook instead of a table key.
+    # body to `cfg`. GET's detail route (/pack/<id>) carries a path parameter,
+    # so `_detail_route` binds it through the seam's `get_resolve` hook
+    # instead of a table key.
     _GET_ROUTES: RouteTable = {
         "/": _get_index,
         "/catalog.json": functools.partial(_get_catalog, cfg),

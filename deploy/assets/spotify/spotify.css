@@ -5,8 +5,7 @@
  * components stay in the page's own stylesheet). Everything else on this
  * page — .page, .info-card, .deflist, .badge, .field/.form-actions/
  * .form-hint, .banner, .btn--*, .section__title, .eyebrow — comes from
- * /assets/app.css. Served from /assets/spotify/spotify.css with ETag
- * revalidation (a real, lintable static file, unlike inline page_css).
+ * /assets/app.css.
  *
  * The bespoke pieces:
  *   - the "advanced surface" disambiguation note (steers basic users to

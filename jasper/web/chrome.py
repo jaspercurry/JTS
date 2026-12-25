@@ -53,8 +53,8 @@ def toggle_html(
 # wizards share one stylesheet — /assets/app.css — served static by nginx
 # and browser-cached. `canonical_page()` emits the document shell
 # (head + stylesheet link + CSRF meta + the shared icon sprite) so a
-# wizard authors only its body. Page-specific CSS rides in `page_css`;
-# shared primitives live in app.css.
+# wizard authors only its body. Page-specific CSS is a static sheet
+# (`page_css_href`); shared primitives live in app.css.
 
 
 def _asset_version() -> str:
@@ -240,7 +240,6 @@ def canonical_page(
     body: str,
     *,
     csrf_token: str = "",
-    page_css: str = "",
     page_css_href: str = "",
     app_css_version: str = "",
 ) -> bytes:
@@ -253,9 +252,8 @@ def canonical_page(
       * doctype + head with the cache-busted app.css <link>,
       * the CSRF meta tag (when `csrf_token` is given, for fetch POSTs),
       * an optional per-page stylesheet for components that aren't shared:
-        a cache-busted <link> (`page_css_href` — the preferred form: a real,
-        lintable static .css file served from /assets/) or an inline <style>
-        (`page_css`),
+        a cache-busted <link> (`page_css_href`, a static .css file served
+        from /assets/),
       * the shared inline icon sprite,
       * the caller's `body` (which supplies its own <header>/<main>/
         <script>).
@@ -271,10 +269,7 @@ def canonical_page(
         f'<link rel="stylesheet" href="{html.escape(page_css_href)}?v={version}">'
         if page_css_href else ""
     )
-    style = f"<style>{page_css}</style>" if page_css else ""
-    head_extra = "\n".join(
-        part for part in (csrf, page_link, style) if part
-    )
+    head_extra = "\n".join(part for part in (csrf, page_link) if part)
     return f"""<!doctype html>
 <html lang="en">
 <head>

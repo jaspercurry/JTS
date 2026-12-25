@@ -578,25 +578,11 @@ def test_canonical_page_escapes_title():
     assert "&lt;script&gt;" in out
 
 
-def test_canonical_page_includes_page_specific_css():
-    out = chrome.canonical_page(
-        "S", "<main></main>", page_css=".eq-graph{height:200px}",
-    ).decode()
-    assert "<style>.eq-graph{height:200px}</style>" in out
-
-
-def test_canonical_page_omits_style_block_when_no_page_css():
-    out = chrome.canonical_page("S", "<main></main>").decode()
-    assert "<style>" not in out
-
-
 def test_canonical_page_links_page_stylesheet_with_cache_bust():
-    # The preferred form: a real static .css file, cache-busted like app.css.
     out = chrome.canonical_page(
         "S", "<main></main>", page_css_href="/assets/system-status/system.css",
     ).decode()
     assert 'rel="stylesheet" href="/assets/system-status/system.css?v=' in out
-    assert "<style>" not in out  # linked, not inlined
 
 
 # ----------------------------------------------------------------------

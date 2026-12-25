@@ -174,37 +174,18 @@ def test_get_root_renders_canonical_page(tmp_path):
     assert '<script type="module" src="/assets/tools/js/main.js">' in out
 
 
-def test_get_tool_detail_renders_canonical_page(tmp_path):
+def test_get_pack_detail_json_island_escapes_pack_id(tmp_path):
     cat = tmp_path / "tools.json"
     _write_catalog(cat, [_tool("get_weather")])
     h = _make_request(
         _handler_cls(str(cat), str(tmp_path / "state.env")),
-        "/tool/get_weather/",
+        "/pack/%3C%2Fscript%3E",
     )
     h.do_GET()
     assert h.status == 200
     out = h.wfile.getvalue().decode()
-    assert_canonical_page(out)
-    assert "/assets/tools/tools.css?v=" in out
-    assert 'href="/assistant/tools/"' in out
-    assert 'id="tool-detail-data"' in out
-    assert '"pack_id": "tool:get_weather"' in out
-    assert '<script type="module" src="/assets/tools/js/detail.js">' in out
-
-
-def test_get_tool_detail_json_island_escapes_tool_name(tmp_path):
-    cat = tmp_path / "tools.json"
-    _write_catalog(cat, [_tool("get_weather")])
-    h = _make_request(
-        _handler_cls(str(cat), str(tmp_path / "state.env")),
-        "/tool/%3C%2Fscript%3E",
-    )
-    h.do_GET()
-    assert h.status == 200
-    out = h.wfile.getvalue().decode()
-    assert '{"pack_id": "tool:\\u003C/script\\u003E"}' in out
-    assert '{"pack_id": "tool:</script>"}' not in out
-    assert "\\u003C/script\\u003E" in out
+    assert '{"pack_id": "\\u003C/script\\u003E"}' in out
+    assert '{"pack_id": "</script>"}' not in out
 
 
 def test_get_pack_detail_renders_canonical_page(tmp_path):
@@ -217,6 +198,9 @@ def test_get_pack_detail_renders_canonical_page(tmp_path):
     h.do_GET()
     assert h.status == 200
     out = h.wfile.getvalue().decode()
+    assert_canonical_page(out)
+    assert "/assets/tools/tools.css?v=" in out
+    assert 'href="/assistant/tools/"' in out
     assert 'id="tool-detail-data"' in out
     assert '"pack_id": "spotify"' in out
     assert '<script type="module" src="/assets/tools/js/detail.js">' in out
@@ -287,7 +271,7 @@ def test_get_unknown_tool_route_404s_before_host_guard(tmp_path):
     _write_catalog(cat, [])
     h = _make_request(
         _handler_cls(str(cat), str(tmp_path / "state.env")),
-        "/tool/too/deep", headers={"Host": "evil.example"},
+        "/pack/too/deep", headers={"Host": "evil.example"},
     )
     h.do_GET()
     assert h.status == int(http.HTTPStatus.NOT_FOUND)
