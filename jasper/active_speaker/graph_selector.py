@@ -584,7 +584,7 @@ def write_camilla_statefile(
     *,
     channel_slots: int = 5,
 ) -> None:
-    """Write CamillaDSP's persisted config path with muted volume slots.
+    """Write CamillaDSP's persisted config path.
 
     Published atomically: a reader sees the old statefile or the complete new
     one, never a partial write. A truncated ``outputd-statefile.yml`` is a

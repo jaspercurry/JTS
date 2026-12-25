@@ -1,74 +1,25 @@
-# CONVERGENCE pass for the fan-in ring coupling + USB combo.
-# Runs at boot AND on every deploy (install.sh) as a Type=oneshot reconciler
-# (pattern 3: the reconciler is the single env writer; the daemons read the
-# resolved env). It converges:
-#   - the ring coupling, the only central transport (ADR-0100); a shape the ring
-#     cannot serve parks under its own name rather than taking a second route; and
-#   - the USB low-latency combo on a gadget box whose household turned USB Audio
-#     Input on, else combo-off.
-#
-# A no-op on an already-converged box (the confirm path bounces no daemon), so
-# the steady-state boot cost is one short reconcile with zero audio churn.
-#
-# Concurrency: install.sh and an operator CLI can run the same transition. The
-# reconcile CLI serializes every entry behind an advisory flock
-# (/run/jasper-fanin-coupling.lock) with a bounded wait. A contended --auto logs
-# WARNING and exits 0, leaving the box to the pass that holds the lock.
+# Converge the ring coupling (ADR-0100) and the USB low-latency combo, at boot,
+# on every deploy and on a source toggle. A converged box bounces no daemon.
 [Unit]
 Description=Converge the fan-in ring coupling + resolve the USB combo
 Documentation=https://github.com/jaspercurry/JTS/blob/main/docs/audio-paths.md
-# This oneshot has no automatic Restart= loop. Every source transaction asks it
-# to converge, so deliberate rapid toggles must not hit systemd's default
-# successful-start rate limit.
+# Every source transaction starts this oneshot, so quick toggles must not hit
+# the default start limit.
 StartLimitIntervalSec=0
-# Run AFTER the audio graph is up so a convergence (which bounces fan-in/outputd
-# and reloads CamillaDSP) lands on live daemons. Wants (not Requires) so a
-# degraded box still runs the pass.
+# A convergence bounces these daemons. Wants=, not Requires=: a degraded box
+# still runs the pass.
 After=jasper-fanin.service jasper-outputd.service jasper-camilla.service jasper-control.service
 Wants=jasper-fanin.service jasper-outputd.service jasper-camilla.service
 
-# A failed pass leaves this unit failed (doctor-visible via
-# check_service_runtime_state). Nothing retries it automatically — recovery
-# is event-driven: next boot, deploy (install.sh runs --auto), a /sources/
-# toggle (broker start), or a manual `systemctl start` per the doctor's
-# remediation text. Restart=on-failure would be wrong here: a box the ring
-# cannot serve also exits 1, and retry-looping a park helps nobody.
+# No Restart=: a box the ring cannot serve also exits 1.
 [Service]
 Type=oneshot
-# Worst-case pass under the entry lock. The tally is NOT duplicated here: it is
-# derived in code as jasper.platform.source_intent_units.COUPLING_AUTO_ENUMERATED_WORST_SEC
-# and this value is COUPLING_AUTO_TIMEOUT_START_SEC, which is that plus a stated
-# headroom. tests/test_fanin_coupling_reconcile.py fails if the two drift; the
-# previous hand-kept tallies here (review #1252, #2175, #2285 P7) drifted twice
-# and are what the derivation replaces.
-#
-# THIS CEILING IS SIZED FOR A LIVE BROKER — a decision, not an oversight. A dead
-# broker makes each op retry through direct systemctl, which would push the pass
-# to COUPLING_AUTO_BROKER_DEAD_WORST_SEC, but a dead jasper-control broker is an
-# independently loud, already-degraded mode (dashboard and /state down, doctor
-# red), not the legal operating envelope. The failure semantics differ in the way
-# that matters: a client bound shorter than a succeeding operation LIES and fires
-# a destructive rollback, while a ceiling kill of an already-degraded slow pass
-# TELLS THE TRUTH — unit visibly failed, journal explicit, next trigger retries.
-# Stretching this to cover the broker-dead worst would hide every real wedge for
-# the length of the ceiling, which is blindness, not conservatism.
-#
-# TWO RESIDUALS, stated rather than hidden:
-#   * under sustained broker death AND maximally slow hardware a pass may be
-#     killed here mid-heal; it retries, full recovery expects the broker back,
-#     and the fail-closed usbsink rollback can recur in that window — acceptable
-#     because the mode already demands operator attention;
-#   * a pass can run _reconcile_camilla up to twice, and that calls
-#     asyncio.run(reconcile_current_dsp()) with no timeout of its own, so no
-#     finite ceiling covers it. Bounding that call is tracked on issue #2802.
-#
-# Erring LONG stays the safe direction within the live-broker envelope: a systemd
-# kill between camilla-stop and camilla-start leaves CamillaDSP cleanly stopped,
-# which jasper-recover does NOT catch (clean stop != failed).
+# COUPLING_AUTO_TIMEOUT_START_SEC in jasper/platform/source_intent_units.py owns
+# this value and its limits. A kill between camilla-stop and camilla-start leaves
+# CamillaDSP stopped until jasper-recover's sweep starts it (ADR-0501).
 TimeoutStartSec=682
-# The CLI hydrates the trusted base and reconciler-owned fanin env internally.
-# Do not inject the group-writable fanin.env into this root Python process:
-# values such as PYTHONPATH/LD_PRELOAD must never cross the privilege boundary.
+# No fanin.env here: it is group-writable, and this process is root. The CLI
+# reads it itself.
 EnvironmentFile=-/etc/jasper/jasper.env
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GLIBC_TUNABLES PYTHONPATH PYTHONHOME

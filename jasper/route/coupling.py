@@ -395,8 +395,8 @@ def _restart_fanin_coordinated(
         phase=phase,
     )
     fan_ok, fan_detail = do_restart()
-    # ALWAYS resume camilla, even if the fan-in restart failed — never leave the
-    # DSP stopped forever (OnFailure/recover backstops a failed resume).
+    # ALWAYS resume camilla, even if the fan-in restart failed. jasper-recover
+    # backstops a resume that never happens (ADR-0501).
     start_ok, start_detail = do_start_camilla()
     log_event(
         logger,

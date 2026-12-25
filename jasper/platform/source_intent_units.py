@@ -222,8 +222,7 @@ _HARDWARE_RECONCILE_TIMEOUT_SEC = 15.0
 # the anchor-branch re-emit (25 s: staged-anchor lock 15 s + camilladsp --check
 # 10 s), and two :data:`~jasper.platform.atomic_io.ENV_FILE_LOCK_TIMEOUT_SECONDS` waits
 # (10 s each: the combo write and the fanin write) — the in-process figures
-# jasper-fanin-coupling-auto.service's own tally carries, which no broker
-# multiplier touches.
+# that no broker multiplier touches.
 _COUPLING_AUTO_NON_DAEMON_WORK_SEC = 59.0
 
 

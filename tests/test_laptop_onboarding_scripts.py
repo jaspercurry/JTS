@@ -788,6 +788,10 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         self.assertIn("jts-install-launch jts-install ", launch)
         self.assertIn("-p RemainAfterExit=yes", launch)
         self.assertIn("-p StandardOutput=append:", launch)
+        # systemd runs this after a SIGKILL too; the installer's trap does not.
+        self.assertIn(
+            '-p ExecStopPost="/bin/rm -f /run/jasper-install/in_progress"', launch
+        )
         self.assertIn("/bin/sh -c", launch)
         self.assertIn("/deploy/install.sh", launch)
         # A finished unit is cleared before the next launch; a live one is

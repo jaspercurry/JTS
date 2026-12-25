@@ -11,7 +11,9 @@
 #                            class action. Never starts anything.
 #   jasper-recover --sweep   timer: record, then start again every failed unit
 #                            of interest; retire the record of a unit that has
-#                            stayed active for RECOVERED_AFTER_SEC.
+#                            stayed active for RECOVERED_AFTER_SEC, or of a
+#                            oneshot whose last pass succeeded; start again a
+#                            core unit that was stopped cleanly (ADR-0501).
 #
 # The park kind is derived from the unit's current exit on every pass; the
 # record only reports what the last pass saw, and recovery never depends on
@@ -29,9 +31,15 @@ PROC_UPTIME="${JASPER_PROC_UPTIME:-/proc/uptime}"
 ASOUND_ROOT="${JASPER_ASOUND_ROOT:-/proc/asound}"
 DEV_SND_ROOT="${JASPER_DEV_SND_ROOT:-/dev/snd}"
 INSTALL_MARKER="${JASPER_INSTALL_IN_PROGRESS_MARKER:-/run/jasper-install/in_progress}"
+TOPOLOGY_GATE_STATE="${JASPER_CAMILLA_TOPOLOGY_GATE_STATE:-/run/jasper-camilla-topology-gate.state}"
+OUTPUTD_PARK_RECORD="${JASPER_OUTPUTD_RECONCILE_PARK_STATE:-/run/jasper-outputd-failure-reconcile.park}"
+OUTPUTD_ENV_FILE="${JASPER_OUTPUTD_ENV_FILE:-/var/lib/jasper/outputd.env}"
 # A unit this install placed or changed has its file or a drop-in here.
 INSTALL_UNIT_DIR=/etc/systemd/system/
 RECOVERED_AFTER_SEC=60
+# Longer than an owner's own stop-to-start window (a topology save, a fan-in
+# restart).
+STOPPED_AFTER_SEC=180
 # Seconds: a start still running after this counts as a retry (exit 124).
 START_TIMEOUT_SEC=15
 LOCK_WAIT_SEC=30
@@ -47,8 +55,9 @@ CUE_DEFERRED_RC=75
 PATH="${PATH}:/opt/jasper/.venv/bin"
 
 # The only oneshots swept: idempotent observe-plan-apply passes that leave
-# every source or remote mic off when a boot pass fails.
-REPEATABLE_ONESHOTS=" jasper-source-intent-reconcile.service jasper-accessory-reconcile.service "
+# every source or remote mic off, or voice stopped behind its marker, when a
+# pass fails or is killed.
+REPEATABLE_ONESHOTS=" jasper-source-intent-reconcile.service jasper-accessory-reconcile.service jasper-aec-reconcile.service "
 
 WRITE_FAILED_LOGGED=0
 
@@ -60,16 +69,18 @@ log() {
 read_unit() {
     PROP_ActiveState="" PROP_Result="" PROP_ExecMainStatus="" PROP_Type=""
     PROP_ActiveEnterTimestampMonotonic="" PROP_LoadState="" PROP_FragmentPath=""
-    PROP_DropInPaths=""
+    PROP_DropInPaths="" PROP_SubState="" PROP_UnitFileState=""
+    PROP_InactiveEnterTimestampMonotonic=""
     local key value
     while IFS='=' read -r key value; do
         case "$key" in
-            ActiveState|Result|ExecMainStatus|Type|ActiveEnterTimestampMonotonic|LoadState|FragmentPath|DropInPaths)
+            ActiveState|SubState|UnitFileState|Result|ExecMainStatus|Type|ActiveEnterTimestampMonotonic|InactiveEnterTimestampMonotonic|LoadState|FragmentPath|DropInPaths)
                 printf -v "PROP_${key}" '%s' "$value" ;;
         esac
     done < <(systemctl show -p ActiveState -p Result -p ExecMainStatus -p Type \
-        -p ActiveEnterTimestampMonotonic -p LoadState -p FragmentPath \
-        -p DropInPaths -- "$1" 2>/dev/null)
+        -p ActiveEnterTimestampMonotonic -p InactiveEnterTimestampMonotonic \
+        -p LoadState -p FragmentPath -p DropInPaths -p SubState \
+        -p UnitFileState -- "$1" 2>/dev/null)
 }
 
 # A loaded unit this install placed or changed. Masked and retired (not-found)
@@ -266,10 +277,15 @@ retry() {
     bump_count retried
 }
 
+# True when the CLOCK_MONOTONIC microseconds $1 are at least $2 seconds ago.
+older_than() {
+    local uptime
+    read -r uptime _ <"$PROC_UPTIME" 2>/dev/null || return 1
+    [[ "$1" =~ ^[0-9]+$ ]] && (( 10#${uptime%.*} * 1000000 - $1 >= $2 * 1000000 ))
+}
+
 retire_recovered() {
-    local path unit uptime now_us
-    read -r uptime _ <"$PROC_UPTIME" 2>/dev/null || return 0
-    now_us=$(( 10#${uptime%.*} * 1000000 ))
+    local path unit
     for path in "$PARK_DIR"/*.json; do
         [[ -e "$path" ]] || continue
         unit="${path##*/}"
@@ -281,12 +297,42 @@ retire_recovered() {
             log "record_dropped unit=${unit} reason=not_loaded"
             continue
         fi
-        [[ "$PROP_ActiveState" == active &&"$PROP_ActiveEnterTimestampMonotonic" =~ ^[0-9]+$ ]] || continue
-        (( now_us - PROP_ActiveEnterTimestampMonotonic >= RECOVERED_AFTER_SEC * 1000000 )) || continue
+        # A oneshot without RemainAfterExit= ends a good pass inactive.
+        if [[ "$PROP_Type/$PROP_ActiveState/$PROP_Result" != oneshot/inactive/success ]]; then
+            [[ "$PROP_ActiveState" == active ]] \
+                && older_than "$PROP_ActiveEnterTimestampMonotonic" "$RECOVERED_AFTER_SEC" || continue
+        fi
         read_record "$path" || continue
         rm -f -- "$path"
         log "recovered unit=${unit} parked_s=$(( $(date -u +%s) - $(epoch_of_utc "$REC_parked_utc") )) retries=${REC_retries}"
         bump_count recovered
+    done
+}
+
+# A core unit whose owner died between its stop and its start reads `inactive`,
+# never `failed`. One CamillaDSP restart heals both units: its Wants= pull in
+# outputd and the hardware reconcile, and it drops a muted graph that only
+# CamillaDSP's memory holds. See ADR-0501.
+start_stopped_core() {
+    local unit rc
+    # Deliberate parks: the topology gate, outputd's config, no recognized DAC.
+    [[ -e "$TOPOLOGY_GATE_STATE" || -e "$OUTPUTD_PARK_RECORD" ]] && return 0
+    grep -qsx 'JASPER_OUTPUTD_BACKEND=fake' "$OUTPUTD_ENV_FILE" && return 0
+    for unit in jasper-outputd.service jasper-camilla.service; do
+        read_unit "$unit"
+        [[ "$PROP_ActiveState" == inactive && "$PROP_UnitFileState" == enabled ]] \
+            && eligible "$unit" \
+            && older_than "$PROP_InactiveEnterTimestampMonotonic" "$STOPPED_AFTER_SEC" || continue
+        timeout "$START_TIMEOUT_SEC" systemctl restart -- jasper-camilla.service >/dev/null 2>&1
+        rc=$?
+        read_unit "$unit"
+        if (( rc == 124 )) || [[ "$PROP_ActiveState" == active ]]; then
+            log "retry unit=${unit} from=stopped"
+            bump_count retried
+        else
+            log "retry_refused unit=${unit} rc=${rc}"
+        fi
+        return 0
     done
 }
 
@@ -299,7 +345,9 @@ take_lock() {
 }
 
 sweep() {
-    if [[ -e "$INSTALL_MARKER" ]]; then
+    # The installer clears its marker before its last core restarts.
+    read_unit jts-install.service
+    if [[ -e "$INSTALL_MARKER" || "$PROP_SubState" == running ]]; then
         log "sweep_skipped reason=install_in_progress"
         return 0
     fi
@@ -314,6 +362,7 @@ sweep() {
         park "$unit"
         [[ "$KIND" == crash ]] && retry "$unit"
     done < <(systemctl list-units --state=failed --type=service --plain --no-legend --no-pager 2>/dev/null)
+    start_stopped_core
 }
 
 edge() {
