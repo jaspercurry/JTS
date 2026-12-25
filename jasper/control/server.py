@@ -234,15 +234,13 @@ class VolumeOps:
         *,
         initial: bool = False,
     ) -> tuple[VolumeState, bool]:
-        """Route a source-observed volume change (e.g. host slider on the USB
-        gadget) through the coordinator's echo-prevented observe path. Unknown
+        """Route a source-observed volume change (AirPlay's volume hook, see
+        ADR-0206) through the coordinator's echo-prevented observe path. Unknown
         source names fall back to the authoritative set path so a client
         posting a fresh source name doesn't silently no-op.
 
         Returns the level the coordinator ended up at plus whether the
-        observation was accepted. That explicit acknowledgement lets a
-        long-lived observer retry an initial value that arrived before its
-        source became active, instead of reading HTTP 200 as applied.
+        observation was accepted: HTTP 200 alone does not say so.
         """
         try:
             source_enum = Source(source_name)

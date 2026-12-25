@@ -315,7 +315,7 @@ def get_measurement(
     return hold if isinstance(hold, dict) else {}
 
 
-# --- async API: long-lived daemons (accessory bridge, usbsink) -------------
+# --- async API: long-lived daemons ----------------------------------------
 class AsyncControlClient:
     """Async control client for long-lived daemons. Runs the blocking stdlib
     transport in ``asyncio.to_thread`` so the event loop stays responsive.
