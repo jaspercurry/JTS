@@ -237,7 +237,7 @@ async def load_credentials(
         return reply["access_token"]
     code = reply.get("error")
     log_event(
-        logger, "google.token_refresh_failed",
+        logger, "google_creds.refresh_failed",
         account=account.name, status=response.status_code,
         error=code if code in _OAUTH_ERROR_CODES else "other",
         level=logging.WARNING,

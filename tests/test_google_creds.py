@@ -240,7 +240,7 @@ async def test_a_refused_refresh_logs_the_code_and_no_secret(
     with caplog.at_level(logging.DEBUG):
         assert await _refresh(_linked_account(tmp_path), reply) is None
 
-    fields = event_fields(caplog, "google.token_refresh_failed")
+    fields = event_fields(caplog, "google_creds.refresh_failed")
     assert (fields["status"], fields["error"]) == (str(status), logged)
     for secret in ("CLIENT-SECRET", "REFRESH-TOKEN"):
         assert not leaked_lines(caplog, secret)
