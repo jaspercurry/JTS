@@ -27,7 +27,7 @@
 //!
 //! Attach = `writer_epoch`++ (Release) + `writer_pid`/`writer_heartbeat_ns`
 //! stamp + resume the stored `write_seq` (file-lifetime monotonic). Then per
-//! [`RingWriter::publish`]:
+//! [`RingWriter::publish_bytes`]:
 //!
 //! 1. Stamp `writer_heartbeat_ns` (Relaxed) so the reader's liveness view is
 //!    fresh even while we block.
@@ -120,7 +120,7 @@ const MAX_TICK_NS: u64 = 2_000_000;
 /// edge-triggered observability event fire at the same instant.
 pub const STUCK_READER_GRACE_NS: u64 = 1_000_000_000;
 
-/// Outcome of a single [`RingWriter::publish`].
+/// Outcome of a single [`RingWriter::publish_bytes`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PublishOutcome {
     /// The slot was published into the ring for a live reader to consume.

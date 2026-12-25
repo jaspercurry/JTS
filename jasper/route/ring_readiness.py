@@ -76,15 +76,8 @@ def read_snapshot(path: str | Path) -> EnvSnapshot:
         return EnvSnapshot(env_path, "")
 
 
-# outputd's own declarations, from the reconciler-owned outputd.env. The FORMAT
-# key is the ring wire jasper-audio-hardware-reconcile writes on every pass. The
-# CHANNELS key is the DacProfile's active-lane width.
-#
-# BOTH keys DECLARE A DEFAULT when absent rather than being indeterminate, and
-# the defaults are the daemon's own (``config.rs``: an unset CONTENT_FORMAT
-# resolves ``SampleFormat::S16Le``, an unset ACTIVE_CHANNELS resolves 2 on a
-# single-ALSA sink). Reading an absent key as "unknown" would refuse the arm for
-# a wire the daemon has in fact declared.
+# The DacProfile's active-lane width, from the reconciler-owned outputd.env. An
+# absent key means 2, the daemon's own default (``config.rs``), not "unknown".
 _OUTPUTD_ACTIVE_CHANNELS_ENV_VAR = "JASPER_OUTPUTD_ACTIVE_CHANNELS"
 _OUTPUTD_DEFAULT_CONTENT_CHANNELS = 2
 

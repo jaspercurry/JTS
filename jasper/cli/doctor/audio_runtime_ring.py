@@ -997,7 +997,7 @@ def check_ring_transport_park() -> CheckResult:
     """No topology this box declares is one the ring cannot serve (ADR-0178).
 
     ADR-0100 makes ``shm_ring`` the only central transport; ADR-0178 names the
-    four shapes it cannot carry and the tracked issue each waits on. A parked box
+    shapes it cannot carry and the tracked issue each waits on. A parked box
     emits NOTHING and no automatic path recovers it, hence ``fail``. The
     classification, issue numbers and remedy text all come from
     ``jasper.control.transport_eligibility``, the reader ``/system/snapshot``'s
@@ -1033,7 +1033,7 @@ def check_ring_transport_park() -> CheckResult:
                 "ok",
                 "the wide ring resolves a width for this box, but outputd's "
                 "active-ring endpoint marker is not armed and this is not an "
-                "active-crossover layout, so none of the four named parks "
+                "active-crossover layout, so none of the named parks "
                 "describes it (ADR-0184). Unproven, not parked — nothing is "
                 "claimed to the household. Report the saved layout "
                 "(/sound/speaker/) if sound is missing.",
@@ -1068,7 +1068,7 @@ def check_ring_transport_park() -> CheckResult:
                 reason=REASON_TRANSPORT_ENDPOINT_ARMED_WITHOUT_ACTIVE_MODE,
             )
         return CheckResult(
-            label, "ok", "this box is in none of the four named transport parks"
+            label, "ok", "this box is in none of the named transport parks"
         )
 
     if status == "unclassified":
@@ -1076,7 +1076,7 @@ def check_ring_transport_park() -> CheckResult:
             label,
             "warn",
             "this box's declared topology resolves no ring geometry of either "
-            "kind, and none of the four named parks describes it — so it is "
+            "kind, and none of the named parks describes it — so it is "
             "neither servable by the single transport nor tracked by an issue "
             "yet. Report the saved layout (/sound/speaker/) so it can be named.",
             reason=REASON_TRANSPORT_TOPOLOGY_UNCLASSIFIED,

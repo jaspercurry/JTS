@@ -261,7 +261,7 @@ mod tests {
     #[test]
     fn packed_24_narrowing_rounds_rather_than_truncating() {
         // The 24-bit twin of
-        // `narrow_period_is_wired_to_the_rounding_primitive_not_the_truncating_one`.
+        // `narrow_period_is_wired_to_the_rounding_primitive`.
         // A period of multiples of 256 cannot tell rounding from `>> 8`, so the
         // vectors are deliberately OFF-GRID, and what truncation would have
         // produced is MEASURED beside them rather than asserted from memory.

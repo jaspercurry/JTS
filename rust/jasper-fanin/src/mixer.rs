@@ -513,8 +513,8 @@ pub struct Input {
     /// `direct{}` block from it.
     direct_obs: Option<Arc<DirectObservability>>,
     /// Per-lane WAKE FADE-IN and SELECTION FADE state (issue #3443). Held by
-    /// every lane and usable at both lane scales, because it runs over this
-    /// lane's rendered period — the one thing every read arm produces.
+    /// every lane, because it runs over this lane's rendered period — the one
+    /// thing every read arm produces.
     /// Silence is tracked before the selection gate and both windows are applied
     /// after it; inert on [`MEASUREMENT_LANE`].
     lane_fade: LaneFade,

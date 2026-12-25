@@ -458,7 +458,7 @@ fn log_ring_stall_event(event: RingStallEvent) {
 /// period (published slots × `RING_SLOT_FRAMES`) so the caller counts only real
 /// throughput — a fully-dropped period returns 0.
 ///
-/// **Pacing (the Ring A contract).** Each `RingWriter::publish` BLOCKS (bounded:
+/// **Pacing (the Ring A contract).** Each `RingWriter::publish_bytes` BLOCKS (bounded:
 /// 32 ticks × the clamped `min(period/4, 2 ms)` sleep — with the pinned 128-frame
 /// slot that tick is ~0.667 ms, so the cap is ~21 ms per full slot) while the
 /// ring is full AND a live reader (CamillaDSP) is draining — that block is the

@@ -1292,7 +1292,7 @@ impl HostClock {
         // Hold (see [`Obs::steady`]). The L2 evidence is DISCARDED, not held:
         // a demotion needs CONSECUTIVE evidence, and resuming a part-built run
         // across a minutes-long hold would demote on evidence straddling the gap.
-        // Same policy as `end_session` and `SlopeEstimator::hold`.
+        // Same policy as `end_session` and `Smoother::hold`.
         if !obs.steady {
             self.l2_evidence_ticks = 0;
             return;
@@ -2814,8 +2814,8 @@ mod tests {
     }
 
     /// The beyond-authority rail and its fail-bias corollary, in one composition
-    /// test against the real `HostClock::tick` / `SlopeEstimator` probe pipeline
-    /// (the CORRECTION-mode observable is `SlopeEstimator::correction_mean_ppm`).
+    /// test against the real `HostClock::tick` / `Smoother` probe pipeline
+    /// (the CORRECTION-mode observable is `Smoother::correction_mean_ppm`).
     /// Model a host whose excess rate is +600 ppm — BEYOND the lane resampler's
     /// ±500 ppm inner authority — so the observed correction
     /// CLIPS at +500 under neutral pitch (the AwaitLock command). The observed

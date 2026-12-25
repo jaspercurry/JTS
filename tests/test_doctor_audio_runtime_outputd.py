@@ -528,11 +528,8 @@ _LANE_ARMED = {"JASPER_OUTPUTD_DAC_CONTENT_LANE": "1"}
 def test_a_marker_armed_member_expects_the_source_outputd_publishes():
     """THE doctor half of the cutover: a bonded member must not FAIL.
 
-    Its bridge key is absent, which alone reads as the central ring and derives
-    `content.source == "shm_ring"`. But outputd resolved the dac-content return
-    ring and therefore publishes `dac_content_ring` — so the expectation has to
-    be derived with the marker in hand, or every healthy bonded speaker fails
-    this check.
+    The marker selects the return ring, so outputd publishes
+    `dac_content_ring`, not the central ring's `shm_ring`.
     """
     from jasper.cli.doctor._shared import CheckResult
 
