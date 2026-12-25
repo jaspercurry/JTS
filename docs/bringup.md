@@ -340,9 +340,11 @@ Look for `event=volume.observer_tick_failed` in
 `journalctl -u jasper-mux -f`, and for a Bluetooth phone also
 `event=source_event.adapter_unavailable`.
 
-A Bluetooth phone's volume scales the level that you set on the speaker: with the
-speaker at 30 %, a phone at 50 % gives 15 %, and at 100 % gives 30 %
+A Bluetooth phone's volume scales the level that you set on the speaker
 ([ADR-0503](adr/0503-bluetooth-volume-is-applied-by-the-one-master-fader.md)).
+Set the speaker to 30 % while the phone is at 100 %: the phone at 50 % gives 15 %,
+and back at 100 % gives 30 %. Set it to 30 % while the phone is at 50 %: the phone
+at 100 % gives 60 %.
 The slider can do nothing when:
 
 - The phone has just connected. Its first press can do nothing. Press again.
