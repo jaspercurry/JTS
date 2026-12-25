@@ -22,7 +22,6 @@ from typing import Any, Mapping
 from jasper.platform.biquad import RESPONSE_SAMPLE_RATE_HZ
 from jasper.camilla.emit import DEFAULT_VOLUME_LIMIT_DB
 from jasper.fanin.coupling import (
-    RING_ACTIVE_PLAYBACK_DEVICE,
     RING_CAPTURE_DEVICE,
     RING_PCM_DEVICES,
     RING_PLAYBACK_DEVICE,
@@ -58,20 +57,6 @@ DEFAULT_PIPE_SINK_FORMAT = "S16_LE"
 # verifier deliberately retains an independent private literal and re-proves
 # compatibility through the driver-domain round-trip tests.
 DRIVER_DOMAIN_PAIR_TRIM_FILTER = "pair_balance_trim"
-
-# Every endpoint a post-DSP CamillaDSP graph can name. NONE of them has an
-# outputd capture PCM: outputd reads a ring FILE, #2534 deleted the snd-aloop
-# ACTIVE lane's PCM definitions, and ADR-0262 retired the snd-aloop pair
-# outright. Membership is not a disposition — the two rings get opposite ones
-# from the same absent capture, and ``transport_coherence_report`` owns that
-# split.
-POST_DSP_PLAYBACK_DEVICES = frozenset(
-    (
-        ACTIVE_OUTPUTD_PLAYBACK_DEVICE,
-        RING_PLAYBACK_DEVICE,
-        RING_ACTIVE_PLAYBACK_DEVICE,
-    )
-)
 
 
 DEFAULT_SAMPLE_RATE = RESPONSE_SAMPLE_RATE_HZ

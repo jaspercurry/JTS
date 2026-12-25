@@ -56,7 +56,7 @@ def _patch_ring_coupled_box(
     Call this LAST, after ``_patch_status_reader``: that one points the
     endpoint evidence at the stereo ring, so an earlier call is silently undone.
     """
-    env_lines = ["JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring"]
+    env_lines = []
     if active_channels is not None:
         env_lines.append(f"JASPER_OUTPUTD_ACTIVE_CHANNELS={active_channels}")
     if active_endpoint:
@@ -95,12 +95,12 @@ def test_the_doctor_reads_outputd_env_through_the_units_own_layering(
     layer reported such a box on an env it is not running — which is what made
     the transport checks contradict the grouping doctor.
     """
-    from jasper.fanin.coupling import OUTPUTD_CONTENT_BRIDGE_ENV_VAR
+    from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV
 
     base = tmp_path / "outputd.env"
-    base.write_text(f"{OUTPUTD_CONTENT_BRIDGE_ENV_VAR}=shm_ring\n", encoding="utf-8")
+    base.write_text(f"{DAC_CONTENT_LANE_ENV}=0\n", encoding="utf-8")
     grouping = tmp_path / "grouping-outputd.env"
-    grouping.write_text(f"{OUTPUTD_CONTENT_BRIDGE_ENV_VAR}=direct\n", encoding="utf-8")
+    grouping.write_text(f"{DAC_CONTENT_LANE_ENV}=1\n", encoding="utf-8")
     monkeypatch.setenv("JASPER_OUTPUTD_ENV_FILE", str(base))
     monkeypatch.setattr(
         "jasper.platform.env_load.OUTPUTD_GROUPING_ENV_FILE", str(grouping)
@@ -108,23 +108,21 @@ def test_the_doctor_reads_outputd_env_through_the_units_own_layering(
 
     env = audio_runtime_outputd.outputd_reconciled_env()
 
-    assert env[OUTPUTD_CONTENT_BRIDGE_ENV_VAR] == "direct"
+    assert env[DAC_CONTENT_LANE_ENV] == "1"
 
 
 def test_outputd_content_bridge_detail_reports_every_mode():
     """The surviving `/state.content_bridge` readout is a plain mode string.
 
-    The rate-matched bridge's fill/ppm/lock counters were deleted with it, so
-    this is all the doctor reports for the axis now. Pinned across all three
-    branches because `direct` alone would pass even if the function hardcoded
-    it: `shm_ring` proves it reads the payload, and the two malformed shapes
-    prove it degrades to `missing` rather than raising inside a doctor check.
+    Both modes are pinned because one alone would pass if the function hardcoded
+    it, and the malformed shapes prove it degrades to `missing` rather than
+    raising inside a doctor check.
     """
     from jasper.cli.doctor.audio_runtime_outputd import _outputd_content_bridge_detail
 
     assert (
-        _outputd_content_bridge_detail({"content_bridge": {"mode": "direct"}})
-        == "content_bridge=direct"
+        _outputd_content_bridge_detail({"content_bridge": {"mode": "dac_content_ring"}})
+        == "content_bridge=dac_content_ring"
     )
     assert (
         _outputd_content_bridge_detail({"content_bridge": {"mode": "shm_ring"}})
@@ -135,22 +133,10 @@ def test_outputd_content_bridge_detail_reports_every_mode():
         assert _outputd_content_bridge_detail(malformed) == "content_bridge=missing", malformed
 
 
-def _patch_disconnected_post_dsp_route(monkeypatch, tmp_path) -> None:
-    """Camilla on the retired ACTIVE snd-aloop lane, outputd off the ring.
-
-    The bridge is STATED, because the unpaired-route error this stages lives in
-    the non-ring plan and an absent key resolves to the ring. The daemon in the
-    STATUS payload is the one that env starts, so it reports the retired source
-    and its negotiated ALSA buffer.
-    """
-    env = tmp_path / "outputd-disconnected.env"
-    env.write_text("JASPER_OUTPUTD_CONTENT_BRIDGE=direct\n", encoding="utf-8")
-    monkeypatch.setenv("JASPER_OUTPUTD_ENV_FILE", str(env))
+def _patch_disconnected_post_dsp_route(monkeypatch) -> None:
+    """Camilla on the retired ACTIVE snd-aloop lane, outputd on the ring."""
     _seed_units()
-    _patch_status_reader(
-        monkeypatch,
-        _outputd_status_payload(content_source="alsa", content_buffer_frames=4096),
-    )
+    _patch_status_reader(monkeypatch, _outputd_status_payload())
     monkeypatch.setattr(
         "jasper.route.observe.output_endpoint_evidence_from_statefiles",
         lambda *paths: route_observe.OutputEndpointEvidence(
@@ -588,11 +574,8 @@ _LANE_ARMED = {"JASPER_OUTPUTD_DAC_CONTENT_LANE": "1"}
 def test_a_marker_armed_member_expects_the_source_outputd_publishes():
     """THE doctor half of the cutover: a bonded member must not FAIL.
 
-    Its bridge key is absent, which alone reads as the central ring and derives
-    `content.source == "shm_ring"`. But outputd resolved the dac-content return
-    ring and therefore publishes `dac_content_ring` — so the expectation has to
-    be derived with the marker in hand, or every healthy bonded speaker fails
-    this check.
+    The marker selects the return ring, so outputd publishes
+    `dac_content_ring`, not the central ring's `shm_ring`.
     """
     from jasper.cli.doctor._shared import CheckResult
 
@@ -622,7 +605,7 @@ def test_an_unbonded_box_keeps_expecting_the_central_ring():
     assert not isinstance(
         _transport_health({}, content_source="shm_ring"), CheckResult
     )
-    stale = _transport_health({}, content_source="alsa")
+    stale = _transport_health({}, content_source="dac_content_ring")
     assert isinstance(stale, CheckResult)
     assert stale.status == "fail"
 
@@ -728,9 +711,6 @@ def _case_expected_status(monkeypatch, tmp_path):
 
 
 def _case_shm_ring_content_source(monkeypatch, tmp_path):
-    env_path = tmp_path / "outputd.env"
-    env_path.write_text("JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring\n", encoding="utf-8")
-    monkeypatch.setenv("JASPER_OUTPUTD_ENV_FILE", str(env_path))
     _seed_units()
     _patch_status_reader(
         monkeypatch,
@@ -741,11 +721,8 @@ def _case_shm_ring_content_source(monkeypatch, tmp_path):
 
 
 def _case_daemon_lags_its_own_env(monkeypatch, tmp_path):
-    env_path = tmp_path / "outputd.env"
-    env_path.write_text("JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring\n", encoding="utf-8")
-    monkeypatch.setenv("JASPER_OUTPUTD_ENV_FILE", str(env_path))
     _seed_units()
-    _patch_status_reader(monkeypatch, _outputd_status_payload(content_source="alsa"))
+    _patch_status_reader(monkeypatch, _outputd_status_payload(content_source="dac_content_ring"))
 
 
 def _case_single_alsa_active_lane(monkeypatch, tmp_path):
@@ -761,7 +738,7 @@ def _case_active_graph_feeds_passive_reader(monkeypatch, tmp_path):
     monkeypatch.setenv(
         "JASPER_OUTPUT_TOPOLOGY_PATH", str(tmp_path / "output_topology.json")
     )
-    _patch_disconnected_post_dsp_route(monkeypatch, tmp_path)
+    _patch_disconnected_post_dsp_route(monkeypatch)
 
 
 def _case_transport_evidence_unavailable(monkeypatch, tmp_path):

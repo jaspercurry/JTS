@@ -51,7 +51,6 @@ def usb_timing(
     preset_mode = latency_runtime.applied_mode
     mode = {
         "l0_locked": "lowest_latency",
-        "l1_warn": "tracking_warn",
         "l2_fallback": "fallback",
         "probing": "checking",
         "disabled": "standard",
@@ -81,10 +80,6 @@ def usb_timing(
                 if latency_runtime.fallback_reason == "actuator_unavailable"
                 else "Playback is protected by more buffering for this USB session."
             )
-        elif active and latency_runtime.phase == "clock_adjusting":
-            status = "warn"
-            headline = f"{label} latency · clock tracking under strain"
-            detail = "Playback remains locked while USB host timing stabilizes."
         elif active and latency_runtime.phase == "buffer_adjusting":
             status = "warn"
             headline = f"Recovery buffer active · {current_ms:.1f} ms input buffer"
@@ -145,15 +140,11 @@ def usb_timing(
         status = "warn"
         headline = "Stable fallback · latency increased"
         detail = "Playback is protected by resampling while host timing recovers."
-    elif active and raw_mode == "l1_warn":
-        status = "warn"
-        headline = "Low latency active · clock tracking under strain"
-        detail = "The host is following the speaker clock with unusually high demand."
     elif active and raw_mode == "probing":
         status = "idle"
         headline = "Checking USB host timing"
         detail = "Playback is safe while JTS checks USB timing."
-    elif active and raw_mode not in {"l0_locked", "l1_warn", "l2_fallback"}:
+    elif active and raw_mode not in {"l0_locked", "l2_fallback"}:
         status = "warn"
         headline = "USB low-latency clock mode unavailable"
         detail = (

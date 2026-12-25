@@ -109,15 +109,15 @@ separate and survive: hearing safety, not transport arbitration.
 | fan-in | main | read, mix and publish loop | FIFO 30 |
 | outputd | main | playout loop to the DAC | FIFO 35 |
 | outputd | `outputd-chip-ref` | writes the chip AEC reference PCM | FIFO 35 |
-| fan-in | `fanin-state-server`, `-heartbeat`, `-ring-log`, `-direct-opener`, `-source-notify`, `-host-clock`, `-output-clock` | STATUS, watchdog, logs, PCM open, mux hints, USB clock servo, pacing poll | OTHER |
+| fan-in | `fanin-state-server`, `-heartbeat`, `-direct-opener`, `-source-notify`, `-host-clock`, `-output-clock` | STATUS, watchdog, PCM open, mux hints, USB clock servo, pacing poll | OTHER |
 | outputd | `outputd-state`, `-heartbeat` | STATUS, watchdog | OTHER |
 | both | `<daemon>-tts-ipc`, `-tts-client`, `-assistant-reference-writer` | TTS socket, reference file | OTHER |
 
 The units give the whole process FIFO. Audio threads keep it; every other
 thread starts through `jasper_daemon::spawn_helper`, which drops it to OTHER.
 Real-time code only `try_lock`s a lock a helper shares, and outputd counts each
-skip under `rt_lock_skips` in STATUS. Two known exceptions can still wait
-briefly: the stderr lock on edge-event logs and the std `mpsc` waker mutex.
+skip under `rt_lock_skips` in STATUS. One known exception can still wait
+briefly: the std `mpsc` waker mutex.
 
 ## Manual source selection
 

@@ -333,126 +333,92 @@ impl DirectOpener {
 /// retry, so the daemon keeps running. Xruns recover through
 /// `recover_direct_xrun`.
 pub(super) fn read_direct_and_render(input: &mut Input, period_frames: usize) -> usize {
-    // Take ownership of the state machine so we can mutate `input` (resampler,
-    // counters) inside the read without a double borrow. Restored at the end.
-    let mut direct = input
+    let direct = input
         .direct
         .take()
         // PANIC-AUDITED: step() calls this only when input.direct.is_some()
         .expect("read_direct_and_render only called on a direct lane");
-
-    match &direct {
-        DirectCapture::Present(_) => {
-            let outcome = drain_direct_capture(&direct, input, period_frames);
-            // Every non-`Ok` outcome retires this handle. Take it OUT of the state
-            // machine so the opener thread performs the `snd_pcm_close` (#2533);
-            // dropping it here would run a blocking device call in the render loop.
-            let retire = match outcome {
-                DirectDrainOutcome::Ok => None,
-                _ => match std::mem::replace(
-                    &mut direct,
-                    DirectCapture::Absent {
-                        periods_until_retry: 0,
-                    },
-                ) {
-                    DirectCapture::Present(pcm) => Some(pcm),
-                    absent => {
-                        direct = absent;
-                        None
-                    }
-                },
-            };
-            match outcome {
-                DirectDrainOutcome::Ok => {}
-                DirectDrainOutcome::DeviceLost => {
-                    // Runtime loss (errno-driven): close the PCM, reset the
-                    // resampler, go Absent — the reopen retry re-establishes it.
-                    if let Some(r) = input.resampler.as_mut() {
-                        r.reset();
-                    }
-                    if let Some(obs) = &input.direct_obs {
-                        obs.present.store(false, Ordering::Relaxed);
-                        obs.zero_avail_streak.store(0, Ordering::Relaxed);
-                        obs.frames_flowed_since_open.store(false, Ordering::Relaxed);
-                        input.log(LaneEvent::DirectAbsent {
-                            retry_periods: DIRECT_REOPEN_RETRY_PERIODS,
-                        });
-                    }
-                    direct = DirectCapture::Absent {
-                        periods_until_retry: DIRECT_REOPEN_RETRY_PERIODS,
-                    };
-                    hand_retired_handle_to_opener(input, retire);
-                }
-                DirectDrainOutcome::ZombieReopen => {
-                    // periods_until_retry=0: a zombie is a live rebuild, not a
-                    // truly-absent host — no need to wait on top of the ~2 s
-                    // already spent detecting it.
-                    if let Some(r) = input.resampler.as_mut() {
-                        r.reopen();
-                    }
-                    if let Some(obs) = &input.direct_obs {
-                        obs.present.store(false, Ordering::Relaxed);
-                        obs.zero_avail_streak.store(0, Ordering::Relaxed);
-                        obs.frames_flowed_since_open.store(false, Ordering::Relaxed);
-                        let reopens = obs.reopens.fetch_add(1, Ordering::Relaxed) + 1;
-                        input.log(LaneEvent::DirectZombieReopen {
-                            reopens,
-                            zero_avail_periods: DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS,
-                        });
-                    }
-                    direct = DirectCapture::Absent {
-                        periods_until_retry: 0,
-                    };
-                    hand_retired_handle_to_opener(input, retire);
-                }
-                DirectDrainOutcome::CardGenerationReopen => {
-                    // periods_until_retry=0: same immediate-reopen reasoning as
-                    // the zombie arm above; counted separately (card_gen_reopens)
-                    // so the two signals stay distinguishable in STATUS.
-                    if let Some(r) = input.resampler.as_mut() {
-                        r.reopen();
-                    }
-                    if let Some(obs) = &input.direct_obs {
-                        obs.present.store(false, Ordering::Relaxed);
-                        obs.zero_avail_streak.store(0, Ordering::Relaxed);
-                        obs.frames_flowed_since_open.store(false, Ordering::Relaxed);
-                        let card_gen_reopens =
-                            obs.card_gen_reopens.fetch_add(1, Ordering::Relaxed) + 1;
-                        input.log(LaneEvent::DirectCardGenerationReopen { card_gen_reopens });
-                    }
-                    direct = DirectCapture::Absent {
-                        periods_until_retry: 0,
-                    };
-                    hand_retired_handle_to_opener(input, retire);
-                }
-            }
-        }
-        DirectCapture::Absent { .. } => {
-            // Collect a finished open / queue the next attempt. Never blocks.
-            direct = maybe_reopen_direct(direct, input);
-        }
-    }
+    let next = match direct {
+        DirectCapture::Present(pcm) => match drain_direct_capture(&pcm, input, period_frames) {
+            Ok(()) => DirectCapture::Present(pcm),
+            Err(loss) => retire_direct_capture(pcm, loss, input),
+        },
+        // Collect a finished open / queue the next attempt. Never blocks.
+        absent => maybe_reopen_direct(absent, input),
+    };
+    input.direct = Some(next);
 
     // Render one DAC-paced period from whatever the resampler holds (silence
     // while Absent / priming).
-    let real_frames = match input.resampler.as_mut() {
+    match input.resampler.as_mut() {
         Some(r) => r.render_period(&mut input.read_buf),
         None => {
             input.read_buf.fill(0);
             0
         }
-    };
-    input.direct = Some(direct);
-    real_frames
+    }
 }
 
-/// The outcome of one direct-capture drain:
+/// Retire a dead handle: the lane goes `Absent`, and the opener thread closes the
+/// handle and opens the replacement.
+///
+/// Only a device loss waits before the retry. The two reopens are live rebuilds,
+/// not a truly absent host, and the detection has already cost ~1-2 s.
+fn retire_direct_capture(pcm: PCM, loss: DirectLoss, input: &mut Input) -> DirectCapture {
+    let device_lost = loss == DirectLoss::DeviceLost;
+    if let Some(r) = input.resampler.as_mut() {
+        if device_lost {
+            r.reset();
+        } else {
+            r.reopen();
+        }
+    }
+    if let Some(obs) = &input.direct_obs {
+        obs.present.store(false, Ordering::Relaxed);
+        obs.zero_avail_streak.store(0, Ordering::Relaxed);
+        obs.frames_flowed_since_open.store(false, Ordering::Relaxed);
+        match loss {
+            DirectLoss::DeviceLost => warn!(
+                "event=fanin.usb_direct.absent device={} reason=runtime_loss \
+                 (will retry ~every {} periods)",
+                obs.device, DIRECT_REOPEN_RETRY_PERIODS,
+            ),
+            DirectLoss::Zombie => {
+                let reopens = obs.reopens.fetch_add(1, Ordering::Relaxed) + 1;
+                warn!(
+                    "event=fanin.usb_direct.reopen device={} reason=zombie_handle reopens={} \
+                     (avail=0 for ~{} periods after frames flowed; gadget rebuilt underneath)",
+                    obs.device, reopens, DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS,
+                );
+            }
+            DirectLoss::CardGeneration => {
+                let card_gen_reopens = obs.card_gen_reopens.fetch_add(1, Ordering::Relaxed) + 1;
+                warn!(
+                    "event=fanin.usb_direct.reopen device={} reason=card_generation \
+                     card_gen_reopens={} (the open handle is dead while avail_update still \
+                     returns 0; gadget rebuilt with no frames flowed)",
+                    obs.device, card_gen_reopens,
+                );
+            }
+        }
+    }
+    hand_retired_handle_to_opener(input, Some(pcm));
+    DirectCapture::Absent {
+        periods_until_retry: if device_lost {
+            DIRECT_REOPEN_RETRY_PERIODS
+        } else {
+            0
+        },
+    }
+}
+
+/// Why a drain found the open handle dead:
 ///   - `DeviceLost` — an `avail_update`/read errno (ENODEV on a clean unplug, etc.)
 ///     the drain classified as a device loss.
-///   - `ZombieReopen` — Present but `avail_update` returned exactly 0 for
+///   - `Zombie` — Present but `avail_update` returned exactly 0 for
 ///     `DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS` consecutive drains AFTER frames had
 ///     flowed (the flowing→dead latch: a gadget rebuilt underneath a LIVE stream).
-///   - `CardGenerationReopen` — the ~1 s `snd_pcm_status` liveness probe found the
+///   - `CardGeneration` — the ~1 s `snd_pcm_status` liveness probe found the
 ///     open handle dead (ioctl `-ENODEV` / `State::Disconnected`) under a handle
 ///     that `avail_update` still reported `Ok(0)` for: the gadget function was
 ///     rebuilt even though no frame ever flowed on this handle (the window the
@@ -460,11 +426,10 @@ pub(super) fn read_direct_and_render(input: &mut Input, period_frames: usize) ->
 ///     card-generation change it detects (STATUS counter `card_gen_reopens`),
 ///     not the ioctl that detects it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DirectDrainOutcome {
-    Ok,
+enum DirectLoss {
     DeviceLost,
-    ZombieReopen,
-    CardGenerationReopen,
+    Zombie,
+    CardGeneration,
 }
 
 /// Drain all currently-available frames from the gadget capture into the lane
@@ -472,13 +437,10 @@ enum DirectDrainOutcome {
 /// `RESAMPLER_MAX_READ_PERIODS`. EAGAIN stops the drain; EPIPE/ESTRPIPE recovers
 /// the PCM + resets the resampler; any other errno is a device loss.
 fn drain_direct_capture(
-    direct: &DirectCapture,
+    pcm: &PCM,
     input: &mut Input,
     period_frames: usize,
-) -> DirectDrainOutcome {
-    let DirectCapture::Present(pcm) = direct else {
-        return DirectDrainOutcome::Ok;
-    };
+) -> Result<(), DirectLoss> {
     let channels = CHANNELS as usize;
     // The chunk scratch (`input.direct_scratch`) is allocated once at lane open
     // (`direct_narrow_scratch_samples()` samples). This runs on the SCHED_FIFO
@@ -507,7 +469,7 @@ fn drain_direct_capture(
                     recover_direct_xrun(pcm, input, e, "avail_update");
                     break;
                 }
-                PcmIoFate::Fatal => return DirectDrainOutcome::DeviceLost,
+                PcmIoFate::Fatal => return Err(DirectLoss::DeviceLost),
             },
         };
         if !drain_entry_recorded {
@@ -521,7 +483,7 @@ fn drain_direct_capture(
                     let streak = obs.zero_avail_streak.fetch_add(1, Ordering::Relaxed) + 1;
                     let flowed = obs.frames_flowed_since_open.load(Ordering::Relaxed);
                     if zombie_handle_suspected(flowed, streak, DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS) {
-                        return DirectDrainOutcome::ZombieReopen;
+                        return Err(DirectLoss::Zombie);
                     }
                 } else {
                     obs.zero_avail_streak.store(0, Ordering::Relaxed);
@@ -543,7 +505,7 @@ fn drain_direct_capture(
                     obs.liveness_last_checked_drain
                         .store(drains, Ordering::Relaxed);
                     if liveness_probe_dead(probe_direct_liveness(pcm)) {
-                        return DirectDrainOutcome::CardGenerationReopen;
+                        return Err(DirectLoss::CardGeneration);
                     }
                 }
             }
@@ -561,7 +523,7 @@ fn drain_direct_capture(
             let read_result = {
                 let io = match pcm.io_i32() {
                     Ok(io) => io,
-                    Err(_) => return DirectDrainOutcome::DeviceLost,
+                    Err(_) => return Err(DirectLoss::DeviceLost),
                 };
                 io.readi(&mut input.direct_scratch[..samples])
             };
@@ -589,7 +551,7 @@ fn drain_direct_capture(
                         recover_direct_xrun(pcm, input, e, "readi");
                         stop = true;
                     }
-                    PcmIoFate::Fatal => return DirectDrainOutcome::DeviceLost,
+                    PcmIoFate::Fatal => return Err(DirectLoss::DeviceLost),
                 },
             }
         }
@@ -597,7 +559,7 @@ fn drain_direct_capture(
             break;
         }
     }
-    DirectDrainOutcome::Ok
+    Ok(())
 }
 
 /// Recover a direct-capture xrun (EPIPE/ESTRPIPE): count it, `try_recover` the
@@ -744,11 +706,14 @@ fn adopt_open_outcome(outcome: DirectOpenOutcome, input: &mut Input) -> DirectCa
                 obs.buffer_frames
                     .store(negotiated_buffer as u64, Ordering::Relaxed);
                 let opens = obs.opens.fetch_add(1, Ordering::Relaxed) + 1;
-                input.log(LaneEvent::DirectReopened {
-                    buffer_frames: negotiated_buffer,
+                info!(
+                    "event=fanin.usb_direct.present device={} buffer_frames={} opens={} \
+                     retries={} (reopened)",
+                    obs.device,
+                    negotiated_buffer,
                     opens,
-                    retries: obs.retries.load(Ordering::Relaxed),
-                });
+                    obs.retries.load(Ordering::Relaxed),
+                );
             }
             DirectCapture::Present(pcm)
         }

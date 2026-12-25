@@ -449,11 +449,10 @@ impl RingMapping {
         unsafe { std::ptr::read_unaligned(self.base.add(offset) as *const u32) }
     }
 
-    /// Debug-only tripwire for the `i16`-typed wrappers: each one measures its
-    /// buffer in `samples_per_slot` 2-byte samples, which is exactly one slot on
-    /// an S16LE ring and the wrong size on any other. Stated once here and
-    /// called from all three wrappers rather than repeated at each.
-    pub(crate) fn debug_assert_s16_typed_view(&self) {
+    /// Debug-only tripwire for the `i16`-typed read: it measures its buffer in
+    /// `samples_per_slot` 2-byte samples, which is exactly one slot on an S16LE
+    /// ring and the wrong size on any other.
+    fn debug_assert_s16_typed_view(&self) {
         // PANIC-AUDITED: debug-only tripwire; fanin's wire-format tests are the real guard
         debug_assert_eq!(
             self.geometry.sample_format,
@@ -523,21 +522,10 @@ impl RingMapping {
             std::ptr::copy_nonoverlapping(payload.as_ptr(), dst, payload.len());
         }
     }
-
-    /// S16-typed view of [`RingMapping::write_slot_bytes`], kept so existing
-    /// callers compile unchanged; it copies byte-for-byte what the byte path
-    /// copies. Valid ONLY on an S16LE geometry — on any other format an `i16`
-    /// slice of `samples_per_slot` is the wrong size for a slot. Callers move to
-    /// the byte path; this wrapper goes away with the last of them.
-    pub(crate) fn write_i16_slot(&self, write_seq: u64, samples: &[i16]) {
-        self.debug_assert_s16_typed_view();
-        self.write_slot_bytes(write_seq, i16_samples_as_bytes(samples));
-    }
 }
 
 /// View `i16` samples as the bytes they occupy — the exact in-memory
-/// representation the ring stores, so a typed publish and a byte publish of the
-/// same samples produce identical slot bytes. Never copies.
+/// representation the ring stores. Never copies.
 fn i16_samples_as_bytes(samples: &[i16]) -> &[u8] {
     // SAFETY: `i16` is a plain integer with no padding and no invalid bit
     // patterns, and `u8` has alignment 1, so any initialized `[i16]` is also a
@@ -735,12 +723,10 @@ impl RingReader {
         self.map.geometry
     }
 
-    /// S16-typed view of [`RingReader::try_consume_slot_bytes`], kept so
-    /// existing callers compile unchanged; it copies byte-for-byte what the byte
-    /// path copies. `out.len()` must equal `period_frames * channels`. Valid
-    /// ONLY on an S16LE geometry — on any other format an `i16` slice of
-    /// `samples_per_slot` is the wrong size for a slot. Callers move to the byte
-    /// path; this wrapper goes away with the last of them.
+    /// S16-typed view of [`RingReader::try_consume_slot_bytes`]. `out.len()`
+    /// must equal `period_frames * channels`. Valid ONLY on an S16LE geometry —
+    /// on any other format an `i16` slice of `samples_per_slot` is the wrong
+    /// size for a slot.
     pub fn try_consume_slot(&mut self, out: &mut [i16]) -> SlotRead {
         self.map.debug_assert_s16_typed_view();
         // The byte path checks the length; on an S16LE ring
@@ -1489,7 +1475,7 @@ impl TestRingWriter {
         if w.wrapping_sub(r) >= g.n_slots as u64 {
             return false; // full
         }
-        self.map.write_i16_slot(w, samples);
+        self.map.write_slot_bytes(w, i16_samples_as_bytes(samples));
         let next = w.wrapping_add(1);
         self.write_seq = next;
         self.map
@@ -1846,7 +1832,7 @@ mod tests {
 
     /// The byte API carries a WIDE slot end to end: an S32 / 6ch payload
     /// published by the production writer and consumed by the production reader,
-    /// byte-for-byte. The typed wrappers cannot express this geometry at all, so
+    /// byte-for-byte. The typed read cannot express this geometry at all, so
     /// this is the only path that proves the widened accept-set is usable rather
     /// than merely accepted.
     #[test]
@@ -1871,41 +1857,24 @@ mod tests {
         cleanup(&path);
     }
 
-    /// The i16-typed wrappers are byte-identical to the byte path: samples
-    /// published through `RingWriter::publish` land in the slot as exactly the
-    /// bytes those samples occupy, and read back through
-    /// `try_consume_slot_bytes` unchanged. This is what lets the fan-in and
-    /// outputd call sites keep their typed signatures while the core goes
-    /// byte-oriented.
+    /// The i16-typed read hands back the samples whose little-endian bytes the
+    /// slot holds.
     #[test]
-    fn typed_publish_is_byte_identical_to_the_byte_path() {
-        let path = tmp_ring_path("typed-identity");
+    fn typed_consume_reads_little_endian_samples() {
+        let path = tmp_ring_path("typed-consume");
         let g = proto_geometry();
         let mut writer = RingWriter::create_or_attach(&path, g).unwrap();
         let mut reader = RingReader::create_or_attach(&path, g).unwrap();
-        let n = g.samples_per_slot();
-        let mut out = vec![0u8; g.slot_bytes().unwrap()];
-        assert_eq!(reader.try_consume_slot_bytes(&mut out), SlotRead::Empty);
+        let mut out = vec![0i16; g.samples_per_slot()];
+        assert_eq!(reader.try_consume_slot(&mut out), SlotRead::Empty);
 
-        let samples: Vec<i16> = (0..n)
+        let samples: Vec<i16> = (0..g.samples_per_slot())
             .map(|i| (i as i16).wrapping_mul(613).wrapping_sub(7))
             .collect();
-        assert_eq!(
-            writer.publish(&samples),
-            PublishOutcome::Published,
-            "typed publish"
-        );
-
-        // `to_le_bytes` is the assertion, not `to_ne_bytes`: the ring stores the
-        // host's in-memory `i16` bytes and every target this ships on (aarch64,
-        // x86) is little-endian, which is what `SAMPLE_FORMAT_S16LE` names. A
-        // big-endian host would fail here rather than emit a mislabelled wire.
-        let expected: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
-        assert_eq!(reader.try_consume_slot_bytes(&mut out), SlotRead::Filled);
-        assert_eq!(
-            out, expected,
-            "the typed wrapper must write the samples' own little-endian bytes"
-        );
+        let wire: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+        assert_eq!(writer.publish_bytes(&wire), PublishOutcome::Published);
+        assert_eq!(reader.try_consume_slot(&mut out), SlotRead::Filled);
+        assert_eq!(out, samples);
         cleanup(&path);
     }
 

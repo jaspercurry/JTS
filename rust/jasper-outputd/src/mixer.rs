@@ -12,8 +12,7 @@
 //! produce.
 
 pub use jasper_tts_protocol::loudness::{
-    apply_gain, apply_gain_i16, gain_db_to_linear, sanitize_tts_gain_db, DEFAULT_TTS_GAIN_DB,
-    MIN_TTS_GAIN_DB,
+    apply_gain, gain_db_to_linear, sanitize_tts_gain_db, DEFAULT_TTS_GAIN_DB, MIN_TTS_GAIN_DB,
 };
 
 use jasper_pcm::ProgramSample;
@@ -153,12 +152,5 @@ mod tests {
     fn tts_gain_sanitize_preserves_safe_range_and_floor() {
         assert_eq!(sanitize_tts_gain_db(-12.5), -12.5);
         assert_eq!(sanitize_tts_gain_db(-100.0), MIN_TTS_GAIN_DB);
-    }
-
-    #[test]
-    fn apply_gain_scales_and_clips() {
-        assert_eq!(apply_gain_i16(10_000, 0.5), 5000);
-        assert_eq!(apply_gain_i16(i16::MAX, 2.0), i16::MAX);
-        assert_eq!(apply_gain_i16(i16::MIN, 2.0), i16::MIN);
     }
 }

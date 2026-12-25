@@ -40,28 +40,6 @@ pub const CHANNELS: u16 = 2;
 /// below; an `S32Le` edge carries these samples through untouched.
 pub type ProgramSample = i32;
 
-/// The exact scale factor between the i16 sample scale and the i32 spine scale:
-/// `2^16`, the same factor [`widen_i16_to_i32`] applies as a shift.
-pub const SPINE_SCALE_F64: f64 = 65_536.0;
-
-/// Narrow one S32_LE sample to S16 by keeping the high word — an arithmetic
-/// right shift by 16, sign-preserving, no rounding, no dither.
-///
-/// This is the EXACT UAC2-gadget capture narrowing the JTS USB path uses. It
-/// lives in this pure crate so jasper-fanin's DIRECT capture shares the same
-/// tested conversion primitive as the resampler math, rather than embedding an
-/// ALSA-local copy. The pinned sign-boundary vector is asserted here and in the
-/// consuming fan-in crate.
-///
-/// Semantics (pinned): `(sample >> 16) as i16` — `>>` on `i32` is arithmetic,
-/// so the sign extends and `i32::MIN` maps to `i16::MIN` (full-scale negative),
-/// `-1` maps to `-1`, `0x7fff_ffff` maps to `0x7fff`. Truncation, not
-/// rounding: `-65_537` (`0xFFFE_FFFF`) maps to `-2`.
-#[inline]
-pub fn s32_high_word_to_s16(sample: i32) -> i16 {
-    (sample >> 16) as i16
-}
-
 /// Widen one S16 sample to S32 by left-justifying it — `i32::from(s) << 16`.
 ///
 /// The OUTPUT side's widening primitive, and the exact conversion ALSA's own
@@ -108,15 +86,10 @@ pub fn widen_i16_to_i32_slice(input: &[i16], output: &mut [i32]) -> bool {
 /// Narrow one S32 sample to S16 by **rounding to nearest** and saturating —
 /// full-scale S32 maps onto full-scale S16.
 ///
-/// **This is the speaker-edge quantizer. [`s32_high_word_to_s16`] is not.** That
-/// sibling truncates by design because it implements UAC2-gadget *capture*
-/// semantics (keep the high word, drop the rest); truncation is a half-LSB DC
-/// step toward −∞ on every sample, and at a speaker edge under 18–21 dB of
-/// digital attenuation that error is the granular decay-tail crackle this
-/// primitive exists to remove. Do NOT reach for `s32_high_word_to_s16` on any
-/// output path; the only callers of it are the USB capture path, and the only
-/// i32→i16 conversions on the output side are this function and its slice
-/// sibling.
+/// This is the S16 speaker-edge quantizer. Never replace it with a truncating
+/// shift: that is a half-LSB DC step toward −∞ on every sample, and at a speaker
+/// edge under 18–21 dB of digital attenuation the error is an audible granular
+/// crackle in a decay tail.
 ///
 /// Semantics (pinned, and the vectors below are the contract):
 ///
@@ -130,11 +103,8 @@ pub fn widen_i16_to_i32_slice(input: &[i16], output: &mut [i32]) -> bool {
 ///   65536, never a half-step, so the round is a no-op and the round trip is
 ///   bit-identical. That identity is what makes an i32 spine byte-transparent
 ///   for S16 content into an S16 edge.
-/// * Halves go toward +∞, which differs from the resampler's `clamp_i16` `f64::round`
-///   (half away from zero) at exactly `−0.5` steps: this returns `0` where
-///   `clamp_i16` returns `−1`. Named rather than hidden — the integer form is
-///   branchless and exact, the divergence is one LSB on inputs a widened S16
-///   period cannot contain, and both behaviours are pinned by tests.
+/// * Halves go toward +∞, so `−0.5` steps land on `0`, where `f64::round` gives
+///   `−1`. The integer form is branchless and exact.
 #[inline]
 pub fn narrow_i32_to_i16_round(sample: i32) -> i16 {
     let rounded = ((sample as i64) + 32_768) >> 16;
@@ -182,8 +152,6 @@ const I24_MAX: i64 = 8_388_607;
 /// bits the audible stakes are far lower than at 16 (the quantization floor sits
 /// below any DAC's own analog noise), but truncation is a half-LSB DC step toward
 /// −∞ on every sample whatever the width, and there is no reason to pay it.
-/// [`s32_high_word_to_s16`] remains UAC2 *capture* semantics and belongs on no
-/// output path at any width.
 ///
 /// **The return is the 24-bit value SIGN-EXTENDED into an i32 — not a
 /// left-justified one.** So the result always lies in `I24_MIN..=I24_MAX` and its
@@ -246,20 +214,6 @@ pub fn narrow_i32_to_i24_le_slice(input: &[i32], output: &mut [u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The pinned S32→S16 sign-boundary vector. This is the SINGLE
-    /// definition of the UAC2 narrowing math; jasper-fanin's direct capture
-    /// consumes [`s32_high_word_to_s16`] and re-asserts this exact vector in its
-    /// own suite.
-    #[test]
-    fn s32_high_word_truncation_preserves_sign_boundaries() {
-        assert_eq!(s32_high_word_to_s16(0), 0);
-        assert_eq!(s32_high_word_to_s16(0x7fff_ffff), 0x7fff);
-        assert_eq!(s32_high_word_to_s16(i32::MIN), i16::MIN);
-        assert_eq!(s32_high_word_to_s16(-1), -1);
-        assert_eq!(s32_high_word_to_s16(-65_536), -1);
-        assert_eq!(s32_high_word_to_s16(-65_537), -2);
-    }
 
     // ---- The output spine's width conversions ----------------------------
     // The primitive-level half of the wide-path transparency argument; the
@@ -339,26 +293,9 @@ mod tests {
         assert_eq!(narrow_i32_to_i16_round(98_303), 1); // 1.49999 steps
         assert_eq!(narrow_i32_to_i16_round(98_304), 2); // exactly 1.5 steps
 
-        // Halves go toward +inf, so `-0.5` steps land on 0, NOT on -1. This is
-        // where the integer form diverges from the resampler's `clamp_i16`,
-        // which rounds with f64::round.
+        // Halves go toward +inf, so `-0.5` steps land on 0, NOT on -1.
         assert_eq!(narrow_i32_to_i16_round(-32_768), 0);
         assert_eq!(narrow_i32_to_i16_round(-32_769), -1);
-    }
-
-    #[test]
-    fn narrowing_is_not_the_truncating_uac2_capture_conversion() {
-        // On a sample half an LSB below zero the capture conversion steps DOWN
-        // and this one rounds to silence; that per-sample downward bias,
-        // applied to a decay tail, is the audible defect the wide path removes.
-        // If these two ever agree on this vector, one of them has been changed
-        // into the other.
-        assert_eq!(s32_high_word_to_s16(-65_537), -2);
-        assert_eq!(narrow_i32_to_i16_round(-65_537), -1);
-        assert_eq!(s32_high_word_to_s16(-1), -1);
-        assert_eq!(narrow_i32_to_i16_round(-1), 0);
-        assert_eq!(s32_high_word_to_s16(32_768), 0);
-        assert_eq!(narrow_i32_to_i16_round(32_768), 1);
     }
 
     #[test]
@@ -443,10 +380,8 @@ mod tests {
         assert_eq!(narrow_i32_to_i24_round(128), 1);
         assert_eq!(narrow_i32_to_i24_round(383), 1); // 1.49609 steps
         assert_eq!(narrow_i32_to_i24_round(384), 2); // exactly 1.5 steps
-                                                     //
-                                                     // Halves go toward +inf, so `-0.5` steps land on 0, NOT on -1 — the
-                                                     // same documented divergence from `clamp_i16`'s f64::round the i16
-                                                     // sibling carries.
+
+        // Halves go toward +inf, so `-0.5` steps land on 0, NOT on -1.
         assert_eq!(narrow_i32_to_i24_round(-128), 0);
         assert_eq!(narrow_i32_to_i24_round(-129), -1);
     }

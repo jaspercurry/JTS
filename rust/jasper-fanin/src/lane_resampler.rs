@@ -2,27 +2,19 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! Per-input adaptive resampler for the clock-crossing (USB) fan-in lane.
+//! Adaptive resampler for the fan-in lane that reads the USB gadget.
 //!
 //! ## What problem this solves
 //!
-//! The fan-in work loop is paced by the blocking OUTPUT write — the local DAC
-//! clock. Every renderer lane whose producer is clocked off the *same* DAC
-//! (AirPlay / Spotify / Bluetooth / TTS) keeps its capture ring at ~one period
-//! forever and needs no rate work. The **USB lane is the exception**: its
-//! producer is the host (Mac) clock, free-running relative to our DAC-paced
-//! drain, so a small residual rate gap accumulates in its snd-aloop ring.
-//! [`crate::mixer`]'s bounded catch-up drain absorbs that gap by discarding
-//! audio whenever the lane backs up past a high-water
-//! (`CATCHUP_HIGH_WATER_PERIODS`) sized never to false-fire on a healthy
-//! AirPlay burst — which lets the USB ring sit anywhere from 1 to ~14 periods,
-//! a **5–75 ms latency sawtooth**.
+//! The fan-in work loop runs at the local DAC's clock. A renderer writes its
+//! snd-aloop lane at the speed fan-in drains it, so that lane needs no rate work.
+//! The USB gadget is filled at the host's clock instead, so a small rate gap
+//! accumulates in its buffer.
 //!
-//! This module is the drop-FREE alternative: a per-lane windowed-sinc
-//! resampler, DLL-steered to the DAC clock, that reconciles the host rate to
-//! the DAC rate at the lane's input edge, so the lane sits at a small fixed
-//! fill and the catch-up never fires. Reconciling here is also what lets
-//! CamillaDSP stay DAC-paced without `rate_adjust` on the clockless USB input.
+//! This module is a windowed-sinc resampler, DLL-steered to the DAC clock, that
+//! reconciles the host rate to the DAC rate at the lane's input edge without
+//! dropping a frame, so the lane sits at a small fixed fill. Reconciling here is
+//! also what lets CamillaDSP stay DAC-paced without `rate_adjust`.
 //!
 //! The buffer it disciplines is per-INPUT, upstream of the sum — one resampler
 //! per host-clocked lane, not one for the whole mix. The DLL control law lives
@@ -57,11 +49,15 @@
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
 
+use log::info;
+
 use jasper_resampler::{clamp_i32, AudioRing, RateController, SincTable, RADIUS_FRAMES};
 
 pub use decay::{
     CushionDecay, DecayFrozenReason, DecayParams, DecaySignals, LatencyMode, BUFFER_ADJUST_PPM,
 };
+
+const CHANNELS: usize = jasper_pcm::CHANNELS as usize;
 
 /// The lane's gauges. The mixer thread writes them; STATUS and the host-clock
 /// thread read the same atomics.
@@ -232,8 +228,8 @@ impl LaneResampler {
         ring_frames: usize,
         decay_params: DecayParams,
     ) -> Result<Self, String> {
-        if channels == 0 {
-            return Err("lane resampler channels must be > 0".to_string());
+        if channels != CHANNELS {
+            return Err(format!("lane resampler channels must be {CHANNELS}"));
         }
         let period_frames = period_frames as usize;
         if period_frames == 0 {
@@ -263,18 +259,7 @@ impl LaneResampler {
             period_frames,
             ring,
             sinc_table: SincTable::new(),
-            // max_resync disabled (`Some(0.0)`): the fill legitimately moves by
-            // more than one render period during USB burst acquisition, and
-            // that is an excursion to slew through, not a discontinuity — hard
-            // discontinuities arrive here as PCM xruns / explicit resets. With
-            // the shared default enabled, a deeper held cushion repeatedly
-            // resets the DLL at unity and the ring drifts away from target.
-            controller: RateController::with_max_resync(
-                max_adjust_ppm,
-                period_frames as u32,
-                sample_rate,
-                Some(0.0),
-            ),
+            controller: RateController::new(max_adjust_ppm, period_frames as u32, sample_rate),
             reopen_checkpoint: None,
             reopening: false,
             target_fill_frames,
@@ -333,8 +318,7 @@ impl LaneResampler {
     /// decision — `period_frames` when locked and rendering, `0` when silent.
     ///
     /// The state machine lives in [`Self::plan_period`]; this is its emit tail.
-    /// The interpolator's accumulator is rounded at the i32 rails
-    /// ([`clamp_i32`]): there is no `>> 16` anywhere on this route, so a hi-res
+    /// The interpolator rounds its accumulator at the i32 rails: there is no `>> 16` anywhere on this route, so a hi-res
     /// source's low bits reach the mixer's sum intact.
     pub fn render_period(&mut self, out: &mut [i32]) -> usize {
         // PANIC-AUDITED: out is the caller's own period buffer, sized period_frames x channels
@@ -345,16 +329,14 @@ impl LaneResampler {
             }
             RenderPlan::Emit { ratio } => ratio,
         };
-        for frame in 0..self.period_frames {
+        for frame in out.chunks_exact_mut(self.channels) {
             let ramp_gain = self.frame_ramp_gain();
-            for channel in 0..self.channels {
-                let sample = clamp_i32(self.sinc_table.interpolate(
-                    &self.ring,
-                    self.next_input_frame,
-                    channel,
-                ));
-                out[frame * self.channels + channel] = if ramp_gain < 1.0 {
-                    clamp_i32(sample as f64 * ramp_gain)
+            let rendered: [i32; CHANNELS] = self
+                .sinc_table
+                .interpolate_frame(&self.ring, self.next_input_frame);
+            for (out, sample) in frame.iter_mut().zip(rendered) {
+                *out = if ramp_gain < 1.0 {
+                    clamp_i32(f64::from(sample) * ramp_gain)
                 } else {
                     sample
                 };
@@ -699,10 +681,10 @@ impl LaneResampler {
         self.publish_decay_gauges();
     }
 
-    /// Advance the cushion decay one period; returns the refill edge to log.
-    pub fn tick_decay(&mut self, dll_l0_locked: bool) -> Option<RefillEdge> {
+    /// Advance the cushion decay one period, logging a refill edge.
+    pub fn tick_decay(&mut self, dll_l0_locked: bool) {
         if self.reopening {
-            return None;
+            return;
         }
         let was_refilling = self.decay.refilling();
         self.decay.tick(DecaySignals {
@@ -716,26 +698,27 @@ impl LaneResampler {
                 ),
         });
         self.publish_decay_gauges();
-        self.note_refill_edge(was_refilling)
+        self.note_refill_edge(was_refilling);
     }
 
-    fn note_refill_edge(&mut self, was_refilling: bool) -> Option<RefillEdge> {
+    fn note_refill_edge(&mut self, was_refilling: bool) {
         match (was_refilling, self.decay.refilling()) {
             (false, true) => {
                 self.refill_window_periods = 0;
-                Some(RefillEdge::Enter {
-                    deficit_frames: (self.ceiling_fill_frames() as u64)
+                info!(
+                    "event=fanin.decay_refill state=enter reason=not_l0 deficit_frames={}",
+                    (self.ceiling_fill_frames() as u64)
                         .saturating_sub(self.obs.fill_frames.load(Ordering::Relaxed)),
-                })
+                );
             }
-            (true, false) => Some(RefillEdge::Leave {
-                periods: self.refill_window_periods,
-            }),
+            (true, false) => info!(
+                "event=fanin.decay_refill state=leave periods={}",
+                self.refill_window_periods
+            ),
             (true, true) => {
                 self.refill_window_periods = self.refill_window_periods.saturating_add(1);
-                None
             }
-            (false, false) => None,
+            (false, false) => {}
         }
     }
 
@@ -761,13 +744,6 @@ impl LaneResampler {
     }
 }
 
-/// A cushion-refill window edge, logged by `fanin-ring-log`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RefillEdge {
-    Enter { deficit_frames: u64 },
-    Leave { periods: u64 },
-}
-
 #[path = "decay.rs"]
 mod decay;
 
@@ -775,7 +751,6 @@ mod decay;
 mod tests {
     use super::*;
     use crate::usb_clock::servo::{Action, HostClock, HostClockConfig, Ladder, Obs, ProbeResult};
-    use jasper_resampler::clamp_i16;
 
     const RATE: u32 = 48_000;
     const PERIOD: u32 = 256;
@@ -819,18 +794,15 @@ mod tests {
         let mut out = Vec::with_capacity(frames * 2);
         for n in 0..frames {
             let t = (phase + n) as f64;
-            out.push(jasper_pcm::widen_i16_to_i32(clamp_i16(
-                8000.0 * (t * 0.013).sin(),
-            )));
-            out.push(jasper_pcm::widen_i16_to_i32(clamp_i16(
-                7000.0 * (t * 0.019).cos(),
-            )));
+            for sample in [8000.0 * (t * 0.013).sin(), 7000.0 * (t * 0.019).cos()] {
+                out.push(jasper_pcm::widen_i16_to_i32(sample.round() as i16));
+            }
         }
         out
     }
 
     /// One i16 LSB at spine scale, for thresholds stated in i16 steps.
-    const I16_STEP: i32 = jasper_pcm::SPINE_SCALE_F64 as i32;
+    const I16_STEP: i32 = 1 << 16;
 
     #[test]
     fn rejects_undersized_ring_and_zero_dims() {
@@ -1645,8 +1617,6 @@ mod tests {
                     steady: r.locked && !gauges.decay_refilling.load(Ordering::Relaxed),
                     fill_frames: gauges.fill_frames.load(Ordering::Relaxed) as f64 + 2560.0
                         - gauges.held_target_frames.load(Ordering::Relaxed) as f64,
-                    capture_frames: gauges.input_frames.load(Ordering::Relaxed),
-                    playback_frames: gauges.output_frames.load(Ordering::Relaxed),
                     correction_ppm: (gauges.ratio_milli_ppm.load(Ordering::Relaxed) as i64) as f64
                         / 1000.0,
                 };

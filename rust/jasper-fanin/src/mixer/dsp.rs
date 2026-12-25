@@ -30,9 +30,8 @@ pub(super) fn mix_into(sum: &mut [i64], input: &[i32]) {
 /// can see the value that is actually leaving.
 ///
 /// **The mantissa.** `f32` carries 24 bits, so `sum as f32` at spine scale
-/// discards the bottom bits before the multiply happens — the same reason
-/// `apply_gain` exists beside `apply_gain_i16`. This computes in `f64`, whose
-/// 53-bit mantissa represents every `i32` (and every reachable sum) exactly.
+/// discards the bottom bits before the multiply happens. This computes in `f64`,
+/// whose 53-bit mantissa represents every `i32` (and every reachable sum) exactly.
 ///
 /// Rust's float→int cast saturates, so no `i64` clamp is needed; a product that
 /// overflowed would land on the rails rather than wrap.

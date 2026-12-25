@@ -546,7 +546,6 @@ def test_audio_runtime_plan_doctor_reports_policy_and_emitted_apart(
 def test_audio_runtime_plan_doctor_passes_a_ring_armed_bonded_box(monkeypatch):
     """A bonded box on the one transport is not an unsupported route."""
     plan = route_plan.build_audio_runtime_plan(
-        outputd_env={"JASPER_OUTPUTD_CONTENT_BRIDGE": "shm_ring"},
         route_mode="active_leader",
     )
     monkeypatch.setattr(
@@ -559,21 +558,14 @@ def test_audio_runtime_plan_doctor_passes_a_ring_armed_bonded_box(monkeypatch):
     assert plan.errors == ()
 
 
-def test_audio_runtime_plan_doctor_fails_usb_route_with_legacy_lab_transport(
-    monkeypatch,
-):
-    # A stale non-direct outputd bridge literal (the REMOVED rate_match, or a
-    # typo) is a partial flip: outputd fail-safes it to `direct`, but the route
-    # policy compares the raw value, so certification stays red. (transport_pipe was
-    # removed 2026-07-11); a non-direct bridge without a matching shm_ring pair is
-    # not the one transport, so the USB low-latency route refuses it.
+def test_audio_runtime_plan_doctor_fails_the_usb_route_on_a_bonded_member(monkeypatch):
     plan = route_plan.build_audio_runtime_plan(
         base_env={
             audio_settings.AUDIO_ROUTE_PROFILE_KEY: (
                 audio_settings.ROUTE_USB_LOW_LATENCY_48K
             )
         },
-        outputd_env={"JASPER_OUTPUTD_CONTENT_BRIDGE": "rate_match"},
+        grouping_outputd_env={"JASPER_OUTPUTD_DAC_CONTENT_LANE": "1"},
         route_mode="solo",
     )
     monkeypatch.setattr(

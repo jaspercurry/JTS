@@ -14,7 +14,7 @@ use alsa::Direction;
 use anyhow::{Context, Result};
 use jasper_pcm::hw::{is_xrun_errno, prepare_hw_params, BufferSize, HwRequest};
 
-use crate::config::Config;
+use crate::config::{Config, CONTENT_FORMAT};
 use crate::types::{narrow_period, narrow_period_i24_le, SampleFormat};
 use jasper_pcm::{ProgramSample, CHANNELS};
 
@@ -185,7 +185,7 @@ impl AlsaBackend {
         // keys; keep them stable.
         log::info!(
             "event=outputd.alsa.opened content_source=shm_ring content_format={} dac_pcm={} channels={} dac_channels={} sample_rate={} content_period_frames={} content_buffer_frames={} dac_period_frames={} dac_buffer_frames={} format={}",
-            config.content_format.as_str(),
+            CONTENT_FORMAT.as_str(),
             config.dac_pcm,
             config.content_channels,
             dac_negotiated.channels,
@@ -377,12 +377,8 @@ struct PcmConfig<'a> {
     period_frames: u32,
     channels: u16,
     negotiate_channels: bool,
-    /// The format to REQUEST from ALSA for this PCM. Every role that varies it
-    /// reads one of TWO independent declarations: the final-edge roles
-    /// ([`is_final_edge_role`] — `dac`) take the
-    /// registry-declared edge (`Config::declared_dac_format`), and the `content`
-    /// / `active_content` lanes take `Config::content_format`. Both default to
-    /// `S16Le`. The one remaining role, `chip_ref`, passes `S16Le` explicitly by
+    /// The format to REQUEST from ALSA for this PCM: the registry-declared edge
+    /// (`Config::declared_dac_format`) for `dac`, and `S16Le` for `chip_ref` by
     /// contract (16 kHz/2ch/S16, `validate_chip_ref_geometry` exact).
     format: SampleFormat,
     buffer_frames: u32,

@@ -38,7 +38,7 @@ later records' Status lines too.
 | [0494](0494-a-package-init-file-holds-a-docstring-and-nothing-else.md) | A package init file holds a docstring and nothing else: no import, re-export, `__all__`, registry or function; a caller imports a name from its defining module; a registry is a `registry.py` module; exceptions by name: `cli/doctor/`, `turntable/vendor/` and the tuning engine | accepted; amends 0489 |
 | [0495](0495-the-leaf-grouping-facts-are-their-own-package.md) | The leaf grouping facts are their own package: the grouping config, the snapcast FIFO path, the member config and the effective role are `jasper/grouping/` (`config`, `snapfifo`, `member_config`, `effective_role`), ranked one line below `local_sources`; `jasper/multiroom/` keeps the feature | accepted; extends 0489 |
 | [0496](0496-the-cue-package-lives-inside-the-voice-package.md) | The cue package lives inside the voice package: `jasper/cues/` moves whole to `jasper/voice/cues/` (init holds a docstring only); the `cues`–`voice` package pair is gone; the `jasper-cues` command keeps its name; non-negotiable 6 names `jasper/voice/cues/registry.py` | accepted; extends 0489 |
-| [0500](0500-the-owner-rulings-of-2026-12-20.md) | The owner's rulings of 2026-12-20: two-dongle (dual Apple DAC) output is deleted, and the park class `passive_stereo_composite` with it; a one-time install step goes when each upgraded speaker has run it (the retire list stays until the household speaker's next install; the key moves are not one-time steps); the lab probe tools are deleted; the registry default is the only wake fallback and `alexa` leaves the registry; the installer is the one ledger of downloads; the old voice clips are deleted from the speakers; the git history is not rewritten | accepted |
+| [0500](0500-the-owner-rulings-of-2026-12-20.md) | The owner's rulings of 2026-12-20: two-dongle (dual Apple DAC) output is deleted, and the park class `passive_stereo_composite` with it; a one-time install step goes when each upgraded speaker has run it (the retire list stays until the household speaker's next install; the key moves are not one-time steps); the lab probe tools are deleted; the registry default is the only wake fallback and `alexa` leaves the registry; the installer is the one ledger of downloads; the old voice clips are deleted from the speakers; the git history is not rewritten | accepted; its `JASPER_OUTPUTD_SINK` line superseded by 0518 |
 | [0508](0508-the-owner-rulings-of-2026-12-25.md) | The owner's rulings of 2026-12-25: the active lane arms only on the DAC the layout was saved for; the audio-validation ladder, five laptop scripts and the Medium/Best conversion switch are deleted | accepted |
 
 ### Deploy, install & system
@@ -78,10 +78,10 @@ later records' Status lines too.
 | [0125](0125-leader-tts-and-the-follower-cue-inject-pre-crossover.md) | Leader TTS and the follower fail-closed cue inject pre-crossover | accepted |
 | [0169](0169-the-outputd-ordering-guard-compares-recorded-instants-not-computed-ages.md) | the outputd ordering guard compares recorded instants, not computed ages | accepted |
 | [0175](0175-a-failed-camilla-recovery-parks-the-core-graph-once.md) | a failed Camilla recovery parks the core graph once | amended by 0264; its park superseded by 0487 |
-| [0178](0178-every-shape-the-ring-cannot-serve-parks-under-its-own-name.md) | Every shape the ring cannot serve parks under its own name | amended by 0187; the `passive_stereo_composite` class superseded by 0500 |
+| [0178](0178-every-shape-the-ring-cannot-serve-parks-under-its-own-name.md) | Every shape the ring cannot serve parks under its own name | amended by 0187; the `passive_stereo_composite` class superseded by 0500, the bonded-lane row by 0518 |
 | [0184](0184-a-resolvable-width-with-no-armed-endpoint-signals-rather-than-parks.md) | A resolvable width with no armed endpoint signals, it does not park | accepted; its staged-anchor arm is gone (0504) |
 | [0189](0189-an-armed-endpoint-under-no-active-modes-discloses-on-non-composite-sinks.md) | An armed endpoint under no active modes discloses, on non-composite sinks | accepted; its composite exclusion superseded by 0500 |
-| [0220](0220-the-dac-content-marker-is-served-and-its-contradiction-parks.md) | The dac-content marker is served, and its contradiction parks | amended by 0262 |
+| [0220](0220-the-dac-content-marker-is-served-and-its-contradiction-parks.md) | The dac-content marker is served, and its contradiction parks | amended by 0262; the contradiction's park class superseded by 0518 |
 | [0236](0236-independent-subwoofers-are-deleted-a-dac-channel-sub-stays.md) | Independent subwoofers are deleted; a subwoofer on a DAC channel stays the active-speaker crossover's concern | accepted |
 | [0261](0261-the-grouping-and-dac-content-rings-are-128-frame-16-slot-s16-and-governed.md) | The grouping and dac-content rings are 128-frame, 16-slot, S16, and governed | partly superseded by 0490 |
 | [0490](0490-outputds-period-is-the-ring-slot.md) | outputd's period is the ring slot, not a setting: no period env key, default or per-DAC period floor; the DAC buffer stays a setting with a rule of at least two ring slots; Python reads the slot from one owner; the `outputd.env` writer drops the retired key | accepted; supersedes part of 0261 |
@@ -93,6 +93,7 @@ later records' Status lines too.
 | [0409](0409-outputds-stop-hook-only-records-the-park.md) | outputd's stop hook only records the park: on exit 78 it writes the park record and runs or starts no reconcile pass (its inline pass could never write `/etc` inside outputd's sandbox) | accepted |
 | [0497](0497-the-ring-protocol-keeps-its-two-implementations-until-it-next-changes.md) | The ring protocol keeps its two implementations until it next changes: the C core in the ALSA plugin and the `jasper-ring` crate both stay; the one-implementation step (the plugin links the Rust crate through a C ABI) is parked, not rejected, and is taken up when a protocol change must be made in both copies; the spike branch stays as the reference | accepted |
 | [0504](0504-the-parked-graph-is-the-only-silent-boot-graph.md) | The parked graph is the only silent boot graph: an active speaker boots its applied tune or parks; the staged startup anchor, its record and its readers are deleted, and a commissioning graph is not a legal boot graph | accepted |
+| [0518](0518-one-legal-content-format-is-a-constant.md) | One legal content format is a constant: outputd reads no sink, content-bridge or content-format key, the central ring is always `S32_LE`, and the park class `dac_content_marker_beside_bridge` is deleted | accepted |
 
 ### Volume & hearing
 
@@ -118,7 +119,7 @@ later records' Status lines too.
 |---|---|---|
 | [0107](0107-usb-gadget-audio-has-one-capture-pipeline.md) | USB gadget audio has one capture pipeline, and no hidden fallback | amended by 0281 |
 | [0108](0108-a-latency-claim-is-earned-by-a-measured-artifact.md) | A low-latency route claim is earned by a measured artifact, never by configuration | amended by 0185 |
-| [0109](0109-the-combo-host-clock-servo-observes-resampler-correction.md) | The combo host-clock servo observes resampler correction, not gadget fill | amended by 0250, 0314 |
+| [0109](0109-the-combo-host-clock-servo-observes-resampler-correction.md) | The combo host-clock servo observes resampler correction, not gadget fill | amended by 0250, 0314, 0516 |
 | [0118](0118-the-airplay-latency-offset-is-derived-never-hand-set.md) | The AirPlay backend latency offset is derived from the live chain, never hand-set | accepted |
 | [0119](0119-dlna-is-the-phone-casting-surface.md) | DLNA/UPnP is the phone-casting surface; Google Cast is closed | accepted |
 | [0147](0147-one-source-coordinator-with-three-appliers-no-lifecycle-daemon.md) | The local-source lifecycle is one coordinator with three appliers — no resident daemon, no plugin API | accepted |
@@ -131,7 +132,9 @@ later records' Status lines too.
 | [0221](0221-source-start-gates-are-marker-files-published-by-the-coordinator.md) | Source start gates are marker files published by the coordinator | accepted |
 | [0250](0250-the-host-clock-dll-block-is-deleted-not-ticked.md) | The host-clock `dll` block is deleted, not ticked | accepted |
 | [0314](0314-the-host-clock-has-one-correction-observable.md) | The host clock has one correction observable | accepted |
-| [0254](0254-runtime-buffers-are-bounded-and-drop-and-count.md) | Runtime buffers are bounded and drop-and-count | amended by 0266 |
+| [0516](0516-the-usb-clock-servo-has-one-clamped-accumulator.md) | The USB clock servo has one clamped accumulator: the commanded bias is the integrator, held to ±1000 ppm on each step, and the ladder state `l1_warn` is deleted | accepted |
+| [0254](0254-runtime-buffers-are-bounded-and-drop-and-count.md) | Runtime buffers are bounded and drop-and-count | amended by 0266, 0517 |
+| [0517](0517-audio-threads-log-to-a-non-blocking-stderr.md) | Audio threads log to a non-blocking stderr: a line that would wait for journald is lost and counted, an error line waits, and fan-in's log thread and typed events are deleted | accepted |
 | [0266](0266-fan-in-publishes-only-evidence-that-has-a-reader.md) | Fan-in publishes only evidence that has a reader | accepted |
 | [0275](0275-usb-buffer-motion-is-separate-from-clock-correction.md) | USB buffer motion is separate from clock correction | amended by 0276 |
 | [0276](0276-usb-buffer-acquisition-overlaps-the-timing-check.md) | USB buffer acquisition overlaps the timing check | accepted |

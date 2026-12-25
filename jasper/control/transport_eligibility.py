@@ -28,20 +28,11 @@ if TYPE_CHECKING:
 #: shape is and why it is a class of its own.
 PARK_MONO_FULL_RANGE = "mono_full_range"
 PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED = "roleful_active_endpoint_unconverged"
-PARK_DAC_CONTENT_MARKER_BESIDE_BRIDGE = "dac_content_marker_beside_bridge"
 
 #: The tracked rebuild issue each shape waits on, in the tree's ``#NNNN``
 #: spelling. ``roleful_active_endpoint_unconverged`` has none on purpose: it
 #: needs no rebuild, only the ladder below.
 ISSUE_MONO_ON_RING = "#3117"
-ISSUE_GROUPED_ON_RING = "#3118"
-
-#: The recorded remedy for a marker/bridge contradiction: the outputd.env
-#: writer removes the bridge line on its next pass, so the operator runs one
-#: command.
-BRIDGE_BESIDE_MARKER_REMEDY = (
-    "sudo systemctl start jasper-audio-hardware-reconcile.service"
-)
 
 #: The operator remedy for an unconverged ACTIVE endpoint.
 #:
@@ -210,7 +201,6 @@ def _assess(
         ring_channels_for_topology,
     )
     from jasper.fanin.coupling import (  # lazy: test patch boundary (tests/test_ring_active_endpoint.py)
-        dac_content_marker_contradicted,
         ring_active_endpoint_armed,
     )
 
@@ -270,26 +260,6 @@ def _assess(
                     f"this active-crossover box resolves a {active_ring}-channel "
                     "ACTIVE ring, but its endpoint marker has not converged onto "
                     "it, so nothing carries the post-crossover program"
-                ),
-            )
-        )
-
-    # OUTPUTD'S OWN REFUSAL, MIRRORED. The marker beside a DECLARED bridge is
-    # the pair `Config::from_env` bails EX_CONFIG on, which the unit's
-    # `RestartPreventExitStatus=78` turns into a parked daemon — silent, while
-    # every writer reports the bond formed. Reachable only while outputd.env
-    # still carries the retired bridge line, which the hardware reconcile
-    # removes (ADR-0220).
-    if dac_content_marker_contradicted(env):
-        parks.append(
-            TransportPark(
-                park_class=PARK_DAC_CONTENT_MARKER_BESIDE_BRIDGE,
-                issue=ISSUE_GROUPED_ON_RING,
-                remedy=BRIDGE_BESIDE_MARKER_REMEDY,
-                detail=(
-                    "this bonded member carries both the dac-content lane marker "
-                    "and a declared content bridge; outputd refuses that pair at "
-                    "startup, so the speaker is silent with every unit green"
                 ),
             )
         )

@@ -38,7 +38,7 @@ from .audio_health_fixtures import (
 #
 # The jts5 shape: CamillaDSP plays an active graph into an snd-aloop lane that
 # nothing drains while outputd captures the passive lane, so the speaker emits
-# digital silence with every daemon "healthy". ``transport_coherence_report``
+# digital silence with every daemon "healthy". ``transport_coherence_errors``
 # already detected it for doctor; these pin that /state stops calling it ready.
 
 def test_transport_coherence_error_is_not_disguised_as_audio_is_ready() -> None:

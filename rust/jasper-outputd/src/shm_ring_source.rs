@@ -15,9 +15,6 @@
 //! reader: there is no FIFO and no stale-drop heuristic — the ring is a bounded
 //! n-slot queue by construction, so the only "drop" is the attach-time resync
 //! `jasper_ring` already performs.
-//!
-//! Declared via `JASPER_OUTPUTD_CONTENT_BRIDGE`; undeclared resolves to the
-//! ring, which is what the shipped unit leaves it at.
 
 use std::io;
 
@@ -35,20 +32,6 @@ const LINK_CHECK_INTERVAL_FRAMES: u32 = jasper_pcm::SAMPLE_RATE;
 fn link_check_periods(period_frames: u32) -> u32 {
     LINK_CHECK_INTERVAL_FRAMES.div_ceil(period_frames.max(1))
 }
-
-/// The wire an `S24_3Le` declaration would ask for and the ring cannot carry.
-///
-/// Refused park-class, at the same exit code every other declaration fault
-/// takes: `JASPER_OUTPUTD_CONTENT_FORMAT`
-/// parses all three widths of the crate's one format vocabulary, `S24_3LE`
-/// among them, but neither the ring layout (`jasper_ring::Geometry` defines two
-/// sample-format ids, S16LE and S32LE) nor this reader has a packed-24 path. A
-/// hand-set value is the only way to reach this: the coupling reconciler
-/// answers only `S16_LE` or `S32_LE` on this key.
-const PACKED_RING_WIRE_UNSUPPORTED: &str =
-    "outputd content bridge declares S24_3LE, which the SHM ring has no wire \
-     format for; the ring must be S16_LE or S32_LE (S24_3LE is an output-edge \
-     width only)";
 
 /// The ring carries its samples LITTLE-endian by name (`S16LE` / `S32LE`), and
 /// [`ShmRingSource::read_period`]'s wide path consumes a slot straight into the
@@ -86,7 +69,7 @@ fn ring_wire(format: SampleFormat) -> io::Result<(u32, WireKind)> {
         SampleFormat::S32Le => Ok((SAMPLE_FORMAT_S32LE, WireKind::S32)),
         SampleFormat::S24_3Le => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            PACKED_RING_WIRE_UNSUPPORTED,
+            "the SHM ring has no S24_3LE wire",
         )),
     }
 }
@@ -146,9 +129,7 @@ impl ShmRingSource {
     /// accept-set is S16LE or S32LE, 2..=`jasper_ring::MAX_RING_CHANNELS`
     /// channels and 48 kHz (`jasper_ring::Geometry::validate_self`), and what
     /// THIS constructor pins out of that set is the rate — 48 kHz, the only
-    /// rate the JTS graph runs at. Format and channels come from the caller,
-    /// which sources both from the same `JASPER_OUTPUTD_CONTENT_*` declaration
-    /// the reconciler renders the ring's other three ends from.
+    /// rate the JTS graph runs at. Format and channels come from the caller.
     ///
     /// A geometry / version / size mismatch against an existing ring is a hard
     /// error — the caller maps it to a config-class startup failure (exit 78)
@@ -559,23 +540,6 @@ mod tests {
             assert_eq!(err.kind(), io::ErrorKind::InvalidData, "ring={ring_format}");
             cleanup(&path);
         }
-    }
-
-    /// A packed-24 declaration is refused BEFORE the filesystem is touched.
-    #[test]
-    fn a_packed_24_declaration_is_refused_without_creating_a_ring() {
-        let path = tmp_path();
-        let err = match ShmRingSource::new(&path, 128, 2, SampleFormat::S24_3Le, 2) {
-            Ok(_) => panic!("S24_3LE must not resolve to a ring wire"),
-            Err(e) => e,
-        };
-        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
-        assert!(err.to_string().contains("S24_3LE"), "{err}");
-        assert!(
-            !std::path::Path::new(&path).exists(),
-            "a refused declaration must not have created {path}"
-        );
-        cleanup(&path);
     }
 
     /// GOLDEN, narrow wire: a known slot -> known program samples.

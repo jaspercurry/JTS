@@ -314,24 +314,20 @@ def _outputd_transport_health(
     Whether that env is the RIGHT one for this box is
     :func:`check_content_transport_coherence`'s.
     """
-    from jasper.fanin.coupling import OUTPUTD_CONTENT_BRIDGE_ENV_VAR
+    from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV
     from jasper.route.observe import output_endpoint_evidence_from_statefiles
     from jasper.platform.paths import crossover_statefile
 
     from .audio_runtime_camilla import evidence_statefile
     from jasper.route.transport_coherence import (
-        transport_coherence_report,
+        transport_coherence_errors,
         transport_topology_for_coupling,
     )
 
-    bridge = (
-        str(outputd_env.get(OUTPUTD_CONTENT_BRIDGE_ENV_VAR) or "").strip()
-        or "(unset, = the ring)"
-    )
     # NO COUPLING HANDED IN: the planner reads outputd's own env, which is the
     # half this check is about. Its resolved SHAPE is the content hop's class —
-    # the ALSA lane, the central ring, or a bonded member's return ring — and
-    # everything below branches on that rather than on a second marker read.
+    # the central ring, or a bonded member's return ring — and everything below
+    # branches on that rather than on a second marker read.
     topology = transport_topology_for_coupling(
         outputd_env=outputd_env, read_saved_topology=evidence.saved_topology_for_wire
     )
@@ -342,8 +338,9 @@ def _outputd_transport_health(
             "jasper-outputd",
             "fail",
             f"content.source={actual_content_source!r}; expected "
-            f"{expected_content_source!r} for {OUTPUTD_CONTENT_BRIDGE_ENV_VAR}="
-            f"{bridge!r} in outputd's own env — the running daemon is on an older "
+            f"{expected_content_source!r} for {DAC_CONTENT_LANE_ENV}="
+            f"{outputd_env.get(DAC_CONTENT_LANE_ENV, '')!r} in outputd's own env — "
+            "the running daemon is on an older "
             "env than the file. Run jasper-fanin-coupling-reconcile --auto to "
             "restart outputd onto it.",
             reason=REASON_OUTPUTD_CONTENT_SOURCE_MISMATCH,
@@ -368,23 +365,19 @@ def _outputd_transport_health(
             "post-DSP transport coherence unknown: " + evidence_detail
         )
     else:
-        transport_report = transport_coherence_report(
+        transport_errors = transport_coherence_errors(
             outputd_env=live_outputd_env,
             camilla_devices=endpoint_evidence.devices,
             read_saved_topology=evidence.saved_topology_for_wire,
             allow_grouping_capture=True,
         )
-        if transport_report.errors:
+        if transport_errors:
             return CheckResult(
                 "jasper-outputd",
                 "fail",
-                "; ".join(transport_report.errors) + _transport_route_remedy(),
+                "; ".join(transport_errors) + _transport_route_remedy(),
                 reason=REASON_OUTPUTD_TRANSPORT_ROUTE_UNPAIRED,
             )
-        # Notes are deliberately not elevated: the graph rung is owned by
-        # :func:`check_content_transport_coherence`, which FAILs on the same
-        # state with a runnable remedy and reads PERSISTED evidence rather than
-        # outputd's live STATUS.
     local_pipe_detail = f"content_source={actual_content_source}" + (
         ", loaded graph=parked" if endpoint_evidence.parked else ""
     )

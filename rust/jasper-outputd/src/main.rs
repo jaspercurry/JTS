@@ -23,10 +23,10 @@ use jasper_outputd::alsa_backend::{
     prime_periods, AlsaBackend, FinalSinkStartupConfigError, IoCounters,
 };
 use jasper_outputd::config::{
-    BackendMode, Config, ASSISTANT_REFERENCE_PATH, DAC_CONTENT_RING_SLOTS,
+    BackendMode, Config, ASSISTANT_REFERENCE_PATH, CONTENT_FORMAT, DAC_CONTENT_RING_SLOTS,
 };
 use jasper_outputd::content_fill::{ContentFill, ContentFillEdge};
-use jasper_outputd::core::{OutputCore, PeriodReport};
+use jasper_outputd::core::OutputCore;
 use jasper_outputd::dac_content::DacContentSource;
 use jasper_outputd::reference::ReferenceSideOutputs;
 use jasper_outputd::shm_ring_source::ShmRingSource;
@@ -90,13 +90,7 @@ fn main() -> Result<()> {
     jasper_daemon::lock_memory(EVENT_PREFIX);
 
     let result = match config.backend {
-        BackendMode::Fake => {
-            let mut core = OutputCore::new_for_daemon(
-                config.period_frames,
-                AssistantLoudnessConfig::default(),
-            );
-            run_fake(&config, &mut core, &state, once, &shutdown)
-        }
+        BackendMode::Fake => run_fake(&config, &state, once, &shutdown),
         BackendMode::Alsa => run_alsa(&config, &state, once, &shutdown),
     };
 
@@ -120,7 +114,7 @@ fn main() -> Result<()> {
 /// The split is the error KIND, because that is what separates "an operator has
 /// to change something" from "the environment can recover on its own":
 ///
-/// * `InvalidInput` / `InvalidData` — the declaration is unusable (`S24_3LE`) or
+/// * `InvalidInput` / `InvalidData` — the declaration is unusable or
 ///   disagrees with the writer's ring on a geometry field. Marked
 ///   [`ConfigClassError`] -> exit 78 -> `RestartPreventExitStatus=78` parks the
 ///   unit, because a restart re-reads the SAME env against the SAME ring.
@@ -176,9 +170,11 @@ fn runtime_error_exit_code(error: &anyhow::Error) -> Option<i32> {
     }
 }
 
+/// The parked runtime `jasper-audio-hardware-reconcile` selects when it
+/// recognizes no output DAC: nothing to play to, but STATUS and the watchdog
+/// still see one period of progress per period.
 fn run_fake(
     config: &Config,
-    core: &mut OutputCore,
     state: &OutputdState,
     once: bool,
     shutdown: &Arc<AtomicBool>,
@@ -186,16 +182,16 @@ fn run_fake(
     let period = period_duration(config.period_frames);
     notify_ready(config, state)?;
 
-    while !shutdown.load(Ordering::Relaxed) {
-        let report = core.step();
-        state.mark_period(
-            fake_counters(core.frames_written()),
-            report.reference_sequence,
-            report.clipped_samples,
-        );
+    let mut counters = IoCounters::default();
+    for sequence in 0.. {
+        if shutdown.load(Ordering::Relaxed) {
+            break;
+        }
+        counters.dac_frames_written += u64::from(config.period_frames);
+        state.mark_period(counters, sequence, 0);
         if once {
-            log_once(report);
-            return Ok(());
+            log_once(counters.dac_frames_written, sequence, 0);
+            break;
         }
         thread::sleep(period);
     }
@@ -251,19 +247,15 @@ fn run_alsa(
         vec![0 as ProgramSample; (config.period_frames as usize) * (CHANNELS as usize)];
     // Ring B: the SHM ping-pong ring content source — the one central
     // transport from CamillaDSP to the DAC (ADR-0100).
-    // Constructed ONLY when the CENTRAL ring is the resolved content source —
-    // JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring, or an undeclared bridge on a box
-    // whose round-trip marker is not armed;
-    // None leaves the loop byte-identical. A declaration this reader refuses, or
+    // Constructed ONLY when the CENTRAL ring is the content source: the
+    // round-trip marker is not armed. A declaration this reader refuses, or
     // a geometry/version/size disagreement with the writer's existing ring, is a
     // hard error here — mapped to the config-class exit 78 so the unit parks
     // (RestartPreventExitStatus=78) instead of reboot-looping on a mismatched
     // writer. Any OTHER attach failure keeps Restart=on-failure (see
     // `ConfigClassError`).
     //
-    // The ring's wire is a per-box DECLARATION, taken from the same
-    // `JASPER_OUTPUTD_CONTENT_*` names the reconciler renders the ring's other
-    // ends from — so outputd declares one tuple and the crate's field-by-field
+    // outputd declares one geometry tuple and the crate's field-by-field
     // attach is the whole negotiation. The reader owns any staging its wire
     // needs (see `ShmRingSource`), so a box that resolved the OTHER source — an
     // armed round-trip marker — allocates nothing for it, which matters under
@@ -276,14 +268,14 @@ fn run_alsa(
                 jasper_ring::RING_SLOTS,
                 config.period_frames,
                 config.content_channels,
-                config.content_format.as_str(),
+                CONTENT_FORMAT.as_str(),
                 config.sample_rate,
             );
             let src = ShmRingSource::new(
                 path,
                 config.period_frames,
                 config.content_channels,
-                config.content_format,
+                CONTENT_FORMAT,
                 jasper_ring::RING_SLOTS,
             )
             .map_err(|e| classify_ring_attach_error("shm_ring", path, e))?;
@@ -317,15 +309,14 @@ fn run_alsa(
         None => None,
     };
     // THE ONE CONTENT SOURCE for this run. `Config::from_env` resolves exactly
-    // one upstream — an armed round-trip marker takes `ContentBridgeMode::
-    // DacContentRing` and leaves `shm_ring` None, every other box takes
-    // `ShmRing` and leaves `dac_content_ring` None — so the period loop below
+    // one upstream — an armed round-trip marker leaves `shm_ring` None, every
+    // other box leaves `dac_content_ring` None — so the period loop below
     // consults one arm, chosen here instead of per period.
     let mut content = match (dac_content, shm_ring) {
         (Some(src), _) => ContentSource::DacContent(src),
         (None, Some(src)) => ContentSource::ShmRing(src),
-        // Not expressible: an unarmed marker resolves `ShmRing`, which always
-        // carries a ring. Park-class (EX_CONFIG 78) rather than a panic, so an
+        // Not expressible: an unarmed marker always carries the central ring.
+        // Park-class (EX_CONFIG 78) rather than a panic, so an
         // impossible resolution still idles at the unit instead of
         // restart-looping into StartLimitAction=reboot.
         (None, None) => {
@@ -355,8 +346,7 @@ fn run_alsa(
             MAX_PENDING_FRAMES,
             config.tts_program_duck_db,
         );
-        let mut core =
-            OutputCore::new_for_daemon(config.period_frames, AssistantLoudnessConfig::default());
+        let mut core = OutputCore::new(config.period_frames, AssistantLoudnessConfig::default());
         // Publish the assistant-loudness snapshot into the shared STATUS cell
         // each period (the same shape fan-in exposes under tts.assistant_loudness).
         core.set_loudness_sink(Arc::clone(&metrics.loudness));
@@ -526,8 +516,7 @@ fn run_alsa(
             state.mark_period(sink.counters(), reference_sequence, clipped);
         }
         if once {
-            log::info!(
-                "event=outputd.once frames_written={} reference_sequence={} clipped_samples={}",
+            log_once(
                 sink.counters().dac_frames_written,
                 reference_sequence,
                 period_clipped_samples,
@@ -642,23 +631,10 @@ fn notify_ready(config: &Config, state: &OutputdState) -> Result<()> {
     Ok(())
 }
 
-fn fake_counters(frames_written: u64) -> IoCounters {
-    IoCounters {
-        content_frames_read: 0,
-        content_empty_period_count: 0,
-        content_partial_period_count: 0,
-        content_eagain_count: 0,
-        dac_frames_written: frames_written,
-        dac_xrun_count: 0,
-    }
-}
-
-fn log_once(report: PeriodReport) {
+fn log_once(frames_written: u64, reference_sequence: u64, clipped_samples: u32) {
     log::info!(
-        "event=outputd.once frames_written={} reference_sequence={} clipped_samples={}",
-        report.frames_written,
-        report.reference_sequence,
-        report.clipped_samples
+        "event=outputd.once frames_written={frames_written} \
+         reference_sequence={reference_sequence} clipped_samples={clipped_samples}"
     );
 }
 

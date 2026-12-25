@@ -51,11 +51,8 @@ assert tuple(name for name, _tool, _ring in _JTS_RING_PCMS) == ring_conf.RING_CO
 
 REASON_SPLIT_BONDED_RETURN_RING = "split_bonded_return_ring"
 REASON_SPLIT_PARKED = "split_parked"
-REASON_SPLIT_MARKER_CONTRADICTED = "split_marker_contradicted"
-REASON_SPLIT_RING_UNCONSUMED = "split_ring_unconsumed"
 REASON_SPLIT_RING_UNFED = "split_ring_unfed"
 
-REASON_RING_PATH_NOT_CENTRAL_RING = "ring_path_not_central_ring"
 REASON_RING_PATH_LAGS_MARKER = "ring_path_lags_marker"
 
 REASON_RING_ASSET_MISSING = "ring_asset_missing"
@@ -220,7 +217,7 @@ def _transport_park_snapshot() -> dict[str, Any]:
     return evidence.get("transport_park", transport_eligibility.snapshot)
 
 
-def _crossed_transport_pair(label: str, reason: str, stranded: str) -> CheckResult:
+def _ring_unfed(label: str, playback_device: object) -> CheckResult:
     """A crossed rung: a `warn` while a pass in flight explains it, the silence
     `fail` once none is.
 
@@ -230,6 +227,10 @@ def _crossed_transport_pair(label: str, reason: str, stranded: str) -> CheckResu
     """
     from jasper.route.coupling import reconcile_in_progress
 
+    stranded = (
+        f"the loaded graph writes {playback_device or '(none)'}, so outputd "
+        "waits on a ring CamillaDSP is not filling"
+    )
     remedy = (
         "Converge the pair: sudo /opt/jasper/.venv/bin/"
         "jasper-fanin-coupling-reconcile shm_ring."
@@ -247,50 +248,37 @@ def _crossed_transport_pair(label: str, reason: str, stranded: str) -> CheckResu
         "fail",
         f"CROSSED TRANSPORT PAIR: {stranded} — this speaker is SILENT while "
         f"every daemon looks healthy. {remedy}",
-        reason=reason,
+        reason=REASON_SPLIT_RING_UNFED,
     )
 
 
 @doctor_check(core=True)
 def check_content_transport_coherence() -> CheckResult:
-    """The post-DSP hop's three ends must agree: graph, bridge, and ring path.
+    """The loaded graph must fill the ring outputd reads, at the path it reads.
 
-    * the loaded CamillaDSP graph writes a post-DSP ring while
-      ``JASPER_OUTPUTD_CONTENT_BRIDGE`` is not ``shm_ring``: nobody consumes
-      the ring;
-    * the bridge is ``shm_ring`` while the graph writes somewhere else: outputd
-      waits on a ring CamillaDSP is not filling;
-    * both name the central ring while ``JASPER_OUTPUTD_SHM_RING_PATH`` lags
-      the endpoint marker. outputd enforces a biconditional — the active ring
-      file may be read only by an armed active endpoint and vice versa — and
-      bails at startup with ``RestartPreventExitStatus=78``, so that rung reads
-      PERSISTED evidence: ``check_outputd_service`` returns the systemd failure
-      first and never reaches the contradiction.
+    * the loaded CamillaDSP graph writes no post-DSP ring: outputd waits on a
+      ring CamillaDSP is not filling;
+    * ``JASPER_OUTPUTD_SHM_RING_PATH`` lags the endpoint marker. outputd
+      enforces a biconditional — the active ring file may be read only by an
+      armed active endpoint and vice versa — and bails at startup with
+      ``RestartPreventExitStatus=78``, so that rung reads PERSISTED evidence:
+      ``check_outputd_service`` returns the systemd failure first and never
+      reaches the contradiction.
 
-    TWO TERMS, NOT THREE, on the first two rungs: a ``writer_alive:false``
-    conjunct would make them never fire. outputd publishes that reader-reported
-    metric only inside its ``shm_ring`` block, which exists iff the bridge is
-    ``shm_ring`` (``rust/jasper-outputd/src/state.rs``) — absent exactly when
-    it would be needed.
+    Out of scope: an armed bonded member, which plays the bond off the return
+    ring.
 
-    Out of scope: a box with NEITHER end on the ring (coherent; see
-    :func:`check_ring_transport_park` and :func:`check_fanin_coupling`), and an
-    armed bonded member, which plays the bond off the return ring.
-
-    The ladder moves these keys one rung at a time, so a run taken inside one
-    legitimately reads crossed; :func:`_crossed_transport_pair` tells that
+    The ladder moves the graph one rung at a time, so a run taken inside one
+    legitimately reads crossed; :func:`_ring_unfed` tells that
     window from a wedge by the reconcile entry lock.
     """
     from jasper.route.observe import output_endpoint_evidence_from_statefiles
     from jasper.platform.paths import crossover_statefile
     from jasper.fanin.coupling import (
-        OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
         OUTPUTD_RING_PATH_ENV_VAR,
         RING_ACTIVE_PLAYBACK_DEVICE,
         RING_PLAYBACK_DEVICE,
-        dac_content_marker_contradicted,
-        dac_content_ring_served,
-        outputd_bridge_is_ring,
+        dac_content_lane_marker_armed,
         outputd_ring_path_for,
         resolve_outputd_ring_path,
         ring_active_endpoint_armed,
@@ -300,7 +288,7 @@ def check_content_transport_coherence() -> CheckResult:
     # LAYERED, because a bonded box's grouping env carries the marker and the
     # unit reads that file last — the stand-downs have to see what outputd sees.
     outputd_env = outputd_reconciled_env()
-    if dac_content_ring_served(outputd_env):
+    if dac_content_lane_marker_armed(outputd_env):
         return CheckResult(
             label,
             "skipped",
@@ -308,27 +296,6 @@ def check_content_transport_coherence() -> CheckResult:
             "is the bond, not this box's post-DSP ring",
             reason=REASON_SPLIT_BONDED_RETURN_RING,
         )
-    if dac_content_marker_contradicted(outputd_env):
-        return CheckResult(
-            label,
-            "skipped",
-            "dac-content marker declared beside a content bridge; see the "
-            "transport-park check",
-            reason=REASON_SPLIT_MARKER_CONTRADICTED,
-        )
-    # `(unset, = the ring)` rather than a bare `(unset)`: an undeclared bridge IS
-    # the ring (config.rs), so a reader who saw only "unset" beside a ring graph
-    # would think the pair disagreed when it agrees.
-    bridge = (
-        str(outputd_env.get(OUTPUTD_CONTENT_BRIDGE_ENV_VAR) or "").strip()
-        or "(unset, = the ring)"
-    )
-    # The bridge key alone: the marker stand-downs above already returned, so
-    # `outputd_content_is_central_ring` has the same answer from here down.
-    outputd_on_ring = outputd_bridge_is_ring(
-        outputd_env.get(OUTPUTD_CONTENT_BRIDGE_ENV_VAR)
-    )
-
     # BOTH STATEFILES, first-recognized-endpoint-wins: an active leader keeps a
     # program-bake graph in the primary statefile and its real output endpoint in
     # camilla#2's, so a box whose primary names no registered endpoint while
@@ -342,36 +309,11 @@ def check_content_transport_coherence() -> CheckResult:
     # ring-path check below still applies to it.
     parked = endpoint_evidence.parked
     playback_device = (endpoint_evidence.devices or {}).get("playback_device")
-    graph_on_ring = playback_device in (
+    if not parked and playback_device not in (
         RING_PLAYBACK_DEVICE,
         RING_ACTIVE_PLAYBACK_DEVICE,
-    )
-    pair = (
-        f"{OUTPUTD_CONTENT_BRIDGE_ENV_VAR}={bridge}, loaded graph playback="
-        f"{playback_device or '(none)'}"
-    )
-    if not parked and graph_on_ring != outputd_on_ring:
-        if graph_on_ring:
-            return _crossed_transport_pair(
-                label,
-                REASON_SPLIT_RING_UNCONSUMED,
-                f"the loaded graph writes {playback_device} but "
-                f"{OUTPUTD_CONTENT_BRIDGE_ENV_VAR}={bridge}, which names no "
-                "transport outputd can serve — it parks instead of reading, and "
-                "nothing consumes the ring",
-            )
-        return _crossed_transport_pair(
-            label,
-            REASON_SPLIT_RING_UNFED,
-            f"{OUTPUTD_CONTENT_BRIDGE_ENV_VAR}={bridge} but the loaded graph "
-            f"writes {playback_device or '(none)'}, so outputd waits on a ring "
-            "CamillaDSP is not filling",
-        )
-    if not outputd_on_ring:
-        return CheckResult(
-            label, "ok", f"{pair}; no central ring path to read",
-            reason=REASON_RING_PATH_NOT_CENTRAL_RING,
-        )
+    ):
+        return _ring_unfed(label, playback_device)
     # The SUBJECT stays outputd.env's own keys, read from the per-run memo
     # rather than a second read (ADR-0233 rule 4). The marker and the path move
     # in one write, so no pass in flight explains a crossed pair.
@@ -397,7 +339,10 @@ def check_content_transport_coherence() -> CheckResult:
             reason=REASON_SPLIT_PARKED,
         )
     return CheckResult(
-        label, "ok", f"{pair}, {OUTPUTD_RING_PATH_ENV_VAR}={carried}"
+        label,
+        "ok",
+        f"loaded graph playback={playback_device}, "
+        f"{OUTPUTD_RING_PATH_ENV_VAR}={carried}",
     )
 
 
@@ -1048,7 +993,7 @@ def check_ring_transport_park() -> CheckResult:
     """No topology this box declares is one the ring cannot serve (ADR-0178).
 
     ADR-0100 makes ``shm_ring`` the only central transport; ADR-0178 names the
-    four shapes it cannot carry and the tracked issue each waits on. A parked box
+    shapes it cannot carry and the tracked issue each waits on. A parked box
     emits NOTHING and no automatic path recovers it, hence ``fail``. The
     classification, issue numbers and remedy text all come from
     ``jasper.control.transport_eligibility``, the reader ``/system/snapshot``'s
@@ -1084,7 +1029,7 @@ def check_ring_transport_park() -> CheckResult:
                 "ok",
                 "the wide ring resolves a width for this box, but outputd's "
                 "active-ring endpoint marker is not armed and this is not an "
-                "active-crossover layout, so none of the four named parks "
+                "active-crossover layout, so none of the named parks "
                 "describes it (ADR-0184). Unproven, not parked — nothing is "
                 "claimed to the household. Report the saved layout "
                 "(/sound/speaker/) if sound is missing.",
@@ -1119,7 +1064,7 @@ def check_ring_transport_park() -> CheckResult:
                 reason=REASON_TRANSPORT_ENDPOINT_ARMED_WITHOUT_ACTIVE_MODE,
             )
         return CheckResult(
-            label, "ok", "this box is in none of the four named transport parks"
+            label, "ok", "this box is in none of the named transport parks"
         )
 
     if status == "unclassified":
@@ -1127,7 +1072,7 @@ def check_ring_transport_park() -> CheckResult:
             label,
             "warn",
             "this box's declared topology resolves no ring geometry of either "
-            "kind, and none of the four named parks describes it — so it is "
+            "kind, and none of the named parks describes it — so it is "
             "neither servable by the single transport nor tracked by an issue "
             "yet. Report the saved layout (/sound/speaker/) so it can be named.",
             reason=REASON_TRANSPORT_TOPOLOGY_UNCLASSIFIED,

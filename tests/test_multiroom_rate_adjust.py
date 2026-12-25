@@ -610,7 +610,6 @@ def test_outputd_grouping_env_writes_no_blank_and_no_content_bridge():
                  bond_id="b", leader_addr="jts.local"),
         ),
     ):
-        assert "JASPER_OUTPUTD_CONTENT_BRIDGE" not in env
         assert all(env.values())
 
 

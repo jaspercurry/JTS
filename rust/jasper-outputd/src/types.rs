@@ -15,12 +15,8 @@ pub use jasper_tts_protocol::{AssistantProfile, SegmentKind};
 /// width (that is [`ProgramSample`], which is not a `SampleFormat` at all — the
 /// spine has no ALSA-visible format because it never touches ALSA):
 ///
-/// * `config::Config::content_format` — the CONTENT HOP out of CamillaDSP,
-///   declared by `JASPER_OUTPUTD_CONTENT_FORMAT` (default `S16Le`). That hop is
-///   the SHM ring: `shm_ring_source` builds the ring geometry from this value
-///   and widens an S16 ring into the `ProgramSample` spine as it reads.
-///   `S24_3Le` parses on this axis (one vocabulary, see below) but the ring
-///   cannot carry it, and it is refused park-class rather than falling back.
+/// * the CONTENT HOP, an SHM ring: `config::CONTENT_FORMAT` for the central
+///   ring and `S16Le` for the bonded return ring. `S24_3Le` has no ring wire.
 /// * `config::Config::declared_dac_format` — the FINAL HARDWARE EDGE, declared
 ///   by the DAC registry (`DacProfile.final_edge_format`) and emitted by
 ///   `jasper-audio-hardware-reconcile` as `JASPER_OUTPUTD_DAC_FORMAT`. The ALSA
@@ -90,9 +86,7 @@ pub fn widen_period(samples: &[i16], out: &mut [ProgramSample]) -> Result<()> {
 /// The counterpart to [`widen_period`]: it serves the S16 DAC edge, the S16
 /// reference taps (:9891 + chip-ref, S16 by contract), and the loudness meter's
 /// S16 scratch. It rounds to nearest via
-/// `jasper_pcm::narrow_i32_to_i16_round_slice`; the truncating
-/// `s32_high_word_to_s16` is UAC2 *capture* semantics and must never appear on an
-/// output path.
+/// `jasper_pcm::narrow_i32_to_i16_round_slice`.
 pub fn narrow_period(samples: &[ProgramSample], out: &mut [i16]) -> Result<()> {
     if !jasper_pcm::narrow_i32_to_i16_round_slice(samples, out) {
         anyhow::bail!(
@@ -206,23 +200,13 @@ mod tests {
         assert!(text.contains("period is 4"), "{text}");
     }
 
-    /// **LOAD-BEARING — do not weaken.** This is the ONLY test in the tree that
-    /// catches `narrow_period` being wired to the truncating slice primitive.
-    /// Every other guard, including both transparency proofs, passes under that
-    /// swap (truncation is exact on multiples of 65536), so weakening this vector
-    /// silently removes the only detection for a half-LSB downward bias on every
-    /// sample at the speaker edge.
+    /// **LOAD-BEARING — do not weaken.** This is the ONLY test in this crate that
+    /// catches a `narrow_period` that truncates. The transparency proof passes
+    /// under that swap (truncation is exact on multiples of 65536), so weakening
+    /// this vector silently removes the only detection for a half-LSB downward
+    /// bias on every sample at the speaker edge.
     #[test]
-    fn narrow_period_is_wired_to_the_rounding_primitive_not_the_truncating_one() {
-        // `jasper-pcm` holds TWO i32->i16 conversions: the rounding one
-        // this path must use, and `s32_high_word_to_s16`, which truncates by
-        // design for UAC2 capture. On a widened S16 period they agree exactly, so
-        // the transparency proof CANNOT tell them apart — swapping this wrapper to
-        // the truncating primitive would leave every other test in this crate
-        // green while putting a half-LSB downward bias on every sample at the
-        // speaker edge, which is the exact audible defect the wide path exists to
-        // remove. This vector is the only thing in outputd that distinguishes
-        // them, so it is what pins the wiring.
+    fn narrow_period_is_wired_to_the_rounding_primitive() {
         let off_grid = [-1i32, 32_768, -65_537, 98_304];
         let mut rounded = [0i16; 4];
         narrow_period(&off_grid, &mut rounded).unwrap();
@@ -232,14 +216,12 @@ mod tests {
             "narrow_period must round to nearest"
         );
 
-        // What truncation would have produced, so the contrast is measured here
-        // rather than asserted from memory.
-        let truncated: Vec<i16> = off_grid
-            .iter()
-            .map(|&s| jasper_pcm::s32_high_word_to_s16(s))
-            .collect();
-        assert_eq!(truncated, vec![-1, 0, -2, 1]);
-        assert_ne!(rounded.to_vec(), truncated);
+        let truncated: Vec<i16> = off_grid.iter().map(|&s| (s >> 16) as i16).collect();
+        assert_ne!(
+            rounded.to_vec(),
+            truncated,
+            "the vector must tell them apart"
+        );
     }
 
     #[test]
@@ -279,7 +261,7 @@ mod tests {
     #[test]
     fn packed_24_narrowing_rounds_rather_than_truncating() {
         // The 24-bit twin of
-        // `narrow_period_is_wired_to_the_rounding_primitive_not_the_truncating_one`.
+        // `narrow_period_is_wired_to_the_rounding_primitive`.
         // A period of multiples of 256 cannot tell rounding from `>> 8`, so the
         // vectors are deliberately OFF-GRID, and what truncation would have
         // produced is MEASURED beside them rather than asserted from memory.

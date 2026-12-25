@@ -15,7 +15,7 @@ from jasper.output.topology_store import OutputTopologySnapshot
 # #2285 P2 (A6) retired the snd-aloop ACTIVE lane's outputd capture PAIRING
 # along with the endpoint, so this shape no longer reports a capture MISMATCH —
 # there is no registered capture to mismatch against. The unpaired-device arm of
-# `transport_coherence_report` reports it instead. Same box, same verdict
+# `transport_coherence_errors` reports it instead. Same box, same verdict
 # (parked), different sentence.
 # The retired snd-aloop ACTIVE lane. A graph still naming it is a post-DSP
 # route with no reader, whatever sentence the report wraps it in.

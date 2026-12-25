@@ -87,32 +87,10 @@ const ARM_SILENCE_MS: u64 = 1_500;
 /// perceptibly delayed and that a source switch still reads as instant.
 const RAMP_MS: u64 = 10;
 
-/// A lane period sample, at either of the two scales a lane can carry (`i16` on
-/// a narrow wire, `i32` at spine scale on a wide one). The state machine is
-/// identical at both, so it is written once.
-pub(super) trait FadeSample: Copy {
-    fn is_silent(self) -> bool;
-    /// Multiply by `gain`, which both windows keep in `0.0..=1.0` — so this only
-    /// ever moves a sample toward zero and cannot clip.
-    fn scaled(self, gain: f64) -> Self;
-}
-
-impl FadeSample for i16 {
-    fn is_silent(self) -> bool {
-        self == 0
-    }
-    fn scaled(self, gain: f64) -> Self {
-        (self as f64 * gain).round() as Self
-    }
-}
-
-impl FadeSample for i32 {
-    fn is_silent(self) -> bool {
-        self == 0
-    }
-    fn scaled(self, gain: f64) -> Self {
-        (self as f64 * gain).round() as Self
-    }
+/// Multiply by `gain`, which both windows keep in `0.0..=1.0` — so this only ever
+/// moves a sample toward zero and cannot clip.
+fn scaled(sample: i32, gain: f64) -> i32 {
+    (f64::from(sample) * gain).round() as i32
 }
 
 /// The raised-cosine window at `pos` of `n`: 0 at `pos == 0`, 1 at `pos == n`.
@@ -190,12 +168,12 @@ impl LaneFade {
     ///
     /// Returns `true` on the period the wake window is ARMED, so the caller can
     /// log it.
-    pub(super) fn observe<S: FadeSample>(&mut self, period: &[S], period_frames: u32) -> bool {
+    pub(super) fn observe(&mut self, period: &[i32], period_frames: u32) -> bool {
         if !self.enabled {
             return false;
         }
         self.armed_this_period = false;
-        let first_sample = period.iter().position(|s| !s.is_silent());
+        let first_sample = period.iter().position(|s| *s != 0);
         self.period_had_content = first_sample.is_some();
         let Some(first_sample) = first_sample else {
             self.zero_frames = self.zero_frames.saturating_add(period_frames as u64);
@@ -226,9 +204,9 @@ impl LaneFade {
     /// has just lost it keeps being summed until its selection window closes.
     ///
     /// Pairs with the [`Self::observe`] call for the same period.
-    pub(super) fn shape_period<S: FadeSample>(
+    pub(super) fn shape_period(
         &mut self,
-        period: &mut [S],
+        period: &mut [i32],
         period_frames: u32,
         contributes: bool,
     ) -> bool {
@@ -254,7 +232,7 @@ impl LaneFade {
     /// The wake window, on a period that is entering the sum. A silent period
     /// holds the window rather than eating it, which is what makes a renderer
     /// stall mid-ramp resume softly instead of popping.
-    fn apply_wake<S: FadeSample>(&mut self, period: &mut [S]) {
+    fn apply_wake(&mut self, period: &mut [i32]) {
         if !self.period_had_content {
             return;
         }
@@ -301,12 +279,7 @@ impl LaneFade {
     /// A short read can therefore make the incoming lane rise more slowly than
     /// the outgoing lane falls. The two gains then sum to slightly under 1.0 —
     /// never above it, so the headroom argument holds in the safe direction.
-    fn apply_select<S: FadeSample>(
-        &mut self,
-        period: &mut [S],
-        period_frames: u32,
-        contributes: bool,
-    ) {
+    fn apply_select(&mut self, period: &mut [i32], period_frames: u32, contributes: bool) {
         let n = self.ramp_frames;
         if contributes && (self.select_pos == n || !self.period_had_content) {
             return;
@@ -322,7 +295,7 @@ impl LaneFade {
             // branch: the closing period of every fade-out sits there.
             let gain = if pos == 0 { 0.0 } else { window_gain(pos, n) };
             for sample in frame.iter_mut() {
-                *sample = sample.scaled(gain);
+                *sample = scaled(*sample, gain);
             }
             pos = self.advanced(pos, 1, contributes);
         }
@@ -349,7 +322,7 @@ impl LaneFade {
     /// Multiply `period` by the raised-cosine window from `start_frame` on,
     /// resuming at `done` frames already applied. Returns where the window now
     /// stands.
-    fn shape<S: FadeSample>(&self, period: &mut [S], start_frame: u32, done: u32) -> RampState {
+    fn shape(&self, period: &mut [i32], start_frame: u32, done: u32) -> RampState {
         let n = self.ramp_frames;
         let mut pos = done;
         for frame in period
@@ -361,7 +334,7 @@ impl LaneFade {
             }
             let gain = window_gain(pos, n);
             for sample in frame.iter_mut() {
-                *sample = sample.scaled(gain);
+                *sample = scaled(*sample, gain);
             }
             pos += 1;
         }
@@ -387,7 +360,7 @@ mod tests {
     const SAMPLES: usize = (PERIOD as usize) * (CHANNELS as usize);
 
     /// One period on a lane that CONTRIBUTES this period: tracked, then shaped.
-    fn contributing<S: FadeSample>(fade: &mut LaneFade, period: &mut [S]) -> bool {
+    fn contributing(fade: &mut LaneFade, period: &mut [i32]) -> bool {
         let armed = fade.observe(period, PERIOD);
         assert!(
             fade.shape_period(period, PERIOD, true),
@@ -398,7 +371,7 @@ mod tests {
 
     /// One period on a lane mux is holding OUT of the sum: tracked, then offered
     /// to `shape_period`, which reports whether it still reaches the sum.
-    fn deselected<S: FadeSample>(fade: &mut LaneFade, period: &mut [S]) -> (bool, bool) {
+    fn deselected(fade: &mut LaneFade, period: &mut [i32]) -> (bool, bool) {
         let armed = fade.observe(period, PERIOD);
         let mixes = fade.shape_period(period, PERIOD, false);
         (armed, mixes)
@@ -406,7 +379,7 @@ mod tests {
 
     /// Drive `frames` of digital zero through a lane, in or out of the sum.
     fn drive_silence(fade: &mut LaneFade, frames: u32, contributes: bool) {
-        let mut silent = [0i16; SAMPLES];
+        let mut silent = [0i32; SAMPLES];
         for _ in 0..(frames / PERIOD) {
             let armed = if contributes {
                 contributing(fade, &mut silent[..])
@@ -423,7 +396,7 @@ mod tests {
     fn settled_lane(label: &str) -> LaneFade {
         let mut fade = LaneFade::for_lane(label, RATE);
         for _ in 0..(RAMP_FRAMES / (PERIOD as usize) + 2) {
-            let mut warm = [i16::MAX; SAMPLES];
+            let mut warm = [i32::MAX; SAMPLES];
             contributing(&mut fade, &mut warm[..]);
         }
         fade
@@ -431,8 +404,8 @@ mod tests {
 
     /// One period holding `lead_zero_frames` of silence then constant
     /// full-scale — the captured onset shape (silence, then content mid-period).
-    fn onset_period<S: FadeSample + Default>(lead_zero_frames: usize, level: S) -> Vec<S> {
-        let mut buf = vec![S::default(); SAMPLES];
+    fn onset_period(lead_zero_frames: usize, level: i32) -> Vec<i32> {
+        let mut buf = vec![0i32; SAMPLES];
         for sample in buf.iter_mut().skip(lead_zero_frames * (CHANNELS as usize)) {
             *sample = level;
         }
@@ -445,42 +418,38 @@ mod tests {
     }
 
     /// Every `CHANNELS`-th sample: one channel of an interleaved period.
-    fn one_channel<S: FadeSample>(period: &[S]) -> Vec<S> {
+    fn one_channel(period: &[i32]) -> Vec<i32> {
         period.iter().step_by(CHANNELS as usize).copied().collect()
     }
 
-    /// Pin 1, at both lane scales: after the arming silence, an abrupt
-    /// full-scale onset is ramped — it starts at zero, rises monotonically, and
-    /// is at unity within the window.
-    fn wake_onset_is_ramped<S>(level: S)
-    where
-        S: FadeSample + Default + PartialOrd + std::fmt::Debug,
-    {
+    /// Pin 1: after the arming silence, an abrupt full-scale onset is ramped — it
+    /// starts at zero, rises monotonically, and is at unity within the window.
+    #[test]
+    fn wake_onset_is_ramped() {
         const LEAD: usize = 4;
         let mut fade = settled_lane("airplay");
         drive_silence(&mut fade, 2 * RATE, true);
 
-        let mut first = onset_period::<S>(LEAD, level);
+        let mut first = onset_period(LEAD, i32::MAX);
         assert!(
             contributing(&mut fade, &mut first[..]),
             "the onset after 2 s of silence must arm a window"
         );
-        let mut second = [level; SAMPLES];
+        let mut second = [i32::MAX; SAMPLES];
         assert!(!contributing(&mut fade, &mut second[..]));
-        let out: Vec<S> = first.iter().chain(second.iter()).copied().collect();
+        let out: Vec<i32> = first.iter().chain(second.iter()).copied().collect();
 
         // The silent lead is untouched, and the onset frame itself starts at the
         // bottom of the window rather than at full scale.
-        assert!(out[..LEAD * (CHANNELS as usize)]
-            .iter()
-            .all(|s| s.is_silent()));
-        assert!(
-            out[LEAD * (CHANNELS as usize)].is_silent(),
+        assert!(out[..LEAD * (CHANNELS as usize)].iter().all(|s| *s == 0));
+        assert_eq!(
+            out[LEAD * (CHANNELS as usize)],
+            0,
             "the window starts at zero gain"
         );
         // Monotonic (non-decreasing after rounding) rise across the window, on
         // one channel — the window is per frame, so both channels match.
-        let ramped: Vec<S> = one_channel(&out[LEAD * (CHANNELS as usize)..])
+        let ramped: Vec<i32> = one_channel(&out[LEAD * (CHANNELS as usize)..])
             .into_iter()
             .take(RAMP_FRAMES + 1)
             .collect();
@@ -490,15 +459,9 @@ mod tests {
         // Unity by the end of the window, and flat full scale after it.
         let unity_from = (LEAD + RAMP_FRAMES) * (CHANNELS as usize);
         assert!(
-            out[unity_from..].iter().all(|s| *s == level),
+            out[unity_from..].iter().all(|s| *s == i32::MAX),
             "content past the window is untouched"
         );
-    }
-
-    #[test]
-    fn wake_onset_is_ramped_at_both_lane_scales() {
-        wake_onset_is_ramped(i16::MAX);
-        wake_onset_is_ramped(i32::MAX);
     }
 
     /// Pin 2: a sub-threshold gap (0.5 s — the probe toggle burst) never softens
@@ -507,13 +470,13 @@ mod tests {
     fn half_second_gap_passes_the_onset_bit_exact() {
         let mut fade = settled_lane("airplay");
         drive_silence(&mut fade, RATE / 2, true);
-        let mut onset = [i16::MAX; SAMPLES];
+        let mut onset = [i32::MAX; SAMPLES];
         assert!(
             !contributing(&mut fade, &mut onset[..]),
             "a 0.5 s gap must not arm the window"
         );
         assert!(
-            onset.iter().all(|s| *s == i16::MAX),
+            onset.iter().all(|s| *s == i32::MAX),
             "onset must pass unaltered"
         );
     }
@@ -523,8 +486,8 @@ mod tests {
     #[test]
     fn continuous_audio_is_bit_exact() {
         let mut fade = settled_lane("airplay");
-        let source: Vec<i16> = (0..SAMPLES)
-            .map(|i| [0i16, 12_000, -12_000, i16::MIN][i % 4])
+        let source: Vec<i32> = (0..SAMPLES)
+            .map(|i| [0i32, 12_000, -12_000, i32::MIN][i % 4])
             .collect();
         for _ in 0..(4 * RATE / PERIOD) {
             let mut period = source.clone();
@@ -540,13 +503,13 @@ mod tests {
     fn measurement_lane_stimulus_is_never_shaped() {
         let mut fade = LaneFade::for_lane(MEASUREMENT_LANE, RATE);
         drive_silence(&mut fade, 4 * RATE, true);
-        let mut stimulus = [i16::MAX; SAMPLES];
+        let mut stimulus = [i32::MAX; SAMPLES];
         assert!(!contributing(&mut fade, &mut stimulus[..]));
-        assert!(stimulus.iter().all(|s| *s == i16::MAX));
+        assert!(stimulus.iter().all(|s| *s == i32::MAX));
 
         let (_, mixes) = deselected(&mut fade, &mut stimulus[..]);
         assert!(!mixes, "the exempt lane is gated, not faded");
-        assert!(stimulus.iter().all(|s| *s == i16::MAX));
+        assert!(stimulus.iter().all(|s| *s == i32::MAX));
     }
 
     /// Pin 5 (the mux race): a lane that wakes while mux still has it out of the
@@ -559,7 +522,7 @@ mod tests {
         drive_silence(&mut fade, 2 * RATE, false);
 
         // The onset, and a second of playing, all discarded by the gate.
-        let mut onset = onset_period::<i16>(LEAD, i16::MAX);
+        let mut onset = onset_period(LEAD, i32::MAX);
         let (armed, mixes) = deselected(&mut fade, &mut onset[..]);
         assert!(armed, "arming is pre-gate");
         assert!(
@@ -567,21 +530,21 @@ mod tests {
             "an out lane with a closed selection window is skipped"
         );
         for _ in 0..(RATE / PERIOD) {
-            let mut playing = [i16::MAX; SAMPLES];
+            let mut playing = [i32::MAX; SAMPLES];
             assert!(!deselected(&mut fade, &mut playing[..]).0);
         }
 
         // SELECT lands. The first contributing period must be shaped from its
         // own first frame — nothing may pass at full scale ahead of the window.
-        let mut selected = [i16::MAX; SAMPLES];
+        let mut selected = [i32::MAX; SAMPLES];
         contributing(&mut fade, &mut selected[..]);
         assert!(
-            selected[0].is_silent(),
+            selected[0] == 0,
             "the first period to reach the sum must start at the bottom of the window"
         );
         // Both windows rise together, so nothing in this period reaches full
         // scale: the sum never sees the step.
-        assert!(selected.iter().all(|s| *s < i16::MAX));
+        assert!(selected.iter().all(|s| *s < i32::MAX));
         for pair in one_channel(&selected[..]).windows(2) {
             assert!(pair[0] <= pair[1], "the opening must rise: {:?}", pair);
         }
@@ -594,19 +557,19 @@ mod tests {
     fn silence_mid_window_holds_then_re_arms() {
         let mut fade = settled_lane("airplay");
         drive_silence(&mut fade, 2 * RATE, true);
-        let mut onset = [i16::MAX; SAMPLES];
+        let mut onset = [i32::MAX; SAMPLES];
         assert!(contributing(&mut fade, &mut onset[..]));
         let held = PERIOD as usize; // one period of the window is spent
 
         // A stalled renderer: one wholly silent period, well under the arm
         // threshold.
-        let mut stalled = [0i16; SAMPLES];
+        let mut stalled = [0i32; SAMPLES];
         contributing(&mut fade, &mut stalled[..]);
 
         // Resume: the window continues from where it was held, NOT from unity.
-        let mut resumed = [i16::MAX; SAMPLES];
+        let mut resumed = [i32::MAX; SAMPLES];
         contributing(&mut fade, &mut resumed[..]);
-        let expected = (f64::from(i16::MAX) * expected_gain(held)).round() as i16;
+        let expected = (f64::from(i32::MAX) * expected_gain(held)).round() as i32;
         assert_eq!(
             resumed[0], expected,
             "the window must resume at its held position"
@@ -615,9 +578,9 @@ mod tests {
         // A stall past the arm threshold instead abandons the window: what comes
         // back is a new session start and is owed the whole ramp.
         drive_silence(&mut fade, 2 * RATE, true);
-        let mut restart = [i16::MAX; SAMPLES];
+        let mut restart = [i32::MAX; SAMPLES];
         assert!(contributing(&mut fade, &mut restart[..]));
-        assert!(restart[0].is_silent(), "a re-armed window starts over");
+        assert!(restart[0] == 0, "a re-armed window starts over");
     }
 
     /// Pin 7 (daemon restart): a lane is armed the moment it is constructed, so
@@ -626,9 +589,9 @@ mod tests {
     #[test]
     fn a_fresh_lane_is_armed_at_boot() {
         let mut fade = LaneFade::for_lane("airplay", RATE);
-        let mut mid_stream = [i16::MAX; SAMPLES];
+        let mut mid_stream = [i32::MAX; SAMPLES];
         assert!(contributing(&mut fade, &mut mid_stream[..]));
-        assert!(mid_stream[0].is_silent());
+        assert!(mid_stream[0] == 0);
     }
 
     /// Pin 8 (the source switch): a lane that is PLAYING when mux drops it
@@ -639,10 +602,10 @@ mod tests {
     fn a_dropped_lane_fades_out_before_it_leaves_the_sum() {
         let mut fade = settled_lane("usbsink");
 
-        let mut out: Vec<i16> = Vec::new();
+        let mut out: Vec<i32> = Vec::new();
         for periods in 0.. {
             assert!(periods < 16, "the fade must terminate");
-            let mut period = [i16::MAX; SAMPLES];
+            let mut period = [i32::MAX; SAMPLES];
             if !deselected(&mut fade, &mut period[..]).1 {
                 break;
             }
@@ -652,7 +615,7 @@ mod tests {
         let fell = one_channel(&out[..]);
         assert_eq!(
             fell.first().copied(),
-            Some(i16::MAX),
+            Some(i32::MAX),
             "the fade starts at unity — no step at the switch"
         );
         for pair in fell.windows(2) {
@@ -682,16 +645,16 @@ mod tests {
         // completion — the source the owner switched AWAY from, still playing.
         for periods in 0.. {
             assert!(periods < 16, "the fade-out must terminate");
-            let mut playing = [i16::MAX; SAMPLES];
+            let mut playing = [i32::MAX; SAMPLES];
             if !deselected(&mut fade, &mut playing[..]).1 {
                 break;
             }
         }
 
-        let mut selected = [i16::MAX; SAMPLES];
+        let mut selected = [i32::MAX; SAMPLES];
         contributing(&mut fade, &mut selected[..]);
         assert!(
-            selected[0].is_silent(),
+            selected[0] == 0,
             "an already-playing lane must not appear at full scale"
         );
         let rising = one_channel(&selected[..]);
@@ -699,7 +662,7 @@ mod tests {
             assert!(pair[0] <= pair[1], "the entry must rise: {:?}", pair);
         }
         assert!(
-            rising.iter().all(|s| *s < i16::MAX),
+            rising.iter().all(|s| *s < i32::MAX),
             "the window is longer than one period"
         );
     }
@@ -710,7 +673,7 @@ mod tests {
     #[test]
     fn a_dropped_lane_that_reads_nothing_still_closes() {
         let mut fade = settled_lane("airplay");
-        let mut empty: [i16; 0] = [];
+        let mut empty: [i32; 0] = [];
         let mut periods = 0;
         while fade.shape_period(&mut empty[..], PERIOD, false) {
             periods += 1;
@@ -731,26 +694,26 @@ mod tests {
         // mux drops the lane while it streams; the fade-out runs to completion.
         for periods in 0.. {
             assert!(periods < 16, "the fade-out must terminate");
-            let mut playing = [i16::MAX; SAMPLES];
+            let mut playing = [i32::MAX; SAMPLES];
             if !deselected(&mut fade, &mut playing[..]).1 {
                 break;
             }
         }
         // SELECT returns, but the lane hands over nothing for a while.
-        let mut empty: [i16; 0] = [];
+        let mut empty: [i32; 0] = [];
         for _ in 0..(2 * RAMP_FRAMES / (PERIOD as usize) + 2) {
             assert!(!fade.observe(&empty[..], PERIOD));
             assert!(fade.shape_period(&mut empty[..], PERIOD, true));
         }
         // The first period that actually reaches the sum owes the whole window.
-        let mut first = [i16::MAX; SAMPLES];
+        let mut first = [i32::MAX; SAMPLES];
         contributing(&mut fade, &mut first[..]);
         assert!(
-            first[0].is_silent(),
+            first[0] == 0,
             "the window must open on the first sample the sum hears"
         );
         assert!(
-            first.iter().all(|s| *s < i16::MAX),
+            first.iter().all(|s| *s < i32::MAX),
             "the window is longer than one period"
         );
     }
@@ -763,15 +726,15 @@ mod tests {
         let mut fade = settled_lane("airplay");
         for periods in 0.. {
             assert!(periods < 16, "the fade-out must terminate");
-            let mut playing = [i16::MAX; SAMPLES];
+            let mut playing = [i32::MAX; SAMPLES];
             if !deselected(&mut fade, &mut playing[..]).1 {
                 break;
             }
         }
         drive_silence(&mut fade, 4 * (RAMP_FRAMES as u32), true);
-        let mut first = [i16::MAX; SAMPLES];
+        let mut first = [i32::MAX; SAMPLES];
         contributing(&mut fade, &mut first[..]);
-        assert!(first[0].is_silent(), "silence must not spend the window");
+        assert!(first[0] == 0, "silence must not spend the window");
     }
 
     /// Pin 11c: a lane being DROPPED closes in wall clock, not in captured
@@ -786,7 +749,7 @@ mod tests {
         let mut periods = 0;
         loop {
             // A short read: the lane captured only half a period this time.
-            let mut short = [i16::MAX; SAMPLES];
+            let mut short = [i32::MAX; SAMPLES];
             if !deselected(&mut fade, &mut short[..half]).1 {
                 break;
             }
@@ -813,13 +776,13 @@ mod tests {
         // Park the incoming lane fully out, still streaming.
         for periods in 0.. {
             assert!(periods < 16, "the fade-out must terminate");
-            let mut playing = [i16::MAX; SAMPLES];
+            let mut playing = [i32::MAX; SAMPLES];
             if !deselected(&mut incoming, &mut playing[..]).1 {
                 break;
             }
         }
 
-        const LEVEL: i16 = 16_000;
+        const LEVEL: i32 = 16_000;
         let half = SAMPLES / 2;
         for period in 0..8 {
             // The outgoing lane short-reads on the switch period itself.
@@ -834,13 +797,13 @@ mod tests {
             // past those it contributes nothing at all.
             for f in 0..(n_out / (CHANNELS as usize)) {
                 let a = if out_mixes {
-                    i32::from(out[f * (CHANNELS as usize)])
+                    out[f * (CHANNELS as usize)]
                 } else {
                     0
                 };
-                let b = i32::from(inc[f * (CHANNELS as usize)]);
+                let b = inc[f * (CHANNELS as usize)];
                 assert!(
-                    a + b <= i32::from(LEVEL) + 1,
+                    a + b <= LEVEL + 1,
                     "period {period} frame {f}: {a} + {b} exceeds one lane at full gain"
                 );
             }
@@ -858,23 +821,23 @@ mod tests {
         drive_silence(&mut fade, 2 * RATE, true);
 
         // The onset arms and starts the wake window while selected.
-        let mut onset = [i16::MAX; SAMPLES];
+        let mut onset = [i32::MAX; SAMPLES];
         assert!(contributing(&mut fade, &mut onset[..]));
         let last = onset[(PERIOD as usize - 1) * (CHANNELS as usize)];
-        assert!(last < i16::MAX, "the window is longer than one period");
+        assert!(last < i32::MAX, "the window is longer than one period");
 
         // mux drops the lane on the very next period, mid-window. The wake
         // window keeps going (its next position), and the selection window is
         // still at unity on this period's first frame — so the sum sees the
         // ramp continue, not jump back to full scale.
-        let mut dropped = [i16::MAX; SAMPLES];
+        let mut dropped = [i32::MAX; SAMPLES];
         assert!(deselected(&mut fade, &mut dropped[..]).1);
         // Both windows are mid-flight at the same position, so this frame takes
         // their PRODUCT. Stripping the wake half would leave the selection half
         // alone — a jump upward, which is what this pins against.
         let g = expected_gain(PERIOD as usize);
-        let expected = (f64::from(i16::MAX) * g * g).round() as i16;
-        let wake_stripped = (f64::from(i16::MAX) * g).round() as i16;
+        let expected = (f64::from(i32::MAX) * g * g).round() as i32;
+        let wake_stripped = (f64::from(i32::MAX) * g).round() as i32;
         assert_eq!(
             dropped[0], expected,
             "the wake window must carry across the flip (it was at {last}; \
@@ -914,7 +877,7 @@ mod tests {
 
         // Wake while mux still has the lane out: the window is owed, and the
         // offset belongs to this period.
-        let mut onset = onset_period::<i16>(LEAD, i16::MAX);
+        let mut onset = onset_period(LEAD, i32::MAX);
         assert!(
             deselected(&mut fade, &mut onset[..]).0,
             "arming is pre-gate"
@@ -925,10 +888,10 @@ mod tests {
         drive_silence(&mut fade, 2 * (RAMP_FRAMES as u32), true);
 
         // First real content. Every frame of it is the window's to shape.
-        let mut first = [i16::MAX; SAMPLES];
+        let mut first = [i32::MAX; SAMPLES];
         contributing(&mut fade, &mut first[..]);
         assert!(
-            first[0].is_silent(),
+            first[0] == 0,
             "the window must open on the first sample the sum sees"
         );
         for pair in one_channel(&first[..]).windows(2) {

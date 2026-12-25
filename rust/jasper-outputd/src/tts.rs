@@ -430,7 +430,7 @@ mod tests {
     ) {
         let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(MAX_PENDING_FRAMES);
         let bridge = TtsBridge::new(rx, flush_rx, metrics, -12.0);
-        let core = OutputCore::new(4);
+        let core = OutputCore::new(4, Default::default());
         (bridge, core, tx, flush_tx)
     }
 
@@ -471,11 +471,9 @@ mod tests {
         send(&tx, 0, TtsCommand::SegmentEnd);
         bridge.drain(&mut core);
 
-        core.push_content_period(vec![w(100); 8]);
-        let report = core.step();
-        assert_eq!(report.clipped_samples, 0);
+        assert_eq!(core.prepare_period_with_content(&[w(100); 8]), 0);
         // Content + gain-scaled assistant — the DAC got a real mix.
-        let written = &core.dac().periods[0];
+        let written = core.output_period();
         assert!(
             written.iter().all(|&s| s > w(100)),
             "assistant missing: {written:?}"
@@ -529,10 +527,9 @@ mod tests {
         bridge.drain(&mut core);
         assert_eq!(core.current_volume_context(), None);
 
-        core.push_content_period(vec![0 as ProgramSample; 8]);
-        core.step();
+        core.prepare_period_with_content(&[0; 8]);
         assert!(
-            core.dac().periods[0].iter().all(|&sample| sample == 0),
+            core.output_period().iter().all(|&sample| sample == 0),
             "post-DSP speech must fail closed without a turn-start context"
         );
     }
@@ -666,8 +663,8 @@ mod tests {
         // 3 periods queued; play ONE before the flush.
         send(&tx, 0, TtsCommand::AudioWide(vec![w(3000); 24]));
         bridge.drain(&mut core);
-        core.push_content_period(vec![0 as ProgramSample; 8]);
-        core.step();
+        core.prepare_period_with_content(&[0; 8]);
+        core.commit_prepared_period_with_dac_delay(0);
 
         let (ack_tx, ack_rx) = mpsc::sync_channel(1);
         ftx.send(QueuedFlush {
@@ -733,7 +730,7 @@ mod tests {
     fn bridge_enforces_pending_budget() {
         let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(8); // 8-frame budget
         let mut bridge = TtsBridge::new(rx, flush_rx, metrics.clone(), -12.0);
-        let mut core = OutputCore::new(4);
+        let mut core = OutputCore::new(4, Default::default());
         let _ = flush_tx;
         send(&tx, 0, TtsCommand::AudioWide(vec![w(1); 16])); // 8 frames: fits
         send(&tx, 0, TtsCommand::AudioWide(vec![w(1); 16])); // 8 more: over budget
@@ -775,10 +772,8 @@ mod tests {
             send(&tx, 0, command);
             send(&tx, 0, TtsCommand::SegmentEnd);
             bridge.drain(&mut core);
-            core.push_content_period(vec![0; 8]);
-            let report = core.step();
-            assert_eq!(report.clipped_samples, 0);
-            core.dac().periods[0].clone()
+            assert_eq!(core.prepare_period_with_content(&[0; 8]), 0);
+            core.output_period().to_vec()
         };
 
         let wide = render(TtsCommand::AudioWide(vec![w(4000); 8]));

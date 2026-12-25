@@ -545,61 +545,16 @@ def test_every_declared_transport_shape_is_reachable_and_vice_versa():
     from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV
 
     produced = {
-        transport_topology_for_coupling(
-            outputd_env={"JASPER_OUTPUTD_CONTENT_BRIDGE": "direct"}
-        ).name,
         transport_topology_for_coupling(outputd_env={}).name,
         transport_topology_for_coupling(
             outputd_env={OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR: "1"}
         ).name,
-        # A DUMB bonded member: the dac-content marker, and no bridge — the only
-        # shape a marker-armed box may carry, because outputd refuses the marker
-        # beside a declared bridge of any value.
+        # A DUMB bonded member: the dac-content marker.
         transport_topology_for_coupling(
             outputd_env={DAC_CONTENT_LANE_ENV: "1"}
         ).name,
     }
     assert produced == set(TRANSPORT_SHAPES)
-
-
-def test_a_ring_device_under_an_off_ring_plan_is_reported_not_ignored():
-    """Both rings have NO outputd capture pairing, and the absence is meaningful."""
-    from jasper.route.transport_coherence import transport_coherence_report
-
-    stereo = transport_coherence_report(
-        outputd_env={"JASPER_OUTPUTD_CONTENT_BRIDGE": "direct"},
-        camilla_devices={"playback_device": RING_PLAYBACK_DEVICE},
-    )
-    assert any("no registered outputd capture" in e for e in stereo.errors), stereo
-    assert stereo.notes == (), stereo
-
-    active = transport_coherence_report(
-        outputd_env={"JASPER_OUTPUTD_CONTENT_BRIDGE": "direct"},
-        camilla_devices={"playback_device": RING_ACTIVE_PLAYBACK_DEVICE},
-    )
-    assert active.errors == (), active
-    assert len(active.notes) == 1, active
-    note = active.notes[0]
-    assert RING_ACTIVE_PLAYBACK_DEVICE in note, note
-    # The note names the state AND both exits, because a box can be LEFT here.
-    #
-    # The silence claim is deliberately CONDITIONAL. This layer's evidence is the
-    # graph on DISK (the statefile), never the graph CamillaDSP has loaded, and
-    # neither ladder rung reloads Camilla — so a box at the waypoint is usually
-    # still playing, and goes silent at the next load. Asserting a bare "this box
-    # is SILENT" here would pin an overclaim into doctor's WARN detail.
-    assert "on disk" in note, note
-    assert "goes silent at the next CamillaDSP load" in note, note
-    assert "is SILENT" not in note, note
-    assert "jasper-audio-hardware-reconcile" in note, note
-    assert "jasper-fanin-coupling-reconcile shm_ring" in note, note
-    # #2285 P2: the note used to offer a rollback exit as well
-    # (`baseline-reemit --endpoint aloop`). That endpoint is retired, so the
-    # note must say there is only one way out and must NOT name a command
-    # argparse now rejects — a remediation the operator cannot run is worse
-    # than none.
-    assert "no rollback direction" in note, note
-    assert "--endpoint aloop" not in note, note
 
 
 def test_the_active_ring_is_a_recognized_output_endpoint():
@@ -994,13 +949,8 @@ def test_the_coupling_warn_names_the_recovery_ladder_and_never_the_forbidden_rin
     """
     from jasper.cli.doctor import audio_runtime_fanin
     from jasper.cli.doctor._evidence import evidence
-    from jasper.fanin.coupling import OUTPUTD_CONTENT_BRIDGE_SHM_RING
 
     monkeypatch.setattr(audio_runtime_fanin, "requires_roleful_graph", lambda: True)
-    monkeypatch.setattr(
-        "jasper.platform.env_file.read_value",
-        lambda text, key: OUTPUTD_CONTENT_BRIDGE_SHM_RING,
-    )
     monkeypatch.setattr(
         "jasper.fanin.coupling.ring_active_endpoint_armed", lambda env=None: False
     )
@@ -1033,13 +983,8 @@ def test_the_coupling_warn_on_an_armed_box_names_the_forward_ladder_not_a_rollba
     """
     from jasper.cli.doctor import audio_runtime_fanin
     from jasper.cli.doctor._evidence import evidence
-    from jasper.fanin.coupling import OUTPUTD_CONTENT_BRIDGE_SHM_RING
 
     monkeypatch.setattr(audio_runtime_fanin, "requires_roleful_graph", lambda: True)
-    monkeypatch.setattr(
-        "jasper.platform.env_file.read_value",
-        lambda text, key: OUTPUTD_CONTENT_BRIDGE_SHM_RING,
-    )
     monkeypatch.setattr(
         "jasper.fanin.coupling.ring_active_endpoint_armed", lambda env=None: True
     )
@@ -1537,19 +1482,10 @@ def _derived_marker(graph_yaml, topology, *, cap=8):
     return device
 
 
-def _outputd_env(
-    *,
-    marker: str | None,
-    content_bridge: str | None = None,
-) -> str:
-    lines = ["JASPER_OUTPUTD_SINK=single_alsa", "JASPER_OUTPUTD_ACTIVE_LANE=1"]
+def _outputd_env(*, marker: str | None) -> str:
+    lines = ["JASPER_OUTPUTD_ACTIVE_LANE=1"]
     if marker is not None:
         lines.append(f"{OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR}={marker}")
-    if content_bridge is not None:
-        # Ring A and the post-DSP ring are ONE coupling, so a box on the
-        # ``shm_ring`` coupling always carries the matching bridge. Modelling a
-        # ring-coupled box without it describes a state no writer produces.
-        lines.append(f"JASPER_OUTPUTD_CONTENT_BRIDGE={content_bridge}")
     return "\n".join(lines) + "\n"
 
 
@@ -1610,14 +1546,14 @@ def test_the_arm_sequence_completes_from_an_unarmed_roleful_box(monkeypatch):
 
 
 def _coherence_errors(*, capture, playback, outputd_env=None):
-    from jasper.route.transport_coherence import transport_coherence_report
+    from jasper.route.transport_coherence import transport_coherence_errors
 
     env = {
         "JASPER_OUTPUTD_ACTIVE_LANE": "1",
         "JASPER_OUTPUTD_CONTENT_PCM": "outputd_active_content_capture",
         **(outputd_env or {}),
     }
-    return transport_coherence_report(
+    return transport_coherence_errors(
         outputd_env=env,
         camilla_devices={
             "capture_device": capture,
@@ -1625,7 +1561,7 @@ def _coherence_errors(*, capture, playback, outputd_env=None):
             "playback_device": playback,
             "playback_channels": 2,
         },
-    ).errors
+    )
 
 
 def test_the_capture_device_comparison_names_the_quiet_trap_not_every_graph():
@@ -1634,7 +1570,6 @@ def test_the_capture_device_comparison_names_the_quiet_trap_not_every_graph():
     See ADR-0100.
     """
     armed_env = {
-        "JASPER_OUTPUTD_CONTENT_BRIDGE": "shm_ring",
         OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR: "1",
         "JASPER_OUTPUTD_SHM_RING_PATH": DEFAULT_OUTPUTD_ACTIVE_RING_PATH,
     }
@@ -1649,17 +1584,7 @@ def test_the_capture_device_comparison_names_the_quiet_trap_not_every_graph():
         for err in armed
     ), armed
 
-    # CONTROL 1 — the mid-arm WAYPOINT is not an error. Both halves have moved
-    # while outputd's bridge is still off the ring; that is the state step 1
-    # exists to create, and calling it an error deadlocks the ladder from the
-    # capture side exactly as the playback side deadlocked it before #2329.
-    assert _coherence_errors(
-        capture=RING_CAPTURE_DEVICE,
-        playback=RING_ACTIVE_PLAYBACK_DEVICE,
-        outputd_env={"JASPER_OUTPUTD_CONTENT_BRIDGE": "direct"},
-    ) == ()
-
-    # CONTROL 2 — the fully armed ring pair is clean, on both capture halves a
+    # CONTROL 1 — the fully armed ring pair is clean, on both capture halves a
     # box can present.
     assert _coherence_errors(
         capture=RING_CAPTURE_DEVICE,
@@ -1667,7 +1592,7 @@ def test_the_capture_device_comparison_names_the_quiet_trap_not_every_graph():
         outputd_env=armed_env,
     ) == ()
 
-    # CONTROL 3 — the retired snd-aloop PLAYBACK with a correct Ring A capture.
+    # CONTROL 2 — the retired snd-aloop PLAYBACK with a correct Ring A capture.
     # Only the playback half of that pair is retired: fan-in serves Ring A on
     # every box (ADR-0100), so the capture half must not also be reported.
     retired = _coherence_errors(
@@ -1684,7 +1609,6 @@ def _run_validate_outputd_env(
     graph_yaml: str,
     topology,
     marker: str | None,
-    content_bridge: str | None = None,
     dac_id: str = "hifiberry_dac8x",
 ) -> tuple[int, str]:
     """Run the REAL validator the audio-hardware reconciler runs."""
@@ -1700,8 +1624,7 @@ def _run_validate_outputd_env(
     base_env.write_text(f"JASPER_AUDIO_DAC_ID={dac_id}\n", encoding="utf-8")
     outputd_env = tmp_path / "outputd.env"
     outputd_env.write_text(
-        _outputd_env(marker=marker, content_bridge=content_bridge),
-        encoding="utf-8",
+        _outputd_env(marker=marker), encoding="utf-8"
     )
     ok, lines = validate_outputd_env(
         base_env=str(base_env),
@@ -1735,31 +1658,11 @@ def test_the_convergence_walk_clears_the_validator_the_reconciler_actually_runs(
     wire = resolve_ring_wire(topology)
     assert f"    format: {wire.sample_format}" in ring_graph
 
-    # --- ARM-1: marker absent, outputd still off the ring bridge. The state
-    # step 1 leaves behind on a box the coupling reconciler has not converged.
-    rc, out = _run_validate_outputd_env(
-        tmp_path,
-        graph_yaml=ring_graph,
-        topology=topology,
-        marker=None,
-        content_bridge="direct",
-    )
-    assert rc == 0, out
-    assert out.startswith("ok note="), out
-    # The note names the state and the ONE exit — a box can be left here.
-    # (#2285 P2: it used to name a rollback exit too. That endpoint is retired,
-    # so the note says so instead of printing a command argparse rejects.)
-    assert "arm waypoint" in out, out
-    assert "goes silent at the next CamillaDSP load" in out, out
-    assert "jasper-fanin-coupling-reconcile shm_ring" in out, out
-    assert "no rollback direction" in out, out
-    assert "--endpoint aloop" not in out, out
-
     # --- Step 2: the marker derives from that same graph. ------------------
     assert _derived_marker(ring_graph, topology) == RING_ACTIVE_PLAYBACK_DEVICE
 
-    # --- ARM-2: marker set (its writer moves the ring path in the same
-    # write). The candidate validates with no note.
+    # --- Marker set (its writer moves the ring path in the same write). The
+    # candidate validates.
     rc, out = _run_validate_outputd_env(
         tmp_path,
         graph_yaml=ring_graph,
@@ -1767,7 +1670,6 @@ def test_the_convergence_walk_clears_the_validator_the_reconciler_actually_runs(
         marker="1",
     )
     assert rc == 0, out
-    assert "note=" not in out, out
 
     # --- Step 3, preflight: the width gate reads the graph step 1 wrote. ---
     # The gate resolves the wire from the box's SAVED topology, so this walk
@@ -1793,36 +1695,6 @@ def test_the_convergence_walk_clears_the_validator_the_reconciler_actually_runs(
     # without inspecting this end is the defect, not the wording.
     assert f"loaded CamillaDSP graph (playback {RING_ACTIVE_PLAYBACK_DEVICE})" in detail
     assert "was NOT one of them" not in detail
-
-
-def test_the_stereo_ring_under_an_off_ring_plan_still_fails_the_validator(
-    tmp_path, capsys
-):
-    """The loaded gun keeps its refusal, through the SAME entry point."""
-    stereo_ring_graph = (
-        "devices:\n"
-        "  samplerate: 48000\n"
-        "  channels: 2\n"
-        "  capture:\n"
-        "    type: Alsa\n"
-        "    device: jasper_dsp_in\n"
-        "  playback:\n"
-        "    type: Alsa\n"
-        f"    device: {RING_PLAYBACK_DEVICE}\n"
-    )
-
-    rc, out = _run_validate_outputd_env(
-        tmp_path,
-        graph_yaml=stereo_ring_graph,
-        topology=_active_topology("mono", "active_2_way"),
-        marker=None,
-        content_bridge="direct",
-    )
-
-    assert rc == 1, out
-    assert "no registered outputd capture" in out, out
-    assert RING_PLAYBACK_DEVICE in out, out
-    assert "note=" not in out, out
 
 
 def test_an_armed_marker_over_a_graph_off_the_active_ring_fails(
@@ -1852,13 +1724,11 @@ def test_an_armed_marker_over_a_graph_off_the_active_ring_fails(
         graph_yaml=stereo_ring_graph,
         topology=topology,
         marker="1",
-        content_bridge="shm_ring",
     )
 
     assert rc == 1, out
     assert RING_PLAYBACK_DEVICE in out, out
     assert RING_ACTIVE_PLAYBACK_DEVICE in out, out
-    assert not out.startswith("ok note="), out
 
 
 def _reemit_harness(monkeypatch, tmp_path, *, classification=None, yaml_text="graph: 1\n"):

@@ -6,15 +6,13 @@
 //! ring-stall edge. Nothing here holds an ALSA handle.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::SyncSender;
 use std::sync::Arc;
 
 use jasper_ring::{PublishOutcome, RingWriter};
-use log::warn;
+use log::{info, warn};
 
 use super::dsp::BYTES_PER_SAMPLE;
 use crate::config::RING_SLOT_FRAMES;
-use crate::log_writer::{send_drop_counted, FaninLogEvent};
 use jasper_pcm::CHANNELS;
 
 /// How far SHORT of one nominal period the pacer aims, in percent — i.e. how
@@ -127,13 +125,6 @@ pub(super) struct RingOutput {
     pub(super) pace: PeriodPacer,
     /// Edge-detection state machine for the ring stall event (issue #1524).
     pub(super) stall: RingStallTracker,
-    /// Off-thread sink for a [`FaninLogEvent`]: `write_ring_period` runs on the
-    /// SCHED_FIFO mixer thread and must never format or log one itself (issue
-    /// #4787). `run_ring_stall_log_writer` drains it — the TTS mixer holds a
-    /// clone of the same sender for its own `AssistantLoudness`/`TtsFlush`
-    /// events, so every off-thread log line in this daemon goes through the
-    /// one writer thread.
-    pub(super) stall_log: SyncSender<FaninLogEvent>,
 }
 
 /// Turn a `RingWriter::create_or_attach` failure into the error `Mixer::new`
@@ -204,11 +195,6 @@ pub struct RingObservability {
     /// not the DAC, is the metronome — the free-running-reader shape
     /// [`PeriodPacer`] exists for.
     pub clockless_paces: AtomicU64,
-    /// Ring-stall and lane log events (see [`RingOutput::stall_log`]) dropped because
-    /// `fanin-ring-log` was not keeping up or had exited. Every `try_send`
-    /// failure counts (ADR-0254): a stall going undetected because its log
-    /// line was silently lost is worse than a gauge that occasionally ticks.
-    pub stall_log_dropped: AtomicU64,
 }
 
 /// The fan-in ring-stall EVENT threshold (issue #1524): how long the
@@ -235,11 +221,8 @@ const RING_STALL_REARM_MIN_GAP_NS: u64 = 10_000_000_000; // 10 s
 const RING_STALL_UNRECOVERED_NS: u64 = 10_000_000_000; // 10 s
 
 /// Why the ring is not draining, for the stall event's `reason=` field.
-///
-/// `pub(crate)`: reachable through [`RingStallEvent`], itself wrapped in the
-/// `pub(crate)` [`FaninLogEvent::RingStall`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StallReason {
+enum StallReason {
     /// Reader heartbeat is live but `read_seq` is frozen (the #1524 wedge —
     /// CamillaDSP polling in Prepared without calling `readi`).
     StuckReader,
@@ -284,11 +267,8 @@ struct RingStallInput {
 
 /// An edge-triggered ring-stall event the mixer logs. Emitted at most once per
 /// transition — never per period.
-///
-/// `pub(crate)`: wrapped in [`FaninLogEvent::RingStall`], which is
-/// `pub(crate)` itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RingStallEvent {
+enum RingStallEvent {
     Detected {
         reason: StallReason,
         duration_ms: u64,
@@ -436,8 +416,7 @@ impl RingStallTracker {
     }
 }
 
-/// Format a ring-stall event as one structured `event=` log line (issue #1524).
-pub(crate) fn format_ring_stall_event(event: &RingStallEvent) -> String {
+fn log_ring_stall_event(event: RingStallEvent) {
     match event {
         RingStallEvent::Detected {
             reason,
@@ -447,39 +426,29 @@ pub(crate) fn format_ring_stall_event(event: &RingStallEvent) -> String {
             reader_pid,
             reader_heartbeat_age_ms,
             full_waits,
-        } => format!(
-            "event=fanin.ring.stall_detected reason={} duration_ms={} \
-             dropped_periods={} occupancy={} reader_pid={} \
-             reader_heartbeat_age_ms={} full_waits={}",
+        } => warn!(
+            "event=fanin.ring.stall_detected reason={} duration_ms={duration_ms} \
+             dropped_periods={dropped_periods} occupancy={occupancy} reader_pid={reader_pid} \
+             reader_heartbeat_age_ms={reader_heartbeat_age_ms} full_waits={full_waits}",
             reason.as_str(),
-            duration_ms,
-            dropped_periods,
-            occupancy,
-            reader_pid,
-            reader_heartbeat_age_ms,
-            full_waits,
         ),
         RingStallEvent::Unrecovered {
             reason,
             duration_ms,
             dropped_periods,
-        } => format!(
-            "event=fanin.ring.stall_unrecovered reason={} duration_ms={} \
-             dropped_periods={}",
+        } => warn!(
+            "event=fanin.ring.stall_unrecovered reason={} duration_ms={duration_ms} \
+             dropped_periods={dropped_periods}",
             reason.as_str(),
-            duration_ms,
-            dropped_periods,
         ),
         RingStallEvent::Cleared {
             reason,
             duration_ms,
             dropped_periods,
-        } => format!(
-            "event=fanin.ring.stall_cleared reason={} duration_ms={} \
-             dropped_periods={}",
+        } => info!(
+            "event=fanin.ring.stall_cleared reason={} duration_ms={duration_ms} \
+             dropped_periods={dropped_periods}",
             reason.as_str(),
-            duration_ms,
-            dropped_periods,
         ),
     }
 }
@@ -489,7 +458,7 @@ pub(crate) fn format_ring_stall_event(event: &RingStallEvent) -> String {
 /// period (published slots × `RING_SLOT_FRAMES`) so the caller counts only real
 /// throughput — a fully-dropped period returns 0.
 ///
-/// **Pacing (the Ring A contract).** Each `RingWriter::publish` BLOCKS (bounded:
+/// **Pacing (the Ring A contract).** Each `RingWriter::publish_bytes` BLOCKS (bounded:
 /// 32 ticks × the clamped `min(period/4, 2 ms)` sleep — with the pinned 128-frame
 /// slot that tick is ~0.667 ms, so the cap is ~21 ms per full slot) while the
 /// ring is full AND a live reader (CamillaDSP) is draining — that block is the
@@ -571,15 +540,7 @@ pub(super) fn write_ring_period(ring: &mut RingOutput, payload: &[u8], period_fr
         reader_pid: liveness.pid,
         reader_heartbeat_age_ms: liveness.heartbeat_age_ms,
     }) {
-        // No format!/log here: `event` is `Copy` (no allocation), and
-        // `run_ring_stall_log_writer` does the formatting and the journald
-        // write off this SCHED_FIFO thread. `try_send` never blocks; a full
-        // or disconnected channel (the writer thread wedged or exited) drops
-        // the log line, not a period — `stall_log_dropped` counts it (ADR-0254).
-        let stall_log_dropped = &ring.obs.stall_log_dropped;
-        send_drop_counted(&ring.stall_log, FaninLogEvent::RingStall(event), || {
-            stall_log_dropped.fetch_add(1, Ordering::Relaxed);
-        });
+        log_ring_stall_event(event);
     }
     ring.obs
         .stall_active
@@ -856,63 +817,6 @@ mod tests {
         cleanup_ring(&path);
     }
 
-    /// `write_ring_period` must hand a stall edge to `stall_log`'s channel,
-    /// never format or log it inline (issue #4787) — the RT-thread half of
-    /// the split `run_ring_stall_log_writer` implements. Seeds an
-    /// already-`logged` episode directly (private-field access from this
-    /// child module) so the `Cleared` edge fires on one successful publish,
-    /// with no real stall-duration wait.
-    #[test]
-    fn ring_stall_cleared_event_ships_over_the_off_thread_channel() {
-        let period_frames = RING_SLOT_FRAMES;
-        let (mut ring, path) = tmp_ring_output(2, "stall_log_seam");
-        let (tx, rx) = std::sync::mpsc::sync_channel(4);
-        ring.stall_log = tx;
-        ring.stall.logged = true;
-        ring.stall.run_reason = StallReason::NoReader;
-        ring.stall.run_dropped_periods = 5;
-        ring.stall.last_stall_ms = 777;
-
-        let total = (period_frames as usize) * (CHANNELS as usize);
-        let payload = vec![0u8; total * BYTES_PER_SAMPLE];
-        write_ring_period(&mut ring, &payload, period_frames);
-
-        let event = rx.try_recv().expect(
-            "write_ring_period must ship the Cleared event over stall_log, not log it inline",
-        );
-        assert_eq!(
-            event,
-            FaninLogEvent::RingStall(RingStallEvent::Cleared {
-                reason: StallReason::NoReader,
-                duration_ms: 777,
-                dropped_periods: 5,
-            })
-        );
-        cleanup_ring(&path);
-    }
-
-    /// A stall event that cannot reach `fanin-ring-log` (writer thread gone)
-    /// must still be counted (ADR-0254) — never silently lost with no trace.
-    #[test]
-    fn ring_stall_log_drop_is_counted_when_the_writer_thread_is_gone() {
-        let period_frames = RING_SLOT_FRAMES;
-        let (mut ring, path) = tmp_ring_output(2, "stall_log_drop");
-        let (tx, rx) = std::sync::mpsc::sync_channel(4);
-        ring.stall_log = tx;
-        drop(rx); // No writer thread draining it: every send is `Disconnected`.
-        ring.stall.logged = true;
-        ring.stall.run_reason = StallReason::NoReader;
-        ring.stall.run_dropped_periods = 1;
-        ring.stall.last_stall_ms = 42;
-
-        let total = (period_frames as usize) * (CHANNELS as usize);
-        let payload = vec![0u8; total * BYTES_PER_SAMPLE];
-        write_ring_period(&mut ring, &payload, period_frames);
-
-        assert_eq!(ring.obs.stall_log_dropped.load(Ordering::Relaxed), 1);
-        cleanup_ring(&path);
-    }
-
     // ---- Ring stall detection + self-recovery (issue #1524) ----------------
 
     fn stall_input(now_ns: u64, stall_ns: u64, dropped: bool, live: bool) -> RingStallInput {
@@ -988,41 +892,6 @@ mod tests {
         assert!(!t.stall_active());
         // Steady state after clear: silent.
         assert_eq!(t.observe(stall_input(10_000, 0, false, true)), None);
-
-        // The log line matches the #1524 event contract.
-        let line = format_ring_stall_event(&RingStallEvent::Detected {
-            reason: StallReason::StuckReader,
-            duration_ms: 1000,
-            dropped_periods: 12,
-            occupancy: 16,
-            reader_pid: 4321,
-            reader_heartbeat_age_ms: 3,
-            full_waits: 32,
-        });
-        assert!(
-            line.starts_with("event=fanin.ring.stall_detected reason=stuck_reader"),
-            "{line}",
-        );
-        for frag in [
-            "duration_ms=1000",
-            "dropped_periods=12",
-            "occupancy=16",
-            "reader_pid=4321",
-            "reader_heartbeat_age_ms=3",
-            "full_waits=32",
-        ] {
-            assert!(line.contains(frag), "missing {frag} in: {line}");
-        }
-        let cleared = format_ring_stall_event(&RingStallEvent::Cleared {
-            reason: StallReason::StuckReader,
-            duration_ms: 5000,
-            dropped_periods: 900,
-        });
-        assert!(
-            cleared
-                .starts_with("event=fanin.ring.stall_cleared reason=stuck_reader duration_ms=5000"),
-            "{cleared}",
-        );
     }
 
     /// A sub-threshold drop burst (the designed normal-reload transient) emits

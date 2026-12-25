@@ -30,8 +30,6 @@ from jasper.camilla.config_contract import (
 from jasper.platform.env_file import env_value, read_value
 from jasper.platform.env_load import BASE_ENV_PATH, FANIN_ENV_PATH, OUTPUTD_ENV_PATH
 from jasper.fanin.coupling import (
-    OUTPUTD_CONTENT_FORMAT_ENV_VAR,
-    OUTPUTD_DEFAULT_CONTENT_FORMAT,
     RING_A_CHANNELS,
     RING_ACTIVE_PLAYBACK_DEVICE,
     RING_CAPTURE_DEVICE,
@@ -76,15 +74,8 @@ def read_snapshot(path: str | Path) -> EnvSnapshot:
         return EnvSnapshot(env_path, "")
 
 
-# outputd's own declarations, from the reconciler-owned outputd.env. The FORMAT
-# key is the ring wire jasper-audio-hardware-reconcile writes on every pass. The
-# CHANNELS key is the DacProfile's active-lane width.
-#
-# BOTH keys DECLARE A DEFAULT when absent rather than being indeterminate, and
-# the defaults are the daemon's own (``config.rs``: an unset CONTENT_FORMAT
-# resolves ``SampleFormat::S16Le``, an unset ACTIVE_CHANNELS resolves 2 on a
-# single-ALSA sink). Reading an absent key as "unknown" would refuse the arm for
-# a wire the daemon has in fact declared.
+# The DacProfile's active-lane width, from the reconciler-owned outputd.env. An
+# absent key means 2, the daemon's own default (``config.rs``), not "unknown".
 _OUTPUTD_ACTIVE_CHANNELS_ENV_VAR = "JASPER_OUTPUTD_ACTIVE_CHANNELS"
 _OUTPUTD_DEFAULT_CONTENT_CHANNELS = 2
 
@@ -114,8 +105,7 @@ class RingWireDeclaration:
     ``channels_excused`` marks an end that STRUCTURALLY states no channel count,
     a different fact from one that tried and could not — only the latter is an
     indeterminate declaration the gate refuses. A per-axis flag rather than a
-    reuse of ``note``: the outputd end's note excuses its FORMAT before arming
-    and must not also excuse its channels, which ARE compared on an unarmed box.
+    reuse of ``note``, which excuses a missing FORMAT.
     """
 
     end: str
@@ -306,12 +296,6 @@ def ring_wire_declarations(
         )
     except ValueError:
         outputd_channels = None
-    outputd_format_raw = read_value(outputd_text, OUTPUTD_CONTENT_FORMAT_ENV_VAR)
-    outputd_format = (
-        outputd_format_raw.strip()
-        if outputd_format_raw and outputd_format_raw.strip()
-        else OUTPUTD_DEFAULT_CONTENT_FORMAT
-    )
     return (
         RingWireDeclaration(
             end="fan-in (Ring A writer)",
@@ -348,7 +332,7 @@ def ring_wire_declarations(
             end="CamillaDSP emitted stanzas",
             source="capture_kwargs_for_coupling(shm_ring)",
             ring=RING_B,
-            sample_format=ring_wire.content_lane_format_for_coupling(),
+            sample_format=str(ring_wire.capture_kwargs_for_coupling()["playback_format"]),
             note="counterfactual: what arming would emit",
             # The coupling's kwargs carry a format and no channel count — this
             # end genuinely has nothing to say on that axis, ever.
@@ -358,13 +342,10 @@ def ring_wire_declarations(
             end="outputd (Ring B reader)",
             source=str(OUTPUTD_ENV_PATH),
             ring=RING_B,
-            sample_format=outputd_format if outputd_text.strip() else None,
+            # Compiled in (``rust/jasper-outputd/src/config.rs``'s
+            # ``CONTENT_FORMAT``); the width is env.
+            sample_format=RING_WIRE_FORMAT_WIDE,
             channels=outputd_channels,
-            note=(
-                ""
-                if outputd_text.strip()
-                else "no hardware reconcile has written outputd.env yet"
-            ),
         ),
         *(graph_wire_declarations(graph) if graph is not None else ()),
     )
@@ -413,8 +394,7 @@ def ring_edge_width_ready(
       emit", which catches ``capture_kwargs_for_coupling`` ever stopping forcing
       the ring's own format (the emit would then fall back to the box-wide
       program-lane default and mis-transcode every sample);
-    - **outputd** — its declared content format and its
-      active-lane channel width;
+    - **outputd** — its fixed S32_LE format and its active-lane channel width;
     - **the LOADED CamillaDSP graph** — the config the statefile points at, for
       each lane whose device IS a ring PCM. The counterfactual stanza end answers
       what arming WOULD emit for the STEREO ring, not what is on this box's disk,

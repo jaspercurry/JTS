@@ -42,23 +42,6 @@ def test_shm_ring_kwargs_are_full_ring_topology_capture_and_playback():
     assert RING_PLAYBACK_DEVICE == "jts_ring_playback"
 
 
-def test_content_lane_format_is_one_definition_for_both_ends_of_the_hop():
-    """ONE function answers the CamillaDSP→outputd hop's width, so CamillaDSP's
-    emitted `playback: format:` and outputd's requested
-    JASPER_OUTPUTD_CONTENT_FORMAT cannot disagree.
-    See ADR-0100.
-    """
-    from jasper.route.ring_wire import content_lane_format_for_coupling
-
-    assert content_lane_format_for_coupling() == RING_WIRE_FORMAT_WIDE
-    # The answer is the kwargs' own value, not a second literal: it tracks
-    # capture_kwargs_for_coupling, which is what actually reaches the emitters.
-    assert (
-        content_lane_format_for_coupling()
-        == capture_kwargs_for_coupling()["playback_format"]
-    )
-
-
 def test_shm_ring_ring_path_and_slots_resolve_with_fail_safe_defaults():
     assert resolve_ring_path(None) == DEFAULT_FANIN_RING_PATH
     assert resolve_ring_path("") == DEFAULT_FANIN_RING_PATH
@@ -123,76 +106,7 @@ def test_capture_kwargs_are_the_ring():
     }
 
 
-# --- Ring B (outputd content bridge) vocabulary + coherence (P2) -------------
-
-
-def test_outputd_bridge_is_ring_truth_table_matches_the_daemon():
-    """The absence answer, pinned against the daemon it has to agree with."""
-    from jasper.fanin.coupling import outputd_bridge_is_ring
-
-    # Undeclared, in all three shapes a caller can hand over.
-    for undeclared in (None, "", "   "):
-        assert outputd_bridge_is_ring(undeclared) is True, repr(undeclared)
-    # The daemon's own alias set, case- and whitespace-insensitive.
-    for alias in ("shm_ring", "SHM_RING", " Shm_Ring ", "shmring", "ring"):
-        assert outputd_bridge_is_ring(alias) is True, alias
-    # The retired route, its parse aliases, the deleted lab bridge, and a typo.
-    for off in ("direct", "off", "disabled", "rate_match", "ratematch", "wat"):
-        assert outputd_bridge_is_ring(off) is False, off
-
-
-@pytest.mark.parametrize(
-    "env,expected",
-    [
-        pytest.param({}, True, id="undeclared_is_the_ring"),
-        pytest.param(
-            {"JASPER_OUTPUTD_CONTENT_BRIDGE": "shm_ring"}, True, id="declared"
-        ),
-        pytest.param({"JASPER_OUTPUTD_CONTENT_BRIDGE": "direct"}, False, id="retired"),
-        pytest.param({"JASPER_OUTPUTD_DAC_CONTENT_LANE": "1"}, False, id="marker"),
-        pytest.param(
-            {"JASPER_OUTPUTD_DAC_CONTENT_LANE": "on"}, False, id="marker_word"
-        ),
-        pytest.param({"JASPER_OUTPUTD_DAC_CONTENT_LANE": "0"}, True, id="marker_off"),
-        pytest.param(
-            {"JASPER_OUTPUTD_DAC_CONTENT_LANE": ""}, True, id="marker_cleared"
-        ),
-    ],
-)
-def test_the_central_ring_predicate_reads_both_keys(env, expected):
-    """The bridge key alone stopped answering this once the marker SELECTED."""
-    from jasper.fanin.coupling import outputd_content_is_central_ring
-
-    assert outputd_content_is_central_ring(env) is expected
-
-
-@pytest.mark.parametrize(
-    "bridge,served",
-    [
-        pytest.param(None, True, id="absent"),
-        pytest.param("", True, id="blank_clears_layer_one"),
-        pytest.param("   ", True, id="whitespace_is_blank"),
-        pytest.param("shm_ring", False, id="what_coupling_auto_writes"),
-        pytest.param("direct", False, id="any_declared_value"),
-    ],
-)
-def test_served_and_contradicted_split_every_marker_armed_box(bridge, served):
-    """OUTPUTD'S ACCEPTANCE, MIRRORED KEY FOR KEY."""
-    from jasper.fanin.coupling import (
-        dac_content_marker_contradicted,
-        dac_content_ring_served,
-    )
-
-    env = {"JASPER_OUTPUTD_DAC_CONTENT_LANE": "1"}
-    if bridge is not None:
-        env["JASPER_OUTPUTD_CONTENT_BRIDGE"] = bridge
-
-    assert dac_content_ring_served(env) is served
-    assert dac_content_marker_contradicted(env) is (not served)
-    # Neither answers True without the marker at all.
-    unarmed = {k: v for k, v in env.items() if k != "JASPER_OUTPUTD_DAC_CONTENT_LANE"}
-    assert dac_content_ring_served(unarmed) is False
-    assert dac_content_marker_contradicted(unarmed) is False
+# --- Ring B (outputd content) vocabulary -------------------------------------
 
 
 def test_the_marker_predicate_reads_the_key_the_ring_module_owns():
@@ -203,30 +117,6 @@ def test_the_marker_predicate_reads_the_key_the_ring_module_owns():
     assert DAC_CONTENT_LANE_ENV == "JASPER_OUTPUTD_DAC_CONTENT_LANE"
     assert dac_content_lane_marker_armed({DAC_CONTENT_LANE_ENV: "1"}) is True
     assert dac_content_lane_marker_armed({DAC_CONTENT_LANE_ENV: "0"}) is False
-
-
-def test_outputd_bridge_ring_aliases_match_the_rust_accept_set():
-    """Drift pin: a Rust arm this predicate does not know reads as NOT the ring."""
-    from pathlib import Path
-    import re
-
-    from jasper.fanin.coupling import _OUTPUTD_RING_BRIDGE_SPELLINGS
-
-    config_rs = (
-        Path(__file__).resolve().parents[1]
-        / "rust/jasper-outputd/src/config.rs"
-    ).read_text(encoding="utf-8")
-    arm = re.search(
-        r'^\s*((?:"[a-z_]+"\s*\|\s*)*"[a-z_]+")\s*=>\s*ContentBridgeMode::ShmRing,',
-        config_rs,
-        re.MULTILINE,
-    )
-    assert arm is not None, "the ShmRing parse arm moved; re-anchor this pin"
-    rust_spellings = set(re.findall(r'"([a-z_]+)"', arm.group(1)))
-    assert rust_spellings == set(_OUTPUTD_RING_BRIDGE_SPELLINGS), (
-        rust_spellings,
-        set(_OUTPUTD_RING_BRIDGE_SPELLINGS),
-    )
 
 
 def test_resolve_outputd_ring_path_fail_safe():
@@ -343,4 +233,3 @@ def test_capture_kwargs_take_their_format_from_the_resolver(monkeypatch):
     kwargs = ring_wire.capture_kwargs_for_coupling()
     assert kwargs["capture_format"] == "S32_LE"
     assert kwargs["playback_format"] == "S32_LE"
-    assert ring_wire.content_lane_format_for_coupling() == "S32_LE"

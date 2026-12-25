@@ -17,8 +17,6 @@ pub use jasper_daemon::HELPER_STACK_BYTES;
 
 pub mod aec_clock;
 pub mod alsa_backend;
-// `OutputCore`'s assistant engine and DAC sink: daemon code in both the ALSA
-// and the parked runtime (`OutputCore::new_for_daemon`), not test doubles.
 pub mod assistant_source;
 pub mod chip_ref;
 pub mod config;
@@ -30,7 +28,6 @@ pub mod core;
 // a grouping member's snapclient feeds. The canonical design has CamillaDSP
 // feed the snapserver pipe, not outputd.
 pub mod dac_content;
-pub mod fake;
 pub mod ledger;
 pub mod mixer;
 pub mod reference;
