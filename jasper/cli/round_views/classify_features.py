@@ -4,10 +4,9 @@
 
 """Is a feature a driver defect, a cancellation, or the room?
 
-``classify-features <bundle-dir>`` is offline: it reads each kept take's
-impulse and opens no recording (ADR-0392). It files
-``feature_classification.json`` beside the round, never inside its evidence.
-The answer names ``classifiable_band_hz`` on success and in a refusal.
+``classify-features <bundle-dir>`` is offline: it reads each kept take's impulse and opens no
+recording (ADR-0392). It files ``feature_classification.json`` beside the round, never inside its
+evidence.
 """
 
 from __future__ import annotations
@@ -39,15 +38,13 @@ from ._common import (
 
 
 def _classify(args: argparse.Namespace) -> dict[str, Any]:
-    """Everything the LOAD stage owns: the kept takes, the pose curves, the verdict."""
     return classify_round(
         load_kept_captures(args.bundle_dir),
         at=args.at,
         gate_ms=args.gate_ms,
         gates_ms=tuple(args.gates_ms) if args.gates_ms else None,
-        # Best-effort and always attempted: a round with no lateral walk returns
-        # empty rather than raising, and classify_round reports that as its own
-        # NOT-RUN fact rather than needing a flag to ask for it.
+        # A round with no lateral walk returns empty rather than raising, and classify_round
+        # reports that as its own NOT-RUN fact.
         pose_curves=load_round_pose_curves(args.bundle_dir),
     )
 
@@ -61,9 +58,8 @@ def _cmd_classify_features(args: argparse.Namespace) -> int:
     spec = ARTIFACT_BY_VIEW[args.command]
     written = _write(artifact, args.out, resolved_out(args.bundle_dir, spec.artifact), schema=spec.schema)
     measurement = artifact["measurement"]
-    # The floor the refusal already carries, published on SUCCESS too: what
-    # this instrument can be asked about is knowable before a run rather than
-    # only after one declines (see ``feature_classifier.classifiable_band_hz``).
+    # Published on SUCCESS too, so what this instrument can be asked about is known before a run
+    # is declined.
     band_hz = measurement["classifiable_band_hz"]
     summary = (
         f"classify-features: {len(artifact['rows'])} feature(s) from "

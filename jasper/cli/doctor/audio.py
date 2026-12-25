@@ -720,7 +720,8 @@ def check_dac_mixer_pins() -> CheckResult:
     costs 36 dB with nothing else red) or, on a Studio board whose driver writes no
     defaults of its own, unrequested gain of up to +24 dB.
 
-    `jasper-dac-init.service` applies these at boot and after every reconcile pass."""
+    `jasper-dac-init.service` applies these at boot and when the reconciler's hardware
+    record changes."""
     state = _output_hardware_state_or_none()
     dac_id = _observed_output_dac_id(state)
     pins = _mixer_pins_for_state(state)

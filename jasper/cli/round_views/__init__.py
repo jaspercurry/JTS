@@ -159,6 +159,5 @@ def run(args: argparse.Namespace) -> int:
     except StageFailed as staged:
         return failed(staged.code, _REASON_BY_CODE[staged.code], str(staged), code=getattr(staged.__cause__, "code", None))
     except _ROUND_TOOL_ERRORS as exc:
-        # What no stage claimed: the round READ, and the view then declined to
-        # grade it. That is the refusal exit, not an unreadable one.
+        # What no stage claimed: the round READ, and the view then declined to grade it.
         return failed(EXIT_REFUSED, REASON_REFUSED, str(exc))

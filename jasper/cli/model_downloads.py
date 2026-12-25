@@ -2,11 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""CLI entry point for install.sh's model staging: the composition root that
-maps a ``--registry`` name to its asset registry.
-
-``jasper.voice.model_downloads`` is a leaf that knows no registry;
-``jasper.cli`` sits above every registry, so it may import them (#4726).
+"""CLI entry point for install.sh's model staging: the composition root that maps a
+``--registry`` name to its asset registry. ``jasper.voice.model_downloads`` is a leaf that knows
+no registry (#4726).
 """
 from __future__ import annotations
 

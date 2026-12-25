@@ -85,7 +85,7 @@ def _next(*words: str, why: str) -> dict[str, str]:
 
 
 def _on(args: argparse.Namespace, read: Mapping[str, Any]) -> list[str]:
-    """The round, by its id, and the set a next call reads, as this call named them."""
+    """The round, by its id, and the set, as this call named them."""
     named = read.get("round_id") or getattr(args, "round_id", None) or args.round
     return [*(("--round", named) if args.round else ()), *(("--set", args.set) if args.set else ())]
 
@@ -482,7 +482,6 @@ def usage_error(args: argparse.Namespace) -> str | None:
 
 
 def run(args: argparse.Namespace) -> int:
-    """One parsed document call; a typed set id is expanded to its full id here, once."""
     try:
         inputs = round_inputs(Path(args.round)) if args.round else None
         args.round_id = subject(inputs).get("round_id") if inputs is not None else None

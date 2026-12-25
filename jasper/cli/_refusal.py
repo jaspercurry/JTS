@@ -5,9 +5,8 @@
 """The tuning CLIs' shared source reader, exit-code rule and output, and the
 ``--help`` they render from their catalog rows (ADR-0393).
 
-A failure is an output: REFUSED, UNREADABLE or UNWRITABLE, each with its own
-exit code; the record goes to stdout and one sentence to stderr (ADR-0237).
-Every tuning tool takes its codes from here; a finer failure goes in the
+A failure is an output: REFUSED, UNREADABLE or UNWRITABLE, each with its own exit code; the
+record goes to stdout and one sentence to stderr (ADR-0237). A finer failure goes in the
 ``reason`` slug, never in a new exit code.
 """
 from __future__ import annotations
@@ -50,8 +49,7 @@ EXIT_MEANINGS = {
     EXIT_WRITE_FAILED: "it did the work, but cannot write its artifact",
 }
 
-#: The word each failing code publishes as ``status``: callers name the CODE
-#: and this picks the word, so the two can never disagree.
+#: The word each failing code publishes as ``status``.
 STATUS_BY_CODE = {
     EXIT_REFUSED: "refused",
     EXIT_UNREADABLE: "unreadable",
@@ -103,17 +101,15 @@ class ArgumentRefused(argparse.ArgumentTypeError):
         self.reason, self.detail, self.evidence, self.next_call = reason, detail, dict(evidence), next_call
 
 
-#: What every round-directory positional takes, said once. Both shapes: the
-#: live one is what a round leaves on the speaker, the banked one is what the
-#: bank made of it, named by its id or its directory.
+#: What every round-directory positional takes: the live bundle is what a round leaves on the
+#: speaker, the banked one is what the bank made of it.
 _ROUND_DIR_HELP = "a banked round id or directory, or a live session bundle"
 
 
 def round_ref(convert: Callable[[str], Any], value: str) -> Any:
-    """``value`` as ``convert`` reads it, a banked round id first swapped for
-    its directory. A ref that names nothing passes as typed, so the view says
-    what it could not read; an id that is also another path, or a start of
-    several ids, is a usage error that names them."""
+    """``value`` as ``convert`` reads it, a banked round id first swapped for its directory. A
+    ref that names nothing passes as typed, so the view says what it could not read; an
+    ambiguous id is a usage error that names its matches."""
     try:
         return convert(str(round_bank.resolve_round(value)))
     except round_bank.RoundBankError as exc:
@@ -123,7 +119,7 @@ def round_ref(convert: Callable[[str], Any], value: str) -> Any:
         return convert(value)
 
 
-#: argparse wraps its own help at 78 columns on an 80-column terminal; a verb's rendered text matches it.
+#: argparse wraps its own help at 78 columns on an 80-column terminal.
 _HELP_WIDTH = 78
 
 
@@ -189,7 +185,6 @@ def answer(
     view: str, *, schema: str | None, subject: Mapping[str, Any] | Sequence[Mapping[str, Any]],
     parameters: Mapping[str, Any], out: Path | None = None, line: str, **fields: Any,
 ) -> int:
-    """Print :func:`envelope`'s answer and its one human line (ADR-0237)."""
     return answered(envelope(view, schema=schema, subject=subject, parameters=parameters, out=out, **fields), line)
 
 
@@ -246,13 +241,11 @@ def refused(
 ) -> int:
     """Print the outcome on both streams and hand back ``exit_code``.
 
-    ``detail`` is a sentence or the fields the failure carried -- everything the
-    tool would otherwise have published as top-level keys goes here, so one
-    reader parses every refusal. ``evidence`` is the structured facts beside it.
-    ``line``, when given, is the stderr sentence in place of ``detail``'s own.
-    ``next_action`` is the caller's, else the registry's for ``code`` or
-    ``reason``, whichever has one. Under :func:`tune_answers` the record names
-    ``next_call`` (the caller's, else the registry's) and only the id of ``next_action``.
+    ``detail`` is a sentence or the fields the failure carried, and ``evidence`` the structured
+    facts beside it. ``line`` is the stderr sentence in place of ``detail``'s own.
+    ``next_action`` is the caller's, else the registry's for ``code`` or ``reason``, whichever
+    has one. Under :func:`tune_answers` the record names ``next_call`` (the caller's, else the
+    registry's) and only the id of ``next_action``.
     """
 
     record: dict[str, Any] = {"status": status, "reason": reason, "detail": detail}

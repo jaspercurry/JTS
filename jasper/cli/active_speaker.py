@@ -127,11 +127,8 @@ def _print_runtime_safe_graph_summary(
         )
     if payload.get("selected_config_path"):
         print(f"  selected: {payload['selected_config_path']}")
-    # A deliberately-silenced PHYSICAL output deserves a trail. The graph the
-    # box is about to boot may hard-mute a DAC output the saved topology does
-    # not claim (a mono speaker on a stereo DAC); install's transcript is the
-    # only place an operator would ever see that, so name the channels rather
-    # than let a silent output look like a fault later.
+    # The graph may hard-mute a DAC output the saved topology does not claim (a mono speaker on
+    # a stereo DAC), so name the channels: a silent output must not look like a fault later.
     for label, graph in (("current", current), ("fallback", fallback)):
         muted = (graph.get("details") or {}).get("hard_muted_outputs")
         if muted:
@@ -142,16 +139,9 @@ def _print_runtime_safe_graph_summary(
             )
     print(f"  statefile written: {'yes' if wrote_statefile else 'no'}")
     if payload["status"] == PARKED_MUTED_STATUS:
-        # The parked state is an ACTION for the household, not a stack of
-        # blockers for an operator to decode. Name the exits and stop —
-        # the blocker wall stays for a genuinely unsafe graph.
-        #
-        # Through the capability-aware helper, not the bare constant: on a DAC
-        # with no active outputd lane "save the driver values" can never
-        # succeed, and offering an impossible action is worse than offering
-        # none. The doctor and `/state` already resolve it this way, so this is
-        # the third of the three surfaces that name the same exits agreeing on
-        # one owner rather than two of them agreeing and one drifting.
+        # The parked state is an ACTION for the household, so name the exits and stop. Through
+        # the capability-aware helper: on a DAC with no active outputd lane "save the driver
+        # values" can never succeed.
         print(f"  next: {parked_muted_exits(topology)}")
     _print_issues(payload.get("issues") or [])
 
@@ -179,8 +169,7 @@ def _cmd_runtime_safe_graph(args: argparse.Namespace) -> int:
         _print_runtime_safe_graph_summary(
             payload,
             wrote_statefile=result.statefile_written,
-            # The same topology the decision was made from, so the exits named
-            # here cannot come from a second, differently-read topology.
+            # The topology the decision was made from, not a second read.
             topology=result.topology,
         )
     return 0 if result.decision.ok else 1
@@ -193,12 +182,8 @@ def _baseline_reemit_endpoint(
     if endpoint == "ring":
         return RING_ACTIVE_PLAYBACK_DEVICE, "explicit_endpoint_ring"
     if endpoint:
-        # An explicit endpoint this function does not recognise must NOT fall
-        # through to the auto-resolver. Falling through would answer the ring
-        # anyway and report the provenance as auto — so a caller asking for a
-        # retired endpoint (`aloop`) would be told it got what it asked for.
-        # argparse's `choices` is the only entry point today, but proving that
-        # stays true is more expensive than refusing here.
+        # Falling through to the auto-resolver would answer the ring and report the provenance
+        # as auto, so the caller would be told it got what it asked for.
         raise ValueError(
             f"unrecognised playback endpoint {endpoint!r}: "
             f"{RING_ACTIVE_PLAYBACK_DEVICE} is the one legal ACTIVE endpoint"
@@ -224,7 +209,6 @@ def describe_safe_graph_for_refusal(decision: SafeGraphDecision) -> str:
 
 
 def _cmd_baseline_reemit(args: argparse.Namespace) -> int:
-    """Re-emit the applied baseline."""
     topology = load_output_topology_strict(args.topology)
     applied = baseline_profile.load_applied_baseline_profile_state(args.applied_baseline_state)
     device, source = _baseline_reemit_endpoint(topology, args.endpoint)

@@ -29,8 +29,7 @@ from ._common import (
 def _cmd_candidates(args: argparse.Namespace) -> int:
     round_dir = Path(args.round_dir)
     inputs = stage(EXIT_UNREADABLE, _ROUND_TOOL_ERRORS, round_inputs, round_dir)
-    # Unstaged on purpose: resolving the round is the LOAD stage above, and
-    # what the ladder itself raises is ``main``'s to publish.
+    # Unstaged on purpose: what the ladder itself raises is ``round_views.run``'s to publish.
     document = candidate_ladder(round_dir, inputs)
     summary = document["summary"]
     spec = ARTIFACT_BY_VIEW[args.command]
