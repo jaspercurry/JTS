@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Compare candidates at each held pose and frequency-view window."""
+"""Compare candidates at each held pose and window."""
 
 from __future__ import annotations
 
@@ -58,7 +58,7 @@ def _cmd_candidates(args: argparse.Namespace) -> int:
 def add_parser(sub: argparse._SubParsersAction) -> None:
     candidates = sub.add_parser(
         "candidates",
-        help="compare candidates at each held pose and window; read banked frequency curves or in-record curves",
+        help="compare candidates at each held pose and window, from the curves the take records banked",
     )
     candidates.add_argument(
         "--round", dest="round_dir", required=True, metavar=_ROUND_DIR_METAVAR, help=_ROUND_DIR_HELP
