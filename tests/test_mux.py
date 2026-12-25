@@ -21,6 +21,7 @@ import pytest
 
 import jasper.local_sources.airplay_session as airplay_session
 import jasper.mux as mux_module
+from jasper.local_sources.markers import marker_path
 from jasper.local_sources.spotify_accounts import Account
 from jasper.platform.busctl import BusctlResult
 from jasper.local_sources.music_sources import MUSIC_SOURCES, VolumeMode
@@ -1236,14 +1237,18 @@ async def test_run_restores_the_level_once_then_starts_the_one_observer(
 
     class _Bridge:
         def __init__(self, on_move, *, enabled_marker, card_name):
-            on_move(30)
+            assert enabled_marker == marker_path("usbsink")
+            assert card_name == "TestCard"
+            self._on_move = on_move
 
         async def run(self):
+            self._on_move(30)
             await asyncio.Future()
 
     coord.initialize = initialize
     monkeypatch.setattr(mux_module, "VolumeObserver", _Observer)
     monkeypatch.setattr(mux_module, "VolumeBridge", _Bridge)
+    monkeypatch.setenv("JASPER_USBSINK_MIXER_CARD", "TestCard")
     task = _run(mux, monkeypatch, reconcile, patrol_sec=30.0)
     monkeypatch.setattr(mux_module, "start_source_event_tasks", start_event_tasks)
     try:
@@ -1252,8 +1257,8 @@ async def test_run_restores_the_level_once_then_starts_the_one_observer(
         await _stop(task)
 
     assert lifecycle == [
-        "observer", "phone=64", "host=30", "initialize", "observer_start",
-        "startup", "observer_stop",
+        "observer", "phone=64", "initialize", "observer_start",
+        "startup", "host=30", "observer_stop",
     ]
 
 
