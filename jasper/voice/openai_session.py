@@ -16,6 +16,7 @@ import base64
 import contextlib
 import json
 import logging
+import re
 import time as _time
 from typing import TYPE_CHECKING, Any
 
@@ -627,11 +628,9 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
             # context-management strategy in play.
             "truncation": "auto",
         }
-        # ``reasoning.effort`` is gated to reasoning-capable models
-        # (``gpt-realtime-2``). We detect that from the model name
-        # carrying "-2"; older models (gpt-realtime, gpt-realtime-1.5,
-        # gpt-realtime-mini) don't accept the field.
-        if self._reasoning_effort and "-2" in self._model:
+        # Older models do not accept the field, and their dated names
+        # (gpt-realtime-2025-08-28) also start with "gpt-realtime-2".
+        if self._reasoning_effort and re.match(r"gpt-realtime-2(?!\d)", self._model):
             session["reasoning"] = {"effort": self._reasoning_effort}
         return session
 

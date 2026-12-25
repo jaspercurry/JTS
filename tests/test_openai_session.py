@@ -474,17 +474,18 @@ async def test_typed_setup_error_preserves_retry_and_cue(error_type, code, trans
     await conn.stop()
 
 
-async def test_reasoning_effort_skipped_for_non_dash2_models():
-    """``reasoning.effort`` is only meaningful on reasoning-capable
-    models (gpt-realtime-2). On gpt-realtime-mini it must be omitted —
-    the SDK rejects unknown fields. Adapter checks via "-2" substring."""
-    conn, factory = _make_conn(model="gpt-realtime-mini")
-    registry = ToolRegistry()
-    await conn.start(registry, "system")
+@pytest.mark.parametrize("model, takes_reasoning", [
+    ("gpt-realtime-2-2026-05-07", True),
+    ("gpt-realtime-2.1", True),
+    ("gpt-realtime-mini", False),
+    ("gpt-realtime-2025-08-28", False),
+])
+async def test_reasoning_effort_is_sent_only_to_reasoning_models(model, takes_reasoning):
+    conn, factory = _make_conn(model=model)
+    await conn.start(ToolRegistry(), "system")
     try:
         upd = _find_event(factory.conns[0].sent, "session.update")
-        assert upd is not None
-        assert "reasoning" not in upd["session"]
+        assert ("reasoning" in upd["session"]) is takes_reasoning
     finally:
         await conn.stop()
 
