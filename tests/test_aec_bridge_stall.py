@@ -263,6 +263,26 @@ def test_chip_rms_window_reports_the_raw_capture_level(quiet_loop, raw0_supplied
     assert window["mic"] == (raw0 if raw0_supplied else near)
 
 
+@pytest.mark.parametrize(
+    ("starved", "out_clipped", "ref_clipped", "lines"),
+    [(0, 0, 0, 0), (1, 0, 0, 1), (0, 1, 0, 1), (0, 0, 1, 1)],
+    ids=["clean", "starved", "output-clipped", "reference-clipped"],
+)
+def test_rms_window_writes_its_journal_line_only_for_a_fault(
+    monkeypatch, caplog, starved, out_clipped, ref_clipped, lines,
+):
+    caplog.set_level(logging.INFO, logger="jasper.aec_bridge")
+    monkeypatch.setattr(aec_bridge, "ref_clip_percent", lambda: float(ref_clipped))
+    window = aec_bridge._RmsWindow(chip_primary_leg="chip_aec_150")
+    window.add(_pcm(1), _pcm(1), _pcm(1), b"")
+    window.ref_starved_frames = starved
+    window.out_clipped_samples = out_clipped
+
+    window.publish_if_due(1, _ScriptedMicQ([]), _ScriptedMicQ([]))
+
+    assert len(caplog.records) == lines
+
+
 def _usb_config(monkeypatch, usb_mic_leg="primary"):
     monkeypatch.setattr(
         aec_bridge.time, "clock_gettime_ns", MagicMock(side_effect=(1, 2, 3, 4)),
