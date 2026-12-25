@@ -3,7 +3,6 @@
 """Compose, check, load and record a declared or banked candidate."""
 from __future__ import annotations
 
-from jasper.active_speaker.crossover_v2 import durable_state as v2durable
 from jasper.web import correction_crossover_v2_state as v2state
 
 import logging
@@ -98,15 +97,12 @@ async def apply_candidate(
                     raise CrossoverV2Refused("invalid configuration", code="baseline_config_validation_failed")
             # For analysis only, never compensated at the fader (#1811).
             offset = written_headroom_db(_persisted_text(incumbent)) - written_headroom_db(text)
-            summary = v2durable.candidate_summary(selected, topology_pinned=True)
             change = declaration_change_for_candidate(source_preset=selected.source_preset, design_draft=draft)
             load_config, get_current_config_path = v2state.baseline_apply_seams(camilla_factory())
             baseline_apply.apply_started(topology, prepared)
             async with baseline_apply.load_composed_graph(text, source="active_speaker_baseline_apply", profile=prepared,
                     load_config=load_config, get_current_config_path=get_current_config_path,
                     applied_at=applied_at) as (applied, profile):
-                with v2state.v2_state_locked(timeout_s=v2state.POST_COMMIT_STATE_LOCK_TIMEOUT_S):
-                    v2state.observe_apply_success(summary)
                 update: dict[str, Any] = {"status": "unchanged"}
                 if change:
                     try:

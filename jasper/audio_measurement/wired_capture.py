@@ -12,7 +12,7 @@ integrity counters). Every wired take mints here: the wizard's plan walk, the en
 seam. The kernel is a LEAF on purpose — the bass bench and the
 CLI doors reach it without importing :mod:`jasper.active_speaker`, and the emitter already
 imports ``bass_extension``, so a reverse edge would close a cycle. No web/session knowledge
-lives here: host policy (the household calibration hint) arrives already resolved, as the
+lives here: host policy (the household calibration reference) arrives already resolved, as the
 minter's ``setup`` mapping. Placing a minted answer in a bundle needs the engine's artifact
 registry and stays there (``active_speaker.crossover_v2.wired_stimulus``).
 
@@ -102,7 +102,6 @@ __all__ = [
     "resolve_wired_mic",
     "scan_zero_runs",
     "select_capture_channel",
-    "setup_from_hint",
 ]
 
 #: Disclosure tag: WHICH capture chain produced these counters. The phone's report carries no
@@ -809,31 +808,6 @@ class WiredCaptureAnswer:
     program: Mapping[str, Any] | None = None
 
 
-def setup_from_hint(hint: Any) -> Mapping[str, Any] | None:
-    """The mic/cal identity REFERENCE a capture carries (seam contract).
-
-    The wired analog of the phone's one-tap confirm: the household's
-    remembered mic hint (``default_setup_calibration_for_v2`` — the same
-    resolver that feeds the phone's prefill) becomes
-    ``{"calibration": {"mode": "stored", calibration_id, model}}``, which the
-    session's UNCHANGED resolver materializes — including the wrong-mic
-    mismatch guard against this capture's reported device. No resolvable
-    household record (or no household session at all, as on the CLI doors)
-    yields ``None``, and that lands on the existing annotated-uncalibrated
-    path (WARN, analysis still runs). Cal identity comes from the household
-    record, never from USB serial — a real UMIK-2 reports the generic "00000".
-    """
-    if hint is None or not getattr(hint, "resolvable", False):
-        return None
-    return {
-        "calibration": {
-            "mode": "stored",
-            "calibration_id": str(hint.calibration_id),
-            "model": str(hint.model),
-        }
-    }
-
-
 def _json_safe_dbfs(values: tuple[float, ...]) -> list[float | None]:
     """Per-channel RMS for the device metadata: rounded, ``None`` for a
     silent channel (−inf is not JSON)."""
@@ -855,7 +829,7 @@ def mint_wired_answer(
     wired take mints here, because the analyzer grades whichever path delivered it.
 
     ``setup`` is the calibration reference ALREADY resolved by the caller
-    (:func:`setup_from_hint` against whatever household record it can reach).
+    (``household_mic.stored_setup_reference``).
     Resolving it is host policy, so it stays outside this leaf; a door with no
     household session simply passes nothing and the take is uncalibrated.
     """

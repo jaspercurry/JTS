@@ -19,7 +19,7 @@ PHONE_WORD_RE = re.compile(r"(?:^|[^A-Za-z])[Pp]hones?(?:[^A-Za-z]|$)")
 
 # --- The swept surfaces -------------------------------------------------------
 # Every file whose household-facing copy was swept for #1941 R4, grouped by the
-# four clusters the requirement names. A file listed here is asserted to carry no
+# clusters the requirement names. A file listed here is asserted to carry no
 # un-exempt "phone" in whatever this guard can read of it:
 #
 #   * ``.py``  — string literals via AST, docstrings excluded;
@@ -69,8 +69,6 @@ SWEPT_SURFACES: tuple[str, ...] = (
     "jasper/web/correction_crossover_flow.py",
     "deploy/assets/correction/js/crossover/main.js",
     "deploy/assets/rooms/js/main.js",
-    # Cluster 4 — the capture spec.
-    "jasper/active_speaker/crossover_v2/sweep_spec.py",
 )
 
 

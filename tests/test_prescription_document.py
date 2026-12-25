@@ -385,6 +385,16 @@ def test_empty_driver_chain_clears_all_roles_and_keeps_trim_context(base, bank, 
     assert child.role_attenuations_db["woofer"] == 0.0
 
 
+def test_a_driver_section_keeps_the_chain_of_a_role_it_does_not_name(base, bank, evidence):
+    woofer = {"filters": [{"biquad_type": "Peaking", "freq": 500, "q": 1, "gain": -1}]}
+    base = publish_authored_candidate(replace(base.candidate, linearization={"woofer": woofer}), root=bank)
+    raw = driver_document([{"role": "tweeter", "biquad_type": "Peaking", "freq": 4000.0, "q": 2.0, "gain": -2.0}],
+                          dict(evidence.packet))
+    child = judge_prescription_document(document(base.fingerprint, {"driver": raw}), base=base, evidence=evidence)
+    assert child.linearization["woofer"] == woofer
+    assert child.linearization["tweeter"]["filters"][0]["gain"] == -2.0
+
+
 @pytest.mark.parametrize(("gains", "refusal", "outside"), [
     ([-3.0], None, 1), ([3.0], "driver_passband_unavailable", None), ([], None, 0),
 ], ids=["cut", "boost", "clear"])

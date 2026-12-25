@@ -112,7 +112,6 @@ Read further:
 jasper/            Product Python: daemons, wizards, CLIs, tool packs
   mux.py              Renderer arbitration (latest-source-wins)
   local_sources/      Music-source lifecycle: registry, renderer and session state
-  playback_state/     The capture-plan contract shared by commissioning and the wired capture driver
   volume/             Speaker volume: percent-to-dB curve, persisted level, reconcile, handoff
   camilla/            CamillaDSP client, config apply and emit, fader owner, volume floor and ceiling
   measurement_window/ The measurement window, the control hold and the voice lease

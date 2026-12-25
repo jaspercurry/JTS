@@ -35,7 +35,6 @@ from jasper.active_speaker.crossover_v2.topology_prescription import (
     apply_topology_pin,
     candidate_topology,
     read_topology_prescription,
-    topology_prescription_response_format,
 )
 from jasper.active_speaker.profile import SUPPORTED_LR_ORDERS
 from jasper.active_speaker.crossover_section import sections_by_role
@@ -562,13 +561,6 @@ def test_a_way_one_speaker_refuses_the_door_rather_than_blaming_its_corner():
     assert TOPOLOGY_NO_CROSSOVER_REGION != TOPOLOGY_FC_INVALID
     # A real two-way is untouched: the fact is the topology's, not the pin's.
     assert _read(_pin(2400.0), way_count=2) is not None
-
-
-def test_the_response_format_advertises_exactly_the_refusals_that_exist():
-    """#2773's discoverability, kept honest: a prescriber reading the contract
-    block learns the same vocabulary the gate actually raises."""
-    advertised = topology_prescription_response_format()["refusals"]
-    assert set(advertised) == set(TOPOLOGY_PRESCRIPTION_REFUSAL_REASONS)
 
 
 # --------------------------------------------------------------------------- #

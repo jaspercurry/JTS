@@ -324,7 +324,6 @@ layers = [
   "chip_aec | peering",
   "output",
   "mics : xvf",
-  "playback_state",
   "audio_measurement : bass_extension",
   "fanin : identity : net",
   "measurement_window",

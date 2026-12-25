@@ -447,18 +447,18 @@ def _candidate_batch_plan(request):
     return capture_plan.build_inline_session_spec(
         [(c.resolved(request).prompt, c.stop.candidate_id)
          for c in captures if c.spec.program_phase == PHASE_LATERAL],
-    ).capture_plan
+    )
 
 
 def test_three_configs_at_three_poses_use_three_placement_grants():
     request = ac.request_for_preset(
         mp.run_preset("tournament", "tournament_full"), candidates=("base", "fp-a", "fp-b"),
     )
-    entries = _candidate_batch_plan(request).entries
+    entries = _candidate_batch_plan(request)
     gate = PositionGate()
     grants = []
     for offset, entry in enumerate(entries):
-        index = entry.index + 1
+        index = offset + 1
         if offset % 3 == 0:
             with pytest.raises(CaptureBeginDeferred):
                 gate.gate(index, index, entry)
@@ -488,7 +488,7 @@ def test_a_retake_or_recovery_needs_a_new_grant_and_rejects_stale_actions():
     request = ac.request_for_preset(
         mp.run_preset("tournament", "tournament_full"), candidates=("base", "fp-a", "fp-b"),
     )
-    first, second, third = _candidate_batch_plan(request).entries[:3]
+    first, second, third = _candidate_batch_plan(request)[:3]
     gate = PositionGate()
     with pytest.raises(CaptureBeginDeferred):
         gate.gate(1, 1, first)
@@ -707,13 +707,12 @@ def test_the_seat_cube_banks_as_seven_distinct_ungated_seat_takes(
 def test_room_candidate_batch_needs_a_new_start_at_each_physical_position(layout):
     program = mp.run_preset("room", layout)
     request = ac.request_for_preset(program, mover=program.mover or ac.MOVER_HUMAN, candidates=("base", "room-fp"))
-    plan = _candidate_batch_plan(request)
-    entries = plan.entries
+    entries = _candidate_batch_plan(request)
     assert len(entries) == program.capture_count * 2
     for offset, entry in enumerate(entries):
         assert entry.screen[POSITION_BATCH_CONFIG_KEY] == str(offset % 2 + 1)
         assert entry.screen[POSITION_BATCH_SIZE_KEY] == "2"
-        assert entry.screen[POSITION_BATCH_START_KEY] == str(plan.entries.index(entry) - offset % 2 + 1)
+        assert entry.screen[POSITION_BATCH_START_KEY] == str(entries.index(entry) - offset % 2 + 1)
         assert str(offset % 2 + 1) in entry.screen["progress"] and "2" in entry.screen["progress"]
     assert len({e.screen[POSITION_BATCH_START_KEY] for e in entries}) == program.mic_move_count
 

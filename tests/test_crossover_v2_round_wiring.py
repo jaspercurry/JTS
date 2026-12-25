@@ -4,14 +4,12 @@
 from __future__ import annotations
 
 
-from jasper.active_speaker.crossover_v2 import durable_state as v2durable
 import asyncio
 from tests._async_wait import wait_signalled
 from jasper.active_speaker.crossover_v2.programs import probe_fader_db
 from tests.crossover_v2_fixtures import (
     SESSION_VOLUME_DB,
     _MINTED_CAPTURE_SESSION_ID,
-    _PERSISTED_TOP_LEVEL_KEYS,
     _RecordingCheckStore,
     _inline_body,
     _open_prepared,
@@ -133,15 +131,9 @@ async def test_prepared_run_closes_its_bundle_after_confirmed_cleanup(
 
 
 def test_persisted_payload_top_level_keys_are_the_whole_bridge(monkeypatch):
-    conductor, stage_1_state = _stage_1(monkeypatch)
+    _conductor, stage_1_state = _stage_1(monkeypatch)
 
-    assert set(stage_1_state) == _PERSISTED_TOP_LEVEL_KEYS
-    built = v2durable.build_conductor_state(conductor, {}, failure_code=None)
-    assert set(built) == _PERSISTED_TOP_LEVEL_KEYS - {
-        "kind",
-        "schema_version",
-        "updated_at",
-    }
+    assert set(stage_1_state) == {"kind", "schema_version", "session_id", "failure", "updated_at"}
 
 
 def test_the_real_preparer_builds_a_session_over_the_five_seams(monkeypatch):

@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Who may start one more capture, and what it costs.
-
-This module DECIDES and does not act — the session owns every irreversible
-half, so a pure gate asked the same question twice answers the same way. No
-household vocabulary lives here: a refusal leaves as a kind plus an opaque
-reason code and :mod:`.refusal_copy` renders the sentence.
-"""
+"""Whether a placement has one more take left, and what that take costs."""
 
 from __future__ import annotations
 
@@ -19,13 +13,10 @@ from jasper.platform.json_fields import finite_float
 from .refusal_copy import TakeCharge, TakeVerdict
 
 __all__ = [
-    "DECISION_KINDS",
     "LEVEL_RETAKES",
     "MAX_EXTRA_ATTEMPTS_PER_POSITION",
     "AttemptOverspendError",
-    "BeginDecision",
     "SlotAttempts",
-    "assess_begin",
 ]
 
 
@@ -36,26 +27,7 @@ LEVEL_RETAKES = frozenset({"retake_louder", "retake_quieter"})
 
 
 class AttemptOverspendError(RuntimeError):
-    """A slot was charged an extra attempt it did not have.
-
-    Module-local: a pure ledger has no business knowing the flow's
-    ``CrossoverV2FlowError``, and the session translates at the one call site.
-    """
-
-
-#: :attr:`BeginDecision.kind` — admit this begin; the ledger charges it (:meth:`SlotAttempts.admit`).
-ADMIT = "admit"
-#: Refuse: the slot's extras are gone (the backstop — see :func:`assess_begin`).
-REFUSE_EXTRAS_SPENT = "refuse_extras_spent"
-
-#: Every kind :func:`assess_begin` can return. Declared so the flow's handling
-#: can be VERIFIED rather than trusted. The unhandled direction is REFUSE: an
-#: extra take costs the household a try it may need, while a refusal costs it a
-#: retry it can make again.
-DECISION_KINDS = frozenset({
-    ADMIT,
-    REFUSE_EXTRAS_SPENT,
-})
+    """A slot was charged an extra attempt it did not have."""
 
 
 @dataclass
@@ -68,10 +40,6 @@ class SlotAttempts:
     refusal: tuple[str, float] | None = None
     #: A take repeated that refusal, so no retake here can change the answer (ADR-0428).
     repeated: bool = False
-
-    @property
-    def extras_used(self) -> int:
-        return self.by_household
 
     def left(self) -> int:
         """Extra takes left: the placement's cap less every charged take (ADR-0422)."""
@@ -110,28 +78,3 @@ class SlotAttempts:
             else None)
         if last and self.refusal and last[0] == self.refusal[0] and abs(last[1] - self.refusal[1]) <= SAME_POSE_DRIFT_DB:
             self.repeated = True
-
-
-@dataclass(frozen=True)
-class BeginDecision:
-    """What :func:`assess_begin` concluded about one ``begin_capture``.
-
-    ``code`` is an opaque reason token on every refusal.
-    """
-
-    kind: str
-    code: str = ""
-
-
-def assess_begin(
-    *,
-    ledger: SlotAttempts | None,
-    default_code: str,
-    retry_charge: TakeCharge = "operator",
-) -> BeginDecision:
-    """Admit (or refuse) one phone ``begin_capture`` (§5.7)."""
-    if ledger is None or not ledger.admitted:
-        return BeginDecision(ADMIT)
-    if not ledger.can_retry(retry_charge):
-        return BeginDecision(REFUSE_EXTRAS_SPENT, code=default_code)
-    return BeginDecision(ADMIT)

@@ -6,8 +6,6 @@
 
 from __future__ import annotations
 
-from tests.crossover_v2_fixtures import _inline_spec
-
 from jasper.active_speaker.crossover_envelope_v2 import build_crossover_envelope_v2
 from jasper.active_speaker.crossover_v2 import capture_dispatch, refusal_copy
 from jasper.active_speaker.round_copy import coverage_lines
@@ -21,6 +19,7 @@ from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_state as v2state
 
 import asyncio
+import contextlib
 import io
 import json
 import logging
@@ -124,26 +123,14 @@ def test_the_registered_mic_is_resolved_when_one_is_present(tmp_path):
 
 
 def test_open_wired_capture_mints_identity():
-    opened = v2wired.open_wired_capture(_inline_spec(), device=_device())
+    opened = v2wired.open_wired_capture(_device())
     assert opened.pi_session.session_id.startswith("wired-")
     assert opened.pi_session.device.card_id == "UMIK2"
 
 
-def test_open_wired_capture_refuses_an_invalid_spec():
-    import dataclasses
-
-    from jasper.playback_state.capture_protocol import CaptureSpecError
-
-    spec = _inline_spec()
-    bad = dataclasses.replace(spec, capture_plan=dataclasses.replace(spec.capture_plan, max_attempts=0))
-    with pytest.raises(CaptureSpecError):
-        v2wired.open_wired_capture(bad, device=_device())
-
-
 def test_two_wired_sessions_mint_distinct_identities():
-    spec = _inline_spec()
-    first = v2wired.open_wired_capture(spec, device=_device())
-    second = v2wired.open_wired_capture(spec, device=_device())
+    first = v2wired.open_wired_capture(_device())
+    second = v2wired.open_wired_capture(_device())
     assert first.pi_session.session_id != second.pi_session.session_id
 
 
@@ -179,12 +166,12 @@ def test_the_mint_opens_the_capture_on_the_resolved_mic(monkeypatch):
     minted = []
     monkeypatch.setattr(
         v2wired, "open_wired_capture",
-        lambda spec, device: minted.append((spec, device)) or "wired-rc",
+        lambda device: minted.append(device) or "wired-rc",
     )
     device = _device()
 
-    assert v2host._mint_wired_session(device, "spec") == "wired-rc"
-    assert minted == [("spec", device)]
+    assert v2host._mint_wired_session(device) == "wired-rc"
+    assert minted == [device]
 
 
 def test_the_run_builder_hands_the_provider_its_extras(monkeypatch):
@@ -199,7 +186,7 @@ def test_the_run_builder_hands_the_provider_its_extras(monkeypatch):
 
     assert v2host._build_wired_run(
         "conductor",
-        signals=signals, position_gate=None, evidence_refs={}, ceiling_s=42.0,
+        signals=signals, position_gate=None, ceiling_s=42.0,
     ) == "wired-run"
     assert built["ceiling_s"] == 42.0
     assert built["signals"] is signals
@@ -856,10 +843,13 @@ async def test_check_exhaustion_before_timing_and_measure(monkeypatch, tmp_path,
         take_answer=lambda: WiredCaptureAnswer(wav=b"", program=programs[-1].to_dict())))
     analyze, assessor = correction_run_host.bind_plan_analysis(conductor, records, manifest=manifest, evidence={})
     door = _run_door(tmp_path, box, fakes, manifest, records)
-    with caplog.at_level(logging.INFO):
-        await plan_run.run_plan(request, door=door, manifest=manifest, captures=captures,
-            analyze=analyze, assessor=assessor, gate=AnsweredGate(), aborts={},
-            admit=lambda i, a, e, ledger: conductor.authorize_begin(i, a, e, executor_ledger=ledger))
+    monkeypatch.setattr(v2state, "_state_path", lambda: tmp_path / "state.json")
+    run = v2wired.build_v2_wired_run_and_consume(
+        conductor, door=door, signals=RunSignals(), ceiling_s=30, manifest=manifest, request=request,
+        captures=captures, analyze=analyze, assessor=assessor, position_gate=AnsweredGate())
+    with caplog.at_level(logging.INFO), (
+            contextlib.nullcontext() if check_passes else pytest.raises(refusal_copy.CrossoverV2Refused)):
+        await run(SimpleNamespace(session_id=conductor.session_id))
     assert manifest.reason == ("" if check_passes else "snr_floor")
     assert bool(conductor._gain_plan_db) is check_passes
     events = event_field_maps(caplog, "correction.crossover_v2_authorized")
@@ -908,8 +898,7 @@ async def _run_short_tweeter(tmp_path, box, request):
         wav=b"", program=programs[-1].to_dict(), capture_integrity={"spl": {"max_window_db_spl": 78.7, "ceiling_db_spl": 85.0}})))
     analyze, assessor = correction_run_host.bind_plan_analysis(conductor, records, manifest=manifest, evidence={})
     await plan_run.run_plan(request, door=_run_door(tmp_path, box, fakes, manifest, records), manifest=manifest,
-                            captures=captures, analyze=analyze, assessor=assessor, gate=AnsweredGate(), aborts={},
-                            admit=lambda i, a, e, ledger: conductor.authorize_begin(i, a, e, executor_ledger=ledger))
+                            captures=captures, analyze=analyze, assessor=assessor, gate=AnsweredGate(), aborts={})
     assert manifest.status == "complete"
     plays = [(call["position_deg"], program.phase, {segment.role: segment.gain_db for segment in program.stimulus_segments()})
              for call, program in zip(fakes.play.calls, programs, strict=True)]

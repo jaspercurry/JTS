@@ -381,18 +381,6 @@ def test_a_walk_no_program_owns_gets_the_neutral_headline(program):
     assert _live_headline(program) == RUN_UNDER_WAY
 
 
-def _candidate_summary(**overrides) -> dict:
-    base = {
-        "fingerprint": "fp-123",
-        "trims_db": {"woofer": -3.1, "tweeter": 0.0},
-        "alignment": {"delay_us": 250.0, "delay_role": "woofer", "polarity": "invert"},
-        "alignment_confidence": 0.82,
-        "predicted_ripple_db": 1.4,
-    }
-    base.update(overrides)
-    return base
-
-
 def test_volume_recovery_keys_on_needs_recovery_not_unresolved():
     """A crash-hydrated active plan surfaces NO unresolved payload but still
     needs draining — the screen must key on needs_recovery alone."""

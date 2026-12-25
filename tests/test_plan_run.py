@@ -954,8 +954,7 @@ def _heard_analysis(record):
 
 def _run_levelled(request, readings, *, replace_at=None, ceiling_db=0.0, redo_at=(), chain=None,
                   room_gain_db=0.0, verdicts=None, redo_when_unmeasured=None, caps_db=None, stop_at=None):
-    """A plan whose recordings pass, admitted by the conductor as a web run's are and
-    judged on the level each take read; the microphone is re-placed at take
+    """A plan whose recordings pass, judged on the level each take read; the microphone is re-placed at take
     ``replace_at``, and the operator presses Redo during each take in
     ``redo_at``, take 0 being just after the first placement is confirmed."""
     fakes, takes, signals = FakeSeams(), count(1), plan_run.RunSignals()
@@ -970,7 +969,6 @@ def _run_levelled(request, readings, *, replace_at=None, ceiling_db=0.0, redo_at
                 signals.retake.set()
         manifest.mark_not_measured = mark_and_redo
     captures = plan_run.prepare_plan_captures(request)
-    conductor = _conductor(FlowSeams(), index_phase_map={i: c.spec.program_phase for i, c in enumerate(captures, 1)})
 
     def assessor(analysis, **kwargs):
         take = next(takes)
@@ -991,8 +989,7 @@ def _run_levelled(request, readings, *, replace_at=None, ceiling_db=0.0, redo_at
                 session, _):
             return await plan_run.run_plan(
                 request, session=session, manifest=manifest, gate=gate, aborts=_ABORTS,
-                signals=signals, analyze=_heard_analysis, captures=captures, assessor=assessor,
-                admit=lambda i, a, e, ledger: conductor.authorize_begin(i, a, e, executor_ledger=ledger))
+                signals=signals, analyze=_heard_analysis, captures=captures, assessor=assessor)
 
     result = asyncio.run(run())
     selected = [take["selected"] for take in sorted(_takes(result.to_dict()), key=lambda take: take["take_id"])]
