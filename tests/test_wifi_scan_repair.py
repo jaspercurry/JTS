@@ -15,52 +15,6 @@ from jasper.net import wifi_scan_repair
 from tests._log_events import event_fields
 
 
-def test_parse_enum_constant_handles_sequential_and_assigned_values():
-    header = """
-    enum nl80211_commands {
-        NL80211_CMD_UNSPEC,
-        NL80211_CMD_GET_WIPHY,
-        NL80211_CMD_CRIT_PROTOCOL_STOP = 219,
-        __NL80211_CMD_AFTER_LAST,
-        NL80211_CMD_MAX = __NL80211_CMD_AFTER_LAST - 1,
-    };
-    """
-
-    assert (
-        wifi_scan_repair.parse_enum_constant(
-            header, "nl80211_commands", "NL80211_CMD_CRIT_PROTOCOL_STOP",
-        )
-        == 219
-    )
-    assert (
-        wifi_scan_repair.parse_enum_constant(
-            header, "nl80211_commands", "NL80211_CMD_MAX",
-        )
-        == 219
-    )
-
-
-def test_crit_stop_dry_run_builds_attrs_without_socket(monkeypatch):
-    monkeypatch.setattr(
-        wifi_scan_repair,
-        "load_nl80211_constants",
-        lambda: {
-            "NL80211_CMD_CRIT_PROTOCOL_STOP": 1,
-            "NL80211_ATTR_IFINDEX": 2,
-            "NL80211_ATTR_WDEV": 3,
-        },
-    )
-    monkeypatch.setattr(wifi_scan_repair.socket, "if_nametoindex", lambda iface: 7)
-    monkeypatch.setattr(wifi_scan_repair, "wdev_for_iface", lambda iface: 0x1)
-
-    result = wifi_scan_repair.send_crit_proto_stop("wlan0", dry_run=True)
-
-    assert result["iface"] == "wlan0"
-    assert result["ifindex"] == 7
-    assert result["wdev"] == 1
-    assert result["dryRun"] is True
-
-
 def test_maybe_repair_skips_inside_cooldown(tmp_path):
     state_path = tmp_path / "repair.json"
     state_path.write_text(
@@ -197,6 +151,7 @@ class _FakeNetlinkSocket:
         self._repeat_last = repeat_last
         self.recv_count = 0
         self.timeout_set = None
+        self.sent: list[bytes] = []
 
     # context-manager protocol (send_crit_proto_stop uses `with socket(...)`)
     def __enter__(self):
@@ -212,6 +167,7 @@ class _FakeNetlinkSocket:
         pass
 
     def send(self, msg):
+        self.sent.append(msg)
         return len(msg)
 
     def recv(self, bufsize):
@@ -225,15 +181,6 @@ class _FakeNetlinkSocket:
 
 
 def _patch_crit_stop_env(monkeypatch, fake_sock):
-    monkeypatch.setattr(
-        wifi_scan_repair,
-        "load_nl80211_constants",
-        lambda: {
-            "NL80211_CMD_CRIT_PROTOCOL_STOP": 1,
-            "NL80211_ATTR_IFINDEX": 2,
-            "NL80211_ATTR_WDEV": 3,
-        },
-    )
     monkeypatch.setattr(wifi_scan_repair.socket, "if_nametoindex", lambda iface: 7)
     monkeypatch.setattr(wifi_scan_repair, "wdev_for_iface", lambda iface: 0x1)
     monkeypatch.setattr(wifi_scan_repair, "get_genl_family", lambda sock, fam: (0x10, 1))
@@ -247,7 +194,7 @@ def _patch_crit_stop_env(monkeypatch, fake_sock):
     )
 
 
-def test_crit_stop_returns_ack_on_errno_zero(monkeypatch):
+def test_crit_stop_sends_the_stop_command_and_returns_the_ack(monkeypatch):
     """A single NLMSG_ERROR with errno 0 is the kernel ACK → ack=True."""
     ack_frame = _nlmsg(wifi_scan_repair.NLMSG_ERROR, struct.pack("i", 0))
     fake = _FakeNetlinkSocket([ack_frame])
@@ -257,6 +204,14 @@ def test_crit_stop_returns_ack_on_errno_zero(monkeypatch):
 
     assert result["ack"] is True
     assert fake.recv_count == 1
+    [(_type, _flags, _seq, _pid, payload)] = wifi_scan_repair.iter_netlink_messages(
+        fake.sent[0]
+    )
+    assert payload[0] == 0x63
+    assert wifi_scan_repair.parse_attrs(payload[4:]) == {
+        0x03: [struct.pack("I", 7)],
+        0x99: [struct.pack("Q", 1)],
+    }
 
 
 def test_crit_stop_bounded_on_unexpected_traffic(monkeypatch):
