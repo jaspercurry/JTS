@@ -178,19 +178,13 @@ def _usb_latency_rows(latency: Mapping[str, Any]) -> list[dict[str, Any]]:
             "USB switched to stable latency fallback",
             "Playback continues safely with more buffering.",
         ))
-    elif raw_mode == "l1_warn":
-        rows.append(_usb_latency_row(
-            "usbsink.clock_tracking_warn",
-            "USB clock tracking is under strain",
-            "Playback is still in its low-delay mode.",
-        ))
     if latency.get("status") == "unknown":
         rows.append(_usb_latency_row(
             "usbsink.latency_state_unavailable",
             "USB latency state unavailable",
             "JTS cannot check this computer's USB audio delay.",
         ))
-    elif raw_mode not in {"l0_locked", "l1_warn", "l2_fallback", "probing"}:
+    elif raw_mode not in {"l0_locked", "l2_fallback", "probing"}:
         rows.append(_usb_latency_row(
             "usbsink.host_clock_unavailable",
             "USB low-latency clock mode unavailable",

@@ -24,7 +24,7 @@ MODE_LABELS = {"low": "Low", "medium": "Medium", "high": "High"}
 VALID_MODES = tuple(MODE_LABELS)
 
 LatencyPhase = Literal[
-    "unavailable", "idle", "starting", "checking", "clock_adjusting",
+    "unavailable", "idle", "starting", "checking",
     "buffer_adjusting", "buffer_held", "stable", "fallback",
 ]
 
@@ -122,7 +122,7 @@ def _usb_session_active(
     if resampler.get("locked") is True:
         return True
     ladder = host_clock.get("ladder")
-    if ladder in {"l0_locked", "l1_warn", "l2_fallback"}:
+    if ladder in {"l0_locked", "l2_fallback"}:
         return True
     probe = as_mapping(host_clock.get("probe"))
     return ladder == "probing" and probe.get("waiting_for_lock") is True
@@ -154,8 +154,6 @@ def classify_runtime(
         phase: LatencyPhase = "fallback"
     elif ladder == "probing" and session_active:
         phase = "checking"
-    elif ladder == "l1_warn":
-        phase = "clock_adjusting"
     elif applied is None:
         phase = "stable" if ladder == "l0_locked" else "unavailable"
     elif not session_active:

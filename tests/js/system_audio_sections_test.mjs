@@ -159,7 +159,6 @@ assert.doesNotMatch(issueText, /l2_fallback/,
   "incident evidence translates internal clock modes for households");
 for (const [rawMode, householdLabel] of [
   ["l0_locked", "Low latency stable"],
-  ["l1_warn", "Clock adjusting"],
   ["l2_fallback", "Stable fallback"],
   ["probing", "Timing check in progress"],
   ["disabled", "Standard buffering"],
