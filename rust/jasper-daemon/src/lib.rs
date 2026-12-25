@@ -2,11 +2,11 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! The daemon skeleton `jasper-fanin` and `jasper-outputd` share: the
-//! STATUS helpers ([`json`]), the journal logger ([`init_logging`]), the progress-gated
-//! watchdog ([`Heartbeat`]), the local control socket
-//! they answer on ([`uds`]), the systemd notify seam, the config-class park
-//! contract, and how a helper thread is spawned. Audio-free and ALSA-free.
+//! The daemon skeleton `jasper-fanin` and `jasper-outputd` share: the STATUS helpers
+//! ([`json`]), the journal logger ([`init_logging`]), the progress-gated watchdog
+//! ([`Heartbeat`]), the local control socket they answer on ([`uds`]), the systemd
+//! notify seam, the config-class park contract, and how a helper thread is spawned.
+//! Audio-free and ALSA-free.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
@@ -104,24 +104,20 @@ fn policy_name(policy: i32) -> String {
     }
 }
 
-/// Exit code for a CONFIG-validation failure (sysexits.h EX_CONFIG). Both
-/// daemons' units pair it with `RestartPreventExitStatus=78`: a fail-closed
-/// config rejection PARKS the unit failed (visible on /state + doctor) instead
-/// of crash-looping — restarting cannot fix bad config, and the restart burst
-/// escalates to `StartLimitAction=reboot` after five starts in five minutes.
-/// See ADR-0141.
+/// Exit code for a CONFIG-validation failure (sysexits.h EX_CONFIG). Both daemons'
+/// units pair it with `RestartPreventExitStatus=78`: a restart cannot fix bad config,
+/// and a crash loop escalates to `StartLimitAction=reboot` after five starts in five
+/// minutes. See ADR-0141.
 pub const EXIT_CONFIG: i32 = 78;
 
 /// Marker attached (as an `anyhow` context layer) to an error whose cause is
-/// CONFIG-class, so `main` can downcast for it and exit [`EXIT_CONFIG`].
-/// `anyhow` walks the whole chain, so the marker survives every
-/// `.context(...)` layer a call site adds above it on the way out.
+/// CONFIG-class, so `main` can downcast for it and exit [`EXIT_CONFIG`]. It survives
+/// every `.context(...)` layer added above it.
 ///
-/// Attach it NARROWLY, at the site that knows the class. A startup failure
-/// that clears on a retry — a missing snd-aloop substream, a de-enumerated USB
-/// DAC, a held ring open-lock, an unapplied tmpfs permission — must keep
-/// `Restart=on-failure`; marking every error parks the speaker on a transient
-/// hardware blip.
+/// Attach it NARROWLY, at the site that knows the class. A startup failure that clears
+/// on a retry (a missing snd-aloop substream, a de-enumerated USB DAC, a held ring
+/// open-lock, an unapplied tmpfs permission) must keep `Restart=on-failure`; marking
+/// every error parks the speaker on a transient hardware blip.
 #[derive(Debug)]
 pub struct ConfigClassError;
 
@@ -133,9 +129,7 @@ impl std::fmt::Display for ConfigClassError {
 
 impl std::error::Error for ConfigClassError {}
 
-/// Send one systemd notification; a no-op when `NOTIFY_SOCKET` is unset. The
-/// `Type=notify` + `WatchdogSec=30s` contract in both daemons' units is
-/// carried by this call.
+/// Send one systemd notification; a no-op when `NOTIFY_SOCKET` is unset.
 pub fn notify(state: NotifyState<'_>) -> std::io::Result<()> {
     sd_notify::notify(&[state])
 }
@@ -151,16 +145,11 @@ pub fn watchdog_interval() -> Duration {
         .max(Duration::from_secs(1))
 }
 
-/// Pin the daemon's pages in RAM: `mlockall(MCL_CURRENT | MCL_FUTURE)` keeps
-/// both currently-mapped pages and future allocations resident.
+/// Pin the daemon's current and future pages in RAM.
 ///
-/// With MCL_FUTURE active, a later thread spawn's stack mmap is locked too and
-/// fails with EAGAIN under a small RLIMIT_MEMLOCK — which is why fan-in calls
-/// this only once its helper threads are up. Failure is non-fatal: the systemd
-/// units grant `LimitMEMLOCK=infinity` so production succeeds, while `cargo
-/// test` / `cargo run` as non-root hits RLIMIT_MEMLOCK and degrades to the
-/// `Slice=jts-audio.slice` / `MemorySwapMax=0` belt, which is the load-bearing
-/// protection anyway.
+/// `MCL_FUTURE` also locks the stack mmap of each later thread, which fails with EAGAIN
+/// under a small RLIMIT_MEMLOCK: spawn the helper threads first. Failure is non-fatal:
+/// the units grant `LimitMEMLOCK=infinity`, and a non-root `cargo test` hits the limit.
 pub fn lock_memory(prefix: &str) {
     // SAFETY: mlockall is a single syscall with no aliasing concerns. It does
     // not dereference Rust pointers or create aliases.
@@ -192,9 +181,8 @@ mod tests {
         }
     }
 
-    /// A helper keeps its name, returns its body's result, and runs the body at
-    /// the normal policy. The test process is never real-time, so this pins the
-    /// call, not the drop from FIFO; the lab `/proc` check proves that.
+    /// The test process is never real-time, so this pins the call, not the drop from
+    /// FIFO; `/proc` on a speaker shows that.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_helper_runs_its_named_body_at_the_normal_policy() {
