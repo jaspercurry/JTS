@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""AEC bridge telemetry — the UDP leg emitters and the bridge stats file.
-
-The reference endpoint the snapshot republishes belongs to the bridge, so it
-arrives as a `StatsIdentity`, and each emitter carries the `BridgeStats` it
-counts into rather than reaching for a module global.
-"""
+"""AEC bridge telemetry: the UDP leg emitters and the bridge stats file."""
 from __future__ import annotations
 
 from collections import deque
@@ -32,22 +27,19 @@ from jasper.usbsink.usb_mic import (
     USB_MIC_PACKET_VERSION,
 )
 
-# The bridge's own logger name: these lines reach journald beside the rest of
-# jasper-aec-bridge's output, where log tooling already looks for them.
+# The bridge's own logger name, so journald log tooling finds these lines beside the
+# rest of its output.
 logger = logging.getLogger("jasper.aec_bridge")
 
-# Voice consumes 1280-sample (80 ms) chunks. Aggregating four 320-sample
-# capture frames into one UDP packet keeps the bridge↔voice contract symmetric
-# with MicCapture's frame size and holds the packet rate at ~12.5 pps.
+# 80 ms, the chunk voice consumes: four 320-sample capture frames per UDP packet,
+# ~12.5 pps.
 OUT_FRAME_SAMPLES = 1280
 OUT_FRAME_BYTES = OUT_FRAME_SAMPLES * 2  # int16
 BRIDGE_STATS_PATH = Path("/run/jasper/aec_bridge_stats.json")
 BRIDGE_STATS_PATH_ENV = "JASPER_AEC_BRIDGE_STATS_PATH"
 BRIDGE_STATS_SCHEMA_VERSION = 5
-# Cadence of the bridge's RMS telemetry and the depth of the window history
-# the snapshot republishes. Their product is the span jasper-doctor assesses
-# for reference-path health, and the history must stay at or above doctor's
-# silent-reference alarm count (5) for that verdict to be reachable.
+# Cadence of the RMS telemetry and depth of the history the snapshot republishes.
+# The depth must stay at or above jasper-doctor's silent-reference alarm count (5).
 RMS_LOG_INTERVAL_SEC = 15.0
 RMS_WINDOW_HISTORY = 6
 # Monotonic seconds. The writer thread rewrites the snapshot every 0.5 s, and
@@ -57,7 +49,6 @@ BRIDGE_STATS_STALE_SEC = 5.0
 
 
 def read_bridge_stats(path: Path | None = None) -> dict[str, Any] | None:
-    """Read the snapshot `BridgeStats.write_snapshot` last wrote."""
     stats_path = path
     if stats_path is None:
         raw = os.environ.get(BRIDGE_STATS_PATH_ENV, "").strip()
@@ -110,21 +101,16 @@ def bridge_stats_freshness(
 
 @dataclass(frozen=True)
 class StatsIdentity:
-    """Static bridge values the snapshot republishes.
-
-    `reset` overrides the reference pair once the bridge has resolved its
-    live configuration.
-    """
+    """Static bridge values the snapshot republishes, until `reset` brings the
+    resolved ones."""
 
     reference_source: str
     reference_endpoint: str
 
 
 class BridgeStats:
-    """Low-cost monotonic counters for capture provenance.
-
-    Counters are monotonic for the lifetime of one bridge process.
-    """
+    """Capture-provenance counters, monotonic for the lifetime of one bridge
+    process."""
 
     def __init__(self, identity: StatsIdentity) -> None:
         self._identity = identity
@@ -173,11 +159,9 @@ class BridgeStats:
     def record_reference_frames(self, count: int) -> None:
         """Record complete 20 ms reference frames accepted by ``ref_q``.
 
-        Conversion alone is not receiver progress: a full bounded queue means
-        the AEC loop cannot consume the new frame, so callers report only
-        successful ``put_nowait`` operations here. The AEC loop's reuse of
-        ``last_ref_bytes`` deliberately never reaches this method — a
-        carried-forward frame must not refresh receiver health.
+        A frame that a full queue refused, or the AEC loop's reuse of
+        ``last_ref_bytes``, must not refresh receiver health, so callers report only
+        successful ``put_nowait`` operations.
         """
 
         if count <= 0:
@@ -193,12 +177,9 @@ class BridgeStats:
         ref: float,
         mic: float,
     ) -> None:
-        """Publish one finished RMS window, the near-end evidence
-        jasper-doctor's `check_aec_bridge_output_health` assesses.
-
-        `mic` is the least-cancelled near-end level: the chip's raw mic-0
-        channel when the window drained one, else the capture lane.
-        """
+        """One finished RMS window, for jasper-doctor's
+        `check_aec_bridge_output_health`. `mic` is the chip's raw mic-0 channel when
+        the window drained one, else the capture lane."""
 
         window: dict[str, object] = {
             "ref": round(ref),
@@ -225,7 +206,7 @@ class BridgeStats:
         leg: str,
         fallback_active: bool,
     ) -> None:
-        """Publish the source actually exported, not just configured intent."""
+        """The source actually exported, not the configured intent."""
 
         with self._lock:
             source = self._active_capture_plan["usb_mic_source"]
@@ -329,7 +310,7 @@ def _send_packet(
     packet: bytes,
     leg: str,
 ) -> None:
-    """Send one non-blocking leg packet and preserve drop-newest stats."""
+    """Non-blocking; a full socket drops the newest packet."""
 
     try:
         sock.sendto(packet, dest)
@@ -388,11 +369,8 @@ class LegEmitter:
 
 @dataclass
 class TimestampedLegEmitter(LegEmitter):
-    """Packetize the isolated USB-host mic leg with emit-time metadata.
-
-    The wire header's ``t_capture_mono_ns`` is deliberately a bridge-emit
-    timestamp: it measures bridge emit -> relay sink. PortAudio's input
-    latency is observed separately, when the capture stream opens.
+    """The USB-host mic leg, with emit-time metadata: ``t_capture_mono_ns`` is a
+    bridge-emit timestamp, so it measures bridge emit -> relay sink.
     """
 
     _seq: int = field(default=0, init=False, repr=False)
@@ -432,10 +410,8 @@ def add_loop_emitter(
     frame_samples: int = OUT_FRAME_SAMPLES,
     emitter_cls: type[LegEmitter] = LegEmitter,
 ) -> LegEmitter:
-    """Open one leg's UDP socket and register it under `leg` in `emitters`.
-
-    Insertion order is the bridge's shutdown close order.
-    """
+    """Open one leg's UDP socket and register it. The insertion order of `emitters`
+    is the bridge's shutdown close order."""
     emitter = emitter_cls(
         sock=socket.socket(socket.AF_INET, socket.SOCK_DGRAM),
         dest=(host, port),

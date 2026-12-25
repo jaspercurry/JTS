@@ -25,22 +25,19 @@ from jasper.aec.bridge_telemetry import (
     logger,
 )
 
-# Wire geometry of the far-end reference. outputd sends its final speaker
-# monitor at this rate/channel count; `ReferenceFrameConverter` folds it to
-# 16 kHz mono frames. The bridge has no other reference transport.
+# outputd's wire format.
 REF_RATE = 48000
 REF_CHANNELS = 2
 REF_HPF_HZ = 125.0
 
-# Clipping counters for the ref pre-clip stage,
-# module-level for cheap cross-thread access: a race between increment and
-# reset costs at most one frame in one log window's percentage.
+# Module-level for cheap cross-thread access: a race between increment and reset
+# costs at most one frame in one log window's percentage.
 _ref_clipped_samples = 0
 _ref_total_samples = 0
 
 
 def ref_clip_percent() -> float:
-    """Percent of reference samples clipped since the last reset."""
+    """Since the last reset."""
     return (
         100.0 * _ref_clipped_samples / _ref_total_samples
         if _ref_total_samples else 0.0
@@ -63,17 +60,12 @@ class ReferenceFrameBatch:
 class ReferenceFrameConverter:
     """Stateful 48 kHz stereo -> 16 kHz mono reference conversion.
 
-    Transport adapters own capture and lifecycle. This class owns only the
-    shared DSP contract: stereo folding, exact-size accumulation, resampling,
-    stateful HPF, clipping telemetry, and int16 framing.
+    L+R are summed, not left-only: the speakers radiate the sum into a single mic.
+    (The XMOS chip's USB-IN AEC requires left-only per datasheet §3.3, but that is
+    the chip's own reference.)
 
-    L+R are summed, not left-only: the speakers radiate the sum into a single
-    mic. (The XMOS chip's USB-IN AEC requires left-only per datasheet §3.3,
-    but that is the chip's own reference, not this one.)
-
-    Accumulate rather than convert per delivery: a transport can hand over
-    partial or oversized buffers, so frames accumulate at 48 kHz and only
-    complete `capture_block`-sized chunks are emitted.
+    A transport can hand over partial or oversized buffers, so frames accumulate at
+    48 kHz and only complete `capture_block`-sized chunks are emitted.
     """
 
     def __init__(self, *, ref_hpf_hz: float = REF_HPF_HZ) -> None:
@@ -127,7 +119,7 @@ def enqueue_reference_frames(
     drop_log: DropLogDebouncer,
     drop_message: str,
 ) -> None:
-    """Publish converted frames without letting reference capture block."""
+    """A full `ref_q` drops the frame: reference capture must not block."""
     global _ref_clipped_samples, _ref_total_samples
 
     _ref_clipped_samples += batch.clipped_samples
@@ -151,8 +143,8 @@ def enqueue_reference_frames(
         else drop_log.flush(now)
     )
     if report is not None:
-        # stacklevel=2: see jasper/platform/flight_recorder.py — the auto-dump key is
-        # the record's file:line, so the caller's must survive.
+        # The flight recorder's auto-dump key is the record's file:line, so the
+        # caller's must survive.
         logger.warning(drop_message, *report, stacklevel=2)
 
 
@@ -164,12 +156,8 @@ def outputd_ref_udp_thread(
     stats: BridgeStats,
     shutdown: threading.Event,
 ) -> None:
-    """Receive outputd's final speaker-reference UDP tap and convert it
-    to 16 kHz mono frames.
-
-    The bridge's only reference transport, and not a clocked ALSA capture
-    loop: outputd sends the exact post-mix buffer it writes to the DAC.
-    """
+    """Receive outputd's final speaker monitor, the exact post-mix buffer it writes
+    to the DAC."""
     converter = ReferenceFrameConverter()
     drop_log = DropLogDebouncer()
 
