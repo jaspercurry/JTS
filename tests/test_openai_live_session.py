@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import asyncio
-import audioop
 import base64
 import errno
 import json
@@ -15,6 +14,7 @@ import time
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from tests._provider_fakes import CLIENT_EVENT, LiveSocket
@@ -480,7 +480,7 @@ async def test_new_capture_reaches_the_wire_in_order_without_waiting_for_a_pacin
         for sample in (2000, 3000):
             await turn.send_audio(sample.to_bytes(2, "little") * 1280)
         await wait_signalled(all_sent, "new captured frames", producer=turn._sender)
-        assert samples == [1000, 2000, 3000]
+        assert samples == pytest.approx([1000, 2000, 3000], abs=2)
     finally:
         pacing.set()
         await turn.release()
@@ -542,9 +542,9 @@ async def test_jitter_around_the_mic_cadence_never_splices_a_synthesized_frame(m
 
     def is_real(event):
         # A synthesized frame right after a real one carries the
-        # resampler's one-sample ring-down, so classify on level, not
+        # resampler's ring-down, so classify on level, not
         # on whether any byte is nonzero.
-        return audioop.rms(base64.b64decode(event["audio"]), 2) > 16000
+        return np.abs(np.frombuffer(base64.b64decode(event["audio"]), dtype=np.int16)).mean() > 16000
 
     appends = [e for e in socket.sent if e["type"] == "session.input_audio.append"]
     real = [is_real(e) for e in appends]

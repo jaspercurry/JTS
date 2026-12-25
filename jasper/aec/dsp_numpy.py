@@ -102,6 +102,33 @@ def resample_poly(x: Any, up: int, down: int) -> np.ndarray[Any, Any]:
     return out
 
 
+class StreamResampler:
+    """`resample_poly` over one stream that arrives in chunks.
+
+    The FIR reads `_context` input samples either side of an output sample, so
+    a chunk resampled alone is wrong at both its edges. Each call carries over
+    the samples it could not finish, so the output runs `_context` input
+    samples late and the last ones of a stream are never returned. A new
+    stream needs a new instance.
+    """
+
+    def __init__(self, up: int, down: int) -> None:
+        self._up = up
+        self._down = down
+        # A multiple of `down`, so every call starts on the same filter phase.
+        self._context = math.ceil(_HALF_LEN_PER_RATE * max(up, down) / (up * down)) * down
+        self._tail = np.zeros(2 * self._context)
+
+    def __call__(self, chunk: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
+        samples = np.concatenate((self._tail, chunk))
+        finished = (samples.size - 2 * self._context) // self._down * self._down
+        self._tail = samples[finished:]
+        start = self._context * self._up // self._down
+        return resample_poly(samples, self._up, self._down)[
+            start:start + finished * self._up // self._down
+        ]
+
+
 def butter2_highpass_sos(
     cutoff_hz: float, rate_hz: float,
 ) -> np.ndarray[Any, Any]:

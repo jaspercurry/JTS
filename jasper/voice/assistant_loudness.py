@@ -331,6 +331,8 @@ def measure_pcm_24k_mono(pcm: bytes, *, wide: bool = False) -> LoudnessMeasureme
     """
     import numpy as np
 
+    from jasper.aec.dsp_numpy import resample_poly  # lazy: import cost, numpy stays out of jasper-control and jasper-mux
+
     if wide:
         mono = np.frombuffer(pcm, dtype=np.int32).astype(np.float64) / SPINE_SCALE
     else:
@@ -339,7 +341,7 @@ def measure_pcm_24k_mono(pcm: bytes, *, wide: bool = False) -> LoudnessMeasureme
         raise ValueError("empty PCM")
     if mono.size % 2:
         mono = mono[:-1]
-    upsampled = upsample_2x(mono)
+    upsampled = resample_poly(mono, 2, 1)
     weighted = _k_weighted_stereo_energy(upsampled)
     lufs, voiced_frames = _gated_lufs(weighted, MEASURE_RATE)
     peak = float(np.max(np.abs(upsampled))) / FULL_SCALE
@@ -350,29 +352,6 @@ def measure_pcm_24k_mono(pcm: bytes, *, wide: bool = False) -> LoudnessMeasureme
         voiced_duration_sec=round(voiced_frames / MEASURE_RATE, 3),
         total_duration_sec=round(len(upsampled) / MEASURE_RATE, 3),
     )
-
-
-#: INPUT samples either side of an output sample that `upsample_2x` reads. A
-#: chunk resampled on its own is wrong within this distance of both its edges,
-#: so a caller resampling a stream in chunks has to carry that much context
-#: across every join. `jasper.aec.dsp_numpy` sizes the taps; the value is pinned
-#: against them by tests/test_tts_playout.py.
-UPSAMPLE_2X_CONTEXT = 10
-
-
-def upsample_2x(samples: "Any") -> "Any":
-    """Interpolate 24 kHz mono speech to 48 kHz. Returns float64.
-
-    Polyphase FIR (anti-imaged), not zero-order hold or linear
-    interpolation: this feeds the assistant's audible output path.
-    Equals ``scipy.signal.resample_poly(x, up=2, down=1)`` to within
-    float rounding (worst case -332 dB RMS in float64, better than -150 dB
-    through the float32 playout path); numpy-only for the RSS reason
-    ``jasper.aec.dsp_numpy`` states (issue #3697). One dimension only.
-    """
-    from jasper.aec.dsp_numpy import resample_poly  # lazy: import cost, numpy stays out of jasper-control and jasper-mux
-
-    return resample_poly(samples, 2, 1)
 
 
 def _k_weighted_stereo_energy(samples_48k: "Any") -> "Any":

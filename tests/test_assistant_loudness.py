@@ -22,7 +22,6 @@ from jasper.voice.assistant_loudness import (
     measure_pcm_24k_mono,
     profile_for_outputd,
     update_profile_from_measurement,
-    upsample_2x,
 )
 
 
@@ -321,31 +320,3 @@ def test_grok_tts_generator_honors_single_attempt(monkeypatch):
 
     assert calls == [20]
     assert sleeps == []
-
-
-# 0 Hz is DC; 9 kHz sits just under the 24 kHz source's usable band.
-@pytest.mark.parametrize("hz", [0.0, 200.0, 1000.0, 3400.0, 9000.0])
-def test_upsample_2x_reconstructs_the_band_limited_source(hz):
-    """The invented samples land on the source waveform, not beside it."""
-    np = pytest.importorskip("numpy")
-    n, amplitude = 2400, 8000.0
-    sample = np.arange(n)
-    source = amplitude * np.cos(2.0 * np.pi * hz * sample / 24_000.0)
-
-    out = upsample_2x(source)
-
-    assert out.shape == (2 * n,)
-    # Skip the FIR's edge transient at each end.
-    interior = slice(64, n - 64)
-    midpoints = amplitude * np.cos(
-        2.0 * np.pi * hz * (sample + 0.5) / 24_000.0
-    )
-    assert np.max(np.abs(out[0::2][interior] - source[interior])) <= 5e-3 * amplitude
-    assert np.max(np.abs(out[1::2][interior] - midpoints[interior])) <= 5e-3 * amplitude
-
-
-def test_upsample_2x_accepts_degenerate_inputs():
-    np = pytest.importorskip("numpy")
-
-    assert upsample_2x(np.zeros(0)).size == 0
-    assert upsample_2x(np.array([1.0])).size == 2

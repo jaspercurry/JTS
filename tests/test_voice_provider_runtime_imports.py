@@ -172,12 +172,12 @@ def test_fails_and_names_the_missing_module(monkeypatch, probe):
     probe["returncode"] = 1
     probe["stdout"] = (
         "jasper.voice.openai_session\tModuleNotFoundError: "
-        "No module named 'audioop'\n"
+        "No module named 'websockets'\n"
     )
     result = doctor_voice.check_provider_importable()
     assert result.status == "fail"
     assert "jasper.voice.openai_session" in result.detail
-    assert "No module named 'audioop'" in result.detail
+    assert "No module named 'websockets'" in result.detail
     assert "deploy-to-pi.sh" in result.detail
 
 

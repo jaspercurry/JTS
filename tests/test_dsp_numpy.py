@@ -7,7 +7,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from jasper.aec.dsp_numpy import butter2_highpass_sos, resample_poly, sosfilt
+from jasper.aec.dsp_numpy import StreamResampler, butter2_highpass_sos, resample_poly, sosfilt
 
 REF_RATE = 48_000
 MIC_RATE = 16_000
@@ -102,6 +102,19 @@ def test_resample_poly_holds_dc_gain(up, down):
 
     interior = out[64:-64]
     assert np.allclose(interior, 1_000.0, rtol=1e-3, atol=0.0)
+
+
+@pytest.mark.parametrize(("up", "down", "late"), [(2, 1, 20), (3, 2, 15)])
+def test_stream_resampler_joins_chunks_of_any_size(up, down, late):
+    source = _speechlike(5_000, MIC_RATE)
+    stream = StreamResampler(up, down)
+
+    chunks = np.split(source, [1, 320, 320, 321, 1_601, 1_606, 4_000])
+    out = np.concatenate([stream(chunk) for chunk in chunks])
+
+    whole = resample_poly(source, up, down)
+    assert out.size == whole.size
+    np.testing.assert_allclose(out[late:], whole[:-late], rtol=0, atol=1e-9 * _rms(whole))
 
 
 # --- butter2_highpass_sos ------------------------------------------------

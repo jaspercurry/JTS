@@ -16,7 +16,7 @@ from tests._playout import FakeOutputdStream, playout_over_fake_stream
 
 
 def _make_playout(monkeypatch) -> tuple[TtsPlayout, FakeOutputdStream]:
-    monkeypatch.setattr(tts_mod, "upsample_2x", lambda arr: arr)
+    monkeypatch.setattr(tts_mod, "StreamResampler", lambda up, down: lambda arr: arr)
     return playout_over_fake_stream()
 
 
