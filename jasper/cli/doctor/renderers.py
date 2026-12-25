@@ -78,9 +78,9 @@ REASON_MUX_MODE_UNKNOWN_SOURCE = "mux_mode_unknown_source"
 REASON_MUX_MODE_PINNED = "mux_mode_pinned"
 REASON_AIRPLAY_CLEANUP_UNAVAILABLE = "airplay_cleanup_unavailable"
 
-# Closed vocabulary for :attr:`LaneOwner.code` — who holds an EBUSY renderer
-# lane — and for :attr:`RendererProbe.outcome`. Separate from the check's
-# `reason` because several probes fold into one CheckResult.
+# Closed vocabularies for :attr:`LaneOwner.code` (who holds an EBUSY renderer lane)
+# and :attr:`RendererProbe.outcome`. Not the check's `reason`: several probes fold
+# into one CheckResult.
 LANE_OWNER_MATCHED = "owned_by_unit"
 LANE_OWNER_UNKNOWN_LANE = "not_a_known_lane"
 LANE_OWNER_NO_WRITER = "no_writer_published"
@@ -110,9 +110,8 @@ class LaneOwner:
 class RendererProbe:
     """One renderer's device, the user it was probed as, and the verdict.
 
-    ``device`` is post-``${VAR}`` substitution and ``declared_device`` is what
-    the config literally carried; they differ only when systemd resolved a
-    placeholder. Both are empty when the renderer is not configured.
+    ``device`` is post-``${VAR}`` substitution, ``declared_device`` what the
+    config literally carried. Both are empty when the renderer is not configured.
     """
 
     name: str
@@ -122,17 +121,11 @@ class RendererProbe:
     outcome: str = PROBE_NOT_CONFIGURED
     detail: str = ""
 
-# ----------------------------------------------------------------------
-# Per-renderer health: each daemon's own surface (HTTP / DBus / system).
-# ----------------------------------------------------------------------
 
 
 def _bluetoothctl_show() -> subprocess.CompletedProcess | Exception:
-    """``bluetoothctl show``, or the exception it raised. Never raises itself
-    — the memoized read behind :func:`_cached_bluetoothctl_show` must be
-    computable exactly once and handed to every caller, so a caller that
-    needs to react to (or re-raise) a particular exception type gets it back
-    as a value instead of losing it to a swallowed first call."""
+    """``bluetoothctl show``, or the exception it raised, as a value: the read is
+    memoized, and each caller reacts to the exception in its own way."""
     try:
         return run(["bluetoothctl", "show"])
     except (OSError, subprocess.SubprocessError) as exc:
@@ -140,9 +133,7 @@ def _bluetoothctl_show() -> subprocess.CompletedProcess | Exception:
 
 
 def _cached_bluetoothctl_show() -> subprocess.CompletedProcess | Exception:
-    """``bluetoothctl show`` is asked up to three times per run (household-Off
-    drift, desired-On radio proof, pairing-policy's own adapter gate); one
-    process serves all three."""
+    """One ``bluetoothctl show`` per run for every check that needs it."""
     return evidence.get("bluetoothctl_show", _bluetoothctl_show)
 
 
@@ -153,7 +144,8 @@ def _intentional_source_off(
     units: tuple[str, ...],
     check_bluetooth_radio: bool = False,
 ) -> CheckResult | None:
-    """Return a healthy Off only after proving derived runtime is also Off."""
+    """The row for a source the household turned Off, red when its units or radio
+    still run; None when the source is on."""
     try:
         enabled = source_intent_enabled(source)
     except RuntimeError as exc:
@@ -278,10 +270,9 @@ def check_librespot_binary() -> CheckResult:
 
 @doctor_check(probe=True)
 def check_shairport_sync_ap2() -> CheckResult:
-    """Verify shairport-sync is installed with AirPlay 2 support. The Debian
-    Trixie apt package is AP1-only; the installer's source build emits a
-    binary whose `-V` output contains 'AirPlay2'. Its unit's liveness is
-    ``units.SHAIRPORT``."""
+    """shairport-sync is installed with AirPlay 2 support: the Debian Trixie apt
+    package is AP1-only, and an AP2 build's `-V` output contains 'AirPlay2'. Its
+    unit's liveness is ``units.SHAIRPORT``."""
     parked = parked_follower_result("shairport-sync AP2")
     if parked is not None:
         return parked
@@ -322,13 +313,13 @@ def _airplay_advert_resolved(avahi_browse_stdout: str, own_host: str) -> bool:
 
 @doctor_check(probe=True, needs=("check_shairport_sync_ap2",))
 def check_airplay_advert_resolves() -> CheckResult:
-    """Verify avahi actually resolves this speaker's own `_airplay._tcp`
-    advert, not just its PTR record.
+    """avahi resolves this speaker's own `_airplay._tcp` advert, not just its PTR
+    record.
 
-    A stranded SRV/TXT record still shows the speaker's name in AirPlay
-    pickers — the PTR is announced fine — but every connection attempt
-    hangs, because avahi 0.8 drops a service's SRV/TXT records when its
-    interface is torn down and rebuilt under ~1 s after they registered.
+    With a stranded SRV/TXT record AirPlay pickers still show the speaker's name,
+    but every connection attempt hangs. avahi 0.8 drops a service's SRV/TXT
+    records when its interface is torn down and rebuilt under ~1 s after they
+    registered.
     """
     label = "avahi: _airplay._tcp resolves"
     parked = parked_follower_result(label)
@@ -357,9 +348,8 @@ def check_airplay_advert_resolves() -> CheckResult:
         )
     own_host = f"{sys_hostname}.local".lower()
     try:
-        # avahi's own resolver timeout is 5 s per stale peer record, so a
-        # healthy run can take that long; stdout is pipe-buffered, so a kill
-        # on timeout would lose it.
+        # avahi's own resolver timeout is 5 s per stale peer record, so a healthy
+        # run can take that long.
         stdout = run([bin_path, "-rtp", "_airplay._tcp"], timeout=12.0).stdout
     except subprocess.TimeoutExpired as e:
         stdout = e.stdout or ""
@@ -399,7 +389,7 @@ def check_bluetooth_radio() -> CheckResult:
 
 @doctor_check(probe=True, needs=("check_bluetooth_radio",))
 def check_bluetooth_pairing_policy() -> CheckResult:
-    """Verify the JTS no-code pairing agent is installed and idle-closed."""
+    """The JTS no-code pairing agent runs and the adapter is idle-closed."""
     parked = parked_follower_result("Bluetooth pairing policy")
     if parked is not None:
         return parked
@@ -423,7 +413,6 @@ def check_bluetooth_pairing_policy() -> CheckResult:
             f"bt-agent.service state={active}/{sub}; no-code default agent not running",
             reason=REASON_BT_PAIRING_AGENT_NOT_RUNNING,
         )
-    # ExecStart isn't in the batched roster read's property set.
     exec_starts = evidence.unit_property("ExecStart", ("bt-agent.service",))
     if exec_starts is None:
         return systemctl_unavailable_result("Bluetooth pairing policy")
@@ -525,17 +514,10 @@ def check_spotify_cache(cfg: Config) -> CheckResult:
     needs=("check_librespot_binary",),
 )
 def check_spotify_connect_device(cfg: Config) -> CheckResult:
-    """Verify the on-Pi librespot endpoint is visible to at least one
-    configured Spotify account, with a broadcast name matching the
-    /speaker/ display name (substring match).
-
-    This is the cold-start playback path: when no AirPlay is active,
-    `spotify_play` falls through to `resolve_target` → librespot.
-    `_find_librespot_id` does a case-insensitive substring match of
-    the configured pattern against `sp.devices()[].name`. If the
-    pattern doesn't match what librespot is broadcasting, every
-    cold-start `play X` returns 'no spotify target device available'
-    — a silent severe failure this check catches."""
+    """At least one linked Spotify account sees the on-Pi librespot endpoint under
+    the /speaker/ display name (case-insensitive substring, as
+    ``spotify_routing.resolve_target`` matches it). Without it, a cold-start
+    `play X` finds no target device."""
     parked = parked_follower_result("Spotify Connect device")
     if parked is not None:
         return parked
@@ -562,7 +544,6 @@ def check_spotify_connect_device(cfg: Config) -> CheckResult:
             reason=REASON_SPOTIFY_DEVICE_NAME_EMPTY,
         )
 
-    # Build clients and probe each account's sp.devices() for a match.
     try:
         from jasper.local_sources.spotify_router import (
             ACCOUNT_ERROR,
@@ -661,8 +642,7 @@ def check_spotify_connect_device(cfg: Config) -> CheckResult:
     )
 
 def _read_first_line_matching(path: Path, predicate) -> Optional[str]:
-    """Scan a config file for the first line where `predicate(line)`
-    returns truthy. Returns the line stripped, or None."""
+    """The first line where `predicate(line)` is truthy, stripped, or None."""
     try:
         for ln in path.read_text().splitlines():
             if predicate(ln):
@@ -672,8 +652,8 @@ def _read_first_line_matching(path: Path, predicate) -> Optional[str]:
     return None
 
 def _renderer_device_shairport() -> Optional[str]:
-    """shairport-sync: parse /etc/shairport-sync.conf for output_device.
-    Format: `output_device = "shairport_substream";` (libconfig syntax)."""
+    """/etc/shairport-sync.conf: `output_device = "shairport_substream";`
+    (libconfig syntax)."""
     ln = _read_first_line_matching(
         Path("/etc/shairport-sync.conf"),
         lambda line: (
@@ -684,34 +664,29 @@ def _renderer_device_shairport() -> Optional[str]:
     )
     if not ln:
         return None
-    # output_device = "DEVNAME"; — pull the quoted string.
     m = re.search(r'"([^"]+)"', ln) or re.search(r"'([^']+)'", ln)
     return m.group(1) if m else None
 
 def _renderer_device_librespot() -> Optional[str]:
-    """librespot: parse the ExecStart= line(s) in librespot.service for
-    --device. systemd allows ExecStart to span multiple lines via
-    backslash continuation."""
+    """librespot.service ExecStart= --device; systemd allows backslash
+    continuation lines."""
     p = Path("/etc/systemd/system/librespot.service")
     try:
         text = p.read_text()
     except OSError:
         return None
-    # Collapse line continuations so we can scan the full ExecStart.
     flat = text.replace("\\\n", " ")
     for ln in flat.splitlines():
         s = ln.strip()
         if not s.startswith("ExecStart=") or "--device" not in s:
             continue
-        # --device <DEVNAME>  (may be quoted)
         m = re.search(r"--device\s+(?:'([^']+)'|\"([^\"]+)\"|(\S+))", s)
         if m:
             return m.group(1) or m.group(2) or m.group(3)
     return None
 
 def _renderer_device_bluealsa() -> Optional[str]:
-    """bluealsa-aplay: parse the drop-in ExecStart= for --pcm=DEVNAME."""
-    # The drop-in is mode-0644 readable; doctor runs as root anyway.
+    """The bluealsa-aplay drop-in's ExecStart= --pcm=DEVNAME."""
     for path in (
         Path("/etc/systemd/system/bluealsa-aplay.service.d/jts-output.conf"),
         Path("/etc/systemd/system/bluealsa-aplay.service.d/override.conf"),
@@ -737,16 +712,13 @@ _RENDERER_UNITS = (
 
 
 def _renderer_unit_property(prop: str, unit: str) -> Optional[str]:
-    """One systemd property for one renderer unit, asked for the whole roster
-    at once so ``evidence.unit_property``'s memo answers all three units from
-    a single ``systemctl show`` per property (ADR-0233 rule 4).
+    """One systemd property for one renderer unit, from one ``systemctl show`` for
+    the whole roster (ADR-0233 rule 4).
 
-    A batched reply whose block count does not match the roster answers None
-    for EVERY unit, so one unparseable block would otherwise widen into a
-    roster-wide None — and for ``User`` that None makes the renderer probe run
-    as the doctor's own user instead of the unit's ``User=`` (AGENTS.md
-    non-negotiable 5). The per-unit re-read is the narrowing: the batch stays
-    the fast path and only a failed batch costs one call per unit.
+    A batched reply whose block count does not match the roster answers None for
+    EVERY unit, and a None ``User`` would make the renderer probe run as the
+    doctor's own user instead of the unit's ``User=`` (AGENTS.md non-negotiable
+    5). So a failed batch is re-read per unit.
     """
     units = _RENDERER_UNITS if unit in _RENDERER_UNITS else (unit,)
     values = evidence.unit_property(prop, units)
@@ -761,26 +733,18 @@ def _renderer_unit_property(prop: str, unit: str) -> Optional[str]:
 def _systemd_unit_user(unit: str) -> tuple[Optional[str], str]:
     """`(User=, LoadState=)` for `unit`. Empty User on a LOADED unit is root.
 
-    LoadState rides along because it is the ONLY thing separating "runs as
-    root" from "does not exist": `systemctl show` exits 0 with an empty User=
-    for an absent unit, so a renamed renderer would otherwise degrade into a
-    root probe that passes — asserting "as the unit's real User=" with no unit.
+    `systemctl show` exits 0 with an empty User= for an absent unit, so only
+    LoadState separates "runs as root" from "does not exist"; without it a renamed
+    renderer would degrade into a root probe that passes.
     """
     state = evidence.unit_state(unit)
     load_state = (state or {}).get("load_state") or "unknown"
     return _renderer_unit_property("User", unit) or None, load_state
 
 def _unit_runtime_environ(unit: str) -> dict[str, str]:
-    """The FULLY RESOLVED environment the running unit was exec'd with.
-
-    Read from `/proc/<MainPID>/environ`, which carries the complete
-    `EnvironmentFile=` chain. `systemctl show -p Environment` does NOT: see
-    :func:`_resolve_systemd_env_vars` for why that matters here.
-
-    Returns `{}` when the unit has no MainPID (parked/stopped/failed) or the
-    environ cannot be read — the caller then falls back, and a genuinely
-    unresolvable `${VAR}` reaches aplay and fails loudly, which is correct.
-    """
+    """The FULLY RESOLVED environment the running unit was exec'd with, from
+    `/proc/<MainPID>/environ`; `{}` when the unit has no MainPID or the environ
+    cannot be read."""
     pid = (evidence.unit_state(unit) or {}).get("main_pid") or 0
     if pid <= 0:
         return {}
@@ -798,35 +762,22 @@ def _unit_runtime_environ(unit: str) -> dict[str, str]:
 
 
 def _resolve_systemd_env_vars(device: str, unit: str) -> str:
-    """Expand `${VAR}` references in a device string to what the renderer
-    actually writes.
+    """Expand `${VAR}` references in a device string to what the renderer actually
+    writes; aplay on the literal would fail with "Unknown PCM ${VAR}", a false
+    positive.
 
-    systemd expands the reference at daemon start; the doctor reading the unit
-    file sees the literal `${VAR}`, and passing that to aplay would fail with
-    "Unknown PCM ${VAR}" — a false positive.
+    `/proc/<MainPID>/environ` wins: it carries the complete `EnvironmentFile=`
+    chain, where the JTS runtime overrides live, and `systemctl show -p Environment`
+    returns the unit's own `Environment=` directives ONLY. That one still answers
+    for a unit that is not running.
 
-    **`systemctl show -p Environment` CANNOT answer this.** That property
-    returns the unit's `Environment=` directives ONLY — it does not include
-    `EnvironmentFile=` layers, which is where JTS runtime overrides live —
-    which is why this reads `/proc/<MainPID>/environ` first.
-
-    Two sources, most authoritative first:
-
-    1. **`/proc/<MainPID>/environ`** — the running daemon's real environment,
-       the arm.sh precedent. Catches an operator override no unit file declares.
-    2. **`systemctl show -p Environment`** — kept LAST, and only for what it can
-       actually answer: a genuine in-unit `Environment=` directive on a unit
-       that is not running.
-
-    Returns the original string unchanged when it contains no `${VAR}` or when
-    nothing can resolve it (best-effort — the caller's aplay probe then fails
-    loudly with a clear error, which is the right behavior).
+    A reference nothing can resolve stays as it is, so the aplay probe fails loudly.
     """
     if "${" not in device:
         return device
 
     env_map: dict[str, str] = {}
-    # Least authoritative first, so the better source overwrites it.
+    # Least authoritative first.
     env_map.update(parse_systemd_environment(
         _renderer_unit_property("Environment", unit) or ""
     ))
@@ -838,15 +789,15 @@ def _resolve_systemd_env_vars(device: str, unit: str) -> str:
 
     return re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", _sub, device)
 
-#: `timeout(1)`'s kill guard over a `PROBE_FRAMES` burst: a kill (124) is a
-#: FAILURE, since a probe that never finished proved nothing.
+#: `timeout(1)`'s kill guard over a `PROBE_FRAMES` burst. A kill (124) is a
+#: FAILURE: a probe that never finished proved nothing.
 _PROBE_TIMEOUT_SEC = "2.0"
 
 
 class ProbeOutcome(Enum):
-    """What a probe proved: the PCM opened; or it opened as far as a
-    single-writer lock a live writer holds (BUSY — resolution IS proven,
-    WHOSE writer is judged next); or it never resolved (the PR #223 class)."""
+    """What a probe proved: the PCM opened; it hit a single-writer lock that a live
+    writer holds (BUSY: resolution IS proven, WHOSE writer is judged next); or it
+    never resolved."""
 
     OPENED = "opened"
     BUSY = "busy"
@@ -859,8 +810,7 @@ _ALOOP_BUSY_MARKER = "audio open error: Device or resource busy"
 
 
 def _busy_marker_line(stderr: str) -> Optional[str]:
-    """The stderr line proving the PCM opened and hit a single-writer lock.
-    EVERY line is scanned — `_classify_probe` owns why a slice cannot (#3515)."""
+    """The stderr line proving the PCM opened and hit a single-writer lock."""
     for line in stderr.splitlines():
         if _ALOOP_BUSY_MARKER in line:
             return line.strip()
@@ -870,16 +820,13 @@ def _busy_marker_line(stderr: str) -> Optional[str]:
 def _classify_probe(returncode: int, stderr: str) -> tuple[ProbeOutcome, str]:
     """The ONE place a probe's (returncode, stderr) becomes a verdict.
 
-    A busy marker decides BEFORE the return code, and every line is searched:
-    the refusal fires the instant the open is rejected, aplay then dumps ~15
-    hw_params lines, and the outer `timeout` can land anywhere in them — so a
-    contended probe can carry the marker AND be killed at 124 (#3515). It
-    cannot carry one and exit 0, the marker being fatal where it prints.
+    A busy marker decides BEFORE the return code, and every line is searched: aplay
+    dumps ~15 hw_params lines after the refusal, and the outer `timeout` can land
+    anywhere in them, so a contended probe can carry the marker AND be killed at
+    124 (#3515). It cannot carry one and exit 0.
 
-    Otherwise ONLY a clean exit is success: aplay bounds itself at
-    `PROBE_FRAMES`, so rc 0 means open, prepare, write and drain all
-    completed. Everything else failed, 124 included: a killed probe finished
-    nothing and proves nothing.
+    Otherwise ONLY a clean exit is success: aplay bounds itself at `PROBE_FRAMES`,
+    so rc 0 means open, prepare, write and drain all completed.
     """
     marker = _busy_marker_line(stderr)
     detail = (marker or stderr.strip())[:200]
@@ -897,14 +844,12 @@ def _probe_open_as_user(
 ) -> tuple[ProbeOutcome, str]:
     """Open `device` for a short silence burst AS `user`, and classify it.
 
-    Why aplay + /dev/zero: it exercises the same code path the renderer uses
-    (alsalib's snd_pcm_open through the user-space plugin chain) while writing
-    only silence — additive into any mix, so safe while music is playing. The
-    burst is `PROBE_FRAMES`, the kill guard `_PROBE_TIMEOUT_SEC`; read both
-    notes before changing either.
+    aplay + /dev/zero takes the renderer's own path (snd_pcm_open through the
+    user-space plugin chain) and writes only silence, so it is safe while music is
+    playing.
     """
-    # `env LC_ALL=C` rides INSIDE the command because sudo resets the
-    # environment: `_ALOOP_BUSY_MARKER` is snd_strerror text, so translatable.
+    # `env LC_ALL=C` rides INSIDE the command because sudo resets the environment,
+    # and `_ALOOP_BUSY_MARKER` is translatable snd_strerror text.
     cmd = [
         "env", "LC_ALL=C",
         "timeout", _PROBE_TIMEOUT_SEC,
@@ -918,14 +863,14 @@ def _probe_open_as_user(
         cmd = ["sudo", "-n", "-u", user, *cmd]
     try:
         r = run(cmd, timeout=float(_PROBE_TIMEOUT_SEC) + 2.0)
-    # OSError, not just FileNotFoundError: a fork hitting ENOMEM on a 1 GB Pi
-    # must fail this renderer, not crash the check.
+    # OSError: a fork hitting ENOMEM on a 1 GB Pi must fail this renderer, not crash
+    # the check.
     except (OSError, subprocess.TimeoutExpired) as e:
         return ProbeOutcome.FAILED, f"probe subprocess failed: {e}"
     return _classify_probe(r.returncode, r.stderr or "")
 
-# The playback (write-side) renderer lanes that own an snd-aloop substream. USB is
-# NOT here: jasper-fanin captures hw:UAC2Gadget directly.
+# The renderer lanes that own an snd-aloop substream. USB is NOT here: jasper-fanin
+# captures hw:UAC2Gadget directly.
 _FANIN_PRIVATE_RENDERER_DEVICES = {
     "librespot_substream": 0,
     "shairport_substream": 1,
@@ -933,15 +878,15 @@ _FANIN_PRIVATE_RENDERER_DEVICES = {
 }
 
 def _cgroup_owner_is_unit(pid: object, unit: str) -> tuple[bool, str]:
-    """Does `pid` run inside the SYSTEM manager's `unit`? Fail-closed: an
-    empty `unit` would make the membership test match any cgroup at all, and
-    an unreadable /proc entry proves nothing.
+    """Does `pid` run inside the SYSTEM manager's `unit`? Fail-closed: an empty
+    `unit` would match any cgroup at all, and an unreadable /proc entry proves
+    nothing.
 
-    Rejecting `/user.slice/` is what stops a same-named unit under a per-user
-    manager (`/user.slice/user-N.slice/user@N.service/app.slice/<unit>`). Do
-    NOT tighten that to a `/system.slice/` prefix: JTS renderers declare
+    Rejecting `/user.slice/` stops a same-named unit under a per-user manager
+    (`/user.slice/user-N.slice/user@N.service/app.slice/<unit>`). Do NOT tighten
+    that to a `/system.slice/` prefix: JTS renderers declare
     `Slice=jts-audio.slice`, so a real owner reads
-    `/jts.slice/jts-audio.slice/<unit>` and would be rejected.
+    `/jts.slice/jts-audio.slice/<unit>`.
     """
     if not unit:
         return False, "no unit to attribute the writer to"
@@ -956,11 +901,8 @@ def _cgroup_owner_is_unit(pid: object, unit: str) -> tuple[bool, str]:
 
 
 def _fanin_lane_busy_owner_matches(device: str, unit: str) -> LaneOwner:
-    """Return whether an EBUSY private fan-in lane is owned by `unit`.
-
-    A BUSY verdict proves the PCM resolved, not that the expected renderer
-    owns the lane; `/proc/asound` publishes the aloop `owner_pid`.
-    """
+    """Who holds an EBUSY private fan-in lane, by the aloop `owner_pid` that
+    `/proc/asound` publishes."""
     substream = _FANIN_PRIVATE_RENDERER_DEVICES.get(device)
     if substream is None:
         return LaneOwner(
@@ -988,11 +930,9 @@ def _fanin_lane_busy_owner_matches(device: str, unit: str) -> LaneOwner:
 def renderer_probes() -> tuple[RendererProbe, ...]:
     """Probe every configured renderer's device as its unit's own ``User=``.
 
-    The structured half of :func:`check_renderer_device_resolvable`, which only
-    formats these records. An EBUSY verdict proves the PCM resolved and opened,
-    so it is `resolved` when the lane's published writer is the expected unit
-    and `unresolvable` when it is anyone else. A renderer that opens any other
-    device, or names none, is `off_lane`: fan-in never reads what it plays.
+    A BUSY lane is `resolved` when its published writer is the expected unit and
+    `unresolvable` when it is anyone else. A renderer that opens any other device,
+    or names none, is `off_lane`: fan-in never reads what it plays.
     """
     # Built per call, so a test that redirects one parser is seen here.
     configured = (
@@ -1028,9 +968,7 @@ def renderer_probes() -> tuple[RendererProbe, ...]:
                 )
             )
             continue
-        # A ${VAR} reference is what systemd would substitute at ExecStart
-        # time; probing the literal would fail with "Unknown PCM ${VAR}" on a
-        # box whose running daemon has resolved it.
+        # What the running daemon opened, not the literal ${VAR}.
         resolved_device = _resolve_systemd_env_vars(device, unit)
         outcome, detail = _probe_open_as_user(resolved_device, user)
         verdict, why = PROBE_RESOLVED, ""
@@ -1056,11 +994,8 @@ def renderer_probes() -> tuple[RendererProbe, ...]:
 
 
 def _probe_line(probe: RendererProbe) -> str:
-    """One renderer's line in the check's detail.
-
-    Both the declared and the resolved device are shown when they differ, so an
-    operator can spot a misconfigured env file without re-reading the unit.
-    """
+    """One renderer's line in the check's detail. Shows the declared and the
+    resolved device when they differ, so a misconfigured env file is visible."""
     if not probe.device or probe.outcome == PROBE_UNIT_NOT_LOADED:
         return f"{probe.name}: {probe.detail}"
     display = (
@@ -1077,26 +1012,14 @@ def _probe_line(probe: RendererProbe) -> str:
 
 @doctor_check(exclusive_group="audio-probe", core=True, probe=True)
 def check_renderer_device_resolvable() -> CheckResult:
-    """Verify each music renderer can actually open the ALSA device it is
-    configured to write to, AS its runtime systemd User=.
+    """Each music renderer can actually open the ALSA device it is configured to
+    write to, AS its runtime systemd User=. An asoundrc that user cannot read gives
+    "Unknown PCM" despite correct config strings.
 
-    The original bug this catches: renderer users could not read the
-    asoundrc that defined the named ALSA PCMs, so snd_pcm_open() returned
-    "Unknown PCM" despite config strings looking right.
-
-    Fan-in caveat: renderer lanes are intentionally private single-writer
-    lanes, so probing one whose renderer is active is refused with EBUSY —
-    which PROVES the PCM resolved and opened. `_classify_probe` calls that
-    BUSY, and only then does the lane's published owner pid decide whether the
-    expected unit holds it. A busy verdict is never a substitute for the
-    probe: a probe that failed for any other reason stays a failure however
+    A lane whose renderer is active refuses the probe with EBUSY, which PROVES the
+    PCM resolved; the lane's published owner pid then decides whether the expected
+    unit holds it. A probe that failed for any other reason stays a failure however
     healthy the lane looks.
-
-    Returns:
-      ok    — all configured renderers can open their device as their user
-      fail  — any renderer can't open its device (this is the bug class)
-      warn  — a renderer plays to a device other than its own fan-in lane,
-              or no renderer is installed
     """
     label = "renderer ALSA device resolvable"
     probes = renderer_probes()
@@ -1129,7 +1052,7 @@ def check_renderer_device_resolvable() -> CheckResult:
             reason=REASON_RENDERER_DEVICE_OFF_LANE,
         )
     if not successes:
-        # All renderers were unknown — probably a stripped image.
+        # Probably a stripped image.
         return CheckResult(
             label, "warn",
             "; ".join(incomplete) if incomplete
@@ -1145,17 +1068,13 @@ def check_renderer_device_resolvable() -> CheckResult:
 def _classify_mux_mode(path: Path) -> CheckResult:
     """Classify the persisted jasper-mux source-selection mode at `path`.
 
-    Split from the check so tests can point it at a tmp file. Granular
-    on purpose — the runtime reader (`mux_mode_persistence.
-    read_manual_source`) deliberately collapses missing/corrupt/unknown
-    to None (fail-open to auto), which is right for the daemon but means
-    a household's lost pin is silent. The doctor line tells the operator
-    WHICH state the file is in."""
+    ``mux_mode_persistence.read_manual_source`` collapses missing, corrupt and
+    unknown to None (fail-open to auto), so a household's lost pin is silent; this
+    line says WHICH state the file is in."""
     name = "mux mode state"
     try:
         raw = path.read_text(encoding="utf-8")
     except FileNotFoundError:
-        # Normal: auto mode never persisted a pin, or fresh install.
         return CheckResult(name, "ok", "auto (no source pin persisted)")
     except OSError as e:
         return CheckResult(
@@ -1215,9 +1134,5 @@ def check_airplay_session_cleanup() -> CheckResult:
 
 @doctor_check()
 def check_mux_mode_state() -> CheckResult:
-    """Surface the persisted source-selection mode (auto vs manual pin).
-
-    A corrupt file or a pin to a source that no longer exists is
-    fail-open at runtime (mux silently runs auto), so this line is the
-    only place an operator learns the household's pin was dropped."""
+    """The persisted source-selection mode (auto or a manual pin)."""
     return _classify_mux_mode(Path(_MUX_MODE_DEFAULT_PATH))

@@ -55,11 +55,8 @@ _SPEAKER_SETUP_URL = "http://<speaker>/sound/speaker/"
 
 
 def _blocker_summary(contract) -> str:
-    """``blockers=<codes>: <messages>`` for a contract, empty when it is clean.
-
-    An issue's ``detail`` is a code too — WHICH condition of its ``code`` the
-    door hit — so it rides beside the code it qualifies.
-    """
+    """``blockers=<codes>: <messages>`` for a contract, empty when it is clean. An
+    issue's ``detail`` is a code too: WHICH condition of its ``code`` the door hit."""
 
     if not contract.issues:
         return ""
@@ -76,8 +73,6 @@ def _blocker_summary(contract) -> str:
 
 
 def _incomplete_layout_detail(contract) -> str:
-    """Why the saved layout is not a complete passive one, and where to fix it."""
-
     blocker = (
         contract.issues[0]["message"]
         if contract.issues
@@ -88,24 +83,19 @@ def _incomplete_layout_detail(contract) -> str:
 
 @doctor_check(needs=("check_camilla_volume_limit",))
 def check_active_speaker_runtime_graph() -> CheckResult:
-    """Report the graph selected for saved speaker intent, fail closed if unsafe.
+    """The graph selected for saved speaker intent, fail closed if unsafe.
 
-    "Is the speaker parked" is answered by ``active_graph_is_parked`` and the
-    way out by ``parked_muted_exits`` — the readers this check and
-    ``jasper.control.audio_health`` consume (ADR-0233 rule 1). Asked of the
-    file the safety proof classified, not of a second statefile resolution, so
-    one row never mixes two views of the disk. Deliberately narrower than the
-    audio-health surface in one direction: bytes carrying the parked
-    provenance marker that FAIL the structural all-muted proof are reported
-    here as unsafe, never as a healthy park.
+    "Is the speaker parked" is asked of the file the safety proof classified, not of a
+    second statefile resolution, so one row never mixes two views of the disk. Bytes
+    carrying the parked provenance marker that FAIL the structural all-muted proof are
+    reported as unsafe, never as a healthy park.
 
-    The saved layout's unresolved blockers ride on this row rather than a
-    second one: a blocker is already a refusal of the runtime graph, and on a
-    parked box it needs saying that clearing them does not by itself restore
-    sound — parking ends when an approved graph is applied.
+    The saved layout's unresolved blockers ride on this row: on a parked box it needs
+    saying that clearing them does not by itself restore sound, because parking ends when
+    an approved graph is applied.
 
-    Parked is WARN, never FAIL (#2145): a parked speaker is silent, not broken,
-    and a mid-commission box must stay deployable.
+    Parked is WARN, never FAIL (#2145): a parked speaker is silent, not broken, and a
+    mid-commission box must stay deployable.
     """
     from jasper.active_speaker.output_contract import CONTRACT_UNCONFIGURED, classify_output_contract, topology_allows_flat_dac_graph
     from jasper.active_speaker.environment import active_graph_is_parked, camilla_config_is_parked
@@ -123,13 +113,11 @@ def check_active_speaker_runtime_graph() -> CheckResult:
             reason=REASON_TOPOLOGY_UNREADABLE,
         )
     contract = classify_output_contract(topology)
-    # The SSOT that authorizes a flat DAC graph is deliberately narrower than
-    # "not roleful": unconfigured and incomplete/invalid non-roleful layouts
-    # are not passive playback contracts.
+    # Narrower than "not roleful": unconfigured and incomplete/invalid non-roleful
+    # layouts are not passive playback contracts.
     if topology_allows_flat_dac_graph(contract):
         if camilla_config_is_parked(evidence.camilla_config_text()):
-            # The mirror of an unconfigured box that is NOT parked: a saved
-            # passive layout whose statefile still names the parked graph never
+            # A saved passive layout whose statefile still names the parked graph never
             # got its flat graph, and nothing else reports that silence.
             return CheckResult(
                 name, "fail",
@@ -165,10 +153,8 @@ def check_active_speaker_runtime_graph() -> CheckResult:
         applied_baseline_path=baseline_profile_state_path(),
     )
     if graph.allowed and active_graph_is_parked(graph.config_path):
-        # A parked graph is intentional silence, not a broken runtime — both a
-        # zero-group topology (the household must choose a layout) and an
-        # incomplete roleful layout. Both arms flag `speaker_silent`
-        # without consulting jasper-control: a muted graph keeps filling
+        # A parked graph is intentional silence, not a broken runtime. It is flagged
+        # `speaker_silent` without consulting jasper-control: a muted graph keeps filling
         # periods, so no signal-path code names this silence.
         if contract.classification == CONTRACT_UNCONFIGURED or (
             contract.requires_roleful_graph
@@ -339,7 +325,7 @@ def check_dsp_apply_state() -> CheckResult:
 
 @doctor_check(label="active speaker applied graph")
 def check_active_speaker_applied_graph() -> CheckResult:
-    """Compare the durable anchor with the applied profile (ADR-0193)."""
+    """The durable anchor agrees with the applied profile (ADR-0193)."""
 
     from ...active_speaker.baseline_profile import load_applied_baseline_profile_state  # lazy: baseline imports measurement
 
@@ -398,13 +384,9 @@ def check_active_speaker_applied_graph() -> CheckResult:
 
 @doctor_check(label="active speaker setup notices")
 def check_active_speaker_setup_notices() -> CheckResult:
-    """The standing home for setup facts that no longer stop anything.
-
-    Ruling S10 and ADR-0019 turn staleness and unproven-ness into disclosures
-    rather than blocks; nothing else renders a non-blocker setup issue.
-    Blockers keep their own surfaces (`/state`, the landing page, the volume
-    and grouping refusals) and are not repeated here.
-    """
+    """The non-blocker setup issues: ADR-0019 turns staleness and unproven-ness into
+    disclosures rather than blocks. Blockers keep their own surfaces and are not repeated
+    here."""
 
     label = "active speaker setup notices"
     try:

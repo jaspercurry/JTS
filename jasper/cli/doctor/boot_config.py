@@ -2,14 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Doctor checks: JTS-managed ``dtoverlay=`` lines in boot config, vs. what
-they should currently say.
+"""Doctor checks: JTS-managed ``dtoverlay=`` lines in boot config.
 
-A removed ``dtoverlay=`` line does not change the reconciler's observation
-until the next reboot (#2575), so ``check_i2s_dac_overlay_persists`` warns
-ahead of that reboot. ``check_i2s_hat_block_orphaned`` covers the opposite
-drift: the managed I2S HAT block left in config.txt after its HAT is gone
-(#4027 R3).
+A removed ``dtoverlay=`` line does not change the reconciler's observation until the next
+reboot (#2575), so ``check_i2s_dac_overlay_persists`` warns ahead of that reboot.
 """
 from __future__ import annotations
 
@@ -105,10 +101,9 @@ def check_i2s_dac_overlay_persists() -> CheckResult:
 def check_i2s_hat_block_orphaned() -> CheckResult:
     """A managed I2S HAT block survives with no HAT left to justify it.
 
-    ``i2s_hat_apply`` (deploy/bin/jasper-audio-hardware-reconcile) leaves the
-    block untouched whenever neither a fitted HAT nor an intent file exists
-    (ADR-0234's jts3-incident guard) — so a HAT that was only ever
-    auto-detected, once removed, leaves its block in config.txt forever.
+    ``i2s_hat_apply`` (deploy/bin/jasper-audio-hardware-reconcile) leaves the block
+    untouched whenever neither a fitted HAT nor an intent file exists (ADR-0234), so a HAT
+    that was only ever auto-detected, once removed, leaves its block in config.txt.
     """
 
     label = "I2S HAT boot block"

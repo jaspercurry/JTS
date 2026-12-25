@@ -2,12 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""``jasper-doctor`` — re-exports the harness, CLI and contract names its
-callers use; a check itself is imported from the module that owns it.
+"""``jasper-doctor``: the names its callers use.
 
-Importing this package deliberately does NOT import the per-domain check
-modules: ``registered_checks`` imports the ones the requested scope needs,
-so a ``--core`` run pays for ``CORE_MODULES`` alone (ADR-0233 rule 5)."""
+Importing this package deliberately does NOT import the per-domain check modules:
+``registered_checks`` imports the ones the requested scope needs, so a ``--core`` run pays
+for ``CORE_MODULES`` alone (ADR-0233 rule 5)."""
 from __future__ import annotations
 
 from ._cli import main, render, render_json

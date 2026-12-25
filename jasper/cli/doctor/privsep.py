@@ -4,27 +4,18 @@
 
 """jasper-doctor checks — privilege-separation read access.
 
-The jasper-* daemons run non-root under primary group ``jasper``. A file
-written ``0600`` root-only is unreadable by its daemon, and because those
-reads are fail-soft (a caught ``OSError`` becomes a benign default) the
-failure looks identical to "not configured / healthy". Each check WARNs with
-the file and mode instead.
+The jasper-* daemons run non-root under primary group ``jasper``. A file written
+``0600`` root-only is unreadable by its daemon, and because those reads are fail-soft
+the failure looks identical to "not configured / healthy". These checks name the file
+and mode instead.
 
-``os.access`` cannot answer this: jasper-doctor runs as root. Each check
-``stat()``s the path and reasons about the daemon's own uid, primary gid and
-supplementary gids (from the unit's live ``systemctl show``).
+``os.access`` cannot answer this: jasper-doctor runs as root. Each check ``stat()``s
+the path and reasons about the daemon's own uid, primary gid and supplementary gids
+(from the unit's live ``systemctl show``).
 
-:data:`MANIFEST` is coarse by design (the SSOT files each daemon re-reads and
-the CamillaDSP configs, under ``/var/lib/jasper`` and ``/var/lib/camilladsp``);
-it excludes the secret compartments (see
-:mod:`~jasper.cli.doctor.secret_compartments`).
-``tests/test_doctor_privsep.py`` drift-pins it against the systemd units.
-
-The ``household_secret`` file has its own check
-(:func:`check_household_secret_readable`): present-but-unreadable means the
-device-to-device ``/grouping/set`` gate has silently fail-safe-OPENED, which
-``grouping.check_grouping_household_credential`` cannot see (``is_paired()``
-collapses absent and unreadable into ``""``).
+:data:`MANIFEST` is coarse by design and excludes the secret compartments (see
+:mod:`~jasper.cli.doctor.secret_compartments`). ``tests/test_doctor_privsep.py``
+drift-pins it against the systemd units.
 """
 from __future__ import annotations
 
@@ -62,8 +53,6 @@ from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import CheckResult, systemctl_unavailable_result
 
-# Machine-stable codes naming which branch of a privsep check produced a
-# result (AGENTS.md: tests pin status + reason, never detail prose).
 REASON_UNIT_NOT_INSTALLED = "daemon_reads_unit_not_installed"
 REASON_USER_NOT_RESOLVABLE = "daemon_reads_user_not_resolvable"
 REASON_NO_DECLARED_INPUTS = "daemon_reads_no_declared_inputs"
@@ -81,10 +70,9 @@ REASON_HOUSEHOLD_SECRET_UNREADABLE = "household_secret_unreadable"
 class DaemonReadSpec:
     """One non-root daemon's declared runtime read-set + expected identity.
 
-    ``unit`` carries no ``.service`` suffix. ``unit_file`` is the
-    repo-relative path to the canonical *non-root* unit, which the drift test
-    pins ``user`` / ``group`` / ``supplementary_groups`` against. ``paths``
-    are concrete paths or globs the daemon's own code opens for reading.
+    ``unit`` carries no ``.service`` suffix. The drift test pins ``user`` / ``group``
+    / ``supplementary_groups`` against ``unit_file``. ``paths`` are concrete paths or
+    globs the daemon's own code opens for reading.
     """
 
     unit: str
@@ -95,9 +83,8 @@ class DaemonReadSpec:
     paths: tuple[str, ...] = field(default_factory=tuple)
 
 
-# Coarse + canonical, group-`jasper` trees only (see module docstring).
-# household_secret is deliberately absent: check_household_secret_readable
-# below owns it, and listing it twice would double-report.
+# household_secret is deliberately absent: check_household_secret_readable owns it, and
+# listing it twice would double-report.
 MANIFEST: tuple[DaemonReadSpec, ...] = (
     DaemonReadSpec(
         unit="jasper-control",
@@ -107,15 +94,13 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
         supplementary_groups=(
             "systemd-journal",
             "jasper-intsecrets",
-            # Read access to /dev/shm/jts-ring/grouping.ring's shared header
-            # for /state's grouping `ring` block. Not in `paths` below: that
-            # set is scoped to the group-`jasper` state trees.
+            # Read access to /dev/shm/jts-ring/grouping.ring's shared header, for
+            # the grouping snapshot's `ring` block.
             "jts-ring",
             "video",
         ),
         paths=(
-            # SSOT files jasper-control re-reads FRESH on every /state / endpoint
-            # call (it is not restarted on a wizard save).
+            # Re-read FRESH: jasper-control is not restarted on a wizard save.
             GROUPING_ENV_FILE,
             identity_state.DEFAULT_PATH,
             VOICE_PROVIDER_ENV_PATH,
@@ -139,13 +124,11 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
             "systemd-journal",
             "jasper-secrets",
             "jasper-intsecrets",
-            # /dev/shm/jts-ring write access for the wizard-spawned
-            # correction-lane aplay children, exercised only while this box's
-            # correction lane is armed.
+            # Read access to the grouping ring's header, for the /rooms/ wizard.
             "jts-ring",
         ),
         paths=(
-            # EQ editor + the sound config family.
+            # The sound config family.
             str(CANONICAL_CAMILLA_CONFIG_DIR / "*.yml"),
             VOICE_PROVIDER_ENV_PATH,
             WAKE_MODEL_ENV_PATH,
@@ -160,8 +143,7 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
             # effect without restarting jasper-voice or jasper-web.
             conversation_history.DEFAULT_SETTINGS_PATH,
             conversation_history.DEFAULT_DB_PATH,
-            # The shared source-intent SSOT the Bluetooth power switch and
-            # /sources/ both drive.
+            # The Bluetooth power switch and /sources/ both drive it.
             SOURCE_INTENT_ENV,
         ),
     ),
@@ -172,7 +154,6 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
         group="jasper",
         supplementary_groups=("audio", "jts-ring"),
         paths=(
-            # The graphs the measurement daemon validates, applies and rolls back.
             str(CANONICAL_CAMILLA_CONFIG_DIR / "*.yml"),
             str(DEFAULT_DESIGN_DRAFT_PATH),
         ),
@@ -195,22 +176,18 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
         group="jasper",
         supplementary_groups=("audio", "jasper-secrets", "jasper-intsecrets"),
         paths=(
-            # Cross-daemon-written files jasper-voice reads fresh (the wizards
-            # that write these run as jasper-web). voice's own usage.db /
-            # wake-events.sqlite3 / conversation_history.db are WRITE-owned by
-            # voice and covered by env.check_state_dir_group_writable — not
-            # repeated here.
+            # Files the wizards (jasper-web) write and jasper-voice reads fresh.
+            # voice's own databases are covered by the installed-settings row
+            # (drift.py).
             TOOL_STATE_ENV_PATH,
             VOICE_PROVIDER_ENV_PATH,
             mute_persistence.DEFAULT_PATH,
         ),
     ),
-    # jasper-input's one on-disk read is the accessory reconciler's adapter
-    # plan, which decides whether this process also runs an accessory mic
-    # adapter task (ADR-0225, ADR-0372); an unreadable file costs the box its
-    # remote microphone. The adapter's 'bluetooth' grant is absent here because the
-    # unit does not declare it either — resolve_identity picks it up from the
-    # user's own group memberships.
+    # jasper-input's one on-disk read is the accessory reconciler's adapter plan
+    # (ADR-0225, ADR-0372); an unreadable file costs the box its remote microphone. The
+    # adapter's 'bluetooth' grant is absent here because the unit does not declare it
+    # either: resolve_identity picks it up from the user's own group memberships.
     DaemonReadSpec(
         unit="jasper-input",
         unit_file="deploy/systemd/jasper-input.service",
@@ -226,9 +203,8 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
         group="jasper",
         supplementary_groups=("audio",),
         paths=(
-            # Explicit export intent is the relay's only persisted policy
-            # input. Assistant pause state deliberately does not gate the Mac
-            # microphone export.
+            # Assistant pause state deliberately does not gate the Mac microphone
+            # export.
             USB_MIC_ENV_FILE,
         ),
     ),
@@ -236,11 +212,9 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
 
 _SPEC_BY_UNIT: dict[str, DaemonReadSpec] = {s.unit: s for s in MANIFEST}
 
-# Non-root jasper-* units deliberately OUT of scope: they run as
-# `jasper-recon` (short-lived oneshots/monitors owning their own writes), not
-# the service daemons in MANIFEST. The drift test requires every
-# `User=jasper-*` unit to appear in MANIFEST or here, so a new non-root daemon
-# cannot be added without a scope decision.
+# Non-root units that run as `jasper-recon` (short-lived oneshots/monitors owning
+# their own writes). The drift test requires every `User=jasper-*` unit to appear in
+# MANIFEST or here.
 OUT_OF_SCOPE_NONROOT_UNITS: frozenset[str] = frozenset(
     {"jasper-dac-init", "jasper-usbsink"}
 )
@@ -251,9 +225,9 @@ def is_glob(pattern: str) -> bool:
 
 
 def process_can_read(st: os.stat_result, uid: int, gids: frozenset[int]) -> bool:
-    """Could a process with ``uid`` and supplementary group set ``gids`` read
-    the ``stat``'d file? POSIX owner/group/other precedence; uid 0 is never
-    one of these daemons, so no CAP_DAC_READ_SEARCH special case."""
+    """Could a process with ``uid`` and supplementary group set ``gids`` read the
+    ``stat``'d file? uid 0 is never one of these daemons, so there is no
+    CAP_DAC_READ_SEARCH special case."""
     if st.st_uid == uid:
         return bool(st.st_mode & _stat.S_IRUSR)
     if st.st_gid in gids:
@@ -262,8 +236,7 @@ def process_can_read(st: os.stat_result, uid: int, gids: frozenset[int]) -> bool
 
 
 def describe(path: str, st: os.stat_result) -> str:
-    """``path (owner:group 0NNN)`` for the WARN detail. Resolves owner/group
-    names where possible, falling back to numeric ids."""
+    """``path (owner:group 0NNN)``, with numeric ids where a name does not resolve."""
     try:
         owner = pwd.getpwuid(st.st_uid).pw_name
     except (KeyError, OSError):
@@ -282,12 +255,8 @@ def _classify_readable_inputs(
     gids: frozenset[int],
     user: str,
 ) -> CheckResult:
-    """Core of the per-daemon read check, path + identity parameterized.
-
-    Absent paths are skipped — absent means "not configured yet", while the
-    bug class is present-but-unreadable. Returns WARN naming each unreadable
-    file + its mode, else OK.
-    """
+    """One daemon's read check. Absent paths are skipped: absent means "not configured
+    yet", while the bug class is present-but-unreadable."""
     unreadable: list[str] = []
     checked = 0
     for pattern in paths:
@@ -328,8 +297,8 @@ def _classify_readable_inputs(
 def _household_secret_verdict(
     st: os.stat_result, uid: int, gids: frozenset[int], user: str
 ) -> CheckResult:
-    """OK/FAIL for a PRESENT household_secret, identity-parameterized for tests.
-    Present-but-unreadable = the M2M ``/grouping/set`` gate is silently open."""
+    """OK/FAIL for a PRESENT household_secret. Present-but-unreadable = the M2M
+    ``/grouping/set`` gate is silently open."""
     label = "household secret readable"
     if process_can_read(st, uid, gids):
         return CheckResult(
@@ -350,17 +319,16 @@ def _household_secret_verdict(
     )
 
 
-# Every User/Group/SupplementaryGroups lookup below batches over this SAME
-# tuple, so `evidence.unit_property`'s memoization makes it one
-# `systemctl show` per property for the whole run, however many daemons ask.
+# Every User/Group/SupplementaryGroups lookup batches over this SAME tuple, so
+# `evidence.unit_property`'s memoization makes it one `systemctl show` per property for
+# the whole run.
 _MANIFEST_UNITS: tuple[str, ...] = tuple(s.unit for s in MANIFEST)
 _MANIFEST_UNIT_NAMES: tuple[str, ...] = tuple(f"{u}.service" for u in _MANIFEST_UNITS)
 
 
 def _manifest_unit_property_map(prop: str) -> dict[str, str] | None:
-    """{unit: value} for one property outside SHOW_PROPERTIES (User, Group,
-    SupplementaryGroups), read once per run for the whole manifest. None when
-    systemctl is unavailable or the reply shape is wrong."""
+    """{unit: value} for one property outside SHOW_PROPERTIES. None when systemctl is
+    unavailable or the reply shape is wrong."""
     values = evidence.unit_property(prop, _MANIFEST_UNIT_NAMES)
     if values is None:
         return None
@@ -368,12 +336,8 @@ def _manifest_unit_property_map(prop: str) -> dict[str, str] | None:
 
 
 def unit_runtime_identity(unit: str) -> dict[str, str] | None:
-    """``LoadState`` / ``User`` / ``Group`` / ``SupplementaryGroups`` for
-    ``unit``, or ``None`` when systemctl is unavailable (dev / non-Linux
-    host) so callers can fall through to a skipped-ok path.
-
-    Reads the *runtime* identity, not the manifest's, so any live unit edit
-    is honoured."""
+    """The unit's *runtime* identity, not the manifest's, so any live unit edit is
+    honoured; ``None`` when systemctl is unavailable."""
     state = evidence.unit_state(f"{unit}.service")
     if state is None:
         return None
@@ -389,13 +353,11 @@ def unit_runtime_identity(unit: str) -> dict[str, str] | None:
 def resolve_identity(
     user: str, group: str, supplementary_groups: tuple[str, ...]
 ) -> tuple[int, frozenset[int]] | None:
-    """Resolve ``user`` to ``(uid, {gids})`` — the full group set a process
-    started as ``user`` with primary ``group`` + ``supplementary_groups``
-    would hold, or ``None`` if the user does not exist on this host.
+    """``(uid, {gids})`` for ``user``, or ``None`` if it does not exist on this host.
 
-    The gid set unions the user's group-database memberships with the unit's
-    declared groups: a safe superset, so a correctly group-readable file is
-    never falsely flagged unreadable."""
+    The gid set unions the user's group-database memberships with the unit's declared
+    groups: a safe superset, so a correctly group-readable file is never falsely
+    flagged unreadable."""
     try:
         pw = pwd.getpwnam(user)
     except KeyError:
@@ -418,9 +380,8 @@ def resolve_identity(
 def _resolve_runtime(
     unit: str, label: str
 ) -> tuple[int, frozenset[int], str] | CheckResult:
-    """Shared front half: returns ``(uid, gids, user)`` for a running
-    daemon, or an early-return ``CheckResult`` (skip-ok) when systemctl is
-    unavailable, the unit isn't installed, or its user can't be resolved."""
+    """``(uid, gids, user)``, or the skipped row when systemctl is unavailable, the
+    unit isn't installed, or its user can't be resolved."""
     info = unit_runtime_identity(unit)
     if info is None:
         return systemctl_unavailable_result(label)
@@ -448,8 +409,7 @@ def _check_daemon(unit: str) -> CheckResult:
     spec = _SPEC_BY_UNIT[unit]
     label = f"daemon reads: {unit}"
     if not spec.paths:
-        # Still honour "not installed" so a streambox shows the skip; a
-        # read-less daemon needs no identity resolution beyond that.
+        # Still honour "not installed" so a streambox shows the skip.
         info = unit_runtime_identity(unit)
         if info is not None and info.get("LoadState", "") in ("not-found", "masked"):
             return CheckResult(
@@ -467,19 +427,15 @@ def _check_daemon(unit: str) -> CheckResult:
     return _classify_readable_inputs(label, spec.paths, uid, gids, user)
 
 
-# skipped < ok < warn: a unit skipped (not installed for this profile,
-# systemctl unavailable, ...) must never outrank an actual warn, nor
-# stop the row from being ok when nothing else is wrong.
+# A unit skipped for this profile must never outrank an actual warn.
 _STATUS_RANK: dict[str, int] = {"skipped": 0, "ok": 1, "warn": 2, "fail": 3}
 
 
 @doctor_check()
 def check_daemon_readable_inputs() -> CheckResult:
-    """Every non-root daemon in MANIFEST must be able to read its declared
-    runtime inputs. One row for the whole manifest: `ok` unless some daemon's
-    inputs are unreadable, in which case `warn` names every offending daemon.
-    A daemon skipped (not installed for this profile, user not resolvable, ...)
-    never drags the row down by itself."""
+    """Every non-root daemon in MANIFEST must be able to read its declared runtime
+    inputs. One row for the whole manifest, naming every offending daemon; a skipped
+    daemon never drags the row down by itself."""
     label = "daemon reads"
     results = [(unit, _check_daemon(unit)) for unit in _MANIFEST_UNITS]
     worst = max((r.status for _, r in results), key=_STATUS_RANK.__getitem__)
@@ -491,9 +447,7 @@ def check_daemon_readable_inputs() -> CheckResult:
             f"{len(offenders)} readable, {skipped} skipped",
             reason=offenders[0][1].reason,
         )
-    # Offenders can carry different reasons (e.g. one not-installed, another
-    # systemctl-unavailable) — report whichever reason covers the most units,
-    # and keep every offender's own detail instead of only the first's.
+    # Offenders can carry different reasons: report the one that covers the most units.
     reason = Counter(r.reason for _, r in offenders).most_common(1)[0][0]
     detail = "; ".join(f"{unit}: {r.detail}" for unit, r in offenders)
     return CheckResult(label, worst, detail, reason=reason)
@@ -502,11 +456,11 @@ def check_daemon_readable_inputs() -> CheckResult:
 @doctor_check(core=True)
 def check_household_secret_readable() -> CheckResult:
     """A PRESENT household_secret must be readable by jasper-control (the
-    ``/grouping/set`` verify gate). Present-but-unreadable = the gate has
-    silently fail-safe-OPENED; absent = this speaker is simply not paired (ok).
+    ``/grouping/set`` verify gate). Present-but-unreadable = the gate has silently
+    fail-safe-OPENED; absent = this speaker is not paired (skipped).
 
-    Complements ``grouping.check_grouping_household_credential``, which keys on
-    ``is_paired()`` and therefore cannot distinguish absent from unreadable."""
+    ``grouping.check_grouping_household_credential`` cannot see this: ``is_paired()``
+    is False for an absent and for an unreadable secret alike."""
     from ...multiroom import household_credential
 
     label = "household secret readable"

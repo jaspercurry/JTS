@@ -61,7 +61,6 @@ REASON_BRIDGE_WRONG_FIRMWARE = "bridge_off_wrong_firmware"
 REASON_BRIDGE_DOWN_READY_PRESENT = "bridge_down_ready_marker_present"
 REASON_BRIDGE_DOWN_READY_ABSENT = "bridge_down_ready_marker_absent"
 
-# `_assess_aec_reference_input_from_stats`'s schema contract branches.
 REASON_REF_CONTRACT_NOT_OBJECT = "ref_contract_not_object"
 REASON_REF_CONTRACT_MISSING_FIELD = "ref_contract_missing_field"
 REASON_REF_CONTRACT_INVALID_NUMERIC = "ref_contract_invalid_numeric"
@@ -83,11 +82,9 @@ REASON_REF_ZERO_FRAMES_AFTER_GRACE = "ref_zero_frames_after_grace"
 REASON_REF_RECEIVER_STALE = "ref_receiver_stale"
 REASON_REF_RECEIVER_CURRENT = "ref_receiver_current"
 
-# `_assess_aec_bridge_output` + `check_aec_bridge_output_health`'s own branches.
 REASON_BRIDGE_OUTPUT_BRIDGE_NOT_RUNNING = "bridge_output_bridge_not_running"
 REASON_BRIDGE_OUTPUT_REF_SILENT_NO_MUSIC = "bridge_output_ref_silent_no_music"
-# The three `_aec_reference_failure_remediation` localization outcomes: which
-# hop the remediation could name, each pointing at a different fix.
+# Which hop `_aec_reference_failure_remediation` could name.
 REASON_BRIDGE_OUTPUT_REF_SILENT_TARGET_UNKNOWN = (
     "bridge_output_ref_silent_target_unknown"
 )
@@ -110,21 +107,15 @@ REASON_XVF_MIXER_DRIFT = "xvf_mixer_drift"
 
 
 def _doctor_env_file() -> dict[str, str]:
-    """Parse the reconciler-applied runtime env fresh.
-
-    The doctor is a one-shot CLI, so it reads the env file rather than
-    trusting whatever the calling shell inherited.
-    """
+    """The reconciler-applied runtime env, from the file and not from the calling
+    shell's environment."""
 
     return _shared_parse_env_file(env_file_path())
 
 
 def _no_chip_result(label: str) -> CheckResult | None:
-    """The row of a chip check on a box with no XVF3800, or None with one.
-
-    A chip that the reconciler managed before and that is gone now still warns
-    on the Chip-AEC alignment row. See ADR-0450.
-    """
+    """The row of a chip check on a box with no XVF3800, or None with one. See
+    ADR-0450."""
     from ...mics import xvf3800
 
     if xvf3800.is_present():
@@ -150,12 +141,7 @@ def _audio_profile_status_for_doctor(
     env: dict[str, str] | None = None,
     mic_probe: MicProbe | None = None,
 ) -> dict:
-    """Build the same read-only audio-profile status used by /aec.
-
-    The doctor is a one-shot CLI, but it still reads the reconciler-owned
-    env file fresh so it reports the applied runtime env rather than only
-    whatever the calling shell inherited.
-    """
+    """The read-only audio-profile status that /aec serves."""
 
     if bridge_active is None:
         bridge_active = evidence.unit_active(AEC_BRIDGE_SERVICE) is True
@@ -168,11 +154,8 @@ def _audio_profile_status_for_doctor(
     )
 
 def _assess_audio_profile(status: dict) -> CheckResult:
-    """Render the `/aec` audio profile as one row.
-
-    ok when the chip is cancelling echo (`echo_cancelling`, the one answer)
-    or the mic runs direct by design (`disabled`), and nothing is warned.
-    """
+    """Render the `/aec` audio profile as one row: ok when the chip is cancelling
+    echo or the mic runs direct by design (`disabled`), and nothing is warned."""
     profile = status["audio_profile"]
     warnings = status["microphone"]["warnings"]
     state = profile["state"]
@@ -196,11 +179,11 @@ def _assess_audio_profile(status: dict) -> CheckResult:
 
 @doctor_check()
 def check_audio_profile_runtime() -> CheckResult:
-    """Report the `/aec` audio profile, as the wake page reads it."""
+    """The `/aec` audio profile, as the wake page reads it."""
     parked = parked_follower_result("Audio profile")
     if parked is not None:
         return parked
-    # A direct microphone has a profile of its own.
+    # A direct microphone has a profile of its own and is not skipped.
     no_chip = _no_chip_result("Audio profile")
     if no_chip is not None and no_chip.reason == REASON_MIC_ABSENT_DEFERRED:
         return no_chip
@@ -210,11 +193,8 @@ def check_audio_profile_runtime() -> CheckResult:
 
 def _assess_chip_aec_alignment(runtime: RuntimeAecEnv) -> CheckResult:
     """Render the published chip-AEC alignment record as one doctor row.
-
-    `jasper.chip_aec.health` judges the record; this only reports what it
-    says. An absent record is not a fault: the profile stays pending until
-    the reconciler publishes one. Ready is ok and every other status warns.
-    """
+    `jasper.chip_aec.health` judges the record. An absent one is not a fault: the
+    profile stays pending until the reconciler publishes one."""
 
     health = runtime.chip_aec_alignment
     if not health.status:
@@ -240,7 +220,7 @@ def _assess_chip_aec_alignment(runtime: RuntimeAecEnv) -> CheckResult:
 
 @doctor_check()
 def check_chip_aec_alignment() -> CheckResult:
-    """Report the reconciler's chip-AEC alignment verdict, unaltered."""
+    """The reconciler's chip-AEC alignment verdict."""
     parked = parked_follower_result("Chip-AEC alignment")
     if parked is not None:
         return parked
@@ -250,7 +230,7 @@ def check_chip_aec_alignment() -> CheckResult:
 
 
 def _dfu_flash_remedy() -> str:
-    """`xvf3800.dfu_flash_command` owns the command text so no hint drifts from it."""
+    """The DFU remedy; `xvf3800.dfu_flash_command` owns the command text."""
     from ...mics import xvf3800
     return ("docs/bringup.md 'XVF firmware: switch to 6-channel variant via DFU' has the "
             f"procedure — in-system DFU, no Safe Mode entry: {xvf3800.dfu_flash_command()}")
@@ -258,14 +238,9 @@ def _dfu_flash_remedy() -> str:
 
 @doctor_check()
 def check_aec_bridge_running() -> CheckResult:
-    """jasper-aec-bridge carries the XVF chip's echo-cancelled primary
-    beam (6-ch firmware) over UDP localhost, which jasper-voice consumes
-    as its mic source (ADR-0450).
-
-    AEC is the *desired* state — wake word fires more cleanly and
-    false wakes during music playback drop dramatically. So we treat
-    any "AEC could be on but isn't" state as a warning (gentle
-    nudge). A silent-disabled bridge shows up as a hard fail."""
+    """jasper-aec-bridge carries the XVF chip's echo-cancelled primary beam (6-ch
+    firmware) over UDP localhost, jasper-voice's mic source (ADR-0450). A bridge
+    that is down on a box with a ready 6-ch chip is a ``fail``."""
     parked = parked_follower_result("AEC bridge")
     if parked is not None:
         return parked
@@ -275,15 +250,14 @@ def check_aec_bridge_running() -> CheckResult:
     is_enabled = str(bridge_state.get("unit_file_state") or "")
 
     if is_active == "active":
-        # Which AEC the running bridge carries is the Audio profile row's
-        # fact, and its alignment is the Chip-AEC alignment row's.
+        # The Audio profile and Chip-AEC alignment rows judge what it carries.
         return CheckResult(
             "AEC bridge service", "ok", "running", reason=REASON_BRIDGE_RUNNING,
         )
 
     # The commissioner stops the whole AEC stack for its audible measurement
-    # (minutes) and its live marker parks every reconcile, so a down bridge is
-    # the intended state — not a failure with a restart remedy.
+    # (minutes) and its marker parks every reconcile, so the bridge is down on
+    # purpose.
     commission_unit = evidence.unit_state("jasper-aec-commission.service") or {}
     commission_state = str(commission_unit.get("active_state") or "")
     if commission_state in {"active", "activating", "reloading"} or Path(
@@ -309,14 +283,9 @@ def check_aec_bridge_running() -> CheckResult:
             reason=REASON_BRIDGE_WRONG_FIRMWARE,
         )
 
-    # An unproven alignment does not stop the bridge: the chip arms on the
-    # default delay and discloses (ADR-0450). So a bridge that is down here is
-    # a bridge that failed OR one the reconciler never admitted.
-    # The ready marker separates the two (ADR-0224): PID 1 refuses to even
-    # start the unit while it is absent, so a missing verdict is a reconciler
-    # problem and a present one is a bridge problem. The alignment disclosure
-    # itself reaches the operator through check_chip_aec_alignment, which
-    # carries the reconciler's reason/action verbatim in every state.
+    # An unproven alignment does not stop the bridge (ADR-0450), so one that is down
+    # here failed or was never admitted. The ready marker separates the two
+    # (ADR-0224): systemd skips the unit's start while it is absent.
     ready = read_aec_bridge_ready()
     if ready.ready:
         verdict = (
@@ -359,18 +328,16 @@ def _nonnegative_number(value: object, field: str) -> float:
 
 class _RmsWindow(NamedTuple):
     """One finished RMS window as the bridge publishes it
-    (`jasper/aec/bridge_telemetry.py`, `rms.windows`).
-
-    `mic` is the least-cancelled near-end level: the chip's raw mic-0
-    channel, or the capture lane when no raw frame arrived."""
+    (`jasper/aec/bridge_telemetry.py`, `rms.windows`). `mic` is the chip's raw
+    mic-0 channel, or the capture lane when no raw frame arrived."""
 
     ref: float
     mic: float
 
 
 def _current_schema(stats: dict | None) -> TypeGuard[dict]:
-    """The bridge and this doctor deploy together, so only the current
-    schema is readable."""
+    """The bridge and this doctor deploy together, so only the current schema is
+    readable."""
     return (
         isinstance(stats, dict)
         and stats.get("schema_version") == BRIDGE_STATS_SCHEMA_VERSION
@@ -387,13 +354,12 @@ def _rms_window_entries(stats: dict) -> list | None:
 def _rms_windows_from_stats(
     stats: dict, now_monotonic: float,
 ) -> list[_RmsWindow] | None:
-    """The RMS windows the running bridge published, or None when there is
-    no usable `rms.windows` block.
+    """The RMS windows the running bridge published, or None when there is no usable
+    `rms.windows` block.
 
-    Windows older than `_AEC_RMS_WINDOW_SPAN_SEC` are dropped. The stats
-    writer is its own thread, so a wedged processing loop keeps republishing
-    the last windows it produced; ageing them out keeps that missing
-    evidence instead of stale health.
+    The stats writer is its own thread, so a wedged processing loop keeps
+    republishing the last windows it produced; windows older than
+    `_AEC_RMS_WINDOW_SPAN_SEC` are dropped as stale.
     """
     entries = _rms_window_entries(stats)
     if entries is None:
@@ -418,20 +384,15 @@ def _rms_windows_from_stats(
     return windows
 
 
-# Thresholds for `check_aec_bridge_output_health`.
-# Ambient room (no music) puts mic at ~600 RMS at our chip-side AGC
-# config; music playback puts it in the 1500-3000+ range. Threshold
-# 1500 distinguishes "music playing" from "idle".
-_AEC_MIC_MUSIC_THRESHOLD = 1500  # RMS
+# RMS. Ambient room (no music) puts mic at ~600 at our chip-side AGC config; music
+# playback puts it at 1500-3000+.
+_AEC_MIC_MUSIC_THRESHOLD = 1500
 
-# Reference is essentially silent below this. Healthy ref during
-# music is 1000+ RMS.
+# RMS. A healthy reference during music is 1000+.
 _AEC_REF_SILENT_THRESHOLD = 50
 
-# Span of published RMS windows the assessment reads: the whole history the
-# bridge republishes. Long enough to ride past the transient install.sh
-# produces when it restarts the bridge, short enough that a sustained outage
-# is not diluted by older history.
+# The whole history the bridge republishes: long enough to ride past the transient of
+# an install's bridge restart.
 _AEC_RMS_WINDOW_SPAN_SEC = RMS_WINDOW_HISTORY * RMS_LOG_INTERVAL_SEC
 
 # A bridge younger than this has not necessarily bound its receiver yet.
@@ -447,7 +408,7 @@ def _outputd_reference_localization(
     expected_endpoint: str,
     error: str | None = None,
 ) -> str:
-    """Describe sender-side state without treating it as receiver proof."""
+    """Sender-side state. It is not proof that the receiver got anything."""
 
     if error:
         return f"outputd STATUS unavailable ({error})"
@@ -488,12 +449,10 @@ def _assess_aec_reference_input_from_stats(
     outputd_status: OutputdStatus | None = None,
     outputd_status_error: str | None = None,
 ) -> tuple[CheckResult, bool]:
-    """Assess current bridge-side reference receiver progress.
+    """Assess the bridge-side reference receiver's progress.
 
-    Returns ``(result, startup_grace)`` for a current-schema snapshot. A
-    malformed or stale snapshot fails closed instead of aging out of the
-    contract. The second element lets the caller suppress the window content
-    assessment during the explicit startup grace.
+    ``(result, startup_grace)``: the caller skips the window content assessment
+    during the startup grace. A malformed or stale snapshot fails closed.
     """
     localization = _outputd_reference_localization(
         outputd_status,
@@ -686,60 +645,32 @@ def _assess_aec_bridge_output(
     trusted_reference_identity: tuple[str, str | None],
     outputd_status: OutputdStatus | None = None,
 ) -> CheckResult:
-    """Pure-function assessment of the RMS windows the bridge published.
-    Split out from `check_aec_bridge_output_health` so every verdict is
-    unit-testable without a live snapshot.
+    """Assess the RMS windows the bridge published. Pure function.
 
-    `healthy_ref_windows` is the key signal: as long as the ref path
-    delivered signal in at least ONE recent window, the reference
-    chain demonstrably works. silent_ref windows in that case are
-    explained by acoustic sources the speaker never played (room
-    voice and ambient noise, pumped by the ASR-beam AGC) and are not
-    a bug. Assistant TTS is not one of them: it rides the same
-    fan-in → CamillaDSP → outputd path as music, so it reaches the
-    reference like any other program audio.
+    ONE recent window with reference signal proves that the reference chain works.
+    Silent-reference windows beside it are acoustic sources the speaker never played
+    (room voice, ambient noise pumped by the ASR-beam AGC). Assistant TTS is not one
+    of them: it takes the same fan-in → CamillaDSP → outputd path as music.
 
-    `music_chain_active` short-circuits the FAIL for pure-voice
-    sessions: when no loopback renderer is writing, the reference is
-    correctly silent (there is no program audio to reference) so the
-    ref-silent + mic-loud pattern proves nothing about the reference
-    chain. The gate observes only the snd-aloop renderer lanes — USB
-    Audio Input reaches the DAC without opening one (ADR-0107), so False
-    means "no snd-aloop renderer lane is open", NOT "the speaker is
-    silent". Pass False when a check upstream has verified the loopback
-    playback side is closed; the FAIL branch will then return OK with an
-    explanatory message instead. Default None leaves the loopback side
-    unknown, so the FAIL stands.
+    `music_chain_active=False` turns the FAIL into an OK: with no renderer writing
+    the loopback, a silent reference proves nothing. It means "no snd-aloop renderer
+    lane is open", NOT "the speaker is silent": USB Audio Input reaches the DAC
+    without one (ADR-0107). None is unknown, so the FAIL stands.
     """
     silent_ref_count = 0
     healthy_ref_windows = 0
     total_windows = len(windows)
 
     for w in windows:
-        # ref ≥ silent-threshold = the reference chain delivered
-        # real samples in this window. Any single occurrence proves the
-        # chain works end-to-end. `ref` is the outputd speaker monitor.
         if w.ref >= _AEC_REF_SILENT_THRESHOLD:
             healthy_ref_windows += 1
-        # mic > music-threshold = something acoustic was loud enough to
-        # plausibly be music (ambient is ~600 RMS, well below). ref <
-        # silent-threshold = ref path silent in this window.
-        # `mic` is the raw mic-0 channel, measured at ~1.2-1.8x the
-        # cancelled beams.
+        # `mic` is the raw mic-0 channel, measured at ~1.2-1.8x the cancelled
+        # beams.
         if w.mic > _AEC_MIC_MUSIC_THRESHOLD and w.ref < _AEC_REF_SILENT_THRESHOLD:
             silent_ref_count += 1
 
-    # Failure mode 1 — ref path broken. Only fail when NO window has ref
-    # signal at all; otherwise the silent-ref windows are mic-only
-    # artifacts (room voice, ambient noise), a false-positive mode.
     if silent_ref_count >= 5 and healthy_ref_windows == 0:
-        # Second false-positive guard: if the music chain isn't
-        # currently active (no renderer writing the loopback), a
-        # silent ref is expected rather than suspicious. The mic-loud
-        # bursts are most likely room voice or ambient noise — though
-        # this gate only sees snd-aloop renderer lanes, so it cannot
-        # prove the speaker was silent. Either way ref-silent proves
-        # nothing about the reference chain here.
+        # No renderer writes the loopback, so a silent ref is expected.
         if music_chain_active is False:
             return CheckResult(
                 "AEC bridge output", "ok",
@@ -768,11 +699,8 @@ def _assess_aec_bridge_output(
             reason=remediation_reason,
         )
 
-    # An active bridge publishes an RMS window at RMS_LOG_INTERVAL_SEC
-    # cadence (jasper/cli/aec_bridge.py), so an empty span is missing
-    # evidence, not evidence of health: a restart loop or a wedged
-    # processing thread both look like this. Warn rather than assert an
-    # unverified ok.
+    # An active bridge publishes a window every RMS_LOG_INTERVAL_SEC, so an empty
+    # span is missing evidence: a restart loop or a wedged processing thread.
     if total_windows == 0:
         return CheckResult(
             "AEC bridge output", "warn",
@@ -783,10 +711,8 @@ def _assess_aec_bridge_output(
             reason=REASON_BRIDGE_OUTPUT_NO_WINDOWS,
         )
 
-    # silent_ref bursts with a healthy ref path are room/ambient noise,
-    # not a fault: loud room voice raises mic above the music threshold
-    # while the reference (correctly) carries no program audio. Surface
-    # the diagnosis so an operator can confirm the path is fine.
+    # Loud room voice raises mic above the music threshold while the reference
+    # correctly carries no program audio.
     if silent_ref_count >= 5 and healthy_ref_windows > 0:
         return CheckResult(
             "AEC bridge output", "ok",
@@ -797,8 +723,7 @@ def _assess_aec_bridge_output(
             reason=REASON_BRIDGE_OUTPUT_REF_PROVEN_HEALTHY,
         )
 
-    # The bridge runs no canceller, so the line carries no attenuation to
-    # evaluate; the ref-path branches above are the verdict-bearing part.
+    # The bridge runs no canceller, so there is no attenuation to evaluate.
     return CheckResult(
         "AEC bridge output", "ok",
         f"chip AEC: {total_windows} recent windows; ref carried signal "
@@ -811,18 +736,11 @@ def _loopback_playback_active() -> bool:
     """True if any renderer is currently writing the music-chain loopback.
 
     Reads `/proc/asound/Loopback/pcm0p/sub*/status`: an open subdevice prints
-    `state: …\\nowner_pid: …`, a closed one the single word `closed`. Only
-    input lanes 0..4 count as "music active" — substream 7 is jasper-fanin's
-    own summed output and may be open while every renderer is idle.
+    `state: …\\nowner_pid: …`, a closed one the single word `closed`. Input lanes
+    are 0..4.
 
-    Gates the AEC bridge FAIL: ref-silent windows only diagnose a broken
-    reference chain while music is actually routed through the loopback.
-
-    Blind spot — False means "no snd-aloop renderer lane is open", NOT
-    "nothing is playing": USB Audio Input is DIRECT-captured by jasper-fanin
-    from hw:UAC2Gadget. A caller needing true output silence must consult
-    that too.
-
+    Blind spot: USB Audio Input is captured by jasper-fanin straight from
+    hw:UAC2Gadget, so False does not mean "nothing is playing".
     """
     def first_line(text: str) -> str:
         return text.splitlines()[0].strip() if text else ""
@@ -834,21 +752,13 @@ def _loopback_playback_active() -> bool:
 
 @doctor_check(exclusive_group="audio-probe")
 def check_aec_bridge_output_health() -> CheckResult:
-    """Verify the bridge isn't silently producing garbage. The bare
-    `is-active` check passes whenever the process is running — but
-    the bridge can be running and STILL be in a degraded state: the
-    AEC reference path can deliver silence while `systemctl is-active`
-    says ok, leaving the wake detector consuming an un-cancelled mic
-    with music blasting through it.
+    """A running bridge can still deliver a silent AEC reference. This judges its
+    stats snapshot.
 
-    Both halves read one file, the bridge's stats snapshot. Its monotonic
-    stats are authoritative for outputd-UDP receiver progress: a freshness
-    failure returns before the RMS windows or the USB-blind loopback
-    heuristic can hide it. A freshness success proves only transport/queue
-    admission, so the published windows are still assessed; a malformed or
-    stale snapshot fails closed. No snapshot of the current schema is
-    missing evidence — warn. Both assessments are pure functions over the
-    snapshot."""
+    The outputd-UDP receiver's progress comes first: a freshness failure returns
+    before the RMS windows or the USB-blind loopback heuristic can hide it. A
+    freshness success proves only transport/queue admission, so the windows are
+    still assessed. No snapshot of the current schema is missing evidence: warn."""
     parked = parked_follower_result("AEC bridge output")
     if parked is not None:
         return parked
@@ -857,8 +767,6 @@ def check_aec_bridge_output_health() -> CheckResult:
         or ""
     )
     if is_active != "active":
-        # Already covered by check_aec_bridge_running; nothing of this
-        # check's own domain (RMS windows, reference stats) exists to assess.
         return CheckResult(
             "AEC bridge output", "skipped",
             "(bridge not running — see AEC bridge service check above)",
@@ -892,11 +800,11 @@ def check_aec_bridge_output_health() -> CheckResult:
         )[0]
     if startup_grace:
         return stats_result
-    # The reference assessor proved that reference_input source/endpoint
-    # match this outputd route; carry that identity into content remediation.
+    # The reference assessor proved that source and endpoint match this outputd
+    # route.
     trusted_reference_identity = ("outputd_udp", expected_endpoint)
 
-    # The reference assessor already failed a missing `rms.windows` block.
+    # A missing `rms.windows` block already failed above.
     windows = _rms_windows_from_stats(bridge_stats, now_monotonic) or []
     music_chain_active = _loopback_playback_active()
     content_result = _assess_aec_bridge_output(
@@ -916,7 +824,6 @@ def check_aec_bridge_output_health() -> CheckResult:
 
 
 def _read_bridge_stats_snapshot() -> dict | None:
-    """Read the bridge's one live stats snapshot source."""
     return read_bridge_stats()
 
 
@@ -932,7 +839,7 @@ def _valid_udp_endpoint(value: object) -> bool:
 
 
 def _read_outputd_status_for_aec_reference() -> OutputdStatus | None:
-    """The per-run cached outputd STATUS read (ADR-0233 rule 4) — fail-soft."""
+    """The per-run cached outputd STATUS read, fail-soft."""
     return evidence.outputd_status().payload
 
 
@@ -941,12 +848,8 @@ def _aec_reference_failure_remediation(
     outputd_status: OutputdStatus | None,
     trusted_reference_identity: tuple[str, str | None],
 ) -> tuple[str, str]:
-    """Return (advice text, reason) for the silent-reference FAIL row.
-
-    The reason names which hop the localization could prove broken — each
-    points at a different corrective action (restart outputd, reconcile both
-    ends, or restart the bridge to rebind its receiver).
-    """
+    """(advice text, reason) for the silent-reference FAIL row; the reason names the
+    hop the localization could prove broken."""
     source, bridge_endpoint = trusted_reference_identity
     references = (
         outputd_status.get("reference_outputs")
@@ -1015,20 +918,17 @@ def _aec_reference_failure_remediation(
 
 @doctor_check(exclusive_group="audio-probe", probe=True)
 def check_xvf_mixer_state() -> CheckResult:
-    """The XVF chip exposes each capture channel as a kernel ALSA
-    mixer slot. When the chip is flashed from 2-ch to 6-ch firmware
-    mid-bringup, ALSA assigns new slots for ch2-5 with defaults of
-    off / 0 dB, and `alsactl restore` persists that across reboot —
-    silently killing raw mics in spite of correct chip state. The
-    reconciler's `repair_mixer` heals it; this check flags drift if
-    anything sets them back."""
+    """The XVF chip exposes each capture channel as a kernel ALSA mixer slot. When it
+    is flashed from 2-ch to 6-ch firmware, ALSA gives ch2-5 new slots at off / 0 dB
+    and `alsactl restore` persists that across reboot, which silently kills the raw
+    mics. The reconciler's `repair_mixer` heals it."""
     from ...mics import xvf3800
     no_chip = _no_chip_result("XVF mixer state")
     if no_chip is not None:
         return no_chip
     card = xvf3800.alsa_card_name()
-    # Use cget (not get) — these controls aren't part of any aggregated
-    # "simple control" group, so `amixer get` misses them.
+    # cget: these controls are in no aggregated "simple control" group, so
+    # `amixer get` misses them.
     sw = run(["amixer", "-c", card, "cget",
                f"name={xvf3800.MIXER_CAPTURE_SWITCH}"])
     vol = run(["amixer", "-c", card, "cget",

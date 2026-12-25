@@ -91,13 +91,10 @@ def check_alsa_card(name: str, kind: str, label: str) -> CheckResult:
 _HW_SHORTHAND_RE = re.compile(r"^(?:plug)?hw:(\d+),(\d+)$")
 
 def _extract_card_name(device_str: str) -> str | None:
-    """Best-effort card name from JASPER_MIC_DEVICE for the arecord -L lookup.
-
-    Accepts both legacy ALSA pcm strings (`plughw:CARD=Array`) and the
-    current PortAudio-substring format (`Array`, `UMIK-2`, etc.). Returns
-    None if the input is empty, an integer index, or the ``hw:N,M``
-    positional shorthand — those take a different lookup path
-    (`_check_arecord_l_card_device`) or skip the name-match entirely."""
+    """Best-effort card name from JASPER_MIC_DEVICE for the arecord -L lookup: an
+    ALSA pcm string (`plughw:CARD=Array`) or a PortAudio substring (`Array`,
+    `UMIK-2`). None for an empty input, an integer index, or the ``hw:N,M``
+    shorthand (`_check_arecord_l_card_device`)."""
     if not device_str or device_str.isdigit():
         return None
     if _HW_SHORTHAND_RE.match(device_str):
@@ -110,13 +107,8 @@ def _extract_card_name(device_str: str) -> str | None:
 _ARECORD_L_LINE_RE = re.compile(r"^card (\d+):.*\bdevice (\d+):")
 
 def _check_arecord_l_card_device(card: int, device: int) -> bool:
-    """True if ``arecord -l`` lists card N device M.
-
-    `arecord -L` prints PCM names like ``hw:CARD=Loopback,DEV=0`` —
-    those don't include positional indices. `arecord -l` (lowercase L)
-    prints the indexed form, with card and device on the same line:
-        ``card 6: Loopback [Loopback], device 1: Loopback PCM ...``
-    We parse that to validate the ``hw:N,M`` shorthand."""
+    """True if ``arecord -l`` lists card N device M. Only `-l` prints the positional
+    indices: ``card 6: Loopback [Loopback], device 1: Loopback PCM ...``."""
     bin_path = shutil.which("arecord")
     if bin_path is None:
         return False
@@ -130,14 +122,11 @@ def _check_arecord_l_card_device(card: int, device: int) -> bool:
 def _soften_for_push_to_talk(
     result: CheckResult, presence: MicPresence,
 ) -> CheckResult:
-    """Downgrade a *local* mic failure to an advisory when an accessory is paired.
+    """Downgrade a *local* mic failure to a warn when an accessory is paired.
 
-    A speaker with no local microphone but a paired mic-bearing remote has its
-    voice-input gate legitimately open (issue #2205), so a red failure is the
-    wrong register. The local finding stays visible and only the register
-    changes; a ``warn``/``ok`` result is returned untouched. Applied to
-    device-absent / cannot-open failures only — a mic that opens but records
-    silence is present-and-broken, and stays red."""
+    A paired mic-bearing remote opens the voice-input gate without a local
+    microphone (issue #2205). For device-absent / cannot-open failures only: a mic
+    that opens but records silence is present-and-broken, and stays red."""
     if result.status != "fail" or not presence.accessory_present:
         return result
     return CheckResult(
@@ -152,18 +141,13 @@ def _soften_for_push_to_talk(
 
 @doctor_check(label="microphone")
 def check_microphone() -> CheckResult:
-    """Single headline for microphone presence.
+    """Single headline for microphone presence, from the reconciler's record
+    (``jasper.voice.mic_presence``). Absent is ``warn``, never ``fail``: voice is
+    parked and auto-starts when a mic returns.
 
-    Reads the reconciler's one canonical record
-    (``jasper.voice.mic_presence.read_mic_presence``); the ``mic ALSA card`` / ``mic
-    capture`` checks defer to the same verdict rather than re-probing ALSA.
-    Absent is ``warn``, never ``fail``: voice is parked and auto-starts when a
-    mic returns.
-
-    ``ok`` claims only that the voice-input start gate is open — not that
-    jasper-voice is running, and not that a *local* mic exists (the record is
-    the OR of the local and accessory halves). ``mic ALSA card`` and ``mic
-    capture`` are the surfaces that can tell those apart (issue #2205)."""
+    ``ok`` claims only that the voice-input start gate is open, through a local mic
+    or an accessory; ``mic ALSA card`` and ``mic capture`` tell those apart (issue
+    #2205)."""
     mp = evidence.mic_presence()
     if mp.absent_confirmed:
         return CheckResult("microphone", "warn", mp.summary, reason=REASON_MIC_ABSENT)
@@ -172,19 +156,12 @@ def check_microphone() -> CheckResult:
 
 @doctor_check(label="mic ALSA card", needs_cfg=True, probe=True)
 def check_mic_card_matches_config(cfg: Config) -> CheckResult:
-    """Validate the card configured in JASPER_MIC_DEVICE is actually present.
-
-    Named cards (``Array``, ``CARD=UMIK-2``, ``plughw:CARD=Foo``) and the
-    positional shorthand (``hw:7,1``) take different lookup paths. install.sh
-    autodetects on the Pi, and with the AEC bridge enabled the mic moves to a
-    UDP-form device (`udp:9876`), which skips the card check."""
+    """The card configured in JASPER_MIC_DEVICE is present. With the AEC bridge
+    enabled the device is a UDP form (`udp:9876`), which has no card."""
     parked = parked_follower_result("mic ALSA card")
     if parked is not None:
         return parked
-    # No usable mic: the reconciler's single source of truth already classified
-    # this and parked voice, so defer to the `microphone` headline rather than
-    # re-probing `arecord -L` for a red FAILURE on an expected, auto-recovering
-    # state. See jasper/voice/mic_presence.py.
+    # The `microphone` row owns this expected, auto-recovering state.
     presence = evidence.mic_presence()
     if presence.absent_confirmed:
         return CheckResult(
@@ -193,8 +170,7 @@ def check_mic_card_matches_config(cfg: Config) -> CheckResult:
             "owns the verdict; voice stays parked until it is resolved",
             reason=REASON_MIC_ABSENT_DEFERRED,
         )
-    # UDP transport has no ALSA card to validate; `check_aec_bridge_running`
-    # (jasper/cli/doctor/aec.py) covers transport liveness.
+    # `check_aec_bridge_running` covers transport liveness.
     try:
         if parse_udp_device(cfg.mic_device or ""):
             return CheckResult(
@@ -233,13 +209,9 @@ def check_mic_card_matches_config(cfg: Config) -> CheckResult:
 
 @doctor_check(probe=True)
 def check_loopback() -> CheckResult:
-    """snd-aloop must be loaded — on both couplings, hence `fail`.
-
-    A `loopback`-coupled box runs its entire program path over this
-    card. A ring-coupled box still needs it for every lane the ring has
-    not taken; the pair allocation lives canonically in
-    `deploy/modprobe.d/snd-aloop.conf` (and is cross-referenced from
-    `deploy/alsa/asoundrc.jasper`).
+    """snd-aloop must be loaded: it carries the librespot, shairport-sync, BlueALSA and
+    correction lanes into jasper-fanin. The pair allocation is in
+    `deploy/modprobe.d/snd-aloop.conf`.
     """
     proc = run(["aplay", "-L"])
     if "CARD=Loopback" in proc.stdout:
@@ -253,27 +225,21 @@ def check_loopback() -> CheckResult:
 
 
 def _jasper_voice_active() -> bool:
-    """True if jasper-voice.service reports active."""
     return evidence.unit_active(JASPER_VOICE_SERVICE) is True
 
 @doctor_check(label="mic capture", needs_cfg=True, exclusive_group="audio-probe", probe=True)
 def check_mic_capture(cfg: Config) -> CheckResult:
     """Probe-open the mic device to confirm it produces non-silent audio.
 
-    When jasper-voice is running it holds the mic and snd-aloop's
-    exclusive-capture variants refuse a second opener; the daemon's continued
-    operation IS the evidence, so that case is skipped rather than failed. UDP
-    devices (the AEC bridge transport) are not PortAudio devices and skip the
-    same way.
+    A running jasper-voice holds the mic and a second opener may be refused; the
+    daemon's continued operation IS the evidence, so that case is skipped. UDP
+    devices (the AEC bridge transport) are not PortAudio devices.
     """
     parked = parked_follower_result("mic capture")
     if parked is not None:
         return parked
-    # Intentionally idle, not broken: the reconciler's single source of truth
-    # confirms no usable mic and parked jasper-voice, so defer to the
-    # `microphone` headline. A genuine open failure (no absent verdict but the
-    # device won't open — custom or busy mic) still falls through to the probe
-    # and its fail below. See jasper/voice/mic_presence.py.
+    # The `microphone` row owns this. A device that won't open with no absent verdict
+    # still falls through to the probe and its fail below.
     presence = evidence.mic_presence()
     if presence.absent_confirmed:
         return CheckResult(
@@ -282,8 +248,7 @@ def check_mic_capture(cfg: Config) -> CheckResult:
             "owns the verdict; voice stays parked until it is resolved",
             reason=REASON_MIC_ABSENT_DEFERRED,
         )
-    # UDP transport: no PortAudio probe possible. `check_aec_bridge_running`
-    # (jasper/cli/doctor/aec.py) already covers whether the transport is alive.
+    # `check_aec_bridge_running` covers transport liveness.
     try:
         if parse_udp_device(cfg.mic_device or ""):
             return CheckResult(
@@ -301,9 +266,8 @@ def check_mic_capture(cfg: Config) -> CheckResult:
     try:
         import numpy as np
         import sounddevice as sd
-        # Open at the device's configured native rate/channels — PortAudio
-        # rejects rates the device doesn't support (MicCapture downsamples to
-        # 16 kHz at runtime). A half-second read is enough here.
+        # The device's native rate/channels: PortAudio rejects rates the device
+        # doesn't support.
         rec = sd.rec(
             int(0.5 * cfg.mic_capture_rate),
             samplerate=cfg.mic_capture_rate,
@@ -312,9 +276,8 @@ def check_mic_capture(cfg: Config) -> CheckResult:
         )
         peak = int(np.abs(rec).max())
         if peak == 0:
-            # NOT softened: the device opened, so a local microphone IS present
-            # — it is muted or misrouted, which a paired accessory does not
-            # make expected.
+            # NOT softened: the device opened, so it is muted or misrouted, which a
+            # paired accessory does not make expected.
             return CheckResult(
                 "mic capture", "fail",
                 f"recorded silence from {cfg.mic_device} — wrong device or muted",
@@ -344,11 +307,8 @@ def check_mic_capture(cfg: Config) -> CheckResult:
 
 @doctor_check(label="tts output", needs_cfg=True)
 def check_tts_open(cfg: Config) -> CheckResult:
-    """Verify the TTS IPC socket is reachable.
-
-    Connects to `cfg.tts_outputd_socket` (fan-in solo, outputd when
-    bonded); does not send anything, since a probe write would race the
-    running jasper-voice writer."""
+    """The TTS IPC socket is reachable (fan-in solo, outputd when bonded). Sends
+    nothing: a probe write would race the running jasper-voice writer."""
     socket_path = cfg.tts_outputd_socket
     sock: socket.socket | None = None
     try:
@@ -378,7 +338,7 @@ def check_tts_open(cfg: Config) -> CheckResult:
 
 @doctor_check()
 def check_output_hardware_state() -> CheckResult:
-    """Surface reconciler-owned output hardware state."""
+    """The reconciler-owned output hardware state."""
 
     state = evidence.output_hardware_state()
     if state is None:
@@ -393,11 +353,9 @@ def check_output_hardware_state() -> CheckResult:
         for item in state.issues
         if item.get("severity") == "blocker"
     ]
-    # The reconciler-emitted final-edge format (JASPER_OUTPUTD_DAC_FORMAT in
-    # /var/lib/jasper/outputd.env, which env_load sources). Read, never
-    # re-derived from the registry: the emitted value is what outputd and the
-    # chip-AEC alignment identity actually see. Unset/blank is the S16_LE edge
-    # (an unrecognized DAC, or a box predating the emit).
+    # The format the reconciler emitted, never re-derived from the registry: it is
+    # what outputd and the chip-AEC alignment identity see. Unset/blank is the S16_LE
+    # edge (an unrecognized DAC).
     final_edge = os.environ.get("JASPER_OUTPUTD_DAC_FORMAT", "").strip() or "S16_LE"
     detail = (
         f"profile={state.profile_id} status={state.status} "
@@ -420,11 +378,9 @@ def check_output_hardware_state() -> CheckResult:
 
 @doctor_check()
 def check_output_hardware_reconcile_degraded() -> CheckResult:
-    """Surface a reconcile pass that skipped a probe it depends on.
-
-    The marker is a sentinel only (no content beyond existing) — set when a
-    pass could not read something it needed and cleared at the start of the
-    next pass (see ``deploy/bin/jasper-audio-hardware-reconcile``)."""
+    """A reconcile pass skipped a probe it depends on. The marker is an empty
+    sentinel, cleared at the start of the next pass (see
+    ``deploy/bin/jasper-audio-hardware-reconcile``)."""
 
     if not evidence.output_hardware_degraded():
         return CheckResult("Output hardware reconcile", "ok", "last pass completed cleanly")
@@ -439,10 +395,8 @@ def check_output_hardware_reconcile_degraded() -> CheckResult:
 
 @doctor_check()
 def check_output_hardware_stray_apple_dongle() -> CheckResult:
-    """A registered single DAC plus an unrelated Apple dongle classifies
-    ``ready`` with no issue (ADR-0235 D8, product call) — the dongle only
-    shows up as ``apple_dac_count`` on the published state, so surface it
-    here instead of reopening that classifier decision."""
+    """A registered single DAC plus an unrelated Apple dongle classifies ``ready``
+    with no issue (ADR-0235 D8), so the dongle shows only as ``apple_dac_count``."""
 
     state = evidence.output_hardware_state()
     if state is None:
@@ -472,7 +426,8 @@ def check_output_hardware_stray_apple_dongle() -> CheckResult:
 
 @doctor_check()
 def check_active_speaker_output_hardware_match() -> CheckResult:
-    """Keep saved active-speaker topology mismatch out of basic playback health."""
+    """The attached output hardware matches the saved speaker topology. A mismatch
+    blocks active-speaker actions, so it fails there and only warns elsewhere."""
 
     from jasper.active_speaker.output_contract import classify_output_contract
     from jasper.output.topology import OutputTopologyError  # lazy: doctor per-check import budget (ADR-0233)
@@ -538,9 +493,8 @@ def _output_hardware_state_or_none() -> OutputHardwareState | None:
 
 
 def _observed_output_dac_id(state: OutputHardwareState | None) -> str:
-    """The DAC the reconciler last SAW, or ``unknown`` — never an env or Apple
-    default. A record that the reconciler parked still names the hardware it
-    observed."""
+    """The DAC the reconciler last SAW, or ``unknown``. A record that the reconciler
+    parked still names the hardware it observed."""
     return (state.observed_profile_id if state is not None else None) or "unknown"
 
 
@@ -561,19 +515,15 @@ def _apple_dongle_cards_from_state(
 
 @doctor_check(needs=("check_output_hardware_state",))
 def check_dac_usb_sync_mode() -> CheckResult:
-    """Classify the speaker DAC's USB sync mode as an advisory clock-coherence
-    observation for chip-AEC.
-
-    No DAC gates chip-AEC (ADR-0450). This is an observation that helps
-    explain a chip-AEC verdict, never an enable/disable switch.
+    """The speaker DAC's USB sync mode, which helps explain a chip-AEC verdict and
+    never gates it (ADR-0450).
 
     Chip-AEC assumes the output and the mic reference share a clock domain: a
-    synchronous or adaptive (host-paced) USB playback endpoint keeps the DAC on
-    the host clock; an asynchronous one runs its own crystal and can drift. The
-    tag is read once by the output-hardware reconciler from
-    /proc/asound/card<N>/stream0 into ``child_devices[*].endpoint_sync``; this
-    only classifies it, against the selected output DAC's card. I2S/HAT DACs
-    have no USB endpoint and are clock slaves on the I2S bus.
+    synchronous or adaptive (host-paced) USB playback endpoint keeps the DAC on the
+    host clock; an asynchronous one runs its own crystal and can drift. The
+    output-hardware reconciler reads the tag from /proc/asound/card<N>/stream0 into
+    ``child_devices[*].endpoint_sync``. I2S/HAT DACs have no USB endpoint and are
+    clock slaves on the I2S bus.
     """
     if not xvf3800.is_present():
         return CheckResult(
@@ -592,8 +542,6 @@ def check_dac_usb_sync_mode() -> CheckResult:
             reason=REASON_OUTPUT_HARDWARE_STATE_UNAVAILABLE,
         )
 
-    # Sync tags across the DAC's playback child cards. I2S DACs report ""
-    # (no USB tag).
     syncs = [
         (child.card_id, (child.endpoint_sync or "").upper())
         for child in state.child_devices
@@ -606,8 +554,7 @@ def check_dac_usb_sync_mode() -> CheckResult:
             reason=REASON_DAC_SYNC_NO_PLAYBACK_CARDS,
         )
 
-    # I2S / HAT DAC: a known DAC profile with no USB endpoint sync tag — its
-    # clock coherence is governed by the I2S frame clock, not a USB tag.
+    # A known DAC with no USB sync tag is I2S / HAT: the I2S frame clock governs it.
     if all(tag == "" for _card, tag in syncs):
         if dac_id not in {"", "unknown"}:
             return CheckResult(
@@ -627,8 +574,6 @@ def check_dac_usb_sync_mode() -> CheckResult:
         f"{card}:{tag}" for card, tag in syncs if tag in {"SYNC", "ADAPTIVE"}
     ]
     if async_cards:
-        # Advisory only: an async endpoint is a weak clock-coherence signal.
-        # WARN so a maintainer notices the drift risk.
         return CheckResult(
             "DAC USB sync mode", "warn",
             "async USB playback endpoint — weak clock coherence for chip-AEC "
@@ -644,11 +589,9 @@ def check_dac_usb_sync_mode() -> CheckResult:
 
 @doctor_check(probe=True)
 def check_apple_dongle_audio() -> CheckResult:
-    """Apple's USB-C → 3.5mm adapter exposes its USB Audio class interface only
-    when something is plugged into the analog jack, so with no analog load
-    lsusb sees the chip while no audio card enumerates and the reconciler's
-    record names no DAC. The record is read for OBSERVED hardware, not for
-    whether the reconciler is driving it.
+    """Apple's USB-C → 3.5mm adapter exposes its USB Audio class interface only when
+    something is plugged into the analog jack, so with no analog load lsusb sees the
+    chip while no audio card enumerates and the reconciler's record names no DAC.
     """
     state = _output_hardware_state_or_none()
     dac_id = _observed_output_dac_id(state)
@@ -659,8 +602,6 @@ def check_apple_dongle_audio() -> CheckResult:
             reason=REASON_APPLE_DONGLE_NOT_APPLICABLE,
         )
 
-    # With nothing in its 3.5mm jack the dongle enumerates no audio card, so a
-    # record naming no DAC cannot see it; the USB bus can.
     profile = _dac_profile_for(APPLE_USB_C_DONGLE_ID)
     usb_ids = profile.usb_ids if profile is not None else ()
     p = run(["lsusb"])
@@ -671,8 +612,8 @@ def check_apple_dongle_audio() -> CheckResult:
     if dac_id == "unknown":
         recorded = _apple_dongle_cards_from_state(state)
         if recorded and state is not None:
-            # The cards enumerated, so the jack is loaded; the record names no
-            # DAC because it is blocked (e.g. two dongles attached).
+            # The cards enumerated, so the jack is loaded; the record names no DAC
+            # because it is blocked.
             blockers = [
                 str(item.get("code") or "unknown")
                 for item in state.issues
@@ -727,11 +668,8 @@ _CGET_ITEM_RE = re.compile(r"^\s*;\s*Item #(\d+) '(.*)'\s*$", re.M)
 
 
 def _mixer_pin_problem(card_id: str, control: MixerControl) -> str | None:
-    """None when this pin is held, else a short ``card:control=observed``.
-
-    A pin that cannot be read or parsed is reported as not held: an
-    unverifiable hardware gain stage is the condition this check exists for.
-    """
+    """None when this pin is held, else a short ``card:control=observed``. A pin that
+    cannot be read or parsed counts as not held."""
 
     if control.target_percent is not None:
         probe = run(["amixer", "-c", card_id, "sget", control.name])
@@ -740,8 +678,8 @@ def _mixer_pin_problem(card_id: str, control: MixerControl) -> str | None:
         percents = _AMIXER_PERCENT_RE.findall(probe.stdout)
         if not percents:
             return f"{card_id}:{control.name}=unparsed"
-        # Every channel amixer prints, not just the first: one leg of a stereo
-        # pair left low is the same lost loudness as both.
+        # Every channel amixer prints: one leg of a stereo pair left low is lost
+        # loudness too.
         off = [pct for pct in percents if int(pct) != control.target_percent]
         if off:
             return f"{card_id}:{control.name}={','.join(off)}%"
@@ -776,15 +714,13 @@ def _mixer_pin_problem(card_id: str, control: MixerControl) -> str | None:
     probe=True,
 )
 def check_dac_mixer_pins() -> CheckResult:
-    """Every mixer control the observed output DAC's profile declares must sit
-    at its declared pin. JTS owns gain in CamillaDSP (main_volume), so a
-    hardware stage anywhere else is either lost loudness — an Apple dongle's
-    Headphone left at 40% costs 36 dB with nothing else red — or, on a Studio
-    board whose driver writes no defaults of its own, unrequested gain of up
-    to +24 dB.
+    """Every mixer control the observed output DAC's profile declares must sit at its
+    declared pin. JTS owns gain in CamillaDSP (main_volume), so a hardware stage
+    anywhere else is either lost loudness (an Apple dongle's Headphone left at 40%
+    costs 36 dB with nothing else red) or, on a Studio board whose driver writes no
+    defaults of its own, unrequested gain of up to +24 dB.
 
-    `jasper-dac-init.service` applies these at boot and after every reconcile
-    pass; this check is what catches a pin that did not hold."""
+    `jasper-dac-init.service` applies these at boot and after every reconcile pass."""
     state = _output_hardware_state_or_none()
     dac_id = _observed_output_dac_id(state)
     pins = _mixer_pins_for_state(state)

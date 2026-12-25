@@ -34,8 +34,6 @@ from ._shared import (
     run,
 )
 
-# Machine-stable codes naming which branch of a voice check produced a
-# result (AGENTS.md: tests pin status + reason, never detail prose).
 REASON_PROVIDER_SELECTION_INVALID = "provider_key_selection_invalid"
 REASON_PROVIDER_SELECTION_UNREADABLE = "provider_key_selection_unreadable"
 REASON_PROVIDER_NOT_CONFIGURED = "provider_key_not_configured"
@@ -112,10 +110,9 @@ REASON_BUS_NOT_CONFIGURED = "bus_not_configured"
 REASON_BUS_KEY_MISSING = "bus_key_missing"
 REASON_BUS_CONFIGURED = "bus_configured"
 
-# check_provider_importable, check_tool_packs and check_pricing share
-# units.check_voice_unit_running's ADR-0217 gate (check_provider_key
-# and check_spend_cap need Config fields the streambox cfg lacks; see
-# _registry.STREAMBOX_OMITTED_DOCTOR_CHECKS).
+# The ADR-0217 gate that units.check_voice_unit_running also applies. The `needs_cfg`
+# checks of this module need Config fields the streambox cfg lacks, so
+# _registry.STREAMBOX_OMITTED_DOCTOR_CHECKS names them instead.
 def _voice_gated_skip(label: str) -> CheckResult | None:
     if evidence.streambox_awaiting_accessory():
         return CheckResult(
@@ -131,29 +128,21 @@ def _provider_api_key_attr(provider_id: str) -> str:
     return f"{provider_id.replace('-', '_')}_api_key"
 
 
-# WHICH provider is active has exactly one authority here: the wizard-owned
-# SSOT file via read_active_provider_state() — never Config/os.environ, where
-# a calling-shell export outranks the file (env_load.load_env_files uses
-# setdefault) and would name a different provider than jasper-voice runs. The
-# model is read from the same files for the same reason; Config stays the
-# authority for the API key GIVEN a provider.
+# WHICH provider is active, and its model, come from the wizard-owned files, never from
+# Config/os.environ: a calling-shell export outranks the file there
+# (env_load.load_env_files uses setdefault) and would name a different provider than
+# jasper-voice runs. Config stays the authority for the API key GIVEN a provider.
 #
-# The statuses where the file cannot name a provider. check_provider_key
-# adjudicates a bad or unreadable selection; its neighbours defer to it and
-# only report "can't tell".
+# The statuses where the file cannot name a provider. check_provider_key adjudicates a
+# bad or unreadable selection; its neighbours only report "can't tell".
 _PROVIDER_UNDETERMINED = frozenset({"unreadable", "invalid"})
 
 
 @doctor_check(label="provider key", needs_cfg=True)
 def check_provider_key(cfg: Config) -> CheckResult:
-    """Check that the active provider's API key is set and has the expected
-    prefix. Other providers' keys may be set (so the wizard can switch without
-    a re-paste) or not, and either is fine.
-
-    Also the module's adjudicator for the *selection* itself: an unreadable or
-    unsupported SSOT value is reported here, once.
-
-    Gated statically — see ``_registry.STREAMBOX_OMITTED_DOCTOR_CHECKS``."""
+    """The active provider's API key is set and has the expected prefix. Also the
+    module's adjudicator for the *selection* itself: an unreadable or unsupported value
+    is reported here, once."""
     state = read_active_provider_state()
     env_provider = cfg.voice_provider
     if state.status == "invalid":
@@ -168,8 +157,7 @@ def check_provider_key(cfg: Config) -> CheckResult:
             reason=REASON_PROVIDER_SELECTION_UNREADABLE,
         )
     if not state.configured:
-        # The file is the canonical home for this selection, so a provider
-        # that exists only in this process's environment is drift, not config.
+        # A provider that exists only in this process's environment is drift, not config.
         return CheckResult(
             "voice provider key", "warn",
             f"{state.detail}, but this process's environment names "
@@ -181,8 +169,8 @@ def check_provider_key(cfg: Config) -> CheckResult:
     provider = provider_by_id(state.provider)
     assert provider is not None  # read_active_provider_state validated it
     env_name = provider.key_env
-    # The key verdict is always about the SSOT provider; a disagreeing
-    # environment is itself a finding rather than a silent tiebreak.
+    # The key verdict is always about the SSOT provider; a disagreeing environment is
+    # itself a finding.
     drift = (
         ""
         if env_provider == state.provider
@@ -218,12 +206,10 @@ def check_provider_key(cfg: Config) -> CheckResult:
         env_name, "ok", "configured",
     )
 
-# Imports the module names handed to it on argv, in order, reporting the FIRST
-# failure. A child interpreter rather than in-process for two reasons: a fresh
-# process is what jasper-voice actually is, so a module that imports only
-# because the doctor already loaded something is not mistaken for a working
-# provider; and the adapters pull in heavy SDKs a child frees on exit instead
-# of carrying through the rest of the run on a 1 GB Pi.
+# Imports the module names on argv, in order, reporting the FIRST failure. A child
+# interpreter: a fresh process is what jasper-voice actually is, so a module that imports
+# only because the doctor already loaded something does not pass, and the child frees the
+# heavy SDKs on exit instead of carrying them through the run on a 1 GB Pi.
 _IMPORT_PROBE = (
     "import importlib, sys\n"
     "for name in sys.argv[1:]:\n"
@@ -234,46 +220,35 @@ _IMPORT_PROBE = (
     "        raise SystemExit(1)\n"
 )
 
-# `-P` (3.11+) stops the interpreter putting the caller's cwd on sys.path.
-# `python -c` sets sys.path[0] = '' by default, so a doctor run started from
-# the rsync checkout would resolve `jasper.voice.*` there instead of in the
-# /opt/jasper runtime and report green on a box whose daemon still loads a
-# broken adapter. The probe needs nothing from cwd.
+# `-P` stops the interpreter putting the caller's cwd on sys.path: a doctor run started
+# from the rsync checkout would otherwise resolve `jasper.voice.*` there and report green
+# on a box whose /opt/jasper runtime holds a broken adapter.
 _PROBE_INTERPRETER_FLAGS = ("-P",)
 
-# This row's hang guard, in seconds. Measured on a Pi Zero 2 W: the gemini
-# adapter imports in 6-7 s alone and takes over 10 s while the rest of the
-# doctor runs.
+# Seconds. Measured on a Pi Zero 2 W: the gemini adapter imports in 6-7 s alone and takes
+# over 10 s while the rest of the doctor runs.
 _IMPORT_PROBE_ROW_GUARD_SEC = 30.0
-# The probe must finish inside the row guard: a row cancelled first releases
-# the memory-sample lock with subprocess.run's child still resident (see
-# check_provider_importable's exclusive_group below) and makes this check's
+# The probe must finish inside the row guard: a row cancelled first releases the
+# memory-sample lock with subprocess.run's child still resident, and makes this check's
 # own could-not-verify warn unreachable.
 _IMPORT_PROBE_MARGIN_SEC = 5.0
 
 
-# Shares the "memory-sample" exclusive lane with check_memory_headroom: the
-# import child is the largest allocation jasper-doctor makes (the gemini
-# adapter peaks near 83 MB RSS, dropping MemAvailable by ~70 MB for ~1.5 s),
-# and check_memory_headroom warns below 100 MB available on a 1 GB Pi, so an
-# unserialized probe could trip that threshold itself.
+# Shares the "memory-sample" lane with check_memory_headroom, which warns below 100 MB
+# available on a 1 GB Pi: the gemini adapter peaks near 83 MB RSS and drops MemAvailable
+# by ~70 MB for ~1.5 s, enough to trip that threshold.
 @doctor_check(
     exclusive_group="memory-sample", timeout_s=_IMPORT_PROBE_ROW_GUARD_SEC,
     probe=True,
 )
 def check_provider_importable() -> CheckResult:
-    """Check that the *configured* voice provider's adapter and its
-    lazily-imported SDK can actually be imported in this venv.
+    """A fresh interpreter can import each module in the *configured* provider's
+    ``runtime_imports``: its adapter and the SDK the adapter imports lazily.
 
-    ``select_voice`` (the ``/assistant/voice/`` wizard, ``jasper-settings``) does
-    not verify that the selected provider's code loads, so a venv missing one package
-    otherwise surfaces only as a jasper-voice that will not start.
-
-    Precisely: a fresh interpreter can import each module in the provider's
-    ``runtime_imports``, covering both ways the daemon dies on a missing
-    package — ``_make_connection``'s adapter import and the adapter's own
-    deferred SDK import. It does NOT prove jasper-voice starts (keys, mic,
-    ALSA, network are separate) and opens no session.
+    ``select_voice`` (the ``/assistant/voice/`` wizard, ``jasper-settings``) does not
+    verify that, so a venv missing one package otherwise surfaces only as a jasper-voice
+    that will not start. It does NOT prove jasper-voice starts (keys, mic, ALSA, network
+    are separate) and opens no session.
     """
     if (skip := _voice_gated_skip("voice provider imports")) is not None:
         return skip
@@ -318,7 +293,6 @@ def check_provider_importable() -> CheckResult:
         )
     reported = (proc.stdout or "").strip().splitlines()
     if reported:
-        # The probe's own one-line report: "<module>\t<ExcType>: <message>".
         failure = reported[0].replace("\t", ": ")
     else:
         # The child died before it could report (import-time crash, signal).
@@ -346,16 +320,14 @@ def _voice_provider_ids_manifest_path() -> Path:
 
 @doctor_check()
 def check_voice_provider_ids_manifest() -> CheckResult:
-    """Verify the shell-readable provider-id projection is in sync.
+    """The shell-readable provider-id projection is in sync.
 
-    Missing or stale parks jasper-voice — `jasper-aec-reconcile` accepts the
-    active provider only as an exact line here — so both `fail` (ADR-0165;
-    non-negotiable 6). Non-canonical order still matches its `grep -Fxq`.
+    `jasper-aec-reconcile` restarts jasper-voice only when the active provider is an
+    exact line here, so missing and stale both `fail` (ADR-0165; non-negotiable 6). Line
+    order does not matter to that reader.
 
-    On a streambox `jasper-aec-reconcile` is not the input-gate owner
-    (ADR-0217) and `install_streambox_jasper` never renders this file
-    (`deploy/lib/install/python-runtime.sh`), so its absence there is a
-    profile fact, not a fault."""
+    `install_streambox_jasper` never renders this file
+    (`deploy/lib/install/python-runtime.sh`), so its absence there is not a fault."""
     if evidence.install_profile_is_streambox():
         return CheckResult(
             "voice provider ids", "skipped",
@@ -408,8 +380,8 @@ def _voice_tool_packs_runtime() -> list[dict] | None:
 
 
 def _wake_events_disk_bytes(root: Path) -> int:
-    """Bytes of the files directly under ``root`` (the ring is flat), over at
-    most ``_WAKE_EVENTS_WALK_MAX_ENTRIES`` entries; 0 when absent."""
+    """Bytes of the files directly under ``root`` (the ring is flat), over at most
+    ``_WAKE_EVENTS_WALK_MAX_ENTRIES`` entries; 0 when absent."""
     total = 0
     try:
         with os.scandir(root) as entries:
@@ -473,16 +445,9 @@ def check_wake_event_storage() -> CheckResult:
 def _assess_tool_packs(
     expected: list[str], runtime: "list[dict] | None",
 ) -> CheckResult:
-    """Compare the static tool-pack registry against what jasper-voice
-    actually registered at startup. Pure — the runtime list is passed in.
-
-    - runtime None (control unreachable / older daemon): registration was
-      not observed at all, so skipped, naming the registry.
-    - any pack status=="failed": fail — that tool family silently
-      vanished from voice.
-    - a registry pack absent from the runtime report: warn (the daemon
-      likely predates it; redeploy).
-    - otherwise: ok with the active/gated/failed breakdown."""
+    """The static tool-pack registry against what jasper-voice registered at startup. A
+    failed pack means that tool family silently vanished from voice; a registry pack
+    absent from the runtime report is a warn (the daemon likely predates it)."""
     label = "Tool packs"
     if runtime is None:
         return CheckResult(
@@ -531,16 +496,11 @@ def _assess_tool_packs(
 
 @doctor_check()
 def check_tool_packs() -> CheckResult:
-    """Reports tool-pack registration health — registered vs. expected,
-    flagging any pack that failed to build.
+    """Every tool pack registered.
 
-    Tool registration is fault-isolated per pack: a pack whose build raises
-    contributes no tools but the daemon starts fine, which is otherwise
-    observable only in the journal (event=tool_pack.build_failed).
-
-    Cross-checks the static registry (jasper.tools.packs.TOOL_PACKS) against
-    what jasper-voice actually registered (/state.voice.tool_packs).
-    Fail-soft: with jasper-control unreachable, reports the registry alone."""
+    Registration is fault-isolated per pack: a pack whose build raises contributes no
+    tools but the daemon starts fine, which is otherwise observable only in the journal
+    (event=tool_pack.build_failed)."""
     if (skip := _voice_gated_skip("Tool packs")) is not None:
         return skip
     from ...tools.packs import TOOL_PACKS
@@ -550,7 +510,6 @@ def check_tool_packs() -> CheckResult:
 
 @doctor_check(label="daily spend cap", needs_cfg=True)
 def check_spend_cap(cfg: Config) -> CheckResult:
-    """Gated statically — see ``_registry.STREAMBOX_OMITTED_DOCTOR_CHECKS``."""
     try:
         from jasper.voice.usage import SpendCap, UsageStore
         if cfg.daily_spend_cap_usd <= 0:
@@ -595,10 +554,8 @@ def check_spend_cap(cfg: Config) -> CheckResult:
 
 @doctor_check(label="voice model pricing")
 def check_pricing() -> CheckResult:
-    """Spend estimates (and thus the cap) depend on the bundled rate data
-    loading and the active model having a rate. Surface both, since a
-    missing/corrupt model_pricing.json or an unpriced active model silently
-    drops cost to $0 (the cap then can't bound anything)."""
+    """A missing/corrupt model_pricing.json or an unpriced active model silently drops
+    cost to $0, and the spend cap then can't bound anything."""
     if (skip := _voice_gated_skip("voice model pricing")) is not None:
         return skip
     try:
@@ -615,10 +572,8 @@ def check_pricing() -> CheckResult:
                 "so cost reads $0 and the spend cap can't bound it. Re-deploy.",
                 reason=REASON_PRICING_DATA_UNAVAILABLE,
             )
-        # Active provider AND model from the merged env files — never from
-        # Config/os.environ, where a shell-exported JASPER_<PROVIDER>_MODEL
-        # outranks both jasper.env and the wizard file (load_env_files uses
-        # setdefault) and would name a model jasper-voice does not run.
+        # Provider and model from the env files, for the reason at
+        # `_PROVIDER_UNDETERMINED`.
         state = read_active_provider_state()
         model = (
             read_active_model_from_env_files(state.provider)
@@ -703,15 +658,9 @@ def check_bus(cfg: Config) -> CheckResult:
 
 @doctor_check(label="Google OAuth", needs_cfg=True, probe=True)
 def check_google_tokens(cfg: Config) -> CheckResult:
-    """Verify Google OAuth state is healthy.
-
-    Three states matter:
-      - CLIENT_ID/SECRET not set → skipped
-      - CLIENT_ID/SECRET set but no accounts linked → warn (wizard
-        needs visiting; Calendar/Gmail tools are silently unregistered)
-      - At least one account fails to refresh → warn (likely revoked
-        or password-changed; user needs to re-link)
-    """
+    """Google OAuth is healthy. With a client but no linked account the Calendar/Gmail
+    tools are silently unregistered; an account that fails to refresh is likely revoked
+    or password-changed, and the user needs to re-link."""
     label = "Google OAuth"
     if not cfg.google_enabled:
         return CheckResult(
@@ -756,7 +705,7 @@ def check_google_tokens(cfg: Config) -> CheckResult:
 
 @doctor_check(label="Google Routes", needs_cfg=True)
 def check_google_routes(cfg: Config) -> CheckResult:
-    """Verify Google Routes configuration without making a billable API call."""
+    """The Google Routes configuration, without making a billable API call."""
     from jasper.tools import google_routes
 
     label = "Google Routes"
@@ -804,14 +753,8 @@ def check_google_routes(cfg: Config) -> CheckResult:
 
 @doctor_check(label="Home Assistant", needs_cfg=True, probe=True)
 def check_home_assistant(cfg: Config) -> CheckResult:
-    """Verify Home Assistant connectivity for the home_assistant voice tool.
-
-    Three states matter:
-      - URL or token not set → skipped; the tool is gated on both.
-      - Both set, but GET /api/ fails (network, auth, 5xx) → warn with a hint
-        pointing at the setup wizard. An integration is not the speaker.
-      - Both set, GET /api/ succeeds → ok with the instance name + version.
-    """
+    """Home Assistant answers GET /api/ for the home_assistant voice tool. A failure is
+    only a warn: an integration is not the speaker."""
     from jasper.tools.home_assistant_client import probe_status
 
     label = "Home Assistant"
@@ -850,24 +793,12 @@ def check_home_assistant(cfg: Config) -> CheckResult:
 
 @doctor_check(label="Citi Bike", needs_cfg=True, probe=True)
 def check_citibike(cfg: Config) -> CheckResult:
-    """Verify Citi Bike GBFS reachability + saved-station resolution.
-
-    Four states:
-      - No saved stations → skipped; the tool is not registered.
-      - Saved stations, GBFS unreachable → warn. Tool will degrade to
-        cached / error responses at runtime.
-      - Saved stations, GBFS responsive, all saved IDs present in
-        the current station_information.json → ok with the count
-        (and an "(e-bike-only mode)" suffix when the global flag is
-        set).
-      - Saved stations, GBFS responsive, one or more saved IDs
-        missing → ok with the affected labels. Lyft periodically
-        retires stations; the user has to re-pick at /assistant/transit/.
-    """
+    """Citi Bike GBFS is reachable and every saved station still resolves. Lyft
+    periodically retires stations; a retired one stays `ok` with its label, and the user
+    has to re-pick at /assistant/transit/."""
     label = "Citi Bike"
     setup_url = f"http://{cfg.hostname}/assistant/transit/"
-    # Transit config does not ride typed Config fields: read the wizard's
-    # SSOT env directly, with the same parser the provider uses.
+    # Transit config does not ride typed Config fields.
     from ...transit.citibike import parse_saved_stations
     saved = list(parse_saved_stations(os.environ.get("JASPER_CITIBIKE_STATIONS", "")))
     if not saved:

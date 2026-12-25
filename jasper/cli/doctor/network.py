@@ -108,14 +108,11 @@ REASON_USBNET_PROBE_NO_ANSWER = "usbnet_probe_no_answer"
 REASON_USBNET_PROBE_HTTP_ERROR = "usbnet_probe_http_error"
 
 def _parse_iw_regdom(stdout: str) -> tuple[str | None, dict[str, str]]:
-    """Return the global country plus per-phy countries from `iw reg get`.
+    """The global country plus the per-phy countries from `iw reg get`.
 
-    `iw reg get` prints a global section followed by zero or more phy
-    sections. On Pi 5 brcmfmac, the phy section may report `country 99`
-    even when the global regulatory domain is correctly set; Linux uses
-    that alpha2 for driver-built regulatory domains whose specific ISO
-    country cannot be determined. The global country is the actionable
-    WLAN-country configuration for this doctor check.
+    On Pi 5 brcmfmac the phy section may report `country 99` even when the global
+    regulatory domain is set: Linux uses that alpha2 for driver-built domains whose
+    ISO country cannot be determined.
     """
     global_country: str | None = None
     phy_countries: dict[str, str] = {}
@@ -158,9 +155,7 @@ def _format_phy_regdom_detail(phy_countries: dict[str, str]) -> str:
     return "; ".join(parts)
 
 def _cached_nmcli_active(nmcli: str) -> subprocess.CompletedProcess:
-    """``nmcli connection show --active``, memoized: check_wifi_guardian,
-    check_wifi_link_local_ipv6 and _usbnet_nm_profile each want the
-    active-connection table, so one process serves all three per run."""
+    """``nmcli connection show --active``, read once per run."""
     return evidence.get(
         "nmcli_active",
         lambda: run(
@@ -172,7 +167,7 @@ def _cached_nmcli_active(nmcli: str) -> subprocess.CompletedProcess:
 
 
 def _active_wifi_connection(nmcli: str) -> tuple[str | None, str | None]:
-    """Return the active Wi-Fi NetworkManager profile name and device."""
+    """The active Wi-Fi NetworkManager profile name and device."""
     proc = _cached_nmcli_active(nmcli)
     if proc.returncode != 0:
         return None, None
@@ -180,19 +175,12 @@ def _active_wifi_connection(nmcli: str) -> tuple[str | None, str | None]:
 
 @doctor_check(probe=True)
 def check_wifi_regdom() -> CheckResult:
-    """Verify the configured global WLAN regulatory country is known.
-
-    Raspberry Pi OS records the intended WiFi country in cfg80211's
-    global regulatory domain (normally via Pi Imager or
-    `raspi-config nonint do_wifi_country`). That value controls legal
+    """The configured global WLAN regulatory country is known. It controls legal
     channels, transmit power, and 5 GHz availability.
 
-    Do not treat Pi 5 brcmfmac's per-phy `country 99: DFS-UNSET` as a
-    product failure by itself. It is common for the Broadcom driver to
-    expose a custom/unlabeled per-radio domain while the global country
-    is valid. Actual scan suppression is detected by `/wifi/scan` from
-    scan failures and kernel `Scanning suppressed: status (4)` logs,
-    then repaired via `wifi_scan_repair`."""
+    Pi 5 brcmfmac's per-phy `country 99: DFS-UNSET` alone is no fault. `/wifi/scan`
+    detects actual scan suppression (scan failures and kernel `Scanning suppressed:
+    status (4)` lines) and repairs it via `wifi_scan_repair`."""
     proc = run(["iw", "reg", "get"], timeout=5)
     if proc.returncode != 0:
         return CheckResult(
@@ -225,41 +213,23 @@ def check_wifi_regdom() -> CheckResult:
 
 @doctor_check(probe=True)
 def check_wifi_guardian() -> CheckResult:
-    """Verify the WiFi profile guardian stash matches the active
-    NetworkManager profile.
+    """The WiFi guardian's stash matches the active NetworkManager profile.
 
-    The guardian (deploy/bin/jasper-wifi-guardian, run at boot via
-    jasper-wifi-guardian.service) recreates a lost
-    /etc/NetworkManager/system-connections/*.nmconnection from the
-    wizard-owned stash at /var/lib/jasper-secrets/wifi_guardian.env. If the
-    stash is missing or stale, the recovery contract is broken — even
-    though WiFi is currently working. This check surfaces that drift.
-
-    States:
-      ok    — stash exists, SSID matches what NM is currently on
-      warn  — stash absent while WiFi is up (open the /wifi/ wizard and
-              save once to seed); OR stash present but SSID drifted from
-              the active profile (operator likely connected via SSH); OR
-              stash present and no WiFi is up (last guardian run failed
-              to recreate, or NM also failed)
-      (the check is informational — guardian status is never fail-
-       blocking. The Pi is currently online or not regardless of the
-       stash state; the stash exists to help the *next* boot.)
-
-    Skipped silently when nmcli is missing — the guardian is no-op on
-    those machines anyway (no NM, nothing to recover)."""
+    At boot the guardian (deploy/bin/jasper-wifi-guardian) recreates a lost
+    /etc/NetworkManager/system-connections/*.nmconnection from
+    /var/lib/jasper-secrets/wifi_guardian.env. With a missing or stale stash that
+    recovery fails or brings up the wrong network, even though WiFi works today.
+    Never ``fail``: the stash only helps the *next* boot."""
     label = "WiFi profile guardian"
     nmcli = shutil.which("nmcli")
     if nmcli is None:
-        # No NetworkManager → guardian isn't applicable. Don't warn;
-        # this is the headless-Ethernet-only Pi case.
+        # No NetworkManager: the guardian has nothing to recover.
         return CheckResult(
             label, "skipped", "no nmcli on PATH",
             reason=REASON_GUARDIAN_SKIPPED_NO_NMCLI,
         )
 
-    # Read the stash via the same module the wizard + tests use. We
-    # never log the PSK from doctor; the SSID + key_mgmt are fine.
+    # Never log the PSK; the SSID and key_mgmt are fine.
     from ...net.wifi_guardian_persistence import (
         DEFAULT_PATH as _STASH_DEFAULT,
         read_stash,
@@ -267,11 +237,8 @@ def check_wifi_guardian() -> CheckResult:
     stash_path = os.environ.get("JASPER_WIFI_STASH_FILE", _STASH_DEFAULT)
     stash = read_stash(stash_path)
 
-    # Resolve the active Wi-Fi profile name colon-safely via the shared
-    # helper (TYPE-first field order + `\:` unescape). A previous inline
-    # NAME-first probe here silently missed profiles whose name contained a
-    # literal colon (real SSIDs like "Home:5G"), making the guardian check
-    # falsely report "no active WiFi" / stash drift for a valid profile.
+    # The shared helper is colon-safe (TYPE-first field order + `\:` unescape), so a
+    # profile named like "Home:5G" is found.
     active_name, _device = _active_wifi_connection(nmcli)
 
     active_ssid: str | None = None
@@ -292,8 +259,7 @@ def check_wifi_guardian() -> CheckResult:
             active_ssid = active_name  # fallback
 
     if stash is None and active_ssid is None:
-        # Both absent: fresh install on Ethernet, or WiFi off / never
-        # configured. Nothing to recover from; nothing to warn about.
+        # Fresh install on Ethernet, or WiFi off / never configured.
         return CheckResult(
             label, "skipped", "no stash and no active WiFi (Ethernet-only?)",
             reason=REASON_GUARDIAN_NOT_APPLICABLE,
@@ -320,10 +286,8 @@ def check_wifi_guardian() -> CheckResult:
             reason=REASON_GUARDIAN_NO_ACTIVE_WIFI,
         )
 
-    # Both present: compare. Stash SSID drift from active SSID means the
-    # operator likely switched networks via SSH (`nmcli dev wifi connect`)
-    # and didn't re-save in the wizard. WiFi works today; recovery is
-    # pointed at a network that may not be in range when needed.
+    # The operator likely switched networks via SSH (`nmcli dev wifi connect`) and
+    # did not re-save in the wizard.
     assert stash is not None and active_ssid is not None
     if stash.ssid == active_ssid:
         return CheckResult(
@@ -343,11 +307,9 @@ def check_wifi_guardian() -> CheckResult:
 def check_wifi_link_local_ipv6() -> CheckResult:
     """Active Wi-Fi profiles must keep link-local IPv6 enabled for mDNS.
 
-    Apple clients commonly resolve `.local` with IPv6 mDNS before falling
-    back to IPv4. A NetworkManager profile with `ipv6.method=ignore` can
-    make `jts.local` navigations wait several seconds even though IPv4 and
-    Avahi are otherwise healthy. JTS only needs link-local IPv6 here, not
-    routed IPv6.
+    Apple clients commonly resolve `.local` with IPv6 mDNS before falling back to
+    IPv4, so a profile with `ipv6.method=ignore` can make `jts.local` navigations
+    wait several seconds. Routed IPv6 is not needed.
     """
     label = "WiFi link-local IPv6"
     nmcli = shutil.which("nmcli")
@@ -406,26 +368,19 @@ def check_wifi_link_local_ipv6() -> CheckResult:
 
 @doctor_check()
 def check_avahi_daemon() -> CheckResult:
-    """avahi-daemon is the mDNS *publisher* — without it the speaker
-    is invisible to `<hostname>.local` resolution from other devices,
-    control clients can't discover `_jasper-control._tcp`, and any
-    user-facing mention of "visit http://jts.local/" silently fails.
+    """avahi-daemon is the mDNS *publisher*: without it `<hostname>.local` does not
+    resolve on other devices and clients can't discover `_jasper-control._tcp`.
 
-    Pi OS Lite Trixie ships `libnss-mdns` (resolution-side) but does
-    NOT pre-install or enable avahi-daemon. A missing package requires
-    another install.sh run.
-
-    Fires BEFORE check_avahi_jasper_control so the operator sees the
-    package/daemon failure first, not the indirect "service not
-    advertised" message.
+    Pi OS Lite Trixie ships `libnss-mdns` (resolution-side) but does NOT pre-install
+    or enable avahi-daemon.
     """
     label = "avahi-daemon"
     unit_state = evidence.unit_state("avahi-daemon.service")
     state = (unit_state or {}).get("active_state") or "unknown"
     if state == "active":
         return CheckResult(label, "ok", "running (mDNS publishing enabled)")
-    # is-active prints "inactive" for both unit-not-found and stopped;
-    # LoadState from the same batched read distinguishes them.
+    # is-active says "inactive" for both unit-not-found and stopped; LoadState
+    # distinguishes them.
     if (unit_state or {}).get("load_state") == "not-found":
         return CheckResult(
             label, "fail",
@@ -444,9 +399,8 @@ def check_avahi_daemon() -> CheckResult:
 
 @doctor_check(probe=True)
 def check_avahi_jasper_control() -> CheckResult:
-    """Verify avahi is advertising `_jasper-control._tcp` so supported
-    clients can find us via mDNS-SD. avahi-browse with -t (terminate after a
-    few seconds) keeps this check fast even if no service is found."""
+    """avahi advertises `_jasper-control._tcp`, so clients can find this speaker via
+    mDNS-SD."""
     label = "avahi: _jasper-control._tcp"
     bin_path = shutil.which("avahi-browse")
     if bin_path is None:
@@ -504,21 +458,18 @@ def check_identity_coherence() -> CheckResult:
     effective mDNS name, and the configured JASPER_HOSTNAME.
 
     jasper-identity-reconcile (boot + 5-min timer) snapshots them into
-    /var/lib/jasper/identity.env; this check reads that snapshot. A
-    `collision` means Avahi suffix-renamed us (another LAN device owns
-    our hostname) — the management allowlist self-heals from the same
-    file so the UI stays reachable at the renamed address, but the
-    household should pick a unique name. A `drift` means
-    JASPER_HOSTNAME no longer matches what the LAN resolves (stale env
-    after a manual hostnamectl rename). A stopped reconciler timer shows
-    as snapshot staleness."""
+    /var/lib/jasper/identity.env. A `collision` means Avahi suffix-renamed this
+    speaker because another LAN device owns the hostname; the management allowlist
+    reads the same file, so the UI stays reachable at the renamed address. A `drift`
+    means JASPER_HOSTNAME no longer matches what the LAN resolves (stale env after a
+    manual hostnamectl rename). A stopped timer shows as snapshot staleness."""
     from ...identity import identity_state
 
     label = "identity coherence"
     snap = identity_state.snapshot()
     if snap["status"] == "absent":
-        # Fresh checkout / pre-first-run. On a Pi the installer starts
-        # the reconciler, so absent there means the unit never ran.
+        # On a Pi the installer starts the reconciler, so absent there means the
+        # unit never ran.
         if not os.path.exists("/usr/local/sbin/jasper-identity-reconcile"):
             return CheckResult(
                 label, "skipped", "reconciler not installed",
@@ -543,9 +494,8 @@ def check_identity_coherence() -> CheckResult:
         f"configured={snap['configured_hostname']}"
     )
     if snap["status"] == "collision":
-        # A fresh snapshot is a live assertion: fail. A stale one (the
-        # reconciler timer may be dead) can't be asserted live — warn,
-        # same reason, stale_note already folded into the detail below.
+        # A stale snapshot (the reconciler timer may be dead) can't be asserted
+        # live, so it only warns.
         return CheckResult(
             label, "warn" if stale_note else "fail",
             f"Avahi renamed this speaker: {names}. Another device on the "
@@ -570,14 +520,9 @@ def check_identity_coherence() -> CheckResult:
     return CheckResult(label, "ok", names)
 
 
-# ----------------------------------------------------------------------
-# USB management network — the NCM link on
-# usb0 when the resolved hardware role supports a gadget. jasper/cli/doctor/usbsink.py owns whether the composite
-# gadget's *functions* match intent (ncm.usb0 / uac2.usb0 presence); the
-# checks below own the *network* side of that same intent — the usb0
-# interface, its NetworkManager profile, the device-activated dnsmasq
-# unit, and a loopback probe of the management UI over the fallback IP.
-# ----------------------------------------------------------------------
+# USB management network: the NCM link on usb0 when the resolved hardware role supports
+# a gadget. doctor/usbsink.py owns whether the gadget's *functions* match intent; the
+# checks below own the *network* side.
 
 USBNET_IFACE = "usb0"
 USBNET_NM_PROFILE = "jts-usb"
@@ -590,17 +535,12 @@ def _usbnet_iface_present() -> bool:
 
 
 def _udc_present() -> bool:
-    """True iff a USB Device Controller exists under ``/sys/class/udc``.
+    """True iff a USB Device Controller exists under ``/sys/class/udc`` (the env
+    override is the gadget scripts' own).
 
-    Mirrors ``jasper-usbgadget-up``/``-wanted``'s UDC probe (env-overridable
-    ``JASPER_UDC_CLASS_DIR`` for the same reason the gadget scripts allow it).
-    A missing UDC is the fresh-install-pre-reboot case: the dtoverlay is set
-    but the OTG controller isn't in peripheral mode yet, so the gadget cannot
-    bind and ``usb0`` legitimately does not exist. Once a UDC is present and
-    the network is wanted, the gadget composes ``ncm.usb0`` and binds, and
-    ``u_ether`` registers the ``usb0`` netdev at bind time — regardless of
-    whether a host cable is attached (carrier reflects the cable, existence
-    reflects the bind)."""
+    No UDC is the fresh-install-pre-reboot case: the dtoverlay is set but the OTG
+    controller isn't in peripheral mode yet, so the gadget cannot bind and ``usb0``
+    legitimately does not exist."""
     udc_dir = Path(os.environ.get("JASPER_UDC_CLASS_DIR", DEFAULT_UDC_CLASS_DIR))
     try:
         return udc_dir.is_dir() and any(udc_dir.iterdir())
@@ -667,18 +607,10 @@ def _usbnet_address_plan() -> CheckResult:
 def _usbnet_interface() -> CheckResult:
     """The usb0 NCM interface must use its plan-derived management /30.
 
-    ``jasper-usbgadget-up`` composes ``ncm.usb0`` whenever
-    ``JASPER_USB_NETWORK`` is not the literal ``disabled``
-    (jasper.cli.doctor.usbsink.check_usbgadget_composition already
-    verifies the ConfigFS function itself). This check verifies the
-    *network* consequence: ``u_ether`` registers the ``usb0`` netdev at
-    gadget-BIND time (not host-attach time), so on a bound gadget ``usb0``
-    exists regardless of whether a laptop is plugged in, and NetworkManager's
-    ``jts-usb`` profile (see _usbnet_nm_profile) should have put the
-    plan-derived /30 on it. A missing ``usb0`` while the network is wanted AND a
-    UDC exists therefore means the compose/bind FAILED — a real problem, not
-    "nothing plugged in". No carrier on an existing ``usb0`` is the normal
-    nothing-plugged-in state and reports ok."""
+    ``u_ether`` registers the ``usb0`` netdev when the gadget BINDS, not when a host
+    attaches. So a missing ``usb0`` while the network is wanted AND a UDC exists
+    means the compose/bind FAILED, and no carrier on an existing ``usb0`` is the
+    normal nothing-plugged-in state."""
     label = "USB management network (usb0)"
     if not network_wanted():
         if _usbnet_iface_present():
@@ -727,20 +659,14 @@ def _usbnet_interface() -> CheckResult:
         )
     if not _usbnet_iface_present():
         if not _udc_present():
-            # No UDC: fresh install pre-reboot (peripheral role selected but the OTG
-            # controller isn't peripheral yet), or non-gadget hardware. The
-            # gadget cannot bind, so usb0's absence is expected — the USB-role
-            # check (jasper.cli.doctor.usbsink.check_usb_data_role) owns
-            # that gap.
+            # Fresh install pre-reboot, or non-gadget hardware;
+            # usbsink.check_usb_data_role owns that gap.
             return CheckResult(
                 label, "skipped",
                 f"{USBNET_IFACE} absent, no UDC present — fresh install "
                 "pre-reboot or non-gadget hardware (see check_usb_data_role)",
                 reason=REASON_USBNET_NO_UDC,
             )
-        # A UDC exists and the network is wanted, so the gadget should have
-        # composed ncm.usb0 and bound → usb0 should exist. Its absence is a
-        # compose/bind failure, not a "nothing plugged in" state.
         return CheckResult(
             label, "fail",
             f"{USBNET_IFACE} missing but a UDC is present and the network is "
@@ -803,15 +729,10 @@ def _usbnet_interface() -> CheckResult:
 
 
 def _usbnet_nm_profile() -> CheckResult:
-    """The ``jts-usb`` NetworkManager profile must be the one bound to
-    usb0 — not some other/ad-hoc profile — whenever usb0 exists.
-
-    NetworkManager is the box's single network owner for usb0 (no
-    systemd-networkd, no dispatcher scripts); the profile is shipped
-    from the persisted plan. A different active connection on usb0 means either a
-    manual `nmcli` override or a profile-install regression — either way
-    the plan-derived address is not guaranteed. Skipped when
-    usb0 doesn't exist yet or nmcli isn't on PATH (dev host)."""
+    """The ``jts-usb`` NetworkManager profile must be the one bound to usb0. Another
+    one there means a manual `nmcli` override or a profile-install regression, and
+    the plan-derived address is not guaranteed. NetworkManager is the box's single
+    network owner for usb0 (no systemd-networkd, no dispatcher scripts)."""
     label = "USB network NM profile"
     if not _usbnet_iface_present():
         return CheckResult(
@@ -834,9 +755,8 @@ def _usbnet_nm_profile() -> CheckResult:
         )
     active_on_usb0: str | None = None
     for raw in proc.stdout.splitlines():
-        # TYPE,DEVICE,NAME (NMCLI_ACTIVE_WIFI_FIELDS) — NAME is requested
-        # LAST and split greedily so an escaped colon inside it (an SSID
-        # like "Home\:5G") never gets mistaken for the DEVICE separator.
+        # NAME is requested LAST and split greedily, so an escaped colon inside it
+        # (an SSID like "Home\:5G") is never taken for the DEVICE separator.
         parts = raw.split(":", 2)
         if len(parts) == 3 and parts[1] == USBNET_IFACE:
             active_on_usb0 = _nm_unescape(parts[2]) or None
@@ -862,17 +782,9 @@ def _usbnet_nm_profile() -> CheckResult:
 
 
 def _usbnet_dhcp_unit() -> CheckResult:
-    """jasper-usbnet-dhcp.service's active state must be coherent with
-    whether usb0 exists.
-
-    The unit is device-activated (``BindsTo=sys-subsystem-net-devices-
-    usb0.device``) so it should be active exactly when usb0 is present
-    and inactive otherwise — that's the whole point of the device
-    activation (zero cost when no host is plugged in). A mismatch in
-    either direction means the device-activation binding itself is
-    broken, not just a transient timing gap (bounded by
-    ``BindsTo=``, so this check tolerates a brief window right at
-    plug/unplug by treating a still-starting unit as ok)."""
+    """jasper-usbnet-dhcp.service must be active exactly when usb0 exists: it is
+    device-activated (``BindsTo=sys-subsystem-net-devices-usb0.device``), so a
+    mismatch means that binding is broken. A still-starting unit counts as ok."""
     label = "USB network DHCP (jasper-usbnet-dhcp)"
     if shutil.which("systemctl") is None:
         return CheckResult(
@@ -914,9 +826,8 @@ def _usbnet_dhcp_unit() -> CheckResult:
 
 
 def _usbnet_management_probe() -> CheckResult:
-    """Probe the USB interface's observed IPv4 address under the speaker's
-    hostname, exercising nginx's USB binding and the management host guard.
-    """
+    """Probe the USB interface's observed IPv4 address under the speaker's hostname:
+    nginx's USB binding and the management host guard."""
     label = "USB management network probe"
     if not _usbnet_iface_present():
         return CheckResult(
@@ -994,10 +905,9 @@ _USBNET_STAGES = (
 
 @doctor_check(probe=True)
 def check_usb_management_network() -> CheckResult:
-    """One row for the USB management network: plan, usb0 address, NM
-    profile, DHCP unit and the HTTP probe, in that order. The first `fail`
-    (else the first `warn`) reports; ``evidence`` carries every stage's
-    status. A stage that raises fails alone; its error type joins ``evidence``."""
+    """One row for the USB management network: plan, usb0 address, NM profile, DHCP
+    unit and the HTTP probe, in that order. The first `fail` (else the first `warn`)
+    reports; ``evidence`` carries every stage's status."""
     results: list[CheckResult] = []
     errors: dict[str, str | int | float | bool | None] = {}
     for stage in _USBNET_STAGES:

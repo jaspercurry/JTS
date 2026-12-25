@@ -39,10 +39,7 @@ def peering_gate() -> GateVerdict:
 
 @doctor_check(probe=True)
 def check_peering_discovery() -> CheckResult:
-    """Browse `_jasper-peer._udp` to count sibling JTS speakers visible on the
-    LAN.
-
-    The smoke test that mDNS-SD is working while peering is on."""
+    """Browse `_jasper-peer._udp` to count sibling JTS speakers visible on the LAN."""
     label = "peering: discovery"
     bin_path = shutil.which("avahi-browse")
     if bin_path is None:
@@ -60,7 +57,6 @@ def check_peering_discovery() -> CheckResult:
             "running? (`systemctl status avahi-daemon`).",
             reason=REASON_DISCOVERY_BROWSE_FAILED,
         )
-    # Count distinct peer_id TXT records.
     peer_ids: set[str] = set()
     for line in proc.stdout.splitlines():
         # avahi-browse -r output includes lines like:
@@ -69,7 +65,7 @@ def check_peering_discovery() -> CheckResult:
             for token in line.replace('"', " ").split():
                 if token.startswith("peer_id="):
                     peer_ids.add(token[len("peer_id="):].strip(",[]"))
-    # Drop our own peer_id if we know it (so the count is "siblings").
+    # Drop our own peer_id, so the count is "siblings".
     local_id = _local_peer_id()
     if local_id:
         peer_ids.discard(local_id)
@@ -87,10 +83,7 @@ def check_peering_discovery() -> CheckResult:
     )
 
 def _local_peer_id() -> str:
-    """Read PEER_ID_FILE, or '' when missing.
-
-    Best-effort: check_peering_discovery uses it to drop this speaker from the
-    visible-peer count, and a missing file only inflates that count by one."""
+    """PEER_ID_FILE, or '' when missing, which only inflates the sibling count by one."""
     try:
         return Path(PEER_ID_FILE).read_text().strip()
     except OSError:

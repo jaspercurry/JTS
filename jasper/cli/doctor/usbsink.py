@@ -2,14 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper-doctor checks — usbsink domain.
-
-``jasper-usbgadget.service`` composes up to two functions onto one UDC:
-``ncm.usb0`` (the USB management network) and ``uac2.usb0`` (USB Audio Input,
-whose readiness marker is ``jasper-usbsink.service``).
-:func:`check_usbgadget_composition` alone judges whether what is composed is
-what the household asked for; every other row here ``needs=`` it and reports
-only what it adds."""
+"""jasper-doctor checks for the composite USB gadget: ``ncm.usb0`` (the USB
+management network) and ``uac2.usb0`` (USB Audio Input, whose readiness marker is
+``jasper-usbsink.service``). :func:`check_usbgadget_composition` alone judges whether
+what is composed is what the household asked for."""
 from __future__ import annotations
 
 import os
@@ -129,38 +125,30 @@ RECOMPOSE_COMMAND = (
 USBSINK_GADGET_PATH = Path(GADGET_CONFIGFS_PATH)
 UAC2_EXPECTED_LOW_LATENCY_ATTRS = UAC2_LOW_LATENCY_EXPECTED_ATTRS
 USB_NAME_PATCH_SCHEMA = "3"
-# u_audio registers the volatile host-stream rate indicator on the PCM
-# interface, not MIXER, and its numid shifts with the composed direction set —
-# resolve it by name rather than pinning a numid.
+# u_audio registers this rate indicator on the PCM interface, not MIXER, and its
+# numid shifts with the composed direction set: resolve it by name.
 _UAC2_RATE_NUMID_RE = re.compile(r"numid=(\d+),iface=PCM,name='Capture Rate'")
 _UAC2_CTL_VALUE_RE = re.compile(r"^\s*: values=(\d+)", re.MULTILINE)
 
 
 def _lsmod_modules() -> set[str]:
-    """Every loaded kernel module name, from one ``lsmod`` per run."""
     proc = run(["lsmod"])
     if proc.returncode != 0:
         return set()
-    # lsmod output: first column is the module name.
     return {
         line.split()[0] for line in proc.stdout.splitlines() if line.split()
     }
 
 def _module_loaded(name: str) -> bool:
-    """True if `lsmod` shows the named kernel module."""
     return name in evidence.get("lsmod", _lsmod_modules)
 
 
 def _uac2_capture_rate() -> int | None:
-    """Read u_audio's volatile ``Capture Rate`` control, or None if unreadable.
+    """u_audio's volatile ``Capture Rate`` control, or None if unreadable.
 
-    Subprocesses ``amixer`` because the control is an iface=PCM one the simple
-    mixer does not expose, and its output is stable and parseable. ``run`` is
-    a bare ``subprocess.run``, so both failure
-    modes have to be caught here: alsa-utils is not in install.sh's apt lists,
-    and a wedged card — the very state this feeds — can hang the read past the
-    timeout. Either one must read as "not observable", never as a doctor crash.
-    ``TimeoutExpired`` subclasses ``SubprocessError``, not ``OSError``."""
+    ``amixer controls`` lists it; the simple mixer does not expose an iface=PCM
+    control. A missing amixer (install.sh does not install alsa-utils) and a wedged
+    card that hangs the read past the timeout both read as "not observable"."""
     try:
         controls = run(["amixer", "-c", UAC2_CARD_NAME, "controls"])
         if controls.returncode != 0:
@@ -188,33 +176,28 @@ def _ncm_function_path() -> Path:
 
 
 def _uac2_present() -> bool:
-    """Whether ConfigFS composes the UAC2 audio function, read once per run —
-    several checks ask the same existence fact."""
+    """Whether ConfigFS composes the UAC2 audio function."""
     return evidence.get("uac2_function_present", lambda: _uac2_function_path().exists())
 
 
 def _ncm_present() -> bool:
-    """Whether ConfigFS composes the NCM network function, read once per run."""
+    """Whether ConfigFS composes the NCM network function."""
     return evidence.get("ncm_function_present", lambda: _ncm_function_path().exists())
 
 
 def _gadget_dir_present() -> bool:
-    """Whether the composite gadget's ConfigFS directory exists at all, read
-    once per run."""
     return evidence.get(
         "usbsink_gadget_dir_present", lambda: USBSINK_GADGET_PATH.exists()
     )
 
 
 def _usb_data_role() -> UsbPortRoleState:
-    """`current_usb_data_role()`, read once per doctor run — every check in
-    this module asks the same fact."""
     return evidence.get("usb_data_role", current_usb_data_role)
 
 
 class _AudioIntent(NamedTuple):
-    """What `_audio_wanted` observed: whether UAC2 should be composed, the
-    machine-stable code for why, and the evidence behind an invalid intent."""
+    """Whether UAC2 should be composed, the machine-stable code for why, and the
+    evidence behind an invalid intent."""
 
     wanted: bool
     reason: str
@@ -222,21 +205,12 @@ class _AudioIntent(NamedTuple):
 
 
 def _audio_wanted() -> _AudioIntent:
-    """Return whether the gadget should compose UAC2, and why.
+    """Whether the gadget should compose UAC2: the canonical /sources intent is
+    enabled AND local sources are allowed (a bonded follower parks it). Derived state
+    is a CONSEQUENCE of that intent, never a precondition that can withdraw the
+    endpoint (ADR-0191).
 
-    Wanted when the canonical /sources intent is enabled AND local sources are
-    allowed (a bonded follower parks it). Derived state — the lifecycle mirror
-    unit, fan-in's DIRECT consumer — is a CONSEQUENCE of that intent, reported
-    by its own checks, never a precondition that can withdraw the endpoint
-    (ADR-0191).
-
-    Keep this in lockstep with ``deploy/usbsink/jasper-usbgadget-compose.sh``,
-    the single shell definition that ``jasper-usbgadget-{wanted,up,converge}``
-    all source.
-
-    ``reason`` is a code, never prose, so callers branch on it rather than
-    sniffing a prefix: intent Off, follower parking, an invalid intent, or
-    effective authorization."""
+    Keep this in lockstep with ``deploy/usbsink/jasper-usbgadget-compose.sh``."""
     try:
         enabled = source_intent_enabled(Source.USBSINK)
     except RuntimeError as exc:
@@ -249,7 +223,7 @@ def _audio_wanted() -> _AudioIntent:
 
 @doctor_check()
 def check_usb_data_role() -> CheckResult:
-    """Explain the resolved host/peripheral role and pending reboot state."""
+    """The resolved host/peripheral role and any pending reboot."""
 
     try:
         state = _usb_data_role()
@@ -288,11 +262,10 @@ def check_usb_data_role() -> CheckResult:
 
 @doctor_check()
 def check_usbgadget_composition() -> CheckResult:
-    """The composed gadget and its readiness marker must match the *intent*:
-    the network kill-switch, and USB Audio Input's saved choice with the role
-    gate applied. ``deploy/usbsink/jasper-usbgadget-compose.sh`` holds the truth
-    table this recomputes. A missing UDC is a skip: :func:`check_usb_data_role`
-    owns that gap."""
+    """The composed gadget and its readiness marker match the *intent*: the network
+    kill-switch, and USB Audio Input's saved choice with the role gate applied.
+    ``deploy/usbsink/jasper-usbgadget-compose.sh`` holds the truth table this
+    recomputes. :func:`check_usb_data_role` owns a missing UDC."""
     label = "usbgadget composition"
     usb_role = _usb_data_role()
     ncm_present = _ncm_present()
@@ -355,11 +328,8 @@ def check_usbgadget_composition() -> CheckResult:
         f"marker_active={marker_active}"
     )
     if uac2_present:
-        # Consumer state is DISCLOSED here, never a gate (ADR-0191). A composed
-        # endpoint with no fan-in DIRECT lane plays into a void, which the
-        # household can see and reason about; withdrawing the endpoint instead
-        # is the invisible failure. Informational only: an idle box legitimately
-        # reads consumed=False, so this must never become a warn.
+        # Consumer state is DISCLOSED, never a gate (ADR-0191), and never a warn: an
+        # idle box legitimately reads consumed=False.
         observed += (
             f" consumed={fanin_usbsink_lane_is_direct(evidence.fanin_status().payload)}"
         )
@@ -416,8 +386,7 @@ def check_usbgadget_composition() -> CheckResult:
 
 
 def _skip_when_not_composed(label: str) -> CheckResult | None:
-    """The `skipped` row for a check whose evidence only exists while the USB
-    audio function is composed, or ``None`` when it is."""
+    """The `skipped` row for a check that needs the USB audio function composed."""
     if _uac2_present():
         return None
     return CheckResult(
@@ -428,21 +397,14 @@ def _skip_when_not_composed(label: str) -> CheckResult | None:
 
 @doctor_check(probe=True, needs=("check_usbgadget_composition",))
 def check_usbsink_state() -> CheckResult:
-    """The gadget's ALSA card, the USB host, and whether the HOST has started
-    the audio stream.
+    """The gadget's ALSA card, the USB host, and whether the HOST has started the
+    audio stream.
 
-    Descriptor composed, card present, marker active, lane armed — none of
-    that can see the one state #3194 produced: the host enumerates and its
-    control plane works (volume keys move ``PCM Capture Volume``) while the
-    ISO data path never starts, so playback is silent with no failing check
-    anywhere.
-
-    u_audio publishes exactly that fact as a volatile, read-only ``Capture
-    Rate`` kcontrol on the gadget card: it holds the negotiated rate while the
-    host streams and reads 0 otherwise. This reports it and nothing more. An
-    idle host also reads 0, so the Pi cannot tell "host idle" from "host
-    playing into a wedged data path" — the honest disclosure is the number
-    plus the recovery, never a verdict, which is why this never fails."""
+    A host can enumerate with a working control plane (volume keys move ``PCM Capture
+    Volume``) while the ISO data path never starts, so playback is silent with no
+    failing check (#3194). u_audio's ``Capture Rate`` control holds the negotiated
+    rate while the host streams and reads 0 otherwise. An idle host also reads 0, so
+    this reports the number plus the recovery and never fails on it."""
     label = "usbsink state"
     if (skip := _skip_when_not_composed(label)) is not None:
         return skip
@@ -484,7 +446,7 @@ def check_usbsink_state() -> CheckResult:
 
 @doctor_check(needs=("check_usbgadget_composition",))
 def check_usbsink_low_latency_contract() -> CheckResult:
-    """When the route claims low latency, verify the live USB data plane."""
+    """When the route claims low latency, the live USB data plane delivers it."""
 
     usb_role = _usb_data_role()
     if not usb_role.gadget_available:
@@ -584,7 +546,7 @@ def check_usbsink_low_latency_contract() -> CheckResult:
 
 @doctor_check(needs=("check_usbgadget_composition",))
 def check_usb_mic_export() -> CheckResult:
-    """Cross-check USB-microphone intent, descriptor, relay, and privacy."""
+    """USB-microphone intent, descriptor, relay, and privacy agree."""
 
     usb_role = _usb_data_role()
     if not usb_role.gadget_available:
@@ -715,25 +677,11 @@ def check_usb_mic_export() -> CheckResult:
 
 @doctor_check(needs=("check_usbgadget_composition",))
 def check_usb_combo_consistency() -> CheckResult:
-    """Cross-check canonical USB permission against the resolved combo state.
+    """The effective USB Audio Input permission (:func:`_audio_wanted`) agrees with
+    ``JASPER_FANIN_USB_DIRECT=enabled`` in ``fanin.env``, which the coupling
+    reconciler writes to make fan-in DIRECT-capture the gadget.
 
-    Two facts that must agree on a healthy combo box:
-
-    1. EFFECTIVE PERMISSION — canonical ``source_intent.env`` says USB Audio
-       Input is On *and* the current grouping role allows local sources.
-       Desired-On on a bonded follower is intentionally parked, not drift.
-    2. RESOLVED — ``fanin.env`` carries ``JASPER_FANIN_USB_DIRECT=enabled`` (the
-       reconciler armed the combo so fan-in DIRECT-captures the gadget).
-
-    Reported outcomes:
-
-    - ``warn`` — USB audio is effectively wanted + gadget present but the combo
-      was never armed (the coupling kick did not land — a failed wizard kick
-      otherwise leaves no durable surface), or the combo is armed while
-      canonical permission is Off.
-    - ``ok`` — armed coherently, or cleanly disarmed (USB audio off).
-    - ``skipped`` — the resolved USB role cannot carry a gadget
-      (:func:`check_usb_data_role` owns the reason)."""
+    A failed kick after a /sources/ toggle leaves no other durable trace."""
     from jasper.route.coupling_auto import (
         combo_armed_from_env,
         read_usb_gadget_available,
@@ -741,7 +689,7 @@ def check_usb_combo_consistency() -> CheckResult:
 
     gadget = read_usb_gadget_available()
     audio = _audio_wanted()
-    # Off the per-run memo instead of a second fanin.env read (ADR-0233 rule 4).
+    # The per-run memo, not a second fanin.env read (ADR-0233 rule 4).
     armed = combo_armed_from_env(evidence.fanin_env() or {})
 
     if not gadget:
@@ -786,24 +734,15 @@ def check_usb_combo_consistency() -> CheckResult:
 
 @doctor_check(needs=("check_usbgadget_composition",))
 def check_usbsink_name(modules_root: str = "/lib/modules") -> CheckResult:
-    """When jasper-usbsink is enabled, verify the host-visible device
-    name has been patched to track the Speaker Name.
+    """The host-visible device name is patched to track the Speaker Name.
 
-    The kernel hardcodes the UAC2 playback/capture AudioStreaming strings that
-    macOS shows as device names; configfs can't set them on 6.12, so
-    jasper-usbsink-name-patch builds a name-patched
-    `updates/` module override at bring-up. This check confirms the
-    override exists, is genuinely patched, and matches the current
-    Speaker Name + running kernel. A `warn` here is cosmetic only —
-    USB audio still works, the host just shows the default label.
-
-    ``modules_root`` is injectable for tests; production uses the real
-    /lib/modules tree."""
+    The kernel hardcodes the UAC2 AudioStreaming strings that macOS shows as device
+    names, and configfs can't set them on 6.12, so jasper-usbsink-name-patch builds a
+    patched `updates/` module override at bring-up. A `warn` is cosmetic: USB audio
+    works and the host shows the default label."""
     if (skip := _skip_when_not_composed("usbsink name")) is not None:
         return skip
 
-    # Reuse the canonical speaker-name reader (single source of truth for
-    # how the name is parsed/validated) rather than re-implementing it.
     from jasper.identity.speaker_name import runtime_name
 
     try:
@@ -826,11 +765,10 @@ def check_usbsink_name(modules_root: str = "/lib/modules") -> CheckResult:
             reason=REASON_NAME_OVERRIDE_MISSING,
         )
 
-    # The override must be a complete schema-3 patch — all four stock
-    # alt-setting strings gone. Capture is checked even while p_chmask=0 so a
-    # later switch cannot reveal an upgrade-stale label. The patcher publishes
-    # no partial override; this scan keeps doctor truthful for manually copied
-    # or upgrade-stale modules as well.
+    # A complete schema-3 patch has all four stock alt-setting strings gone. Capture
+    # is checked even while p_chmask=0, so a later switch cannot reveal a stale label.
+    # The patcher publishes no partial override; this catches a manually copied or
+    # upgrade-stale module.
     try:
         override_bytes = override.read_bytes()
         if any(
@@ -855,9 +793,8 @@ def check_usbsink_name(modules_root: str = "/lib/modules") -> CheckResult:
             reason=REASON_NAME_OVERRIDE_UNREADABLE,
         )
 
-    # Marker records (patch-schema, kernel, speaker name, derived mic name,
-    # stock-hash). A mismatch means a transform, rename, or kernel bump has not
-    # been re-applied yet.
+    # (patch-schema, kernel, speaker name, derived mic name, stock-hash). A mismatch
+    # means a transform, rename, or kernel bump has not been re-applied yet.
     try:
         fields = marker.read_text().split("\t")
     except OSError:

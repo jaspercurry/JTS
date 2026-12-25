@@ -4,9 +4,8 @@
 
 """Shared primitives for the jasper-doctor check package.
 
-The base layer every per-domain check module imports from. ``run`` is
-re-imported into the domain modules that call it, so a check resolves it in
-its OWN namespace and a test patch must target that module, not this one."""
+``run`` is re-imported into the domain modules that call it, so a check resolves it in its
+OWN namespace and a test patch must target that module, not this one."""
 from __future__ import annotations
 
 import grp
@@ -17,8 +16,7 @@ import subprocess
 import time
 from collections.abc import Iterable
 from typing import Any
-# The row contract lives in `jasper.platform.doctor_contract` (stdlib-only, so
-# jasper-control can build contract rows without importing this package).
+# Stdlib-only, so jasper-control can build contract rows without importing this package.
 from jasper.platform.doctor_contract import (  # noqa: F401 — re-exported for the domain modules
     CHECK_STATUSES,
     CheckResult,
@@ -50,13 +48,9 @@ RESET = "\033[0m"
 _EXCEPTION_DETAIL_LIMIT = 240
 
 def redacted_detail(text: str, *, literals: Iterable[str] = ()) -> str:
-    """Redact + cap foreign text (an exception message, a child's output)
-    for a doctor row.
-
-    ``literals`` are secret values the caller holds (e.g. a probed
-    credential) that may appear in the text in a shape
-    ``redact_secrets``'s patterns don't recognise; empty values are
-    skipped by ``redact_secrets`` itself.
+    """Redact + cap foreign text (an exception message, a child's output) for a doctor
+    row. ``literals`` are secret values the caller holds that may appear in the text in a
+    shape ``redact_secrets``'s patterns don't recognise.
     """
     text = redact_secrets(text, literals=literals)
     if len(text) > _EXCEPTION_DETAIL_LIMIT:
@@ -65,30 +59,26 @@ def redacted_detail(text: str, *, literals: Iterable[str] = ()) -> str:
 
 
 def exception_detail(exc: BaseException, *, literals: Iterable[str] = ()) -> str:
-    """:func:`redacted_detail` of an exception's message, led by its type."""
     message = redacted_detail(str(exc), literals=literals)
     if not message:
         return type(exc).__name__
     return f"{type(exc).__name__}: {message}"
 
-# systemd absent (a dev laptop, a container): nothing was observed, so the
-# callers of the systemctl helpers report `skipped` with this.
+# systemd absent (a dev laptop, a container): nothing was observed.
 REASON_SYSTEMCTL_UNAVAILABLE = "systemctl_unavailable"
 
 
 def systemctl_unavailable_result(label: str) -> CheckResult:
-    """The verbatim skip every caller reports when ``unit_state()`` (or the
-    ``unit_states()`` batch behind it) returns ``None`` — systemctl itself
-    answered nothing, so no unit's state was observed."""
+    """The skip every caller reports when ``unit_state()`` or ``unit_states()`` returns
+    ``None``."""
     return CheckResult(
         label, "skipped",
         "systemctl unavailable — skipped (not Linux?)",
         reason=REASON_SYSTEMCTL_UNAVAILABLE,
     )
 
-# The saved output topology is torn/unreadable — both the audio-domain
-# output-hardware-match check and the active-speaker runtime-graph check
-# report this same reason for the same underlying evidence failure.
+# Shared by the audio-domain output-hardware-match check and the active-speaker
+# runtime-graph check.
 REASON_TOPOLOGY_UNREADABLE = "output_topology_unreadable"
 
 # ADR-0217 streambox-awaiting-accessory state, shared by units.py and voice.py.
@@ -108,15 +98,13 @@ def camilla_config_not_read(label: str) -> CheckResult:
     )
 
 
-# Wall-clock before this reads as "the clock was not set yet", not as an age:
-# /run records survive no reboot, but a Pi with no RTC stamps 1970 until NTP
-# lands, and "2000000000s ago" is worse than saying so.
+# Wall-clock before this reads as "the clock was not set yet": a Pi with no RTC stamps 1970
+# until NTP lands.
 _CLOCK_SET_EPOCH = 1577836800  # 2020-01-01T00:00:00Z
 
 
 def parked_ago(parked_at: int | None, *, now: float | None = None) -> str:
-    """How long ago a park record's epoch stamp was, for the rows both park
-    readers render (jasper.platform.park_record)."""
+    """How long ago a park record's epoch stamp was (jasper.platform.park_record)."""
     if parked_at is None:
         return "at an unrecorded time"
     if parked_at < _CLOCK_SET_EPOCH:
@@ -128,11 +116,10 @@ def parked_ago(parked_at: int | None, *, now: float | None = None) -> str:
 def run(cmd: list[str], timeout: float = 5.0) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
 
-#: Frames an ALSA open-probe moves before it exits: `aplay -s` / `arecord -s`
-#: bounds the probe by its OWN work, not by outlasting a timer — 100 ms at
-#: 48 kHz, per channel, so rc 0 means open → prepare → transfer → drain all
-#: completed (~0.16 s on a Pi). Every probe's timeout stays a BACKSTOP: a kill
-#: is a FAILURE, since a probe that never finished proved nothing.
+#: Frames an ALSA open-probe moves before it exits: `aplay -s` / `arecord -s` bounds the
+#: probe by its OWN work, 100 ms at 48 kHz, so rc 0 means open → prepare → transfer → drain
+#: all completed (~0.16 s on a Pi). Every probe's timeout is a BACKSTOP: a kill is a
+#: FAILURE, since a probe that never finished proved nothing.
 PROBE_FRAMES = "4800"
 
 def parse_systemd_environment(text: str) -> dict[str, str]:
@@ -156,26 +143,19 @@ def parse_systemd_environment(text: str) -> dict[str, str]:
 def group_writable_dir(
     st: os.stat_result, *, expected_group: str, require_setgid: bool = True
 ) -> tuple[bool, str]:
-    """Whether a non-root process in group ``expected_group`` could create or
-    replace entries in the directory behind stat result ``st``.
-
-    Three conditions, not one:
+    """Whether a non-root process in group ``expected_group`` could create or replace
+    entries in the directory behind stat result ``st``:
 
     - group-owned by ``expected_group``;
-    - the group WRITE *and* SEARCH/execute bits (``0o030``) — POSIX needs
-      search on a directory, not just write, to add or remove an entry;
-    - (when ``require_setgid``) the setgid bit, so a subdirectory a ROOT-run
-      process later creates here inherits ``expected_group`` instead of
-      landing group-root and locking the non-root arm out. Pass
-      ``require_setgid=False`` for a dir whose every writer already declares
-      its own ``Group=``, where inheritance is not how it gets its group.
+    - the group WRITE *and* SEARCH/execute bits (``0o030``): POSIX needs both to add or
+      remove an entry;
+    - (when ``require_setgid``) the setgid bit, so a subdirectory a ROOT-run process later
+      creates here inherits ``expected_group`` instead of locking the non-root arm out.
+      Pass ``require_setgid=False`` for a dir whose every writer declares its own
+      ``Group=``.
 
-    Returns ``(writable, resolved_group_name)``, the name falling back to the
-    numeric gid when it has no group-database entry.
-
-    ``os.access(path, os.W_OK)`` cannot answer this: the callers run as root,
-    and ``os.access`` reports every path writable to the *caller* whatever
-    its mode.
+    Returns ``(writable, resolved_group_name)``, the name falling back to the numeric gid.
+    ``os.access(path, os.W_OK)`` cannot answer this: the callers run as root.
     """
     try:
         group_name = grp.getgrgid(st.st_gid).gr_name
@@ -187,17 +167,15 @@ def group_writable_dir(
     return writable, group_name
 
 def install_profile_is_streambox() -> bool:
-    """True on the streambox tier. Fails toward False so an unparseable
-    marker keeps the louder full-speaker check running rather than silently
-    skipping it."""
+    """True on the streambox tier. An unparseable marker reads False, which keeps the
+    louder full-speaker checks running."""
     try:
         return is_streambox_install_profile(read_install_profile())
     except (TypeError, ValueError, OSError):
         return False
 
 
-# The household's per-source intent file is unreadable or malformed, so
-# nothing downstream of it can be judged.
+# The household's per-source intent file is unreadable or malformed.
 REASON_SOURCE_INTENT_INVALID = "source_intent_invalid"
 # The household turned this source off, and that was observed.
 REASON_SOURCE_OFF = "source_off"
@@ -216,17 +194,10 @@ def service_state_failure(
     not_enabled: str,
     inactive: str,
 ) -> CheckResult | None:
-    """The systemd verdict for a MANDATORY audio-path unit: the actionable
-    failure, or ``None`` when it is installed, enabled and active.
-
-    One ladder for jasper-fanin, jasper-camilla and jasper-outputd — each
-    passes its own three reason codes into
-    :func:`jasper.platform.service_units.unit_not_running`. All three units carry an
-    ``[Install]`` section, so anything other than ``enabled``/``enabled-runtime``
-    (including ``static``, ``disabled``, ``indirect``, ``masked``) means the
-    unit will not come up on its own. `journalctl -u <unit>` is the next step
-    for every caller, so the detail says so rather than repeating a per-unit
-    sentence."""
+    """The systemd verdict for a MANDATORY audio-path unit (jasper-fanin, jasper-camilla,
+    jasper-outputd): the actionable failure, or ``None`` when it is installed, enabled and
+    active. All three carry an ``[Install]`` section, so anything other than
+    ``enabled``/``enabled-runtime`` means the unit will not come up on its own."""
     from ._evidence import evidence  # lazy: _evidence imports _shared
 
     state = evidence.unit_state(unit)
@@ -260,10 +231,8 @@ def service_state_failure(
 
 
 def parked_follower_result(label: str) -> CheckResult | None:
-    """The `ok` row a liveness check returns while this speaker is parked as a
-    bonded follower, or None so the caller falls through to its real probe.
-    The parked state is intended and was observed, so `ok` with a reason
-    rather than a warn or a skip."""
+    """The `ok` row a liveness check returns while this speaker is parked as a bonded
+    follower, or None: the parked state is intended and was observed."""
     from ._evidence import evidence  # lazy: _evidence imports _shared
 
     if not evidence.parked_bonded_follower():
@@ -277,8 +246,8 @@ def parked_follower_result(label: str) -> CheckResult | None:
 
 
 def nested_dict(payload: Any, *keys: str) -> dict[str, Any] | None:
-    """Drill a nested dict out of a jasper-control HTTP payload along
-    ``keys``, fail-soft to None on any shape mismatch."""
+    """Drill a nested dict out of a payload along ``keys``, fail-soft to None on any shape
+    mismatch."""
     for key in keys:
         payload = payload.get(key) if isinstance(payload, dict) else None
     return payload if isinstance(payload, dict) else None
@@ -293,27 +262,21 @@ def _control_audio_health() -> dict[str, Any]:
 
 
 def _signal_path_silent(audio_health: dict[str, Any]) -> bool | None:
-    """Control's published silence verdict (ADR-0270 rule 3); ``None`` when
-    it judged nothing or published no flag."""
+    """Control's published silence verdict (ADR-0270 rule 3); ``None`` when it judged
+    nothing or published no flag."""
     silent = (nested_dict(audio_health, "signal_path") or {}).get("silent")
     return silent if isinstance(silent, bool) else None
 
 
 def control_signal_path() -> dict[str, Any]:
-    """jasper-control's published ``audio_health.signal_path`` block, or ``{}``
-    when control is unreachable. The block does not always carry a ``code``:
-    the sampler's own stale override publishes a codeless "unavailable" shape.
-    """
+    """jasper-control's published ``audio_health.signal_path`` block, or ``{}`` when
+    control is unreachable. The sampler's stale override publishes it with no ``code``."""
     return nested_dict(_control_audio_health(), "signal_path") or {}
 
 
 def speaker_silence_code() -> str:
-    """The signal-path code proving the speaker emits nothing, or ``""``.
-
-    The doctor's ONE answer to "is the speaker silent, and why" whenever
-    jasper-control has one — the same verdict the /system dashboard headline
-    renders, so the two surfaces cannot disagree.
-    """
+    """The signal-path code proving the speaker emits nothing, or ``""``: the same verdict
+    the /system dashboard headline renders."""
     audio_health = _control_audio_health()
     if _signal_path_silent(audio_health) is not True:
         return ""
@@ -322,13 +285,11 @@ def speaker_silence_code() -> str:
 
 
 def silence_unobserved() -> bool:
-    """True when jasper-control published no usable verdict either way, so a
-    doctor row that directly observed a down audio-path daemon is the only
-    evidence of silence there is.
+    """True when jasper-control published no usable verdict either way, so a doctor row
+    that directly observed a down audio-path daemon is the only evidence of silence.
 
-    Includes the sampler's warmup window: `classify_signal_path` answers `starting` and
-    the stopped-DSP and `output_deaf` detectors are gated off under it, so
-    control reports a healthy path for a box that emits nothing.
+    The sampler's warmup window counts: the stopped-DSP and `output_deaf` detectors are
+    gated off under it, so control reports a healthy path for a box that emits nothing.
     """
     audio_health = _control_audio_health()
     sampler = nested_dict(audio_health, "technical", "sampler") or {}

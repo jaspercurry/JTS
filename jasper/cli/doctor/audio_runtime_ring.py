@@ -4,10 +4,9 @@
 
 """jasper-doctor checks for the shared-memory ring and the lanes that feed it.
 
-One-way audio-runtime import chain ``audio_runtime_camilla`` -> ``_fanin`` ->
-``_outputd`` -> ``_ring``: this module is the last link and may import from all
-three. `CheckResult.reason` vocabulary and the skipped-vs-ok rule: ADR-0233
-rule 3.
+Last link of the one-way import chain ``audio_runtime_camilla`` -> ``_fanin`` ->
+``_outputd`` -> ``_ring``. `CheckResult.reason` vocabulary and the
+skipped-vs-ok rule: ADR-0233 rule 3.
 """
 from __future__ import annotations
 
@@ -31,9 +30,8 @@ from jasper.platform.service_units import FANIN_SERVICE
 _JTS_RING_ALSA_PLUGIN_DIR = ring_assets.RING_ALSA_PLUGIN_DIR
 _JTS_RING_CONF_D = ring_assets.RING_CONF_D
 _JTS_RING_SHM_DIR = ring_assets.RING_SHM_DIR
-# Every PCM the ring conf.d defines, with the tool that probes its direction and
-# the ring file it names. Config names and asset paths use their shared owners;
-# only the probe TOOL (which of arecord/aplay opens this direction) is local.
+# Every PCM the ring conf.d defines, with the tool that probes its direction and the
+# ring file it names.
 _JTS_RING_PCMS = (
     (ring_conf.RING_A_CONF_PCM, "arecord", os.path.basename(ring_assets.RING_A_PROGRAM_FILE)),
     (ring_conf.RING_B_CONF_PCM, "aplay", os.path.basename(ring_assets.RING_B_CONTENT_FILE)),
@@ -86,9 +84,8 @@ REASON_RECONCILE_IN_FLIGHT = "reconcile_in_flight"
 
 
 def _jts_ring_path_for(pcm: str) -> str | None:
-    """The SHM ring-file path a given inert PCM's open probe would create,
-    or None if the PCM name is not one of ours. The basenames in _JTS_RING_PCMS
-    mirror deploy/alsa/conf.d/60-jts-ring.conf's `path` values."""
+    """The SHM ring-file path a PCM's open probe would create, or None for a PCM name
+    that is not one of ours."""
     for name, _tool, ring_basename in _JTS_RING_PCMS:
         if name == pcm:
             return os.path.join(_JTS_RING_SHM_DIR, ring_basename)
@@ -96,18 +93,14 @@ def _jts_ring_path_for(pcm: str) -> str | None:
 
 
 def _jts_ring_probe_wire(pcm: str) -> tuple[int, str] | None:
-    """``(channels, format)`` the open-probe must ask this PCM for, or ``None``
-    when this conf.d block's wire is indeterminate (unreadable file, missing
-    block, or a torn declaration — nothing safe to ask ALSA for).
+    """``(channels, format)`` the open-probe must ask this PCM for, or ``None`` when
+    this conf.d block's wire is indeterminate (unreadable file, missing block, torn
+    declaration).
 
     From the conf.d block itself, NOT from
-    :func:`~jasper.route.ring_wire.resolve_ring_wire`: the ioplug advertises
-    exactly what the file on disk declares as its hw_params constraint, and conf
-    rendering and ring coupling are independently gated, so a box can carry a
-    per-box-rendered conf.d while sitting coupling-inert (or the reverse). An
-    absent ``format``/``channels`` key means the ioplug default, which both
-    parsers encode, so a never-rendered file answers correctly too. The ring PCMs
-    can legitimately differ on channels, hence the per-PCM lookup.
+    :func:`~jasper.route.ring_wire.resolve_ring_wire`: the ioplug advertises exactly
+    what the file on disk declares as its hw_params constraint. An absent
+    ``format``/``channels`` key means the ioplug default, which both parsers encode.
     """
     channels = ring_conf.ring_conf_channels(pcm, _JTS_RING_CONF_D)
     sample_format = ring_conf.ring_conf_format(pcm, _JTS_RING_CONF_D)
@@ -120,14 +113,11 @@ def _jts_ring_probeable_pcms() -> list[tuple[str, str]]:
     """The ``(pcm, tool)`` pairs an open-probe may safely touch right now.
 
     EMPTY unless ``jasper-fanin`` is inactive: fan-in is Ring A's only writer, so
-    a box whose fan-in is down is carrying audio through no ring. Within that,
-    only PCMs whose ring FILE is absent. That is a GATE, not a guarantee — the
-    ``exists`` check races a daemon restarting underneath it — but a probe that
-    loses the race still unlinks only what it created, and the ioplug's SPSC
-    guard refuses it.
+    then no ring carries audio. Within that, only PCMs whose ring FILE is absent.
+    The ``exists`` check can race a daemon restart; a probe that loses the race
+    unlinks only what it created, and the ioplug's SPSC guard refuses it.
     """
-    # Active, or unknown (no systemctl on this host): fan-in may be writing
-    # Ring A, so nothing is probeable.
+    # Active, or unknown (no systemctl on this host).
     if evidence.unit_active(FANIN_SERVICE) is not False:
         return []
     probeable = []
@@ -139,24 +129,18 @@ def _jts_ring_probeable_pcms() -> list[tuple[str, str]]:
 
 
 def _jts_ring_pcm_resolves(pcm: str, tool: str) -> tuple[bool, str]:
-    """Open-probe one inert jts_ring PCM. Success means ALSA resolved the
-    conf.d name AND dlopen()ed the ioplug .so AND the writer-dead/no-reader
-    silence path terminated. A 1-second probe against an absent ring is
-    safe: the ioplug free-runs (playback) or emits timer-paced silence
-    (capture) rather than blocking.
+    """Open-probe one inert jts_ring PCM. Success means ALSA resolved the conf.d name,
+    dlopen()ed the ioplug .so, and the writer-dead/no-reader silence path
+    terminated. A probe against an absent ring does not block: the ioplug free-runs
+    (playback) or emits timer-paced silence (capture).
 
-    THE ONLY DETECTION for the -DPIC / arch-mismatch class (a structurally
-    invalid .so that passes presence checks and ALSA cannot dlopen).
+    THE ONLY DETECTION for a structurally invalid .so (-DPIC, arch mismatch) that
+    passes presence checks and ALSA cannot dlopen.
 
-    Leaves no residue: the ioplug open path is create-or-attach
-    (O_RDWR|O_CREAT|O_EXCL), so probing an ABSENT ring CREATES the ring file, and
-    a doctor-created ring poisons the next arm (a valid-magic ring carrying the
-    conf.d PLACEHOLDER geometry is a fail-closed open error; only magic-less
-    files are reclaimed). So the ring path's existence is snapshotted before the
-    probe and ONLY a file the probe itself created is unlinked.
-
-    Returns (ok, detail). detail carries the tail of stderr on failure so a
-    broken registration is legible, not just "probe failed".
+    The open path is create-or-attach (O_RDWR|O_CREAT|O_EXCL), so probing an ABSENT
+    ring CREATES the ring file, and a doctor-created ring poisons the next arm: a
+    valid-magic ring with the conf.d PLACEHOLDER geometry is a fail-closed open
+    error. So ONLY a file the probe itself created is unlinked.
     """
     if not shutil.which(tool):
         return False, f"{tool} not found"
@@ -170,8 +154,6 @@ def _jts_ring_pcm_resolves(pcm: str, tool: str) -> tuple[bool, str]:
     channels, sample_format = wire
     ring_path = _jts_ring_path_for(pcm)
     pre_existed = ring_path is not None and os.path.exists(ring_path)
-    # arecord -> /dev/null (discard captured silence); aplay -> /dev/zero
-    # (feed silence in), 48 kHz, bounded by `PROBE_FRAMES` frames of work.
     sink = "/dev/null" if tool == "arecord" else "/dev/zero"
     # Backstop only, and generous: up to three PCMs are probed in one row and a
     # doctor row is cut off at 15 s.
@@ -184,8 +166,7 @@ def _jts_ring_pcm_resolves(pcm: str, tool: str) -> tuple[bool, str]:
     except subprocess.TimeoutExpired:
         return False, "open probe hung (>4 s) — ioplug no-reader/no-writer path may be broken"
     finally:
-        # Best-effort: a failure to unlink must not turn a clean probe into a
-        # doctor error.
+        # A failure to unlink must not turn a clean probe into a doctor error.
         if ring_path and not pre_existed and os.path.exists(ring_path):
             try:
                 os.unlink(ring_path)
@@ -200,25 +181,20 @@ def _jts_ring_pcm_resolves(pcm: str, tool: str) -> tuple[bool, str]:
 
 
 def _transport_park_snapshot() -> dict[str, Any]:
-    """The park verdict this run, read once through the evidence cache."""
+    """The park verdict, read once per run."""
     from ...control import transport_eligibility
 
     return evidence.get("transport_park", transport_eligibility.snapshot)
 
 
 def requires_roleful_graph() -> bool:
-    """Does the saved topology need a per-driver (crossover) graph?
-
-    Fail-soft to False: it only ever picks a remedy, never gates anything.
-    Every caller that ACTS on rolefulness reads the fail-CLOSED loaders instead.
-    """
+    """Does the saved topology need a per-driver (crossover) graph? Fail-soft to
+    False, because it picks a remedy and never gates anything."""
     from jasper.active_speaker.output_contract import classify_output_contract
     from jasper.output.topology import OutputTopologyError
 
     try:
-        # The STRICT loader, not `evidence.output_topology()`: this one raises
-        # on a torn/absent file instead of fail-softing, which is what the
-        # `except` below classifies. Memoized so it stays one read per run.
+        # The STRICT loader: it raises on a torn or absent file.
         topology = evidence.output_topology_strict()
         return bool(classify_output_contract(topology).requires_roleful_graph)
     except (OutputTopologyError, OSError, ValueError):
@@ -270,11 +246,10 @@ def _transport_remedy() -> str:
 
 
 def _program_capture_error(*, bonded: bool) -> str:
-    """What the main CamillaDSP graph reads instead of the program, or ``""``.
-
-    Read off the PRIMARY graph alone: :func:`transport_coherence_errors` sees
-    the graph that feeds outputd, which on a bonded leader is another one, and
-    on a parked box is none.
+    """What the main CamillaDSP graph reads instead of the program, or ``""``. Read
+    off the PRIMARY graph: :func:`transport_coherence_errors` sees the graph that
+    feeds outputd, which on a bonded leader is another one, and on a parked box is
+    none.
     """
     from jasper.fanin.coupling import RING_CAPTURE_DEVICE
     from jasper.route.grouping_ring import GROUPING_RING_PCM
@@ -307,9 +282,9 @@ def check_content_transport_coherence() -> CheckResult:
       refuses that pair at startup and ``RestartPreventExitStatus=78`` keeps it
       down.
 
-    The ladder moves the graph and the env one rung at a time, so a run taken
-    inside one legitimately reads crossed. The reconcile entry lock is held for
-    the whole pass and tells that window from a wedge.
+    The coupling ladder moves the graph and the env one rung at a time, so a run
+    taken inside one legitimately reads crossed. The reconcile entry lock is held
+    for the whole pass and tells that window from a wedge.
     """
     from jasper.route.coupling import reconcile_in_progress
     from jasper.route.observe import output_endpoint_evidence_from_statefiles
@@ -326,13 +301,12 @@ def check_content_transport_coherence() -> CheckResult:
     )
 
     label = "content transport coherence"
-    # LAYERED, because a bonded box's grouping env carries the marker and the
-    # unit reads that file last — the stand-downs have to see what outputd sees.
+    # LAYERED: a bonded box's grouping env carries the marker, and the unit reads
+    # that file last, so this sees what outputd sees.
     outputd_env = outputd_reconciled_env()
     bond_served = dac_content_lane_marker_armed(outputd_env)
-    # The SUBJECT stays outputd.env's own keys, read from the per-run memo
-    # rather than a second read (ADR-0233 rule 4). The marker and the path move
-    # in one write, so no pass in flight explains a crossed pair.
+    # outputd.env's own keys: the marker and the path move in one write, so no pass
+    # in flight explains a crossed pair.
     own_outputd_env = evidence.outputd_env() or {}
     carried = resolve_outputd_ring_path(own_outputd_env.get(OUTPUTD_RING_PATH_ENV_VAR))
     derived = outputd_ring_path_for(ring_active_endpoint_armed(own_outputd_env))
@@ -348,9 +322,8 @@ def check_content_transport_coherence() -> CheckResult:
         )
 
     # BOTH STATEFILES, first-recognized-endpoint-wins: an active leader keeps a
-    # program-bake graph in the primary statefile and its real output endpoint in
-    # camilla#2's. The primary path comes from the run's one statefile read so an
-    # operator's `JASPER_CAMILLA_STATEFILE` override keeps working.
+    # program-bake graph in the primary one and its real output endpoint in
+    # camilla#2's.
     endpoint = output_endpoint_evidence_from_statefiles(
         evidence_statefile(), crossover_statefile()
     )
@@ -445,31 +418,16 @@ def check_content_transport_coherence() -> CheckResult:
 
 @doctor_check(exclusive_group="audio-probe", probe=True)
 def check_ring_platform_assets() -> CheckResult:
-    """Verify the jts_ring transport platform assets are present.
+    """The compiled ioplug .so, the conf.d PCM definitions and the
+    /dev/shm/jts-ring directory are present, and ALSA can open through them.
 
-    Three assets: the compiled ioplug .so, the conf.d PCM definitions
-    (jasper.fanin.ring_conf.RING_CONF_PCMS), and the /dev/shm/jts-ring directory.
-    Since ADR-0100 they are load-bearing on every box.
-
-    Statuses:
-      ok    — .so + conf.d + shm dir present.
-              CAVEAT: presence passes on a STALE .so left by a failed rebuild —
-              it is structurally valid, so it dlopens and registers.
-              `check_ring_ioplug_provenance` separates the two.
-      fail  — an asset is missing, or a present ioplug ALSA cannot load (the
-              -DPIC / arch-mismatch class), which only the open-probe can tell
-              apart from a healthy one.
-
-    THE OPEN-PROBE RUNS ONLY WHERE IT CANNOT DISTURB ANYTHING —
-    :func:`_jts_ring_probeable_pcms` decides and answers nothing on a box
-    carrying audio.
-
-    The "is the ring coherent + alive" verdict belongs to
-    `check_content_transport_coherence` and `check_ring_geometry_coherence`.
+    ``fail`` when an asset is missing, or when a present ioplug cannot be loaded,
+    which only the open-probe can tell. That probe runs only where it cannot disturb
+    audio (:func:`_jts_ring_probeable_pcms`). A STALE .so left by a failed rebuild
+    passes both; `check_ring_ioplug_provenance` finds it.
     """
     label = "ring platform"
-    # Module-level constants (tests monkeypatch them) so the presence snapshot
-    # honors a repointed path.
+    # Module-level constants, which tests repoint.
     presence = ring_assets.ring_asset_presence(
         plugin_dir=_JTS_RING_ALSA_PLUGIN_DIR,
         conf_d=_JTS_RING_CONF_D,
@@ -537,11 +495,10 @@ def _resolved_ring_wire():
 
 @doctor_check()
 def check_ring_ioplug_provenance() -> CheckResult:
-    """Prove that the installed plugin supports the fixed program wire.
+    """The installed plugin supports the fixed program wire.
 
-    A missing/stale record or missing format capability refuses the arm.
-    If topology evidence cannot be read, report the record alone without
-    claiming wire support. Missing plugins belong to the asset check.
+    A missing or stale record, or a missing format capability, refuses the arm. If
+    topology evidence cannot be read, the row reports the record alone.
     """
     label = "ring ioplug provenance"
     so_path = ring_assets.ring_ioplug_so_path(plugin_dir=_JTS_RING_ALSA_PLUGIN_DIR)
@@ -634,26 +591,15 @@ def _ring_reader_stall(path: str) -> str | None:
 def check_ring_reader_stall() -> CheckResult:
     """A ring being WRITTEN but not READ, judged from the SHARED HEADER.
 
-    THE SHARED HEADER IS THE PRIMARY OBSERVER: the C ioplug's counters are
-    process-local fields printed at close, and a ring's reader is blocked in
-    ``writei`` during exactly this fault, so only the header is free to read.
+    The C ioplug's counters are process-local fields printed at close, and a ring's
+    peer is blocked in ``writei`` during exactly this fault, so only the header can
+    be read then. Where Ring A's header cannot be judged (fan-in restarting, ring
+    cleared), fan-in's own ``output.ring.stall_active`` stands in.
 
-    RING A ALSO CARRIES FAN-IN'S OWN WITNESS (issue #1524), read through the
-    evidence memo (``evidence.fanin_status()``): ``output.ring.stall_active``
-    stands in when the header cannot be judged (fan-in restarting, ring
-    cleared). Fan-in's ``stuck_reader_drops`` / ``drop_no_reader`` counters are
-    cumulative SINCE FAN-IN START, so they ride along as detail: an episode the
-    reader already recovered from must not stay red until the next restart.
-
-    Returns:
-      - ok when no ring is stalled, carrying `ring_reader_stall_drops` when
-        Ring A's counters are non-zero from an episode that has since
-        recovered
-      - skipped on a box where no ring is being written and fan-in's STATUS
-        carries no ring block either, so there is nothing to judge
-      - warn naming each stalled ring and its evidence. WARN not FAIL: the ring
-        self-recovers the instant the reader resumes, and the household's
-        remedy is the same either way.
+    Fan-in's ``stuck_reader_drops`` / ``drop_no_reader`` are cumulative SINCE FAN-IN
+    START, so they are detail only: an episode the reader recovered from must not
+    stay red. A stall is ``warn`` and not ``fail``: the ring recovers the instant
+    the reader resumes.
     """
     from jasper.route.grouping_ring import GROUPING_RING_FILE
     from jasper.route.ring_assets import (
@@ -723,33 +669,26 @@ def check_ring_reader_stall() -> CheckResult:
 
 @doctor_check()
 def check_ring_geometry_coherence() -> CheckResult:
-    """Verify the Ring-A geometry agrees across env, conf.d, and on-disk.
+    """The Ring-A geometry agrees across env, conf.d, and on-disk. A mismatch fails
+    the ioplug attach (hw_params EINVAL → crash-loop → start-limit-hit). Three axes:
 
-    The geometry must match or CamillaDSP's ioplug attach fails hard (hw_params
-    EINVAL → crash-loop → start-limit-hit). Three axes:
-
-      1. fan-in's resolved ``JASPER_FANIN_RING_SLOTS`` (jasper.env -> fanin.env
-         systemd env chain, default 4)
+      1. fan-in's resolved ``JASPER_FANIN_RING_SLOTS``
       2. the conf.d: ``jts_ring_capture`` ``n_slots`` against axis 1, and the one
          ``period_frames`` of every block against ``RING_SLOT_FRAMES``, the only
          period fan-in and outputd build
       3. the on-disk ``program.ring`` header vs that conf.d block, on ``n_slots``,
-         ``period_frames`` (the ring slot IS one outputd period, so a stale period
-         fails the attach even with matching slots), ``sample_format`` and
-         ``channels``
+         ``period_frames`` (the ring slot IS one outputd period), ``sample_format``
+         and ``channels``
 
-    UNCONDITIONAL since ADR-0100: Ring A is the only fan-in → CamillaDSP
-    transport, so the graph opens it on every box. A mismatch is ``fail`` (the
-    graph cannot run); a torn conf.d is ``warn``; a ring file with no header
-    yet is ``ok`` — the ordinary state between fan-in restarts, and the next
-    start creates it coherently.
+    A mismatch is ``fail``: Ring A is the only fan-in → CamillaDSP transport
+    (ADR-0100). A torn conf.d is ``warn``; a ring file with no header yet is ``ok``,
+    the ordinary state between fan-in restarts.
     """
     label = "ring geometry"
     from jasper.route.ring_readiness import resolve_effective_fanin_ring_slots
     from jasper.fanin.coupling import RING_SLOTS_ENV_VAR
 
-    # Axis 1: fan-in's resolved env slot count (fail-loud on a bad value).
-    # Off the per-run memo instead of re-opening fanin.env (ADR-0233 rule 4).
+    # Axis 1: fan-in's resolved env slot count.
     resolution = resolve_effective_fanin_ring_slots(evidence.fanin_env() or {})
     if resolution.value is None:
         return CheckResult(
@@ -797,8 +736,7 @@ def check_ring_geometry_coherence() -> CheckResult:
     # Axis 3: the on-disk ring header (what the writer actually created).
     header = ring_header.read_ring_header(ring_assets.RING_A_PROGRAM_FILE)
     if not header.valid:
-        # No coherent on-disk ring yet (fan-in between restarts, or the ring was
-        # cleared). env/conf.d agree, so the next writer create is coherent.
+        # Fan-in between restarts, or the ring was cleared.
         return CheckResult(
             label, "ok",
             f"env + conf.d agree (n_slots={fanin_slots}) but {ring_assets.RING_A_PROGRAM_FILE} "
@@ -806,10 +744,8 @@ def check_ring_geometry_coherence() -> CheckResult:
             "will be created coherently on the next fan-in start.",
             reason=REASON_RING_HEADER_ABSENT,
         )
-    # Every axis the ioplug attach compares — n_slots, period_frames,
-    # sample_format and channels — through the SAME comparator the coupling
-    # reconciler's stale-file guard and CONFIRM self-heal use, so the doctor
-    # cannot call a file coherent that the reconciler is about to delete.
+    # The SAME comparator the coupling reconciler uses, so the doctor cannot call a
+    # file coherent that the reconciler is about to delete.
     verdict = ring_assets.ring_header_matches_conf(
         ring_assets.RING_A_PROGRAM_FILE,
         ring_conf.RING_A_CONF_PCM,
@@ -837,18 +773,14 @@ def check_ring_geometry_coherence() -> CheckResult:
 def check_ring_transport_park() -> CheckResult:
     """No topology this box declares is one the ring cannot serve (ADR-0178).
 
-    ADR-0100 makes ``shm_ring`` the only central transport; ADR-0178 names the
-    shapes it cannot carry and the tracked issue each waits on. A parked box
-    emits NOTHING and no automatic path recovers it, hence ``fail``. The
-    classification, issue numbers and remedy text all come from
-    ``jasper.control.transport_eligibility``, the reader ``/system/snapshot``'s
-    ``transport_park`` and the household audio card also use.
+    ADR-0100 makes ``shm_ring`` the only central transport, so a parked box emits
+    NOTHING, hence ``fail``. The classes, issue numbers and remedy text come from
+    ``jasper.control.transport_eligibility``.
 
-    Three shapes land between ``ok`` and a park — the ADR-0184 coverage seam, a
-    converge refusal, and ADR-0189's mirror of the seam. All three are operator
-    signals their own reader declares to be neither a park nor a household
-    claim, so each is an ``ok`` carrying its reason. ``unclassified`` stays a
-    ``warn``: the ring demonstrably cannot serve that box.
+    Three shapes there are operator signals and not parks: the ADR-0184 coverage
+    seam, a converge refusal, and ADR-0189's mirror of the seam. Each is an ``ok``
+    carrying its reason. ``unclassified`` is a ``warn``: the ring cannot serve that
+    box.
     """
     label = "ring transport parks"
 
@@ -866,9 +798,8 @@ def check_ring_transport_park() -> CheckResult:
 
     if status == "ok":
         if state.get("unproven_endpoint"):
-            # ADR-0184's coverage seam: a width resolves so no topology class
-            # fires, and the box is not active-crossover so the endpoint class is
-            # scoped out.
+            # ADR-0184: a width resolves, so no topology class fires, and the
+            # endpoint class covers active-crossover boxes only.
             return CheckResult(
                 label,
                 "ok",
@@ -882,9 +813,8 @@ def check_ring_transport_park() -> CheckResult:
             )
         refusal = state.get("converge_refused")
         if refusal:
-            # The marker IS armed and every topology class passed, so the box is
-            # ring-ELIGIBLE and still going nowhere. The reason is the snapshot's
-            # own sentence, carried verbatim.
+            # The box is ring-ELIGIBLE and still going nowhere. The reason is the
+            # snapshot's own sentence.
             return CheckResult(
                 label,
                 "ok",
@@ -895,8 +825,7 @@ def check_ring_transport_park() -> CheckResult:
                 reason=REASON_TRANSPORT_CONVERGE_REFUSED,
             )
         if state.get("endpoint_armed_without_active_modes"):
-            # ADR-0189: the marker is armed on a layout that declares no active
-            # mode: reconfiguration lag or a genuine mismatch.
+            # Reconfiguration lag or a genuine mismatch (ADR-0189).
             return CheckResult(
                 label,
                 "ok",

@@ -15,8 +15,6 @@ from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import CheckResult, systemctl_unavailable_result
 
-# Machine-stable codes naming which branch of a web check produced a result
-# (AGENTS.md: tests pin status + reason, never detail prose).
 REASON_WEB_ASSETS_NOT_INSTALLED = "web_assets_not_installed"
 REASON_WEB_ASSETS_MANIFEST_MISSING = "web_assets_manifest_missing"
 REASON_WEB_ASSETS_MISSING = "web_assets_missing"
@@ -37,11 +35,8 @@ REASON_HISTORY_STATS_UNREADABLE = "conversation_history_stats_unreadable"
 REASON_WIZARD_SOCKET_FINDING = "wizard_socket_finding"
 
 def _manifest_entries(manifest: Path) -> list[str]:
-    """Relative asset paths from the installer-written manifest.
-
-    install_web_assets (deploy/lib/install/web-assets.sh) writes one
-    assets/-relative path per line; a blank, comment, absolute, or
-    path-traversing line is dropped rather than distorting the check."""
+    """Relative asset paths from the installer-written manifest, one assets/-relative
+    path per line. A blank, comment, absolute, or path-traversing line is dropped."""
     entries: list[str] = []
     for raw in manifest.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
@@ -53,14 +48,13 @@ def _manifest_entries(manifest: Path) -> list[str]:
 
 @doctor_check()
 def check_web_design_assets() -> CheckResult:
-    """Every installed management-UI static asset must be present.
+    """Every installed management-UI static asset must be present, verified against
+    assets/.install-manifest, which install_web_assets
+    (deploy/lib/install/web-assets.sh) writes.
 
-    Verified against assets/.install-manifest, which install_web_assets
-    writes, so no hand list drifts as pages migrate. A missing stylesheet
-    renders unstyled-but-visible; a missing JS module blanks the page, and a
-    missing shared module blanks every importing page. A missing *manifest*
-    warns rather than guessing from a built-in list that could pass a partial
-    tree as green. All admin-only and non-fatal: redeploy fixes each case."""
+    A missing stylesheet renders unstyled-but-visible; a missing JS module blanks the
+    page, and a missing shared module blanks every importing page. A missing *manifest*
+    warns rather than guessing from a built-in list that could pass a partial tree."""
     web_root = Path(os.environ.get("JASPER_WEB_SHARE_DIR", "/usr/share/jasper-web"))
     if not web_root.is_dir():
         return CheckResult(
@@ -77,8 +71,7 @@ def check_web_design_assets() -> CheckResult:
             "redeploy to write it and verify the asset tree",
             reason=REASON_WEB_ASSETS_MANIFEST_MISSING,
         )
-    # app.css is in the manifest, but pinned explicitly too: it is the design
-    # system itself, and one hardcoded path cannot drift.
+    # app.css is in the manifest, but pinned explicitly too: it is the design system.
     seen: dict[Path, None] = {assets_root / "app.css": None}
     for entry in _manifest_entries(manifest):
         seen.setdefault(assets_root / entry, None)
@@ -103,9 +96,7 @@ def check_web_design_assets() -> CheckResult:
     )
 
 
-# Probe target for check_management_surface. Module constants so tests can
-# point them at fixtures; loopback on purpose — the probe exercises
-# nginx → wizard, not LAN reachability.
+# Loopback on purpose: the probe exercises nginx → wizard, not LAN reachability.
 NGINX_SITE = Path("/etc/nginx/sites-enabled/jasper.conf")
 MANAGEMENT_PROBE_URL = "http://127.0.0.1/system/"
 
@@ -174,14 +165,11 @@ def check_management_surface() -> CheckResult:
 
 @doctor_check()
 def check_tool_catalog() -> CheckResult:
-    """Report the /assistant/tools/ catalog the wizard serves: present, tool count,
-    how many the household disabled, and whether a voice restart is pending.
+    """The /assistant/tools/ catalog the wizard serves.
 
-    With no voice provider jasper-voice never writes the catalog, so that is
-    a skip rather than a failure; with a provider set but no catalog on disk,
-    warn — the wizard renders "not ready" and toggles do not take effect.
-    Reads the light view (jasper.tools.tool_catalog_view), never the heavy
-    registry."""
+    With no voice provider jasper-voice never writes the catalog, so that is a skip;
+    with a provider set but no catalog on disk, warn: the wizard renders "not ready" and
+    toggles do not take effect."""
     from ...tools.tool_catalog_view import summary
     from ...voice.provider_state import read_active_provider
 
@@ -212,19 +200,16 @@ def check_tool_catalog() -> CheckResult:
 
 @doctor_check()
 def check_conversation_history() -> CheckResult:
-    """Report whether the opt-in conversation-history store is usable.
-
-    Capture is default-off, so an absent DB is normal until the household
-    enables history. Once configured on, the read-side store must open cleanly
-    or `/assistant/chat/` cannot show the log jasper-voice writes.
-    """
+    """The opt-in conversation-history store is usable. Capture is default-off, so an
+    absent DB is normal; once enabled, the read-side store must open cleanly or
+    `/assistant/chat/` cannot show the log jasper-voice writes."""
     from jasper.voice.conversation_history import health
 
     label = "conversation history"
     info = health(warn_unavailable=True)
     if not info["capture_enabled"]:
-        # Off by operator intent, and the off state WAS observed — `ok` with
-        # a reason, not a skip (ADR-0233 rule 3).
+        # Off by operator intent, and the off state WAS observed: `ok`, not a skip
+        # (ADR-0233 rule 3).
         return CheckResult(
             label, "ok", "capture disabled", reason=REASON_HISTORY_DISABLED,
         )
@@ -249,34 +234,26 @@ def check_conversation_history() -> CheckResult:
     )
 
 
-# The socket-activated wizard family, by unit basename (both `<name>.service`
-# and `<name>.socket` derive from each entry). Canonical membership is the
-# installer's WIZARD_UNITS array (deploy/lib/install/systemd-units.sh);
-# tests/test_doctor_web.py pins this tuple set-equal to it and to the shipped
-# deploy/systemd/jasper-*.socket files. One name covers both profiles (a
-# streambox installs its web units under the same names), so no profile branch.
+# The socket-activated wizard family, by unit basename, on both profiles. Canonical
+# membership is the installer's WIZARD_UNITS array
+# (deploy/lib/install/systemd-units.sh); tests/test_doctor_web.py pins this tuple to it.
 WIZARD_UNITS = (
     "jasper-web",
     "jasper-correction-web",
 )
 
-# systemd's own name for "I gave up starting the service this socket
-# triggers", as it appears in `systemctl show <socket> --property=Result`.
+# systemd's own name for "I gave up starting the service this socket triggers", as it
+# appears in `systemctl show <socket> --property=Result`.
 _START_LIMIT_RESULT = "service-start-limit-hit"
 
 
 def _wizard_socket_state(unit: str) -> tuple[str, str] | None:
-    """``(ActiveState, finding)`` for one wizard's ``.socket``, or ``None``
-    when systemctl itself is unavailable, so the caller skips the whole sweep
-    once.
+    """``(ActiveState, finding)`` for one wizard's ``.socket``, or ``None`` when
+    systemctl itself is unavailable, so the caller skips the whole sweep once. A reply
+    that carries no state for THIS socket is a finding instead.
 
-    A reply that carries no state for THIS socket is not that: it is one
-    unreadable unit among readable ones, so it becomes a finding rather than
-    skipping the sweep.
-
-    ``finding`` is empty when the listener is bound — including when the unit
-    is not installed on this profile, which reads as ``ActiveState=inactive``
-    rather than erroring.
+    ``finding`` is empty when the listener is bound, and when the unit is not installed
+    on this profile, which reads as ``ActiveState=inactive``.
     """
     if evidence.unit_states() is None:
         return None
@@ -308,18 +285,12 @@ def _wizard_socket_state(unit: str) -> tuple[str, str] | None:
 
 @doctor_check(core=True)
 def check_wizard_socket_start_limits() -> CheckResult:
-    """A failed ``.socket`` is what a start-limited wizard looks like.
+    """A failed ``.socket`` is what a start-limited wizard looks like: the listener is
+    unbound and the wizard unreachable until an operator runs ``reset-failed``.
 
-    Reads each :data:`WIZARD_UNITS` member's ``.socket`` ActiveState (never
-    the service — the service cycles through ``failed`` during ordinary
-    ``Restart=on-failure`` retries, the socket does not): ``failed`` is a
-    finding (listener unbound, wizard unreachable until an operator runs
-    ``reset-failed``); ``inactive``/``Result=success`` is a unit this profile
-    does not install, not a finding; anything else is healthy. ``Result`` is
-    reported but never gated on, so a socket killed by any marker (not just
-    ``service-start-limit-hit``) still surfaces. A read that fails outright
-    (no ``ActiveState`` in the reply) is a ``fail``, never an ``ok`` standing
-    in for "could not tell".
+    Reads the socket, never the service, which cycles through ``failed`` during ordinary
+    ``Restart=on-failure`` retries. ``Result`` is reported but never gated on, so a
+    socket killed by any marker still surfaces.
     """
     label = "wizard socket start limits"
     observed: list[str] = []

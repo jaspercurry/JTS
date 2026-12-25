@@ -4,10 +4,9 @@
 
 """jasper-doctor checks for the jasper-fanin mixer and its ALSA wiring.
 
-One-way audio-runtime import chain ``audio_runtime_camilla`` -> ``_fanin`` ->
-``_outputd`` -> ``_ring``: this module may import only from
-``audio_runtime_camilla``. `CheckResult.reason` vocabulary and the
-skipped-vs-ok rule: ADR-0233 rule 3.
+Second link of the one-way import chain ``audio_runtime_camilla`` -> ``_fanin`` ->
+``_outputd`` -> ``_ring``: this module may import only from the first.
+`CheckResult.reason` vocabulary and the skipped-vs-ok rule: ADR-0233 rule 3.
 """
 from __future__ import annotations
 
@@ -59,9 +58,8 @@ REASON_FANIN_TTS_DROPPED_RECENTLY = "fanin_tts_dropped_recently"
 REASON_FANIN_SCHED_POLICY_UNREPORTED = "fanin_sched_policy_unreported"
 REASON_FANIN_SCHED_POLICY_NOT_FIFO = "fanin_sched_policy_not_fifo"
 
-# How recent a TTS drop has to be to be worth a row. Long enough to survive one
-# listening session's worth of doctor runs, short enough that a boot-time drop
-# does not latch the row warn until the next restart.
+# How recent a TTS drop has to be to be worth a row: long enough for one listening
+# session's doctor runs, short enough that a boot-time drop does not latch the row.
 FANIN_TTS_DROP_RECENT_MS = 900_000
 
 REASON_HOST_CLOCK_DISABLED = "host_clock_disabled"
@@ -81,10 +79,8 @@ _ALOOP_CARD_ID = "Loopback"
 
 
 def asound_pcm_block(text: str, name: str) -> str | None:
-    """Return a top-level pcm.NAME block body from an asoundrc.
-
-    Not a general ALSA parser: a drift detector for our own generated file,
-    where each top-level block ends at the next `pcm.`/`ctl.` definition.
+    """A top-level pcm.NAME block body from our own generated asoundrc, where each
+    block ends at the next `pcm.`/`ctl.` definition; not a general ALSA parser.
     """
     pattern = re.compile(rf"^pcm\.{re.escape(name)}\s*\{{", re.MULTILINE)
     match = pattern.search(text)
@@ -114,10 +110,8 @@ _ASOUND_EXPECTED_ALIASES = {
 
 @doctor_check()
 def check_fanin_asound_wiring() -> CheckResult:
-    """Verify the deployed ALSA graph is the fan-in graph.
-
-    Scope is the RENDERER side of the snd-aloop graph only — drift detection
-    against `deploy/alsa/asoundrc.jasper`. The ring (ADR-0100) is covered by
+    """The deployed RENDERER side of the snd-aloop graph matches
+    `deploy/alsa/asoundrc.jasper`. The ring is covered by
     `check_ring_platform_assets` and `check_ring_geometry_coherence`.
     """
     label = "fan-in ALSA wiring"
@@ -138,10 +132,9 @@ def check_fanin_asound_wiring() -> CheckResult:
             reason=REASON_ASOUND_CONF_UNREADABLE,
         )
 
-    # snd-aloop pins both halves of a cable to one format, and the reader half
-    # is jasper-fanin, whose capture opens are the constant
-    # `mixer::pcm_open::LANE_CAPTURE_FORMAT`. So the expected lane width is the
-    # program wire itself, not anything this box declares.
+    # snd-aloop pins both halves of a cable to one format, and the reader half is
+    # jasper-fanin, whose capture opens are the constant
+    # `mixer::pcm_open::LANE_CAPTURE_FORMAT`.
     wire = RING_WIRE_FORMAT_WIDE
     missing: list[str] = []
     wrong: list[str] = []
@@ -157,8 +150,8 @@ def check_fanin_asound_wiring() -> CheckResult:
         ):
             wrong.append(f"{alias}≠{slave}")
         elif f"format {wire}" not in block:
-            # Reported apart from a wrong slave: the lane is wired correctly and
-            # only its WIDTH disagrees, which has its own remedy.
+            # Apart from a wrong slave: only the lane's WIDTH disagrees, which has
+            # its own remedy.
             sheared.append(alias)
     if missing or wrong or sheared:
         parts = []
@@ -171,8 +164,7 @@ def check_fanin_asound_wiring() -> CheckResult:
                 f"lane width ≠ {wire} (the program wire): "
                 + ", ".join(sheared)
             )
-        # One row can carry several classes; the reason names the worst, so a
-        # box whose only defect is a width shear says so.
+        # One row can carry several classes; the reason names the worst.
         drift_reason = (
             REASON_ASOUND_LANE_MISSING if missing
             else REASON_ASOUND_LANE_WRONG_SLAVE if wrong
@@ -191,18 +183,12 @@ def check_fanin_asound_wiring() -> CheckResult:
 
 @doctor_check(core=True)
 def check_fanin_service() -> CheckResult:
-    """The jasper-fanin systemd unit is required for renderer audio.
+    """jasper-fanin, which all renderer audio needs, is enabled, running and answers
+    STATUS; else ``fail``.
 
-    Returns:
-      - ok ("active, responding") when enabled and the UDS endpoint
-        replies to STATUS with a fresh progress sentinel.
-      - fail when disabled/inactive or when STATUS cannot be read.
-      - warn, composed over every remaining branch so none masks another: a
-        stale work loop, an input buffer under its validated size, an
-        off-contract assistant gain.
-        Every composed fault is a warn — there is no severity ranking among
-        them — and the reported reason is the FIRST fault found, not the
-        "worst" one.
+    ``warn`` for a stale work loop, an input buffer under its validated size, or an
+    off-contract assistant gain. The row names every such fault; its reason is the
+    FIRST one found.
     """
     service_failure = service_state_failure(
         "jasper-fanin service",
@@ -237,7 +223,6 @@ def check_fanin_service() -> CheckResult:
 
     output = data.get("output")
     if not isinstance(output, dict):
-        # Not a finding: a fan-in built from this tree always publishes it.
         return CheckResult(
             "jasper-fanin service",
             "fail",
@@ -259,9 +244,8 @@ def check_fanin_service() -> CheckResult:
     tts_raw = data.get("tts")
     tts = tts_raw if isinstance(tts_raw, dict) else {}
 
-    # Every branch below describes an ACTIVE, responding fan-in, so none returns
-    # early: an undersized buffer must not mask a wedged work loop. One row, the
-    # first fault's reason.
+    # None of these returns early: an undersized buffer must not mask a wedged work
+    # loop.
     faults: list[tuple[str, str]] = []
     if progress.state == "stale":
         faults.append((REASON_FANIN_PROGRESS_STALE, "the work loop may be wedged"))
@@ -303,7 +287,6 @@ def check_fanin_service() -> CheckResult:
 
 
 def _host_clock_health_from_status(data: FaninStatus) -> CheckResult:
-    """Classify fan-in's additive host-clock state without touching hardware."""
     label = "USB host clock"
     host_clock_raw = data.get("host_clock")
     host_clock = host_clock_raw if isinstance(host_clock_raw, dict) else {}
@@ -341,12 +324,9 @@ def _host_clock_health_from_status(data: FaninStatus) -> CheckResult:
     max_attempts = probe.get("max_attempts")
 
     if ladder == "probing":
-        # Await-lock, baseline, step and the single retry wait are bounded
-        # acquisition states, not permanent failures — including a fresh
-        # session whose ctl device is still opening, where `ready` is
-        # expected to be False. This exemption must be evaluated BEFORE the
-        # actuator-unavailable fail below, or that bounded, still-opening
-        # state hard-fails instead of reading as recovering.
+        # Bounded acquisition states, not permanent failures. A fresh session whose
+        # ctl device is still opening has `ready` False, so this comes BEFORE the
+        # actuator-unavailable fail below.
         return CheckResult(
             label,
             "ok",
@@ -387,10 +367,9 @@ def _host_clock_health_from_status(data: FaninStatus) -> CheckResult:
 
 
 def _fanin_payload(label: str) -> FaninStatus | CheckResult:
-    """The fan-in STATUS reply, or a ``skipped`` row for a read that failed.
-
-    ``needs=`` blocks a row only when the service row FAILED; a service row
-    skipped for systemctl leaves the read unjudged, so it is named here.
+    """The fan-in STATUS reply, or a ``skipped`` row for a read that failed:
+    ``needs=`` blocks a row only when the service row FAILED, not when it was
+    skipped for systemctl.
     """
     status = evidence.fanin_status()
     if status.payload is not None:
@@ -408,7 +387,7 @@ def _fanin_payload(label: str) -> FaninStatus | CheckResult:
 
 @doctor_check(needs=("check_fanin_service",))
 def check_fanin_host_clock() -> CheckResult:
-    """Report persistent USB host-clock recovery/fallback with exact cause."""
+    """Persistent USB host-clock recovery/fallback, with its cause."""
     data = _fanin_payload("USB host clock")
     if isinstance(data, CheckResult):
         return data
@@ -416,25 +395,17 @@ def check_fanin_host_clock() -> CheckResult:
 
 @doctor_check(needs=("check_fanin_service",))
 def check_fanin_tts_drops() -> CheckResult:
-    """Report fan-in TTS protocol errors and pending-budget drops.
+    """Fan-in TTS protocol errors and pending-budget drops.
 
-    fan-in's TTS lane drops whole audio commands that arrive while its bounded
-    pending queue is full (it cannot block the socket reader without stalling
-    barge-in FLUSH behind queued audio). The Python writer paces itself to stay
-    under that budget (`_OUTPUTD_PACE_AHEAD_SEC` in jasper/voice/tts_playout.py), so a
-    nonzero drop counter means assistant/cue audio audibly skipped.
+    fan-in drops whole TTS audio commands that arrive while its bounded pending
+    queue is full (blocking the socket reader would stall barge-in FLUSH behind
+    queued audio). The Python writer paces itself to stay under that budget
+    (`_OUTPUTD_PACE_AHEAD_SEC` in jasper/voice/tts_playout.py), so a drop means
+    assistant or cue audio audibly skipped.
 
-    Every counter here is CUMULATIVE SINCE FAN-IN START, so the verdict keys on
-    `tts.last_drop_age_ms` instead: a drop inside FANIN_TTS_DROP_RECENT_MS is a
-    live fault and warns, while the same counters with no recent drop stay ok
-    rather than latching one boot-time drop red until the next restart. A build
-    that publishes no `last_drop_age_ms` keeps the counter-only verdicts below
-    unchanged; drop the recency branch if no build ever publishes it.
-
-    Returns:
-      - warn when a drop happened inside the recency window.
-      - ok whenever STATUS is readable and nothing dropped recently, carrying
-        the counter branch that fired as its reason.
+    The counters are CUMULATIVE SINCE FAN-IN START, so only
+    `tts.last_drop_age_ms` inside FANIN_TTS_DROP_RECENT_MS warns; the counters alone
+    are an ``ok`` that carries its reason.
     """
     name = "fan-in TTS delivery"
     data = _fanin_payload(name)
@@ -522,14 +493,9 @@ def check_fanin_tts_drops() -> CheckResult:
 
 @doctor_check(needs=("check_fanin_service",))
 def check_fanin_sched_policy() -> CheckResult:
-    """jasper-fanin's mixer loop must be running SCHED_FIFO.
-
-    The loop is period-hot: demoted to SCHED_OTHER it keeps its counters clean
-    while missing deadlines under load, which reaches the household as
-    intermittent skipping with no xrun to point at. Fail-soft in both
-    directions — a build that does not publish the field is `skipped`, never a
-    warn about a policy nothing observed. Remove this row if no daemon build
-    ever publishes `sched_policy`: a permanently skipped row is noise.
+    """jasper-fanin's mixer loop must run SCHED_FIFO. Demoted to SCHED_OTHER it
+    misses deadlines under load while its counters stay clean, which the household
+    hears as intermittent skipping with no xrun to point at.
     """
     name = "fan-in scheduling policy"
     data = _fanin_payload(name)
@@ -538,7 +504,7 @@ def check_fanin_sched_policy() -> CheckResult:
     raw = data.get("sched_policy")
     policy = raw.strip() if isinstance(raw, str) else ""
     # "unknown" is the daemon's sched_getscheduler() error return: nothing was
-    # observed, which is unreported, not a demotion.
+    # observed.
     if not policy or policy.lower() == "unknown":
         return CheckResult(
             name,
@@ -560,52 +526,27 @@ def check_fanin_sched_policy() -> CheckResult:
     return CheckResult(name, "ok", policy)
 
 
-# ---------------------------------------------------------------------------
-# The aloop-remnant guard (ADR-0100).
+# The aloop-remnant guard (ADR-0100): every OPEN aloop substream has a registered
+# purpose, derived from `_ALOOP_LANES`. Nothing writes or reads pairs 3, 5, 6 and 7,
+# so an open one there has resurrected a deleted lane: a WARN naming a pid, not a
+# broken speaker. They stay reserved because pcm_substreams stays 8, so no surviving
+# pair renumbers (deploy/modprobe.d/snd-aloop.conf).
 #
-# WHAT IT ASSERTS. Every OPEN aloop substream has a REGISTERED purpose, where
-# the registered set is DERIVED — never restated — from the one place that
-# still owns a pair allocation:
-#
-#   pairs 0-2, 4  `_ALOOP_LANES`                   (above, this module)
-#
-# Deriving rather than tabulating makes retirement MECHANICAL: a pair stops
-# being registered the moment its owning constant stops naming it.
-#
-# Pairs 3, 5, 6 and 7 are absent because no owner names them: nothing writes
-# or reads them any more (pair 3 lost its last opener when the USB lane stopped
-# taking an aloop substream), so an open pair there has resurrected a deleted
-# lane. That is the WARN — migration hygiene naming a pid, not a
-# broken speaker. They stay reserved rather than reclaimed, per
-# deploy/modprobe.d/snd-aloop.conf: pcm_substreams stays 8 so no surviving
-# pair renumbers.
-#
-# BOUNDED. At most 4 PCM directories x `_ALOOP_SUBSTREAMS` status reads (32
-# small procfs files), plus one `comm`/`cgroup` read per offender, capped at
-# `_ALOOP_OFFENDER_DETAIL_CAP` offenders in the message.
-#
-# FAIL-SOFT. An unreadable /proc observed nothing, so it is `skipped`, never an
-# exception.
-#
-# SERIALIZED. `exclusive_group="audio-probe"` shares a lane with
-# `check_renderer_device_resolvable` (renderers.py), which opens real PCMs with
-# `aplay`, so an unregistered pair briefly held open by that probe would read as
-# an offender.
-# ---------------------------------------------------------------------------
+# Bounded at 4 PCM directories x `_ALOOP_SUBSTREAMS` status reads. Shares the
+# "audio-probe" lane with `check_renderer_device_resolvable`, whose `aplay` probe
+# would otherwise read as an offender.
 
 #: procfs ALSA root; `JASPER_ASOUND_ROOT` overrides it for tests.
 _ALOOP_PROC_ROOT_ENV = "JASPER_ASOUND_ROOT"
 _ALOOP_PROC_ROOT_DEFAULT = "/proc/asound"
 
-#: snd-aloop exposes two PCM devices, each with a playback and a capture side.
 _ALOOP_PCM_DIRS = ("pcm0p", "pcm0c", "pcm1p", "pcm1c")
 
-#: `pcm_substreams=8` in deploy/modprobe.d/snd-aloop.conf — pairs 0..7. Pinned
-#: against that file by tests/test_doctor_audio_runtime_fanin.py.
+#: `pcm_substreams=8` in deploy/modprobe.d/snd-aloop.conf: pairs 0..7. Pinned against
+#: that file by tests/test_doctor_audio_runtime_fanin.py.
 _ALOOP_SUBSTREAMS = 8
 
-#: Cap on how many offenders are spelled out in the FAIL detail, so a
-#: pathological box cannot produce an unbounded doctor line.
+#: Cap on how many offenders the warn detail spells out.
 _ALOOP_OFFENDER_DETAIL_CAP = 4
 
 
@@ -616,8 +557,7 @@ def _aloop_proc_root() -> Path:
 
 
 def _derive_registered_pairs() -> dict[int, str]:
-    """``{pair: provenance}`` derived from the owning facts (see header comment).
-    """
+    """``{pair: provenance}`` from the owning lane table."""
     return {
         pair: f"fan-in input lane {label!r}"
         for label, _alias, pair in _ALOOP_LANES
@@ -625,11 +565,8 @@ def _derive_registered_pairs() -> dict[int, str]:
 
 
 def _aloop_substream_owner(status_text: str) -> str:
-    """Best-effort ``pid=N comm=… cgroup=…`` for an open substream.
-
-    Returns ``""`` when nothing is readable: a procfs race (the owner exits
-    between the status read and the comm read) degrades to LESS DETAIL, never to
-    a changed status.
+    """Best-effort ``pid=N comm=… cgroup=…`` for an open substream, or ``""``: the
+    owner can exit between the status read and the comm read.
     """
     m = re.search(r"owner_pid\s*:\s*(\d+)", status_text)
     if not m:
@@ -647,7 +584,7 @@ def _aloop_substream_owner(status_text: str) -> str:
         if not value:
             continue
         if name == "cgroup":
-            # Keep only the leaf unit; the full cgroup path is long.
+            # The leaf unit only; the full cgroup path is long.
             value = value.splitlines()[-1].rsplit("/", 1)[-1]
         parts.append(f"{name}={value}")
     return " ".join(parts)
@@ -655,15 +592,8 @@ def _aloop_substream_owner(status_text: str) -> str:
 
 @doctor_check(exclusive_group="audio-probe")
 def check_aloop_registered_substreams() -> CheckResult:
-    """snd-aloop is loaded only for the bounded aloop remnant this check
-    measures — nothing else holds it.
-
-    See the header comment above for the rationale; the statuses:
-
-    - snd-aloop absent            -> skipped (no remnant on this box)
-    - /proc unreadable            -> skipped (nothing was observed)
-    - every open pair registered  -> ok, reporting the remnant's current size
-    - an UNREGISTERED pair open   -> warn, naming the offender
+    """No snd-aloop substream is open without a registered purpose; see the comment
+    above. An absent card or an unreadable /proc is ``skipped``.
     """
     label = "aloop remnant"
 
@@ -692,8 +622,7 @@ def check_aloop_registered_substreams() -> CheckResult:
                     encoding="utf-8", errors="replace"
                 )
             except FileNotFoundError:
-                # A substream this kernel does not expose is a narrower module,
-                # not a fault.
+                # A substream this kernel does not expose is not a fault.
                 continue
             except OSError:
                 unreadable += 1

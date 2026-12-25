@@ -4,9 +4,9 @@
 
 """jasper-doctor checks over the cue subsystem.
 
-`check_cue_cache` catches a missing baked cue before `AudioCueManager.play()`
-silently WARNs instead of telling the operator; `check_cue_delivery` judges
-the delivery record the running daemon publishes at /state.cues.
+`check_cue_cache` catches a missing baked cue before `AudioCueManager.play()` silently
+WARNs instead of telling the operator; `check_cue_delivery` judges the delivery record the
+running daemon publishes at /state.cues.
 """
 from __future__ import annotations
 
@@ -21,7 +21,6 @@ from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import CheckResult
 
-# Machine-stable reason codes (AGENTS.md: tests pin status + reason, never detail prose).
 REASON_CUE_CACHE_MISSING = "cue_cache_missing"
 REASON_CUE_CACHE_FALLBACK_ONLY = "cue_cache_fallback_only"
 REASON_CUE_CACHE_STALE = "cue_cache_stale"
@@ -81,13 +80,11 @@ def check_cue_cache(cfg: Config) -> CheckResult:
 
 @doctor_check()
 def check_cue_delivery() -> CheckResult:
-    """Judge the cue-delivery record jasper-voice publishes at /state.cues,
-    whose failures are otherwise visible only in the journal.
+    """The cue-delivery record jasper-voice publishes at /state.cues.
 
-    Every state a snapshot cannot be read from is `skipped`: an unknown
-    record must never render as a healthy one. The `warn` is the LAST
-    outcome, not the lifetime counter — those counters are monotonic, so
-    alarming on them would never clear after one historical failure.
+    Every state a snapshot cannot be read from is `skipped`: an unknown record must never
+    render as a healthy one. The `warn` is the LAST outcome, not the monotonic lifetime
+    counter, which would never clear after one historical failure.
     """
     payload = evidence.control_state().payload
     if not isinstance(payload, dict):
