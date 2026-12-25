@@ -18,6 +18,7 @@ from jasper.audio_measurement.room_limits import (
     width_octaves,
 )
 from jasper.audio_measurement.seat_figures import spread_rms_db
+from jasper.audio_measurement.series_stats import magnitude_db
 
 #: Points in a composed check's own log sweep, when it is the denser axis.
 _COMPOSED_GRID_POINTS = 512
@@ -76,7 +77,7 @@ def median_features(median: RoomMedian) -> list[dict[str, Any]]:
 
 
 def _response_db(entries: Sequence[Mapping[str, Any]], grid: np.ndarray) -> np.ndarray:
-    response = 20.0 * np.log10(np.maximum(np.abs(chain_response(entries, grid)), 1e-12))
+    response = magnitude_db(chain_response(entries, grid))
     if not np.all(np.isfinite(response)):
         raise ValueError("room response is not finite")
     return response

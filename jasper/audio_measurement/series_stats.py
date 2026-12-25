@@ -15,6 +15,11 @@ from .band_ladders import SERIES_STATS_FLATNESS_BAND_HZ, SERIES_STATS_TILT_BAND_
 from .spatial_combine import octave_bands_hz
 
 
+def magnitude_db(response: np.ndarray) -> np.ndarray:
+    """``20*log10(|response|)``, floored at -240 dB so that a zero bin stays finite."""
+    return 20.0 * np.log10(np.maximum(np.abs(response), 1e-12))
+
+
 def power_mean_db(values_db: np.ndarray) -> float:
     """``10*log10(mean(10**(dB/10)))`` — power (energy) mean, NOT a linear
     average of dB values."""

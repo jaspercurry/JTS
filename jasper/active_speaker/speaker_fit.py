@@ -29,7 +29,7 @@ from jasper.active_speaker.crossover_v2.spatial import primary_sweep_bands
 from jasper.active_speaker.linearization_envelope import DEFAULT_ENVELOPE_GRID_HZ, ladder_smooth
 from jasper.active_speaker.linearization_budget import fit_budgets_by_role
 from jasper.active_speaker.linearization_fit import (
-    FitVocabulary, LinearizationFit, complex_correction_response, unavailable_fit,
+    FitVocabulary, LinearizationFit, complex_correction_response, response_db, unavailable_fit,
 )
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError
 from jasper.active_speaker.measurement_programs import POSE_KIND_BEARING, PURPOSE_SPEAKER, REGIME_SUMMED
@@ -360,7 +360,7 @@ def speaker_fit(
             np.geomspace(section.fc_hz / 2, section.fc_hz * 2, 49)
             for section in sections.get(role, ())
         ])) if sections.get(role) else np.array([])
-        correction_db = 20 * np.log10(np.maximum(np.abs(complex_correction_response(fit.filters, grid)), 1e-12))
+        correction_db = response_db(fit.filters, grid)
         handover_shifts[role] = power_mean_db(correction_db) if grid.size and finite[role] else None
     linearization = {driver.role: {
         "boost_evidence": {"design_poses": cloud.n_positions, "band_spread": [asdict(band) for band in cloud.band_spread],

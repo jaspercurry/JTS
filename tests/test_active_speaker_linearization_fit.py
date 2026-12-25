@@ -1168,6 +1168,17 @@ def test_cd_horn_taper_stays_trailing_when_the_lift_stage_boosts():
     assert slots.count("taper") == 1
 
 
+def test_a_fit_band_above_the_mic_ceiling_gets_no_horn_lift():
+    resp = _tweeter_response(_cd_horn_db(_NATIVE_FREQS_HZ))
+    envelope = compose_envelope(
+        "tweeter", resp, excited_band_hz=(2000.0, 20000.0), mic_tier="consumer",
+        driver_class="compression_horn", excluded_bands_hz=((13000.0, 16000.0),),
+    )
+    fit = fit_driver_linearization(resp, envelope, vocabulary=FitVocabulary(band_hz=(13000.0, 16000.0)))
+    assert fit.fit_band_hz[0] > _mic_ceiling_hz(envelope)
+    assert _hf_spend_db(fit) == 0.0
+
+
 def test_cd_horn_continuation_policy_covers_every_driver_class():
     """The policy table must key EXACTLY on DRIVER_CLASSES — no declared class
     can fall through to an undefined continuation policy."""
