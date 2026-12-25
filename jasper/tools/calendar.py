@@ -153,7 +153,7 @@ def _make_calendar_today_summary(clients: "GoogleClients", setup_url: str, monit
         canonical = clients.resolve_account(account)
         if canonical is None:
             return no_account_error(clients, account, setup_url)
-        service = clients.build_calendar(canonical)
+        service = await asyncio.to_thread(clients.build_calendar, canonical)
         if service is None:
             return no_credentials_error(canonical, setup_url)
         now = datetime.now().astimezone()
@@ -210,7 +210,7 @@ def _make_calendar_upcoming(clients: "GoogleClients", setup_url: str, monitor):
         # multi-megabyte response (Google enforces 250-event maxResults
         # but we cap earlier for predictable latency).
         window_hours = min(window_hours, 24 * 30)
-        service = clients.build_calendar(canonical)
+        service = await asyncio.to_thread(clients.build_calendar, canonical)
         if service is None:
             return no_credentials_error(canonical, setup_url)
         now = datetime.now().astimezone()
