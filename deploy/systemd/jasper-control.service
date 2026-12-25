@@ -86,7 +86,8 @@ RestartSec=5
 # token-cache writes. (The full jasper-doctor runs as ROOT via the
 # jasper-doctor-json.service oneshot, so it does NOT depend on systemd-journal.)
 # `video` owns /dev/vcio (0660 root:video), which `vcgencmd get_throttled` opens
-# for the supply-voltage bits.
+# for the supply-voltage bits. The device takes every firmware mailbox call, so
+# the grant is wider than that one read.
 #
 # `jts-ring` (issue #2786): /state's grouping `ring` block reads the first 128
 # bytes of /dev/shm/jts-ring/grouping.ring — the shared header that says whether
