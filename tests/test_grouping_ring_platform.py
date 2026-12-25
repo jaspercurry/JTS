@@ -318,18 +318,15 @@ def test_the_confd_path_key_is_the_ring_file_python_names():
     assert m.group(1) == GROUPING_RING_FILE
 
 
-def test_the_doctor_stall_check_judges_the_grouping_ring(monkeypatch, tmp_path):
+def test_the_doctor_stall_check_judges_the_grouping_ring(monkeypatch):
     """The grouping ring is in ``check_ring_reader_stall``'s hand-kept tuple."""
-    # An absent file is not present -> the check skips it. The inertness claim.
-    assert ring_header.ring_stall_verdict(str(tmp_path / "absent.ring")).present is False
-
     asked: list[str] = []
 
-    def _spy(path: str, **kwargs: object) -> ring_header.RingStallVerdict:
+    def _spy(path: str) -> ring_header.RingFlowState:
         asked.append(path)
-        return ring_header.RingStallVerdict(present=False, detail="absent (test)")
+        return ring_header.RingFlowState(state=ring_header.RING_FLOW_ABSENT)
 
-    monkeypatch.setattr(ring_header, "ring_stall_verdict", _spy)
+    monkeypatch.setattr(ring_header, "ring_flow_state", _spy)
     result = audio_runtime_ring.check_ring_reader_stall()
 
     assert GROUPING_RING_FILE in asked, (

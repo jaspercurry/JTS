@@ -31,7 +31,7 @@ from ._doctor_audio_runtime_fixtures import (
 )
 from .doctor_test_support import record_active_dac
 from .ring_abi import ring_abi
-from .test_ring_header import _ring_file
+from .test_ring_header import _ring
 
 
 def _point_entry_lock_at(monkeypatch, tmp_path: Path) -> Path:
@@ -1123,8 +1123,10 @@ def test_ring_reader_stall_warns_on_ring_a_header_stall(monkeypatch, tmp_path):
 
     _absent_other_rings(monkeypatch, tmp_path)
     real_now = time.monotonic_ns()
-    stalled_path = _ring_file(
+    stalled_path = _ring(
         tmp_path,
+        writer_pid=1,
+        reader_pid=2,
         writer_hb=real_now - 5_000_000,
         reader_hb=max(real_now - 3_000_000_000, 1),
     )
