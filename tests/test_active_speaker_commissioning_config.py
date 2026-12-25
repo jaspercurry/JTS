@@ -13,7 +13,13 @@ import yaml as yaml_lib
 from jasper.active_speaker.camilla_yaml.emit_commissioning import (
     emit_active_speaker_commissioning_config,
 )
+from jasper.active_speaker.camilla_names import STARTUP_MUTE_GAIN_DB, output_commission_mute_name
 from jasper.active_speaker.camilla_yaml.topology import audible_outputs_for_role
+from jasper.active_speaker.graph_safety import (
+    output_hard_muted_and_wired,
+    tweeter_guard_present,
+    view_from_yaml_dict,
+)
 from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
 from jasper.active_speaker.environment import classify_camilla_config_text
 from jasper.active_speaker.camilla_yaml import APPLIED_RESPONSE_FILTER_MODE
@@ -93,6 +99,49 @@ def test_commissioning_config_preserves_production_safety():
         limiter = parsed["filters"][f"as_{role}_startup_limiter"]["parameters"]
         assert limiter["clip_limit"] == -12.0
         assert limiter["soft_clip"] is True
+
+
+@pytest.mark.parametrize(
+    ("audible", "unwire", "muted", "tweeter_guarded"),
+    [
+        (frozenset(), None, {0, 1, 2, 3}, True),
+        ({1}, None, {0, 2, 3}, True),
+        (frozenset(), "as_out0_commission_mute", {1, 2, 3}, True),
+        (frozenset(), "as_tweeter_protective_hp", {0, 1, 2, 3}, False),
+    ],
+    ids=["muted", "one-audible", "mute-unwired", "protection-unwired"],
+)
+def test_commissioning_config_wires_its_mutes_and_tweeter_protection(
+    audible, unwire, muted, tweeter_guarded
+):
+    """A filter that is defined but not in the pipeline protects nothing."""
+    parsed = yaml_lib.safe_load(emit_active_speaker_commissioning_config(
+        _preset(_two_way_preset("stereo")),
+        playback_device=ACTIVE_PCM,
+        audible_outputs=audible,
+    ))
+    parsed["pipeline"] = [
+        step for step in parsed["pipeline"] if unwire not in step.get("names", [])
+    ]
+    view = view_from_yaml_dict(parsed)
+
+    assert {
+        index
+        for index in range(4)
+        if output_hard_muted_and_wired(
+            view,
+            index,
+            mute_name=output_commission_mute_name(index),
+            mute_gain_db=STARTUP_MUTE_GAIN_DB,
+        )
+    } == muted
+    assert tweeter_guard_present(
+        view,
+        channels={1, 3},
+        hp_name="as_tweeter_protective_hp",
+        limiter_name="as_tweeter_startup_limiter",
+        limiter_clip_ceiling_db=-12.0,
+    ) is tweeter_guarded
 
 
 def test_applied_response_mode_uses_crossover_hp_not_bringup_hp():
@@ -189,22 +238,17 @@ def test_commissioning_config_is_parseable_yaml_for_all_layouts():
 
 
 def test_commissioning_config_classifies_as_active_startup_candidate():
-    # The commissioning config is what staging now PERSISTS as the boot config.
-    # It deliberately lacks the startup emitter's source-comment marker, so its
-    # safety classification hinges entirely on the split_active_Nway mixer
-    # (classify_camilla_config_text's _active_split_summary). That classification
-    # drives the volume-ceiling / playback-channel safety checks, so pin it
-    # directly: a rename of the split mixer or its regex must NOT silently demote
-    # the persisted boot config to unknown_custom.
+    # The safety classification hinges entirely on the split_active_Nway mixer
+    # (classify_camilla_config_text's _active_split_summary). It drives the
+    # volume-ceiling / playback-channel safety checks, so pin it directly: a
+    # rename of the split mixer or its regex must NOT silently demote an active
+    # graph to unknown_custom.
     for builder in (_two_way_preset("mono"), _two_way_preset("stereo"),
                     _three_way_preset("stereo")):
         preset = _preset(builder)
         out = emit_active_speaker_commissioning_config(
             preset, playback_device=ACTIVE_PCM, audible_outputs=frozenset()
         )
-        # It must NOT carry the startup source marker — so classification cannot
-        # be leaning on the marker; it must come from the split mixer.
-        assert "emit_active_speaker_startup_config" not in out
         result = classify_camilla_config_text(out)
         assert result["classification"] == "active_startup_candidate"
         assert result["volume_limit_ok"] is True

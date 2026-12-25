@@ -431,8 +431,8 @@ def build_crossover_preview(
     if topology is not None:
         # One owner, every consumer derives (#2603). Stamped HERE, before the
         # per-crossover checks read a floor and before ``preview["drivers"]`` is
-        # frozen -- staging compiles the preset from that payload, so this is
-        # what makes the emitted graph, the load gate, and this page's own
+        # frozen -- ``preset_binding`` compiles the preset from that payload, so
+        # this is what makes the emitted graph, the load gate, and this page's own
         # disclosures agree on where each driver stops.
         drivers = {
             role: apply_driver_low_limit(
@@ -548,11 +548,11 @@ def build_crossover_preview(
         },
         "issues": all_issues,
         "next_step": (
-            "Resolve design-draft and driver-research blockers before staging."
+            "Resolve design-draft and driver-research blockers before saving."
             if status == "blocked"
             else "This topology does not need an active crossover preview."
             if status == "not_applicable"
-            else "Review the crossover preview, then stage a protected startup config in a separate step."
+            else "Review the crossover preview, then press Save to speaker."
         ),
     }
     return preview

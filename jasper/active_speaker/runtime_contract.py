@@ -54,11 +54,6 @@ from .output_contract import (
     classify_output_contract,
     flat_graph_program_dest_map,
 )
-from .path_safety import (
-    software_guard_ready_for_startup,
-    staged_target_signature,
-    topology_target_signature,
-)
 
 # Explicit evidence for frozen in-memory tests/composition inputs that prove an
 # ordinary no-profile baseline. Production persisted hosts obtain the same shape
@@ -69,47 +64,6 @@ NO_BASS_EXTENSION_PROFILE_SUMMARY: Mapping[str, Any] = MappingProxyType({
 })
 
 
-
-
-def _path_matches(left: str | Path | None, right: str | Path | None) -> bool:
-    if not left or not right:
-        return False
-    try:
-        return Path(left).expanduser().resolve(strict=False) == Path(right).expanduser().resolve(strict=False)
-    except OSError:
-        return str(left) == str(right)
-
-
-def _staged_path(staged_config: dict[str, Any] | None) -> str | None:
-    config = staged_config.get("config") if isinstance(staged_config, dict) else None
-    if not isinstance(config, dict):
-        return None
-    raw = config.get("path")
-    return str(raw) if isinstance(raw, str) and raw.strip() else None
-
-
-def _staged_matches_topology(
-    staged_config: dict[str, Any] | None,
-    topology: OutputTopology,
-) -> bool:
-    if not isinstance(staged_config, dict) or staged_config.get("status") != "staged":
-        return False
-    staged_topology = staged_config.get("topology")
-    staged_hardware = staged_config.get("hardware")
-    if not isinstance(staged_topology, dict) or not isinstance(staged_hardware, dict):
-        return False
-    return all((
-        staged_topology.get("topology_id") == topology.topology_id,
-        staged_hardware.get("device_id") == topology.hardware.device_id,
-        staged_hardware.get("card_id") == topology.hardware.card_id,
-        staged_hardware.get("physical_output_count")
-        == topology.hardware.physical_output_count,
-        staged_hardware.get("clock_domain_id") == topology.hardware.clock_domain_id,
-        staged_target_signature(staged_config)
-        == topology_target_signature(topology),
-    ))
-
-
 def _active_graph_allowed(
     text: str,
     topology: OutputTopology,
@@ -117,7 +71,6 @@ def _active_graph_allowed(
     *,
     config_path: str | None,
     summary: dict[str, Any],
-    staged_config: dict[str, Any] | None,
     bass_profile_summary: Mapping[str, Any] | None,
     rear_calibration: Mapping[str, Any] | None,
     excited_target_ids: Collection[str] = (),
@@ -140,43 +93,6 @@ def _active_graph_allowed(
         else:
             classification = GRAPH_APPROVED_ACTIVE_RUNTIME
 
-    staged_path = _staged_path(staged_config)
-    staged_match = _staged_matches_topology(staged_config, topology)
-    staged_guard_ready = (
-        software_guard_ready_for_startup(topology, staged_config)
-        if isinstance(staged_config, dict)
-        else False
-    )
-    staged_dependent = staged_config is not None and classification in {
-        GRAPH_ALL_MUTED_ACTIVE_STARTUP,
-        GRAPH_GUARDED_COMMISSIONING,
-    }
-    if staged_dependent:
-        if not staged_path or not config_path:
-            issues.append(_issue(
-                "blocker",
-                "active_staged_metadata_missing",
-                "guarded active graphs require a staged locator and graph path",
-            ))
-        elif not _path_matches(config_path, staged_path):
-            issues.append(_issue(
-                "blocker",
-                "active_staged_locator_mismatch",
-                "guarded active graph path does not match staged metadata",
-            ))
-        if not staged_match:
-            issues.append(_issue(
-                "blocker",
-                "active_staged_metadata_mismatch",
-                "guarded active graph no longer matches saved topology metadata",
-            ))
-        if not staged_guard_ready:
-            issues.append(_issue(
-                "blocker",
-                "active_staged_guard_not_ready",
-                "staged active metadata does not prove software guard readiness",
-            ))
-
     allowed = classification in {
         GRAPH_ALL_MUTED_ACTIVE_STARTUP,
         GRAPH_GUARDED_COMMISSIONING,
@@ -191,11 +107,7 @@ def _active_graph_allowed(
         playback_device=summary.get("playback_device"),
         playback_channels=summary.get("playback_channels"),
         issues=tuple(issues),
-        details={
-            **{k: v for k, v in evidence.items() if k not in {"issues", "safe"}},
-            "staged_metadata_matches_topology": staged_match,
-            "staged_guard_ready": staged_guard_ready,
-        },
+        details={k: v for k, v in evidence.items() if k not in {"issues", "safe"}},
     )
 
 
@@ -382,7 +294,6 @@ def classify_camilla_graph(
     topology: OutputTopology | None = None,
     *,
     text: str | None = None,
-    staged_config: dict[str, Any] | None = None,
     bass_profile_summary: Mapping[str, Any] | None = None,
     rear_calibration: Mapping[str, Any] | None = None,
     excited_target_ids: Collection[str] = (),
@@ -465,16 +376,13 @@ def classify_camilla_graph(
             contract,
             config_path=path_s,
             summary=summary,
-            staged_config=staged_config,
             bass_profile_summary=bass_profile_summary,
             rear_calibration=rear_calibration,
             excited_target_ids=excited_target_ids,
         )
     elif camilla_class == CAMILLA_CLASS_ACTIVE_PARKED:
-        # No staged-metadata authority here on purpose: a parked graph is
-        # derived from the saved topology alone and claims no commissioning
-        # provenance, so there is nothing for staged metadata to attest. Its
-        # safety rests entirely on the structural all-muted proof.
+        # A parked graph is derived from the saved topology alone. Its safety
+        # rests entirely on the structural all-muted proof.
         graph = _parked_graph_allowed(
             text,
             contract,

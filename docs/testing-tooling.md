@@ -169,7 +169,7 @@ Read-only `jasper-active-speaker` verbs (none of them plays sound):
 
 | Verb | What it gives you |
 |---|---|
-| `runtime-safe-graph [--write-statefile] [--json]` | Classify the saved topology against the current/staged graph and pick the only legal persisted outputd statefile target. Active/protected topologies park silent (exit 0) with no validated all-muted startup graph staged; one that fails its safety proof exits 1 |
+| `runtime-safe-graph [--write-statefile] [--json]` | Classify the saved topology against the current graph and pick the only legal persisted outputd statefile target. Active/protected topologies with no approved active graph park silent (exit 0); a graph that fails its headroom proof exits 1 |
 | `environment-probe [--config <f.yml>] [--json]` | Read ALSA devices and the current/provided config shape, with no playback, reload or mutation. Exits 1 while any blocker stands |
 
 `baseline-reemit`'s **`--endpoint ring` is the FIRST step of the active-ring arm

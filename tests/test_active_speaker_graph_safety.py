@@ -118,9 +118,6 @@ def test_adapters_agree_on_the_same_graph():
         assert gs.output_hard_muted_and_wired(
             view, 0, mute_name="as_out0_commission_mute", mute_gain_db=MUTE_GAIN
         )
-        # The tweeter protective-HP + limiter guard is composed by
-        # ``graph_evidence.software_guard_evidence`` from this primitive;
-        # here we just confirm the adapters surface the wiring it relies on.
         assert gs.pipeline_contains_chain(
             view,
             channels={1},
@@ -434,8 +431,7 @@ def test_flat_graph_with_no_mutes_fails_closed():
     assert not gs.output_hard_muted_and_wired(
         view, 1, mute_name="as_out1_commission_mute", mute_gain_db=MUTE_GAIN
     )
-    # the tweeter protective HP + limiter aren't wired either -> the primitive
-    # the staging guard composes from also fails closed on a flat graph
+    # the tweeter protective HP + limiter aren't wired either
     assert not gs.pipeline_contains_chain(
         view,
         channels={1},
@@ -592,8 +588,8 @@ def test_tweeter_guard_accepts_exact_emitter_values():
 
 
 def test_tweeter_guard_loose_tolerances_accepted():
-    # Each of these would fail staging's exact-match guard but is fine for the
-    # loose audible-protection policy:
+    # None of these is the emitter's exact shape, and each is fine for the loose
+    # audible-protection policy:
     assert _guard(  # any positive Fc, not the emitter's exact protective Fc
         _tweeter_view(hp_params={"type": "LinkwitzRileyHighpass", "freq": 800.0, "order": 4})
     )
@@ -612,8 +608,8 @@ def test_tweeter_guard_loose_tolerances_accepted():
 
 
 def test_tweeter_guard_loose_differs_from_strict():
-    # Pin that loose really is looser than staging's strict composition: a view
-    # the loose guard accepts is rejected by an exact filter_param_matches.
+    # Pin that loose really is loose: a view the guard accepts is rejected by an
+    # exact filter_param_matches.
     view = _tweeter_view(
         hp_params={"type": "LinkwitzRileyHighpass", "freq": 800.0, "order": 2},
         limiter_params={"clip_limit": -20.0, "soft_clip": True},

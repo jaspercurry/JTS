@@ -90,7 +90,6 @@ def converge_boot_statefile(
     current_config_path: "str | Path | None" = None,
     flat_config_path: "str | Path | None" = None,
     applied_baseline_path: "str | Path | None" = None,
-    staged_metadata_path: "str | Path | None" = None,
     consider_applied_baseline: bool = True,
     write_statefile: bool = False,
 ) -> StatefileConvergenceResult:
@@ -105,7 +104,6 @@ def converge_boot_statefile(
         "statefile_path": statefile_path,
         "current_config_path": current_config_path,
         "applied_baseline_path": baseline_profile_state_path(applied_baseline_path),
-        "staged_metadata_path": staged_metadata_path,
         "consider_applied_baseline": consider_applied_baseline,
     }
     if flat_config_path is not None:
@@ -116,7 +114,7 @@ def converge_boot_statefile(
         issue["code"] for issue in decision.issues} == {LINEARIZATION_HEADROOM_UNPROVEN_CODE}
     if (
         write_statefile and consider_applied_baseline
-        and (decision.status in (PARKED_MUTED_STATUS, "select_active_startup") or headroom_regressed)
+        and (decision.status == PARKED_MUTED_STATUS or headroom_regressed)
         and decision.current_graph is not None and not decision.current_graph.allowed
         and decision.preferred_graph is not None and not decision.preferred_graph.allowed
     ):

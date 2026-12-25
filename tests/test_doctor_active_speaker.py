@@ -173,21 +173,17 @@ def _stage_flat_graph_on_a_tweeter_layout(monkeypatch, tmp_path):
     )
 
 
-def _stage_staged_active_startup(monkeypatch, tmp_path):
-    from tests.test_active_speaker_runtime_contract import _active_yaml, _staged_metadata
+def _stage_commissioning_graph_loaded(monkeypatch, tmp_path):
+    from tests.test_active_speaker_runtime_contract import _active_yaml
     from tests.active_speaker_fixtures import _active_topology
 
-    topology = _active_topology("mono", "active_2_way")
-    config = _point_at_topology_and_config(
+    _point_at_topology_and_config(
         monkeypatch,
         tmp_path,
-        topology,
+        _active_topology("mono", "active_2_way"),
         _active_yaml("mono", 2, frozenset()),
-        "active_speaker_staged_startup.yml",
+        "tweeter_commission.yml",
     )
-    metadata = tmp_path / "active_speaker_staged_config.json"
-    metadata.write_text(json.dumps(_staged_metadata(topology, config)), encoding="utf-8")
-    monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH", str(metadata))
 
 
 def _seed_control_reports_playing() -> None:
@@ -240,7 +236,10 @@ def _seed_control_reports_playing() -> None:
             _stage_flat_graph_on_a_tweeter_layout, "fail",
             active_speaker.REASON_GRAPH_UNSAFE, False,
         ),
-        (_stage_staged_active_startup, "ok", "", False),
+        (
+            _stage_commissioning_graph_loaded, "fail",
+            active_speaker.REASON_GRAPH_UNSAFE, False,
+        ),
     ],
     ids=lambda value: getattr(value, "__name__", None),
 )
@@ -261,7 +260,7 @@ def test_active_speaker_runtime_graph_branches(
 def test_active_speaker_runtime_graph_names_the_blockers_it_is_parked_over(
     monkeypatch, tmp_path
 ):
-    """Parking is gated on the missing startup graph, not on the blockers, so
+    """Parking is gated on the missing approved graph, not on the blockers, so
     the parked row still has to name the layout blockers a household must clear.
     Asserted on the contract's own blocker CODES, not on the sentence."""
     from jasper.active_speaker.output_contract import classify_output_contract
@@ -653,20 +652,6 @@ def test_active_speaker_setup_notices_renders_only_non_blockers(
             }}},
             "skipped", active_speaker.REASON_APPLIED_GRAPH_NOT_EVALUATED,
             id="grouped_active_is_not_drift",
-        ),
-        pytest.param(
-            {
-                "issues": [{
-                    "severity": "blocker",
-                    "code": setup_status_mod.IN_SEQUENCE_CAPTURE_ANCHOR_REASON,
-                    "message": "commissioning graph is loaded",
-                }],
-                "protected_profile": {"layer_a_binding": {
-                    "status": "mismatch", "matches": False,
-                }},
-            },
-            "skipped", active_speaker.REASON_APPLIED_GRAPH_STAGED_ANCHOR,
-            id="staged_anchor_mismatch_is_by_design",
         ),
         pytest.param(
             {

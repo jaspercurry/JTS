@@ -13,7 +13,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Mapping
 
@@ -524,22 +523,6 @@ async def _active_speaker_baseline_profile_apply_payload(
     return payload
 
 
-def _active_speaker_output_safety_from_config_path(
-    config_path: str | os.PathLike[str] | None,
-) -> dict[str, Any]:
-    """Classify whether an applied config is still the safety-muted startup graph."""
-
-    from jasper.active_speaker.staging import DEFAULT_STAGED_CONFIG_NAME
-
-    path = str(config_path or "")
-    safety_muted = os.path.basename(path) == DEFAULT_STAGED_CONFIG_NAME
-    return {
-        "safety_muted": safety_muted,
-        "reason": "active_speaker_staged_startup" if safety_muted else None,
-        "active_config_path": path or None,
-    }
-
-
 async def _active_speaker_finish_commissioning_payload(
     *,
     candidate: "MeasuredCrossoverCandidate | None" = None,
@@ -557,15 +540,6 @@ async def _active_speaker_finish_commissioning_payload(
         candidate=candidate,
         camilla_factory=camilla_factory,
     )
-    profile = payload.get("profile") if isinstance(payload.get("profile"), dict) else {}
-    apply_state = payload.get("apply") if isinstance(payload.get("apply"), dict) else {}
-    config = profile.get("config") if isinstance(profile.get("config"), dict) else {}
-    active_config_path = apply_state.get("active_config_path") or config.get("path")
-    payload["output_safety"] = _active_speaker_output_safety_from_config_path(
-        active_config_path
-        if isinstance(active_config_path, (str, os.PathLike))
-        else None
-    )
     log_event(
         logger,
         "sound.active_speaker_finish_commissioning",
@@ -573,7 +547,6 @@ async def _active_speaker_finish_commissioning_payload(
         apply_result=str((payload.get("apply") or {}).get("result")
             if isinstance(payload.get("apply"), dict)
         else None),
-        safety_muted=str((payload.get("output_safety") or {}).get("safety_muted")),
         issue_count=len(payload.get("issues") or []),
     )
     return payload

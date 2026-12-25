@@ -3,7 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from copy import deepcopy
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -16,7 +15,6 @@ from jasper.active_speaker import graph_safety as gs
 from jasper.active_speaker.graph_transfer import complex_channel_transfer
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.measurement import active_driver_targets
-from jasper.active_speaker.path_safety import staged_target_signature, topology_target_signature
 from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset, SpeakerBaselineProfile
 from jasper.active_speaker.audition import rear_compare_yaml
 from jasper.active_speaker.rear_calibration import rear_is_silent, rear_off, rear_stage_mixer_names
@@ -34,10 +32,10 @@ from jasper.output.topology import (
 )
 from tests.test_active_speaker_profile import _two_way_preset
 from tests.test_active_speaker_runtime_contract import (
-    _classify_staged_active, _dynamic_bass_descriptor, _staged_metadata, classify_camilla_graph,
+    _dynamic_bass_descriptor, classify_camilla_graph,
 )
 from tests.active_speaker_fixtures import _active_topology, rear_recipe_document
-from tests.test_active_speaker_staging import _crossover_preview
+from tests.test_active_speaker_preset_binding import _crossover_preview
 
 
 def _rear_pair(layout):
@@ -139,9 +137,6 @@ def test_target_evidence_does_not_transfer_between_variants():
     channels[0]["output_variant"], channels[-1]["output_variant"] = "rear", "primary"
     swapped = OutputTopology.from_mapping(raw)
     assert topology_config_fingerprint(swapped) != topology_config_fingerprint(recorded)
-    assert topology_target_signature(swapped) != topology_target_signature(recorded)
-    staged = {"targets": topology_target_signature(recorded)[::-1]}
-    assert staged_target_signature(staged) == topology_target_signature(recorded)
     front = {"speaker_group_id": "mono", "role": "woofer", "output_index": 0}
     assert playback_target_signature(front) != playback_target_signature(dict(front, output_variant="rear"))
     original_targets = {t["target_id"]: t["target_fingerprint"] for t in active_driver_targets(recorded)}
@@ -188,7 +183,7 @@ def test_runtime_refuses_audible_rear_graph(mutation):
     text = emit.emit_active_speaker_commissioning_config(
         preset, playback_device="jts_ring_active_playback", audible_outputs=frozenset(),
     )
-    clean = _classify_staged_active(topology, text)
+    clean = classify_camilla_graph(topology=topology, text=text)
     assert clean.allowed, clean.issues
     payload = yaml.safe_load(text)
     name = "as_out2_rear_pending_mute"
@@ -198,7 +193,7 @@ def test_runtime_refuses_audible_rear_graph(mutation):
         payload["pipeline"] = [p for p in payload["pipeline"] if name not in p.get("names", [])]
     else:
         payload["pipeline"].append({"type": "Mixer", "name": "split_active_2way"})
-    result = _classify_staged_active(topology, yaml.safe_dump(payload))
+    result = classify_camilla_graph(topology=topology, text=yaml.safe_dump(payload))
     assert "rear_output_not_muted" in {i["code"] for i in result.issues}
 
 
@@ -223,13 +218,8 @@ def _cardioid_baseline(document: dict | None = None, layout: str = "mono",
 
 
 def _classify(topology, text: str, *, document: dict | None = None):
-    """The staged-active door, with the saved rear calibration section (or none)."""
-    config_path = Path("/var/lib/camilladsp/configs/test-staged-active.yml")
-    return classify_camilla_graph(
-        topology=topology, text=text, config_path=str(config_path),
-        staged_config=_staged_metadata(topology, config_path),
-        rear_calibration=document,
-    )
+    """The verifier, with the saved rear calibration section (or none)."""
+    return classify_camilla_graph(topology=topology, text=text, rear_calibration=document)
 
 
 def _mixer_names(payload: dict) -> list[str]:

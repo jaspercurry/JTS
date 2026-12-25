@@ -18,10 +18,17 @@ from jasper.audio_measurement.evidence_identity import NormalizedActiveRawIdenti
 from jasper.bass_extension.dynamic import validate_dynamic_bass_descriptor
 from jasper.bass_extension.dynamic_graph import dynamic_bass_owner_groups, validated_base_graph
 from jasper.output.topology import OutputTopology
+from jasper.platform.json_fields import issue as _issue
 
 from ..camilla_yaml import _reserialize_keeping_header
 from ..environment import classify_camilla_config_text, parse_camilla_statefile_config_path
-from ..graph_types import GRAPH_APPROVED_ACTIVE_RUNTIME, GraphSafety
+from ..graph_types import (
+    GRAPH_ALL_MUTED_ACTIVE_STARTUP,
+    GRAPH_APPROVED_ACTIVE_RUNTIME,
+    GRAPH_GUARDED_COMMISSIONING,
+    GRAPH_UNSAFE,
+    GraphSafety,
+)
 from ..output_contract import (
     ACTIVE_BASELINE_SOURCE,
     ACTIVE_DRIVER_DOMAIN_SOURCE,
@@ -62,7 +69,6 @@ def _classify_bass_extension_snapshot(
     config_path: str | None,
     applied_baseline_bytes: bytes | None,
     applied_baseline_state: Mapping[str, Any] | None,
-    staged_metadata_bytes: bytes | None,
     excited_target_ids: Collection[str] = (),
 ) -> GraphSafety:
     applied = (
@@ -70,12 +76,6 @@ def _classify_bass_extension_snapshot(
         if isinstance(applied_baseline_state, Mapping)
         else _json_mapping(applied_baseline_bytes)
     )
-    # Canonical persisted snapshots always carry an explicit staged-authority
-    # mapping. Missing, malformed, or non-object bytes become stable empty
-    # evidence and cannot authorize staged-dependent graphs. Direct low-level
-    # in-memory composition calls retain ``staged_config=None`` and their
-    # independent graph-only proof.
-    staged = _json_mapping(staged_metadata_bytes) or {}
     snapshot = (applied or {}).get("recomposition_snapshot") or {}
     if not isinstance(snapshot, Mapping):
         return _unsafe_boundary("bass_extension_block_invalid", "saved tune snapshot is invalid")
@@ -102,7 +102,6 @@ def _classify_bass_extension_snapshot(
         config_path,
         topology,
         text=graph_text,
-        staged_config=staged,
         bass_profile_summary=NO_BASS_EXTENSION_PROFILE_SUMMARY,
         # The rear calibration section travels in the SAME saved snapshot the
         # bass descriptor does, and is the only authority the stage is proved
@@ -114,6 +113,18 @@ def _classify_bass_extension_snapshot(
         ),
         excited_target_ids=excited_target_ids,
     )
+    if graph.classification in (GRAPH_ALL_MUTED_ACTIVE_STARTUP, GRAPH_GUARDED_COMMISSIONING):
+        # The parked graph is the only silent graph a box may boot. See ADR-0504.
+        graph = replace(
+            graph,
+            classification=GRAPH_UNSAFE,
+            allowed=False,
+            issues=(*graph.issues, _issue(
+                "blocker",
+                "active_commissioning_graph_not_bootable",
+                "a commissioning graph is not a legal boot graph",
+            )),
+        )
     return replace(
         graph,
         details={
@@ -136,13 +147,10 @@ def _candidate_locator(
     *,
     explicit_path: Path | None,
     applied_bytes: bytes | None,
-    staged_bytes: bytes | None,
 ) -> Path | None:
     if kind == "explicit":
         return explicit_path
-    authority = _json_mapping(
-        applied_bytes if kind == "applied_baseline" else staged_bytes
-    )
+    authority = _json_mapping(applied_bytes)
     config = authority.get("config") if isinstance(authority, Mapping) else None
     raw = config.get("path") if isinstance(config, Mapping) else None
     return Path(raw) if isinstance(raw, str) and raw.strip() == raw else None
@@ -176,12 +184,11 @@ def classify_bass_extension_graph(
     *,
     evidence_source: Literal["persisted_boot", "persisted_candidate", "desired"],
     statefile_path: Path | None = None,
-    candidate_kind: Literal["explicit", "applied_baseline", "staged_all_muted"] | None = None,
+    candidate_kind: Literal["explicit", "applied_baseline"] | None = None,
     candidate_path: Path | None = None,
     graph_text: str | None = None,
     applied_baseline_path: Path | None = None,
     applied_baseline_state: Mapping[str, Any] | None = None,
-    staged_metadata_path: Path | None = None,
     excited_target_ids: Collection[str] = (),
 ) -> GraphSafety:
     """Canonical synchronous graph/evidence boundary.
@@ -196,7 +203,6 @@ def classify_bass_extension_graph(
         if (
             any(path is not None for path in (
                 statefile_path, candidate_path, applied_baseline_path,
-                staged_metadata_path,
             ))
             or candidate_kind is not None
             or not isinstance(graph_text, str)
@@ -209,7 +215,6 @@ def classify_bass_extension_graph(
             config_path=None,
             applied_baseline_bytes=None,
             applied_baseline_state=applied_baseline_state,
-            staged_metadata_bytes=None,
             excited_target_ids=excited_target_ids,
         )
 
@@ -217,7 +222,6 @@ def classify_bass_extension_graph(
         graph_text is not None
         or applied_baseline_state is not None
         or applied_baseline_path is None
-        or staged_metadata_path is None
     ):
         return _unsafe_boundary("bass_extension_source_invalid", "persisted evidence paths are incomplete")
     if evidence_source == "persisted_boot":
@@ -234,7 +238,6 @@ def classify_bass_extension_graph(
     for _attempt in range(2):
         try:
             applied1 = _read_optional_bytes(applied_baseline_path)
-            staged1 = _read_optional_bytes(staged_metadata_path)
             if evidence_source == "persisted_boot":
                 assert statefile_path is not None
                 selector1 = statefile_path.read_bytes()
@@ -248,7 +251,6 @@ def classify_bass_extension_graph(
                     candidate_kind,
                     explicit_path=candidate_path,
                     applied_bytes=applied1,
-                    staged_bytes=staged1,
                 )
                 if selected_path is None:
                     continue
@@ -259,22 +261,16 @@ def classify_bass_extension_graph(
                 selected2_s = parse_camilla_statefile_config_path(selector2.decode("utf-8"))
                 if selected2_s != str(selected_path):
                     continue
-            staged2 = _read_optional_bytes(staged_metadata_path)
             applied2 = _read_optional_bytes(applied_baseline_path)
         except (OSError, UnicodeError, ValueError):
             continue
-        if not all((
-            applied1 == applied2,
-            staged1 == staged2,
-            selected1 == selected2,
-        )):
+        if applied1 != applied2 or selected1 != selected2:
             continue
         if evidence_source == "persisted_candidate":
             locator2 = _candidate_locator(
                 str(candidate_kind),
                 explicit_path=candidate_path,
                 applied_bytes=applied2,
-                staged_bytes=staged2,
             )
             if locator2 != selected_path:
                 continue
@@ -288,7 +284,6 @@ def classify_bass_extension_graph(
             config_path=str(selected_path),
             applied_baseline_bytes=applied1,
             applied_baseline_state=None,
-            staged_metadata_bytes=staged1,
         )
     return _unsafe_boundary("bass_extension_snapshot_unstable", "graph authority changed while it was read")
 
@@ -300,7 +295,6 @@ async def classify_active_bass_extension_graph(
     read_active_graph_text: Callable[[], Awaitable[str | None]],
     canonicalize_graph_text: Callable[[str], Awaitable[str | None]],
     applied_baseline_path: Path,
-    staged_metadata_path: Path,
 ) -> GraphSafety:
     """Canonical live-active boundary with readback inside the sandwich.
 
@@ -321,7 +315,6 @@ async def classify_active_bass_extension_graph(
     for _attempt in range(2):
         try:
             applied1 = _read_optional_bytes(applied_baseline_path)
-            staged1 = _read_optional_bytes(staged_metadata_path)
             selector1 = statefile_path.read_bytes()
             selected1_s = parse_camilla_statefile_config_path(selector1.decode("utf-8"))
             if not selected1_s:
@@ -362,18 +355,14 @@ async def classify_active_bass_extension_graph(
             selected2 = selected_path.read_bytes()
             selector2 = statefile_path.read_bytes()
             selected2_s = parse_camilla_statefile_config_path(selector2.decode("utf-8"))
-            staged2 = _read_optional_bytes(staged_metadata_path)
             applied2 = _read_optional_bytes(applied_baseline_path)
         except (OSError, UnicodeError, ValueError):
             reason = "the graph authority could not be re-read"
             continue
         if (
             selected2_s != str(selected_path)
-            or not all((
-                applied1 == applied2,
-                        staged1 == staged2,
-                selected1 == selected2,
-            ))
+            or applied1 != applied2
+            or selected1 != selected2
         ):
             reason = "the graph authority changed while it was read"
             continue
@@ -396,6 +385,5 @@ async def classify_active_bass_extension_graph(
             config_path=str(selected_path),
             applied_baseline_bytes=applied1,
             applied_baseline_state=None,
-            staged_metadata_bytes=staged1,
         )
     return _unsafe_boundary("bass_extension_active_snapshot_unstable", reason)

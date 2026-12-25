@@ -16,14 +16,14 @@ def test_active_speaker_output_safety_snapshot_uses_setup_status(
     import jasper.control.state_aggregate as state_agg_mod
 
     def fake_setup(*, active_config_path=None, **_kwargs):
-        assert active_config_path.endswith("active_speaker_staged_startup.yml")
+        assert active_config_path.endswith("active_speaker_parked.yml")
         assert _kwargs == {"include_diagnostics": False}
         return {
             "active": True,
             "configured": False,
             "volume_allowed": False,
             "grouping_allowed": False,
-            "reason": "active_speaker_commissioning_config_loaded",
+            "reason": "active_baseline_profile_not_applied",
             "active_config_path": active_config_path,
             "issues": [],
         }
@@ -37,16 +37,16 @@ def test_active_speaker_output_safety_snapshot_uses_setup_status(
             "camilla": {
                 "config_path": (
                     "/var/lib/camilladsp/configs/"
-                    "active_speaker_staged_startup.yml"
+                    "active_speaker_parked.yml"
                 ),
             },
         },
     })
 
     assert payload["safety_muted"] is True
-    assert payload["reason"] == "active_speaker_commissioning_config_loaded"
+    assert payload["reason"] == "active_baseline_profile_not_applied"
     assert payload["active_config_path"].endswith(
-        "active_speaker_staged_startup.yml"
+        "active_speaker_parked.yml"
     )
 
 

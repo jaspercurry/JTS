@@ -33,7 +33,7 @@ class CommissionPresetResolutionError(ValueError):
 
 
 def resolve_commission_inputs(preset: Any = None) -> tuple[Any, dict[str, Any] | None]:
-    """Resolve ``(preset, crossover_preview)`` from the current design draft, as staging does."""
+    """Resolve ``(preset, crossover_preview)`` from the current design draft."""
     if preset is not None:
         return preset, None
 

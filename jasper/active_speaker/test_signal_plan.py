@@ -62,8 +62,8 @@ def strictest_crossover_highpass_hz(
     """The strictest (highest) crossover corner that high-passes ``role``.
 
     One derivation of "the crossover corner this driver is protected at", so
-    the protective-high-pass clamp below, the staged metadata that publishes
-    it, the L0 emit gate that refuses a below-floor graph
+    the protective-high-pass clamp below, the L0 emit gate that refuses a
+    below-floor graph
     (``camilla_yaml.gates._assert_tweeter_crossover_honours_declared_floor``), and
     the apply path's check
     (``crossover_declaration.assert_crossover_honours_declared_floor``) all

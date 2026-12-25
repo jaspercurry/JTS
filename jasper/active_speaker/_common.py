@@ -7,12 +7,9 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Any, Collection, Mapping, Sequence
+from typing import Any, Collection, Mapping
 
 from jasper.platform.json_fields import JsonFields, issue
-
-if TYPE_CHECKING:
-    from jasper.output.topology import SpeakerGroup
 
 
 # Float round-trip noise only; must never bridge a real crossover setting change.
@@ -63,13 +60,6 @@ MANUAL_CANDIDATE_FIELDS = {
     "confidence", "rationale", "warnings", "lower_polarity", "upper_polarity",
     "delay_ms", "delay_target_role", "source",
 }
-
-
-def software_guard_needed(groups: Sequence[SpeakerGroup]) -> bool:
-    return any(
-        channel.role == "tweeter"
-        for group in groups for channel in group.channels
-    )
 
 
 def blocker_issue(code: str, message: str) -> dict[str, str]:

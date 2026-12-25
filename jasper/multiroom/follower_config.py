@@ -434,7 +434,6 @@ async def prove_live_bass_extension_graph(
     from jasper.active_speaker.graph.bass_extension import (
         classify_active_bass_extension_graph,
     )
-    from jasper.active_speaker.staging import staged_metadata_path
     from jasper.output.topology_store import load_output_topology_strict  # lazy: test_multiroom_follower_config pins the store lookup
 
     deadline = asyncio.get_running_loop().time() + settle_timeout_s
@@ -447,7 +446,6 @@ async def prove_live_bass_extension_graph(
                 raw, best_effort=False
             ),
             applied_baseline_path=baseline_profile_state_path(),
-            staged_metadata_path=staged_metadata_path(),
         )
         if (
             proof.allowed

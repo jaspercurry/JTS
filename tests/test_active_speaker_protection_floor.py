@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from jasper.active_speaker.camilla_yaml import (
     emit_active_speaker_baseline_config,
@@ -38,7 +39,6 @@ from jasper.active_speaker.driver_protection import (
 from jasper.active_speaker.measurement_emit import MeasurementGraphRefused, compile_tuning_graph
 from jasper.active_speaker.profile import ActiveSpeakerConfigError
 from jasper.active_speaker.preset_binding import compile_preset_from_crossover_preview
-from jasper.active_speaker.staging import stage_protected_startup_config
 from jasper.active_speaker.test_signal_plan import (
     PROTECTIVE_TWEETER_HP_MULTIPLIER,
     protective_tweeter_highpass_frequency_hz,
@@ -52,7 +52,6 @@ from tests.active_speaker_fixtures import (
     declared_graph_fixture,
     mono_output_topology,
     research_design_draft,
-    valid_camilla_config as _valid_config,
 )
 
 REAL_BOX_FIXTURES = Path(__file__).parent / "fixtures" / (
@@ -133,37 +132,21 @@ def _preset(topology: OutputTopology, preview: dict[str, Any]):
     return preset
 
 
-def _stage(tmp_path: Path, topology: OutputTopology, preview: dict[str, Any]) -> dict:
-    return stage_protected_startup_config(
-        topology,
-        crossover_preview=preview,
-        config_path=tmp_path / "active_staged.yml",
-        metadata_path=tmp_path / "active_staged.json",
-        validate=_valid_config,
-        created_at="2026-08-14T13:00:00Z",
-    )
+def _emitted_protective_highpass_hz(preset) -> float:
+    text = emit_active_speaker_commissioning_config(preset, playback_device=ACTIVE_PCM)
+    return yaml.safe_load(text)["filters"]["as_tweeter_protective_hp"]["parameters"]["freq"]
 
 
 # --- (a) the clamp: a below-floor candidate is raised TO the floor -----------
 
 
-def test_below_floor_candidate_clamps_protective_highpass_to_the_declared_floor(
-    tmp_path: Path,
-) -> None:
-    topology = mono_output_topology()
-    preview = _preview(topology, fc_hz=2000, tweeter_floor_hz=5000)
-    preset = _preset(topology, preview)
+def test_below_floor_candidate_clamps_protective_highpass_to_the_declared_floor() -> None:
+    preset = _below_floor_preset(mono_output_topology())
 
     assert preset.drivers["tweeter"].protection_highpass_floor_hz == 5000.0
     # The pre-fix derivation was 2000 * 2.0 = 4000 -- below the floor.
     assert protective_tweeter_highpass_frequency_hz(preset, "tweeter") == 5000.0
-
-    staged = _stage(tmp_path, topology, preview)
-    text = (tmp_path / "active_staged.yml").read_text(encoding="utf-8")
-
-    assert staged["config"]["tweeter_protective_highpass_hz"] == 5000.0
-    assert "freq: 5000.0000" in text
-    assert "freq: 4000.0000" not in text
+    assert _emitted_protective_highpass_hz(preset) == 5000.0
 
 
 # --- (b) no regression to clamp-always --------------------------------------
@@ -188,27 +171,22 @@ def test_at_or_above_floor_candidate_keeps_the_derived_multiple() -> None:
 # --- (f) no declared floor -> current behaviour, unchanged ------------------
 
 
-def test_undeclared_floor_keeps_the_unclamped_multiple(tmp_path: Path) -> None:
+def test_undeclared_floor_keeps_the_unclamped_multiple() -> None:
     topology = mono_output_topology()
-    preview = _preview(topology, fc_hz=2000, tweeter_floor_hz=None)
-    preset = _preset(topology, preview)
+    preset = _preset(topology, _preview(topology, fc_hz=2000, tweeter_floor_hz=None))
 
     assert preset.drivers["tweeter"].protection_highpass_floor_hz is None
     # The clamp must not invent a floor where the operator declared none: the
     # class-default code policy (5000 Hz for an undeclared HF style) is NOT
     # substituted here.
     assert protective_tweeter_highpass_frequency_hz(preset, "tweeter") == 4000.0
-
-    staged = _stage(tmp_path, topology, preview)
-    assert staged["config"]["tweeter_protective_highpass_hz"] == 4000.0
+    assert _emitted_protective_highpass_hz(preset) == 4000.0
 
 
 # --- (g) never-nanny boundary: nothing grows where protection is not owed ----
 
 
-def test_a_non_tweeter_declared_floor_grows_no_clamp_and_no_refusal(
-    tmp_path: Path,
-) -> None:
+def test_a_non_tweeter_declared_floor_grows_no_clamp_and_no_refusal() -> None:
     topology = mono_output_topology()
     woofer_channel = next(
         channel
@@ -225,12 +203,11 @@ def test_a_non_tweeter_declared_floor_grows_no_clamp_and_no_refusal(
         woofer_floor_hz=5000,
     )
     preset = _preset(topology, preview)
-    staged = _stage(tmp_path, topology, preview)
 
     assert preset.drivers["woofer"].protection_highpass_floor_hz == 5000.0
     assert protective_tweeter_highpass_frequency_hz(preset, "woofer") is None
     assert protective_tweeter_highpass_frequency_hz(preset, "tweeter") == 4000.0
-    assert staged["config"]["tweeter_protective_highpass_hz"] == 4000.0
+    assert _emitted_protective_highpass_hz(preset) == 4000.0
 
 
 # --- (d) preview disclosure -------------------------------------------------
@@ -336,21 +313,17 @@ def test_floor_comparison_rule_is_greater_or_equal_and_absent_floor_passes() -> 
 # --- real-box regression: jts.local first arm, 2026-08-14 ----------
 
 
-def test_real_box_below_floor_arm_is_now_clamped_and_disclosed(tmp_path: Path) -> None:
+def test_real_box_below_floor_arm_is_now_clamped_and_disclosed() -> None:
     draft = json.loads(BELOW_FLOOR_DRAFT.read_text(encoding="utf-8"))
     topology = OutputTopology.from_mapping(draft["topology"])
     preview = build_crossover_preview(draft)
     preset = _preset(topology, preview)
-    staged = _stage(tmp_path, topology, preview)
 
     # What the box actually declared and actually crossed at.
     assert preset.drivers["tweeter"].protection_highpass_floor_hz == 5000.0
-    assert staged["config"]["tweeter_crossover_highpass_hz"] == 2000.0
+    assert strictest_crossover_highpass_hz(preset, "tweeter") == 2000.0
     # The box emitted freq: 4000.0000 for as_tweeter_protective_hp.
-    assert staged["config"]["tweeter_protective_highpass_hz"] == 5000.0
-    assert "freq: 4000.0000" not in (tmp_path / "active_staged.yml").read_text(
-        encoding="utf-8"
-    )
+    assert _emitted_protective_highpass_hz(preset) == 5000.0
     # Every side of the stereo pair discloses at confirm time.
     assert len(preview["groups"]) == 2
     for group in preview["groups"]:
@@ -360,15 +333,15 @@ def test_real_box_below_floor_arm_is_now_clamped_and_disclosed(tmp_path: Path) -
         )
 
 
-def test_real_box_honest_redraft_at_the_floor_still_arms(tmp_path: Path) -> None:
+def test_real_box_honest_redraft_at_the_floor_still_arms() -> None:
     draft = json.loads(AT_FLOOR_DRAFT.read_text(encoding="utf-8"))
     topology = OutputTopology.from_mapping(draft["topology"])
     preview = build_crossover_preview(draft)
-    staged = _stage(tmp_path, topology, preview)
+    preset = _preset(topology, preview)
 
-    assert staged["config"]["tweeter_crossover_highpass_hz"] == 5000.0
+    assert strictest_crossover_highpass_hz(preset, "tweeter") == 5000.0
     # Matches the protective high-pass the box actually armed with.
-    assert staged["config"]["tweeter_protective_highpass_hz"] == 10000.0
+    assert _emitted_protective_highpass_hz(preset) == 10000.0
     for group in preview["groups"]:
         assert not any(
             issue["code"] == "crossover_below_declared_protection_floor"
@@ -469,25 +442,6 @@ def test_the_gate_refuses_a_declared_floor_with_no_readable_crossover_corner(
     assert "no crossover corner" in str(excinfo.value)
     fields = event_fields(caplog, "active_speaker.emit_gate")
     assert fields["result"] == EMIT_GATE_TWEETER_CROSSOVER_BELOW_DECLARED_FLOOR
-
-
-def test_the_commissioning_flow_still_stages_a_below_floor_graph_on_purpose(
-    tmp_path: Path,
-) -> None:
-    """The scope boundary, pinned so a later widening has to argue with a test."""
-
-    topology = mono_output_topology()
-    preview = _preview(topology, fc_hz=2000, tweeter_floor_hz=5000)
-    preset = _preset(topology, preview)
-    assert preset.drivers["tweeter"].protection_highpass_floor_hz == 5000.0
-
-    staged = _stage(tmp_path, topology, preview)
-
-    assert (tmp_path / "active_staged.yml").exists()
-    # ...and it published both facts, which is what makes the load gate's
-    # refusal possible at all.
-    assert staged["config"]["tweeter_crossover_highpass_hz"] == 2000.0
-    assert staged["config"]["tweeter_protection_floor_hz"] == 5000.0
 
 
 @pytest.mark.parametrize("emitter", ["startup", "commissioning"])
