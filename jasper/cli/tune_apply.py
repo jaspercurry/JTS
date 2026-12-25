@@ -18,7 +18,7 @@ from jasper.active_speaker.crossover_v2.prescription_document import (
     PrescriptionDocumentRefused, judge_prescription_document, reset_prescription_document, unnamed_base,
 )
 from jasper.active_speaker.crossover_v2.refusal_copy import REASON_SAVED_TUNE_UNAVAILABLE, TIMING_RESET_NOTE
-from jasper.active_speaker.measurement_programs import PROGRAM_ROWS, PURPOSE_SPEAKER, RUNNABLE_PROGRAMS
+from jasper.active_speaker.measurement_programs import PROGRAM_ROWS, PURPOSE_SPEAKER, RUNNABLE_PROGRAMS, cleared_layers, preset
 from jasper.active_speaker.tuning_calls import TUNE, tune_call
 from jasper.active_speaker.wizard_client import (
     CSRF_PAGE_PATH, REASON_ANSWER_LOST, WizardClient, apply_by_fingerprint, connection_args,
@@ -156,8 +156,14 @@ def _answer(args: argparse.Namespace, result: Mapping[str, Any], before: Mapping
         run = next(row.trial[0][0] for row in PROGRAM_ROWS if row.purpose == stage)
         round_name = run.partition("/")[0]
         where = "" if round_name == stage else f", in the {round_name} round"
-        next_calls = [{"call": tune_call("plan", "--program", run, installed=True),
+        plan = preset(run)
+        # A base take plays these applied layers off, so only the tune named beside it is what plays now.
+        off = layer_fingerprints(profile).keys() & set(cleared_layers(plan.purpose, base=True, regime=plan.regime)).difference(
+            cleared_layers(plan.purpose, base=False, regime=plan.regime))
+        named = ("--candidates", f"base,{tune}") if off else ()
+        next_calls = [{"call": tune_call("plan", "--program", run, *named, installed=True),
                        "why": f"the run that measures the {stage} stage{where}, to check the result"
+                              + (", beside the same tune without its room and bass layers" if off else "")
                               + ("; the declared tune plays as it is, its level trims too" if stranded else "")}]
         if previous and not stranded:
             next_calls.append({"call": tune_call("apply", "--undo", installed=True),
