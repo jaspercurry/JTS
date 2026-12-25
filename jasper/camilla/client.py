@@ -11,7 +11,7 @@ import math
 import os
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, TypeVar
 
@@ -193,6 +193,18 @@ def _transport_error(exc: BaseException) -> CamillaUnavailable:
     if isinstance(exc, ConfigValidationError):
         return CamillaConfigRejected(str(exc))
     return CamillaUnavailable(str(exc))
+
+
+@contextlib.contextmanager
+def _best_effort(op: str, enabled: bool, level: int = logging.DEBUG) -> Iterator[None]:
+    """Log an unreachable CamillaDSP instead of raising, when ``enabled``; the
+    caller then falls through to its own None or False."""
+    try:
+        yield
+    except CamillaUnavailable as e:
+        if not enabled:
+            raise
+        logger.log(level, "camilla unavailable; %s skipped: %s", op, e)
 
 
 class CamillaController:
@@ -456,13 +468,9 @@ class CamillaController:
     async def get_volume_db(
         self, *, best_effort: bool = False,
     ) -> float | None:
-        try:
+        with _best_effort("get_volume_db", best_effort):
             return float(await self._call(lambda c: c.volume.main_volume()))
-        except CamillaUnavailable as e:
-            if best_effort:
-                logger.debug("camilla unavailable; get_volume_db → None: %s", e)
-                return None
-            raise
+        return None
 
     async def get_volume_and_mute(
         self, *, best_effort: bool = False,
@@ -475,15 +483,9 @@ class CamillaController:
         """
         def read(c):
             return float(c.volume.main_volume()), bool(c.volume.main_mute())
-        try:
+        with _best_effort("get_volume_and_mute", best_effort):
             return await self._call(read)
-        except CamillaUnavailable as e:
-            if best_effort:
-                logger.debug(
-                    "camilla unavailable; get_volume_and_mute → None: %s", e,
-                )
-                return None
-            raise
+        return None
 
     async def get_playback_rms(
         self, *, best_effort: bool = False,
@@ -502,15 +504,9 @@ class CamillaController:
         and camilla is unreachable."""
         def read(c):
             return _level_pair(c.levels.playback_rms())
-        try:
+        with _best_effort("get_playback_rms", best_effort):
             return await self._call(read)
-        except CamillaUnavailable as e:
-            if best_effort:
-                logger.debug(
-                    "camilla unavailable; get_playback_rms → None: %s", e,
-                )
-                return None
-            raise
+        return None
 
     async def get_playback_rms_all(
         self, *, best_effort: bool = False,
@@ -526,16 +522,9 @@ class CamillaController:
         """
         def read(c):
             return _level_list(c.levels.playback_rms())
-        try:
+        with _best_effort("get_playback_rms_all", best_effort):
             return await self._call(read)
-        except CamillaUnavailable as e:
-            if best_effort:
-                logger.debug(
-                    "camilla unavailable; get_playback_rms_all -> None: %s",
-                    e,
-                )
-                return None
-            raise
+        return None
 
     async def get_playback_peak_all(
         self, *, best_effort: bool = False,
@@ -562,30 +551,17 @@ class CamillaController:
         """
         def read(c):
             return _level_list(c.levels.playback_peak())
-        try:
+        with _best_effort("get_playback_peak_all", best_effort):
             return await self._call(read)
-        except CamillaUnavailable as e:
-            if best_effort:
-                logger.debug(
-                    "camilla unavailable; get_playback_peak_all -> None: %s",
-                    e,
-                )
-                return None
-            raise
+        return None
 
     async def get_clipped_samples(
         self, *, best_effort: bool = False,
     ) -> int | None:
         """Number of clipped samples since the current config was loaded."""
-        try:
+        with _best_effort("get_clipped_samples", best_effort):
             return int(await self._call(lambda c: c.status.clipped_samples()))
-        except CamillaUnavailable as e:
-            if best_effort:
-                logger.debug(
-                    "camilla unavailable; get_clipped_samples -> None: %s", e,
-                )
-                return None
-            raise
+        return None
 
     async def get_runtime_status(
         self, *, best_effort: bool = False,
@@ -625,15 +601,9 @@ class CamillaController:
                     continue
             return out
 
-        try:
+        with _best_effort("get_runtime_status", best_effort):
             return await self._call(read)
-        except CamillaUnavailable as e:
-            if best_effort:
-                logger.debug(
-                    "camilla unavailable; get_runtime_status -> None: %s", e,
-                )
-                return None
-            raise
+        return None
 
     async def set_volume_db(
         self, db: float, *, best_effort: bool = False,
@@ -667,30 +637,19 @@ class CamillaController:
         normal 1-100% listening curve intact.
         """
         target = bool(muted)
-        try:
+        with _best_effort(f"set_main_mute({target})", best_effort, logging.WARNING):
             await self._call(lambda c: c.volume.set_main_mute(target))
             return True
-        except CamillaUnavailable as e:
-            if best_effort:
-                logger.warning(
-                    "camilla unavailable; set_main_mute(%s) skipped: %s",
-                    target, e,
-                )
-                return False
-            raise
+        return False
 
     async def get_config_file_path(
         self, *, best_effort: bool = False,
     ) -> str | None:
         """Currently-loaded YAML path, e.g. the branch base config or
         `sound_current.yml` after a /sound save."""
-        try:
+        with _best_effort("get_config_file_path", best_effort):
             return str(await self._call(lambda c: c.config.file_path()))
-        except CamillaUnavailable as e:
-            if best_effort:
-                logger.debug("camilla unavailable; get_config_file_path → None: %s", e)
-                return None
-            raise
+        return None
 
     def graph_mutation_in_progress(self) -> bool | None:
         """Is a DSP writer holding the graph-mutation lock right now?
@@ -863,20 +822,13 @@ class CamillaController:
             c.general.reload()
             return True
 
-        try:
+        with _best_effort(f"set_config_file_path({path})", best_effort, logging.WARNING):
             async with self._graph_mutation(source, duck=duck):
                 loaded = bool(await self._call(write_and_reload))
                 if loaded:
                     self._graph_replaced()
                 return loaded
-        except CamillaUnavailable as e:
-            if best_effort:
-                logger.warning(
-                    "camilla unavailable; set_config_file_path(%s) skipped: %s",
-                    path, e,
-                )
-                return False
-            raise
+        return False
 
     async def set_active_config_raw(
         self, config: str, *, best_effort: bool = False,
@@ -907,19 +859,12 @@ class CamillaController:
         if not self._admit_graph(config, source=source, best_effort=best_effort):
             return False
 
-        try:
+        with _best_effort("set_active_config_raw", best_effort, logging.WARNING):
             async with self._graph_mutation(source, duck=duck):
                 await self._call(lambda c: c.config.set_active_raw(config))
                 self._graph_replaced()
                 return True
-        except CamillaUnavailable as e:
-            if best_effort:
-                logger.warning(
-                    "camilla unavailable; set_active_config_raw skipped: %s",
-                    e,
-                )
-                return False
-            raise
+        return False
 
     async def get_active_config_raw(
         self, *, best_effort: bool = False,
@@ -934,16 +879,10 @@ class CamillaController:
         deliberately leaves the persisted ``config_file_path`` unchanged, so the
         path would still report the durable anchor rather than what is running.
         """
-        try:
+        with _best_effort("get_active_config_raw", best_effort):
             raw = await self._call(lambda c: c.config.active_raw())
-        except CamillaUnavailable as e:
-            if best_effort:
-                logger.debug(
-                    "camilla unavailable; get_active_config_raw → None: %s", e,
-                )
-                return None
-            raise
-        return str(raw) if raw is not None else None
+            return str(raw) if raw is not None else None
+        return None
 
     async def normalize_config_raw(
         self, config: str, *, best_effort: bool = False,
@@ -980,14 +919,10 @@ class CamillaController:
 
         if not isinstance(config, str) or not config.strip():
             raise ValueError("config must be a non-empty YAML string")
-        try:
+        with _best_effort("normalize_config_raw", best_effort):
             parsed = await self._call(lambda c: c.config.parse_yaml(config))
-        except CamillaUnavailable as e:
-            if best_effort:
-                logger.debug("camilla unavailable; normalize_config_raw: %s", e)
-                return None
-            raise
-        return parsed if isinstance(parsed, str) else yaml.safe_dump(parsed)
+            return parsed if isinstance(parsed, str) else yaml.safe_dump(parsed)
+        return None
 
     async def patch_config(
         self, patch: dict[str, Any], *, best_effort: bool = False,
@@ -1034,15 +969,11 @@ class CamillaController:
                 best_effort=best_effort,
             )
 
-        try:
+        with _best_effort("patch_config", best_effort, logging.WARNING):
             async with self._graph_mutation(source, duck=False):
                 await self._call(lambda c: c.query("PatchConfig", arg=patch))
                 return True
-        except CamillaUnavailable as e:
-            if best_effort:
-                logger.warning("camilla unavailable; patch_config skipped: %s", e)
-                return False
-            raise
+        return False
 
 
 def _primary_endpoint() -> tuple[str, int]:
