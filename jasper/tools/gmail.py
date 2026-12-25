@@ -47,8 +47,6 @@ _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _MULTI_NEWLINE_RE = re.compile(r"\n{3,}")
 
 
-
-
 def _parse_rfc2822_date(raw: str) -> datetime | None:
     """The header as an aware datetime local time can hold, else None."""
     try:
@@ -202,8 +200,6 @@ async def _fetch_metadata(get: "GoogleGet", stub: dict) -> dict | None:
     except Exception as e:  # noqa: BLE001
         logger.info("gmail metadata fetch failed for %s: %s", msg_id, e)
         return None
-
-
 
 
 def _unread_summary_tool(clients: "GoogleClients", setup_url: str, monitor):

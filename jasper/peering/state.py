@@ -76,7 +76,6 @@ class ScheduleTimer:
 
 @dataclass(frozen=True, slots=True)
 class CancelTimer:
-    """Caller should cancel a previously-scheduled timer."""
     timer_id: str
 
 

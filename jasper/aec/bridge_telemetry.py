@@ -369,8 +369,8 @@ class LegEmitter:
 
 @dataclass
 class TimestampedLegEmitter(LegEmitter):
-    """The USB-host mic leg, with emit-time metadata: ``t_capture_mono_ns`` is a
-    bridge-emit timestamp, so it measures bridge emit -> relay sink.
+    """The USB-host mic leg. Its header timestamp is taken at bridge emit, not at
+    capture, so it measures bridge emit -> relay sink.
     """
 
     _seq: int = field(default=0, init=False, repr=False)

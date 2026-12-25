@@ -37,7 +37,6 @@ PROTO_VERSION = 1
 MAX_DATAGRAM_BYTES = 4096
 
 
-
 class IncomingMessage:
     """Marker base. The empty __slots__ lets the subclasses' `slots=True` take
     effect."""

@@ -88,7 +88,6 @@ def backend_model(backend: object | None) -> str:
     return getattr(backend, "model", None) or GEMINI_TTS_MODEL
 
 
-
 def _write_wav_atomic(path: str, pcm_24k_bytes: bytes) -> None:
     buffer = BytesIO()
     with wave.open(buffer, "wb") as f:
@@ -97,7 +96,6 @@ def _write_wav_atomic(path: str, pcm_24k_bytes: bytes) -> None:
         f.setframerate(WAV_RATE)
         f.writeframes(pcm_24k_bytes)
     atomic_write_bytes(path, buffer.getvalue(), mode=None, group_from_parent=False)
-
 
 
 @dataclass
@@ -350,7 +348,6 @@ class ChimeTTSGenerator:
     def synthesise(self, text: str) -> TTSResult:
         del text  # a chime carries no words
         return TTSResult(pcm_24k=render_recipe(LISTENING_CHIRP_RECIPE))
-
 
 
 def write_cue(

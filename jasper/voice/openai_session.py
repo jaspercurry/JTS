@@ -634,8 +634,9 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
         return delay
 
     async def _receive_loop(self, events, conn) -> None:
-        """websockets treats close codes 1000/1001 as end-of-stream and ends async for without raising.
-        Both exit paths must wake the supervisor, or later wakes silently fail in send_audio on a dead session."""
+        """websockets treats close codes 1000/1001 as end-of-stream and ends `async
+        for` without raising. Both exit paths must wake the supervisor, or later
+        wakes silently fail in send_audio on a dead session."""
         try:
             async for event in events:
                 if self._session is not conn:
@@ -790,7 +791,6 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
                 ToolCall(id=_event_field(item, "call_id") or "", name=name, args=args)
             )
         return calls
-
 
 
 def _event_type(event) -> str | None:

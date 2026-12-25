@@ -33,7 +33,6 @@ def _warn(message: str, *, err: str = "") -> None:
     print(f"warning: {message}", file=sys.stderr)
 
 
-
 def _cmd_list(_args) -> int:
     mgr = build_env_cue_manager(tts_playout=None, warn=_warn)
     rows = mgr.status()

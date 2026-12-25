@@ -122,7 +122,6 @@ def _parse_json_arg(arg: str) -> dict | None:
     return obj
 
 
-
 async def send_request(
     path: str, cmd: str, *, timeout: float = 1.0,
 ) -> dict:

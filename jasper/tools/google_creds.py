@@ -84,8 +84,6 @@ _OAUTH_ERROR_CODES = frozenset({
 })
 
 
-
-
 @dataclass
 class GoogleAccount:
     name: str
@@ -131,8 +129,6 @@ class GoogleRegistry(RecordRegistry[GoogleAccount]):
 
 def default_token_path_for(name: str) -> str:
     return os.path.join(DEFAULT_TOKEN_DIR, f"{account_file_stem(name)}.json")
-
-
 
 
 def save_token(token_path: str, *, refresh_token: str, scopes: list[str] | None = None,
@@ -232,8 +228,6 @@ def valid_access_token(
             "google account %s: token refresh failed (%s)", account.name, type(e).__name__,
         )
         return None
-
-
 
 
 GoogleGet = Callable[..., Awaitable[dict[str, Any]]]
