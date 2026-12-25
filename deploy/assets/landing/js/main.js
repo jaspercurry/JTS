@@ -71,17 +71,6 @@ function initVolume() {
     hit.setAttribute('aria-valuetext', pct + '%');
   }
 
-  function activeSpeakerSafetyMuted(data) {
-    var safety = data && data.active_speaker_output_safety;
-    if (safety && typeof safety.safety_muted === 'boolean') {
-      return safety.safety_muted;
-    }
-    if (safety && typeof safety.volume_allowed === 'boolean') {
-      return !safety.volume_allowed;
-    }
-    return false;
-  }
-
   // Either lock reason grays out the same control; keep the two flags
   // independent so clearing one never re-enables a fader the other still
   // owns.
@@ -197,6 +186,8 @@ function initVolume() {
                 ? measurement.owner : null);
             if (owner) {
               applyMeasurementHold(owner);
+            } else if (holdBody && holdBody.active_speaker_setup) {
+              setSafetyMuted(true);
             } else {
               markWriteFailed();
             }
@@ -310,11 +301,11 @@ function initVolume() {
   }
 
   startPolling(poll, { intervalMs: POLL_MS });
-  // The settings-status shared poll already fetches /system/data.json for
-  // the status-* sublabels; safety-mute rides that same snapshot at its own
-  // faster interval (SAFETY_POLL_MS, below) instead of a second fetch.
+  // The server refuses an unsafe write (409) and flush() locks on that
+  // refusal, so the shared 20 s snapshot is soon enough here.
   return function handleSystemSnapshot(data) {
-    setSafetyMuted(activeSpeakerSafetyMuted(data));
+    var safety = data && data.active_speaker_output_safety;
+    setSafetyMuted(safety && safety.safety_muted);
   };
 }
 
@@ -653,16 +644,10 @@ function initMic() {
   startPolling(fetchState, { intervalMs: POLL_MS });
 }
 
-// The volume safety-mute banner needs its /system/data.json snapshot sooner
-// than the sublabel poll otherwise would (a locked fader should stop
-// confusing the user quickly) — initVolume() has no gating dependency, so it
-// can run first and hand its handler to the one shared poll.
-var SAFETY_POLL_MS = 5000;
-var handleSystemSnapshot = initVolume();
-// Gating first: the mic card short-circuits on its section being hidden.
+// Gating before initMic(): the mic card short-circuits on its section being
+// hidden.
 initSettingsStatus({
-  caps: bakedCaps(), titleFollowsSpeakerName: true,
-  intervalMs: SAFETY_POLL_MS, onSnapshot: handleSystemSnapshot,
+  caps: bakedCaps(), titleFollowsSpeakerName: true, onSnapshot: initVolume(),
 });
 initPairBanner();
 initSources();

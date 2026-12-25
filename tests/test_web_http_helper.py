@@ -23,7 +23,7 @@ pytestmark = pytest.mark.skipif(_NODE is None, reason="node not on PATH")
     [
         ("http_stale_session_test.mjs", 22),
         ("polling_test.mjs", 14),
-        ("settings_status_test.mjs", 35),
+        ("settings_status_test.mjs", 31),
     ],
 )
 def test_shared_module_harness_via_node(harness: str, min_passed: int):

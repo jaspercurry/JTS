@@ -308,11 +308,11 @@ def test_volume_slider_pointer_drag_updates_from_bar_coordinates(tmp_path: Path)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_volume_slider_measurement_hold_state_machine(tmp_path: Path) -> None:
-    """The measurement-hold lock is SERVER-derived on every /volume poll
-    tick, never a local deadline — see poll()'s `holdOwnerFrom` and
-    jasper/control/handlers/volume.py's `_refuse_authoritative_write`, whose
-    409 body carries `owner` and `measurement`.
+def test_volume_slider_lock_state_machine(tmp_path: Path) -> None:
+    """Each refused write (409, jasper/control/handlers/volume.py) locks the
+    fader for the reason the server gave, and only the server clears it: a
+    /volume poll ends a measurement hold, a /system snapshot ends the
+    speaker-setup lock.
     """
     node = shutil.which("node")
     if node is None:
@@ -342,12 +342,17 @@ def test_volume_slider_measurement_hold_state_machine(tmp_path: Path) -> None:
           }};
         }}
 
-        function ownerlessConflictBody() {{
-          return {{
+        const refusals = [
+          heldBody(),
+          {{
             error: 'speaker output is not ready',
-            active_speaker_setup: {{ detail: 'not confirmed' }},
-          }};
-        }}
+            active_speaker_setup: {{ volume_allowed: false }},
+          }},
+          {{ error: 'some other conflict' }},
+        ];
+        elements['volume-safety-note'] = makeElement('volume-safety-note');
+        const locked = () => elements['vol-control'].classes.has('safety-muted');
+        const noteHidden = () => elements['volume-safety-note'].hidden;
 
         (async () => {{
           const context = {{
@@ -357,11 +362,8 @@ def test_volume_slider_measurement_hold_state_machine(tmp_path: Path) -> None:
             }},
             fetch: async (url, options = {{}}) => {{
               if (url === '/volume/set') {{
+                const body = refusals[posted.length];
                 posted.push(JSON.parse(options.body));
-                // (a) the first write lands on a live measurement's hold;
-                // (c) every write after the fader unlocks hits a DIFFERENT
-                // conflict — no owner — which must not read as a hold.
-                const body = posted.length === 1 ? heldBody() : ownerlessConflictBody();
                 return {{ ok: false, status: 409, json: async () => body }};
               }}
               if (url === '/volume') {{
@@ -390,7 +392,7 @@ def test_volume_slider_measurement_hold_state_machine(tmp_path: Path) -> None:
             JSON,
           }};
 
-          vm.runInNewContext(script, context, {{ timeout: 1000 }});
+          const onSnapshot = vm.runInNewContext(script, context, {{ timeout: 1000 }});
           await delay(0);
 
           // (a) named-owner 409 locks the fader and shows the incumbent.
@@ -424,19 +426,28 @@ def test_volume_slider_measurement_hold_state_machine(tmp_path: Path) -> None:
           );
           assertEqual(elements['vol-percent'].textContent, '55%', 'percent restored from the server');
 
-          // (c) a 409 WITHOUT an owner is a different conflict; it falls
-          // back to the ordinary write-failed dash, never the hold lock.
+          // (c) a 409 that names the speaker setup locks at once and says why;
+          // the next snapshot that allows volume clears it.
           dispatch('keydown', keyEvent('ArrowUp'));
           await delay(200);
           assertEqual(posted.length, 2, 'second write attempted after unlock');
+          assertEqual(locked(), true, 'setup refusal locks the fader');
+          assertEqual(noteHidden(), false, 'setup refusal shows its note');
+          onSnapshot({{ active_speaker_output_safety: {{ safety_muted: true }} }});
+          assertEqual(locked(), true, 'a snapshot that still refuses keeps the lock');
+          onSnapshot({{ active_speaker_output_safety: {{ safety_muted: false }} }});
+          assertEqual(locked(), false, 'a snapshot that allows volume clears the lock');
+          assertEqual(noteHidden(), true, 'and hides the note');
+
+          // (d) any other 409 falls back to the ordinary write-failed dash.
+          dispatch('keydown', keyEvent('ArrowUp'));
+          await delay(200);
+          assertEqual(posted.length, 3, 'third write attempted after unlock');
           assertEqual(
             elements['vol-percent'].textContent, '\u2014',
-            'ownerless conflict falls back to the write-failed dash',
+            'an unnamed conflict falls back to the write-failed dash',
           );
-          assertEqual(
-            elements['vol-control'].classes.has('safety-muted'), false,
-            'ownerless conflict does not lock the fader',
-          );
+          assertEqual(locked(), false, 'an unnamed conflict does not lock the fader');
         }})().catch((err) => {{
           console.error(err && err.stack ? err.stack : err);
           process.exit(1);
