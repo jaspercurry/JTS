@@ -92,9 +92,8 @@ def validate_outputd_env(
     )
     # Invalid active graphs are demoted to the passive route by reconciliation.
     if devices and devices.get("playback_device") in _ACTIVE_ENDPOINT_DEVICES:
-        active_cap = active_outputd_lane_channels_for(
-            str(base.values.get("JASPER_AUDIO_DAC_ID") or "")
-        )
+        dac_id = str(base.values.get("JASPER_AUDIO_DAC_ID") or "")
+        active_cap = active_outputd_lane_channels_for(dac_id)
         from jasper.route.outputd_lane import (  # lazy: active-endpoint import cost (ADR-0226)
             outputd_active_lane_decision,
         )
@@ -102,6 +101,7 @@ def validate_outputd_env(
         decision = (
             outputd_active_lane_decision(
                 active_cap,
+                dac_id=dac_id,
                 statefile_path=camilla_statefile,
                 crossover_statefile_path=camilla2_statefile,
                 topology=topology,

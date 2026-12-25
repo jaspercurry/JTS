@@ -22,6 +22,7 @@ from jasper.active_speaker.graph_types import (
 )
 from jasper.active_speaker.graph.bass_extension import classify_bass_extension_graph
 from jasper.active_speaker.state_paths import baseline_profile_state_path
+from jasper.output.dac import output_identity_id
 from jasper.output.topology import OutputTopology
 from jasper.output.topology_store import load_output_topology_strict
 from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
@@ -144,6 +145,7 @@ def _outputd_endpoint_width(
 def outputd_active_lane_decision(
     cap_channels: int,
     *,
+    dac_id: str,
     statefile_path: str | Path | None = None,
     crossover_statefile_path: str | Path | None = None,
     topology: OutputTopology | None = None,
@@ -154,8 +156,9 @@ def outputd_active_lane_decision(
     """Decide whether outputd may open its active content lane.
 
     This does not select or load a CamillaDSP graph. It only proves that the
-    graph already live in the relevant CamillaDSP statefile(s) is an outputd
-    endpoint graph, then returns the width outputd should open.
+    layout was saved for ``dac_id``, the attached DAC, and that the graph
+    already live in the relevant CamillaDSP statefile(s) is an outputd endpoint
+    graph, then returns the width outputd should open. See ADR-0508.
     """
 
     try:
@@ -186,6 +189,10 @@ def outputd_active_lane_decision(
             reason=primary_problem,
         )
     topology = topology or load_output_topology_strict(topology_path)
+    if output_identity_id(topology.hardware.device_id) != output_identity_id(dac_id):
+        return OutputdActiveLaneDecision(
+            ok=False, width=None, reason="saved_hardware_mismatch",
+        )
     baseline_path = Path(applied_baseline_path or baseline_profile_state_path())
     staged_path = Path(staged_metadata_path or default_staged_path())
     primary_graph = classify_bass_extension_graph(

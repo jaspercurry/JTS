@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Mapping
 
-from ..output.dac import by_id as _dac_by_id
+from ..output.dac import by_id as _dac_by_id, output_identity_id
 from jasper.platform.env_load import outputd_reconciled_env
 from jasper.output.classify import load_state as _load_output_hardware_state
 from jasper.output.topology_store import load_output_topology_strict
@@ -52,9 +52,8 @@ BRIDGE_BESIDE_MARKER_REMEDY = (
 #: operator to re-run the doctor and find the identical park still there —
 #: the dead-remedy defect this campaign is removing, one level in.
 #:
-#: The doctor's fan-in coupling check prescribes the same ladder plus its own
-#: third step and composes it FROM this constant, so the two surfaces cannot
-#: drift apart while both live.
+#: The doctor's fan-in coupling check reads :func:`active_endpoint_remedy` and
+#: adds its own third step to this ladder, so the two surfaces cannot drift.
 ACTIVE_ENDPOINT_REMEDY = (
     "sudo /opt/jasper/.venv/bin/jasper-active-speaker baseline-reemit "
     "--endpoint ring && sudo systemctl start jasper-audio-hardware-reconcile"
@@ -65,6 +64,13 @@ ACTIVE_ENDPOINT_REMEDY = (
 #: normal command would send the household to run one that cannot work (#2575).
 NO_RECOGNIZED_DAC_REMEDY = "no recognized DAC; the remedy cannot converge"
 
+#: The layout belongs to another DAC, so the lane stays disarmed (ADR-0508).
+#: Reset, not save: a save keeps the hardware the stored layout names.
+SAVED_DAC_NOT_ATTACHED_REMEDY = (
+    "connect the DAC that the speaker layout was saved for, or reset the "
+    "speaker setup at /sound/speaker/ and save a layout for the attached DAC"
+)
+
 #: Display name of the jasper-doctor check that catches the underlying cause
 #: for an I2S box: its dtoverlay line dropped from config.txt ahead of the
 #: reboot that would lose the DAC. Owned here, not in the check's own module,
@@ -73,7 +79,7 @@ NO_RECOGNIZED_DAC_REMEDY = "no recognized DAC; the remedy cannot converge"
 I2S_DAC_OVERLAY_CHECK_NAME = "I2S DAC overlay persists"
 
 
-def _active_endpoint_remedy(topology: "OutputTopology") -> str:
+def active_endpoint_remedy(topology: "OutputTopology") -> str:
     """The remedy for :data:`PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED`.
 
     Reads the reconciler's last-observed output hardware ONCE, for whether the
@@ -83,15 +89,20 @@ def _active_endpoint_remedy(topology: "OutputTopology") -> str:
     not ready yet keeps the normal remedy). Consuming that already-written
     fact is not re-deriving ring eligibility — see the module docstring.
 
-    No record at all (state unavailable) is inconclusive, not a claim of
-    "nothing recognized" — it keeps the normal remedy too; only a record that
-    POSITIVELY names no DAC swaps the text.
+    No record at all (state unavailable) is inconclusive and keeps the normal
+    remedy; only a record that POSITIVELY names no DAC, or not the saved one,
+    swaps the text.
     """
     state = _load_output_hardware_state()
-    if state is None or state.observed_profile_id is not None:
+    if state is None:
         return ACTIVE_ENDPOINT_REMEDY
+    observed, saved = state.observed_profile_id, topology.hardware.device_id
+    if observed is not None:
+        if output_identity_id(observed) == output_identity_id(saved):
+            return ACTIVE_ENDPOINT_REMEDY
+        return SAVED_DAC_NOT_ATTACHED_REMEDY
 
-    profile = _dac_by_id(topology.hardware.device_id)
+    profile = _dac_by_id(saved)
     if profile is not None and profile.connection == "i2s":
         return (
             f"{NO_RECOGNIZED_DAC_REMEDY} — see jasper-doctor's "
@@ -254,7 +265,7 @@ def _assess(
             TransportPark(
                 park_class=PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED,
                 issue=None,
-                remedy=_active_endpoint_remedy(topology),
+                remedy=active_endpoint_remedy(topology),
                 detail=(
                     f"this active-crossover box resolves a {active_ring}-channel "
                     "ACTIVE ring, but its endpoint marker has not converged onto "

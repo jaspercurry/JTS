@@ -10,7 +10,14 @@ from pathlib import Path
 import pytest
 
 from jasper.route import observe as route_observe
-from jasper.cli.doctor import audio_runtime_outputd
+from jasper.cli.doctor import audio_runtime_fanin, audio_runtime_outputd
+from jasper.cli.doctor._evidence import evidence
+from jasper.control.transport_eligibility import SAVED_DAC_NOT_ATTACHED_REMEDY
+from jasper.fanin.coupling import (
+    DEFAULT_OUTPUTD_ACTIVE_RING_PATH,
+    RING_ACTIVE_PLAYBACK_DEVICE,
+    RING_CAPTURE_DEVICE,
+)
 
 from ._doctor_audio_runtime_fixtures import (
     _outputd_status_payload,
@@ -20,8 +27,11 @@ from ._doctor_audio_runtime_fixtures import (
 from .active_speaker_fixtures import (
     PASSIVE_ONLY_DAC_ID,
     PASSIVE_ONLY_DAC_LABEL,
+    _active_topology,
+    passive_stereo_output_topology,
     register_passive_only_dac,
 )
+from .doctor_test_support import record_active_dac
 from .test_doctor_audio_runtime_fanin import _patch_unreachable_status
 from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
 from jasper.output.topology_store import save_output_topology
@@ -46,12 +56,6 @@ def _patch_ring_coupled_box(
     Call this LAST, after ``_patch_status_reader``: that one points the
     endpoint evidence at the stereo ring, so an earlier call is silently undone.
     """
-    from jasper.fanin.coupling import (
-        DEFAULT_OUTPUTD_ACTIVE_RING_PATH,
-        RING_ACTIVE_PLAYBACK_DEVICE,
-        RING_CAPTURE_DEVICE,
-    )
-
     env_lines = ["JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring"]
     if active_channels is not None:
         env_lines.append(f"JASPER_OUTPUTD_ACTIVE_CHANNELS={active_channels}")
@@ -235,6 +239,48 @@ def test_route_disconnect_remedy_does_not_recommend_an_impossible_reconcile(
     assert "full-range audio to every output" in remedy
     assert "its own crossover" in remedy
     assert "attach an active-capable DAC" in remedy
+
+
+@pytest.mark.parametrize(
+    ("layout", "attached", "saved_dac_missing"),
+    [
+        pytest.param(
+            _active_topology("mono", "active_2_way"), "apple_usb_c_dongle", True,
+            id="another-dac",
+        ),
+        pytest.param(
+            _active_topology("mono", "active_2_way"), "hifiberry_dac8x_studio", False,
+            id="same-dac-family",
+        ),
+        # No driver split to hold back: a reconcile clears this one.
+        pytest.param(
+            passive_stereo_output_topology(), "apple_usb_c_dongle", False,
+            id="normal-speaker-on-another-dac",
+        ),
+    ],
+)
+def test_the_route_rows_ask_for_the_saved_dac_when_a_reconcile_cannot_help(
+    monkeypatch, tmp_path, layout, attached, saved_dac_missing
+):
+    """The reconciler clears the active lane on another DAC. See ADR-0508."""
+    topology_path = tmp_path / "output_topology.json"
+    monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(topology_path))
+    save_output_topology(layout, topology_path)
+    record_active_dac(attached)
+    evidence.seed("camilla_config", ("/tmp/statefile.yml", "/tmp/loaded.yml"))
+    evidence.seed("camilla_devices:/tmp/loaded.yml", {
+        "capture_type": "Alsa",
+        "capture_device": RING_CAPTURE_DEVICE,
+        "playback_device": RING_ACTIVE_PLAYBACK_DEVICE,
+    })
+
+    coupling = audio_runtime_fanin.check_fanin_coupling()
+
+    assert coupling.status == "warn"
+    assert [
+        SAVED_DAC_NOT_ATTACHED_REMEDY in text
+        for text in (audio_runtime_outputd._transport_route_remedy(), coupling.detail)
+    ] == [saved_dac_missing, saved_dac_missing]
 
 
 def _outputd_aec_clock_payload(
@@ -769,7 +815,7 @@ def _case_marker_armed_member_ok(monkeypatch, tmp_path):
             period_frames=1024,
         ),
     )
-    from jasper.fanin.coupling import RING_CAPTURE_DEVICE, RING_PLAYBACK_DEVICE
+    from jasper.fanin.coupling import RING_PLAYBACK_DEVICE
 
     monkeypatch.setattr(
         route_observe,

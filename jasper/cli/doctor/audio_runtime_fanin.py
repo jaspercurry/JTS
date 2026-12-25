@@ -731,15 +731,19 @@ def check_fanin_coupling() -> CheckResult:
     # marker is re-derived second, so a box observed between those steps is
     # exactly this state and is not broken.
     if roleful:
-        # The first two steps are the SAME ladder the transport-park check
-        # records, composed from its constant rather than respelled.
-        from ...control.transport_eligibility import ACTIVE_ENDPOINT_REMEDY
+        # The transport-park check's own remedy, never respelled.
+        from ...control.transport_eligibility import (
+            ACTIVE_ENDPOINT_REMEDY,
+            active_endpoint_remedy,
+        )
 
         coupling_reason = REASON_COUPLING_ACTIVE_LADDER_PENDING
-        recovery = (
-            f"the ACTIVE-ring ladder, in order: {ACTIVE_ENDPOINT_REMEDY} && "
-            "sudo /opt/jasper/.venv/bin/jasper-fanin-coupling-reconcile shm_ring"
-        )
+        recovery = active_endpoint_remedy(evidence.output_topology_strict())
+        if recovery == ACTIVE_ENDPOINT_REMEDY:
+            recovery = (
+                f"the ACTIVE-ring ladder, in order: {recovery} && "
+                "sudo /opt/jasper/.venv/bin/jasper-fanin-coupling-reconcile shm_ring"
+            )
     else:
         coupling_reason = REASON_COUPLING_GRAPH_NOT_RING
         recovery = (

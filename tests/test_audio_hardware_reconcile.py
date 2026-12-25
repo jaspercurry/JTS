@@ -26,7 +26,7 @@ import pytest
 
 from jasper.audio_hardware import reconcile as reconcile_module
 from jasper.audio_hardware import reconcile_env_files, reconcile_units
-from jasper.output.dac import final_edge_format_for
+from jasper.output.dac import final_edge_format_for, physical_output_count_for
 from jasper.platform.env_file import read_env_file
 from jasper.audio_hardware.output_probe import observe as _REAL_OBSERVE
 from jasper.output.usb_port_role import (
@@ -612,18 +612,15 @@ def _active_leader_graph_env(
     }
 
 
-def _apple_active_graph_env(tmp_path: Path) -> dict[str, str]:
-    env = _active_graph_env(tmp_path, channels=2)
-    topology_path = Path(env["JASPER_OUTPUT_TOPOLOGY_PATH"])
-    raw = json.loads(topology_path.read_text(encoding="utf-8"))
+def _save_two_way_layout_for(tmp_path: Path, device_id: str) -> None:
+    raw = _preset_and_topology(2)[0].to_dict()
     raw["hardware"] = {
-        "device_id": "apple_usb_c_dongle",
-        "device_label": "Apple USB-C audio adapter",
-        "physical_output_count": 2,
-        "card_id": "A",
+        "device_id": device_id,
+        "physical_output_count": physical_output_count_for(device_id),
     }
-    save_output_topology(OutputTopology.from_mapping(raw), path=topology_path)
-    return env
+    save_output_topology(
+        OutputTopology.from_mapping(raw), path=tmp_path / "output_topology.json"
+    )
 
 
 APPLE_LISTING = """
@@ -1861,28 +1858,25 @@ def test_state_written_carries_the_classifier_blocker_codes(
 
 
 @pytest.mark.parametrize(
-    ("listing", "graph_env", "channels", "cap"),
+    ("listing", "two_way_layout_on", "channels", "cap"),
     [
         # Drive-what-we-use: the emitted width is the graph's ACTUAL driven
         # width, never the DAC's cap. The explicit ACTIVE_LANE marker fences
         # off outputd's stereo-only TTS mixer so full-range audio cannot reach
         # a bare tweeter.
-        pytest.param(INNOMAKER_LISTING, _active_graph_env, 2, 2, id="innomaker-2-of-2"),
-        pytest.param(APPLE_LISTING, _apple_active_graph_env, 2, 2, id="apple-2-of-2"),
-        pytest.param(DAC8X_AND_APPLE_LISTING, _active_graph_env, 2, 8,
-                     id="dac8x-2-of-8"),
-        pytest.param(DAC8X_AND_APPLE_LISTING, _active_graph_env, 6, 8,
-                     id="dac8x-6-of-8"),
+        pytest.param(INNOMAKER_LISTING, "innomaker_hifi_amp_pro", 2, 2,
+                     id="innomaker-2-of-2"),
+        pytest.param(APPLE_LISTING, "apple_usb_c_dongle", 2, 2, id="apple-2-of-2"),
+        pytest.param(DAC8X_AND_APPLE_LISTING, None, 2, 8, id="dac8x-2-of-8"),
+        pytest.param(DAC8X_AND_APPLE_LISTING, None, 6, 8, id="dac8x-6-of-8"),
     ],
 )
 def test_reconcile_arms_the_active_lane_at_the_graphs_own_width(
-    tmp_path: Path, listing: str, graph_env, channels: int, cap: int
+    tmp_path: Path, listing: str, two_way_layout_on: str | None, channels: int, cap: int
 ):
-    extra_env = (
-        graph_env(tmp_path)
-        if graph_env is _apple_active_graph_env
-        else graph_env(tmp_path, channels=channels)
-    )
+    extra_env = _active_graph_env(tmp_path, channels=channels)
+    if two_way_layout_on:
+        _save_two_way_layout_for(tmp_path, two_way_layout_on)
     result = _run_reconcile(
         tmp_path, listing, "--reason", "test", extra_env=extra_env
     )
@@ -1906,6 +1900,50 @@ def test_reconcile_arms_the_active_lane_at_the_graphs_own_width(
         (e["mode"], e.get("active_channels"), e.get("active_lane_cap"))
         for e in stderr_events(result.stderr, "audio_hardware_reconcile.runtime_env")
     }
+
+
+@pytest.mark.parametrize(
+    ("listing", "armed"),
+    [
+        pytest.param(DAC8X_AND_APPLE_LISTING, True, id="saved-dac"),
+        pytest.param(DAC8X_STUDIO_LISTING, True, id="same-dac-family"),
+        pytest.param(APPLE_LISTING, False, id="apple"),
+        pytest.param(INNOMAKER_LISTING, False, id="innomaker"),
+    ],
+)
+def test_an_armed_active_lane_stands_only_on_the_dac_its_layout_was_saved_for(
+    tmp_path: Path, listing: str, armed: bool
+):
+    """A crossover split on another DAC can put the woofer band on a tweeter.
+    See ADR-0508."""
+    from jasper.active_speaker.runtime_convergence import converge_boot_statefile
+
+    fixtures = {
+        "converge": converge_boot_statefile,
+        "extra_env": _active_graph_env(tmp_path, channels=2),
+    }
+    saved = _run_reconcile(tmp_path, DAC8X_AND_APPLE_LISTING, **fixtures)
+    assert saved.returncode == 0, saved.stderr
+    before = _outputd_env(tmp_path)
+
+    result = _run_reconcile(tmp_path, listing, **fixtures)
+
+    assert result.returncode == 0, result.stderr
+    assert (_outputd_env(tmp_path) == before) is armed
+    lane = read_env_file(str(tmp_path / "outputd.env"))
+    assert (
+        lane["JASPER_OUTPUTD_ACTIVE_LANE"],
+        lane["JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT"],
+        lane["JASPER_OUTPUTD_ACTIVE_CHANNELS"],
+        lane["JASPER_OUTPUTD_SHM_RING_PATH"],
+    ) == (
+        ("1", "1", "2", "/dev/shm/jts-ring/active-content.ring") if armed
+        else ("", "", "", "/dev/shm/jts-ring/content.ring")
+    )
+    assert {
+        found.get("active_graph")
+        for found in stderr_events(result.stderr, "audio_hardware_reconcile.runtime_env")
+    } == {None if armed else "saved_hardware_mismatch"}
 
 
 @pytest.mark.parametrize(
@@ -1958,7 +1996,7 @@ def test_reconcile_dac8x_width_two_graph_arms_the_active_ring(
         pytest.param(
             APPLE_LISTING, 6, True,
             "program_bake_pipe_without_active_crossover:"
-            "active_graph_width_out_of_range got=6 cap=2",
+            "active_graph_output_count_mismatch",
             id="crossover-wider-than-dac",
         ),
     ],
@@ -1970,16 +2008,15 @@ def test_reconcile_active_leader_without_a_legal_endpoint_stays_stereo(
     write_crossover_statefile: bool,
     reason: str,
 ):
-    result = _run_reconcile(
+    extra_env = _active_leader_graph_env(
         tmp_path,
-        listing,
-        "--reason",
-        "test",
-        extra_env=_active_leader_graph_env(
-            tmp_path,
-            channels=channels,
-            write_crossover_statefile=write_crossover_statefile,
-        ),
+        channels=channels,
+        write_crossover_statefile=write_crossover_statefile,
+    )
+    if listing is APPLE_LISTING:
+        _save_two_way_layout_for(tmp_path, "apple_usb_c_dongle")
+    result = _run_reconcile(
+        tmp_path, listing, "--reason", "test", extra_env=extra_env
     )
 
     assert result.returncode == 0, result.stderr
@@ -2840,7 +2877,8 @@ def test_a_rejected_outputd_candidate_still_leaves_the_topology_unproved(
 ) -> None:
     """The unproved stamp must precede every early exit, not just convergence."""
 
-    graph_env = _apple_active_graph_env(tmp_path)
+    graph_env = _active_graph_env(tmp_path, channels=2)
+    _save_two_way_layout_for(tmp_path, "apple_usb_c_dongle")
     result = _run_reconcile(
         tmp_path,
         APPLE_LISTING,

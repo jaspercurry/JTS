@@ -181,8 +181,8 @@ def apply_audio_runtime_env(run: Pass) -> bool:
 
 def _apply_single_runtime_env(run: Pass, content_format: str) -> bool:
     """A coherent single DAC runs the active lane ONLY when it declares one
-    AND a legal active-speaker graph whose playback width fits within that
-    cap is the live CamillaDSP config. We DRIVE WHAT WE USE: the gate
+    AND a legal active-speaker graph, of a layout saved for this DAC, whose
+    playback width fits within that cap is the live CamillaDSP config. We DRIVE WHAT WE USE: the gate
     returns the config's ACTUAL width W, emitted as
     JASPER_OUTPUTD_ACTIVE_CHANNELS so outputd opens the DAC at the first width the driver accepts at or above W and pads the rest with silence (`/state` `dac.channels` reports it).
     Fail-closed: without a confirmed in-cap active graph the DAC stays
