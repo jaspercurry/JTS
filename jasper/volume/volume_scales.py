@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 from jasper.local_sources.music_sources import Source
+from jasper.volume.volume_persistence import REGRESS_SAFE_LOW_PCT
 
 # AirPlay's native map lives in shairport's volume hook,
 # deploy/bin/jasper-airplay-volume (ADR-0206), not here.
@@ -32,6 +33,30 @@ def bt_volume_to_listening_level(vol: int) -> int:
     return round(v * 100.0 / BT_VOLUME_MAX)
 
 
+class PhoneScale:
+    """How a Bluetooth phone's volume scales the level that a person set on the
+    speaker, all in percent. See ADR-0503."""
+
+    def __init__(self) -> None:
+        self.base = 0.0  # the speaker's level with the phone at 100 %
+        self.reading = 0  # the phone's last volume
+        self.level = 0  # the level that it gave
+
+    def apply(self, phone: int, level_now: int, *, first: bool) -> int:
+        """The speaker's level for a phone at ``phone``. ``base`` follows
+        ``level_now`` at a connection's ``first`` reading, and when someone
+        else set ``level_now``."""
+        if first or level_now != self.level:
+            in_force = phone if first else self.reading
+            self.base = (
+                min(100.0, level_now * 100 / in_force) if in_force
+                else level_now or REGRESS_SAFE_LOW_PCT
+            )
+        self.reading = phone
+        self.level = round(self.base * phone / 100)
+        return self.level
+
+
 def native_to_listening_level(source: Source, native_value: float | int) -> int | None:
     """Map an inbound observation to canonical listening_level units.
 
@@ -50,7 +75,8 @@ def native_to_listening_level(source: Source, native_value: float | int) -> int 
     elif source == Source.SPOTIFY:
         return spotify_percent_to_listening_level(int(native_value))
     elif source == Source.BLUETOOTH:
-        return bt_volume_to_listening_level(int(native_value))
+        # VolumeObserver has mapped the phone's 0..127 onto this scale.
+        return max(0, min(100, int(native_value)))
     elif source == Source.USBSINK:
         # USB gadget volume_bridge POSTs percent directly. It has already
         # inverted macOS's observed square-root transfer from the gadget

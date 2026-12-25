@@ -18,22 +18,34 @@
      bluealsa's own mute. Until a connection's first signal, one read of BlueZ's
      `MediaTransport1.Volume` stands in: BlueZ keeps each phone's last level, and a phone that comes
      back at that level causes no signal from BlueZ or bluealsa.
-  3. **A move of the phone's volume within one connection moves the speaker by the same number of
-     points, up and down, with a floor of 1 %. Only a phone at 0 % mutes.** A phone's mute button
-     makes two moves, so one move up from 0 % goes no higher than the speaker's level just before
-     it, or than a level set since. One move up from the floor goes no higher than the last level
-     above it, and than 20 % unless the phone's last move went there. The read and the first signal
-     are first readings: they can lower the level to the phone's number, but never raise it or end a
-     mute. A new `PCM1` object, another phone, or Bluetooth becoming active starts again. On a muted
-     speaker only a move up ends the mute; other readings lower the level that the mute restores.
+  3. **The phone's volume scales the level that a person set on the speaker:
+     `level = round(base * phone / 100)`, all in percent.** `base` is the speaker's level with the
+     phone at 100 %. A connection's first reading sets it, and so does the next reading after
+     someone set the speaker by voice, the web page or a remote: `base = min(100, level * 100 /
+     phone)`, with the phone's volume that was in force while that level was set. If that was 0 %,
+     `base` is the level itself, or 20 % if the level is 0 % too. The formula runs only at a first
+     reading and when the phone's percentage changes.
+  4. A new `PCM1` object, another phone or Bluetooth becoming active starts with a first reading. So
+     does a first signal above BlueZ's copy, unless that copy was 0 %: a phone can send its own
+     level with no touch. A first reading can lower the level, never raise it.
+  5. On a muted speaker, a first reading or a move down keeps the mute and scales the level that the
+     mute restores. A move up ends the mute.
 - **Consequences:**
   - One attenuator, and AirPlay's curve. A phone below 100 % is louder than before at the same level.
-  - A phone that connects at 100 % must go down before it can raise the speaker.
-  - A speaker at 30 % is at the floor when the phone goes from 100 % to 71 %. More presses down
-    change nothing until 0 % mutes. Presses up count from the floor: to 0 % and back ends at 92 %.
-  - A restart of jasper-mux forgets both levels; a speaker at 0 % then gets 20 % at most.
+  - The phone takes the speaker no higher than `base`, and a phone's mute and unmute end where they
+    started. With the phone at 100 %, only voice, the page or a remote goes higher.
+  - A phone that connects low leaves a high `base`: speaker 30 %, phone 20 % gives 20 %, and that
+    phone at 100 % gives 100 %.
+  - A level that someone sets above the phone's percentage stands until the phone moves. The next
+    press up then lowers it: speaker 60 %, phone from 50 % to 56 % gives 56 %.
+  - A speaker that someone set to 0 %, or that a phone left at 0 %, stays silent for a phone above
+    0 %. Voice, the page or a remote ends that.
+  - A restart of jasper-mux forgets `base`; the next first reading sets it again.
+  - BlueZ answers 100 % until it has a phone's level. If that level comes after the read, the
+    speaker goes down with it.
   - During a measurement only a phone at 0 % changes the sound. The rest lands when the hold ends.
-  - A lost signal waits for the next move. After a read, the first press can do nothing.
+  - A lost signal waits for the next move.
   - bluealsa keeps `SoftVolume=false` per phone. After a rollback, `--volume=software` corrects it.
   - Rejected: a 1 Hz read, which cannot tell a phone's message from the 100 % a new PCM starts at;
-    and the phone's number at the first step up, which can add 43 dB.
+    the phone's number as the level, which can add 43 dB; and a move by the phone's own points,
+    which needs a floor and does not come back to where it started.

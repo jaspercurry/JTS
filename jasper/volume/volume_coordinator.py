@@ -59,7 +59,7 @@ from jasper.volume.volume_echo import (
 from jasper.volume.volume_carrier import CamillaCarrier
 from jasper.volume.volume_measurement_gate import MeasurementGate
 from jasper.camilla.volume_owner import VolumeOwner, volume_owner as registered_volume_owner
-from jasper.volume.volume_scales import native_to_listening_level
+from jasper.volume.volume_scales import PhoneScale, native_to_listening_level
 from jasper.volume.volume_curve import (
     canonical_target_db,
     main_mute_for_level,
@@ -139,10 +139,7 @@ class VolumeCoordinator:
         # Canonical level. Loaded from persistence by initialize();
         # before that, the level a record without one projects.
         self._level: int = FIRST_BOOT_DEFAULT_PCT
-        # One move of a phone up from 0 % or from the 1 % floor goes no higher
-        # than either of these. See ADR-0503.
-        self._level_above_floor: int = REGRESS_SAFE_LOW_PCT
-        self._level_before_bottom: int = REGRESS_SAFE_LOW_PCT
+        self._phone = PhoneScale()
         # Mute state. None = not muted; int = pre-mute level to
         # restore on unmute.
         self._pre_mute_level: int | None = None
@@ -513,8 +510,6 @@ class VolumeCoordinator:
             return  # A failed read is not a reset: keep this process's state.
         state = VolumeState.from_record(record)
         self._level = state.listening_level
-        if self._level > 1:
-            self._level_above_floor = self._level
         self._pre_mute_level = state.pre_mute_level
         self._mute_token = state.mute_token
 
@@ -530,17 +525,13 @@ class VolumeCoordinator:
         native_value: float | int,
         *,
         initial: bool = False,
-        move: int | None = None,
     ) -> bool:
-        """Inbound observer entrypoint. `native_value` is in the
-        source's own units (percent for AirPlay, Spotify and USB sink,
-        0-127 for BT). The coordinator converts and updates the
-        canonical level if this isn't an echo. ``move`` is how many points
-        a phone moved its volume, 0 for a connection's first reading: the
-        level then moves by it instead of becoming ``native_value``
-        (ADR-0503). Returns True when the
-        observation was accepted for the active source and False when
-        it was intentionally declined.
+        """Inbound observer entrypoint. `native_value` is in percent. The
+        coordinator updates the canonical level if this isn't an echo: to
+        that percentage, or for a Bluetooth phone to the level that its
+        volume scales (ADR-0503). Returns True when the observation was
+        accepted for the active source and False when it was intentionally
+        declined.
         """
         level = native_to_listening_level(source, native_value)
         if level is None:
@@ -579,15 +570,17 @@ class VolumeCoordinator:
                 return False
             else:
                 self._refresh_from_disk()
-                if move is not None:
-                    level = self._moved_level(level, move)
-                    if move <= 0 and level == self._level:
-                        return True
-                if move is not None and move <= 0 and self.is_muted():
-                    # The mute stays; the level it restores follows the phone.
-                    self._level = self._pre_mute_level = max(1, level)
-                    self._persistence.save_mute_state(self._level, self._mute_token)
-                    self._persistence.save_listening_level(self._level)
+                keeps_mute = False
+                if source == Source.BLUETOOTH:
+                    # Only a move up of the phone ends a mute.
+                    keeps_mute = self.is_muted() and (
+                        initial or level <= self._phone.reading
+                    )
+                    level = self._phone.apply(level, self._level, first=initial)
+                if keeps_mute:
+                    self._level = self._pre_mute_level = level
+                    self._persistence.save_mute_state(level, self._mute_token)
+                    self._persistence.save_listening_level(level)
                     publish_needed = True
                 elif level == self._level and self._pre_mute_level is None:
                     publish_needed = await self._sync_observed_carrier(source, level)
@@ -599,28 +592,6 @@ class VolumeCoordinator:
             # lock; volume commands must not queue behind observability work.
             await self.publish_volume_context()
         return True
-
-    def _moved_level(self, phone_level: int, move: int) -> int:
-        """The level after a phone moved ``move`` points to ``phone_level``.
-        Only a phone at 0 % takes it below 1 %. See ADR-0503."""
-        before = self._level
-        from_zero = move == phone_level
-        if move == 0 or phone_level == 0:
-            level = min(phone_level, before)
-        elif from_zero and before and not self.is_muted():
-            level = before  # Someone set it while the phone was at 0 %.
-        else:
-            top = 100
-            if from_zero or before <= 1:
-                top = min(self._level_above_floor, self._level_before_bottom)
-            level = max(min(1, before), min(top, before + move))
-        if phone_level:
-            self._level_before_bottom = (
-                before if level <= 1 < before else REGRESS_SAFE_LOW_PCT
-            )
-        elif move or before:
-            self._level_before_bottom = before
-        return level
 
     async def _ignore_inactive_source(self, source: Source, level: int) -> bool:
         active = await self.active_source()
@@ -672,8 +643,12 @@ class VolumeCoordinator:
     ) -> bool:
         """USB's bridge publishes the mixer's current value when it starts or
         becomes active. That snapshot predates any proof of user intent and
-        must not erase a mute asserted elsewhere."""
-        if initial and persisted_pre_mute is not None and not push_mode:
+        must not erase a mute asserted elsewhere. A phone's first reading
+        keeps the mute by itself (ADR-0503)."""
+        if (
+            initial and persisted_pre_mute is not None
+            and not push_mode and source != Source.BLUETOOTH
+        ):
             self._refresh_from_disk()
             logger.debug(
                 "observe %s: deferring initial %d%% while mute is latched",

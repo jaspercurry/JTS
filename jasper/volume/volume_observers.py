@@ -66,11 +66,9 @@ class VolumeObserver:
     ) -> None:
         self._coord = coordinator
         self._librespot_state_path = librespot_state_path
-        # Last value seen per source (in source-native units), so we
-        # only fire `observe_source_volume` on actual change. None
-        # means "haven't observed this source yet" → first observed
-        # value will sync the coordinator to the source's current
-        # level (correct behavior for source-just-became-active).
+        # Last value seen per source, in percent, so `observe_source_volume`
+        # fires on a real change only. None: this source just became active,
+        # so its next value is a first one.
         self._last_seen: dict[Source, Optional[float]] = {
             Source.SPOTIFY: None,
             Source.BLUETOOTH: None,
@@ -83,9 +81,9 @@ class VolumeObserver:
             Source.SPOTIFY: None,
             Source.BLUETOOTH: None,
         }
-        # The phone's last signalled volume (0-127), the bluealsa PCM that
-        # signalled it, and a count that changes with each new connection and
-        # with its first signal.
+        # The phone's volume (0-127), the bluealsa PCM that signalled it (None
+        # while it is BlueZ's copy), and a count that changes when the next
+        # reading is a first one. See ADR-0503.
         self._bluetooth_volume: int | None = None
         self._bluetooth_pcm: str | None = None
         self._bluetooth_connection = 0
@@ -121,8 +119,10 @@ class VolumeObserver:
                 self._bluetooth_connection += 1
             return
         if pcm != self._bluetooth_pcm:
+            # A level above BlueZ's copy can be the phone's own, with no touch.
+            if self._bluetooth_pcm or 0 < (self._bluetooth_volume or 0) < volume:
+                self._bluetooth_connection += 1
             self._bluetooth_pcm = pcm
-            self._bluetooth_connection += 1
         self._bluetooth_volume = volume
         self._wake.set()
 
@@ -178,7 +178,8 @@ class VolumeObserver:
             bluetooth_volume = await self._read_bluetooth_volume()
             if bluetooth_volume is not None:
                 await self._maybe_observe(
-                    Source.BLUETOOTH, float(bluetooth_volume),
+                    Source.BLUETOOTH,
+                    float(bt_volume_to_listening_level(bluetooth_volume)),
                 )
 
         # Self-healing convergence backstop; internally gated and idempotent.
@@ -195,20 +196,8 @@ class VolumeObserver:
         last = self._last_seen[source]
         last_revision = self._last_seen_revision[source]
         revision: str | int | None
-        move: int | None = None
         if source == Source.BLUETOOTH:
             revision = self._bluetooth_connection
-            # The speaker moves by the phone's own move. 0 is a connection's
-            # first reading, so a move of less than a point waits for more.
-            # See ADR-0503.
-            move = 0
-            if last is not None and revision == last_revision:
-                move = (
-                    bt_volume_to_listening_level(int(value))
-                    - bt_volume_to_listening_level(int(last))
-                )
-                if move == 0:
-                    return
         else:
             revision = self._coord.source_observation_revision(source)
         # First observation per source DOES propagate: Spotify's cloud
@@ -223,19 +212,16 @@ class VolumeObserver:
             # uncached, for the next poll; a zero (mute) still lands (ADR-0455).
             if value > 0 and await read_fader_hold() == "held":
                 return
-            # If the call raises, the level may have moved already. The retry is
-            # a first reading then, which does not add the same move again.
-            self._last_seen[source] = None
             accepted = await self._coord.observe_source_volume(
                 source,
                 value,
-                move=move,
+                initial=last is None or revision != last_revision,
             )
             # A declined observation has not crossed the coordinator's
             # source/mute/echo policy. Do not cache it as truth: retry on the
             # next bounded poll even if the renderer value remains unchanged.
-            self._last_seen[source] = value if accepted else last
             if accepted:
+                self._last_seen[source] = value
                 self._last_seen_revision[source] = revision
 
     # ------------------------------------------------------------------
@@ -255,12 +241,10 @@ class VolumeObserver:
         """The phone's last signalled volume (0-127). Before the first signal,
         BlueZ's own copy, once for each connection: a phone that comes back at
         the level it had causes no signal. See ADR-0503."""
-        connection = self._bluetooth_connection
-        if (
-            self._bluetooth_volume is not None
-            or self._last_seen_revision[Source.BLUETOOTH] == connection
-        ):
-            return self._bluetooth_volume
-        volume = await a2dp_sink_volume()
-        # A signal that lands during the read wins.
-        return volume if connection == self._bluetooth_connection else self._bluetooth_volume
+        if self._bluetooth_volume is None:
+            connection = self._bluetooth_connection
+            volume = await a2dp_sink_volume()
+            # A signal that lands during the read wins.
+            if self._bluetooth_volume is None and connection == self._bluetooth_connection:
+                self._bluetooth_volume = volume
+        return self._bluetooth_volume

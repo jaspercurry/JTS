@@ -18,7 +18,7 @@ from jasper.volume import volume_observers as observer_mod
 from jasper.local_sources.music_sources import Source
 from jasper.volume.volume_curve import percent_to_db
 from jasper.volume.volume_observers import VolumeObserver
-from jasper.volume.volume_scales import bt_volume_to_listening_level
+from jasper.volume.volume_scales import PhoneScale
 
 from tests._async_wait import wait_signalled
 from tests._librespot_state import write_librespot_state
@@ -68,7 +68,7 @@ class _FakeCoordinator:
     def source_observation_revision(self, source):
         return self.observation_revision
 
-    async def observe_source_volume(self, source, value, *, move=None):
+    async def observe_source_volume(self, source, value, *, initial=False):
         self.observed.append((source, float(value)))
         self.observed_once.set()
         return self.accept_observations
@@ -153,6 +153,23 @@ async def _phone_signals(obs, pcm, volume):
     await obs._tick()
 
 
+def _avrcp(percent: float) -> int:
+    return round(percent * 127 / 100)
+
+
+def test_every_level_comes_back_after_the_phones_mute():
+    """The rounding of every pair, in percent. See ADR-0503."""
+    for level in range(101):
+        for phone in range(1, 101):
+            scale = PhoneScale()
+            assert [
+                scale.apply(phone, level, first=True),
+                scale.apply(0, scale.level, first=False),
+                scale.apply(phone, scale.level, first=False),
+            ] == [min(level, phone), 0, min(level, phone)], (level, phone)
+            assert scale.apply(100, scale.level, first=False) <= scale.base + 0.5
+
+
 async def test_a_phone_that_connects_never_makes_the_speaker_louder(tmp_path):
     """A hearing pin: a phone sends its own level with no touch. See ADR-0503."""
     backend = _FakeBackend(active={"btactive": True})
@@ -182,59 +199,52 @@ async def test_a_phone_that_connects_never_makes_the_speaker_louder(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("level", "volumes", "expected"),
+    ("level", "steps"),
     [
-        pytest.param(30, (127, 119), 24, id="one_press_down"),
-        pytest.param(30, (127, 119, 127), 30, id="down_and_up_again"),
-        pytest.param(60, (38, 46), 66, id="speaker_above_the_phone"),
-        pytest.param(60, (63, 64), 60, id="less_than_one_point"),
-        pytest.param(98, (38, 46), 100, id="stops_at_the_top"),
-        pytest.param(30, (127, 64), 1, id="stops_at_the_floor"),
-        pytest.param(30, (127, 64, 76), 11, id="up_from_the_floor"),
-        pytest.param(30, (127, 0), 0, id="only_a_phone_at_zero_mutes"),
-        pytest.param(30, (127, 0, 8), 6, id="up_from_zero"),
-        pytest.param(30, (127, 0, 127), 30, id="muted_and_unmuted_with_one_tap"),
-        pytest.param(30, (127, 8, 127), 30, id="to_the_floor_and_back_in_one_move"),
-        pytest.param(1, (127, 0, 127), 1, id="muted_and_unmuted_at_the_floor"),
-        pytest.param(0, (127, 0, 127), 0, id="muted_and_unmuted_at_zero"),
-        pytest.param(1, (127, 8, 127), 20, id="down_and_up_at_the_floor_in_one_move"),
-        pytest.param(1, (127, 119, 127), 7, id="one_press_up_at_the_floor"),
-        pytest.param(0, (127, 119), 0, id="a_press_down_does_not_unmute"),
+        pytest.param(
+            30, [(100, 30), (94, 28), (50, 15), (100, 30)], id="down_and_up",
+        ),
+        pytest.param(1, [(100, 1), (0, 0), (100, 1)], id="mute_in_one_tap_at_1"),
+        pytest.param(80, [(100, 80), (0, 0), (100, 80)], id="mute_in_one_tap_at_80"),
+        pytest.param(
+            80, [(100, 80), (50, 40), (0, 0), (50, 40), (100, 80)], id="mute_in_steps",
+        ),
+        pytest.param(
+            80, [(100, 80), ("set", 30), (0, 0), (100, 30)], id="set_before_a_mute",
+        ),
+        pytest.param(
+            80, [(100, 80), (0, 0), ("set", 30), (100, 30)], id="set_during_a_mute",
+        ),
+        pytest.param(
+            80, [(50, 50), ("set", 20), (25, 10), (100, 40)], id="set_at_half_volume",
+        ),
+        pytest.param(
+            30, [(50, 30), ("set", 60), (56, 56), (100, 100)], id="set_above_the_phone",
+        ),
+        pytest.param(
+            30, [(49.7, 30), ("set", 60), (50, 60)], id="less_than_one_percent",
+        ),
+        pytest.param(
+            30, [(100, 30), ("set", 0), (50, 0), (100, 0)], id="set_to_zero",
+        ),
     ],
 )
-async def test_a_phone_moves_the_speaker_by_its_own_move(
-    tmp_path, level, volumes, expected,
-):
+async def test_a_phone_scales_the_level_that_a_person_set(tmp_path, level, steps):
     """See ADR-0503."""
-    coord, cam, _ = _coord(tmp_path, active={"btactive": True}, level=100)
+    coord, cam, _ = _coord(tmp_path, active={"btactive": True}, level=level)
     obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
-    await _phone_signals(obs, _PHONE_PCM, volumes[0])
-    await coord.set_listening_level(level)
 
-    for volume in volumes[1:]:
-        await _phone_signals(obs, _PHONE_PCM, volume)
-
-    assert coord.get_listening_level() == expected
-    assert cam._db == pytest.approx(percent_to_db(expected))
-    assert cam.muted is (expected == 0)
-
-
-@pytest.mark.parametrize(("level", "muted"), [(1, False), (40, False), (40, True)])
-async def test_a_level_set_while_the_phone_is_at_zero_limits_its_move_up(
-    tmp_path, level, muted,
-):
-    """A hearing pin. See ADR-0503."""
-    coord, _, _ = _coord(tmp_path, active={"btactive": True}, level=80)
-    obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
-    for volume in (127, 0):
-        await _phone_signals(obs, _PHONE_PCM, volume)
-    await coord.set_listening_level(level)
-    await coord.set_muted(muted)
-    await _phone_signals(obs, _PHONE_PCM, 127)
-    assert coord.get_listening_level() == level
+    for step, (phone, expected) in enumerate(steps):
+        if phone == "set":
+            await coord.set_listening_level(expected)
+        else:
+            await _phone_signals(obs, _PHONE_PCM, _avrcp(phone))
+        assert (step, coord.get_listening_level()) == (step, expected)
+        assert cam._db == pytest.approx(percent_to_db(expected))
+        assert cam.muted is (expected == 0)
 
 
-async def test_no_sequence_of_readings_adds_more_than_the_phone_moved_up(
+async def test_no_sequence_of_readings_takes_the_speaker_above_its_base(
     tmp_path, bluez,
 ):
     """A hearing pin. See ADR-0503."""
@@ -245,105 +255,108 @@ async def test_no_sequence_of_readings_adds_more_than_the_phone_moved_up(
     )
     obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
     pcm = _PHONE_PCM
-    last: int | None = None
-    above_floor = before_move = 30
-    trail: list[tuple[str, int | None]] = []
+    phone, given, base = 0, 30, 30.0  # phone: the reading in force, in percent
+    copy: int | None = None  # what BlueZ said, until the first signal
+    trail: list[tuple[str, int]] = []
 
-    for _ in range(300):
-        if coord.get_listening_level() > 1:
-            above_floor = coord.get_listening_level()
+    for step in range(400):
         event = rng.choice(
-            ["move"] * 6 + ["connect", "other", "resume", "set", "mute", "unmute"]
-        )
+            ["move"] * 6
+            + ["tap", "connect", "other", "resume", "set", "mute", "unmute"]
+        ) if step else "connect"
         if event == "set":
             await coord.set_listening_level(rng.choice([0, 1, rng.randrange(101)]))
             continue
         if event in ("mute", "unmute"):
             await coord.set_muted(event == "mute")
             continue
-        before = coord.get_volume_state()
-        volume: int | None = rng.choice([0, rng.randrange(128), rng.randrange(128)])
-        moved_up = 0
-        limit = above_floor if last == 0 or before.listening_level <= 1 else 100
-        if last == 0:
-            set_since = before.listening_level and not before.muted
-            limit = before.listening_level if set_since else min(
-                limit, max(before.listening_level, before_move),
+        start = coord.get_volume_state().listening_level
+        readings = [rng.choice([0, 100, phone, rng.randrange(101), rng.randrange(101)])]
+        if event == "tap":
+            readings = [0, phone]
+        for percent in readings:
+            trail.append((event, percent))
+            before = coord.get_volume_state()
+            first = event in ("connect", "resume") or (
+                event == "other" if copy is None else 0 < copy < percent
             )
-        if event != "move" or last != 0:  # a phone that repeats its 0 did not move
-            known = before.listening_level or (event == "move" and last)
-            before_move = before.listening_level if known else 100
-        if event == "move" and last is not None:
-            if rng.random() < 0.5:
-                volume = max(0, min(127, last + rng.choice([-8, -1, 1, 8])))
-            moved_up = max(0, (
-                bt_volume_to_listening_level(volume)
-                - bt_volume_to_listening_level(last)
-            ))
-        elif event == "connect":
-            volume, bluez.volume = None, rng.choice([None, volume])
-        elif event == "other":
-            pcm = _OTHER_PCM if pcm == _PHONE_PCM else _PHONE_PCM
-        elif event == "resume":
-            backend._active = {}
-            await _phone_signals(obs, pcm, volume)
-            backend._active = {"btactive": True}
-        last = volume
-        trail.append((event, volume))
-        await _phone_signals(obs, pcm, volume)
+            copy = None
+            if event == "connect":
+                bluez.volume, copy = _avrcp(percent), percent
+                await _phone_signals(obs, pcm, None)
+            else:
+                if event == "other":
+                    pcm = _OTHER_PCM if pcm == _PHONE_PCM else _PHONE_PCM
+                if event == "resume":
+                    backend._active = {}
+                    await obs._tick()
+                    backend._active = {"btactive": True}
+                await _phone_signals(obs, pcm, _avrcp(percent))
 
-        after = coord.get_volume_state()
-        assert after.listening_level <= before.listening_level + moved_up, trail
-        assert after.listening_level <= limit, trail
-        if not moved_up:
-            assert after.effective_percent <= before.effective_percent, trail
-        fader = pytest.approx(
-            percent_to_db(after.effective_percent), abs=RECONCILE_DRIFT_DB,
-        )
-        assert cam._db == fader, trail
-        assert cam.muted is after.muted, trail
-
-
-async def test_a_phone_unmuted_after_a_restart_of_mux_stays_low(tmp_path):
-    """The level from before the phone's 0 % is not known then. See ADR-0503."""
-    coord, _, _ = _coord(tmp_path, active={"btactive": True}, level=0)
-    obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
-    for volume in (0, 127):
-        await _phone_signals(obs, _PHONE_PCM, volume)
-    assert coord.get_listening_level() == 20
+            after = coord.get_volume_state()
+            if not first and percent == phone:
+                assert after == before, trail
+            else:
+                if first or before.listening_level != given:
+                    in_force = percent if first else phone
+                    base = min(100.0, (
+                        before.listening_level * 100 / in_force if in_force
+                        else before.listening_level or 20
+                    ))
+                given = after.listening_level
+                assert given <= min(percent, base + 0.5), trail
+            if first or percent <= phone:
+                assert after.effective_percent <= before.effective_percent, trail
+            phone = percent
+            assert cam._db == pytest.approx(
+                percent_to_db(after.effective_percent), abs=RECONCILE_DRIFT_DB,
+            ), trail
+            assert cam.muted is after.muted, trail
+        if event == "tap" and phone:
+            assert coord.get_volume_state().listening_level == min(start, phone), trail
 
 
-async def test_a_reading_that_fails_half_way_does_not_add_its_move_again(tmp_path):
-    """A hearing pin. See ADR-0503."""
+async def test_a_reading_that_fails_half_way_is_not_applied_twice(tmp_path):
     coord, cam, _ = _coord(tmp_path, active={"btactive": True}, level=30)
     obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
-    await _phone_signals(obs, _PHONE_PCM, 64)
+    await _phone_signals(obs, _PHONE_PCM, _avrcp(100))
     cam.write_errors = [CamillaUnavailable("test")] * 2
 
     with pytest.raises(CamillaUnavailable):
-        await _phone_signals(obs, _PHONE_PCM, 72)
+        await _phone_signals(obs, _PHONE_PCM, _avrcp(50))
     for _ in range(4):
         with contextlib.suppress(CamillaUnavailable):
             await obs._tick()
 
-    assert coord.get_listening_level() == 37
+    assert coord.get_listening_level() == 15
+    assert cam._db == pytest.approx(percent_to_db(15))
 
 
+@pytest.mark.parametrize(
+    ("level", "copy", "after_read", "signals"),
+    [
+        # The phone's own level may still follow, with no touch.
+        pytest.param(90, 20, 20, [(100, 20), (50, 10)], id="signal_above_the_copy"),
+        pytest.param(30, 100, 30, [(50, 15), (100, 30)], id="signal_below_the_copy"),
+        pytest.param(30, 0, 0, [(100, 30)], id="unmuted_after_the_read"),
+        pytest.param(0, 0, 0, [(50, 10), (100, 20)], id="mux_restarted_while_muted"),
+    ],
+)
 async def test_a_phone_that_comes_back_at_its_old_level_is_read_once(
-    tmp_path, bluez,
+    tmp_path, bluez, level, copy, after_read, signals,
 ):
     """bluealsa sends no volume signal then. See ADR-0503."""
-    coord, _, _ = _coord(tmp_path, active={"btactive": True}, level=90)
+    coord, _, _ = _coord(tmp_path, active={"btactive": True}, level=level)
     obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
-    bluez.volume = 25
+    bluez.volume = _avrcp(copy)
 
     await _phone_signals(obs, _PHONE_PCM, None)
     await obs._tick()
-    assert (coord.get_listening_level(), bluez.reads) == (20, 1)
+    assert (coord.get_listening_level(), bluez.reads) == (after_read, 1)
 
-    # The phone's own level may still follow, with no touch.
-    await _phone_signals(obs, _PHONE_PCM, 127)
-    assert (coord.get_listening_level(), bluez.reads) == (20, 1)
+    for phone, expected in signals:
+        await _phone_signals(obs, _PHONE_PCM, _avrcp(phone))
+        assert (coord.get_listening_level(), bluez.reads) == (expected, 1)
 
     await _phone_signals(obs, _PHONE_PCM, None)
     assert bluez.reads == 2
@@ -362,20 +375,21 @@ async def test_a_signal_that_lands_during_the_read_is_a_first_reading(
     assert coord.get_listening_level() == 30
 
 
-async def test_a_phone_that_connects_does_not_end_a_mute(tmp_path):
+async def test_only_a_move_up_of_the_phone_ends_a_mute(tmp_path):
+    """See ADR-0503."""
     coord, cam, _ = _coord(tmp_path, active={"btactive": True}, level=30)
     obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
     await coord.mute()
 
-    # Nor does a move down. The level that the mute restores follows the phone.
-    for volume, restore in [(127, 30), (119, 24), (0, 1)]:
-        await _phone_signals(obs, _PHONE_PCM, volume)
+    # The level that the mute restores follows the phone.
+    for phone, restore in [(100, 30), (50, 15), (0, 0)]:
+        await _phone_signals(obs, _PHONE_PCM, _avrcp(phone))
         assert cam.muted is True
         assert coord.get_volume_state().restore_percent == restore
 
-    await _phone_signals(obs, _PHONE_PCM, 8)
+    await _phone_signals(obs, _PHONE_PCM, _avrcp(50))
     assert cam.muted is False
-    assert coord.get_listening_level() == 7
+    assert coord.get_volume_state().effective_percent == 15
 
 
 # ---------- _maybe_observe filtering --------------------------------------
@@ -468,7 +482,7 @@ async def test_a_held_fader_holds_back_a_nonzero_reading(
         (Source.USBSINK, []),
         (Source.AIRPLAY, []),
         (Source.SPOTIFY, [(Source.SPOTIFY, 100.0)]),
-        (Source.BLUETOOTH, [(Source.BLUETOOTH, 64.0)]),
+        (Source.BLUETOOTH, [(Source.BLUETOOTH, 50.0)]),
     ],
 )
 async def test_tick_observes_only_the_active_source(
@@ -500,7 +514,7 @@ async def test_a_bluetooth_volume_does_not_wait_for_the_poll():
     finally:
         await obs.stop()
 
-    assert coord.observed == [(Source.BLUETOOTH, 64.0)]
+    assert coord.observed == [(Source.BLUETOOTH, 50.0)]
 
 
 async def test_tick_forwards_same_value_on_source_activation(tmp_path):
