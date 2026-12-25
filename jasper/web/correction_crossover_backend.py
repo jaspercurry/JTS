@@ -10,7 +10,9 @@ import logging
 from typing import Any
 
 from jasper.active_speaker.applied_identity import applied_identity
-from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state
+from jasper.active_speaker.baseline_profile import (
+    applied_previous, load_applied_baseline_profile_state, load_baseline_profile_state,
+)
 from jasper.active_speaker.setup_status import conductor_status
 from jasper.active_speaker.crossover_v2.round_inputs import latest_banked_rounds
 from jasper.active_speaker.timing_status import timing_status_lines
@@ -59,6 +61,7 @@ def status_payload() -> dict[str, Any]:
         except (OSError, RuntimeError, TypeError, ValueError):
             payload["driver_safety_profile"] = None
     payload["applied_profile"] = applied
+    payload["previous_tune"] = applied_previous(load_baseline_profile_state())
     if snapshot is None:
         recent = latest_banked_rounds(identity, programs=("speaker",)) if identity is not None else {}
         payload["timing"] = timing_status_lines(applied, recent.get("speaker"))

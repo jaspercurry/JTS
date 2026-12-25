@@ -23,12 +23,14 @@ const { elements, render } = await crossoverMainModule({
 });
 const runCard = elements.get("crossover-run");
 const base = { verdict_text: "", steps: [], nudges: [], next_action: null, alternate_actions: [] };
+const undo = { id: "undo", label: "Undo", endpoint: "/sound/speaker/crossover/v2/apply", body: { undo: true } };
 const live = { status: "awaiting_join", join: { mover: "human", actions: [] } };
 
 let passed = 0;
 for (const [name, env, partsHidden, runHidden] of [
   ["active", { ...base, active: true, capture: null }, false, false],
   ["normal, no run", { ...base, active: false, screen: "not_applicable", capture: null }, true, true],
+  ["normal, undo only", { ...base, active: false, screen: "not_applicable", capture: null, alternate_actions: [undo] }, true, false],
   ["normal, run live", { ...base, active: false, screen: "not_applicable", capture: live }, true, false],
 ]) {
   for (const part of parts) part.hidden = true;
