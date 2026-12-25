@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import time
 from types import ModuleType
@@ -24,6 +25,7 @@ from jasper.volume.volume_bridge import (
     VolumeBridgeUnavailable,
 )
 from tests._async_wait import settle
+from tests._log_events import event_fields
 from tests.fake_clock_fixtures import FakeClock
 
 # The kernel reports the UAC2 volume control as a 0-based STEP INDEX: 0..50 for
@@ -162,7 +164,8 @@ def _ready_bridge(*mixers: _FakeMixer, **kwargs) -> VolumeBridge:
 
 
 @pytest.mark.parametrize("switches", [["Playback Mute", "Capture Mute"], ["Playback Mute"]])
-def test_open_reads_the_capture_half_of_the_merged_element(switches):
+def test_open_reads_the_capture_half_of_the_merged_element(caplog, switches):
+    caplog.set_level(logging.INFO, logger="jasper.volume.volume_bridge")
     mixer = _FakeMixer()
     mixer.switches = switches
     bridge = _bridge_on(mixer)
@@ -171,6 +174,8 @@ def test_open_reads_the_capture_half_of_the_merged_element(switches):
 
     assert (bridge._vol_min, bridge._vol_max) == (IDX_MIN, IDX_MAX)
     assert bridge._has_switch is ("Capture Mute" in switches)
+    started = event_fields(caplog, "usbsink.volume_bridge_started")
+    assert started["db"] == "-50.0..0.0"
 
 
 def test_open_refuses_an_element_with_only_a_playback_volume():
