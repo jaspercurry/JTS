@@ -41,6 +41,8 @@ _REAL_VERIFY_SYNC = ha_setup.verify_sync
         ("https://my-ha.example.com", "https://my-ha.example.com"),
         ("https://my-ha.example.com:8443/api", "https://my-ha.example.com:8443"),
         ("  http://x:8123  ", "http://x:8123"),
+        ("HTTP://x:8123", "http://x:8123"),
+        ("ftp://x", ""),
         ("", ""),
         ("[::1", ""),
     ],
@@ -500,7 +502,8 @@ def test_save_with_invalid_token_keeps_url_drops_token(wizard_server, monkeypatc
     assert restarts == []
 
 
-def test_save_rejects_garbage_url(wizard_server, monkeypatch):
+@pytest.mark.parametrize("url", ["://not-a-url", "ftp://homeassistant.local"])
+def test_save_rejects_garbage_url(wizard_server, monkeypatch, url):
     base_url, state_path, _ = wizard_server
     # Make sure verify never runs for an unparseable URL
     monkeypatch.setattr(
@@ -508,13 +511,13 @@ def test_save_rejects_garbage_url(wizard_server, monkeypatch):
         lambda url, token, *, verify_ssl=True: pytest.fail("verify should not be called"),
     )
     status, _, loc = _post(f"{base_url}/save", {
-        "url": "://not-a-url",
+        "url": url,
         "token": "t",
         "agent_id": "",
     })
     assert status == 303
-    msg = urllib.parse.unquote(loc)
-    assert "Couldn't parse" in msg or "URL" in msg
+    assert "danger" in loc
+    assert ha_setup.read_env_file(state_path) == {}
 
 
 def test_disconnect_clears_token_keeps_recent_urls(wizard_server):
