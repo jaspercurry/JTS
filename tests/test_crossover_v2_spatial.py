@@ -157,7 +157,7 @@ def test_two_walks_at_one_pose_are_told_apart_by_the_applied_candidate():
 
 
 #: Every fact the engine's own record carries
-#: (``session.TuningSession._record``), under the name a retained take spells
+#: (``session.TuningSession._bank``), under the name a retained take spells
 #: it. A take banked by the flow and a take banked by the engine must be ONE
 #: shape: offline re-analysis (ruling S3) reads the bank, and a reader that had
 #: to ask which of two shapes it was holding could not run the same analysis

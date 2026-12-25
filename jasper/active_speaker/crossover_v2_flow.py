@@ -282,7 +282,7 @@ class CrossoverV2Session:
         window its pose picks (ADR-0400)."""
         spec = self._measure_specs_by_index.get(index)
         position, vertical = (
-            (spec.positions or (0,))[0] if spec else 0,
+            (spec.position_deg or 0) if spec else 0,
             spec.vertical_deg if spec else 0,
         )
         if phase == PHASE_LATERAL:

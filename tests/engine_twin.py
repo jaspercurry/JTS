@@ -10,27 +10,18 @@ from __future__ import annotations
 
 from itertools import count
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any, AsyncIterator, Mapping
 
 from jasper.active_speaker.crossover_v2.door import IsolationHold
 from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
-from jasper.active_speaker.crossover_v2.playback_transaction import (
-    STAGE_RESTORE,
-    PlaybackOutcome,
-)
+from jasper.active_speaker.crossover_v2.playback_transaction import PlaybackOutcome
 from jasper.active_speaker.crossover_v2.session import TuningSession
 from jasper.active_speaker.crossover_v2.session_seams import EngineSeams
 from jasper.active_speaker.plan_run import RunDoor
 from jasper.active_speaker.session_volume_plan import SessionVolumeOpenResult, SessionVolumeRestoreResult
 from jasper.audio_measurement.calibration import MicSensitivity
-
-from tests.engine_declarations import (
-    GRAPH_FINGERPRINT,
-    SESSION_ID,
-    SESSION_VOLUME_DB,
-)
 
 __all__ = [
     "FakeGraph",
@@ -38,7 +29,6 @@ __all__ = [
     "FakeRecords",
     "FakeSeams",
     "FakeVolume",
-    "GraphInstallFailed",
     "PlayScript",
     "SeamFailure",
     "tuning_session",
@@ -46,21 +36,17 @@ __all__ = [
 ]
 
 
+SESSION_VOLUME_DB = -20.0
+SESSION_ID = "twin-session"
+GRAPH_FINGERPRINT = "twin-graph-0001"
+
+
 class SeamFailure(RuntimeError):
     """What a twin seam raises when a test asks it to fail."""
 
 
-class GraphInstallFailed(SeamFailure):
-    """An install that failed, possibly after arming half a graph."""
-
-
-#: One scripted playback answer: ``(stage_reached, incident)``. The stage is
-#: the last stage COMPLETED, which is the engine's own rule — a transaction
-#: that failed and then correctly restored reports the stage before the
-#: failure, never ``restore``.
-PlayScript = tuple[str, str]
-
-_CLEAN: PlayScript = (STAGE_RESTORE, "")
+#: One scripted playback answer: whether the stimulus played, and its incident.
+PlayScript = tuple[bool, str]
 
 
 @dataclass
@@ -70,8 +56,6 @@ class FakeGraph:
     fingerprint: str = GRAPH_FINGERPRINT
     installs: int = 0
     restores: int = 0
-    install_raises: bool = False
-    restore_raises: bool = False
     scopes: list = field(default_factory=list)
 
     def select_scope(self, scope: str, candidate_id: str = "", branch_channels=None, cleared_layers=(), side="") -> None:
@@ -79,14 +63,10 @@ class FakeGraph:
 
     async def install(self) -> str:
         self.installs += 1
-        if self.install_raises:
-            raise GraphInstallFailed("twin graph install failed")
         return self.fingerprint
 
     async def restore(self) -> None:
         self.restores += 1
-        if self.restore_raises:
-            raise SeamFailure("twin graph restore failed")
 
 
 @dataclass
@@ -98,13 +78,9 @@ class FakeVolume:
     acquired: list[float] = field(default_factory=list)
     proves: int = 0
     releases: int = 0
-    acquire_raises: bool = False
-    release_raises: bool = False
 
     async def acquire(self, level_db: float) -> None:
         self.acquired.append(level_db)
-        if self.acquire_raises:
-            raise SeamFailure("twin volume acquire failed")
 
     async def prove(self) -> float | None:
         index, self.proves = self.proves, self.proves + 1
@@ -114,21 +90,6 @@ class FakeVolume:
 
     async def release(self) -> None:
         self.releases += 1
-        if self.release_raises:
-            raise SeamFailure("twin volume release failed")
-
-    @property
-    def held(self) -> bool:
-        """Is a claim outstanding — acquired more times than released?"""
-        return len(self.acquired) > self.releases
-
-
-def _mint(
-    prefix: str, into: list[Mapping[str, Any]], item: Mapping[str, Any],
-) -> str:
-    """Store ``item`` and hand back its id — which IS its 1-based position."""
-    into.append(dict(item))
-    return f"{prefix}-{len(into)}"
 
 
 @dataclass
@@ -138,56 +99,31 @@ class FakeRecords:
     """
 
     banked: list[Mapping[str, Any]] = field(default_factory=list)
-    bank_raises: bool = False
 
     async def bank(self, record: Mapping[str, Any]) -> str:
-        if self.bank_raises:
-            raise SeamFailure("twin record bank failed")
-        return _mint("rec", self.banked, record)
-
-    def by_position(self, position_deg: int | None) -> list[Mapping[str, Any]]:
-        """Every banked record taken at one pose, in bank order."""
-        return [r for r in self.banked if r.get("position_deg") == position_deg]
-
-    def kinds(self) -> list[str]:
-        """The ``kind`` of every banked record, in bank order."""
-        return [str(r.get("kind", "")) for r in self.banked]
+        self.banked.append(dict(record))
+        return f"rec-{len(self.banked)}"
 
 
 @dataclass
 class FakePlay:
-    """The play transaction: what happens when a stimulus is played."""
+    """The play transaction: a clean play once ``script`` is exhausted."""
 
-    default: PlayScript = _CLEAN
-    by_kind: dict[str, PlayScript] = field(default_factory=dict)
     script: list[PlayScript] = field(default_factory=list)
     #: The capture every answer names, as a wired playback does; ``""`` names none.
     wav_path: str = ""
     calls: list[dict[str, Any]] = field(default_factory=list)
 
-    async def run(
-        self,
-        *,
-        spec: MeasureSpec,
-        position_deg: int | None,
-        prompt: str,
-        level_db: float,
-        stimulus_dbfs: float | None,
-    ) -> PlaybackOutcome:
+    async def run(self, *, spec: MeasureSpec, level_db: float) -> PlaybackOutcome:
         index = len(self.calls)
         self.calls.append({
             "spec": spec,
-            "kind": spec.kind,
-            "position_deg": position_deg,
-            "prompt": prompt,
+            "position_deg": spec.position_deg,
             "level_db": level_db,
-            "stimulus_dbfs": stimulus_dbfs,
+            "stimulus_dbfs": spec.level_dbfs,
         })
-        if index < len(self.script):
-            stage, incident = self.script[index]
-        else:
-            stage, incident = self.by_kind.get(spec.kind, self.default)
-        return PlaybackOutcome(stage_reached=stage, incident=incident, wav_path=self.wav_path)
+        played, incident = self.script[index] if index < len(self.script) else (True, "")
+        return PlaybackOutcome(played, incident=incident, wav_path=self.wav_path)
 
     @property
     def bearings(self) -> list[int | None]:
@@ -217,10 +153,6 @@ class FakeSeams:
             records=self.records,
             play=self.play,
         )
-
-    def replace(self, **overrides: Any) -> "FakeSeams":
-        """This bundle with some seams swapped, as a new bundle."""
-        return replace(self, **overrides)
 
     @property
     def banked(self) -> list[Mapping[str, Any]]:

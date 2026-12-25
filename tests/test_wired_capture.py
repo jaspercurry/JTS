@@ -433,8 +433,7 @@ async def test_no_stimulus_plays_without_the_spl_stop(monkeypatch, tmp_path, pat
         monkeypatch.setattr(program_transaction, "play_program", play)
         take = ProgramPlaybackTransaction(compose=lambda **_: ProgramForStimulus(program, {}),
                                           session_volume_plan=None, capture=None)  # type: ignore[arg-type]
-        run = take.run(spec=MeasureSpec(kind=MEASURE_KIND_BASELINE), position_deg=0, prompt="",
-                       level_db=-20.0, stimulus_dbfs=None)
+        run = take.run(spec=MeasureSpec(kind=MEASURE_KIND_BASELINE), level_db=-20.0)
     with pytest.raises(AttributeError):
         await run
     assert played == []

@@ -561,7 +561,7 @@ def _plan_host(monkeypatch, tmp_path, box, *, gate=None, signals=None, phase=Non
     monkeypatch.setattr(v2state, "persist_execution_result", lambda *a, **k: None)
     request = replace(request or _walk([0, 20]), level=LevelPolicy(level_db=-20))
     captures = tuple(PlanCapture(stop, MeasureSpec(kind="verify", graph_scope="candidate",
-        candidate_id=stop.candidate_id, positions=(stop.pose.azimuth_deg,), program_phase=phase))
+        candidate_id=stop.candidate_id, position_deg=stop.pose.azimuth_deg, program_phase=phase))
         for stop in request.stops) if phase else plan_run.prepare_plan_captures(request)
     runner = v2wired.build_v2_wired_run_and_consume(
         conductor, door=door,
@@ -834,7 +834,7 @@ async def test_check_exhaustion_before_timing_and_measure(monkeypatch, tmp_path,
 
     async def compose_and_play(**kwargs):
         programs.append(correction_run_host.compose_plan_program(
-            conductor, kwargs["spec"], kwargs["stimulus_dbfs"]))
+            conductor, kwargs["spec"], kwargs["spec"].level_dbfs))
         return await play(**kwargs)
 
     monkeypatch.setattr(fakes.play, "run", compose_and_play)
@@ -889,7 +889,7 @@ async def _run_short_tweeter(tmp_path, box, request):
     programs, play = [], fakes.play.run
 
     async def compose_and_play(**kwargs):
-        programs.append(correction_run_host.compose_plan_program(conductor, kwargs["spec"], kwargs["stimulus_dbfs"]))
+        programs.append(correction_run_host.compose_plan_program(conductor, kwargs["spec"], kwargs["spec"].level_dbfs))
         return await play(**kwargs)
 
     fakes.play.run = compose_and_play

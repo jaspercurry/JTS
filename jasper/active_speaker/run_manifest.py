@@ -20,7 +20,6 @@ from jasper.audio_measurement.program import KIND_SWEEP, KIND_SUMMED_SWEEP, Exci
 from jasper.output.speaker_layout import measurement_target_parts
 
 from .commissioning_evidence_store import EVIDENCE_ROOT
-from .crossover_v2.measure_spec import MeasureSpec
 from .crossover_v2.measurement_context import CAPTURE_FIELDS, SHAPE_FIELDS, capture_basis, shaped_capture_basis
 from .crossover_v2.record_index import Measurement, measurement_documents, take_purpose
 from .crossover_v2.refusal_copy import REASON_NOT_REACHED, TakeVerdict
@@ -200,7 +199,6 @@ class RunManifest:
     layout: str = ""
     level: dict[str, Any] = field(default_factory=dict)
     planned: list[dict[str, Any]] = field(default_factory=list)
-    specs: dict[int, MeasureSpec] = field(default_factory=dict, repr=False)
     mic_moves: int = 0
     spl_monitor: str = ""
     wall_s: list[float] = field(default_factory=list)
@@ -212,14 +210,15 @@ class RunManifest:
     cancelled: bool = False
     finalized: bool = False
     path: str = ""
-    pending_records: list[tuple[Mapping[str, Any], str]] = field(default_factory=list, repr=False)
+    #: The attempt's banked record and its id, once its one stimulus is banked.
+    pending: tuple[Mapping[str, Any], str] | None = field(default=None, repr=False)
     judge: TakeJudge | None = field(default=None, init=False, repr=False)
     _context: dict[str, Any] = field(default_factory=dict, repr=False)
     _ordinal: int = 0
     _attempts: int = 0
     _begun: set[int] = field(default_factory=set, repr=False)
     _sets: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)
-    _chosen: dict[tuple[int, int], str] = field(default_factory=dict, repr=False)
+    _chosen: dict[int, str] = field(default_factory=dict, repr=False)
     _banked: dict[str, Mapping[str, Any]] = field(default_factory=dict, repr=False)
 
     @property
@@ -246,10 +245,7 @@ class RunManifest:
 
     @property
     def not_measured(self) -> list[dict[str, Any]]:
-        landed = {index for index, _ordinal in self._chosen}
-        missing = {take["index"] for take in self.takes
-                   if (take["index"], take["stimulus_ordinal"]) not in self._chosen}
-        left = [stop for stop in self.planned if stop["index"] not in landed or stop["index"] in missing]
+        left = [stop for stop in self.planned if stop["index"] not in self._chosen]
         # The run's stop reason belongs to the stop it halted at. When the run left that stop unmeasured,
         # a stop it never began was not reached. When it halted after a kept take, or before its first,
         # the reason is the only one those stops have. An operator's early Complete waives them.
@@ -269,7 +265,7 @@ class RunManifest:
         return "complete"
 
     def begin(self, stop: Mapping[str, Any], *, attempt: int, pose_index: int, replay: bool = False) -> None:
-        self.pending_records.clear()
+        self.pending = None
         self._attempts += 1
         self._begun.add(stop["index"])
         self._context = {**stop, "attempt": attempt, "pose_index": pose_index, **({"replay": True} if replay else {})}
@@ -298,20 +294,19 @@ class RunManifest:
         }
         context: dict[str, Any] = {key: self._context[key] for key in (
             "index", "attempt", "capture_index", "pose_index") if key in self._context}
-        return {**planned, **record, **context, "stimulus_ordinal": len(self.pending_records)}
+        return {**planned, **record, **context, "stimulus_ordinal": 0}
 
     async def bank(self, record: Mapping[str, Any]) -> str:
         payload = self.capture_record(record)
         assert self.judge is not None
         verdict, observed = await self.judge(payload)
-        previous = max((take for take in self.takes if take["index"] == payload.get("index")
-                        and take["stimulus_ordinal"] == payload["stimulus_ordinal"] and take.get("alignment")),
+        previous = max((take for take in self.takes if take["index"] == payload.get("index") and take.get("alignment")),
                        key=lambda take: take["attempt"], default={}).get("alignment", {})
         payload.update(finite_json({"verdict": asdict(verdict), "level": {
             **_take_level(_played_basis(payload), observed),
             "alignment": capture_alignment_levels(verdict.evidence, previous)}}))
         record_id = await self.records.bank(payload)
-        self.pending_records.append((payload, record_id))
+        self.pending = payload, record_id
         self._banked[record_id] = payload
         return record_id
 
@@ -337,7 +332,7 @@ class RunManifest:
 
     async def append(
         self, record: Mapping[str, Any], record_id: str, verdict: TakeVerdict, *,
-        complete: bool, level_observation: Mapping[str, Any], ordinal: int = 0,
+        complete: bool, level_observation: Mapping[str, Any],
     ) -> None:
         """One take's row in each role's set. The live row holds the stop and what
         the run decided of the take; the record holds the take (ADR-0395)."""
@@ -356,12 +351,12 @@ class RunManifest:
             group = self._sets.setdefault(set_id, {"set_id": set_id, "capture_basis": basis,
                 "base": candidate_identity(self._context.get("candidate_id") or "") == BASE_CANDIDATE, "takes": []})
             group["takes"].append({
-                **self._context, "take_id": take_id, "record_id": record_id, "stimulus_ordinal": ordinal,
+                **self._context, "take_id": take_id, "record_id": record_id,
                 "level": _take_level(played, level_observation), "alignment": alignment, "quality": {"status": status},
                 **({"fault": verdict.fault, "next": verdict.next, "charge": verdict.charge}
                    if verdict.next != "accept" or not complete else {})})
         if complete and verdict.ok:
-            self._chosen[(self._context["index"], ordinal)] = take_id
+            self._chosen[self._context["index"]] = take_id
         if not record_id:
             # A take whose program never played banks no record and stops the run:
             # its stop, not measured, keeps its fault and evidence (ADR-0395 §7).

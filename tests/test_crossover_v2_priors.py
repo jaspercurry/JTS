@@ -365,7 +365,7 @@ def test_measure_attempt_geometry_carries_its_pose(position, vertical):
     from tests.crossover_v2_fixtures import FakeSeams, _conductor, _run_phase
 
     fakes = FakeSeams()
-    conductor = _conductor(fakes, measure_specs_by_index={2: MeasureSpec(kind="baseline", positions=(position,), vertical_deg=vertical)})
+    conductor = _conductor(fakes, measure_specs_by_index={2: MeasureSpec(kind="baseline", position_deg=position, vertical_deg=vertical)})
     _run_phase(conductor, 1, 1)
     _run_phase(conductor, 2, 1)
     geometry = fakes.analyzed[-1][4]

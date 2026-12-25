@@ -1861,13 +1861,14 @@ async def test_each_branch_alone_plays_under_the_ceiling_admission_holds_its_tak
     topology, safety, context, profile, candidate = _fresh_cardioid(
         monkeypatch, woofer_peak=woofer_cap, tweeter_peak=tweeter_cap)
     candidate = replace(candidate, **layers)
-    spec = replace(_fresh_take(FRESH_CARDIOID_TAKES[take][0], candidate.fingerprint), branch_levels_dbfs=levels)
+    spec = replace(_fresh_take(FRESH_CARDIOID_TAKES[take][0], candidate.fingerprint), branch_levels_dbfs=levels,
+                   level_dbfs=sum_dbfs)
     door = bind_measurement_graph(profile, camilla_factory=lambda: None, config_dir=tmp_path, candidate=candidate)
     door.select_scope(spec.graph_scope, spec.candidate_id, branch_channels_for(spec), spec.cleared_layers)
     compose, _paths = _production_composer(tmp_path, fader, (topology, safety, context, candidate),
                                            door.graph_yaml(), door.level_reference_yaml)
 
-    played = await compose(spec=spec, level_db=fader, stimulus_dbfs=sum_dbfs)
+    played = await compose(spec=spec, level_db=fader)
 
     admission = await played.seams["readmit"]()
     assert admission.allowed, admission.to_dict()

@@ -164,7 +164,7 @@ async def test_a_session_from_the_real_preparer_drives_the_measure_verb(monkeypa
     fakes.volume.proven_db = session.measurement_level_db
     measured = await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
 
-    assert measured.record_ids == ("rec-1",)
+    assert measured.record_id == "rec-1"
     assert fakes.graph.installs == 1
 
 

@@ -496,7 +496,7 @@ def _drive_one_capture(
     )
 
     outcome = asyncio.run(session.measure(spec))
-    assert outcome.stimuli[0].incident == ""
+    assert outcome.incident == ""
     assert graph.scopes == [(scope, spec.candidate_id)]
     assert played == [ROUTING_GRAPH_YAML if scope == "drivers" else APPLIED_GRAPH_YAML]
     record, = records.banked

@@ -339,7 +339,7 @@ def test_unresolved_stop_skips_only_capture_quality_refusals(monkeypatch, qualit
         seams = FakeSeams()
     else:
         monkeypatch.setattr(plan_run, "assess", lambda *a, **k: TakeVerdict(True))
-        seams = FakeSeams(play=FakePlay(script=[("restore", ""), ("ready", reason)]))
+        seams = FakeSeams(play=FakePlay(script=[(True, ""), (False, reason)]))
 
     result, fakes = asyncio.run(_run_gated(
         _walk([0, 20, 40]), seams=seams, gate=AnsweredGate() if quality_refusal else None,
@@ -418,17 +418,17 @@ def test_progress_and_manifest_are_published_during_the_run():
     assert result.records.snapshots[-1]["status"] == "complete"
 
 
-@pytest.mark.parametrize(("stage", "action", "retried"), [
-    ("restore", "stop", False), ("restore", "accept", False),
-    ("restore", "retake_same", True), ("restore", "retake_louder", True),
-    ("restore", "retake_quieter", True), ("ready", "stop", False),
+@pytest.mark.parametrize(("played", "action", "retried"), [
+    (True, "stop", False), (True, "accept", False),
+    (True, "retake_same", True), (True, "retake_louder", True),
+    (True, "retake_quieter", True), (False, "stop", False),
 ])
-def test_incomplete_take_obeys_verdict_and_accounts_for_remaining_stops(monkeypatch, stage, action, retried):
+def test_incomplete_take_obeys_verdict_and_accounts_for_remaining_stops(monkeypatch, played, action, retried):
     verdicts = iter([TakeVerdict(False, REASON_CLIPPED, next=action, charge="operator",
                                next_gain_db=-15 if action == "retake_louder" else -24),
                      TakeVerdict(True), TakeVerdict(True)])
     monkeypatch.setattr(plan_run, "assess", lambda *a, **k: next(verdicts))
-    seams = FakeSeams(play=FakePlay(script=[(stage, REASON_CLIPPED)]))
+    seams = FakeSeams(play=FakePlay(script=[(played, REASON_CLIPPED)]))
     result, _ = asyncio.run(_run_gated(_walk([0, 20]), seams=seams))
     assert result.status == ("complete" if retried else "partial")
     assert seams.play.bearings == ([0, 0, 20] if retried else [0])
@@ -702,7 +702,7 @@ def test_run_resolves_one_baseline_before_any_take(monkeypatch, available, prepa
     assert len(calls) == 1
     if available:
         assert result.status == "complete"
-        assert [spec.candidate_id for spec in result.specs.values()] == ["banked-base"] * (6 + prepared)
+        assert [call["spec"].candidate_id for call in fakes.play.calls] == ["banked-base"] * (6 + prepared)
         assert fakes.graph.scopes == [("timing", "banked-base")] * prepared + [("candidate", "banked-base")] * 6
     else:
         assert result.reason == "measurement_baseline_unavailable"
@@ -802,8 +802,8 @@ def test_inline_plan_derives_only_the_preparation_it_needs(regime, candidate, pu
     assert [capture.stop.pose.azimuth_deg for capture in captures[-repeats:]] == [20] * repeats
     assert all(capture.stop.pose.azimuth_deg == 0 for capture in captures[:-repeats])
     baseline = [capture for capture in captures if capture.spec.program_phase == "timing"]
-    assert all((capture.spec.graph_scope, capture.stop.regime, capture.spec.positions, capture.spec.vertical_deg)
-               == (scope, "summed", (0,), 0) for capture in baseline)
+    assert all((capture.spec.graph_scope, capture.stop.regime, capture.spec.position_deg, capture.spec.vertical_deg)
+               == (scope, "summed", 0, 0) for capture in baseline)
     assert all(capture.spec.graph_scope == ("drivers" if regime == "per_driver" else "candidate")
                for capture in captures[-repeats:])
 
@@ -841,15 +841,16 @@ class _LevelRecords:
     """Hands each take to its manifest as the web host does: the program it
     played, at the peak it asked for under its ceiling, and what the microphone read."""
 
-    def __init__(self, manifest, readings, probe_db, ceiling_db):
+    def __init__(self, manifest, readings, probe_db, ceiling_db, play):
         self.manifest, self.readings, self.probe_db, self.ceiling_db = manifest, iter(readings), probe_db, ceiling_db
+        self.play = play
 
     async def bank(self, record):
         record = self.manifest.capture_record(record)
         band = RoleBand("woofer", 0, FrequencyBand(20, 2000))
         peak = min(self.probe_db if record.get("stimulus_dbfs") is None else record["stimulus_dbfs"], self.ceiling_db)
         reading = next(self.readings)
-        probe = record.get("stimulus_dbfs") is None and self.manifest.specs[record["index"]].level_probe
+        probe = record.get("stimulus_dbfs") is None and self.play.calls[-1]["spec"].level_probe
         program = (build_level_probe_program(band, (peak,), sweep_band_hz=(20.0, 2000.0), gap_s=0.5,
                                              downstream_gain_db=0.0, channels=1)
                    if probe and record.get("pose_driver") else
@@ -892,7 +893,7 @@ class _BranchChain:
         record = self.manifest.capture_record(record)
         targets, asked = record["targets"] or ["woofer"], record.get("stimulus_dbfs")
         played = self.play.calls[-1]["spec"]
-        sensitivity = self.sensitivity_db.get((played.positions or (0,))[0], self.sensitivity_db)
+        sensitivity = self.sensitivity_db.get(played.position_deg, self.sensitivity_db)
         probe = asked is None and played.level_probe and played.graph_scope != "candidate_branches"
         floor_hz = min(segment.f1_hz for segment in program_for_spec(
             played, _CHAIN_EXCITATION, None).stimulus_segments()) if (
@@ -974,7 +975,7 @@ def _run_levelled(request, readings, *, replace_at=None, ceiling_db=0.0, redo_at
         records = (_BranchChain(manifest, chain, ceiling_db=ceiling_db, play=fakes.play, room_gain_db=room_gain_db,
                                 caps_db=caps_db)
                    if chain else
-                   _LevelRecords(manifest, readings, probe_db=-42.0, ceiling_db=ceiling_db))
+                   _LevelRecords(manifest, readings, probe_db=-42.0, ceiling_db=ceiling_db, play=fakes.play))
         return await plan_run.run_plan(
             replace(request, level=ac.LevelPolicy(level_db=-20)), door=twin_door(replace(fakes, records=records)),
             manifest=manifest, gate=gate, aborts=_ABORTS,
@@ -1184,7 +1185,7 @@ def test_each_branch_alone_lands_near_80_db_and_their_sum_at_or_under_it(poses, 
     assert len(played) == takes
     for call in played:
         spec = call["spec"]
-        sensitivity = chain.get(spec.positions[0], chain)
+        sensitivity = chain.get(spec.position_deg, chain)
         program = program_for_spec(spec, _CHAIN_EXCITATION, None, call["stimulus_dbfs"])
         heard = {segment.segment_id: _heard_db(segment, sensitivity, spec.branch_target_ids)
                  for segment in program.stimulus_segments()}

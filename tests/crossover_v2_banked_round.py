@@ -210,7 +210,7 @@ def store_banked_evidence(round_dir: Path) -> None:
 
 # --------------------------------------------------------------------------- #
 # the flow-banked take shape (moved from spatial/records.py: no product path
-# calls these any more — session.TuningSession._record and
+# calls these any more — session.TuningSession._bank and
 # run_manifest.RunManifest.allocate_take_id are the engine's own producers)
 # --------------------------------------------------------------------------- #
 
@@ -732,7 +732,7 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
                            captures=(PlanCapture(stop, spec),), assessor=assessor,
                            aborts={Exception: "internal_error"})
             assert manifest.status == ("partial" if analysis_error is not None else "complete")
-            _, record_id = manifest.pending_records[0]
+            _, record_id = manifest.pending
             return json.loads((store.bundle_dir / EVIDENCE_ROOT / "artifacts" / record_id).read_text())
         return asyncio.run(bank())
 

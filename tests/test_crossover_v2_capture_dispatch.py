@@ -479,7 +479,7 @@ async def test_round_retake_banks_played_levels_and_measured_shortfalls(
         asked = verdict.next_gain_db
         manifest.judge = AsyncMock(return_value=(verdict, {}))
         record_id = await manifest.bank({**record, "analysis": analysis_json(analysis)})
-        (banked, _), = manifest.pending_records
+        banked, _ = manifest.pending
         await manifest.append(banked, record_id, verdict, complete=True, level_observation={})
     rows, _ = round_alignment(manifest.joined(), {})
     pair, = rows

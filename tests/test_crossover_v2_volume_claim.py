@@ -124,7 +124,7 @@ async def test_a_real_session_drives_the_adapter_through_the_seam():
     outcome = await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
 
     assert [r["level_db"] for r in fakes.banked] == [MEASUREMENT_DB]
-    assert outcome.record_ids != ()
+    assert outcome.record_id
 
 
 # --------------------------------------------------------------------------- #

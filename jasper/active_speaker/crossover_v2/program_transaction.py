@@ -2,14 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The play seam filled: one stimulus, played and RECORDED, stage OBSERVED.
+"""The play seam filled: one stimulus, played and RECORDED.
 
 :class:`~.playback_transaction.PlaybackTransaction` over
-:func:`~..program_playback.play_program`. Every stage is a return value or
-exception type, never a default: ``stage_reached`` feeds ``played``, which
-gates BANKING. No rung below ``ready``: :data:`BELOW_READY_INCIDENTS` arms
-report ``ready``. ``wav_path`` comes from the injected ``StimulusCapture``;
-``play_program``'s result names the STIMULUS emitted, not what the room heard.
+:func:`~..program_playback.play_program`. ``played`` gates BANKING, so each arm
+states it from what it observed, never a default. ``wav_path`` comes from the
+injected ``StimulusCapture``; ``play_program``'s result names the STIMULUS
+emitted, not what the room heard.
 """
 
 from __future__ import annotations
@@ -32,19 +31,12 @@ from ..program_playback import (
 )
 from ..session_volume_plan import SessionVolumePlanError
 from .refusal_copy import REASON_PROGRAM_OUTPUT_MUTED, exception_detail
-from .playback_transaction import (
-    STAGE_LOCK,
-    STAGE_READY,
-    STAGE_RESTORE,
-    PlaybackOutcome,
-    PlaybackInterrupted,
-)
+from .playback_transaction import PlaybackInterrupted, PlaybackOutcome
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .measure_spec import MeasureSpec
 
 __all__ = [
-    "BELOW_READY_INCIDENTS",
     "STIMULUS_ADMISSION_REFUSED",
     "STIMULUS_EMISSION_FAILED",
     "STIMULUS_LEVEL_NOT_READY",
@@ -60,7 +52,6 @@ __all__ = [
 ]
 
 #: The measurement volume was not open/confirmed/fresh, so nothing was played.
-#: One of :data:`BELOW_READY_INCIDENTS`.
 STIMULUS_LEVEL_NOT_READY = "session_level_not_ready"
 #: Fresh re-admission refused the program before any audio. See ADR-0231 §3.
 STIMULUS_ADMISSION_REFUSED = "program_admission_refused"
@@ -74,21 +65,12 @@ STIMULUS_PLAY_FAILED = "program_play_failed"
 #: answers ``internal_error`` (fix-and-retry), never safety copy.
 STIMULUS_EMISSION_FAILED = "stimulus_emission_failed"
 #: The host could not assemble a program at all, so ``play_program`` was never
-#: called. One of :data:`BELOW_READY_INCIDENTS`.
+#: called.
 STIMULUS_NOT_COMPOSED = "program_not_composed"
-#: A bound capture half produced no evidence. At ``ready`` the recorder never
-#: rolled, so nothing played; at ``restore`` the stimulus played and the
-#: recording could not be finished or placed (banked with an empty ``wav_path``).
+#: A bound capture half produced no evidence. Not played: the recorder never
+#: rolled. Played: the recording could not be finished or placed (banked with an
+#: empty ``wav_path``).
 STIMULUS_NOT_CAPTURED = "stimulus_not_captured"
-
-#: The incidents reported at ``ready`` where ``ready`` did not complete. A
-#: fourth such arm has to join this set to pass its pin.
-BELOW_READY_INCIDENTS = frozenset({
-    STIMULUS_LEVEL_NOT_READY,
-    STIMULUS_NOT_CAPTURED,
-    STIMULUS_NOT_COMPOSED,
-})
-
 
 def admission_incident(refused: ProgramPlaybackRefused) -> str:
     """The incident a refused re-admission names: an output it found muted has its own copy."""
@@ -108,7 +90,7 @@ class ProgramForStimulus:
 
 
 #: Host-supplied: this stimulus, as a program plus the seams bound around it.
-#: Takes the same five facts the seam's ``run`` takes. May be sync or async.
+#: Takes what the seam's ``run`` takes. May be sync or async.
 Compose = Callable[..., "ProgramForStimulus | Any"]
 playback_observer: ContextVar[Callable[[Any, Callable[[], Awaitable[Any]]], Awaitable[Any]] | None] = ContextVar(
     "playback_observer", default=None,
@@ -173,60 +155,46 @@ class ProgramPlaybackTransaction:
         self._session_volume_plan = session_volume_plan
         self._capture = capture
 
-    async def run(
-        self,
-        *,
-        spec: "MeasureSpec",
-        position_deg: int | None,
-        prompt: str,
-        level_db: float,
-        stimulus_dbfs: float | None,
-    ) -> PlaybackOutcome:
-        """Play one stimulus, record it, and report the last stage COMPLETED.
+    async def run(self, *, spec: "MeasureSpec", level_db: float) -> PlaybackOutcome:
+        """Play one stimulus and record it.
 
-        Recoverable failures return a stage and reason. Terminal capture stops
-        propagate so the session restores without playing another stimulus.
+        Recoverable failures return a reason. Terminal capture stops propagate
+        so the session restores without playing another stimulus.
         """
         try:
-            prepared = await _resolve(self._compose(
-                spec=spec,
-                position_deg=position_deg,
-                prompt=prompt,
-                level_db=level_db,
-                stimulus_dbfs=stimulus_dbfs,
-            ))
+            prepared = await _resolve(self._compose(spec=spec, level_db=level_db))
         except asyncio.CancelledError as exc:
             raise PlaybackInterrupted(PlaybackObservation(emission="not_started")) from exc
         except (OSError, ValueError) as exc:
             return PlaybackOutcome(
-                stage_reached=STAGE_READY, incident=STIMULUS_NOT_COMPOSED,
+                played=False, incident=STIMULUS_NOT_COMPOSED,
                 playback=PlaybackObservation(emission="not_started"),
                 detail=exception_detail(exc),
             )
 
-        played = False
+        play_returned = False
         observation = PlaybackObservation(emission="not_started")
 
         async def _play() -> None:
-            nonlocal played, observation
+            nonlocal play_returned, observation
             observation = PlaybackObservation()
             result = await play_program(
                 prepared.program,
                 session_volume_plan=self._session_volume_plan,
                 **dict(prepared.seams),
             )
-            played = True
+            play_returned = True
             observation = PlaybackObservation(
                 emission="completed",
                 cleanup_state=getattr(result.playback, "cleanup_state", None),
                 returncode=getattr(result.playback, "returncode", None),
             )
 
-        wav_path = ""
-        stage, incident = STAGE_RESTORE, ""
+        wav_path, played, incident = "", False, ""
         evidence: dict[str, Any] = {}
         try:
             wav_path = await self._capture.around(_play, program=prepared.program)
+            played = True
         except PlaybackInterrupted:
             raise
         except (WavPlaybackCancelled, WavPlaybackCancelledBeforeSpawn) as exc:
@@ -238,30 +206,29 @@ class ProgramPlaybackTransaction:
         except asyncio.CancelledError as exc:
             raise PlaybackInterrupted(observation) from exc
         except SessionVolumePlanError:
-            stage, incident = STAGE_READY, STIMULUS_LEVEL_NOT_READY
+            incident = STIMULUS_LEVEL_NOT_READY
             observation = PlaybackObservation(emission="not_started")
         except ProgramPlaybackRefused as exc:
             evidence = exc.evidence
-            stage, incident = STAGE_READY, admission_incident(exc)
+            incident = admission_incident(exc)
             observation = PlaybackObservation(emission="not_started")
         except StimulusCaptureStopped:
             raise
         except StimulusCaptureError as exc:
-            stage = STAGE_RESTORE if played else STAGE_READY
+            played = play_returned
             incident = str(getattr(exc, "code", STIMULUS_NOT_CAPTURED))
         except ProgramPlaybackError:
-            stage, incident = STAGE_LOCK, STIMULUS_PLAY_FAILED
+            incident = STIMULUS_PLAY_FAILED
         except PlaybackError as exc:
-            stage, incident = STAGE_LOCK, STIMULUS_EMISSION_FAILED
+            incident = STIMULUS_EMISSION_FAILED
             observation = exc.observation
         except OSError:
-            stage, incident = STAGE_LOCK, STIMULUS_EMISSION_FAILED
+            incident = STIMULUS_EMISSION_FAILED
 
         if not incident and not wav_path:
             incident = STIMULUS_NOT_CAPTURED
         return PlaybackOutcome(
-            stage_reached=stage, incident=incident, wav_path=wav_path,
-            playback=observation, evidence=evidence,
+            played=played, incident=incident, wav_path=wav_path, playback=observation, evidence=evidence,
         )
 
 
