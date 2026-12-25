@@ -69,9 +69,6 @@ _BLOCKED_DETAIL = {
     "crossover_teardown_failed": _BLOCKED_STUCK,
     "driver_domain_emit_refused": _BLOCKED_CROSSOVER,
     "graph_unprovable": _BLOCKED_CROSSOVER,
-    "role_transition_in_progress": (
-        "This speaker is still changing its role in the pair. Wait one minute."
-    ),
     "snapcast_unavailable": (
         "The software for pairs is not installed on this speaker. Connect it to "
         "the internet, then create the pair again."
@@ -439,7 +436,10 @@ def read_grouping_state(
                 ),
                 "blocked_reason": endpoint.get("blocked_reason", ""),
             }
-        if cfg.error is None and (blocked := endpoint.get("blocked_reason")):
+        blocked = endpoint.get("blocked_reason")
+        # A role change that failed keeps its in-progress token until a later
+        # reconcile succeeds, so that token must not hide the runtime's fault.
+        if cfg.error is None and blocked and blocked != "role_transition_in_progress":
             snapshot["runtime"]["detail"] = _BLOCKED_DETAIL.get(
                 blocked, _BLOCKED_DEFAULT
             )

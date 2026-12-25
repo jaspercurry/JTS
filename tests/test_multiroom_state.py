@@ -771,8 +771,8 @@ def test_endpoint_block_present_for_active_crossover_leader(tmp_path):
     "bake_graph_unprovable", "baseline_not_ready", "channel_not_single_box_pick",
     "crossover_graph_unprovable", "crossover_inactive_state_unproven",
     "crossover_ownership_state_unknown", "crossover_teardown_failed",
-    "driver_domain_emit_refused", "graph_unprovable",
-    "role_transition_in_progress", "snapcast_unavailable", "topology_unreadable",
+    "driver_domain_emit_refused", "graph_unprovable", "snapcast_unavailable",
+    "topology_unreadable",
 ])
 def test_refused_endpoint_says_why_in_words(tmp_path, reason):
     """A refused active-endpoint bond keeps its token in ``endpoint`` and puts
@@ -794,6 +794,23 @@ def test_refused_endpoint_says_why_in_words(tmp_path, reason):
     assert state["runtime"]["detail"] not in ("", joined["detail"])
     assert reason not in state["runtime"]["detail"]
     assert state["runtime"]["health"] == joined["health"]
+
+
+def test_unfinished_role_change_keeps_the_runtime_fault(tmp_path):
+    """The in-progress token outlives a failed role change, so the page keeps
+    the fault that the units show."""
+    def runtime(blocked_reason):
+        return read_grouping_state(
+            _write_env(tmp_path, _leader_env()),
+            unit_state_reader=lambda units: dict.fromkeys(units, "failed"),
+            tap_path_reader=_tap_set,
+            stream_clients_reader=list,
+            endpoint_status_reader=lambda: {"blocked_reason": blocked_reason},
+        )["runtime"]
+
+    fault = runtime("")
+    assert fault["health"] == "degraded"
+    assert runtime("role_transition_in_progress") == fault
 
 
 def test_no_endpoint_block_for_dumb_member_or_solo(tmp_path):
