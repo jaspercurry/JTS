@@ -7,15 +7,10 @@
 The discriminator is across-pose sigma that GROWS with window length, not
 sigma that is large: an azimuth-only pose cloud produces big, window-invariant
 HF scatter that is pure directivity. ``sigma_growth_ratio`` spans the
-resolution-valid rungs only; the published delta is null-model corrected; every
-result carries the frame descriptor that produced it. Poses are keyed on the
-full declared (azimuth, elevation, distance) triple.
+resolution-valid rungs only, and the published delta is null-model corrected.
 
-One engine, two doors: :func:`sweep_round` reads a banked round directory,
-:func:`sweep_features` reads captures a caller already holds. The
-ROOM/SPEAKER rule lives here: ``window_verdict`` and its routes are published
-per feature, and callers do not re-apply the thresholds. Pipeline stage:
-diagnose, offline and read-only.
+``window_verdict`` and its routes are published per feature: callers do not
+re-apply the thresholds. Offline and read-only.
 """
 
 from __future__ import annotations
@@ -67,35 +62,32 @@ RESOLUTION_GREY_CYCLES = 5.0
 
 #: One normalisation constant per capture, from THIS band at THIS rung,
 #: applied to every rung of that capture: per-window normalisation would
-#: poison the cross-rung deltas. Not
-#: :data:`~jasper.audio_measurement.excess_phase.NORMALISE_BAND_HZ`, because
-#: 400-1200 Hz moves most with the rung and a reference must not drift with
-#: what it references.
+#: poison the cross-rung deltas. The band starts above 400-1200 Hz, which moves
+#: most with the rung.
 REFERENCE_BAND_HZ = GATE_SWEEP_REFERENCE_BAND_HZ
-#: The reference rung is the shipped window: the pipeline's own gate sits at
-#: ``search_span_bound`` (7 ms).
+#: The shipped window: the gate's reflection search ends here (7 ms) when no
+#: room is declared.
 REFERENCE_RUNG_MS = SEARCH_T_MAX_MS
 
-#: Analysis grid. Deliberately NOT
-#: :func:`~jasper.audio_measurement.excess_phase.classification_grid`, whose floor is 300 Hz:
-#: the lowest spec band starts at 250 Hz and the features under
-#: investigation sit at 358 and 441.6 Hz.
+#: Analysis grid. Not
+#: :func:`~jasper.audio_measurement.excess_phase.classification_grid`, whose
+#: 300 Hz floor cuts into the lowest spec band.
 GRID_LO_HZ = 200.0
 GRID_HI_HZ = 20000.0
 GRID_FRACTION = 48
 
 #: Fixed for every rung and pose, so the smoother sees the same bin density
-#: at 3 ms as at 20 ms. Zero-padding is interpolation, not resolution — the
-#: real resolution limit is the window, which the cycles flags carry.
+#: at 3 ms as at 20 ms. Zero-padding only interpolates: the window sets the
+#: resolution, and the cycles flags carry it.
 N_FFT = 1 << 16
 
 #: Length of the null model's host array, in seconds. Long enough for a
 #: high-Q notch's own ringing to finish well inside it.
 NULL_MODEL_HOST_S = 0.2
 
-#: Q multiplier for the disclosure-only narrow bracket on the window bias. It
-#: corrects nothing — it is published beside the fitted-Q bias so a reader
-#: can see how much of the correction the width choice is worth.
+#: Q multiplier for the disclosed narrow bracket on the window bias. It
+#: corrects nothing: it shows how much of the correction the width choice is
+#: worth.
 NARROW_Q_BRACKET = 1.5
 
 
@@ -130,15 +122,12 @@ WINDOW_STABLE = "stable"
 WINDOW_MOVED = "moved"
 WINDOW_UNRESOLVED = "unresolved"
 
-#: Which route put a feature at :data:`WINDOW_MOVED`. Any one alone is enough,
-#: and a room feature usually trips more than one.
 ROUTE_SIGMA_GROWTH = "sigma_growth"
 ROUTE_DEPTH_DELTA = "depth_delta"
 ROUTE_CENTRE_SHIFT = "centre_shift"
 
-#: The two axes a pose can vary along, each naming its own sigma family. An
-#: azimuth-only cloud cannot attribute a feature it flags: every pose shares
-#: one floor and ceiling path.
+#: The two axes a pose can vary along. An azimuth-only cloud cannot attribute a
+#: feature it flags: every pose shares one floor and ceiling path.
 AXIS_AZIMUTH = "azimuth"
 AXIS_ELEVATION = "elevation"
 
@@ -159,7 +148,6 @@ NULL_DEGENERATE_SHORT_RUNG = "short_rung_sigma_is_zero"
 
 
 def analysis_grid() -> np.ndarray:
-    """Log grid at :data:`GRID_FRACTION` points per octave."""
     n = int(round(GRID_FRACTION * np.log2(GRID_HI_HZ / GRID_LO_HZ))) + 1
     return GRID_LO_HZ * 2.0 ** (np.arange(n) / GRID_FRACTION)
 
@@ -194,11 +182,8 @@ def _band_mean_db(
 
 @dataclass(frozen=True)
 class SweepCurves:
-    """One capture read through the whole ladder — this sweep's own scratch.
-
-    Held beside the capture, not written onto it, so two readers of one round
-    never see each other's derived curves.
-    """
+    """One capture read through the whole ladder. Held beside the capture, not
+    written onto it, so two readers of one round never see each other's curves."""
 
     capture: PoseCapture
     reference_const_db: float
@@ -211,7 +196,6 @@ class SweepCurves:
 def _read_curves(
     captures: Sequence[PoseCapture], grid: np.ndarray, rungs_ms: Sequence[float]
 ) -> tuple[SweepCurves, ...]:
-    """Every capture's normalised and detrended curves, in capture order."""
     reads: list[SweepCurves] = []
     for capture in captures:
         reference_band = intersect_bands(REFERENCE_BAND_HZ, capture.radiated_band_hz)
@@ -264,7 +248,7 @@ def _read_curves(
 
 @dataclass(frozen=True)
 class NotchFit:
-    """The band's worst feature, fitted across poses at the longest rung."""
+    """One feature's fit at one rung: the median across poses, and each pose's own."""
 
     centre_hz: float
     depth_db: float
@@ -281,12 +265,7 @@ def fit_notch(
     rung_ms: float,
     nominal_hz: float,
 ) -> NotchFit:
-    """Centre, depth and Q of the feature at ``nominal_hz``, median of poses.
-
-    The centre is searched over +/-:data:`.feature_optics.CENTRE_SEARCH_OCT`
-    (1/6 octave); the classifier's wider 1/3-octave span walked onto a
-    neighbouring feature.
-    """
+    """Centre, depth and Q of the feature at ``nominal_hz``, median of poses."""
     lo = nominal_hz * 2.0**-CENTRE_SEARCH_OCT
     hi = nominal_hz * 2.0**CENTRE_SEARCH_OCT
     mask = (grid >= lo) & (grid <= hi)
@@ -392,11 +371,8 @@ def _host_detrended(
     host_rung_ms: float,
     rungs_ms: Sequence[float],
 ) -> dict[float, np.ndarray]:
-    """The without-notch host reads, detrended, memoised for the whole round.
-
-    They do not depend on the feature, so a naive loop would repeat an
-    :data:`N_FFT` ``rfft`` and smooth per feature per host per rung.
-    """
+    """The without-notch host reads, detrended, memoised for the round: they do
+    not depend on the feature."""
     out: dict[float, np.ndarray] = {}
     for rung in rungs_ms:
         key = (name, host_rung_ms, rung)
@@ -447,24 +423,21 @@ class AxisSigma:
     #: Distinct declared poses in the family, not captures: a repeat take at
     #: one pose feeds the sigma without being a second pose.
     n_poses: int
-    #: Across-pose sigma over this family alone, on the whole grid, per rung,
-    #: or ``None`` when the axis was not sampled.
+    #: Per rung, on the whole grid; ``None`` when the axis was not sampled, and
+    #: ``reason`` then says why.
     sigma: dict[float, np.ndarray] | None
-    #: :data:`AXIS_NOT_VARIED` or :data:`AXIS_NOT_DECLARED` when ``sigma`` is
-    #: ``None``, and ``None`` when it is not.
     reason: str | None
 
 
 def _axis_sigmas(
     reads: Sequence[SweepCurves], rungs_ms: Sequence[float]
 ) -> dict[str, AxisSigma]:
-    """Across-pose sigma per varied axis.
+    """Across-pose sigma per axis, both axes always returned.
 
     The azimuth family is the poses declaring elevation 0, the elevation family
     the poses declaring azimuth 0; the (0, 0) anchor is in both. A spread is
     read only where the family's OWN angle takes two values. An undeclared pose
-    field is never read as zero. Both axes are always returned; one that did
-    not vary carries its named reason instead of a sigma.
+    field is never read as zero.
     """
     families = {
         AXIS_AZIMUTH: [
@@ -521,8 +494,7 @@ def _axis_sigma_row(
     if len(valid_rungs_ms) < 2:
         return row
     short, long_ = min(valid_rungs_ms), max(valid_rungs_ms)
-    # A ratio the headline would refuse is not published here either; the two
-    # fields move together so :func:`moved_routes`'s rule applies unchanged.
+    # A ratio the headline would refuse is not published here either.
     if sigma[short] > 0.0:
         row["sigma_growth_ratio"] = sigma[long_] / sigma[short]
         row["sigma_growth_readable"] = sigma[long_] >= SIGMA_GROWTH_MIN_SIGMA_DB
@@ -565,11 +537,9 @@ def _feature_result(
 ) -> dict[str, Any]:
     """One bin read through the whole ladder: table, poses, null model, verdict.
 
-    ``hz`` is snapped to the nearest analysis-grid bin and the snapped
-    ``bin_hz`` is what every number is read at. Pose rows are in capture order,
-    so the join to the round's pose facts is the position. ``sigma_by_axis`` is
-    published beside the all-pose spread, and an axis the round did not vary
-    says ``sampled: false``.
+    ``hz`` is snapped to the nearest analysis-grid bin, ``bin_hz``, which every
+    number is read at. Pose rows are in capture order, so the join to the
+    round's pose facts is the position.
     """
     grid_index = int(np.argmin(np.abs(grid - float(hz))))
     bin_hz = float(grid[grid_index])
@@ -678,11 +648,9 @@ def _feature_result(
         "raw_delta_db": raw_delta,
         "bias_delta_db": bias_delta,
         "corrected_delta_db": corrected_delta,
-        # Disclosure only: the same bias through a bare-impulse host (is the
-        # real host still additive at this depth?).
+        # Disclosure only: whether the real host is still additive at this depth.
         "bias_delta_synthetic_host_db": synthetic_delta,
-        # Disclosure only: a narrower notch of the same depth (what is the
-        # fitted width worth?).
+        # Disclosure only: what the fitted width is worth.
         "bias_delta_narrow_q_db": narrow[long_] - narrow[short],
         "centre_shift_oct": centre_shift_oct,
         "centre_hz_by_rung": {
@@ -708,11 +676,9 @@ def _feature_result(
 
 
 def _unresolved(result: dict[str, Any], null_reason: str) -> dict[str, Any]:
-    """A bin the ladder could not price, and the input that was missing.
-
-    The verdict sits beside ``sensitivity`` because there is no ``sensitivity``
-    block to hold it, and a caller reads one word for every feature.
-    """
+    """A bin the ladder could not price, and the input that was missing. The
+    verdict sits beside ``sensitivity``, so a caller reads one word for every
+    feature."""
     result["sensitivity"] = None
     result["sensitivity_null_reason"] = null_reason
     result["window_verdict"] = WINDOW_UNRESOLVED
@@ -747,8 +713,7 @@ def _band_result(
 
     mask = (grid >= graded[0]) & (grid < graded[1])
     if not mask.any():
-        # A graded band narrower than one grid step is non-empty as a span and
-        # empty as a set of bins. There is nothing to be worst.
+        # A graded band narrower than one grid step can hold no bin.
         return _unresolved(result, NULL_BAND_BELOW_GRID_RESOLUTION)
 
     longest = max(rungs_ms)
@@ -762,11 +727,10 @@ def _band_result(
         reads, grid, sigma, axes, worst_hz, rungs_ms=rungs_ms, cache=cache
     )
     result["worst_bin_hz"] = feature.pop("bin_hz")
-    # The band's deepest feature is not always its most window-divergent one,
-    # so the band's mean sigma is published beside the worst bin's (``at_hz``
-    # names another bin). The mean pools every graded bin at every rung,
-    # including bins under their own resolution floor at short rungs. No ratio:
-    # a ratio over hundreds of bins is set by its smallest denominator.
+    # The deepest feature is not always the most window-divergent one, so the
+    # band's mean sigma is published too. It pools every graded bin at every
+    # rung, including bins under their own resolution floor at short rungs. No
+    # ratio: over hundreds of bins it is set by its smallest denominator.
     result["band_mean_sigma_db_by_rung"] = {
         _key(r): float(np.mean(sigma[r][mask])) for r in rungs_ms
     }
@@ -778,9 +742,8 @@ def _key(rung_ms: float) -> str:
     return f"{rung_ms:g}"
 
 
-#: Kind of spread every sigma here is, in the evidence packet's register
-#: (``kind`` + ``of``): the across-pose standard deviation pools real
-#: pose-to-pose variation with each capture's measurement noise, so it is
+#: The across-pose standard deviation pools pose-to-pose variation with each
+#: capture's measurement noise, so its kind is
 #: :data:`~.feature_classification.UNCERTAINTY_UNSEPARATED`.
 _SIGMA_UNSEPARATED: dict[str, dict[str, str]] = {
     "sigma_db_by_rung": {
@@ -815,10 +778,8 @@ _SIGMA_NOT_AN_UNCERTAINTY: dict[str, str] = {
 
 
 def frame_descriptor(rungs_ms: Sequence[float], grid: np.ndarray) -> dict[str, Any]:
-    """The frame every number in this report is stated in.
-
-    A sensitivity without its frame is the frame's number, not the room's.
-    """
+    """The frame every number in this report is stated in: a sensitivity without
+    its frame is the frame's number, not the room's."""
     return {
         "window": {
             "owner": "jasper.audio_measurement.gating.build_gate_window",
@@ -898,11 +859,8 @@ def _feature_at(
 def _sigma_map(
     grid: np.ndarray, sigma: Mapping[float, np.ndarray], rungs_ms: Sequence[float]
 ) -> dict[str, Any]:
-    """The whole across-pose sigma surface, so no reader has to re-run this.
-
-    Any bin's growth across any pair of rungs, including pairs ``sensitivity``
-    refuses as resolution-invalid, is a subtraction away.
-    """
+    """The whole across-pose sigma surface: any bin's growth across any pair of
+    rungs, including the pairs ``sensitivity`` refuses as resolution-invalid."""
     return {
         "grid_hz": np.round(grid, 3).tolist(),
         "sigma_db_by_rung": {
@@ -914,7 +872,7 @@ def _sigma_map(
 def _validated(
     rungs_ms: Sequence[float], at_hz: Sequence[float]
 ) -> tuple[tuple[float, ...], tuple[float, ...]]:
-    """The ladder sorted and the requested bins bounds-checked, for any door."""
+    """The ladder sorted and the requested bins bounds-checked."""
     rungs = tuple(sorted(float(rung) for rung in rungs_ms))
     if len(rungs) < 2:
         raise ValueError("a gate sweep needs at least two rungs")
@@ -936,11 +894,9 @@ def _prepare(
     dict[float, np.ndarray],
     dict[str, AxisSigma],
 ]:
-    """The grid, every capture's curves on it, and the across-pose sigmas.
-
-    Both doors go through here so neither grows a window shape, grid or
-    normalisation the other lacks.
-    """
+    """The grid, every capture's curves on it, and the across-pose sigmas. Both
+    doors go through here, so they share one window shape, grid and
+    normalisation."""
     identities = {(cap.candidate_id, cap.graph_fingerprint) for cap in captures}
     if len(identities) > 1:
         raise EvidenceUnavailable("gate_sweep_mixed_graphs", {
@@ -948,7 +904,6 @@ def _prepare(
             "action": "Select one candidate/graph, or use windows with an exact capture ID.",
         })
     if len(captures) < 2:
-        # Across-pose sigma needs two poses.
         raise EvidenceUnavailable(REFUSE_SINGLE_POSE, {
             "captures": [cap.capture_id for cap in captures], "value": len(captures), "limit": 2, "unit": "poses"})
     grid = analysis_grid()
@@ -967,15 +922,12 @@ def sweep_features(
     rungs_ms: Sequence[float] = DEFAULT_RUNGS_MS,
     at_hz: Sequence[float],
 ) -> list[dict[str, Any]]:
-    """Named bins read through the ladder, from captures already in memory.
+    """Named bins read through the ladder, from captures already in memory: the
+    engine of :func:`sweep_round`'s ``features`` block. Banked numbers need
+    :func:`frame_descriptor`'s block beside them.
 
-    :func:`sweep_round`'s ``features`` block, same engine. Reads
-    ``capture_id``, ``radiated_band_hz``, ``sample_rate``, ``ir`` and
-    ``peak_idx`` only (``wav``, ``program_sha256`` and ``phase`` may be
-    ``None``). Banked numbers need :func:`frame_descriptor`'s block beside them.
-
-    Raises :class:`EvidenceUnavailable` on fewer than two poses,
-    :exc:`ValueError` on an unusable ladder or an off-grid bin.
+    Raises :class:`EvidenceUnavailable` on fewer than two captures or on mixed
+    graphs, :exc:`ValueError` on an unusable ladder or an off-grid bin.
     """
     rungs, wanted = _validated(rungs_ms, at_hz)
     grid, reads, sigma, axes = _prepare(captures, rungs)
@@ -998,11 +950,8 @@ def sweep_round(
 ) -> dict[str, Any]:
     """Sweep one banked round's gate and report what moved with the window.
 
-    ``at_hz`` names bins the caller cares about; each is read as a band's worst
-    bin is and reported under ``features``. A selected capture that fails its
-    binding is named under ``omitted``.
-
-    Raises :class:`EvidenceUnavailable` naming the missing input.
+    ``at_hz`` names further bins, reported under ``features``. A selected
+    capture that fails its binding is named under ``omitted``.
     """
     rungs, wanted = _validated(rungs_ms, at_hz)
     omitted: list[dict[str, str]] = []
@@ -1057,11 +1006,9 @@ def sweep_round(
 
 
 def summary_lines(report: Mapping[str, Any]) -> list[str]:
-    """One line per swept band and per named bin, for a caller to print.
-
-    Each label carries the bin actually READ (a band's deepest bin; an
-    ``at_hz`` request snapped to the grid). Routes print with the verdict.
-    """
+    """One line per swept band and per named bin. Each label carries the bin
+    actually READ: a band's deepest bin, or an ``at_hz`` request snapped to the
+    grid."""
     labelled: list[tuple[str, Mapping[str, Any]]] = []
     for band in report["bands"]:
         label = f"{band['band_hz'][0]:g}-{band['band_hz'][1]:g} Hz"

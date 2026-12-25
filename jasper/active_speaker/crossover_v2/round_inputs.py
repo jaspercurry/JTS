@@ -2,11 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Resolve one round's captures and separate bank-time context.
-
-Design, applied profile, repeat floor and declared geometry keep their own
-current/bank-time meanings.
-"""
+"""Resolve one round's captures and its bank-time context."""
 
 from __future__ import annotations
 
@@ -68,14 +64,12 @@ ROUND_PACKET_SCHEMA = "jts_round_packet/7"
 PICTURE_FILENAME = "frequency.png"
 ROOM_ARTIFACT = "room.json"
 REAR_ARTIFACT = "rear_view.json"
-#: The ``jts-tune view classify-features`` artifact
-#: (:mod:`.feature_classifier`): one name shared by that view, this packet, and
-#: the gate that acts on it. No stage of a round writes it (an offline view), so
-#: its absence is an ordinary reported ``source_absent``.
+#: The ``jts-tune view classify-features`` artifact (:mod:`.feature_classifier`),
+#: one name for that view and the packet. An offline view writes it, no stage of
+#: a round, so its absence is an ordinary ``source_absent``.
 CLASSIFICATION_ARTIFACT = "feature_classification.json"
 
-#: The ``jts-tune view distortion`` artifact (:mod:`.harmonic_evidence`),
-#: same posture.
+#: The ``jts-tune view distortion`` artifact (:mod:`.harmonic_evidence`), likewise.
 HARMONICS_ARTIFACT = "harmonic_distortion.json"
 
 DECLARED_GEOMETRY_DEFAULT_PATH = Path(_DECLARED_GEOMETRY_DEFAULT_PATH)
@@ -110,7 +104,6 @@ class RoundViewsError(CrossoverEvidencePacketError):
 
 @dataclass(frozen=True)
 class RoundInputs:
-    """Paths for a round."""
 
     session_dir: Path
     design_draft_path: Path | None
@@ -121,9 +114,9 @@ class RoundInputs:
 
 
 def _read_json_mapping(path: Path) -> dict[str, Any] | None:
-    # Deliberately NOT atomic_io.read_json_mapping: that opens via builtin
-    # open(), and test_prescription_contract.py::test_round_context_is_read_once
-    # instruments Path.open to pin each evidence file read exactly once.
+    # Not atomic_io.read_json_mapping: that opens via builtin open(), and
+    # test_round_context_is_read_once instruments Path.open to pin each
+    # evidence file read exactly once.
     try:
         raw = json.loads(path.read_text())
     except (OSError, ValueError):
@@ -137,7 +130,6 @@ def _sibling(round_dir: Path, name: str) -> Path | None:
 
 
 def round_inputs(path: Path) -> RoundInputs:
-    """Read banked or live round paths."""
     path = Path(path)
     bundle_dir = path / "bundle"
     if bundle_dir.is_dir():
@@ -171,7 +163,7 @@ def round_inputs(path: Path) -> RoundInputs:
 
 
 def banked_round_of(session_dir: Path) -> Path | None:
-    """Find the bank containing this bundle."""
+    """The banked round directory that holds this bundle, or ``None``."""
     candidate = session_dir.parent.parent
     try:
         inputs = round_inputs(candidate)
@@ -197,7 +189,6 @@ def _recent_round_directories(session_dir: Path | None, *, limit: int | None) ->
 
 
 def recent_round_sessions(session_dir: Path | None = None, *, limit: int = 32) -> list[Path]:
-    """Read recent live and banked rounds."""
     sessions: dict[str, tuple[float, Path]] = {}
     for _modified_at, directory in _recent_round_directories(session_dir, limit=max(0, limit)):
         try:
@@ -333,13 +324,10 @@ def take_artifact_name(name: str, take_id: str, role: str) -> str:
 def default_out(inputs: RoundInputs, round_dir: Path, name: str, set_id: str | None = None) -> Path:
     """Where a view lands when the operator named no ``--out``.
 
-    A BANKED round tree is the operator's own directory, so its views stay
-    beside the evidence, including a view pointed at the bundle INSIDE that tree
-    (filing beside the caller there would leave every artifact where ``catalog``
-    never looks). A LIVE session bundle is the daemon's
-    (``/var/lib/jasper/active_speaker/sessions/<id>``, written as its own user),
-    so defaulting inside it would raise ``PermissionError`` for the operator: a
-    live round's view lands beside the caller, named by its session.
+    A BANKED round's views stay beside its evidence, also for a view pointed at
+    the bundle INSIDE that tree. A LIVE session bundle is written as the
+    daemon's own user, so the operator gets ``PermissionError`` there: a live
+    round's view lands beside the caller, named by its session.
     """
     name = set_artifact_name(name, set_id)
     root = round_dir if inputs.banked else banked_round_of(inputs.session_dir)
@@ -376,9 +364,7 @@ def bank_of(inputs: RoundInputs) -> Path | None:
 
 def banked_packet(inputs: RoundInputs) -> dict[str, Any]:
     """The ``packet.json`` the round's bank wrote, or ``{}`` for a round banked without one.
-
-    A packet another schema wrote refuses by name: its blocks mean what that schema meant.
-    """
+    A packet another schema wrote refuses by name: its blocks mean what that schema meant."""
     round_dir = bank_of(inputs)
     packet = (_read_json_mapping(round_dir / PACKET_FILENAME) or {}) if round_dir else {}
     if packet and packet.get("schema") != ROUND_PACKET_SCHEMA:
@@ -544,13 +530,9 @@ class SetTakes(NamedTuple):
 
 
 def take_artifact_path(bundle_dir: str | Path, take_path: str) -> Path:
-    """Where one banked take lives, from the bundle and the row's own pointer.
-
-    The ONE composition of that path. ``take_path`` is bundle-relative BELOW
-    ``{EVIDENCE_ROOT}/artifacts/`` — the form
-    :func:`~.record_index.bundle_measurements` rows carry — so a caller
-    holding one must not prepend the prefix itself.
-    """
+    """Where one banked take lives. ``take_path`` is bundle-relative BELOW
+    ``{EVIDENCE_ROOT}/artifacts/``, as :func:`~.record_index.bundle_measurements`
+    rows carry it, so a caller must not prepend the prefix itself."""
     return Path(bundle_dir) / EVIDENCE_ROOT / "artifacts" / take_path
 
 
@@ -558,10 +540,9 @@ def take_records(
     bundle_dir: Path, *, disclose: bool = False, every_take: bool = False,
 ) -> Callable[[Mapping[str, Any]], dict[str, Any]]:
     """One reader's join of a kept take's row with the record it points at, as
-    ``{**row, **record}``, each record read once: a reader reads a take's own
-    record, and only for the takes it reads (ADR-0395). A take the run did not
-    select keeps its row, unless ``every_take``, and so does a take that banked
-    no record. A record that cannot be read refuses by name, or with
+    ``{**row, **record}``, each record read once (ADR-0395). A take the run did
+    not select keeps its row, unless ``every_take``, and so does a take that
+    banked no record. A record that cannot be read refuses by name, or with
     ``disclose`` leaves its take unselected, with the gap as its ``record``."""
     records: dict[str, Mapping[str, Any]] = {}
 
@@ -615,11 +596,11 @@ def resolve_set(
     inputs: RoundInputs, set_id: str | None = None, *, take: str | None = None,
     manifest: Mapping[str, Any] | None = None,
 ) -> SetTakes:
-    """Resolve the executor's set without rebuilding its identity (ADR-0299).
-    Its takes are the manifest's rows, as given; a reader of a take's facts
-    joins them (:meth:`SetTakes.with_records`, ADR-0395). With no ``set_id``, a
-    ``take`` names the set that holds it; a take two sets hold (one per role it
-    recorded) still needs the set named, and a take no set holds is unknown."""
+    """The executor's set, its identity not rebuilt (ADR-0299). Its takes are the
+    manifest's rows; a reader of a take's facts joins them
+    (:meth:`SetTakes.with_records`, ADR-0395). With no ``set_id``, a ``take``
+    names the set that holds it; a take two sets hold (one per role it recorded)
+    still needs the set named, and a take no set holds is unknown."""
     sets = view_sets(read_run_manifest(inputs, manifest=manifest))
     if set_id is None and take is not None:
         held = [row for row in sets if any(one["take_id"] == take for one in row["takes"])]
@@ -700,8 +681,7 @@ def _comparand_key(group: SetTakes, take: Mapping[str, Any], role: str | None = 
 
 def _kept_view_sets(inputs: RoundInputs, named: Collection[str] | None = None) -> list[dict[str, Any]]:
     """A round's view sets, or only those ``named``, each kept take read with its
-    record; a record that cannot be read leaves its take unkept, never the
-    reason the rule fails (ADR-0101)."""
+    record; a record that cannot be read leaves its take unkept (ADR-0101)."""
     joined = take_records(inputs.session_dir, disclose=True)
     return [{**row, "takes": [joined(take) for take in row["takes"]]}
             for row in view_sets(read_run_manifest(inputs)) if named is None or row["set_id"] in named]

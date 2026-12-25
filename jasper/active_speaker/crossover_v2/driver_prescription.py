@@ -4,13 +4,12 @@
 
 """ONE driver's full-band shape correction, prescribed from outside.
 
-The per-driver intake for the prescriber loop; :mod:`.blend_prescription`
-owns the sibling door onto the SUMMED region (same lifecycle, exception type
-and packet-fingerprint anchoring). The band is
-the DRIVER's declared band (:func:`~jasper.active_speaker.driver_safety.driver_passbands_from_safety_profile`), not
-the crossover region. A boost below the declared protection floor is refused;
-a boost outside the band, and every other taste threshold, is an advisory in
-the receipt (ADR-0461, ADR-0472).
+The per-driver intake for the prescriber loop; :mod:`.blend_prescription` is
+its sibling for the SUMMED region. The band is the DRIVER's declared band
+(:func:`~jasper.active_speaker.driver_safety.driver_passbands_from_safety_profile`),
+not the crossover region. A boost below the declared protection floor is
+refused; a boost outside the band, and every other taste threshold, is an
+advisory in the receipt (ADR-0461, ADR-0472).
 """
 
 from __future__ import annotations
@@ -52,7 +51,6 @@ from jasper.active_speaker.driver_protection import (
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
 
 from .blend_prescription import PACKET_FINGERPRINT_FIELD, answers_packet
-#: The role-keyed bands a proposal is checked against.
 DriverPassbands = Mapping[str, tuple[float, float]]
 
 __all__ = [
@@ -76,14 +74,13 @@ __all__ = [
 ]
 
 
-#: Own version, not the blend class's: versioning them together would
-#: invalidate the other's in-flight documents.
+#: Versioned apart from the blend class, so one bump does not refuse the
+#: other's documents.
 DRIVER_PRESCRIPTION_SCHEMA_VERSION = 1
 
 DRIVER_PRESCRIPTION_KIND = "jts_crossover_driver_prescription"
 
-#: The candidate field a per-driver prescription lands in: the role-keyed
-#: ``MeasuredCrossoverCandidate.linearization``, re-validated by
+#: The role-keyed ``MeasuredCrossoverCandidate.linearization``, re-validated by
 #: ``camilla_yaml.filters._validated_linearization`` before CamillaDSP.
 LINEARIZATION_CANDIDATE_FIELD = "linearization"
 
@@ -99,10 +96,9 @@ DRIVER_MAX_BOOST_Q = 8.0
 DRIVER_MAX_FILTERS_PER_ROLE = 8
 
 
-# A SECOND set beside the blend gate's: `filter_outside_region` and
-# `filter_outside_passband` name different bands with different owners, so a
-# prescriber told the first when the second applied would re-read the crossover
-# region while its filter was fine. The exception TYPE is shared.
+# Codes apart from the blend gate's: `FILTER_OUTSIDE_REGION` and
+# `FILTER_OUTSIDE_PASSBAND` name different bands with different owners. The
+# exception TYPE is shared.
 
 DRIVER_PRESCRIPTION_TOO_LARGE = "driver_prescription_too_large"
 DRIVER_PRESCRIPTION_MALFORMED = "driver_prescription_malformed"
@@ -142,8 +138,8 @@ DRIVER_PRESCRIPTION_REFUSAL_REASONS = frozenset({
 DRIVER_ADVISORY_CODES = frozenset({
     FILTER_COUNT_EXCEEDED, FILTER_Q_OUT_OF_RANGE, BOOST_ABOVE_PASSBAND, BOOST_BELOW_PASSBAND, DRIVER_TRIM_CHANGED})
 
-#: A field the header does not list is refused rather than ignored: a misspelled
-#: ``filters`` would be accepted as an empty prescription.
+#: An unlisted field is refused rather than ignored: a misspelled ``filters``
+#: would be accepted as an empty prescription.
 _HEADER = Header(DRIVER_PRESCRIPTION_KIND, DRIVER_PRESCRIPTION_SCHEMA_VERSION, frozenset({
     "artifact_schema_version",
     "kind",
@@ -154,7 +150,7 @@ _HEADER = Header(DRIVER_PRESCRIPTION_KIND, DRIVER_PRESCRIPTION_SCHEMA_VERSION, f
     "pinned_trim_db",
     DECLARED_TILT_FIELD,
     "rationale",
-    # The gate re-derives these fields if a request supplies them.
+    # Derived fields: accepted from a request, and the gate derives them again.
     "prescription_class",
     "passbands_hz",
     "rationale_dropped_chars",
@@ -167,10 +163,9 @@ _HEADER = Header(DRIVER_PRESCRIPTION_KIND, DRIVER_PRESCRIPTION_SCHEMA_VERSION, f
 }), malformed=DRIVER_PRESCRIPTION_MALFORMED, unsupported=DRIVER_PRESCRIPTION_SCHEMA_UNSUPPORTED,
     prohibited=DRIVER_PRESCRIPTION_PROHIBITED_FIELD, evidence=frozenset({"supported"}))
 
-#: The field ONE filter carries beyond the shared PEQ record.
 #: ``role_attenuations_db`` stays PROHIBITED: a prescriber may PIN one role's
-#: trim through :data:`_HEADER`'s ``pinned_trim_db`` only, never
-#: write the solver's output field or reach a level through a FILTER.
+#: trim through ``pinned_trim_db`` only, never write the solver's output field
+#: or reach a level through a FILTER.
 _ROLE_FIELD = frozenset({"role"})
 
 
@@ -181,55 +176,40 @@ class DriverPrescription:
     ``filters`` is a TOTAL for every role it names, not a delta; a role the
     document does not name is not changed.
 
-    Every ``int | None`` / ``float | None`` disclosure below separates "nobody
-    computed this" (``None``) from "computed, and the answer is none" (``0``).
-    The ``displaced_*`` fields also report ``None`` after a request whenever
-    the evidence carried no incumbent.
+    ``None`` on a disclosure below means that nobody computed it; ``0`` means
+    computed, and the answer is none. The ``displaced_*`` fields are ``None``
+    when the evidence carried no incumbent.
     """
 
-    #: The prescribed biquads, in emission order, each naming its own role.
+    #: In emission order, each naming its own role.
     filters: tuple[dict[str, Any], ...]
-    #: ``"cut"`` or ``"boost"``, derived from the gains and never read from the
-    #: document.
+    #: ``"cut"`` or ``"boost"``, derived from the gains, never read from the document.
     prescription_class: str
     packet_fingerprint: str
     prescriber_model: str
     prescriber_operator: str
-    #: The per-role bands the proposal was checked against, as
-    #: ``((role, lo_hz, hi_hz), ...)`` sorted by role — a tuple rather than a
-    #: mapping so the record stays hashable and ordered.
+    #: ``((role, lo_hz, hi_hz), ...)`` sorted by role; a tuple keeps the record hashable.
     passbands_hz: tuple[tuple[str, float, float], ...]
-    #: How many characters of the submitted rationale were dropped to fit
+    #: Characters of the rationale dropped to fit
     #: :data:`~._prescription_common.RATIONALE_MAX_CHARS`.
     rationale_dropped_chars: int = 0
-    #: How many cuts sit outside their role's declared band — see
-    #: :func:`_cuts_outside_passband`.
     cuts_outside_passband: int | None = None
     advisories: tuple[Advisory, ...] = ()
     #: The worst per-role composed boost the gate evaluated, dB.
     composed_boost_db: float | None = None
-    #: Which role carried it. The emitter folds by worst BRANCH, so the number
-    #: alone cannot say where the spend went.
+    #: Which role carried it.
     composed_boost_role: str | None = None
-    #: How many incumbent filters the named roles REPLACE — see
-    #: :func:`_check_displaced`.
+    #: How many incumbent filters the named roles REPLACE.
     displaced_filters: int | None = None
     #: The worst amount the prescribed cascade sits ABOVE the incumbent one,
     #: dB, and the role that carried it (first role wins a tie).
     displaced_boost_db: float | None = None
     displaced_boost_role: str | None = None
     #: Roles whose trim this document NAMES, as ``((role, db), ...)`` sorted by
-    #: role. Empty keeps the base's trims.
-    #:
-    #: A named trim is CARRIED: ``candidate_parts.compose_candidate``
-    #: folds it over the base's trim, so a transplanted filter chain
-    #: keeps the ABSOLUTE per-driver level it was shaped against. It does NOT
-    #: preserve the inter-driver delta; where the two disagree the pinned
-    #: branch leaves the ceiling under-used (the safe direction, charged as
-    #: headroom).
-    #:
-    #: Non-positive by the gate, the same bound ``MeasuredCrossoverCandidate``
-    #: re-proves: the emitted graph refuses a positive per-driver Gain.
+    #: role. Empty keeps the base's trims. A named trim replaces the base's, so a
+    #: transplanted filter chain keeps the ABSOLUTE per-driver level it was shaped
+    #: against; it does NOT preserve the inter-driver delta. Never positive: the
+    #: emitted graph refuses a positive per-driver Gain.
     pinned_trim_db: tuple[tuple[str, float], ...] = ()
     #: The prescriber's own words. NEVER parsed for behaviour.
     rationale: str = ""
@@ -240,15 +220,10 @@ class DriverPrescription:
 
     @property
     def roles(self) -> tuple[str, ...]:
-        """Every role this prescription names, in emission order, once each."""
         return tuple(dict.fromkeys(str(entry["role"]) for entry in self.filters))
 
     def filters_for(self, role: str) -> tuple[dict[str, Any], ...]:
-        """This role's filters, in emission order, with ``role`` stripped.
-
-        The emitter's per-branch shape is ``{biquad_type, freq, q, gain}`` and
-        ``camilla_yaml.filters._validated_biquad_entry`` refuses the extra field.
-        """
+        """This role's filters, in emission order, without ``role``."""
         return tuple(
             {key: value for key, value in entry.items() if key != "role"}
             for entry in self.filters
@@ -256,7 +231,6 @@ class DriverPrescription:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        """The receipt's view: what was prescribed, and what justifies it."""
         return {
             "artifact_schema_version": DRIVER_PRESCRIPTION_SCHEMA_VERSION,
             "kind": DRIVER_PRESCRIPTION_KIND,
@@ -285,9 +259,6 @@ class DriverPrescription:
         }
 
 
-# --------------------------------------------------------------------------- #
-# the band — read from the driver's OWN declaration
-# --------------------------------------------------------------------------- #
 
 
 def driver_protection_floors_from_safety_profile(profile: Any) -> dict[str, float]:
@@ -311,7 +282,6 @@ def today_protection_floors_hz() -> dict[str, float]:
 
 
 def _parse_filters(raw: Any) -> tuple[dict[str, Any], ...]:
-    """Parse the filter list."""
     out: list[dict[str, Any]] = []
     for position, entry in enumerate(peq_list(raw, reason=FILTER_MALFORMED)):
         # The EMITTER's type set, so a type outside it cannot be accepted here
@@ -332,13 +302,9 @@ def _parse_filters(raw: Any) -> tuple[dict[str, Any], ...]:
 
 
 def check_shelf_placement(filters: Sequence[dict[str, Any]]) -> None:
-    """The other half of the emitter's filter vocabulary: WHERE a shelf may sit.
-
-    ``camilla_yaml`` accepts a shelf leading a role's chain, or a trailing
-    ``Highshelf`` taper after a ``Lowshelf`` lead, and raises on any other
-    placement; ``linearization_slot`` is that classifier, consumed rather than
-    restated. Applied PER ROLE in document order.
-    """
+    """WHERE a shelf may sit, PER ROLE in document order: leading the chain, or a
+    trailing ``Highshelf`` taper after a ``Lowshelf`` lead. ``camilla_yaml``
+    raises on any other placement, and its ``linearization_slot`` is the rule."""
     for role in dict.fromkeys(str(entry["role"]) for entry in filters):
         indexed = [
             (position, entry)
@@ -373,11 +339,8 @@ def _outside_band(band: tuple[float, float] | None, freq: float) -> bool:
 def _cuts_outside_passband(
     filters: Sequence[Mapping[str, Any]], passbands: DriverPassbands
 ) -> int:
-    """How many cuts sit outside their role's declared band, or where none is declared.
-
-    **It refuses nothing** (ADR-0367): a cut only removes level, so the band
-    bounds a boost alone.
-    """
+    """How many cuts sit outside their role's declared band, or where none is
+    declared. It refuses nothing (ADR-0367): a cut only removes level."""
     return sum(
         1
         for entry in filters
@@ -445,21 +408,17 @@ def check_driver_bounds(
     return ("boost" if any(float(e["gain"]) > 0.0 for e in filters) else "cut"), advisories
 
 
-#: How densely one role's band is sampled before the filter centres go in.
-#: 2048 points over a 3.6-octave band is ~0.0018 octaves, two orders inside a
-#: Q-8 filter's own half-power width; it is the BACKGROUND sampling, and
-#: :func:`_composed_grid` is what makes a narrow filter's peak visible.
+#: Background samples over one role's band: ~0.0018 octaves apart over a
+#: 3.6-octave band, two orders inside a Q-8 filter's half-power width. The
+#: filter centres that :func:`_composed_grid` adds make a narrower peak visible.
 _COMPOSED_GRID_POINTS = 2048
 
 
 def _composed_grid(
     role_filters: Sequence[Mapping[str, Any]], lo: float, hi: float
 ) -> np.ndarray:
-    """Full-spectrum grid for comparing a replacement with its incumbent.
-
-    Mixed-sign cascades can peak outside their declared band. The dense
-    per-band sweep also resolves narrow differences between two cascades.
-    """
+    """Full-spectrum grid for comparing a replacement with its incumbent: a
+    mixed-sign cascade can peak outside its declared band."""
     return _evaluation_grid(
         role_filters,
         np.concatenate([
@@ -528,7 +487,7 @@ def _check_gain_below_floor(filters: Sequence[Mapping[str, Any]], floors: Mappin
 def _check_composed(
     filters: tuple[dict[str, Any], ...], passbands: DriverPassbands,
 ) -> tuple[float, str | None]:
-    """Disclose the largest composed boost across the replacement cascades."""
+    """The largest composed boost across the replacement cascades, dB, and its role."""
     worst_boost = 0.0
     worst_role: str | None = None
     for role in sorted(passbands):
@@ -552,24 +511,18 @@ def _check_displaced(
     incumbent: Mapping[str, Sequence[Mapping[str, Any]]] | None,
     passbands: DriverPassbands,
 ) -> tuple[int | None, float | None, str | None]:
-    """What this document DELETES, and what deleting it changes. Never refuses.
+    """What this document DELETES, and what deleting it changes.
 
     Returns ``(incumbent filters the named roles replace, the worst amount the
     prescribed cascade sits ABOVE the incumbent one in dB, the role that
     carried it)``, or ``(None, None, None)`` when the evidence carries no
-    incumbent. ``filters`` is a TOTAL for every role it names, so an incumbent
-    filter a naming document does not repeat is deleted, a change
-    :func:`_check_composed` cannot see.
+    incumbent.
 
     It DISCLOSES and never refuses: dropping an incumbent cut adds nothing to
     the cascade the emitter charges, and a driver's protective corners are not
-    in this map at all (they are ``required_protection_filters``, enforced by
-    ``graph_safety`` and ``excitation_safety_plan``).
-
-    Measured against the INCUMBENT, which at authoring time is what the speaker
-    is playing. A PER-BRANCH number: removing an incumbent BOOST also releases
-    the pre-split attenuation it was charged, a whole-speaker step this does
-    not report.
+    in this map (they are ``required_protection_filters``). A PER-BRANCH number:
+    removing an incumbent BOOST also releases the pre-split attenuation it was
+    charged, a whole-speaker step this does not report.
     """
     if incumbent is None:
         return None, None, None
@@ -587,23 +540,20 @@ def _check_displaced(
             if entry["role"] == role
         ]
         lo, hi = passbands.get(role, (EVALUABLE_HZ_MIN, EVALUABLE_HZ_MAX))
-        # One grid over BOTH cascades, so neither extremum falls between the
-        # other's sample points.
+        # One grid over BOTH cascades: neither extremum falls between samples.
         grid = _composed_grid(role_filters + previous, lo, hi)
         delta = 20.0 * np.log10(
             np.maximum(np.abs(np.asarray(chain_response(role_filters, grid))), 1e-12)
             / np.maximum(np.abs(np.asarray(chain_response(previous, grid))), 1e-12)
         )
         peak = max(0.0, float(np.max(delta)))
-        # `> 0.0` and first-role-wins, both read off `_check_composed`.
         if peak > 0.0 and (worst_role is None or peak > worst_boost):
             worst_boost, worst_role = peak, role
     return displaced, worst_boost, worst_role
 
 
 def _declared_tilt(raw: Mapping[str, Any]) -> float | None:
-    """Refused rather than dropped, for :func:`_parse_pinned_trim`'s reason: a
-    value outside the bound was never written by this door."""
+    """The declared tilt; out of bounds is refused, not dropped."""
     value = raw.get(DECLARED_TILT_FIELD)
     if value is None:
         return None
@@ -638,8 +588,7 @@ def _parse_pinned_trim(
             refuse(TRIM_PIN_MALFORMED, "pinned_trim_db keys must name a driver role")
         role = key.strip()
         if role in out:
-            # Two keys differing only in whitespace strip to one role; a silent
-            # last-wins would ship whichever the dict iterated last.
+            # Two keys that differ only in whitespace strip to one role.
             refuse(
                 TRIM_PIN_MALFORMED,
                 f"pinned_trim_db names role {role!r} more than once",
@@ -688,10 +637,8 @@ def read_driver_prescription(
     """Validate total role replacements for a speaker with ``speaker_roles``.
 
     Unnamed roles keep their incumbent filters; an empty filter list clears all
-    roles. Composition judges the program headroom the result spends.
-    ``protection_floors_hz`` names the roles with a declared protective
-    high-pass (:func:`driver_protection_floors_from_safety_profile`); empty
-    means none declares one.
+    roles. ``protection_floors_hz`` is
+    :func:`driver_protection_floors_from_safety_profile`'s answer.
     """
     check_header(raw, _HEADER)
     filters = _parse_filters(raw.get("filters"))
@@ -702,8 +649,7 @@ def read_driver_prescription(
     passbands = dict(passbands_hz or {})
     prescription_class, advisories = check_driver_bounds(filters, passbands, speaker_roles)
     check_protection_floor(filters, protection_floors_hz, passbands)
-    # A pin beside filters names one of their roles (_parse_pinned_trim), and
-    # check_driver_bounds has judged those.
+    # check_driver_bounds has judged the roles of a pin that has filters beside it.
     for role, _ in pinned_trim_db:
         if not filters and role not in passbands and role not in speaker_roles:
             refuse(ROLE_UNKNOWN, "unknown speaker role", role=role,
@@ -742,9 +688,8 @@ def driver_prescription_to_candidate_fields(prescription: DriverPrescription) ->
     """The candidate fields a validated prescription contributes: each named role's filters, or no role's
     when the filter list is empty.
 
-    The value must enter at CANDIDATE-BUILD time:
-    ``MeasuredCrossoverCandidate.fingerprint`` is ``field(init=False)``, so a
-    value stamped on afterwards is refused as ``candidate_tampered``.
+    The value must enter when the candidate is BUILT: one stamped on afterwards
+    is refused as ``candidate_tampered``.
     """
     return {LINEARIZATION_CANDIDATE_FIELD: {
         role: {"filters": [dict(f) for f in prescription.filters_for(role)]} for role in prescription.roles
@@ -752,12 +697,9 @@ def driver_prescription_to_candidate_fields(prescription: DriverPrescription) ->
 
 
 def driver_prescription_response_format() -> dict[str, Any]:
-    """What the driver contract states and this gate owns.
-
-    A PURE CONSTANT: nothing banked, measured or household-authored reaches
-    it, which makes prompt injection through the packet structurally
-    impossible.
-    """
+    """What the driver contract states and this gate owns. A CONSTANT: nothing
+    banked, measured or household-authored reaches it, so the packet cannot
+    inject a prompt through it."""
     return {
         "pinned_trim_db": (
             "{<role>: <dB, between "
