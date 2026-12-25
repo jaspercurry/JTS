@@ -730,8 +730,9 @@ impl Drop for RingReader {
     }
 }
 
-/// # Safety `src` must point to at least `min(bytes, out.len())` valid bytes, and that
-/// region must not overlap `out`.
+/// # Safety
+/// `src` must point to at least `min(bytes, out.len())` valid bytes, and that region
+/// must not overlap `out`.
 unsafe fn copy_slot_bytes(src: *const u8, out: &mut [u8], bytes: usize) {
     let n = bytes.min(out.len());
     std::ptr::copy_nonoverlapping(src, out.as_mut_ptr(), n);
