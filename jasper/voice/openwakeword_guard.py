@@ -23,7 +23,7 @@ JTS does not use; custom wake-word ``.onnx`` models load through
 module top: the guard must be in place in whichever process reaches
 openWakeWord first (jasper-voice, jasper-doctor and the offline wake-training
 tools each have their own entry point).
-``tests/test_lazy_imports.py`` fails on any unguarded import site.
+``tests/test_lazy_imports.py`` probes each import site under ``jasper/``.
 """
 from __future__ import annotations
 
