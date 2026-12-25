@@ -132,8 +132,7 @@ def value_for_env(
 ) -> str:
     """Resolve wizard state using the same precedence as its daemon.
 
-    Only for keys an operator may also set in jasper.env: os.environ holds
-    the unit's start-time copy of the wizard files too, so a key the wizard
+    Only for keys an operator may also set in jasper.env: a key the wizard
     alone owns must be read from ``state`` only.
     """
     value = state.get(env_var, "").strip()

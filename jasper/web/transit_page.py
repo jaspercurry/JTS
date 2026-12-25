@@ -54,7 +54,7 @@ def _bus_key_source(state: dict[str, str]) -> str:
 
     'state' = persisted in /var/lib/jasper/transit.env (the wizard's
               owned file).
-    'env'   = visible in os.environ from a unit EnvironmentFile.
+    'env'   = set by the operator in jasper.env.
     'none'  = not set anywhere.
 
     Drives the locked / soft-unlocked / unlocked card states."""

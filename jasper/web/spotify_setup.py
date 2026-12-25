@@ -78,6 +78,7 @@ from ._common import (
     send_html_response,
     send_json_response,
     send_see_other,
+    value_for_env,
 )
 from .oauth_pending import PendingFlows, new_nonce
 from .chrome import canonical_banner, canonical_header, canonical_page, return_to_href
@@ -102,6 +103,17 @@ OAUTH_MODES = ("bounce", "manual")
 DEFAULT_MANUAL_REDIRECT_URI = "http://127.0.0.1:8888/callback"
 
 
+def _creds(cfg: dict[str, Any]) -> tuple[str, str]:
+    """Client ID + OAuth mode, read fresh from the file per request. jasper.env
+    is the fallback, as it is for the daemons."""
+    creds = read_env_file(cfg["creds_path"])
+    mode = value_for_env(creds, "SPOTIFY_OAUTH_MODE", "bounce")
+    if mode not in OAUTH_MODES:
+        logger.warning("unknown SPOTIFY_OAUTH_MODE=%r; defaulting to bounce", mode)
+        mode = "bounce"
+    return value_for_env(creds, "SPOTIFY_CLIENT_ID"), mode
+
+
 def _redirect_uri_for_mode(mode: str, cfg: dict[str, Any]) -> str:
     """The redirect URI for `mode`, as resolved into cfg at startup."""
     if mode == "manual":
@@ -115,21 +127,11 @@ def _redirect_uri_for_mode(mode: str, cfg: dict[str, Any]) -> str:
 _PENDING_FLOWS = PendingFlows[tuple[str, str, str]]()
 
 
-def _read_creds_file(path: str = SPOTIFY_CREDENTIALS_ENV_PATH) -> dict[str, str]:
-    return read_env_file(path)
-
-
-def _write_creds_file(
-    client_id: str, mode: str, path: str = SPOTIFY_CREDENTIALS_ENV_PATH
-) -> None:
+def _write_creds_file(client_id: str, mode: str, *, path: str) -> None:
     write_env_file(path, {
         "SPOTIFY_CLIENT_ID": client_id,
         "SPOTIFY_OAUTH_MODE": mode,
     }, mode=SECRET_ENV_MODE, owner="JTS /spotify wizard")
-
-
-def _delete_creds_file(path: str = SPOTIFY_CREDENTIALS_ENV_PATH) -> None:
-    delete_env_file(path)
 
 
 def _restart_spotify_consumers() -> RestartOutcome:
@@ -751,7 +753,8 @@ def _probe_all_health(cfg: dict[str, Any]) -> BuildResult:
     a `BuildResult` whose `statuses` list has one entry per registered
     account. The wizard reads this to render an "ok / revoked /
     not-yet-OAuthed" badge per card."""
-    if not cfg.get("client_id"):
+    client_id, mode = _creds(cfg)
+    if not client_id:
         return BuildResult(clients={}, statuses=[])
     now = time.monotonic()
     cached = _health_cache.get("result")
@@ -761,8 +764,8 @@ def _probe_all_health(cfg: dict[str, Any]) -> BuildResult:
         registry = Registry.load(cfg["registry_path"])
         result = build_clients(
             registry,
-            client_id=cfg["client_id"],
-            redirect_uri=_redirect_uri_for_mode(cfg["mode"], cfg),
+            client_id=client_id,
+            redirect_uri=_redirect_uri_for_mode(mode, cfg),
         )
     except Exception as e:  # noqa: BLE001
         logger.warning("health probe build_clients failed: %s", e)
@@ -783,7 +786,7 @@ def _spotify_client_for_account(cfg: dict[str, Any], account_name: str):
     """Build a one-shot spotipy client for an account, using its OAuth
     cache. Returns None if creds are unset, the account is unknown, or
     the cached token is missing/unusable."""
-    if not cfg.get("client_id"):
+    if not _creds(cfg)[0]:
         return None
     registry = Registry.load(cfg["registry_path"])
     account = registry.get(account_name)
@@ -821,11 +824,11 @@ def _pkce_flow(cfg: dict[str, Any], cache_path: str, *, state: str | None = None
     """The wizard's PKCE flow over one account's token cache, whose
     directory is created first."""
     from spotipy.oauth2 import SpotifyPKCE
-    redirect_uri = _redirect_uri_for_mode(cfg["mode"], cfg)
+    client_id, mode = _creds(cfg)
     os.makedirs(os.path.dirname(cache_path), exist_ok=True)
     return SpotifyPKCE(
-        client_id=cfg["client_id"],
-        redirect_uri=redirect_uri,
+        client_id=client_id,
+        redirect_uri=_redirect_uri_for_mode(mode, cfg),
         scope=SPOTIFY_SCOPE,
         # group-readable cache (0640) in the jasper-intsecrets compartment;
         # see accounts.build_cache_handler.
@@ -839,22 +842,23 @@ def _get_index(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
     ctx = begin_request(handler)
     csrf_token, status_msg = ctx["csrf_token"], ctx["flash"]
     back_href = return_to_href(handler.path)
-    if not cfg["client_id"]:
+    client_id, mode = _creds(cfg)
+    if not client_id:
         send_html_response(handler, _setup_wizard_html(
             csrf_token, status_msg=status_msg, back_href=back_href,
         ))
         return
     registry = Registry.load(cfg["registry_path"])
-    redirect_uri = _redirect_uri_for_mode(cfg["mode"], cfg)
+    redirect_uri = _redirect_uri_for_mode(mode, cfg)
     if not registry.accounts:
         send_html_response(handler, _redirect_uri_page_html(
-            redirect_uri, cfg["client_id"], cfg["mode"], csrf_token,
+            redirect_uri, client_id, mode, csrf_token,
             status_msg=status_msg, back_href=back_href,
         ))
         return
     health = _probe_all_health(cfg)
     send_html_response(handler, _management_html(
-        registry, redirect_uri, cfg["client_id"], cfg["mode"],
+        registry, redirect_uri, client_id, mode,
         csrf_token, status_msg=status_msg,
         health_result=health, back_href=back_href,
     ))
@@ -879,13 +883,11 @@ def _handle_setup_credentials(
         )
         return
     try:
-        _write_creds_file(client_id, mode)
+        _write_creds_file(client_id, mode, path=cfg["creds_path"])
     except OSError as e:
         logger.exception("could not write credentials file")
         flash_error(handler, "Could not save credentials", e)
         return
-    cfg["client_id"] = client_id
-    cfg["mode"] = mode
     # client_id change invalidates every cached token-health
     # verdict (verdicts are computed against the old client_id).
     _invalidate_health_cache()
@@ -903,12 +905,10 @@ def _handle_reset_credentials(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, _form: dict[str, str],
 ) -> None:
     try:
-        _delete_creds_file()
+        delete_env_file(cfg["creds_path"])
     except OSError as e:
         flash_error(handler, "Could not clear credentials", e)
         return
-    cfg["client_id"] = ""
-    cfg["mode"] = "bounce"
     _invalidate_health_cache()
     outcome = _restart_spotify_consumers()
     log_event(logger, "spotify.reset", client=handler.address_string())
@@ -918,7 +918,8 @@ def _handle_reset_credentials(
 def _handle_start(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, form: dict[str, str],
 ) -> None:
-    if not cfg["client_id"]:
+    client_id, mode = _creds(cfg)
+    if not client_id:
         flash_error(handler, "Set up Spotify credentials first.")
         return
     name = form.get("name", "").strip()
@@ -936,7 +937,7 @@ def _handle_start(
     authorize_url = auth.get_authorize_url()
     _PENDING_FLOWS.add(nonce, (name, auth.code_verifier, auth.code_challenge))
 
-    if cfg["mode"] == "manual":
+    if mode == "manual":
         # Don't bounce the browser to Spotify yet — the user
         # needs the pre-warn first or they'll see "cannot
         # connect" at the end and assume something broke.
@@ -996,7 +997,7 @@ def _handle_paste_callback(
 def _exchange_and_finish(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, code: str, state: str,
 ) -> None:
-    if not cfg["client_id"]:
+    if not _creds(cfg)[0]:
         flash_error(handler, "Credentials were cleared mid-flow. Start over.")
         return
     entry = _PENDING_FLOWS.consume(state)
@@ -1160,8 +1161,6 @@ def _handle_playlist_remove(
 
 def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
     """Returns a request handler class closed over the config dict."""
-    # The tables live in this closure because they bind each route body to
-    # `cfg`, which the credential routes also rewrite in place.
     _GET_ROUTES = {
         "/": functools.partial(_get_index, cfg),
         "/playlist-preview": functools.partial(_get_playlist_preview, cfg),
@@ -1186,38 +1185,11 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
-def _build_cfg(
-    *,
-    registry_path: str,
-    bounce_redirect_uri: str,
-    manual_redirect_uri: str,
-) -> dict[str, Any]:
-    creds_from_file = _read_creds_file()
-    client_id = (
-        os.environ.get("SPOTIFY_CLIENT_ID", "")
-        or creds_from_file.get("SPOTIFY_CLIENT_ID", "")
-    )
-    mode = (
-        os.environ.get("SPOTIFY_OAUTH_MODE", "")
-        or creds_from_file.get("SPOTIFY_OAUTH_MODE", "")
-        or "bounce"
-    )
-    if mode not in OAUTH_MODES:
-        logger.warning("unknown SPOTIFY_OAUTH_MODE=%r; defaulting to bounce", mode)
-        mode = "bounce"
-    return {
-        "client_id": client_id,
-        "mode": mode,
-        "bounce_redirect_uri": bounce_redirect_uri,
-        "manual_redirect_uri": manual_redirect_uri,
-        "registry_path": registry_path,
-    }
-
-
 def make_server(
     target,
     *,
     registry_path: str,
+    creds_path: str = SPOTIFY_CREDENTIALS_ENV_PATH,
     bounce_redirect_uri: str | None = None,
     manual_redirect_uri: str = DEFAULT_MANUAL_REDIRECT_URI,
 ) -> ThreadingHTTPServer:
@@ -1225,11 +1197,10 @@ def make_server(
     socket.socket (systemd handoff), an (host, port) tuple, or an
     int port (legacy 127.0.0.1 bind). Mirrors voice_setup.make_server
     so jasper.web.__main__ can drive both uniformly."""
-    cfg = _build_cfg(
-        registry_path=registry_path,
-        bounce_redirect_uri=(
-            bounce_redirect_uri or resolved_spotify_redirect_uri()
-        ),
-        manual_redirect_uri=manual_redirect_uri,
-    )
+    cfg = {
+        "creds_path": creds_path,
+        "registry_path": registry_path,
+        "bounce_redirect_uri": bounce_redirect_uri or resolved_spotify_redirect_uri(),
+        "manual_redirect_uri": manual_redirect_uri,
+    }
     return systemd.make_http_server(target, _make_handler(cfg))
