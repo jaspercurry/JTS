@@ -182,6 +182,8 @@ function detailsCard() {
   const card = section('2. Driver details', view.stage === 'details' || (detailsIssues() && view.issues.length > 0),
     detailsIssues() && issueLines(),
     view.draft.targets.map(driverCard),
+    field('Distance between woofer and tweeter centres (mm)', manual.driver_spacing_mm,
+      value => edit(manual, 'driver_spacing_mm', value), { type: 'number' }),
     cardioid && cabinetCard(),
     field('Build notes (optional)', inputs.notes, value => { inputs.notes = value; }),
     button('Save details', () => run(async () => {

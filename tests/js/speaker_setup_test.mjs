@@ -123,6 +123,20 @@ for (const [name, stage, applied, declared, shows, hides] of [
   hides.forEach(words => assert.doesNotMatch(page, words));
 });
 
+test('the driver spacing has one number field, and a blank clears it', async () => {
+  const saved = manual_settings => { const next = state('details'); next.draft.manual_settings = manual_settings; return next; };
+  const ui = setup(state('details'), async (path, body) => ({setup: saved(body.manual_settings)}));
+  await flush();
+  for (const [typed, stored] of [['150', 150], ['', undefined]]) {
+    const card = nodes(ui.root).find(n => n.id === 'driver-safety-issues');
+    const [input] = nodes(nodes(card).find(n => n.tag === 'label' && text(n).startsWith('Distance between')))
+      .filter(n => n.tag === 'input');
+    input.on.input({target: {value: typed}});
+    await ui.button('Save details').click();
+    assert.equal(ui.requests.at(-1).body.manual_settings.driver_spacing_mm, stored);
+  }
+});
+
 test('a cardioid speaker types its cabinet once, with its drivers, and each form posts every declared field', async () => {
   const initial = state('tune');
   initial.geometry.cabinet_fields = ['cabinet_depth_m'];
