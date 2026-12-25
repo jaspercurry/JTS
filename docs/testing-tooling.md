@@ -283,20 +283,26 @@ A replay over a gitignored bank cannot guard anything in CI. When an incident's
 defect is worth holding still, the shape that can is a **committed, minimized
 fixture plus a characterization test** —
 [`tests/fixtures/crossover_v2_incident_20260810/`](../tests/fixtures/crossover_v2_incident_20260810/)
-with `tests/test_crossover_v2_incident_replay.py`, and the alignment pair at
-`..._alignment_incident_20260816/`. Copy the shape:
+with `tests/test_crossover_v2_incident_replay.py`, derived by
+[`scripts/derive-crossover-incident-fixture.py`](../scripts/derive-crossover-incident-fixture.py),
+and the alignment pair at `..._alignment_incident_20260816/`. Copy the shape:
 
-* **Name each source in `_provenance`** — its path and sha256 — because no
-  script rebuilds a fixture. **Put a placeholder where the source has a serial
-  number**: the repo is public. Where evidence must be substituted, earn it with
-  an assertion about SCALE and **name the frame a banked number was computed in
-  beside it**.
+* **Derive, never hand-copy — and name the one field you cannot.** The deriver's
+  `--check` re-derives and diffs; it exits `2` when the bank is absent, because
+  "I could not check" must not read as "the check passed", and it is an operator
+  tool, never a CI gate. One field is exempt and hand-banked, spliced through
+  verbatim so a re-run cannot delete a value nothing can rebuild.
 * **Inject only what cannot be committed and name every stub** in the test's
   docstring; **label a characterization test as one**, since it pins behaviour
   that is WRONG and a green run means the incident still reproduces; **pin that
   inputs are USED, not merely accepted** (a predecessor guard spied a kwarg
   being *passed* and never *used*); and **mutation-verify every site you claim,
   naming the ones you cannot**.
+* **When there is no bank, there is no re-derivation script** — the alignment
+  fixture's sources are a live speaker's runtime state read over ssh, so each
+  source's path and sha256 ride in `_provenance` instead. Where evidence must be
+  substituted, earn it with an assertion about SCALE and **name the frame a
+  banked number was computed in beside it**.
 
 ---
 
