@@ -104,9 +104,8 @@ impl ChannelPick {
     }
 }
 
-/// Counters + gauges for the STATUS `dac_content` block. Plain data —
-/// `OutputdState::mark_dac_content` copies it into atomics.
-#[derive(Debug, Clone, Copy)]
+/// Counters + gauges for the STATUS `dac_content` block.
+#[derive(Debug, Clone, Copy, Default)]
 pub struct DacContentMetrics {
     /// True when the lane filled the LAST period with real audio.
     ///

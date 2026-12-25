@@ -68,12 +68,11 @@ impl OutputdState {
             "eagain_count": self.content_eagain_count,
         });
         if self.shm_ring_path.is_some() {
-            let slots = self.shm_ring_slots.load(Ordering::Relaxed);
-            let slot_frames = self.shm_ring_slot_frames.load(Ordering::Relaxed);
+            let ring = self.shm_ring.read();
             content["ring"] = json!({
-                "slots": slots,
-                "slot_frames": slot_frames,
-                "capacity_frames": slots.saturating_mul(slot_frames),
+                "slots": ring.n_slots,
+                "slot_frames": ring.slot_frames,
+                "capacity_frames": u64::from(ring.n_slots) * u64::from(ring.slot_frames),
             });
         }
         content
@@ -83,6 +82,7 @@ impl OutputdState {
         let Some(path) = &self.shm_ring_path else {
             return json!({ "enabled": false });
         };
+        let ring = self.shm_ring.read();
         // One cell, so format and channels always come from the same source.
         let (format, channels) = self.shm_ring_wire.get().copied().unwrap_or((
             self.declared_content_format.as_str(),
@@ -91,22 +91,21 @@ impl OutputdState {
         json!({
             "enabled": true,
             "path": path,
-            "attached": self.shm_ring_attached,
-            "slots": self.shm_ring_slots,
-            "slot_frames": self.shm_ring_slot_frames,
+            "attached": ring.attached,
+            "slots": ring.n_slots,
+            "slot_frames": ring.slot_frames,
             "format": format,
             "channels": channels,
-            "occupancy": self.shm_ring_occupancy,
-            "frames_read": self.shm_ring_frames_read,
-            "startup_empty_reads": self.shm_ring_startup_empty_reads,
-            "empty_reads": self.shm_ring_empty_reads,
-            "epoch_resets": self.shm_ring_epoch_resets,
-            "reader_resyncs": self.shm_ring_reader_resyncs,
-            "writer_alive": self.shm_ring_writer_alive,
-            "writer_pid": self.shm_ring_writer_pid,
+            "occupancy": ring.occupancy,
+            "frames_read": ring.frames_read,
+            "startup_empty_reads": ring.startup_empty_reads,
+            "empty_reads": ring.empty_reads,
+            "epoch_resets": ring.epoch_resets,
+            "reader_resyncs": ring.reader_resyncs,
+            "writer_alive": ring.writer_alive,
+            "writer_pid": ring.writer_pid,
             // `u64::MAX`, "never heartbeated", is past JavaScript's safe integers.
-            "writer_heartbeat_age_ms":
-                unpack_optional_u64(self.shm_ring_writer_heartbeat_age_ms.load(Ordering::Relaxed)),
+            "writer_heartbeat_age_ms": unpack_optional_u64(ring.writer_heartbeat_age_ms),
         })
     }
 
@@ -114,14 +113,15 @@ impl OutputdState {
         let Some(ring) = &self.dac_content_lane else {
             return json!({ "enabled": false });
         };
+        let metrics = self.dac_content.read();
         json!({
             "enabled": true,
             "transport": "ring",
             "ring": ring,
             "channel": self.dac_content_channel,
             "trim_db": round_to(self.dac_content_trim_db().into(), 1),
-            "serving_fifo": self.dac_content_serving_fifo,
-            "fifo_periods": self.dac_content_fifo_periods,
+            "serving_fifo": metrics.serving_fifo,
+            "fifo_periods": metrics.fifo_periods,
         })
     }
 

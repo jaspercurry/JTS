@@ -15,7 +15,7 @@ mod snapshot;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -31,7 +31,6 @@ use jasper_daemon::uds::{CommandLimits, UdsCommandServer};
 use jasper_daemon::Heartbeat;
 use jasper_ring::RingMetrics;
 use serde_json::json;
-use std::sync::OnceLock;
 
 /// What one control exchange may cost outputd's single server thread. The
 /// longest production command is a short trim update, so 256 bytes leaves
@@ -138,6 +137,24 @@ impl ChipRefWriteRing {
     }
 }
 
+/// A gauge block the audio thread publishes once per period. It only ever
+/// `try_lock`s: a publish that meets a STATUS read is dropped, and the next
+/// period carries the same cumulative counters.
+#[derive(Default)]
+struct GaugeCell<T>(Mutex<T>);
+
+impl<T: Copy> GaugeCell<T> {
+    fn publish(&self, update: impl FnOnce(&mut T)) {
+        if let Ok(mut held) = self.0.try_lock() {
+            update(&mut held);
+        }
+    }
+
+    fn read(&self) -> T {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 pub struct OutputdState {
     started_at: Instant,
     backend: String,
@@ -200,10 +217,9 @@ pub struct OutputdState {
     content_bridge_mode: String,
     // SHM ping-pong ring reader health. `shm_ring_path` is Some iff the
     // content source is the shm ring; the block is enabled:false with no
-    // further fields otherwise. Counters mirror jasper_ring::RingMetrics.
+    // further fields otherwise.
     shm_ring_path: Option<String>,
-    shm_ring_slots: AtomicU64,
-    shm_ring_slot_frames: AtomicU64,
+    shm_ring: GaugeCell<RingMetrics>,
     /// The attached ring's WIRE — the two axes ring v2 made per-box, published
     /// so an operator reads what the ring lane is running instead of inferring
     /// it from the env. Both come from the reader
@@ -229,23 +245,12 @@ pub struct OutputdState {
     /// not theoretical: the control socket is served before `run_alsa` builds
     /// the reader, and the fake backend never builds one at all.
     shm_ring_wire: OnceLock<(&'static str, u64)>,
-    shm_ring_attached: AtomicBool,
-    shm_ring_occupancy: AtomicU64,
-    shm_ring_frames_read: AtomicU64,
-    shm_ring_startup_empty_reads: AtomicU64,
-    shm_ring_empty_reads: AtomicU64,
-    shm_ring_epoch_resets: AtomicU64,
-    shm_ring_reader_resyncs: AtomicU64,
-    shm_ring_writer_pid: AtomicU64,
-    shm_ring_writer_heartbeat_age_ms: AtomicU64,
-    shm_ring_writer_alive: AtomicBool,
     /// The armed round-trip lane's ring path. `None` = solo.
     dac_content_lane: Option<String>,
     dac_content_channel: String,
     dac_content_trim_db_tenths: AtomicI32,
     dac_content_trim_gain_bits: AtomicU32,
-    dac_content_serving_fifo: AtomicBool,
-    dac_content_fifo_periods: AtomicU64,
+    dac_content: GaugeCell<DacContentMetrics>,
     chip_ref_sample_rate: AtomicU64,
     chip_ref_period_frames: AtomicU64,
     chip_ref_buffer_frames: AtomicU64,
@@ -380,39 +385,19 @@ impl OutputdState {
             dac_buffer_frames: AtomicU64::new(config.dac_buffer_frames as u64),
             content_bridge_mode: config.content_bridge_mode.as_str().to_string(),
             shm_ring_path: config.shm_ring.clone(),
-            shm_ring_slots: AtomicU64::new(
-                config
-                    .shm_ring
-                    .as_ref()
-                    .map(|_| u64::from(jasper_ring::RING_SLOTS))
-                    .unwrap_or(0),
-            ),
-            shm_ring_slot_frames: AtomicU64::new(
-                config
-                    .shm_ring
-                    .as_ref()
-                    .map(|_| config.period_frames as u64)
-                    .unwrap_or(0),
-            ),
+            shm_ring: GaugeCell(Mutex::new(RingMetrics {
+                n_slots: jasper_ring::RING_SLOTS,
+                slot_frames: config.period_frames,
+                ..Default::default()
+            })),
             shm_ring_wire: OnceLock::new(),
-            shm_ring_attached: AtomicBool::new(false),
-            shm_ring_occupancy: AtomicU64::new(0),
-            shm_ring_frames_read: AtomicU64::new(0),
-            shm_ring_startup_empty_reads: AtomicU64::new(0),
-            shm_ring_empty_reads: AtomicU64::new(0),
-            shm_ring_epoch_resets: AtomicU64::new(0),
-            shm_ring_reader_resyncs: AtomicU64::new(0),
-            shm_ring_writer_pid: AtomicU64::new(0),
-            shm_ring_writer_heartbeat_age_ms: AtomicU64::new(0),
-            shm_ring_writer_alive: AtomicBool::new(false),
             dac_content_lane: config.dac_content_ring.clone(),
             dac_content_channel: config.dac_content_channel.as_str().to_string(),
             dac_content_trim_db_tenths: AtomicI32::new(trim_db_tenths(config.dac_content_trim_db)),
             dac_content_trim_gain_bits: AtomicU32::new(trim_gain_bits(trim_db_tenths(
                 config.dac_content_trim_db,
             ))),
-            dac_content_serving_fifo: AtomicBool::new(false),
-            dac_content_fifo_periods: AtomicU64::new(0),
+            dac_content: GaugeCell::default(),
             chip_ref_sample_rate: AtomicU64::new(config.chip_ref_sample_rate as u64),
             chip_ref_period_frames: AtomicU64::new(config.chip_ref_period_frames as u64),
             chip_ref_buffer_frames: AtomicU64::new(config.chip_ref_buffer_frames as u64),
@@ -744,44 +729,20 @@ impl OutputdState {
     }
 
     pub fn mark_dac_content(&self, metrics: DacContentMetrics) {
-        self.dac_content_serving_fifo
-            .store(metrics.serving_fifo, Ordering::Relaxed);
-        self.dac_content_fifo_periods
-            .store(metrics.fifo_periods, Ordering::Relaxed);
+        self.dac_content.publish(|held| *held = metrics);
     }
 
-    /// Publish the SHM ring reader's
-    /// per-period metrics for `/state.shm_ring`. No-op cost when the ring is
-    /// unconfigured (the caller only calls this in the ShmRing arm).
+    /// Publish the SHM ring reader's per-period metrics for `/state.shm_ring`.
+    /// A zero geometry never replaces the configured one.
     pub fn mark_shm_ring(&self, metrics: RingMetrics) {
-        self.shm_ring_attached
-            .store(metrics.attached, Ordering::Relaxed);
-        self.shm_ring_occupancy
-            .store(metrics.occupancy, Ordering::Relaxed);
-        self.shm_ring_frames_read
-            .store(metrics.frames_read, Ordering::Relaxed);
-        self.shm_ring_startup_empty_reads
-            .store(metrics.startup_empty_reads, Ordering::Relaxed);
-        self.shm_ring_empty_reads
-            .store(metrics.empty_reads, Ordering::Relaxed);
-        self.shm_ring_epoch_resets
-            .store(metrics.epoch_resets, Ordering::Relaxed);
-        self.shm_ring_reader_resyncs
-            .store(metrics.reader_resyncs, Ordering::Relaxed);
-        self.shm_ring_writer_pid
-            .store(metrics.writer_pid, Ordering::Relaxed);
-        self.shm_ring_writer_heartbeat_age_ms
-            .store(metrics.writer_heartbeat_age_ms, Ordering::Relaxed);
-        self.shm_ring_writer_alive
-            .store(metrics.writer_alive, Ordering::Relaxed);
-        if metrics.slot_frames != 0 {
-            self.shm_ring_slot_frames
-                .store(metrics.slot_frames as u64, Ordering::Relaxed);
-        }
-        if metrics.n_slots != 0 {
-            self.shm_ring_slots
-                .store(metrics.n_slots as u64, Ordering::Relaxed);
-        }
+        let or_held = |new: u32, held: u32| if new == 0 { held } else { new };
+        self.shm_ring.publish(|held| {
+            *held = RingMetrics {
+                n_slots: or_held(metrics.n_slots, held.n_slots),
+                slot_frames: or_held(metrics.slot_frames, held.slot_frames),
+                ..metrics
+            }
+        });
     }
 
     /// Publish the attached ring's wire — see the [`Self::shm_ring_wire`] field
@@ -1140,6 +1101,18 @@ pub(crate) mod tests {
             state.sro_last_fed_chip_ref_frames.load(Ordering::Relaxed),
             16_001
         );
+    }
+
+    #[test]
+    fn a_status_read_costs_the_audio_thread_a_dropped_publish_not_a_wait() {
+        let cell = GaugeCell(Mutex::new(1));
+        {
+            let _reader = cell.0.lock().unwrap();
+            cell.publish(|held| *held = 2);
+        }
+        assert_eq!(cell.read(), 1);
+        cell.publish(|held| *held = 3);
+        assert_eq!(cell.read(), 3);
     }
 
     #[test]
