@@ -48,7 +48,7 @@ _INSTALL_REF_RE = re.compile(r'\$\{REPO_DIR\}"?/(deploy/[^"\'\s)]+)')
 # The install-rows-table idiom: a bash array of `"<octal-mode> deploy/<src>
 # <dest>"` rows consumed by a loop that stages each source via
 # `install -m "${mode}" "${REPO_DIR}/${src}" "${dst}"` (e.g.
-# JASPER_CORE_AUDIO_GRAPH_INSTALL_ROWS in deploy/lib/install/systemd-units.sh).
+# _install_file_rows in deploy/lib/install/systemd-units.sh).
 # The `deploy/...` source is a bare middle token there — `${REPO_DIR}/` is only
 # prepended at the call site — so _INSTALL_REF_RE (which needs a literal
 # `${REPO_DIR}/deploy/...`) misses it, and a file installed ONLY through such a
@@ -72,7 +72,7 @@ def _install_refs(tmp_path: Path) -> set[str]:
         refs.update(_INSTALL_ROW_REF_RE.findall(text))
     refs = {ref for ref in refs if "$" not in ref}
     for profile in ("full", "streambox"):
-        for source, _ in staged_file_copies(tmp_path / profile, f"_stage_{profile}_unit_files"):
+        for source, _ in staged_file_copies(tmp_path / profile, f"_stage_unit_files {profile}"):
             path = Path(source)
             if path.is_relative_to(_REPO):
                 refs.add(path.relative_to(_REPO).as_posix())

@@ -24,34 +24,8 @@ FRAGMENT = ROOT / "deploy" / "lib" / "install" / "systemd-units.sh"
 BUILD_SANDBOX = ROOT / "deploy" / "lib" / "install" / "build-sandbox.sh"
 _REAL_INSTALL = shutil.which("install") or "/usr/bin/install"
 _REAL_SYNC = shutil.which("sync") or "/bin/sync"
+_REAL_CP = shutil.which("cp") or "/bin/cp"
 _REAL_MV = shutil.which("mv") or "/bin/mv"
-
-EXPECTED_DSTS = (
-    "jasper-camilla-topology-gate",
-    "jasper-camilla.service",
-    "jasper-recover@.service",
-    "jasper-recover.service",
-    "jasper-recover.timer",
-    "jasper-camilla-crossover.service",
-    "jasper-fanin.service",
-    "jasper-fanin-coupling-auto.service",
-    "jasper-source-intent-reconcile.service",
-    "jasper-outputd.service",
-    "jasper-control.service",
-    "jasper-doctor-json.service",
-    "jasper-xvf-firmware-update.service",
-    "jasper-aec-commission.service",
-    "jasper-audio-hardware-reconcile.service",
-    "jasper-audio-hardware-reconcile",
-    "jasper-output-hardware-hotplug",
-    "jasper-outputd-failure-reconcile",
-    "jasper-unpark",
-    "jasper-camilla-guard-common.sh",
-    "jasper-camilla-pipe-guard",
-    "jasper-recover",
-    "jasper-fanin-pitch-neutralize",
-)
-
 
 # Shim `rm`: confine every call to the temp root, so a destructive absolute
 # path anywhere in the fragment can never delete the real file on a host that
@@ -78,273 +52,6 @@ def _assert_no_rm_escaped(tmp_path: Path) -> None:
         return
     escaped = [ln for ln in log.read_text().splitlines() if ln.strip()]
     assert not escaped, f"rm escaped the temp root: {escaped}"
-
-
-def _harness(tmp_path: Path, *, fail_basename: str | None) -> str:
-    systemd_dir = tmp_path / "systemd"
-    install_log = tmp_path / "install.log"
-    reload_log = tmp_path / "reload.log"
-    fail_clause = ""
-    if fail_basename:
-        fail_clause = (
-            f'  case "$dst" in *{fail_basename}) echo "FAIL $dst" >> '
-            f'"{install_log}"; return 1 ;; esac\n'
-        )
-    local_sbin_dir = tmp_path / "usrlocalsbin"
-    rm_log = tmp_path / "rm.log"
-    return f"""
-set -euo pipefail
-REPO_DIR="{ROOT}"
-SYSTEMD_DIR="{systemd_dir}"
-LOCAL_SBIN_DIR="{local_sbin_dir}"
-# Shim `install`: record the final argument (destination) and the -d dir
-# creates; honor the injected mid-loop failure.
-install() {{
-  local dst="${{!#}}"
-  # -d directory creation: just succeed silently.
-  if [[ "$1" == "-d" ]]; then return 0; fi
-{fail_clause}  echo "$dst" >> "{install_log}"
-  return 0
-}}
-# Shim `systemctl`: record daemon-reload invocations.
-systemctl() {{
-  if [[ "${{1:-}}" == "daemon-reload" ]]; then echo "daemon-reload" >> "{reload_log}"; fi
-  return 0
-}}
-{_RM_ESCAPE_GUARD_SHIM.format(tmp_path=tmp_path, rm_log=rm_log)}
-source "{FRAGMENT}"
-install_file_atomic() {{ install "$@"; }}
-install_local_audio_graph_unit_files
-"""
-
-
-def _run(tmp_path: Path, *, fail_basename: str | None):
-    script = _harness(tmp_path, fail_basename=fail_basename)
-    result = subprocess.run(
-        ["bash", "-c", script],
-        capture_output=True,
-        text=True,
-        timeout=20,
-    )
-    _assert_no_rm_escaped(tmp_path)
-    return result
-
-
-def _attempted_dsts(tmp_path: Path) -> set[str]:
-    log = tmp_path / "install.log"
-    if not log.exists():
-        return set()
-    return {
-        Path(line.replace("FAIL ", "").strip()).name
-        for line in log.read_text().splitlines()
-        if line.strip()
-    }
-
-
-def test_all_units_installed_on_clean_run(tmp_path):
-    r = _run(tmp_path, fail_basename=None)
-    assert r.returncode == 0, r.stderr
-    attempted = _attempted_dsts(tmp_path)
-    assert attempted == set(EXPECTED_DSTS), (
-        "core audio-graph install rows drifted from EXPECTED_DSTS: "
-        f"missing={set(EXPECTED_DSTS) - attempted}, "
-        f"unexpected={attempted - set(EXPECTED_DSTS)}"
-    )
-    assert (tmp_path / "reload.log").exists()
-
-
-def test_common_library_failure_does_not_overwrite_guard_consumers(tmp_path):
-    r = _run(tmp_path, fail_basename="jasper-camilla-guard-common.sh")
-    assert r.returncode != 0
-    attempted = _attempted_dsts(tmp_path)
-    assert "jasper-camilla-guard-common.sh" in attempted
-    assert "jasper-camilla-pipe-guard" not in attempted
-
-
-def test_full_generation_rollback_restores_old_files_and_removes_new(tmp_path):
-    existing = tmp_path / "existing.service"
-    new = tmp_path / "new.service"
-    transaction = tmp_path / "transaction"
-    existing.write_text("old generation\n", encoding="utf-8")
-    script = f"""
-set -euo pipefail
-REPO_DIR="{ROOT}"
-SYSTEMD_DIR="{tmp_path / 'systemd'}"
-source "{FRAGMENT}"
-systemctl() {{ return 0; }}
-install_transaction_dir="{transaction}"
-mkdir -p "$install_transaction_dir"
-declare -a install_transaction_paths=()
-declare -a install_transaction_existed=()
-_snapshot_unit_install_destination "{existing}"
-printf 'mixed generation\n' > "{existing}"
-_snapshot_unit_install_destination "{new}"
-printf 'new generation\n' > "{new}"
-_rollback_unit_install_transaction
-"""
-    result = subprocess.run(
-        ["bash", "-c", script],
-        capture_output=True,
-        text=True,
-        timeout=20,
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert existing.read_text(encoding="utf-8") == "old generation\n"
-    assert not new.exists()
-    assert not transaction.exists()
-
-
-def test_full_generation_install_error_triggers_rollback(tmp_path):
-    existing = tmp_path / "existing.service"
-    staged = tmp_path / "staged.service"
-    new = tmp_path / "new.service"
-    transaction = tmp_path / "transaction"
-    existing.write_text("old generation\n", encoding="utf-8")
-    staged.write_text("new generation\n", encoding="utf-8")
-    script = f"""
-set -euo pipefail
-REPO_DIR="{ROOT}"
-SYSTEMD_DIR="{tmp_path / 'systemd'}"
-source "{FRAGMENT}"
-systemctl() {{ return 0; }}
-install_transaction_dir="{transaction}"
-mkdir -p "$install_transaction_dir"
-declare -a install_transaction_paths=()
-declare -a install_transaction_existed=()
-set -E
-trap '_rollback_unit_install_transaction' ERR
-install() {{ _transactional_unit_install "$@"; }}
-install -m 0644 "{staged}" "{existing}"
-install -m 0644 "{tmp_path / 'missing.service'}" "{new}"
-"""
-    result = subprocess.run(
-        ["bash", "-c", script],
-        capture_output=True,
-        text=True,
-        timeout=20,
-    )
-
-    assert result.returncode != 0
-    assert existing.read_text(encoding="utf-8") == "old generation\n"
-    assert not new.exists()
-    assert not transaction.exists()
-
-
-def test_usbsink_units_both_roll_back_after_later_staging_failure(
-    tmp_path,
-):
-    systemd_dir = tmp_path / "systemd"
-    transaction = tmp_path / "transaction"
-    systemd_dir.mkdir()
-    service = systemd_dir / "jasper-usbgadget.service"
-    path = systemd_dir / "jasper-usbsink.service"
-    service.write_text("old service generation\n", encoding="utf-8")
-    path.write_text("old path generation\n", encoding="utf-8")
-    script = f"""
-set -euo pipefail
-REPO_DIR="{ROOT}"
-SYSTEMD_DIR="{systemd_dir}"
-source "{_rooted_fragment(tmp_path)}"
-systemctl() {{ return 0; }}
-install_usb_network_files() {{ return 0; }}
-install_transaction_dir="{transaction}"
-mkdir -p "$install_transaction_dir"
-declare -a install_transaction_paths=()
-declare -a install_transaction_existed=()
-set -E
-trap '_rollback_unit_install_transaction' ERR
-install() {{ _transactional_unit_install "$@"; }}
-install_usbsink_unit_files
-install -m 0644 "{tmp_path / 'missing.service'}" \
-    "$SYSTEMD_DIR/later.service"
-"""
-    result = subprocess.run(
-        ["bash", "-c", script],
-        capture_output=True,
-        text=True,
-        timeout=20,
-    )
-
-    assert result.returncode != 0
-    assert service.read_text(encoding="utf-8") == "old service generation\n"
-    assert path.read_text(encoding="utf-8") == "old path generation\n"
-    assert not (systemd_dir / "later.service").exists()
-    assert sorted(item.name for item in systemd_dir.iterdir()) == [
-        "NetworkManager.service.d",
-        "jasper-usbgadget.service",
-        "jasper-usbsink.service",
-    ]
-    assert list((systemd_dir / "NetworkManager.service.d").iterdir()) == []
-    assert not transaction.exists()
-
-
-def test_later_install_failure_restores_usb_projections_and_gate_state(tmp_path):
-    transaction = tmp_path / "transaction"
-    nm = tmp_path / "jts-usb.nmconnection"
-    dnsmasq = tmp_path / "usbnet-dnsmasq.conf"
-    gate = tmp_path / "jasper-usb-network-plan.service"
-    dropin_dir = tmp_path / "NetworkManager.service.d"
-    dropin = dropin_dir / "jasper-usb-network-plan.conf"
-    staged_gate = tmp_path / "staged-gate.service"
-    staged_dropin = tmp_path / "staged-plan.conf"
-    nm.write_text("old nm generation\n", encoding="utf-8")
-    dnsmasq.write_text("old dnsmasq generation\n", encoding="utf-8")
-    gate.write_text("old gate generation\n", encoding="utf-8")
-    staged_gate.write_text("new gate generation\n", encoding="utf-8")
-    staged_dropin.write_text("new drop-in generation\n", encoding="utf-8")
-    script = f"""
-set -euo pipefail
-REPO_DIR="{ROOT}"
-SYSTEMD_DIR="{tmp_path / 'systemd'}"
-source "{FRAGMENT}"
-systemctl() {{ return 0; }}
-install_transaction_dir="{transaction}"
-mkdir -p "$install_transaction_dir" "{dropin_dir}"
-declare -a install_transaction_paths=()
-declare -a install_transaction_existed=()
-set -E
-trap '_rollback_unit_install_transaction' ERR
-install() {{ _transactional_unit_install "$@"; }}
-install -m 0644 "{staged_gate}" "{gate}"
-install -m 0644 "{staged_dropin}" "{dropin}"
-_snapshot_unit_install_destination "{nm}"
-_snapshot_unit_install_destination "{dnsmasq}"
-printf 'new nm generation\n' > "{nm}"
-printf 'new dnsmasq generation\n' > "{dnsmasq}"
-install -m 0644 "{tmp_path / 'missing.service'}" "{tmp_path / 'later.service'}"
-"""
-
-    result = subprocess.run(
-        ["bash", "-c", script], capture_output=True, text=True, timeout=20
-    )
-
-    assert result.returncode != 0
-    assert nm.read_text(encoding="utf-8") == "old nm generation\n"
-    assert dnsmasq.read_text(encoding="utf-8") == "old dnsmasq generation\n"
-    assert gate.read_text(encoding="utf-8") == "old gate generation\n"
-    assert not dropin.exists()
-    assert not (tmp_path / "later.service").exists()
-    assert not transaction.exists()
-
-
-def test_midloop_failure_still_attempts_every_later_unit(tmp_path):
-    r = _run(tmp_path, fail_basename="jasper-fanin.service")
-    assert r.returncode != 0, "the loop must surface the row failure"
-    attempted = _attempted_dsts(tmp_path)
-    for dst in EXPECTED_DSTS:
-        assert dst in attempted, (
-            f"{dst} should still be attempted after a mid-loop failure"
-        )
-    assert "jasper-fanin-pitch-neutralize" in attempted
-    assert (tmp_path / "reload.log").exists()
-    assert "jasper-fanin.service" in r.stderr
-
-
-def test_last_unit_failure_still_runs_daemon_reload(tmp_path):
-    r = _run(tmp_path, fail_basename="jasper-fanin-pitch-neutralize")
-    assert r.returncode != 0
-    assert (tmp_path / "reload.log").exists()
 
 
 def _coupling_fence_paths(tmp_path: Path) -> str:
@@ -1132,24 +839,22 @@ def test_both_profiles_run_one_ordered_runtime_tail(tmp_path, function, pass_res
 
 
 @pytest.mark.parametrize(
-    ("entry", "stage", "first_runtime_call", "post_commit"),
+    ("entry", "first_runtime_call", "post_commit"),
     (
         (
             "install_systemd_units",
-            "_stage_full_unit_files",
             "systemctl enable --now jts-audio.slice jts-mic.slice",
             ("activate_staged_unit_files", "mask_distro_background_units"),
         ),
         (
             "install_streambox_systemd_units",
-            "_stage_streambox_unit_files",
             "systemctl enable --now jts-audio.slice",
             ("activate_staged_unit_files", "park_streambox_brain_units", "mask_distro_background_units"),
         ),
     ),
 )
 def test_both_profiles_close_the_install_window_between_staging_and_runtime(
-    tmp_path, entry, stage, first_runtime_call, post_commit
+    tmp_path, entry, first_runtime_call, post_commit
 ):
     keep = ("_with_unit_install_transaction", "restart_jasper_control_and_input")
     if entry == "install_streambox_systemd_units":
@@ -1177,8 +882,7 @@ def test_both_profiles_close_the_install_window_between_staging_and_runtime(
     assert calls[mutations[0]] == first_runtime_call
     cleared = first("fn clear_install_in_progress")
     assert (
-        first("fn install_local_audio_graph_unit_files")
-        < first(f"fn {stage}")
+        first("fn _stage_unit_files")
         < first("systemctl daemon-reload")
         < first("fn validate_installed_systemd_units")
         < cleared
@@ -1203,7 +907,7 @@ def _rooted_fragment(tmp_path: Path) -> Path:
     return fragment
 
 
-# PATH stubs for the three steps of one file write: `install` logs each copy;
+# PATH stubs for the steps of one file write (`cp` takes the backup): `install` logs each copy;
 # each stub runs the real tool inside the temp root and fails once when
 # JTS_STUB_STEP names it and its target names JTS_STUB_FAIL_NAME.
 _STUB_FAULT = """\
@@ -1232,6 +936,7 @@ def _stage_rollback_harness(tmp_path: Path, stage: str, shims: str = "", tail: s
             "exit 0\n"
         ),
         "sync": f'fault sync "${{!#}}" && exit 1\nexec {shlex.quote(_REAL_SYNC)} "$@"\n',
+        "cp": f'fault cp "${{!#}}" && exit 1\nexec {shlex.quote(_REAL_CP)} "$@"\n',
         "mv": (
             f'case "${{!#}}" in {root}/*) ;; *) echo "REFUSED ${{!#}}" >> {root}/rm.log; exit 1 ;; esac\n'
             f'fault mv "${{!#}}" && exit 1\nexec {shlex.quote(_REAL_MV)} "$@"\n'
@@ -1260,25 +965,27 @@ def _stub_env(tmp_path: Path, step: str = "", fail_name: str = "") -> dict[str, 
 
 
 @pytest.mark.parametrize(
-    ("stage", "seeded", "staged_new", "fail_unit"),
+    ("profile", "seeded", "staged_new", "fail_unit"),
     (
+        ("full", "jasper-camilla.service", "jasper-fanin.service", "jasper-outputd.service"),
+        ("streambox", "jasper-camilla.service", "jasper-fanin.service", "jasper-outputd.service"),
         (
-            "_stage_full_unit_files",
+            "full",
             "jasper-voice.service",
             "jasper-input.service",
             "jasper-aec-reconcile.service",
         ),
         (
-            "_stage_streambox_unit_files",
+            "streambox",
             "jasper-web.service",
             "jasper-wifi-guardian.service",
             "jasper-wifi-scan-repair.service",
         ),
     ),
 )
-@pytest.mark.parametrize("step", ["install", "sync", "mv"])
+@pytest.mark.parametrize("step", ["cp", "install", "sync", "mv"])
 def test_a_failed_stage_rolls_the_whole_profile_generation_back(
-    tmp_path, stage, seeded, staged_new, fail_unit, step
+    tmp_path, profile, seeded, staged_new, fail_unit, step
 ):
     systemd_dir = tmp_path / "systemd"
     systemd_dir.mkdir()
@@ -1288,7 +995,7 @@ def test_a_failed_stage_rolls_the_whole_profile_generation_back(
     calls = tmp_path / "install.calls"
 
     result = subprocess.run(
-        ["bash", "-c", _stage_rollback_harness(tmp_path, stage)],
+        ["bash", "-c", _stage_rollback_harness(tmp_path, f"_stage_unit_files {profile}")],
         capture_output=True,
         text=True,
         timeout=60,
@@ -1384,7 +1091,7 @@ python3() {{
 }}
 '''
     script = _stage_rollback_harness(
-        tmp_path, f"_stage_{profile}_unit_files", shims, "activate_staged_unit_files"
+        tmp_path, f"_stage_unit_files {profile}", shims, "activate_staged_unit_files"
     )
     result = subprocess.run(
         ["bash", "-c", script], capture_output=True, text=True, timeout=30,
@@ -1460,13 +1167,12 @@ def test_installed_unit_verification_commits_or_restores_the_generation(tmp_path
     script = f"""{_shim_preamble(tmp_path)}
 {_transaction_recorder(tmp_path)}
 udevadm() {{ :; }}
-JASPER_CORE_AUDIO_GRAPH_INSTALL_ROWS=("0644 unused $SYSTEMD_DIR/jasper-camilla-crossover.service")
 stage() {{
     local unit
     for unit in {" ".join(sorted(names - {"nginx.service"}))}; do
-        install -m 0644 "{staged}" "$SYSTEMD_DIR/$unit"
+        install_file_atomic -m 0644 "{staged}" "$SYSTEMD_DIR/$unit"
     done
-    install -m 0644 "{staged}" "$SYSTEMD_DIR/nginx.service.d/jts-recovery.conf"
+    install_file_atomic -m 0644 "{staged}" "$SYSTEMD_DIR/nginx.service.d/jts-recovery.conf"
 }}
 _with_unit_install_transaction stage
 """
@@ -1540,34 +1246,38 @@ def test_support_files_land_with_the_guardian_first(tmp_path):
 
 
 def test_a_streambox_stages_a_subset_of_the_full_unit_generation(tmp_path):
-    full = _destinations(tmp_path / "full", "_stage_full_unit_files")
-    streambox = _destinations(tmp_path / "streambox", "_stage_streambox_unit_files")
-    assert streambox
-    assert streambox <= full, streambox - full
+    full = _destinations(tmp_path / "full", "_stage_unit_files full")
+    streambox = _destinations(tmp_path / "streambox", "_stage_unit_files streambox")
+    assert streambox < full, streambox - full
     assert {
-        "/systemd/nginx.service.d/jts-recovery.conf",
-        "/systemd/bluetooth.service.d/jts-timeout.conf",
-    } <= streambox & full
+        f"/systemd/{name}"
+        for name in (
+            "nginx.service.d/jts-recovery.conf",
+            "bluetooth.service.d/jts-timeout.conf",
+            # A paired remote on a streambox: its buttons, and the voice that the
+            # accessory reconciler starts (ADR-0217).
+            "jasper-input.service",
+            "jasper-accessory-reconcile.service",
+            "jasper-accessory-reconcile.path",
+            "jasper-wiim-remote-ce.service",
+            "jasper-voice.service",
+        )
+    } <= streambox
 
 
-def test_shared_web_units_and_recovery_dropins_install_exact_files(tmp_path):
+@pytest.mark.parametrize(
+    ("failed", "still_attempted"),
+    [("jasper-fanin.service", True), ("jasper-camilla-guard-common.sh", False)],
+)
+def test_one_failed_row_hides_no_other_and_a_failed_library_stops(tmp_path, failed, still_attempted):
+    """One run reports every bad row. The guards that source a library stay the
+    old ones when it did not land."""
     result = subprocess.run(
-        ["bash", "-c", f'''set -euo pipefail
-REPO_DIR="{ROOT}"
-SYSTEMD_DIR="{tmp_path}"
-source "{FRAGMENT}"
-install_web_unit_files
-install_audio_slice_and_dropins
-'''], capture_output=True, text=True, timeout=10,
+        ["bash", "-c", _stage_rollback_harness(tmp_path, "_stage_unit_files full")],
+        capture_output=True, text=True, timeout=60,
+        env=_stub_env(tmp_path, "install", failed),
     )
-    assert result.returncode == 0, result.stderr
-    for unit in _WIZARD_UNITS:
-        for extension in ("service", "socket"):
-            assert (tmp_path / f"{unit}.{extension}").read_bytes() == (
-                ROOT / "deploy" / "systemd" / f"{unit}.{extension}"
-            ).read_bytes()
-    for relative in ("jts-audio.slice", "ssh.service.d/oom-protection.conf",
-                     "nginx.service.d/jts-recovery.conf"):
-        assert (tmp_path / relative).read_bytes() == (
-            ROOT / "deploy/systemd" / relative
-        ).read_bytes()
+    assert result.returncode != 0
+    attempted = (tmp_path / "install.calls").read_text()
+    assert ("/.jasper-camilla-pipe-guard.jts-new" in attempted) is still_attempted
+    assert ("/.jts-mic.slice.jts-new" in attempted) is still_attempted

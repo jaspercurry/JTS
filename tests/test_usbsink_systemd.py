@@ -115,7 +115,7 @@ def test_gadget_snapshots_controller_before_reset_and_after_bind() -> None:
 
 
 def test_installer_ships_usb_gadget_snapshot_helper(tmp_path) -> None:
-    copies = dict(staged_file_copies(tmp_path, "install_usbsink_unit_files"))
+    copies = dict(staged_file_copies(tmp_path, "_stage_unit_files streambox"))
     source = str(REPO / "deploy/usbsink/jasper-usbgadget-snapshot")
     assert source in copies
     assert copies[source] == "/usr/local/sbin/jasper-usbgadget-snapshot"
@@ -186,4 +186,4 @@ def test_name_index_unit_keeps_depmod_off_the_gadget_start_budget(tmp_path) -> N
     assert (
         str(NAME_INDEX_UNIT_PATH),
         str(tmp_path / "systemd/jasper-usbsink-name-index.service"),
-    ) in staged_file_copies(tmp_path, "install_usbsink_unit_files")
+    ) in staged_file_copies(tmp_path, "_stage_unit_files streambox")
