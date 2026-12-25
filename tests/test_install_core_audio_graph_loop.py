@@ -49,7 +49,6 @@ EXPECTED_DSTS = (
     "jasper-camilla-guard-common.sh",
     "jasper-camilla-pipe-guard",
     "jasper-recover",
-    "jasper-camilla-crossover-guard",
     "jasper-fanin-pitch-neutralize",
 )
 
@@ -160,7 +159,6 @@ def test_common_library_failure_does_not_overwrite_guard_consumers(tmp_path):
     attempted = _attempted_dsts(tmp_path)
     assert "jasper-camilla-guard-common.sh" in attempted
     assert "jasper-camilla-pipe-guard" not in attempted
-    assert "jasper-camilla-crossover-guard" not in attempted
 
 
 def test_full_generation_rollback_restores_old_files_and_removes_new(tmp_path):
@@ -338,7 +336,6 @@ def test_midloop_failure_still_attempts_every_later_unit(tmp_path):
         assert dst in attempted, (
             f"{dst} should still be attempted after a mid-loop failure"
         )
-    assert "jasper-camilla-crossover-guard" in attempted
     assert "jasper-fanin-pitch-neutralize" in attempted
     assert (tmp_path / "reload.log").exists()
     assert "jasper-fanin.service" in r.stderr

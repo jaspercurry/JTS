@@ -86,6 +86,7 @@ JASPER_RETIRED_FILES=(
     "/etc/systemd/system/sockets.target.wants/jasper-bluetooth-web.socket"
     "/etc/systemd/system/jasper-grouping-reconcile-trailing.service"
     "/usr/local/sbin/jasper-grouping-reconcile-trailing"
+    "/usr/local/sbin/jasper-camilla-crossover-guard"
     /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3
     /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3-*.dist-info
 )

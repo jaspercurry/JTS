@@ -96,8 +96,3 @@ def test_unit_shares_audio_slice_and_quality_knobs():
     assert "IOSchedulingClass=realtime" in body
     assert "LimitRTPRIO=99" in body
     assert "LimitMEMLOCK=infinity" in body
-
-
-def test_unit_wires_crossover_guard_fail_open():
-    body = UNIT_PATH.read_text()
-    assert "ExecStartPre=-/usr/local/sbin/jasper-camilla-crossover-guard" in body

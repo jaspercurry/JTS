@@ -584,8 +584,7 @@ def test_apply_bake_does_not_stash_itself(monkeypatch, tmp_path) -> None:
 
 def test_seed_crossover_statefile_points_at_driver_domain(monkeypatch, tmp_path) -> None:
     """The arm-time re-seed points camilla#2's statefile at the re-proven
-    driver-domain config — closing the B1 seam (the install seed is flat; the
-    crossover guard repairs only a dead pipe, never a flat statefile)."""
+    driver-domain config — closing the B1 seam (the install seed is flat)."""
     from jasper.active_speaker.environment import parse_camilla_statefile_config_path
 
     monkeypatch.setattr(
