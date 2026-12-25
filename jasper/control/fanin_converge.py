@@ -93,11 +93,8 @@ def converge_active_endpoint(*, reason: str = "converge") -> str:
                 "preflight_refused", reason=reason, detail=f"{name}: {detail}"
             )
 
-    # Asked ONLY when a record exists: ``applied_profile_displacement`` answers
-    # ``applied_profile_path_unknown`` for a missing one, which would refuse
-    # every parked box. "" means the record is what CamillaDSP is
-    # playing; anything else means an unattended re-emit would publish a graph
-    # the speaker is not playing.
+    # "" means the record is what CamillaDSP is playing; anything else means an
+    # unattended re-emit would publish a graph the speaker is not playing.
     from jasper.active_speaker.baseline_profile import (  # lazy: import cost, pulls scipy via bass_extension (ADR-0226)
         applied_profile_displacement,
         load_applied_baseline_profile_state,
@@ -111,22 +108,21 @@ def converge_active_endpoint(*, reason: str = "converge") -> str:
             reason=reason,
             detail=f"the applied active-speaker record could not be read ({exc})",
         )
-    if applied is not None:
-        verdict = applied_profile_displacement(applied)
-        if verdict:
-            return _emit(
-                "applied_record_diverged",
-                reason=reason,
-                detail=(
-                    f"{verdict}; leaving the coupling where it is. "
-                    "Re-apply the speaker profile at /sound/speaker/ to put the "
-                    "record and the running graph back into agreement — that "
-                    "apply is what writes both. Running `baseline-reemit` by "
-                    "hand is NOT the fix: it is the exact republish of the "
-                    "stale record that this refusal exists to prevent"
-                ),
-                level=logging.WARNING,
-            )
+    verdict = applied_profile_displacement(applied)
+    if verdict:
+        return _emit(
+            "applied_record_diverged",
+            reason=reason,
+            detail=(
+                f"{verdict}; leaving the coupling where it is. "
+                "Re-apply the speaker profile at /sound/speaker/ to put the "
+                "record and the running graph back into agreement — that "
+                "apply is what writes both. Running `baseline-reemit` by "
+                "hand is NOT the fix: it is the exact republish of the "
+                "stale record that this refusal exists to prevent"
+            ),
+            level=logging.WARNING,
+        )
 
     moved, detail = _reemit_graph_at_ring()
     if not moved:
