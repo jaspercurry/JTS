@@ -15,7 +15,6 @@ from typing import Any, Mapping
 
 import numpy as np
 
-from jasper.active_speaker.flat_spec import evaluate_flat_spec
 from jasper.active_speaker.flat_spec_views import PositionCurve, directivity_table
 from jasper.active_speaker.linearization_envelope import DEFAULT_ENVELOPE_GRID_HZ
 from jasper.active_speaker.measurement_programs import POSE_KIND_BEARING
@@ -76,11 +75,7 @@ def set_directivity(selected: SetTakes) -> dict[str, Any]:
         )
         for take, pose, (freqs, magnitude, _) in measured
     )
-    # The report supplies the frame only (bands, clamps); the table computes
-    # its own power-mean reference from every 0°/0° take.
-    report = evaluate_flat_spec(grid, positions[0].magnitude_db, smoothing_fraction=SMOOTHING_FRACTION,
-                                trusted_floor_hz=lo, trusted_ceiling_hz=hi)
-    table = directivity_table(report, positions, reference_role=REFERENCE_LABEL)
+    table = directivity_table(positions, reference_role=REFERENCE_LABEL, trusted_floor_hz=lo, trusted_ceiling_hz=hi)
     return {
         "set_id": selected.set_id,
         "role": selected.capture_basis.get("role"),

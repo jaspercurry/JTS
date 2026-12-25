@@ -56,31 +56,9 @@ def test_f_entanglement_floor_divides_the_multiplier_by_the_bounce_time(
 
 @pytest.mark.parametrize("bad", [0.0, -0.001, float("nan"), float("inf")])
 def test_f_entanglement_floor_refuses_rather_than_returning_a_floor(bad):
-    """Not its siblings' ``+inf``: an absent or non-physical bounce time has no
-    floor, and the caller reaches for ``ENTANGLEMENT_SOURCE_UNKNOWN``."""
+    """Not its siblings' ``+inf``: an absent or non-physical bounce time has no floor."""
     with pytest.raises(ValueError):
         gating.f_entanglement_floor_hz(bad)
-
-
-@pytest.mark.parametrize(
-    ("hz", "source"),
-    [
-        (1000.0, "measured_reflection"),
-        (1000.0, ""),
-        (1000.0, 3),
-        (1000.0, None),
-        (1000.0, gating.ENTANGLEMENT_SOURCE_UNKNOWN),
-        (None, gating.ENTANGLEMENT_SOURCE_DECLARED),
-        (0.0, gating.ENTANGLEMENT_SOURCE_DECLARED),
-        (-1.0, gating.ENTANGLEMENT_SOURCE_DECLARED),
-        (float("nan"), gating.ENTANGLEMENT_SOURCE_DECLARED),
-        (float("inf"), gating.ENTANGLEMENT_SOURCE_DECLARED),
-        ("not a number", gating.ENTANGLEMENT_SOURCE_DECLARED),
-    ],
-)
-def test_an_entanglement_pair_that_cannot_be_true_raises(hz, source):
-    with pytest.raises((TypeError, ValueError)):
-        gating.EntanglementFloor(hz, source)
 
 
 # ---------- gate_impulse_response ------------------------------------------

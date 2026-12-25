@@ -4179,14 +4179,6 @@ def test_verify_summed_late_energy_retains_the_room_reflection():
     assert figures[0]["early_late_db"] > figures[1]["early_late_db"]
 
 
-# flatness-verify (#1668 PR-D) was RETIRED by the flat-linearization plan's
-# PR-5 (the spec-curve SSOT). ``_flatness_tracking`` graded ONE capture on its
-# own grid against its own band mean; the spec claim is now graded by
-# ``flat_spec.evaluate_flat_spec`` (see tests/test_flat_spec_ssot.py). These two tests
-# pin that the retirement is complete and that the SIBLING claim which stayed
-# — integration-verify's tracking comparator — is untouched by it.
-
-
 def test_verify_carries_no_capture_grid_flatness_claim():
     """PR-5: a VERIFY analysis no longer answers "is the speaker flat"."""
     prog = build_verify_program(FC_HZ, sweep_s=1.5)

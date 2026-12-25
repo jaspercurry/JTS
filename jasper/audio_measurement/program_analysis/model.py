@@ -312,13 +312,9 @@ VERIFY_TRACKING_SMOOTHING_FRACTION = 6
 # full-band — see `_analyze_verify`.
 VERIFY_NOTCH_EXCLUSION_DB = 12.0
 
-# Three flatness claims, fixed ownership: "is the speaker flat?" is
-# jasper.active_speaker.flat_spec's cloud gauge; "did THIS crossover track
-# its prediction?" is `verify_tracking` below; "did THIS crossover hand off
-# as designed?" is `verify_absolute` below. The cloud gauge cannot own the
-# last two: it is assembled after the VERIFY verdict, some paths have no
-# post-apply cloud at all, and its spatial mean/self-reference answer a
-# different question.
+# Two claims, fixed ownership: "did THIS crossover track its prediction?" is
+# `verify_tracking` below; "did THIS crossover hand off as designed?" is
+# `verify_absolute` below. Neither says the speaker is flat.
 
 
 @dataclass(frozen=True)

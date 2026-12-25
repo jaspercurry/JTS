@@ -291,10 +291,7 @@ class LinearizationFit:
     Measured on the REALIZED cascade (:func:`complex_correction_response`, the exact
     RBJ biquads CamillaDSP emits), never the internal Lorentzian.
 
-    FIT DIAGNOSTICS, per-driver — not the flat-linearization spec claim,
-    which is graded on the spatially-combined cloud by
-    :func:`jasper.active_speaker.flat_spec.evaluate_flat_spec`. The two
-    answer different questions on different curves and may disagree.
+    FIT DIAGNOSTICS, per-driver: no claim that the whole speaker is flat.
     """
 
     role: str
