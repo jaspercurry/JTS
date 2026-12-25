@@ -192,7 +192,7 @@ async def _running(tmp_path: Path, *mixers: _FakeMixer | Exception, **kwargs: An
     """A bridge that runs with USB input on. Yields the moves it reports."""
     marker = tmp_path / "usbsink"
     marker.touch()
-    moves: asyncio.Queue[int] = asyncio.Queue()
+    moves: asyncio.Queue[int | None] = asyncio.Queue()
     bridge = _bridge_on(
         *mixers,
         on_move=moves.put_nowait,
@@ -209,7 +209,7 @@ async def _running(tmp_path: Path, *mixers: _FakeMixer | Exception, **kwargs: An
         await asyncio.gather(task, return_exceptions=True)
 
 
-async def _next(moves: asyncio.Queue[int]) -> int:
+async def _next(moves: asyncio.Queue[int | None]) -> int | None:
     return await asyncio.wait_for(moves.get(), timeout=5.0)
 
 
@@ -250,7 +250,8 @@ async def test_no_alsa_call_runs_on_the_callers_loop(tmp_path):
 
 async def test_a_mixer_that_breaks_is_opened_again(tmp_path):
     """The gadget is composed again under the process, for example for a new
-    speaker name. The new mixer's first value is no move either."""
+    speaker name. The last move of the old mixer is taken back, and the new
+    mixer's first value is no move either."""
     broken, healthy = _FakeMixer(raw=25), _FakeMixer(raw=50)
     async with _running(
         tmp_path, OSError("not ready"), broken, healthy,
@@ -260,6 +261,7 @@ async def test_a_mixer_that_breaks_is_opened_again(tmp_path):
         broken.emit()
         await _until(lambda: healthy.reads == 1)
         assert broken.closed
+        assert await _next(moves) is None
         assert moves.empty()
         healthy.raw = 40
         healthy.emit()

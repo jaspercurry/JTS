@@ -45,7 +45,8 @@ def _load_alsaaudio() -> ModuleType:
 
 
 class VolumeBridge:
-    """Gives each move of the host's slider to ``on_move``, in percent.
+    """Gives each move of the host's slider to ``on_move``, in percent, and
+    ``None`` when the mixer that gave them is gone.
 
     ``enabled_marker`` is the file that exists while the household has USB
     input on. Each ALSA call runs in a worker thread, one at a time: the
@@ -54,7 +55,7 @@ class VolumeBridge:
 
     def __init__(
         self,
-        on_move: Callable[[int], None],
+        on_move: Callable[[int | None], None],
         *,
         enabled_marker: str,
         card_name: str = UAC2_CARD_NAME,
@@ -126,6 +127,9 @@ class VolumeBridge:
         finally:
             mixer, self._mixer = self._mixer, None
             if mixer is not None:
+                # The next mixer can start at any level, and a move that still
+                # waits for USB to become active is not that level.
+                self._on_move(None)
                 with contextlib.suppress(Exception):
                     await asyncio.to_thread(mixer.close)
 

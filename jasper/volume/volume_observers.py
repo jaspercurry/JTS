@@ -141,8 +141,9 @@ class VolumeObserver:
         self._bluetooth_volume = volume
         self._wake.set()
 
-    def note_host_volume(self, percent: int) -> None:
-        """Take a move of the USB host's slider and wake the tick."""
+    def note_host_volume(self, percent: int | None) -> None:
+        """Take a move of the USB host's slider and wake the tick. ``None``
+        forgets the last one: its mixer is gone."""
         self._host_volume = percent
         self._host_moved_at = time.monotonic()
         self._wake.set()
@@ -241,14 +242,11 @@ class VolumeObserver:
         ):
             # A held fader is a measurement's: a non-zero reading waits,
             # uncached, for the next poll; a zero (mute) still lands. While
-            # the hold cannot be read, a host's raise waits too (ADR-0455).
+            # the hold cannot be read, a USB move waits too. See ADR-0455 and
+            # ADR-0513.
             if value > 0:
                 hold = await read_fader_hold()
-                if hold == "held" or (
-                    hold is not None
-                    and source == Source.USBSINK
-                    and value > self._coord.get_volume_state().effective_percent
-                ):
+                if hold == "held" or (hold and source == Source.USBSINK):
                     return
             accepted = await self._coord.observe_source_volume(
                 source,

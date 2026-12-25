@@ -20,7 +20,6 @@ from jasper.local_sources.music_sources import Source
 from jasper.volume.volume_curve import percent_to_db
 from jasper.volume.volume_observers import VolumeObserver
 from jasper.volume.volume_scales import PhoneScale
-from jasper.volume.volume_state import VolumeState
 
 from tests._async_wait import wait_signalled
 from tests._librespot_state import write_librespot_state
@@ -64,7 +63,6 @@ class _FakeCoordinator:
         self.observation_revision: str | None = None
         self.accept_observations = True
         self.initials: list[bool] = []
-        self.level = 50
         self.observed_once = asyncio.Event()
 
     async def active_source(self):
@@ -72,9 +70,6 @@ class _FakeCoordinator:
 
     def source_observation_revision(self, source):
         return self.observation_revision
-
-    def get_volume_state(self):
-        return VolumeState(self.level)
 
     async def observe_source_volume(self, source, value, *, initial=False):
         self.observed.append((source, float(value)))
@@ -473,12 +468,10 @@ async def test_maybe_observe_retries_declined_unchanged_value():
         pytest.param(Source.SPOTIFY, "held", 40.0, False, id="held_level_waits"),
         pytest.param(Source.SPOTIFY, "held", 0.0, True, id="held_mute_lands"),
         pytest.param(Source.SPOTIFY, "unreadable", 60.0, True, id="unreadable_lands"),
-        # The speaker is at 50 %, and the fader is the USB host's only
-        # attenuator.
         pytest.param(Source.USBSINK, "held", 40.0, False, id="usb_held_level_waits"),
         pytest.param(Source.USBSINK, "held", 0.0, True, id="usb_held_mute_lands"),
-        pytest.param(Source.USBSINK, "unreadable", 60.0, False, id="usb_unreadable_raise_waits"),
-        pytest.param(Source.USBSINK, "unreadable", 40.0, True, id="usb_unreadable_lowering_lands"),
+        pytest.param(Source.USBSINK, "unreadable", 40.0, False, id="usb_unreadable_level_waits"),
+        pytest.param(Source.USBSINK, "unreadable", 0.0, True, id="usb_unreadable_mute_lands"),
     ],
 )
 async def test_a_held_fader_holds_back_a_nonzero_reading(
@@ -553,6 +546,21 @@ async def test_a_host_move_is_forgotten_after_an_hour(monkeypatch):
 
     obs.note_host_volume(64)
     clock.now += observer_mod.HOST_MOVE_KEEP_SEC
+    coord.active = Source.USBSINK
+    await obs._tick()
+
+    assert coord.observed == []
+
+
+async def test_a_waiting_host_move_is_forgotten_with_its_mixer():
+    """The next mixer can start at any level, so the old move is not where the
+    host's slider is when USB starts."""
+    coord = _FakeCoordinator(active=Source.AIRPLAY)
+    obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
+
+    obs.note_host_volume(88)
+    await obs._tick()
+    obs.note_host_volume(None)
     coord.active = Source.USBSINK
     await obs._tick()
 
