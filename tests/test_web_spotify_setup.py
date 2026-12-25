@@ -177,6 +177,13 @@ def test_blank_flash_renders_no_banner():
     assert 'class="banner' not in out
 
 
+def test_error_flash_renders_danger_banner():
+    out = spotify_setup._setup_wizard_html(
+        CSRF, status_msg="danger:Auth exchange failed: nope",
+    ).decode()
+    assert "banner--danger" in out
+
+
 # ---------------------------------------------------------------------------
 # Account-card render tests (token-health + escaping + confirm).
 # ---------------------------------------------------------------------------
