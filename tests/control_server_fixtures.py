@@ -369,9 +369,4 @@ def _grouping_test_setup(monkeypatch, tmp_path):
     monkeypatch.setattr(
         srv_mod.grouping_supervisor, "sync_supervisor", lambda _cfg=None: None,
     )
-    coalescer = srv_mod._grouping_reconciler_kick_coalescer
-    with coalescer._lock:
-        if coalescer._trailing_handle is not None:
-            coalescer._trailing_handle.cancel()
-        coalescer._trailing_handle = coalescer._last_kick_at = None
     return env, popens

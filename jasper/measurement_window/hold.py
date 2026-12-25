@@ -326,10 +326,8 @@ class MeasurementHold:
             return self._snapshot_locked(now)
 
 
-# The process-scoped singleton. Module-level for the same reason
-# handlers.grouping._grouping_reconciler_kick_coalescer is: jasper-control's
-# Handler is instantiated per request, so cross-request state cannot live
-# on it.
+# The process-scoped singleton. Module-level because jasper-control's Handler
+# is instantiated per request, so cross-request state cannot live on it.
 _hold = MeasurementHold()
 
 
