@@ -4,16 +4,11 @@
 
 """Routes Spotify commands to the right household account.
 
-- **Transport commands** (next/prev/pause/resume) use
-  `resolve_for_transport(client_name, mpris_title)`: each account's Spotify
-  `current_playback.item.name` is cross-referenced against shairport's MPRIS
-  `xesam:title`, and the command goes to whoever is playing the same song.
+- **Transport commands** (next/prev/pause/resume) use `resolve_for_transport`:
+  each account's `current_playback.item.name` is matched against shairport's
+  MPRIS `xesam:title`, and the command goes to whoever is playing that song.
 - **Cold-start commands** (`spotify_play "X"`) use `active()`: no track is in
-  flight, so fall back to is_playing across configured accounts, then to the
-  default account.
-
-`resolve_for_transport` caches per AirPlay session and track; re-resolution is
-forced on track change (mpris_title), sender change (client_name) or 1h TTL.
+  flight, so take the first account that is playing, then the default account.
 """
 from __future__ import annotations
 
@@ -43,84 +38,54 @@ SPOTIFY_SCOPE = (
     "playlist-read-private playlist-read-collaborative"
 )
 
-# Per-request timeout (seconds) for the spotipy HTTP client. spotipy's
-# default is no timeout, so a hung Spotify API socket would block the
-# calling thread indefinitely. Bounded here so callers (e.g. mux's pause
-# loop) can't be suspended forever on one stuck account.
+# spotipy's default is no timeout, so a hung Spotify socket would block the
+# calling thread forever.
 _SPOTIPY_REQUESTS_TIMEOUT_SEC = 4.0
 
-# Per-account bound for Router.devices_named()'s devices() call, read at
-# call time (not baked into the default arg) so tests can monkeypatch it.
+# Per account; read at call time, not baked into a default argument, so tests can
+# monkeypatch it.
 DEVICES_TIMEOUT_SEC = 5.0
 
-# Re-resolve a cached AirPlay-session→account decision after this many
-# seconds even if nothing else changed. Belt-and-suspenders against
-# stale tokens or a Spotify state we missed.
+# A cached session-to-account decision expires after this even if nothing changed.
 _CACHE_TTL_SEC = 3600.0
 
-# Retry budget for title-match resolution. Spotify's `current_playback`
-# is eventually-consistent: a session that's actively playing can briefly
-# return None mid-playback, especially right after a track change or a
-# device handoff. We retry a small number of times when the observed
-# state looks "transiently empty" (all accounts returned None or raised),
-# but skip retries when at least one account returned real data — a real
-# data row that doesn't match isn't a blip, it's a non-Spotify sender,
-# and retrying just adds latency before falling through to DACP.
+# Spotify's `current_playback` is eventually consistent: an actively playing
+# session can briefly return None, especially right after a track change or a
+# device handoff. Retry only when no account returned data; a real row that does
+# not match is a non-Spotify sender, and a retry only delays the DACP fallback.
 _RETRY_BACKOFF_SEC = (0.20, 0.40)  # 2 retries, ~600ms total worst case
 
-# Minimum gap between Router.refresh_if_empty attempts when the previous
-# attempt produced no usable clients. Protects Spotify's /api/token from
-# being hammered on a persistently-revoked account (the user has to
-# re-link via the wizard for recovery; retrying every voice command
-# can't help). Tuned for "every voice command shouldn't trigger a network
-# refresh, but the user shouldn't wait long after re-linking either."
-# Tests monkey-patch this module attribute when they need deterministic
-# timing.
+# Minimum gap between Router.refresh_if_empty attempts that ran and found no
+# usable client. A revoked account recovers only by a re-link in the wizard, so
+# retrying on every voice command would just hammer Spotify's /api/token.
 _REFRESH_MIN_INTERVAL_SEC = 30.0
 
-# build_clients is called from several long-lived daemons. A revoked token is a
-# persistent account state, not a new incident every dashboard poll, so WARN once
-# per account/state/detail window and demote repeats to DEBUG. That keeps the
-# flight recorder and persistent journal focused on state transitions while the
-# wizard remains the recovery surface.
-#
-# The cache is bounded two ways on a 1 GB Pi:
-#  - Recovery eviction (primary, meaningful): when an account transitions back
-#    to ACCOUNT_OK, all of its failure-log entries are dropped — so a future
-#    failure after recovery logs at WARNING again rather than silently falling
-#    through to DEBUG.
-#  - Hard cap (backstop): an account that never recovers but keeps emitting
-#    ACCOUNT_ERROR with varying detail (detail=msg[:200] — network errors with
-#    changing addresses/ports/request-IDs) would otherwise mint distinct keys
-#    forever. When the cache exceeds _ACCOUNT_FAILURE_LOG_CACHE_MAX entries we
-#    drop oldest-first (a plain dict preserves insertion order).
+# build_clients is called from several long-lived daemons, and a revoked token is a
+# persistent state: WARN once per account/state/detail window, repeats at DEBUG.
+# A return to ACCOUNT_OK drops the account's entries, so a later failure logs at
+# WARNING again. The cap is for an account that never recovers but keeps emitting
+# ACCOUNT_ERROR with varying detail (ports, request ids), each a new key.
 _ACCOUNT_FAILURE_LOG_INTERVAL_SEC = 600.0
 _ACCOUNT_FAILURE_LOG_CACHE_MAX = 128
 _ACCOUNT_FAILURE_LOG_CACHE: dict[tuple[str, str, str, str], float] = {}
 
 
 def _evict_failure_log_cache(account_name: str) -> None:
-    """Remove all failure-log dedup entries for `account_name`. Called
-    when the account transitions to ACCOUNT_OK so (a) the cache stays
-    bounded and (b) a future failure logs at WARNING again."""
     to_drop = [k for k in _ACCOUNT_FAILURE_LOG_CACHE if k[0] == account_name]
     for k in to_drop:
         del _ACCOUNT_FAILURE_LOG_CACHE[k]
 
 
 def _cap_failure_log_cache() -> None:
-    """Drop oldest entries (insertion order) until the cache is within
-    _ACCOUNT_FAILURE_LOG_CACHE_MAX. Backstop for a never-recovering
-    account that keeps minting distinct keys via varying error detail."""
+    """Drop oldest entries (a dict keeps insertion order) down to the cap."""
     while len(_ACCOUNT_FAILURE_LOG_CACHE) > _ACCOUNT_FAILURE_LOG_CACHE_MAX:
         oldest = next(iter(_ACCOUNT_FAILURE_LOG_CACHE))
         del _ACCOUNT_FAILURE_LOG_CACHE[oldest]
 
 
 def _now() -> float:
-    """Wrapped `time.monotonic` so tests can mock the refresh-cooldown
-    clock without affecting asyncio's event-loop clock (which also calls
-    `time.monotonic`)."""
+    """Wrapped so tests can mock the cooldown clock without moving asyncio's
+    event-loop clock, which also calls `time.monotonic`."""
     return time.monotonic()
 
 
@@ -171,11 +136,9 @@ class AccountClient:
     sp: Any  # spotipy.Spotify, but kept loose for testability
 
 
-# State values surfaced per account from build_clients. The wizard and
-# the voice tool both read these to pick the right user-facing message.
-# Keep this in sync with `jasper.web.spotify_setup.AccountHealth`.
+# Per-account states; the wizard and the voice tool pick their message from these.
 ACCOUNT_OK = "ok"                  # cache present, refresh succeeded
-ACCOUNT_NEEDS_OAUTH = "needs_oauth"  # no cache file — never OAuthed
+ACCOUNT_NEEDS_OAUTH = "needs_oauth"  # no cache file, or an empty one
 ACCOUNT_REVOKED = "revoked"        # cache present, refresh got invalid_grant
 ACCOUNT_ERROR = "error"            # other failure (network, etc.)
 
@@ -191,24 +154,16 @@ class AccountStatus:
 class BuildResult:
     clients: dict[str, AccountClient]
     statuses: list[AccountStatus]
-    # The registry's default_name at the moment of the build. Mirrored
-    # here so a rebuild_fn caller (Router.refresh_if_empty) can also
-    # update Router.default_name when the wizard changes which account
-    # is default — without a second Registry.load.
+    # Carried here so Router.refresh_if_empty follows a default the wizard changed.
     default_name: str = ""
 
 
 def _classify_oauth_error(exc: BaseException) -> tuple[str, str]:
-    """Map a spotipy/refresh exception to (state, detail). Picks
-    'revoked' for any error whose `error` attr is 'invalid_grant', or
-    whose text mentions invalid_grant / revoked — that's the Spotify
-    response for revoked/expired/superseded refresh tokens.
+    """Map a spotipy/refresh exception to (state, detail).
 
-    Inspects `.error` first (the structured attribute spotipy's
-    SpotifyOauthError carries; future-proofs against upstream changes
-    to the str() format), then falls back to substring search on the
-    rendered text (catches plain-Exception cases used in tests + any
-    historical paths where the structured attr is missing)."""
+    invalid_grant is Spotify's answer for a revoked, expired or superseded refresh
+    token. Reads the structured `.error` of spotipy's SpotifyOauthError first, then
+    the rendered text."""
     error_attr = getattr(exc, "error", None)
     if isinstance(error_attr, str) and error_attr.lower() == "invalid_grant":
         return ACCOUNT_REVOKED, "refresh token revoked — re-link required"
@@ -225,16 +180,11 @@ def build_clients(
     client_id: str,
     redirect_uri: str,
 ) -> BuildResult:
-    """Build a spotipy.Spotify client per registered account. Returns
-    a BuildResult with the usable clients dict, a per-account status
-    list (so callers can distinguish "never set up" from "token revoked"
-    and surface the right message to the user), and the registry's
-    default_name (mirrored so Router.refresh_if_empty can update its
-    default_name on a rebuild without a separate Registry.load).
+    """Build a spotipy.Spotify client per registered account.
 
-    Uses PKCE (no client secret). Refresh tokens issued via the legacy
-    Code+Secret flow will fail to refresh under PKCE — those accounts
-    need to re-link via the web wizard at http://jts.local/spotify/.
+    Uses PKCE (no client secret). Refresh tokens issued via the legacy Code+Secret
+    flow will fail to refresh under PKCE: those accounts need a re-link in the
+    wizard at http://jts.local/spotify/.
     """
     if not registry.accounts:
         return BuildResult(clients={}, statuses=[], default_name=registry.default_name)
@@ -244,8 +194,7 @@ def build_clients(
     redis_stub = types.ModuleType("redis")
     setattr(redis_stub, "RedisError", Exception)
     sys.modules.setdefault("redis", redis_stub)
-    # spotipy is imported lazily so the module is importable in test
-    # environments without the spotipy wheel installed.
+    # Lazy so the module imports in test environments without the spotipy wheel.
     import spotipy
     from spotipy.oauth2 import SpotifyPKCE
 
@@ -269,16 +218,13 @@ def build_clients(
                 client_id=client_id,
                 redirect_uri=redirect_uri,
                 scope=SPOTIFY_SCOPE,
-                # cache_handler (not cache_path) so a refresh-on-read rewrites
-                # the token cache group-`jasper-intsecrets`-readable (0640);
-                # see accounts.build_cache_handler.
+                # cache_handler, not cache_path: see build_cache_handler.
                 cache_handler=build_cache_handler(cache_path),
                 open_browser=False,
             )
-            # Trigger a token-cache read to surface OAuth issues at
-            # startup rather than on first voice command. validate_token
-            # auto-refreshes if expired; that's the path where a revoked
-            # refresh_token raises SpotifyOauthError(invalid_grant).
+            # Surfaces OAuth trouble now rather than on the first voice command:
+            # get_cached_token refreshes an expired token, and a revoked
+            # refresh_token raises SpotifyOauthError(invalid_grant) there.
             token = auth.get_cached_token()
             if not token:
                 detail = "cache unreadable or empty"
@@ -312,9 +258,8 @@ _CLIENT_NAME_RE = re.compile(r'^s\s+"((?:[^"\\]|\\.)*)"$')
 
 
 async def airplay_client_name() -> str:
-    """Read the connected sender name. Returns "" when AirPlay is not
-    active, the query is unavailable or times out, or the property is
-    empty — unreadable is treated the same as "no AirPlay"."""
+    """Read the connected sender name; "" when AirPlay is inactive or the property
+    cannot be read."""
     result = await run_busctl(
         "get-property", GNOME_DEST, GNOME_PATH, GNOME_REMOTE_IFACE, "ClientName",
         timeout=2.0,
@@ -337,47 +282,27 @@ class _CachedDecision:
 class Router:
     """Picks the active AccountClient for the current voice command.
 
-    Holds per-account `statuses` (so callers can ask "is this empty
-    because we never set up, or because every token is revoked?") and
-    optionally a `rebuild_fn` — when set, `refresh_if_empty()` reruns
-    the build and atomically replaces `clients` if any account now
-    succeeds. This lets a re-link via the wizard recover without a
-    daemon restart: the next voice command's per-call check picks up
-    the new cache file.
+    With a `rebuild_fn`, `refresh_if_empty()` reruns the build, so a re-link via
+    the wizard recovers without a daemon restart.
     """
     clients: dict[str, AccountClient]
     default_name: str
     statuses: list[AccountStatus] = field(default_factory=list)
     rebuild_fn: Callable[[], BuildResult] | None = field(default=None, repr=False)
-    # None means "never attempted" — distinguishes the first call (which
-    # must always proceed) from a recent retry (which we rate-limit at
-    # _REFRESH_MIN_INTERVAL_SEC). Initializing to 0.0 was a bug:
-    # time.monotonic() near process start is < the interval, so the very
-    # first refresh would be silently throttled.
+    # None, not 0.0, for "never attempted": time.monotonic() near process start is
+    # below the interval, so 0.0 would throttle the very first refresh.
     _last_refresh_attempt: float | None = field(
         default=None, init=False, repr=False,
     )
     _cache: _CachedDecision | None = field(default=None, init=False, repr=False)
 
     async def refresh_if_empty(self) -> bool:
-        """If `clients` is empty and a `rebuild_fn` is set, rerun the
-        build and replace `clients` + `statuses` if it succeeds.
-        Rate-limited to once per `_REFRESH_MIN_INTERVAL_SEC` so we don't
-        hammer Spotify's token endpoint on a persistently-revoked token
-        (the user has to re-link via the wizard; retrying won't help).
+        """Rerun the build when `clients` is empty; True iff it is non-empty after.
 
-        Returns True iff `clients` is non-empty after the attempt.
-
-        Failure-mode notes:
-        - If `rebuild_fn` raises (e.g. transient network error reading
-          the registry, or Spotify's auth endpoint 5xx'ing) we log,
-          return False, and do NOT advance the rate-limit timestamp —
-          the next voice command should retry immediately rather than
-          wait out the cooldown. The cooldown exists to throttle
-          PERSISTENT failures (revoked tokens), not transient ones.
-        - If `rebuild_fn` runs and produces a result with no clients
-          (e.g. all accounts revoked) we record the timestamp so we
-          don't pound /api/token on every subsequent voice command.
+        Rate-limited to once per `_REFRESH_MIN_INTERVAL_SEC`, but a `rebuild_fn`
+        that raises does NOT advance the timestamp: the cooldown throttles
+        persistent failures (revoked tokens), and a transient network or 5xx error
+        should be retried by the next voice command.
         """
         if self.clients:
             return True
@@ -392,15 +317,11 @@ class Router:
         try:
             result = await asyncio.to_thread(self.rebuild_fn)
         except Exception as e:  # noqa: BLE001
-            # Don't update _last_refresh_attempt — a transient failure
-            # shouldn't lock us out of retrying for the cooldown window.
             logger.warning("router: rebuild_fn raised: %s", e)
             return False
         self._last_refresh_attempt = now
-        # Replace statuses + default_name so the tool layer sees the
-        # latest per-account reason and the wizard-current default.
-        # (The wizard may still show a stale "ok" for up to its own
-        # cache TTL — that's fine, the wizard owns its cache.)
+        # Also on an empty result, so the tool layer sees the latest per-account
+        # reason.
         self.statuses = result.statuses
         if result.default_name:
             self.default_name = result.default_name
@@ -418,12 +339,12 @@ class Router:
         return False
 
     def empty_reason(self) -> str:
-        """Classify why `clients` is empty. Returns one of:
+        """Why `clients` is empty; "" when it is not. The voice tool picks its
+        message from this.
+
           "revoked"     — at least one account has a revoked token
-          "needs_oauth" — accounts registered but none OAuthed
-          "no_accounts" — registry empty
-          ""            — clients is non-empty (no failure)
-        Used by the voice tool to pick the right user-facing message."""
+          "needs_oauth" — accounts registered, no usable token
+          "no_accounts" — registry empty"""
         if self.clients:
             return ""
         if not self.statuses:
@@ -433,37 +354,22 @@ class Router:
         return "needs_oauth"
 
     def revoked_account_names(self) -> list[str]:
-        """Names of accounts whose tokens were revoked at last build.
-        Empty list when there are none (or when statuses isn't
-        populated). Voice tool reads this to name the affected
-        accounts in the spoken error — "spotify signed jasper out"
-        beats "your spotify session expired" because the user knows
-        which household member's account to re-link."""
+        """Accounts whose tokens were revoked at the last build, so the spoken
+        error can name whose account to re-link."""
         return [s.name for s in self.statuses if s.state == ACCOUNT_REVOKED]
 
     async def resolve_for_transport(
         self, client_name: str, mpris_title: str
     ) -> AccountClient | None:
-        """Cross-reference AirPlay's current track title against each
-        account's Spotify `current_playback.item.name` and return the
-        matching account. Returns None if no account is playing the
-        same title — caller should fall back (DACP for non-Spotify
-        senders, or surface an error).
+        """Return the account playing AirPlay's current title, or None: the caller
+        should then fall back (DACP for non-Spotify senders, or surface an error).
 
-        Cache key: `(client_name, normalized_mpris_title)`. Re-resolves
-        on sender change, track change, or 1h TTL.
-
-        Retries: if the first attempt returns no match AND every account
-        either returned None or raised (i.e. nothing usable came back),
-        retry up to `len(_RETRY_BACKOFF_SEC)` times to absorb Spotify
-        Web API blips. A no-match where at least one account returned
-        real data is a genuine non-match (probably a non-Spotify sender)
-        and skips retries to avoid stalling the DACP fallback path.
+        Cached by `(client_name, normalised title)` for `_CACHE_TTL_SEC`; retried
+        as `_RETRY_BACKOFF_SEC` says.
         """
         if not self.clients:
             return None
         if not (client_name and mpris_title):
-            # No identity signal to match on. Caller falls back.
             return None
 
         title_norm = normalise(mpris_title)
@@ -512,11 +418,9 @@ class Router:
         self, client_name: str, mpris_title: str, title_norm: str,
     ) -> tuple[AccountClient | None, bool]:
         """One round of `current_playback` polling + title comparison.
-        Returns `(chosen, retry_advised)`. retry_advised is True only
-        when the observed state looks transient (all accounts returned
-        None or raised) — a stable no-match (some accounts had data,
-        none matched) returns False so the caller can fall through to
-        DACP without paying retry latency."""
+
+        Returns `(chosen, retry_advised)`; retry_advised only when no account
+        returned data."""
         t0 = time.monotonic()
         # No return_exceptions=True: _current_playback already catches
         # Exception and returns None, so gather can never receive one.
@@ -581,23 +485,14 @@ class Router:
                 len(self.clients), elapsed_ms, n_data, n_none,
             )
 
-        # Retry only when the API state looks transient — i.e. nothing
-        # usable came back at all. Real data with no title match is a
-        # non-Spotify sender; retrying won't help, fall through to DACP.
+        # A title that does not match real data is a non-Spotify sender.
         retry_advised = chosen is None and n_data == 0 and n_none > 0
         return chosen, retry_advised
 
     async def active(self, *, airplay_active: bool) -> AccountClient | None:
-        """Resolve an account for cold-start commands like
-        `spotify_play "Beyoncé"` — i.e. when there's no current track
-        title to match against. Picks the first is_playing account, or
-        falls back to the default.
-
-        Note: for transport (next/prev/pause/resume) on an active
-        AirPlay session, use `resolve_for_transport()` instead — it
-        does the title cross-reference. This method is intentionally
-        coarser; it's only used when no AirPlay-side title is
-        available.
+        """Resolve an account for a cold-start command, when there is no current
+        track title to match: the first playing account, else the default. For
+        transport on an AirPlay session use `resolve_for_transport()`.
         """
         if not self.clients:
             return None
@@ -627,13 +522,11 @@ class Router:
     async def devices_named(
         self, name: str, *, timeout: float | None = None,
     ) -> list[tuple[AccountClient, dict]]:
-        """Every Spotify Connect device named ``name`` across all
-        authorized accounts, paired with the account that reported it.
+        """Every Spotify Connect device named ``name`` across all authorized
+        accounts, paired with the account that reported it, in account order.
 
-        Accounts are probed concurrently (like `active()` /
-        `_probe_and_match()`) so one wedged account costs ``timeout``
-        once, not once per account; results come back in account order.
-        ``timeout`` defaults to DEVICES_TIMEOUT_SEC, read at call time.
+        Accounts are probed concurrently so one wedged account costs ``timeout``
+        once, not once per account. ``timeout`` defaults to DEVICES_TIMEOUT_SEC.
         """
         bound = DEVICES_TIMEOUT_SEC if timeout is None else timeout
 
@@ -681,7 +574,6 @@ class Router:
 
 
 def load_registry(accounts_path: str | None = None) -> Registry:
-    """Registry.load of `accounts_path`, defaulting to `registry_path()`."""
     return Registry.load(accounts_path if accounts_path is not None else registry_path())
 
 
@@ -695,14 +587,8 @@ def build_router(
 ) -> Router:
     """load_registry -> build_clients -> Router.
 
-    Pass an already-loaded `registry` (e.g. a caller that must inspect
-    it for its own cache-fingerprint check before deciding to rebuild)
-    to build straight from it and skip the redundant load.
-    `with_rebuild=True` wires a fresh `load_registry` ->
-    `build_clients` chain as the returned Router's `rebuild_fn`, using
-    `accounts_path` (defaulting to `registry.path` when a `registry`
-    was supplied, else `registry_path()`) so a later `refresh_if_empty()`
-    reloads the same accounts file the initial build used."""
+    An already-loaded `registry` skips the load. `with_rebuild=True` wires the same
+    chain as the Router's `rebuild_fn`, on the same accounts file."""
 
     def _do_build() -> BuildResult:
         resolved_accounts_path = (

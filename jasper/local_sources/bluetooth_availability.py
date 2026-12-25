@@ -29,8 +29,6 @@ class BluetoothAvailability:
 
 
 def bluetooth_unavailable_reason(availability: BluetoothAvailability) -> str:
-    """Return the shared household-facing explanation for an unavailable row."""
-
     if not availability.radio_present:
         return "No Bluetooth adapter was detected on this device."
     if availability.hard_blocked:
@@ -55,9 +53,8 @@ def probe_bluetooth_availability(
 ) -> BluetoothAvailability:
     """Return one role-independent adapter + installed-unit snapshot.
 
-    RF-kill entries survive an intentionally powered-down adapter, while sysfs
-    is a fallback when the RF-kill reader itself fails. This keeps Off repair
-    available without pretending an absent adapter can be turned On.
+    RF-kill entries survive an intentionally powered-down adapter; sysfs is the
+    fallback when the RF-kill reader itself fails.
     """
 
     errors: list[str] = []
@@ -74,11 +71,10 @@ def probe_bluetooth_availability(
     radio_present = bool((rfkill and rfkill.present) or sysfs_present)
     lifecycle = local_source_lifecycle(Source.BLUETOOTH)
     missing: list[str] = []
-    # Availability is stronger than steady-state audio health: turning the
-    # source On needs the shared BlueZ control plane and must support new
-    # pairing, so bluetooth.service plus every source unit the reconciler
-    # runs (including bt-agent) must be installed. The control plane is not
-    # source-owned and therefore deliberately stays out of park_units.
+    # Stronger than steady-state audio health: turning the source On needs the
+    # shared BlueZ control plane and must support new pairing, so it and every unit
+    # the reconciler runs (including bt-agent) must be installed. The control plane
+    # is not source-owned, so it stays out of park_units.
     activation_units = (BLUETOOTH_CONTROL_PLANE_UNIT, *lifecycle.runtime_units)
     for unit in activation_units:
         try:

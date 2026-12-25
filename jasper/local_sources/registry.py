@@ -21,19 +21,13 @@ from jasper.platform.service_units import LIBRESPOT_SERVICE, SHAIRPORT_SYNC_SERV
 class LocalSourceLifecycle:
     """Operational resources owned by one local music source.
 
-    ``default_enabled`` is the shipped household intent used when the wizard
-    has not written an override. ``intent_unit`` is the unit whose enabled
-    state mirrors that intent for systemd-backed sources. Bluetooth has no
-    single intent unit: its radio and dependent units are reconciled together.
-    ``health_units`` are the source-critical units whose failure means the
-    source needs attention. A helper belongs there when the source's On
-    contract requires it; Bluetooth pairing is a product capability, so its
-    agent is health-critical even though it does not carry audio frames.
-    ``park_units`` are stopped while local sources are role-parked.
-
-    Special source mechanisms are intentionally absent. The canonical source
-    coordinator owns those concrete appliers so this inventory stays small and
-    cannot become a second orchestration framework.
+    ``default_enabled`` is the household intent when the wizard has not written an
+    override. ``intent_unit`` is the unit whose enabled state mirrors that intent;
+    Bluetooth has none, its radio and units are reconciled together.
+    ``health_units`` are the units whose failure means the source needs attention:
+    Bluetooth pairing is a product capability, so its agent is health-critical even
+    though it carries no audio. ``park_units`` are stopped while local sources are
+    role-parked.
     """
 
     source: Source
@@ -101,10 +95,9 @@ _LIFECYCLES: tuple[LocalSourceLifecycle, ...] = (
             USBGADGET_SERVICE,
             "jasper-usbsink.service",
         ),
-        # Park the audio readiness marker only. The composite
-        # gadget owner is NOT stopped here — where hardware permits, stopping
-        # it would also drop the USB management network. The source coordinator
-        # separately recomposes it to remove UAC2 while preserving NCM.
+        # Not the composite gadget owner: stopping it would also drop the USB
+        # management network. The source coordinator recomposes the gadget to remove
+        # UAC2 while preserving NCM.
         park_units=("jasper-usbsink.service",),
         advertise_units=(USBGADGET_SERVICE,),
         audio_refresh_units=("jasper-usbsink.service",),
@@ -131,7 +124,6 @@ def local_source_lifecycles() -> tuple[LocalSourceLifecycle, ...]:
 
 
 def local_source_lifecycle(source: Source) -> LocalSourceLifecycle:
-    """Return the lifecycle resources for one declared music source."""
     for lifecycle in _LIFECYCLES:
         if lifecycle.source == source:
             return lifecycle
@@ -152,8 +144,7 @@ def local_source_park_units() -> tuple[str, ...]:
 def local_source_audio_refresh_units() -> tuple[str, ...]:
     """Local source units safe to refresh with ``systemctl try-restart``.
 
-    Do not pass these to plain ``systemctl restart``: disabled optional
-    sources, especially USB Audio Input, must not be resurrected by a
-    dashboard audio restart.
+    Never pass these to plain ``systemctl restart``: a dashboard audio restart must
+    not resurrect a disabled optional source.
     """
     return _flatten("audio_refresh_units")

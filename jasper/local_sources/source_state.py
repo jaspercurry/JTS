@@ -4,15 +4,10 @@
 
 """Source-state probes for the four music renderers.
 
-Each `<source>_playing()` returns True iff that renderer is currently producing
-audio and preserves the historical fail-soft bool contract. The mux uses the
-matching `<source>_playing_observed()` probes, whose third ``None`` state means
-"the probe failed, do not reinterpret that as the source stopping." This keeps
-a transient D-Bus/CLI/status failure from creating a false stop/start edge.
-
-Both `jasper.local_sources.renderer.RendererClient.active_renderers` (consumed
-by voice tools, transport, volume coordinator) and `jasper.mux`'s
-source-arbiter tick loop call into here.
+Each `<source>_playing()` / `usbsink_streaming()` answers a fail-soft bool. The mux
+uses the matching `_observed` probes, whose third ``None`` state means "the probe
+failed, do not reinterpret that as the source stopping": a transient
+D-Bus/CLI/status failure must not create a false stop/start edge.
 """
 from __future__ import annotations
 
@@ -51,11 +46,8 @@ _AIRPLAY_TITLE_RE = re.compile(rb'"xesam:title"\s+s\s+"([^"]+)"')
 def _airplay_nonzero_observation(stderr: bytes) -> bool | None:
     """Classify a failed AirPlay property call without inventing a stop.
 
-    A missing shairport MPRIS bus name is definite inactivity. Other nonzero
-    exits (system-bus loss, denied access, malformed replies) are transport
-    failures, so the mux's bounded unknown-state grace must decide continuity.
-    ``busctl`` writes the D-Bus error to stderr; its service-absent wording is
-    stable under the system image's C locale.
+    A missing shairport MPRIS bus name is definite inactivity. Other nonzero exits
+    (system-bus loss, denied access, malformed replies) are transport failures.
     """
     if name_is_absent(stderr):
         return False
@@ -65,9 +57,8 @@ def _airplay_nonzero_observation(stderr: bytes) -> bool | None:
 async def spotify_playing(
     librespot_state_path: str = librespot_state.DEFAULT_PATH,
 ) -> bool:
-    """librespot rewrites its state file on every player event via the
-    --onevent hook. Reading on every probe is cheap (file is a few
-    hundred bytes); returns False on a missing/malformed file."""
+    """librespot rewrites its state file on every player event via the --onevent
+    hook, so every probe re-reads it."""
     return await spotify_playing_observed(librespot_state_path) is True
 
 
@@ -76,10 +67,9 @@ async def spotify_playing_observed(
 ) -> bool | None:
     """Tri-state Spotify observation for source arbitration.
 
-    A missing state file is a definite inactive state: librespot has not emitted
-    an event yet. A malformed/unreadable file is unknown, because treating a
-    torn or temporarily inaccessible observation as "stopped" can make the mux
-    flutter away from an otherwise healthy session.
+    A missing state file is definite inactivity: librespot has not emitted an event
+    yet. A malformed or unreadable one is unknown, because reading a torn file as
+    "stopped" can make the mux flutter away from a healthy session.
     """
     path = Path(librespot_state_path)
     try:
@@ -92,22 +82,13 @@ async def spotify_playing_observed(
     state = librespot_state.parse(text)
     if not state:
         return None
-    # The hook writes the playing/paused/stopped triple together, so the
-    # one flag is authoritative.
+    # The hook writes the playing/paused/stopped triple together, so the one flag
+    # is authoritative.
     return state.get("playing") is True
 
 
 async def _airplay_has_metadata_title_observed() -> bool | None:
-    """True iff shairport-sync's MPRIS Metadata carries a non-empty
-    xesam:title at the moment we ask.
-
-    Corroborates PlaybackStatus when distinguishing genuine AirPlay
-    sessions from phantom SETUPs. Apple devices (macOS especially)
-    cycle SETUP→TEARDOWN every ~30 s when JTS is selected as an
-    AirPlay output but no app is sustained-streaming. shairport-sync
-    reports PlaybackStatus=Playing for those cycles even though no
-    audio frames carry a track title from the sender. Genuine sessions
-    populate xesam:title with the sender's current track.
+    """True iff shairport-sync's MPRIS Metadata carries a non-empty xesam:title.
 
     Transport failures are unknown rather than inactive.
     """
@@ -127,11 +108,10 @@ async def _airplay_has_metadata_title_observed() -> bool | None:
 async def airplay_playbackstatus_observed() -> bool | None:
     """MPRIS ``PlaybackStatus == "Playing"``, uncorroborated.
 
-    The half of :func:`airplay_playing_observed` that a caller wants when its
-    fail-safe direction is "assume a listener is there": a genuine sender that
-    publishes no ``xesam:title`` (screen/system audio, untitled streams) still
-    reports Playing here. Callers that must not act on a phantom SETUP want the
-    corroborated predicate instead.
+    For a caller whose fail-safe direction is "assume a listener is there": a
+    genuine sender that publishes no ``xesam:title`` (screen/system audio, untitled
+    streams) still reports Playing here. Callers that must not act on a phantom
+    SETUP want :func:`airplay_playing_observed`.
     """
     result = await run_busctl(
         "call", MPRIS_DEST, MPRIS_PATH,
@@ -144,29 +124,18 @@ async def airplay_playbackstatus_observed() -> bool | None:
     if result.returncode != 0:
         return _airplay_nonzero_observation(result.stderr)
     # busctl emits a single line like:  v s "Playing"
-    # (variant-of-string-of-value). Substring match is robust to
-    # leading/trailing whitespace busctl may add.
     return b'"Playing"' in result.stdout
 
 
 async def airplay_playing_observed() -> bool | None:
-    """True iff shairport-sync is currently emitting AirPlay audio.
+    """True iff shairport-sync is currently emitting AirPlay audio: MPRIS
+    `PlaybackStatus == "Playing"` AND `Metadata` with a non-empty `xesam:title`.
 
-    Two-part predicate:
-      1) MPRIS `PlaybackStatus == "Playing"`, AND
-      2) MPRIS `Metadata` carries a non-empty `xesam:title`.
-
-    The metadata corroboration is what distinguishes a *genuine*
-    AirPlay session (sender carries track title in DAAP metadata)
-    from a *phantom* SETUP — the latter happens whenever an Apple
-    device (notably macOS) has JTS selected as an AirPlay output
-    but no app is sustained-streaming; macOS opens/tears down audio
-    streams on ~30 s cycles as a keepalive, and shairport-sync
-    reports PlaybackStatus=Playing for each cycle even though no
-    audio actually reaches the speakers (ALSA loopback typically
-    owned by librespot). Trusting PlaybackStatus alone caused
-    jasper-mux to flap source every 30 s and the volume coordinator
-    to duck Spotify by -25 dB on each cycle.
+    The title separates a genuine session from a phantom SETUP: when an Apple
+    device (notably macOS) has JTS selected as an AirPlay output but no app is
+    streaming, it cycles SETUP/TEARDOWN every ~30 s as a keepalive, and
+    shairport-sync reports Playing for each cycle although no audio arrives.
+    PlaybackStatus alone would make the mux flap sources on every cycle.
     """
     playing = await airplay_playbackstatus_observed()
     if playing is not True:
@@ -175,17 +144,17 @@ async def airplay_playing_observed() -> bool | None:
 
 
 async def airplay_playing() -> bool:
-    """Historical fail-soft bool wrapper around the mux's tri-state probe."""
+    """Fail-soft bool over the tri-state probe."""
     return await airplay_playing_observed() is True
 
 
 async def usbsink_streaming() -> bool:
     """Is the host feeding us frames right now — the ARBITRATION predicate.
 
-    No audio-level component: a faint passage and a loud one both stream, so
-    quiet content cannot drop the source. This is the answer mux arbitrates
-    on, and therefore the one every "which source owns the speaker" fallback
-    must use so the two cannot disagree. Missing/old snapshots fail soft.
+    No audio-level component: a faint passage and a loud one both stream, so quiet
+    content cannot drop the source. mux arbitrates on this answer, so every "which
+    source owns the speaker" fallback must use it too. Missing/old snapshots fail
+    soft.
     """
 
     status = await asyncio.to_thread(read_fanin_status)
@@ -195,12 +164,10 @@ async def usbsink_streaming() -> bool:
 def usbsink_direct_streaming(
     fanin_status: FaninStatus | None,
 ) -> bool | None:
-    """Fan-in's edge-detected USB streaming state.
+    """Fan-in's edge-detected USB streaming state (``direct.streaming``).
 
-    Fan-in samples its host-input counter on a lightweight helper thread and
-    publishes this boolean in ``direct.streaming``. ``None`` covers a
-    missing/malformed STATUS response or a non-direct lane, allowing the arbiter
-    to retain its last known state rather than invent a stop.
+    ``None`` covers a missing or malformed STATUS response or a non-direct lane, so
+    the arbiter retains its last known state rather than invent a stop.
     """
     lane = fanin_usbsink_input(fanin_status)
     if not (
@@ -222,5 +189,5 @@ async def bluetooth_playing_observed() -> bool | None:
 
 
 async def bluetooth_playing() -> bool:
-    """Historical fail-soft bool wrapper around the mux's tri-state probe."""
+    """Fail-soft bool over the tri-state probe."""
     return await bluetooth_playing_observed() is True

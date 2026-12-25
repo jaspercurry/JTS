@@ -81,9 +81,9 @@ _WORST_CASE_ORDINARY_STOP_ACTIONS = (
     ("jasper-usbsink.service", "stop"),
     (USBGADGET_SERVICE, "restart"),
 )
-# The status-invalidating entry point waits out a legitimate in-flight pass
-# rather than racing it, so its lock wait outlasts the unit ceiling. It stays
-# below the broker bound so the caller still owns the terminal result.
+# The status-invalidating entry point waits out an in-flight pass rather than
+# racing it, so its lock wait outlasts the unit ceiling. It stays below the broker
+# bound so the caller still owns the terminal result.
 _INVALIDATING_RECONCILE_LOCK_TIMEOUT_SECONDS = RECONCILE_SYSTEMD_TIMEOUT_SECONDS + 5.0
 _BLUETOOTH_SETTLE_ATTEMPTS = 12
 _BLUETOOTH_SETTLE_SECONDS = 0.25
@@ -97,8 +97,6 @@ UnitProbe = Callable[[str], bool | None]
 
 
 def _default_write_status(path: str, payload: Mapping[str, Any]) -> None:
-    """Atomically publish the root-owned, world-readable completion fact."""
-
     atomic_write_text(
         path,
         json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n",
@@ -170,11 +168,6 @@ def _run_unit_action(unit: str, verb: str) -> tuple[int, str]:
 
 
 def _query_unit_state(query: str, unit: str) -> bool | None:
-    """Tri-state ``systemctl is-active``/``is-enabled``/``is-failed``.
-
-    Classification lives in jasper.platform.systemd_probe (shared with the multiroom
-    reconciler's `_systemctl_unit_state`); this wrapper only picks the timeout.
-    """
     return unit_query(unit_state(query, unit, timeout=UNIT_STATE_QUERY_TIMEOUT_SEC))
 
 
@@ -187,8 +180,8 @@ def _unit_active(unit: str) -> bool | None:
 
 
 def _unit_failed(unit: str) -> bool | None:
-    """Tri-state `systemctl is-failed`: None must make the caller raise
-    rather than guess; a not-found unit must never converge a reset-failed."""
+    """None must make the caller raise rather than guess; a not-found unit must
+    never converge a reset-failed."""
     return _query_unit_state("is-failed", unit)
 
 
@@ -380,22 +373,20 @@ def _reconcile_systemd_source(
     if lifecycle.intent_unit not in lifecycle.runtime_units:
         raise RuntimeError(f"{source.value} lifecycle declaration is incomplete")
     effective_on = desired and allowed
-    # All source-owned runtime units mirror the same persisted intent.  This
-    # matters for AirPlay's nqptp companion: leaving it enabled would let boot
-    # or a later role-restoration pass revive part of a source the household
-    # turned off.
+    # All source-owned runtime units mirror the same persisted intent. Leaving
+    # AirPlay's nqptp companion enabled would let a boot or a later
+    # role-restoration pass revive part of a source the household turned off.
     if effective_on:
         for unit in lifecycle.runtime_units:
             _ensure_enabled(ops, unit, True)
-        # Clear every owned latch before the first start. The intent unit may
-        # pull companions in through Requires=, so resetting companions only
-        # when their explicit verification turn arrives is too late.
+        # Clear every owned latch before the first start: the intent unit may pull
+        # companions in through Requires=, so resetting a companion only when its
+        # own verification turn arrives is too late.
         for unit in lifecycle.runtime_units:
             _reset_failed_if_needed(ops, unit)
     else:
-        # Off and follower parking are safety transitions. A failed unit-file
-        # mutation must not prevent later resources from being stopped; the
-        # marker gate also blocks any stale/queued restart.
+        # Off and follower parking are safety transitions: a failed unit-file
+        # mutation must not prevent later resources from being stopped.
         teardown_errors: list[str] = []
         for unit in lifecycle.runtime_units:
             _attempt_teardown(
@@ -419,9 +410,8 @@ def _reconcile_systemd_source(
             raise RuntimeError("; ".join(teardown_errors))
         return "parked" if desired else "off"
 
-    # Stop the main/intent unit first so it releases its companions cleanly;
-    # start it first so systemd's Requires=/After= graph establishes them in
-    # the package-declared order.  Explicit checks then verify every resource.
+    # Stop the intent unit first so it releases its companions cleanly; start it
+    # first so systemd's Requires=/After= graph establishes them.
     _ensure_active(
         ops,
         lifecycle.intent_unit,
@@ -453,12 +443,11 @@ def _reconcile_usbsink(
     gadget = lifecycle.advertise_units[0]
     usb_role = ops.usb_port_role()
 
-    # Hardware unavailability is orthogonal to follower parking. Preserve
-    # household intent, but withdraw every derived USB-audio resource in all
-    # roles. During a host-role change whose current controller is still
-    # peripheral, keep the management transport alive until reboot so a deploy
-    # running over NCM cannot sever itself. Stable host/unsupported states stop
-    # the composite owner completely.
+    # Hardware unavailability is orthogonal to follower parking: preserve household
+    # intent, but withdraw every derived USB-audio resource in all roles. While the
+    # current controller is still peripheral (a host-role change pending reboot),
+    # keep the management transport alive so a deploy running over NCM cannot sever
+    # itself. Stable host/unsupported states stop the composite owner completely.
     if not usb_role.gadget_available:
         hardware_teardown_errors: list[str] = []
         _attempt_teardown(
@@ -510,18 +499,13 @@ def _reconcile_usbsink(
 
     if effective_on:
         try:
-            # Enablement is written before composition because gadget-up uses
-            # it as a derived readiness mirror in addition to canonical intent.
             _ensure_enabled(ops, unit, True)
-            # Arm fan-in's direct lane while UAC2 is still absent. The lane's
-            # bounded reopen loop can wait for the card; this guarantees a
-            # consumer is already standing by before the gadget advertises the
-            # host-visible endpoint.
+            # Arm fan-in's direct lane before the gadget advertises the
+            # host-visible endpoint. The lane's bounded reopen loop can wait for
+            # the card.
             if ops.usb_audio_present() and not ops.usb_direct_present():
-                # Repair an unsafe pre-coordinator/old-boot state first. The
-                # gadget's three-way gate now suppresses UAC2 while the live
-                # direct lane is absent, so this restart withdraws audio but
-                # preserves the NCM management link.
+                # An endpoint advertised with no standing consumer. A restart, not
+                # a stop: it keeps the NCM management link.
                 rc, detail = ops.run_unit(gadget, "restart")
                 _check_result(rc, detail, f"systemctl restart {gadget}")
                 if ops.usb_audio_present():
@@ -552,9 +536,9 @@ def _reconcile_usbsink(
             # Preserve the NCM management link on failed On; see ADR-0191.
             raise RuntimeError(f"USB On transition failed: {exc}") from exc
 
-    # Off and follower parking are safety transitions. Keep going through
-    # stop, NCM-only recompose, and coupling disarm even if the derived
-    # enablement mirror cannot be repaired.
+    # Off and follower parking are safety transitions. Keep going through stop,
+    # NCM-only recompose and coupling disarm even if the enablement mirror cannot
+    # be repaired.
     teardown_errors: list[str] = []
 
     _attempt_teardown(
@@ -590,10 +574,9 @@ def _reconcile_usbsink(
         teardown_errors.append(
             "USB audio function remained after recompose; direct capture left armed"
         )
-    # Always converge the persisted fan-in decision, even when the derived
-    # unit is already Off and the live fan-in probe is absent. Otherwise stale
-    # JASPER_FANIN_USB_DIRECT=enabled can survive a down daemon and re-arm on a
-    # later start despite canonical Off/follower parking.
+    # Even when the unit is already Off and the live fan-in probe is absent: a
+    # stale JASPER_FANIN_USB_DIRECT=enabled can survive a down daemon and re-arm on
+    # a later start despite Off or follower parking.
     if audio_withdrawn:
         _attempt_teardown(
             teardown_errors,
@@ -686,9 +669,8 @@ def _reconcile_bluetooth(
     if set(start_order) != set(lifecycle.runtime_units):
         raise RuntimeError("Bluetooth lifecycle declaration is incomplete")
 
-    # systemd enablement is derived state. Mirroring household intent onto all
-    # three units preserves boot state; role park/restore still comes back
-    # through this same coordinator rather than teaching grouping Bluetooth.
+    # Household intent on all three units preserves boot state; role park/restore
+    # comes back through this same coordinator.
     teardown_errors: list[str] = []
 
     if effective_on:
@@ -703,9 +685,8 @@ def _reconcile_bluetooth(
             )
 
     def reconcile_accessories() -> None:
-        # Optional Bluetooth accessories own their own adapter-unit registry.
-        # Request a fresh pass; the owner's freshness barrier is the request
-        # file it claims — see jasper.bluetooth.accessory_request.request_reconcile.
+        # The owner's freshness barrier is the request file it claims, see
+        # jasper.bluetooth.accessory_request.request_reconcile.
         request_reconcile("source-intent")
 
     if desired and not allowed:
@@ -743,9 +724,9 @@ def _reconcile_bluetooth(
         reconcile_accessories()
         return "on"
 
-    # Off is fail-closed: attempt every safe teardown step even if an earlier
-    # service refuses to stop. RF-kill is the strongest final guard, so a
-    # bluealsa or BlueZ failure must never prevent that attempt.
+    # Off is fail-closed: attempt every teardown step even if an earlier service
+    # refuses to stop. RF-kill is the strongest final guard, so a bluealsa or BlueZ
+    # failure must never prevent that attempt.
     for unit in stop_order:
         _attempt_teardown(
             teardown_errors,
@@ -765,9 +746,8 @@ def _reconcile_bluetooth(
     )
     radio_state: BluetoothRfkillState | None = None
     try:
-        # A conclusively absent adapter is already safe-Off. Read/probe errors
-        # still fail loudly, but absence itself must not make a household Off
-        # request fail after all source-owned services were torn down.
+        # A conclusively absent adapter is already safe-Off, and must not make a
+        # household Off request fail.
         radio_state = _wait_for_bluetooth_radio(ops, required=False)
     except (OSError, RuntimeError, TimeoutError, ValueError) as exc:
         teardown_errors.append(f"wait for Bluetooth radio: {exc}")
@@ -825,13 +805,6 @@ def _reconcile_once(
     status_path: str | None = None,
     status_writer: StatusWriter | None = None,
 ) -> int:
-    """Converge every declared source while the process lock is held.
-
-    The operation bundle is the only injection seam.  Full convergence always
-    handles both persistent enablement and runtime state, so there is no
-    separate deploy-only stop mode.
-    """
-
     from dbus_next.errors import (
         DBusError,
     )  # lazy: import cost, dbus_next must stay out of the resident daemons (ADR-0226)
@@ -1017,9 +990,8 @@ def reconcile(
 ) -> int:
     """Serialize and converge every source to the latest persisted intent.
 
-    systemd, boot, deploy, and direct operator invocations all share this lock.
-    The intent read happens after acquisition, so two coordinator processes can
-    never apply opposite snapshots concurrently.
+    The intent is read after the lock is taken, so two coordinator processes can
+    never apply opposite snapshots.
     """
 
     try:
@@ -1062,9 +1034,8 @@ def source_reconcile_lock(
 ):
     """Return the shared source-lifecycle reconcile lock context.
 
-    Cross-subsystem callers that must compose source lifecycle work acquire this
-    lock first. The ordinary source reconcile holds it while invoking the
-    coupling owner, preserving the global ``source -> coupling`` order.
+    Lock order is ``source -> coupling``: the source reconcile holds this while it
+    invokes the coupling owner.
     """
 
     return advisory_file_lock(

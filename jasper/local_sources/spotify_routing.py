@@ -2,22 +2,16 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Smart Spotify-target resolver: decides which device_id to send
-start_playback to, and what (if anything) needs to stop first.
+"""Smart Spotify-target resolver: decides which device_id to send start_playback
+to, and what (if anything) needs to stop first.
 
-- Spotify is being AirPlayed from a phone to the Pi (renderer aplactive=1 and
-  the AirPlay and Spotify tracks match by title): target the active Spotify
-  device (the phone), so the song change rides the existing AirPlay stream and
-  the phone's hardware volume buttons keep working.
-- AirPlaying NON-Spotify, or Bluetooth A2DP active: stop that source first,
-  then start librespot on the Pi. A voice command is an exclusive override,
-  never two streams at once.
+- Spotify is being AirPlayed from a phone to the Pi (aplactive=1 and the AirPlay
+  and Spotify titles match): target the phone, so the song change rides the
+  existing AirPlay stream and the phone's volume buttons keep working.
+- AirPlay with something other than Spotify, or Bluetooth A2DP: stop that source,
+  then start librespot. A voice command is an exclusive override, never two streams
+  at once.
 - Nothing playing on the Pi: start librespot.
-
-`_match_track` is deliberately conservative and title-only: Spotify and AirPlay
-often disagree on artist strings (collaborations, remasters, "Various
-Artists"). A Spotify session paused on a laptop cannot fool it as long as
-Spotify reports `is_playing=False` for that session.
 """
 from __future__ import annotations
 
@@ -46,9 +40,8 @@ _NON_ALNUM = re.compile(r"[^a-z0-9]+")
 
 
 def normalise(s: str) -> str:
-    """Lowercase, strip leading 'the/a/an', collapse non-alphanumeric to single
-    spaces, trim. Two strings normalise to the same value if they're 'the same
-    thing' for human matching purposes."""
+    """Fold two strings that name the same thing for a human to one value: lowercase,
+    no leading 'the/a/an', non-alphanumeric runs as single spaces."""
     if not s:
         return ""
     s = s.lower().strip()
@@ -58,13 +51,11 @@ def normalise(s: str) -> str:
 
 
 def _match_track(airplay_song: dict, spotify_playback: dict | None) -> bool:
-    """True iff the AirPlay-reported title matches Spotify's currently-playing
-    title. Title-only on purpose: artist strings get butchered across services
-    (collaborations, "Various Artists", remaster suffixes), so requiring artist
-    match produced too many false negatives. Two simultaneously-playing
-    sessions of the same song title are vanishingly rare, and the
-    `is_playing=True` guard already eliminates stale paused-session
-    coincidences."""
+    """True iff the AirPlay title matches Spotify's currently-playing title.
+
+    Title-only on purpose: artist strings differ across services (collaborations,
+    "Various Artists", remaster suffixes). The `is_playing` guard drops a stale
+    paused session on another device."""
     if not spotify_playback or not spotify_playback.get("is_playing"):
         return False
     item = spotify_playback.get("item") or {}
@@ -89,9 +80,8 @@ async def resolve_target(
     renderer,                                 # RendererClient
     librespot_name_pattern: str,
 ) -> Resolution:
-    """Determine the Spotify device_id to target and what (if anything)
-    needs to stop first. All four data fetches run in parallel —
-    total latency ≈ slowest single call (~200ms)."""
+    """Determine the Spotify device_id to target and what needs to stop first. The
+    four fetches run in parallel, so latency is the slowest single call (~200ms)."""
 
     async def _spotify_playback():
         return await asyncio.to_thread(sp.current_playback)
@@ -110,8 +100,7 @@ async def resolve_target(
         renderer.get_currentsong(),
         return_exceptions=True,
     )
-    # Defensive: any of the four can fail; we treat exceptions as
-    # "nothing known" rather than aborting the whole resolution.
+    # Any of the four can fail: treat it as "nothing known".
     if isinstance(renderers, BaseException):
         logger.debug("active_renderers failed: %s", renderers)
         renderers = {}
@@ -147,7 +136,6 @@ async def resolve_target(
             reason="bluetooth active",
         )
 
-    # librespot already active or nothing playing → just target librespot.
     return Resolution(
         device_id=librespot_id,
         stop_renderers=[],
@@ -160,22 +148,18 @@ async def resolve_target(
 
 
 async def stop_renderers(names: list[str]) -> None:
-    """Stop the renderers named in `names`. Names match
-    Resolution.stop_renderers values: airplay → mux's ``PREEMPT airplay``,
-    the same DropSession-then-MPRIS-Stop escalation mux runs when a source
-    loses the speaker; bluetooth → BlueZ AVRCP Pause when the source
-    phone/player exposes a MediaPlayer1 object. After stopping AirPlay the
-    service takes a beat to release the audio device — a small sleep avoids
-    a race where librespot starts while shairport-sync is still draining."""
+    """Stop the renderers named in `names`: airplay through mux's ``PREEMPT
+    airplay``, bluetooth through BlueZ AVRCP Pause when the phone exposes a
+    MediaPlayer1. The sleep after AirPlay avoids a race where librespot starts while
+    shairport-sync is still draining."""
     for name in names:
         try:
             if name == "airplay":
                 await mux_socket_command(
                     wire.mux_preempt(Source.AIRPLAY.value),
-                    # mux awaits the drop inline: DropSession then the MPRIS
-                    # Stop fallback, two 2 s busctl calls. The default 2 s
-                    # would time out here and start librespot while
-                    # shairport-sync is still draining.
+                    # mux awaits the drop inline: DropSession then the MPRIS Stop
+                    # fallback, two 2 s busctl calls. The default 2 s would time
+                    # out here and start librespot during the drain.
                     timeout=6.0,
                 )
             elif name == "bluetooth":

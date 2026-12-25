@@ -2,14 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Canonical music-source metadata.
-
-All music/content sources enter the speaker through jasper-fanin and
-then CamillaDSP. This module keeps the cross-cutting source facts in
-one place so adding a source is a declaration plus the source-specific
-probe/control hooks, not a scavenger hunt across mux, volume, and UI
-code.
-"""
+"""Canonical music-source metadata: the cross-cutting facts that mux, volume and
+the web pages share, one declaration per source."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -75,9 +69,8 @@ MUSIC_SOURCE_SPECS: tuple[MusicSourceSpec, ...] = (
 )
 
 MUSIC_SOURCES: tuple[Source, ...] = tuple(spec.id for spec in MUSIC_SOURCE_SPECS)
-# The wire spellings, for surfaces that read a source name back off a
-# daemon: mux's ``active_source`` also carries "idle" and, while a
-# measurement holds the fan-in test lease, that lane's label.
+# mux's ``active_source`` carries these, plus "idle" and, while a measurement holds
+# the fan-in test lease, that lane's label.
 MUSIC_SOURCE_VALUES: frozenset[str] = frozenset(
     source.value for source in MUSIC_SOURCES
 )
