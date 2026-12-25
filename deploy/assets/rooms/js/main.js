@@ -113,8 +113,8 @@ function groupingBody(g) {
   }
   // Runtime health (jasper.multiroom.state.derive_grouping_runtime):
   //   {health: "ok"|"degraded"|…, detail}. Present when grouping is on.
-  // A degraded bond — a follower that can't reach its leader, or (until the
-  // producer ships) a leader with no FIFO — shows amber + the reason, not a
+  // A degraded bond — a follower that can't reach its leader, or a leader with
+  // no FIFO — shows amber + the reason, not a
   // green "Grouped" hiding silent breakage. The detail (which may contain a
   // leader address) is rendered as a TEXT node, which h() escapes.
   const rt = g.runtime && typeof g.runtime === "object" ? g.runtime : null;

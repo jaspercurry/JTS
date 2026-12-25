@@ -32,6 +32,53 @@ if TYPE_CHECKING:
 # and reporting "unknown". Bounded so a wedged systemd can't stall a page.
 _PROBE_TIMEOUT_SEC = 5
 
+# What /sound/pair/ says for a blocked_reason of the grouping reconciler. The
+# tokens are its own and those of the two active-endpoint prechecks.
+_BLOCKED_DEFAULT = (
+    "This speaker could not join the pair. Press Dissolve group, then create "
+    "the pair again."
+)
+_BLOCKED_LAYOUT = (
+    "This speaker cannot join the pair because its saved layout cannot be read. "
+    "Open Speaker setup and save the layout again."
+)
+_BLOCKED_CROSSOVER = (
+    "This speaker cannot join the pair because its crossover did not pass the "
+    "safety check. Open Speaker setup and check the crossover."
+)
+_BLOCKED_BUSY = (
+    "This speaker could not join the pair because its sound output was in use. "
+    "Open the Status page and press Reboot speaker."
+)
+_BLOCKED_STUCK = (
+    "This speaker could not change from paired to solo. Open the Status page "
+    "and press Reboot speaker."
+)
+_BLOCKED_DETAIL = {
+    "active_content_pcm_busy": _BLOCKED_BUSY,
+    "active_content_pcm_unverified": _BLOCKED_BUSY,
+    "active_speaker_topology_unknown": _BLOCKED_LAYOUT,
+    "bake_graph_unprovable": _BLOCKED_CROSSOVER,
+    "baseline_not_ready": (
+        "This speaker cannot join the pair because its own setup is not "
+        "complete. Open Speaker setup and complete it."
+    ),
+    "crossover_graph_unprovable": _BLOCKED_CROSSOVER,
+    "crossover_inactive_state_unproven": _BLOCKED_STUCK,
+    "crossover_ownership_state_unknown": _BLOCKED_STUCK,
+    "crossover_teardown_failed": _BLOCKED_STUCK,
+    "driver_domain_emit_refused": _BLOCKED_CROSSOVER,
+    "graph_unprovable": _BLOCKED_CROSSOVER,
+    "role_transition_in_progress": (
+        "This speaker is still changing its role in the pair. Wait one minute."
+    ),
+    "snapcast_unavailable": (
+        "The software for pairs is not installed on this speaker. Connect it to "
+        "the internet, then create the pair again."
+    ),
+    "topology_unreadable": _BLOCKED_LAYOUT,
+}
+
 
 def read_unit_active_states(units: list[str]) -> dict[str, str]:
     """``systemctl is-active <units…>`` → ``{unit: state}``, fail-soft.
@@ -392,6 +439,10 @@ def read_grouping_state(
                 ),
                 "blocked_reason": endpoint.get("blocked_reason", ""),
             }
+        if cfg.error is None and (blocked := endpoint.get("blocked_reason")):
+            snapshot["runtime"]["detail"] = _BLOCKED_DETAIL.get(
+                blocked, _BLOCKED_DEFAULT
+            )
 
         # Snapcast provisioning progress (the grouping opt-in install): surfaced
         # so the /sound/pair/ wizard can show "Installing Snapcast…" while the

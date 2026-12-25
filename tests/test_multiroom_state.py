@@ -765,20 +765,35 @@ def test_endpoint_block_present_for_active_crossover_leader(tmp_path):
     }
 
 
-def test_endpoint_block_surfaces_fail_closed_block_reason(tmp_path):
-    """A REFUSED active-endpoint bond (fell back to solo active) surfaces the
-    fail-closed reason — the household-facing 'why it didn't join' signal."""
-    path = _write_env(tmp_path, _follower_env())
-    state = read_grouping_state(
-        path,
-        unit_state_reader=_stub,
-        endpoint_status_reader=lambda: {
-            "active_follower": False, "blocked_reason": "graph_unprovable",
-        },
-    )
+@pytest.mark.parametrize("reason", [
+    "active_content_pcm_busy", "active_content_pcm_unverified",
+    "active_endpoint_precheck_error", "active_speaker_topology_unknown",
+    "bake_graph_unprovable", "baseline_not_ready", "channel_not_single_box_pick",
+    "crossover_graph_unprovable", "crossover_inactive_state_unproven",
+    "crossover_ownership_state_unknown", "crossover_teardown_failed",
+    "driver_domain_emit_refused", "graph_unprovable",
+    "role_transition_in_progress", "snapcast_unavailable", "topology_unreadable",
+])
+def test_refused_endpoint_says_why_in_words(tmp_path, reason):
+    """A refused active-endpoint bond keeps its token in ``endpoint`` and puts
+    words, not the token, in the detail that the page shows."""
+    def read(blocked_reason):
+        return read_grouping_state(
+            _write_env(tmp_path, _follower_env()),
+            unit_state_reader=_stub,
+            endpoint_status_reader=lambda: {
+                "active_follower": False, "blocked_reason": blocked_reason,
+            },
+        )
+
+    state = read(reason)
     assert state["endpoint"] == {
-        "mode": "blocked", "role": "", "blocked_reason": "graph_unprovable",
+        "mode": "blocked", "role": "", "blocked_reason": reason,
     }
+    joined = read("")["runtime"]
+    assert state["runtime"]["detail"] not in ("", joined["detail"])
+    assert reason not in state["runtime"]["detail"]
+    assert state["runtime"]["health"] == joined["health"]
 
 
 def test_no_endpoint_block_for_dumb_member_or_solo(tmp_path):
