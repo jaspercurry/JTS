@@ -28,9 +28,8 @@
 #   - jasper.identity.identity_state.effective_hostnames extends the management-host
 #     allowlist behind the two HTTP guards (so a renamed speaker's UI keeps
 #     working),
-#   - /state.resilience.identity and jasper-doctor surface drift so the
-#     household is TOLD to pick a unique name instead of silently
-#     losing a speaker.
+#   - jasper-doctor reports drift, so the operator is told to pick a
+#     unique name instead of silently losing a speaker.
 #
 # Deliberately an observer: it never rewrites jasper.env, never renames
 # the host, never restarts daemons (mirrors jasper-wifi-guardian's
@@ -202,7 +201,7 @@ JASPER_IDENTITY_DRIFT=${DRIFT}"
 
 # Journal discipline: this runs every 5 minutes forever, so in steady
 # state it must be SILENT — events record transitions; the persistent
-# state lives in the file, /state.resilience.identity, and the doctor.
+# state lives in the file and the doctor.
 # CHANGED also covers the first run (no previous file). Manual runs
 # (`--reason manual`) always log: an operator invoking the script by
 # hand is asking for the answer.
@@ -229,8 +228,8 @@ TMP_FILE="${IDENTITY_FILE}.tmp"
 if ! cat > "$TMP_FILE" 2>/dev/null <<EOF
 # Written by jasper-identity-reconcile — do not edit (rewritten every run).
 # Effective network identity; consumed by
-# jasper.identity.identity_state.effective_hostnames (management allowlist),
-# /state.resilience.identity, and jasper-doctor.
+# jasper.identity.identity_state.effective_hostnames (management allowlist)
+# and jasper-doctor.
 ${IDENTITY_BODY}
 JASPER_IDENTITY_CHECKED_AT=${CHECKED_AT}
 EOF
