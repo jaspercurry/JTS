@@ -42,7 +42,7 @@ from jasper.web import (
     wifi_setup,
 )
 from jasper.web import __main__ as web_main
-from jasper.web._common import CSRF_COOKIE_NAME, WizardHandler
+from jasper.web._common import CSRF_COOKIE_NAME
 from jasper.web.nav import NAV, hub_paths, render_hub
 
 # Every handler factory below points its state and secret files here. A fixed
@@ -531,15 +531,6 @@ TABLED_POST_WIZARDS = [
 _COERCES_MALFORMED_BODY = frozenset({"wifi_setup"})
 
 
-def _post_route_table(handler_cls) -> dict:
-    """The page's live POST table; sound_setup keeps its own handler, whose
-    `do_POST` closes over its table."""
-    if issubclass(handler_cls, WizardHandler):
-        return dict(handler_cls.post_routes)
-    fn = handler_cls.do_POST
-    return fn.__closure__[fn.__code__.co_freevars.index("_POST_ROUTES")].cell_contents
-
-
 # POST routes whose body parses through `_common.json_body` — the decorator
 # marks its wrapper, so this tracks the routes themselves rather than a
 # hand-kept wizard list.
@@ -548,7 +539,7 @@ _JSON_BODY_POST_ROUTES = [
     for name, cls, _, posts in TABLED_WIZARDS
     if posts and name not in _COERCES_MALFORMED_BODY
     for path in posts
-    if getattr(_post_route_table(cls).get(path), "reads_json_body", False)
+    if getattr(cls.post_routes.get(path), "reads_json_body", False)
 ]
 
 
@@ -659,10 +650,9 @@ def test_a_malformed_json_body_never_reaches_a_route_body(
     assert req.status == int(http.HTTPStatus.BAD_REQUEST)
 
 
-# sound_setup is frozen with the tuning engine and keeps its own handler;
 # correction_setup runs as its own service, outside WIZARD_SPECS.
 _WIZARD_HANDLER_PAGES = [
-    *((s.label, s.make_server) for s in web_main.WIZARD_SPECS if s.label != "/sound"),
+    *((s.label, s.make_server) for s in web_main.WIZARD_SPECS),
     ("/correction", correction_setup.make_server),
 ]
 
