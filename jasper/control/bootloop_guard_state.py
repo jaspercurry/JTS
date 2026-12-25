@@ -4,9 +4,8 @@
 
 """Read-only snapshot of the boot-loop guard's marker for jasper-doctor.
 
-The guard is a oneshot, so its marker file is the only state. It is read
-fresh on every call so the row reflects this boot, including a guard that
-never ran. Always returns a dict with a top-level ``ran`` key; never raises.
+The guard is a oneshot, so its marker file is the only state. Always returns a
+dict with a top-level ``ran`` key; never raises.
 """
 from __future__ import annotations
 
@@ -25,9 +24,7 @@ def snapshot() -> dict[str, Any]:
     """Fail-soft marker read. Fields when the guard ran this boot:
     ``ran`` / ``tripped`` / ``reload_ok`` / ``boots_in_window`` /
     ``threshold`` / ``window_sec`` / ``checked_at`` / ``units`` (drop-in
-    targets when tripped). A missing or corrupt marker resolves to
-    ``{"ran": False}`` — the guard fails open, and so does its
-    observability."""
+    targets when tripped). A missing or corrupt marker is ``{"ran": False}``."""
     try:
         with open(_marker_path(), encoding="utf-8") as f:
             raw = json.load(f)

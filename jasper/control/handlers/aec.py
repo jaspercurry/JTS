@@ -62,12 +62,11 @@ def _scheduled(
 
 
 def _schedule_usb_gadget_recompose() -> bool:
-    """Hand delayed, debounced apply to systemd before returning to the client.
+    """Hand the delayed apply to systemd before returning to the client.
 
-    Restarting an already-running oneshot cancels its 350 ms grace sleep and
-    begins it again, so rapid switch changes naturally debounce.  Unlike an
-    in-process Timer, the durable intent's apply job survives jasper-control
-    exiting after this request.
+    Restarting a running oneshot cancels its 350 ms grace sleep and begins it
+    again, so rapid switch changes debounce. Unlike an in-process Timer, the job
+    survives jasper-control exiting after this request.
     """
     resp = restart_broker.reset_then_manage(
         _USB_MIC_APPLY_UNIT,
@@ -87,11 +86,9 @@ def _aec_commission_running() -> bool:
 
 
 def _start_aec_commission() -> bool:
-    """Hand the audible re-commissioning run to systemd before returning.
-
-    ``--no-block``: the run takes minutes and the browser only needs the job
-    accepted — the /aec poll's ``commission.running`` probe tracks the rest.
-    A START_ONLY broker unit: the broker denies ``reset-failed`` against it.
+    """Queue the audible re-commissioning run; it takes minutes, and the /aec
+    poll's ``commission.running`` tracks it. No ``reset-failed`` first: the
+    broker denies that verb for a START_ONLY unit.
     """
     unit = aec_endpoints.AEC_COMMISSION_SERVICE
     resp = restart_broker.manage_units(
@@ -114,33 +111,23 @@ def _start_xvf_firmware_update() -> None:
 _USB_MIC_LEG_APPLY_COALESCE_SECONDS = 5.0
 _usb_mic_leg_apply_lock = threading.Lock()
 _usb_mic_leg_apply_pending: tuple[str, float] | None = None
-# Serializes POST /aec/commission's check-then-start across
-# ThreadingHTTPServer workers, so two clicks cannot both pass the is-active
-# probe before either start lands.
+# Makes POST /aec/commission's check-then-start atomic across worker threads.
 _aec_commission_start_lock = threading.Lock()
 
 
 def _commission_start_body(*, running: bool) -> dict[str, Any]:
-    """The `commission` object on a start refusal: no run's verdict to report.
-
-    Same keys as GET /aec's, so one client-side reader handles both.
-    """
+    """The `commission` object on a start refusal, with GET /aec's keys."""
     return {"running": running, "state": "", "detail": ""}
 
 
 class AecRoutes(ControlHandlerMixin):
     def _get_aec(self) -> None:
-        # AEC bridge state + per-leg config + wake threshold.
-        # Threshold is read from wake_model.env — the same
-        # file the /assistant/wake/ form save writes the model into, so
-        # both controls stay in sync without sharing code.
         self._send_json(aec_endpoints.aec_full_status())
 
     def _post_aec_usb_mic(self) -> None:
-        # Persist intent before descriptor mutation. The gadget restart is
-        # delayed very slightly so a request arriving over its own USB-NCM
-        # link can receive this response before re-enumeration drops that
-        # link for a few seconds.
+        # The gadget restart is slightly delayed, so a request that arrives over
+        # its own USB-NCM link gets this response before re-enumeration drops
+        # that link for a few seconds.
         body = self._read_json()
         enabled = body.get("enabled")
         if not isinstance(enabled, bool):
@@ -207,8 +194,8 @@ class AecRoutes(ControlHandlerMixin):
             )
             return
         leg = leg.strip()
-        # Match GET /aec's fresh reconciler-owned view. jasper-control is
-        # long-lived, so its process environment can lag a mic hotplug.
+        # The file, not os.environ: this process's environment can lag a mic
+        # hotplug.
         choices = usb_mic_leg_choices(aec_endpoints.fresh_jasper_env())
         allowed = {
             str(choice.get("value") or "")
@@ -227,11 +214,9 @@ class AecRoutes(ControlHandlerMixin):
                 status=409,
             )
             return
-        # Serialize the read/write/apply decision across ThreadingHTTPServer
-        # workers. Same-value saves are true no-ops. A deliberate changed
-        # value clears systemd's crash-loop counter before restart so rapid
-        # authenticated changes cannot spend the restart burst (the
-        # reconciler uses the same safety contract).
+        # Under the lock, a same-value save is a no-op. A changed value clears
+        # systemd's crash-loop counter before the restart, so rapid changes
+        # cannot spend the restart burst.
         with _usb_mic_leg_apply_lock:
             persisted_matches = read_usb_mic_leg() == leg
             if persisted_matches:
@@ -309,19 +294,8 @@ class AecRoutes(ControlHandlerMixin):
         return
 
     def _post_aec_threshold(self) -> None:
-        # Sensitivity slider on the /assistant/wake/ page. Writes
-        # JASPER_WAKE_THRESHOLD into wake_model.env (same
-        # file the /assistant/wake/ form save writes the model into)
-        # and restarts jasper-voice — the openWakeWord
-        # detector reads the threshold at startup, so a hot
-        # config change without a restart wouldn't take
-        # effect on the next wake.
-        #
-        # AEC-mode and leg toggles share the reconciler
-        # which already restarts voice; threshold-only
-        # changes bypass the reconciler since they don't
-        # need the bridge to restart. Non-blocking — the
-        # slider's "Applying…" state is just UX.
+        # jasper-voice reads the threshold at startup, so it must restart. Not
+        # through the AEC reconciler: the bridge does not need a restart.
         body = self._read_json()
         try:
             threshold = float(cast(Any, body.get("threshold")))
@@ -367,10 +341,8 @@ class AecRoutes(ControlHandlerMixin):
         return
 
     def _post_aec_commission(self) -> None:
-        # One-tap chip-AEC re-commissioning: start the root oneshot that runs
-        # the audible measurement (minutes; stops voice/AEC while it runs).
-        # Button-initiated only — nothing else starts this unit. The lock
-        # makes check-then-start atomic across worker threads.
+        # Audible, takes minutes, and stops voice/AEC while it runs, so only a
+        # button may start it.
         with _aec_commission_start_lock:
             if _aec_commission_running():
                 self._send_json(

@@ -55,26 +55,20 @@ if TYPE_CHECKING:
 
 SCHEMA_VERSION = 1
 
-# Signal-path codes that name a CONSEQUENCE rather than a cause, so a
-# cause-naming detector may displace them (:func:`_yields_to_a_named_cause`).
+# Codes that name a consequence, so a cause-naming detector may displace them.
 # `output_deaf` is what a stopped DSP, a live coherence contradiction and a
-# parked transport ALL look like from the DAC end: the lane is armed, nothing
-# produces for it, so outputd zero-fills. `output_ring_stalled` is the same
-# three seen from the other end — fan-in's ring stalls on `no_reader` when
-# CamillaDSP is gone, so a named cause must still displace it.
+# parked transport all look like from the DAC end; `output_ring_stalled` is the
+# same three seen from fan-in's ring.
 _SYMPTOM_ONLY_CODES = frozenset({"output_deaf", "output_ring_stalled"})
 
-# The two `classify_signal_path` codes that mean "outputd is not delivering
-# audio, for a reason `classify_signal_path` cannot see": outputd never started
-# at all (its missing-declaration `ExecCondition` kept the unit down, so its
-# control socket never answers) or it is up but self-reports a non-ALSA backend
-# (`action=park_until_active_graph` keeps sockets alive on a `fake` backend
-# without opening ALSA). `undeclared_hardware_signal` refines only these two;
-# every other concrete `classify_signal_path` issue is left untouched.
+# outputd is not delivering audio for a reason `classify_signal_path` cannot
+# see: its start gate kept the unit down, so its socket never answers, or it
+# runs the parked `fake` backend, which opens no ALSA device.
+# `undeclared_hardware_signal` refines only these two codes.
 _UNDECLARED_OUTPUT_CODES = frozenset({"output_absent", "output_backend_inactive"})
 
 # The shared-path units whose restart interrupts every source, and the incident
-# key stem each one reports under (the stems `_likely_area` already classifies).
+# key stem each one reports under.
 RESTART_WATCH_UNITS = {
     FANIN_SERVICE: "path.fanin",
     CAMILLA_SERVICE: "path.camilla",
@@ -83,12 +77,8 @@ RESTART_WATCH_UNITS = {
 
 
 def _yields_to_a_named_cause(signal_path: Mapping[str, Any]) -> bool:
-    """True when a cause-naming detector may replace this signal path.
-
-    Shared by the three "the box cannot emit at all" detectors in
-    :func:`_named_cause_path`: they claim only the ground where the path
-    looks clean, plus :data:`_SYMPTOM_ONLY_CODES`. A concrete live fan-in /
-    outputd failure still wins.
+    """True when a cause-naming detector may replace this signal path: it does
+    not outrank a concrete live fan-in or outputd failure.
     """
     return (
         signal_path.get("status") != "issue"
@@ -156,10 +146,9 @@ def _named_cause_path(
 ) -> dict[str, Any]:
     """The live signal path with the cause-naming detectors layered onto it."""
     signal_path = prelude.signal_path
-    # Rank order: a stopped DSP is fixed NOW by starting it, a live coherence
-    # contradiction by changing the layout, a transport park only by rebuilding
-    # the topology on the ring. Each outranks ok / warn / idle / unknown: the
-    # box cannot emit audio at all, and absence of evidence should not hide that.
+    # The first cause that holds wins. Each outranks ok / warn / idle / unknown:
+    # the box cannot emit audio at all, and absence of evidence should not hide
+    # that.
     for cause in (
         stopped_dsp_signal(ap, service_states),
         prelude.coherence_park,
@@ -167,11 +156,9 @@ def _named_cause_path(
     ):
         if cause is not None and _yields_to_a_named_cause(signal_path):
             signal_path = cause
-    # Checked by CODE, not the `_yields_to_a_named_cause` guard above:
-    # `classify_signal_path`'s outputd-absent/non-ALSA branch is already
-    # "issue" status, so this refines its generic wording rather than
-    # outranking a different concrete issue. Runs last, so `stopped_dsp`
-    # and `parked` keep priority.
+    # By code, not by the guard above: these codes are already "issue" status,
+    # so this refines their generic wording. Last, so the three causes above
+    # keep priority.
     if (
         prelude.undeclared_hardware is not None
         and signal_path.get("code") in _UNDECLARED_OUTPUT_CODES
@@ -239,7 +226,6 @@ def _overall(
 def _incident_views(
     issues: list[dict[str, Any]], active_source: str | None, sampled_at: float,
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
-    """The one incident the card leads with, and up to five others."""
     priority = lambda issue: incident_priority(issue, active_source)
     ongoing_issues = [
         issue for issue in issues
@@ -287,7 +273,6 @@ def _technical(
     outputd: OutputdStatus | None,
     route_state: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """The daemons' own readings behind the household card."""
     current = _mapping(ap.get("current"))
     fanin = _mapping(current.get("fanin"))
     return {
@@ -344,8 +329,7 @@ def compose_audio_health(
 
     ``transport_park`` is ``jasper.control.transport_eligibility.snapshot()``,
     passed in rather than read here: the incident rows and this headline must
-    be the SAME tick's verdict, and it is a file read that belongs on the slow
-    cadence.
+    be the same tick's verdict.
     """
     active_source, latency = prelude.active_source, prelude.latency
     signal_path = _named_cause_path(prelude, airplay, service_states, transport_park)

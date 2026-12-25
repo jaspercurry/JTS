@@ -4,8 +4,6 @@
 
 """Concern-scoped route mixins for :mod:`jasper.control.server`.
 
-The server module retains request guards, route tables, and dispatch ordering.
-These mixins own the route bodies behind that stable boundary — grouping,
-system, and peering also own module-level singletons, and peering owns its
-daemon's lifecycle.
+The server module owns the request guards, the route tables and the dispatch
+order; these mixins own the route bodies.
 """

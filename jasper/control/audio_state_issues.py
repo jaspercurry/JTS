@@ -2,12 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The incident-row builder: one ``/state`` and ``/system`` audio incident row
-per condition.
+"""The incident-row builder: one audio incident row per condition.
 
 It only names conditions computed elsewhere, so two surfaces that report one
-fact cannot drift apart (#2812). The parked-transport tests call it directly,
-one row per park class (ADR-0178).
+fact cannot drift apart (#2812).
 """
 from __future__ import annotations
 
@@ -27,9 +25,7 @@ from ._health_sources import (
 from .audio_incidents import issue_row, path_row
 from .audio_signal_path import park_detail, path_signal, stopped_dsp_signal
 
-# Signal-path codes whose incident row IS that path shape, so the row carries
-# the path's own sentence rather than a second copy of it: one writer per
-# household sentence.
+# Signal-path codes whose incident row carries the path's own sentence.
 _PATH_CODE_ROW_KEYS = {
     "path_stalled": "path.fanin_watchdog_stale",
     "output_deaf": "path.outputd_content_deaf",
@@ -42,7 +38,6 @@ _INPUT_PATH_CODES = frozenset({"input_absent", "input_broken", "input_stalled"})
 
 
 def _signal_row(key: str, signal: Mapping[str, Any]) -> dict[str, Any]:
-    """The shared-path row that carries ``signal``'s own sentence."""
     # An ``unknown`` path is as much an incident as a silent one.
     severity = "warn" if signal["status"] == "warn" else "issue"
     return path_row(key, signal["headline"], signal["detail"], severity)
@@ -51,13 +46,11 @@ def _signal_row(key: str, signal: Mapping[str, Any]) -> dict[str, Any]:
 def _park_rows(
     coherence_park: Mapping[str, Any] | None, park_state: Mapping[str, Any],
 ) -> list[dict[str, Any]]:
-    """ADR-0178's named transport parks, one row per class so both surfaces
-    see EVERY tracked issue this box waits on rather than a first-match
-    verdict -- or, with no named park, the live coherence contradiction.
-
-    The park CLASS rides the key; the row's detail is THIS class's household
-    sentence. The operator's raw detail and the remedy command stay in doctor
-    and ``/system/snapshot``'s ``transport_park``.
+    """ADR-0178's named transport parks, one row per class so a surface sees
+    every tracked issue this box waits on -- or, with no named park, the live
+    coherence contradiction. The class rides the key; the operator's raw detail
+    and the remedy command stay in doctor and ``/system/snapshot``'s
+    ``transport_park``.
     """
     if park_state.get("status") != "parked":
         if coherence_park is None:
@@ -90,8 +83,7 @@ def _daemon_rows(
     if stopped_dsp is not None:
         rows.append(_signal_row("path.camilla_stopped", stopped_dsp))
     if outputd is None:
-        # The setup hint wins here and below, so this row and the headline say
-        # one thing for one fact (#2812).
+        # The setup hint wins here and below, as it does in the headline (#2812).
         rows.append(_signal_row(
             "path.outputd_unavailable",
             undeclared_hardware or path_signal("output_absent"),
@@ -104,7 +96,7 @@ def _signal_path_rows(
     active_source: str | None,
     undeclared_hardware: Mapping[str, Any] | None,
 ) -> list[dict[str, Any]]:
-    """The row a signal-path shape IS, carrying that shape's own sentence."""
+    """The rows a signal-path shape IS, carrying that shape's own sentence."""
     code = signal_path.get("code")
     if code in _INPUT_PATH_CODES:
         return [issue_row(
@@ -211,8 +203,8 @@ def state_issues(
     undeclared_hardware: Mapping[str, Any] | None = None,
     transport_park: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    # Ahead of the live-daemon rows and OUTSIDE the warmup gate: a park is
-    # structural, true at boot, and never cleared by a restart.
+    # Outside the warmup gate: a park is structural, true at boot, and never
+    # cleared by a restart.
     issues = _park_rows(coherence_park, mapping(transport_park))
     warmup = bool(airplay.get("warmup_active"))
     if activity_unknown:

@@ -4,8 +4,8 @@
 
 """The one resident audio-health sampling loop.
 
-Two cadences: fast (every tick) and slow (route and topology, 60 s). Only this
-loop's thread is resident; the AirPlay collector is sampled inline from it.
+Two cadences: fast (every tick) and slow (route and topology, 60 s). The AirPlay
+collector is sampled inline from this loop's thread.
 """
 from __future__ import annotations
 
@@ -59,7 +59,7 @@ LOCAL_STATUS_TIMEOUT_SEC = 1.0
 
 
 def _read_mux_status() -> dict[str, Any]:
-    """Read mux's already-normalized source activity over its local UDS."""
+    """Mux's STATUS: which source is playing."""
     return asyncio.run(
         mux_socket_command(wire.STATUS, timeout=LOCAL_STATUS_TIMEOUT_SEC)
     )
@@ -71,7 +71,6 @@ def _incident_context(
     active_source: str | None,
     system: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Capture persisted incident evidence."""
     current = mapping(airplay.get("current"))
     fanin = mapping(current.get("fanin"))
     source_input = (
@@ -84,9 +83,8 @@ def _incident_context(
         "clock_mode": mapping(fanin.get("host_clock")).get("ladder"),
         "input": {"rms_dbfs": source_input.get("rms_dbfs")},
         "output": {"snd_pcm_delay_ms": fresh_dac_delay_ms(output)},
-        # Why the box could not keep up, frozen with the incident: SoC
-        # throttling and memory stall pressure are the two host conditions
-        # that starve the audio path without leaving a trace in it.
+        # SoC throttling and memory stall pressure starve the audio path without
+        # leaving a trace in it.
         "host": {
             "throttled_now": host.get("throttled_now"),
             "throttled_history": host.get("throttled_history"),
@@ -100,7 +98,6 @@ def _incident_context(
 
 
 class AudioHealthSampler:
-    """The one production audio-health loop, with bounded in-memory history."""
 
     def __init__(
         self,
@@ -134,9 +131,8 @@ class AudioHealthSampler:
         self._service_probe = service_probe
         self._system_probe = system_probe
         self._output_hardware_probe = output_hardware_probe or load_output_hardware_state
-        # The snapshot, not the bare topology (#2812 B2): a missing file's
-        # draft auto-seeds hardware from the observed record, so only
-        # revision == "missing" says nothing was ever declared.
+        # The snapshot, not the bare topology: only revision == "missing" says
+        # nothing was ever declared (see `undeclared_hardware_signal`).
         self._output_topology_probe = output_topology_probe or load_output_topology_snapshot
         observation_gap = max(15.0, sample_interval_sec * 3.0)
         self._issues = IssueTracker(
@@ -148,8 +144,8 @@ class AudioHealthSampler:
         )
         self._outputd: OutputdStatus | None = None
         self._route: dict[str, Any] | None = None
-        # Refreshed on the slow `_route_interval` cadence, not every fast tick:
-        # declared topology changes only when a household saves a new layout.
+        # Refreshed on the slow cadence: the declared topology changes only when
+        # a household saves a new layout.
         self._output_topology_snapshot: Any = None
         self._transport_park: dict[str, Any] | None = None
         self._service_states: dict[str, dict[str, Any]] = {}
@@ -241,12 +237,11 @@ class AudioHealthSampler:
         return snapshot
 
     def airplay_snapshot(self) -> dict[str, Any]:
-        """The AirPlay collector's own snapshot: the live fan-in and CamillaDSP
-        readings that ``/system/snapshot`` projects."""
+        """The AirPlay collector's own snapshot, for ``/system/snapshot``."""
         return self._airplay.snapshot()
 
     def outputd_snapshot(self) -> OutputdStatus | None:
-        """Reuse the cached outputd observation in ``/system/snapshot``."""
+        """The cached outputd observation, for ``/system/snapshot``."""
         with self._lock:
             return copy.deepcopy(self._outputd)
 
@@ -267,8 +262,7 @@ class AudioHealthSampler:
             else:
                 self._last_sample_error = None
             elapsed = time.monotonic() - started
-            # Floor bounds the loop rate when a tick overruns the interval,
-            # so a slow tick under load can't collapse it to a tight spin.
+            # A slow tick under load must not collapse the loop to a tight spin.
             time.sleep(max(1.0, self._sample_interval - elapsed))
 
     def _tick(self) -> None:
@@ -321,11 +315,9 @@ class AudioHealthSampler:
                 self._output_topology_snapshot = self._output_topology_probe()
             except MONITOR_ERRORS:
                 logger.debug("audio health output-topology probe failed", exc_info=True)
-                # Keep the previously cached snapshot: a transient read failure
-                # must not blank the declared side of the B1/B2 comparison.
-            # ADR-0178's transport parks ride the SLOW cadence with the
-            # topology read they classify; their own snapshot() is fail-soft,
-            # so a bad read lands as status="unavailable" rather than raising.
+                # Keep the cached snapshot: a transient read failure must not
+                # blank the declared layout.
+            # Fail-soft: a bad read lands as status="unavailable".
             self._transport_park = transport_eligibility.snapshot()
             self._last_route_sample_at = now
 
@@ -463,15 +455,13 @@ class AudioHealthSampler:
         return pressure if isinstance(pressure, Mapping) else None
 
     def transport_park_snapshot(self) -> dict[str, Any]:
-        """The transport-park verdict THIS sampler last computed.
+        """The transport-park verdict this sampler last computed.
 
-        ``/state`` reads it from here rather than calling
+        ``/system/snapshot`` reads it from here rather than calling
         ``transport_eligibility.snapshot()`` again: the incident rows and the
-        signal-path headline in the same payload were built from this cached
-        value, and a fresher read would let one response disagree with itself —
-        the box parked in ``resilience`` and playing in ``audio_health``.
-
-        Falls back to a fresh read only before the first slow tick.
+        headline in the same payload were built from this cached value, and a
+        fresher read would let one response disagree with itself. Reads fresh
+        only before the first slow tick.
         """
         cached = self._transport_park
         if cached is not None:

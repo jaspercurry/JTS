@@ -39,12 +39,9 @@ def _bonded_follower_mic_payload(leader: str) -> dict[str, Any]:
 
 
 def _voice_starting_mic_payload() -> dict[str, Any] | None:
-    """Return a first-class /mic payload while jasper-voice is in flight.
-
-    The voice daemon creates its UDS socket late in startup, so during a
-    restart/provider switch/unbond a missing socket means "not ready yet",
-    not "offline". The distinction is drawn here so the landing page stays a
-    dumb renderer of /mic state.
+    """A first-class /mic payload while jasper-voice is starting: the daemon
+    creates its UDS socket late in startup, so a missing socket then means "not
+    ready yet", not "offline".
     """
     states = read_unit_states(
         (JASPER_VOICE_SERVICE,), timeout=_VOICE_UNIT_SHOW_TIMEOUT_SECONDS,
@@ -81,11 +78,8 @@ def _voice_offline_mic_payload(error: str) -> dict[str, Any]:
 
 class VoiceRoutes(ControlHandlerMixin):
     def _get_mic(self) -> None:
-        # Read mic mute state from the voice daemon's STATUS
-        # response. A bonded follower intentionally parks local
-        # voice, and a daemon restart temporarily lacks its UDS socket;
-        # report both as first-class states instead of making every
-        # client reinterpret a missing UDS as failure.
+        # A bonded follower parks local voice on purpose, and a restarting daemon
+        # has no UDS socket yet: both are first-class states, not failures.
         leader = _peering.pair_follower_leader_addr()
         if leader:
             self._send_json(_bonded_follower_mic_payload(leader))
@@ -155,21 +149,17 @@ class VoiceRoutes(ControlHandlerMixin):
         )
         if result is None:
             return
-        # Result codes from voice_daemon's manual_session_*:
-        #   OK / BUSY / CAP / PAUSED / MUTED / MEASURING / NOT_READY /
-        #   NO_SESSION / ALREADY_ENDED / UNKNOWN_SOURCE / NO_ROOM_MIC / ERROR
-        # Map non-OK outcomes to non-2xx so remote and automation
-        # callers receive an actionable status.
+        # Non-OK outcomes map to non-2xx so remote and automation callers get an
+        # actionable status.
         http_status = 200
         if result.get("result") not in ("OK", "ALREADY_ENDED", None):
             if result.get("result") in ("CAP", "PAUSED", "MUTED", "MEASURING", "NOT_READY"):
                 http_status = 503
             elif result.get("result") in ("BUSY", "NO_SESSION"):
                 http_status = 409
-            # Both are bad REQUESTS, not transient states: the caller named a
-            # source this speaker does not have, or named none on a speaker
-            # whose only input is a push-to-talk source. Retrying either
-            # unchanged can never succeed, so 400 rather than 503.
+            # Bad REQUESTS, not transient states: the caller named a source this
+            # speaker does not have, or named none on a speaker whose only input
+            # is push-to-talk. A retry can never succeed, so 400 and not 503.
             elif result.get("result") in ("UNKNOWN_SOURCE", "NO_ROOM_MIC"):
                 http_status = 400
             else:
@@ -179,13 +169,8 @@ class VoiceRoutes(ControlHandlerMixin):
 
     def _post_cue_play(self) -> None:
         # POST /cue/play  body: {"slug": "<cue_slug>"}
-        # Routes the request through voice_daemon's control
-        # socket so the cue plays through the daemon's
-        # already-correctly-gained TtsPlayout. A separate
-        # standalone client (e.g., `jasper-cues play <slug>`)
-        # would have to recreate the daemon's volume math
-        # to match levels, and got it wrong (~20 dB too
-        # loud). Centralising here keeps levels consistent.
+        # Through the voice daemon, so the cue plays at its TtsPlayout's gain; a
+        # standalone client would have to recreate that volume math.
         body = self._read_json()
         slug = (body.get("slug") or "").strip()
         if not slug:
@@ -194,8 +179,7 @@ class VoiceRoutes(ControlHandlerMixin):
                 status=400,
             )
             return
-        # Cues run ~5-6s of audio plus duck/restore plus drain.
-        # 30s gives generous headroom even for the longest reasonable cue.
+        # A cue runs ~5-6 s of audio plus duck, restore and drain.
         result = self._voice_cmd_or_error(
             wire.voice_cue_play(slug),
             timeout=30.0,
@@ -219,11 +203,8 @@ class VoiceRoutes(ControlHandlerMixin):
         return
 
     def _post_mic_mute(self) -> None:
-        # POST /mic/mute  body: {"muted": bool}
-        # Idempotent set. Forwards MUTE or UNMUTE to the voice
-        # daemon's control socket, which drops mic frames at
-        # the wake-loop gate (mute) or resumes (unmute) and
-        # plays a short click on either edge for feedback.
+        # POST /mic/mute  body: {"muted": bool}. Idempotent set. The voice daemon
+        # drops mic frames at the wake-loop gate and plays a click on either edge.
         leader = _peering.pair_follower_leader_addr()
         if leader:
             payload = _bonded_follower_mic_payload(leader)
@@ -251,8 +232,7 @@ class VoiceRoutes(ControlHandlerMixin):
             muted=bool(body["muted"]),
             client=self.address_string(),
         )
-        # Read back the truth from the daemon. STATUS is cheap
-        # and the daemon's flag is authoritative.
+        # Read back the truth: the daemon's flag is authoritative.
         try:
             st = asyncio.run(
                 voice_socket_command(
@@ -263,7 +243,6 @@ class VoiceRoutes(ControlHandlerMixin):
             )
             muted_now = bool(st.get("mic_muted", False))
         except Exception:  # noqa: BLE001
-            # If readback fails, trust the set and move on.
             muted_now = bool(body["muted"])
         self._send_json({"muted": muted_now, "result": result.get("result")})
         return

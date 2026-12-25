@@ -126,9 +126,9 @@ def present_incident(
     ]
     recurrence: dict[str, Any] | None = None
     if matching:
-        # A coalesced record retains first/last occurrence plus total count,
-        # not every timestamp. If it straddles the window boundary, only its
-        # last occurrence is provably inside, so expose a lower bound.
+        # A coalesced record keeps first and last occurrence plus a total. If it
+        # straddles the window boundary, only its last occurrence is provably
+        # inside, so expose a lower bound.
         count = sum(
             max(1, as_int(item.get("count"), 1))
             if _timestamp(

@@ -4,11 +4,9 @@
 
 """Per-source timing cards and the source-availability roll-up.
 
-Continuity and timing are separate axes (see ``audio_health``'s module
-docstring): this leaf answers only "how is this source's stream timed" and
-"is this source's renderer even up", never whether the shared path is
-carrying sound at all -- that verdict is `signal_path`'s, spliced in by the
-caller.
+This leaf answers only "how is this source's stream timed" and "is this
+source's renderer up". Whether the shared path carries sound is
+``signal_path``'s verdict, spliced in by the caller.
 """
 from __future__ import annotations
 

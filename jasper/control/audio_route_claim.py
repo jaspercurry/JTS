@@ -2,13 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The declared route claim and its post-DSP transport coherence.
+"""The declared route claim and its post-DSP transport coherence, read by the
+audio-health sampler on its slow (60 s) cadence.
 
-A leaf the audio-health composer reads on its slow (60 s) cadence:
-:func:`read_route_claim` is the public entry, pairing the runtime plan's
-route profile with the same transport-coherence evidence ``jasper-doctor``
-reads, so the dashboard and doctor cannot disagree about whether the post-DSP
-route is connected.
+The contradictions come from ``transport_coherence_errors``, the detector
+jasper-doctor reads, so the dashboard and doctor share one definition.
 """
 from __future__ import annotations
 
@@ -29,12 +27,10 @@ logger = logging.getLogger(__name__)
 
 
 def _empty_transport() -> dict[str, Any]:
-    """Return a fresh "no contradictions" transport state.
-
-    Built per call, never copied from a module constant: ``dict(constant)`` is
-    shallow, so every caller would share one ``coherence_errors`` list and a
-    single append anywhere would report the box as parked for the lifetime of
-    the process.
+    """A fresh "no contradictions" transport state. Built per call:
+    ``dict(constant)`` is shallow, so callers would share one
+    ``coherence_errors`` list and a single append would report the box as
+    parked for the lifetime of the process.
     """
     return {"coherence_errors": [], "capability_gap": None}
 
@@ -45,12 +41,9 @@ def _transport_state(
     camilla_devices: Mapping[str, Any] | None,
     topology: Any,
 ) -> dict[str, Any]:
-    """Pair the post-DSP transport contradictions with their actionable cause.
-
-    ``transport_coherence_errors`` is the single detector — doctor reads the
-    same function — so this offers no second opinion about what "disconnected"
-    means.  The capability gap says *why* it cannot self-heal when the saved
-    layout needs hardware the DAC does not have.
+    """The post-DSP transport contradictions, with the capability gap that says
+    why they cannot self-heal when the saved layout needs hardware the DAC does
+    not have.
     """
     from jasper.route.transport_coherence import transport_coherence_errors  # lazy: import cost, keeps route assembly off control startup
 
@@ -62,29 +55,24 @@ def _transport_state(
     gap = active_lane_capability_gap(topology)
     return {
         "coherence_errors": list(errors),
-        # An unrecognized DAC profile carries no capability_gap: it is not
-        # proof of a gap, only the absence of a profile to check.
+        # An unrecognized DAC profile is not proof of a gap.
         "capability_gap": gap.to_dict() if isinstance(gap, ActiveLaneCapabilityGap) else None,
     }
 
 
 def _parked_graph_transport() -> dict[str, Any]:
-    """Transport state for the intentional PARKED graph.
-
-    Feeds :func:`~jasper.control.audio_signal_path.parked_signal` through the same
-    ``coherence_errors`` channel the transport detector uses, so the parked
-    wording keeps one writer. The capability gap is resolved as
-    :func:`_transport_state` resolves it, so a no-active-lane DAC still gets
-    that clause after this reason, not instead of it.
+    """Transport state for the intentional PARKED graph, through the same
+    ``coherence_errors`` channel the transport detector uses, so
+    :func:`~jasper.control.audio_signal_path.parked_signal` stays the one writer
+    of the parked wording.
     """
     from ..active_speaker.graph_selector import parked_muted_exits  # lazy: import cost, the graph verifier loads only for a parked graph
 
     try:
         topology = load_output_topology_strict()
     except OutputTopologyError:
-        # A malformed saved layout must not be reclassified as an empty draft:
-        # that would tell a household to choose a new layout while hiding a
-        # fault doctor correctly fails on.
+        # Not an empty draft: that would tell a household to choose a new layout
+        # while hiding a fault doctor fails on.
         return {
             "coherence_errors": [
                 "Saved speaker layout is unavailable or invalid; run jasper-doctor"
@@ -102,20 +90,15 @@ def _parked_graph_transport() -> dict[str, Any]:
 
 
 def _read_transport_state(plan: Any) -> dict[str, Any]:
-    """Read the transport evidence the coherence detector needs, for ``plan``.
-
-    Reads the evidence doctor reads, so the dashboard and ``jasper-doctor``
-    cannot disagree about whether the post-DSP route is connected: both halves
-    of the loopback pair (the loaded CamillaDSP graph, and outputd's LIVE
-    capture PCM with its env as the fallback), and both statefiles.
+    """The transport evidence for ``plan``: the loaded CamillaDSP graph, from
+    either statefile, against outputd's env.
 
     Silent when the loaded graph does not target a registered output endpoint:
-    that is "coherence unknown", and doctor skips the same detector on the same
-    evidence rather than reporting a contradiction it cannot see both halves of.
+    that is "coherence unknown", not a contradiction.
 
-    ``plan.route_policy_errors`` is deliberately NOT read instead: that tuple
-    mixes these contradictions with USB low-latency route-policy errors, and a
-    policy error is not a reason to tell a household its speaker is parked.
+    ``plan.route_policy_errors`` is deliberately not read instead: it mixes
+    these contradictions with USB low-latency route-policy errors, and a policy
+    error is not a reason to tell a household its speaker is parked.
     """
     from jasper.route.observe import output_endpoint_evidence_from_statefiles  # lazy: import cost, keeps route assembly off control startup
 
@@ -124,13 +107,12 @@ def _read_transport_state(plan: Any) -> dict[str, Any]:
     )
     if evidence.parked:
         # The PARKED graph (#2135) writes to a File sink on purpose, so it names
-        # no outputd lane. That IS the parked state, and it must not read as
-        # ready just because the detector has nothing to compare.
+        # no outputd lane. It must not read as ready because the detector has
+        # nothing to compare.
         return _parked_graph_transport()
     if evidence.devices is None or not evidence.endpoint_recognized:
         return _empty_transport()
-    # The plan's own merged outputd env (both EnvironmentFile= layers), not a
-    # second read of the same two files: this sampler runs every 60 s.
+    # The plan's own merged outputd env (both EnvironmentFile= layers).
     outputd_env = dict(plan.outputd_env)
     return _transport_state(
         outputd_env=outputd_env,
@@ -140,18 +122,14 @@ def _read_transport_state(plan: Any) -> dict[str, Any]:
 
 
 def read_route_claim() -> dict[str, Any]:
-    """Read the declared route and its transport coherence.
-
-    Config/statefile work plus one bounded outputd STATUS read rather than a
-    live audio probe, so it runs on the slow cadence.
-    """
+    """The declared route and its transport coherence, from files alone."""
     try:
         from jasper.route.plan import build_audio_runtime_plan_from_system  # lazy: import cost, keeps route assembly off control startup
 
         plan = build_audio_runtime_plan_from_system()
         profile = plan.route_profile
-        # Own try: a transport read that fails must not downgrade the whole
-        # route claim to "unavailable" and take the latency card with it.
+        # Own try: a failed transport read must not take the route claim and
+        # its latency card with it.
         try:
             transport = _read_transport_state(plan)
         except MONITOR_ERRORS:

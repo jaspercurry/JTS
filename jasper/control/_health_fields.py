@@ -2,12 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Fail-soft field readers and shared constants for the audio-health composer
-and the incident store.
+"""Fail-soft field readers and shared constants for the audio-health modules.
 
 A leaf on purpose: ``audio_incidents`` must not import the composer, and two
-leaves that share ``MONITOR_ERRORS`` or the remedy sentences must not import
-each other. An absent field reads as ``None``; an integer stays an ``int``.
+leaves must not import each other. An absent field reads as ``None``; an
+integer stays an ``int``.
 """
 
 from __future__ import annotations
@@ -16,9 +15,8 @@ from typing import Any
 
 from jasper.platform.json_fields import as_mapping, finite_float
 
-# Expected failures at optional/cached observability boundaries. Programming
-# errors outside this set should not be hidden; a dead sampler is surfaced as
-# stale by snapshot() instead of silently retrying a broken implementation.
+# Expected failures at optional observability reads. An error outside this set
+# is a programming error and must not be hidden; the sampler loop reports it.
 MONITOR_ERRORS = (
     AttributeError,
     KeyError,
@@ -28,11 +26,9 @@ MONITOR_ERRORS = (
     ValueError,
 )
 
-# Household register for every sentence the audio-health card writes: what is
-# wrong with the household's sound and what they can do about it, never a
-# daemon name, a unit, a systemd state, or a command (#2472) -- that half
-# lives in `jasper-doctor` and `/state.audio_health.technical`. Both remedies
-# name buttons on the same /system/ page as the card.
+# Household register for every sentence the audio-health card writes: never a
+# daemon name, a unit, a systemd state or a command (#2472). Both remedies name
+# buttons on the same /system/ page as the card.
 RESTART_REMEDY = "Try Restart audio."
 DIAGNOSTICS_REMEDY = "Run diagnostics if sound doesn't come back."
 
@@ -47,17 +43,15 @@ mapping = as_mapping
 
 
 def as_int(value: Any, default: int = 0) -> int:
-    """``value`` as an ``int``, or ``default`` when it is not one."""
+    """:func:`as_int_or_none` with a default."""
     parsed = as_int_or_none(value)
     return default if parsed is None else parsed
 
 
 def as_int_or_none(value: Any) -> int | None:
-    """``value`` as an ``int``, or ``None`` when it is not one — ``0`` would
-    misread as "confirmed zero" rather than "couldn't tell".
-
-    ``bool`` is an ``int`` in Python, so it is rejected here too — a stray
-    ``True``/``False`` in untyped JSON must not silently become 1 or 0.
+    """``value`` as an ``int``, or ``None`` when it is not one: ``0`` would
+    misread as "confirmed zero". A ``bool`` is an ``int`` in Python, so it is
+    rejected here too.
     """
     if isinstance(value, bool):
         return None
@@ -97,12 +91,10 @@ def read_text_file(path: str) -> str | None:
 
 
 def detail_row(label: str, value: Any) -> dict[str, str]:
-    """One dashboard detail row: a fixed label paired with a stringified value."""
     return {"label": label, "value": str(value)}
 
 
 def duration_label(seconds: float) -> str:
-    """A duration as the dashboard prints it, coarsening as it grows."""
     seconds = max(0.0, seconds)
     if seconds < 1.0:
         return f"{round(seconds * 1000):d} ms"

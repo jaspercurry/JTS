@@ -5,10 +5,8 @@
 """Userspace-liveness supervisor: reboots a box whose userspace is starved.
 
 A PID 1 watchdog pat does not prove userspace runs (zram thrash). Probes start
-``/usr/bin/true`` and read ``/proc/loadavg``; any failure counts. The 24 h
-reboot rate limit is a wall-clock time persisted to disk so it survives the
-reboot it issues: otherwise a permanent wedge reboot-loops forever. A bad record
-fails open. See ADR-0146 and ADR-0487.
+``/usr/bin/true`` and read ``/proc/loadavg``; any failure counts. See ADR-0146
+and ADR-0487.
 """
 from __future__ import annotations
 
@@ -33,22 +31,15 @@ from .supervisor_runtime import (
 
 logger = logging.getLogger(__name__)
 
-# Wall-clock timestamp of the last supervisor-driven reboot, persisted so
-# the 24-hour rate-limit survives the reboot it just issued. Without this,
-# a *permanent* userspace wedge reboots ~every 3.5 min forever (cold-start
-# 120 s + 3 failures × 30 s) and the household never reaches jts.local —
-# the fresh post-reboot process starts with no in-memory record and
-# CLOCK_MONOTONIC resets to ~0. Stored as wall-clock (time.time()), not
-# monotonic, precisely because it must outlive the boot.
+# Wall-clock time of the last supervisor-driven reboot, persisted so the 24 h
+# rate limit survives the reboot it issues (CLOCK_MONOTONIC resets to ~0).
+# Without it a permanent wedge reboots about every 3.5 min forever (cold start
+# 120 s + 3 failures x 30 s).
 DEFAULT_REBOOT_STATE_PATH = Path("/var/lib/jasper/system_supervisor_reboot.json")
 
 
 class SystemSupervisor:
-    """Probes userspace liveness; clean-reboots on confident wedge.
-
-    Override `probe_spawn`, `probe_loadavg`, or
-    `reboot_system` to inject test doubles. The policy in `_tick` is
-    the unit under test."""
+    """Probes userspace liveness; clean-reboots on confident wedge."""
 
     DEFAULT_INTERVAL_SEC = 30.0
     DEFAULT_JITTER_SEC = 3.0
@@ -75,34 +66,18 @@ class SystemSupervisor:
         self._rate_limit = rate_limit_sec
         self._cold_start = cold_start_sec
         self._reboot_state_path = Path(reboot_state_path)
-        # Observable state — read by snapshot() for /state.
         self.consecutive_failures: int = 0
         self.last_probe_at: float | None = None
         self.last_probe_ok: bool | None = None
         self.last_failed_probe: str | None = None
         self.reboot_count: int = 0
         self.suppressed_count: int = 0
-        # Wall-clock timestamp of the last supervisor-driven reboot. The
-        # rate-limit window is enforced against this. It is the same value
-        # surfaced as last_reboot_at in snapshot(). Loaded from the persisted
-        # state file on construction so the window survives reboots — the
-        # whole point of T5.2's rate-limit hardening. Fail-open: a missing or
-        # corrupt file leaves it None (a genuinely-needed reboot is never
-        # blocked by a bad byte on disk).
         self.last_reboot_at: float | None = _read_reboot_state(
             self._reboot_state_path,
         )
-        # One startup breadcrumb when a persisted reboot time is restored, so
-        # an operator reading the journal after a supervisor-driven reboot can
-        # see that this process just came back from one (and the rate-limit
-        # window is armed). Mirrors the mic-mute "restored from
-        # /var/lib/jasper/..." startup-log idiom. Logged at most once per
-        # process, only when the file held a usable timestamp.
+        # So the journal shows that this process came back from such a reboot and
+        # the rate-limit window is armed.
         if self.last_reboot_at is not None:
-            # `time.time()` directly, not `self._now()`: the age here is an
-            # informational wall-clock diagnostic, while `_now()` is a seam for
-            # rate-limit *policy* testing — and it isn't set up yet on a test
-            # double at construction time. Same wall-clock source either way.
             log_event(
                 logger,
                 "system_supervisor.reboot_state_restored",
@@ -155,13 +130,8 @@ class SystemSupervisor:
         )
         if self.consecutive_failures < self._threshold:
             return
-        # Rate-limit: at most one supervisor-driven reboot per window.
-        # 24 h is the default — a wedge that recurs within a day is
-        # not something a second reboot will fix; surface to the
-        # operator instead. The clock is WALL-CLOCK (not monotonic) and
-        # the last-reboot time is persisted to disk, so this window
-        # holds across the reboot it just issued — otherwise a permanent
-        # wedge would reboot-loop forever past the bare cold-start delay.
+        # A wedge that recurs within the window is not something a second reboot
+        # will fix.
         now = self._now()
         if (
             self.last_reboot_at is not None
@@ -240,7 +210,6 @@ class SystemSupervisor:
             return False
 
     async def probe_loadavg(self) -> bool:
-        """Bound /proc/loadavg reads to catch kernel I/O stalls from zram thrash."""
         try:
             await asyncio.wait_for(
                 asyncio.to_thread(_read_loadavg),
@@ -251,14 +220,10 @@ class SystemSupervisor:
             return False
 
     async def reboot_system(self) -> None:
-        """Clean reboot through the restart broker — the one audited
-        systemctl door, shared with the /system buttons. NOT `reboot-force`:
-        we want filesystems unmounted and zram dirty pages synced. The broker
-        spawns it detached, so this returns once the reboot is queued.
-
-        Raises if the broker refused or failed the request, so a wedged box
-        that cannot reboot surfaces via ``system_supervisor.reboot_failed``
-        instead of the caller assuming the reboot happened."""
+        """Clean reboot through the restart broker. NOT `reboot-force`:
+        filesystems must unmount and zram dirty pages must sync. The broker
+        spawns it detached, so this returns once the reboot is queued. Raises if
+        the broker refused or failed the request."""
         result = await asyncio.to_thread(
             restart_broker.manage_units,
             verb="reboot", reason="system_supervisor",
@@ -269,10 +234,7 @@ class SystemSupervisor:
     # ---- accessors ----
 
     def _now(self) -> float:
-        # Seam for rate-limit testing — overridden in tests. Wall-clock,
-        # not monotonic: the rate-limit window is enforced against a
-        # persisted last-reboot time that must survive reboots, and
-        # CLOCK_MONOTONIC resets to ~0 on every boot.
+        # Wall-clock: compared with a persisted time (DEFAULT_REBOOT_STATE_PATH).
         return time.time()
 
     def snapshot(self) -> dict[str, Any]:
@@ -289,18 +251,14 @@ class SystemSupervisor:
 
 
 def _read_loadavg() -> str:
-    """Synchronous /proc/loadavg read — runs on a thread so a wedge
-    of the read doesn't block the event loop."""
+    """Runs on a thread so a wedged read does not block the event loop."""
     with open("/proc/loadavg") as f:
         return f.read()
 
 
 def _read_reboot_state(path: Path) -> float | None:
-    """Return the persisted wall-clock last-reboot time, or None.
-
-    Fail-open by design: a missing, unreadable, corrupt, or malformed
-    file resolves to None so a genuinely-needed reboot is never blocked
-    by one bad byte on disk."""
+    """The persisted wall-clock last-reboot time, or None. Fail-open: a missing
+    or corrupt file must not block a needed reboot."""
     raw = read_json_mapping(path)
     if raw is None:
         return None
@@ -314,14 +272,9 @@ def _read_reboot_state(path: Path) -> float | None:
 
 
 def _write_reboot_state(path: Path, last_reboot_at: float) -> None:
-    """Atomically persist the wall-clock last-reboot time.
-
-    Uses the canonical `jasper.platform.atomic_io.atomic_write_text` (tempfile in
-    the same directory + os.replace, mode applied before the rename) so
-    a power-yank mid-write can never publish a torn file. A write
-    failure is logged and swallowed — losing the persisted timestamp
-    degrades to today's in-memory-only behaviour rather than blocking
-    the reboot we're about to issue."""
+    """Atomically persist the wall-clock last-reboot time. A write failure is
+    logged and swallowed: the rate limit is then in memory only, and the reboot
+    still goes ahead."""
     try:
         atomic_write_text(
             path,
@@ -337,25 +290,20 @@ def _write_reboot_state(path: Path, last_reboot_at: float) -> None:
         )
 
 
-# Module-level supervisor instance, set by start_supervisor().
-# snapshot() reads it; the HTTP handler thread is read-only wrt the
-# instance and Python attribute reads are atomic at the snapshot dict's
-# resolution.
+# Set by start_supervisor(). HTTP handler threads only read it.
 _supervisor: SystemSupervisor | None = None
 
 
 def snapshot() -> dict[str, Any]:
-    """Read-only state for /state. Returns `{"enabled": False}` until
-    the supervisor is running."""
+    """State for /state; `{"enabled": False}` until the supervisor runs."""
     return snapshot_or_disabled(
         None if _supervisor is None else _supervisor.snapshot,
     )
 
 
 def start_supervisor() -> None:
-    """Start the supervisor on jasper-control's shared background loop.
-    Idempotent under sequential calls — the sole caller is
-    `jasper-control`'s single-threaded `main()`."""
+    """Start the supervisor on jasper-control's shared background loop. Not
+    locked: only `main()` calls it."""
     global _supervisor
     if _supervisor is not None:
         return

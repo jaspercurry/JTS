@@ -5,7 +5,6 @@
 """CamillaDSP observation for the audio-health collector: the bounded runtime
 probe and the CamillaDSP journal scan.
 
-CamillaDSP sits on every source's audio path, so none of this is AirPlay's.
 :class:`~jasper.control.airplay_health.AirPlayHealthSampler` composes one
 :class:`CamillaHealth`, publishes it as ``snapshot()["current"]["camilla"]``,
 and records its journal events in the AirPlay event bucket.
@@ -36,17 +35,15 @@ CAMILLA_SHORT_READ_RE = re.compile(
     r"Capture read (?P<read>\d+) frames instead of the requested (?P<requested>\d+)",
 )
 
-# CamillaDSP logs a warning for any partial ALSA read, then immediately loops to
-# read the remaining frames before emitting the chunk. Tiny recovered partials
-# are normal with the plug/dsnoop/rate-adjust path and do not indicate an
-# audio-path recovery event by themselves.
+# CamillaDSP warns on any partial ALSA read, then loops at once to read the
+# remaining frames before it emits the chunk. A tiny recovered partial is normal
+# and is not an audio-path recovery event.
 BENIGN_CAMILLA_SHORT_READ_DEFICIT_RATIO = 0.01
 
 
 def classify_camilla_line(unit: str, line: str) -> dict[str, Any] | None:
     """Classify one CamillaDSP journal line into the compact dashboard event
-    shape. The patterns are literal; unknown lines and other units' lines are
-    ignored.
+    shape. Unknown lines and other units' lines are ignored.
     """
     if unit != CAMILLA_UNIT:
         return None

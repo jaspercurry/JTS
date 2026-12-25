@@ -4,11 +4,6 @@
 
 """The stream card: what is playing right now, its live latency breakdown,
 and the holding-together facts with no other home on the dashboard.
-
-Continuity and timing are separate axes (see ``audio_health``'s module
-docstring): a USB host-clock ``l2_fallback`` keeps audio playing safely, so it
-degrades the latency axis but does not claim the signal path failed --
-``current_stream.latency`` is where the summed queues are reported.
 """
 from __future__ import annotations
 
@@ -31,12 +26,9 @@ def _ring_pressure(fanin_output: Mapping[str, Any]) -> float | None:
     against the publish rate (sample_rate / RING_SLOT_FRAMES): jts4 measured
     162 waits/s against 375 publishes/s in lockstep (issue #4124).
 
-    INFORMATIONAL ONLY. Ring A is a blocking handshake pinned near full by
-    design (ADR-0205), so a saturated ring is the steady state, not a fault:
-    this must never reach a verdict.
-
-    None whenever any term is absent or the publish rate is underivable —
-    absence must read as "not observed", never as "no pressure".
+    Informational only, never a verdict: Ring A is a blocking handshake pinned
+    near full by design (ADR-0205). None whenever any term is absent: "not
+    observed", never "no pressure".
     """
     ring = mapping(fanin_output.get("ring"))
     waits = finite_number(ring.get("full_waits_per_sec"))
@@ -47,10 +39,8 @@ def _ring_pressure(fanin_output: Mapping[str, Any]) -> float | None:
 
 
 def _ring_occupancy_ms(fanin_output: Mapping[str, Any]) -> float | None:
-    """Fan-in's queued program depth, in ms.
-
-    ``occupancy`` counts ring SLOTS, each ``RING_SLOT_FRAMES`` frames wide
-    (rust/jasper-ring/src/layout.rs), not frames or ms.
+    """Fan-in's queued program depth, in ms. ``occupancy`` counts ring SLOTS, each
+    ``RING_SLOT_FRAMES`` frames wide (rust/jasper-ring/src/layout.rs).
     """
     ring = mapping(fanin_output.get("ring"))
     slots = finite_number(ring.get("occupancy"))
@@ -160,11 +150,8 @@ def _reliability(
     service_states: Mapping[str, Any] | None,
     restart_watch_units: Mapping[str, str],
 ) -> dict[str, Any]:
-    """The holding-together facts with no other home on the stream card.
-
-    NOT the interruption count: the session card owns that roll-up. Each row
-    names its own scope — the queue pressure is live, the restarts are since
-    startup.
+    """The holding-together facts: the queue pressure is live, the restarts are
+    since startup. The interruption count belongs to the session card.
     """
     details: list[dict[str, str]] = []
     pressure = _ring_pressure(fanin_output)

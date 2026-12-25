@@ -4,10 +4,9 @@
 
 """Per-tick counter-baseline bookkeeping for ``AudioHealthSampler``.
 
-Raw events are deduped by fingerprint so a re-read never double-counts.
-``CounterBaselines`` is the only mutable state; the sampler applies the
-returned points itself, so this leaf never reaches up into the incident
-tracker.
+Raw events are deduped by fingerprint so a re-read never double-counts. The
+sampler applies the returned points itself, so this leaf never reaches up into
+the incident tracker.
 """
 from __future__ import annotations
 
@@ -29,11 +28,7 @@ _Occurrence = tuple[dict[str, Any], int]
 
 @dataclass
 class CounterBaselines:
-    """One sampler's previous-tick counter readings and raw-event dedup set.
-
-    The sampler keeps exactly one instance for its lifetime -- these fields
-    lived directly on ``AudioHealthSampler`` before this leaf existed.
-    """
+    """One sampler's previous-tick counter readings and raw-event dedup set."""
 
     seen_raw_events: deque[tuple[Any, ...]] = field(
         default_factory=lambda: deque(maxlen=40)
@@ -55,9 +50,8 @@ def record_raw_events(
     now: float,
 ) -> list[Point]:
     """One-shot events the collector already timestamped, deduped and
-    classified into issue rows -- never carries context (that is frozen only
-    for the counter-derived points below, which persist as incidents rather
-    than momentary blips)."""
+    classified into issue rows. They carry no context: that is frozen only for
+    the counter-derived points below."""
     points: list[Point] = []
     for raw in airplay.get("events") or []:
         if not isinstance(raw, Mapping):
@@ -75,7 +69,7 @@ def record_raw_events(
         event_type = str(raw.get("type") or "")
         if event_type == "camilla_short_read":
             # Documented inaudible recovered partials are technical evidence,
-            # not a household issue. A playback underrun is surfaced below.
+            # not a household issue.
             continue
         if (
             event_type == "fanin_airplay_xrun"
@@ -116,11 +110,9 @@ def record_raw_events(
 
 
 def _nonnegative_counter(value: Any) -> int | None:
-    """A monotonic counter's current reading, or ``None`` when unreadable.
-
-    A negative value cannot be a counter (they only go up between resets);
-    a bare ``float``/``str`` is rejected rather than coerced, since a counter
-    field that is not already an ``int`` in the daemon's JSON is corrupt.
+    """A monotonic counter's current reading, or ``None`` when unreadable. A
+    counter that is not already an ``int`` in the daemon's JSON is corrupt, so
+    it is rejected rather than coerced.
     """
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         return None
@@ -135,9 +127,8 @@ def _watchdog_recoveries(
     baselines.fanin_pings_skipped = pings_skipped
     if previous is None or pings_skipped <= previous:
         return []
-    # No number in the sentence: the delta counts watchdog ticks missed — how
-    # LONG one stall lasted, not how many stalls there were. It rides the
-    # structured count instead.
+    # No number in the sentence: the delta counts watchdog ticks missed, which is
+    # how long one stall lasted, not how many stalls there were.
     return [(
         path_row(
             "path.fanin_watchdog_recovered",
@@ -232,8 +223,8 @@ def _service_restarts(
     service_states: Mapping[str, Mapping[str, Any]],
     restart_watch_units: Mapping[str, str],
 ) -> list[_Occurrence]:
-    # None, not 0, for a unit systemd could not be asked about: a probe
-    # that failed and recovered would otherwise read as a restart burst.
+    # None, not 0, for a unit systemd could not be asked about: a probe that
+    # failed and recovered would otherwise read as a restart burst.
     restarts = {
         unit: _nonnegative_counter(
             mapping(service_states.get(unit)).get("n_restarts"),
@@ -277,8 +268,8 @@ def _clipping(
         return None, True
     clipped_delta = clipped_samples - previous
     if clipped_delta <= 0:
-        # A daemon restart/reset establishes a new baseline; it does not
-        # prove that an already-observed episode recovered.
+        # A daemon restart sets a new baseline; it does not prove that an
+        # already-observed episode recovered.
         return None, clipped_delta < 0
     clipping_issue = issue_row(
         "path.outputd_clipping",
@@ -324,12 +315,11 @@ def record_counter_events(
     restart_watch_units: Mapping[str, str],
     context: Mapping[str, Any],
 ) -> tuple[list[Point], dict[str, Any] | None, bool]:
-    """Diff every monotonic counter this sampler watches against the last
-    tick's baseline, returning ``(points, clipping_issue, preserve_clipping)``
-    -- clipping is singled out because it alone must merge into the SAME
-    tick's ``state_issues`` rows rather than ride as an independent point,
-    and ``preserve_clipping`` tells the caller when a clean baseline
-    (first read, a gap, or a counter reset) must not be read as recovery."""
+    """Diff every watched monotonic counter against the last tick's baseline,
+    returning ``(points, clipping_issue, preserve_clipping)``. Clipping merges
+    into this tick's ``state_issues`` rows rather than riding as a point;
+    ``preserve_clipping`` says that a new baseline (first read, a gap, or a
+    counter reset) must not be read as recovery."""
     fanin = mapping(mapping(airplay.get("current")).get("fanin"))
     inputs = mapping(fanin.get("inputs"))
     occurrences = [

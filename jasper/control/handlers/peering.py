@@ -22,54 +22,39 @@ from ...platform.control_client import (
 from ._base import ControlHandlerMixin, logger
 
 
-# Forwarded pair action requests carry this header; its presence stops a
-# second hop (see PeeringRoutes._maybe_forward_pair_action_to_leader's loop
-# breaker).
+# Its presence on a request stops a second forwarding hop.
 _PAIR_FORWARD_HEADER = "X-JTS-Pair-Forwarded"
 
-# Patch seam scoping a test double to the forward's ONE network call;
-# patching the shared client module-wide would also intercept the test
-# driver's own HTTP client.
+# Patch seam for the forward's ONE network call; patching the shared client
+# would also intercept the test driver's own HTTP client.
 _pair_request = control_request
 _PAIR_FORWARD_TIMEOUT_SECONDS = 2.5
 
 
 def pair_follower_leader_addr() -> str | None:
-    """The leader's handle when THIS speaker is an active bonded follower,
-    else None. One tiny env-file read per call (grouping.config.load_config
-    — never the runtime derive with its systemctl/RPC probes: this gates
-    every /volume request). The predicate is the shared effective-role
-    reader, so a refused bond that safely landed solo does not forward local
-    controls to the requested leader."""
+    """The leader's handle when THIS speaker is an active bonded follower, else
+    None. Reads the effective role, so a refused bond that landed solo forwards
+    nothing. No systemctl or RPC probe: this gates every /volume request."""
     return effective_follower_leader_addr(grouping_config.load_config())
 
 
 class PeeringRoutes(ControlHandlerMixin):
     def _maybe_forward_pair_action_to_leader(self) -> bool:
-        """Bonded-follower pair-action proxy. Returns True when the request
-        was handled (forwarded or rejected) and the caller must stop.
+        """Bonded-follower pair-action proxy. Returns True when the request was
+        handled (forwarded or rejected) and the caller must stop.
 
-        Used by the four /volume* handlers, /transport/*, and
-        /source/select — every surface where a bonded follower's local
-        action must target the PAIR. While this speaker is an ACTIVE
-        bonded follower its local volume knobs are INERT: bonded content
-        bypasses the local CamillaDSP entirely (the leader's one Camilla
-        bakes the program). So those requests are forwarded verbatim to
-        the leader's control API and its answer relayed, and every
-        member's volume surface controls the PAIR volume. Solo and leader
-        requests never enter this path; the grouping read is one tiny
-        env-file parse (load_config), NOT the heavy runtime derive — this
-        sits on every volume call.
+        Bonded content bypasses the follower's local CamillaDSP (the leader's
+        one Camilla bakes the program), so its local volume knobs are INERT.
+        These requests go verbatim to the leader and its answer is relayed, so
+        every member's controls act on the PAIR.
         """
         leader = pair_follower_leader_addr()
         if leader is None:
             return False
-        # Loop breaker: a forwarded request never re-forwards. Two
-        # speakers misconfigured as each other's follower would
-        # otherwise ping-pong until a timeout stack built up.
+        # Loop breaker: two speakers misconfigured as each other's follower
+        # would otherwise ping-pong until a timeout stack built up.
         if self.headers.get(_PAIR_FORWARD_HEADER):
-            # Drain any body before responding so connection state stays
-            # sane if keep-alive is ever enabled (HTTP/1.0 today).
+            # Drain any body first so a kept-alive connection would stay sane.
             try:
                 stale = int(self.headers.get("Content-Length", "0"))
             except ValueError:
@@ -90,9 +75,9 @@ class PeeringRoutes(ControlHandlerMixin):
                 length = 0
             body = self.rfile.read(length) if length > 0 else b"{}"
         server_port = self.server.server_address[1]
-        # Through the shared control client: it never follows a redirect (so
-        # the forward marker is not replayed to a host nothing vetted) and
-        # its read is bounded, which `resp.read()` was not.
+        # The shared control client never follows a redirect, so the forward
+        # marker is not replayed to a host nothing vetted, and its read is
+        # bounded.
         try:
             resp = _pair_request(
                 self.command,
@@ -120,9 +105,8 @@ class PeeringRoutes(ControlHandlerMixin):
             )
             return True
         if not resp.ok:
-            # The leader ANSWERED — relay its status + JSON body verbatim.
-            # Collapsing a 400 invalid-body reject into "unreachable"
-            # would report a responding speaker as offline.
+            # The leader ANSWERED: relay it verbatim. Collapsing its 400 into
+            # "unreachable" would report a responding speaker as offline.
             try:
                 relayed = resp.json()
             except (UnicodeDecodeError, json.JSONDecodeError):
@@ -141,7 +125,7 @@ class PeeringRoutes(ControlHandlerMixin):
             self._send_json(relayed, status=resp.status)
             return True
         if isinstance(payload, dict):
-            # Additive marker so UIs can label the slider "pair volume".
+            # So UIs can label the slider "pair volume".
             payload.setdefault("pair_leader", leader)
         self._send_json(payload)
         return True
