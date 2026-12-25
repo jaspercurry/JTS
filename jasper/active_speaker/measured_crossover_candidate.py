@@ -21,11 +21,6 @@ from jasper.audio_measurement.evidence_identity import (
     EvidenceIdentityError,
     json_fingerprint,
 )
-from jasper.active_speaker.delay_graph import (
-    DelayGraphProofError,
-    prove_static_delay_binding,
-    quantized_delay_ms,
-)
 from jasper.audio_measurement.null_walk import (
     MAX_DSP_DELAY_US,
     DspPredecessor,
@@ -37,7 +32,8 @@ from jasper.audio_measurement.room_boundary import (
     ROOM_BOUNDARY_MIN_HZ,
 )
 from jasper.bass_extension.dynamic import validate_dynamic_bass_descriptor
-from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
+from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE, VolumeLimitViolation, check_volume_limit
+from jasper.camilla.emit import fmt
 from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
 from jasper.platform.biquad import (
@@ -58,6 +54,7 @@ from .camilla_yaml import (
     emit_active_speaker_baseline_config,
 )
 from .crossover_v2.contracts import POLARITY_INVERT, POLARITY_KEEP
+from .graph_evidence import filter_params, filter_type
 from .graph_safety import unprotected_tweeter_outputs, view_from_yaml_dict
 from .measurement_programs import PROGRAM_DOCUMENT_ORDER
 from .profile import (
@@ -649,6 +646,16 @@ def candidate_on_declaration(
     ))
 
 
+def quantized_delay_ms(delay_us: float) -> float:
+    """The one µs to ms quantizer of a ``Delay`` filter: the emitter's own ``fmt``.
+
+    The candidate's preset and its graph proof share it. A second recipe such as
+    ``round(µs/1000, 6)`` disagrees on about 0.4% of the range and refuses a
+    good graph.
+    """
+    return float(fmt(delay_us / 1000.0))
+
+
 def effective_preset(candidate: MeasuredCrossoverCandidate) -> ActiveSpeakerPreset:
     """The preset with the candidate's alignment written into its region fields.
 
@@ -671,9 +678,6 @@ def effective_preset(candidate: MeasuredCrossoverCandidate) -> ActiveSpeakerPres
     updated_region = dataclasses.replace(
         region,
         delay_target_driver=alignment.delay_role,
-        # The ONE µs→ms quantizer, shared with prove_static_delay_binding's
-        # expected value: a second recipe (e.g. round(µs/1000, 6)) disagrees
-        # with the proof on ~0.4% of the valid range and refuses the apply.
         delay_ms=quantized_delay_ms(alignment.delay_us),
         upper_polarity=upper_polarity,
     )
@@ -741,21 +745,22 @@ def prove_candidate_config(candidate: MeasuredCrossoverCandidate, yaml_text: str
     """Re-prove a compiled candidate graph before it is ever applied.
 
     Fail-closed, no I/O: raises :class:`MeasuredCrossoverCandidateError` on the
-    first failing proof. Two proofs, both independent second checks at the
-    candidate boundary: every tweeter output keeps its protective high-pass,
-    and an aligned candidate binds exactly one ``Delay`` filter for
-    ``delay_role``, on that role's channels, at the requested ``delay_us``.
+    first failing proof. Each is an independent second check at the candidate
+    boundary: the graph keeps its volume ceiling, every tweeter output keeps its
+    protective high-pass, and an aligned candidate binds exactly one ``Delay``
+    filter for ``delay_role``, on that role's channels, at the requested
+    ``delay_us``.
     """
 
+    try:
+        check_volume_limit(yaml_text)
+    except VolumeLimitViolation as exc:
+        _refuse(exc.code, str(exc))
     preset = effective_preset(candidate)
     parsed = load_graph_yaml(yaml_text)
-    view = view_from_yaml_dict(parsed)
-    tweeter_channels = {
-        output.index
-        for output in preset.channel_map.outputs
-        if output.driver_role == "tweeter"
-    }
-    unprotected = unprotected_tweeter_outputs(view, tweeter_channels=tweeter_channels)
+    unprotected = unprotected_tweeter_outputs(
+        view_from_yaml_dict(parsed), tweeter_channels=set(_channels_for_role(preset, "tweeter")),
+    )
     if unprotected:
         _refuse(
             "tweeter_unprotected",
@@ -763,17 +768,24 @@ def prove_candidate_config(candidate: MeasuredCrossoverCandidate, yaml_text: str
             + ", ".join(str(index) for index in unprotected),
         )
 
-    delay_role = candidate.alignment.delay_role
+    delay_role, delay_us = candidate.alignment.delay_role, candidate.alignment.delay_us
     if delay_role is None:
         return
-    assert candidate.alignment.delay_us is not None
-    channels = tuple(_channels_for_role(preset, delay_role))
-    try:
-        prove_static_delay_binding(
-            parsed,
-            delay_filter_name=_driver_delay_name(delay_role),
-            channels=channels,
-            delay_us=candidate.alignment.delay_us,
+    assert delay_us is not None
+    name, channels = _driver_delay_name(delay_role), _channels_for_role(preset, delay_role)
+    params = filter_params(parsed, name)
+    applied_on = [
+        step.get("channels") for step in parsed["pipeline"] if step.get("type") == "Filter"
+        for used in step.get("names") or () if used == name
+    ]
+    if (
+        filter_type(parsed, name) != "Delay"
+        or params.get("unit") != "ms"
+        or finite_float(params.get("delay")) != quantized_delay_ms(delay_us)
+        or applied_on != [channels]
+    ):
+        _refuse(
+            "delay_graph_proof_failed",
+            f"{name} must be one {quantized_delay_ms(delay_us)} ms Delay on channels {channels}; "
+            f"the graph holds {params} on {applied_on}",
         )
-    except DelayGraphProofError as exc:
-        _refuse("delay_graph_proof_failed", f"{exc.code}: {exc}")

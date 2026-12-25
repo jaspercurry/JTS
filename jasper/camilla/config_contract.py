@@ -87,27 +87,6 @@ def resolve_enable_rate_adjust(playback_device: str | None) -> bool:
     return playback_device is not None and playback_device not in RING_PCM_DEVICES
 
 
-def ensure_volume_limit_db(value: float) -> float:
-    """Validate a ``devices.volume_limit`` value against the JTS safety
-    ceiling and return it as a float.
-
-    0 dB is the project-wide hard software ceiling (AGENTS.md
-    non-negotiable 1): a graph must never let the main fader boost above
-    full scale. The graph doors (:func:`check_volume_limit` and the delay
-    graph's) ask here, so the threshold has one home. Raises ``ValueError``,
-    which each door restates in its own error type.
-    """
-    try:
-        out = float(value)
-    except (TypeError, ValueError) as e:
-        raise ValueError("volume_limit_db must be numeric") from e
-    if not math.isfinite(out):
-        raise ValueError("volume_limit_db must be finite")
-    if out > DEFAULT_VOLUME_LIMIT_DB:
-        raise ValueError("volume_limit_db must not exceed 0 dB")
-    return out
-
-
 class VolumeLimitViolation(ValueError):
     """A CamillaDSP graph write that breaks the JTS hearing ceiling.
 
@@ -141,14 +120,12 @@ def check_volume_limit(text: str) -> None:
             "the main fader ceiling above 0 dB",
             code="volume_limit_missing",
         )
-    try:
-        ensure_volume_limit_db(limit)
-    except ValueError as e:
+    if limit > DEFAULT_VOLUME_LIMIT_DB:
         raise VolumeLimitViolation(
             f"devices.volume_limit={limit:.1f} dB exceeds the 0 dB JTS "
             "safety ceiling",
             code="volume_limit_positive",
-        ) from e
+        )
 
 
 def check_volume_limit_file(path: str | Path) -> None:
