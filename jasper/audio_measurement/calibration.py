@@ -173,6 +173,7 @@ def serial_hash(serial: str | None) -> str | None:
 
 
 def _public_source(source: str) -> str:
+    """Redacts source details that may carry a serial number."""
     if source.startswith(("http://", "https://")):
         return "vendor_lookup"
     if source.startswith("uploaded:"):
@@ -458,7 +459,8 @@ def store_calibration(
     metadata_path = dest_dir / f"{calibration_id}.json"
     # 0640 + the parent directory's group. The registry root is installed `2770 -g jasper` and
     # the writer (`jts-tune setup mic`) runs under sudo, so a root-owned 0600 file is
-    # unreadable to every daemon that resolves a calibration.
+    # unreadable to every daemon that resolves a calibration. The curve carries no secrets: the
+    # serial is stored only as a one-way hash.
     atomic_write_text(raw_path, text, mode=0o640)
 
     record = CalibrationRecord(
