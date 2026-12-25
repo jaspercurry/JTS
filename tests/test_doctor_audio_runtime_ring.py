@@ -1074,7 +1074,7 @@ def test_writer_lock_guard_counts_one_pid_once(monkeypatch, tmp_path):
 #
 # The header-only, four-ring sweep is pinned in test_ring_stall_alarm.py.
 # This section pins Ring A's fallback: fan-in's `output.ring.stall_active`
-# stands in for a header this check cannot judge (no coherent SHM header),
+# stands in for a header this check cannot judge (absent, unreadable or idle),
 # and its cumulative stuck_reader_drops/drop_no_reader ride along as Ring A
 # detail, read through the evidence memo (`evidence.fanin_status()`) — no
 # second socket read of a daemon another check already asked this run.
@@ -1140,6 +1140,14 @@ def test_ring_reader_stall_warns_on_ring_a_header_stall(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize(
+    "header",
+    [
+        pytest.param(None, id="absent"),
+        pytest.param({}, id="idle"),
+        pytest.param({"magic": 0}, id="unreadable"),
+    ],
+)
+@pytest.mark.parametrize(
     ("ring_status", "expected_status", "expected_reason"),
     [
         pytest.param(
@@ -1163,15 +1171,16 @@ def test_ring_reader_stall_warns_on_ring_a_header_stall(monkeypatch, tmp_path):
     ],
 )
 def test_ring_reader_stall_without_a_ring_a_header(
-    monkeypatch, tmp_path, ring_status, expected_status, expected_reason,
+    monkeypatch, tmp_path, header, ring_status, expected_status, expected_reason,
 ):
-    """No coherent Ring A header: fan-in STATUS decides status and reason."""
+    """No live Ring A header to judge: fan-in STATUS decides status and reason."""
     import jasper.route.ring_assets as ring_assets
 
     _absent_other_rings(monkeypatch, tmp_path)
-    monkeypatch.setattr(
-        ring_assets, "RING_A_PROGRAM_FILE", str(tmp_path / "absent-ring-a")
-    )
+    ring_a = str(tmp_path / "absent-ring-a")
+    if header is not None:
+        ring_a = _ring(tmp_path, **header)
+    monkeypatch.setattr(ring_assets, "RING_A_PROGRAM_FILE", ring_a)
     if ring_status is None:
         def refused(path, *, timeout):
             raise OSError("connection refused")
