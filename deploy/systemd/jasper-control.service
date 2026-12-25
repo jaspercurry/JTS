@@ -133,9 +133,10 @@ NoNewPrivileges=true
 #     debug.env), speaker_volume.json, and the system
 #     supervisor's reboot rate-limit at
 #     /var/lib/jasper/system_supervisor_reboot.json.
-#   - /var/lib/camilladsp/configs/.dsp_apply.lock: the /system USB-latency
-#     control runs the coupling reconcile in-process, which takes the shared
-#     DSP-writer lock there (jasper/camilla/apply.py).
+#   - /var/lib/camilladsp/configs/.dsp_apply.lock: a pair-balance change on an
+#     active speaker patches its live CamillaDSP graph from this process
+#     (jasper/multiroom/runtime_balance.py), and takes the shared DSP-writer
+#     lock there (jasper/camilla/apply.py).
 #   - /var/lib/jasper-intsecrets: Spotify token refreshes from the transport /
 #     volume path and Home Assistant status reads for /system.
 #   - /etc/avahi/services/jasper-peer.service when wake-response peering

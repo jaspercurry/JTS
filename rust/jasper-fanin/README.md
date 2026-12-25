@@ -1,9 +1,11 @@
 # jasper-fanin
 
-Per-renderer snd-aloop substream fan-in for JTS. Reads N capture-side
-substreams (one per music renderer), sums them sample-wise, and
-publishes one summed-music stream for CamillaDSP into Ring A — the SPSC
-shared-memory ring that is the only fan-in → CamillaDSP transport
+Renderer fan-in for JTS. Reads one snd-aloop capture substream per
+renderer, plus the USB gadget's own capture PCM when the USB direct lane
+is on (`JASPER_FANIN_USB_DIRECT=enabled`), sums them sample-wise, mixes
+in the assistant's speech, and publishes one stream for CamillaDSP into
+Ring A — the SPSC shared-memory ring that is the only fan-in → CamillaDSP
+transport
 ([ADR-0100](../../docs/adr/0100-one-audio-transport.md)). No ALSA
 playback device is opened. A box the ring cannot serve parks; there is
 no fallback.
@@ -35,14 +37,13 @@ pytest suite under `tests/test_fanin_*.py` and
 
 ## Status
 
-Production default as of 2026-05-26. The daemon opens renderer capture
-lanes, sums active inputs into Ring A, exposes STATUS over
-`/run/jasper-fanin/control.sock`, and participates in systemd
-watchdog supervision. Source selection is controlled by jasper-mux over
-the same socket with `SELECT <label>` or `NONE`; fan-in only gates
-lanes and does not own source or volume policy. The mixer starts
-in `NONE`; mux opens a renderer lane only after its volume handoff is
-prepared.
+The daemon answers `STATUS` on `/run/jasper-fanin/control.sock` and
+feeds the systemd watchdog. jasper-mux selects the source over the same
+socket: `SELECT <label>` or `NONE` picks the lane that plays, and
+`MUTE <label>` or `UNMUTE <label>` silences one lane while it still
+captures. Fan-in only gates lanes and does not own source or volume
+policy. The mixer starts in `NONE`; mux opens a renderer lane only after
+its volume handoff is prepared.
 
 ## Run manually (for local dev)
 
