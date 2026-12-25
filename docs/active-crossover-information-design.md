@@ -175,7 +175,7 @@ measurement deliberately retains reflections because they are its subject.
 
 A near-field reading is not a free-field response. A near-to-far splice stays a
 laptop aid over banked takes
-([ADR-0366](adr/0366-a-round-is-a-geometry-over-declared-roles-and-driver-facts-shape-every-band.md)):
+([ADR-0366](adr/0366-one-pose-model-a-level-found-at-the-pose-and-a-band-stated-from-it.md)):
 it gives magnitude evidence only, never inter-driver phase. The Keele and ARTA
 sources below hold its limits.
 
