@@ -48,13 +48,11 @@ class Pricing:
     text_input_per_million_usd: float = 0.0
     text_output_per_million_usd: float = 0.0
     cached_input_per_million_usd: float = 0.0
-    # Optional: flat-rate billing (Grok). Informational only — token
-    # cost still uses the audio-in/out fields. See module docstring.
+    # Grok bills per hour of activity, so its token rows price to $0.
     flat_per_hour_usd: float = 0.0
     label: str = ""
 
     def estimate_cost(self, usage: dict | None) -> float:
-        """Price modality details when present; estimate aggregates as audio."""
         if not usage:
             return 0.0
         input_details = usage.get("input_token_details") or {}
@@ -69,7 +67,6 @@ class Pricing:
     def estimate_token_cost(
         self, input_tokens: int, output_tokens: int,
     ) -> float:
-        """All-audio estimate for aggregate token counts."""
         return (
             input_tokens * self.audio_input_per_million_usd / 1_000_000
             + output_tokens * self.audio_output_per_million_usd / 1_000_000
@@ -83,18 +80,10 @@ class Pricing:
         text_in = int(input_details.get("text_tokens") or 0)
         cached = int(input_details.get("cached_tokens") or 0)
 
-        # Cached tokens are a SUBSET of input_tokens — see the OpenAI
-        # SDK doc on RealtimeResponseUsageInputTokenDetails:
-        # "Cached tokens here are counted as a subset of input tokens,
-        # meaning input tokens will include cached and uncached tokens."
-        # We need to subtract them from the right bucket so we don't
-        # double-bill: charge cached tokens at the cached rate AND
-        # the uncached remainder at audio_input/text_input rates.
-        #
-        # If the SDK provides ``cached_tokens_details`` with per-modality
-        # split, use it. Otherwise assume cached tokens come from text
-        # first (the typical case for system-prompt caching) and only
-        # spill into audio if cached > text_in.
+        # Cached tokens are a SUBSET of input_tokens, so they are charged at
+        # the cached rate and only the remainder at the full rates. Without
+        # the per-modality ``cached_tokens_details``, assume they come from
+        # text first (the typical case for system-prompt caching).
         cached_details = input_details.get("cached_tokens_details") or {}
         cached_audio = int(cached_details.get("audio_tokens") or 0)
         cached_text = int(cached_details.get("text_tokens") or 0)
@@ -117,21 +106,12 @@ class Pricing:
         ) / 1_000_000
 
 
-# ---------------------------------------------------------------------------
-# Bundled default pricing — dated, model-ID-keyed, shipped in the repo
-# ---------------------------------------------------------------------------
-# Default rates live in version-controlled data, not Python constants, so
-# they carry an ``as_of`` date and can be refreshed by editing JSON (or via
-# the /voice pricing prompt flow) rather than a code change. Keyed by exact
-# model ID — there is no provider-level price (a single rate for a whole
-# provider isn't a real thing). User overrides in /var/lib/jasper/pricing.json
-# overlay these per model.
+# Version-controlled data with an ``as_of`` date, keyed by exact model ID.
+# User overrides in /var/lib/jasper/pricing.json overlay these per model.
 BUNDLED_PRICING_FILE = str(
     Path(__file__).resolve().parents[1] / "data" / "model_pricing.json"
 )
 
-# The float fields a pricing entry (bundled or override) may set. ``label``
-# is not data — it identifies the rate card in logs.
 _OVERRIDABLE_FIELDS = (
     "audio_input_per_million_usd",
     "audio_output_per_million_usd",
@@ -143,8 +123,7 @@ _OVERRIDABLE_FIELDS = (
 
 
 def _clean_pricing_fields(fields: object) -> dict[str, float]:
-    """Keep only recognised, numeric (non-bool) rate fields from a raw JSON
-    object. Forward-compatible: unknown keys / bad values are dropped."""
+    """Unknown keys and non-numeric values are dropped."""
     if not isinstance(fields, dict):
         return {}
     return {
@@ -171,12 +150,10 @@ def _pricing_from_fields(label: str, fields: dict[str, float]) -> Pricing:
 def load_default_pricing(
     path: str | None = None,
 ) -> tuple[dict[str, Pricing], str]:
-    """Load the bundled, dated default rates → ``({model_id: Pricing}, as_of)``.
+    """``({model_id: Pricing}, as_of)``.
 
-    The file is package data (``jasper/data/model_pricing.json``); it's
-    missing only on a packaging bug. Treat unreadable/corrupt as a logged
-    ERROR + an empty map (every model then resolves "unpriced" and is
-    surfaced) rather than crashing the daemon."""
+    An unreadable file is a logged ERROR and an empty map (every model then
+    resolves "unpriced") rather than a daemon crash."""
     path = path or BUNDLED_PRICING_FILE
     try:
         with open(path) as f:
@@ -199,31 +176,21 @@ def load_default_pricing(
     return out, as_of
 
 
-# Loaded once at import. Refreshing the file needs a process restart (the
-# daemon restarts on every /voice save, so that path is automatic).
+# Loaded once at import, so refreshing the file needs a process restart.
 _DEFAULT_MODEL_PRICING, _DEFAULT_PRICING_AS_OF = load_default_pricing()
 
 
 def default_pricing_as_of() -> str:
-    """The ``as_of`` date of the bundled default rates (read once at
-    import). Used by the /voice editor to show how fresh defaults are
-    without re-reading the file on every page load."""
     return _DEFAULT_PRICING_AS_OF
 
 
-# Fallback model for a UsageStore built without explicit pricing — the
-# dashboard read path (never computes cost) and tests. Production always
-# passes the active model's pricing.
+# For a UsageStore built without pricing: the dashboard's read path, which
+# never computes cost.
 _DEFAULT_DISPLAY_MODEL = "gemini-3.1-flash-live-preview"
 
 
-# ---------------------------------------------------------------------------
-# Optional user override — /var/lib/jasper/pricing.json
-# ---------------------------------------------------------------------------
-# Same shape as the bundled file (a ``models`` map keyed by model ID), but
-# sparse: only the rates the user changed. Overlays the bundled defaults per
-# model. Written by the /voice pricing editor; refreshable via the prompt
-# flow. Example:
+# Same shape as the bundled file, but sparse: only the rates the user changed.
+# Example:
 #
 #   {"as_of": "2026-08-01",
 #    "models": {"gpt-realtime-2": {"text_output_per_million_usd": 28.0}}}
@@ -231,11 +198,8 @@ DEFAULT_PRICING_FILE = "/var/lib/jasper/pricing.json"
 
 
 def sanitize_pricing_models(raw_models: object) -> dict[str, dict]:
-    """Validate a raw ``{model_id: {field: value}}`` map → a clean
-    ``{model_id: {field: float}}`` keeping only recognised numeric rate
-    fields and dropping models with none left. Shared by the override-file
-    loader and the ``/voice`` paste-import path so both apply identical
-    rules to operator- and chatbot-supplied JSON."""
+    """Drops models with no recognised numeric rate. Shared with the ``/voice``
+    paste-import, so both apply identical rules."""
     if not isinstance(raw_models, dict):
         return {}
     out: dict[str, dict] = {}
@@ -247,14 +211,9 @@ def sanitize_pricing_models(raw_models: object) -> dict[str, dict]:
 
 
 def load_pricing_overrides(path: str | None = None) -> dict[str, dict]:
-    """Load the optional override file → ``{model_id: {field: float}}``.
-
-    Expects ``{"models": {"<model_id>": {field: value}}}`` (plus optional
-    ``as_of`` / ``source``). A missing file → ``{}`` (bundled rates apply).
-    A malformed file logs a WARNING and returns ``{}`` — a bad hand-edit
-    must never stop the daemon. Non-numeric / unknown fields are dropped. A
-    stale provider-keyed file (no ``models`` map) harmlessly returns ``{}``,
-    so the old format degrades to bundled defaults with no migration code."""
+    """The optional override file as ``{model_id: {field: float}}``. A malformed
+    file logs a WARNING and returns ``{}``: a bad hand-edit must never stop the
+    daemon."""
     path = path or os.environ.get("JASPER_PRICING_FILE", DEFAULT_PRICING_FILE)
     if not path or not os.path.exists(path):
         return {}
@@ -283,17 +242,11 @@ def pricing_for_model(
     overrides: dict | None = None,
     defaults: dict[str, Pricing] | None = None,
 ) -> Pricing:
-    """Resolve the rate card for an exact model ID.
+    """The bundled rates for the model, with ``overrides[model_id]`` overlaid.
 
-    The bundled default for the model, with any ``overrides[model_id]``
-    fields overlaid. An unknown model (in neither the bundled file nor the
-    override) has genuinely no price → an all-zero ``Pricing`` labelled
-    ``unpriced:<id>``; callers should surface that loudly rather than treat
-    $0 as "free". There is deliberately no provider-level fallback — we
-    never invent a rate.
-
-    ``defaults`` overrides the bundled table (tests); otherwise the table
-    loaded at import is used."""
+    An unknown model gets an all-zero ``Pricing`` labelled ``unpriced:<id>``;
+    callers must surface that loudly rather than treat $0 as "free". There is
+    deliberately no provider-level fallback."""
     table = _DEFAULT_MODEL_PRICING if defaults is None else defaults
     base = table.get(model_id)
     if base is None:
@@ -355,12 +308,8 @@ def _days_ago(days: int) -> str:
 
 @dataclass
 class WriteHealth:
-    """Write-failure health for a single ``UsageStore`` writer instance.
-
-    Only the voice daemon's writable store accumulates failures; the read-only
-    status surfaces (the /voice spend card, jasper-doctor) never write, so they
-    keep the default (not degraded). Surfaced as
-    /state.voice.usage_tracking_degraded — see ``UsageStore.write_degraded``."""
+    """Only the voice daemon's writable store accumulates failures; read-only
+    stores stay not degraded."""
     consecutive_failures: int = 0
     last_error: str | None = None
 
@@ -438,13 +387,9 @@ class UsageStore:
         output_tokens: int,
         usage: dict | None = None,
     ) -> float:
-        """Record the end of a session and return the estimated cost.
-
-        ``usage`` is the rich form: a dict that may carry
-        ``input_token_details`` / ``output_token_details`` for
-        modality-aware billing (OpenAI Realtime). When None, falls back
-        to the scalar all-audio estimate via the ``input_tokens`` /
-        ``output_tokens`` arguments.
+        """Returns the estimated cost. ``usage`` may carry
+        ``input_token_details`` / ``output_token_details`` for modality-aware
+        billing (OpenAI Realtime); None falls back to the all-audio estimate.
         """
         return self._close_session_with_pricing(
             session_id,
@@ -463,13 +408,8 @@ class UsageStore:
         output_tokens: int = 0,
         usage: dict | None = None,
     ) -> float:
-        """Record one short-lived non-voice job against the spend ledger.
-
-        Background jobs such as a backend's own server-side lookup do not
-        have a live voice session id to close. Keep that as an explicit
-        API so callers that forget a normal session id fail loudly
-        instead of creating a phantom row.
-        """
+        """Record one short-lived non-voice job, such as a backend's own
+        server-side lookup, that has no live voice session id to close."""
         session_id = self.open_session(provider)
         pricing = (
             pricing_for_model(model, overrides=self._pricing_overrides)
@@ -499,15 +439,10 @@ class UsageStore:
                 "output_tokens": output_tokens,
             }
         cost = pricing.estimate_cost(usage)
-        # No row to update when open_session's write failed — the cost
-        # estimate is still returned for the caller's logging, it just
-        # isn't persisted (see UNRECORDED_SESSION / open_session).
+        # open_session's write failed, so there is no row to update.
         if session_id == UNRECORDED_SESSION:
             return cost
-        # Fail-soft for the same reason open_session is: a telemetry
-        # write must never break the voice turn. The cost estimate is
-        # already computed above, so a failed persist just means this
-        # turn drops out of the stored 24 h spend total.
+        # Fail-soft: a telemetry write must never break the voice turn.
         try:
             self._conn.execute(
                 """
@@ -534,8 +469,7 @@ class UsageStore:
         return cost
 
     def _note_write_ok(self) -> None:
-        """A successful write clears degraded state, emitting ONE recovery
-        event on the failure->ok transition (not per successful write)."""
+        """ONE recovery event on the failure->ok transition."""
         if self._write_health.consecutive_failures:
             log_event(
                 logger,
@@ -546,12 +480,9 @@ class UsageStore:
             self._write_health = WriteHealth()
 
     def _note_write_failed(self, exc: Exception) -> None:
-        """A failed write marks accounting degraded. Emits ONE structured event
-        on the ok->degraded transition; subsequent failures bump the counter
-        without re-emitting, so a persistent failure does not spam the journal.
-        This is the monitorable signal (beyond the per-call WARNING) that the
-        daily spend cap can no longer enforce: turns are still served, but their
-        cost isn't persisted, so the rolling 24 h total stops growing."""
+        """ONE structured event on the ok->degraded transition, so a persistent
+        failure does not spam the journal. While degraded the daily spend cap
+        cannot enforce: the rolling 24 h total stops growing."""
         first = self._write_health.consecutive_failures == 0
         self._write_health = WriteHealth(
             consecutive_failures=self._write_health.consecutive_failures + 1,
@@ -572,9 +503,7 @@ class UsageStore:
 
     @property
     def write_degraded(self) -> bool:
-        """True once a usage write has failed and not yet recovered. Surfaced as
-        /state.voice.usage_tracking_degraded so the spend-cap status can warn
-        that recorded spend may be stale instead of silently flatlining."""
+        """Surfaced as /state.voice.usage_tracking_degraded."""
         return self._write_health.consecutive_failures > 0
 
     def _connection_interval_columns(self) -> set[str]:
@@ -602,15 +531,11 @@ class UsageStore:
             "DELETE FROM connection_intervals WHERE opened_at < ?", (cutoff,),
         )
 
-    # ------------------------------------------------------------------
-    # Billable realtime-activity intervals (time-billed providers, e.g. Grok)
-    # ------------------------------------------------------------------
     def record_billable_activity_open(
         self, provider: str, rate_per_hour_usd: float,
     ) -> None:
-        """Open a billable activity interval — called when a time-billed
-        provider starts a voice turn. The rate is snapshotted so a later
-        rate change doesn't retroactively re-price past activity time."""
+        """The rate is snapshotted so a later rate change doesn't retroactively
+        re-price past activity time."""
         self._conn.execute(
             "INSERT INTO connection_intervals "
             "(id, provider, opened_at, rate_per_hour_usd, kind) VALUES (?, ?, ?, ?, ?)",
@@ -624,7 +549,6 @@ class UsageStore:
         )
 
     def record_billable_activity_close(self, *, seconds: float | None = None) -> None:
-        """Close the open billable activity interval — one per voice turn."""
         row = self._conn.execute(
             "SELECT id, opened_at FROM connection_intervals "
             "WHERE closed_at IS NULL AND kind = ? LIMIT 1",
@@ -643,11 +567,9 @@ class UsageStore:
         )
 
     def close_dangling_intervals(self) -> None:
-        """Conservatively close intervals a crash left open (no clean
-        teardown ran): set closed_at = opened_at (zero duration) so a
-        stale open row can't bill phantom activity up to 'now' on the next
-        read. Run once at daemon start (usage_writer), never from the
-        read-only dashboard path."""
+        """Close intervals a crash left open, at zero duration, so a stale open
+        row can't bill phantom activity up to 'now'. Never from a read-only
+        store."""
         self._conn.execute(
             "UPDATE connection_intervals SET closed_at = opened_at "
             "WHERE closed_at IS NULL AND kind = ?",
@@ -655,9 +577,7 @@ class UsageStore:
         )
 
     def _time_billed_spend(self, since: datetime, until: datetime) -> float:
-        """Billable realtime-activity cost over ``[since, until]``.
-        Open intervals (closed_at IS NULL) are billed up to ``until``.
-        Returns ``0.0`` when no intervals overlap the window."""
+        """Open intervals (closed_at IS NULL) are billed up to ``until``."""
         if not self._connection_intervals_have_kind:
             return 0.0
         cur = self._conn.execute(
@@ -696,10 +616,7 @@ class UsageStore:
         return token_cost + self._time_billed_spend(cutoff, now)
 
     def spend_month_to_date_usd(self) -> float:
-        """Cumulative cost since the start of the current calendar
-        month (UTC). Used by the /voice spend-cap status card to surface
-        a stable monthly figure (the 24h rolling number bounces too much
-        for an at-a-glance view)."""
+        """Since the start of the current calendar month (UTC)."""
         now = datetime.now(timezone.utc)
         month_start = now.replace(
             day=1, hour=0, minute=0, second=0, microsecond=0,
@@ -714,8 +631,6 @@ class UsageStore:
         return token_cost + self._time_billed_spend(month_start, now)
 
     def session_count_today_utc(self) -> int:
-        """Sessions since UTC midnight. Cheap counter for the
-        dashboard's 'turns today' tile."""
         today = datetime.now(timezone.utc).replace(
             hour=0, minute=0, second=0, microsecond=0,
         ).isoformat()
@@ -741,7 +656,6 @@ class UsageStore:
         )
 
     def _rows_of_last(self, days: int) -> dict[str, list[tuple]]:
-        """Every row of the period that the spend reads can count, by table."""
         cutoff = _days_ago(days)
         return {
             "sessions": self._conn.execute(
@@ -764,24 +678,11 @@ class UsageStore:
 class SpendCap:
     """Daily spend circuit breaker.
 
-    The stored ``cost_usd`` is a best-effort TRUE estimate. To keep the
-    breaker conservative without inflating the dashboard's displayed
-    cost, the rolling 24h spend is multiplied by ``safety_multiplier``
-    before comparing to the ceiling — headroom for estimation error and
-    provider-side surprises lives here, not in the rate card.
-
-    Default ``1.0`` (no padding) keeps tests and incidental callers
-    unsurprising; the daemon and doctor pass
-    ``JASPER_DAILY_SPEND_CAP_SAFETY_MULTIPLIER`` (default 1.25).
-
-    A safety multiplier never *weakens* the cap: values below 1.0 are
-    floored to 1.0. Disabling the cap is solely the job of
-    ``JASPER_DAILY_SPEND_CAP_USD=0`` — a multiplier of 0 must not silently
-    turn the breaker off.
-
-    ``cap_usd <= 0`` means **disabled**: ``allowed()`` is always True, matching
-    ``Config.from_env``'s validation message, ``.env.example``, and the voice
-    wizard."""
+    The stored ``cost_usd`` is a best-effort TRUE estimate; the headroom for
+    estimation error lives in ``safety_multiplier``, so the dashboard's cost is
+    not inflated. Values below 1.0 are floored to 1.0: a multiplier must not
+    weaken the cap. Only ``cap_usd <= 0`` disables it, and then ``allowed()``
+    is always True."""
 
     def __init__(
         self,
@@ -793,9 +694,7 @@ class SpendCap:
         self._cap_usd = cap_usd
         self._safety_multiplier = max(1.0, float(safety_multiplier))
         if self.disabled:
-            # Once per construction (the daemon builds exactly one at
-            # startup) — never per-wake. An unbounded-spend posture is
-            # deliberate but worth one loud line in the journal.
+            # Once per construction, never per wake.
             log_event(
                 logger,
                 "spend_cap.disabled",
@@ -810,9 +709,8 @@ class SpendCap:
 
     @property
     def disabled(self) -> bool:
-        """True when no ceiling is configured (cap <= 0). Display
-        surfaces should branch on this before rendering
-        ``remaining_usd()`` — "remaining" is meaningless without a cap."""
+        """Check this before rendering ``remaining_usd()``: "remaining" is
+        meaningless without a cap."""
         return self._cap_usd <= 0
 
     def _padded_spend(self) -> float:
@@ -824,30 +722,19 @@ class SpendCap:
         return self._padded_spend() < self._cap_usd
 
     def remaining_usd(self) -> float:
-        """Headroom left under the cap. Only meaningful when the cap is
-        enabled; returns 0.0 when ``disabled`` (check that first — the
-        /voice wizard renders "disabled" instead of a dollar figure)."""
+        """0.0 when ``disabled`` (check that first)."""
         if self.disabled:
             return 0.0
         return max(0.0, self._cap_usd - self._padded_spend())
 
 
 class BillableActivityMeter:
-    """Meters billable realtime activity for a time-billed provider.
+    """Meters realtime activity for a provider that bills $/hour (Grok).
 
-    Grok Voice publishes a flat $/hour realtime rate, not per-token.
-    The provider dashboard shows idle warm WebSocket time is not billed
-    like active conversation time, so the adapter marks this meter only
-    around voice turns.
-
-    The voice daemon wires one meter to the active connection — only when
-    ``pricing.flat_per_hour_usd > 0`` — before ``start()``. The connection
-    calls ``mark_started()`` when a turn starts and ``mark_ended()`` when
-    that turn releases or is lost. Cost is folded into the spend queries
-    from those intervals.
-
-    All methods are fail-soft: a usage-accounting write must never break
-    the voice path (mirrors the rest of this module)."""
+    The provider's dashboard shows idle warm WebSocket time is not billed like
+    active conversation time, so the adapter marks this meter only around voice
+    turns. All methods are fail-soft: a usage write must never break the voice
+    path."""
 
     def __init__(
         self, store: UsageStore, provider: str, rate_per_hour_usd: float,

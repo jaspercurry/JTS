@@ -2,12 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The skeleton every live-voice adapter subclasses (Gemini Live, OpenAI
-Realtime and its Grok subclass, OpenAI Live).
-
-A subclass adds its wire logic and overrides a shared step only where its wire
-differs. Lines logged here go to the subclass's ``_logger`` with a
-``provider`` field, so a journal line names its provider.
+"""The skeleton every live-voice adapter subclasses. An adapter overrides a
+shared step only where its wire differs.
 """
 from __future__ import annotations
 
@@ -53,16 +49,13 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Ceiling on waiting out one cancelled background task. Long enough for
-# an unwind that is mid-await, short enough that a task which swallows
+# Long enough for an unwind that is mid-await; a task that swallows
 # cancellation cannot hang the daemon's teardown.
 TASK_CANCEL_TIMEOUT_SEC = 3.0
 
-# Ceiling on one close handshake. Long enough for the server to finish
-# tearing the session down before the next connect opens a socket
-# against it (suspected in Gemini's 409s), short enough that a
-# misbehaving close cannot hang the daemon. The whole teardown is
-# bounded in turn by the unit's TimeoutStopSec.
+# Long enough for the server to finish tearing the session down before the
+# next connect opens a socket against it (suspected in Gemini's 409s). The
+# unit's TimeoutStopSec bounds the whole teardown.
 SESSION_CLOSE_TIMEOUT_SEC = 3.0
 
 # Memory ceiling on one turn's playout queue (28.8 MB at 24 kHz mono
@@ -87,13 +80,9 @@ _WS_CLOSE_CODES = range(1000, 5000)
 def close_code_and_reason(exc: BaseException) -> tuple[int | None, str | None]:
     """The WebSocket close code and reason a receive-loop failure carries.
 
-    Two shapes reach here: `websockets` raises with the frame on
-    `.rcvd`, while the genai SDK consumes the frame and re-raises an
-    `APIError` keeping the code on `.code` and the reason on `.message`.
-    `_supervisor.provider_code` owns reading the code out of either —
-    including why `.code` is never read off a websockets exception. This
-    only separates a real close code from an HTTP status sharing the
-    attribute, and pairs it with its reason.
+    `websockets` raises with the frame on `.rcvd`; the genai SDK re-raises an
+    `APIError` with the code on `.code` and the reason on `.message`. An HTTP
+    status can share that attribute, so it is not reported as a close code.
     """
     code = provider_code(exc)
     if code is None or code not in _WS_CLOSE_CODES:
@@ -110,19 +99,15 @@ OPENAI_AUDIO_RATE_HZ = 24000
 
 
 def upsample_16k_to_24k(pcm_16k: bytes, resampler: StreamResampler) -> bytes:
-    """The next chunk of 16 kHz mono int16 mic audio as 24 kHz mono int16.
-
-    `resampler` is the turn's own ``StreamResampler(3, 2)``."""
+    """`resampler` is the turn's own ``StreamResampler(3, 2)``."""
     pcm_24k = resampler(np.frombuffer(pcm_16k, dtype=np.int16))
     return np.clip(np.rint(pcm_24k), -32768, 32767).astype(np.int16).tobytes()
 
 
 @dataclass(frozen=True, slots=True)
 class ToolCall:
-    """One model-issued tool call, parsed off a provider's wire.
-
-    `payload` is set only when the adapter could not decode `args` and
-    already knows the answer; the base then skips dispatch.
+    """`payload` is set only when the adapter could not decode `args`; the
+    base then answers with it and skips dispatch.
     """
 
     id: str
@@ -137,11 +122,10 @@ class BaseLiveTurn:
     continuous_input = False
     backend_pending = False
     backend_completed_at = 0.0
-    # The modality buckets this provider splits its counts into, keyed
-    # as `usage.Pricing.estimate_cost` prices them. Empty reports the
-    # scalars alone, which the store then prices as all-audio. Declare
-    # a bucket only if the wire fills it; a zeroed bucket prices the
-    # turn at 0.
+    # The modality buckets this provider fills, keyed as
+    # `usage.Pricing.estimate_cost` prices them. Empty: the store prices the
+    # scalars as all-audio. A bucket that the wire never fills prices the turn
+    # at 0.
     usage_detail_buckets: ClassVar[dict[str, tuple[str, ...]]] = {}
 
     def __init__(self, conn: "BaseLiveConnection", started_at: float) -> None:
@@ -160,7 +144,6 @@ class BaseLiveTurn:
         self._end_input_at_monotonic: float = 0.0
         self._bytes_sent: int = 0
         self._chunks_received: int = 0
-        # Playout-queue byte accounting for AUDIO_OUT_QUEUE_MAX_BYTES.
         self._queued_bytes: int = 0
         self._audio_dropped_bytes: int = 0
         self._released = False
@@ -169,8 +152,6 @@ class BaseLiveTurn:
         self._cancel_requested = False
         self._tool_task: asyncio.Task[None] | None = None
         self._tool_round_pending = False
-        # Tools this turn dispatched, in order, for a provider whose
-        # `capture()` surfaces them.
         self._dispatched_tools: list[str] = []
         self._usage_input_tokens = 0
         self._usage_output_tokens = 0
@@ -178,9 +159,8 @@ class BaseLiveTurn:
             bucket: dict.fromkeys(keys, 0)
             for bucket, keys in self.usage_detail_buckets.items()
         } or None
-        # Retained only so WakeLoop can write opt-in conversation history;
-        # never logged — the flight recorder dumps DEBUG records around
-        # failures, so household utterances must not reach one.
+        # For opt-in conversation history only; never logged, because the
+        # flight recorder dumps DEBUG records around failures.
         self._user_transcript = ""
         self._assistant_transcript = ""
 
@@ -218,10 +198,7 @@ class BaseLiveTurn:
             await asyncio.gather(task, return_exceptions=True)
 
     async def _run_tool_calls(self, calls: list[ToolCall]) -> None:
-        """Answer one round of model-issued calls, then let it continue.
-
-        `dispatch_tool` owns the whole tool contract — timeout, unknown
-        tool, error-to-payload shaping, and the lifecycle observer."""
+        """Answer one round of model-issued calls, then let it continue."""
         registry = self._conn._registry
         assert registry is not None
         started = _time.monotonic()
@@ -259,12 +236,10 @@ class BaseLiveTurn:
         raise NotImplementedError
 
     def _tool_result_json(self, name: str, payload: dict[str, Any]) -> str:
-        """JSON-encode a tool result for an adapter that sends it as a wire string.
+        """JSON-encode a tool result for an adapter that sends it as a string.
 
-        An unserializable payload would otherwise raise out of the tool
-        round and into the provider's receive loop, forcing a session
-        reconnect; fall back to a synthetic error string so the model
-        still gets a function_call_output for this call_id."""
+        An unserializable payload would otherwise cost the turn and a
+        reconnect; the error string still answers this call_id."""
         try:
             return json.dumps(payload)
         except (TypeError, ValueError) as e:
@@ -316,8 +291,8 @@ class BaseLiveTurn:
     ) -> None:
         """Add one provider report, keyword detail per `usage_detail_buckets`.
 
-        For a provider reporting a delta per response: one tool-using
-        turn spans several, and the spend cap wants the round trip.
+        For a provider that reports a delta per response: one tool-using turn
+        spans several.
         """
         if isinstance(input_tokens, int):
             self._usage_input_tokens += input_tokens
@@ -333,11 +308,7 @@ class BaseLiveTurn:
                     counts[key] += value
 
     def set_usage(self, input_tokens: Any = None, output_tokens: Any = None) -> None:
-        """Replace the turn's counts with one provider report.
-
-        For a provider reporting a running total, which summing would
-        count twice.
-        """
+        """Replace the counts, for a provider that reports a running total."""
         assert self._usage_details is None, (
             "set_usage is scalars-only; a bucketed provider must use add_usage"
         )
@@ -352,7 +323,6 @@ class BaseLiveTurn:
         return TurnUsage(
             input_tokens=self._usage_input_tokens,
             output_tokens=self._usage_output_tokens,
-            # Copied so a caller cannot reach back into the accumulator.
             breakdown=None if details is None else {
                 "input_tokens": self._usage_input_tokens,
                 "output_tokens": self._usage_output_tokens,
@@ -396,10 +366,9 @@ class BaseLiveTurn:
         return self._audio_dropped_bytes
 
     def _enqueue_audio(self, chunk: AudioOutChunk) -> None:
-        """Queue one model audio chunk under the playout byte ceiling.
-
-        Drop-newest over the ceiling; the terminal sentinel never routes
-        through here, so the consumer still ends the turn. See ADR-0254.
+        """Drop-newest over the playout byte ceiling. The terminal sentinel
+        never routes through here, so the consumer still ends the turn. See
+        ADR-0254.
         """
         size = len(chunk.pcm)
         if self._queued_bytes + size > AUDIO_OUT_QUEUE_MAX_BYTES:
@@ -421,11 +390,9 @@ class BaseLiveTurn:
     def drop_pending_audio(self) -> int:
         """Drop the whole backlog, keeping the terminal sentinel last.
 
-        A chunk can sit BEHIND the sentinel (a late provider event after
-        `_on_connection_lost` queued one), so the drain reads the queue
-        to empty rather than stopping at the first `None` — stopping
-        there would replay that chunk ahead of the sentinel as
-        pre-interrupt audio. See ADR-0254.
+        A late provider event can land BEHIND the sentinel, so the drain reads
+        the queue to empty; stopping at the first `None` would replay that
+        chunk as pre-interrupt audio. See ADR-0254.
         """
         dropped = 0
         saw_sentinel = False
@@ -466,11 +433,8 @@ class BaseLiveTurn:
         )
 
     def _note_audio_chunk(self, now: float) -> None:
-        """Account for one chunk of assistant audio, received at `now`.
-
-        `now` is the caller's own `time.monotonic()` reading, so an
-        adapter's local chunk timing and this anchor share one instant.
-        """
+        """`now` is the caller's own `time.monotonic()` reading, so an
+        adapter's chunk timing and this anchor share one instant."""
         self._note_activity()
         self._last_chunk_at = now
         self._chunks_received += 1
@@ -484,20 +448,13 @@ class BaseLiveTurn:
             )
 
     def _note_activity(self) -> None:
-        """Reset the pre-response idle anchor.
+        """Reset the pre-response idle anchor: "when did this turn last make
+        progress".
 
-        Called for inbound messages that carry content or prove the model
-        is working on this turn — audio and text deltas, transcripts,
-        tool calls, response acknowledgements, turn_complete — and for
-        the local tool milestones that produce no message of their own (a
-        tool of a round finishing, the tool response going out). NOT for
-        `error` frames, keepalives or session bookkeeping, which prove
-        only that the socket is open.
-
-        So the anchor answers "when did this turn last make progress",
-        and the watchdog's pre-response timer no longer trips a slow
-        generation that is still emitting transcript deltas. See issue
-        #4532.
+        Called for inbound messages that prove the model is working on this
+        turn, and for the local tool milestones that produce no message of
+        their own. NOT for `error` frames, keepalives or session bookkeeping,
+        which prove only that the socket is open. See issue #4532.
         """
         self._last_activity_at = asyncio.get_event_loop().time()
 
@@ -520,12 +477,7 @@ class BaseLiveTurn:
 
 
 class BaseLiveConnection:
-    """The connection lifecycle every provider drives identically.
-
-    `jasper.voice.session.LiveConnection` documents the daemon-facing
-    surface; `_supervisor` drives the reconnect loop off the members
-    below.
-    """
+    """The connection lifecycle every provider drives identically."""
 
     PROVIDER_NAME: str = ""
     _api_key: str = ""
@@ -534,12 +486,11 @@ class BaseLiveConnection:
     # The subclass's module logger, so a line raised from a shared method
     # still lands under the provider's own logger name.
     _logger: logging.Logger = logger
-    # Raised by a provider that schedules its own session rotation: the
-    # reconnect it asks for is not a failure and skips the first backoff
-    # wait. `run_reconnect_with_backoff` spends the flag.
+    # Raised for a reopen that the connection chose itself. It is not a
+    # failure, so `run_reconnect_with_backoff` skips the first wait.
     _planned_rotate: bool = False
-    # Whether this provider's watchdog reconnect is a rotation it chose
-    # (Gemini) rather than a server cap it is pre-empting (OpenAI).
+    # Whether the watchdog's reconnect is a rotation it chose (Gemini) rather
+    # than a server cap it pre-empts (OpenAI).
     _watchdog_is_planned: bool = False
 
     @property
@@ -563,20 +514,15 @@ class BaseLiveConnection:
         )
 
         self._registry: ToolRegistry | None = None
-        # Called on every (re)connect so dynamic content — the current
-        # local time — stays fresh across a connection that lives hours.
+        # Called on every (re)connect, so the current local time stays fresh
+        # across a connection that lives for hours.
         self._system_instruction_provider: Callable[[], str] | None = None
 
-        # Set directly rather than through `_set_state`, which needs the
-        # field to exist already.
         self._state = ConnectionState.IDLE_INIT
         self._state_lock = asyncio.Lock()
-        # CONNECTED ↔ IN_TURN cycles on every wake and floods the journal
-        # at INFO; everything else is rare and worth a line.
+        # CONNECTED ↔ IN_TURN cycles on every wake and would flood the journal.
         self._noisy_transitions = CONNECTION_NOISY_TRANSITIONS
 
-        # One turn in flight at a time — the daemon's WakeLoop serialises
-        # wakes.
         self._active_turn: Any = None
         self._turn_lock = asyncio.Lock()
         # Loop time of the last completed turn, for the idle context reset.
@@ -590,25 +536,17 @@ class BaseLiveConnection:
         self._proactive_watchdog_task: asyncio.Task | None = None
         self._supervisor_task: asyncio.Task | None = None
         self._stopping = asyncio.Event()
-        # "The session dropped" (wakes the supervisor) vs "shorten the
-        # in-flight backoff wait".
         self._reconnect_event: asyncio.Event = asyncio.Event()
         self._nudge_event: asyncio.Event = asyncio.Event()
-        # Set on every successful open, cleared while a reopen is in
-        # flight; pauses turn acquisition against a half-open socket.
+        # Cleared while a reopen is in flight; keeps a turn off a half-open
+        # socket.
         self._connected_event: asyncio.Event = asyncio.Event()
-        # A reconnect that came due mid-turn, fired from
-        # `_on_turn_released` so an in-flight reply is not cut off.
+        # Fired from `_on_turn_released`, so an in-flight reply is not cut off.
         self._deferred_reconnect = Deferred()
 
         clock = nudge_clock if nudge_clock is not None else _time.monotonic
         self._outage = OutageTracker(clock=clock)
-        # Rate gate for `request_reconnect_now`.
         self._reconnect_nudge = ReconnectNudge(clock=clock)
-
-    # ------------------------------------------------------------------
-    # LiveConnection protocol
-    # ------------------------------------------------------------------
 
     async def start(
         self,
@@ -630,8 +568,7 @@ class BaseLiveConnection:
         self._stopping.set()
         if self._active_turn is not None:
             self._active_turn._on_connection_lost()
-        # Cancel every background task first so none of them fights the
-        # teardown, then collect them.
+        # All cancelled first, so none of them fights the teardown.
         tasks = (
             self._supervisor_task,
             self._proactive_watchdog_task,
@@ -668,11 +605,9 @@ class BaseLiveConnection:
 
     def is_paused(self) -> bool:
         return self._state in (
-            # `LiveConnection.is_paused` (session.py) counts a first
-            # connect still dialling as paused, and the state stays
-            # IDLE_INIT until `start()` runs — which daemon_main reaches
-            # one tick after it opens the control socket, so a manual
-            # start can read this state.
+            # A first connect that is still dialling. `start()` runs one tick
+            # after the control socket opens, so a manual start can read
+            # IDLE_INIT.
             ConnectionState.IDLE_INIT,
             ConnectionState.CONNECTING,
             ConnectionState.RECONNECTING,
@@ -692,7 +627,6 @@ class BaseLiveConnection:
         )
 
     def _redacted(self, exc: BaseException) -> str:
-        """Redacted under this connection's own literals."""
         return failure_detail(exc, literals=self._secret_literals())
 
     def _secret_literals(self) -> tuple[str, ...]:
@@ -716,22 +650,12 @@ class BaseLiveConnection:
     def set_billable_activity_meter(self, meter: BillableActivityMeter) -> None:
         """Wire the meter of a provider billed by active time.
 
-        The daemon calls this before ``start()``. A turn's acquisition
-        marks billable activity up; its release, or the provider's own
-        session end, marks it down. The warm idle WebSocket is not
-        counted: xAI's dashboard reports Voice Realtime charges that match
-        active turn time, not socket-open wall clock."""
+        A warm idle WebSocket is not counted: xAI's dashboard reports Voice
+        Realtime charges that match active turn time, not socket-open wall
+        clock."""
         self._billable_activity_meter = meter
 
-    # ------------------------------------------------------------------
-    # Internal — state and lifecycle
-    # ------------------------------------------------------------------
-
     def _set_state(self, new_state: ConnectionState) -> None:
-        """Update the state field and log the transition — nothing else.
-
-        The connection is never re-initialised from here.
-        """
         old = self._state
         if old is new_state:
             return
@@ -759,12 +683,10 @@ class BaseLiveConnection:
     async def _open_session(
         self, *, will_retry: Callable[[Exception], bool] | None = None,
     ) -> None:
-        """Open a session, recording the outcome on the outage tracker.
-
-        Every session open funnels through here, so the tracker follows
-        the live connection by construction. ``will_retry`` names the
-        failures the caller is about to try again itself: those stay off
-        the tracker, so a retry that succeeds announces no outage."""
+        """Every session open funnels through here, so the outage tracker
+        follows the live connection. ``will_retry`` names the failures the
+        caller retries itself: they stay off the tracker, so a retry that
+        succeeds announces no outage."""
         try:
             await self._open_session_attempt()
         except Exception as e:  # noqa: BLE001
@@ -778,10 +700,9 @@ class BaseLiveConnection:
     async def _maybe_reset_context(self) -> None:
         """Reopen when the connection has been idle past the threshold.
 
-        Opt-in (`context_reset_sec=0` disables it) and deliberately
-        costly: the reopen discards the provider's warm session state and
-        blocks the wake event that triggered it, so only a threshold in
-        hours makes sense. Skipped until at least one turn has ended.
+        Opt-in (`context_reset_sec=0` disables it) and costly: the reopen
+        discards the provider's warm session and blocks the wake that
+        triggered it, so only a threshold in hours makes sense.
         """
         if self._context_reset_sec <= 0:
             return
@@ -800,7 +721,6 @@ class BaseLiveConnection:
         self._on_context_reset()
         request_planned_reopen(self)
         await await_connected(self)
-        # Move the marker so the next acquire does not re-trigger.
         self._last_turn_end_at = asyncio.get_event_loop().time()
 
     def _on_context_reset(self) -> None:
@@ -816,10 +736,8 @@ class BaseLiveConnection:
         await self._maybe_reset_context()
 
     async def _begin_turn(self) -> Any:
-        """Make a new turn the active one; runs under `_turn_lock`.
-
-        An adapter whose turn opens with a wire send extends this, and
-        rolls the slot back if that send fails."""
+        """Runs under `_turn_lock`. An adapter whose turn opens with a wire
+        send extends this, and rolls the slot back if that send fails."""
         turn = self._turn_class(self, started_at=asyncio.get_event_loop().time())
         self._active_turn = turn
         return turn
@@ -845,9 +763,7 @@ class BaseLiveConnection:
             async with self._state_lock:
                 if self._state is ConnectionState.IN_TURN:
                     self._set_state(ConnectionState.CONNECTED)
-            # Fire any reconnect held back for this turn — a mid-turn GoAway,
-            # a rotation, or a pre-cap watchdog that came due while the user
-            # was talking.
+            # A reconnect that came due while the user was talking.
             if self._deferred_reconnect.fire_if_pending(self._reconnect_event.set):
                 log_event(
                     self._logger,
@@ -867,8 +783,7 @@ class BaseLiveConnection:
         self._billable_activity_interval_open = True
 
     def _mark_billable_activity_ended(self, *, seconds: float | None = None) -> None:
-        """Close the open interval; `seconds` is the provider's own final
-        duration, when it reports one."""
+        """`seconds` is the provider's own final duration, when it reports one."""
         meter = self._billable_activity_meter
         if meter is None or not self._billable_activity_interval_open:
             return
@@ -878,10 +793,9 @@ class BaseLiveConnection:
     async def _take_turn_lock(self) -> bool:
         """Take `_turn_lock`, bounded once the connection is stopping.
 
-        A `stop()` releases the active turn, and that release ends here.
-        An acquire still dialling holds the lock for its whole open
-        budget — longer than the unit's `TimeoutStopSec` — so a teardown
-        gives up on it and leaves the rest to `stop()`.
+        An acquire still dialling holds the lock for its whole open budget,
+        longer than the unit's `TimeoutStopSec`, so a teardown gives up on it
+        and leaves the rest to `stop()`.
         """
         if not self._stopping.is_set():
             await self._turn_lock.acquire()
@@ -894,16 +808,7 @@ class BaseLiveConnection:
             return False
         return True
 
-    # ------------------------------------------------------------------
-    # Internal — the pre-emptive reconnect watchdog
-    # ------------------------------------------------------------------
-
     def _start_proactive_watchdog(self) -> None:
-        """Arm the pre-emptive reconnect for the session just opened.
-
-        A non-positive delay disables it, so bare construction in tests
-        does not spawn a surprise task.
-        """
         delay = self._watchdog_delay_sec()
         if delay <= 0:
             return
@@ -915,24 +820,17 @@ class BaseLiveConnection:
         )
 
     def _watchdog_delay_sec(self) -> float:
-        """How far into a session the watchdog fires. ≤ 0 disables it."""
+        """Seconds into a session; ≤ 0 disables the watchdog."""
         return 0.0
 
     async def _scheduled_reconnect_watchdog(
         self, delay_sec: float, *, planned: bool,
     ) -> None:
-        """Sleep out the session's useful life, then reconnect on our terms.
-
-        Both providers face a server-forced disconnect the supervisor
-        would otherwise meet reactively, costing a lost turn and a cue:
-        OpenAI's hard session cap, Gemini's idle abort. Firing a little
-        early, in an idle window, replaces that with a reconnect we chose
-        the moment for. A turn in flight defers to `_on_turn_released`.
-        """
+        """Reconnect in an idle window, before the server forces a disconnect
+        (OpenAI's hard session cap, Gemini's idle abort) that would cost a turn
+        and a cue. A turn in flight defers it to `_on_turn_released`."""
         await asyncio.sleep(delay_sec)
         if self._state in _WATCHDOG_MOOT_STATES:
-            # Already reconnecting or closing for another reason; the
-            # teardown path is about to cancel this task anyway.
             return
         deferred = self._active_turn is not None
         log_event(
@@ -943,27 +841,16 @@ class BaseLiveConnection:
             outcome="deferred" if deferred else "now",
             after_sec=round(delay_sec),
         )
-        # The flag `run_reconnect_with_backoff` spends: a rotation the
-        # connection scheduled skips the first backoff wait, a cap
-        # pre-empt takes the ordinary ramp.
         self._planned_rotate = planned
         if deferred:
             self._deferred_reconnect.request()
         else:
             self._reconnect_event.set()
 
-    # ------------------------------------------------------------------
-    # Internal — receive loop and teardown helpers
-    # ------------------------------------------------------------------
-
     def _on_receive_loop_error(self, exc: BaseException) -> None:
-        """Report why the receive loop exited and ask for a reopen.
-
-        Always an UNPLANNED reopen, even with a rotation queued: a real
-        failure that inherited the rotation's zero-backoff first attempt
-        would retry a dead link immediately, and `request_unplanned_reopen`
-        is what spends that flag.
-        """
+        """Always an UNPLANNED reopen, even with a rotation queued: a real
+        failure that inherited the rotation's zero-backoff first attempt would
+        retry a dead link immediately."""
         close_code, close_reason = close_code_and_reason(exc)
         log_event(
             self._logger,
@@ -981,7 +868,6 @@ class BaseLiveConnection:
         request_unplanned_reopen(self)
 
     async def _mark_connected(self, receive_task: asyncio.Task) -> None:
-        """Publish the session the caller just opened as the live one."""
         self._receive_task = receive_task
         async with self._state_lock:
             self._set_state(ConnectionState.CONNECTED)
@@ -990,7 +876,6 @@ class BaseLiveConnection:
 
     @staticmethod
     async def _cancel_task(task: asyncio.Task | None) -> None:
-        """Cancel one background task and wait out its unwind."""
         if task is None:
             return
         task.cancel()
@@ -1000,7 +885,7 @@ class BaseLiveConnection:
             pass
 
     async def _close_with_timeout(self, obj: Any) -> None:
-        """Send the close frame and wait out the server's ack."""
+        """Wait out the server's ack, bounded."""
         if obj is None:
             return
         try:
@@ -1016,7 +901,6 @@ class BaseLiveConnection:
             )
 
     async def _close_cm_with_timeout(self, cm: Any) -> None:
-        """Unwind the SDK's connect context manager, bounded."""
         if cm is None:
             return
         try:
@@ -1041,12 +925,8 @@ class BaseLiveConnection:
             ms=round(elapsed_sec * 1000),
         )
 
-    # ------------------------------------------------------------------
-    # Provider hooks
-    # ------------------------------------------------------------------
-
     async def _open_session_attempt(self) -> None:
-        """One session open; `_open_session` wraps it."""
+        """`_open_session` wraps it."""
         raise NotImplementedError
 
     async def _teardown_session(self) -> None:
@@ -1055,9 +935,8 @@ class BaseLiveConnection:
     def _on_reconnect_attempt_failed(
         self, exc: Exception, attempt: int, transient: bool,
     ) -> None:
-        """One failed reopen: log the provider's own diagnosis, and drop
-        whatever session state the failure may have invalidated so the
-        next attempt starts from something the provider will accept."""
+        """Log the provider's own diagnosis, and drop whatever session state
+        the failure may have invalidated."""
         log_event(
             self._logger,
             "provider.reconnect_attempt_failed",

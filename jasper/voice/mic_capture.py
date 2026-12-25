@@ -32,14 +32,9 @@ if TYPE_CHECKING:
 
 
 class InputDeviceUnavailable(RuntimeError):
-    """The primary microphone input could not be opened at startup.
-
-    Raised by the voice daemon's leg factory when the must-have "on"
-    wake leg's device won't open (absent card, PortAudio "No input
-    device matching ...", busy capture, or a malformed/unbindable UDP
-    transport). The daemon's ``main()`` catches it and exits
-    ``VOICE_MIC_UNAVAILABLE_EXIT`` so systemd parks the unit cleanly
-    instead of crash-looping into a ``failed`` park."""
+    """The primary microphone input could not be opened at startup. The
+    daemon's ``main()`` exits ``VOICE_MIC_UNAVAILABLE_EXIT`` on it, so systemd
+    parks the unit instead of crash-looping into ``failed``."""
 
     def __init__(self, device: str, cause: BaseException | None = None) -> None:
         self.device = device
@@ -50,15 +45,10 @@ class InputDeviceUnavailable(RuntimeError):
 
 
 def _log_audio_open_failure(role: str, device: str | int, exc: BaseException) -> None:
-    """Dump environmental state when a sounddevice stream open fails.
-
-    Best-effort: a logging helper must NEVER mask the underlying audio
-    failure, so every snapshot path swallows its own exception. The caller
-    still re-raises the original.
-    """
-    # The AEC reconciler already owns "is there a microphone". Once it has
-    # confirmed absence, a capture-open failure is that same expected fact, so
-    # log one line and skip the snapshot cascade. See jasper/voice/mic_presence.py.
+    """Best-effort: a logging helper must NEVER mask the underlying audio
+    failure, so every snapshot path swallows its own exception."""
+    # Once the AEC reconciler has confirmed absence, a capture-open failure is
+    # expected: log one line and skip the snapshot cascade.
     if role == "MicCapture":
         try:
             if read_mic_presence().absent_confirmed:
@@ -191,8 +181,6 @@ class MicCapture:
         self._capture_rate = capture_rate
         self._capture_channels = capture_channels
         self._decimation = capture_rate // self.OUTPUT_RATE
-        # Block size at the capture rate that yields exactly OUTPUT_FRAME_SAMPLES
-        # frames at OUTPUT_RATE after downsampling.
         self._capture_block = self.OUTPUT_FRAME_SAMPLES * self._decimation
         # _CaptureQueue binds a running loop; construction must stay callable
         # from sync code.
@@ -211,8 +199,7 @@ class MicCapture:
         if self._decimation == 1:
             chunk = ch0.astype(np.int16, copy=True)
         else:
-            # Polyphase resample with a built-in anti-alias filter, not
-            # naive stride-decimation, which would alias voice content
+            # Polyphase, not stride decimation, which would alias voice content
             # above 8 kHz back into the audible band.
             resampled = resample_poly(ch0, up=1, down=self._decimation)
             chunk = np.clip(resampled, -32768, 32767).astype(np.int16)
@@ -349,16 +336,9 @@ def make_mic_capture(
     capture_rate: int = MicCapture.OUTPUT_RATE,
     capture_channels: int = 1,
 ):
-    """Construct the right mic-capture flavour for a device string.
-
-    `device` matching `udp:PORT` / `udp://HOST:PORT` → `UdpMicCapture`
-    (the AEC bridge sends post-processed mic to that socket;
-    `capture_rate` / `capture_channels` are ignored because the
-    bridge has already resampled to 16 kHz mono and the format is
-    fixed at the bridge↔voice transport contract).
-
-    Anything else → `MicCapture` (PortAudio + ALSA path: chip-direct
-    via `Array`, or any other USB mic).
+    """`udp:PORT` / `udp://HOST:PORT` is the AEC bridge's socket, which already
+    carries 16 kHz mono, so `capture_rate` / `capture_channels` are ignored.
+    Anything else is PortAudio (`Array` chip-direct, or another USB mic).
     """
     if isinstance(device, str):
         udp = wake_ports.parse_udp_device(device)

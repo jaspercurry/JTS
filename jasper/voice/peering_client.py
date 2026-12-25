@@ -4,9 +4,7 @@
 
 """jasper-voice's client for jasper-control's multi-device peering UDS.
 
-Asks whether this Pi should take a wake (`arbitrate`), and tells the
-peering daemon when a session opens/closes so peers stay suppressed for
-its duration. Fail-open on every path — see ADR-0128.
+Fail-open on every path: no peering issue can silence the speaker (ADR-0128).
 """
 
 from __future__ import annotations
@@ -18,10 +16,8 @@ from ..peering.config import ARBITRATE_RPC_TIMEOUT_SEC
 
 logger = logging.getLogger(__name__)
 
-# Past the daemon's fail-open timeout, its only remaining work is one
-# JSON write + drain(), no further await (uds.py:87-101, daemon.py:
-# 276-282) — 0.1s covers scheduling jitter, not real work, but still
-# outlasts the fail-open so a reply is never mistaken for silence.
+# Must outlast the daemon's fail-open timeout, so a reply is never mistaken for
+# silence.
 DEFAULT_RPC_TIMEOUT_SEC = ARBITRATE_RPC_TIMEOUT_SEC + 0.1
 
 
@@ -29,24 +25,15 @@ class PeeringClient:
     def __init__(self, *, enabled: bool, socket_path: str) -> None:
         self._enabled = enabled
         self._socket_path = socket_path
-        # Empty string means "no peer-tracked session": peering
-        # disabled, or a remote-driven session that skipped arbitration.
+        # Empty means "no peer-tracked session".
         self._epoch: str = ""
         self._start_notice: asyncio.Task[dict | None] | None = None
 
     async def _send(
         self, cmd: str, *, timeout: float = DEFAULT_RPC_TIMEOUT_SEC,
     ) -> dict | None:
-        """Send one command to jasper-control's peering UDS.
-
-        Returns the parsed JSON response, or None if peering is
-        disabled / the daemon is unreachable / any error occurs.
-
-        This is the only place that touches the peering UDS — every
-        caller is fail-open by construction (no exception escapes,
-        no peering issue can silence the speaker). Callers
-        differentiate "WIN-by-default" semantics by treating None
-        as the no-op response."""
+        """The parsed JSON response, or None when peering is disabled, the
+        daemon is unreachable or any error occurs. No exception escapes."""
         if not self._enabled:
             return None
         try:
@@ -58,9 +45,7 @@ class PeeringClient:
                 self._socket_path, cmd, timeout=timeout,
             )
         except FileNotFoundError:
-            # Peering daemon isn't running (mode=on in voice config
-            # but mode=off / failed in jasper-control). Fall back to
-            # solo behavior silently — this isn't an error condition.
+            # Peering daemon isn't running: solo behavior, not an error.
             return None
         except (OSError, asyncio.TimeoutError) as e:
             logger.warning("peering %s failed: %s; treating as solo",
@@ -81,17 +66,8 @@ class PeeringClient:
         rms_dbfs: float | None,
         can_serve: bool,
     ) -> str:
-        """Ask jasper-control's peering daemon whether this Pi should
-        take the turn. Returns "WIN" or "LOSE".
-
-        Side effect: on WIN, sets `self._epoch` from the daemon's
-        response so `session_*` can reference the same arbitration
-        round. A LOSE reply carries the winner's epoch, so `_epoch`
-        stays empty there.
-
-        Fast-path: when peering is disabled OR no peering daemon is
-        running OR the UDS errors, returns "WIN" immediately, and
-        `_send` short-circuits before any I/O.
+        """Return "WIN" when this Pi should take the turn, else "LOSE". On WIN,
+        `self._epoch` is the round that `session_*` reports.
         """
         self._epoch = ""
         import json as _json  # noqa: PLC0415
@@ -106,7 +82,7 @@ class PeeringClient:
             return "WIN"  # peering disabled or daemon unreachable
         result = (resp.get("result") or "").upper()
         if result == "LOSE":
-            return "LOSE"  # reply epoch is the winner's session, not ours
+            return "LOSE"
         if result != "WIN":
             logger.warning(
                 "peer arbitrate returned %r; defaulting to WIN", result,
@@ -125,9 +101,7 @@ class PeeringClient:
 
     async def session_ended(self, reason: str) -> None:
         """Finish START before END so a slow reply cannot leave peers active.
-
-        Sends nothing when no round is ours: a lost wake, or a session that
-        skipped arbitration."""
+        Sends nothing when no round is ours."""
         epoch = self._epoch
         self._epoch = ""
         start_notice, self._start_notice = self._start_notice, None

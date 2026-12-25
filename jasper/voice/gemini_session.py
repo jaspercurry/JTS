@@ -35,39 +35,25 @@ logger = logging.getLogger(__name__)
 # Planned session rotation. On gemini-3.1-flash-live-preview the server
 # aborts an idle session at 150.1 s ±1 s with WebSocket close 1008 and no
 # preceding GoAway (measured on jts4: n=516, floor 150.06 s; WS pings do
-# not count as activity). Rotating at 135 s keeps ~15 s of headroom over
-# that floor — comfortably more than the p99 connect (5.3 s) plus
-# teardown. Raise only with a fresh lifetime measurement; the cap is
-# per-model and undocumented.
+# not count as activity). ~15 s of headroom is more than the p99 connect
+# (5.3 s) plus teardown. Raise only with a fresh lifetime measurement; the
+# cap is per-model and undocumented.
 SESSION_ROTATE_AFTER_SEC = 135.0
 
-# GoAway deferral threshold. When the server sends a GoAway mid-turn
-# (it fires near the ~15-min audio cap and can land while the user is
-# still mid-reply), we don't want to tear the session down and lose the
-# in-flight turn. If the GoAway's `time_left` is at least as long as the
-# longest a turn can run, defer the reconnect until the turn is
-# released. A user turn is bounded by the daemon's hard recording cap
-# (HARD_RECORDING_CAP_SEC = 30 s in voice_daemon) and usually ends
-# sooner via the idle watchdog (JASPER_IDLE_TIMEOUT_SEC, default 20 s),
-# so a 30 s threshold lets a turn run to completion inside the deferred
-# window; a test pins `threshold >= HARD_RECORDING_CAP_SEC` so a future
-# cap bump can't silently make deferral unsafe. Fail-safe either way:
-# if `time_left` is below this (or unparseable, or no turn is active) we
-# reconnect promptly, and if a deferred turn still overruns `time_left`
-# the server just drops the WS and the supervisor reconnects — the same
-# outcome as reconnecting now.
+# A GoAway can land mid-turn, near the ~15-min audio cap. The reconnect waits
+# for the turn's release when `time_left` covers the longest turn
+# (push_to_talk.HARD_RECORDING_CAP_SEC; a test pins that). It fails safe: a
+# deferred turn that overruns `time_left` loses the WS, the same outcome as
+# reconnecting now.
 GOAWAY_DEFER_MIN_TIME_LEFT_SEC = 30.0
 
 
 def _is_progress_response(response) -> bool:
     """True when this message proves the turn is making progress, so it
-    advances the pre-response idle anchor: audio, a tool call,
-    transcript text in either direction, turn_complete, or
-    generation_complete.
+    advances the pre-response idle anchor.
 
-    Connection bookkeeping — `session_resumption_update`, `go_away`, a
-    bare usage snapshot — proves only that the socket is open and must
-    not reset the anchor. See issue #4532.
+    Connection bookkeeping (`session_resumption_update`, `go_away`, a bare
+    usage snapshot) proves only that the socket is open. See issue #4532.
     """
     if getattr(response, "data", None) or getattr(response, "tool_call", None) is not None:
         return True
@@ -83,13 +69,9 @@ def _is_progress_response(response) -> bool:
 
 
 def _goaway_time_left_seconds(time_left) -> float | None:
-    """Best-effort conversion of a GoAway `time_left` to seconds.
-
-    The genai SDK surfaces `time_left` as a `datetime.timedelta` (it may
-    also arrive as a protobuf Duration or a plain number depending on SDK
-    version). Returns None when it can't be interpreted — callers treat
-    None as "don't defer", which fails safe to the existing
-    reconnect-immediately behaviour."""
+    """A GoAway's `time_left` in seconds: a `datetime.timedelta`, a protobuf
+    Duration or a plain number, depending on SDK version. None, which callers
+    treat as "don't defer", when it can't be interpreted."""
     if time_left is None:
         return None
     total = getattr(time_left, "total_seconds", None)
@@ -141,7 +123,7 @@ class GeminiLiveTurn(BaseLiveTurn):
         await self._conn._send_text_context(self, text)
 
     async def end_input(self) -> None:
-        """Send `activity_end` to the server. Idempotent."""
+        """Idempotent."""
         if self._activity_end_sent or self._released or self._turn_lost:
             return
         self._activity_end_sent = True
@@ -198,18 +180,14 @@ class GeminiLiveTurn(BaseLiveTurn):
     async def truncate_assistant_audio(
         self, provider_item_id: str | None, audio_played_ms: int,
     ) -> None:
-        # No-op: no conversation.item.truncate equivalent. `provider_item_id`
-        # is expected to be None for Gemini (no per-response audio item id);
-        # arguments are accepted and ignored so callers need no provider
-        # branch.
+        # No conversation.item.truncate equivalent, and no per-response audio
+        # item id.
         return None
 
-    # Internal — called by the connection's receive loop when it routes
-    # an incoming server message to this active turn.
     async def _on_response(self, response) -> None:
         if self._server_turn_complete:
             return
-        # Audio frames live on response.data (raw 24 kHz int16 PCM).
+        # Raw 24 kHz int16 PCM.
         data = getattr(response, "data", None)
         if data and not self._cancel_requested and not self._server_turn_complete:
             self._note_audio_chunk(_time.monotonic())
@@ -224,7 +202,6 @@ class GeminiLiveTurn(BaseLiveTurn):
             ])
             self._tool_responses = []
 
-        # Server content: turn_complete + interrupted.
         sc = getattr(response, "server_content", None)
         if sc is not None:
             if not self._cancel_requested:
@@ -237,8 +214,7 @@ class GeminiLiveTurn(BaseLiveTurn):
                 self._server_turn_complete = True
                 self._audio_q.put_nowait(None)
             if getattr(sc, "interrupted", False):
-                # Drop any audio chunks queued ahead of this point — they
-                # are pre-interrupt and should NOT be played to the user.
+                # Everything queued ahead of this point is pre-interrupt audio.
                 self._cancel_requested = True
                 self._cancel_tools()
                 self.drop_pending_audio()
@@ -286,21 +262,16 @@ class GeminiLiveTurn(BaseLiveTurn):
 class GeminiLiveConnection(BaseLiveConnection):
     """Long-lived Gemini Live connection.
 
-    One instance per daemon. Holds the SDK client, the active WebSocket
-    session, and the wire half of the lifecycle ``BaseLiveConnection``
-    drives — surviving the 15-min audio cap via `sessionResumption` and
-    reconnecting on GoAway / 1006 / 1011.
-
-    Audio shape: input 16-bit PCM @ 16 kHz mono, output 16-bit PCM @ 24 kHz
-    mono. Manual VAD: automatic_activity_detection.disabled = True; the
-    daemon sends `activity_start` on wake and `activity_end` on idle.
+    Input is 16-bit PCM @ 16 kHz mono, output 16-bit PCM @ 24 kHz mono. Manual
+    VAD: the daemon sends `activity_start` when a turn opens and
+    `activity_end` when its input ends.
     """
 
     PROVIDER_NAME = "gemini"
     _logger = logger
     _turn_class = GeminiLiveTurn
-    # The watchdog below is a rotation this connection schedules, not a
-    # failure: its first reconnect attempt skips the backoff wait.
+    # A rotation this connection schedules, not a failure: its first reconnect
+    # attempt skips the backoff wait.
     _watchdog_is_planned = True
 
     INPUT_MIME = "audio/pcm;rate=16000"
@@ -322,14 +293,11 @@ class GeminiLiveConnection(BaseLiveConnection):
         model: str,
         voice: str = "Aoede",
         context_reset_sec: float = 0.0,
-        # 0 disables the planned rotation (tests, and any model whose
-        # server does not abort idle sessions).
+        # 0 disables the planned rotation.
         rotate_after_sec: float = SESSION_ROTATE_AFTER_SEC,
-        # Test seam: replace `client.aio.live.connect` so unit tests can
-        # mock the SDK without touching the network.
+        # Test seam for `client.aio.live.connect`.
         connect_factory=None,
-        # Test seam: replace the backoff wait so unit tests observe the
-        # schedule without sleeping it.
+        # Test seam for the backoff wait.
         sleep=None,
     ) -> None:
         super().__init__(
@@ -343,26 +311,18 @@ class GeminiLiveConnection(BaseLiveConnection):
         self._connect_factory = connect_factory
         self._rotate_after_sec = rotate_after_sec
 
-        # Active SDK session + context manager (cleared during reconnect).
         self._send_lock = asyncio.Lock()
         self._session: AsyncSession | None = None
         self._session_cm: contextlib.AbstractAsyncContextManager[AsyncSession] | None = None
         self._input_transcript_turn: GeminiLiveTurn | None = None
         self._input_transcript_ambiguous = False
 
-        # Latest session-resumption handle from the server. Used on
-        # reconnect to resume the conversation. Cleared explicitly when
-        # the idle-context-reset fires.
+        # Latest handle from the server; resumes the conversation on reconnect.
         self._resumption_handle: str | None = None
-        # One-shot: the idle context reset raises it so `_teardown_session`
-        # drops the handle once the old receive loop can no longer
-        # repopulate it. A planned rotation deliberately keeps its handle
-        # (ADR-0166), so nothing else may set this.
+        # One-shot: `_teardown_session` drops the handle once the old receive
+        # loop can no longer repopulate it. A planned rotation deliberately
+        # keeps its handle (ADR-0166).
         self._drop_resumption_on_teardown = False
-
-    # ------------------------------------------------------------------
-    # Internal — turn-side helpers
-    # ------------------------------------------------------------------
 
     async def _begin_turn(self) -> GeminiLiveTurn:
         # Wait before the turn goes active: a reconnect takes `_turn_lock`
@@ -374,9 +334,8 @@ class GeminiLiveConnection(BaseLiveConnection):
             if not sent or not self._owns_turn(turn):
                 raise RuntimeError("Gemini session changed during turn acquisition")
         except BaseException:  # noqa: BLE001
-            # The turn never started — roll the slot back, or every
-            # later acquire_turn() gets "a turn is already active"
-            # until a reconnect happens to clear it.
+            # Roll the slot back, or every later acquire_turn() gets "a turn is
+            # already active".
             if self._active_turn is turn:
                 self._active_turn = None
             raise
@@ -426,38 +385,18 @@ class GeminiLiveConnection(BaseLiveConnection):
                 request_planned_reopen(self)
         await super()._on_turn_released(turn)
 
-    # ------------------------------------------------------------------
-    # Internal — connection lifecycle
-    # ------------------------------------------------------------------
-
     def _build_config(self) -> "types.LiveConnectConfig":
-        """Build LiveConnectConfig with current resumption handle and a
-        freshly-rendered system instruction."""
         decls = self._registry.function_declarations() if self._registry else []
         instruction = (
             self._system_instruction_provider()
             if self._system_instruction_provider is not None
             else ""
         )
-        # Brevity levers. The system instruction does the heavy lifting
-        # ("answer in 1-2 sentences, never ask follow-ups", with
-        # few-shot examples). These two config knobs shape the model's
-        # tendencies without imposing a hard length cap that could
-        # truncate mid-sentence:
-        #   - temperature 0.3: low enough to suppress creative tangents,
-        #     high enough that responses don't feel robotic.
-        #   - thinking_config low: minimal hidden reasoning. The default
-        #     for Gemini 3.x is reasoning-leaning; for our use case
-        #     (smart-speaker, low-latency, simple intents) we want the
-        #     fast path.
-        # Deliberately NOT setting max_output_tokens — let the model
-        # finish its sentence cleanly. If the system instruction is
-        # well-tuned, runaway responses shouldn't happen; if they do,
-        # they're a signal the prompt needs work, not that we should
-        # mid-sentence-chop.
-        # Built defensively: SDK 1.13.0 rejects unknown fields outright
-        # (pydantic extra_forbidden), so optional ones go through a
-        # construct-then-add try block.
+        # temperature 0.3 suppresses creative tangents without a robotic tone;
+        # low thinking keeps the fast path. max_output_tokens is deliberately
+        # NOT set: it would cut a reply mid-sentence.
+        # The SDK rejects unknown fields outright (pydantic extra_forbidden),
+        # so an optional one is added in a try block.
         gen_kwargs: dict = {}
         try:
             gen_kwargs["thinking_config"] = types.ThinkingConfig(
@@ -479,8 +418,7 @@ class GeminiLiveConnection(BaseLiveConnection):
             ),
             temperature=0.3,
             **gen_kwargs,
-            # Pin the prebuilt voice so it's consistent across sessions
-            # (without this the server picks a different voice each time).
+            # Without this the server picks a different voice each time.
             speech_config=types.SpeechConfig(
                 voice_config=types.VoiceConfig(
                     prebuilt_voice_config=types.PrebuiltVoiceConfig(
@@ -501,17 +439,12 @@ class GeminiLiveConnection(BaseLiveConnection):
         )
 
     def _build_session_resumption(self) -> "types.SessionResumptionConfig":
-        # Always send the field. The server only emits
-        # `SessionResumptionUpdate` when the setup message asked for
-        # resumption, so omitting it on the first connect meant we never
-        # received a handle and every reconnect started cold
-        # (https://ai.google.dev/api/live). `handle=None` is the
-        # documented "start a new session but do send me handles" form.
+        # Always sent: the server only emits `SessionResumptionUpdate` when the
+        # setup message asked for resumption (https://ai.google.dev/api/live).
+        # `handle=None` starts a new session and still asks for handles.
         return types.SessionResumptionConfig(handle=self._resumption_handle)
 
     async def _open_session_attempt(self) -> None:
-        """Open a fresh SDK session against the current config and start
-        the receive loop. Raises if the connect fails."""
         config = self._build_config()
         if self._connect_factory is not None:
             connect_call = self._connect_factory
@@ -539,11 +472,9 @@ class GeminiLiveConnection(BaseLiveConnection):
         await self._mark_connected(asyncio.create_task(self._receive_loop()))
 
     def _watchdog_delay_sec(self) -> float:
-        """How long a session runs before the planned rotation rolls it.
-
-        Replaces a server-side 1008 idle abort — a WARNING, a lost turn
-        and a ~1.4 s socket gap — with a quiet reconnect we choose the
-        moment for. 0 disables it."""
+        """Replaces a server-side 1008 idle abort (a WARNING, a lost turn and
+        a ~1.4 s socket gap) with a reconnect we choose the moment for. 0
+        disables it."""
         return self._rotate_after_sec
 
     async def _teardown_session(self) -> None:
@@ -556,17 +487,14 @@ class GeminiLiveConnection(BaseLiveConnection):
                 self._on_context_reset()
         self._session = self._session_cm = None
         self._connected_event.clear()
-        # Cancel the rotation watchdog first — it only makes sense against
-        # a live session, and we are about to drop this one.
         await self._cancel_task(self._proactive_watchdog_task)
         self._proactive_watchdog_task = None
         await self._cancel_task(self._receive_task)
         self._receive_task = None
         self._input_transcript_turn = None
         self._input_transcript_ambiguous = False
-        # Only now can the handle be dropped for good: until the receive
-        # task above was cancelled it could still land a late
-        # `session_resumption_update` and resurrect the old context.
+        # Not earlier: until the receive task was cancelled it could still land
+        # a late `session_resumption_update` and resurrect the old context.
         if self._drop_resumption_on_teardown:
             self._drop_resumption_on_teardown = False
             self._resumption_handle = None
@@ -587,11 +515,11 @@ class GeminiLiveConnection(BaseLiveConnection):
                 detail=self._redacted(exc),
                 level=logging.WARNING,
             )
-        # Drop the cached handle on the first failure of ANY kind, not
-        # just a 409: a server-invalidated handle also surfaces as
-        # WebSocket close 1008 "BidiGenerateContent session expired".
-        # Keeping a stale one costs the whole session; dropping a good
-        # one costs a turn of context. See ADR-0166.
+        # On the first failure of ANY kind, not just a 409: a
+        # server-invalidated handle also surfaces as WebSocket close 1008
+        # "BidiGenerateContent session expired". Keeping a stale one costs the
+        # whole session; dropping a good one costs a turn of context. See
+        # ADR-0166.
         if self._resumption_handle is not None:
             log_event(
                 self._logger, "provider.resumption_dropped", provider=self.PROVIDER_NAME,
@@ -600,31 +528,14 @@ class GeminiLiveConnection(BaseLiveConnection):
             self._resumption_handle = None
 
     async def _receive_loop(self) -> None:
-        """Iterate the SDK's lower-level `session._receive()` and route
-        messages.
+        """Iterate the SDK's private `session._receive()`.
 
-        We deliberately avoid the public `session.receive()` async
-        generator: it `break`s out of its loop the moment the first
-        `turn_complete` arrives (the SDK's `live.py` around line 455
-        does `if result.server_content.turn_complete: yield result;
-        break` — verify against your installed SDK version).
-        On a persistent multi-turn connection that means everything
-        from turn 2 onward is silently dropped: zero audio chunks
-        delivered, zero input/output tokens, no exception. Calling
-        `_receive()` directly in a `while` loop bypasses the
-        early-break and gives us every message for the connection's
-        lifetime, exactly what we need.
-
-        Audio chunks / tool calls / turn_complete / interrupted go to
-        the active turn (if any). Connection-level messages
-        (`session_resumption_update`, `go_away`) update connection
-        state directly. On any exception the receive loop wakes the
-        supervisor to drive a reconnect."""
-        # Capture the session once, locally — if the connection is
-        # torn down (and `self._session` is reassigned to None or to
-        # a brand-new session), this loop stays bound to the session
-        # it was started for, so cancellation can complete cleanly
-        # without splicing two sessions' message streams together.
+        The public `session.receive()` generator `break`s at the first
+        `turn_complete`, so on a persistent connection everything from turn 2
+        onward would be silently dropped: no audio, no tokens, no
+        exception."""
+        # Captured once, so this loop stays bound to its own session and cannot
+        # splice two sessions' message streams together.
         session = self._session
         if session is None:
             log_event(
@@ -638,8 +549,7 @@ class GeminiLiveConnection(BaseLiveConnection):
                 if session is not self._session:
                     return
                 if response is None:
-                    # Underlying connection closed cleanly — let the
-                    # supervisor drive a reconnect.
+                    # The underlying connection closed cleanly.
                     log_event(
                         self._logger, "provider.session_closed", provider=self.PROVIDER_NAME,
                         reason="clean_close", level=logging.WARNING,
@@ -649,25 +559,19 @@ class GeminiLiveConnection(BaseLiveConnection):
                 turn = self._active_turn
                 if turn is not None and self._owns_turn(turn) and _is_progress_response(response):
                     turn._note_activity()
-                # Connection-level: session resumption handle.
                 sru = getattr(response, "session_resumption_update", None)
                 if sru is not None:
                     new_handle = getattr(sru, "new_handle", None)
                     if new_handle:
                         self._resumption_handle = new_handle
-                # Connection-level: server-initiated GoAway. Fired when
-                # the 15-min audio cap or other server-side limit is
-                # about to disconnect us. Trigger reconnect proactively
-                # so the user doesn't see a gap mid-conversation.
+                # The 15-min audio cap or another server-side limit is about to
+                # disconnect us.
                 go_away = getattr(response, "go_away", None)
                 if go_away is not None:
                     time_left = getattr(go_away, "time_left", None)
                     secs = _goaway_time_left_seconds(time_left)
-                    # Defer the reconnect when a turn is in flight AND the
-                    # server gave us comfortably more time than a turn
-                    # takes — otherwise tearing down now marks the
-                    # in-flight turn lost and cuts off the user mid-reply.
-                    # Fire the deferred reconnect from `_on_turn_released`.
+                    # With a turn in flight and more time than a turn takes,
+                    # tearing down now would cut the user off mid-reply.
                     deferred = (
                         self._active_turn is not None
                         and secs is not None
@@ -696,8 +600,8 @@ class GeminiLiveConnection(BaseLiveConnection):
                 self._on_receive_loop_error(e)
 
     def _on_context_reset(self) -> None:
-        # Dropped in `_teardown_session`, not here: the old session's
-        # receive loop runs until the supervisor cancels it and would
-        # otherwise re-cache a handle for the context being discarded.
+        # Dropped in `_teardown_session`, not here: until the supervisor
+        # cancels it, the old receive loop could re-cache a handle for the
+        # context being discarded.
         self._drop_resumption_on_teardown = True
 

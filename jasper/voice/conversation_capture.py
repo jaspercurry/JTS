@@ -2,10 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper-voice's conversation-history capture: the single write path
-that turns a finished turn into a persisted `ConversationTurn` row,
-gated on live capture settings and mic-mute.
-"""
+"""jasper-voice's single write path for conversation history, gated on live
+capture settings and mic-mute."""
 
 from __future__ import annotations
 
@@ -83,11 +81,8 @@ class ConversationCapture:
         session_id: int | None,
         mic_muted: bool,
     ) -> None:
-        """Persist one conversation-history row.
-
-        Fail-soft by design: capture must never block turn teardown or a
-        proactive announcement.
-        """
+        """Fail-soft: capture must never block turn teardown or a proactive
+        announcement."""
         if mic_muted:
             return
         if user_text is None and assistant_text is None and data_json is None:

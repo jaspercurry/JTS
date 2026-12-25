@@ -27,17 +27,11 @@ PARK_CUE_DEFERRED_EXIT = os.EX_TEMPFAIL
 
 
 def _warn(message: str, *, err: str = "") -> None:
-    """The CLI's own `warn` sink for the cue factory: operator prose on
-    stderr, where `jasper-cues` output has always gone. The factory's default
-    emits a structured event instead, for the daemon that has no console.
-    `err` (the caught exception's type name) is accepted for interface
-    parity with that structured sink but not printed — prose here already
-    reads naturally without it."""
+    """Operator prose on stderr; the factory's default sink is for the daemon,
+    which has no console. `err` is accepted for interface parity only."""
     del err
     print(f"warning: {message}", file=sys.stderr)
 
-
-# --- subcommands ---
 
 
 def _cmd_list(_args) -> int:
@@ -87,16 +81,9 @@ def _cmd_regenerate(args) -> int:
 
 
 def _cmd_play(args) -> int:
-    """Play a cached cue by routing the request through the running
-    jasper-voice daemon's control socket (via jasper-control's
-    /cue/play HTTP endpoint).
-
-    Why we don't play locally: the daemon owns the live TTS/outputd
-    routing and marks cues separately from assistant speech. A
-    standalone CLI process can't replicate that chain safely and would
-    either play at the wrong level or fight the daemon's dmix path.
-    Routing through the daemon means the cue plays through the same
-    audio chain and ducking that real failure-triggered cues use."""
+    """Play a cached cue through the running daemon (jasper-control's
+    /cue/play), because the daemon owns the live TTS connection, its gain and
+    its ducking."""
     cue = find_cue(args.slug)
     if cue is None:
         print(f"error: unknown cue slug: {args.slug!r}", file=sys.stderr)

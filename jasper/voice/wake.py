@@ -19,12 +19,9 @@ class WakeWordDetector:
         ensure_openwakeword_import_safe()
         from openwakeword.model import Model  # lazy: optional Pi dependency
 
-        # model_name can be a stock name like "hey_jarvis" (resolved by
-        # openWakeWord's bundled models) or a path to a custom .onnx file.
-        # inference_framework="onnx" is required: openwakeword 0.6.0 defaults
-        # to "tflite", but tflite-runtime has no Python 3.13 wheel (see
-        # deploy/install.sh comment) and isn't installed here. We use the
-        # bundled .onnx model files exclusively.
+        # A stock name like "hey_jarvis" or a path to a custom .onnx file.
+        # openwakeword 0.6.0 defaults to "tflite", but tflite-runtime has no
+        # Python 3.13 wheel.
         self._model = Model(
             wakeword_models=[model_name],
             inference_framework="onnx",

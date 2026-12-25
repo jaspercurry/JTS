@@ -48,9 +48,7 @@ class GrokRealtimeConnection(OpenAIRealtimeConnection):
         model: str = "grok-voice-think-fast-1.0",
         voice: str = "eve",
         context_reset_sec: float = 0.0,
-        # xAI doesn't publish a hard session cap analogous to OpenAI's
-        # 60-min one, so the proactive watchdog defaults to disabled.
-        # Pass both from ``from_config`` if a cap is observed.
+        # xAI publishes no hard session cap, so the pre-cap watchdog is off.
         session_max_sec: float = 0.0,
         proactive_buffer_sec: float = 0.0,
         connect_factory=None,

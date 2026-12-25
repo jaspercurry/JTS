@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The voice connection reconnect supervisor, shared by every provider.
-
-The generic retry schedule lives in ``jasper.platform.backoff`` so other
-subsystems do not depend on this private module. Providers differ only in
-what a failed attempt costs in session state, through
-``BaseLiveConnection._on_reconnect_attempt_failed``.
-"""
+"""The voice connection reconnect supervisor, shared by every provider."""
 from __future__ import annotations
 
 import asyncio
@@ -61,42 +55,32 @@ _OUT_OF_CREDIT_MARKERS = (
 
 # RFC 6455 close codes that mean the peer refused what we sent, not that
 # the link failed: 1002 protocol error, 1003 unsupported data, 1007
-# invalid frame payload. A provider rejects a malformed `setup` message
-# with one of these — but `is_transient` also runs on every mid-session
+# invalid frame payload. `is_transient` also runs on every mid-session
 # reconnect failure, so anything added here rules those terminal too.
 #
-# 1008 (policy violation) is deliberately excluded: Gemini uses it for
-# a benign, self-healing case, an expired session-resumption handle,
-# which gemini_session.py already handles by dropping the handle and
-# reconnecting.
+# 1008 (policy violation) is deliberately excluded: Gemini uses it for an
+# expired session-resumption handle, which heals once the handle is dropped.
 _PROVIDER_REJECTION_CLOSE_CODES = frozenset({1002, 1003, 1007})
 
-# Cap on the cause string stored and logged. Comfortably fits a provider's
-# JSON error body; short enough that an HTML error page cannot flood the
+# Fits a provider's JSON error body; an HTML error page cannot flood the
 # journal or /state.
 FAILURE_DETAIL_LIMIT = 300
 
-# How much of a body is worth scanning. Nothing past this can reach the
-# truncated output, so bounding the scan cannot hide a credential from
-# redaction — it only stops a multi-megabyte error page from costing
-# proportional work and memory on a 1 GB Pi.
+# Nothing past this can reach the truncated output, so bounding the scan
+# cannot hide a credential from redaction; it only stops a multi-megabyte
+# error page from costing proportional memory on a 1 GB Pi.
 _SCAN_LIMIT = FAILURE_DETAIL_LIMIT * 4
 
 
 def _rejection_text(exc: BaseException, *, literals: tuple[str, ...] = ()) -> str:
     """The provider's own reason, redacted and collapsed, untruncated.
 
-    ``str(exc)`` discards the part that matters: websockets renders a
-    refused handshake as a bare "server rejected WebSocket connection:
-    HTTP 403" while ``.response.body`` holds the reason a household can
-    act on. Prefer the body; fall back to ``str(exc)`` otherwise.
+    Prefers the response body: websockets renders a refused handshake as a
+    bare "server rejected WebSocket connection: HTTP 403".
 
-    ``literals`` are secret values the caller holds (its own API key,
-    say) that may not match `redact_secrets`'s generic prefix patterns —
-    see ADR-0243.
-
-    Redaction precedes any truncation by a caller so a clipped tail
-    cannot leave half a credential behind.
+    ``literals`` are secret values the caller holds that `redact_secrets`'s
+    prefix patterns may not match (ADR-0243). Redaction precedes any
+    truncation, so a clipped tail cannot leave half a credential behind.
     """
     response = getattr(exc, "response", None)
     body = getattr(response, "body", None)
@@ -120,9 +104,7 @@ def failure_detail(exc: BaseException, *, literals: tuple[str, ...] = ()) -> str
 
 
 def http_status(exc: BaseException) -> int | None:
-    """The HTTP status a rejected handshake carries, if any.
-
-    websockets puts it on ``.status_code``; httpx-style SDK errors on
+    """websockets puts it on ``.status_code``; httpx-style SDK errors on
     ``.response.status_code``."""
     status = getattr(exc, "status_code", None)
     if status is None:
@@ -136,15 +118,10 @@ _ABSENT = object()
 def provider_code(exc: BaseException) -> int | None:
     """The code a failure carries where ``http_status`` cannot see it.
 
-    google-genai's ``APIError`` puts its code on ``.code`` (never
-    ``.status_code``); a websockets ``ConnectionClosed`` puts the RFC 6455
-    close code on ``.rcvd.code``. Its own ``.code`` is a deprecated
-    backwards-compatibility property (websockets 13.1+): reading it emits
-    a ``DeprecationWarning``, and when no close frame was received
-    (``.rcvd`` is ``None``) it synthesizes 1006 instead of reporting
-    absence. Never read it: any exception carrying an ``.rcvd`` attribute
-    is treated as a websockets close, and its code comes from ``.rcvd``
-    alone, even when that is ``None``."""
+    google-genai's ``APIError`` puts its code on ``.code``; a websockets
+    ``ConnectionClosed`` puts the RFC 6455 close code on ``.rcvd.code``.
+    Never read its own ``.code``: that property is deprecated (websockets
+    13.1+) and synthesizes 1006 when no close frame was received."""
     rcvd = getattr(exc, "rcvd", _ABSENT)
     if rcvd is _ABSENT:
         candidate = getattr(exc, "code", None)
@@ -159,16 +136,13 @@ def peer_initiated_close(exc: BaseException) -> bool:
     """Whether the peer, not us, sent the close frame carrying the code.
 
     RFC 6455 makes the receiver echo a close code back, so a code our own
-    client chose — 1007 for a truncated text frame from the provider's
-    edge, say — arrives on ``.rcvd`` indistinguishable from a rejection.
-    websockets records who moved first in ``.rcvd_then_sent``; ``False``
-    means we did. Any other value, the flag being absent included,
-    cannot rule the close ours.
+    client chose (1007 for a truncated text frame, say) arrives on ``.rcvd``
+    indistinguishable from a rejection. websockets records who moved first in
+    ``.rcvd_then_sent``: only ``False`` means we did.
 
     google-genai raises its ``APIError`` inside the ``except`` that caught
-    the close, so there the flag survives only down the error's chain: a
-    failure without one reads it off the first close in that chain which
-    received the same code. See #3895."""
+    the close, so there the flag is read off the first close in the error's
+    chain which received the same code. See #3895."""
     code = provider_code(exc)
     for link in exception_chain(exc, context=True):
         flag = getattr(link, "rcvd_then_sent", _ABSENT)
@@ -183,15 +157,10 @@ def openai_error_is_terminal(*, code: str | None, error_type: str | None) -> boo
 
 
 def is_transient(exc: BaseException) -> bool:
-    """Whether retrying this failure can plausibly fix it.
-
-    Transient: network errors, server 5xx, WebSocket resets, rate-limit
-    bursts, 409 (race against a recently-closed prior session). Not
-    transient means terminal — no amount of retrying helps and a human
-    must act: a rejected key, an account out of credit, a missing model,
-    a locally malformed config, a setup message the provider refuses.
-    See ADR-0215."""
-    # Local-validation errors — never retry.
+    """Whether retrying this failure can plausibly fix it. If not, a human
+    must act. A 409 is a race against a recently closed prior session. See
+    ADR-0215."""
+    # Local-validation errors.
     if isinstance(exc, (TypeError, ValueError, ImportError, AttributeError)):
         return False
     status = http_status(exc)
@@ -207,17 +176,15 @@ def is_transient(exc: BaseException) -> bool:
             return False
         if 400 <= code < 500 and code != 429 and code != 409:
             return False
-    # No status — treat as transient (network blip, WS reset, etc.).
     return True
 
 
 def is_network_down(exc: BaseException) -> bool:
     """Whether this failure is the household's own link being down.
 
-    A DNS or routing error carries no HTTP status, so nothing upstream
-    can tell it apart from a provider blip — only its ``errno`` can. The
-    remedy is the Wi-Fi rather than the account, so it earns a cue of
-    its own even though retrying may still fix it. See ADR-0215."""
+    Only the ``errno`` tells it from a provider blip. The remedy is the Wi-Fi
+    rather than the account, so it earns its own cue even though retrying may
+    still fix it. See ADR-0215."""
     fault = root_os_error(exc)
     if fault is None:
         return False
@@ -228,12 +195,9 @@ def is_network_down(exc: BaseException) -> bool:
 
 
 def outage_cue(exc: BaseException) -> str | None:
-    """Which pre-baked cue names the remedy for this failure.
-
-    ``None`` while retrying can still fix it, except for a network-down
-    failure: that keeps retrying and still names a remedy. Otherwise the
-    provider's own rejection text decides between "out of credit" and
-    the catch-all "needs attention". See ADR-0215."""
+    """The pre-baked cue that names the remedy, or ``None`` while retrying can
+    still fix it. A network-down failure keeps retrying and still names a
+    remedy. See ADR-0215."""
     if is_network_down(exc):
         return NETWORK_DOWN_CUE_SLUG
     if is_transient(exc):
@@ -245,17 +209,14 @@ def outage_cue(exc: BaseException) -> str | None:
 
 
 class OutageTracker:
-    """Track the current outage for a connection.
+    """The current outage of one connection.
 
-    Holds its redacted cause for logs and ``/state``, and the cue that
-    names the remedy. The announcement is edge-triggered: the cue fires
-    on the first terminal failure after the connection last worked,
-    never on a timer, a recovery re-arms it silently, and a remedy that
-    changes mid-outage is announced again. The network-down cue alone
-    waits for ``NETWORK_DOWN_ATTEMPTS`` consecutive failures, so a
-    dropped link that comes back never speaks; ``cue`` is current from
-    the first one either way, because the wake path reads it. One
-    instance per connection. See ADR-0215."""
+    The announcement is edge-triggered: the cue fires on the first terminal
+    failure after the connection last worked, never on a timer, and again
+    when the remedy changes mid-outage. The network-down cue alone waits for
+    ``NETWORK_DOWN_ATTEMPTS`` consecutive failures, so a dropped link that
+    comes back never speaks; ``cue`` is current from the first one, because
+    the wake path reads it. See ADR-0215."""
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self.detail: str | None = None
@@ -263,9 +224,7 @@ class OutageTracker:
         self._announced: str | None = None
         self._network_streak = 0
         self._cb: CuePlayer | None = None
-        # Strong refs for the fire-and-forget cue tasks `_announce` spawns:
-        # asyncio only holds a weak reference, so an uncollected task could
-        # otherwise be garbage-collected mid-flight.
+        # Strong references: asyncio holds only weak ones.
         self._tasks: set[asyncio.Task] = set()
         self._clock = clock
         # Monotonic time of the outage's first failure; None while healthy.
@@ -273,9 +232,6 @@ class OutageTracker:
 
     @property
     def wake_cue(self) -> str:
-        """The cue to play for a wake while the connection is paused: the
-        remedy if this outage is terminal, else the generic connection
-        voice."""
         return self.cue or CANT_CONNECT_CUE_SLUG
 
     def set_callback(self, cb: CuePlayer | None) -> None:
@@ -285,10 +241,7 @@ class OutageTracker:
     def _announce(self, cue: str) -> None:
         if self._cb is None:
             return
-        # Fire-and-forget: cue playback must not stall the reconnect
-        # cadence. Kept in `_tasks` (see __init__) and given a done
-        # callback so a failure is observable instead of an "exception was
-        # never retrieved" warning at GC time.
+        # Cue playback must not stall the reconnect cadence.
         task = asyncio.create_task(
             self._cb(cue),
             name="jasper-supervisor-escalation-cue",
@@ -314,12 +267,7 @@ class OutageTracker:
     def on_failure(
         self, exc: BaseException, *, literals: tuple[str, ...] = (),
     ) -> None:
-        """Record a failed session open, announcing a terminal one once.
-
-        ``literals`` are secret values the connection holds that
-        `redact_secrets`'s generic patterns may not recognise — passed
-        through to `failure_detail` before this reaches ``/state``.
-        """
+        """Record a failed session open, announcing a terminal one once."""
         self.detail = failure_detail(exc, literals=literals)
         if self._outage_started_at is None:
             self._outage_started_at = self._clock()
@@ -346,12 +294,7 @@ class OutageTracker:
         self._announce(cue)
 
     def on_recovery(self) -> None:
-        """A session opened: clear the outage and re-arm.
-
-        Silent unless a real outage was in progress, in which case
-        `event=voice.connection.restored` reports how long it ran and
-        whether it was ever announced (a cue fired for it).
-        """
+        """Clear the outage and re-arm; silent unless one was in progress."""
         started = self._outage_started_at
         if started is not None:
             duration = self._clock() - started
@@ -369,40 +312,27 @@ class OutageTracker:
 
 
 class Deferred:
-    """One action held back until the moment it may happen.
+    """One reconnect held back until the turn in flight is released, so it
+    does not cut the user off mid-reply.
 
-    Two sites need the same dance — request → hold → fire-on-release,
-    plus clear-when-it-no-longer-applies so a later release can't fire a
-    spurious second time:
-
-      * OpenAI: a mid-turn reconnect (the pre-cap watchdog fires inside
-        the buffer before the 60-minute hard cap); tearing the socket
-        down mid-reply would cut the user off mid-sentence.
-      * Gemini: the same, triggered either by a planned session
-        rotation or by a ``GoAway`` with ample ``time_left``.
-
-    The flag is cleared BEFORE ``fire`` runs, so a re-entrant release
-    cannot double-fire."""
+    The flag is cleared BEFORE ``fire`` runs, so a re-entrant release cannot
+    double-fire."""
 
     def __init__(self) -> None:
         self._pending = False
 
     @property
     def pending(self) -> bool:
-        """Whether an action is currently held."""
         return self._pending
 
     def request(self) -> None:
-        """Hold the action until something releases it."""
         self._pending = True
 
     def clear(self) -> None:
-        """Drop any held request without firing it."""
         self._pending = False
 
     def fire_if_pending(self, fire: Callable[[], object]) -> bool:
-        """Fire the held action, if one is held. Returns whether it
-        fired, so the caller can log."""
+        """Returns whether it fired."""
         if not self._pending:
             return False
         self._pending = False
@@ -414,14 +344,10 @@ AWAIT_CONNECTED_TIMEOUT_SEC = RECONNECT_INITIAL_BACKOFF_SEC * (1 + 2 + 4 + 8)
 
 
 async def await_connected(conn: BaseLiveConnection) -> None:
-    """Wait for an open session so a turn never opens against a
-    half-open WS.
+    """Wait for an open session so a turn never opens against a half-open WS.
 
-    Bounded by one backoff window. The bound is a backstop rather than
-    the normal user-facing wait: raising on it is what puts a
-    connection that never comes back on the caller's failure path,
-    where the daemon plays a cue for a paused connection, instead of
-    hanging the wake."""
+    Raising on the bound puts a connection that never comes back on the
+    caller's failure path, which plays a cue, instead of hanging the wake."""
     if conn._connected_event.is_set():
         return
     try:
@@ -435,21 +361,16 @@ async def await_connected(conn: BaseLiveConnection) -> None:
 def request_planned_reopen(conn: BaseLiveConnection) -> None:
     """Ask the supervisor for a fresh session on a healthy connection.
 
-    One reopener per connection slot: the caller closes the connected
-    gate and hands the reopen over rather than opening a session of its
-    own beside the supervisor's. `_planned_rotate` is what spares the
-    first attempt a backoff wait; `run_reconnect_with_backoff` spends
-    it."""
+    One reopener per connection slot: the caller never opens a session of its
+    own beside the supervisor's."""
     conn._connected_event.clear()
     conn._planned_rotate = True
     conn._reconnect_event.set()
 
 
 def request_unplanned_reopen(conn: BaseLiveConnection) -> None:
-    """Ask the supervisor to reopen after a failure.
-
-    Spends any queued planned-rotation flag, so a genuine failure never
-    inherits the rotation's zero-backoff first attempt."""
+    """Ask the supervisor to reopen after a failure, which never inherits a
+    queued rotation's zero-backoff first attempt."""
     conn._planned_rotate = False
     conn._reconnect_event.set()
 
@@ -459,12 +380,9 @@ def hand_off_first_connect(
 ) -> None:
     """Give up a failed first connect to the reconnect supervisor.
 
-    A first connect fails for the reasons a reconnect does and is
-    retried the same way, so nothing here classifies it or exits: the
-    daemon stays up — wake word, cues and local tools alive, ``/state``
-    reporting the outage — until the provider answers. See ADR-0238.
-
-    The caller passes its own ``_secret_literals()`` as ``literals``."""
+    It is not classified and does not exit: the daemon stays up, with wake
+    word, cues and local tools alive, until the provider answers. See
+    ADR-0238."""
     log_event(
         logger,
         "voice.initial_connect.failed",
@@ -477,11 +395,7 @@ def hand_off_first_connect(
 
 
 async def run_connection_supervisor(conn: BaseLiveConnection) -> None:
-    """Reconnect for the connection's lifetime.
-
-    Wakes on `_reconnect_event`, which the receive loop sets when it
-    observes a drop, a GoAway or an unexpected exception, and which the
-    proactive/rotate watchdogs set for a planned reopen."""
+    """Reconnect for the connection's lifetime."""
     while not conn._stopping.is_set():
         await conn._reconnect_event.wait()
         if conn._stopping.is_set():
@@ -493,9 +407,7 @@ async def run_connection_supervisor(conn: BaseLiveConnection) -> None:
             "voice.supervisor.wake",
             provider=conn.PROVIDER_NAME,
             state=conn._state.value,
-            # Read before the run below spends it: tells a reopen the
-            # connection asked for (rotation, context reset) apart from
-            # one a drop forced.
+            # Read before the run below spends it.
             planned=conn._planned_rotate,
         )
         await run_reconnect_with_backoff(conn)
@@ -510,20 +422,17 @@ async def run_connection_supervisor(conn: BaseLiveConnection) -> None:
 async def run_reconnect_with_backoff(conn: BaseLiveConnection) -> None:
     """Tear the session down, then reopen until it takes.
 
-    A raised `_planned_rotate` is spent here: that reconnect is the
-    connection's own scheduled rotation rather than a failure, so its
-    first attempt waits for nothing. Every attempt after it backs off."""
+    A planned rotation is not a failure, so its first attempt does not
+    wait."""
     planned_rotate = conn._planned_rotate
     conn._planned_rotate = False
     async with conn._state_lock:
         conn._set_state(ConnectionState.RECONNECTING)
     if conn._active_turn is not None:
         conn._active_turn._on_connection_lost()
-    # Tear down the old session before opening a new one so we don't
-    # leak a half-open WS through the SDK.
+    # Before a new one opens, or a half-open WS leaks through the SDK.
     await conn._teardown_session()
-    # This reconnect subsumes any deferred one; clear the flag so a
-    # later turn release doesn't fire a spurious second reconnect.
+    # This reconnect subsumes any deferred one.
     conn._deferred_reconnect.clear()
     # Free the slot before reconnect so a wake need not wait for the daemon's release.
     if conn._active_turn is not None:
@@ -547,16 +456,13 @@ async def run_reconnect_with_backoff(conn: BaseLiveConnection) -> None:
             "%s reconnect attempt %d after %.1fs backoff",
             conn._log_tag, attempt, delay,
         )
-        # A bare sleep would be uninterruptible, so the 15-minute
-        # terminal poll would ignore `request_reconnect_now` for up to
-        # 15 minutes. `stop()` cancels the supervisor task, which
-        # unwinds through here and cancels both waiters.
+        # Interruptible, or the 15-minute terminal poll would ignore
+        # `request_reconnect_now`.
         await sleep_or_nudge(delay, conn._nudge_event, sleep=conn._sleep)
         if conn._stopping.is_set():
             return
-        # This attempt answers every nudge raised so far, including any
-        # raised during the previous attempt. Clearing here (not inside
-        # the wait) is what keeps those from being discarded.
+        # This attempt answers every nudge so far. Cleared here, not inside the
+        # wait, or one raised during the previous attempt would be discarded.
         conn._nudge_event.clear()
         try:
             await conn._open_session()
@@ -564,10 +470,8 @@ async def run_reconnect_with_backoff(conn: BaseLiveConnection) -> None:
             transient = is_transient(e)
             conn._on_reconnect_attempt_failed(e, attempt, transient)
             if transient and not last_transient:
-                # The provider stopped rejecting us outright and is only
-                # failing normally now, so it is recovering. Restart the
-                # ramp at 1 s instead of resuming wherever the slow poll
-                # left the counter.
+                # The provider stopped rejecting us and now only fails
+                # normally, so restart the ramp at 1 s.
                 attempt = 0
             last_transient = transient
             continue
