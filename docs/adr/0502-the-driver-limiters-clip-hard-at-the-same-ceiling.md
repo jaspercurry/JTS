@@ -19,13 +19,16 @@
   before, and a saved graph with `soft_clip: true` stays approved until its next emission.
 - **Consequences:**
   - The peak ceiling does not change: with either shape no sample passes `clip_limit`. Below it the
-    lane is linear, so the graph adds no distortion.
+    limiter changes no sample, so it adds no distortion.
   - The level just below the limit is higher, because the cube also made it quieter: about 1 dB for a
     sine at the limit (the largest RMS increase is 1.03 dB), 0.25 dB at 6 dB below, 0.06 dB at 12 dB
-    below. Admission never counted that loss, so the driver caps and the SPL stop read the same
-    numbers.
+    below. Admission never counted that loss, so no driver cap moves. The SPL stop reads the
+    microphone against the same ceiling, so it sees the higher level.
   - A sine more than about 1.25 dB over the limit distorts more than before. The program charge
-    (ADR-0385) keeps a tune under the limit; a preference boost at high volume can pass it (ADR-0121).
+    (ADR-0385) keeps a steady tone through the static tune at most 1 dB over the limit. A preference
+    boost at high volume can pass that (ADR-0121). So can loud deep bass on a tune with a bass
+    section, most of all the attack of a note, before the compressor lowers the boost (ADR-0359), and
+    a short peak of a full-scale master at 100 % volume.
   - The emitted text moves once, and with it the config sha256 and the played-graph fingerprint. The
     install's sound reconcile emits the saved tune again and loads it as an in-place parameter edit.
   - A take from before this change holds the graph's own third harmonic. Do not read its H3 as the

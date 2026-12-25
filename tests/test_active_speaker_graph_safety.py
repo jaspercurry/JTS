@@ -252,7 +252,7 @@ def _tweeter_hp_view(order: int):
 
 
 def _tweeter_guard_view(order: int):
-    """``_tweeter_hp_view`` plus the soft-clip limiter ``tweeter_guard_present``
+    """``_tweeter_hp_view`` plus the limiter ``tweeter_guard_present``
     additionally requires, both wired to the one tweeter output."""
     return gs.view_from_camilla_dict(
         {
