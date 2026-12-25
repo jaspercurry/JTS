@@ -4,31 +4,22 @@
 
 """Source-aware volume coordinator.
 
-The user perceives "speaker volume" as one 0-100 number. Underneath,
-several attenuators sit on the real audio chain:
+"Speaker volume" is one 0-100 number, but several attenuators sit on the chain:
 
     track_loudness × spotify_connect_vol × camilla_main_volume → DAC
 
-This module owns which one the number applies to. One canonical state
-persists at ``volume_persistence.configured_path()``, interpreted by
-``VolumeState`` as ``listening_level`` plus temporary mute intent. Spotify
-is push-mode: its own protocol slider carries `listening_level` and
-CamillaDSP stays at 0 dB, asserting `main_mute` at 0% so content/music zero
-is a final-output mute rather than source-side attenuation. Idle, AirPlay,
-Bluetooth, and USB sink are camilla-as-master: CamillaDSP `main_volume`
-carries `listening_level`. AirPlay's inbound observation arrives from
+This module owns which one carries the number. The canonical state persists at
+``volume_persistence.configured_path()``, interpreted by ``VolumeState``.
+Spotify is push-mode: its own slider carries `listening_level` and CamillaDSP
+stays at 0 dB, asserting `main_mute` at 0% so that silence is a final-output
+mute. Idle, AirPlay, Bluetooth and USB sink are camilla-master: CamillaDSP
+`main_volume` carries `listening_level`. AirPlay's observations arrive from
 shairport's volume hook (ADR-0206), Bluetooth's from bluealsa's volume signal
 (ADR-0503).
 
-Every outbound write timestamps itself per source; an inbound observation of
-the same source within `ECHO_WINDOW_SEC` (500 ms) is treated as our own echo
-and ignored — this also covers a short stale-read window where a poll lands
-before the protocol surface has caught up with our write.
-
-This file is the dispatch layer. Inbound observers live in
-`volume_observers.py`, started by jasper-mux at boot (ADR-0455);
-jasper-control's per-request coordinators share the same persistence file, so
-remote- and voice-driven changes converge.
+Inbound observers live in `volume_observers.py`, started by jasper-mux
+(ADR-0455). jasper-control builds a coordinator per request over the same
+persistence file, so remote- and voice-driven changes converge.
 """
 from __future__ import annotations
 
@@ -88,26 +79,12 @@ logger = logging.getLogger("jasper.volume_coordinator")
 class VolumeCoordinator:
     """Owns canonical volume intent and dispatches its effective level.
 
-    Persisted fields are interpreted through ``VolumeState``; the active
-    source decides only which attenuator carries ``effective_percent``.
+    The active source is asked for on every call, not cached, so an "I just hit
+    pause" transition stays correct. The coordinator owns no observer task, so
+    a short-lived instance needs no cleanup.
 
-    The coordinator does NOT cache active_renderers() across calls —
-    RendererClient.active_renderers() is itself fast (<100 ms typical)
-    and re-querying on each volume command keeps "I just hit pause"
-    transitions correct.
-
-    Instances are async-first. Sync callers (control daemon HTTP
-    handlers) wrap with asyncio.run(...). That spins a fresh event
-    loop per request — fine at remote-tick rate (~10/s peak), and
-    avoids cross-daemon coordination of a shared loop.
-
-    Inbound observers are separate ``VolumeObserver`` instances owned by
-    jasper-mux. The coordinator does not create or own observer tasks;
-    short-lived control-daemon instances therefore need no observer cleanup.
-
-    Short-lived builders in a process that registered a fader owner pass it
-    as ``volume_owner``; ``None`` builds this coordinator's own
-    (``CamillaCarrier``).
+    ``volume_owner`` is the process's registered fader owner; ``None`` builds
+    this coordinator's own (``CamillaCarrier``).
     """
 
     def __init__(
@@ -123,36 +100,28 @@ class VolumeCoordinator:
         push_settle_sec: float = 0.75,
         volume_owner: VolumeOwner | None = None,
     ) -> None:
-        # The coordinator holds the HOUSEHOLD claim — the standing level the
-        # speaker plays at when nothing outranks it.
+        # Holds the HOUSEHOLD claim: the level the speaker plays at when
+        # nothing outranks it.
         self._carrier = CamillaCarrier(camilla=camilla, volume_owner=volume_owner)
         self._persistence = persistence
         self._backend = backend
-        # Multi-account Spotify router for Web API volume control.
-        # librespot 0.8.0 has no local HTTP control API, so to set
-        # Spotify volume we go: coordinator → spotipy → Spotify
-        # cloud → spirc → librespot. Optional; if None or empty,
-        # the Spotify push is a no-op (logged as warning).
+        # librespot 0.8.0 has no local HTTP control API, so Spotify's volume
+        # goes through its Web API. None or empty makes the push a logged no-op.
         self._spotify_router = spotify_router
         self._spotify_device_name = spotify_device_name
 
-        # Canonical level. Loaded from persistence by initialize();
-        # before that, the level a record without one projects.
+        # initialize() or load_persisted_level() loads it.
         self._level: int = FIRST_BOOT_DEFAULT_PCT
         self._phone = PhoneScale()
-        # Mute state. None = not muted; int = pre-mute level to
-        # restore on unmute.
+        # The level to restore on unmute; None = not muted.
         self._pre_mute_level: int | None = None
-        # Durable identity of the current temporary-mute transition. Source
-        # observers use it to prove they have seen this exact mute reach a
-        # push-mode renderer before accepting a later nonzero user change.
+        # Identity of the current temporary mute. An observation proves with it
+        # that this exact mute reached a push-mode renderer before a later
+        # nonzero reading counts as a user change.
         self._mute_token: str | None = None
         self._confirmed_push_mute_tokens: dict[Source, str] = {}
-        # Echo-prevention timestamps, per source.
         self._last_outbound: dict[Source, OutboundStamp] = {}
-        # One lock for all level mutations — coordinator is async-
-        # single-threaded but multiple consumers (voice tool, remote
-        # via UDS, observer) can race.
+        # One lock for all level mutations: voice tool, remote and observer race.
         self._lock = asyncio.Lock()
 
         self._measurement = MeasurementGate()
@@ -187,26 +156,17 @@ class VolumeCoordinator:
             push_settle_sec=push_settle_sec,
         )
 
-    # ------------------------------------------------------------------
-    # Public API — read state
-    # ------------------------------------------------------------------
-
     def get_listening_level(self) -> int:
-        """Current remembered listening level (0-100).
-
-        This remains the restore target while temporarily muted. External
-        callers that need the currently effective level must use
-        ``get_volume_state()``.
-        """
+        """The remembered level (0-100): the restore target while muted. The
+        level in effect is ``get_volume_state().effective_percent``."""
         return self._level
 
     def get_volume_state(self) -> VolumeState:
-        """Return the fresh canonical state shared by every process/surface."""
+        """The canonical state, read fresh from disk."""
         self._refresh_from_disk()
         return self._current_volume_state()
 
     def _current_volume_state(self) -> VolumeState:
-        """Interpret the already-loaded fields without another disk read."""
         return VolumeState(
             listening_level=max(0, min(100, int(self._level))),
             pre_mute_level=self._pre_mute_level,
@@ -214,13 +174,8 @@ class VolumeCoordinator:
         )
 
     def source_observation_revision(self, source: Source) -> str | None:
-        """Return state-machine identity relevant to a source observer.
-
-        The native renderer value alone is not enough to deduplicate an
-        observation: two rapid mute transitions can both present zero. Expose
-        only the opaque revision needed by the observer; interpretation stays
-        owned by this coordinator.
-        """
+        """The state-machine identity a source observer must compare with the
+        native value: two rapid mutes can both present zero."""
         if volume_mode(source) != VolumeMode.PUSH:
             return None
         record = self._persistence.load()
@@ -230,15 +185,8 @@ class VolumeCoordinator:
         return self._current_volume_state().effective_percent
 
     def load_persisted_level(self) -> int:
-        """Re-read state from disk into the in-memory cache. Used by
-        sync callers (jasper-control HTTP handlers) that build a fresh
-        coordinator per request — they want the current canonical
-        level and mute state, not the constructor defaults.
-
-        Refreshes both listening_level and pre_mute_level so a click
-        on the volume-knob's mute button can correctly detect prior
-        mute state set by an earlier click that ran in a different
-        coordinator instance. Returns the loaded level."""
+        """Load the persisted level and mute state into this instance, in place
+        of the constructor defaults. Returns the level."""
         self._refresh_from_disk()
         return self._level
 
@@ -259,32 +207,21 @@ class VolumeCoordinator:
         """Serialize one mux lane handoff with every volume mutation.
 
         The mux must hold this lease from carrier preparation through fan-in
-        selection, carrier finalization, and publication of its new winner.
-        Otherwise an old source's observer can still look authoritative after
-        fan-in has already exposed the new lane and can clear that lane's
+        selection, carrier finalization and publication of its new winner.
+        Otherwise an old source's observation can still look authoritative
+        after fan-in has exposed the new lane, and clear that lane's
         protective Camilla guard.
         """
         async with self._mutation():
             yield
 
-    # ------------------------------------------------------------------
-    # Public API — initialize / boot
-    # ------------------------------------------------------------------
-
     async def initialize(self) -> tuple[int, str]:
-        """Read persistence, compute the boot listening_level (with
-        idle-reset / safety regression), apply it. Returns the
-        (target_level, reason) for logging.
+        """Compute the boot listening_level (with the stale-level regression)
+        and apply it. Returns ``(target_level, reason)``.
 
-        Apply-side: if a source is already active when we boot (rare —
-        usually jasper-mux starts before any music), we still write
-        through the dispatch path. If idle, we set camilla main_volume.
-        Nothing is applied while a measurement may hold the fader.
-
-        Boot-time persistence does NOT bump last_used_at — that field
-        tracks when the user (or an observed source slider) last
-        touched volume. Bumping it on every restart would mask
-        truly-stale levels and defeat the idle-reset.
+        Nothing is applied while a measurement may hold the fader. A boot write
+        does NOT bump last_used_at: that would mask a stale level on every
+        restart and defeat the regression.
         """
         record = self._persistence.load()
         target_level, reason = regress_listening_level_if_stale(
@@ -297,13 +234,9 @@ class VolumeCoordinator:
         async with self._mutation():
             self._level = target_level
             source = await self.active_source()
-            # Make camilla consistent with the boot mode. Every source but
-            # Spotify uses camilla as the remembered/audible volume;
-            # Spotify carries listening_level on its own protocol
-            # surface. Push-mode 0% is the exception: assert
-            # Camilla main_mute as the content/music mute guarantee (while a
-            # hold defers this write, the observer's first reading does).
-            # A held fader is the run's: the reconciler restores a
+            # At push-mode 0% Camilla's main_mute is the content mute guarantee
+            # (while a hold defers this write, the observer's first reading
+            # asserts it). A held fader is the run's: the reconciler restores a
             # camilla-master level by its own rule. See ADR-0368.
             hold = await read_fader_hold()
             if hold is not None:
@@ -334,8 +267,7 @@ class VolumeCoordinator:
                 await self._dispatch(
                     target_level, persist=False, user_change=False,
                 )
-            # Mute state is per-session — clear any persisted pre_mute
-            # at boot so a power-cycle wakes us in the unmuted state.
+            # A mute is per session: a power cycle wakes unmuted.
             self._pre_mute_level = None
             self._mute_token = None
             self._persistence.save_mute_state(None, None)
@@ -345,14 +277,9 @@ class VolumeCoordinator:
         await self.publish_volume_context()
         return target_level, reason
 
-    # ------------------------------------------------------------------
-    # Public API — set / adjust
-    # ------------------------------------------------------------------
-
     async def set_listening_level(self, percent: int) -> int:
-        """Set canonical listening_level to `percent` (clamped to 0..100).
-        Dispatches to the active source (or camilla, if idle).
-        Persists. Returns the level that was actually applied."""
+        """Set the level (clamped to 0..100), dispatch and persist it. Returns
+        the level applied."""
         target = max(0, min(100, int(percent)))
         async with self._mutation():
             self._refresh_from_disk()
@@ -368,11 +295,8 @@ class VolumeCoordinator:
         return target
 
     async def adjust_listening_level(self, delta: int) -> int:
-        """Bump current level by `delta` (positive = louder), clamped.
-        Returns the new level. Refreshes the in-memory level from disk
-        first so a recent remote/HTTP write from another process is
-        visible — without this, voice "louder" right after a remote
-        click would compute from a stale baseline."""
+        """Bump the level by `delta` (positive = louder), clamped. Returns the
+        new level."""
         async with self._mutation():
             self._refresh_from_disk()
             target = max(0, min(100, self._level + int(delta)))
@@ -393,26 +317,26 @@ class VolumeCoordinator:
         """The verbs' shared tail: publish intent, assert ``main_mute`` when
         the intent mutes, then dispatch ``level``. Caller holds ``_mutation``.
 
-        A temporary mute passes its ``restore_level``: it always mutes, fan-in
-        hears that level, muted, and the dispatched level is not persisted.
+        A temporary mute passes its ``restore_level``: fan-in hears that level,
+        muted, and the dispatched level is not persisted.
         """
         muted = restore_level is not None or main_mute_for_level(level)
         source = await self.active_source()
         # Fan-in is the immediate TTS stop and does not depend on Camilla
-        # being healthy. Publish before touching the final-output backstop.
+        # being healthy, so it comes before the final-output mute.
         await self._publication.publish_intent(
             source,
             level if restore_level is None else restore_level,
             muted=muted,
         )
-        # Final-output mute is local and safety-critical; never wait for a
-        # Spotify cloud round trip before asserting it.
+        # Local and safety-critical: never wait for a Spotify cloud round trip
+        # before this mute.
         if muted:
             await self._carrier.write_main_mute(True, context=context)
         await self._dispatch(level, persist=restore_level is None, source=source)
 
     async def _mute_locked(self) -> int:
-        """Apply mute while ``_mutation`` is already held."""
+        """Apply mute; the caller holds ``_mutation``."""
         if self._pre_mute_level is None and self._level > 0:
             self._pre_mute_level = self._level
             self._mute_token = uuid4().hex
@@ -427,21 +351,17 @@ class VolumeCoordinator:
         return saved
 
     async def mute(self) -> int:
-        """Silence the speaker. Saves pre-mute level for unmute.
-        Returns the saved (pre-mute) level. Persisted so a later
-        unmute on a different coordinator instance (jasper-control
-        builds one per HTTP request) can still see it."""
+        """Silence the speaker and return the pre-mute level. Persisted, so an
+        unmute on another coordinator instance can see it."""
         async with self._mutation():
             saved = await self._mute_locked()
         await self.publish_volume_context(phase="converged")
         return saved
 
     async def _unmute_locked(self, fallback_level: int = 50) -> int:
-        """Apply unmute while ``_mutation`` is already held.
+        """Apply unmute; the caller holds ``_mutation``.
 
-        Every unmute path lands here, so this is the one place the measurement
-        refusal has to sit for `unmute`, `set_muted(False)` and a toggle that
-        resolves to unmuted.
+        Every unmute path lands here, so the measurement refusal sits here once.
         """
         self._measurement.refuse_level_write()
         target = (
@@ -458,8 +378,7 @@ class VolumeCoordinator:
         return target
 
     async def unmute(self, fallback_level: int = 50) -> int:
-        """Restore pre-mute level (or fallback if no prior mute).
-        Returns the restored level."""
+        """Restore the pre-mute level, or the fallback. Returns it."""
         async with self._mutation():
             target = await self._unmute_locked(fallback_level)
         await self.publish_volume_context(phase="converged")
@@ -497,14 +416,8 @@ class VolumeCoordinator:
         return state
 
     def _refresh_from_disk(self) -> None:
-        """Sync in-memory state with the persistence file. Cheap (~1ms
-        sync read of a small JSON file) and called on every public
-        operation so cross-process writes (jasper-control via remote)
-        don't leave a long-lived coordinator with stale state.
-
-        Refreshes both `listening_level` and `pre_mute_level` — the
-        latter so an unmute call on a per-request coordinator can see
-        a prior mute() that ran in a different coordinator instance."""
+        """Load the persisted state, so a write from another process (a remote
+        twist or a mute through jasper-control) is not computed over."""
         record = self._persistence.load()
         if record is None:
             return  # A failed read is not a reset: keep this process's state.
@@ -513,12 +426,6 @@ class VolumeCoordinator:
         self._pre_mute_level = state.pre_mute_level
         self._mute_token = state.mute_token
 
-    # ------------------------------------------------------------------
-    # Observer hook — called by inbound DBus/HTTP observers when they
-    # see a source-side volume change. Updates listening_level if the
-    # change isn't an echo of our own outbound write.
-    # ------------------------------------------------------------------
-
     async def observe_source_volume(
         self,
         source: Source,
@@ -526,12 +433,11 @@ class VolumeCoordinator:
         *,
         initial: bool = False,
     ) -> bool:
-        """Inbound observer entrypoint. `native_value` is in percent. The
-        coordinator updates the canonical level if this isn't an echo: to
-        that percentage, or for a Bluetooth phone to the level that its
-        volume scales (ADR-0503). Returns True when the observation was
-        accepted for the active source and False when it was intentionally
-        declined.
+        """Inbound observer entrypoint; `native_value` is in percent.
+
+        Unless it is an echo, the canonical level becomes that percentage, or
+        for a Bluetooth phone the level that its volume scales (ADR-0503).
+        Returns False when the observation was deliberately declined.
         """
         level = native_to_listening_level(source, native_value)
         if level is None:
@@ -555,9 +461,9 @@ class VolumeCoordinator:
             if persisted_pre_mute is None:
                 self._confirmed_push_mute_tokens.pop(source, None)
             if persisted_pre_mute is not None and push_mode and level == 0:
-                # This intentionally precedes own-echo suppression: the first
-                # observed zero is the durable barrier that makes a later
-                # nonzero observation trustworthy.
+                # Before own-echo suppression: the first observed zero is the
+                # durable barrier that makes a later nonzero observation
+                # trustworthy.
                 publish_needed = await self._confirm_push_mute_zero(
                     source, persisted_mute_token,
                 )
@@ -588,8 +494,8 @@ class VolumeCoordinator:
                     await self._accept_user_side_change(source, level)
                     publish_needed = True
         if publish_needed:
-            # Camilla/socket reads and IPC happen after releasing the mutation
-            # lock; volume commands must not queue behind observability work.
+            # After the mutation lock is released: volume commands must not
+            # queue behind Camilla reads and IPC.
             await self.publish_volume_context()
         return True
 
@@ -604,10 +510,8 @@ class VolumeCoordinator:
         return False
 
     async def _ignore_moved_source(self, source: Source, level: int) -> bool:
-        """A cross-process operation may have held the lease after the
-        optimistic check. Revalidate source ownership at the ordering point
-        so a queued observation cannot update canonical state after mux has
-        moved to another lane."""
+        """Ask for the active source again, now under the lease: mux may have
+        moved to another lane while this observation was queued."""
         active = await self.active_source()
         if active != source:
             self._refresh_from_disk()
@@ -625,12 +529,10 @@ class VolumeCoordinator:
         """The persisted ``pre_mute_level`` and ``mute_token``, read without
         refreshing the cache.
 
-        Source observers live in jasper-voice while HTTP/accessory mute may
-        have landed through jasper-control. Inspect the persisted mute latch
-        before interpreting an observation, but preserve the prior cached
-        level until `is_recent_cross_process_write` has compared it with
-        disk — refreshing early would erase the evidence that another process
-        just moved the canonical level.
+        A mute may have landed through another process, so the latch comes from
+        disk. The cached level must stay until `is_recent_cross_process_write`
+        has compared it with disk: an early refresh would erase the evidence
+        that another process just moved the canonical level.
         """
         record = self._persistence.load()
         if record is None:
@@ -642,9 +544,9 @@ class VolumeCoordinator:
         *, push_mode: bool, initial: bool,
     ) -> bool:
         """USB's bridge publishes the mixer's current value when it starts or
-        becomes active. That snapshot predates any proof of user intent and
-        must not erase a mute asserted elsewhere. A phone's first reading
-        keeps the mute by itself (ADR-0503)."""
+        becomes active. That is no proof of user intent and must not erase a
+        mute asserted elsewhere. A phone's first reading keeps the mute by
+        itself (ADR-0503)."""
         if (
             initial and persisted_pre_mute is not None
             and not push_mode and source != Source.BLUETOOTH
@@ -661,11 +563,10 @@ class VolumeCoordinator:
     async def _confirm_push_mute_zero(
         self, source: Source, persisted_mute_token: str | None,
     ) -> bool:
-        """A push-mode mute writes 0 to the renderer. Its observer will echo
-        that value from another process, where the in-memory outbound stamp
-        is unavailable. Treat it as confirmation of this exact mute
-        transition, not a new 0% edit that destroys the restore level.
-        Returns whether a Camilla write landed."""
+        """A push-mode mute writes 0 to the renderer, perhaps from another
+        process whose outbound stamp we cannot see. The observed 0 confirms
+        this exact mute; it is not a new 0% edit that destroys the restore
+        level. Returns whether a Camilla write landed."""
         assert persisted_mute_token is not None
         self._confirmed_push_mute_tokens[source] = persisted_mute_token
         self._refresh_from_disk()
@@ -682,10 +583,9 @@ class VolumeCoordinator:
     def _defer_until_mute_zero(
         self, source: Source, level: int, persisted_mute_token: str | None,
     ) -> bool:
-        """mute() persists intent before the slow Spotify push. Until this
-        observer has seen zero for the same durable token, a nonzero renderer
-        reading can only be the pre-push value (or an ambiguous concurrent
-        edit). Mute intent wins that race."""
+        """mute() persists intent before the slow Spotify push. Until zero is
+        seen for the same durable token, a nonzero reading can only be the
+        pre-push value or an ambiguous concurrent edit; mute intent wins."""
         if self._confirmed_push_mute_tokens.get(source) != persisted_mute_token:
             assert persisted_mute_token is not None
             self._refresh_from_disk()
@@ -749,15 +649,10 @@ class VolumeCoordinator:
     async def _sync_camilla_observed_level(
         self, source: Source, level: int,
     ) -> bool:
-        """Apply an observed source-side level when Camilla is the carrier.
-
-        USB sink observes the host slider/mute switch, but the host
-        mixer is not the final speaker-volume carrier; CamillaDSP is.
-        So an observation must update both the canonical
-        ``listening_level`` and Camilla's ``main_volume``. This is
-        deliberately separate from the push-mode guard-clear path used
-        by Spotify.
-        """
+        """Apply an observed source-side level when Camilla is the carrier: the
+        host mixer is not the final attenuator, so both ``listening_level`` and
+        Camilla's ``main_volume`` must move. Returns whether a Camilla write
+        landed."""
         expected_db = percent_to_db(level)
         expected_mute = main_mute_for_level(level)
         current_db, current_mute = await self._carrier.read_volume_and_mute()
@@ -767,8 +662,7 @@ class VolumeCoordinator:
         log_event(
             logger,
             "volume.observed_carrier_sync",
-            # `level` is the volume level — a field name that collides with
-            # log_event's reserved level= param, so all fields ride fields=.
+            # `level` is a reserved log_event param, so the fields ride fields=.
             fields={
                 "source": source.value,
                 "level": f"{level}%",
@@ -782,10 +676,6 @@ class VolumeCoordinator:
         )
         return ok
 
-    # ------------------------------------------------------------------
-    # Internal dispatch — picks the right source and pushes
-    # ------------------------------------------------------------------
-
     async def _dispatch(
         self,
         level: int,
@@ -794,25 +684,16 @@ class VolumeCoordinator:
         user_change: bool = True,
         source: Source | None = None,
     ) -> None:
-        """Push `level` to the active source (or camilla if idle)
-        and (optionally) persist. Caller holds the mutation lock. Live user
-        calls persist and publish push-mode intent before entering this slow
-        actuator path; ``source`` avoids probing the same routing fact twice.
+        """Push `level` to the active source (or Camilla) and optionally
+        persist it. Caller holds the mutation lock and passes ``source`` when
+        it already probed it. ``user_change=False`` (boot restore) leaves
+        ``last_used_at`` alone.
 
-        `user_change` is forwarded to `save_listening_level` —
-        determines whether `last_used_at` is bumped. Default True
-        for set/adjust/observe paths; False for boot-time restore.
-
-        Camilla volume is normally not touched for a push-mode source
-        (Spotify). The exceptions are 0% content mute and degraded
-        safety: if the source's own volume write fails, Camilla remains
-        a fallback attenuator because every renderer lane still flows
-        through it. AirPlay is
-        camilla-master: shairport-sync cannot reliably reflect
-        receiver-originated AirPlay 2 volume back to iOS/macOS, so JTS
-        uses CamillaDSP as the AirPlay speaker-volume surface (ADR-0176);
-        the sender's slider reaches us through shairport's volume hook
-        (ADR-0206).
+        A push-mode source normally leaves Camilla at 0 dB. The exceptions are
+        the 0% mute and a failed push, which Camilla then guards: every
+        renderer lane flows through it. AirPlay is camilla-master because
+        shairport-sync cannot reliably reflect a receiver-originated AirPlay 2
+        volume back to iOS/macOS (ADR-0176).
         """
         source = source if source is not None else await self.active_source()
         try:
@@ -829,10 +710,8 @@ class VolumeCoordinator:
                     ),
                 )
             else:
-                # USBSINK and BLUETOOTH are camilla-master like AirPlay; we
-                # don't write back to the gadget's mixer or the phone (their
-                # sliders are observed-only — see observe_source_volume
-                # above, ADR-0281 and ADR-0503).
+                # The gadget's mixer and the phone are observed only and never
+                # written back (ADR-0281, ADR-0503).
                 await self._set_camilla(level)
         finally:
             if persist:
@@ -854,28 +733,24 @@ class VolumeCoordinator:
         return await self._handoff.abort_source_handoff(handoff)
 
     async def effective_volume_context(self) -> EffectiveVolumeContext:
-        """The fan-in context snapshot: :meth:`VolumeContextPublication.snapshot`."""
         return await self._publication.snapshot()
 
     async def publish_volume_context(self, *, phase: str = "snapshot") -> None:
-        """Best-effort context update: :meth:`VolumeContextPublication.publish`."""
         await self._publication.publish(phase=phase)
 
     async def note_measurement_active(self, active: bool) -> None:
-        """Pause/resume this process's 1 Hz Camilla drift reconciler and its
-        level doors (see :meth:`MeasurementGate.refuse_level_write`)."""
+        """Raise or lower the measurement hold on this process's level doors
+        and its drift reconciler."""
         await self._measurement.note_active(active)
 
     async def get_camilla_target_db(self) -> float:
-        """The absolute camilla.main_volume that should be in effect
-        right now, ignoring any active duck. A duck holder releases against
-        this so the fader lands at the canonical level regardless of what the
-        duck delta was or what other writers did during the session.
+        """The absolute camilla.main_volume that should be in effect now,
+        ignoring any active duck. A duck holder releases against this, so the
+        fader lands at the canonical level whatever the duck delta was.
 
-        Refreshes from disk before deriving the effective level: jasper-control
-        and jasper-voice each cache listening_level in memory, and a stale
-        in-process value here would land camilla tens of dB from the user's
-        actual intent after a duck."""
+        Refreshes from disk first: jasper-control and jasper-voice each cache
+        listening_level, and a stale one would land Camilla tens of dB from the
+        user's intent after a duck."""
         self._refresh_from_disk()
         effective_level = self._effective_level()
         source = await self.active_source()
@@ -884,7 +759,6 @@ class VolumeCoordinator:
         )
 
     async def maybe_reconcile_camilla(self, source: Source | None = None) -> None:
-        """The 1 Hz drift backstop: :meth:`VolumeReconciler.maybe_reconcile_camilla`."""
         await self._reconciler.maybe_reconcile_camilla(source)
 
     @property
@@ -894,15 +768,12 @@ class VolumeCoordinator:
         return self._reconciler.reconcile_deferred
 
     async def active_source(self) -> Source:
-        """The source whose attenuator carries the level: :func:`audible_source`."""
         return await audible_source(self._backend)
 
     @property
     def volume_owner(self) -> VolumeOwner:
-        """This process's fader owner, for the claim holders that share it.
-
-        Coordinators built without one have separate claim ledgers.
-        """
+        """This process's fader owner, for the claim holders that share it: a
+        coordinator built without one has a separate claim ledger."""
         return self._carrier.volume_owner
 
     async def _set_camilla_db(
@@ -922,10 +793,6 @@ class VolumeCoordinator:
     def _stamp_outbound(self, source: Source) -> None:
         stamp_outbound(self._last_outbound, source)
 
-    # ------------------------------------------------------------------
-    # Source-side dispatchers
-    # ------------------------------------------------------------------
-
     async def _push_source(self, source: Source, level: int) -> bool:
         """Push `level` to a push-mode source's own slider; stamp the echo."""
         if source != Source.SPOTIFY:
@@ -943,25 +810,18 @@ class VolumeCoordinator:
     async def _set_camilla(self, level: int) -> bool:
         db = percent_to_db(level)
         target_mute = main_mute_for_level(level)
-        # best_effort: remote twist arriving during a 2s camilla restart
-        # blip should still update listening_level on disk and persist
-        # main_volume_db, even if the actual write didn't land. The
-        # next set_volume call (or a source-transition) will re-apply
-        # once camilla is back.
+        # best_effort: a remote twist during a 2 s Camilla restart must still
+        # persist the level. The next write re-applies it once Camilla is back.
         ok = await self._carrier.write_db_with_mute(
             db, context="set_camilla",
         )
-        # main_volume IS what the user is controlling in idle. Persist
-        # it explicitly so diagnostics and the on-disk schema keep a
-        # coherent dB mirror of listening_level.
+        # Even when the write failed: the on-disk schema keeps a coherent dB
+        # mirror of listening_level.
         self._persistence.save_now(db)
-        # No echo prevention for camilla — there's no observer for
-        # main_volume changes (no source generates them externally
-        # while idle).
         log_event(
             logger,
             "volume.camilla_set",
-            # `level` collides with log_event's level= param → fields=.
+            # `level` is a reserved log_event param, so the fields ride fields=.
             fields={
                 "level": f"{level}%",
                 "target_db": f"{db:.1f}",
@@ -979,10 +839,8 @@ def build_volume_coordinator(
     spotify_router: Any | None = None,
     volume_owner: VolumeOwner | None = None,
 ) -> VolumeCoordinator:
-    """The daemon-side assembly (mux, jasper-control): persisted level loaded,
-    speaker name and context publisher wired, around the actuators whose
-    acquisition differs per process. One-shot readers use
-    `load_one_shot_coordinator`."""
+    """The daemon-side assembly: persisted level loaded, speaker name and
+    context publisher wired."""
     coordinator = VolumeCoordinator(
         camilla=camilla,
         persistence=VolumePersistence(volume_state_path()),

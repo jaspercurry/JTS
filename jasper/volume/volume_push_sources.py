@@ -2,11 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The push-mode source writer: Spotify Web API.
-
-Spotify carries `listening_level` on its own protocol slider rather than
-CamillaDSP (see `volume_coordinator`'s module docstring). The coordinator
-owns echo stamps for successful writes.
+"""The push-mode source writer: Spotify Web API. The coordinator owns the echo
+stamp of a successful write.
 """
 from __future__ import annotations
 
@@ -28,17 +25,12 @@ async def push_spotify_volume(
     device_name: str,
     level: int,
 ) -> bool:
-    """Set Spotify volume via Spotify Web API.
+    """Set Spotify's volume through the Web API: librespot 0.8.0 has no local
+    control HTTP. The cloud propagates it to librespot via spirc and to every
+    Spotify client's slider; typical latency is 200-800 ms.
 
-    librespot 0.8.0 has no local control HTTP — to change Spotify's
-    volume we go through Spotify's cloud, which propagates back to
-    librespot via spirc AND updates every Spotify client UI (your
-    phone slider visibly moves). Latency ~200-800ms typical.
-
-    We try every authorized account until one successfully claims
-    the JTS device. On failure (no router configured, no account
-    has the JTS device active, or all accounts return errors),
-    log and no-op."""
+    Tries every authorized account until one writes to the JTS device; returns
+    False when none can."""
     pct = listening_level_to_spotify_percent(level)
     if router is None or not getattr(router, "clients", {}):
         logger.warning(

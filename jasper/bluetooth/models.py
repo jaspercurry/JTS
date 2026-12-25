@@ -23,7 +23,6 @@ ADAPTER_NOT_READY_CODE = "adapter_not_ready"
 
 @dataclass(frozen=True)
 class BluetoothActionResult:
-
     ok: bool
     message: str
     code: str | None = None

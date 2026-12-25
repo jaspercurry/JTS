@@ -4,8 +4,7 @@
 
 """Native-units <-> canonical listening_level maps for each source.
 
-`jasper.volume.volume_coordinator` owns which attenuator carries the canonical
-0-100 `listening_level`; observers and the push writer share these conversions.
+Observers and the push writer share these conversions.
 """
 from __future__ import annotations
 
@@ -59,19 +58,12 @@ class PhoneScale:
 
 
 def native_to_listening_level(source: Source, native_value: float | int) -> int | None:
-    """Map an inbound observation to canonical listening_level units.
-
-    Returns None for a source with no defined native mapping; the caller
-    decides how to handle that (observe_source_volume declines it).
-    """
+    """Map an inbound observation to canonical listening_level units; None for
+    a source with no native mapping."""
     if source == Source.AIRPLAY:
-        # shairport's volume hook (deploy/bin/jasper-airplay-volume,
-        # ADR-0206) has already mapped AirPlay's dB scale onto this one
-        # and dropped its mute sentinel, so AirPlay arrives in
-        # listening-level units like USBSINK's. AirPlay is
-        # camilla-master, so the carrier sync below moves the ramped
-        # master fader; the sender's own slider is still never written
-        # (ADR-0176).
+        # Already on this scale: shairport's volume hook mapped AirPlay's dB
+        # and dropped its mute sentinel (ADR-0206). The sender's own slider is
+        # never written (ADR-0176).
         return max(0, min(100, int(native_value)))
     elif source == Source.SPOTIFY:
         return spotify_percent_to_listening_level(int(native_value))
@@ -79,12 +71,7 @@ def native_to_listening_level(source: Source, native_value: float | int) -> int 
         # VolumeObserver has mapped the phone's 0..127 onto this scale.
         return max(0, min(100, int(native_value)))
     elif source == Source.USBSINK:
-        # USB gadget volume_bridge POSTs percent directly. It has already
-        # inverted macOS's observed square-root transfer from the gadget
-        # mixer's 0-based step index (see volume_bridge._raw_to_pct). Map
-        # identity to listening_level — the coordinator doesn't need to
-        # know about ALSA mixer units, step indices, or the gadget's dB
-        # range.
+        # Already percent: volume_bridge._raw_to_pct inverted macOS's transfer.
         return max(0, min(100, int(native_value)))
     else:
         return None

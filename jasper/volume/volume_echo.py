@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Cross-process echo detection for VolumeCoordinator's outbound writes.
-
-Split out of ``jasper.volume.volume_coordinator``: each function takes the
-coordinator state it reads explicitly, so it carries no coordinator
-reference of its own.
-"""
+"""Echo detection for VolumeCoordinator's outbound writes."""
 from __future__ import annotations
 
 import time
@@ -17,17 +12,14 @@ from jasper.local_sources.music_sources import Source
 from jasper.volume.volume_persistence import VolumePersistence
 from jasper.volume.volume_state import OutboundStamp
 
-# Window during which an observed source-side change is treated as
-# the echo of our own write and ignored. Long enough that DBus
-# round-trip + bus latency on a busy Pi 5 is well within it; short
-# enough that a real user-touched slider movement that happens to
-# land just after our write isn't swallowed.
+# A source-side change observed within this window is the echo of our own
+# write: long enough for the DBus round-trip on a busy Pi 5, short enough not to
+# swallow a real slider move that lands just after our write.
 ECHO_WINDOW_SEC = 0.5
 PERSISTENCE_ECHO_WINDOW_SEC = 2.0
 
 
 def stamp_outbound(last_outbound: dict[Source, OutboundStamp], source: Source) -> None:
-    """Record that ``source`` was just written outbound by this coordinator."""
     last_outbound[source] = OutboundStamp(at_mono=time.monotonic())
 
 
@@ -42,11 +34,9 @@ def is_own_echo(
         return False
     if time.monotonic() - stamp.at_mono > ECHO_WINDOW_SEC:
         return False
-    # Within the window, ignore even a different value. Polling can
-    # race the source's own state update after an outbound write,
-    # especially on source handoff. If the user really changed the
-    # sender slider, the next 1 Hz poll will pick up the stable
-    # value outside this short window.
+    # Ignore even a different value: a poll can race the source's own state
+    # update after our write. A real slider move is still there at the next
+    # 1 Hz poll, outside this window.
     return True
 
 
@@ -55,15 +45,13 @@ def is_recent_cross_process_write(
     current_level: int,
     observed_level: int,
 ) -> bool:
-    """Suppress stale polls after another process changed volume.
+    """Suppress stale polls after another process changed the volume.
 
-    jasper-control creates its own coordinator for LAN / hardware
-    knob requests, so voice_daemon's observer does not see that
-    coordinator's in-memory outbound stamp. `last_used_at` is the
-    durable cross-process echo stamp: if disk moved ahead of this
-    coordinator very recently and the source reports a different
-    level, prefer the persisted knob/HTTP/voice truth for one short
-    poll window.
+    jasper-control builds its own coordinator for LAN and hardware-knob
+    requests, so jasper-mux's observer does not see that coordinator's
+    in-memory outbound stamp. `last_used_at` is the durable stamp: if disk
+    moved ahead of this coordinator very recently and the source reports a
+    different level, prefer the persisted one for a short window.
     """
     record = persistence.load()
     if (
@@ -77,6 +65,6 @@ def is_recent_cross_process_write(
     if int(record.listening_level) == int(current_level):
         return False
     age = (datetime.now(timezone.utc) - record.last_used_at).total_seconds()
-    # VolumePersistence writes timestamps at second precision, so
-    # this needs to be wider than the in-memory monotonic window.
+    # Timestamps have second precision, so this window is wider than the
+    # in-memory one.
     return 0.0 <= age <= PERSISTENCE_ECHO_WINDOW_SEC

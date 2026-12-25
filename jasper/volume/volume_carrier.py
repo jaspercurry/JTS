@@ -5,7 +5,7 @@
 """CamillaDSP's main fader and ``main_mute``, as the volume coordinator drives them.
 
 The one module that builds a :class:`~jasper.camilla.volume_owner.VolumeOwner`, and the
-coordinator's one caller of ``set_main_mute``.
+one caller of ``set_main_mute``.
 """
 from __future__ import annotations
 
@@ -63,8 +63,8 @@ class CamillaCarrier:
             )
         )
 
-    # Bound with best_effort=True: the owner's doors must report failure, not
-    # raise it (``volume_latch.FADER_IO_ERRORS`` states that contract, and
+    # best_effort=True: the owner's doors must report failure, not raise it
+    # (``volume_latch.FADER_IO_ERRORS`` states that contract, and
     # ``CamillaUnavailable`` is deliberately not in it).
     async def _write_fader_db(self, db: float) -> bool:
         return await self._camilla.set_volume_db(db, best_effort=True)
@@ -89,13 +89,9 @@ class CamillaCarrier:
     async def write_db_with_mute(
         self, db: float, *, context: str,
     ) -> bool:
-        """Land the household level, and the mute that goes with it.
-
-        The dB half is the owner's — this is the coordinator declaring the
-        HOUSEHOLD claim, and every fader write it makes goes through that one
-        arbiter. The mute half stays here: ``main_mute`` is a separate flag
-        with its own two writers, and folding it into a level claim would give
-        the owner a second question to answer.
+        """Land the household level through the fader owner, and the mute that
+        goes with it. ``main_mute`` is a separate flag and no part of the
+        level claim.
         """
         target_mute = main_mute_for_db(db)
         if target_mute:
@@ -103,8 +99,8 @@ class CamillaCarrier:
                 True, context=context,
             )
             _volume_ok = await self.volume_owner.declare_household_level_db(db)
-            # Final content silence comes from main_mute. The dB floor is a
-            # defense-in-depth fallback if the mute flag is later lost.
+            # Final content silence comes from main_mute; the dB floor is the
+            # fallback if the mute flag is later lost.
             return bool(mute_ok)
 
         volume_ok = await self.volume_owner.declare_household_level_db(db)
