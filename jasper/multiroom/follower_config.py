@@ -58,7 +58,7 @@ _CHANNEL_TO_PROGRAM = {"left": "left", "right": "right", "mono": "mono"}
 class ActiveFollowerError(RuntimeError):
     """An active follower could not be wired safely — fail closed (do not bond
     into a full-range state). ``reason`` is a short stable token for the cue +
-    /state surface."""
+    the endpoint status."""
 
     def __init__(self, reason: str, message: str) -> None:
         super().__init__(message)

@@ -726,7 +726,7 @@ function buildPage(mount) {
   );
 
   // Honest note — configuration is automatic now; perfect sample-lock across a
-  // pair is the remaining on-hardware validation step (see §0/§2).
+  // pair is the remaining on-hardware validation step.
   const note = h("section.section.room-note", null,
     h("div.info-card", null,
       h("p.info-card__hint", null,

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Active-follower CamillaDSP apply/restore arm (distributed-active Slice 3)."""
+"""Active-follower CamillaDSP apply/restore arm."""
 from __future__ import annotations
 
 from jasper.output.topology import OutputTopologyError

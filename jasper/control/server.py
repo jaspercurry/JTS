@@ -539,7 +539,7 @@ class _ControlHandler(
     def _guard_household_credential(self) -> bool:
         """On a paired speaker, /grouping/set needs the household credential.
 
-        Every caller of /grouping/set (the /rooms fan-outs and the
+        Every caller of /grouping/set (the /sound/pair/ fan-outs and the
         autonomous re-group) reads the household secret from disk and sends
         it as X-JTS-Household. An unpaired speaker has no secret and accepts
         (the first bond distributes the secret over this route). Every other

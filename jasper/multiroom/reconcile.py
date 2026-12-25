@@ -146,7 +146,7 @@ _RECONCILE_SYSTEMD_TIMEOUT_SEC = (
 # DAC_CONTENT_RING_PCM through its `alsa` player and outputd reads that ring as
 # its sole content source. The transport's identity — PCM name, ring file, wire,
 # slot geometry — is owned by jasper.route.dac_content_ring. Still never
-# snd-aloop (snapclient's snd_pcm_delay would lie, inv-2) and never the raw DAC,
+# snd-aloop (snapclient's snd_pcm_delay would lie) and never the raw DAC,
 # which outputd owns.
 
 OUTPUTD_UNIT = OUTPUTD_SERVICE
@@ -1300,7 +1300,7 @@ def main(argv: list[str] | None = None) -> int:
                     "crossover_inactive_state_unproven",
                 )
 
-    # Endpoint status for /state + the dashboard: active-follower /
+    # Endpoint status for the grouping snapshot: active-follower /
     # active-leader mode, or the fail-closed block reason if the bond was refused
     # and this reconcile fell back to solo active.
     status_block_reason = endpoint_block_reason

@@ -48,7 +48,7 @@ RECONCILE_KICK_HELPER = "/usr/local/sbin/jasper-grouping-reconcile-kick"
 
 
 def _paired_follower_channel(leader_channel: str) -> str | None:
-    """Current /rooms topology is a 2-speaker left/right stereo pair."""
+    """A pair is always a 2-speaker left/right stereo pair."""
     return {"left": "right", "right": "left"}.get(leader_channel)
 
 
@@ -195,11 +195,11 @@ class GroupingSupervisor:
     async def _reassert_peer_tick(self, cfg: GroupingConfig) -> None:
         """Leader-only autonomous re-grouping for the persisted pair sibling.
 
-        The /rooms wizard records a 2-speaker roster on the leader. Use that
+        The /sound/pair/ wizard records a 2-speaker roster on the leader. Use that
         roster, not broad discovery, so a foreign same-bond claimer cannot be
         reconfigured by a repair loop. A matching follower is left untouched
         (avoids a 30 s idempotent /grouping/set that would kick its reconciler);
-        a missing/drifted follower gets the same body the /rooms bond flow would
+        a missing/drifted follower gets the same body the bond flow would
         send, authenticated by X-JTS-Household when this leader has one.
         """
         desired = self.peer_reassert_body(cfg)
@@ -371,7 +371,7 @@ class GroupingSupervisor:
             "channel": follower_channel,
             "bond_id": cfg.bond_id,
             "leader_addr": peers.leader_handle(),
-            # Match the /rooms bond fan-out: followers must not retain a stale
+            # Match the bond fan-out: followers must not retain a stale
             # roster from a previous leadership role.
             "peer_addr": "",
             "peer_name": "",

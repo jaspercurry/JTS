@@ -891,7 +891,7 @@ def set_radio(on: bool) -> tuple[bool, str]:
 
 
 def gather_state() -> dict[str, Any]:
-    """One-shot snapshot for /state. Combines current + radio + adapter
+    """One-shot snapshot for the /wifi/ page. Combines current + radio + adapter
     + saved + lockout-risk classification.
 
     Lockout risk:

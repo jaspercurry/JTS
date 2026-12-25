@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Fresh-read grouping state reader for display consumers, chiefly ``/state``.
+"""Fresh-read grouping state reader for ``GET /grouping`` and ``/rooms.json``.
 
 It re-reads ``grouping.env`` on every call and never reads ``os.environ``,
 which a long-lived daemon freezes at boot. The ``runtime`` block exists only
@@ -25,12 +25,11 @@ if TYPE_CHECKING:
     from jasper.platform.status_types import OutputdStatus
 
 # `.reconcile_plan` is imported inside the two bonded-only branches below,
-# never here: every box imports this module to build /state, but only a
-# bonded one needs the reconciler's plan / producer predicate.
+# never here: every box imports this module, but only a bonded one needs the
+# reconciler's plan / producer predicate.
 
 # How long to wait on the `systemctl is-active` probe before giving up
-# and reporting "unknown". Bounded so a wedged systemd can't stall the
-# /state aggregator.
+# and reporting "unknown". Bounded so a wedged systemd can't stall a page.
 _PROBE_TIMEOUT_SEC = 5
 
 
@@ -272,7 +271,7 @@ def read_grouping_state(
     ring_state_reader: Callable[[], RingFlowState] | None = None,
 ) -> dict[str, Any]:
     """Read the grouping config fresh from the SSOT file and return a
-    JSON-able snapshot dict for ``/state`` and the dashboard.
+    JSON-able snapshot dict for the pages.
 
     Re-reads ``path`` on every call (the fresh-read contract — never
     ``os.environ``). Total: never raises. A missing / unreadable /
@@ -295,11 +294,10 @@ def read_grouping_state(
     For a VALID LEADER, ``leader_tap_path`` is injected into the pure
     derive. Production reads it from
     :func:`jasper.multiroom.leader_config.active_leader_pipe_path` —
-    the ACTIVE CamillaDSP config scanned for the pipe sink (Increment 5;
-    daemon-adjacent truth: camilla's own statefile names the config) —
-    never an env-intent mirror (the removed ``SNAPFIFO_PRODUCER_WIRED``
-    lesson). A leader whose active config does not write the pipe
-    honestly shows ``degraded`` instead of a healthy-looking-but-silent
+    the ACTIVE CamillaDSP config scanned for the pipe sink
+    (daemon-adjacent truth: camilla's own statefile names the config),
+    never an env-intent mirror. A leader whose active config does not
+    write the pipe shows ``degraded`` instead of a healthy-looking-but-silent
     bond.
 
     Also when ENABLED, a ``ring`` block reports the grouping-ingress
@@ -345,9 +343,6 @@ def read_grouping_state(
 
             reader = unit_state_reader or read_unit_active_states
             states = reader([it.unit for it in plan(cfg).intents])
-            # Leader producer feed (Increment 5): the ACTIVE CamillaDSP
-            # config scanned for the pipe sink — daemon-adjacent truth,
-            # never an env-intent mirror. Only consulted for a leader.
             if cfg.role == "leader":
                 if tap_path_reader is None:
                     from .leader_config import active_leader_pipe_path
@@ -358,11 +353,10 @@ def read_grouping_state(
                 # (never silently skipped — an unverifiable bond is a
                 # degraded bond).
                 if stream_clients_reader is None:
-                    # The CACHED probe: /state is polled (dashboard ~7 s,
-                    # any LAN client) and a hung snapserver costs the RPC
-                    # timeout per probe — the TTL cache bounds that to one
-                    # real probe per window. The doctor deliberately uses
-                    # the FRESH variant (operator-run, this-instant truth).
+                    # The CACHED probe: open pages poll (~7 s) and a hung
+                    # snapserver costs the RPC timeout per probe — the TTL
+                    # cache bounds that to one real probe per window. The
+                    # doctor deliberately uses the FRESH variant.
                     from .snapcast_rpc import read_stream_clients_cached
                     stream_clients_reader = read_stream_clients_cached
                 stream_clients = stream_clients_reader()
@@ -375,16 +369,10 @@ def read_grouping_state(
             want_stream=SNAP_STREAM_ID,
         )
 
-        # Active-endpoint surface (distributed-active Slice 3 follower / Slice 5
-        # active leader): an ``endpoint`` block when this box runs its local
-        # Layer-A crossover on the bonded stream — as a FOLLOWER, or as the active
-        # LEADER (camilla#2, while camilla#1 bakes the wire) — OR when an
-        # active-endpoint bond was REFUSED and the box fell back to solo active
-        # (the fail-closed reason — the household-facing "why didn't it join the
-        # group" signal; the audible cue through Layer A is the open Q2 spike
-        # item). Gated on cfg.enabled so a solo speaker's snapshot stays
-        # byte-for-byte unchanged (no status-file read, no extra key). Read fresh,
-        # never os.environ.
+        # Only when this box runs its local Layer-A crossover on the bonded
+        # stream (as a follower, or as the active leader while camilla#1 bakes
+        # the wire), or when an active-endpoint bond was REFUSED and the box
+        # fell back to solo. Read fresh, never os.environ.
         endpoint = (endpoint_status_reader or read_effective_role_status)()
         endpoint_follower = endpoint.get("active_follower")
         endpoint_leader = endpoint.get("active_leader")
@@ -406,7 +394,7 @@ def read_grouping_state(
             }
 
         # Snapcast provisioning progress (the grouping opt-in install): surfaced
-        # so the /rooms wizard can show "Installing Snapcast…" while the
+        # so the /sound/pair/ wizard can show "Installing Snapcast…" while the
         # reconciler apt-installs the binaries on first enable. Read fresh from
         # the reconciler-written status file (never os.environ). Gated on
         # cfg.enabled so a solo snapshot stays byte-identical, and only present
@@ -434,18 +422,16 @@ def read_grouping_state(
 # ----------------------------------------------------------------------
 # GET /grouping wire contract — ONE home for the envelope shape.
 #
-# jasper-control's GET /grouping handler (the PRODUCER) and the /rooms
-# /unbond fan-out (the CONSUMER, jasper.multiroom.peers.get_member_grouping)
-# are in different daemons and exchange JSON over HTTP. Both sides go through
-# the builder and paired parsers below, which share the response-key constants — so the
-# envelope shape is defined in exactly one place and the two daemons cannot
-# drift by construction. A round-trip test locks parse(build(x)) == x.
+# jasper-control's GET /grouping handler (the PRODUCER) and the /unbond
+# fan-out (the CONSUMER, jasper.multiroom.peers.get_member_grouping) are in
+# different daemons and exchange JSON over HTTP. Both sides go through the
+# builder and paired parsers below, so the two daemons cannot drift.
 # ----------------------------------------------------------------------
 
 # The two keys in the GET /grouping body. The declared/runtime grouping
 # snapshot stays nested (rather than bare) so a fail-soft read returns
 # {"grouping": null} unambiguously. ``readiness`` is the small pre-mutation
-# verdict consumed by the /rooms bond preflight; keeping it on this existing
+# verdict consumed by the bond preflight; keeping it on this existing
 # grouping-domain read avoids making a tiny safety decision fetch the
 # catch-all /state aggregate.
 GROUPING_RESPONSE_KEY = "grouping"
@@ -474,7 +460,7 @@ def parse_grouping_response(body: object) -> dict | None:
     """Extract the inner grouping snapshot from a GET /grouping body, or None
     when it's absent / null / not a dict (treat as "unknown", so it can never
     spuriously match a bond_id). The CONSUMER side of the contract — used by
-    the /rooms /unbond discovery. Inverse of :func:`grouping_response`; total,
+    the /unbond discovery. Inverse of :func:`grouping_response`; total,
     never raises."""
     if not isinstance(body, dict):
         return None

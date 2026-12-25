@@ -35,7 +35,7 @@ TTS_MIX_STAGE_ENV = _tts_routing.TTS_MIX_STAGE_ENV
 TTS_MIX_STAGE_POST_DSP = _tts_routing.TTS_MIX_STAGE_POST_DSP
 
 #: Why a bonded member is not on the dac-content return ring. Stable tokens:
-#: they reach ``/state`` and the doctor through the follower STATUS file.
+#: they reach the doctor through the follower STATUS file.
 LANE_REFUSED_ACTIVE_ENDPOINT = "active_endpoint"
 LANE_REFUSED_FLAT_OUTPUT_DENIED = "flat_output_not_allowed"
 
@@ -144,7 +144,7 @@ def voice_grouping_env(
 
     The route matrix owns the policy. Passive members point voice's TTS
     playout socket at outputd so each member's OWN replies mix at its OWN final
-    output; inv-3 keeps the leader's TTS out of the SHARED stream. Active
+    output and the leader's TTS stays out of the SHARED stream. Active
     endpoints fail closed to fan-in or park, with outputd TTS unarmed. Solo also
     returns an EMPTY dict — the key is omitted, never present-but-empty (a
     set-empty value would be read as a real, invalid socket path).

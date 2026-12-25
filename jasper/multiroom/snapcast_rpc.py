@@ -29,7 +29,7 @@ SNAPSERVER_RPC_URL = "http://127.0.0.1:1780/jsonrpc"
 
 # Loopback-only RPC: a healthy snapserver answers in ~1 ms; the timeout
 # exists for the pathological hung-accept case, and it bounds how long a
-# /state caller can stall (see read_stream_clients_cached). 1 s is
+# page poll can stall (see read_stream_clients_cached). 1 s is
 # generous for localhost.
 _RPC_TIMEOUT_SEC = 1.0
 
@@ -107,8 +107,8 @@ def read_stream_clients(
 class _ProbeCache:
     """Thread-safe TTL cache for the stream-clients probe.
 
-    Why: ``/state`` is polled by the dashboard (~7 s) and any LAN
-    client; on a bonded leader each call probes snapserver. A healthy
+    Why: ``/rooms.json`` (~7 s) and ``/grouping`` (~10 s) are polled by open
+    pages; on a bonded leader each call probes snapserver. A healthy
     probe is ~1 ms — but a HUNG-accepting snapserver costs the full RPC
     timeout per call, turning a snapserver failure into a sluggish
     dashboard. The cache bounds that: at most one real probe per TTL,
@@ -139,7 +139,7 @@ class _ProbeCache:
                 return self._copy_locked()
         # Stale (or cold): probe OUTSIDE the lock so a HUNG-accepting
         # snapserver (up to _RPC_TIMEOUT_SEC per call) cannot serialize
-        # concurrent /state + /rooms.json callers behind one in-flight
+        # concurrent callers behind one in-flight
         # RPC — the reader must not hold the lock across the network call.
         # A rare double-probe on a cold window is harmless (mirrors
         # airplay_latency.cached_notified_frames). Failures are cached too
@@ -171,7 +171,7 @@ def read_stream_clients_cached(
     transport: Transport = rpc_call,
     now: Callable[[], float] = time.monotonic,
 ) -> list[dict[str, Any]] | None:
-    """The /state-facing probe: same contract as
+    """The page-facing probe: same contract as
     :func:`read_stream_clients`, served through the module TTL cache so
     a hung snapserver costs at most one RPC timeout per TTL window
     instead of one per dashboard poll."""

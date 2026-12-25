@@ -220,7 +220,7 @@ async def precheck_active_leader(
     # `loopback` — byte-identical to today. CAPTURE HALF ONLY, through the shared
     # `capture_half` owner: this sink is a `File` at SNAPFIFO, and the emitter
     # declares no playback parameter at all, so an unfiltered splat is a
-    # TypeError rather than a silent redirect (T-8b).
+    # TypeError rather than a silent redirect.
     bake_capture_kwargs = capture_half(capture_kwargs_for_coupling())
     emit_active_speaker_program_bake_config(
         profile,

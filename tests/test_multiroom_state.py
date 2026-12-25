@@ -702,7 +702,7 @@ def test_stream_truth_disconnected_wrong_binding_does_not_degrade(tmp_path):
     assert socket.gethostname  # keep import used
 
 
-# ---------- active-follower endpoint surface (distributed-active Slice 3) ----------
+# ---------- active-follower endpoint surface ----------
 
 
 def test_endpoint_block_present_for_active_crossover_follower(tmp_path):
@@ -751,8 +751,7 @@ def test_no_provision_block_for_solo(tmp_path, monkeypatch):
 
 def test_endpoint_block_present_for_active_crossover_leader(tmp_path):
     """An active LEADER running camilla#2 (its local Layer-A crossover, while
-    camilla#1 bakes the wire) surfaces an ``endpoint`` block tagged role=leader
-    (distributed-active Slice 5)."""
+    camilla#1 bakes the wire) surfaces an ``endpoint`` block tagged role=leader."""
     path = _write_env(tmp_path, _leader_env())
     state = read_grouping_state(
         path,

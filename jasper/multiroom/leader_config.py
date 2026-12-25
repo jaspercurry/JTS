@@ -296,15 +296,14 @@ def active_leader_pipe_path() -> str:
     runtime health (the grouping control-plane route + jasper-doctor):
     daemon-adjacent truth — CamillaDSP's own statefile names the loaded
     config, and that config's own devices block says whether it writes the
-    pipe — never a mirror of env intent (the retired
-    ``SNAPFIFO_PRODUCER_WIRED`` lesson). Total: any read failure resolves to
+    pipe — never a mirror of env intent. Total: any read failure resolves to
     ``""`` (degraded — fail visible)."""
     # The statefile's one reader, in active_speaker.environment. Lazy
     # like every other import in this module, and free for every daemon that
     # reaches this function: jasper-control's own audio-health sampler
     # (audio_health.py) already imports that module; jasper-web builds every
     # role-eligible wizard at startup, and `/sound` pulls it under the same
-    # role set that gates `/rooms`; the doctor's correction and grouping
+    # role set that gates `/sound/pair/`; the doctor's correction and grouping
     # modules import it outright.
     from jasper.active_speaker.environment import read_camilla_statefile_config_path
 

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Active-LEADER CamillaDSP apply/restore arm (distributed-active Stage B / Slice
-5)."""
+"""Active-LEADER CamillaDSP apply/restore arm."""
 from __future__ import annotations
 
 from jasper.platform import atomic_io
