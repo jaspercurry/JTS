@@ -2,12 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Grade a seat-cube median and disclose drift against its incumbent.
-
-Nothing here decides anything. ``regressed`` is a DISCLOSURE: a measured
-regression can restore the incumbent through ``jts-tune apply --undo``,
-never through a grade.
-"""
+"""Grade a seat-cube median and disclose drift against its incumbent. ``regressed``
+is a DISCLOSURE: ``jts-tune apply --undo`` restores the incumbent, a grade never
+does."""
 
 from __future__ import annotations
 
@@ -55,9 +52,9 @@ class RoomGradeBand:
     max_db: float | None
     spread_db: float | None
     compared_hz: tuple[float, float] | None = None
-    #: The incumbent's own bin count in this band on ITS grid -- ``None`` with
-    #: no incumbent, ``0`` when its grid carries no bin here, which is why the
-    #: three numbers below and ``regressed`` read null rather than zero.
+    #: The incumbent's own bin count in this band on ITS grid: ``None`` with no
+    #: incumbent, ``0`` when its grid carries no bin here (the three numbers below and
+    #: ``regressed`` then read null, not zero).
     incumbent_n_bins: int | None = None
     incumbent_rms_db: float | None = None
     incumbent_max_db: float | None = None
@@ -68,7 +65,6 @@ class RoomGradeBand:
 
 @dataclass(frozen=True)
 class RoomGrade:
-    """The graded bands of one median, and what the incumbent was."""
 
     ceiling_hz: float
     ceiling_source: str
@@ -211,9 +207,9 @@ def grade_room_median(
 ) -> RoomGrade:
     """Grade ``median``, and disclose how each band moved against ``incumbent``.
 
-    With an incumbent, both curves are interpolated onto their common support.
-    The incumbent sets the level reference there; one disclosed scalar aligns
-    the candidate to it, so a whole-graph attenuation is not tonal regression.
+    Both curves are interpolated onto their common support. The incumbent sets the
+    level reference there; one disclosed scalar aligns the candidate to it, so a
+    whole-graph attenuation is not tonal regression.
     """
     bands = []
     comparison = None

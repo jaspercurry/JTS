@@ -53,28 +53,21 @@ class StimulusOutcome:
 
     @property
     def complete(self) -> bool:
-        """Whether this take banked its record, with no incident."""
         return bool(self.record_id) and not self.incident
 
 
-#: Reason code for the one refusal the session owns: the fader could not be
-#: proven for this stimulus, so the capture is not banked though it played
-#: (ADR-0231 §4).
+#: The one refusal the session owns: the fader could not be proven for this
+#: stimulus, so the capture is not banked though it played (ADR-0231 §4).
 UNPROVEN_LEVEL = "unproven_level"
 
 
 @dataclass
 class TuningSession:
-    """One level window's ``measure`` verb.
-
-    ``seams`` is **engine-internal**: reaching through it is a front end doing
-    engine work.
-    """
+    """One level window's ``measure`` verb."""
 
     session_id: str
     seams: EngineSeams
-    #: The fader level the open window holds, the one every stimulus plays at
-    #: (ruling S8: same drive voltage across every per-driver measurement). A
+    #: The fader level the open window holds, the one every stimulus plays at. A
     #: take's own level moves the stimulus, never this.
     measurement_level_db: float
     allocate_take_id: Callable[[], str]
@@ -82,10 +75,10 @@ class TuningSession:
     async def measure(self, spec: MeasureSpec) -> StimulusOutcome:
         """Prove this take's graph and level, then play and bank its one stimulus.
 
-        The graph is proven or installed again each time, since another DSP
-        writer may have replaced it between stimuli. An unproven fader
-        (ADR-0231 §4) refuses to bank and says :data:`UNPROVEN_LEVEL`; a record
-        is banked only for a stimulus that played.
+        The graph is proven or installed again each time, since another DSP writer
+        may have replaced it between stimuli. An unproven fader refuses to bank and
+        says :data:`UNPROVEN_LEVEL`; a record is banked only for a stimulus that
+        played.
         """
         self.seams.graph.select_scope(
             spec.graph_scope, spec.candidate_id, branch_channels_for(spec), spec.cleared_layers, spec.side,
@@ -127,14 +120,9 @@ class TuningSession:
     async def _bank(
         self, spec: MeasureSpec, outcome: PlaybackOutcome, proven_level_db: float, graph_fingerprint: str,
     ) -> str:
-        """One stimulus, as the facts five blocks are built around.
-
-        ``baseline_record_id`` rides as ``""``: pairing a capture with its
-        comparand is the tuning tools' read over the bank (ADR-0198).
-        ``wav_path`` is taken from the transaction that played, the only party
-        that knows it: the bundle-relative capture path is not derivable from the
-        take id. ``""`` when no bytes were placed.
-        """
+        """Bank one stimulus's facts. ``baseline_record_id`` rides as ``""``:
+        pairing a capture with its comparand is the tuning tools' read over the
+        bank (ADR-0198). ``wav_path`` is ``""`` when no bytes were placed."""
         return await self.seams.records.bank({
             "run_id": self.session_id,
             "take_id": self.allocate_take_id(),

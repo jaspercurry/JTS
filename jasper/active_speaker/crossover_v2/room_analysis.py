@@ -145,13 +145,9 @@ def _residual_summary(median: RoomMedian, residual: Mapping[str, np.ndarray]) ->
 
 
 def composed_grid(band_hz: tuple[float, float], freqs_hz: Sequence[float] | np.ndarray) -> np.ndarray:
-    """The axis a composed cascade is read on.
-
-    The DENSER of the supplied grid inside the band and a log sweep over it: a
-    coarse axis steps over a narrow filter's peak (up to 0.43 dB under-read at
-    the eight-bin floor), making a composed bound a property of the evidence
-    document rather than of the filters.
-    """
+    """The axis a composed cascade is read on: the DENSER of the supplied grid inside
+    the band and a log sweep over it. A coarse axis steps over a narrow filter's peak
+    (up to 0.43 dB under-read at the eight-bin floor)."""
     lo, hi = band_hz
     sweep = np.geomspace(lo, hi, _COMPOSED_GRID_POINTS)
     supplied = np.asarray(freqs_hz, dtype=np.float64)

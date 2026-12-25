@@ -143,11 +143,10 @@ async def level_window(
     finally:
         # ``plan.open`` is INSIDE this guard: it persists its durable ``active``
         # intent before the first volume mutation, so a cancellation in that gap
-        # would leave a record no later process drains, and every operator door
-        # would read a live measurement for the whole wall-clock ceiling. A
-        # ``finally`` on a flag, not an ``except``, because ``CancelledError``
-        # is not an ``Exception``. SHIELDED: a cancel inside the give-back would
-        # strand the fader at measurement level.
+        # would leave every operator door reading a live measurement for the whole
+        # wall-clock ceiling. A ``finally``, because ``CancelledError`` is not an
+        # ``Exception``. SHIELDED: a cancel inside the give-back would strand the
+        # fader at measurement level.
         try:
             result = await resilient_restore(_give_back(
                 claim, plan, hold.volume_door,
@@ -169,9 +168,9 @@ async def _give_back(
 ) -> SessionVolumeRestoreResult | None:
     """Release the Main claim and close the volume plan inside the graph hold.
 
-    Every step runs even when an earlier one raises, and the first failure is
-    kept. With a body error, that failure becomes its context unless it already
-    has one, so the original cause stays the one raised.
+    Every step runs even when an earlier one raises, and the first failure is kept
+    (ADR-0179). With a body error, that failure becomes its context unless it
+    already has one, so the original cause stays the one raised.
     """
     first: BaseException | None = None
     result: SessionVolumeRestoreResult | None = None
@@ -180,7 +179,6 @@ async def _give_back(
         nonlocal result
         result = await plan.close(volume_door, reason=reason)
 
-    # Restore every slot even after a failure; keep the original failure (ADR-0179).
     for step in (claim.release, close_plan):
         try:
             await step()
@@ -196,11 +194,9 @@ async def _give_back(
 
 
 def _measurement_claim() -> tuple[Any, Any]:
-    """The process's owner and this session's ONE claim at ``SESSION_MEASUREMENT``.
-
-    Minted once and given to the plan's door, which takes it, and to the session,
-    which only proves it.
-    """
+    """The process's owner and this session's ONE claim at ``SESSION_MEASUREMENT``,
+    given to the plan's door, which takes it, and to the session, which only
+    proves it."""
 
     owner = volume_owner()
     if owner is None:
@@ -215,11 +211,8 @@ def _measurement_claim() -> tuple[Any, Any]:
 def _volume_door(
     owner: Any, camilla_factory: Callable[[], Any], *, claim: Any,
 ) -> Any:
-    """The plan's door onto the same owner the claim is taken through.
-
-    The read is the PHYSICAL fader, which is what makes the snapshot every drain
-    restores toward a state rather than an intent.
-    """
+    """The plan's door onto the owner the claim is taken through. It reads the
+    PHYSICAL fader, so the snapshot a restore aims at is a state, not an intent."""
     return OwnerVolumeDoor(owner, read_fader=camilla_fader_reader(camilla_factory), claim=claim)
 
 
