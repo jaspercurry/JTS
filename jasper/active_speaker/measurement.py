@@ -6,22 +6,15 @@
 
 from __future__ import annotations
 
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping
 
 from jasper.output.topology import (
     OutputTopology,
     canonical_fingerprint,
+    crossover_speaker_groups,
     main_speaker_groups,
     topology_is_subless_passive_mains,
 )
-
-
-def _crossover_groups(topology: OutputTopology) -> list[Any]:
-    """Return active two-way and three-way speaker groups."""
-    return [
-        group for group in topology.speaker_groups
-        if group.mode in {"active_2_way", "active_3_way"}
-    ]
 
 
 def measured_speaker_groups(topology: OutputTopology) -> list[Any]:
@@ -32,14 +25,10 @@ def measured_speaker_groups(topology: OutputTopology) -> list[Any]:
     the same target, safety limits and ceilings. Passive mains WITH a sub are
     bass management, not this session.
     """
-    groups = _crossover_groups(topology)
+    groups = crossover_speaker_groups(topology)
     if topology_is_subless_passive_mains(topology):
         groups = groups + main_speaker_groups(topology)
     return groups
-
-
-def _hardware_payload(topology: OutputTopology) -> Mapping[str, Any]:
-    return topology.hardware.to_dict()
 
 
 def _target_fingerprint(
@@ -50,7 +39,7 @@ def _target_fingerprint(
 
     return canonical_fingerprint({
         "topology_id": topology.topology_id,
-        "hardware": _hardware_payload(topology),
+        "hardware": topology.hardware.to_dict(),
         "speaker_group_id": target.get("speaker_group_id"),
         "speaker_group_kind": target.get("speaker_group_kind"),
         "speaker_group_mode": target.get("speaker_group_mode"),
@@ -95,26 +84,16 @@ def physical_driver_target(
     return target
 
 
-def _driver_targets_for(
-    topology: OutputTopology, groups: Sequence[Any],
-) -> list[dict[str, Any]]:
-    """Every channel of ``groups`` as a fingerprinted driver target.
-
-    Shared so the two eligibility filters above are the only difference.
-    """
-    return [
-        physical_driver_target(topology, group, channel)
-        for group in groups
-        for channel in group.channels
-    ]
-
-
 def active_driver_targets(topology: OutputTopology, side: str = "") -> list[dict[str, Any]]:
     """Return the driver targets that need measurement evidence, of ``side`` only when it names one.
 
     Eligibility is :func:`measured_speaker_groups`, WIDER than "has a crossover".
     """
-    targets = _driver_targets_for(topology, measured_speaker_groups(topology))
+    targets = [
+        physical_driver_target(topology, group, channel)
+        for group in measured_speaker_groups(topology)
+        for channel in group.channels
+    ]
     return [target for target in targets if target["speaker_group_kind"] == side] if side else targets
 
 
@@ -124,45 +103,3 @@ def side_outputs(topology: OutputTopology, side: str = "") -> frozenset[int] | N
     A side the topology lacks holds no output (ADR-0484).
     """
     return frozenset(target["output_index"] for target in active_driver_targets(topology, side)) if side else None
-
-
-def _summed_fingerprint(
-    topology: OutputTopology,
-    group: Any,
-    driver_targets: list[dict[str, Any]],
-) -> str:
-    return canonical_fingerprint({
-        "topology_id": topology.topology_id,
-        "hardware": _hardware_payload(topology),
-        "speaker_group_id": group.id,
-        "speaker_group_kind": group.kind,
-        "speaker_group_mode": group.mode,
-        "driver_target_fingerprints": [
-            target["target_fingerprint"]
-            for target in driver_targets
-            if target["speaker_group_id"] == group.id
-        ],
-    })
-
-
-def active_summed_targets(topology: OutputTopology) -> list[dict[str, Any]]:
-    """Return crossover group targets with roles and fingerprints."""
-
-    crossover_groups = _crossover_groups(topology)
-    # NOT ``active_driver_targets``: that set is WIDER, and the fingerprint
-    # below only ever consumed the crossover groups' own targets.
-    driver_targets = _driver_targets_for(topology, crossover_groups)
-    return [
-        {
-            "speaker_group_id": group.id,
-            "speaker_group_label": group.label,
-            "mode": group.mode,
-            "roles": [channel.role for channel in group.channels],
-            "group_fingerprint": _summed_fingerprint(
-                topology,
-                group,
-                driver_targets,
-            ),
-        }
-        for group in crossover_groups
-    ]

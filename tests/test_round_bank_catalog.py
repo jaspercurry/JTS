@@ -16,12 +16,12 @@ from jasper.active_speaker.bundles import mark_state
 from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
 from jasper.active_speaker.crossover_v2.round_inputs import resolve_set, round_inputs
 from jasper.active_speaker.round_bank import (
-    REASON_ROUND_AMBIGUOUS, REASON_ROUND_NOT_FOUND, RoundBankError, bank_round, list_rounds, resolve_round,
+    REASON_ROUND_AMBIGUOUS, REASON_ROUND_NOT_FOUND, RoundBankError, list_rounds, resolve_round,
 )
 from jasper.cli import tune
 from jasper.platform.id_prefix import ID_AMBIGUOUS
 from jasper.platform.json_fields import parse_utc_iso
-from tests.crossover_v2_banked_round import bank_measure_round, bank_seat_round, bank_verify_round
+from tests.crossover_v2_banked_round import bank_measure_round, bank_round_beside, bank_seat_round, bank_verify_round
 from tests.test_active_speaker_commissioning_coordinator import _applied_anchor
 
 #: Banked out of id order, so newest-first cannot pass by sorting ids.
@@ -40,7 +40,7 @@ def campaign(tmp_path, monkeypatch):
         source = bank_live(tmp_path / "live")
         session_dir = round_inputs(source).session_dir
         mark_state(session_dir, "applied")
-        banked = bank_round(session_dir, campaign_root=tmp_path / "campaigns",
+        banked = bank_round_beside(session_dir, campaign_root=tmp_path / "campaigns",
                             applied_profile_path=applied if bank_live is bank_measure_round else None)
         (banked.path / "provenance.json").write_text(json.dumps(
             {**banked.provenance, "banked_at_utc": _BANKED_AT[banked.path.name]}))

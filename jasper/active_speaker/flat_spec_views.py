@@ -8,7 +8,7 @@ Nothing here grades anything: no pass/fail, no tolerance (ADR-0505).
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 import numpy as np
@@ -55,18 +55,7 @@ class DirectivityBand:
     not_evaluated_reason: str
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "f_lo_hz": self.f_lo_hz,
-            "f_hi_hz": self.f_hi_hz,
-            "graded_lo_hz": self.graded_lo_hz,
-            "n_bins": self.n_bins,
-            "level_offset_db": self.level_offset_db,
-            "shape_max_db": self.shape_max_db,
-            "shape_max_hz": self.shape_max_hz,
-            "shape_rms_db": self.shape_rms_db,
-            "evaluable": self.evaluable,
-            "not_evaluated_reason": self.not_evaluated_reason,
-        }
+        return asdict(self)
 
 
 @dataclass(frozen=True)

@@ -24,6 +24,7 @@ MAIN_DRIVER_ROLES_BY_MODE = {
     "active_2_way": ("woofer", "tweeter"),
     "active_3_way": ("woofer", "mid", "tweeter"),
 }
+ACTIVE_MAIN_MODES = frozenset(MAIN_DRIVER_ROLES_BY_MODE) - {PASSIVE_MAIN_MODE}
 WAY_COUNT_BY_MAIN_MODE = {mode: len(roles) for mode, roles in MAIN_DRIVER_ROLES_BY_MODE.items()}
 ADJACENT_PAIRS_BY_MAIN_MODE = {
     mode: tuple(zip(roles, roles[1:])) for mode, roles in MAIN_DRIVER_ROLES_BY_MODE.items()

@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any, Callable, Mapping, cast
 
 from jasper.output.dac import by_id as dac_profile_by_id
@@ -135,13 +135,7 @@ class EmittedCamillaGeometry:
     playback_device: str | None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "config_path": self.config_path,
-            "chunksize": self.chunksize,
-            "target_level": self.target_level,
-            "capture_device": self.capture_device,
-            "playback_device": self.playback_device,
-        }
+        return asdict(self)
 
 
 def _emitted_camilla_geometry(

@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 import math
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any, BinaryIO, Mapping
@@ -136,19 +136,7 @@ class ChannelFacts:
     peak_matches_manifest: bool
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "channel": self.channel,
-            "role": self.role,
-            "cap_dbfs": self.cap_dbfs,
-            "session_volume_db": self.session_volume_db,
-            "declared_peak_dbfs": self.declared_peak_dbfs,
-            "true_peak_dbfs": self.true_peak_dbfs,
-            "effective_true_peak_dbfs": self.effective_true_peak_dbfs,
-            "out_of_segment_rms_dbfs": self.out_of_segment_rms_dbfs,
-            "peak_within_cap": self.peak_within_cap,
-            "quiet_out_of_segment": self.quiet_out_of_segment,
-            "peak_matches_manifest": self.peak_matches_manifest,
-        }
+        return asdict(self)
 
 
 @dataclass(frozen=True)

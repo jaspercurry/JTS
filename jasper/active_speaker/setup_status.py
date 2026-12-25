@@ -15,18 +15,18 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Mapping
 
-from jasper.platform.json_fields import as_mapping
-from jasper.output.topology import OutputTopologyError
-from jasper.output.topology_store import load_output_topology_strict
+from jasper.platform.json_fields import as_mapping, utc_now_iso
+from jasper.output.topology import OutputTopologyError, crossover_speaker_groups
+from jasper.output.topology_store import load_output_topology, load_output_topology_strict
 from jasper.grouping.config import is_active_member, load_config
 
 from .candidate_bank import load_applied_candidate
 from .crossover_contract import crossover_snapshot_state
-from . import web_measurement
 from .environment import read_camilla_statefile_config_path
 from .graph_evidence import active_layer_a_fingerprint, active_layer_a_projection
+from .measurement import active_driver_targets
 from .profile import ActiveSpeakerConfigError
-from .setup_readiness import active_group_count, readiness_snapshot
+from .setup_readiness import readiness_snapshot
 from .state_paths import baseline_profile_state_path
 
 
@@ -265,7 +265,7 @@ def read_active_speaker_setup_status(
         topology = load_output_topology_strict()
     except OutputTopologyError as exc:
         read_error = str(exc)
-    if topology is not None and active_group_count(topology):
+    if topology is not None and crossover_speaker_groups(topology):
         from .baseline_profile import load_applied_baseline_profile_state  # lazy: passive speakers skip baseline imports
 
         if active_config_path is None:
@@ -343,17 +343,17 @@ def conductor_status(*, setup: Mapping[str, Any] | None = None) -> dict[str, Any
     (``jasper.web.correction_crossover_backend.status_payload``, which extends
     this) and a CLI door cannot disagree about whether a box may be measured.
 
-    ``active`` is read off the SUMMED targets alone, which only
-    ``active_2_way`` / ``active_3_way`` groups have: a subless
-    ``full_range_passive`` speaker carries a driver target too, so counting
-    those would flip the flag wrongly.
+    ``active`` counts the crossover groups, never the driver targets: a subless
+    ``full_range_passive`` speaker carries a driver target too.
 
     ``setup`` is a setup report the caller already holds; ``None`` reads it.
     """
-    payload = web_measurement.status_payload()
-    targets = payload.get("targets")
-    payload["active"] = bool(
-        targets.get("summed") if isinstance(targets, Mapping) else None
-    )
-    payload["setup"] = read_active_speaker_setup_status() if setup is None else setup
-    return payload
+    topology = load_output_topology()
+    return {
+        "ok": True,
+        "generated_at": utc_now_iso(),
+        "topology": {"topology_id": topology.topology_id, "status": topology.status},
+        "targets": {"drivers": active_driver_targets(topology)},
+        "active": bool(crossover_speaker_groups(topology)),
+        "setup": read_active_speaker_setup_status() if setup is None else setup,
+    }

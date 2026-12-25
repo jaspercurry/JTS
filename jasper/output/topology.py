@@ -30,6 +30,7 @@ from jasper.platform.json_fields import (
 from jasper.output.classify import normalize_output_device_id
 from jasper.output.topology_evaluation import evaluate_output_topology
 from jasper.output.speaker_layout import (
+    ACTIVE_MAIN_MODES,
     MAIN_GROUP_KINDS,
     OUTPUT_VARIANT_SCHEMA_VERSION,
     PASSIVE_MAIN_MODE,
@@ -709,6 +710,12 @@ def main_speaker_groups(topology: OutputTopology) -> list[SpeakerGroup]:
         group for group in topology.speaker_groups
         if group.kind in MAIN_GROUP_KINDS
     ]
+
+
+def crossover_speaker_groups(topology: OutputTopology) -> list[SpeakerGroup]:
+    """Return the listening groups that play through an active crossover."""
+
+    return [group for group in main_speaker_groups(topology) if group.mode in ACTIVE_MAIN_MODES]
 
 
 def subwoofer_speaker_groups(topology: OutputTopology) -> list[SpeakerGroup]:

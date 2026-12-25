@@ -34,6 +34,7 @@ from jasper.active_speaker.playback_route import ACTIVE_PLAYBACK_DEVICE_ENV
 from jasper.output.topology import (
     OUTPUT_TOPOLOGY_KIND,
     OutputTopology,
+    crossover_speaker_groups,
 )
 from jasper.active_speaker.crossover_v2 import conductor_context as v2ctx
 from jasper.web import correction_crossover_v2 as v2host
@@ -198,14 +199,9 @@ def _patch_topology(monkeypatch, topology: OutputTopology) -> None:
 
 def _passive_status(topology: OutputTopology) -> dict[str, Any]:
     """A subless passive box's status, from the PRODUCTION derivation."""
-    from jasper.active_speaker import measurement
-
-    summed = measurement.active_summed_targets(topology)
     return {
-        "active": bool(summed),
-        "targets": {
-            "drivers": measurement.active_driver_targets(topology), "summed": summed,
-        },
+        "active": bool(crossover_speaker_groups(topology)),
+        "targets": {"drivers": active_driver_targets(topology)},
     }
 
 
@@ -275,7 +271,7 @@ def test_the_session_refuses_by_a_registered_code(
                   else replace(epique_preset(), way_count=4))
         monkeypatch.setattr(commission_wiring, "resolve_commission_preset", lambda topo, preview: preset)
     else:
-        status["targets"] = {"drivers": [], "summed": []}
+        status["targets"] = {"drivers": []}
 
     with pytest.raises(CrossoverV2Refused) as excinfo:
         v2ctx.resolve_conductor_context(status)

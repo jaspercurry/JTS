@@ -17,7 +17,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Iterable
 
-from jasper.output.topology import OutputTopology, SpeakerChannel, SpeakerGroup
+from jasper.output.topology import (
+    OutputTopology, SpeakerChannel, SpeakerGroup, crossover_speaker_groups, subwoofer_speaker_groups,
+)
 from jasper.output.speaker_layout import LOWEST_DRIVER_ROLE_BY_MAIN_MODE, CardioidCabinet, cardioid_cabinets
 
 from jasper.camilla.emit import FLAT_PROGRAM_WIDTH
@@ -153,15 +155,6 @@ def _assignment(group: SpeakerGroup, channel: SpeakerChannel) -> OutputAssignmen
     )
 
 
-def _subwoofer_groups(topology: OutputTopology) -> list[SpeakerGroup]:
-    routed = set(topology.routing.subwoofer_group_ids)
-    return [
-        group
-        for group in topology.speaker_groups
-        if group.kind == "subwoofer" or group.mode == "subwoofer" or group.id in routed
-    ]
-
-
 def _main_layout(groups: Iterable[SpeakerGroup]) -> str:
     kinds = {group.kind for group in groups if group.kind != "subwoofer"}
     if "mono" in kinds:
@@ -198,11 +191,8 @@ def classify_output_contract(topology: OutputTopology) -> OutputContract:
     assignments = _assignments(topology)
     roleful = tuple(item for item in assignments if item.roleful)
     protected = tuple(item for item in assignments if item.protected)
-    active_groups = tuple(
-        group for group in topology.speaker_groups
-        if group.mode in {"active_2_way", "active_3_way"} and group.kind != "subwoofer"
-    )
-    subwoofers = _subwoofer_groups(topology)
+    active_groups = crossover_speaker_groups(topology)
+    subwoofers = subwoofer_speaker_groups(topology)
     layout = _main_layout(topology.speaker_groups)
     active_modes = tuple(sorted({group.mode for group in active_groups}))
     issues = tuple(

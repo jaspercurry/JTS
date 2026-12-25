@@ -49,14 +49,13 @@ from jasper.active_speaker.round_bank import (
     REASON_NOT_A_BUNDLE,
     REASON_SESSION_UNFINISHED,
     RoundBankError,
-    bank_round,
 )
 
 from jasper.active_speaker.baseline_record import recomposition_snapshot_for
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.measurement_emit import MeasurementGraphProfile
 from tests.active_speaker_fixtures import base_is, mono_output_topology
-from tests.crossover_v2_banked_round import bank_measure_round, bank_seat_round, located_calls
+from tests.crossover_v2_banked_round import bank_measure_round, bank_round_beside, bank_seat_round, located_calls
 from tests.test_active_speaker_measured_crossover_candidate import _candidate, _room_correction
 from tests.test_crossover_v2_driver_prescription import _draft
 
@@ -68,19 +67,18 @@ def _live_session(tmp_path: Path, *, state: str = "applied") -> Path:
     return session_dir
 
 
-def _ssot(tmp_path: Path, *, present: bool, absent: str = "") -> dict[str, Path]:
+def _ssot(tmp_path: Path, *, absent: str = "") -> dict[str, Path]:
     paths = {
         "design_draft_path": tmp_path / "ssot" / "design_draft.json",
         "applied_profile_path": tmp_path / "ssot" / "applied_profile.json",
         "repeat_floor_path": tmp_path / "ssot" / "repeat_floor.json",
         "declared_geometry_path": tmp_path / "ssot" / "declared_geometry.json",
     }
-    if present:
-        for key, path in paths.items():
-            if key == absent:
-                continue
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({"kind": path.stem}))
+    for key, path in paths.items():
+        if key == absent:
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"kind": path.stem}))
     return paths
 
 
@@ -93,10 +91,10 @@ def _ssot(tmp_path: Path, *, present: bool, absent: str = "") -> dict[str, Path]
 def test_banked_tree_is_the_one_round_views_reads(tmp_path, present, absent, missing):
     session_dir = _live_session(tmp_path)
 
-    banked = bank_round(
+    banked = bank_round_beside(
         session_dir,
         campaign_root=tmp_path / "campaigns",
-        **_ssot(tmp_path, present=present, absent=absent),
+        **(_ssot(tmp_path, absent=absent) if present else {}),
     )
 
     assert banked.path == tmp_path / "campaigns" / "r1"
@@ -123,10 +121,9 @@ def test_a_take_banked_before_its_pose_kind_is_named_and_the_round_still_banks(t
     take = next(session_dir.rglob("positions/lateral_*.json"))
     take.write_text(json.dumps({key: value for key, value in json.loads(take.read_text()).items() if key != "pose_kind"}))
 
-    banked = bank_round(
+    banked = bank_round_beside(
         session_dir,
         campaign_root=tmp_path / "campaigns",
-        **_ssot(tmp_path, present=False),
     )
 
     packet = json.loads((banked.path / "packet.json").read_text())
@@ -135,27 +132,24 @@ def test_a_take_banked_before_its_pose_kind_is_named_and_the_round_still_banks(t
 
 def test_a_banked_round_is_never_overwritten(tmp_path):
     session_dir = _live_session(tmp_path)
-    kwargs = {
-        "campaign_root": tmp_path / "campaigns",
-        **_ssot(tmp_path, present=False),
-    }
-    first = bank_round(session_dir, **kwargs)
+    kwargs = {"campaign_root": tmp_path / "campaigns"}
+    first = bank_round_beside(session_dir, **kwargs)
 
-    assert bank_round(session_dir, **kwargs) == first
+    assert bank_round_beside(session_dir, **kwargs) == first
     assert (first.path / "provenance.json").is_file()
 
 
 @pytest.mark.parametrize("provenance", [None, '{"session_id": "', "[]"], ids=["missing", "truncated", "not-an-object"])
 def test_a_round_cut_while_banking_is_banked_again(tmp_path, provenance):
     session_dir = _live_session(tmp_path)
-    kwargs = {"campaign_root": tmp_path / "campaigns", **_ssot(tmp_path, present=False)}
-    cut = bank_round(session_dir, **kwargs).path
+    kwargs = {"campaign_root": tmp_path / "campaigns"}
+    cut = bank_round_beside(session_dir, **kwargs).path
     (cut / "provenance.json").unlink()
     if provenance is not None:
         (cut / "provenance.json").write_text(provenance)
     (cut / "half-written").touch()
 
-    banked = bank_round(session_dir, **kwargs)
+    banked = bank_round_beside(session_dir, **kwargs)
 
     assert banked.path == cut and not (cut / "half-written").exists()
     assert json.loads((cut / "provenance.json").read_text()) == banked.provenance
@@ -169,7 +163,7 @@ def test_a_round_banked_again_names_the_tune_its_run_played(tmp_path, monkeypatc
     """Another tune applied between the cut and the second bank is not the run's: only a document
     the cut lost is read from the speaker again. A second bank that fails loses none."""
     session_dir = _live_session(tmp_path)
-    paths = _ssot(tmp_path, present=True)
+    paths = _ssot(tmp_path)
     kwargs = {"campaign_root": tmp_path / "campaigns", **paths}
 
     def apply(when):
@@ -180,7 +174,7 @@ def test_a_round_banked_again_names_the_tune_its_run_played(tmp_path, monkeypatc
     apply("run")
     if cut_at == "no-tune-then":
         paths["applied_profile_path"].unlink()
-    cut = bank_round(session_dir, **kwargs).path
+    cut = bank_round_beside(session_dir, **kwargs).path
     (cut / "provenance.json").unlink()
     if cut_at == "truncated":
         (cut / "applied-profile.json").write_text('{"kind": "')
@@ -192,9 +186,9 @@ def test_a_round_banked_again_names_the_tune_its_run_played(tmp_path, monkeypatc
     if cut_at == "second-bank":
         with monkeypatch.context() as patch, pytest.raises(OSError):
             patch.setattr(shutil, "copytree", Mock(side_effect=OSError(errno.ENOSPC, "disk full")))
-            bank_round(session_dir, **kwargs)
+            bank_round_beside(session_dir, **kwargs)
 
-    bank_round(session_dir, **kwargs)
+    bank_round_beside(session_dir, **kwargs)
 
     assert json.loads((cut / "packet.json").read_text())["applied"].get("applied_at") == banked_again_as
 
@@ -202,13 +196,13 @@ def test_a_round_banked_again_names_the_tune_its_run_played(tmp_path, monkeypatc
 def test_a_round_whose_provenance_cannot_be_opened_is_not_removed(tmp_path):
     """An error of the disk is not a cut bank: the round stays."""
     session_dir = _live_session(tmp_path)
-    kwargs = {"campaign_root": tmp_path / "campaigns", **_ssot(tmp_path, present=False)}
-    banked = bank_round(session_dir, **kwargs).path
+    kwargs = {"campaign_root": tmp_path / "campaigns"}
+    banked = bank_round_beside(session_dir, **kwargs).path
     (banked / "provenance.json").unlink()
     (banked / "provenance.json").mkdir()
 
     with pytest.raises(OSError):
-        bank_round(session_dir, **kwargs)
+        bank_round_beside(session_dir, **kwargs)
 
     assert (banked / "packet.json").is_file()
 
@@ -218,7 +212,7 @@ def test_a_round_its_bookkeeping_refuses_leaves_no_half_built_round(tmp_path):
     write_manifest(session_dir, program="close/woofer")
 
     with pytest.raises(measurement_programs.UnknownPresetError):
-        bank_round(session_dir, campaign_root=tmp_path / "campaigns")
+        bank_round_beside(session_dir, campaign_root=tmp_path / "campaigns")
 
     assert not any((tmp_path / "campaigns").iterdir())
 
@@ -228,7 +222,7 @@ def test_a_directory_that_is_not_a_bundle_is_refused(tmp_path):
     not_a_bundle.mkdir()
 
     with pytest.raises(RoundBankError) as excinfo:
-        bank_round(not_a_bundle, campaign_root=tmp_path / "campaigns")
+        bank_round_beside(not_a_bundle, campaign_root=tmp_path / "campaigns")
 
     assert excinfo.value.reason == REASON_NOT_A_BUNDLE
     assert not (tmp_path / "campaigns").exists()
@@ -241,7 +235,7 @@ def test_an_unfinished_session_is_refused_rather_than_claiming_its_round_id(
     session_dir = _live_session(tmp_path, state=state)
 
     with pytest.raises(RoundBankError) as excinfo:
-        bank_round(
+        bank_round_beside(
             session_dir, campaign_root=tmp_path / "campaigns"
         )
 
@@ -256,7 +250,7 @@ def test_banking_hard_links_the_bundle_and_copies_where_a_link_is_refused(tmp_pa
         def denied(*args, **kwargs):
             raise OSError(fallback, "link unavailable")
         monkeypatch.setattr("jasper.active_speaker.round_bank.os.link", denied)
-    bank = bank_round(session, campaign_root=tmp_path / "bank", **_ssot(tmp_path, present=False))
+    bank = bank_round_beside(session, campaign_root=tmp_path / "bank")
     bundle = round_inputs(bank.path).session_dir
     for source in session.rglob("*"):
         if source.is_file():
@@ -271,7 +265,7 @@ def test_bookkeeping_unavailable_does_not_fail_the_bank(tmp_path, monkeypatch, v
     artifacts, _ = round_artifact_dir(session)
     (artifacts / RUN_MANIFEST_FILENAME).write_text(json.dumps({"preset": "room/seat", "run_id": session.name}))
     monkeypatch.setattr(round_view_artifacts, "bookkeeping_views", lambda program, **kwargs: ((view, False, False),))
-    banked = bank_round(session, campaign_root=tmp_path / "campaigns", view_runner=run_bookkeeping)
+    banked = bank_round_beside(session, campaign_root=tmp_path / "campaigns", view_runner=run_bookkeeping)
     assert banked.provenance["views"] == [{"view": view, "status": "unavailable", "reason": reason}]
 
 
@@ -289,7 +283,7 @@ def test_bank_keeps_an_aggregate_view_beside_timing_evidence(tmp_path, real_set)
         assert resolve_set(round_inputs(target), set_id).set_id == "speaker"
         return {"view": view, "status": "written"}
 
-    banked = bank_round(session, campaign_root=tmp_path / "bank", view_runner=run if real_set else None)
+    banked = bank_round_beside(session, campaign_root=tmp_path / "bank", view_runner=run if real_set else None)
     assert calls == ([None] if real_set else [])
     answer = {"status": "written"} if real_set else {"status": "unavailable", "reason": "view_runner_unavailable"}
     assert banked.provenance["views"] == [{"view": "frequency", **answer}]
@@ -307,7 +301,7 @@ def test_bank_keeps_an_aggregate_view_beside_timing_evidence(tmp_path, real_set)
 def test_bank_runs_the_programs_registered_views(tmp_path, capsys, purpose, expected):
     session = _live_session(tmp_path)
     write_manifest(session, program=purpose)
-    banked = bank_round(session, campaign_root=tmp_path / "campaigns", view_runner=run_bookkeeping)
+    banked = bank_round_beside(session, campaign_root=tmp_path / "campaigns", view_runner=run_bookkeeping)
     views = banked.provenance["views"]
     assert tuple(row["view"] for row in views) == expected
     for row in views:
@@ -357,7 +351,7 @@ def test_bank_fans_out_views_with_the_base(tmp_path, request, capsys, purpose, b
         return (run_bookkeeping(view, target, set_id=set_id, incumbent=incumbent) if purpose == "rear/seat"
                 else {"view": view, "status": "written"})
 
-    banked = bank_round(session, campaign_root=tmp_path / "bank", view_runner=run)
+    banked = bank_round_beside(session, campaign_root=tmp_path / "bank", view_runner=run)
     if purpose == "speaker":
         assert calls == [("frequency", None, None)]
     else:
@@ -399,7 +393,7 @@ def test_the_in_room_round_files_the_room_and_the_bass_view_from_one_seat_set(tm
                    groups=[{**manifest_set(records, set_id="base", cleared_layers=cleared), "base": True}])
     mark_state(session, "applied")
 
-    banked = bank_round(session, campaign_root=tmp_path / "bank", view_runner=run_bookkeeping)
+    banked = bank_round_beside(session, campaign_root=tmp_path / "bank", view_runner=run_bookkeeping)
 
     packet = json.loads((banked.path / "packet.json").read_text())
     (room,), (bass,) = packet["room"], packet["bass"]
@@ -461,7 +455,7 @@ def test_packet_keeps_program_analysis_views_and_series_stats(tmp_path, request,
                 return {**answer, "status": "unavailable", "reason": "analysis_fixture_unavailable"}
         return answer
 
-    banked = bank_round(inputs.session_dir, campaign_root=tmp_path / "bank", view_runner=views, **_ssot(tmp_path, present=False))
+    banked = bank_round_beside(inputs.session_dir, campaign_root=tmp_path / "bank", view_runner=views)
     packet = json.loads((banked.path / "packet.json").read_text())
     assert packet["preset"] == purpose and packet["fits"] == []
     assert packet["bass" if purpose == "room" else "room"] == []
@@ -509,7 +503,7 @@ def test_a_one_set_bass_round_is_re_run_where_the_bank_filed_its_view(tmp_path, 
     write_manifest(source, program="bass", probe=probe)
     inputs = round_inputs(source)
     mark_state(inputs.session_dir, "applied")
-    banked = bank_round(inputs.session_dir, campaign_root=tmp_path / "bank", view_runner=run_bookkeeping, **_ssot(tmp_path, present=False))
+    banked = bank_round_beside(inputs.session_dir, campaign_root=tmp_path / "bank", view_runner=run_bookkeeping)
     set_id = resolve_set(round_inputs(banked.path)).set_id
     filed, = (Path(row["out"]) for row in json.loads((banked.path / "packet.json").read_text())["artifacts"]["bass_views"])
     for flags in ([], ["--set", set_id]):
@@ -524,7 +518,7 @@ def test_a_round_answers_with_the_packet_its_bank_stored(tmp_path, monkeypatch, 
     holds no evidence refuses by that key (ADR-0383), and so does one another
     packet schema wrote (#2902)."""
     session = _live_session(tmp_path)
-    banked = bank_round(session, campaign_root=tmp_path / "campaigns")
+    banked = bank_round_beside(session, campaign_root=tmp_path / "campaigns")
     path = banked.path / "packet.json"
     packet = json.loads(path.read_text())
     monkeypatch.setattr(evidence_packet, "build_crossover_evidence_packet", Mock(side_effect=AssertionError))
@@ -559,7 +553,7 @@ def test_a_banked_round_says_whether_its_stored_contracts_are_current(tmp_path, 
     session = _live_session(tmp_path)
     draft = tmp_path / "design-draft.json"
     draft.write_text(json.dumps(_draft()))
-    banked = bank_round(session, campaign_root=tmp_path / "campaigns", design_draft_path=draft)
+    banked = bank_round_beside(session, campaign_root=tmp_path / "campaigns", design_draft_path=draft)
     path = banked.path / "packet.json"
     packet = json.loads(path.read_text())
     now = packet[EVIDENCE_KEY]["contracts"]
@@ -588,7 +582,7 @@ def test_a_prescriber_verb_takes_a_banked_round_by_its_id_as_by_its_directory(tm
     session = _live_session(tmp_path)
     draft = tmp_path / "design-draft.json"
     draft.write_text(json.dumps(_draft()))
-    banked = bank_round(session, campaign_root=tmp_path / "campaigns", design_draft_path=draft)
+    banked = bank_round_beside(session, campaign_root=tmp_path / "campaigns", design_draft_path=draft)
     root = tmp_path / "candidates"
     base = publish_authored_candidate(replace(_candidate(), analysis={"measurement_status": "unmeasured"}), root=root)
     document = tmp_path / "prescription.json"
@@ -619,7 +613,7 @@ def test_packet_skips_unreadable_written_room_artifact(tmp_path, contents):
             "view": view, "status": "unavailable", "reason": "view_runner_unavailable",
         }
 
-    banked = bank_round(session, campaign_root=tmp_path / "bank", view_runner=views, **_ssot(tmp_path, present=False))
+    banked = bank_round_beside(session, campaign_root=tmp_path / "bank", view_runner=views)
     packet = json.loads((banked.path / "packet.json").read_text())
     assert packet["room"] == []
     assert {**pointer, "set_id": manifest["sets"][0]["set_id"]} in packet["artifacts"]["room_views"]
@@ -636,7 +630,7 @@ def test_a_kept_take_whose_record_cannot_be_read_is_listed_with_the_gap(tmp_path
     record_id = manifest["sets"][0]["takes"][0]["record_id"]
     take_artifact_path(session, record_id).write_text("{")
 
-    banked = bank_round(session, campaign_root=tmp_path / "bank")
+    banked = bank_round_beside(session, campaign_root=tmp_path / "bank")
 
     listed = {row["take_id"]: row for row in json.loads((banked.path / "packet.json").read_text())["sets"][0]["takes"]}
     assert (listed["lost"]["selected"], listed["lost"]["record"]) == (
@@ -656,7 +650,7 @@ def test_the_bank_tags_every_series_and_draws_the_kept_takes(tmp_path, monkeypat
     monkeypatch.setattr("jasper.active_speaker.round_view_builders.render_frequency_view",
                         lambda view, path, *, selected, **kwargs: drawn.extend(selected))
 
-    banked = bank_round(session, campaign_root=tmp_path / "bank",
+    banked = bank_round_beside(session, campaign_root=tmp_path / "bank",
                         view_runner=run_bookkeeping)
 
     packet = json.loads((banked.path / "packet.json").read_text())
@@ -685,10 +679,10 @@ def test_each_view_set_banks_the_layers_it_played(tmp_path):
          "takes": [{"take_id": set_id, "curves": [], "selected": True, "pose": {"kind": "seat"}}]}
         for set_id, candidate, basis in (("timing", "base", {"graph_scope": "timing"}), ("base", "base", {}),
                                          ("seed", seed.fingerprint, {}))])
-    paths = _ssot(tmp_path, present=True)
+    paths = _ssot(tmp_path)
     paths["applied_profile_path"].write_text(json.dumps(record(applied)))
 
-    banked = bank_round(session, campaign_root=tmp_path / "bank", **paths)
+    banked = bank_round_beside(session, campaign_root=tmp_path / "bank", **paths)
 
     sets = json.loads((banked.path / "packet.json").read_text())["sets"]
     assert {row["set_id"]: row.get("layer_fingerprints") for row in sets} == {
@@ -712,7 +706,7 @@ def test_packet_stats_measure_flatness_about_the_series_mean(tmp_path, window, l
                    "linearization": {"woofer": [{"freq": 300, "gain": -2, "q": 1}]},
                    "room_correction": {"left": [{"freq": 80, "gain": -3, "q": 2}]},
                    "bass_extension": {"enabled": True}}}
-    paths = _ssot(tmp_path, present=True)
+    paths = _ssot(tmp_path)
     paths["applied_profile_path"].write_text(json.dumps(applied))
 
     def views(view, target, **kwargs):
@@ -726,7 +720,7 @@ def test_packet_stats_measure_flatness_about_the_series_mean(tmp_path, window, l
                 id="run", measurement_family="room", series=(series,)))))
         return {"view": view, "status": "unavailable"}
 
-    banked = bank_round(session, campaign_root=tmp_path / "bank", view_runner=views, **paths)
+    banked = bank_round_beside(session, campaign_root=tmp_path / "bank", view_runner=views, **paths)
     packet = json.loads((banked.path / "packet.json").read_text())
     stats = packet["series"][0]["stats"]
     assert stats["flatness_rms_db"] == {
@@ -757,8 +751,7 @@ def test_a_banked_take_shows_each_window_it_banked(request, tmp_path, purpose):
     mark_state(bundle, "applied")
     before = {p: p.read_bytes() for p in bundle.rglob("*") if p.is_file()}
 
-    banked = bank_round(bundle, campaign_root=tmp_path / "bank", view_runner=run_bookkeeping,
-                        **_ssot(tmp_path, present=False))
+    banked = bank_round_beside(bundle, campaign_root=tmp_path / "bank", view_runner=run_bookkeeping)
 
     series = json.loads((banked.path / "frequency_view.json").read_text())["runs"][0]["series"]
     packet = json.loads((banked.path / "packet.json").read_text())
@@ -795,8 +788,7 @@ def test_candidates_reads_every_pose_and_window_of_a_banked_trial(request, tmp_p
         groups.append(group)
     write_manifest(bundle, program="room", groups=groups)
     mark_state(bundle, "applied")
-    root = bank_round(bundle, campaign_root=tmp_path / "bank", view_runner=run_bookkeeping,
-                      **_ssot(tmp_path, present=False)).path
+    root = bank_round_beside(bundle, campaign_root=tmp_path / "bank", view_runner=run_bookkeeping).path
     view = json.loads((root / "frequency_view.json").read_text())
     for wav in root.rglob("*.wav"):
         wav.unlink()

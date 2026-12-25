@@ -12,7 +12,7 @@ non-park signals are ADR-0184 and ADR-0189.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any, Mapping
 
 from ..output.dac import by_id as _dac_by_id, output_identity_id
@@ -113,12 +113,7 @@ class TransportPark:
     detail: str
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "park_class": self.park_class,
-            "issue": self.issue,
-            "remedy": self.remedy,
-            "detail": self.detail,
-        }
+        return asdict(self)
 
 
 @dataclass(frozen=True)

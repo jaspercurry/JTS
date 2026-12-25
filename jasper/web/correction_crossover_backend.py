@@ -43,10 +43,6 @@ def status_payload() -> dict[str, Any]:
     held = _run_snapshot
     snapshot = held if held is not None and held["key"] == (run, identity) else None
     payload = conductor_status(setup=snapshot["setup"] if snapshot else None)
-    targets_raw = payload.get("targets")
-    targets: dict[str, Any] = targets_raw if isinstance(targets_raw, dict) else {}
-    driver_count = len(targets.get("drivers") or [])
-    summed_count = len(targets.get("summed") or [])
     if payload["active"]:
         from jasper.active_speaker.design_draft import load_design_draft
 
@@ -81,10 +77,5 @@ def status_payload() -> dict[str, Any]:
             "key": (run, identity), "at": payload.get("generated_at"), "setup": payload["setup"],
             "timing": payload["timing"],
         }
-    logger.debug(
-        "crossover status active=%s drivers=%d summed=%d",
-        payload["active"],
-        driver_count,
-        summed_count,
-    )
+    logger.debug("crossover status active=%s drivers=%d", payload["active"], len(payload["targets"]["drivers"]))
     return payload
