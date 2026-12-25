@@ -4,10 +4,8 @@
 
 """Single owner for the USB management network address plan.
 
-Each speaker receives one stable IPv4 /30 derived from its immutable Pi CPU
-serial.  The installer persists the plan, and this module renders the two
-consumer configurations from that artifact.  Runtime readers never derive a
-second copy of the address policy.
+Each speaker gets one stable IPv4 /30 derived from its immutable Pi CPU serial. The
+installer persists the plan; runtime readers never derive a second copy of it.
 """
 from __future__ import annotations
 
@@ -76,8 +74,6 @@ class IPv4Observation:
 
 
 def _write_boot_text(path: str | os.PathLike[str], text: str, mode: int) -> None:
-    """Publish boot-critical state through JTS's canonical durable writer."""
-
     atomic_write_text(path, text, mode=mode, durable=True)
 
 
@@ -316,10 +312,10 @@ def promote_plan(
 ) -> bool:
     """Apply ``plan`` unless replacing a currently-live USB address.
 
-    Returning ``False`` is a successful, explicit deferral: both installed
-    projections remain untouched so a same-install gadget recreation returns
-    on the address carrying the current SSH session.  At next boot usb0 is
-    absent and the boot gate promotes the plan before NetworkManager starts.
+    ``False`` is a successful deferral: both installed projections stay untouched, so a
+    same-install gadget recreation returns on the address that carries the current SSH
+    session. At next boot usb0 is absent and the boot gate promotes the plan before
+    NetworkManager starts.
     """
 
     plan.validate()

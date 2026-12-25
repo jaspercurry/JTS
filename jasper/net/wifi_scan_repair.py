@@ -36,13 +36,12 @@ logger = logging.getLogger(__name__)
 DEFAULT_IFACE = "wlan0"
 DEFAULT_STATE_PATH = Path("/var/lib/jasper/wifi_scan_repair.json")
 
-# A successful repair is cheap, but scans can happen on page load and by
-# repeated user taps. Keep the automatic repair bounded.
+# Scans happen on page load and on repeated user taps.
 DEFAULT_ATTEMPT_COOLDOWN_S = 60.0
 DEFAULT_FAILURE_COOLDOWN_S = 300.0
 
 
-# Netlink / generic-netlink constants. These are stable uapi values.
+# Stable uapi values.
 NETLINK_GENERIC = 16
 GENL_ID_CTRL = 0x10
 CTRL_CMD_GETFAMILY = 3
@@ -58,21 +57,15 @@ NL80211_CMD_CRIT_PROTOCOL_STOP = 0x63
 NL80211_ATTR_IFINDEX = 0x03
 NL80211_ATTR_WDEV = 0x99
 NETLINK_TIMEOUT_S = 5.0
-# Bound on recv() iterations while waiting for the ACK of a single
-# request. The kernel answers an NLM_F_ACK request with exactly one
-# NLMSG_ERROR (errno 0 == ACK). The socket timeout is the primary
-# backstop, but a chatty netlink socket (multicast notifications,
-# unexpected message types) could otherwise keep recv() returning data
-# and spin this loop until the timeout. This cap fails the repair fast
-# and deterministically instead of relying on timing alone.
+# The kernel answers an NLM_F_ACK request with exactly one NLMSG_ERROR (errno 0 == ACK). The
+# socket timeout is the primary backstop, but a chatty netlink socket (multicast
+# notifications) could keep recv() returning data until it expires.
 NETLINK_MAX_RECV_ITERS = 32
 _REPAIR_LOCK = threading.Lock()
 
 
 @dataclass(frozen=True)
 class RepairResult:
-    """Outcome of one automatic repair decision."""
-
     iface: str
     attempted: bool
     reason: str
@@ -106,7 +99,6 @@ def text_mentions_scan_suppression(*chunks: str | None) -> bool:
 
 
 def iface_driver_name(iface: str) -> str | None:
-    """Return the kernel driver name for an interface, if visible."""
     try:
         return Path(f"/sys/class/net/{iface}/device/driver").resolve().name
     except OSError:
@@ -124,10 +116,8 @@ def maybe_repair_scan_suppression(
 ) -> RepairResult:
     """Try the non-disruptive scan-suppression repair if rate limits allow.
 
-    Callers should invoke this only after scan diagnostics already point
-    at driver suppression. The helper is deliberately conservative: it
-    does not infer suppression itself, and it skips non-brcmfmac radios
-    by default so USB Wi-Fi adapters are left alone.
+    Call it only after scan diagnostics point at driver suppression: it does not infer that
+    itself. It skips non-brcmfmac radios by default, so USB Wi-Fi adapters are left alone.
     """
     with _REPAIR_LOCK:
         return _maybe_repair_scan_suppression_locked(
@@ -388,10 +378,6 @@ def send_crit_proto_stop(iface: str) -> dict[str, Any]:
             attrs,
         )
         sock.send(msg)
-        # Wait for the kernel's ACK (a single NLMSG_ERROR with errno 0).
-        # Bound the loop explicitly: terminate on the ACK, on an
-        # end-of-dump NLMSG_DONE, or after NETLINK_MAX_RECV_ITERS reads,
-        # so unexpected message types can't spin us until the timeout.
         for _ in range(NETLINK_MAX_RECV_ITERS):
             data = sock.recv(65535)
             for nlmsg_type, _flags, _seq, _pid, payload in iter_netlink_messages(data):
@@ -404,15 +390,11 @@ def send_crit_proto_stop(iface: str) -> dict[str, Any]:
                     result["ack"] = True
                     return result
                 if nlmsg_type == NLMSG_DONE:
-                    # End of a (degenerate) dump without an ACK: stop now
-                    # rather than re-reading. Treat as "no ACK seen".
                     raise RuntimeError(
                         "NL80211_CMD_CRIT_PROTOCOL_STOP: kernel ended the "
                         "response (NLMSG_DONE) without an ACK"
                     )
-                # NLMSG_NOOP (0x01) and any other unexpected type are
-                # ignored; we keep reading until the ACK, the iteration
-                # cap, or the socket timeout.
+                # Any other type (NLMSG_NOOP 0x01) is ignored.
         raise RuntimeError(
             "NL80211_CMD_CRIT_PROTOCOL_STOP: no ACK after "
             f"{NETLINK_MAX_RECV_ITERS} netlink reads"

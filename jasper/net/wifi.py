@@ -31,25 +31,20 @@ class InvalidPassword(ValueError):
     """The password cannot be passed to nmcli's line-oriented prompt."""
 
 
-# Stash file path: wizard owns this on every successful save. Match the
-# guardian script's default. Override for tests via env var.
 _STASH_PATH = os.environ.get(
     "JASPER_WIFI_STASH_FILE", wifi_guardian_persistence.DEFAULT_PATH,
 )
 
 
-# Most nmcli reads are sub-second. Scans block until results are ready;
-# default `nmcli dev wifi list` after a rescan returns within 6-10 s on
-# a Pi 5 + Realtek 8821CU.
+# Seconds. Most nmcli reads are sub-second; a scan blocks until results are ready, within
+# 6-10 s on a Pi 5 + Realtek 8821CU.
 _DEFAULT_NMCLI_TIMEOUT = 10
 _SCAN_TIMEOUT = 20
-# `nmcli --wait N` blocks until the connection activates OR N seconds
-# pass. 30 s is generous enough for slow APs without keeping the user
-# guessing too long. The HTTP request times out a few seconds later.
+# `nmcli --wait N` blocks until the connection activates OR N seconds pass; 30 s is enough
+# for slow APs.
 _CONNECT_WAIT = 30
 _CONNECT_TIMEOUT = 45
-# Rollback: shorter — if the previous network is in range, NM brings
-# it up in 5-8 s. 20 s is the ceiling before we admit defeat.
+# If the previous network is in range, NM brings it up in 5-8 s.
 _ROLLBACK_WAIT = 20
 _ROLLBACK_TIMEOUT = 30
 _CONNECT_CLEANUP_TIMEOUT = 10
@@ -73,15 +68,11 @@ def _run_nmcli(
     log_argv: bool = True,
     stdin_secret: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Run an nmcli command. Returns the CompletedProcess; callers
-    inspect returncode + stdout/stderr.
+    """Run an nmcli command; a timeout becomes a CompletedProcess with returncode 124.
 
-    `stdin_secret`, when given, is written to the child's stdin
-    (newline-terminated) instead of a caller putting it on argv — pair
-    it with `--ask` so nmcli prompts for the missing secret and reads
-    it there. No argv element is ever a secret, so `log_argv=True`
-    (the default) is always safe to log verbatim; `log_argv=False`
-    just quiets frequent state-probe calls."""
+    `stdin_secret` is written to the child's stdin, never put on argv: pair it with `--ask`
+    so nmcli prompts for the missing secret. No argv element is ever a secret, so logging
+    argv is always safe; `log_argv=False` just quiets frequent state probes."""
     if log_argv:
         logger.info("nmcli: %s", shlex.join(cmd))
     try:
@@ -101,8 +92,6 @@ def _run_nmcli(
             argv=shlex.join(cmd),
             level=logging.WARNING,
         )
-        # Synthesize a CompletedProcess so callers don't have to
-        # special-case TimeoutExpired in addition to non-zero returns.
         return subprocess.CompletedProcess(
             args=cmd, returncode=124,
             stdout=(e.stdout or b"").decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or ""),
@@ -113,21 +102,15 @@ def _run_nmcli(
 def _harden_wifi_profile(profile_name: str) -> None:
     """Best-effort NetworkManager resilience settings for JTS-owned WiFi.
 
-    `connection.autoconnect-retries 0` is NetworkManager's "retry forever"
-    value. Without this, `-1` falls back to NM's global default and a long
-    household/router flap can exhaust retries before the AP is healthy again.
-    `ipv6.method link-local` keeps mDNS fast for `.local` hostnames without
-    enabling routed IPv6; iOS/macOS clients otherwise wait on IPv6 mDNS before
-    falling back to IPv4 when the profile is set to `ignore`.
+    `connection.autoconnect-retries 0` is NetworkManager's "retry forever" value: `-1` falls
+    back to NM's global default, and a long router flap can exhaust those retries before the
+    AP is healthy again. `ipv6.method link-local` keeps mDNS fast for `.local` hostnames
+    without routed IPv6; iOS/macOS clients otherwise wait on IPv6 mDNS before falling back to
+    IPv4 when the profile is set to `ignore`.
 
-    Best-effort by contract: a hardening failure (nmcli non-zero, timeout,
-    or even a missing/unrunnable nmcli binary) MUST NOT turn a successful
-    user connect into a failed one — so every failure mode here is logged at
-    WARNING and swallowed (see AGENTS.md "harden that NM profile … keep that
-    resilience write best-effort"). The identical key set is written at
-    install by `tune_wifi_for_airplay` and on recovery by the guardian's
-    `harden_profile`; drift across the three is guarded by
-    tests/test_wifi_profile_hardening_contract.py.
+    A hardening failure MUST NOT turn a successful user connect into a failed one. The
+    install (`tune_wifi_for_airplay`) and the guardian (`harden_profile`) write the same key
+    set; tests/test_wifi_profile_hardening_contract.py guards the drift.
     """
     try:
         proc = _run_nmcli(
@@ -141,7 +124,7 @@ def _harden_wifi_profile(profile_name: str) -> None:
             timeout=10,
         )
     except OSError as exc:
-        # e.g. nmcli not on PATH. _run_nmcli already absorbs TimeoutExpired.
+        # e.g. nmcli not on PATH.
         log_event(
             logger,
             "wifi.profile_harden_failed",
@@ -162,9 +145,8 @@ def _harden_wifi_profile(profile_name: str) -> None:
 
 
 def _parse_terse(line: str) -> list[str]:
-    """Split an `nmcli -t` colon-separated line, respecting `\\:`
-    escapes embedded in field values (BSSIDs use them — `AA\\:BB\\:CC...`,
-    and SSIDs occasionally too)."""
+    """Split an `nmcli -t` colon-separated line, respecting `\\:` escapes embedded in field
+    values (BSSIDs use them, and SSIDs occasionally too)."""
     fields: list[str] = []
     cur: list[str] = []
     i = 0
@@ -215,7 +197,6 @@ def _profile_fields(
 
 
 def _radio_on() -> bool:
-    """Read the WiFi radio kill-switch state."""
     proc = _run_nmcli(["nmcli", "radio", "wifi"], timeout=5, log_argv=False)
     if proc.returncode != 0:
         return False
@@ -223,10 +204,7 @@ def _radio_on() -> bool:
 
 
 def _current_wifi() -> dict[str, Any] | None:
-    """Return details about the currently-active WiFi connection, or
-    None if no WiFi connection is up."""
-    # `nmcli -t -f NAME,UUID,TYPE,DEVICE connection show --active` to find
-    # the active wifi profile + its NM-side display name.
+    """The currently-active WiFi connection, or None if none is up."""
     proc = _run_nmcli(
         ["nmcli", "-t", "-f", "NAME,UUID,TYPE,DEVICE",
          "connection", "show", "--active"],
@@ -247,7 +225,6 @@ def _current_wifi() -> dict[str, Any] | None:
 
     profile = _profile_fields(profile_name, _SSID_FIELD, _KEY_MGMT_FIELD)
 
-    # Signal strength from the live scan list (IN-USE flag matches).
     signal = None
     proc3 = _run_nmcli(
         ["nmcli", "-t", "-f", "IN-USE,SIGNAL,SSID", "device", "wifi", "list",
@@ -264,7 +241,6 @@ def _current_wifi() -> dict[str, Any] | None:
                     pass
                 break
 
-    # IPv4 address on the wifi device.
     ip = None
     if device:
         proc4 = _run_nmcli(
@@ -275,7 +251,6 @@ def _current_wifi() -> dict[str, Any] | None:
             for line in proc4.stdout.splitlines():
                 fields = _parse_terse(line)
                 if len(fields) >= 2 and fields[0].startswith("IP4.ADDRESS") and fields[1]:
-                    # Format is "192.168.1.42/24" — strip the netmask.
                     ip = fields[1].split("/", 1)[0]
                     break
 
@@ -290,19 +265,11 @@ def _current_wifi() -> dict[str, Any] | None:
 
 
 def _list_saved() -> list[dict[str, Any]]:
-    """Return the list of saved WiFi connection profiles (sorted by
-    SSID).
+    """The saved WiFi connection profiles, sorted by SSID.
 
-    NM connection profiles have a NAME (what we use for activate /
-    delete operations) and a separate 802-11-wireless.ssid field
-    (what the user actually recognizes as their network). For
-    profiles created by `nmcli dev wifi connect <ssid>`, the two
-    are the same. But profiles seeded by netplan (which is what
-    Pi Imager's WiFi setup writes) get a generated NAME like
-    `netplan-wlan0-<ssid>` — without this lookup, "Saved networks"
-    on the wizard shows the operator-hostile generated string
-    rather than the SSID the user picked. We surface both so the
-    UI shows SSID while the API still operates on NAME."""
+    An NM profile's NAME (what activate / delete operate on) can differ from its SSID (what
+    the user recognizes): profiles seeded by netplan, which is what Pi Imager's WiFi setup
+    writes, are named `netplan-wlan0-<ssid>`. So both are returned."""
     proc = _run_nmcli(
         ["nmcli", "-t", "-f", "NAME,UUID,TYPE,AUTOCONNECT",
          "connection", "show"],
@@ -326,16 +293,13 @@ def _list_saved() -> list[dict[str, Any]]:
     return saved
 
 
-# Cap signal strength at 100; nmcli sometimes reports 101+ on saturated
-# meters and we treat those identically.
+# nmcli sometimes reports 101+ on saturated meters.
 _SIGNAL_MAX = 100
 
 
 def _parse_scan_list(stdout: str) -> list[dict[str, Any]]:
-    """Parse `nmcli -t ... device wifi list` output into UI rows.
-
-    Hidden networks (those broadcasting with empty SSID) are filtered
-    out — users can still join them through the manual-entry flow."""
+    """Parse `nmcli -t ... device wifi list` output into UI rows. Hidden networks (empty SSID)
+    are left out; users join them through the manual-entry flow."""
     by_ssid: dict[str, dict[str, Any]] = {}
     for line in stdout.splitlines():
         fields = _parse_terse(line)
@@ -357,9 +321,8 @@ def _parse_scan_list(stdout: str) -> list[dict[str, Any]]:
             "secured": security not in ("", "--"),
             "inUse": in_use == "*",
         }
-        # Dedup by SSID. Prefer the active BSSID so the current network
-        # stays classified as in-use even when a stronger AP with the
-        # same SSID is visible; otherwise keep the strongest signal.
+        # One row per SSID. Prefer the active BSSID, so the current network stays in-use even
+        # when a stronger AP with the same SSID is visible.
         prev = by_ssid.get(ssid)
         if (
             prev is None
@@ -376,17 +339,12 @@ def _parse_scan_list(stdout: str) -> list[dict[str, Any]]:
 def _filter_available_networks(
     networks: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Hide the currently-connected SSID from the connectable list."""
     return [network for network in networks if not network.get("inUse")]
 
 
 def _recent_kernel_scan_suppressed() -> bool | None:
-    """Best-effort read of recent kernel logs for the Pi 5 brcmfmac
-    scan-suppression signature.
-
-    Returns True/False when journalctl is available and readable, None
-    when the probe itself is unavailable. This function must never make
-    `/scan` fail: scan health is diagnostic, not a dependency."""
+    """Whether recent kernel logs show the Pi 5 brcmfmac scan-suppression signature; None when
+    the probe is unavailable. Never raises: scan health is diagnostic."""
     try:
         proc = subprocess.run(
             [
@@ -461,18 +419,15 @@ def _scan_networks_report_once(
 ) -> dict[str, Any]:
     """Trigger a fresh scan once and return networks plus scan health.
 
-    The health block deliberately distinguishes definite driver
-    suppression from the softer "we only saw the current network" hint.
-    Some homes really do only have one SSID in range."""
-    # rescan request — fire and proceed; the subsequent list call below
-    # is what blocks for results. Without the rescan, the kernel-side
-    # cache can be stale by minutes on a quiet network.
+    The health block keeps definite driver suppression apart from the softer "we only saw the
+    current network": some homes really have one SSID in range."""
+    # Without the rescan, the kernel-side cache can be stale by minutes on a quiet network.
+    # The list call below is what blocks for results.
     rescan_proc = _run_nmcli(
         ["nmcli", "device", "wifi", "rescan"],
         timeout=_SCAN_TIMEOUT, log_argv=False,
     )
-    # Brief settle delay so the rescan has results to surface. Without
-    # this, the list call sometimes returns the pre-rescan cache.
+    # Without this settle delay, the list call sometimes returns the pre-rescan cache.
     time.sleep(1.5)
 
     proc = _run_nmcli(
@@ -494,7 +449,6 @@ def _scan_networks_report_once(
 
 
 def _read_scan_repair_state() -> dict[str, Any]:
-    """Read the repair helper's rate-limit state, best-effort."""
     return read_json_mapping(wifi_scan_repair.DEFAULT_STATE_PATH) or {}
 
 
@@ -565,9 +519,8 @@ def scan_networks_report(*, allow_repair: bool = True) -> dict[str, Any]:
 def _pretty_security(raw: str) -> str:
     """Map nmcli security strings to short display labels.
 
-    `nmcli dev wifi list` SECURITY column: '', '--', 'WPA1', 'WPA2',
-    'WPA1 WPA2', 'WPA3', 'WPA2 802.1X', 'WEP'.
-    `key-mgmt` from `nmcli connection show`: 'none', 'wpa-psk',
+    `nmcli dev wifi list` SECURITY column: '', '--', 'WPA1', 'WPA2', 'WPA1 WPA2', 'WPA3',
+    'WPA2 802.1X', 'WEP'. `key-mgmt` from `nmcli connection show`: 'none', 'wpa-psk',
     'wpa-eap', 'sae' (WPA3), 'wpa-psk wpa-eap'."""
     if not raw or raw in ("--", "none"):
         return "Open"
@@ -584,10 +537,8 @@ def _pretty_security(raw: str) -> str:
 
 
 def _profile_exists(name: str) -> bool:
-    """True if a connection profile with this name already exists.
-    Drives whether we clean up a broken profile after a failed connect:
-    if the profile didn't exist before our attempt, the new (broken)
-    one we created is safe to delete."""
+    """True if a connection profile with this name already exists. A failed connect deletes
+    only a profile that did not exist before the attempt."""
     proc = _run_nmcli(
         ["nmcli", "-t", "-f", "NAME", "connection", "show"],
         timeout=5, log_argv=False,
@@ -607,12 +558,8 @@ def _connect_wifi_command(
     *,
     hidden: bool = False,
 ) -> list[str]:
-    """Build the nmcli argv for a new-network connect.
-
-    The PSK never appears here. When `password` is set we add `--ask`
-    so nmcli prompts for the missing secret instead of requiring it on
-    argv; the caller feeds the value over stdin via
-    `_run_nmcli(..., stdin_secret=password)`."""
+    """Build the nmcli argv for a new-network connect. The PSK never appears here: `--ask`
+    makes nmcli prompt for it, and `_run_nmcli(..., stdin_secret=password)` feeds it."""
     cmd = ["nmcli", "--wait", str(_CONNECT_WAIT)]
     if password:
         cmd.append("--ask")
@@ -626,15 +573,11 @@ def _readable_nmcli_error(
     proc: subprocess.CompletedProcess[str], password: str | None = None,
 ) -> str:
     err = (proc.stderr or proc.stdout or "").strip() or "Connection failed"
-    # Scrub any echoed PSK BEFORE trimming/returning — nmcli can echo the
-    # submitted password back in error text (argv, "password 'PSK'"), and
-    # this string is both logged and shipped to the browser as the error.
-    # The literal covers an echo the shapes cannot see; the shapes cover the
-    # echo we hold no literal for (`password: str | None`).
+    # Scrub any echoed PSK BEFORE trimming/returning: nmcli can echo the submitted password in
+    # error text, and this string is both logged and shipped to the browser. The literal covers
+    # an echo the shapes cannot see; the shapes cover the echo we hold no literal for.
     err = redact_secrets(err, (password or "",))
-    # Trim nmcli's "Error: " prefix and the verbose "Connection activation
-    # failed: (NN) " wrapper so the message that lands in the UI is
-    # actually readable.
+    # Trim nmcli's "Error: " prefix and "Connection activation failed: (NN) " wrapper.
     err = re.sub(r"^Error:\s*", "", err)
     err = re.sub(r"^Connection activation failed:\s*\(\d+\)\s*", "", err)
     return err.splitlines()[0] if err else "Connection failed"
@@ -671,14 +614,11 @@ def _read_profile_secrets(profile_name: str) -> tuple[str, str, str] | None:
 
 
 def _stash_after_saved(profile_name: str) -> None:
-    """Refresh the guardian stash from the NM profile a successful connect
-    just activated: SSID, PSK and key-mgmt as NetworkManager saved them,
-    never the password from the request body.
+    """Refresh the guardian stash from the NM profile a successful connect just activated,
+    never from the password in the request body.
 
-    Best-effort: failure here MUST NOT fail the connect (the user's WiFi
-    just came up; the stash is a recovery aid, not a blocker). Skips
-    WPA-Enterprise — the guardian can't recreate it (no cert/identity in
-    the stash)."""
+    A failure here MUST NOT fail the connect: the stash is a recovery aid. Skips
+    WPA-Enterprise, which the guardian can't recreate (no cert/identity in the stash)."""
     try:
         secrets = _read_profile_secrets(profile_name)
         if secrets is None:
@@ -718,13 +658,8 @@ def _stash_after_saved(profile_name: str) -> None:
 
 
 def _stash_clear_if_matches(ssid: str) -> None:
-    """If the stash currently points at ``ssid``, clear it. Used on
-    Forget — the operator is explicitly telling us the network is gone;
-    we shouldn't try to recreate it at next boot.
-
-    A Forget on a DIFFERENT SSID than the stashed one leaves the stash
-    alone — the operator might be forgetting a guest-network profile
-    while their home network (which the stash points at) stays valid."""
+    """Clear the stash if it points at ``ssid``, so the guardian does not recreate a forgotten
+    network at next boot. Forgetting a DIFFERENT SSID leaves it alone."""
     try:
         existing = wifi_guardian_persistence.read_stash(_STASH_PATH)
         if existing is None:
@@ -749,13 +684,10 @@ def connect_new(
     *,
     hidden: bool = False,
 ) -> tuple[bool, str]:
-    """Connect to an SSID. If `password` is given the network is
-    treated as secured; otherwise as open.
+    """Connect to an SSID; without `password` it is treated as open.
 
-    On failure, we attempt to bring back up the previously-active
-    WiFi profile so the user isn't left disconnected. If the connect
-    created a brand-new (broken) profile, we delete it so the saved
-    list doesn't accumulate garbage.
+    On failure, delete the profile the attempt created and bring the previously-active WiFi
+    profile back up, so the user isn't left disconnected.
 
     Returns (ok, human-readable message)."""
     if password is not None and not isinstance(password, str):
@@ -772,12 +704,9 @@ def connect_new(
     proc = _run_nmcli(cmd, timeout=_CONNECT_TIMEOUT, stdin_secret=stdin_secret)
     err = _readable_nmcli_error(proc, password)
 
-    # Manual entry has two useful recovery modes:
-    #   1. true hidden SSIDs (`hidden yes` is required), and
-    #   2. Pi 5 brcmfmac scan-suppressed radios whose scan cache can't
-    #      find a visible SSID even though directed association may work.
-    # Retry with `hidden yes` only for SSID-lookup failures so wrong
-    # passwords don't get a confusing second path.
+    # Retry with `hidden yes` for a true hidden SSID, and for a Pi 5 brcmfmac scan-suppressed
+    # radio whose scan cache can't find a visible SSID although directed association may work.
+    # Only for SSID-lookup failures, so a wrong password gets no confusing second path.
     if (
         proc.returncode != 0
         and not hidden
@@ -801,17 +730,14 @@ def connect_new(
         _stash_after_saved(profile)
         return True, f"Connected to {ssid}"
 
-    # Clean up the broken NEW profile so it doesn't sit in saved networks.
-    # Only delete if the SSID didn't already exist as a saved profile —
-    # otherwise we'd wipe a previously-working profile that just failed
-    # to reactivate (could be temporary signal loss, etc.).
+    # Delete only a profile this attempt created: a previously-working one may have failed to
+    # reactivate for a temporary reason such as signal loss.
     if not existed_before:
         _run_nmcli(
             ["nmcli", "connection", "delete", ssid],
             timeout=_CONNECT_CLEANUP_TIMEOUT, log_argv=False,
         )
 
-    # Rollback: restore the previously-active profile if there was one.
     if prev_profile:
         rb = _run_nmcli(
             ["nmcli", "--wait", str(_ROLLBACK_WAIT),
@@ -829,16 +755,12 @@ def connect_new(
 
 
 def connect_saved(name: str) -> tuple[bool, str]:
-    """Activate a previously-saved connection profile by name."""
     proc = _run_nmcli(
         ["nmcli", "--wait", str(_CONNECT_WAIT), "connection", "up", name],
         timeout=_CONNECT_TIMEOUT,
     )
     if proc.returncode == 0:
         _harden_wifi_profile(name)
-        # Refresh the stash so the guardian's saved intent matches what
-        # the operator just activated. The PSK comes out of NM's own
-        # keyfile via `nmcli -s` (we don't see it on the wire here).
         _stash_after_saved(name)
         return True, f"Connected to {name}"
     err = (proc.stderr or proc.stdout or "").strip() or "Activation failed"
@@ -852,12 +774,9 @@ def _ssid_for_profile(profile_name: str) -> str | None:
 
 
 def forget(name: str) -> tuple[bool, str]:
-    """Delete a saved connection profile. If it's currently active,
-    nmcli takes the device down with it."""
-    # Resolve the SSID before the delete so we still have it to compare
-    # against the guardian stash after the profile is gone. We DO NOT
-    # touch the stash on a failed forget — only the user-visible "yes,
-    # this is gone" path clears the recovery intent.
+    """Delete a saved connection profile. If it's currently active, nmcli takes the device
+    down with it."""
+    # Resolve the SSID while the profile still exists. A failed forget leaves the stash alone.
     ssid_to_forget = _ssid_for_profile(name)
 
     proc = _run_nmcli(
@@ -865,11 +784,7 @@ def forget(name: str) -> tuple[bool, str]:
         timeout=10,
     )
     if proc.returncode == 0:
-        # Clear the stash ONLY if it points at the same SSID the user
-        # just forgot. Forgetting a different profile (e.g. a stale
-        # guest network) must not invalidate the recovery intent for
-        # the household network. The profile NAME and SSID may differ
-        # (netplan-seeded profiles); we always compare on SSID.
+        # The profile NAME and SSID may differ (netplan-seeded profiles), so compare on SSID.
         if ssid_to_forget:
             _stash_clear_if_matches(ssid_to_forget)
         return True, f"Forgot {name}"
@@ -878,8 +793,7 @@ def forget(name: str) -> tuple[bool, str]:
 
 
 def set_radio(on: bool) -> tuple[bool, str]:
-    """Toggle the WiFi radio kill switch. Off = `nmcli radio wifi off`
-    which immediately drops any active wifi connection."""
+    """Toggle the WiFi radio kill switch. Off immediately drops any active wifi connection."""
     proc = _run_nmcli(
         ["nmcli", "radio", "wifi", "on" if on else "off"],
         timeout=10,
@@ -891,12 +805,10 @@ def set_radio(on: bool) -> tuple[bool, str]:
 
 
 def gather_state() -> dict[str, Any]:
-    """One-shot snapshot for the /wifi/ page. Combines current + radio + adapter
-    + saved + lockout-risk classification.
+    """One-shot snapshot for the /wifi/ page.
 
-    Lockout risk:
-      "low"  → ethernet is connected; we have a fallback path.
-      "high" → no ethernet; any wifi change risks locking the user out.
+    Lockout risk: "low" when ethernet is connected, else "high": any wifi change risks locking
+    the user out.
     """
     devices = _devices()
     adapter_present = any(kind == "wifi" for kind, _state in devices)

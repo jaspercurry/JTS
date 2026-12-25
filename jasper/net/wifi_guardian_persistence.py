@@ -23,32 +23,22 @@ DEFAULT_PATH = "/var/lib/jasper-secrets/wifi_guardian.env"
 _KEY_SSID = "JASPER_WIFI_SSID"
 _KEY_PSK = "JASPER_WIFI_PSK"
 _KEY_MGMT = "JASPER_WIFI_KEY_MGMT"
-# Field order for `nmcli -t -f ... connection show --active`. NAME is LAST
-# because it is the only variable-content field: a real SSID may contain a
-# literal colon (`Home:2.4G`), which nmcli escapes as `\:` but which a
-# NAME-first split still mis-parses into the wrong fields. TYPE and DEVICE
-# never contain a colon, so splitting off exactly two fields leaves NAME as the
-# remainder. Mirrors deploy/bin/jasper-wifi-guardian's TYPE-first order.
+# NAME is LAST because it is the only variable-content field: a real SSID may contain a
+# literal colon (`Home:2.4G`), which nmcli escapes as `\:` but which a NAME-first split still
+# mis-parses. Mirrors deploy/bin/jasper-wifi-guardian's TYPE-first order.
 NMCLI_ACTIVE_WIFI_FIELDS = "TYPE,DEVICE,NAME"
 _WIFI_CONNECTION_TYPES = ("802-11-wireless", "wifi")
 
 
 def nm_unescape(value: str) -> str:
-    r"""Reverse ``nmcli -t``'s ``\:`` escaping of literal colons in values.
-
-    A literal backslash would itself be escaped as ``\\``, but SSIDs with
-    backslashes are not a real-world case, so — matching the bash guardian's
-    ``nm_unescape`` — only the colon escape is reversed.
-    """
+    r"""Reverse ``nmcli -t``'s ``\:`` escaping. Only the colon escape, like the bash guardian's
+    ``nm_unescape``: SSIDs with backslashes are not a real-world case."""
     return value.replace("\\:", ":")
 
 
 def active_wifi_connection(terse_output: str) -> tuple[str | None, str | None]:
-    """Parse ``nmcli -t -f TYPE,DEVICE,NAME connection show --active`` output.
-
-    Returns ``(profile_name, device)`` for the first active Wi-Fi row, or
-    ``(None, None)`` when no row is Wi-Fi.
-    """
+    """Parse ``nmcli -t -f TYPE,DEVICE,NAME connection show --active`` output into
+    ``(profile_name, device)`` of the first active Wi-Fi row, or ``(None, None)``."""
     for raw in terse_output.splitlines():
         parts = raw.split(":", 2)
         if len(parts) == 3 and parts[0] in _WIFI_CONNECTION_TYPES:
@@ -58,12 +48,11 @@ def active_wifi_connection(terse_output: str) -> tuple[str | None, str | None]:
 
 @dataclass(frozen=True)
 class WifiStash:
-    """An immutable snapshot of the stashed WiFi profile intent.
-    ``key_mgmt`` mirrors NM's ``802-11-wireless-security.key-mgmt``
-    field: ``wpa-psk`` for WPA2, ``sae`` for WPA3 (nmcli figures it
-    out from the beacon at connect time either way), ``none`` for open
-    networks. ``wpa-eap`` is rejected upstream by the wizard hooks —
-    enterprise auth is explicitly out of scope.
+    """The stashed WiFi profile intent.
+
+    ``key_mgmt`` mirrors NM's ``802-11-wireless-security.key-mgmt`` field: ``wpa-psk`` for
+    WPA2, ``sae`` for WPA3, ``none`` for open networks. ``wpa-eap`` (enterprise) is refused
+    here and by the wizard hooks.
     """
     ssid: str
     psk: str
@@ -80,13 +69,8 @@ def _parse_env_line(line: str) -> tuple[str, str] | None:
         value = value[1:-1]
     return key, value
 def read_stash(path: str | os.PathLike) -> WifiStash | None:
-    """Read the stashed WiFi intent from disk.
-    Returns ``None`` for any of: missing file, unreadable file,
-    SSID key absent or empty, or ``key_mgmt`` set to ``wpa-eap``
-    (the wizard never writes this, but a hand-edited file might
-    and the guardian should not attempt to recreate it).
-    Never logs the PSK on any code path.
-    """
+    """Read the stashed WiFi intent; ``None`` when the file is missing or unreadable, the SSID
+    is absent, or ``key_mgmt`` is ``wpa-eap`` (a hand-edited file could say so)."""
     p = Path(path)
     try:
         text = p.read_text(encoding="utf-8")
@@ -111,19 +95,14 @@ def read_stash(path: str | os.PathLike) -> WifiStash | None:
             key_mgmt = value
     if not ssid:
         return None
-    # ``wpa-eap`` is rejected at read-time so a stash written by hand
-    # never tricks the guardian into trying ``nmcli dev wifi connect`` on
-    # an enterprise SSID. The wizard's own write path also rejects it.
     if key_mgmt == "wpa-eap":
         logger.info(
             "wifi guardian persistence: %s has key_mgmt=wpa-eap "
             "(enterprise) — ignoring; guardian will skip", p,
         )
         return None
-    # Default to ``none`` when the key is absent. This matches NM's
-    # treatment of open networks. nmcli detects the actual security
-    # mode from the beacon at connect time, so the field is mostly
-    # advisory; the guardian uses it to decide whether to feed nmcli a PSK.
+    # nmcli detects the actual security mode from the beacon at connect time, so the field is
+    # mostly advisory; the guardian uses it to decide whether to feed nmcli a PSK.
     return WifiStash(ssid=ssid, psk=psk, key_mgmt=key_mgmt or "none")
 def write_stash(
     path: str | os.PathLike,
@@ -131,31 +110,19 @@ def write_stash(
     psk: str,
     key_mgmt: str,
 ) -> None:
-    """Atomic + durable write via ``atomic_io``.
+    """Atomic + durable write, 0600 (the PSK is in the file).
 
-    ``atomic_write_text(durable=True)`` covers tempfile-in-same-dir,
-    ``chmod 0600`` before the rename (PSK is in the file), ``os.replace``,
-    an fsync of the tempfile before that rename, and a best-effort fsync of
-    the *parent directory* after it. That last step is the delta from
-    ``mic_mute_persistence``: without it, a dirty shutdown right after a
-    wizard save can roll back the rename even though the file's own content
-    already landed on disk (ext4 ``data=ordered`` writes a rename's data
-    before its metadata commit). This stash exists specifically to survive
-    filesystem loss, so that gap is the one worth closing — a failure in the
-    directory fsync only degrades rename durability and is logged, not
-    raised, by ``atomic_write_text`` itself.
+    ``durable=True`` also fsyncs the parent directory after the rename: without that, a dirty
+    shutdown right after a wizard save can roll back the rename although the file's content
+    already landed (ext4 ``data=ordered`` writes the data before the rename's metadata
+    commit).
 
-    Raises ``ValueError`` for inputs the guardian won't act on (empty SSID,
-    ``wpa-eap`` enterprise auth); re-raises OSError from the write itself —
-    the wizard hook logs it and surfaces "we couldn't write the stash" in
-    its response without crashing the connect.
-    Never logs the PSK on any code path.
+    Raises ``ValueError`` for inputs the guardian won't act on (empty SSID, ``wpa-eap``), and
+    lets the write's OSError through.
     """
     if not ssid:
         raise ValueError("ssid must be non-empty")
     if key_mgmt == "wpa-eap":
-        # The wizard explicitly defers enterprise. Reject at write
-        # time too — defensive matching of the read-side filter.
         raise ValueError("wpa-eap (enterprise) is out of scope for the guardian")
     p = Path(path)
     body = (
@@ -163,16 +130,12 @@ def write_stash(
         f"{_KEY_PSK}={psk}\n"
         f"{_KEY_MGMT}={key_mgmt or 'none'}\n"
     )
-    # group_from_parent=False: this is a root-only secret, not a
-    # group-readable state file (mode 0600 already excludes the group).
+    # A root-only secret, not a group-readable state file.
     atomic_write_text(
         p, body, mode=0o600, group_from_parent=False, durable=True
     )
 def clear_stash(path: str | os.PathLike) -> None:
-    """Remove the stash file if present. Used by the wizard's Forget
-    handler when the operator forgets the SSID the stash points at.
-    Missing-file is success — same semantics as ``rm -f``.
-    """
+    """Remove the stash file if present. A missing file is success."""
     p = Path(path)
     try:
         p.unlink()
