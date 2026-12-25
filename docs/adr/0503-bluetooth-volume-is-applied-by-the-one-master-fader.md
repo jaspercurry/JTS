@@ -18,22 +18,22 @@
      bluealsa's own mute. Until a connection's first signal, one read of BlueZ's
      `MediaTransport1.Volume` stands in: BlueZ keeps each phone's last level, and a phone that comes
      back at that level causes no signal from BlueZ or bluealsa.
-  3. **A phone raises the level only when its volume moves up during a connection, and only by that
-     move.** The read and the first signal can lower the level, but not raise it or end a mute. The
-     same holds for a move down. A new `PCM1` object, another phone, or Bluetooth becoming the
-     active source starts a new first reading.
+  3. **A move of the phone's volume within one connection moves the speaker by the same number of
+     points, up and down, with a floor of 1 %. Only a phone at 0 % mutes.** The first reading of a
+     connection can lower the level to the phone's number, but never raises it and never ends a mute.
+     The read and the first signal are both first readings. A new `PCM1` object, another phone, or
+     Bluetooth becoming the active source starts again. On a muted speaker only a move up ends the
+     mute; other readings lower the level that the mute restores.
 - **Consequences:**
-  - One attenuator, one curve, one ramp: a Bluetooth phone at 50 % is as loud as AirPlay at 50 %.
-    A phone that was below 100 % is louder than before at the same speaker level.
-  - A phone sends its own level with no touch, often 100 %. That never makes the speaker louder.
-  - The phone and the speaker can show different numbers until the phone goes below the speaker's
-    level. Until then one press up adds one press: 15 % goes to 21 %, not to the phone's 100 %. A
-    phone at 100 % must go down before it can go up.
-  - A phone at 0 % mutes the speaker, as with AirPlay (ADR-0206).
-  - During a measurement a phone's volume no longer changes the sound. It lands when the hold ends
-    (ADR-0455).
-  - A lost signal waits for the next move. After a read, the first step up only sets the baseline.
-  - bluealsa keeps `SoftVolume=false` per phone in `/var/lib/bluealsa`. A rollback of the unit file
-    alone leaves Bluetooth unscaled there, which `--volume=software` corrects.
+  - One attenuator and one curve, the same as AirPlay's. A phone that was below 100 % is louder than
+    before at the same speaker level.
+  - No series of readings raises the level by more than the phone's own move up. A phone that
+    connects at 100 % must go down before it can go up.
+  - The speaker can be at its 1 % floor while the phone still shows a high number: 30 % gets there
+    when the phone goes from 100 % to 71 %. Presses down then change nothing until 0 % mutes. A press
+    up counts from 1 %: the phone to 50 % and back takes the speaker to 51 %, never past the phone.
+  - During a measurement only a phone at 0 % changes the sound. The rest lands when the hold ends.
+  - A lost signal waits for the next move. After a read, the first press can do nothing.
+  - bluealsa keeps `SoftVolume=false` per phone. After a rollback, `--volume=software` corrects it.
   - Rejected: a 1 Hz read, which cannot tell a phone's message from the 100 % a new PCM starts at;
     and the phone's number at the first step up, which can add 43 dB.

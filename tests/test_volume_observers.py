@@ -5,15 +5,20 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import random
 from types import SimpleNamespace
 
 import pytest
 
 from jasper.local_sources.source_events import bluetooth_volume_from_signal
+from jasper.camilla.client import CamillaUnavailable
+from jasper.camilla.volume_floor import RECONCILE_DRIFT_DB
 from jasper.volume import volume_observers as observer_mod
 from jasper.local_sources.music_sources import Source
 from jasper.volume.volume_curve import percent_to_db
 from jasper.volume.volume_observers import VolumeObserver
+from jasper.volume.volume_scales import bt_volume_to_listening_level
 
 from tests._async_wait import wait_signalled
 from tests._librespot_state import write_librespot_state
@@ -63,7 +68,7 @@ class _FakeCoordinator:
     def source_observation_revision(self, source):
         return self.observation_revision
 
-    async def observe_source_volume(self, source, value, *, max_rise=None):
+    async def observe_source_volume(self, source, value, *, move=None):
         self.observed.append((source, float(value)))
         self.observed_once.set()
         return self.accept_observations
@@ -149,8 +154,7 @@ async def _phone_signals(obs, pcm, volume):
 
 
 async def test_a_phone_that_connects_never_makes_the_speaker_louder(tmp_path):
-    """A hearing pin: a phone sends its own level with no touch. Only a slider
-    moved up raises the speaker, and only by that move. See ADR-0503."""
+    """A hearing pin: a phone sends its own level with no touch. See ADR-0503."""
     backend = _FakeBackend(active={"btactive": True})
     coord, cam, _ = _coord(tmp_path, backend=backend, level=30)
     obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
@@ -158,28 +162,128 @@ async def test_a_phone_that_connects_never_makes_the_speaker_louder(tmp_path):
     for pcm, volume, level in [
         (_PHONE_PCM, None, 30),
         (_PHONE_PCM, 127, 30),  # the phone's own 100 %
-        (_PHONE_PCM, 119, 30),  # one press down
-        (_PHONE_PCM, 127, 36),  # one press up
-        (_PHONE_PCM, 25, 20),  # down past the speaker's level
-        (_PHONE_PCM, 51, 40),  # up again, now both show one number
-        (_PHONE_PCM, None, 40),  # the same phone connects again
-        (_PHONE_PCM, 127, 40),
-        (_OTHER_PCM, 100, 40),  # and a second phone, with no signal between
-        (_OTHER_PCM, 90, 40),
-        (_OTHER_PCM, 64, 40),
+        (_PHONE_PCM, None, 30),  # the same phone connects again
+        (_PHONE_PCM, 127, 30),
+        (_OTHER_PCM, 100, 30),  # and a second phone, with no signal between
+        (_OTHER_PCM, None, 30),
+        (_OTHER_PCM, 25, 20),  # a phone below the speaker's level
     ]:
         await _phone_signals(obs, pcm, volume)
         assert (volume, coord.get_listening_level()) == (volume, level)
         assert cam._db == pytest.approx(percent_to_db(level))
 
-    # A slider moved while Bluetooth was not playing is not a move up.
+    # A slider moved while Bluetooth was not playing is not a move.
     backend._active = {}
     await obs._tick()
-    await coord.set_listening_level(20)
     await _phone_signals(obs, _OTHER_PCM, 100)
     backend._active = {"btactive": True}
     await obs._tick()
     assert coord.get_listening_level() == 20
+
+
+@pytest.mark.parametrize(
+    ("level", "volumes", "expected"),
+    [
+        pytest.param(30, (127, 119), 24, id="one_press_down"),
+        pytest.param(30, (127, 119, 127), 30, id="down_and_up_again"),
+        pytest.param(60, (38, 46), 66, id="speaker_above_the_phone"),
+        pytest.param(60, (63, 64), 60, id="less_than_one_point"),
+        pytest.param(98, (38, 46), 100, id="stops_at_the_top"),
+        pytest.param(30, (127, 64), 1, id="stops_at_the_floor"),
+        pytest.param(30, (127, 64, 76), 11, id="up_from_the_floor"),
+        pytest.param(30, (127, 0), 0, id="only_a_phone_at_zero_mutes"),
+        pytest.param(30, (127, 0, 8), 6, id="up_from_zero"),
+        pytest.param(0, (127, 119), 0, id="a_press_down_does_not_unmute"),
+    ],
+)
+async def test_a_phone_moves_the_speaker_by_its_own_move(
+    tmp_path, level, volumes, expected,
+):
+    """See ADR-0503."""
+    coord, cam, _ = _coord(tmp_path, active={"btactive": True}, level=100)
+    obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
+    await _phone_signals(obs, _PHONE_PCM, volumes[0])
+    await coord.set_listening_level(level)
+
+    for volume in volumes[1:]:
+        await _phone_signals(obs, _PHONE_PCM, volume)
+
+    assert coord.get_listening_level() == expected
+    assert cam._db == pytest.approx(percent_to_db(expected))
+    assert cam.muted is (expected == 0)
+
+
+async def test_no_sequence_of_readings_adds_more_than_the_phone_moved_up(
+    tmp_path, bluez,
+):
+    """A hearing pin. See ADR-0503."""
+    rng = random.Random(503)
+    backend = _FakeBackend(active={"btactive": True})
+    coord, cam, _ = _coord(
+        tmp_path, backend=backend, level=30, db=percent_to_db(30),
+    )
+    obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
+    pcm = _PHONE_PCM
+    last: int | None = None
+    trail: list[tuple[str, int | None]] = []
+
+    for _ in range(300):
+        event = rng.choice(
+            ["move"] * 6 + ["connect", "other", "resume", "set", "mute", "unmute"]
+        )
+        if event == "set":
+            await coord.set_listening_level(rng.randrange(101))
+            continue
+        if event in ("mute", "unmute"):
+            await coord.set_muted(event == "mute")
+            continue
+        before = coord.get_volume_state()
+        volume: int | None = rng.randrange(128)
+        moved_up = 0
+        if event == "move" and last is not None:
+            if rng.random() < 0.5:
+                volume = max(0, min(127, last + rng.choice([-8, -1, 1, 8])))
+            moved_up = max(0, (
+                bt_volume_to_listening_level(volume)
+                - bt_volume_to_listening_level(last)
+            ))
+        elif event == "connect":
+            volume, bluez.volume = None, rng.choice([None, volume])
+        elif event == "other":
+            pcm = _OTHER_PCM if pcm == _PHONE_PCM else _PHONE_PCM
+        elif event == "resume":
+            backend._active = {}
+            await _phone_signals(obs, pcm, volume)
+            backend._active = {"btactive": True}
+        last = volume
+        trail.append((event, volume))
+        await _phone_signals(obs, pcm, volume)
+
+        after = coord.get_volume_state()
+        assert after.listening_level <= before.listening_level + moved_up, trail
+        if not moved_up:
+            assert after.effective_percent <= before.effective_percent, trail
+        fader = pytest.approx(
+            percent_to_db(after.effective_percent), abs=RECONCILE_DRIFT_DB,
+        )
+        assert cam._db == fader, trail
+        assert cam.muted is after.muted, trail
+
+
+async def test_a_reading_that_fails_half_way_does_not_add_its_move_again(tmp_path):
+    """A hearing pin. See ADR-0503."""
+    coord, cam, _ = _coord(tmp_path, active={"btactive": True}, level=30)
+    obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
+    await _phone_signals(obs, _PHONE_PCM, 64)
+    cam.write_errors = [CamillaUnavailable("test")] * 2
+
+    with pytest.raises(CamillaUnavailable):
+        await _phone_signals(obs, _PHONE_PCM, 72)
+    for _ in range(4):
+        with contextlib.suppress(CamillaUnavailable):
+            await obs._tick()
+
+    assert coord.get_listening_level() == 37
 
 
 async def test_a_phone_that_comes_back_at_its_old_level_is_read_once(
@@ -220,13 +324,15 @@ async def test_a_phone_that_connects_does_not_end_a_mute(tmp_path):
     obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
     await coord.mute()
 
-    await _phone_signals(obs, _PHONE_PCM, 25)
-    assert cam.muted is True
-    assert coord.get_volume_state().restore_percent == 30
+    # Nor does a move down. The level that the mute restores follows the phone.
+    for volume, restore in [(127, 30), (119, 24), (0, 1)]:
+        await _phone_signals(obs, _PHONE_PCM, volume)
+        assert cam.muted is True
+        assert coord.get_volume_state().restore_percent == restore
 
-    await _phone_signals(obs, _PHONE_PCM, 32)
+    await _phone_signals(obs, _PHONE_PCM, 8)
     assert cam.muted is False
-    assert coord.get_listening_level() == 25
+    assert coord.get_listening_level() == 7
 
 
 # ---------- _maybe_observe filtering --------------------------------------

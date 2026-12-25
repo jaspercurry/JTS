@@ -524,14 +524,15 @@ class VolumeCoordinator:
         native_value: float | int,
         *,
         initial: bool = False,
-        max_rise: int | None = None,
+        move: int | None = None,
     ) -> bool:
         """Inbound observer entrypoint. `native_value` is in the
         source's own units (percent for AirPlay, Spotify and USB sink,
         0-127 for BT). The coordinator converts and updates the
-        canonical level if this isn't an echo. ``max_rise`` is the most
-        points it may add to the level, or to the level a mute restores; at
-        0 it does not end a mute. Returns True when the
+        canonical level if this isn't an echo. ``move`` is how many points
+        a phone moved its volume, 0 for a connection's first reading: the
+        level then moves by it instead of becoming ``native_value``
+        (ADR-0503). Returns True when the
         observation was accepted for the active source and False when
         it was intentionally declined.
         """
@@ -572,11 +573,17 @@ class VolumeCoordinator:
                 return False
             else:
                 self._refresh_from_disk()
-                if max_rise is not None:
-                    if max_rise == 0 and level >= self._effective_level():
+                if move is not None:
+                    level = self._moved_level(level, move)
+                    if move <= 0 and level == self._level:
                         return True
-                    level = min(level, self._level + max_rise)
-                if level == self._level and self._pre_mute_level is None:
+                if move is not None and move <= 0 and self.is_muted():
+                    # The mute stays; the level it restores follows the phone.
+                    self._level = self._pre_mute_level = max(1, level)
+                    self._persistence.save_mute_state(self._level, self._mute_token)
+                    self._persistence.save_listening_level(self._level)
+                    publish_needed = True
+                elif level == self._level and self._pre_mute_level is None:
                     publish_needed = await self._sync_observed_carrier(source, level)
                 else:
                     await self._accept_user_side_change(source, level)
@@ -586,6 +593,13 @@ class VolumeCoordinator:
             # lock; volume commands must not queue behind observability work.
             await self.publish_volume_context()
         return True
+
+    def _moved_level(self, phone_level: int, move: int) -> int:
+        """The level after a phone moved ``move`` points to ``phone_level``.
+        Only a phone at 0 % takes it below 1 %. See ADR-0503."""
+        if move == 0 or phone_level == 0:
+            return min(phone_level, self._level)
+        return max(min(1, self._level), min(100, self._level + move))
 
     async def _ignore_inactive_source(self, source: Source, level: int) -> bool:
         active = await self.active_source()

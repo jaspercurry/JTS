@@ -195,17 +195,20 @@ class VolumeObserver:
         last = self._last_seen[source]
         last_revision = self._last_seen_revision[source]
         revision: str | int | None
-        max_rise: int | None = None
+        move: int | None = None
         if source == Source.BLUETOOTH:
             revision = self._bluetooth_connection
-            # A phone's first reading after it connects, and a slider moved
-            # down, never make the speaker louder. A slider moved up makes it
-            # louder by that move at most. See ADR-0503.
-            before = value if last is None or revision != last_revision else last
-            max_rise = max(0, (
-                bt_volume_to_listening_level(int(value))
-                - bt_volume_to_listening_level(int(before))
-            ))
+            # The speaker moves by the phone's own move. 0 is a connection's
+            # first reading, so a move of less than a point waits for more.
+            # See ADR-0503.
+            move = 0
+            if last is not None and revision == last_revision:
+                move = (
+                    bt_volume_to_listening_level(int(value))
+                    - bt_volume_to_listening_level(int(last))
+                )
+                if move == 0:
+                    return
         else:
             revision = self._coord.source_observation_revision(source)
         # First observation per source DOES propagate: Spotify's cloud
@@ -220,16 +223,19 @@ class VolumeObserver:
             # uncached, for the next poll; a zero (mute) still lands (ADR-0455).
             if value > 0 and await read_fader_hold() == "held":
                 return
+            # If the call raises, the level may have moved already. The retry is
+            # a first reading then, which does not add the same move again.
+            self._last_seen[source] = None
             accepted = await self._coord.observe_source_volume(
                 source,
                 value,
-                max_rise=max_rise,
+                move=move,
             )
             # A declined observation has not crossed the coordinator's
             # source/mute/echo policy. Do not cache it as truth: retry on the
             # next bounded poll even if the renderer value remains unchanged.
+            self._last_seen[source] = value if accepted else last
             if accepted:
-                self._last_seen[source] = value
                 self._last_seen_revision[source] = revision
 
     # ------------------------------------------------------------------
