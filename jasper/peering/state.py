@@ -267,16 +267,27 @@ class PeeringStateMachine:
             )
             self._clear_foreign_session()
 
-        # IDLE or freshly-broken SUPPRESSED → start new arbitration.
-        if self._state in (PeerState.IDLE, PeerState.SUPPRESSED):
-            return self._begin_candidate(ev)
-
         # CANDIDATE: an arbitration is already in flight for this
         # utterance — most often one adopted from a peer's WAKE that
-        # our own detector then confirms locally. WINNER / ACTIVE: we
-        # are already handling a session. Stand voice down in every
-        # case rather than leave its ARBITRATE hanging.
-        return [StandDown()]
+        # our own detector then confirms locally. Stand voice down
+        # rather than leave its ARBITRATE hanging.
+        if self._state is PeerState.CANDIDATE:
+            return [StandDown()]
+
+        # Voice asks only while it listens for a wake, so in WINNER or
+        # ACTIVE the session we won is over and its end never reached us
+        # (refused after the WIN, or voice restarted). Standing down here
+        # would leave the speaker deaf with no cue.
+        ended: list[Action] = []
+        if self._state in (PeerState.WINNER, PeerState.ACTIVE):
+            log_event(
+                logger,
+                "peering.session.end_missed",
+                state=self._state.value,
+                epoch=self.current_epoch,
+            )
+            ended = self._end_own_session("superseded")
+        return ended + self._begin_candidate(ev)
 
     def _on_peer_wake(self, ev: PeerWake) -> list[Action]:
         # Peer is reporting their own wake. Three cases:
@@ -440,26 +451,30 @@ class PeeringStateMachine:
         return []
 
     def _on_voice_ended(self, ev: VoiceSessionEnded) -> list[Action]:
-        # Session ended cleanly. Broadcast END, cancel timers, return
-        # to IDLE.
+        # WINNER too: a turn that fails to open ends without a start.
         if (
-            self._state is PeerState.ACTIVE
+            self._state in (PeerState.WINNER, PeerState.ACTIVE)
             and self._epoch is not None
             and self._epoch.epoch == ev.epoch
         ):
-            actions: list[Action] = [
-                BroadcastEnd(epoch=ev.epoch, reason=ev.reason),
-                CancelTimer(timer_id=TIMER_HEARTBEAT_SEND),
-            ]
-            self._reset_epoch()
-            self._state = PeerState.IDLE
-            return actions
+            return self._end_own_session(ev.reason)
         return []
 
     # ---- internal helpers ----
 
+    def _end_own_session(self, reason: str) -> list[Action]:
+        """Release the peers our CLAIM suppressed and return to IDLE."""
+        assert self._epoch is not None
+        epoch = self._epoch.epoch
+        self._reset_epoch()
+        self._state = PeerState.IDLE
+        return [
+            BroadcastEnd(epoch=epoch, reason=reason),
+            CancelTimer(timer_id=TIMER_HEARTBEAT_SEND),
+        ]
+
     def _begin_candidate(self, ev: LocalWake) -> list[Action]:
-        """Local wake fired in IDLE — start a new arbitration."""
+        """Start a new arbitration for a local wake."""
         import uuid as _uuid
         epoch = str(_uuid.uuid4())
         own_report = WakeReport(
