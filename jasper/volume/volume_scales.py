@@ -71,7 +71,8 @@ def native_to_listening_level(source: Source, native_value: float | int) -> int 
         # VolumeObserver has mapped the phone's 0..127 onto this scale.
         return max(0, min(100, int(native_value)))
     elif source == Source.USBSINK:
-        # Already percent: volume_bridge._raw_to_pct inverted macOS's transfer.
+        # volume_bridge._raw_to_pct has mapped the gadget mixer's step index
+        # onto this scale.
         return max(0, min(100, int(native_value)))
     else:
         return None

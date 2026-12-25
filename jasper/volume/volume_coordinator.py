@@ -15,7 +15,7 @@ stays at 0 dB, asserting `main_mute` at 0% so that silence is a final-output
 mute. Idle, AirPlay, Bluetooth and USB sink are camilla-master: CamillaDSP
 `main_volume` carries `listening_level`. AirPlay's observations arrive from
 shairport's volume hook (ADR-0206), Bluetooth's from bluealsa's volume signal
-(ADR-0503).
+(ADR-0503), and a USB host's from the gadget's mixer (ADR-0513).
 
 Inbound observers live in `volume_observers.py`, started by jasper-mux
 (ADR-0455). jasper-control builds a coordinator per request over the same
@@ -282,7 +282,6 @@ class VolumeCoordinator:
         the level applied."""
         target = max(0, min(100, int(percent)))
         async with self._mutation():
-            self._refresh_from_disk()
             self._measurement.refuse_level_write()
             self._level = target
             self._pre_mute_level = None  # any explicit set clears mute state
@@ -298,7 +297,6 @@ class VolumeCoordinator:
         """Bump the level by `delta` (positive = louder), clamped. Returns the
         new level."""
         async with self._mutation():
-            self._refresh_from_disk()
             target = max(0, min(100, self._level + int(delta)))
             self._measurement.refuse_level_write()
             self._level = target
@@ -543,10 +541,9 @@ class VolumeCoordinator:
         self, source: Source, level: int, persisted_pre_mute: int | None,
         *, push_mode: bool, initial: bool,
     ) -> bool:
-        """USB's bridge publishes the mixer's current value when it starts or
-        becomes active. That is no proof of user intent and must not erase a
-        mute asserted elsewhere. A phone's first reading keeps the mute by
-        itself (ADR-0503)."""
+        """An AirPlay session's first observation is the sender's state, not a
+        move (ADR-0206), and must not erase a mute asserted elsewhere. A
+        phone's first reading keeps the mute by itself (ADR-0503)."""
         if (
             initial and persisted_pre_mute is not None
             and not push_mode and source != Source.BLUETOOTH

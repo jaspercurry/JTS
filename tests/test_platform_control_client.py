@@ -103,20 +103,10 @@ def test_transport_failure_raises_control_error():
     assert not isinstance(excinfo.value, client.ControlResponseTooLarge)
 
 
-async def test_async_client_adjust_and_set_volume(server):
+async def test_async_client_adjusts_the_volume(server):
     c = client.AsyncControlClient(server)
     r1 = await c.adjust_volume(5)
     assert r1.json()["echo"] == {"delta_percent": 5}
-    r2 = await c.set_volume(
-        30,
-        source="usbsink",
-        observation_initial=True,
-    )
-    assert r2.json()["echo"] == {
-        "percent": 30,
-        "source": "usbsink",
-        "observation_initial": True,
-    }
 
 
 async def test_async_client_raises_control_error_when_down():

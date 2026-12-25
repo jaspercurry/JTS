@@ -52,7 +52,6 @@ _SOURCE_UNIT_SYSTEMD_TIMEOUT_SEC: dict[str, tuple[float, float]] = {
     "bt-agent.service": (2.0, 10.0),
     USBGADGET_SERVICE: (5.0, 5.0),
     "jasper-usbsink.service": (40.0, 5.0),
-    "jasper-usbsink-volume.service": (2.0, 5.0),
 }
 _CONTROL_UNIT_SYSTEMD_TIMEOUT_SEC: dict[str, tuple[float, float]] = {
     BLUETOOTH_SERVICE: (10.0, 10.0),
@@ -88,9 +87,6 @@ _USB_GADGET_START_DEPENDENCY_SEC: dict[str, float] = {
 # unit Requires=/After= nqptp, so a cold start legally consumes both start ceilings.
 _SOURCE_UNIT_START_DEPENDENCY_TIMEOUT_SEC: dict[str, float] = {
     SHAIRPORT_SYNC_SERVICE: _SOURCE_UNIT_SYSTEMD_TIMEOUT_SEC["nqptp.service"][0],
-    "jasper-usbsink.service": _SOURCE_UNIT_SYSTEMD_TIMEOUT_SEC[
-        "jasper-usbsink-volume.service"
-    ][0],
     USBGADGET_SERVICE: sum(_USB_GADGET_START_DEPENDENCY_SEC.values()),
 }
 # `reset-failed` has no unit transition to wait on, so
@@ -106,47 +102,6 @@ def operation_ceiling_sec(timeout: float, *, reset_failed: bool) -> float:
     return preamble + timeout + _CLIENT_SOCKET_MARGIN_SEC
 
 
-# How long a blocking START of jasper-camilla may take.
-#
-# The unit declares Wants= AND After= jasper-audio-hardware-reconcile.service, a
-# Type=oneshot without RemainAfterExit, so that reconciler RE-RUNS IN FULL on every
-# camilla start and PID 1 holds the start job until it ends. On a Pi Zero 2 W a camilla
-# restart measures ~30 s, of which the reconciler is ~26 s; on a Pi 5, ~4 s.
-#
-# Fan-in and outputd can also be inactive when this start runs, so the dependency term is
-# the CRITICAL PATH through what camilla pulls. The reconciler declares
-# ``Before=jasper-outputd.service``, so those two run in series:
-#
-#     hw-reconcile 50 -> outputd 95   = 145
-#     fan-in 95                       =  95   (unordered w.r.t. both)
-#     critical path                   = 145
-#
-# tests/test_fanin_coupling_reconcile.py compares this with the shipped units.
-_CAMILLA_REQUEUED_RECONCILE_START_SEC = _USB_GADGET_START_DEPENDENCY_SEC[
-    AUDIO_HARDWARE_RECONCILE_UNIT
-]
-# jasper-fanin and jasper-outputd each take the manager default, plus RestartSec when in
-# restart backoff.
-_NOTIFY_DEP_RESTART_BACKOFF_SEC = _FANIN_RESTART_BACKOFF_SEC
-_CAMILLA_NOTIFY_DEP_START_SEC = (
-    _SYSTEMD_DEFAULT_TIMEOUT_START_SEC + _NOTIFY_DEP_RESTART_BACKOFF_SEC
-)
-_CAMILLA_DEPENDENCY_CRITICAL_PATH_SEC = max(
-    # hw-reconcile -> outputd, serialised by the Before= edge
-    _CAMILLA_REQUEUED_RECONCILE_START_SEC + _CAMILLA_NOTIFY_DEP_START_SEC,
-    _CAMILLA_NOTIFY_DEP_START_SEC,  # fan-in, in parallel with both
-)
-# jasper-camilla.service declares no TimeoutStartSec=, so PID 1 applies the manager
-# default. No test can compare this with a unit file: it drifts silently if
-# DefaultTimeoutStartSec changes.
-_CAMILLA_OWN_START_SEC = _SYSTEMD_DEFAULT_TIMEOUT_START_SEC
-_DAEMON_OP_CLIENT_MARGIN_SEC = 1.0
-_CAMILLA_START_TIMEOUT_SEC = (
-    _CAMILLA_DEPENDENCY_CRITICAL_PATH_SEC
-    + _CAMILLA_OWN_START_SEC
-    + _DAEMON_OP_CLIENT_MARGIN_SEC
-)
-
 # Bound on ``jasper.control.fanin_converge``'s blocking start of the audio-hardware
 # reconciler. A timeout costs only a delayed marker re-derivation, which the next
 # udev/boot/deploy event converges anyway.
@@ -156,49 +111,22 @@ _HARDWARE_RECONCILE_TIMEOUT_SEC = 15.0
 # --- The ceiling one `--auto` pass needs -------------------------------------
 #
 # TimeoutStartSec of ``jasper-fanin-coupling-auto.service`` must outlast the blocking work
-# of :func:`~jasper.route.coupling.reconcile_auto`. Two multipliers apply to a daemon op:
-#
-#   * a starting verb on a crash-budget unit is preceded by a blocking best-effort
-#     ``reset-failed`` (:func:`~jasper.route.coupling._restart_unit`);
-#   * ``restart_broker.manage_units`` waits ``timeout + 5 s`` on the socket, then, as root,
-#     retries the SAME call directly on ``BrokerUnavailable``.
-#
-# THE CEILING IS SIZED FOR A LIVE BROKER: a dead one is an independently loud degraded
-# mode, and stretching the ceiling to cover it would hide every real wedge for that length.
-
+# of :func:`~jasper.route.coupling.reconcile_auto`, enumerated for a live broker. As root,
+# ``restart_broker.manage_units`` repeats a call directly on ``BrokerUnavailable``; that
+# time comes out of the headroom below.
 
 # Entry-lock wait (10 s), convergence gate/graph/applied-record reads (4 s), the baseline
 # re-emit (25 s, an unmeasured allowance for its imports, compile and proof on a Pi Zero
 # 2 W), and two :data:`~jasper.platform.atomic_io.ENV_FILE_LOCK_TIMEOUT_SECONDS` waits
 # (10 s each: the combo write and the fanin write).
 _COUPLING_AUTO_NON_DAEMON_WORK_SEC = 59.0
-
-
-def _coupling_auto_pass_ceiling_sec() -> float:
-    """One ``--auto`` pass, enumerated along its worst reachable path.
-
-    The ring and the USB-combo halves are ADDITIVE: the combo restart runs when the ring
-    half did not restart fan-in, and a FAILED restart there counts as not restarted.
-    """
-    op = operation_ceiling_sec
-    spine = (
-        op(8.0, reset_failed=True)  # outputd restart
-        + op(8.0, reset_failed=True)  # fan-in restart
-    )
-    combo = (
-        op(8.0, reset_failed=False)  # camilla stop: not a start verb, so no reset preamble
-        + op(8.0, reset_failed=True)  # fan-in restart
-        + op(_CAMILLA_START_TIMEOUT_SEC, reset_failed=True)  # the camilla resume
-    )
-    return (
-        _COUPLING_AUTO_NON_DAEMON_WORK_SEC
-        + op(_HARDWARE_RECONCILE_TIMEOUT_SEC, reset_failed=False)  # endpoint-convergence kick
-        + spine
-        + combo
-    )
-
-
-COUPLING_AUTO_ENUMERATED_WORST_SEC = _coupling_auto_pass_ceiling_sec()
+COUPLING_AUTO_ENUMERATED_WORST_SEC = (
+    _COUPLING_AUTO_NON_DAEMON_WORK_SEC
+    + operation_ceiling_sec(_HARDWARE_RECONCILE_TIMEOUT_SEC, reset_failed=False)
+    # ``reconcile_coupling`` restarts outputd and fan-in; when its fan-in restart
+    # fails, the USB combo asks for one more.
+    + 3 * operation_ceiling_sec(8.0, reset_failed=True)
+)
 # :func:`~jasper.route.coupling._reconcile_camilla` has NO timeout of its own, so no finite
 # ceiling covers the pass and this headroom is a courtesy. Removal condition: that call
 # carries its own bound.
@@ -262,7 +190,7 @@ _NON_SYSTEMD_RECONCILE_BUDGET_SEC = 15.0
 _MAX_ENABLEMENT_TRANSITIONS = 7
 _MAX_ENSURE_ACTIVE_TRANSITIONS = len(_WORST_CASE_ORDINARY_START_ACTIONS)
 # Ordinary/Bluetooth appliers converge every runtime unit; USB converges only its intent
-# unit, because gadget/volume are ordered dependencies. Frozen rather than computed, so this
+# unit, because the gadget is an ordered dependency. Frozen rather than computed, so this
 # leaf does not import jasper.local_sources; tests/test_source_intent_systemd.py compares it
 # with the registry.
 _MAX_FAILED_RESET_TRANSITIONS = 7

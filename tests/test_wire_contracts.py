@@ -55,7 +55,6 @@ FANIN_STATUS_CONSUMERS: dict[str, set[str]] = {
     },
     # Per-lane reads through `fanin_usbsink_input` / the live route's lane
     # lookup.
-    "jasper/mux.py": {"muted"},
     "jasper/local_sources/source_state.py": {"source", "direct", "streaming"},
     "jasper/usbsink/live_route.py": {
         "source", "resampler", "locked", "target_fill_frames",
@@ -389,8 +388,6 @@ async def test_fanin_control_command_vocabulary_matches_mux(monkeypatch, tmp_pat
     await m._fanin_select(mux_module.Source.AIRPLAY, reason="test")
     await m._fanin_select_label("correction", reason="test")
     await m._fanin_none(reason="test")
-    await m._fanin_lane_mute("usbsink", True)
-    await m._fanin_lane_mute("usbsink", False)
 
     verbs = {command.split(" ", 1)[0] for command, _ in sent}
     # The fan-in half of `jasper.platform.wire`, verb-only: that module owns
@@ -399,8 +396,6 @@ async def test_fanin_control_command_vocabulary_matches_mux(monkeypatch, tmp_pat
     assert verbs == {
         wire.FANIN_NONE,
         wire.fanin_select("label").split(" ", 1)[0],
-        wire.fanin_lane_mute("label", muted=True).split(" ", 1)[0],
-        wire.fanin_lane_mute("label", muted=False).split(" ", 1)[0],
     }
     assert verbs <= _fanin_dispatch_verbs(), (
         f"mux sends {sorted(verbs - _fanin_dispatch_verbs())} that "
@@ -858,8 +853,6 @@ _CONTEXT = EffectiveVolumeContext(
     (wire.STATUS, "STATUS"),
     (wire.FANIN_NONE, "NONE"),
     (wire.fanin_select("spotify"), "SELECT spotify"),
-    (wire.fanin_lane_mute("usbsink", muted=True), "MUTE usbsink"),
-    (wire.fanin_lane_mute("usbsink", muted=False), "UNMUTE usbsink"),
     # jasper-mux control socket.
     (wire.MUX_AUTO, "AUTO"),
     (wire.mux_select("airplay"), "SELECT airplay"),
@@ -927,8 +920,6 @@ def test_unmuted_volume_context_carries_the_zero_token():
     (wire.STATUS, FANIN_STATE_RS),
     (wire.FANIN_NONE, FANIN_STATE_RS),
     (wire.fanin_select("x"), FANIN_STATE_RS),
-    (wire.fanin_lane_mute("x", muted=True), FANIN_STATE_RS),
-    (wire.fanin_lane_mute("x", muted=False), FANIN_STATE_RS),
     (wire.TTS_CLOSE, TTS_PROTOCOL_RS),
     (wire.TTS_FLUSH_SYNC, TTS_PROTOCOL_RS),
     (wire.TTS_SEGMENT_END, TTS_PROTOCOL_RS),

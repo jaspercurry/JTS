@@ -484,8 +484,7 @@ def test_pyproject_base_install_stays_minimal():
     # A push-to-talk-only streambox runs the assistant, so it carries the
     # provider/tool SDKs; it never builds a wake detector or talks to the
     # XVF3800, so those runtimes stay full-only. pyalsaaudio is NOT one of
-    # them: a streambox installs jasper-usbsink-volume.service, whose bridge
-    # reads the gadget mixer through it.
+    # them: jasper-mux reads the USB gadget's mixer through it.
     # See docs/adr/0217-a-streambox-runs-the-assistant-only-while-a-mic-bearing-remote-is-paired.md
     assert set(streambox) < set(full)
     assert {_distribution_name(dep) for dep in set(full) - set(streambox)} == {

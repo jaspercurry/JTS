@@ -96,22 +96,18 @@ _LIFECYCLES: tuple[LocalSourceLifecycle, ...] = (
         runtime_units=(
             USBGADGET_SERVICE,
             "jasper-usbsink.service",
-            "jasper-usbsink-volume.service",
         ),
         health_units=(
             USBGADGET_SERVICE,
             "jasper-usbsink.service",
         ),
-        # Park the audio readiness marker and volume observer only. The composite
+        # Park the audio readiness marker only. The composite
         # gadget owner is NOT stopped here — where hardware permits, stopping
         # it would also drop the USB management network. The source coordinator
         # separately recomposes it to remove UAC2 while preserving NCM.
-        park_units=(
-            "jasper-usbsink.service",
-            "jasper-usbsink-volume.service",
-        ),
+        park_units=("jasper-usbsink.service",),
         advertise_units=(USBGADGET_SERVICE,),
-        audio_refresh_units=("jasper-usbsink.service", "jasper-usbsink-volume.service"),
+        audio_refresh_units=("jasper-usbsink.service",),
     ),
 )
 

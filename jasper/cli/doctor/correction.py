@@ -362,9 +362,9 @@ def check_measurement_hold() -> CheckResult:
 
     A crashed holder recovers on ``MEASUREMENT_HOLD_TTL_SEC``. What the TTL cannot
     catch is a holder that is alive and renewing but whose session never ends (a
-    measurement page left open, a wedged CLI): that reads as a declined host slider
-    with no visible cause. Reads ``held_for_s``, NOT ``expires_in_s``, which resets on
-    every renewal.
+    measurement page left open, a wedged CLI): that reads as a source slider that does
+    nothing, with no visible cause. Reads ``held_for_s``, NOT ``expires_in_s``, which
+    resets on every renewal.
     """
     label = "measurement hold"
     from ...platform import control_client as control
@@ -395,9 +395,9 @@ def check_measurement_hold() -> CheckResult:
         return CheckResult(
             label, "warn",
             f"{detail}, past the {MAX_WALL_CLOCK_CEILING_S:.0f}s ceiling any "
-            "single measurement session may run. Host-slider volume changes "
-            "are being declined. Close the measurement page (or stop the CLI) "
-            "that owns it; the hold then lapses within "
+            "single measurement session may run. Volume changes from a source "
+            "wait or are declined until it ends. Close the measurement page "
+            "(or stop the CLI) that owns it; the hold then lapses within "
             f"{MEASUREMENT_HOLD_TTL_SEC:.0f}s.",
             reason=REASON_MEASUREMENT_HOLD_STUCK,
         )

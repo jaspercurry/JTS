@@ -175,12 +175,6 @@ def _input_observation(
         "xrun_count": as_int(entry.get("xrun_count")) if isinstance(entry, dict) else 0,
         "xruns_per_sec": _rounded(xrun_rate, 3),
         "rms_dbfs": as_float(entry.get("rms_dbfs")) if isinstance(entry, dict) else None,
-        "muted": (
-            entry.get("muted")
-            if isinstance(entry, dict)
-            and isinstance(entry.get("muted"), bool)
-            else None
-        ),
         "health": direct.get("health") if direct is not None else None,
         "direct": _subset(direct, _DIRECT_KEYS),
         "resampler": _subset(_block(entry, "resampler"), _RESAMPLER_KEYS),

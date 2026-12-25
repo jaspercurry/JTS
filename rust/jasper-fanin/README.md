@@ -33,10 +33,10 @@ doctor checks are tested by pytest: `tests/test_fanin_*.py` and
 
 ## Control
 
-`/run/jasper-fanin/control.sock` takes `STATUS`, `SELECT <label>`, `NONE`,
-`MUTE <label>` and `UNMUTE <label>`. jasper-mux sends the lane commands;
-fan-in only gates lanes and owns no source or volume policy. The mixer starts
-in `NONE`. Mux opens a lane after it has prepared the volume.
+`/run/jasper-fanin/control.sock` takes `STATUS`, `SELECT <label>` and `NONE`.
+jasper-mux sends the lane commands; fan-in only gates lanes and owns no source
+or volume policy. The mixer starts in `NONE`. Mux opens a lane after it has
+prepared the volume.
 
 ## Run manually (for local dev)
 

@@ -1210,3 +1210,16 @@ async def test_connect_returns_connect_timeout_code_on_bluez_hang(monkeypatch):
     result = await engine.connect("CA:AC:04:04:09:D7")
 
     assert (result.ok, result.code) == (False, "connect-timeout")
+
+
+async def test_pair_finishes_when_the_connect_after_it_hangs(monkeypatch):
+    engine = _engine([])
+    bus = engine._bus
+    assert isinstance(bus, _FakeBus)
+    bus.proxy.device.call_connect = asyncio.Event().wait
+    monkeypatch.setattr(engine_module, "CONNECT_TIMEOUT_S", 0.01)
+
+    async with asyncio.timeout(1.0):
+        stages = [event["stage"] async for event in engine.pair("CA:AC:04:04:09:D7")]
+
+    assert stages[-1] == "ready"

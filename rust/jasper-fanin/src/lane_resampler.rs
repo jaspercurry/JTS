@@ -1396,7 +1396,6 @@ mod tests {
                 let obs = Obs {
                     playing: r.locked,
                     host_connected: true,
-                    preempted: false,
                     steady: r.locked && !gauges.decay_refilling.load(Ordering::Relaxed),
                     fill_frames: gauges.fill_frames.load(Ordering::Relaxed) as f64 + 2560.0
                         - gauges.held_target_frames.load(Ordering::Relaxed) as f64,

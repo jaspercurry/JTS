@@ -39,7 +39,6 @@ def test_shipped_source_intent_defaults_are_declared_once():
 def test_usb_runtime_includes_composite_gadget_owner():
     lifecycle = local_source_lifecycle(Source.USBSINK)
     assert "jasper-usbgadget.service" in lifecycle.runtime_units
-    assert "jasper-usbsink-volume.service" in lifecycle.runtime_units
     assert set(lifecycle.health_units) == {
         "jasper-usbgadget.service",
         "jasper-usbsink.service",
@@ -60,7 +59,6 @@ def test_usb_parking_stops_audio_lifecycle_not_the_composite_gadget():
     resources."""
     units = local_source_park_units()
     assert "jasper-usbsink.service" in units
-    assert "jasper-usbsink-volume.service" in units
     # The gadget has hardware-aware composition policy, not a blanket park stop.
     assert "jasper-usbgadget.service" not in units
 
@@ -68,7 +66,6 @@ def test_usb_parking_stops_audio_lifecycle_not_the_composite_gadget():
 def test_audio_refresh_units_stay_at_renderer_boundary():
     units = local_source_audio_refresh_units()
     assert "jasper-usbsink.service" in units
-    assert "jasper-usbsink-volume.service" in units
     # The composite gadget is infrastructure, not a refreshable renderer — a
     # dashboard audio restart must never recompose it (a network blip).
     assert "jasper-usbgadget.service" not in units

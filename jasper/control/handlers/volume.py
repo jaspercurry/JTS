@@ -268,9 +268,8 @@ class VolumeRoutes(ControlHandlerMixin):
         # therefore land far above the run's level and take a driver above its
         # declared cap for the playing stimulus. Every level write is refused for
         # the life of the hold; MUTE stays open as the emergency door.
-        # A SOURCE-OBSERVED write gets the 200 with `observation_applied: false`
-        # that the USB bridge retries against; an AUTHORITATIVE one gets
-        # /measurement/hold's own 409 envelope.
+        # A SOURCE-OBSERVED write gets a 200 with `observation_applied: false`;
+        # an AUTHORITATIVE one gets /measurement/hold's own 409 envelope.
         if measurement_hold.held():
             if not source_name:
                 if self._refuse_authoritative_write(
@@ -316,8 +315,8 @@ class VolumeRoutes(ControlHandlerMixin):
             source=source_name or "authoritative",
             observation_applied=observation_applied,
             client=self.address_string(),
-            # DEBUG for a declined observation: an inactive-source host slider can
-            # retry for hours, and nothing changed.
+            # DEBUG for a declined observation: a slider drag of an inactive
+            # source sends many of them, and nothing changed.
             level=(
                 logging.DEBUG if observation_applied is False
                 else logging.INFO

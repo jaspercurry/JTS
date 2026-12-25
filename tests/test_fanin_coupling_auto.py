@@ -345,9 +345,6 @@ def _auto(
     restarts,
     usb_intent=None,
     camilla_ok=True,
-    fanin_ok=True,
-    camilla_stop_ok=True,
-    camilla_start_ok=True,
 ):
     """Run reconcile_auto with recorded daemon ops."""
     if usb_intent is None:
@@ -355,19 +352,11 @@ def _auto(
 
     def rf():
         restarts.append("fanin")
-        return (fanin_ok, "" if fanin_ok else "fanin restart failed")
+        return (True, "")
 
     def ro():
         restarts.append("outputd")
         return (True, "")
-
-    def rsc():
-        restarts.append("camilla_stop")
-        return (camilla_stop_ok, "" if camilla_stop_ok else "camilla stop failed")
-
-    def rstc():
-        restarts.append("camilla_start")
-        return (camilla_start_ok, "" if camilla_start_ok else "camilla start failed")
 
     def rc():
         restarts.append(f"camilla:{COUPLING_SHM_RING}")
@@ -380,8 +369,6 @@ def _auto(
         usb_intent_enabled=usb_intent,
         restart_fanin=rf,
         restart_outputd=ro,
-        stop_camilla=rsc,
-        start_camilla=rstc,
         reconcile_camilla=rc,
     )
 
@@ -454,8 +441,6 @@ def test_auto_malformed_usb_intent_disarms_stale_combo_then_fails(
         gadget_present=True,
         restart_fanin=lambda: (restarts.append("fanin"), (True, ""))[1],
         restart_outputd=lambda: (restarts.append("outputd"), (True, ""))[1],
-        stop_camilla=lambda: (restarts.append("camilla_stop"), (True, ""))[1],
-        start_camilla=lambda: (restarts.append("camilla_start"), (True, ""))[1],
         reconcile_camilla=lambda: (True, "reconciled"),
     )
 
@@ -466,7 +451,7 @@ def test_auto_malformed_usb_intent_disarms_stale_combo_then_fails(
     assert read_value(text, "JASPER_FANIN_RESAMPLER_CUSHION_DECAY") is None
     assert read_value(text, "JASPER_FANIN_RESAMPLER_CUSHION_DECAY_FLOOR_FRAMES") is None
     assert read_value(text, "JASPER_UNRELATED_SOURCE_SENTINEL") == "enabled"
-    assert restarts == ["camilla_stop", "fanin", "camilla_start"]
+    assert restarts == ["fanin"]
     assert result.combo_armed is False
     assert result.usb_combo_changed is True
     assert result.restarted_fanin_for_combo is True
@@ -526,78 +511,36 @@ def test_auto_is_idempotent_second_pass_writes_nothing(tmp_path, monkeypatch):
     assert "outputd" not in restarts2
 
 
-def test_auto_combo_only_change_forces_fanin_restart(tmp_path, monkeypatch):
-    """A combo-only change on a box already coherent on the ring takes the
-    no-bounce path, so the new combo would not be live until fan-in restarts."""
-    fanin = tmp_path / "fanin.env"
-    fanin.write_text("")
-    _stub_ring_geometry_heals(monkeypatch)
-    restarts: list[str] = []
-    r = _auto(fanin, gadget=True, restarts=restarts)
-    assert r.usb_combo_changed is True
-    assert r.combo_armed is True
-    # The no-bounce path did not restart fan-in, so the combo forced one.
-    assert r.restarted_fanin_for_combo is True
-    assert restarts.count("fanin") == 1
-    assert restarts.index("camilla_stop") < restarts.index("fanin")
-    assert restarts.index("fanin") < restarts.index("camilla_start")
-
-
-def test_auto_combo_change_on_ring_pauses_camilla_around_fanin_restart(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize("fanin_ok", [True, False])
+def test_auto_combo_only_change_restarts_fanin_and_no_other_daemon(
+    tmp_path, monkeypatch, fanin_ok,
 ):
-    """RTTIME-SIGKILL fix — the load-bearing sequence."""
+    """A combo-only change on a box already coherent on the ring takes the
+    no-bounce path, so the new combo would not be live until fan-in restarts.
+    CamillaDSP stays up: a pause is about 30 s of silence on a Pi Zero 2 W."""
     fanin = tmp_path / "fanin.env"
-    # Nothing for the ring convergence to move, so the ONLY change is the combo
-    # fan-in keys -> confirm path -> combo-forced fan-in restart.
     fanin.write_text("")
     _stub_ring_geometry_heals(monkeypatch)
-    restarts: list[str] = []
-    r = _auto(fanin, gadget=True, restarts=restarts)
+    calls: list[tuple[str, str]] = []
+
+    def manage_units(*units, verb, **_kwargs):
+        calls.extend((unit, verb) for unit in units)
+        return {"ok": fanin_ok, "error": "gone"}
+
+    monkeypatch.setattr(
+        "jasper.platform.restart_broker.manage_units", manage_units,
+    )
+    r = cr.reconcile_auto(
+        env_path=fanin,
+        gadget_present=True,
+        usb_intent_enabled=True,
+        reconcile_camilla=lambda: (True, "reconciled"),
+    )
+    assert calls == [(cr.FANIN_UNIT, "reset-failed"), (cr.FANIN_UNIT, "restart")]
+    assert r.combo_armed is True
     assert r.usb_combo_changed is True
-    assert r.restarted_fanin_for_combo is True
-    assert r.ok is True
-    # The confirm path did NOT reconcile-bounce fan-in; the ONE fan-in restart is the
-    # combo's, and it is wrapped: camilla stopped BEFORE, started AFTER.
-    assert restarts.count("fanin") == 1
-    assert "camilla_stop" in restarts and "camilla_start" in restarts
-    assert restarts.index("camilla_stop") < restarts.index("fanin")
-    assert restarts.index("fanin") < restarts.index("camilla_start")
-
-
-def test_auto_ring_combo_camilla_stop_failure_aborts_fanin_restart(tmp_path, monkeypatch):
-    """Failure honesty: if camilla can't be paused on a live ring, the combo fan-in
-    restart is ABORTED (restarting fan-in with camilla live is what SIGKILLs it),
-    surfaced ok=False, and camilla is started back — never left stopped-forever."""
-    fanin = tmp_path / "fanin.env"
-    fanin.write_text("")
-    _stub_ring_geometry_heals(monkeypatch)
-    restarts: list[str] = []
-    r = _auto(fanin, gadget=True, restarts=restarts,
-        camilla_stop_ok=False,
-    )
-    assert r.ok is False
-    assert r.restarted_fanin_for_combo is False
-    assert "fanin" not in restarts  # fan-in restart was aborted
-    assert "camilla_stop" in restarts and "camilla_start" in restarts  # start-back tried
-    assert "aborted fan-in restart" in (r.detail or "")
-
-
-def test_auto_ring_combo_fanin_restart_failure_still_resumes_camilla(tmp_path, monkeypatch):
-    """Failure honesty: if the combo fan-in restart fails AFTER camilla was stopped,
-    camilla is STILL resumed (start called) — never left stopped-forever — and the
-    failure is surfaced ok=False."""
-    fanin = tmp_path / "fanin.env"
-    fanin.write_text("")
-    _stub_ring_geometry_heals(monkeypatch)
-    restarts: list[str] = []
-    r = _auto(fanin, gadget=True, restarts=restarts,
-        fanin_ok=False,
-    )
-    assert r.ok is False
-    assert r.restarted_fanin_for_combo is False
-    assert restarts.index("camilla_stop") < restarts.index("fanin")
-    assert restarts.index("fanin") < restarts.index("camilla_start")
+    assert r.restarted_fanin_for_combo is fanin_ok
+    assert r.ok is fanin_ok
 
 
 def test_fresh_install_auto_arms_exactly_the_documented_combo_block(

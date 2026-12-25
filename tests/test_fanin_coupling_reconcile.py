@@ -19,6 +19,7 @@ SHIPPED_RING_CONF_D = (
 
 from jasper.platform import source_intent_units as units
 from jasper.route.settings import RuntimeEnvAction
+from jasper.platform.atomic_io import advisory_file_lock
 from jasper.platform.env_file import read_value
 from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
 from jasper.cli import fanin_coupling_reconcile
@@ -249,7 +250,7 @@ def test_cli_main_configures_info_logging(monkeypatch, capsys):
         log_event(
             cr.logger,
             "fanin.coupling_reconcile",
-            result="camilla_paused_for_fanin_restart",
+            result="confirmed",
             reason="test",
         )
     finally:
@@ -261,7 +262,7 @@ def test_cli_main_configures_info_logging(monkeypatch, capsys):
         root.setLevel(saved_level)
     err = capsys.readouterr().err
     assert "event=fanin.coupling_reconcile" in err
-    assert "result=camilla_paused_for_fanin_restart" in err
+    assert "result=confirmed" in err
 
 
 def test_production_confirm_uses_nonforcing_camilla_fast_path(monkeypatch):
@@ -514,64 +515,14 @@ def test_cli_requires_a_choice_or_auto(monkeypatch):
 # so their ordered daemon transitions cannot interleave.
 
 
-def test_entry_lock_acquires_and_stamps_pid(tmp_path):
-    import os
-
-    from jasper.route import coupling as cr
-
-    lock = cr._acquire_entry_lock(tmp_path / "l.lock", timeout_seconds=0.5)
-    assert lock.outcome == "acquired" and lock.fh is not None
-    # The holder's pid is stamped for the contention log line.
-    assert (tmp_path / "l.lock").read_text().strip() == str(os.getpid())
-    lock.fh.close()
-
-
-def test_entry_lock_bounded_wait_then_contended(tmp_path):
-    """A second acquisition while held must give up within the bounded wait and
-    name the holder — never block open-ended. (flock is per-open-description,
-    so a second open() in the SAME process contends like a second process.)"""
-    import os
-    import time as _time
-
-    from jasper.route import coupling as cr
-
-    held = cr._acquire_entry_lock(tmp_path / "l.lock", timeout_seconds=0.5)
-    assert held.outcome == "acquired"
-    t0 = _time.monotonic()
-    second = cr._acquire_entry_lock(
-        tmp_path / "l.lock", timeout_seconds=0.3, poll_seconds=0.05
-    )
-    elapsed = _time.monotonic() - t0
-    assert second.outcome == "contended" and second.fh is None
-    assert str(os.getpid()) in second.detail
-    assert elapsed < 5.0  # bounded, not open-ended
-    held.fh.close()
-
-
-def test_entry_lock_fails_open_when_unopenable(tmp_path, caplog):
-    """A broken lock path (no /run on a dev host, non-root probe) must not
-    brick reconciles: fail-open at WARNING, no lock held."""
-    import logging
-
-    from jasper.route import coupling as cr
-
-    with caplog.at_level(logging.WARNING, logger="jasper.route.coupling"):
-        lock = cr._acquire_entry_lock(
-            tmp_path / "missing-dir" / "l.lock", timeout_seconds=0.1
-        )
-    assert lock.outcome == "unavailable" and lock.fh is None
-    fields = event_fields(caplog, "fanin.coupling_reconcile")
-    assert fields["result"] == "entry_lock_unavailable"
-
-
-def test_cli_proceeds_unserialized_when_lock_unavailable(monkeypatch, tmp_path):
+def test_cli_proceeds_unserialized_when_lock_unavailable(monkeypatch, tmp_path, caplog):
     """The fail-open SAFETY PROPERTY at the level it actually lives: an
     unopenable lock file must NOT brick the reconcile — main() runs the verb
     unserialized (returning its real result), never fails closed."""
     from jasper.route import coupling as cr
 
-    # A lock path whose parent dir does not exist -> os.open raises -> unavailable.
-    monkeypatch.setattr(fanin_coupling_reconcile, "ENTRY_LOCK_PATH", str(tmp_path / "no-such-dir" / "l.lock"))
+    # A directory cannot be opened as the lock file.
+    monkeypatch.setattr(fanin_coupling_reconcile, "ENTRY_LOCK_PATH", str(tmp_path))
     monkeypatch.setattr("jasper.platform.env_load.load_env_files", lambda *a, **k: None)
     ran = {"auto": 0}
 
@@ -586,10 +537,13 @@ def test_cli_proceeds_unserialized_when_lock_unavailable(monkeypatch, tmp_path):
 
     monkeypatch.setattr(fanin_coupling_reconcile, "reconcile_auto", fake_auto)
 
-    rc = fanin_coupling_reconcile.main(["--auto"])
+    with caplog.at_level(logging.WARNING, logger="jasper.route.coupling"):
+        rc = fanin_coupling_reconcile.main(["--auto"])
 
     assert rc == 0  # verb ran and succeeded despite no lock
     assert ran["auto"] == 1
+    fields = event_fields(caplog, "fanin.coupling_reconcile")
+    assert fields["result"] == "entry_lock_unavailable"
 
 
 @pytest.mark.parametrize("argv", [["--auto"], [COUPLING_SHM_RING]])
@@ -636,12 +590,9 @@ def test_cli_verbs_run_under_entry_lock(monkeypatch, tmp_path, argv):
     rc = fanin_coupling_reconcile.main(argv)
     assert rc == 0
     assert observed == {"held": True}
-    # ...and released after the pass, its pid stamp cleared: a fresh acquire
-    # succeeds immediately and a later contention line names no finished pass.
-    assert lock_path.read_text() == ""
-    again = cr._acquire_entry_lock(lock_path, timeout_seconds=0.2)
-    assert again.outcome == "acquired"
-    again.fh.close()
+    # ...and released after the pass.
+    probe_lock()
+    assert observed == {"held": False}
 
 
 @pytest.mark.parametrize(
@@ -654,26 +605,20 @@ def test_cli_entry_lock_contention_stops_before_the_verb(
     """#5868: a verb that loses the lock race stops BEFORE any env write or
     daemon op. `--auto` exits 0, so its oneshot never lands `failed` while the
     holder converges the box; the operator verb fails for the person watching."""
-    from jasper.route import coupling as cr
-    from jasper.cli import fanin_coupling_reconcile
-
     lock_path = tmp_path / "entry.lock"
     monkeypatch.setattr(fanin_coupling_reconcile, "ENTRY_LOCK_PATH", str(lock_path))
     monkeypatch.setattr(fanin_coupling_reconcile, "ENTRY_LOCK_TIMEOUT_SECONDS", 0.2)
-    monkeypatch.setattr(fanin_coupling_reconcile, "ENTRY_LOCK_POLL_SECONDS", 0.05)
     monkeypatch.setattr("jasper.platform.env_load.load_env_files", lambda *a, **k: None)
     for verb in ("reconcile_auto", "reconcile_coupling"):
         monkeypatch.setattr(
             fanin_coupling_reconcile, verb, lambda *a, **k: pytest.fail("verb ran despite lock contention")
         )
 
-    held = cr._acquire_entry_lock(lock_path, timeout_seconds=0.5)
-    assert held.outcome == "acquired"
-    try:
-        with caplog.at_level(logging.WARNING, logger="jasper.route.coupling"):
-            assert fanin_coupling_reconcile.main(argv) == exit_code
-    finally:
-        held.fh.close()
+    with (
+        advisory_file_lock(lock_path),
+        caplog.at_level(logging.WARNING, logger="jasper.route.coupling"),
+    ):
+        assert fanin_coupling_reconcile.main(argv) == exit_code
 
     (record,) = event_records(caplog, "fanin.coupling_reconcile")
     assert record.levelno == level
@@ -1000,9 +945,6 @@ def test_default_kick_targets_audio_hardware_reconcile_via_broker_start(monkeypa
 
 
 _UNIT_DIR = Path(__file__).resolve().parents[1] / "deploy" / "systemd"
-# jts4 (Pi Zero 2 W), 2026-08-21, three sequential camilla restarts, anchored
-# Stopping -> Started.
-_MEASURED_CAMILLA_RESTART_SEC = (30.245, 28.621, 28.664)
 
 
 def _unit_directives(name: str) -> list[tuple[str, str]]:
@@ -1016,197 +958,6 @@ def _unit_directives(name: str) -> list[tuple[str, str]]:
     return pairs
 
 
-def test_camilla_start_requeues_the_hardware_reconciler_by_construction():
-    """The dependency that dominates the start bound is structural, not a fluke."""
-    import jasper.route.coupling as cr
-
-    camilla = _unit_directives("jasper-camilla.service")
-    pulled = {
-        unit
-        for key, value in camilla
-        if key in {"Requires", "Wants"}
-        for unit in value.split()
-    }
-    after = {unit for key, value in camilla if key == "After" for unit in value.split()}
-    assert cr.AUDIO_HARDWARE_RECONCILE_UNIT in pulled
-    assert cr.AUDIO_HARDWARE_RECONCILE_UNIT in after
-
-    reconciler = dict(_unit_directives(cr.AUDIO_HARDWARE_RECONCILE_UNIT))
-    assert reconciler["Type"] == "oneshot"
-    assert reconciler.get("RemainAfterExit", "no") == "no"
-    assert reconciler["TimeoutStartSec"] == (
-        f"{int(units._CAMILLA_REQUEUED_RECONCILE_START_SEC)}s"
-    )
-
-    # jasper-camilla declares no start override, so its own ceiling is the
-    # manager default the constant mirrors.
-    assert not [key for key, _ in camilla if key == "TimeoutStartSec"]
-
-
-def test_camilla_start_bound_matches_its_enumerated_terms():
-    """The bound is its terms, not a picked number — and it covers the metal."""
-    assert units._CAMILLA_START_TIMEOUT_SEC == (
-        units._CAMILLA_DEPENDENCY_CRITICAL_PATH_SEC
-        + units._CAMILLA_OWN_START_SEC
-        + units._DAEMON_OP_CLIENT_MARGIN_SEC
-    )
-    # The 8 s bound this shipped with was under every sample measured on jts4;
-    # the derived bound clears all of them.
-    assert max(_MEASURED_CAMILLA_RESTART_SEC) > 8.0
-    assert units._CAMILLA_START_TIMEOUT_SEC > max(_MEASURED_CAMILLA_RESTART_SEC)
-
-
-def test_camilla_dependency_path_follows_the_shipped_ordering_edges():
-    """The dependency term is the critical path, and the edges decide it."""
-    import jasper.route.coupling as cr
-
-    camilla = _unit_directives("jasper-camilla.service")
-    pulled = {
-        unit
-        for key, value in camilla
-        if key in {"Requires", "Wants"}
-        for unit in value.split()
-        if unit.endswith(".service")
-    }
-    after = {unit for key, value in camilla if key == "After" for unit in value.split()}
-    deps = pulled & after
-    assert deps == {
-        cr.AUDIO_HARDWARE_RECONCILE_UNIT,
-        cr.FANIN_UNIT,
-        cr.OUTPUTD_UNIT,
-    }
-
-    def before_of(unit: str) -> set[str]:
-        return {
-            u
-            for key, value in _unit_directives(unit)
-            if key == "Before"
-            for u in value.split()
-        }
-
-    # The serialising edge the critical path rests on.
-    assert cr.OUTPUTD_UNIT in before_of(cr.AUDIO_HARDWARE_RECONCILE_UNIT)
-    # Fan-in orders nothing against the other two, so it runs in parallel.
-    assert not before_of(cr.FANIN_UNIT) & {
-        cr.AUDIO_HARDWARE_RECONCILE_UNIT,
-        cr.OUTPUTD_UNIT,
-    }
-    assert cr.FANIN_UNIT not in before_of(cr.OUTPUTD_UNIT)
-
-    serial = (
-        units._CAMILLA_REQUEUED_RECONCILE_START_SEC + units._CAMILLA_NOTIFY_DEP_START_SEC
-    )
-    assert units._CAMILLA_DEPENDENCY_CRITICAL_PATH_SEC == max(
-        serial, units._CAMILLA_NOTIFY_DEP_START_SEC
-    )
-    # Neither notify dependency declares a start override, so both take the
-    # manager default plus their restart backoff.
-    for unit in (cr.FANIN_UNIT, cr.OUTPUTD_UNIT):
-        directives = dict(_unit_directives(unit))
-        assert "TimeoutStartSec" not in directives, unit
-        assert directives["RestartSec"] == str(int(units._NOTIFY_DEP_RESTART_BACKOFF_SEC))
-
-
-def test_camilla_start_uses_the_derived_bound_through_the_broker(monkeypatch):
-    """Pin the broker contract for the resume that was timing out."""
-    import jasper.route.coupling as cr
-    from jasper.platform import restart_broker
-
-    seen: dict[str, object] = {}
-
-    def fake_manage_units(*units, verb, reason, no_block, timeout):
-        seen.update(units=units, verb=verb, no_block=no_block, timeout=timeout)
-        return {"ok": True}
-
-    monkeypatch.setattr(restart_broker, "manage_units", fake_manage_units)
-
-    ok, detail = cr._start_camilla(reason="t")
-
-    assert ok is True and detail == ""
-    assert seen["units"] == (cr.CAMILLA_UNIT,)
-    assert seen["verb"] == "start"
-    assert seen["no_block"] is False
-    assert seen["timeout"] == units._CAMILLA_START_TIMEOUT_SEC
-
-
-@pytest.mark.parametrize(
-    ("active", "gate_refused", "ok", "detail_head"),
-    [
-        (True, False, True, ""),
-        (False, True, False, "camilla_topology_gate_refused"),
-        (False, False, False, "camilla_inactive_after_start"),
-    ],
-)
-def test_a_camilla_start_that_returned_zero_is_read_back(
-    monkeypatch, tmp_path, active, gate_refused, ok, detail_head,
-):
-    """systemd answers 0 for a start its own ExecCondition SKIPPED (ADR-0283),
-    so the broker's ok is not evidence CamillaDSP came up. The reconciler reads
-    the unit back and names the gate's record when it did not."""
-    import jasper.route.coupling as cr
-    from jasper.platform import restart_broker
-
-    monkeypatch.setattr(
-        restart_broker, "manage_units", lambda *_u, **_k: {"ok": True},
-    )
-    monkeypatch.setattr(
-        "jasper.platform.service_units.read_unit_states",
-        lambda _units, **_k: {
-            cr.CAMILLA_UNIT: {
-                "load_state": "loaded",
-                "active_state": "active" if active else "inactive",
-            }
-        },
-    )
-    record = tmp_path / "gate.state"
-    if gate_refused:
-        record.write_text(
-            "reason=topology_mismatch\nunproved=bbb\nproved=aaa\n", encoding="utf-8",
-        )
-    monkeypatch.setenv("JASPER_CAMILLA_TOPOLOGY_GATE_STATE", str(record))
-
-    started, detail = cr._start_camilla(reason="t")
-
-    assert started is ok
-    assert detail.startswith(detail_head)
-
-
-def test_a_camilla_start_on_a_box_without_the_unit_stays_unknown(monkeypatch):
-    """No systemctl answer, or a manager that never heard of jasper-camilla, is
-    unknown — and unknown must not turn a working start into a reported
-    failure."""
-    import jasper.route.coupling as cr
-    from jasper.platform import restart_broker
-
-    monkeypatch.setattr(
-        restart_broker, "manage_units", lambda *_u, **_k: {"ok": True},
-    )
-    monkeypatch.setattr(
-        "jasper.platform.service_units.read_unit_states", lambda _units, **_k: None,
-    )
-
-    assert cr._start_camilla(reason="t") == (True, "")
-
-
-def test_camilla_stop_keeps_its_bound_because_a_stop_pulls_nothing(monkeypatch):
-    """A stop re-queues no dependency, so the start's dominant term is absent."""
-    import jasper.route.coupling as cr
-    from jasper.platform import restart_broker
-
-    seen: dict[str, object] = {}
-
-    def fake_manage_units(*units, verb, reason, no_block, timeout):
-        seen.update(units=units, verb=verb, timeout=timeout)
-        return {"ok": True}
-
-    monkeypatch.setattr(restart_broker, "manage_units", fake_manage_units)
-    cr._stop_camilla(reason="t")
-
-    assert seen["verb"] == "stop"
-    assert seen["timeout"] == 8.0
-    assert seen["timeout"] < units._CAMILLA_START_TIMEOUT_SEC
-
-
 def test_coupling_auto_unit_ceiling_matches_the_derived_enumeration():
     """The shipped ceiling is the enumeration plus its stated headroom."""
     assert units.COUPLING_AUTO_TIMEOUT_START_SEC == (
@@ -1216,30 +967,6 @@ def test_coupling_auto_unit_ceiling_matches_the_derived_enumeration():
 
     shipped = dict(_unit_directives("jasper-fanin-coupling-auto.service"))
     assert shipped["TimeoutStartSec"] == str(int(units.COUPLING_AUTO_TIMEOUT_START_SEC))
-
-
-def test_coupling_auto_enumeration_carries_the_camilla_resume():
-    """The enumerated pass contains the derived resume, not the old 8 s bound."""
-    assert units.COUPLING_AUTO_ENUMERATED_WORST_SEC > units._CAMILLA_START_TIMEOUT_SEC
-    # Re-deriving the pass with the old bound must land materially lower, which
-    # is what makes the resume a load-bearing term rather than noise.
-    saved = units._CAMILLA_START_TIMEOUT_SEC
-    try:
-        units._CAMILLA_START_TIMEOUT_SEC = 8.0
-        with_old_bound = units._coupling_auto_pass_ceiling_sec()
-    finally:
-        units._CAMILLA_START_TIMEOUT_SEC = saved
-    assert units.COUPLING_AUTO_ENUMERATED_WORST_SEC - with_old_bound == (
-        saved - 8.0
-    )
-
-
-def test_camilla_start_consumes_a_crash_budget_but_stop_does_not():
-    import jasper.route.coupling as cr
-
-    assert cr.CAMILLA_UNIT in cr._CRASH_BUDGET_UNITS
-    assert "start" in cr._START_BUDGET_VERBS
-    assert "stop" not in cr._START_BUDGET_VERBS
 
 
 def test_audio_hardware_reconcile_unit_is_broker_start_permitted():
@@ -1271,117 +998,6 @@ def test_shm_ring_is_the_only_coupling_the_cli_accepts(
     assert len(calls) == 1
     with pytest.raises(SystemExit):
         fanin_coupling_reconcile.main(["loopback"])
-
-
-# ---------------------------------------------------------------------------
-# CamillaDSP-coordinated fan-in restart (RTTIME-SIGKILL fix).
-#
-# While a fan-in-written ring/pipe coupling is live, a bare fan-in *process*
-# restart detaches the ring writer; camilladsp's ioplug capture reader busy-spins
-# and the SCHED_FIFO+LimitRTTIME unit is hard SIGKILLed ~213 ms later, cascading
-# into a failed camilla. _restart_fanin_coordinated pauses camilla (clean
-# SIGTERM) first and resumes it after fan-in is back.
-# ---------------------------------------------------------------------------
-
-
-def _coord_ops(*, fanin_ok=True, stop_ok=True, start_ok=True):
-    """Recording (calls, do_restart, do_stop_camilla, do_start_camilla) hooks."""
-    calls: list[str] = []
-
-    def do_restart() -> tuple[bool, str]:
-        calls.append("fanin")
-        return (fanin_ok, "" if fanin_ok else "fanin restart failed")
-
-    def do_stop_camilla() -> tuple[bool, str]:
-        calls.append("camilla_stop")
-        return (stop_ok, "" if stop_ok else "camilla stop failed")
-
-    def do_start_camilla() -> tuple[bool, str]:
-        calls.append("camilla_start")
-        return (start_ok, "" if start_ok else "camilla start failed")
-
-    return calls, do_restart, do_stop_camilla, do_start_camilla
-
-
-def _coordinated(calls_ops, **kw):
-    from jasper.route.coupling import _restart_fanin_coordinated
-
-    _calls, do_restart, do_stop, do_start = calls_ops
-    return _restart_fanin_coordinated(
-        do_restart,
-        do_stop,
-        do_start,
-        reason="t",
-        phase="test",
-        **kw,
-    )
-
-
-def test_coordinated_ring_pauses_before_and_resumes_after():
-    """The load-bearing order: camilla is STOPPED before the fan-in restart and
-    STARTED after it — exactly the fan-in -> camilla order the recover script proves."""
-    ops = _coord_ops()
-    calls = ops[0]
-    r = _coordinated(ops)
-    assert calls == ["camilla_stop", "fanin", "camilla_start"]
-    assert r.ok is True
-    assert r.fanin_restarted is True
-    assert r.camilla_stopped is True and r.camilla_started is True
-
-
-def test_coordinated_stop_failure_aborts_fanin_restart_and_keeps_camilla_running():
-    """Safe direction #1: if camilla can't be paused it may still be on the ring, so
-    we must NOT restart fan-in (that is what SIGKILLs it). Abort, surface ok=False,
-    and ensure camilla is running (start-back) — never leave it stopped-forever."""
-    ops = _coord_ops(stop_ok=False)
-    calls = ops[0]
-    r = _coordinated(ops)
-    # fan-in was NOT restarted; camilla start-back WAS attempted after the failed stop.
-    assert "fanin" not in calls
-    assert calls == ["camilla_stop", "camilla_start"]
-    assert r.ok is False
-    assert r.fanin_restarted is False
-    assert r.camilla_stopped is False
-    assert r.camilla_started is True
-    assert "aborted fan-in restart" in r.detail
-
-
-def test_coordinated_fanin_failure_still_resumes_camilla():
-    """Safe direction #2: if the fan-in restart fails AFTER camilla was stopped, we
-    STILL start camilla back — never leave the DSP stopped-forever."""
-    ops = _coord_ops(fanin_ok=False)
-    calls = ops[0]
-    r = _coordinated(ops)
-    # camilla was resumed even though fan-in failed.
-    assert calls == ["camilla_stop", "fanin", "camilla_start"]
-    assert r.ok is False
-    assert r.fanin_restarted is False
-    assert r.camilla_started is True
-    assert "fan-in restart failed" in r.detail
-
-
-def test_coordinated_resume_failure_is_surfaced():
-    """A failed camilla RESUME is surfaced (ok=False, detail) so the operator/doctor
-    sees the DSP is down; jasper-recover remains the backstop."""
-    ops = _coord_ops(start_ok=False)
-    r = _coordinated(ops)
-    assert r.ok is False
-    assert r.fanin_restarted is True
-    assert r.camilla_started is False
-    assert "camilla resume failed" in r.detail
-
-
-def test_camilla_stop_start_are_broker_authorized():
-    """Contract pin (AGENTS.md 'pin promises with tests'): the coordinated restart
-    stops+starts jasper-camilla through the broker, so pin that the broker + polkit
-    already authorize exactly that."""
-    from jasper.platform import restart_broker as rb
-
-    assert "jasper-camilla.service" in rb.MANAGED_UNITS
-    assert "stop" in rb.ALLOWED_VERBS
-    assert "start" in rb.ALLOWED_VERBS
-    assert rb._unit_allowed_for_verb("jasper-camilla.service", "stop") is True
-    assert rb._unit_allowed_for_verb("jasper-camilla.service", "start") is True
 
 
 # --- #2175: a config-apply restart must not spend the crash-reboot budget ----
@@ -1470,16 +1086,11 @@ def test_start_budget_reset_covers_only_crash_budget_daemon_starts(monkeypatch):
     monkeypatch.setattr("jasper.platform.restart_broker.manage_units", fake_manage)
 
     cr._restart_outputd(reason="t")
-    cr._stop_camilla(reason="t")
-    cr._start_camilla(reason="t")
     cr.start_audio_hardware_reconcile(reason="t")
 
     assert calls == [
         (cr.OUTPUTD_UNIT, "reset-failed"),
         (cr.OUTPUTD_UNIT, "restart"),
-        (cr.CAMILLA_UNIT, "stop"),
-        (cr.CAMILLA_UNIT, "reset-failed"),
-        (cr.CAMILLA_UNIT, "start"),
         (cr.AUDIO_HARDWARE_RECONCILE_UNIT, "start"),
     ]
     # Why the oneshot is excluded rather than merely unnecessary.

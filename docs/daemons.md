@@ -16,14 +16,13 @@ Class is the unit's restart class (see [Restart classes](#restart-classes)). Run
 | [`jasper-correction-web.service`](../deploy/systemd/jasper-correction-web.service) | Room correction wizard | `jasper.web.correction_setup` | 127.0.0.1:8770 (socket) | jasper-web | `default` |
 | [`jasper-fanin.service`](../deploy/systemd/jasper-fanin.service) | Sums renderer lanes into one music stream | Rust `rust/jasper-fanin` | `/run/jasper-fanin/control.sock`, `/run/jasper-fanin/tts.sock` | root | `core` |
 | [`jasper-input.service`](../deploy/systemd/jasper-input.service) | HID buttons and accessory mics | `jasper.accessories.bridge` | see unit | jasper-input | `default` |
-| [`jasper-mux.service`](../deploy/systemd/jasper-mux.service) | Picks the active audio source | `jasper.mux` | `/run/jasper-mux/control.sock` | jasper-mux | `default` |
+| [`jasper-mux.service`](../deploy/systemd/jasper-mux.service) | Picks the active audio source; follows a USB host's volume slider | `jasper.mux` | `/run/jasper-mux/control.sock` | jasper-mux | `default` |
 | [`jasper-outputd.service`](../deploy/systemd/jasper-outputd.service) | Owns the final output device | Rust `rust/jasper-outputd` | `/run/jasper-outputd/control.sock` | root | `core` |
 | [`jasper-snapclient.service`](../deploy/systemd/jasper-snapclient.service) | Snapcast client for multi-room | Snapcast `snapclient` | none | root | `default`; own `RestartSec` |
 | [`jasper-snapserver.service`](../deploy/systemd/jasper-snapserver.service) | Snapcast server for multi-room | Snapcast `snapserver` | port 1704 stream, 1780 JSON-RPC (from code) | root | `default` |
 | [`jasper-usb-hcd-recover.service`](../deploy/systemd/jasper-usb-hcd-recover.service) | Rebinds a dead USB host controller | shell `deploy/bin/jasper-usb-hcd-recover` | see unit | root | `default` |
 | [`jasper-usbmic.service`](../deploy/systemd/jasper-usbmic.service) | Sends the mic to a USB host (†) | `jasper.usbsink.mic_relay` | see unit | jasper-usbmic | `default` |
 | [`jasper-usbnet-dhcp.service`](../deploy/systemd/jasper-usbnet-dhcp.service) | DHCP on the USB network | dnsmasq | see unit | root | `default` |
-| [`jasper-usbsink-volume.service`](../deploy/systemd/jasper-usbsink-volume.service) | Watches USB host volume | `jasper.cli.usbsink_volume_main` | see unit | root | `default` |
 | [`jasper-voice.service`](../deploy/systemd/jasper-voice.service) | Wake word, live LLM, tools (†) | `jasper.voice.daemon_main` | `/run/jasper/voice.sock`; UDP 9876 mic in | jasper-voice | `default` |
 | [`jasper-web.service`](../deploy/systemd/jasper-web.service) | Setup wizards, System, Chat history, Bluetooth (‡) | `jasper.web` | 127.0.0.1: 8765, 8767-8769, 8772-8775, 8777-8779, 8783-8787 (socket) | jasper-web | `default` |
 | [`librespot.service`](../deploy/systemd/librespot.service) | Spotify Connect renderer | librespot (`/usr/bin/librespot`) | see unit | librespot | `default` |

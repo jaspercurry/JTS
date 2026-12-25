@@ -10,17 +10,17 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+from contextlib import ExitStack
 
 from jasper.fanin.coupling import COUPLING_SHM_RING
 from jasper.platform.log_event import log_event
 from jasper.platform import (
     env_load, )
+from jasper.platform.atomic_io import advisory_file_lock
 from jasper.platform.logging_setup import configure_logging
 from jasper.route.coupling import (
     ENTRY_LOCK_PATH,
-    ENTRY_LOCK_POLL_SECONDS,
     ENTRY_LOCK_TIMEOUT_SECONDS,
-    _acquire_entry_lock,
     logger,
     reconcile_auto,
     reconcile_coupling,
@@ -76,25 +76,31 @@ def main(argv: "list[str] | None" = None) -> int:
     if not any(_modes):
         parser.error("give an explicit coupling or --auto")
 
-    lock = _acquire_entry_lock(
-        ENTRY_LOCK_PATH,
-        timeout_seconds=ENTRY_LOCK_TIMEOUT_SECONDS,
-        poll_seconds=ENTRY_LOCK_POLL_SECONDS,
-    )
-    if lock.outcome == "contended":
-        return _handle_entry_lock_contention(args, detail=lock.detail)
-    try:
+    with ExitStack() as held:
+        try:
+            held.enter_context(
+                advisory_file_lock(
+                    ENTRY_LOCK_PATH,
+                    mode=0o600,
+                    timeout_sec=ENTRY_LOCK_TIMEOUT_SECONDS,
+                )
+            )
+        except TimeoutError:
+            return _handle_entry_lock_contention(args)
+        except OSError as e:
+            # A broken lock path must not brick the reconcile: go on without it.
+            log_event(
+                logger,
+                "fanin.coupling_reconcile",
+                result="entry_lock_unavailable",
+                lock_path=ENTRY_LOCK_PATH,
+                error=e,
+                level=logging.WARNING,
+            )
         return _run_entry_verb(args)
-    finally:
-        if lock.fh is not None:
-            try:
-                lock.fh.truncate(0)  # before close, or it could wipe the next holder's stamp
-            except OSError:
-                pass  # the stamp is diagnostic only
-            lock.fh.close()
 
 
-def _handle_entry_lock_contention(args, *, detail: str = "") -> int:
+def _handle_entry_lock_contention(args) -> int:
     """Stop a verb that lost the entry lock, before any env write or daemon op.
 
     ``--auto`` exits 0 at WARNING: the pass holding the lock converges the box
@@ -107,16 +113,14 @@ def _handle_entry_lock_contention(args, *, detail: str = "") -> int:
         reason=args.reason,
         lock_path=ENTRY_LOCK_PATH,
         timeout_seconds=ENTRY_LOCK_TIMEOUT_SECONDS,
-        detail=detail or None,
         level=logging.WARNING if args.auto else logging.ERROR,
     )
     if args.auto:
         return 0
     print(
         "fan-in coupling reconcile: another reconcile pass holds "
-        f"{ENTRY_LOCK_PATH} ({detail or 'unknown holder'}); "
-        f"aborted after {ENTRY_LOCK_TIMEOUT_SECONDS:g}s without touching env "
-        "or daemons.",
+        f"{ENTRY_LOCK_PATH}; aborted after {ENTRY_LOCK_TIMEOUT_SECONDS:g}s "
+        "without touching env or daemons.",
         file=sys.stderr,
     )
     return 1

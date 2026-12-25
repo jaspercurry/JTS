@@ -12,6 +12,7 @@ from typing import Any, Literal
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE as SAMPLE_RATE
 from jasper.fanin.status import USBSINK_INPUT_LABEL
+from jasper.platform.env_file import read_value
 from jasper.platform.json_fields import as_mapping
 from jasper.platform.paths import resolve_state_path
 
@@ -62,14 +63,7 @@ def read_requested_mode(
         )
     except FileNotFoundError:
         return DEFAULT_MODE
-    found: str | None = None
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or "=" not in stripped:
-            continue
-        key, value = stripped.split("=", 1)
-        if key.strip() == STATE_ENV_KEY:
-            found = value.strip().strip('"').strip("'")
+    found = read_value(text, STATE_ENV_KEY)
     return DEFAULT_MODE if found is None else normalize_mode(found)
 
 

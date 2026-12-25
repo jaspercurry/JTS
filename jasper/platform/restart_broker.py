@@ -79,9 +79,6 @@ MANAGED_UNITS = frozenset({
     "nqptp.service",
     LIBRESPOT_SERVICE,
     "jasper-usbsink.service",
-    # jasper.local_sources.registry declares it a USB-sink runtime unit, so every
-    # restart path the registry drives targets it.
-    "jasper-usbsink-volume.service",
     # jasper-control restarts it after persisting intent; the root oneshot owns the
     # delayed recompose, so an in-process timer cannot be lost on exit.
     "jasper-usbmic-apply.service",
@@ -156,13 +153,11 @@ _DEFAULT_EXEC_TIMEOUT_SEC = 30.0
 # validated request (unit, verb), never from a client-supplied number alone.
 _EXEC_TIMEOUT_CEILING_SEC = 120.0
 _SOURCE_INTENT_RECONCILE_UNIT = SOURCE_INTENT_RECONCILE_UNIT
-_CAMILLA_UNIT = CAMILLA_SERVICE
 # Blocking single-unit requests whose target can legally outrun that ceiling. This
 # boundary must never truncate a source-intent pass; see
 # jasper.platform.source_intent_units.RECONCILE_BROKER_TIMEOUT_SECONDS.
 _EXTENDED_EXEC_TIMEOUT_CEILING_SEC: dict[tuple[str, str], float] = {
     (_SOURCE_INTENT_RECONCILE_UNIT, "start"): _SOURCE_INTENT_EXEC_TIMEOUT_CEILING_SEC,
-    (_CAMILLA_UNIT, "start"): source_intent_units._CAMILLA_START_TIMEOUT_SEC,
     (USB_COUPLING_UNIT, "start"): unit_action_timeout_sec(USB_COUPLING_UNIT, "start"),
 }
 _MAX_REQUEST_BYTES = 4096
@@ -585,8 +580,8 @@ def request_restart(
             #
             # Only the two "peer already closed" errors, not OSError: after those
             # the read returns at once, whereas a send that TIMED OUT would buy a
-            # second full socket deadline, and doubling the 2567 s source-intent
-            # budget would leave too little of nginx's 5700 s proxy_read_timeout.
+            # second full socket deadline, and nginx's proxy_read_timeout has no
+            # room for it beside two source-intent passes.
             send_error: OSError | None = None
             try:
                 sock.sendall((payload + "\n").encode("utf-8"))

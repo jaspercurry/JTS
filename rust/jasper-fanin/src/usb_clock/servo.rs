@@ -279,7 +279,6 @@ pub struct HostClockConfig {
 pub struct Obs {
     pub playing: bool,
     pub host_connected: bool,
-    pub preempted: bool,
     /// No DECLARED fill ramp is in progress: the lane's own machinery is not currently
     /// commanding its buffer toward a new depth.
     ///
@@ -637,7 +636,7 @@ impl HostClock {
             return Vec::new();
         }
 
-        let session = obs.host_connected && obs.playing && !obs.preempted;
+        let session = obs.host_connected && obs.playing;
         if obs.steady {
             self.smoothed.update(obs.fill_frames, obs.correction_ppm);
             self.hold_ticks = 0;
@@ -666,9 +665,7 @@ impl HostClock {
             }
         } else if !session && self.session_active {
             self.session_active = false;
-            let reason = if obs.preempted {
-                "preempted"
-            } else if !obs.host_connected {
+            let reason = if !obs.host_connected {
                 "host_disconnected"
             } else {
                 "stream_stop"
@@ -1330,7 +1327,6 @@ mod tests {
         Obs {
             playing,
             host_connected: host,
-            preempted: false,
             steady,
             fill_frames: fill,
             correction_ppm: 0.0,
@@ -1458,7 +1454,6 @@ mod tests {
             let obs = Obs {
                 playing: true,
                 host_connected: true,
-                preempted: false,
                 steady: true,
                 fill_frames: lane.fill,
                 correction_ppm: lane.published_ppm(),
@@ -1549,7 +1544,6 @@ mod tests {
                 let obs = Obs {
                     playing: true,
                     host_connected: true,
-                    preempted: false,
                     steady: true,
                     fill_frames: lane.fill,
                     correction_ppm: lane.published_ppm(),
@@ -2182,7 +2176,7 @@ mod tests {
     }
 
     #[test]
-    fn preempt_mid_measurement_aborts() {
+    fn disconnect_mid_measurement_aborts() {
         let mut hc = HostClock::new(enabled_cfg());
         hc.startup_neutralize();
         let mut t = 0u64;
@@ -2195,7 +2189,7 @@ mod tests {
         assert!(!hc.probe_waiting_for_lock(), "baseline is in flight");
         t += 1;
         let mut ob = obs(true, true, 400.0);
-        ob.preempted = true;
+        ob.host_connected = false;
         let actions = hc.tick(ob, t * 1000);
         assert_eq!(hc.probe_result(), ProbeResult::Aborted);
         assert!(
@@ -2214,7 +2208,7 @@ mod tests {
         assert!(hc.probe_waiting_for_lock(), "still in AwaitLock");
         assert_eq!(hc.probe_result(), ProbeResult::None);
         let mut ob = obs(true, true, 400.0);
-        ob.preempted = true;
+        ob.host_connected = false;
         let actions = hc.tick(ob, 2000);
         assert_eq!(
             hc.probe_result(),
@@ -2278,7 +2272,6 @@ mod tests {
         Obs {
             playing: true,
             host_connected: true,
-            preempted: false,
             steady: true,
             fill_frames: 400.0,
             correction_ppm,
