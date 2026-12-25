@@ -8,8 +8,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 GRAPH_FLAT_FULL_RANGE = "flat_full_range"
-GRAPH_ALL_MUTED_ACTIVE_STARTUP = "all_muted_active_startup"
-GRAPH_GUARDED_COMMISSIONING = "guarded_commissioning"
 GRAPH_APPROVED_ACTIVE_RUNTIME = "approved_active_runtime"
 GRAPH_DRIVER_DOMAIN_BASELINE = "driver_domain_baseline"
 GRAPH_PROGRAM_BAKE_PIPE = "program_bake_pipe"

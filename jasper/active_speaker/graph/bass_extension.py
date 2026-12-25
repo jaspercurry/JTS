@@ -18,15 +18,11 @@ from jasper.audio_measurement.evidence_identity import NormalizedActiveRawIdenti
 from jasper.bass_extension.dynamic import validate_dynamic_bass_descriptor
 from jasper.bass_extension.dynamic_graph import dynamic_bass_owner_groups, validated_base_graph
 from jasper.output.topology import OutputTopology
-from jasper.platform.json_fields import issue as _issue
 
 from ..camilla_yaml import _reserialize_keeping_header
 from ..environment import classify_camilla_config_text, parse_camilla_statefile_config_path
 from ..graph_types import (
-    GRAPH_ALL_MUTED_ACTIVE_STARTUP,
     GRAPH_APPROVED_ACTIVE_RUNTIME,
-    GRAPH_GUARDED_COMMISSIONING,
-    GRAPH_UNSAFE,
     GraphSafety,
 )
 from ..output_contract import (
@@ -86,7 +82,7 @@ def _classify_bass_extension_snapshot(
             descriptor = validate_dynamic_bass_descriptor(descriptor)
             contract = classify_output_contract(topology)
             channels = tuple(sorted(bass_extension_output_indexes(contract)))
-            # Startup/parked graphs have their own proof and contain no extension.
+            # A parked graph has its own proof and contains no extension.
             source = str(classify_camilla_config_text(graph_text).get("source") or "")
             if source in (ACTIVE_BASELINE_SOURCE, ACTIVE_DRIVER_DOMAIN_SOURCE):
                 graph_text = _reserialize_keeping_header(graph_text, validated_base_graph(
@@ -113,18 +109,6 @@ def _classify_bass_extension_snapshot(
         ),
         excited_target_ids=excited_target_ids,
     )
-    if graph.classification in (GRAPH_ALL_MUTED_ACTIVE_STARTUP, GRAPH_GUARDED_COMMISSIONING):
-        # The parked graph is the only silent graph a box may boot. See ADR-0504.
-        graph = replace(
-            graph,
-            classification=GRAPH_UNSAFE,
-            allowed=False,
-            issues=(*graph.issues, _issue(
-                "blocker",
-                "active_commissioning_graph_not_bootable",
-                "a commissioning graph is not a legal boot graph",
-            )),
-        )
     return replace(
         graph,
         details={

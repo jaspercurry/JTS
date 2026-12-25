@@ -180,9 +180,7 @@ def test_every_emit_keeps_rear_muted_and_primary_filters_unchanged(layout, emitt
 @pytest.mark.parametrize("mutation", ["unmute", "unwire", "reinject"])
 def test_runtime_refuses_audible_rear_graph(mutation):
     preset, topology = _rear_pair("mono")
-    text = emit.emit_active_speaker_commissioning_config(
-        preset, playback_device="jts_ring_active_playback", audible_outputs=frozenset(),
-    )
+    text = emit.emit_active_speaker_baseline_config(preset, playback_device="jts_ring_active_playback")
     clean = classify_camilla_graph(topology=topology, text=text)
     assert clean.allowed, clean.issues
     payload = yaml.safe_load(text)
@@ -193,7 +191,7 @@ def test_runtime_refuses_audible_rear_graph(mutation):
         payload["pipeline"] = [p for p in payload["pipeline"] if name not in p.get("names", [])]
     else:
         payload["pipeline"].append({"type": "Mixer", "name": "split_active_2way"})
-    result = classify_camilla_graph(topology=topology, text=yaml.safe_dump(payload))
+    result = classify_camilla_graph(topology=topology, text=_reserialized(text, payload))
     assert "rear_output_not_muted" in {i["code"] for i in result.issues}
 
 

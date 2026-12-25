@@ -36,7 +36,7 @@ from jasper.output.topology_store import (
     save_output_topology,
 )
 from tests.test_active_speaker_runtime_contract import (
-    _active_yaml, _flat_yaml, _under_charged_boosted_baseline,
+    _flat_yaml, _under_charged_boosted_baseline, _unproved_split_yaml,
 )
 from tests.active_speaker_fixtures import _topology
 
@@ -407,7 +407,7 @@ def test_a_read_only_convergence_stamps_nothing(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("case", [
     "heal", "heal_current", "read_only", "disabled", "missing", "bad_candidate", "unsafe_emit",
-    "publish_error", "reselect_refusal", "already_safe", "current_startup", "regressed", "regressed_unproved",
+    "publish_error", "reselect_refusal", "already_safe", "current_unproved", "regressed", "regressed_unproved",
     "adr_0352_section",
 ])
 def test_boot_rebuilds_saved_tune_before_parking(tmp_path, monkeypatch, case):
@@ -432,8 +432,6 @@ def test_boot_rebuilds_saved_tune_before_parking(tmp_path, monkeypatch, case):
     } if not regressed else {})
     banked = publish_authored_candidate(candidate, root=tmp_path / "bank")
     paths = _boot_convergence_paths(tmp_path)
-    startup = tmp_path / "startup.yml"
-    startup.write_text(_active_yaml("mono", 2, frozenset()))
     artifact = tmp_path / "baseline.yml"
     applied = prepare_applied_baseline_profile(
         banked, declaration=declaration, design_draft=draft, config_path=artifact,
@@ -459,8 +457,8 @@ def test_boot_rebuilds_saved_tune_before_parking(tmp_path, monkeypatch, case):
     # A commissioned box boots its applied artifact itself.
     current = artifact if case == "heal_current" or regressed else tmp_path / "prior.yml"
     current.write_text(artifact.read_text())
-    if case == "current_startup":
-        current = startup
+    if case == "current_unproved":
+        current.write_text(_unproved_split_yaml())
     paths["statefile_path"].write_text(f"config_path: {current}\nvolume: -18.0\nmute: false\n")
     if case == "missing":
         paths["applied_baseline_path"].unlink()
@@ -498,9 +496,9 @@ def test_boot_rebuilds_saved_tune_before_parking(tmp_path, monkeypatch, case):
     assert len(calls) == (0 if case in {
         "read_only", "disabled", "missing", "already_safe",
     } else 1)
-    if case in {"heal", "heal_current", "current_startup", "regressed"}:
+    if case in {"heal", "heal_current", "current_unproved", "regressed"}:
         assert result.decision.status == (
-            "select_active_baseline" if case in {"heal", "current_startup"} else "preserve_current")
+            "select_active_baseline" if case in {"heal", "current_unproved"} else "preserve_current")
         assert result.decision.preferred_graph.allowed
         if case == "heal":
             assert result.decision.current_graph.issues[0]["code"] == "bass_extension_block_invalid"

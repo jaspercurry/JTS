@@ -173,16 +173,16 @@ def _stage_flat_graph_on_a_tweeter_layout(monkeypatch, tmp_path):
     )
 
 
-def _stage_commissioning_graph_loaded(monkeypatch, tmp_path):
-    from tests.test_active_speaker_runtime_contract import _active_yaml
+def _stage_unproved_split_graph_loaded(monkeypatch, tmp_path):
+    from tests.test_active_speaker_runtime_contract import _unproved_split_yaml
     from tests.active_speaker_fixtures import _active_topology
 
     _point_at_topology_and_config(
         monkeypatch,
         tmp_path,
         _active_topology("mono", "active_2_way"),
-        _active_yaml("mono", 2, frozenset()),
-        "tweeter_commission.yml",
+        _unproved_split_yaml(),
+        "unproved_split.yml",
     )
 
 
@@ -237,7 +237,7 @@ def _seed_control_reports_playing() -> None:
             active_speaker.REASON_GRAPH_UNSAFE, False,
         ),
         (
-            _stage_commissioning_graph_loaded, "fail",
+            _stage_unproved_split_graph_loaded, "fail",
             active_speaker.REASON_GRAPH_UNSAFE, False,
         ),
     ],
@@ -416,11 +416,11 @@ def test_check_sound_profile_accepts_every_jts_generated_active_name(
     (False, "warn", active_speaker.REASON_SOUND_PROFILE_NOT_ACTIVE),
 ])
 def test_check_sound_profile_follows_the_active_graph_carrier(monkeypatch, tmp_path, baseline, status, reason):
-    from tests.test_active_speaker_runtime_contract import _active_baseline_yaml, _active_yaml
+    from tests.test_active_speaker_runtime_contract import _active_baseline_yaml, _unproved_split_yaml
 
     profile = tmp_path / "sound_profile.json"
     profile.write_text(json.dumps(_SAVED_SOUND_PROFILE))
-    text = _active_baseline_yaml("mono", 2) if baseline else _active_yaml("mono", 2, {1})
+    text = _active_baseline_yaml("mono", 2) if baseline else _unproved_split_yaml()
     _point_at_config(monkeypatch, tmp_path, text, name="active_speaker_baseline_candidate_abc123def456.yml")
     monkeypatch.setenv("JASPER_SOUND_PROFILE_PATH", str(profile))
 
