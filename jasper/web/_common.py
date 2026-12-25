@@ -39,9 +39,10 @@ entry wrapped in `read_guarded(...)`, which composes the permissive read guard
 to the strict one.
 
 Every `<form method="post">` includes `{csrf_field_html(csrf_token)}`. Every
-page that uses fetch() for state changes includes
+page that uses fetch() for state changes on a wizard route includes
 `{csrf_meta_html(csrf_token)}` and imports `deploy/assets/shared/js/http.js`,
-then uses `jsonHeaders()` or `csrfHeaders({...})` on state-changing POSTs.
+then uses `jsonHeaders()` or `csrfHeaders({...})` on state-changing POSTs. A
+POST that nginx sends to jasper-control needs no token. See ADR-0451.
 
 DO NOT:
 * redirect to `./?msg=Saved…`, which pollutes browser history. Use
@@ -55,7 +56,7 @@ DO NOT:
   plus the double-submit check stops it.
 
 JSON-bodied POSTs are CORS-preflighted, which blocks simple cross-origin form
-attacks, but new mutating fetch() endpoints should still send the shared
+attacks, but new mutating wizard endpoints should still require the shared
 `X-CSRF-Token` header. Read-only probe endpoints may skip CSRF when they do not
 reveal secrets or mutate speaker state.
 

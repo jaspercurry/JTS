@@ -616,7 +616,6 @@ function initMic() {
     renderMic(want_muted, available);
     setMicState(want_muted ? 'Pausing' : 'Resuming');
     try {
-      // /mic/mute is token-gated; jsonHeaders() carries the token.
       var resp = await fetch('/mic/mute', {
         method: 'POST',
         headers: jsonHeaders(),
