@@ -462,8 +462,6 @@ def test_complex_correction_response_carries_minimum_phase():
 
 def test_complex_correction_response_phase_sensitivity_two_branch_sum():
     """#1667 regression — the exact failure shape."""
-    from jasper.audio_measurement.analysis import notch_excluded_tracking_error_db
-    from jasper.audio_measurement.program_analysis.model import VERIFY_NOTCH_EXCLUSION_DB
     from jasper.audio_measurement.program_analysis.response import predicted_branch_sum
 
     fc = 2000.0
@@ -487,14 +485,11 @@ def test_complex_correction_response_phase_sensitivity_two_branch_sum():
     true_db = to_db(predicted_branch_sum(w_branch * H_complex, t_branch, 0.0, 0.0, sign))
     zero_phase_db = to_db(predicted_branch_sum(w_branch * H_zero_phase, t_branch, 0.0, 0.0, sign))
 
-    # Compare each model's predicted summation against truth the SAME way the
-    # VERIFY gate does (notch-excluded max, so the deep-null bins — where any
-    # model is hypersensitive — don't dominate; the divergence measured here is
-    # the shoulder region, exactly what the live gate scored).
-    band = (fc / 2.0, fc * 2.0)
-    _, zero_phase_err = notch_excluded_tracking_error_db(
-        freqs, zero_phase_db, true_db, band,
-        notch_exclusion_db=VERIFY_NOTCH_EXCLUSION_DB, notch_reference_db=true_db)
+    # Judged off the crossover's own deep null, where any model is hypersensitive.
+    band = (freqs >= fc / 2.0) & (freqs <= fc * 2.0)
+    keep = band & (true_db >= np.median(true_db[band]) - 12.0)
+    error = (zero_phase_db - true_db)[keep]
+    zero_phase_err = float(np.max(np.abs(error - np.mean(error))))
     assert zero_phase_err > 1.0, f"zero-phase should mispredict by >1 dB, got {zero_phase_err}"
     # The complex model's exactness against the emitted-biquad truth is pinned
     # independently by the profile-level magnitude/phase parity tests

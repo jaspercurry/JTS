@@ -263,16 +263,6 @@ CHANNEL_MAP_MIN_ISOLATION_DB = 12.0
 # capture's SNR came from the same wrong window. PROVISIONAL.
 DELTA_IMPLAUSIBLE_GAP_DB = 2.0 * (CHANNEL_MAP_TARGET_RISE_DB + CHANNEL_MAP_MIN_ISOLATION_DB)
 
-# VERIFY tracking-error smoothing: 1/6-octave.
-VERIFY_TRACKING_SMOOTHING_FRACTION = 6
-
-# VERIFY tracking MAX comparator: a bin is excluded when the predicted sum sits more than
-# this many dB below its own median over the tracking band. Inside a predicted notch,
-# depth agreement is hypersensitive (one hardware reading of 3.05 dB rms / 27.83 dB max
-# was a shifted predicted notch, not a broadband divergence). RMS stays full-band.
-VERIFY_NOTCH_EXCLUSION_DB = 12.0
-
-
 @dataclass(frozen=True)
 class MeasurementGeometry:
     """Declared physical geometry the analysis corrects for.
@@ -375,10 +365,7 @@ class MeasurementPriors:
 
     ``crossover_fc_hz`` scopes the overlap band and the VERIFY window;
     ``align_search_ms`` bounds the delay search; ``target_capture_dbfs`` is
-    the capture-peak ceiling of the CHECK gain solve. ``predicted_sum`` is the
-    summed magnitude VERIFY's tracking compares against, and
-    ``measure_excited_band_hz`` the band it was built in (``None`` leaves the
-    tracking band unclamped).
+    the capture-peak ceiling of the CHECK gain solve.
 
     ``alignment_delay_bounds_us`` is the declaration-derived applied-delay
     magnitude range the timing fit may search; ``None`` leaves the search
@@ -394,10 +381,8 @@ class MeasurementPriors:
     crossover_fc_hz: float | None = None
     align_search_ms: float = DEFAULT_ALIGN_SEARCH_MS
     target_capture_dbfs: float = DEFAULT_TARGET_CAPTURE_DBFS
-    predicted_sum: tuple[np.ndarray, np.ndarray] | None = None
     ambient_report: Mapping[str, Any] | None = None
     summed_alignment: SummedAlignmentReference | None = None
-    measure_excited_band_hz: tuple[float, float] | None = None
     alignment_delay_bounds_us: tuple[float, float] | None = None
     applied_alignment: AppliedAlignment | None = None
     mic_tier: str | None = None
@@ -608,8 +593,7 @@ class CrossoverCandidate:
     correlation peak existed inside the snap radius.
 
     ``predicted_ripple_db`` is measured on the INDEPENDENTLY ALIGNED
-    (zero-residual) branch sum at the committed polarity, not on the
-    committed-delay model ``ProgramAnalysis.predicted_sum`` uses: it asks how
+    (zero-residual) branch sum at the committed polarity: it asks how
     coherently these branches sum at all.
 
     It stores no trim (ADR-0466).
@@ -789,24 +773,9 @@ class ProgramAnalysis:
     gain_plan: GainPlan | None = None
     branch_diagnostic: dict[str, Any] | None = None
     summed_response: DriverResponse | None = None
-    summed_ripple_db: float | None = None
-    # Notch depth at Fc below the shoulders on THIS capture's summed curve.
-    reverse_null_depth_db: float | None = None
-    # Measured-vs-predicted scalars for one VERIFY capture, plus the "frame" the curves
-    # were compared across (tilt disclosed, not corrected for).
-    verify_tracking: dict[str, Any] | None = None
-    # The ABSOLUTE crossover-region result: numbers or ``{"not_evaluated": <reason>}``
-    # from `_analyze_verify`; ``None`` on every other analysis.
-    verify_absolute: dict[str, Any] | None = None
     # Why an analysis carries no ``alignment``/``candidate``; ``None`` where it has them,
     # and on phases that never do.
     measure_pair_not_evaluated: str | None = None
-    # The SMOOTHED (freqs_hz, measured_db, predicted_db) triple the tracking scalars were
-    # reduced from. ``None`` whenever `verify_tracking` is.
-    verify_tracking_curve: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
-    # (freqs_hz, dB) of the branches summed at the candidate's COMMITTED trim and delay,
-    # or of the one branch a single-driver MEASURE has.
-    predicted_sum: tuple[np.ndarray, np.ndarray] | None = None
     # From `drift.glitch_detected` on MEASURE and branch programs, from
     # `capture_integrity.glitched` on VERIFY.
     glitch_detected: bool = False

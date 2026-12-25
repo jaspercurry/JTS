@@ -234,25 +234,4 @@ def analysis_diagnostic_summary(analysis: Any) -> dict[str, Any]:
         out["verify_gate_floor_source"] = _gate_floor_source_of(summed_response)
         out["verify_validity_floor_hz"] = summed_response.validity_floor_hz
 
-    tracking = getattr(analysis, "verify_tracking", None)
-    if tracking:
-        for key in ("rms_db", "max_db", "rms_db_notch_excluded", "max_db_notch_excluded"):
-            if key in tracking:
-                out[key] = tracking[key]
-        band = tracking.get("tracking_band_hz")
-        if isinstance(band, (list, tuple)) and len(band) == 2:
-            out["tracking_band_lo_hz"] = band[0]
-            out["tracking_band_hi_hz"] = band[1]
-        frame = tracking.get("frame")
-        if isinstance(frame, Mapping):
-            out["frame_offset_db"] = frame.get("offset_db")
-            out["frame_tilt_db_per_octave"] = frame.get("tilt_db_per_octave")
-            out["frame_pivot_hz"] = frame.get("pivot_hz")
-            out["frame_n_bins"] = frame.get("n_bins")
-            out["frame_band_n_bins"] = frame.get("band_n_bins")
-            tilt_removed = frame.get("tilt_removed")
-            if isinstance(tilt_removed, Mapping):
-                out["rms_db_tilt_removed"] = tilt_removed.get("rms_db")
-                out["max_db_notch_excluded_tilt_removed"] = tilt_removed.get("max_db")
-
     return out

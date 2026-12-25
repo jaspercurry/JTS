@@ -39,7 +39,6 @@ def test_a_lateral_pose_is_analyzed_as_M_and_keeps_the_room_floor():
     assert got.configured_crossover_response_by_role is None
     assert got.configured_polarity_sign_by_role is None
     assert got.measurement_protection_response_by_role is None
-    assert got.predicted_sum is None
     assert got.alignment_delay_bounds_us is None
     assert got.ambient_report == {"floor_db": -70.0}
 
@@ -50,7 +49,6 @@ def test_check_is_told_the_corner_and_nothing_else():
 
     assert got.crossover_fc_hz == FC_HZ
     assert got.ambient_report is None
-    assert got.predicted_sum is None
     assert got.configured_crossover_response_by_role is None
 
 

@@ -290,7 +290,7 @@ def test_verify_pilot_linearity_verdict_present():
     cap = _synthesize(prog)
     res = analyze_program_capture(prog, cap, SR, priors=MeasurementPriors(crossover_fc_hz=FC_HZ))
     assert res.linearity_ok is True
-    assert res.summed_ripple_db is not None
+    assert res.summed_response is not None
 
 
 # --- analysis: the pilot SNR guard, live on MEASURE and VERIFY (#1810) --------
@@ -451,19 +451,6 @@ def test_repeat_level_uses_in_band_rms():
     assert res.glitch_detected is False
 
 
-def test_measure_predicted_sum_travels_for_verify():
-    """MEASURE now exports the predicted applied sum VERIFY compares against."""
-    prog = _measure_program()
-    cap = _synthesize(prog)
-    res = analyze_program_capture(
-        prog, cap, SR, priors=MeasurementPriors(crossover_fc_hz=FC_HZ),
-    )
-    assert res.predicted_sum is not None
-    freqs, mag_db = res.predicted_sum
-    assert freqs.shape == mag_db.shape
-    assert freqs.size > 0
-
-
 # --------------------------------------------------------------------------- #
 # courtesy-tone prelude (issue #1677): locate/schedule/analysis unaffected
 # --------------------------------------------------------------------------- #
@@ -569,7 +556,7 @@ def test_verify_courtesy_prelude_clean_capture_still_passes():
         prog, cap, SR, priors=MeasurementPriors(crossover_fc_hz=FC_HZ),
     )
     assert res.linearity_ok is True
-    assert res.summed_ripple_db is not None
+    assert res.summed_response is not None
 
 
 def _unreported_ledger(received_frames: int = 1_000_000):

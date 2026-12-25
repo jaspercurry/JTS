@@ -1398,11 +1398,10 @@ def test_executor_banks_capture_provenance(tmp_path, monkeypatch, analysis_error
 
 def test_executor_banks_the_capture_snr_the_packet_reads(tmp_path, monkeypatch):
     record = bank_executor_take(tmp_path, monkeypatch, analysis_fields={
-        "pilot_snr_ok": True, "pilots": (replace(_verify_pilot(-20.0), snr_db=41.7),),
         # The store refuses a non-finite number; an unmeasurable diagnostic must not cost the take.
-        "verify_tracking": {"rms_db": float("nan")},
+        "pilot_snr_ok": True, "pilots": (replace(_verify_pilot(-20.0), snr_db=41.7, captured_delta_db=float("nan")),),
     })
-    assert record["diagnostic"]["rms_db"] is None
+    assert record["diagnostic"]["summed_captured_delta_db"] is None
     session, = {path.parent for path in (tmp_path / "sessions").glob("*/info.json")}
     block = build_crossover_evidence_packet(session)["capture_snr"]
     assert (block["status"], block["n_captures"], block["n_takes_seen"]) == ("available", 1, 1)
