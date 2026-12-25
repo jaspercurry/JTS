@@ -26,6 +26,7 @@ from jasper.active_speaker.crossover_v2.door import (
     isolation_hold,
     level_window,
 )
+from jasper.active_speaker.crossover_v2.session_graph import MeasurementSessionGraph
 from jasper.active_speaker.crossover_v2.volume_claim import MeasurementVolumeClaim, OwnerVolumeDoor
 from jasper.active_speaker.measurement_emit import MeasurementGraphProfile, compile_tuning_graph
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate
@@ -42,6 +43,12 @@ from jasper.active_speaker.crossover_section import sections_by_role
 
 ENTRY_CONFIG = "entry.yml"
 VOLUME_STATE = "session_volume.json"
+#: What the door gives back, in order (ADR-0510).
+GIVE_BACK = [
+    pytest.param((MeasurementVolumeClaim, "release"), id="claim"),
+    pytest.param((SessionVolumePlan, "close"), id="volume plan"),
+    pytest.param((MeasurementSessionGraph, "restore"), id="graph"),
+]
 
 
 @pytest.fixture(autouse=True)
@@ -193,12 +200,21 @@ async def test_where_voice_runs_a_lost_voice_pause_ends_the_run_into_its_restore
     assert box.loaded[-1:] == ([] if pauses == 1 else [(tmp_path / ENTRY_CONFIG).read_text()])
 
 
+@pytest.mark.parametrize("failing", [None, *GIVE_BACK])
 @pytest.mark.parametrize("error", [RuntimeError, asyncio.CancelledError])
-async def test_a_body_that_raises_still_gives_the_speaker_back(tmp_path, box, error):
-    """The give-back is a ``finally``, and the body's failure, a cancel
-    included, is what propagates.
+async def test_a_body_that_raises_still_gives_the_speaker_back(tmp_path, box, monkeypatch, error, failing):
+    """The give-back is a ``finally``, and the body's failure, a cancel included,
+    is what propagates, also when a give-back step fails after it (ADR-0510).
     """
     raised = error()
+    if failing is not None:
+        step = getattr(*failing)
+
+        async def failing_step(*args, **kwargs):
+            await step(*args, **kwargs)
+            raise RuntimeError("give-back")
+
+        monkeypatch.setattr(*failing, failing_step)
     with pytest.raises(error) as caught:
         async with _door(tmp_path, box):
             raise raised
@@ -208,18 +224,20 @@ async def test_a_body_that_raises_still_gives_the_speaker_back(tmp_path, box, er
     assert box.volume_db == pytest.approx(HOUSEHOLD_DB)
 
 
-async def test_a_second_cancel_during_the_give_back_still_gives_the_speaker_back(tmp_path, box, monkeypatch):
+@pytest.mark.parametrize("slow", GIVE_BACK)
+async def test_a_second_cancel_during_the_give_back_still_gives_the_speaker_back(tmp_path, box, monkeypatch, slow):
     """The give-back is shielded: a cancel that lands while the door gives the
-    speaker back cannot strand the fader at measurement level (ADR-0179)."""
-    entered, releasing = asyncio.Event(), asyncio.Event()
-    release = MeasurementVolumeClaim.release
+    speaker back cannot strand the fader at measurement level, or the speaker on
+    a measurement graph (ADR-0179)."""
+    entered, giving_back = asyncio.Event(), asyncio.Event()
+    step = getattr(*slow)
 
-    async def slow_release(self):
-        releasing.set()
+    async def slow_step(*args, **kwargs):
+        giving_back.set()
         await asyncio.sleep(0.01)
-        await release(self)
+        return await step(*args, **kwargs)
 
-    monkeypatch.setattr(MeasurementVolumeClaim, "release", slow_release)
+    monkeypatch.setattr(*slow, slow_step)
 
     async def measure():
         async with _door(tmp_path, box):
@@ -229,7 +247,7 @@ async def test_a_second_cancel_during_the_give_back_still_gives_the_speaker_back
     task = asyncio.create_task(measure())
     await wait_signalled(entered, "the door opened", producer=task)
     task.cancel()
-    await wait_signalled(releasing, "the give-back began", producer=task)
+    await wait_signalled(giving_back, "the give-back began", producer=task)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
