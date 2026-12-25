@@ -1,4 +1,4 @@
-# ADR-NNNN: A declaration key with no reader is dropped on read
+# ADR-0519: A declaration key with no reader is dropped on read
 
 - **Date:** 2026-12-25
 - **Status:** Accepted. Supersedes (partial)
