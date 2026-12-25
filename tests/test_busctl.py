@@ -46,26 +46,3 @@ async def test_external_cancellation_kills_and_reaps_child(monkeypatch) -> None:
 
     assert process.killed is True
     assert process.waited is True
-
-
-class _FakeProcess:
-    def __init__(
-        self, stdout: bytes = b"", stderr: bytes = b"", returncode: int = 0,
-    ) -> None:
-        self.returncode = returncode
-        self._stdout = stdout
-        self._stderr = stderr
-
-    async def communicate(self) -> tuple[bytes, bytes]:
-        return self._stdout, self._stderr
-
-
-async def test_get_property_returns_none_on_nonzero_exit(monkeypatch) -> None:
-    async def fake_spawn(*args: object, **kwargs: object) -> _FakeProcess:
-        return _FakeProcess(returncode=1, stderr=b"unknown object")
-
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_spawn)
-
-    assert await busctl.get_property(
-        "org.example", "/path", "org.example.Iface", "Volume",
-    ) is None

@@ -352,8 +352,7 @@ DROPPED = {
     # client secret/token tree in /var/lib/jasper-secrets (mux/control/input are
     # NOT in it — exact-set assertion below is the exclusion guard). 4b:
     # `jasper-intsecrets` grants HA + Spotify integration secrets to
-    # voice/control/mux/web (input excluded). `audio` = ALSA, and for mux the
-    # bluealsa D-Bus policy grant.
+    # voice/control/mux/web (input excluded). `audio` = ALSA.
     "jasper-voice": ("jasper-voice", {"audio", "jasper-secrets", "jasper-intsecrets"}),
     "jasper-mux": ("jasper-mux", {"audio", "jasper-intsecrets"}),
     # NOT `bluetooth`, even though ADR-0225 folded the accessory mic adapter
