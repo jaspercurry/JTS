@@ -522,7 +522,6 @@ def test_context_caps_equal_admission_caps_with_jts3_declaration(monkeypatch):
         _band, admission_cap = _REAL_RESOLVE_CEILINGS(
             profile,
             fingerprint,
-            program_admission=True,
         )
         assert context.driver_caps_dbfs[role] == pytest.approx(admission_cap)
     # Flat-linearization plan PR-4: the tweeter's confirmed measurement_band_hz

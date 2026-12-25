@@ -514,7 +514,7 @@ def _checkpoint_driven_hz():
         RoleBand(
             role, channel,
             resolve_driver_excitation_ceilings(
-                profile, target["target_fingerprint"], program_admission=True,
+                profile, target["target_fingerprint"],
             )[0],
         )
         for channel, (role, target) in enumerate(

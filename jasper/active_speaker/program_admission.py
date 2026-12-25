@@ -402,14 +402,9 @@ def _evaluate_program(
             if not target_fingerprint:
                 continue  # already refused above as TARGET_NOT_MAPPED
             try:
-                # Same proven-HP path as the per-segment plans above: this is
-                # the whole-file cap the rendered channel's true peak is
+                # The whole-file cap that the rendered channel's true peak is
                 # attested against.
-                _band, cap_dbfs = resolve_driver_excitation_ceilings(
-                    safety_profile,
-                    target_fingerprint,
-                    program_admission=True,
-                )
+                _band, cap_dbfs = resolve_driver_excitation_ceilings(safety_profile, target_fingerprint)
             except ExcitationSafetyPlanError as exc:
                 refusals.append(_map_safety_plan_error(exc))
                 continue
@@ -695,7 +690,7 @@ def readmit_summed_program_from_wav(
             continue
         try:
             band, cap = resolve_driver_excitation_ceilings(
-                safety_profile, fingerprint, program_admission=True,
+                safety_profile, fingerprint,
             )
             duration = effective_sweep_duration_limit_s(safety_profile, fingerprint)
         except ExcitationSafetyPlanError as exc:
