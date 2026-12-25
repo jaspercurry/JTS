@@ -64,33 +64,6 @@ from jasper.output.topology_store import save_output_topology
 from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
 
 
-def test_environment_probe_cli_json_reports_payload(monkeypatch, capsys):
-    monkeypatch.setattr(
-        "jasper.cli.active_speaker.probe_active_speaker_environment",
-        lambda **kwargs: {
-            "status": "blocked",
-            "camilla_config": {
-                "classification": "jts_outputd_stereo",
-                "path": "/etc/camilladsp/outputd-cutover.yml",
-                "label": "JTS outputd stereo config",
-                "playback_device": "jts_ring_playback",
-                "playback_channels": 2,
-                "volume_limit_db": 0.0,
-            },
-            "camilla_validation": {"status": "valid"},
-            "alsa": {"available": True, "devices": [1]},
-            "issues": [],
-        },
-    )
-
-    code = main(["environment-probe", "--json"])
-
-    assert code == 1
-    payload = json.loads(capsys.readouterr().out)
-    assert payload["status"] == "blocked"
-    assert payload["camilla_config"]["classification"] == "jts_outputd_stereo"
-
-
 def test_runtime_safe_graph_cli_composes_flat_before_writing_statefile(
     tmp_path: Path,
     capsys,

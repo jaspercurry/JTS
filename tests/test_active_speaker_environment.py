@@ -4,9 +4,6 @@
 
 from __future__ import annotations
 
-import subprocess
-from pathlib import Path
-
 import pytest
 
 from jasper.active_speaker.camilla_yaml.emit_program import emit_active_speaker_program_config
@@ -14,32 +11,10 @@ from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.profile import ActiveSpeakerPreset
 from jasper.active_speaker.environment import (
     classify_camilla_config_text,
-    parse_aplay_playback_devices,
     parse_camilla_statefile_config_path,
-    probe_alsa_playback_devices,
-    probe_active_speaker_environment,
 )
-from tests.active_speaker_fixtures import valid_camilla_config as _valid_config
 from tests.test_active_speaker_profile import _two_way_preset
 from tests.transport_camilla_fixtures import RETIRED_ALOOP_PLAYBACK_DEVICE
-
-
-_APLAY_STDOUT = """
-**** List of PLAYBACK Hardware Devices ****
-card 0: Headphones [bcm2835 Headphones], device 0: bcm2835 Headphones [bcm2835 Headphones]
-  Subdevices: 8/8
-card 3: DAC8 [USB Audio Device], device 0: USB Audio [USB Audio]
-  Subdevices: 1/1
-"""
-
-
-def _runner(
-    argv: list[str] | tuple[str, ...],
-    timeout: float,
-) -> subprocess.CompletedProcess[str]:
-    assert list(argv) == ["aplay", "-l"]
-    assert timeout > 0
-    return subprocess.CompletedProcess(argv, 0, stdout=_APLAY_STDOUT, stderr="")
 
 
 def _active_config_text() -> str:
@@ -85,14 +60,6 @@ devices:
 """
 
 
-def test_parse_aplay_playback_devices_returns_suggested_hw_names() -> None:
-    devices = parse_aplay_playback_devices(_APLAY_STDOUT)
-
-    assert [device["card_id"] for device in devices] == ["Headphones", "DAC8"]
-    assert devices[1]["suggested_hw_device"] == "hw:DAC8,0"
-    assert devices[1]["suggested_plughw_device"] == "plughw:DAC8,0"
-
-
 def test_parse_camilla_statefile_config_path_handles_quotes() -> None:
     assert (
         parse_camilla_statefile_config_path('config_path: "/tmp/active.yml"\n')
@@ -129,26 +96,14 @@ def test_classify_camilla_config_text_distinguishes_active_outputd_and_custom() 
         ("  volume_limit: inf\n", None, "volume_limit_missing"),
         ("  volume_limit: -inf\n", None, "volume_limit_missing"),
         ("  volume_limit: 0.0\n  volume_limit: 6.0\n", None, "volume_limit_missing"),
-        (None, None, "camilla_config_unreadable"),
     ],
 )
-def test_classify_volume_limit_verdicts(tmp_path, limit_line, expected_db, expected_code):
-    config = tmp_path / "config.yml"
-    if limit_line is None:
-        config.mkdir()
-    else:
-        config.write_text(_outputd_config_text().replace("  volume_limit: 0.0\n", limit_line))
-    summary = probe_active_speaker_environment(
-        config_path=config, runner=_runner, validate=_valid_config,
-    )["camilla_config"]
+def test_classify_volume_limit_verdicts(limit_line, expected_db, expected_code):
+    summary = classify_camilla_config_text(_outputd_config_text().replace("  volume_limit: 0.0\n", limit_line))
     codes = {issue["code"] for issue in summary["issues"]}
     assert codes == (set() if expected_code is None else {expected_code})
-    assert summary["readable"] is (limit_line is not None)
-    if limit_line is None:
-        assert "volume_limit_ok" not in summary
-    else:
-        assert summary["volume_limit_db"] == expected_db
-        assert summary["volume_limit_ok"] is (expected_code is None)
+    assert summary["volume_limit_db"] == expected_db
+    assert summary["volume_limit_ok"] is (expected_code is None)
 
 
 def test_classify_active_config_blocks_playback_split_channel_mismatch() -> None:
@@ -211,79 +166,3 @@ def test_program_config_mixer_satisfies_active_split_ecosystem_contract() -> Non
     issue_codes = {issue["code"] for issue in active["issues"]}
     assert "active_split_output_channels_missing" not in issue_codes
     assert "active_playback_channels_mismatch" not in issue_codes
-
-
-def test_alsa_probe_failure_has_stable_issue_count() -> None:
-    def missing_aplay(
-        argv: list[str] | tuple[str, ...],
-        timeout: float,
-    ) -> subprocess.CompletedProcess[str]:
-        raise FileNotFoundError("aplay")
-
-    report = probe_alsa_playback_devices(runner=missing_aplay)
-
-    assert (report["status"], report["reason"], report["issue_count"]) == ("unavailable", "aplay_missing", 1)
-    assert report["issues"][0]["code"] == "aplay_missing"
-
-
-def test_probe_blocks_current_outputd_config(
-    tmp_path: Path,
-) -> None:
-    config = tmp_path / "outputd.yml"
-    config.write_text(_outputd_config_text(), encoding="utf-8")
-    statefile = tmp_path / "statefile.yml"
-    statefile.write_text(f"config_path: {config}\n", encoding="utf-8")
-
-    report = probe_active_speaker_environment(
-        statefile_path=statefile,
-        runner=_runner,
-        validate=_valid_config,
-    )
-
-    assert report["status"] == "blocked"
-    assert report["camilla_config"]["classification"] == "jts_outputd_stereo"
-    assert "active_startup_candidate_required" in {
-        issue["code"] for issue in report["issues"]
-    }
-
-
-def test_probe_passes_a_valid_active_config(
-    tmp_path: Path,
-) -> None:
-    config = tmp_path / "active.yml"
-    config.write_text(_active_config_text(), encoding="utf-8")
-
-    report = probe_active_speaker_environment(
-        config_path=config,
-        runner=_runner,
-        validate=_valid_config,
-    )
-
-    assert report["status"] == "pass"
-    assert report["blocker_count"] == 0
-
-
-def test_probe_custom_config_blocks_guided_active_flow(tmp_path: Path) -> None:
-    config = tmp_path / "custom.yml"
-    config.write_text(
-        """
-devices:
-  volume_limit: 0.0
-  playback:
-    channels: 2
-    device: "hw:SomeDAC,0"
-""",
-        encoding="utf-8",
-    )
-
-    report = probe_active_speaker_environment(
-        config_path=config,
-        runner=_runner,
-        validate=_valid_config,
-    )
-
-    assert report["camilla_config"]["classification"] == "unknown_custom"
-    assert report["status"] == "blocked"
-    assert "unknown_custom_camilla_config" in {
-        issue["code"] for issue in report["issues"]
-    }

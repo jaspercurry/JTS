@@ -165,12 +165,11 @@ Live Pi state without modifying anything:
 | [`scripts/airplay-latency-probe.sh`](../scripts/airplay-latency-probe.sh) | Read-only capture of the AirPlay latency budget + AP2 stream type a real sender negotiates, so you know whether a bonded leader's downstream delay fits. No config change, no restart |
 | `ssh pi@jts.local sudo bash jts/scripts/pi-bundle.sh` | One-shot full diagnostic dump as a tarball |
 
-Read-only `jasper-active-speaker` verbs (none of them plays sound):
+A `jasper-active-speaker` verb that plays no sound:
 
 | Verb | What it gives you |
 |---|---|
 | `runtime-safe-graph [--write-statefile] [--json]` | Classify the saved topology against the current graph and pick the only legal persisted outputd statefile target. Active/protected topologies with no approved active graph park silent (exit 0); a graph that fails its headroom proof exits 1 |
-| `environment-probe [--config <f.yml>] [--json]` | Read ALSA devices and the current/provided config shape, with no playback, reload or mutation. Exits 1 while any blocker stands |
 
 `baseline-reemit`'s **`--endpoint ring` is the FIRST step of the active-ring arm
 and has no rollback**; `--out` is its preview.

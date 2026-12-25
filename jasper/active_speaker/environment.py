@@ -2,20 +2,16 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Read-only environment evidence for active-speaker bring-up.
+"""Which graph the CamillaDSP statefile names, and what kind of graph a config text is.
 
-This module gathers facts that are useful before any active crossover config is
-loaded: ALSA playback devices, the current CamillaDSP statefile target, and
-the shape of that config. It deliberately has no
-CamillaDSP websocket client, no tone playback, and no state mutation.
+Read-only: no CamillaDSP websocket client, no playback, no state mutation.
 """
 
 from __future__ import annotations
 
 import re
-import subprocess
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any
 
 import yaml
 
@@ -25,8 +21,6 @@ from jasper.camilla.config_contract import (
     check_volume_limit,
     parse_camilla_devices_config,
 )
-from jasper.audio_measurement.evidence_reasons import unavailable
-from jasper.camilla.apply import CamillaConfigValidationResult, validate_camilla_config
 from jasper.platform.json_fields import issue as _issue
 from jasper.platform.paths import camilla_statefile
 
@@ -36,9 +30,6 @@ from .camilla_yaml import (
     forbidden_playback_token,
 )
 
-SCHEMA_VERSION = 2
-ENVIRONMENT_REPORT_KIND = "jts_active_speaker_environment_report"
-ALSA_PROBE_TIMEOUT_SEC = 3.0
 # The active-leader's camilla#1 program bake (distributed-active Stage B): a flat
 # (no-Layer-A) program graph whose playback is a File/pipe sink, not a DAC. Its
 # own classification keeps it OFF the DAC-output restore paths — a leader-only
@@ -56,12 +47,6 @@ CAMILLA_CLASS_PROGRAM_BAKE = "jts_active_leader_program_bake"
 # verifier in classify_camilla_graph.
 CAMILLA_CLASS_ACTIVE_PARKED = "jts_active_speaker_parked"
 
-_CARD_RE = re.compile(
-    r"^card\s+(?P<card_index>\d+):\s+"
-    r"(?P<card_id>[^\s]+)\s+\[(?P<card_name>[^\]]+)\],\s+"
-    r"device\s+(?P<device_index>\d+):\s+"
-    r"(?P<device_id>.*?)\s+\[(?P<device_name>[^\]]+)\]"
-)
 _STATEFILE_CONFIG_RE = re.compile(
     r"^\s*config_path:\s*(?P<path>.+?)\s*$",
     re.MULTILINE,
@@ -73,119 +58,6 @@ _ACTIVE_OUT_RE = re.compile(
     r"channels:\s*\{\s*in:\s*2\s*,\s*out:\s*(?P<out>\d+)\s*\}"
 )
 _SOURCE_RE = re.compile(r"^#\s*Source:\s*(?P<source>\S+)\s*$", re.MULTILINE)
-
-
-Runner = Callable[
-    [Sequence[str], float],
-    subprocess.CompletedProcess[str],
-]
-
-
-def _default_runner(
-    argv: Sequence[str], timeout: float
-) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        list(argv),
-        capture_output=True,
-        check=False,
-        text=True,
-        timeout=timeout,
-    )
-
-
-def parse_aplay_playback_devices(text: str) -> list[dict[str, Any]]:
-    """Parse ``aplay -l`` output into stable, JSON-safe device summaries."""
-
-    devices: list[dict[str, Any]] = []
-    for raw_line in text.splitlines():
-        match = _CARD_RE.match(raw_line.strip())
-        if not match:
-            continue
-        card_id = match.group("card_id")
-        device_index = int(match.group("device_index"))
-        devices.append(
-            {
-                "card_index": int(match.group("card_index")),
-                "card_id": card_id,
-                "card_name": match.group("card_name"),
-                "device_index": device_index,
-                "device_id": " ".join(match.group("device_id").split()),
-                "device_name": match.group("device_name"),
-                "suggested_hw_device": f"hw:{card_id},{device_index}",
-                "suggested_plughw_device": f"plughw:{card_id},{device_index}",
-            }
-        )
-    return devices
-
-
-def probe_alsa_playback_devices(
-    *,
-    runner: Runner = _default_runner,
-) -> dict[str, Any]:
-    """Return read-only ALSA playback-device evidence."""
-
-    try:
-        completed = runner(["aplay", "-l"], ALSA_PROBE_TIMEOUT_SEC)
-    except FileNotFoundError:
-        return {
-            **unavailable("aplay_missing"),
-            "command": ["aplay", "-l"],
-            "returncode": None,
-            "devices": [],
-            "issue_count": 1,
-            "issues": [
-                _issue(
-                    "blocker",
-                    "aplay_missing",
-                    "aplay is not installed or not on PATH; ALSA devices were not probed",
-                )
-            ],
-        }
-    except subprocess.TimeoutExpired:
-        return {
-            **unavailable("aplay_timeout"),
-            "command": ["aplay", "-l"],
-            "returncode": None,
-            "devices": [],
-            "issue_count": 1,
-            "issues": [
-                _issue(
-                    "blocker",
-                    "aplay_timeout",
-                    "aplay -l timed out; ALSA devices were not probed",
-                )
-            ],
-        }
-
-    stdout = completed.stdout or ""
-    stderr = completed.stderr or ""
-    devices = parse_aplay_playback_devices(stdout)
-    issues: list[dict[str, str]] = []
-    if completed.returncode != 0:
-        issues.append(
-            _issue(
-                "blocker",
-                "aplay_failed",
-                f"aplay -l exited {completed.returncode}: {stderr.strip()[:200]}",
-            )
-        )
-    elif not devices:
-        issues.append(
-            _issue(
-                "blocker",
-                "no_playback_devices",
-                "aplay -l returned no playback hardware devices",
-            )
-        )
-
-    return {
-        **({"status": "available"} if completed.returncode == 0 else unavailable("aplay_failed")),
-        "command": ["aplay", "-l"],
-        "returncode": completed.returncode,
-        "devices": devices,
-        "issue_count": len(issues),
-        "issues": issues,
-    }
 
 
 def parse_camilla_statefile_config_path(text: str) -> str | None:
@@ -207,29 +79,6 @@ def read_camilla_statefile_config_path(
     except OSError:
         return None
     return parse_camilla_statefile_config_path(text)
-
-
-def _config_path_from_statefile(path: Path) -> tuple[str | None, list[dict[str, str]]]:
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as e:
-        return None, [
-            _issue(
-                "blocker",
-                "camilla_statefile_unreadable",
-                f"could not read CamillaDSP statefile {path}: {e}",
-            )
-        ]
-    config_path = parse_camilla_statefile_config_path(text)
-    if not config_path:
-        return None, [
-            _issue(
-                "blocker",
-                "camilla_statefile_missing_config_path",
-                f"CamillaDSP statefile {path} does not contain config_path",
-            )
-        ]
-    return config_path, []
 
 
 def _source_marker(text: str) -> str | None:
@@ -288,10 +137,8 @@ def classify_camilla_config_text(text: str) -> dict[str, Any]:
 
     if split["present"]:
         classification = "active_startup_candidate"
-        label = "JTS active-speaker startup candidate"
     elif source == ACTIVE_PARKED_SOURCE:
         classification = CAMILLA_CLASS_ACTIVE_PARKED
-        label = "JTS active-speaker parked (all outputs muted)"
     elif source == ACTIVE_PROGRAM_BAKE_SOURCE:
         # Active-leader camilla#1 program bake: flat program domain to a pipe,
         # never a DAC. Distinct from jts_generated_stereo so it stays off the
@@ -299,7 +146,6 @@ def classify_camilla_config_text(text: str) -> dict[str, Any]:
         # solo DAC speaker would be silent), while classify_camilla_graph routes
         # it to the flat program lane + File-sink exemption.
         classification = CAMILLA_CLASS_PROGRAM_BAKE
-        label = "JTS active-leader program bake (camilla#1)"
     elif source in {
         "jasper.sound.camilla_yaml.emit_sound_config",
         # Historical correction configs used this source marker before the
@@ -307,16 +153,12 @@ def classify_camilla_config_text(text: str) -> dict[str, Any]:
         "jasper.correction.camilla_yaml.emit_correction_config",
     }:
         classification = "jts_generated_stereo"
-        label = "JTS generated stereo DSP config"
     elif playback_device == DEFAULT_PLAYBACK_DEVICE:
         classification = "jts_outputd_stereo"
-        label = "JTS outputd stereo config"
     elif playback_device and "jasper_out" in playback_device:
         classification = "jts_legacy_stereo"
-        label = "JTS legacy stereo output config"
     else:
         classification = "unknown_custom"
-        label = "Advanced DSP config active; JTS cannot safely preserve this"
 
     issues: list[dict[str, str]] = []
     volume_limit_ok = True
@@ -394,9 +236,7 @@ def classify_camilla_config_text(text: str) -> dict[str, Any]:
 
     return {
         "classification": classification,
-        "label": label,
         "source": source,
-        "devices": devices,
         "active_split": split,
         "playback_device": playback_device,
         "playback_channels": playback_channels,
@@ -437,158 +277,3 @@ def active_graph_is_parked(config_path: str | Path | None) -> bool:
     except (OSError, UnicodeError, ValueError, TypeError):
         return False
     return camilla_config_is_parked(text)
-
-
-def _read_config_summary(
-    *,
-    config_path: str | Path | None,
-    statefile_path: str | Path | None,
-) -> dict[str, Any]:
-    statefile = camilla_statefile(statefile_path)
-    issues: list[dict[str, str]] = []
-    path_source = "argument"
-    resolved_config_path = str(config_path) if config_path else None
-    if not resolved_config_path:
-        path_source = "statefile"
-        resolved_config_path, statefile_issues = _config_path_from_statefile(statefile)
-        issues.extend(statefile_issues)
-
-    summary: dict[str, Any] = {
-        "statefile_path": str(statefile),
-        "path_source": path_source,
-        "path": resolved_config_path,
-        "exists": False,
-        "readable": False,
-        "classification": "missing",
-        "label": "CamillaDSP config missing",
-        "devices": {},
-        "active_split": {
-            "present": False,
-            "way_count": None,
-            "mixer_output_channels": None,
-        },
-        "issues": issues,
-    }
-
-    if not resolved_config_path:
-        return summary
-
-    path = Path(resolved_config_path)
-    summary["exists"] = path.exists()
-    if not path.exists():
-        summary["issues"].append(
-            _issue(
-                "blocker",
-                "camilla_config_missing",
-                f"CamillaDSP config path does not exist: {path}",
-            )
-        )
-        return summary
-
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as e:
-        summary["issues"].append(
-            _issue(
-                "blocker",
-                "camilla_config_unreadable",
-                f"could not read CamillaDSP config {path}: {e}",
-            )
-        )
-        return summary
-
-    classification = classify_camilla_config_text(text)
-    summary.update(classification)
-    summary["readable"] = True
-    summary["issues"] = [*summary["issues"], *classification["issues"]]
-    return summary
-
-
-def _validation_payload(
-    path: str | None,
-    *,
-    run_config_check: bool,
-    validate: Callable[[str | Path], CamillaConfigValidationResult],
-) -> dict[str, Any]:
-    if not path:
-        return {"status": "skipped", "reason": "no_config_path"}
-    if not run_config_check:
-        return {"status": "skipped", "reason": "disabled"}
-    return validate(path).to_dict()
-
-
-def _combine_issues(*sections: dict[str, Any]) -> list[dict[str, str]]:
-    out: list[dict[str, str]] = []
-    for section in sections:
-        for issue in section.get("issues", []):
-            if isinstance(issue, dict):
-                out.append(
-                    {
-                        "severity": str(issue.get("severity", "warning")),
-                        "code": str(issue.get("code", "unknown_issue")),
-                        "message": str(
-                            issue.get("message", issue.get("code", "issue"))
-                        ),
-                    }
-                )
-    return out
-
-
-def probe_active_speaker_environment(
-    *,
-    config_path: str | Path | None = None,
-    statefile_path: str | Path | None = None,
-    run_config_check: bool = True,
-    runner: Runner = _default_runner,
-    validate: Callable[
-        [str | Path], CamillaConfigValidationResult
-    ] = validate_camilla_config,
-) -> dict[str, Any]:
-    """Build a versioned, read-only active-speaker environment report."""
-
-    alsa = probe_alsa_playback_devices(runner=runner)
-    camilla_config = _read_config_summary(
-        config_path=config_path,
-        statefile_path=statefile_path,
-    )
-    validation = _validation_payload(
-        camilla_config.get("path"),
-        run_config_check=run_config_check,
-        validate=validate,
-    )
-    load_blockers = _combine_issues(alsa, camilla_config)
-    validation_status = validation.get("status")
-    if validation_status not in {"valid"}:
-        load_blockers.append(
-            _issue(
-                "blocker",
-                "camilla_config_not_validated",
-                (
-                    "CamillaDSP config has not been validated by camilladsp --check; "
-                    f"validation status is {validation_status}"
-                ),
-            )
-        )
-    if camilla_config.get("classification") != "active_startup_candidate":
-        load_blockers.append(
-            _issue(
-                "blocker",
-                "active_startup_candidate_required",
-                "current/provided CamillaDSP config is not an active-speaker startup candidate",
-            )
-        )
-
-    blocker_count = sum(
-        1 for issue in load_blockers if issue.get("severity") == "blocker"
-    )
-    return {
-        "artifact_schema_version": SCHEMA_VERSION,
-        "kind": ENVIRONMENT_REPORT_KIND,
-        "status": "blocked" if blocker_count else "pass",
-        "blocker_count": blocker_count,
-        "issue_count": len(load_blockers),
-        "alsa": alsa,
-        "camilla_config": camilla_config,
-        "camilla_validation": validation,
-        "issues": load_blockers,
-    }
