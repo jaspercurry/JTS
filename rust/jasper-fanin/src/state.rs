@@ -834,8 +834,9 @@ mod tests {
         assert_eq!(server.selected_input_index.load(Ordering::Relaxed), -2);
     }
 
-    /// A muted lane keeps its captured `frames_read` and `rms_dbfs`: mux reads
-    /// them, and a mute that zeroed them would look like the host had stopped.
+    /// A muted lane keeps its captured `frames_read` and `rms_dbfs`: mux's
+    /// streaming edge comes from the frame counter, and a mute that stopped it
+    /// would look like the host had stopped.
     #[test]
     fn mute_flips_only_its_lane_and_leaves_the_telemetry_alone() {
         let server = make_test_server();
