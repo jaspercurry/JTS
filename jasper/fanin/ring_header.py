@@ -10,17 +10,14 @@ import os
 import time
 from dataclasses import dataclass
 
-# Layout: rust/jasper-ring/src/layout.rs; pinned by tests/test_ring_header.py.
-# Offsets are hand-duplicated because Python cannot link the Rust const;
-# the Rust crate's golden layout test is the offset SSOT.
+# Offsets are owned by rust/jasper-ring/src/layout.rs; Python cannot link the
+# Rust const, so tests/test_ring_header.py compares these copies with it.
 #
-# ALL SIX declared geometry fields are read, not just the two the slot-count
-# guard needs: the Rust/C attach compares every one of them field-by-field, so a
-# Python guard reading only ``period_frames``/``n_slots`` would report a
-# coherent ring where the ioplug attach will fail.
+# ALL SIX declared geometry fields are read: the Rust/C attach compares every one
+# field-by-field, so a guard reading fewer would report a coherent ring where the
+# ioplug attach will fail.
 _RING_MAGIC = 0x4A52_494E  # "JRIN" little-endian (layout.rs MAGIC)
 _RING_HEADER_BYTES = 128  # layout.rs HEADER_BYTES
-# The one layout version this parser's offsets describe (layout.rs VERSION).
 _RING_HEADER_VERSION = 1
 _RING_OFF_MAGIC = 0  # u32
 _RING_OFF_VERSION = 4  # u32
@@ -29,58 +26,43 @@ _RING_OFF_CHANNELS = 12  # u32
 _RING_OFF_SAMPLE_FORMAT = 16  # u32
 _RING_OFF_PERIOD_FRAMES = 20  # u32
 _RING_OFF_N_SLOTS = 24  # u32
-# The two RUNTIME liveness fields, both little-endian u64 CLOCK_MONOTONIC
-# nanoseconds (layout.rs OFF_WRITER_HEARTBEAT_NS / OFF_READER_HEARTBEAT_NS).
-# Unlike the six geometry fields above these change every period, so they answer
-# "is this ring moving", not "what shape is it".
-_RING_OFF_WRITER_HEARTBEAT_NS = 64  # u64
-_RING_OFF_READER_HEARTBEAT_NS = 80  # u64
-# The remaining RUNTIME fields, all little-endian u64, inside the same 128 bytes.
-# What each one buys an observer that the two heartbeats above do not:
+# RUNTIME fields, little-endian u64; both heartbeats are CLOCK_MONOTONIC
+# nanoseconds.
 #   - the two SEQUENCE cursors are the only cross-process trace of DROPS. When
 #     the writer demotes an absent reader it advances ``read_seq`` on that
 #     reader's behalf, one slot per dropped publish, so while nothing live is
 #     stamping ``reader_heartbeat_ns`` a rising ``read_seq`` IS the drop cursor.
-#     Their DIFFERENCE is the ring's occupancy.
 #   - ``reader_pid`` separates "no reader has ever attached" (0 with a zero
 #     heartbeat) from "a reader attached and stopped beating" (a pid with a
-#     stale heartbeat). Both leave the reader not-live; only the second is a
-#     fault. ``jasper.fanin.ring_header.ring_flow_state`` uses the split.
+#     stale heartbeat). Only the second is a fault.
 #   - ``writer_epoch`` counts writer REATTACHES, so a flapping writer is legible
 #     without differencing journal lines.
+_RING_OFF_WRITER_HEARTBEAT_NS = 64  # u64
+_RING_OFF_READER_HEARTBEAT_NS = 80  # u64
 _RING_OFF_WRITER_EPOCH = 32  # u64
 _RING_OFF_WRITE_SEQ = 40  # u64
 _RING_OFF_READ_SEQ = 48  # u64
 _RING_OFF_WRITER_PID = 56  # u64
 _RING_OFF_READER_PID = 72  # u64
 
-# The staleness window a heartbeat may fall behind before its stamper counts as
-# gone. NOT a number chosen here: it is the C ioplug's own
-# ``JTS_RING_WRITER_LIVENESS_TIMEOUT_NS`` (``jts_ring_shm.h``), the exact
-# threshold ``reader_is_live`` applies to ``reader_heartbeat_ns`` when deciding
-# whether to demote a reader and free-run. Spelling the same number makes an
-# observer's verdict and the mechanism it reports agree by construction; an
-# observer with its own threshold would eventually disagree with the writer
-# about who is alive. Pinned against the C header by
-# ``tests/test_ring_header.py``.
+# How far a heartbeat may fall behind before its stamper counts as gone. NOT a
+# number chosen here: it is the C ioplug's own
+# ``JTS_RING_WRITER_LIVENESS_TIMEOUT_NS`` (``jts_ring_shm.h``), the threshold at
+# which the writer demotes a reader and free-runs. An observer with its own
+# threshold would disagree with the writer about who is alive.
 RING_LIVENESS_TIMEOUT_NS = 2_000_000_000
 
-# The ring layout's channel accept-set (``jasper_ring::Geometry::validate_self``
-# and the C ioplug's ``JTS_RING_MIN_CHANNELS`` / ``MAX_RING_CHANNELS``). Spelled
-# here so the topology side refuses a width the transport could not carry
-# instead of deferring it to an attach failure.
+# The ring layout's channel accept-set (``jasper_ring::Geometry::validate_self``),
+# so the topology side refuses a width the transport could not carry instead of
+# deferring it to an attach failure.
 MIN_RING_CHANNELS = 2
 MAX_RING_CHANNELS = 8
 
-# The ``sample_format`` header field's wire values (layout.rs
-# SAMPLE_FORMAT_S16LE / SAMPLE_FORMAT_S32LE, mirrored by the C header's
-# JTS_RING_SAMPLE_FORMAT_*). These ids are written into the shared header and
-# compared field-by-field on attach, so they are a wire contract pinned against
-# the generated ring ABI by ``tests/test_ring_header.py``.
+# The ``sample_format`` header field's wire values (layout.rs), compared
+# field-by-field on attach.
 RING_SAMPLE_FORMAT_S16LE = 1
 RING_SAMPLE_FORMAT_S32LE = 2
-# Header sample_format id -> the ALSA format token the conf.d and the emitters
-# spell. This protocol map also names stale or mismatched narrow headers.
+# Header sample_format id -> the ALSA format token the conf.d and the emitters spell.
 RING_SAMPLE_FORMAT_NAMES = {
     RING_SAMPLE_FORMAT_S16LE: "S16_LE",
     RING_SAMPLE_FORMAT_S32LE: "S32_LE",
@@ -93,14 +75,9 @@ class RingHeader:
 
     ``valid`` is False when the file is absent, too small for a header, does not
     carry the ``JRIN`` magic (a torn / partially-initialized / foreign file), or
-    declares a layout ``version`` this parser does not describe. A
-    ``valid=False`` header is NOT trusted for a geometry comparison — the caller
-    treats it as "no coherent ring present".
-
-    The version gate is a PARSER property, not a policy one: these offsets are
-    the v1 layout's, so a file announcing another version may put different
-    meanings at them and its "geometry" would be fiction. ``version`` is still
-    reported so a caller can name what it saw.
+    declares a layout ``version`` this parser does not describe: another version
+    may put different meanings at these offsets, so its "geometry" would be
+    fiction. ``version`` is still reported so a caller can name what it saw.
     """
 
     valid: bool
@@ -113,14 +90,11 @@ class RingHeader:
     n_slots: int = 0
     # RUNTIME, not geometry: CLOCK_MONOTONIC ns, 0 when never stamped. The
     # writer stamps its own every publish/wait tick; the reader stamps its own
-    # every DAC period, filled or not. The observer uses ``time.monotonic_ns()``
-    # on the same box, so freshness needs one sample, without a sampling window.
+    # every DAC period, filled or not.
     writer_heartbeat_ns: int = 0
     reader_heartbeat_ns: int = 0
-    # RUNTIME, not geometry (see the offset block above). ``write_seq`` /
-    # ``read_seq`` are monotonic slot cursors; ``writer_pid`` / ``reader_pid``
-    # are 0 when that end is not attached; ``writer_epoch`` increments on every
-    # writer reattach. All 0 on a never-used ring.
+    # RUNTIME, not geometry. ``write_seq`` / ``read_seq`` are monotonic slot
+    # cursors; a pid is 0 when that end is not attached.
     writer_epoch: int = 0
     write_seq: int = 0
     read_seq: int = 0
@@ -139,13 +113,10 @@ class RingHeader:
 def read_ring_header(path: str) -> RingHeader:
     """Read the geometry fields from a ring SHM file header (little-endian u32s).
 
-    Pure filesystem read of the first :data:`_RING_HEADER_BYTES` bytes — no mmap,
-    no ALSA, no writer disturbance (read-only open). Returns ``RingHeader(valid=
-    False)`` for an absent/short/magic-less file, and for one whose ``version``
-    is not :data:`_RING_HEADER_VERSION`. The magic gate matters: the Rust writer
-    publishes ``JRIN`` LAST (a Release store), so a header without it is not yet
-    a coherent ring and must not drive a delete/mismatch decision on its (zero)
-    geometry fields.
+    A plain read-only file read — no mmap, no ALSA, no writer disturbance. The
+    magic gate matters: the Rust writer publishes ``JRIN`` LAST (a Release
+    store), so a header without it is not yet a coherent ring and must not drive
+    a delete/mismatch decision on its (zero) geometry fields.
     """
     import struct
 
@@ -161,8 +132,7 @@ def read_ring_header(path: str) -> RingHeader:
         return RingHeader(valid=False)
     version = struct.unpack_from("<I", head, _RING_OFF_VERSION)[0]
     if version != _RING_HEADER_VERSION:
-        # Magic matched but the layout is not the one these offsets describe:
-        # report the version, vouch for nothing else.
+        # Magic matched but the layout is not the one these offsets describe.
         return RingHeader(valid=False, magic=magic, version=version)
     return RingHeader(
         valid=True,
@@ -191,8 +161,7 @@ def _heartbeat_age_ns(stamp: int, now_ns: int) -> int | None:
     """Saturating age of one heartbeat stamp, or None when never stamped.
 
     Saturating because a heartbeat stamped AFTER the observer sampled ``now_ns``
-    would make the subtraction underflow and read as enormously stale — an alarm
-    on a live ring.
+    would underflow and read as enormously stale — an alarm on a live ring.
     """
     if stamp == 0:
         return None
@@ -203,13 +172,11 @@ def _end_is_live(pid: int, heartbeat_ns: int, now_ns: int, timeout_ns: int) -> b
     """Is one end of a ring live, by the C ioplug's OWN predicate?
 
     ``reader_is_live`` / ``writer_is_live`` (``c/jts-ring-ioplug/jts_ring_shm.c``)
-    both require **all three**: a non-zero pid, a non-zero heartbeat, and an age
-    inside the liveness window. The pid clause must not be dropped:
-    ``jts_ring_reader_close`` clears ``reader_pid`` but leaves the last
-    heartbeat standing, so a cleanly-closed end stays heartbeat-fresh for a full
-    window after the writer has already begun free-running and dropping.
-    Judging on the heartbeat alone reports a ring as healthy for those two
-    seconds while audio is being lost.
+    require a non-zero pid, a non-zero heartbeat, and an age inside the liveness
+    window. The pid clause must not be dropped: ``jts_ring_reader_close`` clears
+    ``reader_pid`` but leaves the last heartbeat standing, so the heartbeat alone
+    would report a cleanly-closed end as healthy for a full window while the
+    writer is already free-running and losing audio.
     """
     if pid == 0 or heartbeat_ns == 0:
         return False
@@ -217,11 +184,8 @@ def _end_is_live(pid: int, heartbeat_ns: int, now_ns: int, timeout_ns: int) -> b
     return age is not None and age < timeout_ns
 
 
-# The states :func:`ring_flow_state` classifies a ring into. They are published
-# verbatim as the ``state`` of ``/state``'s grouping ``ring`` block
+# Published verbatim as the ``state`` of ``/state``'s grouping ``ring`` block
 # (``jasper.multiroom.state``), so the vocabulary is consumed off the box.
-# Named constants rather than bare literals: a misspelled literal compares
-# false silently.
 RING_FLOW_ABSENT = "absent"
 RING_FLOW_UNREADABLE = "unreadable"
 RING_FLOW_IDLE = "idle"
@@ -234,38 +198,25 @@ RING_FLOW_FLOWING = "flowing"
 class RingFlowState:
     """What is happening on one ring right now, in one word plus its evidence.
 
-    **Both ends are judged by the writer's own rule** (:func:`_end_is_live`), so
-    a reader that closes cleanly is :data:`RING_FLOW_READER_STALLED` at once: the
-    writer starts to drop at once.
-
     **The reader's heartbeat, never ``read_seq``.** At demotion the writer
-    advances ``read_seq`` on the absent reader's behalf (``jts_ring_shm.c``, and
-    the Rust writer's ``free_run_drop_oldest``), so a "``read_seq`` is flat"
-    clause goes false exactly when the drops begin. Only a reader that runs its
-    loop stamps ``reader_heartbeat_ns``.
+    advances ``read_seq`` on the absent reader's behalf, so a "``read_seq`` is
+    flat" clause goes false exactly when the drops begin. Only a reader that runs
+    its loop stamps ``reader_heartbeat_ns``.
 
     **The startup split.** A ring whose writer is live and whose reader has never
     stamped a heartbeat is the SAME instantaneous shape at second one of a cold
-    start and at hour three of a wedged reader, because the pacing governor
-    (``jts_ring_pace_apply`` in ``c/jts-ring-ioplug/jts_ring_shm.h``) holds the
-    stalled case to roughly nominal rather than letting it storm. So the
-    classifier separates them by ``write_seq``, the ring's own age: below one
-    liveness window's worth of slots the ring is still
-    :data:`RING_FLOW_PRIMING`, above it the reader is genuinely late and the
-    state is :data:`RING_FLOW_READER_STALLED`. The budget is DERIVED from the
-    header's own ``rate``/``period_frames`` and the ioplug's own demotion window,
-    so no threshold is invented here. This splits only the NEVER-ATTACHED case:
-    a ring that had a reader and lost it is never priming, however young.
+    start and at hour three of a wedged reader, because the ioplug's pacing
+    governor (``jts_ring_pace_apply``) holds the stalled case to roughly nominal
+    rather than letting it storm. ``write_seq``, the ring's own age, separates
+    them: below one liveness window's worth of slots the ring is still
+    :data:`RING_FLOW_PRIMING`. This splits only the NEVER-ATTACHED case: a ring
+    that had a reader and lost it is never priming, however young.
 
     **The drop cursor.** There is no drop COUNT in the shared header (the
-    writer's ``drop_no_reader`` is a process-local ``jts_ring_writer_t`` field),
-    and this module does not invent one: a counter accumulated across polls would
-    depend on who polled and how often. What it publishes instead is the pair the
-    count is derived FROM: the writer moves ``read_seq`` one slot per dropped
-    publish, so two reads of ``read_seq`` while ``state`` is
-    :data:`RING_FLOW_READER_STALLED` bound the drops between them exactly, and
-    ``reader_age_ns`` says how long that has been true without differencing
-    anything.
+    writer's ``drop_no_reader`` is process-local), and a counter accumulated
+    across polls would depend on who polled and how often. Two reads of
+    ``read_seq`` while ``state`` is :data:`RING_FLOW_READER_STALLED` bound the
+    drops between them exactly.
 
     ``writer_age_ns`` / ``reader_age_ns`` are None when that end has never
     stamped a heartbeat. The sequence/epoch fields are None whenever the header
@@ -283,16 +234,12 @@ class RingFlowState:
 
 
 def _priming_slot_budget(header: RingHeader, timeout_ns: int) -> int:
-    """Slots a nominal writer publishes in one liveness window.
+    """Slots a nominal writer publishes in one liveness window: the startup grace.
 
-    The startup grace, in the ring's OWN units: ``rate``/``period_frames`` come
-    off the header and ``timeout_ns`` is the ioplug's own demotion window, so a
-    ring with a different period or a different window gets a budget that tracks
-    it. :func:`read_ring_header` gates on magic and version but NOT on the
-    geometry's range, so a zero in either field is reachable (a torn read, or a
-    foreign file carrying the magic). That answers 0 — no grace, because a grace
-    nobody can size must not be granted; the cost of the strict direction is one
-    startup transient reported as a stall.
+    :func:`read_ring_header` gates on magic and version but NOT on the geometry's
+    range, so a zero in either field is reachable (a torn read, or a foreign file
+    carrying the magic). That answers 0 — a grace nobody can size must not be
+    granted; the cost is one startup transient reported as a stall.
     """
     if header.rate <= 0 or header.period_frames <= 0:
         return 0
@@ -307,18 +254,13 @@ def ring_flow_state(
 ) -> RingFlowState:
     """Classify one ring file into a single operator-facing state.
 
-    ONE read of the first 128 header bytes, read-only, no mmap, no ALSA, no lock
-    — so it can be called against a ring carrying live audio without perturbing
-    it. Bounded and non-blocking: the ring lives on tmpfs and the read is a fixed
-    128 bytes.
+    One read-only read of 128 bytes on tmpfs, no lock, so it can run against a
+    ring carrying live audio without perturbing it. Total: every failure resolves
+    to a state, never an exception.
 
-    Total: every failure resolves to a state, never an exception.
-    :data:`RING_FLOW_ABSENT` when no file is there (a ring file exists only once
-    something opens the PCM), and :data:`RING_FLOW_UNREADABLE` when a file IS
-    there but this process cannot read it or it carries no coherent v1 ``JRIN``
-    header. Those two are kept apart deliberately: collapsing "nothing has opened
-    this device" into "I am not allowed to look" would let a permission problem
-    read as an idle speaker.
+    :data:`RING_FLOW_ABSENT` (a ring file exists only once something opens the
+    PCM) and :data:`RING_FLOW_UNREADABLE` are kept apart deliberately: collapsing
+    them would let a permission problem read as an idle speaker.
     """
     header = read_ring_header(path)
     if not header.valid:
@@ -328,12 +270,10 @@ def ring_flow_state(
                 detail="no ring file — nothing has opened this PCM",
             )
         if not os.access(path, os.R_OK):
-            # The requirement, not a mode: ring files are group `jts-ring` by the
-            # setgid directory (deploy/tmpfiles/jts-ring.conf), but their MODE is
-            # the creating unit's umask — 0660 under UMask=0007, 0640 under
-            # systemd's default. Both grant the group read, which is all an
-            # observer needs, so naming one mode here would be false on half the
-            # boxes.
+            # Names the requirement, not a mode: ring files are group `jts-ring`
+            # by the setgid directory (deploy/tmpfiles/jts-ring.conf), but their
+            # MODE is the creating unit's umask — 0660 under UMask=0007, 0640
+            # under systemd's default. Both grant the group read an observer needs.
             return RingFlowState(
                 state=RING_FLOW_UNREADABLE,
                 detail=(
@@ -351,11 +291,10 @@ def ring_flow_state(
         now_ns = time.monotonic_ns()
     writer_age = _heartbeat_age_ns(header.writer_heartbeat_ns, now_ns)
     reader_age = _heartbeat_age_ns(header.reader_heartbeat_ns, now_ns)
-    # Occupancy is only meaningful when the cursor pair is coherent. Over-range
-    # (the writer lapped a wedged reader, or a torn read) and inverted are both
-    # published as None rather than as a number: the C resolves an out-of-range
-    # W - R by resyncing to the tip, so the raw difference is not an occupancy
-    # anybody would act on. The raw cursors stay published, so nothing is hidden.
+    # An over-range pair (the writer lapped a wedged reader, or a torn read) or an
+    # inverted one is published as None: the C resolves an out-of-range W - R by
+    # resyncing to the tip, so the raw difference is not an occupancy. The raw
+    # cursors stay published.
     raw_occupancy = header.write_seq - header.read_seq
     occupancy: int | None = (
         raw_occupancy if 0 <= raw_occupancy <= header.n_slots else None
@@ -400,7 +339,6 @@ def ring_flow_state(
             **evidence,
         )
 
-    # The writer is live and no reader is. Startup transient or a real stall?
     never_attached = header.reader_pid == 0 and header.reader_heartbeat_ns == 0
     budget = _priming_slot_budget(header, timeout_ns)
     if never_attached and header.write_seq <= budget:
@@ -415,9 +353,8 @@ def ring_flow_state(
     if never_attached:
         why = f"no reader has ever attached ({header.write_seq} slots published)"
     elif header.reader_pid == 0:
-        # Reached the instant a reader closes cleanly, not only after it wedges:
-        # the writer stops honouring a pid-less reader immediately, so the drops
-        # start immediately too.
+        # True the instant a reader closes cleanly, not only after it wedges: the
+        # writer stops honouring a pid-less reader immediately.
         why = "the reader closed the ring and has not come back"
     else:
         why = (
