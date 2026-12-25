@@ -23,7 +23,7 @@ from jasper.active_speaker.graph_types import (
 )
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR, crossover_statefile
 from jasper.platform.log_event import log_event
-from . import _stash, follower_config
+from . import follower_config, role_stash
 from jasper.grouping.config import GroupingConfig
 from .follower_config import program_channel_for
 from jasper.output.topology import OutputTopologyError
@@ -220,7 +220,7 @@ async def precheck_active_leader(
     # `loopback` — byte-identical to today. CAPTURE HALF ONLY, through the shared
     # `capture_half` owner: this sink is a `File` at SNAPFIFO, and the emitter
     # declares no playback parameter at all, so an unfiltered splat is a
-    # TypeError rather than a silent redirect (T-8b).
+    # TypeError rather than a silent redirect.
     bake_capture_kwargs = capture_half(capture_kwargs_for_coupling())
     emit_active_speaker_program_bake_config(
         profile,
@@ -247,7 +247,7 @@ async def precheck_active_leader(
 
 # ---------- late applies (after snapserver + snapclient are up) ----------
 
-async def apply_active_leader_bake(*, camilla_factory=_stash.camilla) -> str:
+async def apply_active_leader_bake(*, camilla_factory=role_stash.camilla) -> str:
     """Swap camilla#1 to the pre-checked program bake (the wire feed) + stash the
     prior solo-active config for the unwind. Call ONLY after
     :func:`precheck_active_leader` has built + re-proven it, and after snapserver
@@ -300,7 +300,7 @@ async def apply_active_leader_bake(*, camilla_factory=_stash.camilla) -> str:
         # Stash the prior solo-active config for the unwind — but only a
         # genuinely different (solo) config, never the bake itself.
         if current and current != LEADER_BAKE_CONFIG_PATH:
-            _stash.write_stash(current, LEADER_BAKE_PRIOR_STASH)
+            role_stash.write_stash(current, LEADER_BAKE_PRIOR_STASH)
     log_event(
         logger,
         "multiroom.camilla_apply",
@@ -346,7 +346,7 @@ def seed_crossover_statefile(
 
 # ---------- unbond restore (camilla#1 config; the reconciler disables the unit) ----------
 
-async def restore_active_leader_solo(*, camilla_factory=_stash.camilla) -> str | None:
+async def restore_active_leader_solo(*, camilla_factory=role_stash.camilla) -> str | None:
     """Unwind an active leader's camilla#1 back to its solo-active baseline.
 
     Thin wrapper over

@@ -7,11 +7,8 @@ from __future__ import annotations
 import pytest
 
 from jasper.peering.rank import WakeReport
+from jasper.peering.state import PeerClaim, PeerEnd, PeerHeartbeat, PeerWake
 from jasper.peering.transport import (
-    IncomingClaim,
-    IncomingEnd,
-    IncomingHeartbeat,
-    IncomingWake,
     PROTO_VERSION,
     decode,
     encode_claim,
@@ -20,6 +17,9 @@ from jasper.peering.transport import (
     encode_wake,
     open_multicast_socket,
 )
+
+
+NOW = 12.5
 
 
 # ---------- Round-trip every message type ----------
@@ -31,10 +31,10 @@ def test_wake_roundtrip():
         primary=True, can_serve=True,
     )
     raw = encode_wake(epoch="ep-1", report=report, ts_ns=99999)
-    msg = decode(raw)
-    assert isinstance(msg, IncomingWake)
+    msg = decode(raw, NOW)
+    assert isinstance(msg, PeerWake)
     assert msg.epoch == "ep-1"
-    assert msg.ts_ns == 99999
+    assert msg.now == NOW
     assert msg.report.peer_id == "alice"
     assert msg.report.score == pytest.approx(0.87)
     assert msg.report.snr_db == pytest.approx(18.5)
@@ -51,33 +51,32 @@ def test_wake_with_null_snr_rms():
         primary=False, can_serve=True,
     )
     raw = encode_wake(epoch="ep", report=report, ts_ns=0)
-    msg = decode(raw)
-    assert isinstance(msg, IncomingWake)
+    msg = decode(raw, NOW)
+    assert isinstance(msg, PeerWake)
     assert msg.report.snr_db is None
     assert msg.report.rms_dbfs is None
 
 
 def test_claim_roundtrip():
     raw = encode_claim(epoch="ep-1", peer_id="alice", ts_ns=42)
-    msg = decode(raw)
-    assert isinstance(msg, IncomingClaim)
+    msg = decode(raw, NOW)
+    assert isinstance(msg, PeerClaim)
     assert msg.epoch == "ep-1"
     assert msg.peer_id == "alice"
-    assert msg.ts_ns == 42
 
 
 def test_heartbeat_roundtrip():
     raw = encode_heartbeat(epoch="ep-1", peer_id="alice", ts_ns=100)
-    msg = decode(raw)
-    assert isinstance(msg, IncomingHeartbeat)
+    msg = decode(raw, NOW)
+    assert isinstance(msg, PeerHeartbeat)
     assert msg.epoch == "ep-1"
     assert msg.peer_id == "alice"
 
 
 def test_end_roundtrip():
     raw = encode_end(epoch="ep-1", peer_id="alice", reason="silence", ts_ns=200)
-    msg = decode(raw)
-    assert isinstance(msg, IncomingEnd)
+    msg = decode(raw, NOW)
+    assert isinstance(msg, PeerEnd)
     assert msg.epoch == "ep-1"
     assert msg.peer_id == "alice"
     assert msg.reason == "silence"
@@ -88,8 +87,8 @@ def test_end_reason_truncated():
     silent so an over-eager caller doesn't crash arbitration."""
     long_reason = "x" * 500
     raw = encode_end(epoch="ep", peer_id="alice", reason=long_reason, ts_ns=0)
-    msg = decode(raw)
-    assert isinstance(msg, IncomingEnd)
+    msg = decode(raw, NOW)
+    assert isinstance(msg, PeerEnd)
     assert len(msg.reason) == 64
 
 
@@ -97,17 +96,17 @@ def test_end_reason_truncated():
 
 
 def test_garbage_bytes_returns_none():
-    assert decode(b"this is not json") is None
+    assert decode(b"this is not json", NOW) is None
 
 
 def test_empty_bytes_returns_none():
-    assert decode(b"") is None
+    assert decode(b"", NOW) is None
 
 
 def test_non_object_returns_none():
-    assert decode(b'["array"]') is None
-    assert decode(b'"string"') is None
-    assert decode(b'42') is None
+    assert decode(b'["array"]', NOW) is None
+    assert decode(b'"string"', NOW) is None
+    assert decode(b'42', NOW) is None
 
 
 def test_wrong_proto_returns_none():
@@ -118,7 +117,7 @@ def test_wrong_proto_returns_none():
     raw = json.dumps(
         {"t": "CLAIM", "proto": 99, "peer": "alice", "epoch": "ep-1"},
     ).encode()
-    assert decode(raw) is None
+    assert decode(raw, NOW) is None
 
 
 def test_missing_required_fields_returns_none():
@@ -127,22 +126,21 @@ def test_missing_required_fields_returns_none():
     import json
     raw = json.dumps({"t": "WAKE", "proto": PROTO_VERSION, "epoch": "ep"}).encode()
     # No 'peer' or 'score' — KeyError caught and returns None.
-    assert decode(raw) is None
+    assert decode(raw, NOW) is None
 
 
-@pytest.mark.parametrize("raw", [
-    b'{"t": "HEART", "proto": %d, "epoch": "ep", "peer": "p", "ts": 1e400}' % PROTO_VERSION,
-    b'{"t": "WAKE", "proto": %d, "epoch": "ep", "peer": "p", "score": 1%s}'
-    % (PROTO_VERSION, b"0" * 400),
-], ids=["heartbeat-ts-inf", "wake-score-400-digits"])
-def test_a_number_that_overflows_drops_the_datagram(raw):
-    assert decode(raw) is None
+def test_a_number_that_overflows_drops_the_datagram():
+    raw = (
+        b'{"t": "WAKE", "proto": %d, "epoch": "ep", "peer": "p", "score": 1%s}'
+        % (PROTO_VERSION, b"0" * 400)
+    )
+    assert decode(raw, NOW) is None
 
 
 def test_unknown_message_type_returns_none():
     import json
     raw = json.dumps({"t": "FUTURE_TYPE", "proto": PROTO_VERSION}).encode()
-    assert decode(raw) is None
+    assert decode(raw, NOW) is None
 
 
 def test_wake_with_oob_score_clamped_at_decode():
@@ -155,8 +153,8 @@ def test_wake_with_oob_score_clamped_at_decode():
         "snr_db": None, "rms_dbfs": None,
         "primary": 0, "can_serve": 1,
     }).encode()
-    msg = decode(raw)
-    assert isinstance(msg, IncomingWake)
+    msg = decode(raw, NOW)
+    assert isinstance(msg, PeerWake)
     assert msg.report.score == 1.0  # clamped
 
 

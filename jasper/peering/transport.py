@@ -16,14 +16,14 @@ import json
 import logging
 import socket
 import struct
-from dataclasses import dataclass
-from typing import Awaitable, Callable, Optional
+from typing import Callable, Optional
 
 from jasper.platform.json_fields import as_float
 from jasper.platform.log_event import log_event
 
 from .config import MULTICAST_GROUP, MULTICAST_PORT, MULTICAST_TTL
 from .rank import WakeReport
+from .state import PeerClaim, PeerEnd, PeerHeartbeat, PeerMessage, PeerWake
 
 logger = logging.getLogger(__name__)
 
@@ -35,41 +35,6 @@ PROTO_VERSION = 1
 # Real messages are <300 bytes; the cap keeps a deliberately large packet from
 # eating memory.
 MAX_DATAGRAM_BYTES = 4096
-
-
-class IncomingMessage:
-    """Marker base. The empty __slots__ lets the subclasses' `slots=True` take
-    effect."""
-    __slots__ = ()
-
-
-@dataclass(frozen=True, slots=True)
-class IncomingWake(IncomingMessage):
-    epoch: str
-    report: WakeReport
-    ts_ns: int
-
-
-@dataclass(frozen=True, slots=True)
-class IncomingClaim(IncomingMessage):
-    epoch: str
-    peer_id: str
-    ts_ns: int
-
-
-@dataclass(frozen=True, slots=True)
-class IncomingHeartbeat(IncomingMessage):
-    epoch: str
-    peer_id: str
-    ts_ns: int
-
-
-@dataclass(frozen=True, slots=True)
-class IncomingEnd(IncomingMessage):
-    epoch: str
-    peer_id: str
-    reason: str
-    ts_ns: int
 
 
 def _envelope(t: str, peer_id: str, ts_ns: int, **extra) -> bytes:
@@ -116,9 +81,9 @@ def _encode(obj: dict) -> bytes:
     return json.dumps(obj, separators=(",", ":")).encode("utf-8")
 
 
-def decode(raw: bytes) -> Optional[IncomingMessage]:
-    """None for any malformed input, logged at DEBUG so a misbehaving neighbour
-    doesn't fill the journal."""
+def decode(raw: bytes, now: float) -> Optional[PeerMessage]:
+    """The message received at ``now`` (monotonic seconds); None for any malformed
+    input, logged at DEBUG so a misbehaving neighbour cannot fill the journal."""
     try:
         msg = json.loads(raw.decode("utf-8", errors="strict"))
     except (UnicodeDecodeError, json.JSONDecodeError) as e:
@@ -134,9 +99,9 @@ def decode(raw: bytes) -> Optional[IncomingMessage]:
     t = msg.get("t")
     try:
         if t == "WAKE":
-            return IncomingWake(
+            return PeerWake(
                 epoch=str(msg["epoch"]),
-                ts_ns=int(msg.get("ts", 0)),
+                now=now,
                 report=WakeReport(
                     peer_id=str(msg["peer"]),
                     score=float(msg["score"]),
@@ -147,23 +112,23 @@ def decode(raw: bytes) -> Optional[IncomingMessage]:
                 ),
             )
         if t == "CLAIM":
-            return IncomingClaim(
+            return PeerClaim(
                 epoch=str(msg["epoch"]),
                 peer_id=str(msg["peer"]),
-                ts_ns=int(msg.get("ts", 0)),
+                now=now,
             )
         if t == "HEART":
-            return IncomingHeartbeat(
+            return PeerHeartbeat(
                 epoch=str(msg["epoch"]),
                 peer_id=str(msg["peer"]),
-                ts_ns=int(msg.get("ts", 0)),
+                now=now,
             )
         if t == "END":
-            return IncomingEnd(
+            return PeerEnd(
                 epoch=str(msg["epoch"]),
                 peer_id=str(msg["peer"]),
                 reason=str(msg.get("reason", ""))[:64],
-                ts_ns=int(msg.get("ts", 0)),
+                now=now,
             )
         logger.debug("peering: dropped unknown t=%r", t)
         return None
@@ -229,14 +194,11 @@ class MulticastTransport:
         self._ttl = ttl
         self._sock: Optional[socket.socket] = None
         self._recv_task: Optional[asyncio.Task] = None
-        self._on_message: Optional[Callable[[IncomingMessage], Awaitable[None] | None]] = None
+        self._on_message: Optional[Callable[[PeerMessage], None]] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._stopped = asyncio.Event()
 
-    async def start(
-        self,
-        on_message: Callable[[IncomingMessage], Awaitable[None] | None],
-    ) -> None:
+    async def start(self, on_message: Callable[[PeerMessage], None]) -> None:
         if self._sock is not None:
             raise RuntimeError("MulticastTransport.start() called twice")
         self._sock = open_multicast_socket(
@@ -302,7 +264,7 @@ class MulticastTransport:
                 await asyncio.sleep(0.1)
                 continue
             try:
-                msg = decode(data)
+                msg = decode(data, self._loop.time())
             except Exception as e:  # noqa: BLE001 — neighbour-controlled input: no traceback flood
                 log_event(logger, "peering.transport.datagram_failed",
                           level=logging.WARNING, error=repr(e))
@@ -310,8 +272,6 @@ class MulticastTransport:
             if msg is None:
                 continue
             try:
-                result = self._on_message(msg)
-                if asyncio.iscoroutine(result):
-                    await result
+                self._on_message(msg)
             except Exception:  # noqa: BLE001
                 logger.exception("peering: on_message callback raised")

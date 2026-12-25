@@ -32,9 +32,9 @@ logger = logging.getLogger(__name__)
 
 # Stable per-install peer identifier — a machine-id equivalent, never
 # user-edited. Lives in /var/lib/jasper so it is scoped to this Pi and
-# survives reboots. Generating it is peering's job
-# (jasper/peering/config.py:_ensure_peer_id); identity owns the field's
-# meaning and reads it, so the path is spelled here.
+# survives reboots. The install generates it (deploy/lib/install/discovery.sh),
+# or peering when peering is on and the file is missing; identity owns the
+# field's meaning, so the path is spelled here.
 PEER_ID_FILE = "/var/lib/jasper/peer_id"
 
 # Default mDNS hostname when neither the environment nor identity.env names

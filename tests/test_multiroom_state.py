@@ -702,7 +702,7 @@ def test_stream_truth_disconnected_wrong_binding_does_not_degrade(tmp_path):
     assert socket.gethostname  # keep import used
 
 
-# ---------- active-follower endpoint surface (distributed-active Slice 3) ----------
+# ---------- active-follower endpoint surface ----------
 
 
 def test_endpoint_block_present_for_active_crossover_follower(tmp_path):
@@ -751,8 +751,7 @@ def test_no_provision_block_for_solo(tmp_path, monkeypatch):
 
 def test_endpoint_block_present_for_active_crossover_leader(tmp_path):
     """An active LEADER running camilla#2 (its local Layer-A crossover, while
-    camilla#1 bakes the wire) surfaces an ``endpoint`` block tagged role=leader
-    (distributed-active Slice 5)."""
+    camilla#1 bakes the wire) surfaces an ``endpoint`` block tagged role=leader."""
     path = _write_env(tmp_path, _leader_env())
     state = read_grouping_state(
         path,
@@ -766,20 +765,52 @@ def test_endpoint_block_present_for_active_crossover_leader(tmp_path):
     }
 
 
-def test_endpoint_block_surfaces_fail_closed_block_reason(tmp_path):
-    """A REFUSED active-endpoint bond (fell back to solo active) surfaces the
-    fail-closed reason — the household-facing 'why it didn't join' signal."""
-    path = _write_env(tmp_path, _follower_env())
-    state = read_grouping_state(
-        path,
-        unit_state_reader=_stub,
-        endpoint_status_reader=lambda: {
-            "active_follower": False, "blocked_reason": "graph_unprovable",
-        },
-    )
+@pytest.mark.parametrize("reason", [
+    "active_content_pcm_busy", "active_content_pcm_unverified",
+    "active_endpoint_precheck_error", "active_speaker_topology_unknown",
+    "bake_graph_unprovable", "baseline_not_ready", "channel_not_single_box_pick",
+    "crossover_graph_unprovable", "crossover_inactive_state_unproven",
+    "crossover_ownership_state_unknown", "crossover_teardown_failed",
+    "driver_domain_emit_refused", "graph_unprovable", "snapcast_unavailable",
+    "topology_unreadable",
+])
+def test_refused_endpoint_says_why_in_words(tmp_path, reason):
+    """A refused active-endpoint bond keeps its token in ``endpoint`` and puts
+    words, not the token, in the detail that the page shows."""
+    def read(blocked_reason):
+        return read_grouping_state(
+            _write_env(tmp_path, _follower_env()),
+            unit_state_reader=_stub,
+            endpoint_status_reader=lambda: {
+                "active_follower": False, "blocked_reason": blocked_reason,
+            },
+        )
+
+    state = read(reason)
     assert state["endpoint"] == {
-        "mode": "blocked", "role": "", "blocked_reason": "graph_unprovable",
+        "mode": "blocked", "role": "", "blocked_reason": reason,
     }
+    joined = read("")["runtime"]
+    assert state["runtime"]["detail"] not in ("", joined["detail"])
+    assert reason not in state["runtime"]["detail"]
+    assert state["runtime"]["health"] == joined["health"]
+
+
+def test_unfinished_role_change_keeps_the_runtime_fault(tmp_path):
+    """The in-progress token outlives a failed role change, so the page keeps
+    the fault that the units show."""
+    def runtime(blocked_reason):
+        return read_grouping_state(
+            _write_env(tmp_path, _leader_env()),
+            unit_state_reader=lambda units: dict.fromkeys(units, "failed"),
+            tap_path_reader=_tap_set,
+            stream_clients_reader=list,
+            endpoint_status_reader=lambda: {"blocked_reason": blocked_reason},
+        )["runtime"]
+
+    fault = runtime("")
+    assert fault["health"] == "degraded"
+    assert runtime("role_transition_in_progress") == fault
 
 
 def test_no_endpoint_block_for_dumb_member_or_solo(tmp_path):

@@ -128,7 +128,7 @@ class ShairportSupervisor:
             # dumb-follower profile — its sources are structurally
             # unplayable while bonded). Probing it would WARN every tick
             # against intended state; the grouping reconciler owns the
-            # unit, /rooms + the doctor own the user-facing story.
+            # unit, /sound/pair/ + the doctor own the user-facing story.
             self.consecutive_failures = 0
             self.last_probe_ok = None
             self.parked_by_role = True

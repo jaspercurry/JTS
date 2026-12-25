@@ -303,7 +303,7 @@ def _save_peering(handler: BaseHTTPRequestHandler) -> None:
             peering_config.PEERING_ENV_FILE,
             _update,
             mode=0o644,
-            owner="JTS /rooms peering wizard",
+            owner="JTS /sound/pair/ peering wizard",
         )
     except OSError as e:
         log_event(logger, "rooms.peering.save.error", level=logging.ERROR, exc_info=True)
@@ -342,7 +342,7 @@ def _save_bond(handler: BaseHTTPRequestHandler) -> None:
     (:func:`rooms_peers.leader_handle`) as ``leader_addr``, never a NIC IP.
 
     A partial failure is surfaced per member, not auto-rolled-back — the
-    household retries, and `/state` shows the half-formed bond as degraded.
+    household retries, and the page shows the half-formed bond as degraded.
     """
     parsed, err = read_json_body(handler, max_bytes=_PEERING_BODY_LIMIT)
     if parsed is None:
@@ -688,7 +688,7 @@ def resolve_bond_peer(
         return "", None, (
             f"paired speaker '{label}' is unreachable (last known "
             f"{roster_addr}) — check its power and network, or re-pair "
-            "at /rooms"
+            "at /sound/pair/"
         )
 
     candidate_addrs = [
@@ -708,7 +708,7 @@ def resolve_bond_peer(
     if len(peers) != 1:
         return "", None, (
             "needs exactly one reachable paired speaker "
-            f"(found {len(peers)}) — re-pairing at /rooms records the "
+            f"(found {len(peers)}) — re-pairing at /sound/pair/ records the "
             "pair and removes the ambiguity"
         )
     return peers[0][0], peers[0][1], ""

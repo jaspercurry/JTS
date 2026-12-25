@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 # routine Trixie point release into a failed install.
 SNAPCAST_BINARIES = ("snapserver", "snapclient")
 
-# Live progress status for the /rooms wizard. /run (transient) — the durable
+# Live progress status for the /sound/pair/ wizard. /run (transient) — the durable
 # truth is the binaries themselves (the doctor reads those directly); this file
 # only carries the "installing…/installed/failed" progress for the live UI, and
 # is recreated each boot in the reconciler-owned ARGS_DIR.
@@ -63,8 +63,7 @@ def snapcast_present(*, which=shutil.which) -> bool:
 
 
 def read_provision_status(path: str = PROVISION_STATUS_FILE) -> dict[str, str]:
-    """Fresh-read the provision progress for ``/state`` / the wizard, or ``{}``
-    when absent/unreadable. Total + fail-soft; never raises."""
+    """Fresh-read the provision progress for the wizard, or ``{}`` when absent/unreadable. Total + fail-soft; never raises."""
     raw = atomic_io.read_json_mapping(path)
     if raw is None:
         return {}
@@ -164,7 +163,7 @@ def ensure_snapcast_installed(
     (just installed OK), or ``failed`` (apt error / missing after install — the
     detail carries the reason). Idempotent: a present install short-circuits to
     a ``snapcast_present`` check with no apt call. Writes the live progress to
-    ``status_path`` for the ``/rooms`` wizard.
+    ``status_path`` for the ``/sound/pair/`` wizard.
 
     ``runner`` / ``which`` / ``status_path`` / ``apt_timeout`` are injectable for
     tests; production drives real ``apt-get`` + ``shutil.which``.

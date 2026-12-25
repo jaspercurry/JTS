@@ -154,7 +154,7 @@ def _compute_grouping_runtime(cfg: GroupingConfig) -> dict:
     units = [it.unit for it in plan(cfg).intents]
     states = {u: _unit_active_word(u) for u in units}
 
-    # Leader producer feed (Increment 5): the ACTIVE CamillaDSP config is
+    # Leader producer feed: the ACTIVE CamillaDSP config is
     # scanned for the pipe sink — daemon-adjacent truth (camilla's own
     # statefile names the config), never an env-intent mirror. Consulted only
     # for a valid leader; harmless to compute unconditionally since
@@ -164,7 +164,7 @@ def _compute_grouping_runtime(cfg: GroupingConfig) -> dict:
         # The stream-client probe detects silent bonds
         # (stale group→stream binding / muted client / leader's own client
         # absent); RPC failure maps to an explicit unreachable verdict, same
-        # as /state — the doctor and the dashboard must tell one story.
+        # as read_grouping_state — the doctor and the page must tell one story.
         stream_clients = read_stream_clients()
         if stream_clients is None:
             stream_clients = "unreachable"
@@ -382,7 +382,7 @@ def check_grouping_snapcast_installed() -> CheckResult:
 
 @doctor_check(needs=("check_camilla_volume_limit",))
 def check_grouping_rate_adjust() -> CheckResult:
-    """inv-5: no CamillaDSP **in a bonded chain**
+    """No CamillaDSP **in a bonded chain**
     runs ``enable_rate_adjust: true`` — on either role.
 
     snapclient's sample-stuffing is the single rate-tracker for the synced
@@ -392,7 +392,7 @@ def check_grouping_rate_adjust() -> CheckResult:
     SPECIFIC to the leader's pipe-writing CamillaDSP (a File/pipe sink has no
     output clock, so snapclient is the sole tracker). An ACTIVE follower's
     CamillaDSP IS in the bonded path
-    (distributed-active Slice 3 — it captures the grouping ring and runs
+    (it captures the grouping ring and runs
     Layer A) but is not a tracker there either. snapclient is — in BOTH endpoint
     roles, follower and active leader, each writing its own box's grouping ring.
     CamillaDSP's ``enable_rate_adjust`` follows the SINK it plays into, and on a
@@ -476,7 +476,7 @@ def _airplay_latency_fit_finding(cfg) -> tuple[str, str]:
     row rather than a row of its own; assumes the caller already confirmed
     ``is_active_leader``. Absence from shairport's journal fail-softs to the
     default ~2.0 s budget (comfortable). Pinned to the same pure
-    :func:`jasper.multiroom.airplay_latency.assess_fit` the /state surface
+    :func:`jasper.multiroom.airplay_latency.assess_fit` the /rooms.json surface
     uses, so the doctor and the dashboard tell one story.
     """
     from ...multiroom.airplay_latency import (
@@ -493,10 +493,9 @@ def _airplay_latency_fit_finding(cfg) -> tuple[str, str]:
     )
     if fit.tight:
         # No local control grows the budget (AP2 latency is sender-authored)
-        # and buffer_ms has no wizard knob, so the remediation is honest about
-        # the lever that exists: lower JASPER_GROUPING_BUFFER_MS (default 400)
-        # in /var/lib/jasper/grouping.env if it was raised. Do NOT point at a
-        # /rooms control — none writes buffer_ms.
+        # and no page writes buffer_ms, so the only lever is to lower
+        # JASPER_GROUPING_BUFFER_MS in /var/lib/jasper/grouping.env if it was
+        # raised.
         return (
             f"AirPlay budget too short for the bonded round-trip: {budget_desc} "
             f"=> shairport drops the offset => ~{fit.residual_lag_sec * 1000:.0f} ms "
@@ -616,8 +615,7 @@ def _resolved_jasper_voice_env() -> tuple[dict[str, str] | None, str]:
 def check_grouping_channel_pick() -> CheckResult:
     """An ACTIVE member's outputd round-trip lane must be wired with THIS
     speaker's channel — the canonical home of the channel drop (outputd
-    ``ChannelPick``, Increment 3; the local-CamillaDSP weave it replaced
-    is gone). A missing or drifted env is SILENT (the speaker plays the
+    ``ChannelPick``). A missing or drifted env is SILENT (the speaker plays the
     full stereo program — the wrong channel), so this drift check is the
     only way a wrong-channel member is visible."""
     from jasper.platform.env_load import (  # lazy: tests patch env_load.OUTPUTD_GROUPING_ENV_FILE at call time
@@ -895,8 +893,8 @@ def check_grouping_pair_channels() -> CheckResult:
     and the channel-pick check both read green. The FOLLOWER owns this
     probe (it already knows its leader's address; the leader would need
     mDNS discovery) — one GET of the leader's /grouping, compared against
-    our own channel. Remediation is one tap: /rooms Swap repairs a
-    same-channel pair to left/right."""
+    our own channel. Remediation is one tap: Swap on /sound/pair/
+    repairs a same-channel pair to left/right."""
     from ...grouping.config import is_active_member
 
     label = "grouping: pair channels"
@@ -935,14 +933,14 @@ def check_grouping_pair_channels() -> CheckResult:
             label, "warn",
             f"leader {cfg.leader_addr} reports bond "
             f"{leader.get('bond_id') or '(none)'} but this follower is in "
-            f"{cfg.bond_id} — re-pair from /rooms",
+            f"{cfg.bond_id} — re-pair from /sound/pair/",
             reason=REASON_PAIR_CHANNELS_BOND_MISMATCH,
         )
     if leader_channel == cfg.channel:
         return CheckResult(
             label, "warn",
             f"BOTH speakers play the {cfg.channel} channel — an interrupted "
-            "swap left the pair on one side; press Swap on /rooms (it "
+            "swap left the pair on one side; press Swap on /sound/pair/ (it "
             "repairs a same-channel pair to left/right)",
             reason=REASON_PAIR_CHANNELS_SAME_CHANNEL,
         )

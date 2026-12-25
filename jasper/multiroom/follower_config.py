@@ -24,7 +24,7 @@ from ..active_speaker.state_paths import baseline_config_path
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR, camilla_statefile
 from jasper.platform.log_event import log_event
 from jasper.grouping.config import GroupingConfig
-from .role_stash import RoleStash
+from . import role_stash
 from jasper.output.topology import OutputTopologyError
 
 logger = logging.getLogger(__name__)
@@ -58,7 +58,7 @@ _CHANNEL_TO_PROGRAM = {"left": "left", "right": "right", "mono": "mono"}
 class ActiveFollowerError(RuntimeError):
     """An active follower could not be wired safely — fail closed (do not bond
     into a full-range state). ``reason`` is a short stable token for the cue +
-    /state surface."""
+    the endpoint status."""
 
     def __init__(self, reason: str, message: str) -> None:
         super().__init__(message)
@@ -80,17 +80,6 @@ def program_channel_for(channel: str) -> str:
             "channel; pick a side or mono in the pair wizard)",
         )
     return program
-
-
-# ---------- prior-config stash ----------
-# Ladder owned by role_stash.RoleStash (shared with leader_config); these
-# stay as module-level names so this arm's tests can monkeypatch them, and
-# so the default `path=` keeps pointing at THIS arm's stash.
-_ROLE_STASH = RoleStash(FOLLOWER_PRIOR_STASH)
-_camilla = _ROLE_STASH.camilla
-read_stash = _ROLE_STASH.read_stash
-_write_stash = _ROLE_STASH.write_stash
-_clear_stash = _ROLE_STASH.clear_stash
 
 
 # ---------- the two apply flows ----------
@@ -182,7 +171,7 @@ async def precheck_active_follower(
     return FOLLOWER_CONFIG_PATH
 
 
-async def apply_prebuilt_follower_config(*, camilla_factory=_camilla) -> str:
+async def apply_prebuilt_follower_config(*, camilla_factory=role_stash.camilla) -> str:
     """Swap CamillaDSP to the pre-checked driver-domain config + stash the prior
     solo-active config for the unwind. Call ONLY after
     :func:`precheck_active_follower` has built + re-proven it, and after
@@ -235,10 +224,8 @@ async def apply_prebuilt_follower_config(*, camilla_factory=_camilla) -> str:
             ) from exc
         # Stash the prior solo-active config for the unwind — but only a
         # genuinely different (solo) config, never the follower config itself.
-        # Paths passed explicitly (module globals read at CALL time) so tests
-        # can redirect them; a def-time default would pin the production path.
         if current and current != FOLLOWER_CONFIG_PATH:
-            _write_stash(current, path=FOLLOWER_PRIOR_STASH)
+            role_stash.write_stash(current, FOLLOWER_PRIOR_STASH)
     log_event(
         logger,
         "multiroom.camilla_apply",
@@ -252,7 +239,7 @@ async def apply_prebuilt_follower_config(*, camilla_factory=_camilla) -> str:
 
 async def restore_active_camilla_solo(
     *,
-    camilla_factory=_camilla,
+    camilla_factory=role_stash.camilla,
     stash_path: str = FOLLOWER_PRIOR_STASH,
     own_config_path: str = FOLLOWER_CONFIG_PATH,
     apply_source: str = RESTORE_SOURCE,
@@ -292,7 +279,7 @@ async def restore_active_camilla_solo(
         source=apply_source,
     ):
         current = await cam.get_config_file_path(best_effort=True)
-        stash = read_stash(stash_path)
+        stash = role_stash.read_stash(stash_path)
 
         if not stash and current != own_config_path:
             # Solo-active box that was never a bonded active endpoint — no churn.
@@ -375,7 +362,7 @@ async def restore_active_camilla_solo(
                 current=current or "(none)",
                 level=logging.WARNING,
             )
-            _clear_stash(stash_path)
+            role_stash.clear_stash(stash_path)
             return None
 
         await apply_dsp_config(
@@ -410,7 +397,7 @@ async def restore_active_camilla_solo(
                 # detail has to be IN the message to reach the journal.
                 f"restored solo graph failed canonical live re-proof: {exc}",
             ) from exc
-        _clear_stash(stash_path)
+        role_stash.clear_stash(stash_path)
     log_event(
         logger,
         "multiroom.camilla_apply",
@@ -478,7 +465,7 @@ async def prove_live_bass_extension_graph(
         )
 
 
-async def restore_active_follower_solo(*, camilla_factory=_camilla) -> str | None:
+async def restore_active_follower_solo(*, camilla_factory=role_stash.camilla) -> str | None:
     """Unwind an active *follower*'s CamillaDSP back to its solo-active baseline.
 
     Thin wrapper over :func:`restore_active_camilla_solo` with the follower's

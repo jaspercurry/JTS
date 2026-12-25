@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Bonded-leader AirPlay latency-fit assessment for ``/state`` and the doctor.
+"""Bonded-leader AirPlay latency-fit assessment for ``/rooms.json`` and the doctor.
 
 Observability only: it never touches the offset derivation or any audio path.
 AP2 latency is sender-authored, so a bonded leader whose ~150 ms pipeline plus
@@ -74,9 +74,9 @@ _FIT_EPSILON_SEC = 1e-6
 # bond is long-lived; a 30-minute window comfortably covers the current /
 # most-recent AirPlay session without scanning the whole journal.
 _JOURNAL_LOOKBACK = "-30min"
-# Matches airplay_health.SUBPROCESS_TIMEOUT_SEC and the other /state probes:
-# the read returns tiny server-side-filtered output (-g) and never legitimately
-# needs longer, so a 2 s cap bounds the worst-case cold-window /state stall.
+# Matches airplay_health.SUBPROCESS_TIMEOUT_SEC: the read returns tiny
+# server-side-filtered output (-g) and never legitimately needs longer, so a
+# 2 s cap bounds the worst-case cold-window page stall.
 _JOURNAL_TIMEOUT_SEC = 2
 
 _NOTIFIED_RE = re.compile(r"Stream-specified latency is (\d+) frames")
@@ -202,14 +202,11 @@ def read_notified_frames(
 
 
 # Short TTL cache over the journal read. The negotiated budget changes only
-# per AirPlay session (minutes apart), while the /rooms wizard re-polls
+# per AirPlay session (minutes apart), while the page re-polls
 # /rooms.json every 7 s, each poll concurrent on its ThreadingHTTPServer.
 # Without this, an active bonded leader would spawn a `journalctl` scanning a
 # verbose 30-min journal on every poll, during bonded playback on a 1 GB Pi.
 # The fail-soft None is cached too, so a wedged journalctl is not hammered.
-# Module-global, so PER PROCESS — the two consumers run in DIFFERENT daemons
-# (/state in jasper-control, /rooms.json in jasper-web) and each keeps its own
-# cache, giving ~2 reads/TTL rather than 1 on a bonded leader.
 # Deliberately NOT keyed on bond identity: the is_active_leader gate in
 # bonded_airplay_latency_snapshot suppresses reads entirely while solo/follower,
 # so the only staleness window is a sub-TTL unbond→rebond, whose worst case is a
@@ -237,7 +234,7 @@ def cached_notified_frames(
         if cached is not None and now() - cached[0] < _NOTIFIED_FRAMES_TTL_SEC:
             return cached[1]
     # Read outside the lock: the subprocess must not serialize concurrent
-    # /state requests. A rare double-read during a cold window is harmless.
+    # requests. A rare double-read during a cold window is harmless.
     value = reader()
     with _notified_frames_lock:
         _notified_frames_cache = (now(), value)
@@ -249,14 +246,14 @@ def bonded_airplay_latency_snapshot(
     config_loader: Callable[[], GroupingConfig] | None = None,
     frames_reader: Callable[[], int | None] | None = None,
 ) -> dict[str, object] | None:
-    """Fail-soft ``/state`` snapshot of the bonded-leader AirPlay latency fit.
+    """Fail-soft snapshot of the bonded-leader AirPlay latency fit.
 
     Returns ``{"applicable": False}`` on solo / follower / invalid configs —
     the common case — WITHOUT reading the journal (the bonded-leader gate is
     one tiny env-file parse). Only an active bonded leader triggers the
     journal read (TTL-cached, see :func:`cached_notified_frames`) and returns
-    the full fit. Returns None only if the read itself errors, matching the
-    per-section nullability of ``/state``. Total: never raises.
+    the full fit. Returns None only if the read itself errors. Total: never
+    raises.
 
     Gated on the SAME :func:`jasper.grouping.config.is_active_leader` the
     reconciler uses to WRITE the bonded offset (airplay_grouping_env), so the
@@ -271,7 +268,7 @@ def bonded_airplay_latency_snapshot(
         read = frames_reader or cached_notified_frames
         fit = assess_fit(cfg.buffer_ms, read())
         return {"applicable": True, **fit.to_dict()}
-    except Exception:  # noqa: BLE001 — observability must never break /state
+    except Exception:  # noqa: BLE001 — observability must never break the page
         return None
 
 
@@ -282,14 +279,9 @@ def with_airplay_latency_fit(
     NEW dict (the canonical reader's return is never mutated). No-op for a
     non-dict (a fail-soft ``None`` grouping read passes straight through).
 
-    This is the ONE composition the display aggregators share — ``/state``
-    (``control.state_aggregate``) and ``/rooms.json`` (``web.rooms_setup``)
-    both wrap ``read_grouping_state()`` with it, so the bonded-leader fit
-    appears identically on both surfaces without each re-deriving it. The
-    grouping CONFIG snapshot (``read_grouping_state``) stays a pure projection;
-    the (gated, cached) journal read lives only behind this helper. ``GET
-    /grouping`` deliberately does NOT wrap — its consumers (the follower's
-    pair-channel check, ``/unbond`` discovery) don't need the fit.
+    Only ``/rooms.json`` wraps ``read_grouping_state()`` with it: the consumers
+    of ``GET /grouping`` (the follower's pair-channel check, ``/unbond``
+    discovery) do not need the journal read behind it.
     """
     if not isinstance(grouping_state, dict):
         return grouping_state

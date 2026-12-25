@@ -7,9 +7,8 @@
 from __future__ import annotations
 
 import asyncio
-import math
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from ...active_speaker.setup_status import read_active_speaker_setup_status
@@ -46,22 +45,9 @@ def _is_trim_only_grouping_change(before: GroupingConfig, after: GroupingConfig)
     """True when the persisted grouping diff is only pair-balance trim."""
     return (
         before.enabled
-        and after.enabled
         and before.error is None
-        and after.error is None
-        and before.role == after.role
-        and before.channel == after.channel
-        and before.bond_id == after.bond_id
-        and before.leader_addr == after.leader_addr
-        and before.buffer_ms == after.buffer_ms
-        and before.codec == after.codec
-        and before.client_latency_ms == after.client_latency_ms
-        and math.isclose(before.left_delay_ms, after.left_delay_ms, abs_tol=0.0005)
-        and math.isclose(before.right_delay_ms, after.right_delay_ms, abs_tol=0.0005)
-        and before.peer_addr == after.peer_addr
-        and before.peer_name == after.peer_name
-        and before.roster == after.roster
-        and not math.isclose(before.trim_db, after.trim_db, abs_tol=0.0005)
+        and before != after
+        and replace(before, trim_db=after.trim_db) == after
     )
 
 
@@ -157,7 +143,7 @@ def _write_grouping(
     if roster is not None:
         updates["JASPER_GROUPING_ROSTER"] = roster
     locked_update_env_file(
-        GROUPING_ENV_FILE, updates, mode=0o644, owner="JTS /rooms grouping control",
+        GROUPING_ENV_FILE, updates, mode=0o644, owner="JTS /sound/pair/ grouping control",
     )
 
 
@@ -184,20 +170,12 @@ def _active_speaker_grouping_block() -> dict[str, Any] | None:
 
 class GroupingRoutes(ControlHandlerMixin):
     def _get_grouping(self) -> None:
-        # Multiroom grouping block + the small member-local readiness
-        # verdict used before a bond writes any member. Both are nested
-        # under stable keys so either read can fail soft to null without
-        # becoming indistinguishable from a real disabled/blocked value.
-        # Read SERVER-SIDE by another speaker's /rooms /unbond
-        # fan-out (peers.get_member_grouping) to discover which
-        # siblings share a bond_id; /rooms bond preflight reads readiness
-        # from this SAME lightweight endpoint instead of downloading the
-        # catch-all /state aggregate. The browser's landing-page
-        # stereo-pair banner also polls it every 10 s through nginx's
-        # exact-match /grouping proxy.
+        # Read by another speaker's /sound/pair/ (its /unbond discovery and
+        # bond preflight) and polled every 10 s by the landing page's
+        # stereo-pair banner through nginx's exact-match /grouping proxy.
         # NO CSRF: a read on the same no-auth LAN surface as /state
-        # and /healthz. Each block fails soft independently; the response
-        # remains 200 so one broken read does not hide the other.
+        # and /healthz. Each block fails soft on its own to null; the
+        # response remains 200 so one broken read does not hide the other.
         try:
             grouping = read_grouping_state()
         except (
@@ -222,10 +200,6 @@ class GroupingRoutes(ControlHandlerMixin):
         ):
             logger.exception("grouping readiness read failed")
             readiness = None
-        # grouping_response is the ONE home for the envelope shape; the
-        # /rooms consumers parse it via the paired parse functions in
-        # jasper/multiroom/state.py, so producer and consumers cannot
-        # drift (the C4 regression).
         self._send_json(
             grouping_response(
                 grouping,
@@ -382,8 +356,8 @@ class GroupingRoutes(ControlHandlerMixin):
             self._send_json({"error": str(e)}, status=502)
             return
         # Persist / drop the household credential as the bond forms or
-        # dissolves (control-plane-auth §6). A bond fan-out (enabled) carries
-        # the leader's X-JTS-Household; an unpaired member adopts it
+        # dissolves. A bond fan-out (enabled) carries the leader's
+        # X-JTS-Household; an unpaired member adopts it
         # (trust-on-first-use over the trusted LAN) so every subsequent
         # cross-device /grouping/set verifies against it. An unbond
         # (disabled) clears it so the speaker can later re-pair. The leader

@@ -331,15 +331,12 @@ class AsyncControlClient:
 
     def __init__(
         self, base_url: str = DEFAULT_BASE_URL, *, timeout: float = DEFAULT_TIMEOUT,
-        max_bytes: int = LOCAL_RESPONSE_MAX_BYTES,
     ) -> None:
         self._base_url = base_url
         self._timeout = timeout
-        self._max_bytes = max_bytes
 
     async def request(
         self, method: str, path: str, body: dict | None = None,
-        *, headers: dict[str, str] | None = None,
     ) -> ControlResponse:
         return await asyncio.to_thread(
             _request,
@@ -348,22 +345,13 @@ class AsyncControlClient:
             base_url=self._base_url,
             body=body,
             timeout=self._timeout,
-            headers=headers,
-            max_bytes=self._max_bytes,
         )
 
     async def get(self, path: str) -> ControlResponse:
         return await self.request("GET", path)
 
-    async def post(
-        self, path: str, body: dict | None = None,
-        *, headers: dict[str, str] | None = None,
-    ) -> ControlResponse:
-        # `headers=` lets a daemon-side caller attach the household credential
-        # (X-JTS-Household) on a cross-device /grouping/set — the autonomous
-        # re-grouping path (Phase D). _request refuses to let a caller header
-        # clobber Content-Type, so the bearer rides safely.
-        return await self.request("POST", path, body, headers=headers)
+    async def post(self, path: str, body: dict | None = None) -> ControlResponse:
+        return await self.request("POST", path, body)
 
     async def adjust_volume(self, delta_percent: int) -> ControlResponse:
         return await self.post("/volume/adjust", {"delta_percent": delta_percent})

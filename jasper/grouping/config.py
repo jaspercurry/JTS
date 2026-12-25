@@ -4,11 +4,11 @@
 
 """Multiroom grouping configuration: the ``/var/lib/jasper/grouping.env`` loader.
 
-The file is 0660 root:jasper and holds no secrets. Privileged reconcilers parse
-it as data and never import it into a root environment; the root Snapcast
-units read only the reconciler's derived argv file under ``/run``. A missing
-or malformed file is grouping OFF; an explicit ON that is inconsistent stays
-ON with an ``error`` string for the doctor.
+The file holds no secrets. Privileged reconcilers parse it as data and never
+import it into a root environment; the root Snapcast units read only the
+reconciler's derived argv file under ``/run``. A missing or malformed file is
+grouping OFF; an explicit ON that is inconsistent stays ON with an ``error``
+string for the doctor.
 """
 from __future__ import annotations
 
@@ -97,7 +97,7 @@ def is_private_or_loopback_ipv4(value: str) -> bool:
     """Whether ``value`` is a private/loopback IPv4 literal.
 
     This is the one pure acceptance predicate shared by persisted bond-member
-    validation and the /rooms outbound SSRF guard. Hostnames and every IPv6
+    validation and the outbound SSRF guard. Hostnames and every IPv6
     form fail closed; cross-speaker control URLs are deliberately IPv4-only.
     """
     try:
@@ -548,7 +548,7 @@ def is_active_leader(cfg: GroupingConfig) -> bool:
     through the Snapcast round-trip, so it must compensate that delay"
     decision. It is shared on purpose so the WRITER of the bonded-leader
     AirPlay offset (:func:`jasper.multiroom.reconcile.airplay_grouping_env`)
-    and the OBSERVERS of that state (the ``/state`` snapshot + doctor check in
+    and the OBSERVERS of that state (the page snapshot in
     :mod:`jasper.multiroom.airplay_latency` / the grouping doctor checks)
     can never disagree about whether the offset is armed — a divergence would
     make the observability lie about what the speaker is actually doing."""
@@ -576,7 +576,7 @@ def local_sources_park_reason(cfg: GroupingConfig) -> str | None:
 
     This is the role-policy single source of truth. It deliberately knows
     nothing about systemd units, USB gadgets, or wizard toggles; those are
-    source-resource details consumed by the reconciler and UI/state layers.
+    source-resource details consumed by the reconciler and the pages.
     """
     if is_bonded_follower(cfg):
         return LOCAL_SOURCES_PARK_REASON_BONDED_FOLLOWER

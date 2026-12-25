@@ -35,7 +35,6 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_IFACE = "wlan0"
 DEFAULT_STATE_PATH = Path("/var/lib/jasper/wifi_scan_repair.json")
-NL80211_HEADER = Path("/usr/include/linux/nl80211.h")
 
 # A successful repair is cheap, but scans can happen on page load and by
 # repeated user taps. Keep the automatic repair bounded.
@@ -54,6 +53,10 @@ NLM_F_REQUEST = 0x01
 NLM_F_ACK = 0x04
 NLMSG_ERROR = 0x02
 NLMSG_DONE = 0x03
+# linux/nl80211.h
+NL80211_CMD_CRIT_PROTOCOL_STOP = 0x63
+NL80211_ATTR_IFINDEX = 0x03
+NL80211_ATTR_WDEV = 0x99
 NETLINK_TIMEOUT_S = 5.0
 # Bound on recv() iterations while waiting for the ACK of a single
 # request. The kernel answers an NLM_F_ACK request with exactly one
@@ -258,71 +261,6 @@ def _write_state(path: Path, state: dict[str, Any]) -> None:
         )
 
 
-def _strip_c_comments(text: str) -> str:
-    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
-    return re.sub(r"//.*", "", text)
-
-
-def parse_enum_constant(header_text: str, enum_name: str, constant: str) -> int:
-    clean = _strip_c_comments(header_text)
-    m = re.search(
-        rf"enum\s+{re.escape(enum_name)}\s*\{{(?P<body>.*?)\}};",
-        clean,
-        re.S,
-    )
-    if not m:
-        raise KeyError(f"enum {enum_name!r} not found")
-    value = -1
-    values: dict[str, int] = {}
-    for item in m.group("body").split(","):
-        item = item.strip()
-        if not item:
-            continue
-        if "=" in item:
-            name, expr = [part.strip() for part in item.split("=", 1)]
-            if re.fullmatch(r"0x[0-9a-fA-F]+|\d+", expr):
-                value = int(expr, 0)
-            else:
-                value = _eval_enum_expr(expr, values)
-        else:
-            name = item.split()[0]
-            value += 1
-        values[name] = value
-        if name == constant:
-            return value
-    raise KeyError(f"{constant!r} not found in enum {enum_name!r}")
-
-
-def _eval_enum_expr(expr: str, values: dict[str, int]) -> int:
-    safe = expr
-    for name, value in values.items():
-        safe = re.sub(rf"\b{re.escape(name)}\b", str(value), safe)
-    if not re.fullmatch(r"[0-9xXa-fA-F\s+\-()]+", safe):
-        raise ValueError(f"unsupported enum expression: {expr!r}")
-    return int(eval(safe, {"__builtins__": {}}, {}))  # noqa: S307
-
-
-def load_nl80211_constants(path: Path = NL80211_HEADER) -> dict[str, int]:
-    header = path.read_text(encoding="utf-8")
-    return {
-        "NL80211_CMD_CRIT_PROTOCOL_STOP": parse_enum_constant(
-            header,
-            "nl80211_commands",
-            "NL80211_CMD_CRIT_PROTOCOL_STOP",
-        ),
-        "NL80211_ATTR_IFINDEX": parse_enum_constant(
-            header,
-            "nl80211_attrs",
-            "NL80211_ATTR_IFINDEX",
-        ),
-        "NL80211_ATTR_WDEV": parse_enum_constant(
-            header,
-            "nl80211_attrs",
-            "NL80211_ATTR_WDEV",
-        ),
-    }
-
-
 def _align4(n: int) -> int:
     return (n + 3) & ~3
 
@@ -424,22 +362,18 @@ def wdev_for_iface(iface: str) -> int | None:
     return int(m.group(1), 0) if m else None
 
 
-def send_crit_proto_stop(iface: str, *, dry_run: bool = False) -> dict[str, Any]:
-    constants = load_nl80211_constants()
+def send_crit_proto_stop(iface: str) -> dict[str, Any]:
     ifindex = socket.if_nametoindex(iface)
     wdev = wdev_for_iface(iface)
-    attrs = nlattr(constants["NL80211_ATTR_IFINDEX"], struct.pack("I", ifindex))
+    attrs = nlattr(NL80211_ATTR_IFINDEX, struct.pack("I", ifindex))
     if wdev is not None:
-        attrs += nlattr(constants["NL80211_ATTR_WDEV"], struct.pack("Q", wdev))
+        attrs += nlattr(NL80211_ATTR_WDEV, struct.pack("Q", wdev))
     result = {
         "iface": iface,
         "ifindex": ifindex,
         "wdev": wdev,
         "command": "NL80211_CMD_CRIT_PROTOCOL_STOP",
-        "dryRun": dry_run,
     }
-    if dry_run:
-        return result
 
     with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, NETLINK_GENERIC) as sock:  # type: ignore[attr-defined]  # Linux-only in typeshed
         sock.settimeout(NETLINK_TIMEOUT_S)
@@ -449,7 +383,7 @@ def send_crit_proto_stop(iface: str, *, dry_run: bool = False) -> dict[str, Any]
             family_id,
             NLM_F_REQUEST | NLM_F_ACK,
             2,
-            constants["NL80211_CMD_CRIT_PROTOCOL_STOP"],
+            NL80211_CMD_CRIT_PROTOCOL_STOP,
             family_version,
             attrs,
         )

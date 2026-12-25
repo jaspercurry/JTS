@@ -2,23 +2,16 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""RoleStash — the CamillaDSP role-swap stash ladder shared by
-leader_config and follower_config (#4805 R-132)."""
 from __future__ import annotations
 
-import pytest
-
-from jasper.multiroom.role_stash import RoleStash
+from jasper.multiroom import role_stash
 
 
-@pytest.mark.parametrize(
-    "stash_path_name", ["grouping-prior-camilla.txt", "grouping-follower-prior-camilla.txt"]
-)
-def test_role_stash_round_trip(tmp_path, stash_path_name):
-    stash = RoleStash(str(tmp_path / stash_path_name))
-    assert stash.read_stash() is None  # missing file -> None, no raise
-    stash.write_stash("/var/lib/camilladsp/configs/sound_current.yml")
-    assert stash.read_stash() == "/var/lib/camilladsp/configs/sound_current.yml"
-    stash.clear_stash()
-    assert stash.read_stash() is None
-    stash.clear_stash()  # idempotent
+def test_role_stash_round_trip(tmp_path):
+    path = str(tmp_path / "grouping-prior-camilla.txt")
+    assert role_stash.read_stash(path) is None  # missing file -> None, no raise
+    role_stash.write_stash("/var/lib/camilladsp/configs/sound_current.yml", path)
+    assert role_stash.read_stash(path) == "/var/lib/camilladsp/configs/sound_current.yml"
+    role_stash.clear_stash(path)
+    assert role_stash.read_stash(path) is None
+    role_stash.clear_stash(path)  # idempotent
