@@ -4,9 +4,8 @@
 
 """Runtime operations for saved speaker-output topology intent.
 
-The web surface and the recovery CLI share this owner.  It parks audio before
-changing durable topology, clears setup evidence only after that commit, and
-asks the root hardware reconciler to converge the final saved intent.
+Parks audio before it changes the durable topology, clears setup evidence only
+after that commit, then asks the root hardware reconciler to converge.
 """
 
 from __future__ import annotations
@@ -53,7 +52,7 @@ def topology_summary(topology: OutputTopology) -> dict[str, Any]:
 
 
 def read_before(path: str | Path | None) -> dict[str, Any]:
-    """Read the existing topology for reset reporting without making it fatal."""
+    """The existing topology for the reset report; an unreadable one is not fatal."""
 
     try:
         return topology_summary(load_output_topology_strict(path))
@@ -62,7 +61,7 @@ def read_before(path: str | Path | None) -> dict[str, Any]:
 
 
 def trigger_reconcile(*, reason: str = "output_topology_reset") -> dict[str, Any]:
-    """Synchronously ask both topology consumers to apply saved state."""
+    """Synchronously ask every unit in ``RECONCILE_UNITS`` to apply saved state."""
 
     from jasper.platform.restart_broker import manage_units  # lazy: test patch boundary (tests/test_output_topology_reset.py)
 
@@ -81,13 +80,8 @@ def trigger_reconcile(*, reason: str = "output_topology_reset") -> dict[str, Any
         if not result.get("ok") and unit_activating(
             (read_unit_states([unit], timeout=5.0) or {}).get(unit)
         ):
-            # The blocking start above gave up at its 15s budget, but this
-            # reconciler measures 25.5-26s on a Pi Zero 2 W
-            # (source_intent_units.py Camilla start bound) -- systemd's own job
-            # is still running after our client stopped waiting on it. That is not a failure, just a
-            # pass that outlives our patience, so say so distinctly rather
-            # than let it read as the needs_attention a real failure would
-            # be (#3094).
+            # A pass measures 25.5-26 s on a Pi Zero 2 W, past the 15 s bound
+            # above. systemd's job still runs, so this is not a failure.
             result = {**result, "converging": True}
         log_event(
             logger,
@@ -123,8 +117,8 @@ def reset_to_unconfigured(
             before = topology_summary(snapshot.topology)
             park_topology = snapshot.topology
         except OutputTopologyError as exc:
-            # Corrupt intent cannot describe a safe route. Park with the
-            # topology-independent empty draft, then replace the bad bytes.
+            # Corrupt intent cannot describe a safe route: park with the empty
+            # draft, which depends on no topology.
             before = {
                 "readable": False,
                 "error": str(exc),
@@ -139,8 +133,8 @@ def reset_to_unconfigured(
             try:
                 setup_reset = clear_active_speaker_setup_state()
             except (OSError, RuntimeError, TypeError, ValueError) as exc:
-                # The new empty intent remains authoritative. Cleanup failure
-                # is reported, never converted into an old-graph restore.
+                # The new empty intent stays authoritative: a cleanup failure
+                # is reported, never an old-graph restore.
                 setup_reset = {
                     "status": "partial",
                     "error": f"{type(exc).__name__}: {exc}",

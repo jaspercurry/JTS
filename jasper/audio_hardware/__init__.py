@@ -2,4 +2,4 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Audio hardware profile registries. Import submodules directly (``.dac``, ``.hat_eeprom``, ``.usb_port_role``)."""
+"""The output-hardware probe and the reconcile pass. DAC profiles and board facts live in ``jasper.output``."""

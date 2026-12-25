@@ -35,7 +35,7 @@ def parse_aplay_listing(
     *,
     hat: HatEeprom | None = None,
 ) -> tuple[OutputCardFact, ...]:
-    """Best-effort parser for ``aplay -L`` used by shell reconcile tests."""
+    """Cards named by ``aplay -L``: the fallback when sysfs names no card."""
 
     cards: list[OutputCardFact] = []
     lines = listing.splitlines()
@@ -100,9 +100,8 @@ def observe(
     )
     record_changed = False
     if write:
-        # Read before the write replaces it: the identity the mixer pin
-        # depends on (which profile, on which card). An absent or unreadable
-        # record reads as no identity, so a first write counts as a change.
+        # The identity jasper-dac-init pins its mixer against. No readable
+        # record is no identity, so a first write counts as a change.
         previous = load_state()
         record_changed = previous is None or (
             previous.profile_id != state.profile_id
