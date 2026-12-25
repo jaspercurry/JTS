@@ -11,8 +11,10 @@ from __future__ import annotations
 from itertools import count
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
+from types import SimpleNamespace
 from typing import Any, AsyncIterator, Mapping
 
+from jasper.active_speaker.crossover_v2.door import IsolationHold
 from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
 from jasper.active_speaker.crossover_v2.playback_transaction import (
     STAGE_RESTORE,
@@ -20,6 +22,9 @@ from jasper.active_speaker.crossover_v2.playback_transaction import (
 )
 from jasper.active_speaker.crossover_v2.session import TuningSession
 from jasper.active_speaker.crossover_v2.session_seams import EngineSeams
+from jasper.active_speaker.plan_run import RunDoor
+from jasper.active_speaker.session_volume_plan import SessionVolumeOpenResult, SessionVolumeRestoreResult
+from jasper.audio_measurement.calibration import MicSensitivity
 
 from tests.engine_declarations import (
     GRAPH_FINGERPRINT,
@@ -36,8 +41,8 @@ __all__ = [
     "GraphInstallFailed",
     "PlayScript",
     "SeamFailure",
-    "open_session",
     "tuning_session",
+    "twin_door",
 ]
 
 
@@ -231,7 +236,7 @@ def tuning_session(
     measurement_level_db: float = SESSION_VOLUME_DB,
     **kwargs: Any,
 ) -> tuple[TuningSession, FakeSeams]:
-    """One CLOSED session and the seams behind it."""
+    """One session and the seams behind it."""
     fakes = seams if seams is not None else FakeSeams()
     kwargs.setdefault("allocate_take_id", lambda ordinal=count(1): f"take_{next(ordinal):04d}")
     session = TuningSession(
@@ -243,17 +248,36 @@ def tuning_session(
     return session, fakes
 
 
+@dataclass
+class _TwinPlan:
+    """The household-volume plan: its open takes the claim, as the real one does through its volume door."""
+
+    claim: FakeVolume
+
+    async def open(self, level_db: float, _volume_door: Any) -> SessionVolumeOpenResult:
+        await self.claim.acquire(level_db)
+        return SessionVolumeOpenResult.OPENED
+
+    async def close(self, _volume_door: Any, *, reason: str) -> SessionVolumeRestoreResult:
+        return SessionVolumeRestoreResult.EXACT_RESTORED
+
+
 @asynccontextmanager
-async def open_session(
-    seams: FakeSeams | None = None, **kwargs: Any,
-) -> AsyncIterator[tuple[TuningSession, FakeSeams]]:
-    """:func:`tuning_session`, opened and guaranteed closed::"""
-    session, fakes = tuning_session(seams, **kwargs)
-    await session.open()
+async def _twin_hold(fakes: FakeSeams) -> AsyncIterator[IsolationHold]:
     try:
-        yield session, fakes
+        yield IsolationHold(fakes.graph, fakes.volume, _TwinPlan(fakes.volume), None)
     finally:
-        await session.close()
+        await fakes.graph.restore()
+
+
+def twin_door(fakes: FakeSeams, *, session_id: str = SESSION_ID, **kwargs: Any) -> RunDoor:
+    """A run's door over the twin: the real level window holds the twin's fader and graph."""
+    def build(opened: Any, allocate_take_id: Any) -> TuningSession:
+        return tuning_session(fakes, session_id=session_id, measurement_level_db=opened.measurement_volume_db,
+                              allocate_take_id=allocate_take_id)[0]
+
+    return RunDoor(_twin_hold(fakes), build, MicSensitivity(-12, 18, "1234"),
+                   SimpleNamespace(model_key="minidsp_umik2"), 85.0, **kwargs)
 
 
 def retained_take_writer(store, capture_session_id, run_async):

@@ -528,7 +528,6 @@ def _run_door(tmp_path, box, fakes, manifest, records=None):
     from jasper.audio_measurement.calibration import MicSensitivity
     from tests.engine_twin import tuning_session
 
-    fakes.graph.entry_scope_fingerprint = "entry"
     def build(door, allocate):
         return tuning_session(replace(fakes, graph=door.graph, volume=door.claim,
                                       records=manifest if records is None else records),

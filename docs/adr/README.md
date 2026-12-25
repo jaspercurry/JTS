@@ -370,7 +370,7 @@ later records' Status lines too.
 | [0016](0016-reference-mark-is-an-identity-not-a-coordinate.md) | The reference mark is a stable identity, not a coordinate — and it has exactly one owner | accepted |
 | [0017](0017-retention-keeps-the-raw-capture.md) | Position retention keeps the RAW capture, never a derived summary — and the fail-soft boundary sits at the caller | accepted |
 | [0019](0019-declared-metadata-gap-never-refuses-a-session.md) | A declared-metadata gap on an optional surface never refuses the session — it degrades to the default | accepted |
-| [0179](0179-the-tuning-engines-seams-are-async-and-a-release-completes-before-cancellation-propagates.md) | The tuning engine's seams are async, and a release completes before cancellation propagates | accepted |
+| [0179](0179-the-tuning-engines-seams-are-async-and-a-release-completes-before-cancellation-propagates.md) | The tuning engine's seams are async, and a release completes before cancellation propagates | accepted; amended by 0510 |
 | [0180](0180-the-alignment-trust-floor-discloses-it-does-not-refuse.md) | The alignment trust floor discloses; it stopped refusing at the nanny burn-down | accepted |
 | [0181](0181-the-ripple-disclosure-corpus-is-thirteen-captures-counted-once.md) | The ripple disclosure's corpus is thirteen captures, counted in one place | accepted |
 | [0183](0183-the-verify-repeat-floor-is-twice-a-measured-consecutive-pair-p95.md) | The VERIFY repeat floor is twice a measured consecutive-pair p95 | accepted |
@@ -378,7 +378,7 @@ later records' Status lines too.
 | [0192](0192-the-campaign-is-the-validation.md) | The campaign is the validation | §3 superseded in part by 0360; §2 superseded by 0416 |
 | [0193](0193-the-audition-door-is-a-runtime-only-swap.md) | The audition door is a runtime-only swap | accepted |
 | [0194](0194-the-flat-spec-frame-and-its-ceiling.md) | The flat-spec reference is the low-mid band, and the graded ceiling follows the microphone | accepted; the grade and its ceiling superseded by 0505 |
-| [0198](0198-the-unwired-engine-verb-half-is-deleted.md) | The unwired engine verb half is deleted | ledger lines superseded by 0410 |
+| [0198](0198-the-unwired-engine-verb-half-is-deleted.md) | The unwired engine verb half is deleted | ledger lines superseded by 0410; amended by 0510 |
 | [0200](0200-the-measurement-toolbox-is-microphone-only.md) | The measurement toolbox is microphone-only | point 3 amended by 0360 |
 | [0201](0201-fdw-stays-out-of-the-correction-path-funded-as-diagnostic-evidence.md) | FDW stays out of the correction path; funded as diagnostic evidence | accepted |
 | [0202](0202-audibility-weighted-co-metrics-beside-the-band-grade.md) | Audibility-weighted co-metrics beside the band grade | decisions 1 and 2 superseded by 0505 |
@@ -487,6 +487,7 @@ later records' Status lines too.
 | [0505](0505-no-flatness-grade-is-computed.md) | No flatness grade is computed: `evaluate_flat_spec`, its report and `EntanglementFloor` are deleted, because nothing read the grade; the spec bands stay a ladder in `band_ladders`; `flat_spec.reference_level_db` stays: the power mean over 250 Hz to 2 kHz on the trusted span; the fit residual, the repeat spread and `flatness_rms_db` say how flat a curve is, as numbers | accepted |
 | [0506](0506-the-recorder-has-one-frame-count.md) | The recorder has one frame count: the recorder, its encoder and the decoder share one buffer, so the balance check could not fail and goes; `lost_at` names `capture_overrun` or nothing, and that is the one refusal for lost frames; the zero-run scan, which nothing read, goes | accepted |
 | [0507](0507-a-banked-magnitude-is-the-twelfth-octave-mean.md) | A banked magnitude is the 1/12-octave mean: `magnitude_db` is the power mean around each grid point, inside the driven band; `sample_db` holds the one bin that a complex sum needs; a curve without `sample_db` is refused by both parsers, and only the frequency view still draws one, as stored | accepted |
+| [0510](0510-one-owner-holds-the-fader-and-the-graph-during-a-measurement.md) | One owner holds the fader and the graph during a measurement: the measurement door takes the claim, confirms the fader before a graph loads, and gives back the claim, the volume, the graph and the voice pause in that order; `TuningSession` keeps `measure` only | accepted; amends 0179 and 0198 |
 
 
 ## Superseded

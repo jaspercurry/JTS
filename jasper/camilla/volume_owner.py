@@ -385,8 +385,7 @@ class VolumeOwner:
         """Give a claim back. Idempotent, and a no-op against nothing held.
 
         Called on every path out of a holder's lifetime, including after an
-        acquire that raised and again if a first release raised — the same
-        contract ``session_seams.VolumeClaim.release`` states.
+        acquire that raised and again if a first release raised.
         """
         waited_from = time.monotonic()
         async with holding(self._lock):

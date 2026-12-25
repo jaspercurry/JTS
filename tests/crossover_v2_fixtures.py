@@ -986,7 +986,7 @@ def _session_from_real_open(monkeypatch, fakes) -> Any:
     def bind(**kwargs):
         binding, analyze, assessor = real_bind(**kwargs)
         monitor = WiredSplMonitor(binding.sensitivity, binding.ceiling_db_spl, 0)
-        door = OpenMeasurementDoor(fakes.graph, fakes.volume, None, SESSION_VOLUME_DB, "graph", monitor)
+        door = OpenMeasurementDoor(fakes.graph, fakes.volume, SESSION_VOLUME_DB, monitor)
         captured["tuning"] = binding.build_session(door, kwargs["manifest"].allocate_take_id)
         return binding, analyze, assessor
     monkeypatch.setattr(v2host, "bind_run_door", bind)

@@ -36,7 +36,7 @@ from jasper.web.correction_run_host import bind_plan_analysis
 from tests.crossover_v2_fixtures import (
     FakeSeams, _check_analysis, _conductor, _measure_analysis, _verify_analysis, smooth_pose_curve,
 )
-from tests.engine_twin import FakePlay, FakeSeams as TwinSeams, open_session
+from tests.engine_twin import FakePlay, FakeSeams as TwinSeams, twin_door
 from jasper.audio_measurement.program import ExcitationProgram, build_verify_program, render_program_pcm
 from jasper.audio_measurement.wired_capture import encode_wav_s32
 from jasper.active_speaker.bundles import open_bundle
@@ -726,11 +726,11 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
 
         async def bank():
             records, analyze = bound(manifest)
-            async with open_session(replace(seams, records=records), session_id=manifest.run_id,
-                                    allocate_take_id=manifest.allocate_take_id) as (session, _):
-                await run_plan(request, session=session, manifest=manifest, analyze=analyze,
-                               captures=(PlanCapture(stop, spec),), assessor=assessor,
-                               aborts={Exception: "internal_error"})
+            await run_plan(replace(request, level=angle_capture.LevelPolicy(level_db=-20)),
+                           door=twin_door(replace(seams, records=records), session_id=manifest.run_id),
+                           manifest=manifest, analyze=analyze,
+                           captures=(PlanCapture(stop, spec),), assessor=assessor,
+                           aborts={Exception: "internal_error"})
             assert manifest.status == ("partial" if analysis_error is not None else "complete")
             _, record_id = manifest.pending_records[0]
             return json.loads((store.bundle_dir / EVIDENCE_ROOT / "artifacts" / record_id).read_text())

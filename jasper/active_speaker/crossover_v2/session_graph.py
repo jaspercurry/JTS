@@ -130,15 +130,6 @@ class MeasurementSessionGraph:
         """True while this session holds an entry graph to put back."""
         return self._entry_config_path is not None
 
-    @property
-    def entry_scope_fingerprint(self) -> str:
-        """The tuning-scope hash of the graph this session ENTERED on.
-
-        Banked once, at the first entry graph, and kept across every
-        restore/re-install. ``""`` when it could not be named.
-        """
-        return self._entry_scope_fingerprint or ""
-
     def select_scope(
         self, scope: str, candidate_id: str = "",
         branch_channels: Mapping[str, int] | None = None, cleared_layers: tuple[str, ...] = (),

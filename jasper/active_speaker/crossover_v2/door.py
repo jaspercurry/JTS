@@ -45,19 +45,6 @@ class MeasurementDoorRefused(RuntimeError):
 
 
 @dataclass
-class _HeldGraph:
-    """Sessions borrow the graph; only the isolation hold restores it (ADR-0305)."""
-
-    inner: Any
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self.inner, name)
-
-    async def restore(self) -> None:
-        pass
-
-
-@dataclass
 class IsolationHold:
     graph: Any
     claim: Any
@@ -71,11 +58,8 @@ class IsolationHold:
 class OpenMeasurementDoor:
     graph: Any
     claim: Any
-    plan: Any
     measurement_volume_db: float
-    graph_fingerprint: str
     spl_monitor: WiredSplMonitor
-    entry_scope_fingerprint: str = ""
 
 
 @asynccontextmanager
@@ -107,7 +91,7 @@ async def isolation_hold(
         await plan.enforce_ceiling(volume_door)
         body_error: BaseException | None = None
         try:
-            yield IsolationHold(_HeldGraph(graph), claim, plan, volume_door)
+            yield IsolationHold(graph, claim, plan, volume_door)
         except BaseException as exc:  # noqa: BLE001 - preserve cancellation through cleanup
             body_error = exc
             raise
@@ -125,6 +109,11 @@ async def isolation_hold(
 async def level_window(
     level_db: float, *, hold: IsolationHold, spl_monitor: WiredSplMonitor | None,
 ) -> AsyncIterator[OpenMeasurementDoor]:
+    """Hold the fader at ``level_db`` with a measurement graph installed (ADR-0510).
+
+    The plan takes the claim and confirms the fader before the graph loads. The
+    fader goes back here; the graph goes back after it, as the hold ends.
+    """
     from ..session_volume_plan import SessionVolumeOpenResult, SessionVolumePlanError  # lazy: live plan binding
 
     if spl_monitor is None:
@@ -145,11 +134,9 @@ async def level_window(
             raise MeasurementDoorRefused(REFUSE_VOLUME_NOT_OPEN, opened.value)
         volume_open = True
         fingerprint = await graph.install()
-        opened_door = OpenMeasurementDoor(graph, claim, plan, level_db, fingerprint, spl_monitor,
-                                          graph.entry_scope_fingerprint)
         log_event(logger, "active_speaker.measurement_door", action="open",
                   fingerprint=fingerprint, measurement_volume_db=level_db)
-        yield opened_door
+        yield OpenMeasurementDoor(graph, claim, level_db, spl_monitor)
     except BaseException as raised:  # noqa: BLE001 - preserve cancellation through cleanup
         body_error = raised
         raise

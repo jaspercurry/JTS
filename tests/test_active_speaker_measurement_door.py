@@ -127,8 +127,7 @@ async def test_the_door_installs_a_measurement_graph_and_puts_the_entry_back(
     tmp_path, box,
 ):
     """The whole point: the speaker is held, then left exactly as it was found."""
-    async with _door(tmp_path, box) as door:
-        assert door.graph_fingerprint
+    async with _door(tmp_path, box):
         assert box.loaded, "no measurement graph reached the DSP"
         assert box.loaded[-1] != (tmp_path / ENTRY_CONFIG).read_text()
         assert box.volume_db == pytest.approx(-20.0)
@@ -332,6 +331,37 @@ async def test_a_cancel_inside_the_open_leaves_no_durable_record(tmp_path, box):
     assert box.volume_db == pytest.approx(HOUSEHOLD_DB)
 
 
+@pytest.mark.parametrize("fault", ["the fader does not move", "the graph is refused", "the graph took, its answer was lost"])
+async def test_a_door_that_fails_to_open_leaves_the_speaker_as_it_found_it(tmp_path, box, monkeypatch, fault):
+    """An open that fails part-way gives back what it took, and a fader that cannot
+    be confirmed costs no graph load (ADR-0179, ADR-0510)."""
+    load, measured = box.set_active_config_raw, []
+
+    async def stuck(_db, **_kwargs):
+        return True
+
+    async def failing_load(config, **kwargs):
+        if measured:
+            return await load(config, **kwargs)
+        measured.append(config)
+        if fault == "the graph is refused":
+            return False
+        await load(config, **kwargs)
+        raise RuntimeError(fault)
+
+    if fault == "the fader does not move":
+        monkeypatch.setattr(box, "set_volume_db", stuck)
+    monkeypatch.setattr(box, "set_active_config_raw", failing_load)
+    with pytest.raises(RuntimeError):
+        async with _door(tmp_path, box):
+            pytest.fail("the door opened")
+
+    assert len(measured) == (fault != "the fader does not move")
+    assert box.live in (None, (tmp_path / ENTRY_CONFIG).read_text())
+    assert box.volume_db == HOUSEHOLD_DB
+    assert not SessionVolumePlan(state_path=tmp_path / VOLUME_STATE).needs_recovery
+
+
 async def test_a_stale_record_from_a_crashed_run_does_not_lock_the_door(
     tmp_path, box,
 ):
@@ -356,8 +386,8 @@ async def test_a_stale_record_from_a_crashed_run_does_not_lock_the_door(
     await claim.release()
     assert state_path.exists(), "the crashed run left no record to drain"
 
-    async with _door(tmp_path, box) as door:
-        assert door.graph_fingerprint
+    async with _door(tmp_path, box):
+        assert box.loaded
 
     assert box.loaded[-1] == (tmp_path / ENTRY_CONFIG).read_text()
 
@@ -408,12 +438,10 @@ async def test_door_needs_a_watch_before_any_volume_write(tmp_path, box):
 
 
 @pytest.mark.parametrize("fail_body", [False, True])
-async def test_graph_restores_after_the_session_leaves_the_hold(tmp_path, box, fail_body):
-    from jasper.active_speaker.crossover_v2.session import TuningSession
-    from jasper.active_speaker.crossover_v2.session_seams import EngineSeams
+async def test_a_window_gives_the_fader_back_and_the_hold_the_graph_after_it(tmp_path, box, fail_body):
+    """See ADR-0510."""
     from jasper.audio_measurement.calibration import MicSensitivity
     from jasper.audio_measurement.wired_capture import WiredSplMonitor
-    from tests.engine_twin import FakePlay, FakeRecords
 
     graph = bind_measurement_graph(_profile(), camilla_factory=lambda: box, config_dir=tmp_path)
     async def run():
@@ -422,10 +450,8 @@ async def test_graph_restores_after_the_session_leaves_the_hold(tmp_path, box, f
             monitor = WiredSplMonitor(MicSensitivity(-12, 18, "1234"), 80, 0)
             async with level_window(-20, hold=hold, spl_monitor=monitor) as door:
                 assert door.spl_monitor is monitor
-                async with TuningSession("test", EngineSeams(door.graph, door.claim, FakeRecords(), FakePlay()),
-                                         -20, lambda: "unused"):
-                    assert len(box.loaded) == 1
-            assert len(box.loaded) == 1
+                assert (box.volume_db, len(box.loaded)) == (-20, 1)
+            assert (box.volume_db, len(box.loaded)) == (HOUSEHOLD_DB, 1)
             if fail_body:
                 raise RuntimeError()
     if fail_body:

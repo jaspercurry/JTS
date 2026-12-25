@@ -2113,7 +2113,7 @@ def test_inline_preparation_binds_the_real_engine_without_fitting(monkeypatch, t
     monkeypatch.setattr(v2host, "_build_wired_run", build)
     opened = prepared.open()
     assert opened.pi_session.session_id == prepared.session_id
-    assert not bound["door"].is_open
+    assert bound["door"].isolation is None
     assert len(prepared.entries) == len(bound["captures"])
     assert tuple(capture.spec.program_phase for capture in bound["captures"]) == ("timing", "lateral", "lateral")
 
@@ -2500,7 +2500,7 @@ async def test_refused_door_bundle_closes_only_after_restore(monkeypatch, tmp_pa
     prepared, store = _inline_prepared(monkeypatch, tmp_path)
     v2volume.set_volume_plan_for_tests(SimpleNamespace(set_wall_clock_ceiling_s=lambda _: None))
     monkeypatch.setattr(wired, "resolve_v2_wired_mic", _device)
-    tuning = SimpleNamespace(isolation=None, is_open=False)
+    tuning = SimpleNamespace(isolation=None)
 
     async def execute(*args, **kwargs):
         if restore is None:

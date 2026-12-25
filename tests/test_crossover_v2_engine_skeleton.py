@@ -43,7 +43,6 @@ from jasper.audio_measurement.admission.playback import PlaybackObservation
 from jasper.active_speaker.crossover_v2.session import (
     UNPROVEN_LEVEL,
     MeasureOutcome,
-    SessionStateError,
     TuningSession,
 )
 from jasper.active_speaker.crossover_v2.session_seams import EngineSeams
@@ -258,115 +257,30 @@ def test_the_design_axis_is_spelled_the_way_the_take_fixture_spells_it():
 
 
 # --------------------------------------------------------------------------- #
-# the two held lifetimes
+# the graph each stimulus proves
 # --------------------------------------------------------------------------- #
-
-
-async def test_open_installs_the_graph_once_and_claims_the_declared_level():
-    session, parts = _session()
-
-    async with session:
-        assert parts["graph"].installs == 1
-        assert parts["volume"].acquired == [-20.0]
-        assert session.graph_fingerprint == "graph-abc"
-        assert session.is_open
-
-    assert parts["graph"].installs == 1
-    assert parts["graph"].restores == 1
-    assert parts["volume"].releases == 1
-    assert not session.is_open
 
 
 async def test_measure_proves_the_graph_before_every_stimulus():
     """MS-13/S6: the idempotent install IS the health check, per stimulus."""
     session, parts = _session()
 
-    async with session:
-        await session.measure(MeasureSpec(
-            kind=MEASURE_KIND_CANDIDATE, positions=(0, 15),
-        ))
+    await session.measure(MeasureSpec(
+        kind=MEASURE_KIND_CANDIDATE, positions=(0, 15),
+    ))
 
-    assert parts["graph"].installs == 1 + 2
+    assert parts["graph"].installs == 2
 
 
 async def test_the_record_carries_the_fingerprint_its_own_stimulus_proved():
-    """Provenance follows the prove, not the open."""
+    """Provenance follows the prove, not the window's open."""
     session, parts = _session()
 
-    async with session:
-        assert session.graph_fingerprint == "graph-abc"
-        parts["graph"].fingerprint = "graph-reproven"
-        await session.measure(MeasureSpec(kind=MEASURE_KIND_CANDIDATE))
+    await session.measure(MeasureSpec(kind=MEASURE_KIND_CANDIDATE))
+    parts["graph"].fingerprint = "graph-reproven"
+    await session.measure(MeasureSpec(kind=MEASURE_KIND_CANDIDATE))
 
-    [record] = parts["records"].banked
-    assert record["graph_fingerprint"] == "graph-reproven"
-    assert session.graph_fingerprint == "graph-reproven"
-
-
-async def test_opening_an_open_session_is_a_programming_error():
-    session, _ = _session()
-
-    async with session:
-        with pytest.raises(SessionStateError):
-            await session.open()
-
-
-async def test_a_closed_session_is_spent_and_will_not_re_open():
-    """One lifetime per instance. Rebuilding over an existing bank is wave 2's
-    first decision, and a re-open that quietly worked would answer it here."""
-    session, _ = _session()
-    await session.open()
-    await session.close()
-
-    with pytest.raises(SessionStateError):
-        await session.open()
-
-
-async def test_closing_a_closed_session_is_not_an_error():
-    session, parts = _session()
-    await session.open()
-    await session.close()
-    await session.close()
-
-    assert parts["volume"].releases == 1
-
-
-async def test_an_open_that_cannot_claim_the_fader_puts_the_graph_back():
-    """Half an open is a speaker measuring through a graph nobody holds."""
-    session, parts = _session(volume=_Volume(acquire_raises=True))
-
-    with pytest.raises(RuntimeError):
-        await session.open()
-
-    assert parts["graph"].restores == 1
-    assert parts["volume"].releases == 1, "a half-registered claim is given back"
-    assert not session.is_open
-    assert session.graph_fingerprint == ""
-
-
-async def test_an_install_that_raises_mid_arming_still_restores_the_graph():
-    """A conforming install may route the tweeter and then fail. Skipping the
-    restore because the call raised would leave the box that way."""
-    session, parts = _session(graph=_Graph(install_raises=True))
-
-    with pytest.raises(RuntimeError):
-        await session.open()
-
-    assert parts["graph"].restores == 1
-    assert not session.is_open
-
-
-async def test_failed_open_cleanup_retains_the_graph_for_a_later_close():
-    graph = _Graph(install_raises=True, restore_raises=True)
-    session, parts = _session(graph=graph)
-    with pytest.raises(RuntimeError):
-        await session.open()
-    assert session.is_open
-    graph.restore_raises = False
-    await session.close()
-    assert graph.restores == 2
-    assert parts["volume"].releases == 1
-    assert not session.is_open
+    assert [record["graph_fingerprint"] for record in parts["records"].banked] == ["graph-abc", "graph-reproven"]
 
 
 async def test_each_take_selects_and_records_its_graph_scope_and_phase():
@@ -377,9 +291,8 @@ async def test_each_take_selects_and_records_its_graph_scope_and_phase():
         MeasureSpec(kind=MEASURE_KIND_VERIFY, graph_scope="candidate", candidate_id="fp-a", positions=(0, 15), program_phase="verify"),
         MeasureSpec(kind=MEASURE_KIND_BASELINE),
     ]
-    async with session:
-        for spec in specs:
-            await session.measure(spec)
+    for spec in specs:
+        await session.measure(spec)
     assert parts["graph"].scopes == [("candidate", "baseline"), ("candidate", "fp-a"), ("candidate", "fp-a"), ("drivers", "")]
     # A take names its parent candidate and the layers its graph played cleared (ADR-0370).
     assert parts["graph"].cleared_layers == [("room_correction", "bass_extension"), (), (), ()]
@@ -391,78 +304,6 @@ async def test_each_take_selects_and_records_its_graph_scope_and_phase():
     assert all(record["measurement_status"] == "captured" for record in records)
 
 
-async def test_a_failing_graph_restore_still_gives_the_fader_back():
-    session, parts = _session(graph=_Graph(restore_raises=True))
-    await session.open()
-
-    with pytest.raises(RuntimeError):
-        await session.close()
-
-    assert parts["volume"].releases == 1
-
-
-async def test_a_failing_volume_release_still_restores_the_graph():
-    """The fader is the slot whose loss is audible, so its exception is the one
-    that reaches the caller — but the graph is still put back."""
-    session, parts = _session(volume=_Volume(release_raises=True))
-    await session.open()
-
-    with pytest.raises(RuntimeError):
-        await session.close()
-
-    assert parts["graph"].restores == 1
-
-
-async def test_a_release_that_raised_is_tried_again_by_the_next_close():
-    """A slot whose release failed stays marked held, so the retry is real."""
-    volume = _Volume(release_raises=True)
-    session, _ = _session(volume=volume)
-    await session.open()
-
-    with pytest.raises(RuntimeError):
-        await session.close()
-    assert volume.releases == 1
-
-    volume.release_raises = False
-    await session.close()
-
-    assert volume.releases == 2
-    assert not session.is_open
-
-
-async def test_a_close_failure_does_not_mask_the_exception_in_flight():
-    """The body's failure is what the caller needs to see; the close failure is
-    chained onto it rather than replacing it."""
-    session, _ = _session(volume=_Volume(release_raises=True))
-
-    with pytest.raises(ValueError, match="the real problem") as caught:
-        async with session:
-            raise ValueError("the real problem")
-
-    assert isinstance(caught.value.__context__, RuntimeError)
-
-
-async def test_a_cleanup_failure_during_a_failed_open_does_not_hide_the_cause():
-    """The install failure is what names the cause; a release that also fails
-    is attached to it rather than reported in its place."""
-    session, _ = _session(
-        graph=_Graph(install_raises=True), volume=_Volume(release_raises=True),
-    )
-
-    with pytest.raises(RuntimeError, match="install blew up") as caught:
-        await session.open()
-
-    assert isinstance(caught.value.__context__, RuntimeError)
-    assert "release blew up" in str(caught.value.__context__)
-
-
-async def test_measure_refuses_a_session_that_was_never_opened():
-    session, _ = _session()
-
-    with pytest.raises(SessionStateError):
-        await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
-
-
 async def test_a_cancel_mid_walk_still_accounts_for_what_already_banked():
     """Every stimulus is a cancel point, so the accounting cannot wait for the
     walk to end.
@@ -470,7 +311,6 @@ async def test_a_cancel_mid_walk_still_accounts_for_what_already_banked():
     events: list[str] = []
     play = _PausingPlay(events=events, pause_before=2)
     session, parts = _session(play=play)
-    await session.open()
 
     walking = asyncio.ensure_future(session.measure(MeasureSpec(
         kind=MEASURE_KIND_BASELINE, positions=(0, 22),
@@ -481,28 +321,12 @@ async def test_a_cancel_mid_walk_still_accounts_for_what_already_banked():
     with pytest.raises(asyncio.CancelledError):
         await walking
 
-    assert parts["records"].banked, "the first stimulus banked before the cancel"
-    assert session.banked_record_ids == ("rec-1",), (
-        "a record the store holds is missing from the session's own account"
-    )
+    assert len(parts["records"].banked) == 1, "the first stimulus banked before the cancel"
 
 
-# --------------------------------------------------------------------------- #
-# the release paths under cancellation
-#
-# Both pins read the ordered log at the INSTANT the failure surfaces, never
-# after a settling sleep: a release that is still running in a detached task
-# has already lost the property, and a pin that only counted the calls would
-# go green as soon as the abandoned task finished.
-# --------------------------------------------------------------------------- #
-
-
-#: Loop turns a slow release stays in flight for. It must exceed the one or
-#: two turns a detached release gets between the cancel landing and the test
-#: waking, or the mutation these pins exist for would finish in time to look
-#: shielded. Turns rather than seconds: no wall clock, so a starved runner
-#: cannot flip either direction.
-_RELEASE_TURNS = 50
+#: Loop turns a parked play stays in flight for, so a cancel lands inside it.
+#: Turns rather than seconds: no wall clock, so a starved runner cannot flip it.
+_PARKED_TURNS = 50
 
 
 @dataclass
@@ -516,121 +340,9 @@ class _PausingPlay(_Play):
     async def run(self, **kwargs: Any) -> PlaybackOutcome:
         if len(self.calls) + 1 == self.pause_before:
             self.reached.set()
-            for _ in range(_RELEASE_TURNS):
+            for _ in range(_PARKED_TURNS):
                 await asyncio.sleep(0)
         return await super().run(**kwargs)
-
-
-@dataclass
-class _SlowVolume(_Volume):
-    """A claim whose calls stay in flight, each logged when it COMPLETES."""
-
-    events: list[str] = field(default_factory=list)
-    releasing: asyncio.Event = field(default_factory=asyncio.Event)
-    acquiring: asyncio.Event = field(default_factory=asyncio.Event)
-    slow_acquire: bool = False
-
-    async def acquire(self, level_db: float) -> None:
-        self.acquired.append(level_db)
-        if self.slow_acquire:
-            self.acquiring.set()
-            for _ in range(_RELEASE_TURNS):
-                await asyncio.sleep(0)
-        if self.acquire_raises:
-            raise RuntimeError("the household is holding it")
-
-    async def release(self) -> None:
-        self.releasing.set()
-        for _ in range(_RELEASE_TURNS):
-            await asyncio.sleep(0)
-        self.releases += 1
-        self.events.append("volume")
-
-
-@dataclass
-class _LoggingGraph(_Graph):
-    events: list[str] = field(default_factory=list)
-
-    async def restore(self) -> None:
-        await super().restore()
-        self.events.append("graph")
-
-
-async def test_a_refused_volume_costs_zero_graph_operations():
-    """NB1 at the engine: the claim goes first, so a refusal installs nothing."""
-    graph = _Graph()
-    session, _ = _session(graph=graph, volume=_Volume(acquire_raises=True))
-
-    with pytest.raises(RuntimeError, match="holding it"):
-        await session.open()
-
-    assert graph.installs == 0, (
-        "the graph was installed for a session whose volume never established"
-    )
-    # The unwind still CALLS restore — unconditionally, because a seam that
-    # raised may have armed half of what it was asked for and the session
-    # cannot see how far it got. Against a graph that was never installed that
-    # call is the contracted no-op, which is why the install count is the
-    # property and the restore count is not.
-    assert not session.is_open
-
-
-async def test_a_close_cancelled_mid_release_still_gives_both_slots_back_in_order():
-    """A cancelling caller waits for the fader before it gets its cancel."""
-    events: list[str] = []
-    volume = _SlowVolume(events=events)
-    session, _ = _session(graph=_LoggingGraph(events=events), volume=volume)
-    await session.open()
-
-    closing = asyncio.ensure_future(session.close())
-    await wait_signalled(volume.releasing, "the release started", producer=closing)
-    closing.cancel()
-    # A second cancel while the shielded give-back is in flight: a caller that
-    # cancels twice must not be obeyed the second time either, or the retry
-    # loop's tolerance is untested and abandoning the release becomes free.
-    await asyncio.sleep(0)
-    closing.cancel()
-
-    with pytest.raises(asyncio.CancelledError):
-        await closing
-
-    assert events == ["graph", "volume"]
-    assert not session.is_open
-
-
-async def test_a_cancelled_cleanup_after_a_failed_open_does_not_replace_the_cause():
-    """The hole the shield closes, and the reason it is part of the decision."""
-    events: list[str] = []
-    volume = _SlowVolume(events=events, acquire_raises=True)
-    session, _ = _session(graph=_LoggingGraph(events=events), volume=volume)
-
-    opening = asyncio.ensure_future(session.open())
-    await wait_signalled(volume.releasing, "the release started", producer=opening)
-    opening.cancel()
-
-    with pytest.raises(RuntimeError, match="the household is holding it") as caught:
-        await opening
-
-    assert events == ["volume", "graph"]
-    assert isinstance(caught.value.__context__, asyncio.CancelledError)
-
-
-async def test_a_cancel_during_acquire_still_gives_the_half_taken_claim_back():
-    """The cancellation half of *an open that fails puts back what it took*."""
-    events: list[str] = []
-    volume = _SlowVolume(events=events, slow_acquire=True)
-    session, _ = _session(graph=_LoggingGraph(events=events), volume=volume)
-
-    opening = asyncio.ensure_future(session.open())
-    await wait_signalled(volume.acquiring, "the acquire started", producer=opening)
-    opening.cancel()
-
-    with pytest.raises(asyncio.CancelledError):
-        await opening
-
-    assert events == ["volume", "graph"]
-    assert volume.releases == 1
-    assert not session.is_open
 
 
 # --------------------------------------------------------------------------- #
@@ -641,11 +353,10 @@ async def test_a_cancel_during_acquire_still_gives_the_half_taken_claim_back():
 async def test_one_measure_reports_one_entry_per_position_it_names():
     session, parts = _session()
 
-    async with session:
-        outcome = await session.measure(MeasureSpec(
-            kind=MEASURE_KIND_CANDIDATE, positions=(-22, 0, 22),
-            candidate_id="cand-7",
-        ))
+    outcome = await session.measure(MeasureSpec(
+        kind=MEASURE_KIND_CANDIDATE, positions=(-22, 0, 22),
+        candidate_id="cand-7",
+    ))
 
     assert [s.position_deg for s in outcome.stimuli] == [-22, 0, 22]
     assert outcome.record_ids == ("rec-1", "rec-2", "rec-3")
@@ -664,13 +375,11 @@ async def test_a_takes_level_moves_the_stimulus_never_the_claim():
     never a second claim on the fader (ruling S8)."""
     session, parts = _session()
 
-    async with session:
-        outcome = await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE, positions=(0, 22), level_dbfs=-12.0))
+    outcome = await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE, positions=(0, 22), level_dbfs=-12.0))
 
     assert [(s.position_deg, s.stimulus_dbfs) for s in outcome.stimuli] == [(0, -12.0), (22, -12.0)]
     assert len(outcome.record_ids) == 2
-    # One claim, taken once, at the declared level — the take's level never moved it.
-    assert parts["volume"].acquired == [-20.0]
+    assert parts["volume"].acquired == [], "a take moved the fader the window holds"
     assert {call["level_db"] for call in parts["play"].calls} == {-20.0}
     assert [row["stimulus_dbfs"] for row in parts["records"].banked] == [-12.0, -12.0]
 
@@ -678,14 +387,12 @@ async def test_a_takes_level_moves_the_stimulus_never_the_claim():
 async def test_a_spec_naming_no_position_measures_the_design_axis():
     """``()`` and ``(0,)`` are one pose, spelled the way ``spatial`` spells it."""
     empty, empty_parts = _session()
-    async with empty:
-        await empty.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
+    await empty.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
 
     explicit, explicit_parts = _session()
-    async with explicit:
-        await explicit.measure(MeasureSpec(
-            kind=MEASURE_KIND_BASELINE, positions=(DESIGN_AXIS_DEG,),
-        ))
+    await explicit.measure(MeasureSpec(
+        kind=MEASURE_KIND_BASELINE, positions=(DESIGN_AXIS_DEG,),
+    ))
 
     assert empty_parts["records"].banked == explicit_parts["records"].banked
     assert empty_parts["records"].banked[0]["position_deg"] == DESIGN_AXIS_DEG
@@ -696,11 +403,10 @@ async def test_the_pose_prompt_reaches_both_the_transaction_and_the_record():
     satisfied the precondition."""
     session, parts = _session()
 
-    async with session:
-        await session.measure(MeasureSpec(
-            kind=MEASURE_KIND_BASELINE, positions=(0, 22),
-            pose_prompts=("stand at the mark", "step 22 degrees left"),
-        ))
+    await session.measure(MeasureSpec(
+        kind=MEASURE_KIND_BASELINE, positions=(0, 22),
+        pose_prompts=("stand at the mark", "step 22 degrees left"),
+    ))
 
     assert [call["prompt"] for call in parts["play"].calls] == [
         "stand at the mark", "step 22 degrees left",
@@ -715,31 +421,26 @@ async def test_a_banked_record_names_the_capture_the_transaction_wrote():
     minted = "captures/summed/s1_a01-9f2c.wav"
     session, parts = _session(play=_Play(wav_path=minted))
 
-    async with session:
-        await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
+    await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
 
     assert [row["wav_path"] for row in parts["records"].banked] == [minted]
 
 
 @pytest.mark.parametrize("calls", [1, 2])
-async def test_session_banks_the_injected_take_ids_and_cannot_reopen(calls):
+async def test_session_banks_the_injected_take_ids(calls):
     session, parts = _session()
     names = [f"run_take_{i:04d}" for i in range(calls * 2)]
     session.allocate_take_id = iter(names).__next__
-    async with session:
-        for _ in range(calls):
-            await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE, positions=(0, 22), level_dbfs=-12.0))
+    for _ in range(calls):
+        await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE, positions=(0, 22), level_dbfs=-12.0))
     assert [row["take_id"] for row in parts["records"].banked] == names
-    with pytest.raises(SessionStateError):
-        await session.open()
 
 
 async def test_a_capture_that_placed_no_bytes_banks_an_empty_pointer():
     """``""`` is a fact about the capture, never a refusal to bank it."""
     session, parts = _session()
 
-    async with session:
-        await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
+    await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
 
     assert parts["records"].banked[0]["wav_path"] == ""
     assert parts["records"].banked[0]["measurement_status"] == "incomplete"
@@ -749,8 +450,7 @@ async def test_an_unproven_level_refuses_to_bank_but_never_to_play():
     """MS-14 in the shape ruling S10 preserves."""
     session, parts = _session(volume=_Volume(proven_db=None))
 
-    async with session:
-        outcome = await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
+    outcome = await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
 
     assert parts["play"].calls, "the stimulus must still have played"
     assert outcome.record_ids == ()
@@ -766,10 +466,9 @@ async def test_the_level_is_proven_per_stimulus_not_once_per_spec():
     volume = _Volume(readings=[-20.0, None, -20.0])
     session, parts = _session(volume=volume)
 
-    async with session:
-        outcome = await session.measure(MeasureSpec(
-            kind=MEASURE_KIND_BASELINE, positions=(-22, 0, 22),
-        ))
+    outcome = await session.measure(MeasureSpec(
+        kind=MEASURE_KIND_BASELINE, positions=(-22, 0, 22),
+    ))
 
     assert volume.proves == 3
     assert [s.record_id for s in outcome.stimuli] == ["rec-1", "", "rec-2"]
@@ -779,28 +478,12 @@ async def test_the_level_is_proven_per_stimulus_not_once_per_spec():
     assert len(parts["play"].calls) == 3
 
 
-async def test_a_reading_that_disagrees_with_the_declared_level_is_not_proven():
-    """G-5. ``prove()`` is contracted to return a reading only when it agrees;
-    the session re-checks against the level it declared rather than trusting
-    the answer, so the number banked and the number played are one number.
-    """
-    drifted = _Volume(proven_db=-20.0 - (READBACK_TOLERANCE_DB * 10))
-    session, parts = _session(volume=drifted)
-
-    async with session:
-        outcome = await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
-
-    assert parts["records"].banked == []
-    assert outcome.stimuli[0].incident == UNPROVEN_LEVEL
-
-
 async def test_a_reading_inside_the_confirm_tolerance_is_proven_and_banked():
-    """Anti-vacuity for the check above: agreement is not exact equality."""
+    """The record carries the reading, not the level declared: agreement is not exact equality."""
     nudged = _Volume(proven_db=-20.0 + (READBACK_TOLERANCE_DB / 2))
     session, parts = _session(volume=nudged)
 
-    async with session:
-        outcome = await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
+    outcome = await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
 
     assert len(outcome.record_ids) == 1
     assert parts["records"].banked[0]["level_db"] == nudged.proven_db
@@ -811,8 +494,7 @@ async def test_a_transaction_that_never_reached_play_banks_nothing():
         play=_Play(stage=STAGE_ADMIT, incident="capture_timeout")
     )
 
-    async with session:
-        outcome = await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
+    outcome = await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
 
     assert outcome.record_ids == ()
     assert parts["records"].banked == []
@@ -829,10 +511,9 @@ async def test_a_mixed_walk_banks_what_played_and_says_why_for_the_rest(caplog):
         (STAGE_RESTORE, ""),
     ]))
 
-    async with session:
-        outcome = await session.measure(MeasureSpec(
-            kind=MEASURE_KIND_BASELINE, positions=(-22, 0, 22),
-        ))
+    outcome = await session.measure(MeasureSpec(
+        kind=MEASURE_KIND_BASELINE, positions=(-22, 0, 22),
+    ))
 
     assert len(outcome.stimuli) == 3, "the walk continued past the failure"
     assert [s.record_id for s in outcome.stimuli] == ["rec-1", "", "rec-2"]
@@ -866,8 +547,7 @@ async def test_a_stop_after_play_banks_what_played_and_still_stops(caplog, recor
     session, _ = _session(play=_StoppedPlay(), records=records)
 
     with pytest.raises(PlaybackInterrupted) as stopped:
-        async with session:
-            await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
+        await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
 
     assert isinstance(stopped.value.__context__, OSError) == (path == "null")
     (event,) = event_field_maps(caplog, "active_speaker.stimulus_measured")
@@ -879,12 +559,11 @@ async def test_a_vertical_spec_plays_banks_and_labels_the_take_it_took():
     records = _Records()
     session, parts = _session(records=records)
 
-    async with session:
-        outcome = await session.measure(MeasureSpec(
-            kind=MEASURE_KIND_BASELINE,
-            position_axis=POSITION_AXIS_VERTICAL,
-            vertical_deg=22,
-        ))
+    outcome = await session.measure(MeasureSpec(
+        kind=MEASURE_KIND_BASELINE,
+        position_axis=POSITION_AXIS_VERTICAL,
+        vertical_deg=22,
+    ))
 
     assert parts["play"].calls != []
     assert len(outcome.record_ids) == 1
@@ -900,8 +579,7 @@ async def test_the_outcome_carries_the_spec_it_answers():
     spec = MeasureSpec(kind=MEASURE_KIND_CANDIDATE, candidate_id="cand-7")
     session, _ = _session()
 
-    async with session:
-        outcome = await session.measure(spec)
+    outcome = await session.measure(spec)
 
     assert isinstance(outcome, MeasureOutcome)
     assert outcome.spec is spec
@@ -1033,7 +711,6 @@ async def test_cancel_settles_post_play_workers_and_counts_the_record(tmp_path, 
         session_volume_plan=None, capture=capture,
     )
     session, _ = _session(play=playing, records=records)
-    await session.open()
     task = asyncio.create_task(session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE)))
     try:
         await asyncio.wait_for(reached.wait(), 2)
@@ -1047,7 +724,6 @@ async def test_cancel_settles_post_play_workers_and_counts_the_record(tmp_path, 
     with pytest.raises(asyncio.CancelledError):
         await task
     assert finished == ["finish", "place", "enrich", "publish", "after_bank"]
-    assert session.banked_record_ids == ("rec-1",)
+    assert len(records.inner.banked) == 1
     assert records.inner.banked[0]["wav_path"] == "capture.wav"
     assert capture.take_answer() is None
-    await session.close()

@@ -10,8 +10,7 @@ import json
 import math
 from copy import deepcopy
 from itertools import count, takewhile
-from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from functools import partial
 from unittest.mock import AsyncMock, Mock
 from types import SimpleNamespace
@@ -36,7 +35,6 @@ from jasper.active_speaker.crossover_v2.capture_source import CaptureBeginDeferr
 from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec, branch_probes
 from jasper.active_speaker.crossover_v2.position_gate import POSITION_HOLD_EXPIRED_CODE, PositionGate
 from jasper.active_speaker.crossover_v2.room_selection import purpose_take_records
-from jasper.active_speaker.crossover_v2.session import TuningSession
 from jasper.active_speaker.crossover_v2.refusal_copy import (
     REASON_REGISTRY, REASON_DRIFT_BASELINES_DISAGREE, REASON_CLIPPED, REASON_ANCHOR_AMBIGUOUS, REASON_CHANNEL_MAP_MISMATCH,
     REASON_SPL_CEILING_EXCEEDED, REASON_LEVEL_OFF_TARGET, REASON_INTERNAL_ERROR, REASON_CAPTURE_OVERRUN, REASON_LEVEL_UNSOLVED, REASON_NOT_REACHED, REASON_SNR_FLOOR,
@@ -72,7 +70,7 @@ from tests.crossover_v2_fixtures import (
     FakeSeams as FlowSeams, _conductor, _loc, _measure_analysis, _phase_program, _verify_analysis, _roles,
 )
 from tests.crossover_v2_banked_round import bank_seat_round
-from tests.engine_twin import FakeGraph, FakeSeams, FakePlay, FakeVolume, SeamFailure, open_session
+from tests.engine_twin import FakeGraph, FakeSeams, FakePlay, FakeVolume, SeamFailure, twin_door
 from tests._log_events import event_fields
 from tests.test_active_speaker_program_admission import _profile_and_targets
 from tests.test_preflight import (
@@ -151,13 +149,15 @@ def _summed_captures(request):
     return tuple(plan_run.PlanCapture(stop, spec) for stop, spec in zip(request.stops, specs) if spec is not None)
 
 
-async def _run_gated(request, *, seams=None, gate=None, analyze=_analysis, signals=None, captures=None, **kwargs):
+async def _run_gated(request, *, seams=None, gate=None, analyze=_analysis, signals=None, captures=None,
+                     program_for_spec=None, **kwargs):
     fakes = seams or FakeSeams()
     manifest = RunManifest("run", _Store(fakes.records))
-    async with open_session(replace(fakes, records=manifest), allocate_take_id=manifest.allocate_take_id) as (session, _):
-        result = await plan_run.run_plan(request, session=session, manifest=manifest, analyze=analyze,
-                                         gate=gate, aborts=_ABORTS, signals=signals, **kwargs,
-                                         captures=_summed_captures(request) if captures is None else captures)
+    result = await plan_run.run_plan(
+        request if request.level.level_db is not None else replace(request, level=ac.LevelPolicy(level_db=-20)),
+        door=twin_door(replace(fakes, records=manifest), program_for_spec=program_for_spec), manifest=manifest,
+        analyze=analyze, gate=gate, aborts=_ABORTS, signals=signals, **kwargs,
+        captures=_summed_captures(request) if captures is None else captures)
     return result, fakes
 
 
@@ -466,10 +466,10 @@ def test_timing_excludes_placement_and_all_exits_publish_terminal_state(monkeypa
     event = Mock(wraps=plan_run.log_event)
     monkeypatch.setattr(plan_run, "log_event", event)
     async def run():
-        async with open_session(replace(fakes, records=manifest), allocate_take_id=manifest.allocate_take_id) as (session, _):
-            return await plan_run.run_plan(_walk([0]), session=session, manifest=manifest, analyze=_analysis,
-                                           gate=gate, aborts=_ABORTS, clock=lambda: now,
-                                           captures=_summed_captures(_walk([0])))
+        return await plan_run.run_plan(
+            replace(_walk([0]), level=ac.LevelPolicy(level_db=-20)), door=twin_door(replace(fakes, records=manifest)),
+            manifest=manifest, analyze=_analysis, gate=gate, aborts=_ABORTS, clock=lambda: now,
+            captures=_summed_captures(_walk([0])))
     if failure is RuntimeError:
         with pytest.raises(RuntimeError):
             asyncio.run(run())
@@ -524,19 +524,10 @@ def test_run_allocates_unique_take_ids_across_engine_instances(tmp_path):
     store = BankedRecordStore(CommissioningEvidenceStore.open(
         info["bundle_dir"], expected_session_id=info["session_id"]), "run")
     manifest = RunManifest("run", store)
-    fakes = FakeSeams()
-
-    class FreshEngine:
-        measurement_level_db = -20
-        graph_fingerprint = fakes.graph.fingerprint
-
-        async def measure(self, spec):
-            async with open_session(replace(fakes, records=manifest), allocate_take_id=manifest.allocate_take_id) as (session, _):
-                return await session.measure(spec)
-
-    result = asyncio.run(plan_run.run_plan(_walk([0, 20]), session=FreshEngine(), manifest=manifest,
-                         analyze=_analysis, gate=AnsweredGate(), aborts=_ABORTS,
-                         captures=_summed_captures(_walk([0, 20]))))
+    result = asyncio.run(plan_run.run_plan(
+        replace(_walk([0, 20]), level=ac.LevelPolicy(level_db=-20)), door=twin_door(replace(FakeSeams(), records=manifest)),
+        manifest=manifest, analyze=_analysis, gate=AnsweredGate(), aborts=_ABORTS,
+        measure=lambda session, spec: replace(session).measure(spec), captures=_summed_captures(_walk([0, 20]))))
     root = Path(info["bundle_dir"]) / "evidence/v1/artifacts"
     document = json.loads((root / result.path).read_text())
     records = [json.loads((root / take["record_id"]).read_text()) for take in _takes(document)]
@@ -984,11 +975,10 @@ def _run_levelled(request, readings, *, replace_at=None, ceiling_db=0.0, redo_at
                                 caps_db=caps_db)
                    if chain else
                    _LevelRecords(manifest, readings, probe_db=-42.0, ceiling_db=ceiling_db))
-        async with open_session(replace(fakes, records=records), allocate_take_id=manifest.allocate_take_id) as (
-                session, _):
-            return await plan_run.run_plan(
-                request, session=session, manifest=manifest, gate=gate, aborts=_ABORTS,
-                signals=signals, analyze=_heard_analysis, captures=captures, assessor=assessor)
+        return await plan_run.run_plan(
+            replace(request, level=ac.LevelPolicy(level_db=-20)), door=twin_door(replace(fakes, records=records)),
+            manifest=manifest, gate=gate, aborts=_ABORTS,
+            signals=signals, analyze=_heard_analysis, captures=captures, assessor=assessor)
 
     result = asyncio.run(run())
     selected = [take["selected"] for take in sorted(_takes(result.to_dict()), key=lambda take: take["take_id"])]
@@ -1300,7 +1290,7 @@ def test_a_branch_run_of_two_candidates_shares_its_drivers_probes():
                          [capture.spec.graph_scope for capture in captures]) == (0, 0)
 
 
-def test_a_cardioid_on_off_trial_behind_the_cabinet_lands_each_graph_at_80_db(monkeypatch, tuning_profile):
+def test_a_cardioid_on_off_trial_behind_the_cabinet_lands_each_graph_at_80_db(tuning_profile):
     """Behind the cabinet the trial that plays the rear woofer reads 15 dB over
     the base that mutes it.
     See ADR-0406."""
@@ -1309,7 +1299,7 @@ def test_a_cardioid_on_off_trial_behind_the_cabinet_lands_each_graph_at_80_db(mo
     assert not report.blocking
 
     result, _, _ = asyncio.run(_run_found(
-        monkeypatch, request, caps={"woofer": 0.0, "tweeter": -6.0}, chain_db={"bearing": 100.0, "behind": 110.0},
+        request, caps={"woofer": 0.0, "tweeter": -6.0}, chain_db={"bearing": 100.0, "behind": 110.0},
         graph_db={("candidate", "trial", "bearing"): _REAR_SUM_DB, ("candidate", "trial", "behind"): 15.0}))
 
     behind = [take for take in _takes(result.joined()) if take["pose_kind"] == "behind"]
@@ -1462,9 +1452,23 @@ _RUN_GAINS = {"woofer": -20.0, "tweeter": -26.0}
 _, _RUN_SAFETY, _RUN_TARGETS = _profile_and_targets(woofer_floor=20)
 
 
+@dataclass
 class _Fader(FakeVolume):
+    """A fader that proves the level it holds, and logs in ``events`` each level a
+    window sets and the household level (None) it leaves."""
+
+    events: list = field(default_factory=list)
+
+    async def acquire(self, level_db):
+        await super().acquire(level_db)
+        self.events.append(level_db)
+
     async def prove(self):
         return self.acquired[-1]
+
+    async def release(self):
+        await super().release()
+        self.events.append(None)
 
 
 class _RunChain:
@@ -1516,53 +1520,29 @@ class _PlacementLog(AnsweredGate):
             self.events.append("placement")
 
 
-def _found_door(monkeypatch, windows, events):
-    """Patch each level window to log the fader it sets in ``windows`` and ``events``,
-    and the household level (None) it leaves when it closes."""
-    @asynccontextmanager
-    async def window(level_db, *, hold, spl_monitor):
-        windows.append(level_db)
-        events.append(level_db)
-        try:
-            yield SimpleNamespace(measurement_volume_db=level_db, spl_monitor=spl_monitor)
-        finally:
-            events.append(None)
-
-    monkeypatch.setattr(plan_run, "level_window", window)
-
-
-def _chain_door(fakes, manifest, caps, chain_db, scope_gains=None, graph_db=None):
-    chain = _RunChain(manifest, fakes.play, caps, chain_db, scope_gains, graph_db)
-    return plan_run.RunDoor(nullcontext(SimpleNamespace()), lambda opened, allocate: TuningSession(
-        "run", replace(fakes, records=chain).seams(), opened.measurement_volume_db, allocate),
-        _MIC, SimpleNamespace(model_key="minidsp_umik2"), 85.0, caps_dbfs=caps)
-
-
 def _accept_unlevelled(analysis, **kw):
     return TakeVerdict(True, next="accept") if kw["pose_level"] is None else capture_dispatch.assess(analysis, **kw)
 
 
-async def _run_found(monkeypatch, request, *, caps, chain_db, gate=None, signals=None, events=None, assessor=None,
+async def _run_found(request, *, caps, chain_db, gate=None, signals=None, events=None, assessor=None,
                      scope_gains=None, graph_db=None):
     """A run through a door that finds its fader, on a fake chain; each take that
     does not level itself is accepted. Answers the result, the plays and the
     fader of each level window, in order."""
-    windows: list = []
-    _found_door(monkeypatch, windows, [] if events is None else events)
-    fakes = FakeSeams(volume=_Fader())
+    fakes = FakeSeams(volume=_Fader(events=[] if events is None else events))
     manifest = RunManifest("run", _Store(fakes.records))
-    door = _chain_door(fakes, manifest, caps, chain_db, scope_gains, graph_db)
+    chain = _RunChain(manifest, fakes.play, caps, chain_db, scope_gains, graph_db)
     result = await plan_run.run_plan(
-        request, door=door, manifest=manifest, analyze=_run_chain_analysis, gate=gate or AnsweredGate(),
+        request, door=twin_door(replace(fakes, records=chain), caps_dbfs=caps), manifest=manifest, analyze=_run_chain_analysis, gate=gate or AnsweredGate(),
         aborts=_ABORTS, signals=signals, captures=plan_run.prepare_plan_captures(request),
         assessor=assessor or _accept_unlevelled)
-    return result, fakes.play.calls, windows
+    return result, fakes.play.calls, fakes.volume.acquired
 
 
 @pytest.mark.parametrize("tweeter_cap", [-6.0, -20.0], ids=["under the cap", "held by the tweeter cap"])
 @pytest.mark.parametrize(("stated", "held"), [(0.0, -9.0), (-15.0, -15.0)])
 def test_a_run_probes_its_first_summed_take_before_check_and_holds_the_fader_it_finds(
-        monkeypatch, tweeter_cap, stated, held):
+        tweeter_cap, stated, held):
     """A speaker run's first play is its timing take's probe, at the loudest
     cap's fader or the level the plan states when lower, from −60 dBFS at the
     output, and it banks as that take's first attempt.
@@ -1571,7 +1551,7 @@ def test_a_run_probes_its_first_summed_take_before_check_and_holds_the_fader_it_
     gate = AnsweredGate()
 
     result, plays, windows = asyncio.run(_run_found(
-        monkeypatch, request, caps={"woofer": 0.0, "tweeter": tweeter_cap}, chain_db={"bearing": 100.0}, gate=gate))
+        request, caps={"woofer": 0.0, "tweeter": tweeter_cap}, chain_db={"bearing": 100.0}, gate=gate))
 
     probe, *takes = plays
     assert len(gate.grants) == 1
@@ -1589,7 +1569,7 @@ def test_a_run_probes_its_first_summed_take_before_check_and_holds_the_fader_it_
 
 
 @pytest.mark.parametrize(("stated", "held", "source"), [(0.0, -3.0, "probe_fader"), (-10.0, -10.0, "operator")])
-def test_a_first_spot_where_every_take_levels_itself_holds_the_probe_fader(monkeypatch, stated, held, source):
+def test_a_first_spot_where_every_take_levels_itself_holds_the_probe_fader(stated, held, source):
     """A run whose first spot is a driver's pose solves no fader: it holds the
     probe fader, the loudest driver cap, never above the level stated, and the
     pose finds its own level from −60 dBFS at the output (ADR-0403 §4)."""
@@ -1598,7 +1578,7 @@ def test_a_first_spot_where_every_take_levels_itself_holds_the_probe_fader(monke
                                     targets=("woofer", "tweeter"), level=ac.LevelPolicy(level_db=stated))
 
     result, plays, windows = asyncio.run(_run_found(
-        monkeypatch, request, caps={"woofer": -3.0, "tweeter": -6.0}, chain_db={"close": 125.0}))
+        request, caps={"woofer": -3.0, "tweeter": -6.0}, chain_db={"close": 125.0}))
 
     assert windows == [held] and [call["stimulus_dbfs"] for call in plays] == [None, -46.0 - held]
     probe = ExcitationProgram.from_dict(min(_takes(result.joined()), key=lambda take: take["attempt"])["program"])
@@ -1608,7 +1588,7 @@ def test_a_first_spot_where_every_take_levels_itself_holds_the_probe_fader(monke
 
 @pytest.mark.parametrize(("timing_gain", "fader", "pair"), [(0.0, -9.0, True), (6.0, -3.0, True), (6.0, -3.0, False)],
                          ids=["no scope gain", "a scope gain, a pair that probes its graphs", "a scope gain on one graph"])
-def test_the_run_holds_the_fader_its_timing_probe_solves(monkeypatch, timing_gain, fader, pair):
+def test_the_run_holds_the_fader_its_timing_probe_solves(timing_gain, fader, pair):
     """A speaker run probes its timing take, which lands 1 dB under 80 dB, and
     holds the fader that probe solves, whatever the timing graph's scope gain:
     nothing cuts it (ADR-0432).
@@ -1616,7 +1596,7 @@ def test_the_run_holds_the_fader_its_timing_probe_solves(monkeypatch, timing_gai
     request = ac.request_for_preset(run_preset("speaker", "speaker_mark"), candidates=("base", "trial") if pair else ())
 
     result, _, windows = asyncio.run(_run_found(
-        monkeypatch, request, caps={"woofer": 0.0, "tweeter": -6.0}, chain_db={"bearing": 100.0},
+        request, caps={"woofer": 0.0, "tweeter": -6.0}, chain_db={"bearing": 100.0},
         scope_gains={"timing": dict.fromkeys(("woofer", "tweeter"), timing_gain)}))
 
     assert result.status == "complete" and windows == [0.0, pytest.approx(fader, abs=0.02)]
@@ -1641,7 +1621,7 @@ _JTS3_BASS = {"linkwitz_transform": {"source_hz": 112.8, "source_q": 1.23, "targ
     ("a cardioid tune", {"banked-base": 3.32 + _REAR_SUM_DB, "trial": 3.32 + _REAR_SUM_DB}),
     ("jts3's bass and rear recipe", {"banked-base": 14.78 + _REAR_SUM_DB, "trial": _REAR_SUM_DB}),
     ("a trial's bass boost", {"banked-base": 0.0, "trial": 14.2})])
-def test_each_candidate_graph_levels_its_own_set(monkeypatch, program, layout, lands_db, box, over_db):
+def test_each_candidate_graph_levels_its_own_set(program, layout, lands_db, box, over_db):
     """Each candidate graph's summed takes are one set, however much louder one
     graph plays than the other: its first take probes that graph from −60 dBFS at
     the output and lands 1 dB under its run level, 80 ± 2 dB at the mark or 74 ± 2
@@ -1653,7 +1633,7 @@ def test_each_candidate_graph_levels_its_own_set(monkeypatch, program, layout, l
     assert not preflight(request, ready_facts(request, candidates={"trial": trial})).blocking
 
     result, _, windows = asyncio.run(_run_found(
-        monkeypatch, request, caps={"woofer": 0.0, "tweeter": -25.0}, chain_db={"bearing": 110.0, "seat": 104.0},
+        request, caps={"woofer": 0.0, "tweeter": -25.0}, chain_db={"bearing": 110.0, "seat": 104.0},
         graph_db={("candidate", name): db for name, db in over_db.items()}))
 
     takes = _takes(result.joined())
@@ -1680,7 +1660,7 @@ def test_each_candidate_graph_levels_its_own_set(monkeypatch, program, layout, l
     (100.0, TakeVerdict(False, REASON_SNR_FLOOR, next="fix_and_retake", charge="operator"), 3, REASON_SNR_FLOOR),
     (100.0, TakeVerdict(True, next="accept"), 1, REASON_LEVEL_UNSOLVED),
 ], ids=["buried", "asks-again", "kept"])
-def test_a_run_probe_that_finds_no_level_ends_the_run_before_any_take(monkeypatch, chain_db, assessed, placements,
+def test_a_run_probe_that_finds_no_level_ends_the_run_before_any_take(chain_db, assessed, placements,
                                                                       reason):
     """A probe the room buries at its ceiling ends the run at once (ADR-0422).
     See ADR-0365, ADR-0403."""
@@ -1688,7 +1668,7 @@ def test_a_run_probe_that_finds_no_level_ends_the_run_before_any_take(monkeypatc
     events: list = []
 
     result, plays, _ = asyncio.run(_run_found(
-        monkeypatch, request, caps={"woofer": 0.0, "tweeter": -6.0}, chain_db={"bearing": chain_db},
+        request, caps={"woofer": 0.0, "tweeter": -6.0}, chain_db={"bearing": chain_db},
         gate=_PlacementLog(events), events=events,
         assessor=(lambda analysis, **kw: assessed) if assessed else None))
 
@@ -1698,14 +1678,14 @@ def test_a_run_probe_that_finds_no_level_ends_the_run_before_any_take(monkeypatc
     assert result.level["run"]["level_db"] is None
 
 
-def test_a_redo_before_the_run_probe_places_the_microphone_for_the_probe_again(monkeypatch):
+def test_a_redo_before_the_run_probe_places_the_microphone_for_the_probe_again():
     """A redo pressed before the run has its fader asks for the placement again,
     and the probe, not CHECK, plays first (ADR-0403 §4)."""
     signals = plan_run.RunSignals()
     request = ac.request_for_preset(run_preset("speaker", "speaker_mark"), level=ac.LevelPolicy(level_db=0.0))
 
     result, plays, windows = asyncio.run(_run_found(
-        monkeypatch, request, caps={"woofer": 0.0, "tweeter": -6.0}, chain_db={"bearing": 100.0},
+        request, caps={"woofer": 0.0, "tweeter": -6.0}, chain_db={"bearing": 100.0},
         gate=_RedoOnPlacementGate(signals), signals=signals))
 
     assert plays[0]["spec"].level_probe and windows == [0.0, -9.0] and result.status == "complete"
@@ -1871,22 +1851,14 @@ async def test_check_plays_at_the_session_level(tmp_path, box, requested, level,
         (phase, level) for phase in ("check", "timing", "measure")]
 
 
-async def test_manifest_discloses_program_default_when_the_plan_states_no_level():
-    result, _ = await _run_gated(_walk([0]))
-
-    assert result.to_dict()["level"]["run"] == {"level_db": -20.0, "level_source": "program_default"}
-
-
-@pytest.mark.parametrize("level", [-20, -25])
-async def test_run_requires_the_chosen_level_in_an_open_session(level):
-    request = replace(_walk([0]), level=ac.LevelPolicy(level_db=level))
-    if level == -25:
-        with pytest.raises(ac.LateralWalkRefused) as refused:
-            await _run_gated(request)
-        assert refused.value.reason == ac.WALK_LEVEL_POLICY_INVALID
-    else:
-        result, _ = await _run_gated(request)
-        assert result.status == "complete"
+async def test_a_run_with_no_level_and_no_way_to_find_one_is_refused():
+    """A door that states no driver caps cannot find its run's fader (ADR-0403 §4)."""
+    fakes = FakeSeams()
+    with pytest.raises(ac.LateralWalkRefused) as refused:
+        await plan_run.run_plan(_walk([0]), door=twin_door(fakes), manifest=RunManifest("run", _Store(fakes.records)),
+                                analyze=_analysis, aborts=_ABORTS, captures=_summed_captures(_walk([0])))
+    assert refused.value.reason == ac.WALK_LEVEL_POLICY_INVALID
+    assert fakes.volume.acquired == []
 
 
 @pytest.mark.parametrize("purpose", ["room", "speaker"])
@@ -1953,7 +1925,7 @@ async def test_run_door_preemption_defers_volume_restore_and_restores_graph(tmp_
         assert (result.reason, result.status, result.takes_measured) == ("internal_error", "partial", 1)
         assert fakes.play.bearings == [0, 20]
         assert door.isolation.restore_result is SessionVolumeRestoreResult.DEFERRED
-        assert result.finalized and not door.is_open
+        assert result.finalized and not door.isolation.window_open
         assert fakes.graph.restores == 1
     finally:
         if preemptor is not None:
@@ -2010,8 +1982,7 @@ def test_schedule_sweeps_repeats_and_retry_progress(monkeypatch, retry, trial):
     verdicts = iter(([TakeVerdict(False, "snr_floor", next="retake_louder", next_gain_db=-12, charge="speaker")]
                      if retry else []) + [TakeVerdict(True)] * len(captures))
     monkeypatch.setattr(plan_run, "assess", lambda *a, **kw: next(verdicts))
-    door = plan_run.RunDoor(AsyncExitStack(), lambda *a: None, None, None, 90, program_for_spec=lambda spec: program)
-    result, _ = asyncio.run(_run_gated(request, gate=gate, door=door))
+    result, _ = asyncio.run(_run_gated(request, gate=gate, program_for_spec=lambda spec: program))
     live = [p for p in gate.progress if p.get("role")]
     assert result.status == "complete"
     if not trial:

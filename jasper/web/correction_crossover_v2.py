@@ -301,7 +301,6 @@ def prepare_v2_session(
             restored = (state.get("execution") or {}).get("volume_restore")
             if (
                 state.get("session_id") == pi_session.session_id
-                and not held.tuning.is_open
                 and restored in {
                     SessionVolumeRestoreResult.EXACT_RESTORED,
                     SessionVolumeRestoreResult.EMERGENCY_ATTENUATED,

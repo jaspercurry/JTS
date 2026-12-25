@@ -150,7 +150,7 @@ def test_the_real_preparer_builds_a_session_over_the_five_seams(monkeypatch):
     assert captured["conductor"].excitation.session_volume_db == session.measurement_level_db == SESSION_VOLUME_DB < 0.0
     assert session.seams.graph is fakes.graph
     assert session.seams.records is fakes.records
-    assert not session.is_open, "opening is the run's, not the preparer's"
+    assert fakes.volume.acquired == [] and fakes.graph.installs == 0, "opening is the run's, not the preparer's"
 
 
 async def test_a_session_from_the_real_preparer_drives_the_measure_verb(monkeypatch):
@@ -161,16 +161,11 @@ async def test_a_session_from_the_real_preparer_drives_the_measure_verb(monkeypa
     fakes = FakeSeams()
     session = _session_from_real_open(monkeypatch, fakes)["tuning"]
 
-    await session.open()
     fakes.volume.proven_db = session.measurement_level_db
     measured = await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
-    await session.close()
 
-    assert measured.record_ids == session.banked_record_ids
-    assert measured.record_ids != ()
-    assert fakes.graph.installs == 2 and fakes.graph.restores == 1
-    assert not fakes.volume.held, "the claim went back"
-    assert not session.is_open
+    assert measured.record_ids == ("rec-1",)
+    assert fakes.graph.installs == 1
 
 
 def test_the_pages_rear_pair_choice_starts_a_session_on_the_applied_base(monkeypatch, isolated_candidate_bank):

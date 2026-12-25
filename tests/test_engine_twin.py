@@ -21,22 +21,15 @@ from jasper.active_speaker.crossover_v2.playback_transaction import (
     STAGE_ADMIT,
     STAGE_RESTORE,
 )
-from jasper.active_speaker.crossover_v2.session import (
-    UNPROVEN_LEVEL,
-    SessionStateError,
-)
+from jasper.active_speaker.crossover_v2.session import UNPROVEN_LEVEL
 
 from tests import engine_declarations as decl
 from tests.engine_twin import (
-    FakeGraph,
     FakePlay,
     FakeRecords,
     FakeSeams,
     FakeVolume,
-    GraphInstallFailed,
-    SeamFailure,
     tuning_session,
-    open_session,
 )
 
 
@@ -59,8 +52,8 @@ def _walk(kind: str = MEASURE_KIND_BASELINE, **kwargs) -> MeasureSpec:
 
 
 async def test_uc1_a_default_twin_walks_a_session_end_to_end():
-    async with open_session() as (session, fakes):
-        outcome = await session.measure(_walk())
+    session, fakes = tuning_session()
+    outcome = await session.measure(_walk())
 
     assert fakes.play.bearings == list(decl.WALK_DEG)
     assert len(outcome.record_ids) == len(decl.WALK_DEG)
@@ -72,21 +65,10 @@ async def test_uc1_a_default_twin_walks_a_session_end_to_end():
 async def test_uc1_the_twin_drives_the_measure_verb():
     """The measure verb alone: a harness that could only reach ``measure``
     is exactly the twin's surface until later waves land the rest."""
-    async with open_session() as (session, _):
-        measured = await session.measure(_walk(MEASURE_KIND_CANDIDATE))
+    session, _ = tuning_session()
+    measured = await session.measure(_walk(MEASURE_KIND_CANDIDATE))
 
     assert measured.record_ids != ()
-
-
-async def test_uc1_the_session_is_handed_back_closed_so_the_test_owns_the_lifetime():
-    """``tuning_session`` is the un-opened door; half these tests are ABOUT
-    opening, so the harness must not have done it already."""
-    session, fakes = tuning_session()
-
-    assert not session.is_open
-    assert fakes.graph.installs == 0
-    with pytest.raises(SessionStateError):
-        await session.measure(_walk())
 
 
 # --------------------------------------------------------------------------- #
@@ -98,8 +80,8 @@ async def test_uc2_a_fader_that_cannot_be_proven_refuses_only_its_own_stimulus()
     """MS-14 in ruling S10's shape, expressed as a sequence of readings —
     because the fact that matters is a claim preempted MID-WALK."""
     volume = FakeVolume(readings=[decl.SESSION_VOLUME_DB, None])
-    async with open_session(FakeSeams(volume=volume)) as (session, fakes):
-        outcome = await session.measure(_walk())
+    session, fakes = tuning_session(FakeSeams(volume=volume))
+    outcome = await session.measure(_walk())
 
     assert volume.proves == len(decl.WALK_DEG)
     assert [s.banked for s in outcome.stimuli] == [True, False, True]
@@ -113,36 +95,11 @@ async def test_uc2_a_transaction_that_never_played_banks_nothing_and_says_why():
         (STAGE_ADMIT, "capture_timeout"),
         (STAGE_RESTORE, ""),
     ])
-    async with open_session(FakeSeams(play=play)) as (session, fakes):
-        outcome = await session.measure(_walk())
+    session, fakes = tuning_session(FakeSeams(play=play))
+    outcome = await session.measure(_walk())
 
     assert [s.incident for s in outcome.stimuli] == ["", "capture_timeout", ""]
     assert len(fakes.banked) == 2
-
-
-async def test_uc2_an_install_that_fails_leaves_nothing_held():
-    session, fakes = tuning_session(FakeSeams(graph=FakeGraph(install_raises=True)))
-
-    with pytest.raises(GraphInstallFailed):
-        await session.open()
-
-    assert fakes.graph.restores == 1
-    assert not fakes.volume.held
-    assert not session.is_open
-
-
-async def test_uc2_a_release_that_fails_is_retried_by_the_next_close():
-    volume = FakeVolume(release_raises=True)
-    session, _ = tuning_session(FakeSeams(volume=volume))
-    await session.open()
-
-    with pytest.raises(SeamFailure):
-        await session.close()
-    volume.release_raises = False
-    await session.close()
-
-    assert volume.releases == 2
-    assert not session.is_open
 
 
 # --------------------------------------------------------------------------- #
@@ -174,13 +131,11 @@ async def test_uc3_two_sessions_can_share_one_record_store():
     must not tie one to the other."""
     shared = FakeRecords()
 
-    async with open_session(FakeSeams(records=shared)) as (first, _):
-        await first.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
+    first, _ = tuning_session(FakeSeams(records=shared))
+    await first.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
 
-    async with open_session(
-        FakeSeams(records=shared), session_id="twin-session-2",
-    ) as (second, _):
-        await second.measure(MeasureSpec(kind=MEASURE_KIND_CANDIDATE))
+    second, _ = tuning_session(FakeSeams(records=shared), session_id="twin-session-2")
+    await second.measure(MeasureSpec(kind=MEASURE_KIND_CANDIDATE))
 
     assert shared.kinds() == [MEASURE_KIND_BASELINE, MEASURE_KIND_CANDIDATE]
     assert {r["run_id"] for r in shared.banked} == {
@@ -224,10 +179,9 @@ def test_uc4_the_declarations_are_internally_consistent():
 
 async def test_uc5_the_bank_outlives_the_session_that_wrote_it():
     fakes = FakeSeams()
-    async with open_session(fakes) as (session, _):
-        outcome = await session.measure(_walk())
+    session, _ = tuning_session(fakes)
+    outcome = await session.measure(_walk())
 
-    assert not session.is_open
     assert len(fakes.records.banked) == len(outcome.record_ids)
     assert len(fakes.records.by_position(0)) == 1
 
@@ -244,9 +198,9 @@ async def test_uc6_playback_can_differ_by_kind():
     play = FakePlay(by_kind={MEASURE_KIND_VERIFY: (STAGE_ADMIT, "capture_timeout")})
     fakes = FakeSeams(play=play)
 
-    async with open_session(fakes) as (session, _):
-        baseline = await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
-        verify = await session.measure(MeasureSpec(kind=MEASURE_KIND_VERIFY))
+    session, _ = tuning_session(fakes)
+    baseline = await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
+    verify = await session.measure(MeasureSpec(kind=MEASURE_KIND_VERIFY))
 
     assert baseline.record_ids != ()
     assert verify.record_ids == ()
@@ -259,8 +213,8 @@ async def test_uc6_playback_can_differ_by_kind():
 async def test_uc6_every_kind_is_the_same_verb_through_the_twin(kind: str):
     """Ruling S1's *"measuring is measuring"*, checked at the harness: the
     three differ by an argument and by nothing in the setup."""
-    async with open_session() as (session, fakes):
-        outcome = await session.measure(MeasureSpec(kind=kind))
+    session, fakes = tuning_session()
+    outcome = await session.measure(MeasureSpec(kind=kind))
 
     assert len(outcome.record_ids) == 1
     assert fakes.records.kinds() == [kind]
@@ -269,5 +223,3 @@ async def test_uc6_every_kind_is_the_same_verb_through_the_twin(kind: str):
 # --------------------------------------------------------------------------- #
 # the twin's own boundaries
 # --------------------------------------------------------------------------- #
-
-

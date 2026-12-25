@@ -20,7 +20,7 @@ from jasper.active_speaker.session_volume_plan import RestoreOutcome
 from jasper.camilla.volume_owner import ClaimKind, VolumeClaimRefused, VolumeOwner
 
 from tests._log_events import event_fields
-from tests.engine_twin import FakeSeams, open_session
+from tests.engine_twin import FakeSeams, tuning_session
 
 HOUSEHOLD_DB = -21.5
 MEASUREMENT_DB = -12.5
@@ -117,17 +117,14 @@ async def test_a_real_session_drives_the_adapter_through_the_seam():
     """The seam is satisfied by SHAPE, so the proof is the call working."""
     fader = _Fader()
     owner = await _owner(fader)
-    fakes = FakeSeams().replace(volume=MeasurementVolumeClaim(owner))
+    claim = MeasurementVolumeClaim(owner)
+    session, fakes = tuning_session(FakeSeams(volume=claim), measurement_level_db=MEASUREMENT_DB)
 
-    async with open_session(fakes, measurement_level_db=MEASUREMENT_DB) as (
-        session, _,
-    ):
-        assert fader.db == MEASUREMENT_DB, "open() took the claim"
-        outcome = await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
+    await claim.acquire(MEASUREMENT_DB)
+    outcome = await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
 
     assert [r["level_db"] for r in fakes.banked] == [MEASUREMENT_DB]
     assert outcome.record_ids != ()
-    assert fader.db == HOUSEHOLD_DB, "close() gave the fader back"
 
 
 # --------------------------------------------------------------------------- #
