@@ -109,10 +109,10 @@ export async function runDiagnostics(btn, out) {
   try {
     for (let attempt = 0; attempt < 12; attempt += 1) {
       const r = await fetch("/system/diagnostics.json", { cache: "no-store" });
-      const body = await r.json();
-      // Not every JSON this route can answer with is a report: the overload
-      // and auth refusals carry an `error` and no rows, and rendering those
-      // as a report prints a table of undefineds.
+      const body = await r.json().catch(() => ({}));
+      // Not every answer is a report: the overload and auth refusals carry an
+      // `error` and no rows, and nginx's own error page is not JSON. Rendering
+      // those as a report prints a table of undefineds.
       if (!Array.isArray(body.results)) {
         out.replaceChildren(h("span.muted", null,
           "Failed: " + (body.error || r.status)));

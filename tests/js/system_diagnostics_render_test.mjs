@@ -50,4 +50,9 @@ const [first, second] = out.lastChildren;
 assert.equal(first.tag, "p.info-card__note", "the verdict leads the diagnostics panel");
 assert.equal(second.tag, "div.table-wrap", "the row table follows the verdict");
 
+// With jasper-control down, nginx answers with its own HTML page.
+globalThis.fetch = async () => new Response("<html>", { status: 502 });
+await runDiagnostics(btn, out);
+assert.match(out.lastChildren[0].children[0], /502/);
+
 console.log(JSON.stringify({ ok: true }));
