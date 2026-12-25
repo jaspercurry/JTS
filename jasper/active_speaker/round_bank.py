@@ -198,13 +198,14 @@ def _bookkeeping(
     return str(manifest), results
 
 
-def _provenance(target: Path) -> dict[str, Any] | None:
-    """The round's record, or ``None`` when its bank was cut: the record is a bank's last write."""
+def _banked_json(path: Path) -> dict[str, Any] | None:
+    """The JSON object a bank wrote at ``path``, or ``None`` when a cut lost or truncated it. A round
+    without its ``provenance.json`` was cut: that is a bank's last write."""
     try:
-        record = json.loads((target / "provenance.json").read_text(encoding="utf-8"))
+        document = json.loads(path.read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
         return None
-    return record if isinstance(record, dict) else None
+    return document if isinstance(document, dict) else None
 
 
 def cut_bundle() -> Path | None:
@@ -214,7 +215,7 @@ def cut_bundle() -> Path | None:
     try:
         for info in list_bundles(sessions_dir(), limit=1):
             target = root / str(info.get("session_id"))
-            if target.exists() and _provenance(target) is None:
+            if target.exists() and _banked_json(target / "provenance.json") is None:
                 return Path(info["bundle_dir"])
     except OSError:
         pass
@@ -273,21 +274,28 @@ def bank_round(
         )
     session_id = str(info.get("session_id") or session_dir.name)
     target = Path(campaign_root or candidate_campaign_root()) / session_id
-    if target.exists():
-        existing = _provenance(target)
-        if existing is None:
-            shutil.rmtree(target)
-        elif existing.get("session_id") == session_id:
-            return BankedRound(target, existing)
-        else:
-            raise RoundBankError(REASON_ALREADY_BANKED, f"{target} is already banked")
-
     documents = _ssot_documents(
         design_draft_path,
         applied_profile_path,
         repeat_floor_path,
         declared_geometry_path,
     )
+    kept: dict[str, bytes] = {}
+    if target.exists():
+        existing = _banked_json(target / "provenance.json")
+        if existing is None:
+            # What lies beside the cut bundle is the run's own: the speaker may play another tune by now. A document
+            # missing there was absent at the run, unless the bundle lies alone: then none was copied yet.
+            held = {entry.name for entry in target.iterdir()}
+            if held - {"bundle"}:
+                documents = tuple(row for row in documents if row[0] in held)
+            kept = {name: (target / name).read_bytes() for name, _ in documents if _banked_json(target / name) is not None}
+            shutil.rmtree(target)
+        elif existing.get("session_id") == session_id:
+            return BankedRound(target, existing)
+        else:
+            raise RoundBankError(REASON_ALREADY_BANKED, f"{target} is already banked")
+
     target.mkdir(parents=True)
     banked = False
     try:
@@ -297,7 +305,9 @@ def bank_round(
             copy_function=_link_or_copy,
         )
         for name, source in documents:
-            if source is not None and source.is_file():
+            if name in kept:
+                (target / name).write_bytes(kept[name])
+            elif source is not None and source.is_file():
                 shutil.copy2(source, target / name)
         manifest, views = _bookkeeping(
             target, target / "bundle" / session_dir.name, view_runner,

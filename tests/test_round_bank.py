@@ -161,6 +161,39 @@ def test_a_round_cut_while_banking_is_banked_again(tmp_path, provenance):
     assert load_banked_round(cut).session_dir == round_inputs(cut).session_dir
 
 
+@pytest.mark.parametrize("cut_at, banked_again_as", [
+    ("views", "run"), ("no-tune-then", None), ("truncated", "today"), ("bundle", "today"),
+])
+def test_a_round_banked_again_names_the_tune_its_run_played(tmp_path, cut_at, banked_again_as):
+    """Another tune applied between the cut and the second bank is not the run's: only a document
+    the cut lost is read from the speaker again."""
+    session_dir = _live_session(tmp_path)
+    paths = _ssot(tmp_path, present=True)
+    kwargs = {"campaign_root": tmp_path / "campaigns", **paths}
+
+    def apply(when):
+        paths["applied_profile_path"].write_text(json.dumps({
+            "kind": bp.BASELINE_PROFILE_KIND, "artifact_schema_version": bp.SCHEMA_VERSION,
+            "status": "applied", "applied_at": when, "recomposition_snapshot": {}}))
+
+    apply("run")
+    if cut_at == "no-tune-then":
+        paths["applied_profile_path"].unlink()
+    cut = bank_round(session_dir, **kwargs).path
+    (cut / "provenance.json").unlink()
+    if cut_at == "truncated":
+        (cut / "applied-profile.json").write_text('{"kind": "')
+    if cut_at == "bundle":
+        for entry in cut.iterdir():
+            if entry.is_file():
+                entry.unlink()
+    apply("today")
+
+    bank_round(session_dir, **kwargs)
+
+    assert json.loads((cut / "packet.json").read_text())["applied"].get("applied_at") == banked_again_as
+
+
 def test_a_round_whose_provenance_cannot_be_opened_is_not_removed(tmp_path):
     """An error of the disk is not a cut bank: the round stays."""
     session_dir = _live_session(tmp_path)
