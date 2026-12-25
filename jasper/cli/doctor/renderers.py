@@ -318,7 +318,7 @@ def _airplay_advert_resolved(avahi_browse_stdout: str, own_host: str) -> bool:
             return True
     return False
 
-@doctor_check(probe=True)
+@doctor_check(probe=True, needs=("check_shairport_sync_ap2",))
 def check_airplay_advert_resolves() -> CheckResult:
     """Verify avahi actually resolves this speaker's own `_airplay._tcp`
     advert, not just its PTR record.
@@ -395,7 +395,7 @@ def check_bluetooth_radio() -> CheckResult:
         return radio_failure
     return CheckResult(label, "ok", "unblocked and powered")
 
-@doctor_check(probe=True)
+@doctor_check(probe=True, needs=("check_bluetooth_radio",))
 def check_bluetooth_pairing_policy() -> CheckResult:
     """Verify the JTS no-code pairing agent is installed and idle-closed."""
     parked = parked_follower_result("Bluetooth pairing policy")
@@ -518,7 +518,10 @@ def check_spotify_cache(cfg: Config) -> CheckResult:
         + ", ".join(a.name for a in registry.accounts),
     )
 
-@doctor_check(label="Spotify Connect device", needs_cfg=True, probe=True)
+@doctor_check(
+    label="Spotify Connect device", needs_cfg=True, probe=True,
+    needs=("check_librespot_binary",),
+)
 def check_spotify_connect_device(cfg: Config) -> CheckResult:
     """Verify the on-Pi librespot endpoint is visible to at least one
     configured Spotify account, with a broadcast name matching the
