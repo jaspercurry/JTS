@@ -6,8 +6,6 @@
 
 from __future__ import annotations
 
-from tests.crossover_v2_fixtures import _inline_spec
-
 from jasper.active_speaker.crossover_envelope_v2 import build_crossover_envelope_v2
 from jasper.active_speaker.crossover_v2 import capture_dispatch, refusal_copy
 from jasper.active_speaker.round_copy import coverage_lines
@@ -125,26 +123,14 @@ def test_the_registered_mic_is_resolved_when_one_is_present(tmp_path):
 
 
 def test_open_wired_capture_mints_identity():
-    opened = v2wired.open_wired_capture(_inline_spec(), device=_device())
+    opened = v2wired.open_wired_capture(_device())
     assert opened.pi_session.session_id.startswith("wired-")
     assert opened.pi_session.device.card_id == "UMIK2"
 
 
-def test_open_wired_capture_refuses_an_invalid_spec():
-    import dataclasses
-
-    from jasper.playback_state.capture_protocol import CaptureSpecError
-
-    spec = _inline_spec()
-    bad = dataclasses.replace(spec, capture_plan=dataclasses.replace(spec.capture_plan, max_attempts=0))
-    with pytest.raises(CaptureSpecError):
-        v2wired.open_wired_capture(bad, device=_device())
-
-
 def test_two_wired_sessions_mint_distinct_identities():
-    spec = _inline_spec()
-    first = v2wired.open_wired_capture(spec, device=_device())
-    second = v2wired.open_wired_capture(spec, device=_device())
+    first = v2wired.open_wired_capture(_device())
+    second = v2wired.open_wired_capture(_device())
     assert first.pi_session.session_id != second.pi_session.session_id
 
 
@@ -180,12 +166,12 @@ def test_the_mint_opens_the_capture_on_the_resolved_mic(monkeypatch):
     minted = []
     monkeypatch.setattr(
         v2wired, "open_wired_capture",
-        lambda spec, device: minted.append((spec, device)) or "wired-rc",
+        lambda device: minted.append(device) or "wired-rc",
     )
     device = _device()
 
-    assert v2host._mint_wired_session(device, "spec") == "wired-rc"
-    assert minted == [("spec", device)]
+    assert v2host._mint_wired_session(device) == "wired-rc"
+    assert minted == [device]
 
 
 def test_the_run_builder_hands_the_provider_its_extras(monkeypatch):

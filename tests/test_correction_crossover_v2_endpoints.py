@@ -779,8 +779,7 @@ def test_production_analyze_default_resolver_is_the_household_mic_owner():
 
 
 def _seed_household_mic(tmp_path, monkeypatch):
-    """A resolvable stored household mic (mirrors
-    test_default_setup_calibration_for_spec_present_and_absent)."""
+    """A resolvable stored household mic."""
     cal_root = tmp_path / "cal"
     household_path = tmp_path / "household_mic.json"
     monkeypatch.setenv("JASPER_CORRECTION_CALIBRATION_DIR", str(cal_root))
@@ -809,21 +808,21 @@ def _seed_household_mic(tmp_path, monkeypatch):
     return record
 
 
-def test_default_setup_calibration_for_v2_reuses_the_household_mic_hint(
-    tmp_path, monkeypatch,
-):
-    """No household mic ⇒ no hint (fail-soft); a resolvable one ⇒ the SAME
-    hint correction_capture._default_setup_calibration_for_spec builds for
-    level_ramp, now available to a v2 session too."""
-    assert v2evidence.default_setup_calibration_for_v2() is None
+def test_a_take_carries_the_household_microphones_calibration_reference(tmp_path, monkeypatch):
+    """No household microphone leaves a take uncalibrated, and so does one whose
+    stored calibration is gone."""
+    reference = v2host._wired_stimulus_capture(
+        None, SimpleNamespace(bundle_dir=tmp_path), spl_monitor=None,
+    ).setup_reference
+    assert reference() is None
 
     record = _seed_household_mic(tmp_path, monkeypatch)
+    assert reference() == {
+        "calibration": {"mode": "stored", "calibration_id": record.calibration_id, "model": "minidsp_umik2"},
+    }
 
-    hint = v2evidence.default_setup_calibration_for_v2()
-    assert hint is not None
-    assert hint.mode == "serial"
-    assert hint.calibration_id == record.calibration_id
-    assert hint.resolvable is True
+    Path(record.metadata_path).unlink()
+    assert reference() is None
 
 
 def test_plan_flow_stored_calibration_lands_in_the_analyze_call_and_evidence(
@@ -2059,7 +2058,7 @@ def test_inline_session_creation_holds_nothing(monkeypatch, tmp_path, prior_capt
     kind = correction_capture.CaptureKind(
         label=prepared.label, open=prepared.open, run_and_consume=prepared.run_and_consume,
         position_gate=prepared.position_gate, session_id=prepared.session_id,
-        join_entry=prepared.join_spec.capture_plan.entries[0],
+        join_entry=prepared.entries[0],
     )
     result = correction_capture._stage_capture(kind, idle_hold=lambda _: pytest.fail("idle hold before join"))
     assert result["url"] == "/sound/speaker/crossover/"
@@ -2089,7 +2088,7 @@ def test_a_placement_prompt_counts_the_measurements_the_schedule_plays_there(mon
     """The first prompt at each position counts what the run plays there, the count the plan's
     schedule states."""
     prepared, _ = _inline_prepared(monkeypatch, tmp_path)
-    entries = prepared.join_spec.capture_plan.entries
+    entries = prepared.entries
     per_pose = prepared.position_gate.published()["run"]["measurements_per_pose"]
     firsts = [entry.screen for entry in entries if entry.screen[POSITION_BATCH_CONFIG_KEY] == "1"]
     listed = Counter(entry.screen[POSITION_BATCH_START_KEY] for entry in entries)
@@ -2121,7 +2120,7 @@ def test_inline_preparation_binds_the_real_engine_without_fitting(monkeypatch, t
     opened = prepared.open()
     assert opened.pi_session.session_id == prepared.session_id
     assert not bound["door"].is_open
-    assert prepared.join_spec.capture_plan.capture_target == len(bound["captures"])
+    assert len(prepared.entries) == len(bound["captures"])
     assert tuple(capture.spec.program_phase for capture in bound["captures"]) == ("timing", "lateral", "lateral")
 
 

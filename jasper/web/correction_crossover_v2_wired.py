@@ -66,16 +66,9 @@ def resolve_v2_wired_mic(
 
 @dataclass(frozen=True)
 class WiredCaptureSession:
-    """One wired session's identity + plan — the ``pi_session`` stand-in.
-
-    Carries exactly what the shared hosting reads off a
-    ``PiCaptureSession``: the provider-minted ``session_id`` (the seam's
-    identity rule) and the validated ``spec`` whose ``capture_plan`` the walk
-    follows.
-    """
+    """One wired session: the ``session_id`` its provider mints and its microphone."""
 
     session_id: str
-    spec: Any
     device: WiredMicDevice
 
 
@@ -86,15 +79,10 @@ class WiredOpened:
     pi_session: WiredCaptureSession
 
 
-def open_wired_capture(spec: Any, *, device: WiredMicDevice) -> WiredOpened:
-    """Mint the wired session: validate the spec, mint the identity.
-
-    The session exists the moment this returns.
-    """
-    validated = spec.validate()
+def open_wired_capture(device: WiredMicDevice) -> WiredOpened:
+    """Mint the wired session's identity. The session exists the moment this returns."""
     session = WiredCaptureSession(
         session_id=f"wired-{secrets.token_urlsafe(16)}",
-        spec=validated,
         device=device,
     )
     log_event(

@@ -66,7 +66,6 @@ from jasper.audio_measurement.wired_capture import (
     resolve_wired_mic,
     scan_zero_runs,
     select_capture_channel,
-    setup_from_hint,
 )
 from jasper.mics.xvf3800 import USB_VID_PID as XVF_USB_VID_PID
 from tests._log_events import event_fields
@@ -1035,37 +1034,6 @@ def _umik2() -> WiredMicDevice:
         model_key="minidsp_umik2",
         model_label="miniDSP UMIK-2",
     )
-
-
-@pytest.mark.parametrize(
-    "hint, expected",
-    [
-        (
-            SimpleNamespace(
-                resolvable=True, calibration_id="cal-123", model="minidsp_umik2",
-            ),
-            {
-                "calibration": {
-                    "mode": "stored",
-                    "calibration_id": "cal-123",
-                    "model": "minidsp_umik2",
-                }
-            },
-        ),
-        (SimpleNamespace(resolvable=False, calibration_id="x", model="m"), None),
-        (None, None),
-    ],
-    ids=["stored", "unresolvable", "no-record"],
-)
-def test_the_answer_carries_a_stored_calibration_reference_or_none(hint, expected):
-    """The seam's reference shape, and the two ways there is none."""
-    assert setup_from_hint(hint) == expected
-    answer = mint_wired_answer(
-        _record([(32, [(7, 3)] * 32)]),
-        device=_umik2(),
-        setup=setup_from_hint(hint),
-    )
-    assert answer.setup == expected
 
 
 def test_a_door_with_no_household_session_mints_an_uncalibrated_answer():

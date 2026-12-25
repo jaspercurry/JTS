@@ -28,7 +28,6 @@ from typing import Any
 
 
 from ..active_speaker.capture_status import CAPTURE_COMPLETE, CAPTURE_STOPPED, CAPTURE_FAILED, SESSION_ENDED_STATUSES
-from ..audio_measurement import household_mic
 from ..active_speaker.crossover_v2.refusal_copy import (
     CrossoverV2Refused, REASON_INTERNAL_ERROR, REASON_REGISTRY, REASON_USER_STOPPED,
 )
@@ -464,46 +463,3 @@ def _run_capture(
                 _set_capture_slot(None)
             else:
                 _set_capture_slot({"status": CAPTURE_FAILED, "kind": kind.label})
-
-
-def _default_setup_calibration_for_spec() -> Any | None:
-    """Build the OPTIONAL household-mic hint (a ``DefaultSetupCalibration``)
-    from the household's remembered mic.
-
-    Never binding. The measurement source reads the hint and mints the
-    capture's own ``setup.calibration`` reference from it when it is
-    ``resolvable``. Any resolution miss yields no hint
-    rather than blocking the capture.
-
-    ``resolvable`` is a SECOND, freshly-taken resolver call — not inferred
-    from ``found`` succeeding above — so the flag always reflects a
-    just-checked fact rather than "resolved a moment ago, presumed still
-    good." `resolve_household_mic_calibration` is itself documented
-    fail-soft (returns `None`, never raises), so this stays a plain call: a
-    miss here simply leaves `resolvable` at its `False` default.
-    """
-    from jasper.active_speaker.crossover_v2.sweep_spec import (
-        DefaultSetupCalibration,
-    )
-    from jasper.audio_measurement.calibration import (  # lazy: numpy
-        configured_calibration_root,
-    )
-
-    found = household_mic.resolved_household_mic()
-    if found is None:
-        return None
-    household, resolved = found
-    mode = "upload" if household.provider == "manual_upload" else "serial"
-    resolvable = (
-        household_mic.resolve_household_mic_calibration(
-            household, root=configured_calibration_root()
-        )
-        is not None
-    )
-    return DefaultSetupCalibration(
-        mode=mode,
-        model=household.model_key,
-        serial_display=household.serial_display or "",
-        calibration_id=resolved.calibration_id,
-        resolvable=resolvable,
-    )

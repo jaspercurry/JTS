@@ -30,9 +30,7 @@ from jasper.active_speaker.measurement_programs import near_field_drivers
 from jasper.active_speaker.preflight import PreflightIssue, preflight
 from jasper.active_speaker.run_request import RunRequest, resolve_plan, run_envelope
 from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state
-from jasper.active_speaker.crossover_v2.capture_plan import (
-    build_inline_session_spec,
-)
+from jasper.active_speaker.crossover_v2.capture_plan import CapturePlanEntry, build_inline_session_spec
 from jasper.active_speaker.crossover_v2.programs import probe_fader_db
 from jasper.web.correction_run_host import bind_run_door, compose_plan_program, publish_round_packet
 from jasper.active_speaker.plan_run import RunSignals, prepare_plan_captures, preview_schedule
@@ -64,7 +62,7 @@ class V2PreparedSession:
     position_gate: PositionGate | None = None
     request_complete: Callable[[], None] | None = None
     request_retake: Callable[[], None] | None = None
-    join_spec: Any = None
+    entries: tuple[CapturePlanEntry, ...] = ()
     session_id: str = ""
     #: What a run's answer states of the run staged here: its subject, parameters and preflight (ADR-0389).
     staged: Mapping[str, Any] = field(default_factory=dict)
@@ -122,10 +120,10 @@ def _refused(exc: Exception) -> CrossoverV2Refused:
     return CrossoverV2Refused(str(exc), code=getattr(exc, "reason", None) or "program_plan_shape_invalid")
 
 
-def _mint_wired_session(wired_device: Any, spec: Any) -> Any:
+def _mint_wired_session(wired_device: Any) -> Any:
     from jasper.web import correction_crossover_v2_wired as wired
 
-    return wired.open_wired_capture(spec, device=wired_device)
+    return wired.open_wired_capture(wired_device)
 
 
 def _wired_stimulus_capture(
@@ -134,11 +132,10 @@ def _wired_stimulus_capture(
     from jasper.active_speaker.crossover_v2.wired_stimulus import (
         WiredStimulusCapture,
     )  # lazy: ALSA capture boundary
-    from jasper.audio_measurement.wired_capture import setup_from_hint
 
     return WiredStimulusCapture(
         device=wired_device, bundle_dir=Path(evidence_store.bundle_dir),
-        setup_reference=lambda: setup_from_hint(v2evidence.default_setup_calibration_for_v2()),
+        setup_reference=v2evidence.household_setup_reference,
         spl_monitor=spl_monitor, read_route_health=snapshot_route_health,
     )
 
@@ -216,7 +213,7 @@ def prepare_v2_session(
     position_gate = PositionGate(mover=request.mover)
     capture_session_id = "wired-" + secrets.token_hex(8)
     schedule = preview_schedule(request, captures, context)
-    spec = build_inline_session_spec([(c.resolved(request).prompt, c.stop.candidate_id) for c in captures])
+    entries = build_inline_session_spec([(c.resolved(request).prompt, c.stop.candidate_id) for c in captures])
     if position_gate:
         position_gate.publish(schedule)
 
@@ -225,8 +222,8 @@ def prepare_v2_session(
     def _open() -> Any:
         device = _resolve_prepare_wired_mic()
         assert device is not None
-        ceiling_s = wall_clock_ceiling_s(spec.capture_plan.capture_target)
-        rc = _mint_wired_session(device, spec)
+        ceiling_s = wall_clock_ceiling_s(len(entries))
+        rc = _mint_wired_session(device)
         rc = dataclasses.replace(rc, pi_session=dataclasses.replace(rc.pi_session, session_id=capture_session_id))
         session_id = rc.pi_session.session_id
         v2volume.session_volume_plan().set_wall_clock_ceiling_s(ceiling_s)
@@ -320,7 +317,7 @@ def prepare_v2_session(
     subject, parameters = run_envelope(request)
     return V2PreparedSession(
         label=V2_CAPTURE_KIND_SESSION,
-        join_spec=spec,
+        entries=entries,
         session_id=capture_session_id,
         open=_open,
         run_and_consume=_run,
