@@ -821,11 +821,7 @@ def test_composition_retains_ncm_during_a_pending_host_reboot(
     (udc / "3f980000.usb").mkdir(parents=True)
     monkeypatch.setenv("JASPER_UDC_CLASS_DIR", str(udc))
     monkeypatch.setenv("JASPER_USB_NETWORK", "enabled")
-    monkeypatch.setattr(
-        usbsink,
-        "_audio_wanted",
-        lambda: usbsink._AudioIntent(False, "intent_disabled"),
-    )
+    monkeypatch.setattr(usbsink, "source_intent_enabled", lambda _source: True)
 
     result = usbsink.check_usbgadget_composition()
 

@@ -33,6 +33,9 @@ from jasper.output.classify import current_usb_data_role
 from jasper.platform.status_socket import FANIN_STATUS_SOCKET
 from jasper.local_sources.source_intent import source_intent_enabled
 from jasper.platform.service_units import USBGADGET_SERVICE
+from jasper.platform.source_intent_units import (
+    RECONCILE_UNIT as SOURCE_INTENT_RECONCILE_UNIT,
+)
 from jasper.output.usbgadget import (
     DEFAULT_UDC_CLASS_DIR,
     GADGET_CONFIGFS_PATH,
@@ -116,7 +119,13 @@ REASON_COMPOSITION_RETAINED_PENDING_REBOOT = "composition_retained_pending_reboo
 
 USBSINK_UNIT = "jasper-usbsink.service"
 USBGADGET_UNIT = USBGADGET_SERVICE
-GROUPING_RECONCILE_UNIT = "jasper-grouping-reconcile.service"
+# PartOf= passes a gadget restart only to an ACTIVE readiness marker. The source
+# coordinator starts or stops the marker, and publishes the permission from
+# which the gadget composes audio.
+RECOMPOSE_COMMAND = (
+    f"sudo systemctl restart {USBGADGET_UNIT}; "
+    f"sudo systemctl start {SOURCE_INTENT_RECONCILE_UNIT}"
+)
 USBSINK_GADGET_PATH = Path(GADGET_CONFIGFS_PATH)
 UAC2_EXPECTED_LOW_LATENCY_ATTRS = UAC2_LOW_LATENCY_EXPECTED_ATTRS
 USB_NAME_PATCH_SCHEMA = "3"
@@ -311,7 +320,7 @@ def check_usbgadget_composition() -> CheckResult:
             label,
             "fail",
             "USB audio remains composed during a management-only role "
-            f"transition ({usb_role.reason}); restart {USBGADGET_UNIT}.",
+            f"transition ({usb_role.reason}). Run: {RECOMPOSE_COMMAND}",
             reason=REASON_COMPOSITION_AUDIO_DURING_TRANSITION,
         )
     udc_dir = Path(os.environ.get("JASPER_UDC_CLASS_DIR", DEFAULT_UDC_CLASS_DIR))
@@ -328,7 +337,10 @@ def check_usbgadget_composition() -> CheckResult:
         )
 
     want_network = network_wanted()
-    audio = _audio_wanted()
+    audio = (
+        _audio_wanted() if usb_role.gadget_available
+        else _AudioIntent(False, usb_role.reason)
+    )
     if audio.reason == REASON_SOURCE_INTENT_INVALID:
         return CheckResult(
             label,
@@ -372,15 +384,10 @@ def check_usbgadget_composition() -> CheckResult:
     if nothing_wanted and not mismatches and _gadget_dir_present():
         mismatches.append("gadget directory present but no function is wanted")
     if mismatches:
-        remedy = (
-            f"sudo systemctl start {GROUPING_RECONCILE_UNIT}"
-            if audio.reason == "parked_follower" and (uac2_present or marker_active)
-            else f"sudo systemctl reset-failed {USBSINK_UNIT}; "
-            f"sudo systemctl restart {USBGADGET_UNIT}"
-        )
         return CheckResult(
             label, "fail",
-            f"{'; '.join(mismatches)} ({intent}; observed {observed}). Run: {remedy}",
+            f"{'; '.join(mismatches)} ({intent}; observed {observed}). "
+            f"Run: {RECOMPOSE_COMMAND}",
             reason=REASON_COMPOSITION_MISMATCH,
         )
     if nothing_wanted and _module_loaded("libcomposite"):
