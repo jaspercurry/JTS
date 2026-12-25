@@ -68,10 +68,6 @@ def converge_active_endpoint(*, reason: str = "converge") -> str:
     if not roleful:
         return _emit("noop_not_roleful", reason=reason)
 
-    # The ENDPOINT question only, not ``ring_endpoint_anchor_converged``: anchor
-    # identity and all-muted are false forever on a box riding an applied
-    # baseline, so asking those here would re-emit at every boot, deploy and
-    # hotplug.
     graph = rr.read_loaded_camilla_graph()
     if graph.note:
         return _emit(
@@ -99,7 +95,7 @@ def converge_active_endpoint(*, reason: str = "converge") -> str:
 
     # Asked ONLY when a record exists: ``applied_profile_displacement`` answers
     # ``applied_profile_path_unknown`` for a missing one, which would refuse
-    # every anchor-riding box. "" means the record is what CamillaDSP is
+    # every parked box. "" means the record is what CamillaDSP is
     # playing; anything else means an unattended re-emit would publish a graph
     # the speaker is not playing.
     from jasper.active_speaker.baseline_profile import (  # lazy: import cost, pulls scipy via bass_extension (ADR-0226)

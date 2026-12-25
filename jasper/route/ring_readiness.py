@@ -13,7 +13,6 @@ stay lazy because ``jasper.route.plan`` reaches this module at import time
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import cache
@@ -24,7 +23,6 @@ from jasper.fanin import coupling as fanin_coupling
 from jasper.route import ring_wire
 from jasper.route import ring_assets
 from jasper.fanin import ring_conf
-from jasper.active_speaker.camilla_names import STARTUP_MUTE_GAIN_DB, output_commission_mute_name
 from jasper.camilla.config_contract import (
     devices_playback_is_pipe,
     parse_camilla_devices_config,
@@ -574,141 +572,6 @@ def ring_assets_ready() -> tuple[bool, str]:
     return False, "ring platform assets incomplete: " + "; ".join(presence.missing())
 
 
-def _anchor_is_all_muted(graph: LoadedCamillaGraph) -> tuple[bool, str]:
-    """Prove EVERY output of ``graph`` ends in a wired hard mute. (ok, why-not).
-
-    MEASURED, not inferred from a FILENAME: a graph at the published anchor path
-    with one output unmuted, or one at full scale, would pass a filename check
-    while failing the claim "an all-muted anchor hosts no EQ". This acceptance is
-    the last thing between a graph at the ring endpoint and the drivers.
-
-    THE WHOLE PROOF. Asks
-    :func:`~jasper.active_speaker.graph_safety.output_terminally_muted` for every
-    output the graph declares: (1) the repo's one mute idiom, an
-    ``as_out{i}_commission_mute`` ``Gain`` at :data:`STARTUP_MUTE_GAIN_DB` with
-    ``mute: true`` AND wired to channel ``i``; (2) the mute is TERMINAL — last
-    name in its own ``Filter`` step, no later step touching the channel; (3) no
-    ``bypassed`` step anywhere.
-
-    Fact 2 is why this calls the primitive rather than composing fact 1 itself:
-    fact 1 alone is satisfied by a graph appending a ``+240 dB`` ``Gain`` after
-    the mute, appending that gain INTO the mute step's own ``names`` list, or
-    appending a ``Dither`` step, which generates signal into a muted channel.
-
-    The width comes from the graph's own ``playback_channels``, which the caller
-    has already held to the topology-derived active-ring width.
-
-    THE BYPASSED PRE-SCAN IS FOR THE MESSAGE, NOT THE VERDICT: the primitive
-    already refuses a bypassed graph but returns a bare ``bool``.
-
-    Fails closed on every shape it cannot read: unparseable YAML, a non-mapping
-    document, a missing or non-positive channel count.
-    """
-    from jasper.active_speaker.graph_safety import (  # lazy: import cost
-        output_terminally_muted,
-        view_from_yaml_dict,
-    )
-    import yaml  # lazy: import cost, keeps PyYAML out of this module's importers (ADR-0226)
-
-    try:
-        payload = yaml.safe_load(graph.text)
-    except yaml.YAMLError as exc:
-        return False, f"its YAML does not parse ({type(exc).__name__})"
-    if not isinstance(payload, dict):
-        return False, "its YAML is not a mapping"
-
-    pipeline = payload.get("pipeline")
-    if not isinstance(pipeline, list):
-        return False, "it declares no readable pipeline"
-    if any(
-        isinstance(step, dict) and step.get("bypassed") is True for step in pipeline
-    ):
-        return False, (
-            "its pipeline carries a bypassed step — CamillaDSP skips one "
-            "entirely, so a mute behind it is not a mute"
-        )
-
-    width = graph.devices.get("playback_channels")
-    if not isinstance(width, int) or isinstance(width, bool) or width < 1:
-        return False, f"it declares no usable playback channel count ({width!r})"
-
-    view = view_from_yaml_dict(payload)
-    unmuted = [
-        index
-        for index in range(width)
-        if not output_terminally_muted(
-            payload,
-            view,
-            index,
-            mute_name=output_commission_mute_name(index),
-            mute_gain_db=STARTUP_MUTE_GAIN_DB,
-        )
-    ]
-    if unmuted:
-        return False, (
-            "these outputs are not held at the startup mute floor "
-            f"({STARTUP_MUTE_GAIN_DB:g} dB, muted, wired and TERMINAL — nothing "
-            "after the mute touches the channel): "
-            + ", ".join(str(index) for index in unmuted)
-        )
-    return True, ""
-
-
-def _staged_anchor_identity(graph: LoadedCamillaGraph) -> tuple[bool, str]:
-    """Is this loaded graph THE artifact the box published as its staged anchor?
-
-    Identity only — nothing about where the graph plays or what it declares.
-    Split out because two callers need this exact fact at two different moments:
-    :func:`ring_endpoint_anchor_converged` asks it of a box ALREADY at the ring
-    endpoint, and :func:`ring_roleful_unattended_ready` asks it of a box that is
-    NOT yet armed. Endpoint and wire are what an arm CHANGES, so they cannot be
-    part of the identity question without making it unanswerable before the arm.
-
-    Fail-CLOSED on every unreadable or self-contradicting record shape.
-    """
-    from jasper.active_speaker.staging import load_staged_startup_config  # lazy: import cost
-
-    staged = load_staged_startup_config()
-    status = staged.get("status")
-    config_record = staged.get("config")
-    # isinstance avoids (config_record or {}).get(...) raising AttributeError on truthy non-mappings.
-    anchor_path = (
-        config_record.get("path") if isinstance(config_record, Mapping) else None
-    )
-    if not anchor_path:
-        # The record's SHAPE, not merely its absence: "publishes no anchor"
-        # while the record says ``status='staged'`` sends a debugging operator to
-        # re-stage when the real defect is a corrupt record.
-        malformed = config_record is not None and not isinstance(
-            config_record, Mapping
-        )
-        return False, (
-            "this box publishes no usable staged startup anchor "
-            + (
-                "(record present but malformed: config is "
-                f"{type(config_record).__name__}, not a mapping)"
-                if malformed
-                else f"(staged status={status!r})"
-            )
-            + ", so the loaded graph cannot be proved to BE one"
-        )
-    if status != "staged":
-        # A ``blocked`` / ``unreadable`` record still carries a path, and
-        # accepting it would treat a run the stager REFUSED as a published
-        # anchor.
-        return False, (
-            f"the staged startup anchor record reports status={status!r}, not "
-            "'staged' — a record the stager did not accept is not a published "
-            "anchor"
-        )
-    if os.path.realpath(graph.path) != os.path.realpath(str(anchor_path)):
-        return False, (
-            f"the loaded graph is {graph.path}, which is not this box's "
-            f"published startup anchor ({anchor_path})"
-        )
-    return True, ""
-
-
 def graph_at_active_ring_endpoint(
     graph: LoadedCamillaGraph,
 ) -> tuple[bool, str]:
@@ -721,14 +584,6 @@ def graph_at_active_ring_endpoint(
     width). A GROUPED LEADER splits that route over two graphs — Ring A into the
     grouping pipe, then the grouping ring into the ACTIVE ring — so both stages
     are read and both are proved.
-
-    TWO CALLERS. :func:`ring_endpoint_anchor_converged` asks this between its
-    anchor-identity and all-muted axes; :mod:`jasper.control.fanin_converge` asks it
-    alone, because its question is narrower — "has the transport move already
-    happened to whatever graph is loaded". A COMMISSIONED box rides an applied
-    baseline, so anchor identity is false there forever and all-muted is false by
-    design, and asking the anchor predicate whole would re-emit its graph at
-    every boot, deploy and hotplug.
 
     Fail-CLOSED on anything indeterminate: a wire this box cannot resolve, a lane
     that declares no format or no channel count.
@@ -801,73 +656,8 @@ def graph_at_active_ring_endpoint(
     )
 
 
-def ring_endpoint_anchor_converged(
-    *, loaded_config_path: str | None = None
-) -> tuple[bool, str]:
-    """Is the loaded graph ALREADY this box's staged anchor at the ring endpoint?
-
-    THE STATE THIS ANSWERS FOR. A mid-commission roleful box boots from the
-    all-muted staged startup anchor, not from an applied baseline.
-    ``reconcile_current_dsp`` resolves that graph to a carrier with
-    ``is_baseline=False``, which correctly refuses to host EQ and reports
-    ``skipped``; the arm's camilla step reads every ``skipped`` as "the ring
-    config was NOT loaded", so an anchor-riding box would otherwise never pass
-    the arm. This proves directly that nothing is left to re-emit.
-
-    Each axis is proved from the artifact on disk, through the owner that already
-    answers for it:
-
-    1. **Identity** — the loaded graph's path is the path the box PUBLISHED as
-       its staged anchor, on a record whose own ``status`` is ``staged``. The
-       loaded path comes from the DAEMON (``loaded_config_path``) and falls back
-       to the statefile only when the caller has no daemon answer. A
-       commissioning load lives at its own fixed path and therefore fails here:
-       a per-driver commissioning graph is a transient with a driver armed at
-       level, and must never be read as a converged arm.
-    2+3. **Endpoint and wire** — :func:`graph_at_active_ring_endpoint`. The
-       CHANNELS axis rides along because this predicate is also consulted on the
-       CONFIRM path, where ``ring_edge_width_ready`` does not run; without it an
-       armed anchor box whose width later sheared would be reported converged
-       forever.
-    4. **All-muted** — every output the graph declares ends in a wired hard mute
-       at :data:`STARTUP_MUTE_GAIN_DB` (:func:`_anchor_is_all_muted`).
-
-    FAIL-CLOSED on anything indeterminate: an unreadable config, no published
-    anchor, a record that is not ``staged``, a lane that declares no format or no
-    channel count, an unparseable or unmuted graph.
-
-    NOT a gate in :func:`jasper.control.fanin_converge._ring_gates` and not a preflight —
-    it is the camilla step's own acceptance criterion, consulted only after
-    ``reconcile_current_dsp`` has already declined.
-    """
-    graph = read_loaded_camilla_graph(loaded_config_path)
-    if graph.note:
-        return False, f"cannot read the loaded CamillaDSP graph ({graph.note})"
-
-    is_anchor, identity_problem = _staged_anchor_identity(graph)
-    if not is_anchor:
-        return False, identity_problem
-
-    at_endpoint, endpoint_detail = graph_at_active_ring_endpoint(graph)
-    if not at_endpoint:
-        return False, endpoint_detail
-
-    muted, mute_problem = _anchor_is_all_muted(graph)
-    if not muted:
-        return False, (
-            "the graph at the published anchor path is at the ring endpoint but "
-            f"is not the all-muted anchor: {mute_problem}"
-        )
-    return True, (
-        f"the loaded graph IS this box's staged startup anchor ({graph.path}), "
-        f"{endpoint_detail}, with every output held at the "
-        f"{STARTUP_MUTE_GAIN_DB:g} dB startup mute floor; an all-muted anchor "
-        "hosts no EQ, so there is nothing left for the camilla step to re-emit"
-    )
-
-
 def ring_roleful_unattended_ready() -> tuple[bool, str]:
-    """Admit a candidate on the live declaration, or the all-muted startup anchor."""
+    """Admit an applied candidate that matches the live declaration."""
     from jasper.active_speaker.candidate_bank import CandidateBankRefusal  # lazy: candidate lookup boundary
     from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state  # lazy: import cost
     from jasper.active_speaker.candidate_parts import candidate_from_applied_profile  # lazy: import cost
@@ -887,7 +677,6 @@ def ring_roleful_unattended_ready() -> tuple[bool, str]:
     if not contract.requires_roleful_graph:
         return True, "topology is not roleful"
 
-    # Arm 1 — an applied baseline that still matches this hardware.
     stale_detail = ""
     try:
         applied = load_applied_baseline_profile_state()
@@ -908,29 +697,11 @@ def ring_roleful_unattended_ready() -> tuple[bool, str]:
         except (CandidateBankRefusal, OSError, ValueError) as exc:
             stale_detail = str(getattr(exc, "code", type(exc).__name__))
 
-    # Arm 2 — the all-muted staged anchor.
-    graph = read_loaded_camilla_graph()
-    anchor_detail = graph.note or ""
-    if not graph.note:
-        is_anchor, identity_problem = _staged_anchor_identity(graph)
-        if is_anchor:
-            muted, mute_problem = _anchor_is_all_muted(graph)
-            if muted:
-                return True, (
-                    "roleful, but the loaded graph IS this box's published "
-                    "all-muted startup anchor, which emits silence on any "
-                    "hardware"
-                )
-            anchor_detail = mute_problem
-        else:
-            anchor_detail = identity_problem
-
     return False, (
-        "roleful topology, and neither proven arm holds: the applied baseline "
-        f"({stale_detail or 'no applied active-speaker profile on this box'}) "
-        f"and the all-muted staged anchor ({anchor_detail}). Leaving the graph "
-        "where it is; re-apply the speaker profile at /sound/speaker/, then run "
-        "`jasper-fanin-coupling-reconcile shm_ring`."
+        "roleful topology, and the applied baseline is not proven "
+        f"({stale_detail or 'no applied active-speaker profile on this box'}). "
+        "Leaving the graph where it is; re-apply the speaker profile at "
+        "/sound/speaker/, then run `jasper-fanin-coupling-reconcile shm_ring`."
     )
 
 

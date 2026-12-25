@@ -1005,23 +1005,19 @@ def check_ring_conf_floor_render() -> CheckResult:
             "is no declared floor to render",
             reason=REASON_RING_FLOOR_NO_ACTIVE_DAC,
         )
-    # Says "roleful box", NOT "commissioned box": step 1 accepts either roleful
-    # boot graph — an applied baseline or the all-muted startup anchor a
-    # mid-commission box boots from.
     roleful_note = (
         " This box is ROLEFUL (active crossover), so even a rendered conf.d "
         "does not make it ring on its own. The unattended default pass now "
         "does the whole thing by itself for a box carrying a proven graph — a "
-        "hardware-fingerprint-matched applied baseline, or the all-muted "
-        "startup anchor: it re-emits the graph at the ring endpoint, "
+        "hardware-fingerprint-matched applied baseline: it re-emits the graph "
+        "at the ring endpoint, "
         "re-derives the hardware markers, and arms. So this box converges at "
         "the next boot, deploy or DAC hotplug with no command at all. A box "
-        "carrying NEITHER graph still refuses, and its explicit ladder is "
+        "with an UNPROVEN baseline still refuses, and its explicit ladder is "
         "`jasper-active-speaker baseline-reemit --endpoint ring`, then "
         "jasper-audio-hardware-reconcile, then "
-        "`jasper-fanin-coupling-reconcile shm_ring` — that first step works on "
-        "a mid-commission box, re-staging the all-muted startup anchor when no "
-        "applied baseline is saved yet."
+        "`jasper-fanin-coupling-reconcile shm_ring`. A box with no applied "
+        "baseline stays parked until its driver values are saved to the speaker."
         if requires_roleful_graph()
         else ""
     )

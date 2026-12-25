@@ -123,23 +123,6 @@ def test_it_is_a_no_op_once_the_graph_is_at_the_ring(box):
     assert not box.touched_anything()
 
 
-def test_a_commissioned_box_can_report_converged(box, monkeypatch):
-    """THE ENDPOINT PREDICATE, NOT THE ANCHOR ONE."""
-    from jasper.route import coupling as cr
-
-    box.applied = {"config": {"path": "/x.yml"}}
-    box.converged = True
-    asked: list[str] = []
-    monkeypatch.setattr(
-        cr,
-        "ring_endpoint_anchor_converged",
-        lambda **k: asked.append("asked") or (False, "not the anchor"),
-    )
-
-    assert box.run() == "already_converged"
-    assert asked == []
-
-
 def test_a_refused_gate_stops_the_move(box):
     """PROVE, THEN MOVE — a refusal leaves zero evidence behind."""
     box.gates = (("ring_assets", lambda: (False, "the ioplug is not installed")),)
