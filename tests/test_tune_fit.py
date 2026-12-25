@@ -154,10 +154,11 @@ def test_the_default_fit_writes_a_document_check_accepts_with_no_advisory(capsys
     curves, (low, high) = detail["curves"], preview["summary"]["band_hz"]
     inside = [value for hz, value in zip(curves["freqs_hz"], curves["sides"]["mono"]["after_db"]) if low <= hz <= high]
     assert preview["extremes"]["mono"]["largest_residual"]["db"] == round(max(inside, key=abs), 2)
-    words = shlex.split(answer["next"][0]["call"])
-    assert words[:2] == ["sudo", f"{BIN}/{TUNE}"]
-    parsed = tune.build_parser(resolve_rounds=False).parse_args(words[2:])
-    assert (parsed.verb, parsed.document, parsed.root) == ("check", str(out), str(root))
+    calls = [shlex.split(one["call"]) for one in answer["next"][:2]]
+    assert [words[:2] for words in calls] == [["sudo", f"{BIN}/{TUNE}"]] * 2
+    parsed = [tune.build_parser(resolve_rounds=False).parse_args(words[2:]) for words in calls]
+    assert [(one.verb, one.document, one.root) for one in parsed] == [
+        (verb, str(out), str(root)) for verb in ("check", "save")]
 
 
 def test_a_brief_past_the_thresholds_is_fitted_and_carries_the_doors_advisories(capsys, tmp_path):
@@ -416,6 +417,7 @@ def test_fit_rear_writes_the_cabinets_recipe_that_check_accepts(capsys, tmp_path
     section = json.loads(out.read_text())["sections"]["rear_calibration"]
     assert section == fitted["rear_calibration"]
     read_rear_calibration(section, sample_rate=section["sample_rate_hz"])
+    assert [shlex.split(one["call"])[2:] for one in fitted["next"]] == [["check", str(out)], ["save", str(out)]]
     code, verdict = _run(capsys, "check", str(out))
     assert (code, verdict["sections"]["rear_calibration"]["status"]) == (0, "accepted")
 

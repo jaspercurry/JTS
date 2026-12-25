@@ -152,6 +152,12 @@ def _again(args: argparse.Namespace) -> list[str]:
             *(("--base", args.base) if args.base else ())]
 
 
+def _judge(out: Path, on: list[str]) -> list[dict[str, Any]]:
+    """What a written document is for: its verdict alone, or its verdict and its tune."""
+    return [_next("check", str(out), *on, why="its verdict: check the fitted document"),
+            _next("save", str(out), *on, why="judges it and banks it")]
+
+
 def _held(args: argparse.Namespace) -> Mapping[str, Any] | None:
     """The document ``--out`` names, when it exists."""
     if not args.out or not Path(args.out).exists():
@@ -229,7 +235,7 @@ def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
                  "boost_total_db": receipt["boost_db_total"], "largest_boost_db": max([0.0, *gains]),
                  "program_charge_db": program_charge_db(candidate)},
         "advisories": receipt.get("advisories", []), **({"disclosures": disclosed} if disclosed else {}), "notes": notes,
-        "next": ([_next("check", str(out), *on, why="its verdict: check the fitted document"),
+        "next": ([*_judge(out, on),
                   _next("check", str(out), "--preview", *on, why="the predicted seat curves, to judge the fit")] if out else
                  [_next("fit", "room", *on, *(("--base", args.base) if args.base else ()),
                         *(("--brief", args.brief) if args.brief else ()), "--out", "<document.json>",
@@ -331,7 +337,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
         "cost": {"composed_boost_db": round(receipt.get("composed_boost_db") or 0.0, 2), "program_charge_db": program_charge_db(candidate)},
         "advisories": [*receipt.get("advisories", []), *few_position_boosts(section, manifest, set_id)],
         **({"trims_not_pinned": {"roles": unpinnable, "code": TRIM_ROLE_WITHOUT_FILTER}} if unpinnable else {}),
-        "next": ([_next("check", str(out), *on, why="its verdict: check the fitted document")] if out else
+        "next": (_judge(out, on) if out else
                  [_next("fit", "driver", *on, *(("--take", args.take) if args.take else ()), *(("--base", args.base) if args.base else ()),
                         *(("--brief", args.brief) if args.brief else ()), "--out", "<document.json>",
                         why="write the fitted document, then check it")]),
@@ -425,8 +431,8 @@ def _fit_alignment(args: argparse.Namespace, raw_brief: Any) -> int:
     pin = _next("fit", "alignment", *_again(args), "--brief", _USE_FIT, "--out", "<document.json>",
                 why="pins a held-back fit; check then advises on it")
     if section is not None:
-        follow = [_next("check", str(out), *on, why="its verdict: check the fitted document") if out else
-                  {**pin, "why": "write the document with the fit's alignment section, then check it"}]
+        follow = _judge(out, on) if out else [
+            {**pin, "why": "write the document with the fit's alignment section, then check it"}]
     elif held is None:
         follow = [_next("status", "--round", _on(args, {})[1],
                         why="the timing carries forward without a document; where tuning goes next")]
@@ -553,7 +559,7 @@ def _fit_bass(args: argparse.Namespace, raw_brief: Any) -> int:
         candidate = judge_prescription_document(document, base=base, evidence=_document_evidence(args, document, inputs))
         advisories = [*candidate.analysis["evidence"]["prescriptions"]["bass"].get("advisories", []), *advisories]
         out, written = _write_out(args, document, "bass", held)
-        follow = ([_next("check", str(out), *on, why="its verdict: check the fitted document")] if out else
+        follow = (_judge(out, on) if out else
                   [_next("fit", "bass", *_again(args), "--brief", _compact(raw_brief), "--out", "<document.json>",
                          why="write the fitted document, then check it")])
     fields: dict[str, Any] = {"stage": "bass", "brief": brief, "source": source, "bass": section, "cost": cost,
@@ -756,7 +762,7 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
     on = [*_on(args, {}), *(("--root", args.root) if args.root else ())]
     follow = ([_next("fit", "driver", *on, *(("--base", args.base) if args.base else ()), "--brief", '{"trims":"solve"}',
                      "--out", str(out), why="the row's driver filters and solved trims, into the same document"),
-               _next("check", str(out), *on, why="its verdict: check the document")] if out else
+               *_judge(out, on)] if out else
               [_next("fit", "topology", *_again(args), "--brief", json.dumps(brief, separators=(",", ":")) if section else
                      '{"fc_hz":<hz>}', "--out", "<document.json>", why="writes the topology section for the corner you pick")])
     measured_c = tune_crossover(pair.freqs_hz, measured_preset)
@@ -839,7 +845,7 @@ def _fit_rear(args: argparse.Namespace, raw_brief: Any) -> int:
         "advisories": [*(one.to_dict() for one in take_advice),
                        *(one.to_dict() for one in rear_recipe_advice(basis, getattr(geometry, "cabinet_back_wall_m", None))),
                        *receipt.get("advisories", [])],
-        "next": ([_next("check", str(out), *root, why="its verdict: check the fitted document")] if out else
+        "next": (_judge(out, [*root]) if out else
                  [_next("fit", "rear", *_again(args), *(("--brief", args.brief) if args.brief else ()),
                         "--out", "<document.json>", why="write the fitted document, then check it")]),
     }

@@ -22,7 +22,7 @@ step 4 or 5. Without the sizes the rear woofer stays muted.
 2. `fit rear --out <document.json>` computes the document with no round or
    microphone, and prints each number and its source. A `--brief` field
    (`path_m`, `r`, `handover_hz`, `top_hz`, `level_db`) replaces that number.
-3. `check <document.json>`, `save <document.json>`, then `apply <tune>` (the
+3. `save <document.json>` (it judges as `check` does), then `apply <tune>` (the
    person's yes).
 4. Optional, once per cabinet design, never per room: the open-space take.
    Put the cabinet 1 m or more from every wall and declare those gaps. With two
