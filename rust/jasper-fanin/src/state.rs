@@ -889,7 +889,7 @@ impl StateServer {
                 buf.push_str(r#""assistant_loudness":"#);
                 jasper_tts_protocol::loudness::render_assistant_loudness(
                     buf,
-                    &metrics.loudness_snapshot(),
+                    &metrics.loudness.read(),
                 );
             }
             None => {

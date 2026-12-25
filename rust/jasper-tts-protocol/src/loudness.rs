@@ -10,6 +10,8 @@
 //! loop beyond the bounded deques.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use jasper_daemon::json::{
     push_key as push_json_key, push_kv_bool as push_json_bool, push_kv_f64 as push_json_f64,
@@ -502,11 +504,8 @@ impl AssistantLoudness {
         self.last_decision.as_ref()
     }
 
-    /// Build the STATUS `assistant_loudness` snapshot directly from engine
-    /// state (outputd's path; fan-in derives an equivalent snapshot from its
-    /// seqlock'd atomics). `volume_context_rejected` is the daemon-owned reject
-    /// counter (the engine does not count rejections). Decision-derived fields
-    /// are `None` until the first decision, matching fan-in's gating.
+    /// `volume_context_rejected` is the daemon's count: the engine keeps none.
+    /// Decision-derived fields are `None` until the first decision.
     pub fn loudness_snapshot(&self, volume_context_rejected: u64) -> TtsLoudnessSnapshot {
         let decision = self.last_decision.as_ref();
         TtsLoudnessSnapshot {
@@ -672,12 +671,8 @@ pub fn apply_gain(sample: i32, gain_linear: f32) -> i32 {
     scaled.round().clamp(i32::MIN as f64, i32::MAX as f64) as i32
 }
 
-/// The one snapshot of assistant-loudness state both daemons surface under
-/// `tts.assistant_loudness` in STATUS. fan-in derives it from its seqlock'd
-/// atomics; outputd derives it directly from the engine. The struct and its
-/// renderer ([`render_assistant_loudness`]) live here so the two daemons'
-/// `/state` shapes cannot drift — the same "one wire vocabulary, per-daemon
-/// values" rule the FLUSH_SYNC ack follows.
+/// The assistant-loudness state both daemons surface under
+/// `tts.assistant_loudness` in STATUS, through [`render_assistant_loudness`].
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TtsLoudnessSnapshot {
     pub content_short_lufs: Option<f64>,
@@ -699,6 +694,37 @@ pub struct TtsLoudnessSnapshot {
     pub volume_context_rejected: u64,
     pub held_content: Option<HeldLoudnessReference>,
     pub held_assistant: Option<HeldLoudnessReference>,
+}
+
+/// The assistant-loudness snapshot STATUS reads. The audio thread publishes once
+/// per period and only `try_lock`s; the state thread holds the lock for one copy.
+#[derive(Debug, Default)]
+pub struct LoudnessCell {
+    snapshot: Mutex<TtsLoudnessSnapshot>,
+    publish_skips: AtomicU64,
+}
+
+impl LoudnessCell {
+    /// A skipped publish leaves STATUS one period stale.
+    pub fn publish(&self, snapshot: TtsLoudnessSnapshot) {
+        match self.snapshot.try_lock() {
+            Ok(mut slot) => *slot = snapshot,
+            Err(_) => {
+                self.publish_skips.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    pub fn read(&self) -> TtsLoudnessSnapshot {
+        self.snapshot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn publish_skips(&self) -> u64 {
+        self.publish_skips.load(Ordering::Relaxed)
+    }
 }
 
 /// Canonical top-level JSON keys of the `tts.assistant_loudness` STATUS object.

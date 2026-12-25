@@ -14,7 +14,7 @@
 use std::collections::VecDeque;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -29,7 +29,7 @@ use jasper_tts_protocol::flush::{self, FlushEvent, FlushSummary, QueuedFlush};
 use jasper_tts_protocol::loudness::{
     apply_gain, gain_db_to_linear, linear_to_db, sanitize_tts_gain_db, AssistantGainDecision,
     AssistantLoudness, AssistantLoudnessConfig, AssistantProfile, GainRamp, HeldLoudnessReference,
-    ReferenceKind, SegmentKind, DEFAULT_TTS_GAIN_DB, MIN_TTS_GAIN_DB,
+    LoudnessCell, SegmentKind, DEFAULT_TTS_GAIN_DB, MIN_TTS_GAIN_DB,
 };
 use jasper_tts_protocol::{
     command_name, serve_client, QueuedTtsCommand, TtsCommand, TtsCommandSink, TtsServerCounters,
@@ -49,11 +49,9 @@ const STARVED_LOG_MIN_MS: u64 = 10;
 /// Hardware observations put short gaps at 16–138 ms and longer gaps from
 /// 502 ms. Keep both durations observable when assessing this threshold.
 const STARVED_DROPOUT_MAX_MS: u64 = 250;
-const PACKED_DB_NONE: i64 = i64::MIN;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct TtsMetrics {
-    loudness_state_seq: Arc<AtomicU64>,
     pending_frames: Arc<AtomicU64>,
     max_pending_frames: Arc<AtomicU64>,
     budget_frames: Arc<AtomicU64>,
@@ -70,91 +68,8 @@ pub struct TtsMetrics {
     boundary_gap_runs: Arc<AtomicU64>,
     boundary_gap_frames: Arc<AtomicU64>,
     log_dropped: Arc<AtomicU64>,
-    content_short_lufs_x10: Arc<AtomicI64>,
-    content_anchor_lufs_x10: Arc<AtomicI64>,
-    assistant_decision_seen: Arc<AtomicBool>,
-    assistant_calibrated: Arc<AtomicBool>,
-    assistant_profile_confidence_x100: Arc<AtomicU64>,
-    assistant_baseline_lufs_x10: Arc<AtomicI64>,
-    assistant_target_lufs_x10: Arc<AtomicI64>,
-    assistant_source_lufs_x10: Arc<AtomicI64>,
-    assistant_source_peak_dbfs_x10: Arc<AtomicI64>,
-    assistant_requested_gain_db_x10: Arc<AtomicI64>,
-    assistant_peak_cap_gain_db_x10: Arc<AtomicI64>,
-    assistant_final_gain_db_x10: Arc<AtomicI64>,
-    assistant_target_speaker_lufs_x10: Arc<AtomicI64>,
-    assistant_envelope_offset_lu_x10: Arc<AtomicI64>,
-    assistant_reference_kind: Arc<AtomicU64>,
-    volume_context_seen: Arc<AtomicBool>,
-    volume_context_canonical_db_x10: Arc<AtomicI64>,
-    volume_context_downstream_db_x10: Arc<AtomicI64>,
-    volume_context_tts_envelope_lufs_x10: Arc<AtomicI64>,
-    volume_context_muted: Arc<AtomicBool>,
-    volume_context_stamp_boot_ns: Arc<AtomicU64>,
-    volume_context_rejected: Arc<AtomicU64>,
-    held_content_speaker_lufs_x10: Arc<AtomicI64>,
-    held_content_canonical_db_x10: Arc<AtomicI64>,
-    held_assistant_speaker_lufs_x10: Arc<AtomicI64>,
-    held_assistant_canonical_db_x10: Arc<AtomicI64>,
-    held_assistant_calibration_offset_lu_x10: Arc<AtomicI64>,
+    pub(crate) loudness: Arc<LoudnessCell>,
 }
-
-impl Default for TtsMetrics {
-    fn default() -> Self {
-        Self {
-            loudness_state_seq: Arc::new(AtomicU64::new(0)),
-            pending_frames: Arc::new(AtomicU64::new(0)),
-            max_pending_frames: Arc::new(AtomicU64::new(0)),
-            budget_frames: Arc::new(AtomicU64::new(0)),
-            counters: TtsServerCounters::default(),
-            stale_commands_dropped: Arc::new(AtomicU64::new(0)),
-            program_duck_active: Arc::new(AtomicBool::new(false)),
-            flush_requests: Arc::new(AtomicU64::new(0)),
-            flushed_frames: Arc::new(AtomicU64::new(0)),
-            starved_runs: Arc::new(AtomicU64::new(0)),
-            starved_frames: Arc::new(AtomicU64::new(0)),
-            starved_max_run_frames: Arc::new(AtomicU64::new(0)),
-            starved_long_runs: Arc::new(AtomicU64::new(0)),
-            starved_long_frames: Arc::new(AtomicU64::new(0)),
-            boundary_gap_runs: Arc::new(AtomicU64::new(0)),
-            boundary_gap_frames: Arc::new(AtomicU64::new(0)),
-            log_dropped: Arc::new(AtomicU64::new(0)),
-            content_short_lufs_x10: Arc::new(AtomicI64::new(PACKED_DB_NONE)),
-            content_anchor_lufs_x10: Arc::new(AtomicI64::new(PACKED_DB_NONE)),
-            assistant_decision_seen: Arc::new(AtomicBool::new(false)),
-            assistant_calibrated: Arc::new(AtomicBool::new(false)),
-            assistant_profile_confidence_x100: Arc::new(AtomicU64::new(0)),
-            assistant_baseline_lufs_x10: Arc::new(AtomicI64::new(PACKED_DB_NONE)),
-            assistant_target_lufs_x10: Arc::new(AtomicI64::new(PACKED_DB_NONE)),
-            assistant_source_lufs_x10: Arc::new(AtomicI64::new(PACKED_DB_NONE)),
-            assistant_source_peak_dbfs_x10: Arc::new(AtomicI64::new(PACKED_DB_NONE)),
-            assistant_requested_gain_db_x10: Arc::new(AtomicI64::new(PACKED_DB_NONE)),
-            assistant_peak_cap_gain_db_x10: Arc::new(AtomicI64::new(PACKED_DB_NONE)),
-            assistant_final_gain_db_x10: Arc::new(AtomicI64::new(PACKED_DB_NONE)),
-            assistant_target_speaker_lufs_x10: Arc::new(AtomicI64::new(PACKED_DB_NONE)),
-            assistant_envelope_offset_lu_x10: Arc::new(AtomicI64::new(PACKED_DB_NONE)),
-            assistant_reference_kind: Arc::new(AtomicU64::new(0)),
-            volume_context_seen: Arc::new(AtomicBool::new(false)),
-            volume_context_canonical_db_x10: Arc::new(AtomicI64::new(PACKED_DB_NONE)),
-            volume_context_downstream_db_x10: Arc::new(AtomicI64::new(PACKED_DB_NONE)),
-            volume_context_tts_envelope_lufs_x10: Arc::new(AtomicI64::new(PACKED_DB_NONE)),
-            volume_context_muted: Arc::new(AtomicBool::new(false)),
-            volume_context_stamp_boot_ns: Arc::new(AtomicU64::new(0)),
-            volume_context_rejected: Arc::new(AtomicU64::new(0)),
-            held_content_speaker_lufs_x10: Arc::new(AtomicI64::new(PACKED_DB_NONE)),
-            held_content_canonical_db_x10: Arc::new(AtomicI64::new(PACKED_DB_NONE)),
-            held_assistant_speaker_lufs_x10: Arc::new(AtomicI64::new(PACKED_DB_NONE)),
-            held_assistant_canonical_db_x10: Arc::new(AtomicI64::new(PACKED_DB_NONE)),
-            held_assistant_calibration_offset_lu_x10: Arc::new(AtomicI64::new(PACKED_DB_NONE)),
-        }
-    }
-}
-
-// The STATUS `assistant_loudness` snapshot is the shared wire shape, defined
-// once in jasper-tts-protocol so fan-in and outputd cannot drift. fan-in
-// derives it from its seqlock'd atomics below; outputd derives it from the
-// engine. Both render it through `jasper_tts_protocol::render_assistant_loudness`.
-pub use jasper_tts_protocol::loudness::TtsLoudnessSnapshot;
 
 impl TtsMetrics {
     pub fn new(budget_frames: u64) -> Self {
@@ -257,125 +172,6 @@ impl TtsMetrics {
         self.log_dropped.load(Ordering::Relaxed)
     }
 
-    pub fn loudness_snapshot(&self) -> TtsLoudnessSnapshot {
-        loop {
-            let before = self.loudness_state_seq.load(Ordering::Acquire);
-            if before % 2 != 0 {
-                std::hint::spin_loop();
-                continue;
-            }
-            let snapshot = self.loudness_snapshot_unchecked();
-            let after = self.loudness_state_seq.load(Ordering::Acquire);
-            if before == after {
-                return snapshot;
-            }
-        }
-    }
-
-    fn loudness_snapshot_unchecked(&self) -> TtsLoudnessSnapshot {
-        let decision_seen = self.assistant_decision_seen.load(Ordering::Relaxed);
-        TtsLoudnessSnapshot {
-            content_short_lufs: unpack_optional_db(
-                self.content_short_lufs_x10.load(Ordering::Relaxed),
-            ),
-            content_anchor_lufs: unpack_optional_db(
-                self.content_anchor_lufs_x10.load(Ordering::Relaxed),
-            ),
-            decision_seen,
-            calibrated: self.assistant_calibrated.load(Ordering::Relaxed),
-            profile_confidence: (self
-                .assistant_profile_confidence_x100
-                .load(Ordering::Relaxed) as f64)
-                / 100.0,
-            baseline_lufs: if decision_seen {
-                unpack_optional_db(self.assistant_baseline_lufs_x10.load(Ordering::Relaxed))
-            } else {
-                None
-            },
-            target_lufs: if decision_seen {
-                unpack_optional_db(self.assistant_target_lufs_x10.load(Ordering::Relaxed))
-            } else {
-                None
-            },
-            source_lufs: if decision_seen {
-                unpack_optional_db(self.assistant_source_lufs_x10.load(Ordering::Relaxed))
-            } else {
-                None
-            },
-            source_peak_dbfs: if decision_seen {
-                unpack_optional_db(self.assistant_source_peak_dbfs_x10.load(Ordering::Relaxed))
-            } else {
-                None
-            },
-            requested_gain_db: if decision_seen {
-                unpack_optional_db(self.assistant_requested_gain_db_x10.load(Ordering::Relaxed))
-            } else {
-                None
-            },
-            peak_cap_gain_db: if decision_seen {
-                unpack_optional_db(self.assistant_peak_cap_gain_db_x10.load(Ordering::Relaxed))
-            } else {
-                None
-            },
-            final_gain_db: if decision_seen {
-                unpack_optional_db(self.assistant_final_gain_db_x10.load(Ordering::Relaxed))
-            } else {
-                None
-            },
-            target_speaker_lufs: if decision_seen {
-                unpack_optional_db(
-                    self.assistant_target_speaker_lufs_x10
-                        .load(Ordering::Relaxed),
-                )
-            } else {
-                None
-            },
-            envelope_offset_lu: if decision_seen {
-                unpack_optional_db(
-                    self.assistant_envelope_offset_lu_x10
-                        .load(Ordering::Relaxed),
-                )
-            } else {
-                None
-            },
-            reference_kind: unpack_reference_kind(
-                self.assistant_reference_kind.load(Ordering::Relaxed),
-            ),
-            volume_context: self.volume_context_seen.load(Ordering::Relaxed).then(|| {
-                VolumeContext {
-                    canonical_db: unpack_optional_db(
-                        self.volume_context_canonical_db_x10.load(Ordering::Relaxed),
-                    )
-                    .unwrap_or_default() as f32,
-                    downstream_db: unpack_optional_db(
-                        self.volume_context_downstream_db_x10
-                            .load(Ordering::Relaxed),
-                    )
-                    .unwrap_or_default() as f32,
-                    tts_envelope_lufs: unpack_optional_db(
-                        self.volume_context_tts_envelope_lufs_x10
-                            .load(Ordering::Relaxed),
-                    )
-                    .unwrap_or_default() as f32,
-                    muted: self.volume_context_muted.load(Ordering::Relaxed),
-                    stamp_boot_ns: self.volume_context_stamp_boot_ns.load(Ordering::Relaxed),
-                }
-            }),
-            volume_context_rejected: self.volume_context_rejected.load(Ordering::Relaxed),
-            held_content: unpack_reference(
-                self.held_content_speaker_lufs_x10.load(Ordering::Relaxed),
-                self.held_content_canonical_db_x10.load(Ordering::Relaxed),
-                0,
-            ),
-            held_assistant: unpack_reference(
-                self.held_assistant_speaker_lufs_x10.load(Ordering::Relaxed),
-                self.held_assistant_canonical_db_x10.load(Ordering::Relaxed),
-                self.held_assistant_calibration_offset_lu_x10
-                    .load(Ordering::Relaxed),
-            ),
-        }
-    }
-
     fn mark_pending(&self, frames: u64) {
         self.pending_frames.store(frames, Ordering::Relaxed);
         fetch_max(&self.max_pending_frames, frames);
@@ -389,53 +185,6 @@ impl TtsMetrics {
         self.program_duck_active.store(active, Ordering::Relaxed);
     }
 
-    fn mark_volume_context(&self, context: VolumeContext) {
-        self.begin_loudness_state_write();
-        self.volume_context_canonical_db_x10.store(
-            pack_optional_db(Some(context.canonical_db)),
-            Ordering::Relaxed,
-        );
-        self.volume_context_downstream_db_x10.store(
-            pack_optional_db(Some(context.downstream_db)),
-            Ordering::Relaxed,
-        );
-        self.volume_context_tts_envelope_lufs_x10.store(
-            pack_optional_db(Some(context.tts_envelope_lufs)),
-            Ordering::Relaxed,
-        );
-        self.volume_context_muted
-            .store(context.muted, Ordering::Relaxed);
-        self.volume_context_stamp_boot_ns
-            .store(context.stamp_boot_ns, Ordering::Relaxed);
-        self.volume_context_seen.store(true, Ordering::Relaxed);
-        self.end_loudness_state_write();
-    }
-
-    fn mark_volume_context_rejected(&self) {
-        self.volume_context_rejected.fetch_add(1, Ordering::Relaxed);
-    }
-
-    fn mark_held_references(
-        &self,
-        content: Option<HeldLoudnessReference>,
-        assistant: Option<HeldLoudnessReference>,
-    ) {
-        self.begin_loudness_state_write();
-        store_reference(
-            content,
-            &self.held_content_speaker_lufs_x10,
-            &self.held_content_canonical_db_x10,
-            None,
-        );
-        store_reference(
-            assistant,
-            &self.held_assistant_speaker_lufs_x10,
-            &self.held_assistant_canonical_db_x10,
-            Some(&self.held_assistant_calibration_offset_lu_x10),
-        );
-        self.end_loudness_state_write();
-    }
-
     fn mark_flush(&self, requests: usize, frames: u64) {
         self.flush_requests
             .fetch_add(requests as u64, Ordering::Relaxed);
@@ -444,77 +193,6 @@ impl TtsMetrics {
 
     fn mark_log_dropped(&self) {
         self.log_dropped.fetch_add(1, Ordering::Relaxed);
-    }
-
-    fn mark_loudness(
-        &self,
-        content_short_lufs: Option<f32>,
-        content_anchor_lufs: Option<f32>,
-        decision: Option<&AssistantGainDecision>,
-    ) {
-        self.begin_loudness_state_write();
-        self.content_short_lufs_x10
-            .store(pack_optional_db(content_short_lufs), Ordering::Relaxed);
-        self.content_anchor_lufs_x10
-            .store(pack_optional_db(content_anchor_lufs), Ordering::Relaxed);
-        if let Some(decision) = decision {
-            self.assistant_decision_seen.store(true, Ordering::Relaxed);
-            self.assistant_calibrated
-                .store(decision.calibrated, Ordering::Relaxed);
-            self.assistant_profile_confidence_x100.store(
-                (decision.profile_confidence.clamp(0.0, 1.0) * 100.0).round() as u64,
-                Ordering::Relaxed,
-            );
-            self.assistant_baseline_lufs_x10.store(
-                pack_optional_db(Some(decision.baseline_lufs)),
-                Ordering::Relaxed,
-            );
-            self.assistant_target_lufs_x10.store(
-                pack_optional_db(Some(decision.target_lufs)),
-                Ordering::Relaxed,
-            );
-            self.assistant_source_lufs_x10.store(
-                pack_optional_db(Some(decision.source_lufs)),
-                Ordering::Relaxed,
-            );
-            self.assistant_source_peak_dbfs_x10.store(
-                pack_optional_db(Some(decision.source_peak_dbfs)),
-                Ordering::Relaxed,
-            );
-            self.assistant_requested_gain_db_x10.store(
-                pack_optional_db(Some(decision.requested_gain_db)),
-                Ordering::Relaxed,
-            );
-            self.assistant_peak_cap_gain_db_x10.store(
-                pack_optional_db(Some(decision.peak_cap_gain_db)),
-                Ordering::Relaxed,
-            );
-            self.assistant_final_gain_db_x10.store(
-                pack_optional_db(Some(decision.final_gain_db)),
-                Ordering::Relaxed,
-            );
-            self.assistant_target_speaker_lufs_x10.store(
-                pack_optional_db(decision.target_speaker_lufs),
-                Ordering::Relaxed,
-            );
-            self.assistant_envelope_offset_lu_x10.store(
-                pack_optional_db(decision.envelope_offset_lu),
-                Ordering::Relaxed,
-            );
-            self.assistant_reference_kind.store(
-                pack_reference_kind(decision.reference_kind),
-                Ordering::Relaxed,
-            );
-        }
-        self.end_loudness_state_write();
-    }
-
-    fn begin_loudness_state_write(&self) {
-        self.loudness_state_seq.fetch_add(1, Ordering::AcqRel);
-    }
-
-    fn end_loudness_state_write(&self) {
-        self.loudness_state_seq.fetch_add(1, Ordering::Release);
     }
 }
 
@@ -569,6 +247,7 @@ pub struct TtsMixer {
     /// See [`TtsInput::log_tx`].
     log_tx: Option<SyncSender<FaninLogEvent>>,
     loudness: AssistantLoudness,
+    volume_context_rejected: u64,
     /// Per-segment playout accounting behind the FLUSH_SYNC ack. Drained at
     /// the mix-commit point (see [`crate::playout`]).
     ledger: PlayoutLedger,
@@ -585,9 +264,6 @@ impl TtsMixer {
     pub fn new(input: TtsInput) -> Self {
         let mut loudness = AssistantLoudness::new(input.assistant_loudness);
         loudness.set_held_assistant(input.assistant_reference);
-        input
-            .metrics
-            .mark_held_references(None, loudness.held_assistant());
         Self {
             rx: input.rx,
             flush_rx: input.flush_rx,
@@ -613,6 +289,7 @@ impl TtsMixer {
             assistant_reference_tx: input.assistant_reference_tx,
             log_tx: input.log_tx,
             loudness,
+            volume_context_rejected: 0,
             ledger: PlayoutLedger::new(SAMPLE_RATE),
             starved_run_samples: 0,
             starved_run_segment: 0,
@@ -662,13 +339,6 @@ impl TtsMixer {
     pub fn observe_content_period(&mut self, samples: &[i16]) {
         if !self.content_meter_paused {
             self.loudness.observe_content_period(samples);
-            self.metrics.mark_loudness(
-                self.loudness.content_short_lufs(),
-                self.loudness.content_anchor_lufs(),
-                self.loudness.last_decision(),
-            );
-            self.metrics
-                .mark_held_references(self.loudness.held_content(), self.loudness.held_assistant());
         }
     }
 
@@ -803,6 +473,10 @@ impl TtsMixer {
             queued_samples_before,
             resumed_segment,
         );
+        self.metrics.loudness.publish(
+            self.loudness
+                .loudness_snapshot(self.volume_context_rejected),
+        );
     }
 
     /// A resumed PCM prefix ends a silence run even in a partly filled period.
@@ -846,7 +520,6 @@ impl TtsMixer {
 
     fn apply_volume_context(&mut self, context: VolumeContext) {
         if self.loudness.update_volume_context(context) {
-            self.metrics.mark_volume_context(context);
             info!(
                 "event=fanin.volume_context canonical_db={:.1} downstream_db={:.1} tts_envelope_lufs={:.1} muted={} stamp_boot_ns={}",
                 context.canonical_db,
@@ -856,7 +529,7 @@ impl TtsMixer {
                 context.stamp_boot_ns,
             );
         } else {
-            self.metrics.mark_volume_context_rejected();
+            self.volume_context_rejected += 1;
             warn!(
                 "event=fanin.volume_context_rejected reason=stale_or_invalid incoming_stamp_boot_ns={} accepted_stamp_boot_ns={}",
                 context.stamp_boot_ns,
@@ -986,11 +659,6 @@ impl TtsMixer {
                     }
                     self.loudness
                         .prepare_context(provider, model, voice, tts_envelope_lufs);
-                    self.metrics.mark_loudness(
-                        self.loudness.content_short_lufs(),
-                        self.loudness.content_anchor_lufs(),
-                        self.loudness.last_decision(),
-                    );
                 }
                 TtsCommand::VolumeContext(context) => {
                     self.apply_volume_context(context);
@@ -1001,11 +669,6 @@ impl TtsMixer {
                 TtsCommand::ContentMeterResume => {
                     self.content_meter_paused = false;
                     self.loudness.clear_context();
-                    self.metrics.mark_loudness(
-                        self.loudness.content_short_lufs(),
-                        self.loudness.content_anchor_lufs(),
-                        self.loudness.last_decision(),
-                    );
                 }
                 TtsCommand::SegmentStart {
                     kind,
@@ -1090,11 +753,6 @@ impl TtsMixer {
             kind,
             decision: Arc::clone(&decision),
         });
-        self.metrics.mark_loudness(
-            self.loudness.content_short_lufs(),
-            self.loudness.content_anchor_lufs(),
-            Some(decision.as_ref()),
-        );
         self.active_segment_gain_db = Some(gain_db);
         self.active_segment_kind = Some(kind);
         self.active_segment_decision = Some(decision);
@@ -1144,8 +802,6 @@ impl TtsMixer {
         if let Some(tx) = &self.assistant_reference_tx {
             let _ = tx.send(reference);
         }
-        self.metrics
-            .mark_held_references(self.loudness.held_content(), self.loudness.held_assistant());
     }
 
     fn drain_flushes(&mut self) {
@@ -1325,76 +981,6 @@ fn fetch_max(cell: &AtomicU64, value: u64) {
             Ok(_) => break,
             Err(next) => current = next,
         }
-    }
-}
-
-fn pack_optional_db(value: Option<f32>) -> i64 {
-    let Some(value) = value else {
-        return PACKED_DB_NONE;
-    };
-    if !value.is_finite() {
-        return PACKED_DB_NONE;
-    }
-    (value * 10.0).round() as i64
-}
-
-fn unpack_optional_db(value: i64) -> Option<f64> {
-    if value == PACKED_DB_NONE {
-        return None;
-    }
-    Some(value as f64 / 10.0)
-}
-
-fn store_reference(
-    reference: Option<HeldLoudnessReference>,
-    speaker: &AtomicI64,
-    canonical: &AtomicI64,
-    calibration: Option<&AtomicI64>,
-) {
-    speaker.store(
-        pack_optional_db(reference.map(|value| value.speaker_lufs)),
-        Ordering::Relaxed,
-    );
-    canonical.store(
-        pack_optional_db(reference.map(|value| value.canonical_db)),
-        Ordering::Relaxed,
-    );
-    if let Some(calibration) = calibration {
-        calibration.store(
-            pack_optional_db(reference.map(|value| value.calibration_offset_lu)),
-            Ordering::Relaxed,
-        );
-    }
-}
-
-fn unpack_reference(
-    speaker: i64,
-    canonical: i64,
-    calibration: i64,
-) -> Option<HeldLoudnessReference> {
-    Some(HeldLoudnessReference {
-        speaker_lufs: unpack_optional_db(speaker)? as f32,
-        canonical_db: unpack_optional_db(canonical)? as f32,
-        calibration_offset_lu: unpack_optional_db(calibration)? as f32,
-    })
-}
-
-fn pack_reference_kind(kind: ReferenceKind) -> u64 {
-    match kind {
-        ReferenceKind::LiveContent => 1,
-        ReferenceKind::HeldContent => 2,
-        ReferenceKind::HeldAssistant => 3,
-        ReferenceKind::FirstUseFallback => 4,
-    }
-}
-
-fn unpack_reference_kind(value: u64) -> Option<&'static str> {
-    match value {
-        1 => Some("live_content"),
-        2 => Some("held_content"),
-        3 => Some("held_assistant"),
-        4 => Some("first_use_fallback"),
-        _ => None,
     }
 }
 
@@ -1615,7 +1201,7 @@ mod tests {
         ) as i64;
         assert_eq!(sum, vec![expected, -expected, expected, -expected]);
         assert_eq!(metrics.pending_frames(), 0);
-        assert!(metrics.loudness_snapshot().decision_seen);
+        assert!(metrics.loudness.read().decision_seen);
         drop(flush_tx);
     }
 
@@ -1758,10 +1344,12 @@ mod tests {
             gain_db_to_linear(-13.0),
         ) as i64;
         assert_eq!(sum, vec![expected, -expected]);
-        let loudness = metrics.loudness_snapshot();
+        let loudness = metrics.loudness.read();
         assert!(loudness.decision_seen);
         assert!(loudness.calibrated);
-        assert_eq!(loudness.final_gain_db, Some(-13.0));
+        assert!(loudness
+            .final_gain_db
+            .is_some_and(|gain| (gain + 13.0).abs() < 1e-3));
     }
 
     #[test]
@@ -2161,8 +1749,9 @@ mod tests {
         })
         .unwrap();
         mixer.prepare_period();
+        mixer.mix_period(&mut [0; 2]);
 
-        let snapshot = metrics.loudness_snapshot();
+        let snapshot = metrics.loudness.read();
         assert_eq!(snapshot.volume_context, Some(accepted));
         assert_eq!(snapshot.volume_context_rejected, 1);
         assert_eq!(snapshot.held_assistant, Some(held));
