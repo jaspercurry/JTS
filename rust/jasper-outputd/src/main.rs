@@ -23,7 +23,7 @@ use jasper_outputd::alsa_backend::{
     prime_periods, AlsaBackend, FinalSinkStartupConfigError, IoCounters,
 };
 use jasper_outputd::config::{
-    BackendMode, Config, ASSISTANT_REFERENCE_PATH, DAC_CONTENT_RING_SLOTS,
+    BackendMode, Config, ASSISTANT_REFERENCE_PATH, CONTENT_FORMAT, DAC_CONTENT_RING_SLOTS,
 };
 use jasper_outputd::content_fill::{ContentFill, ContentFillEdge};
 use jasper_outputd::core::{OutputCore, PeriodReport};
@@ -120,7 +120,7 @@ fn main() -> Result<()> {
 /// The split is the error KIND, because that is what separates "an operator has
 /// to change something" from "the environment can recover on its own":
 ///
-/// * `InvalidInput` / `InvalidData` — the declaration is unusable (`S24_3LE`) or
+/// * `InvalidInput` / `InvalidData` — the declaration is unusable or
 ///   disagrees with the writer's ring on a geometry field. Marked
 ///   [`ConfigClassError`] -> exit 78 -> `RestartPreventExitStatus=78` parks the
 ///   unit, because a restart re-reads the SAME env against the SAME ring.
@@ -251,19 +251,15 @@ fn run_alsa(
         vec![0 as ProgramSample; (config.period_frames as usize) * (CHANNELS as usize)];
     // Ring B: the SHM ping-pong ring content source — the one central
     // transport from CamillaDSP to the DAC (ADR-0100).
-    // Constructed ONLY when the CENTRAL ring is the resolved content source —
-    // JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring, or an undeclared bridge on a box
-    // whose round-trip marker is not armed;
-    // None leaves the loop byte-identical. A declaration this reader refuses, or
+    // Constructed ONLY when the CENTRAL ring is the content source: the
+    // round-trip marker is not armed. A declaration this reader refuses, or
     // a geometry/version/size disagreement with the writer's existing ring, is a
     // hard error here — mapped to the config-class exit 78 so the unit parks
     // (RestartPreventExitStatus=78) instead of reboot-looping on a mismatched
     // writer. Any OTHER attach failure keeps Restart=on-failure (see
     // `ConfigClassError`).
     //
-    // The ring's wire is a per-box DECLARATION, taken from the same
-    // `JASPER_OUTPUTD_CONTENT_*` names the reconciler renders the ring's other
-    // ends from — so outputd declares one tuple and the crate's field-by-field
+    // outputd declares one geometry tuple and the crate's field-by-field
     // attach is the whole negotiation. The reader owns any staging its wire
     // needs (see `ShmRingSource`), so a box that resolved the OTHER source — an
     // armed round-trip marker — allocates nothing for it, which matters under
@@ -276,14 +272,14 @@ fn run_alsa(
                 jasper_ring::RING_SLOTS,
                 config.period_frames,
                 config.content_channels,
-                config.content_format.as_str(),
+                CONTENT_FORMAT.as_str(),
                 config.sample_rate,
             );
             let src = ShmRingSource::new(
                 path,
                 config.period_frames,
                 config.content_channels,
-                config.content_format,
+                CONTENT_FORMAT,
                 jasper_ring::RING_SLOTS,
             )
             .map_err(|e| classify_ring_attach_error("shm_ring", path, e))?;
@@ -317,15 +313,14 @@ fn run_alsa(
         None => None,
     };
     // THE ONE CONTENT SOURCE for this run. `Config::from_env` resolves exactly
-    // one upstream — an armed round-trip marker takes `ContentBridgeMode::
-    // DacContentRing` and leaves `shm_ring` None, every other box takes
-    // `ShmRing` and leaves `dac_content_ring` None — so the period loop below
+    // one upstream — an armed round-trip marker leaves `shm_ring` None, every
+    // other box leaves `dac_content_ring` None — so the period loop below
     // consults one arm, chosen here instead of per period.
     let mut content = match (dac_content, shm_ring) {
         (Some(src), _) => ContentSource::DacContent(src),
         (None, Some(src)) => ContentSource::ShmRing(src),
-        // Not expressible: an unarmed marker resolves `ShmRing`, which always
-        // carries a ring. Park-class (EX_CONFIG 78) rather than a panic, so an
+        // Not expressible: an unarmed marker always carries the central ring.
+        // Park-class (EX_CONFIG 78) rather than a panic, so an
         // impossible resolution still idles at the unit instead of
         // restart-looping into StartLimitAction=reboot.
         (None, None) => {

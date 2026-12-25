@@ -41,29 +41,9 @@ impl BackendMode {
     }
 }
 
-/// WHERE THIS BOX'S CONTENT COMES FROM — one resolved source, never a ranking.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ContentBridgeMode {
-    /// The one transport (ADR-0100): read the post-DSP program from an n-slot
-    /// SHM ping-pong ring the CamillaDSP-playback ALSA ioplug writes. This is
-    /// what an UNDECLARED `JASPER_OUTPUTD_CONTENT_BRIDGE` resolves to. See
-    /// `jasper_ring` and `shm_ring_source.rs`.
-    ShmRing,
-    /// The group RETURN lane is this box's sole content source: the bond's
-    /// shared program arrives on [`DEFAULT_DAC_CONTENT_RING_PATH`] and no
-    /// central content hop is attached at all.
-    ///
-    /// NOT a spelling of `JASPER_OUTPUTD_CONTENT_BRIDGE` — no env value parses
-    /// to it. It is what an armed `JASPER_OUTPUTD_DAC_CONTENT_LANE` resolves,
-    /// and declaring the bridge alongside that marker is refused.
-    DacContentRing,
-}
-
-/// The CENTRAL ring's file; only meaningful when
-/// `content_bridge_mode == ShmRing`. Neither of the ring's other two geometry
-/// axes is an env: the slot is `jasper_ring::RING_SLOT_FRAMES`, and the depth
-/// is `jasper_ring::RING_SLOTS`, the same compile-time constant the ioplug's
-/// conf.d block is rendered from — one less drift axis each.
+/// The CENTRAL ring's file. No other geometry axis is an env: the slot is
+/// `jasper_ring::RING_SLOT_FRAMES`, the depth is `jasper_ring::RING_SLOTS` and
+/// the wire is [`CONTENT_FORMAT`].
 pub const DEFAULT_SHM_RING_PATH: &str = "/dev/shm/jts-ring/content.ring";
 /// The ACTIVE ring's file — a roleful (crossover) box's POST-crossover
 /// per-driver hop, distinct from `DEFAULT_SHM_RING_PATH`'s full-range stereo
@@ -99,38 +79,15 @@ pub const DAC_CONTENT_RING_SLOTS: u32 = 16;
 pub const ASSISTANT_REFERENCE_PATH: &str =
     "/var/lib/jasper/outputd_assistant_volume_reference.json";
 
-impl ContentBridgeMode {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::ShmRing => "shm_ring",
-            Self::DacContentRing => "dac_content_ring",
-        }
-    }
-}
+/// The wire of the central content ring, which CamillaDSP writes and outputd
+/// reads. The same `S32_LE` as `jasper.fanin.coupling.RING_WIRE_FORMAT_WIDE`; the
+/// ring's attach refuses a writer at any other width. See ADR-0518.
+pub const CONTENT_FORMAT: SampleFormat = SampleFormat::S32Le;
 
 #[derive(Debug, Clone)]
 pub struct Config {
     pub backend: BackendMode,
     pub content_channels: u16,
-    /// The DECLARED wire format of the post-DSP CONTENT hop — the SHM ring
-    /// between CamillaDSP and outputd. [`crate::shm_ring_source::ShmRingSource`]
-    /// builds the ring geometry from it, and the ring's attach validates it
-    /// against the header the writer created, so a declaration that disagrees
-    /// with the live ring parks at startup rather than being read at the wrong
-    /// width.
-    ///
-    /// A SEPARATE HOP from [`Self::declared_dac_format`], deliberately not a
-    /// copy of it: this is the ring's wire, the DAC format is the hardware
-    /// edge, and a box can legitimately run one wide and the other narrow — a
-    /// wide content hop into a USB dongle that only offers S16 is a real
-    /// configuration.
-    ///
-    /// Unset or blank falls back to `S16_LE`, which now means a box that has
-    /// not yet reconciled or whose probe could not run:
-    /// `deploy/bin/jasper-audio-hardware-reconcile` emits this key on every
-    /// box, from `jasper.route.ring_wire.content_lane_format_for_coupling`, and
-    /// answers the fixed `S32_LE` program wire.
-    pub content_format: SampleFormat,
     pub dac_pcm: String,
     /// The registry-DECLARED format of the final hardware edge behind
     /// `dac_pcm` — the format the coherent single-DAC ALSA backend REQUESTS
@@ -148,8 +105,7 @@ pub struct Config {
     pub sample_rate: u32,
     pub period_frames: u32,
     pub dac_buffer_frames: u32,
-    pub content_bridge_mode: ContentBridgeMode,
-    /// SHM ring reader path; `Some` iff `content_bridge_mode == ShmRing`.
+    /// The central ring's path; `Some` iff [`Self::dac_content_ring`] is `None`.
     pub shm_ring: Option<String>,
     pub chip_ref_pcm: Option<String>,
     pub chip_ref_sample_rate: u32,
@@ -161,10 +117,8 @@ pub struct Config {
     /// through `JASPER_OUTPUTD_DAC_CONTENT_LANE` (ADR-0220).
     /// The path is [`DEFAULT_DAC_CONTENT_RING_PATH`], never operator input.
     ///
-    /// An armed marker SELECTS the content source: it resolves
-    /// [`ContentBridgeMode::DacContentRing`], so [`Self::shm_ring`] is `None`
-    /// and this is the only ring outputd attaches. Declaring
-    /// `JASPER_OUTPUTD_CONTENT_BRIDGE` beside it is refused for that reason.
+    /// An armed marker SELECTS the content source: [`Self::shm_ring`] is `None`
+    /// and this is the only ring outputd attaches.
     pub dac_content_ring: Option<String>,
     /// Which channel of the shared stereo program this speaker plays
     /// from the round-trip lane (channel-split vocabulary; default
@@ -203,8 +157,8 @@ pub struct Config {
     /// The reconciler's declaration that the post-DSP endpoint is the ACTIVE
     /// ring (`DEFAULT_ACTIVE_SHM_RING_PATH`) rather than the full-range stereo
     /// Ring B. Written in the SAME helper, from the SAME decision, as
-    /// `active_lane`; `from_env` bails on the incoherent pair and, under
-    /// `ShmRing`, enforces the ring-path allowlist both ways.
+    /// `active_lane`; `from_env` bails on the incoherent pair and, on the
+    /// central ring, enforces the ring-path allowlist both ways.
     pub ring_active_endpoint: bool,
 }
 
@@ -212,7 +166,6 @@ impl Config {
     pub fn from_env() -> Result<Self> {
         let backend = parse_backend()?;
         let sample_rate = SAMPLE_RATE;
-        parse_sink()?;
         // Every content source is a ring and the ring's slot IS one DAC period,
         // so outputd never holds a partial slot (ADR-0490). The fake backend
         // attaches no ring and opens no DAC: its cadence only sets its wakeups.
@@ -224,8 +177,8 @@ impl Config {
             "JASPER_OUTPUTD_DAC_BUFFER_FRAMES",
             DEFAULT_DAC_BUFFER_FRAMES,
         )?;
-        let (dac_content_ring, declared_content_bridge, content_bridge_mode) =
-            parse_content_source()?;
+        let dac_content_ring = env_switch("JASPER_OUTPUTD_DAC_CONTENT_LANE", false)?
+            .then(|| DEFAULT_DAC_CONTENT_RING_PATH.to_string());
         validate_buffer(
             "JASPER_OUTPUTD_DAC_BUFFER_FRAMES",
             dac_buffer_frames,
@@ -235,36 +188,33 @@ impl Config {
 
         let content_channels = parse_content_channels()?;
         let declared_dac_format = parse_dac_format()?;
-        let content_format = parse_content_format()?;
-        let (dac_content_trim_db, dac_content_channel) =
-            parse_dac_content(&dac_content_ring, &declared_content_bridge)?;
+        let (dac_content_trim_db, dac_content_channel) = parse_dac_content()?;
         let tts_socket_path = env_optional("JASPER_OUTPUTD_TTS_SOCKET");
         let tts_program_duck_db = jasper_tts_protocol::program_duck_db_from_env()?;
         let (active_lane, ring_active_endpoint, ring_active_ok) = parse_active_lane()?;
         validate_stereo_lanes(
             content_channels,
             active_lane,
-            content_bridge_mode,
             ring_active_ok,
             &tts_socket_path,
             &dac_content_ring,
         )?;
-        let shm_ring = parse_shm_ring(
-            content_bridge_mode,
-            ring_active_ok,
-            ring_active_endpoint,
-            active_lane,
-        )?;
+        let shm_ring = match dac_content_ring {
+            None => Some(parse_shm_ring(
+                ring_active_ok,
+                ring_active_endpoint,
+                active_lane,
+            )?),
+            Some(_) => None,
+        };
         Ok(Self {
             backend,
             content_channels,
-            content_format,
             dac_pcm: env_str("JASPER_OUTPUTD_DAC_PCM", "outputd_dac"),
             declared_dac_format,
             sample_rate,
             period_frames,
             dac_buffer_frames,
-            content_bridge_mode,
             shm_ring,
             chip_ref_pcm: env_optional("JASPER_OUTPUTD_CHIP_REF_PCM"),
             chip_ref_sample_rate: CHIP_REF_SAMPLE_RATE,
@@ -301,49 +251,6 @@ fn parse_backend() -> Result<BackendMode> {
     Ok(backend)
 }
 
-/// `single_alsa` (one coherent ALSA device at any width) is the only sink.
-fn parse_sink() -> Result<()> {
-    match env_str("JASPER_OUTPUTD_SINK", "single_alsa")
-        .trim()
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "single_alsa" => Ok(()),
-        other => {
-            anyhow::bail!("JASPER_OUTPUTD_SINK must be single_alsa; got {:?}", other)
-        }
-    }
-}
-
-fn parse_content_source() -> Result<(Option<String>, Option<String>, ContentBridgeMode)> {
-    let dac_content_ring = env_switch("JASPER_OUTPUTD_DAC_CONTENT_LANE", false)?
-        .then(|| DEFAULT_DAC_CONTENT_RING_PATH.to_string());
-    let declared_content_bridge = env_optional("JASPER_OUTPUTD_CONTENT_BRIDGE");
-    let raw_content_bridge = env_str("JASPER_OUTPUTD_CONTENT_BRIDGE", "shm_ring")
-        .trim()
-        .to_ascii_lowercase();
-    let content_bridge_mode = match raw_content_bridge.as_str() {
-        _ if dac_content_ring.is_some() => ContentBridgeMode::DacContentRing,
-        "shm_ring" | "shmring" | "ring" => ContentBridgeMode::ShmRing,
-        other => {
-            anyhow::bail!(
-                "JASPER_OUTPUTD_CONTENT_BRIDGE must be one of shm_ring (the one \
-                 transport, and what an UNDECLARED key resolves to); got {:?}. \
-                 Every other spelling — the retired snd-aloop route and the \
-                 removed rate_match bridge — names a transport that no longer \
-                 exists, so drop the stale JASPER_OUTPUTD_CONTENT_BRIDGE line \
-                 from /var/lib/jasper/outputd.env.",
-                other
-            )
-        }
-    };
-    Ok((
-        dac_content_ring,
-        declared_content_bridge,
-        content_bridge_mode,
-    ))
-}
-
 fn parse_content_channels() -> Result<u16> {
     let active_channels = env_optional_u16(
         "JASPER_OUTPUTD_ACTIVE_CHANNELS",
@@ -369,26 +276,7 @@ fn parse_dac_format() -> Result<SampleFormat> {
     Ok(declared_dac_format)
 }
 
-fn parse_content_format() -> Result<SampleFormat> {
-    let content_format = match env_str("JASPER_OUTPUTD_CONTENT_FORMAT", "").trim() {
-        "" | "S16_LE" => SampleFormat::S16Le,
-        "S24_3LE" => SampleFormat::S24_3Le,
-        "S32_LE" => SampleFormat::S32Le,
-        other => {
-            anyhow::bail!(
-                "JASPER_OUTPUTD_CONTENT_FORMAT must be one of S16_LE, S24_3LE, S32_LE \
-                 (or empty for the S16_LE default); got {:?}",
-                other
-            )
-        }
-    };
-    Ok(content_format)
-}
-
-fn parse_dac_content(
-    dac_content_ring: &Option<String>,
-    declared_content_bridge: &Option<String>,
-) -> Result<(f32, ChannelPick)> {
+fn parse_dac_content() -> Result<(f32, ChannelPick)> {
     let dac_content_trim_db = env_f32("JASPER_OUTPUTD_DAC_CONTENT_TRIM_DB", 0.0)?;
     if dac_content_trim_db > 0.0 {
         anyhow::bail!(
@@ -409,19 +297,6 @@ fn parse_dac_content(
     let dac_content_channel =
         ChannelPick::parse(&env_str("JASPER_OUTPUTD_DAC_CONTENT_CHANNEL", "stereo"))
             .map_err(anyhow::Error::msg)?;
-    if dac_content_ring.is_some() {
-        if let Some(declared) = declared_content_bridge.as_deref() {
-            anyhow::bail!(
-                "JASPER_OUTPUTD_DAC_CONTENT_LANE is armed, so \
-                 JASPER_OUTPUTD_CONTENT_BRIDGE={:?} cannot also be declared: the \
-                 marker IS this box's content-source decision (the bond's return \
-                 lane at {}), and no central content hop is attached beside it. \
-                 Remove the JASPER_OUTPUTD_CONTENT_BRIDGE line",
-                declared,
-                DEFAULT_DAC_CONTENT_RING_PATH
-            );
-        }
-    }
     Ok((dac_content_trim_db, dac_content_channel))
 }
 
@@ -445,34 +320,26 @@ fn parse_active_lane() -> Result<(bool, bool, bool)> {
 fn validate_stereo_lanes(
     content_channels: u16,
     active_lane: bool,
-    content_bridge_mode: ContentBridgeMode,
     ring_active_ok: bool,
     tts_socket_path: &Option<String>,
     dac_content_ring: &Option<String>,
 ) -> Result<()> {
     let is_full_range_stereo_lr_sink = content_channels == 2 && !active_lane;
 
-    if content_bridge_mode == ContentBridgeMode::ShmRing
-        && !is_full_range_stereo_lr_sink
-        && !ring_active_ok
-    {
+    if dac_content_ring.is_none() && !is_full_range_stereo_lr_sink && !ring_active_ok {
         anyhow::bail!(
-            "JASPER_OUTPUTD_CONTENT_BRIDGE={} requires a full-range stereo \
-             L/R sink: JASPER_OUTPUTD_SINK=single_alsa, JASPER_OUTPUTD_ACTIVE_CHANNELS=2, \
-             and JASPER_OUTPUTD_ACTIVE_LANE unset (a content-bridge lane is a stereo-only \
-             path; on an active-crossover lane it would feed full-range audio that \
-             is then split to the tweeter) — OR an armed ACTIVE-ring endpoint \
+            "the central stereo ring requires a full-range stereo L/R sink: \
+             JASPER_OUTPUTD_ACTIVE_CHANNELS=2 and JASPER_OUTPUTD_ACTIVE_LANE unset \
+             (on an active-crossover lane it would feed full-range audio to the \
+             tweeter) — OR an armed ACTIVE-ring endpoint \
              (JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT with JASPER_OUTPUTD_ACTIVE_LANE), \
-             whose ring carries the POST-crossover \
-             per-driver program and therefore is not the stereo path this predicate \
-             guards",
-            content_bridge_mode.as_str()
+             whose ring carries the POST-crossover per-driver program"
         );
     }
     if tts_socket_path.is_some() && !is_full_range_stereo_lr_sink {
         anyhow::bail!(
             "JASPER_OUTPUTD_TTS_SOCKET requires a full-range stereo L/R sink: \
-             JASPER_OUTPUTD_SINK=single_alsa, JASPER_OUTPUTD_ACTIVE_CHANNELS=2, and \
+             JASPER_OUTPUTD_ACTIVE_CHANNELS=2 and \
              JASPER_OUTPUTD_ACTIVE_LANE unset (the outputd TTS mixer is stereo-only and \
              sits post-crossover; on an active-crossover lane — a 2-way speaker is also \
              2-channel — it would send full-range speech to the tweeter. Active-mode \
@@ -491,37 +358,25 @@ fn validate_stereo_lanes(
 }
 
 fn parse_shm_ring(
-    content_bridge_mode: ContentBridgeMode,
     ring_active_ok: bool,
     ring_active_endpoint: bool,
     active_lane: bool,
-) -> Result<Option<String>> {
-    let shm_ring = match content_bridge_mode {
-        ContentBridgeMode::ShmRing => Some(env_str(
-            "JASPER_OUTPUTD_SHM_RING_PATH",
-            DEFAULT_SHM_RING_PATH,
-        )),
-        ContentBridgeMode::DacContentRing => None,
-    };
-
-    if content_bridge_mode == ContentBridgeMode::ShmRing {
-        let is_active_path = shm_ring
-            .as_deref()
-            .is_some_and(|path| path == DEFAULT_ACTIVE_SHM_RING_PATH);
-        if is_active_path != ring_active_ok {
-            anyhow::bail!(
-                "the active ring path ({}) may be read ONLY by an armed active \
-                 endpoint, and an armed active endpoint may read ONLY that path: \
-                 JASPER_OUTPUTD_SHM_RING_PATH={:?} (active_path={}), \
-                 JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT={}, \
-                 JASPER_OUTPUTD_ACTIVE_LANE={}",
-                DEFAULT_ACTIVE_SHM_RING_PATH,
-                shm_ring.as_deref().unwrap_or(""),
-                is_active_path,
-                ring_active_endpoint,
-                active_lane,
-            );
-        }
+) -> Result<String> {
+    let shm_ring = env_str("JASPER_OUTPUTD_SHM_RING_PATH", DEFAULT_SHM_RING_PATH);
+    let is_active_path = shm_ring == DEFAULT_ACTIVE_SHM_RING_PATH;
+    if is_active_path != ring_active_ok {
+        anyhow::bail!(
+            "the active ring path ({}) may be read ONLY by an armed active \
+             endpoint, and an armed active endpoint may read ONLY that path: \
+             JASPER_OUTPUTD_SHM_RING_PATH={:?} (active_path={}), \
+             JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT={}, \
+             JASPER_OUTPUTD_ACTIVE_LANE={}",
+            DEFAULT_ACTIVE_SHM_RING_PATH,
+            shm_ring,
+            is_active_path,
+            ring_active_endpoint,
+            active_lane,
+        );
     }
     Ok(shm_ring)
 }
@@ -578,13 +433,6 @@ mod tests {
 
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-    /// One `with_env` fixture for a table-driven refusal test: what the case is
-    /// meant to prove, and the env that puts the box in that shape.
-    type EnvCase = (
-        &'static str,
-        &'static [(&'static str, Option<&'static str>)],
-    );
-
     /// Run `f` with the outputd env scrubbed to exactly `vars`, serialized
     /// against every other env test and restored afterwards.
     fn with_env<F: FnOnce()>(vars: &[(&str, Option<&str>)], f: F) {
@@ -631,7 +479,7 @@ mod tests {
             assert_eq!(cfg.sample_rate, SAMPLE_RATE);
             assert_eq!(cfg.period_frames, FAKE_PERIOD_FRAMES);
             assert_eq!(cfg.dac_buffer_frames, DEFAULT_DAC_BUFFER_FRAMES);
-            assert_eq!(cfg.content_bridge_mode, ContentBridgeMode::ShmRing);
+            assert_eq!(cfg.shm_ring.as_deref(), Some(DEFAULT_SHM_RING_PATH));
             assert_eq!(cfg.chip_ref_sample_rate, CHIP_REF_SAMPLE_RATE);
             assert_eq!(cfg.chip_ref_period_frames, CHIP_REF_PERIOD_FRAMES);
             assert_eq!(cfg.chip_ref_buffer_frames, CHIP_REF_BUFFER_FRAMES);
@@ -653,63 +501,35 @@ mod tests {
     /// This is also the ATTACH selection: `main`'s `run_alsa` attaches exactly
     /// the rings these two fields name, so `None` + `Some` is "exactly one ring
     /// is requested".
-    ///
-    /// A BLANK bridge is undeclared, not a declaration: the reconciler clears a
-    /// key by writing an empty value, so the marker must survive that spelling.
     #[test]
     fn the_dac_content_marker_selects_the_return_ring_as_the_sole_source() {
-        for bridge in [None, Some("")] {
-            with_env(
-                &[
-                    ("JASPER_OUTPUTD_DAC_CONTENT_LANE", Some("1")),
-                    ("JASPER_OUTPUTD_DAC_CONTENT_CHANNEL", Some("left")),
-                    ("JASPER_OUTPUTD_CONTENT_BRIDGE", bridge),
-                ],
-                || {
-                    let cfg = Config::from_env().unwrap();
-                    assert_eq!(
-                        cfg.dac_content_ring.as_deref(),
-                        Some(DEFAULT_DAC_CONTENT_RING_PATH)
-                    );
-                    assert_eq!(cfg.dac_content_channel, ChannelPick::Left);
-                    assert_eq!(cfg.content_bridge_mode, ContentBridgeMode::DacContentRing);
-                    assert!(cfg.shm_ring.is_none());
-                },
-            );
-        }
+        with_env(
+            &[
+                ("JASPER_OUTPUTD_DAC_CONTENT_LANE", Some("1")),
+                ("JASPER_OUTPUTD_DAC_CONTENT_CHANNEL", Some("left")),
+            ],
+            || {
+                let cfg = Config::from_env().unwrap();
+                assert_eq!(
+                    cfg.dac_content_ring.as_deref(),
+                    Some(DEFAULT_DAC_CONTENT_RING_PATH)
+                );
+                assert_eq!(cfg.dac_content_channel, ChannelPick::Left);
+                assert!(cfg.shm_ring.is_none());
+            },
+        );
     }
 
-    /// The ring arm inherits the lane's shape guards.
-    ///
-    /// Each row is a config a bonded member could plausibly be given and must
-    /// NOT start on: the pick would reach a crossover, a second content-source
-    /// vocabulary is declared beside the marker.
+    /// The channel pick would send a full-range channel to the tweeter.
     #[test]
-    fn the_ring_arm_refuses_every_shape_it_cannot_serve() {
-        let cases: [EnvCase; 2] = [
-            (
-                "active-crossover lane: the pick would reach the tweeter",
-                &[
-                    ("JASPER_OUTPUTD_DAC_CONTENT_LANE", Some("1")),
-                    ("JASPER_OUTPUTD_ACTIVE_LANE", Some("1")),
-                ],
-            ),
-            (
-                "central ring declared too: two content sources on one DAC",
-                &[
-                    ("JASPER_OUTPUTD_DAC_CONTENT_LANE", Some("1")),
-                    ("JASPER_OUTPUTD_CONTENT_BRIDGE", Some("shm_ring")),
-                ],
-            ),
-        ];
-        for (label, vars) in cases {
-            with_env(vars, || {
-                assert!(
-                    Config::from_env().is_err(),
-                    "must refuse to start — {label}"
-                );
-            });
-        }
+    fn the_return_ring_is_refused_on_an_active_crossover_lane() {
+        with_env(
+            &[
+                ("JASPER_OUTPUTD_DAC_CONTENT_LANE", Some("1")),
+                ("JASPER_OUTPUTD_ACTIVE_LANE", Some("1")),
+            ],
+            || assert!(Config::from_env().is_err()),
+        );
     }
 
     #[test]
@@ -750,44 +570,18 @@ mod tests {
         );
     }
 
+    /// The full-range program would be split to the tweeter. The width cannot
+    /// tell the two shapes apart: an active 2-way speaker is also 2-channel.
     #[test]
-    fn a_wide_content_wire_is_accepted_on_the_default_path() {
-        // S32 is what the reconciler emits for the ring wire by default, so the
-        // undeclared path — the one transport — has to take it.
-        with_env(
-            &[
-                ("JASPER_OUTPUTD_SINK", Some("single_alsa")),
-                ("JASPER_OUTPUTD_ACTIVE_CHANNELS", Some("2")),
-                ("JASPER_OUTPUTD_CONTENT_FORMAT", Some("S32_LE")),
-            ],
-            || {
-                let cfg = Config::from_env().unwrap();
-                assert_eq!(cfg.content_format, SampleFormat::S32Le);
-                assert_eq!(cfg.content_bridge_mode, ContentBridgeMode::ShmRing);
-            },
-        );
-    }
-
-    #[test]
-    fn active_lane_rejects_a_content_bridge_even_at_two_channels() {
-        // Same invariant on the sibling stereo-only feature: a content bridge
-        // must refuse to arm on an active-crossover lane, where the full-range
-        // program it carries would be split to the tweeter. Exercised through
-        // `shm_ring`, the only value that resolves to a content bridge
-        // (`rate_match` spellings park instead).
-        with_env(
-            &[
-                ("JASPER_OUTPUTD_SINK", Some("single_alsa")),
-                ("JASPER_OUTPUTD_ACTIVE_CHANNELS", Some("2")),
-                ("JASPER_OUTPUTD_ACTIVE_LANE", Some("1")),
-                ("JASPER_OUTPUTD_CONTENT_BRIDGE", Some("shm_ring")),
-            ],
-            || {
-                let err = Config::from_env().unwrap_err().to_string();
-                assert!(err.contains("CONTENT_BRIDGE=shm_ring requires"), "{err}");
-                assert!(err.contains("JASPER_OUTPUTD_ACTIVE_LANE unset"), "{err}");
-            },
-        );
+    fn an_active_lane_or_a_wide_sink_refuses_the_central_stereo_ring() {
+        for shape in [
+            ("JASPER_OUTPUTD_ACTIVE_LANE", Some("1")),
+            ("JASPER_OUTPUTD_ACTIVE_CHANNELS", Some("8")),
+        ] {
+            with_env(&[shape], || {
+                assert!(Config::from_env().is_err(), "{shape:?}");
+            });
+        }
     }
 
     #[test]
@@ -797,7 +591,6 @@ mod tests {
         // case, never the 2-channel mixer the bonded-member case is built on.
         with_env(
             &[
-                ("JASPER_OUTPUTD_SINK", Some("single_alsa")),
                 ("JASPER_OUTPUTD_ACTIVE_CHANNELS", Some("2")),
                 (
                     "JASPER_OUTPUTD_TTS_SOCKET",
@@ -819,11 +612,9 @@ mod tests {
     /// Env for an ARMED active-ring endpoint, the shape the reconciler writes.
     fn armed_active_ring_env() -> Vec<(&'static str, Option<&'static str>)> {
         vec![
-            ("JASPER_OUTPUTD_SINK", Some("single_alsa")),
             ("JASPER_OUTPUTD_ACTIVE_CHANNELS", Some("2")),
             ("JASPER_OUTPUTD_ACTIVE_LANE", Some("1")),
             ("JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT", Some("1")),
-            ("JASPER_OUTPUTD_CONTENT_BRIDGE", Some("shm_ring")),
             (
                 "JASPER_OUTPUTD_SHM_RING_PATH",
                 Some(DEFAULT_ACTIVE_SHM_RING_PATH),
@@ -840,7 +631,6 @@ mod tests {
             let cfg = Config::from_env().unwrap();
             assert!(cfg.active_lane);
             assert!(cfg.ring_active_endpoint);
-            assert_eq!(cfg.content_bridge_mode, ContentBridgeMode::ShmRing);
             assert_eq!(cfg.shm_ring.as_deref(), Some(DEFAULT_ACTIVE_SHM_RING_PATH));
         });
     }
@@ -856,9 +646,7 @@ mod tests {
         // this bail is the only thing standing there.
         with_env(
             &[
-                ("JASPER_OUTPUTD_SINK", Some("single_alsa")),
                 ("JASPER_OUTPUTD_ACTIVE_CHANNELS", Some("2")),
-                ("JASPER_OUTPUTD_CONTENT_BRIDGE", Some("shm_ring")),
                 (
                     "JASPER_OUTPUTD_SHM_RING_PATH",
                     Some(DEFAULT_ACTIVE_SHM_RING_PATH),
@@ -887,15 +675,11 @@ mod tests {
 
     #[test]
     fn the_endpoint_marker_without_the_active_lane_is_a_writer_fault() {
-        // An incoherent pair means the reconciler is broken, and the bail is
-        // mode-independent by construction — it runs ahead of every
-        // bridge-mode term.
+        // An incoherent pair means the reconciler is broken.
         with_env(
             &[
-                ("JASPER_OUTPUTD_SINK", Some("single_alsa")),
                 ("JASPER_OUTPUTD_ACTIVE_CHANNELS", Some("2")),
                 ("JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT", Some("1")),
-                ("JASPER_OUTPUTD_CONTENT_BRIDGE", Some("shm_ring")),
             ],
             || {
                 let err = Config::from_env().unwrap_err().to_string();
@@ -906,7 +690,7 @@ mod tests {
 
     #[test]
     fn an_armed_active_ring_still_refuses_the_post_crossover_tts_mixer() {
-        // The armed endpoint opens the CONTENT BRIDGE and nothing else. The TTS
+        // The armed endpoint opens the active ring and nothing else. The TTS
         // gate keeps the `is_full_range_stereo_lr_sink` predicate, because
         // active-mode voice rides fan-in upstream of the crossover — mixing
         // speech in post-crossover would send full-range audio to the tweeter.
@@ -917,25 +701,6 @@ mod tests {
             assert!(err.contains("JASPER_OUTPUTD_TTS_SOCKET"), "{err}");
             assert!(err.contains("full-range stereo L/R sink"), "{err}");
         });
-    }
-
-    #[test]
-    fn a_stereo_ring_box_is_completely_unaffected() {
-        // A box with no marker leaves both sides of the allowlist false, so it
-        // is satisfied trivially and the stereo ring arms.
-        with_env(
-            &[
-                ("JASPER_OUTPUTD_SINK", Some("single_alsa")),
-                ("JASPER_OUTPUTD_ACTIVE_CHANNELS", Some("2")),
-                ("JASPER_OUTPUTD_CONTENT_BRIDGE", Some("shm_ring")),
-            ],
-            || {
-                let cfg = Config::from_env().unwrap();
-                assert!(!cfg.ring_active_endpoint);
-                assert_eq!(cfg.content_bridge_mode, ContentBridgeMode::ShmRing);
-                assert_eq!(cfg.shm_ring.as_deref(), Some(DEFAULT_SHM_RING_PATH));
-            },
-        );
     }
 
     #[test]
@@ -1004,30 +769,6 @@ mod tests {
         }
     }
 
-    /// `single_alsa` is the one sink, and an UNSET key resolves to it. Any other
-    /// value parks. The retired paired-sink keys are not read at all, so a
-    /// stale line on an existing box cannot stop the start.
-    #[test]
-    fn the_sink_key_accepts_only_single_alsa_and_ignores_retired_keys() {
-        for sink in [None, Some("single_alsa")] {
-            with_env(
-                &[
-                    ("JASPER_OUTPUTD_SINK", sink),
-                    ("JASPER_OUTPUTD_DUAL_DAC_A_PCM", Some("")),
-                    ("JASPER_OUTPUTD_DUAL_DAC_B_PCM", Some("hw:CARD=B,DEV=0")),
-                ],
-                || {
-                    Config::from_env().expect("single_alsa must start");
-                },
-            );
-        }
-        for sink in ["composite", "single", "alsa", "dual_apple"] {
-            with_env(&[("JASPER_OUTPUTD_SINK", Some(sink))], || {
-                assert!(Config::from_env().is_err(), "{sink} must park");
-            });
-        }
-    }
-
     #[test]
     fn declared_dac_format_defaults_to_s16_when_unset_or_blank() {
         // Unset == a box that predates the reconciler emit; explicit-empty ==
@@ -1089,89 +830,6 @@ mod tests {
     }
 
     #[test]
-    fn content_format_defaults_to_s16_when_unset_or_blank() {
-        // The fallback, not every live box: jasper-audio-hardware-reconcile
-        // emits a definitive value (S32_LE or S16_LE, per coupling) on every
-        // reconciled box, so this default is what an unreconciled box (fresh
-        // install) or a failed-probe pass (key left alone —
-        // event=audio_hardware_reconcile.content_format_skip) resolves to.
-        for value in [None, Some(""), Some("   ")] {
-            with_env(&[("JASPER_OUTPUTD_CONTENT_FORMAT", value)], || {
-                let cfg = Config::from_env().unwrap();
-                assert_eq!(cfg.content_format, SampleFormat::S16Le);
-                assert_eq!(cfg.content_format.as_str(), "S16_LE");
-            });
-        }
-    }
-
-    #[test]
-    fn content_format_parses_every_vocabulary_value() {
-        // ONE vocabulary for both hops: this axis parses `S24_3LE` because the
-        // enum does, not because a content hop can be read at that width.
-        // Neither transport can — `alsa_backend`'s ingest refuses it
-        // park-class, `shm_ring_source` refuses it at the same exit code — and
-        // no writer can emit it (`jasper.fanin.coupling` answers only S16_LE or
-        // S32_LE). The parse and the refusals are separate layers on purpose.
-        for (raw, want) in [
-            ("S16_LE", SampleFormat::S16Le),
-            ("S24_3LE", SampleFormat::S24_3Le),
-            ("S32_LE", SampleFormat::S32Le),
-        ] {
-            with_env(&[("JASPER_OUTPUTD_CONTENT_FORMAT", Some(raw))], || {
-                let cfg = Config::from_env().unwrap();
-                assert_eq!(cfg.content_format, want);
-                assert_eq!(cfg.content_format.as_str(), raw);
-            });
-        }
-    }
-
-    #[test]
-    fn content_format_rejects_anything_else_loudly() {
-        // Same reasoning as the DAC axis: a value outside the vocabulary can
-        // only be writer drift, and guessing a format would silently
-        // mis-declare the ring wire outputd attaches to. Case variants are drift
-        // too — the only writer emits the uppercase ALSA literal.
-        for bad in [
-            "S24_LE", "S24_3BE", "s24_3le", "s32_le", "S32_BE", "float32",
-        ] {
-            with_env(&[("JASPER_OUTPUTD_CONTENT_FORMAT", Some(bad))], || {
-                let err = Config::from_env().unwrap_err().to_string();
-                assert!(err.contains("JASPER_OUTPUTD_CONTENT_FORMAT"), "{err}");
-                assert!(err.contains(bad), "{err}");
-                assert!(err.contains("S16_LE, S24_3LE, S32_LE"), "{err}");
-            });
-        }
-    }
-
-    #[test]
-    fn content_and_dac_formats_are_independent_axes() {
-        // The two hops must never be read off each other: a wide content lane
-        // into an S16-only hardware edge and the reverse are both legitimate.
-        with_env(
-            &[
-                ("JASPER_OUTPUTD_CONTENT_FORMAT", Some("S32_LE")),
-                ("JASPER_OUTPUTD_DAC_FORMAT", Some("S16_LE")),
-            ],
-            || {
-                let cfg = Config::from_env().unwrap();
-                assert_eq!(cfg.content_format, SampleFormat::S32Le);
-                assert_eq!(cfg.declared_dac_format, SampleFormat::S16Le);
-            },
-        );
-        with_env(
-            &[
-                ("JASPER_OUTPUTD_CONTENT_FORMAT", Some("S16_LE")),
-                ("JASPER_OUTPUTD_DAC_FORMAT", Some("S32_LE")),
-            ],
-            || {
-                let cfg = Config::from_env().unwrap();
-                assert_eq!(cfg.content_format, SampleFormat::S16Le);
-                assert_eq!(cfg.declared_dac_format, SampleFormat::S32Le);
-            },
-        );
-    }
-
-    #[test]
     fn single_sink_defaults_to_stereo_width_byte_identical() {
         with_env(&[], || {
             let cfg = Config::from_env().unwrap();
@@ -1209,77 +867,6 @@ mod tests {
                 assert!(err.contains("JASPER_OUTPUTD_ACTIVE_CHANNELS"), "{err}");
             });
         }
-    }
-
-    #[test]
-    fn wide_single_rejects_the_stereo_only_content_bridge() {
-        // The wide passthrough cannot host the stereo-only central ring. The
-        // stereo-only TTS mixer behind it is unreachable on a wide sink: this
-        // predicate refuses every bridge it could arrive under first.
-        with_env(
-            &[
-                ("JASPER_OUTPUTD_ACTIVE_CHANNELS", Some("8")),
-                ("JASPER_OUTPUTD_CONTENT_BRIDGE", Some("shm_ring")),
-            ],
-            || {
-                let err = Config::from_env().unwrap_err().to_string();
-                assert!(err.contains("CONTENT_BRIDGE=shm_ring requires"), "{err}");
-            },
-        );
-    }
-
-    #[test]
-    fn every_retired_bridge_spelling_parks_and_names_the_key() {
-        // A box migrating with a persisted value from either retired route —
-        // the snd-aloop `direct` family or the deleted `rate_match` bridge —
-        // PARKS. Pinned by CLASS: a `Config::from_env` error is the exit-78
-        // (EX_CONFIG) park by construction — `main` exits `EXIT_CONFIG` on it —
-        // and the one wording assertion is that the message names the KEY an
-        // operator has to edit.
-        for spelling in [
-            "direct",
-            "off",
-            "disabled",
-            "rate_match",
-            "ratematch",
-            "rate-matched",
-            "rate_matched",
-        ] {
-            with_env(&[("JASPER_OUTPUTD_CONTENT_BRIDGE", Some(spelling))], || {
-                let err = Config::from_env()
-                    .expect_err("a retired bridge has no transport and must park");
-                let msg = format!("{err:#}");
-                assert!(
-                    msg.contains("JASPER_OUTPUTD_CONTENT_BRIDGE"),
-                    "spelling {spelling} must name the key: {msg}"
-                );
-                assert!(msg.contains(spelling), "spelling {spelling}: {msg}");
-            });
-        }
-    }
-
-    #[test]
-    fn an_unknown_content_bridge_still_fails_loud() {
-        // A typo gets the same refusal, and the advertised vocabulary names the
-        // ONE transport.
-        with_env(
-            &[("JASPER_OUTPUTD_CONTENT_BRIDGE", Some("rate_matchh"))],
-            || {
-                let err = Config::from_env().unwrap_err().to_string();
-                assert!(err.contains("shm_ring"), "{err}");
-                assert!(err.contains("rate_matchh"), "must echo the value: {err}");
-            },
-        );
-    }
-
-    /// A BLANK bridge counts as undeclared ONLY beside an armed round-trip
-    /// marker (the reconciler clears a key by emitting an empty value). Without
-    /// the marker it is still an unusable declaration and the box parks.
-    #[test]
-    fn a_blank_content_bridge_without_the_marker_still_parks() {
-        with_env(&[("JASPER_OUTPUTD_CONTENT_BRIDGE", Some(""))], || {
-            assert!(Config::from_env().is_err());
-        });
     }
 
     #[test]
@@ -1346,73 +933,5 @@ mod tests {
             let err = Config::from_env().unwrap_err();
             assert!(err.to_string().contains("must be <= 0"));
         });
-    }
-
-    #[test]
-    fn the_undeclared_bridge_is_the_ring() {
-        // ADR-0100: an unset content bridge IS the ring, with the ring settings
-        // resolved.
-        with_env(&[], || {
-            let cfg = Config::from_env().unwrap();
-            assert_eq!(cfg.content_bridge_mode, ContentBridgeMode::ShmRing);
-            assert_eq!(cfg.shm_ring.as_deref(), Some(DEFAULT_SHM_RING_PATH));
-        });
-    }
-
-    #[test]
-    fn parses_shm_ring_path() {
-        with_env(
-            &[("JASPER_OUTPUTD_CONTENT_BRIDGE", Some("shm_ring"))],
-            || {
-                let cfg = Config::from_env().unwrap();
-                assert_eq!(cfg.content_bridge_mode, ContentBridgeMode::ShmRing);
-                let ring = cfg.shm_ring.expect("shm_ring path present");
-                assert_eq!(ring, DEFAULT_SHM_RING_PATH);
-            },
-        );
-        with_env(
-            &[
-                ("JASPER_OUTPUTD_CONTENT_BRIDGE", Some("shm_ring")),
-                (
-                    "JASPER_OUTPUTD_SHM_RING_PATH",
-                    Some("/dev/shm/jts-ring/content.ring"),
-                ),
-            ],
-            || {
-                let ring = Config::from_env().unwrap().shm_ring.unwrap();
-                assert_eq!(ring, "/dev/shm/jts-ring/content.ring");
-            },
-        );
-    }
-
-    #[test]
-    fn shm_ring_accepts_aliases() {
-        for alias in ["shm_ring", "shmring", "ring"] {
-            with_env(&[("JASPER_OUTPUTD_CONTENT_BRIDGE", Some(alias))], || {
-                assert_eq!(
-                    Config::from_env().unwrap().content_bridge_mode,
-                    ContentBridgeMode::ShmRing,
-                    "alias {alias}"
-                );
-            });
-        }
-    }
-
-    #[test]
-    fn shm_ring_requires_full_range_stereo_sink() {
-        // On an active-crossover 2-channel lane the shared stereo-only predicate
-        // must reject shm_ring by NAMING the required mode (allowlist phrasing)
-        // — feeding the ring to a lane that is split to the tweeter is unsafe.
-        with_env(
-            &[
-                ("JASPER_OUTPUTD_CONTENT_BRIDGE", Some("shm_ring")),
-                ("JASPER_OUTPUTD_ACTIVE_LANE", Some("1")),
-            ],
-            || {
-                let err = Config::from_env().unwrap_err().to_string();
-                assert!(err.contains("shm_ring"), "{err}");
-                assert!(err.contains("single_alsa"), "{err}");
-            },
-        );
     }
 }

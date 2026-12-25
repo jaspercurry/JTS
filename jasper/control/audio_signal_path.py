@@ -28,7 +28,6 @@ from ._health_fields import (
 )
 from ._health_sources import SOURCE_LABELS
 from .transport_eligibility import (
-    PARK_DAC_CONTENT_MARKER_BESIDE_BRIDGE,
     PARK_MONO_FULL_RANGE,
     PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED,
 )
@@ -112,11 +111,6 @@ _PARK_MESSAGES: dict[str, str] = {
     PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED: (
         "This speaker's per-driver outputs are ready, but sound is not pointed "
         "at them yet."
-    ),
-    PARK_DAC_CONTENT_MARKER_BESIDE_BRIDGE: (
-        "This speaker is grouped, but its audio settings disagree with each "
-        "other, so it cannot start playing. Run diagnostics for the one step "
-        "that repairs it."
     ),
 }
 

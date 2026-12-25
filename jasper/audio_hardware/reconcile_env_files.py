@@ -141,26 +141,13 @@ def validate_outputd_env_stage(run: Pass) -> bool:
     except Exception as exc:  # noqa: BLE001
         run.mark_degraded()
         ok, lines = False, (f"{type(exc).__name__}: {exc}",)
-    detail = "; ".join(lines)
     if ok:
-        # The validator accepted the candidate, and MAY have reported a
-        # coherent-but-transient state (`ok note=...` — today the
-        # ACTIVE-ring arm waypoint). Log it so the journal carries the
-        # whole reason a mid-ladder box goes silent at its next Camilla
-        # load; the reconcile proceeds either way.
-        note = next((line for line in lines if line.startswith("ok note=")), "")
-        if note:
-            run.log(
-                "outputd_env_note",
-                outputd_env=run.outputd_env_file,
-                detail=_log_token(note[len("ok note=") :]),
-            )
         return True
     run.log(
         "outputd_env_invalid",
         outputd_env=run.outputd_env_file,
         preserved=1,
-        detail=_log_token(detail),
+        detail=_log_token("; ".join(lines)),
     )
     return False
 

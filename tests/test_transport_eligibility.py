@@ -267,20 +267,6 @@ def test_a_marker_armed_member_is_served_and_does_not_park(env):
     assert transport_eligibility.snapshot(_full_range_stereo(), env)["status"] == "ok"
 
 
-def test_the_marker_beside_a_declared_bridge_parks_under_its_own_name():
-    """OUTPUTD REFUSES THIS PAIR, so the box is silent with every unit green.
-    See ADR-0220.
-    """
-    parks = transport_eligibility.snapshot(
-        _full_range_stereo(),
-        {"JASPER_OUTPUTD_CONTENT_BRIDGE": "shm_ring", _LANE_ENV: "1"},
-    )["parks"]
-    assert _classes(parks) == {transport_eligibility.PARK_DAC_CONTENT_MARKER_BESIDE_BRIDGE}
-    park = _by_class(parks, transport_eligibility.PARK_DAC_CONTENT_MARKER_BESIDE_BRIDGE)
-    assert park["issue"] == "#3118"
-    assert park["remedy"] == transport_eligibility.BRIDGE_BESIDE_MARKER_REMEDY
-
-
 @pytest.mark.parametrize(
     "env",
     [
@@ -342,19 +328,6 @@ def test_a_ring_eligible_box_still_reports_ok():
     state = transport_eligibility.snapshot(_full_range_stereo(), {})
     assert state["status"] == "ok"
     assert state["parks"] == []
-
-
-def test_a_box_in_two_classes_reports_both():
-    """A bonded mono speaker waits on #3117 AND #3118; a first-match verdict
-    would hide one of them from the operator who has to clear both."""
-    parks = transport_eligibility.snapshot(
-        _mono_awaiting_its_output(),
-        {"JASPER_OUTPUTD_CONTENT_BRIDGE": "shm_ring", _LANE_ENV: "1"},
-    )["parks"]
-    assert _classes(parks) == {
-        PARK_MONO_FULL_RANGE,
-        transport_eligibility.PARK_DAC_CONTENT_MARKER_BESIDE_BRIDGE,
-    }
 
 
 def test_a_corrupt_topology_file_is_not_a_healthy_box(tmp_path, monkeypatch):

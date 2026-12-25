@@ -26,7 +26,7 @@ from jasper.camilla.config_contract import (
 )
 from jasper.platform.env_load import read_env_file_state
 from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE, RING_PLAYBACK_DEVICE
-from jasper.route.transport_coherence import transport_coherence_report
+from jasper.route.transport_coherence import transport_coherence_errors
 
 # lazy: import cost — callers can supply a parsed topology (ADR-0226).
 if TYPE_CHECKING:
@@ -65,8 +65,7 @@ def validate_outputd_env(
     """Judge a candidate outputd.env: ``(ok, report lines)``.
 
     The lines are what the CLI prints and what the audio-hardware reconciler
-    logs; an accepted candidate may still report ``ok note=...`` for a
-    coherent-but-transient state. A supplied topology avoids a second read.
+    logs. A supplied topology avoids a second read.
     """
     base = read_env_file_state(base_env)
     outputd = read_env_file_state(outputd_env)
@@ -113,15 +112,13 @@ def validate_outputd_env(
         if decision is None or not decision.ok:
             devices = None
     merged_outputd = {**base.values, **outputd.values}
-    report = transport_coherence_report(
+    errors = transport_coherence_errors(
         outputd_env=merged_outputd,
         camilla_devices=devices,
         allow_grouping_capture=True,
     )
-    if report.errors:
-        return False, (*lines, "; ".join(report.errors))
-    if report.notes:
-        return True, (*lines, "ok note=" + "; ".join(report.notes))
+    if errors:
+        return False, (*lines, "; ".join(errors))
     return True, (*lines, "ok")
 
 

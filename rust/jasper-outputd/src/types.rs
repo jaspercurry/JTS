@@ -15,12 +15,8 @@ pub use jasper_tts_protocol::{AssistantProfile, SegmentKind};
 /// width (that is [`ProgramSample`], which is not a `SampleFormat` at all — the
 /// spine has no ALSA-visible format because it never touches ALSA):
 ///
-/// * `config::Config::content_format` — the CONTENT HOP out of CamillaDSP,
-///   declared by `JASPER_OUTPUTD_CONTENT_FORMAT` (default `S16Le`). That hop is
-///   the SHM ring: `shm_ring_source` builds the ring geometry from this value
-///   and widens an S16 ring into the `ProgramSample` spine as it reads.
-///   `S24_3Le` parses on this axis (one vocabulary, see below) but the ring
-///   cannot carry it, and it is refused park-class rather than falling back.
+/// * the CONTENT HOP, an SHM ring: `config::CONTENT_FORMAT` for the central
+///   ring and `S16Le` for the bonded return ring. `S24_3Le` has no ring wire.
 /// * `config::Config::declared_dac_format` — the FINAL HARDWARE EDGE, declared
 ///   by the DAC registry (`DacProfile.final_edge_format`) and emitted by
 ///   `jasper-audio-hardware-reconcile` as `JASPER_OUTPUTD_DAC_FORMAT`. The ALSA

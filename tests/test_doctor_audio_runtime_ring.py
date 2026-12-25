@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
-from jasper.cli.doctor import _evidence, audio_runtime_outputd, audio_runtime_ring
+from jasper.cli.doctor import _evidence, audio_runtime_ring
 from jasper.cli.doctor._evidence import evidence
 from jasper.route import coupling as coupling_reconcile
 from jasper.fanin.coupling import (
@@ -25,7 +25,6 @@ from jasper.fanin.coupling import (
 
 from ._doctor_audio_runtime_fixtures import (
     _fanin_status_payload,
-    _outputd_status_payload,
     _patch_status_reader,
     _seed_units,
 )
@@ -39,76 +38,6 @@ def _point_entry_lock_at(monkeypatch, tmp_path: Path) -> Path:
     lock = tmp_path / "entry.lock"
     monkeypatch.setattr(coupling_reconcile, "ENTRY_LOCK_PATH", str(lock))
     return lock
-
-
-def test_the_arm_waypoint_is_reported_once_by_the_check_that_owns_it(
-    monkeypatch, tmp_path
-):
-    """ONE fact, ONE check. This pins the de-duplication, in both directions."""
-    from jasper.route.observe import output_endpoint_evidence_from_statefiles as _real_endpoint_evidence
-    from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
-
-    # ONE on-disk statefile pair drives BOTH halves — no stubbed evidence
-    # resolution. The first version of this guard canned
-    # `output_endpoint_evidence_from_statefiles` for half one and
-    # `_loaded_playback_device` for half two, which meant the two surfaces were
-    # fed by two independent fixtures and could disagree about the box without
-    # reddening anything. That is precisely how the gap this de-duplication
-    # inherited (the split check reading one statefile while the deleted note
-    # read two) survived unseen. Same bytes to both, or the guard is theatre.
-    config = tmp_path / "loaded.yml"
-    config.write_text(
-        "devices:\n"
-        "  samplerate: 48000\n"
-        "  capture:\n    type: Alsa\n    device: jts_ring_capture\n"
-        f"  playback:\n    type: Alsa\n    device: {RING_ACTIVE_PLAYBACK_DEVICE}\n",
-        encoding="utf-8",
-    )
-    statefile = tmp_path / "outputd-statefile.yml"
-    statefile.write_text(f"config_path: {config}\n", encoding="utf-8")
-    absent = tmp_path / "crossover-statefile.yml"
-
-    evidence.seed("camilla_config", (str(statefile), str(config)))
-    monkeypatch.setattr("jasper.platform.paths.DEFAULT_CAMILLA_STATEFILE", statefile)
-    monkeypatch.setattr("jasper.platform.paths.DEFAULT_CAMILLA2_STATEFILE", absent)
-    # The bridge has to be STATED to make the graph above a split: an absent
-    # key is the ring, and the ring agrees with the ring graph. The STATUS
-    # payload is the daemon that came up on THIS env — the retired source and
-    # its negotiated ALSA buffer — because the subject here is which check
-    # names the split, not whether the daemon reporting it survives startup.
-    outputd_env = tmp_path / "outputd.env"
-    outputd_env.write_text("JASPER_OUTPUTD_CONTENT_BRIDGE=direct\n", encoding="utf-8")
-    monkeypatch.setenv("JASPER_OUTPUTD_ENV_FILE", str(outputd_env))
-    monkeypatch.setattr(
-        "jasper.platform.env_load.OUTPUTD_ENV_PATH", str(outputd_env)
-    )
-    _point_entry_lock_at(monkeypatch, tmp_path)
-    _seed_units()
-    _patch_status_reader(
-        monkeypatch,
-        _outputd_status_payload(content_source="alsa", content_buffer_frames=4096),
-    )
-    # `_patch_status_reader` also cans `output_endpoint_evidence_from_statefiles`
-    # from the STATUS payload — convenient for the checks whose subject is the
-    # payload, and fatal for this one, whose subject IS the evidence resolution.
-    # Put the real reader back so both halves resolve the statefiles above.
-    monkeypatch.setattr(
-        "jasper.route.observe.output_endpoint_evidence_from_statefiles",
-        _real_endpoint_evidence,
-    )
-
-    r = audio_runtime_outputd.check_outputd_service()
-
-    # Half one: outputd no longer restates the split.
-    assert r.status == "ok", r.detail
-    assert r.reason == ""
-
-    # Half two: the check that OWNS the split still fails on it — off the same
-    # statefile half one just read.
-    split = audio_runtime_ring.check_content_transport_coherence()
-
-    assert split.status == "fail", split.detail
-    assert split.reason == audio_runtime_ring.REASON_SPLIT_RING_UNCONSUMED
 
 
 # ===========================================================================
@@ -1198,16 +1127,10 @@ def test_ring_reader_stall_without_a_ring_a_header(
 # ===========================================================================
 # check_content_transport_coherence (#2285 P2, design §10.3)
 #
-# The state under test: the loaded CamillaDSP graph and outputd's content
-# bridge disagree about the ring, in either direction. Nothing carries the
-# program across the post-DSP hop, so the speaker is silent while every daemon
-# is healthy. Each conjunct is pinned separately: a two-term conjunction passes
-# a single-conjunct test while still being wrong.
+# The state under test: the loaded CamillaDSP graph writes no post-DSP ring.
+# Nothing carries the program across the post-DSP hop, so the speaker is silent
+# while every daemon is healthy.
 # ===========================================================================
-
-RING_BRIDGE = "shm_ring"
-DIRECT_BRIDGE = "direct"
-
 
 def _write_pair(tmp_path, name: str, playback_device: str | None):
     """Write a real statefile + the CamillaDSP config it points at."""
@@ -1234,19 +1157,16 @@ def _arrange(
     monkeypatch,
     tmp_path,
     *,
-    bridge: str,
     playback_device: str | None,
     crossover_playback_device: str | None = None,
     primary_config_missing: bool = False,
     marker_armed: bool = False,
     env_lines: str = "",
 ) -> None:
-    """Put the box in one (content-bridge, loaded-graph-playback) combination."""
+    """Put the box on one loaded-graph playback device."""
     evidence.reset()
     outputd_env = tmp_path / "outputd.env"
-    outputd_env.write_text(
-        f"JASPER_OUTPUTD_CONTENT_BRIDGE={bridge}\n" + env_lines, encoding="utf-8"
-    )
+    outputd_env.write_text(env_lines, encoding="utf-8")
     # The env-file seam the doctor's layered reader honours for the FIRST layer;
     # the module constant is what the ring-path derivation still reads.
     monkeypatch.setenv("JASPER_OUTPUTD_ENV_FILE", str(outputd_env))
@@ -1298,7 +1218,6 @@ def test_a_parked_box_is_not_a_split_but_its_ring_path_is_still_judged(
     _arrange(
         monkeypatch,
         tmp_path,
-        bridge="shm_ring",
         playback_device=None,
         crossover_playback_device=RING_ACTIVE_PLAYBACK_DEVICE,
         env_lines=env_lines,
@@ -1312,29 +1231,13 @@ def test_a_parked_box_is_not_a_split_but_its_ring_path_is_still_judged(
     assert result.reason == reason
 
 
-@pytest.mark.parametrize(
-    "playback_device", [RING_ACTIVE_PLAYBACK_DEVICE, RING_PLAYBACK_DEVICE]
-)
-def test_a_stranded_ring_fails_loudly(monkeypatch, tmp_path, playback_device) -> None:
-    """EITHER post-DSP ring, written while outputd reads its ALSA lane, is SILENT."""
-    _arrange(
-        monkeypatch, tmp_path, bridge=DIRECT_BRIDGE, playback_device=playback_device
-    )
-
-    result = audio_runtime_ring.check_content_transport_coherence()
-
-    assert result.status == "fail", result
-    assert result.reason == audio_runtime_ring.REASON_SPLIT_RING_UNCONSUMED
-
-
-def test_a_bridge_waiting_on_a_ring_nobody_writes_fails_too(
+def test_outputd_waiting_on_a_ring_nobody_writes_fails(
     monkeypatch, tmp_path
 ) -> None:
-    """The other direction of the same disagreement, and just as silent."""
+    """Silence, with every daemon healthy."""
     _arrange(
         monkeypatch,
         tmp_path,
-        bridge=RING_BRIDGE,
         playback_device="outputd_content_playback",
     )
 
@@ -1351,7 +1254,6 @@ def test_a_marker_armed_member_on_the_stereo_ring_is_not_a_split(
     _arrange(
         monkeypatch,
         tmp_path,
-        bridge="",
         playback_device=RING_PLAYBACK_DEVICE,
         marker_armed=True,
     )
@@ -1360,141 +1262,39 @@ def test_a_marker_armed_member_on_the_stereo_ring_is_not_a_split(
     assert result.status == "skipped", result
     assert result.reason == audio_runtime_ring.REASON_SPLIT_BONDED_RETURN_RING
 
-    # CONTROL: the identical pair with the marker cleared is still the split it
-    # has always been, so what is carved out is the marker and not the shape.
-    _arrange(
-        monkeypatch,
-        tmp_path,
-        bridge=DIRECT_BRIDGE,
-        playback_device=RING_PLAYBACK_DEVICE,
-    )
-    assert audio_runtime_ring.check_content_transport_coherence().status == "fail"
+    # CONTROL: the same graph with the marker cleared is judged.
+    _arrange(monkeypatch, tmp_path, playback_device=RING_PLAYBACK_DEVICE)
+    cleared = audio_runtime_ring.check_content_transport_coherence()
+    assert cleared.status == "ok", cleared
 
 
-def test_the_marker_stand_down_needs_a_cleared_bridge(monkeypatch, tmp_path) -> None:
-    """The stand-down is for a SERVED member, not a merely armed one.
-    See ADR-0220.
-    """
-    for playback in ("outputd_content_playback", RING_PLAYBACK_DEVICE):
-        _arrange(
-            monkeypatch,
-            tmp_path,
-            bridge=RING_BRIDGE,
-            playback_device=playback,
-            marker_armed=True,
-        )
-        result = audio_runtime_ring.check_content_transport_coherence()
-        assert result.status == "skipped", (playback, result)
-        assert result.reason == audio_runtime_ring.REASON_SPLIT_MARKER_CONTRADICTED
-
-
-# --- Per-conjunct pins. A two-term conjunction passes a single-conjunct test
-# --- while still being wrong, so each term gets its own negative case.
-
-
-def test_conjunct_one_the_bridge_term_alone_does_not_fire(monkeypatch, tmp_path) -> None:
-    """A direct bridge with a NON-ring graph is a coherent pair, not a split."""
-    _arrange(
-        monkeypatch,
-        tmp_path,
-        bridge=DIRECT_BRIDGE,
-        playback_device="outputd_content_playback",
-    )
-
-    assert audio_runtime_ring.check_content_transport_coherence().status == "ok"
-
-
-def test_conjunct_two_the_graph_term_alone_does_not_fire(monkeypatch, tmp_path) -> None:
-    """graph@ring with the ring bridge is a correctly ARMED box."""
-    _arrange(
-        monkeypatch, tmp_path, bridge=RING_BRIDGE,
-        playback_device=RING_ACTIVE_PLAYBACK_DEVICE,
-    )
-
-    assert audio_runtime_ring.check_content_transport_coherence().status == "ok"
-
-
-@pytest.mark.parametrize("missing", [None, ""])
-def test_an_unreadable_graph_does_not_manufacture_a_fault(
-    monkeypatch, tmp_path, missing
+@pytest.mark.parametrize("primary_config_missing", [False, True])
+def test_the_ring_in_camilla2_answers_for_a_primary_that_names_none(
+    monkeypatch, tmp_path, primary_config_missing
 ) -> None:
-    """No loaded playback device is no evidence — never a FAIL on the ring side."""
-    _arrange(monkeypatch, tmp_path, bridge=DIRECT_BRIDGE, playback_device=missing)
-
-    assert audio_runtime_ring.check_content_transport_coherence().status == "ok"
-
-
-# --- The union of BOTH statefiles (#2285 panel finding C1). These two shapes
-# --- were measured going quiet from every doctor surface: the folded-away
-# --- `check_outputd_service` transport note saw them (it read both statefiles),
-# --- and this check did not (it read only the primary). The de-duplication was
-# --- only correct once the survivor read what the deleted branch read.
-
-
-def test_a_program_bake_in_the_primary_does_not_hide_the_ring_in_camilla2(
-    monkeypatch, tmp_path
-) -> None:
-    """An active leader keeps a bake in the primary and its endpoint in camilla#2."""
+    """An active leader keeps a bake in the primary and its endpoint in
+    camilla#2; a primary that names a deleted config is the same shape."""
     _arrange(
         monkeypatch,
         tmp_path,
-        bridge=DIRECT_BRIDGE,
         playback_device=None,
         crossover_playback_device=RING_ACTIVE_PLAYBACK_DEVICE,
-    )
-
-    result = audio_runtime_ring.check_content_transport_coherence()
-
-    assert result.status == "fail", result
-    assert result.reason == audio_runtime_ring.REASON_SPLIT_RING_UNCONSUMED
-
-
-def test_a_primary_statefile_pointing_at_a_deleted_config_does_not_hide_the_split(
-    monkeypatch, tmp_path
-) -> None:
-    """The primary parses but its config is gone — evidence errors, not absence."""
-    _arrange(
-        monkeypatch,
-        tmp_path,
-        bridge=DIRECT_BRIDGE,
-        playback_device=RING_ACTIVE_PLAYBACK_DEVICE,
-        crossover_playback_device=RING_ACTIVE_PLAYBACK_DEVICE,
-        primary_config_missing=True,
-    )
-
-    assert audio_runtime_ring.check_content_transport_coherence().status == "fail"
-
-
-def test_camilla2_evidence_still_respects_the_bridge_term(
-    monkeypatch, tmp_path
-) -> None:
-    """The union widens the GRAPH term only — the conjunction still holds."""
-    _arrange(
-        monkeypatch,
-        tmp_path,
-        bridge=RING_BRIDGE,
-        playback_device=None,
-        crossover_playback_device=RING_ACTIVE_PLAYBACK_DEVICE,
+        primary_config_missing=primary_config_missing,
     )
 
     assert audio_runtime_ring.check_content_transport_coherence().status == "ok"
 
 
 # ---------------------------------------------------------------------------
-# The ENDPOINT rung of the same merged check.
-#
-# The sibling above owns every state where the graph and the bridge disagree
-# about the ring. These pin the other side of that partition: with outputd ON
-# the ring bridge, the ring PATH lagging its endpoint MARKER.
+# The ENDPOINT rung of the same check: the ring PATH lagging its endpoint MARKER.
 # ---------------------------------------------------------------------------
 
 
 def _arrange_projection(monkeypatch, tmp_path, *, marker: str, carried: str, **kw):
-    """The endpoint rung: a box whose graph and bridge already agree ON the ring."""
+    """The endpoint rung: a box whose graph fills a ring."""
     _arrange(
         monkeypatch,
         tmp_path,
-        bridge=RING_BRIDGE,
         playback_device=RING_PLAYBACK_DEVICE,
         env_lines=(
             f"JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT={marker}\n"
@@ -1537,40 +1337,6 @@ def test_a_converged_ring_pair_is_ok(monkeypatch, tmp_path) -> None:
     assert audio_runtime_ring.check_content_transport_coherence().status == "ok"
 
 
-def test_a_coherent_off_ring_pair_says_the_path_rung_did_not_run(
-    monkeypatch, tmp_path
-) -> None:
-    """A box coherently OFF the ring is `ok`, and says which rung it skipped.
-    See ADR-0233.
-    """
-    _arrange(
-        monkeypatch,
-        tmp_path,
-        bridge=DIRECT_BRIDGE,
-        playback_device="outputd_content_playback",
-        env_lines=(
-            "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT=1\n"
-            "JASPER_OUTPUTD_SHM_RING_PATH=/dev/shm/jts-ring/content.ring\n"
-        ),
-    )
-
-    result = audio_runtime_ring.check_content_transport_coherence()
-
-    assert result.status == "ok", result
-    assert result.reason == audio_runtime_ring.REASON_RING_PATH_NOT_CENTRAL_RING
-
-
-_CROSSED_ARRANGEMENTS = [
-    lambda m, t: _arrange(
-        m, t, bridge=DIRECT_BRIDGE, playback_device=RING_ACTIVE_PLAYBACK_DEVICE,
-    ),
-    lambda m, t: _arrange(
-        m, t, bridge=RING_BRIDGE, playback_device="outputd_content_playback",
-    ),
-]
-_CROSSED_IDS = ["ring_unconsumed", "ring_unfed"]
-
-
 def _hold_entry_lock(tmp_path: Path):
     """Hold the reconcile entry lock the way a pass holds it: a real exclusive
     flock on a real file, for the length of the test.
@@ -1580,14 +1346,15 @@ def _hold_entry_lock(tmp_path: Path):
     return fh
 
 
-@pytest.mark.parametrize("arrange", _CROSSED_ARRANGEMENTS, ids=_CROSSED_IDS)
 def test_a_crossed_pair_under_a_held_entry_lock_is_not_called_silence(
-    monkeypatch, tmp_path, arrange
+    monkeypatch, tmp_path
 ) -> None:
     """A healer cannot tell an arm ladder mid-flight from a wedge; the ladder's
     own entry lock can. While a pass holds it every crossed rung is one reason a
     consumer can wait on, and claims no silence."""
-    arrange(monkeypatch, tmp_path)
+    _arrange(
+        monkeypatch, tmp_path, playback_device="outputd_content_playback"
+    )
     fh = _hold_entry_lock(tmp_path)
     try:
         result = audio_runtime_ring.check_content_transport_coherence()
@@ -1598,14 +1365,15 @@ def test_a_crossed_pair_under_a_held_entry_lock_is_not_called_silence(
     assert result.reason == audio_runtime_ring.REASON_RECONCILE_IN_FLIGHT
 
 
-@pytest.mark.parametrize("arrange", _CROSSED_ARRANGEMENTS, ids=_CROSSED_IDS)
 @pytest.mark.parametrize("lock_exists", [True, False], ids=["free", "absent"])
 def test_a_crossed_pair_with_nobody_reconciling_is_the_silence_fail(
-    monkeypatch, tmp_path, arrange, lock_exists
+    monkeypatch, tmp_path, lock_exists
 ) -> None:
     """Both ways of answering "no pass is in flight" — the lock file present and
     unheld, and never created since boot — are the wedge, not a window."""
-    arrange(monkeypatch, tmp_path)
+    _arrange(
+        monkeypatch, tmp_path, playback_device="outputd_content_playback"
+    )
     if lock_exists:
         (tmp_path / "entry.lock").write_text("", encoding="utf-8")
 

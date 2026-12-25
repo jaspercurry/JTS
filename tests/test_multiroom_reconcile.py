@@ -1583,15 +1583,12 @@ def _refuse_follower_bond(monkeypatch):
 
 
 @pytest.mark.parametrize("armed", [True, False], ids=["armed", "unarmed"])
-def test_the_merged_env_outputd_starts_with_never_pairs_marker_and_bridge(
+def test_the_merged_env_outputd_starts_with_carries_the_marker(
     tmp_path, monkeypatch, armed,
 ):
     """THE SHAPE OUTPUTD ACTUALLY BOOTS ON, through both env layers."""
     from jasper.platform.env_load import outputd_reconciled_env
-    from jasper.fanin.coupling import (
-        dac_content_marker_contradicted,
-        dac_content_ring_served,
-    )
+    from jasper.fanin.coupling import dac_content_lane_marker_armed
 
     outputd_env = tmp_path / "outputd.env"
     outputd_env.write_text("JASPER_OUTPUTD_BACKEND=alsa\n", encoding="utf-8")
@@ -1611,8 +1608,7 @@ def test_the_merged_env_outputd_starts_with_never_pairs_marker_and_bridge(
 
     merged = outputd_reconciled_env(str(outputd_env))
 
-    assert dac_content_ring_served(merged) is armed
-    assert dac_content_marker_contradicted(merged) is False
+    assert dac_content_lane_marker_armed(merged) is armed
 
 
 def test_refused_follower_stays_parked_until_solo_unit_plan_succeeds(

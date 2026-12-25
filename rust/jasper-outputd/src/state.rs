@@ -163,23 +163,8 @@ pub struct OutputdState {
     /// `CPUSchedulingPolicy=fifo`; a daemon that silently landed on `SCHED_OTHER`
     /// has a jitter budget nobody is holding it to.
     sched_policy: OnceLock<String>,
-    /// The DECLARED wire of the post-DSP content hop — the RING's wire, which
-    /// `ShmRingSource` builds its geometry from (`Config::content_format`). The
-    /// reconciler (`jasper-audio-hardware-reconcile`) emits `S32_LE`,
-    /// the fixed program wire; `S16_LE` means an unreconciled box.
-    ///
-    /// It is the whole answer for `content.format`: nothing here negotiates,
-    /// because the ring's own attach is what validates the declaration against
-    /// the writer's header. `shm_ring.format` falls back to this value before
-    /// the reader attaches for the same reason — one declaration, read at the
-    /// other hop.
-    declared_content_format: String,
-    /// The DECLARED content-hop channel count (`Config::content_channels`) — the
-    /// other axis of the same declaration as [`Self::declared_content_format`],
-    /// and the pre-attach half of `shm_ring.channels` for the same reason. It
-    /// lives here rather than pre-seeded into the wire cell so each declared
-    /// axis has exactly one home, and the cell holds only what the reader
-    /// reported.
+    /// The DECLARED content-hop channel count (`Config::content_channels`): what
+    /// `shm_ring.channels` reports before the reader attaches.
     declared_content_channels: u64,
     dac_pcm: String,
     /// The registry-DECLARED format of the final hardware edge — what the
@@ -209,14 +194,8 @@ pub struct OutputdState {
     dac_period_frames: AtomicU64,
     content_buffer_frames: AtomicU64,
     dac_buffer_frames: AtomicU64,
-    // The resolved outputd content source: `shm_ring`, or `dac_content_ring`
-    // (an armed round-trip marker, whose return lane is the whole source — no
-    // central hop attaches beside it). Published as a plain mode string; the
-    // ring's own health lives in the `shm_ring` block below and the return
-    // lane's in `dac_content`.
-    content_bridge_mode: String,
     // SHM ping-pong ring reader health. `shm_ring_path` is Some iff the
-    // content source is the shm ring; the block is enabled:false with no
+    // content source is the central ring; the block is enabled:false with no
     // further fields otherwise.
     shm_ring_path: Option<String>,
     shm_ring: GaugeCell<RingMetrics>,
@@ -239,9 +218,9 @@ pub struct OutputdState {
     /// site is beside the reader's construction in `run_alsa`.
     ///
     /// Before a reader exists, both axes report the DECLARATION —
-    /// `declared_content_format` and [`Self::declared_content_channels`], the
-    /// same two keys the ring geometry is built from, so what they report is the
-    /// wire the reader will attach at or exit 78 trying. That window is real,
+    /// `config::CONTENT_FORMAT` and [`Self::declared_content_channels`], which
+    /// the ring geometry is built from, so what they report is the wire the
+    /// reader will attach at or exit 78 trying. That window is real,
     /// not theoretical: the control socket is served before `run_alsa` builds
     /// the reader, and the fake backend never builds one at all.
     shm_ring_wire: OnceLock<(&'static str, u64)>,
@@ -363,7 +342,6 @@ impl OutputdState {
             started_at,
             backend: config.backend.as_str().to_string(),
             sched_policy: OnceLock::new(),
-            declared_content_format: config.content_format.as_str().to_string(),
             declared_content_channels: u64::from(config.content_channels),
             dac_pcm: config.dac_pcm.clone(),
             declared_dac_format: config.declared_dac_format.as_str().to_string(),
@@ -383,7 +361,6 @@ impl OutputdState {
             // `content.ring.capacity_frames`, published beside this.
             content_buffer_frames: AtomicU64::new(config.period_frames as u64),
             dac_buffer_frames: AtomicU64::new(config.dac_buffer_frames as u64),
-            content_bridge_mode: config.content_bridge_mode.as_str().to_string(),
             shm_ring_path: config.shm_ring.clone(),
             shm_ring: GaugeCell(Mutex::new(RingMetrics {
                 n_slots: jasper_ring::RING_SLOTS,
@@ -842,14 +819,13 @@ fn rate_per_hour(count: u64, uptime_ms: u64) -> f64 {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::config::{BackendMode, Config, ContentBridgeMode};
+    use crate::config::{BackendMode, Config};
     use serde_json::Value;
 
     pub(crate) fn test_config() -> Config {
         Config {
             backend: BackendMode::Alsa,
             content_channels: 2,
-            content_format: SampleFormat::S16Le,
             dac_pcm: "outputd_dac".to_string(),
             declared_dac_format: SampleFormat::S16Le,
             sample_rate: 48_000,
@@ -857,7 +833,6 @@ pub(crate) mod tests {
             dac_buffer_frames: 3072,
             // The one transport, deliberately left UNATTACHED: `shm_ring:
             // None` is what makes the default-off blocks below reachable.
-            content_bridge_mode: ContentBridgeMode::ShmRing,
             shm_ring: None,
             chip_ref_pcm: None,
             chip_ref_sample_rate: 16_000,
@@ -947,7 +922,6 @@ pub(crate) mod tests {
                 ..test_config()
             },
             Config {
-                content_bridge_mode: ContentBridgeMode::DacContentRing,
                 dac_content_ring: Some("/dev/shm/jts-ring/dac-content.ring".to_string()),
                 dac_content_channel: crate::dac_content::ChannelPick::Right,
                 dac_content_trim_db: -3.5,
@@ -1158,30 +1132,17 @@ pub(crate) mod tests {
 
     /// `dac.format` is a chip-AEC alignment identity input: the declaration until
     /// the sink opens, then the first negotiated format for the whole process.
-    /// Neither it nor the content hop takes the other's width.
     #[test]
     fn dac_format_is_the_declaration_until_the_first_negotiation() {
-        for (dac, content, dac_name, content_name) in [
-            (SampleFormat::S32Le, SampleFormat::S16Le, "S32_LE", "S16_LE"),
-            (
-                SampleFormat::S24_3Le,
-                SampleFormat::S24_3Le,
-                "S24_3LE",
-                "S24_3LE",
-            ),
-            (SampleFormat::S16Le, SampleFormat::S32Le, "S16_LE", "S32_LE"),
-        ] {
-            let state = OutputdState::new(&Config {
-                declared_dac_format: dac,
-                content_format: content,
-                ..test_config()
-            });
-            assert_eq!(status(&state)["dac"]["format"], dac_name);
-            for negotiated in [SampleFormat::S24_3Le, SampleFormat::S16Le] {
-                state.set_dac_format(negotiated);
-                assert_eq!(status(&state)["dac"]["format"], "S24_3LE");
-                assert_eq!(status(&state)["content"]["format"], content_name);
-            }
+        let state = OutputdState::new(&Config {
+            declared_dac_format: SampleFormat::S16Le,
+            ..test_config()
+        });
+        assert_eq!(status(&state)["dac"]["format"], "S16_LE");
+        for negotiated in [SampleFormat::S24_3Le, SampleFormat::S16Le] {
+            state.set_dac_format(negotiated);
+            assert_eq!(status(&state)["dac"]["format"], "S24_3LE");
+            assert_eq!(status(&state)["content"]["format"], "S32_LE");
         }
     }
 
@@ -1202,16 +1163,11 @@ pub(crate) mod tests {
         assert_eq!(ring["writer_heartbeat_age_ms"], 12);
     }
 
-    /// The ring wire is DATA, not two constants spelled into the emitter.
-    ///
-    /// `S16_LE` and `2` are also this crate's defaults, so a stereo wire looks
-    /// like a hardcoded one. A wide wire shares neither value.
+    /// The ring wire is what the reader reported, not what was declared.
     #[test]
     fn snapshot_json_shm_ring_reports_a_wide_wire_as_the_reader_holds_it() {
         let cfg = Config {
-            content_bridge_mode: ContentBridgeMode::ShmRing,
-            content_channels: 6,
-            content_format: SampleFormat::S32Le,
+            content_channels: 2,
             shm_ring: Some("/dev/shm/jts-ring/content.ring".to_string()),
             ..test_config()
         };

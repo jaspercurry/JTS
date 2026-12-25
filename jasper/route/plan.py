@@ -74,18 +74,15 @@ from jasper.platform.env_load import (
 )
 from jasper.route.ring_readiness import saved_topology_reader
 from jasper.fanin.coupling import (
-    OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
-    OUTPUTD_CONTENT_BRIDGE_SHM_RING,
     TransportTopology,
     capture_half,
     dac_content_lane_marker_armed,
-    outputd_content_is_central_ring,
 )
 from jasper.grouping import config as grouping_config
 from jasper.output.classify import load_state as load_output_hardware_state
 from jasper.platform.json_fields import json_fingerprint, sha256_file
 from jasper.route.transport_coherence import (
-    transport_coherence_report,
+    transport_coherence_errors,
     transport_topology_for_coupling,
 )
 
@@ -508,7 +505,6 @@ def route_config_hash_for_plan(
 #: prose as :attr:`AudioRuntimePlan.route_policy_reason_codes`.
 ROUTE_POLICY_TRANSPORT_INCOHERENT = "transport_incoherent"
 ROUTE_POLICY_BONDED_MEMBER = "bonded_member_has_no_central_ring"
-ROUTE_POLICY_OUTPUTD_OFF_RING = "outputd_off_the_ring_pair"
 
 
 def _route_policy_errors(
@@ -521,38 +517,18 @@ def _route_policy_errors(
     """Route-policy refusals as ``(reason_code, message)`` pairs."""
     errors = [
         (ROUTE_POLICY_TRANSPORT_INCOHERENT, message)
-        for message in transport_coherence_report(
+        for message in transport_coherence_errors(
             outputd_env=outputd_env,
             camilla_devices=camilla_devices,
             read_saved_topology=read_saved_topology,
-        ).errors
+        )
     ]
-    if route.route_id != ROUTE_USB_LOW_LATENCY_48K:
-        return tuple(errors)
-
-    # THE POST-DSP END ASKS ITS OWN DAEMON'S ACCEPT SET, not a normalizer.
-    # outputd serves the ring for an UNDECLARED bridge key and parks on anything
-    # it cannot serve, so "the box is on the ring pair" is the question that one
-    # predicate answers — a policy demanding written tokens would turn the
-    # shipped low-latency claim red on every box the reconciler has not written
-    # yet. `outputd_content_is_central_ring` reads the dac-content marker as well
-    # as the bridge: a bonded member IS served, but off the ring PAIR this
-    # route's latency was measured on, so the claim must not stand. The fan-in
-    # half does not branch at all (ADR-0100).
-    outputd_on_ring = outputd_content_is_central_ring(outputd_env)
-
-    # usb_low_latency_48k runs on the CENTRAL shm_ring pair (Ring A plus
-    # whichever central post-DSP ring the box armed). That pair is what was
-    # measured, so the route policy accepts it and refuses everything else —
-    # including a bonded member, whose post-DSP hop is the bond's return ring.
-    if outputd_on_ring:
-        return tuple(errors)
-
-    if dac_content_lane_marker_armed(outputd_env):
-        # A BONDED MEMBER, not a misconfigured bridge. Its content comes off the
-        # bond's return ring by design, so the central-ring pair this route's
-        # latency was measured on does not exist here — and telling the operator
-        # to set a bridge key would be telling them to park the daemon.
+    # usb_low_latency_48k was measured on Ring A plus a CENTRAL post-DSP ring. A
+    # bonded member IS served, but off the bond's return ring, so the claim must
+    # not stand.
+    if route.route_id == ROUTE_USB_LOW_LATENCY_48K and dac_content_lane_marker_armed(
+        outputd_env
+    ):
         errors.append(
             (
                 ROUTE_POLICY_BONDED_MEMBER,
@@ -560,20 +536,6 @@ def _route_policy_errors(
                 "plays a bond off the dac-content return ring: the route's measured "
                 "pair is Ring A plus a CENTRAL post-DSP ring, and a bonded member "
                 "attaches no central ring. Ungroup this speaker to claim it again",
-            )
-        )
-    else:
-        # No `(unset)` fallback: the predicate answers True for an absent or
-        # blank value, so a refusal here always has a literal to name.
-        raw_bridge = (
-            str(outputd_env.get(OUTPUTD_CONTENT_BRIDGE_ENV_VAR) or "").strip().lower()
-        )
-        errors.append(
-            (
-                ROUTE_POLICY_OUTPUTD_OFF_RING,
-                f"{ROUTE_USB_LOW_LATENCY_48K} requires "
-                f"{OUTPUTD_CONTENT_BRIDGE_ENV_VAR}={OUTPUTD_CONTENT_BRIDGE_SHM_RING}; "
-                f"{raw_bridge} is not the one transport",
             )
         )
     return tuple(errors)

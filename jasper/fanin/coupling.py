@@ -133,15 +133,12 @@ RING_A_CHANNELS = 2
 # stereo program to content.ring via the ``jts_ring_playback`` ioplug, which
 # jasper-outputd reads one slot per DAC period.
 #
-# The env keys below are read by the Rust ``jasper-outputd`` daemon
-# (``rust/jasper-outputd/src/config.rs``) and pinned here so the Python control
-# plane names the same bridge the daemon reads. Ring A and Ring B are SEPARATE
+# The env key below is read by the Rust ``jasper-outputd`` daemon
+# (``rust/jasper-outputd/src/config.rs``). Ring A and Ring B are SEPARATE
 # ring files that can be tuned independently: Ring B stays at the 2-slot
 # ping-pong floor (outputd's compiled-in constant, not an env key), while
 # Ring A widened to 4 slots (#4124) for cushion against CamillaDSP
 # short-reads.
-OUTPUTD_CONTENT_BRIDGE_ENV_VAR = "JASPER_OUTPUTD_CONTENT_BRIDGE"
-OUTPUTD_CONTENT_BRIDGE_SHM_RING = "shm_ring"
 OUTPUTD_RING_PATH_ENV_VAR = "JASPER_OUTPUTD_SHM_RING_PATH"
 DEFAULT_OUTPUTD_RING_PATH = "/dev/shm/jts-ring/content.ring"
 # Ring B's n_slots. NOT env-derived (unlike the path above): outputd's reader
@@ -150,26 +147,11 @@ DEFAULT_OUTPUTD_RING_PATH = "/dev/shm/jts-ring/content.ring"
 # capacity math (:func:`ring_capacity_frames`) and must track that constant.
 DEFAULT_OUTPUTD_RING_SLOTS = 2
 
-# The width outputd REQUESTS on its content upstream. Single writer:
-# ``jasper-audio-hardware-reconcile``, from
-# :func:`jasper.route.ring_wire.content_lane_format_for_coupling`.
-OUTPUTD_CONTENT_FORMAT_ENV_VAR = "JASPER_OUTPUTD_CONTENT_FORMAT"
-# The width outputd assumes when that key is absent or empty: outputd's own
-# default (``rust/jasper-outputd/src/config.rs``), NOT whatever
-# :func:`jasper.route.ring_wire.resolve_ring_wire` would pick for this box. A reader that followed the
-# resolver here would refuse an arm for a wire the daemon has in fact declared.
-OUTPUTD_DEFAULT_CONTENT_FORMAT = "S16_LE"
-
-# The CamillaDSP→outputd content hop's width on the snd-aloop lanes. Wide, so
+# The CamillaDSP→outputd content hop's width. Wide, so
 # CamillaDSP's float math stays wide all the way to outputd's i32 program spine
 # and the ONE deliberate output quantization happens at the DAC edge, at the
 # DAC's own declared width — outputd's mixing, ducking and trim then do their
 # arithmetic on full-resolution content.
-#
-# Both other carriers of this width are derived rather than restated:
-# ``deploy/camilladsp/outputd-cutover.yml`` on both ring halves, and outputd's
-# ``JASPER_OUTPUTD_CONTENT_FORMAT`` through
-# :func:`jasper.route.ring_wire.content_lane_format_for_coupling`.
 DEFAULT_PLAYBACK_FORMAT = "S32_LE"
 
 # Ring B playback device — the WRITE direction of the same ``jts_ring`` plugin
@@ -199,8 +181,8 @@ DEFAULT_OUTPUTD_ACTIVE_RING_PATH = "/dev/shm/jts-ring/active-content.ring"
 # The reconciler's marker that outputd's endpoint IS the active ring. Written by
 # ``deploy/bin/jasper-audio-hardware-reconcile`` in the SAME helper, from the
 # SAME decision, as ``JASPER_OUTPUTD_ACTIVE_LANE``: one fact with two consumers.
-# outputd bails on the incoherent pair (marker without the lane), and under the
-# ``shm_ring`` bridge enforces the biconditional "the active ring path may be
+# outputd bails on the incoherent pair (marker without the lane), and on the
+# central ring enforces the biconditional "the active ring path may be
 # read ONLY by an armed active endpoint, and an armed active endpoint may read
 # ONLY the active ring path".
 OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR = "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT"
@@ -211,26 +193,19 @@ OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR = "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT"
 # every consumer matches on, so each distinct transport gets its own name: an
 # exhaustive match over named shapes fails LOUD on one nobody handled.
 #
-# ``shm_ring_active`` is selected on the PERSISTED COUPLING plus the reconciler's
-# endpoint MARKER, deliberately NOT on the observed ``camilla_playback_device``:
+# ``shm_ring_active`` is selected on the reconciler's endpoint MARKER,
+# deliberately NOT on the observed ``camilla_playback_device``:
 # selecting on the observed device would make
-# :func:`jasper.route.transport_coherence.transport_coherence_report`'s playback
+# :func:`jasper.route.transport_coherence.transport_coherence_errors`'s playback
 # comparison vacuous.
 TRANSPORT_SHM_RING_ACTIVE = "shm_ring_active"
-# One END of the box is off the one transport (ADR-0100): a coupling or bridge
-# declaration a daemon parks on. Not a second route: jasper.control.transport_eligibility
-# is what names such a box. The ring MARKER's shape is NOT this one — see
-# TRANSPORT_DAC_CONTENT_RING below, which is served.
-TRANSPORT_OFF_RING = "off_ring"
 # A DUMB bonded member: outputd's content comes off the dac-content RETURN ring
-# and no CENTRAL post-DSP ring is attached. Its own shape rather than
-# TRANSPORT_OFF_RING, whose comparisons assume nothing is feeding outputd —
-# while Ring A is still live here and must keep being compared.
+# and no CENTRAL post-DSP ring is attached. Ring A is still live here and must
+# keep being compared.
 TRANSPORT_DAC_CONTENT_RING = "dac_content_ring"
 # Every named shape, so an exhaustive consumer can assert it handled one.
 TRANSPORT_SHAPES = frozenset(
     (
-        TRANSPORT_OFF_RING,
         COUPLING_SHM_RING,
         TRANSPORT_SHM_RING_ACTIVE,
         TRANSPORT_DAC_CONTENT_RING,
@@ -238,7 +213,7 @@ TRANSPORT_SHAPES = frozenset(
 )
 # Every shape whose post-DSP hop is an SHM ring CamillaDSP drives. Membership,
 # never a ``==`` on one name: a consumer that tested only ``shm_ring`` would
-# silently take its OFF-RING arm on an active-ring box. The dac-content shape is
+# silently skip an active-ring box. The dac-content shape is
 # NOT a member — its post-DSP hop is a ring CamillaDSP does not drive, so every
 # camilla-endpoint comparison here is meaningless there.
 RING_TRANSPORT_SHAPES = frozenset((COUPLING_SHM_RING, TRANSPORT_SHM_RING_ACTIVE))
@@ -402,88 +377,22 @@ def resolve_ring_slots(raw_slots: str | None) -> int:
     )
 
 
-#: Every spelling ``Config::from_env`` accepts for the ring, lower-cased. Kept in
-#: lockstep with the Rust match arm (``rust/jasper-outputd/src/config.rs``):
-#: answering a narrower set here would report a box on an alias as OFF the
-#: transport it is demonstrably running.
-_OUTPUTD_RING_BRIDGE_SPELLINGS = frozenset(
-    {OUTPUTD_CONTENT_BRIDGE_SHM_RING, "shmring", "ring"}
-)
-
-
-def outputd_bridge_is_ring(raw: str | None) -> bool:
-    """Is outputd on the ring, given this box's raw bridge declaration?
-
-    UNDECLARED IS THE RING: ``None`` and empty/whitespace answer True, because
-    the daemon reads that key as
-    ``env_str("JASPER_OUTPUTD_CONTENT_BRIDGE", "shm_ring")`` and this predicate
-    answers what outputd IS RUNNING. Everything else answers False — each of
-    those makes outputd park (config.rs), so False is the honest answer there
-    too. The accepted set mirrors the daemon's aliases
-    (:data:`_OUTPUTD_RING_BRIDGE_SPELLINGS`).
-
-    CANNOT SEE A READ FAILURE: callers that cannot open ``outputd.env`` hand it
-    an empty string, indistinguishable from an undeclared key.
-    """
-    declared = (raw or "").strip().lower()
-    return not declared or declared in _OUTPUTD_RING_BRIDGE_SPELLINGS
-
-
 def dac_content_lane_marker_armed(env: "Mapping[str, str]") -> bool:
-    """Is this box armed onto the bonded dac-content RETURN ring?
+    """Does outputd take the bonded RETURN ring as its content source here?
 
-    Reads :data:`DAC_CONTENT_LANE_ENV`, whose
-    single writer is ``jasper.multiroom.reconcile.outputd_grouping_env``. A BARE
-    marker, so the accept-set is outputd's own ``env_switch`` vocabulary
+    Armed, it is the only ring outputd attaches; not armed, outputd reads the
+    CENTRAL post-DSP ring. Takes the MERGED env
+    (:func:`jasper.platform.env_load.outputd_reconciled_env`): the marker lives
+    in outputd's second ``EnvironmentFile=`` layer.
+
+    :data:`DAC_CONTENT_LANE_ENV`'s single writer is
+    ``jasper.multiroom.reconcile.outputd_grouping_env``. A BARE marker, so the
+    accept-set is outputd's own ``env_switch`` vocabulary
     (:data:`SWITCH_ON_WORDS`) and ``=0`` is not armed — a reader testing
     mere PRESENCE would call a cleared bond armed, since that writer clears by
     writing the key EMPTY.
     """
     return switch_is_on(env.get(DAC_CONTENT_LANE_ENV))
-
-
-def dac_content_ring_served(env: "Mapping[str, str]") -> bool:
-    """Will outputd SERVE this box off the bonded dac-content return ring?
-
-    outputd's acceptance, mirrored key for key: the marker armed AND no bridge
-    DECLARED beside it. Blank counts as undeclared because outputd reads that key
-    with ``env_optional`` (``rust/jasper-outputd/src/config.rs``).
-
-    Marker beside a declared bridge is :func:`dac_content_marker_contradicted`,
-    the pair outputd refuses at EX_CONFIG.
-    """
-    return dac_content_lane_marker_armed(env) and not _outputd_bridge_declared(env)
-
-
-def dac_content_marker_contradicted(env: "Mapping[str, str]") -> bool:
-    """Marker armed AND a bridge declared beside it — the pair outputd REFUSES.
-
-    ``rust/jasper-outputd/src/config.rs`` bails EX_CONFIG on this shape, and the
-    unit's ``RestartPreventExitStatus=78`` turns that into a parked daemon: the
-    box is silent while every writer thinks it is bonded.
-    """
-    return dac_content_lane_marker_armed(env) and _outputd_bridge_declared(env)
-
-
-def _outputd_bridge_declared(env: "Mapping[str, str]") -> bool:
-    """Does this env DECLARE a content bridge, as outputd's ``env_optional`` reads it?"""
-    return bool((env.get(OUTPUTD_CONTENT_BRIDGE_ENV_VAR) or "").strip())
-
-
-def outputd_content_is_central_ring(env: "Mapping[str, str]") -> bool:
-    """Does outputd take the CENTRAL post-DSP ring as its content source here?
-
-    TWO KEYS, ONE QUESTION: an armed dac-content marker selects the bonded RETURN
-    ring and leaves ``shm_ring`` unattached while declaring no bridge — which
-    :func:`outputd_bridge_is_ring` alone would read as the central ring.
-
-    Takes the MERGED env (:func:`jasper.platform.env_load.outputd_reconciled_env`): the
-    marker lives in outputd's second ``EnvironmentFile=`` layer. An empty mapping
-    reads as the ring, the same as an unwritten box.
-    """
-    return not dac_content_lane_marker_armed(env) and outputd_bridge_is_ring(
-        env.get(OUTPUTD_CONTENT_BRIDGE_ENV_VAR)
-    )
 
 
 def resolve_outputd_ring_path(raw_path: str | None) -> str:
