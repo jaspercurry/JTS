@@ -121,9 +121,9 @@ class Pass:
         self.env_file = env.get("JASPER_ENV_FILE") or BASE_ENV_PATH
         self.outputd_env_file = env.get("JASPER_OUTPUTD_ENV_FILE") or OUTPUTD_ENV_PATH
         self.outputd_env_stage: str | None = None
-        # The asound-template render candidate, from mkstemp until os.replace
-        # consumes it. Recorded so main()'s cleanup sweeps one a signal left.
-        self.asound_template_temp: str | None = None
+        # The asound.conf render candidate, from mkstemp until os.replace
+        # consumes it. main()'s cleanup sweeps one that was not published.
+        self.asound_conf_temp: str | None = None
         self.outputd_env_stage_rejected = False
         self.outputd_env_stage_hold = ExitStack()
         self.fanin_env_file = env.get("JASPER_FANIN_ENV_FILE") or FANIN_ENV_PATH
@@ -131,12 +131,8 @@ class Pass:
             env.get("JASPER_ASOUND_SOURCE_TEMPLATE")
             or "/etc/jasper/asoundrc.jasper.source"
         )
-        self.asound_template = (
-            env.get("JASPER_ASOUND_TEMPLATE") or "/etc/jasper/asoundrc.jasper.template"
-        )
-        self.render_asound_conf = (
-            env.get("JASPER_RENDER_ASOUND_CONF")
-            or "/usr/local/sbin/jasper-render-asound-conf"
+        self.asound_conf = (
+            env.get("JASPER_ASOUND_CONF") or "/var/lib/jasper-asound/asound.conf"
         )
         self.asound_render_lib = _resolve_asound_render_lib()
         self.systemctl = env.get("JASPER_SYSTEMCTL") or "systemctl"
@@ -333,7 +329,7 @@ class Pass:
             # install.sh runs that verb from the same tree it is about to
             # install from: a broken library has to fail the install, not
             # answer it. Unreadable, the `bash -c source` in
-            # render_asound_if_needed exits 127 — which preserves the template
+            # render_asound_if_needed exits 127 — which preserves asound.conf
             # but lets the pass go on to restart jasper-outputd against an
             # asound.conf naming a different DAC than the outputd.env it just
             # committed. The shell reconciler exited 66 here for the same reason.
@@ -538,8 +534,8 @@ def main(argv: list[str] | None = None) -> int:
         status = exc.code if isinstance(exc.code, int) else 1
     finally:
         env_files.cleanup_outputd_env_stage(run)
-        if run.asound_template_temp:
-            Path(run.asound_template_temp).unlink(missing_ok=True)
+        if run.asound_conf_temp:
+            Path(run.asound_conf_temp).unlink(missing_ok=True)
         run.log("exit", signal=run.signalled or "none", status=status)
         for signum, disposition in previous.items():
             signal.signal(signum, disposition)

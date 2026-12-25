@@ -189,10 +189,7 @@ def test_shairport_pins_soxr_interpolation():
 def test_install_writes_fanin_asound_conf_and_ships_no_switcher():
     install = installer_text()
     assert "jasper_asound_render_template" in install
-    assert '"${ENV_DIR}/asoundrc.jasper.template"' in install
-    assert "/usr/local/sbin/jasper-render-asound-conf" in install
     assert "ln -sfn /var/lib/jasper-asound/asound.conf /etc/asound.conf" in install
-    assert "chmod 0644 /var/lib/jasper-asound/asound.conf" in install
     assert 'grep -q "shairport_substream" /etc/asound.conf' in install
     assert "_start_core_graph_units jasper-camilla.service jasper-fanin.service" in install
     assert "/usr/local/sbin/jasper-audio-topology fanin" not in install

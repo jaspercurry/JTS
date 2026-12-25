@@ -33,7 +33,7 @@ def publish_reconcile_inputs(run: Pass) -> None:
         ("input", "JASPER_OUTPUTD_ENV_FILE", run.outputd_env_file),
         ("input", "JASPER_FANIN_ENV_FILE", run.fanin_env_file),
         ("input", "JASPER_ASOUND_SOURCE_TEMPLATE", run.asound_source_template),
-        ("input", "JASPER_ASOUND_TEMPLATE", run.asound_template),
+        ("input", "JASPER_ASOUND_CONF", run.asound_conf),
         ("input", "JASPER_I2S_HAT_INTENT_FILE", run.i2s_hat_intent_file),
         ("input", "JASPER_I2S_HAT_REBOOT_REQUIRED_PATH", run.i2s_hat_reboot_required_path),
         ("input", "-", run.management_transport_marker),
