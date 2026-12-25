@@ -455,9 +455,7 @@ def _emit_sub_baseline_definitions(crossover_fc_hz: float) -> list[str]:
     """The local-sub baseline filter definitions: LR4 low-pass + gain + limiter.
 
     The durable graph's sub protection is this ``gain <= 0`` + limiter,
-    band-limited by the LR4 low-pass at the bass-management corner. The
-    commissioning-tone bounds (50 Hz floor / 300 ms) live in
-    ``driver_protection.driver_protection_profile('subwoofer')`` instead.
+    band-limited by the LR4 low-pass at the bass-management corner.
     """
     return [
         *emit_linkwitz_riley(
