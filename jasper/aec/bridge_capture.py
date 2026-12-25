@@ -24,18 +24,16 @@ from jasper.aec.bridge_telemetry import (
 )
 from ..mics import xvf3800 as _mic_profile
 
-# `sounddevice` is imported where a capture device is opened, not here, so
-# importing this module costs no PortAudio. tests/test_lazy_imports.py pins it.
+# `sounddevice` is imported where a capture device is opened, so importing this
+# module costs no PortAudio. tests/test_lazy_imports.py pins it.
 
-# 320 samples @ 16 kHz = one 20 ms capture block.
+# 20 ms at 16 kHz.
 FRAME_SAMPLES = 320
 SAMPLE_RATE = 16000
 
-# Capture geometry for the mic. The device name is a PortAudio substring
-# match — NOT an ALSA pcm string: PortAudio enumerates ALSA cards by card
-# description, not `hw:CARD=` syntax. The default matches
-# "Array: USB Audio (hw:N,0)" on the legacy square firmware and
-# "L16K6Ch: USB Audio (hw:N,0)" on the Flex linear firmware.
+# The mic device name is a PortAudio substring match, NOT an ALSA pcm string: the
+# default matches "Array: USB Audio (hw:N,0)" on the square firmware and "L16K6Ch:
+# USB Audio (hw:N,0)" on the Flex linear firmware.
 MIC_CHANNELS = _mic_profile.RECOMMENDED_CAPTURE_CHANNELS
 MIC_CHANNEL_INDEX = _mic_profile.MIC_CHANNEL_INDEX
 
@@ -50,15 +48,11 @@ def mic_thread(
     stats: BridgeStats,
     shutdown: threading.Event,
 ) -> None:
-    """Capture 16 kHz 6-ch from the XVF chip, pluck channel
-    MIC_CHANNEL_INDEX and push mono int16 frames into `mic_q`.
+    """Capture 16 kHz 6-ch from the XVF chip and push channel MIC_CHANNEL_INDEX into
+    `mic_q` as mono int16 frames. `raw0_q` gets channel 2 (raw mic 0, no chip DSP).
 
-    `SHF_BYPASS=0` with `OP_L/R=[7,0]/[7,1]` makes channels 0/1 the fixed
-    150°/210° ASR beams.
-
-    When `raw0_q` is provided, channel 2 (raw mic 0, no chip DSP) is ALSO
-    extracted onto that queue. Independent queue and extraction so a backlog
-    on one cannot stall the other.
+    `SHF_BYPASS=0` with `OP_L/R=[7,0]/[7,1]` makes channels 0/1 the fixed 150°/210°
+    ASR beams.
     """
     mic_drop_log = DropLogDebouncer()
 
@@ -79,15 +73,12 @@ def mic_thread(
                     drops, window_sec,
                 )
         if raw0_q is not None:
-            # Channel 2 = raw mic 0 ADC output, bypassing the chip's
-            # BF/NS/AGC/HPF. `copy=True` so the slice does not share backing
-            # storage with `indata`, which sounddevice reuses.
+            # `copy=True`: sounddevice reuses `indata`.
             raw0 = indata[:, 2].astype(np.int16, copy=True)
             try:
                 raw0_q.put_nowait(raw0.tobytes())
             except Full:
-                # Observational leg: drop quietly rather than flood the
-                # journal during a stall the mic_q path already reports.
+                # Quiet: the mic_q path already reports the stall.
                 stats.inc_nested("queue_drops", "raw0")
                 pass
         if chip_aec_qs and chip_beam_plan:

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Small ownership gate for assistant-facing speaker output."""
+"""Lets only one assistant-output episode own TTS/ducking."""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ AssistantOutputKind = Literal["turn", "proactive", "admin", "feedback"]
 
 @dataclass(frozen=True)
 class AssistantOutputEpisode:
-    """Token for one audible assistant episode."""
 
     id: int
     kind: AssistantOutputKind
@@ -23,7 +22,6 @@ class AssistantOutputEpisode:
 
 
 class AssistantOutputGate:
-    """Allow only one assistant-output episode to own TTS/ducking."""
 
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
@@ -54,17 +52,11 @@ class AssistantOutputGate:
         return self._epoch
 
     async def wait_idle(self, timeout: float) -> bool:
-        """Wait until no episode owns output. Returns whether it went idle.
+        """Whether no episode owned output within ``timeout``.
 
-        Event-driven off the same idle signal `begin_turn` waits on — no
-        polling, and no cost at all when the gate is already idle (the
-        loop body never runs, so this never yields to the event loop).
-
-        The re-check loop is deliberate: `asyncio.Event` wakes every
-        waiter the instant it is set, so a waiter can be resumed by an
-        episode that ended and be scheduled only after the next one has
-        begun. Re-reading `_active` after each wake makes the answer
-        true at return time rather than at wake time.
+        `asyncio.Event` wakes every waiter the instant it is set, so a waiter
+        may be scheduled only after the next episode has begun. Re-reading
+        `_active` after each wake makes the answer true at return time.
         """
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
@@ -117,11 +109,8 @@ class AssistantOutputGate:
             return self._begin_if_idle_locked(kind)
 
     async def pause_admission(self) -> bool:
-        """Atomically refuse every future assistant-output admission.
-
-        Returns whether this call changed the gate. Repeated pauses are
-        harmless and retain the same closed admission boundary.
-        """
+        """Refuse every future admission. Returns whether this call changed the
+        gate."""
 
         async with self._lock:
             if self._admission_paused:
@@ -131,11 +120,9 @@ class AssistantOutputGate:
             return True
 
     async def drain_paused(self, timeout: float) -> bool:
-        """Boundedly drain the episode admitted before ``pause_admission``.
-
-        Refuse misuse rather than turning a non-atomic observe-then-wait back
-        into the authority. Once paused, no episode can replace the one this
-        method observes, so ``True`` proves the boundary is silent now.
+        """Wait for the episode admitted before ``pause_admission``. Once
+        paused, no episode can replace it, so ``True`` proves the boundary is
+        silent now.
         """
 
         if not self._admission_paused:
@@ -143,11 +130,8 @@ class AssistantOutputGate:
         return await self.wait_idle(timeout)
 
     async def resume_admission(self) -> bool:
-        """Reopen output admission, idempotently.
-
-        Returns whether this call changed the gate. Waiting turns are released
-        together and still serialize through the existing ownership lock.
-        """
+        """Returns whether this call changed the gate. Waiting turns are
+        released together and still serialize through the ownership lock."""
 
         async with self._lock:
             if not self._admission_paused:

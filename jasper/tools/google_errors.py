@@ -61,11 +61,8 @@ def no_credentials_error(account_name: str, setup_url: str) -> dict:
 
 
 def api_error(label: str, account_name: str, exc: Exception) -> dict:
-    """Generic fallback for an HTTP error, a transport failure or a timeout,
-    shared by gmail.py and calendar.py. Logged with the full traceback for
-    debugging; the model speaks the short version. `label` names the failing
-    surface ('gmail', 'calendar') for both the log line and the `_FRIENDLY`
-    lookup."""
+    """For an HTTP error, a transport failure or a timeout. The traceback goes to
+    the log; the model speaks the short version."""
     logger.warning(
         "%s API error for %s: %s", label, account_name, exc, exc_info=True,
     )

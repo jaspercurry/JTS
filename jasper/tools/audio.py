@@ -30,8 +30,8 @@ def _get_control_client() -> AsyncControlClient:
 
 
 def _pair_follower_active() -> bool:
-    """Read the follower role fresh; bonded content bypasses its local DSP.
-    The control API forwards volume writes to the audible leader."""
+    """Read fresh: bonded content bypasses a follower's local DSP, so volume
+    writes must go to the audible leader through the control API."""
     from ..grouping.config import load_config  # lazy: import cost, grouping stays out of jasper-voice until a volume tool runs; test patch boundary (tests/test_tools_audio.py)
     from ..grouping.effective_role import effective_follower_leader_addr  # lazy: import cost, grouping stays out of jasper-voice until a volume tool runs
 
@@ -63,8 +63,7 @@ async def _pair_volume(path: str, body: dict | None = None) -> dict | None:
     payload = resp.json()
     payload = payload if isinstance(payload, dict) else {}
     if not resp.ok:
-        # jasper-control relays the leader's own error verdicts
-        # (status + body) — pass the specific reason to the LLM.
+        # jasper-control relays the leader's own error; pass the reason on.
         return {
             "error": str(payload.get("error"))
             if payload.get("error")

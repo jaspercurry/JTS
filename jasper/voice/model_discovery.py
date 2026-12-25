@@ -4,9 +4,8 @@
 
 """Manual discovery of provider voice models for the /voice wizard.
 
-Discovery is deliberately operator-triggered. The wizard reads this
-module's cache during normal page renders, but provider network calls
-only happen when a user presses "Refresh available models".
+Page renders read only this module's cache; provider network calls happen only
+when a user presses "Refresh available models".
 """
 from __future__ import annotations
 
@@ -18,12 +17,8 @@ from jasper.platform.atomic_io import atomic_write_json
 from jasper.platform.json_fields import utc_now_iso
 from .catalog import provider_by_id, resolve
 
-# httpx is imported lazily inside the fetch helpers — this module is
-# imported at the top of the /voice wizard (for its cache readers),
-# which is socket-activated and must stay light (same documented
-# convention as jasper/transit/providers/nyc_bus.py). Page renders only
-# read the JSON cache; httpx loads when an operator presses "Refresh
-# available models".
+# httpx is imported lazily in the fetch helpers: the socket-activated /voice
+# wizard imports this module and must stay light.
 if TYPE_CHECKING:
     import httpx
 
@@ -80,8 +75,7 @@ def _safe_get_json(
     except httpx.TimeoutException as e:
         raise ModelDiscoveryError("models endpoint timed out") from e
     except httpx.HTTPError as e:
-        # httpx error strings can include full URLs. Keep surfaced errors
-        # deliberately generic so provider request details never leak keys.
+        # httpx error strings can include full URLs, which may leak keys.
         raise ModelDiscoveryError(
             f"models endpoint request failed ({e.__class__.__name__})",
         ) from e
@@ -175,11 +169,8 @@ def fetch_provider_model_ids(
     *,
     http: httpx.Client | None = None,
 ) -> tuple[str, ...]:
-    """Fetch voice-capable model IDs for one provider.
-
-    The filters are intentionally conservative. Provider model-list
-    endpoints are useful discovery hints, not proof that a model is
-    tested on this speaker.
+    """The filters are intentionally conservative: a provider's model list is a
+    hint, not proof that a model is tested on this speaker.
     """
     api_key = api_key.strip()
     if not api_key:

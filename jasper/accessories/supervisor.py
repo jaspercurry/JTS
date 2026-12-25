@@ -25,20 +25,17 @@ logger = logging.getLogger(__name__)
 
 # Long enough that a transient fault costs one gesture rather than a session.
 RESTART_BACKOFF_SEC = 2.0
-# Consecutive failures double the wait up to this ceiling, so a bridge that can
-# never start (no BlueZ, no udev, a broken venv) idles instead of spinning the
-# Pi Zero 2 W's single core and writing a journal line every 2 s forever. The
-# attempt count rides along on every failure line.
+# The ceiling of the doubling wait, so a bridge that can never start (no BlueZ, no
+# udev) doesn't spin the Pi Zero 2 W's single core and write a journal line every
+# 2 s forever.
 MAX_RESTART_BACKOFF_SEC = 60.0
 
 _publish_failure_warned = False
 
 Bridge = Callable[[], Awaitable[None]]
 Publish = Callable[[], None]
-# A bridge with live state of its own (the HID bridge's readers, a mic
-# adapter's link) reports it through this: the supervisor calls it once with
-# its publish hook and merges the live mapping it gets back into that bridge's
-# status entry, so every publish carries it next to restarts/last_error.
+# A bridge with live state of its own: called once with the publish hook, it
+# returns a live mapping that every publish then carries in the bridge's entry.
 Detail = Callable[[Publish], Mapping[str, Any]]
 
 
@@ -49,10 +46,9 @@ def _publish(health: Mapping[str, Any], status_path: str | os.PathLike) -> None:
         # (Group=jasper) read it.
         atomic_write_json(status_path, {"bridges": health}, mode=0o640)
     except OSError as exc:
-        # Fail-soft for the bridges, which keep running; jasper-voice then
-        # reads every accessory mic as not ready and refuses its holds with
-        # the cue. One WARNING per process (a missing RuntimeDirectory is a
-        # deploy bug worth seeing once), then quiet: this runs on every restart.
+        # Fail-soft for the bridges. jasper-voice then reads every accessory mic as
+        # not ready and refuses its holds with the cue. One WARNING per process: a
+        # missing RuntimeDirectory is a deploy bug, and this runs on every restart.
         log_event(
             logger,
             "accessory.status_publish_failed",
@@ -108,7 +104,6 @@ async def supervise(
     status_path: str | os.PathLike = STATUS_PATH,
     details: Mapping[str, Detail] | None = None,
 ) -> None:
-    """Run every bridge until cancelled, restarting each one independently."""
 
     health: dict[str, dict[str, Any]] = {
         name: {"restarts": 0, "last_error": None} for name in bridges
@@ -132,10 +127,8 @@ async def supervise(
     finally:
         for task in tasks:
             task.cancel()
-        # Awaited, not just cancelled: the bridges release real resources in
-        # their own finally blocks (GATT StopNotify, the D-Bus and UDP
-        # sockets, the udev observer thread, evdev fds). A cancelled gather
-        # already drains its own children, so this covers the other exit —
-        # gather propagating one bridge failure while its siblings are still
-        # unwinding.
+        # Awaited, not just cancelled: the bridges release real resources in their
+        # own finally blocks (GATT StopNotify, D-Bus and UDP sockets, the udev
+        # observer thread, evdev fds), and gather may propagate one bridge's failure
+        # while its siblings still unwind.
         await asyncio.gather(*tasks, return_exceptions=True)

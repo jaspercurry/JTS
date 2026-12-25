@@ -30,17 +30,15 @@ DEFAULT_MIC_PROFILE_STATE_PATH = "/run/jasper-mic-profile/xvf3800.json"
 
 
 def mic_profile_state_path() -> str:
-    """Resolved XVF-enrichment JSON path (env override wins, for tests)."""
     return os.environ.get(
         "JASPER_MIC_PROFILE_STATE_PATH", DEFAULT_MIC_PROFILE_STATE_PATH
     )
 
 
 # The gate marker's ``reason=`` vocabulary. ``jasper-aec-reconcile``'s
-# ``mark_absent`` is its only writer and may write nothing outside
-# this set; anything else read back (an older build, a hand-edited marker) is
-# ``MIC_ABSENT_UNKNOWN``. The operator prose these codes replaced is the
-# marker's ``detail=`` line — display text, matched on by nobody.
+# ``mark_absent`` is its only writer and may write nothing outside this set;
+# anything else read back (an older build, a hand-edited marker) is
+# ``MIC_ABSENT_UNKNOWN``.
 MIC_ABSENT_NO_LOCAL_OR_ACCESSORY = "no_local_or_accessory_mic"
 MIC_ABSENT_ACCESSORY_UNKNOWN = "accessory_mic_unknown"
 MIC_ABSENT_XVF_CAPTURE_ABSENT = "xvf_capture_absent"
@@ -64,23 +62,17 @@ MIC_ABSENT_GENERIC_DETAIL = "no usable microphone detected"
 
 @dataclass(frozen=True)
 class MicPresence:
-    """Unified, display-ready voice-input status.
-
-    ``present`` is the generic verdict (any input). ``accessory_sources`` names
-    the push-to-talk inputs published by ``jasper-accessory-reconcile``. The
-    ``is_xvf`` block is XVF-specific enrichment, populated only when the present
-    local mic is a detected XVF3800.
-    """
+    """``present`` is the generic verdict (any input). The ``is_xvf`` block is
+    populated only when the present local mic is a detected XVF3800."""
 
     present: bool
     #: Why absent, as a MIC_ABSENT_REASONS code; "" when present.
     reason: str = ""
-    #: Operator prose for that code (a card name, a probe status, the unit to
-    #: inspect). Display only — switch on ``reason``, never on this.
+    #: Operator prose for that code. Display only: switch on ``reason``.
     detail: str = ""
-    # Push-to-talk source ids from jasper-accessory-reconcile. Non-empty means
-    # a paired accessory mic satisfies the gate on its own — it does NOT imply
-    # anything about the local mic (see the module docstring).
+    # Push-to-talk source ids from jasper-accessory-reconcile. Non-empty means a
+    # paired accessory mic satisfies the gate on its own; it does NOT imply
+    # anything about the local mic.
     accessory_sources: tuple[str, ...] = ()
     is_xvf: bool = False  # present mic is a detected XVF3800 -> enrichment below
     alsa_card: str = ""
@@ -91,35 +83,24 @@ class MicPresence:
 
     @property
     def parked(self) -> bool:
-        """jasper-voice is parked for no usable input — the inverse of present."""
+        """jasper-voice is parked for no usable input."""
         return not self.present
 
     @property
     def absent_confirmed(self) -> bool:
-        """No usable voice input of any kind (the reconciler's generic gate). The
-        single case status surfaces render as one expected line, never a red
-        failure."""
+        """No usable voice input of any kind: status surfaces render it as one
+        expected line, never a red failure."""
         return not self.present
 
     @property
     def accessory_present(self) -> bool:
-        """A paired accessory microphone is published for push-to-talk.
-
-        The doctor's local-device checks read this to tell "this box has no
-        local mic, but a push-to-talk accessory is paired" (expected) from
-        "this box's configured mic is missing and nothing replaces it"
-        (a failure). *Paired*, not in use: nothing here observes the daemon."""
+        """*Paired*, not in use: nothing here observes the daemon."""
         return bool(self.accessory_sources)
 
     @property
     def accessory_summary(self) -> str:
-        """``"push-to-talk accessory paired: a, b"``, or ``""`` when none is.
-
-        Deliberately says *paired*, not *running*/*in use*. This record is
-        derived from the gate marker and the accessory owner's published file;
-        neither says anything about whether jasper-voice is up, so a
-        present-tense claim about the daemon would be one this module cannot
-        support."""
+        """Says *paired*, not *running*: neither source file says whether
+        jasper-voice is up."""
         if not self.accessory_sources:
             return ""
         return "push-to-talk accessory paired: " + ", ".join(
@@ -128,7 +109,6 @@ class MicPresence:
 
     @property
     def summary(self) -> str:
-        """One-line, human-facing status for headlines / dashboards."""
         if not self.present:
             why = self.detail or MIC_ABSENT_GENERIC_DETAIL
             return (
@@ -147,37 +127,25 @@ class MicPresence:
                 self.accessory_sources
             ) else local
         if self.accessory_sources:
-            # No XVF enrichment, so — unlike the branch above — there is no
-            # local evidence to compose with. Two shapes land here and this
-            # record cannot tell them apart: a box with NO local mic and a
-            # paired remote, and a box with a healthy non-XVF local mic (a
-            # custom JASPER_MIC_DEVICE, a plain USB mic) that also has one.
-            #
-            # So two things this must NOT say. Not "present": on the first
-            # shape that is the lie an operator would act on. And not that
-            # voice is *running* on the accessory: the marker reports the start
-            # gate only. The first shape CAN answer now (issue #2205's daemon
-            # half plans zero wake legs and serves the button), which makes the
-            # runtime claim tempting and no less unfounded — nothing here looks
-            # at the daemon. State the gate, and hand the local half to the
-            # checks that actually probe the device.
+            # Two shapes land here and this record cannot tell them apart: a
+            # box with NO local mic and a paired remote, and one with a healthy
+            # non-XVF local mic that also has a remote. So don't say "present",
+            # and don't say that voice is *running*: the marker reports the
+            # start gate only.
             return (
                 f"voice-input gate open — {self.accessory_summary}; "
                 "this record cannot see the local mic — the doctor's "
                 "`mic ALSA card` / `mic capture` checks own that half"
             )
-        # Present non-XVF mic: the per-device mic checks report its specifics.
         return "present"
 
 
 def _marker_fields() -> tuple[str, str]:
     """``(reason code, detail prose)`` from the marker body.
 
-    An unrecognised or missing ``reason=`` is ``MIC_ABSENT_UNKNOWN``, never the
-    raw token: the code is a closed wire vocabulary, so prose from an older
-    build must not pass through as one. When that happens and the marker
-    carries no ``detail=`` of its own, the unrecognised token becomes the
-    detail instead, so an older build's free-form reason still displays.
+    An unrecognised ``reason=`` is ``MIC_ABSENT_UNKNOWN``, never the raw token.
+    Without a ``detail=`` of its own, that token becomes the detail, so an
+    older build's free-form reason still displays.
     """
     fields = parse_env_mapping("\n".join(voice_input_absent_marker_lines()))
     code = fields.get("reason", "")
@@ -191,29 +159,20 @@ def _marker_fields() -> tuple[str, str]:
 
 
 def read_mic_presence(state_path: str | None = None) -> MicPresence:
-    """Resolve current voice-input status from the reconcilers' SSOTs.
-
-    Presence is generic (the gate marker); accessory sources come from their
-    owner's published env file; XVF detail is enrichment. Never raises — a
-    missing/corrupt enrichment JSON just means "present, no XVF detail", and an
-    unreadable accessory file just means "no accessory".
+    """Never raises: a missing/corrupt enrichment JSON means "present, no XVF
+    detail", and an unreadable accessory file means "no accessory".
     """
-    # This function is a display surface and must never raise, so the two cases
-    # read_accessory_mic_sources deliberately propagates — an unreadable file
+    # read_accessory_mic_sources deliberately propagates an unreadable file
     # (OSError/UnicodeDecodeError) and an unparsable one (ManualMicSourcesError,
-    # a ValueError subclass) — both degrade to "no accessory" here. The gate
-    # writer, which must tell all three facts apart, does NOT catch them.
+    # a ValueError subclass); the gate writer must tell them apart.
     try:
         accessory_sources = read_accessory_mic_sources()
     except (OSError, UnicodeDecodeError, ValueError):
         accessory_sources = ()
     if voice_parked_no_mic():
-        # The reconciler positively determined there is no safe, usable input
-        # of any kind. One generic unavailable verdict. accessory_sources is
-        # carried through rather than assumed empty: if the two ever disagree
-        # (a marker written before the accessory half was published, then a
-        # reconcile that has not run yet), the record shows both facts instead
-        # of hiding one.
+        # accessory_sources is carried through rather than assumed empty: if
+        # the marker is older than the accessory file, the record shows both
+        # facts.
         reason, detail = _marker_fields()
         return MicPresence(
             present=False,
@@ -221,10 +180,7 @@ def read_mic_presence(state_path: str | None = None) -> MicPresence:
             detail=detail,
             accessory_sources=accessory_sources,
         )
-    # Usable voice input is present. Enrich with XVF detail iff a detected XVF
-    # is the local mic (its profile JSON says present); a present non-XVF mic
-    # has no XVF JSON and is reported simply as present (the per-device checks
-    # show specifics).
+    # A present non-XVF mic has no XVF JSON and is reported simply as present.
     payload = read_json_mapping(Path(state_path or mic_profile_state_path()))
     if payload and payload.get("present"):
         chan = payload.get("capture_channels")

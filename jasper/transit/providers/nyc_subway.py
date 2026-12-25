@@ -28,10 +28,8 @@ _BOROUGH_DISPLAY = {
 }
 
 
-# The provider needs lat/lon for haversine ranking; legacy CSV rows
-# missing those columns are filtered out at module import. The CSV
-# parse itself is memoised in `_mta_stations.load_stations()`, shared
-# with the runtime subway client.
+# Haversine ranking needs lat/lon, so rows without them are filtered out at module
+# import.
 _STATIONS: tuple[tuple[Station, float, float], ...] = tuple(
     (s, s.lat, s.lon)
     for s in load_stations()
@@ -40,9 +38,8 @@ _STATIONS: tuple[tuple[Station, float, float], ...] = tuple(
 
 
 def _format_display(s: Station) -> str:
-    """Human label shown on the wizard card. Includes line and borough
-    so the user can disambiguate co-named stations (there are ~20
-    pairs of stations sharing a name across boroughs)."""
+    """Line and borough disambiguate co-named stations: ~20 pairs of stations
+    share a name across boroughs."""
     lines_label = "/".join(s.lines) if s.lines else "—"
     borough_label = _BOROUGH_DISPLAY.get(s.borough, s.borough)
     return f"{s.name} ({lines_label} — {borough_label})"
@@ -70,8 +67,6 @@ class _NycSubway:
         credentials: dict[str, str] | None = None,
         count: int = 5,
     ) -> list[Stop]:
-        # Compute distances once, then sort+slice — half the haversine
-        # calls of "sort by key=haversine".
         distances = [
             (haversine_miles(lat, lon, s_lat, s_lon), s, s_lat, s_lon)
             for s, s_lat, s_lon in _STATIONS
@@ -91,15 +86,10 @@ class _NycSubway:
     def validate_credentials(
         self, credentials: dict[str, str],
     ) -> dict[str, str] | None:
-        # Provider is keyless. Empty input → success (nothing to check).
-        # Non-empty input is a programming error — the wizard shouldn't
-        # be calling this on a keyless provider — but we don't raise,
-        # just report each unknown key as rejected.
+        # Reported as rejected rather than raised, as every keyless provider does.
         return {k: "nyc_subway is keyless" for k in credentials} or None
 
     def build_client(self, env: Mapping[str, str]) -> object | None:
-        # Parse our own keys (mirrors Config.subway_*): an empty station id
-        # disables the tool. Raw (unstripped) values, matching Config._env.
         station_id = env.get("JASPER_SUBWAY_STATION_ID", "")
         if not station_id:
             return None

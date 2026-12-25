@@ -2,20 +2,14 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Google OAuth credential storage + lookup for the per-household-
-member Calendar + Gmail voice tools.
+"""Google OAuth credentials for the per-household-member Calendar + Gmail tools.
 
-Mirrors `jasper.local_sources.spotify_accounts` (Spotify multi-user registry) and
-`jasper.local_sources.spotify_router.build_clients` (lazy per-account API client
-construction). One file because Google's surface is smaller than
-Spotify's and a separate router buys nothing.
-
-State layout on disk (outside the shared /var/lib/jasper StateDirectory, in the
-group-`jasper-secrets` dir so only jasper-voice + jasper-web can read the refresh tokens):
+On disk, outside the shared /var/lib/jasper StateDirectory and in the
+group-`jasper-secrets` dir, so only jasper-voice + jasper-web can read it:
 
     /var/lib/jasper-secrets/google/
-        accounts.json              — registry index
-        tokens/<name>.json         — per-account refresh token
+        accounts.json              registry index
+        tokens/<name>.json         per-account refresh token
 
 `accounts.json` shape:
 
@@ -33,21 +27,9 @@ group-`jasper-secrets` dir so only jasper-voice + jasper-web can read the refres
       ]
     }
 
-`tokens/<name>.json` shape — a subset of google-auth's
-``Credentials.to_authorized_user_info()``. The CLIENT_ID/SECRET fields
-that the official format expects are stripped before saving (they
-live in `/var/lib/jasper-secrets/google_credentials.env` and embedding
-them in every per-user file would duplicate secrets across N copies):
-
-    {
-      "refresh_token": "1//0g...",
-      "token_uri": "https://oauth2.googleapis.com/token",
-      "scopes": ["https://www.googleapis.com/auth/calendar.readonly", ...]
-    }
-
-Access tokens (short-lived, ~1 h) are NOT persisted: each voice command
-refreshes one. Same shape as spotipy's cache, just shorter because we don't
-keep the access token between voice commands.
+`tokens/<name>.json` holds `refresh_token`, `token_uri` and `scopes`. The client
+id and secret stay in `/var/lib/jasper-secrets/google_credentials.env`, so they
+are not duplicated per user. Access tokens (~1 h) are NOT persisted.
 """
 from __future__ import annotations
 
@@ -70,24 +52,17 @@ if TYPE_CHECKING:
 logger = logging.getLogger("jasper.google_creds")
 
 
-# The Google token tree lives in the group-`jasper-secrets` dir (readable only by
-# jasper-voice + jasper-web), NOT under the shared /var/lib/jasper StateDirectory.
-# reassert_secrets_compartment_perms re-narrows ownership/modes here on every
-# deploy.
+# reassert_secrets_compartment_perms re-narrows ownership/modes on every deploy.
 DEFAULT_REGISTRY_PATH = "/var/lib/jasper-secrets/google/accounts.json"
 DEFAULT_TOKEN_DIR = "/var/lib/jasper-secrets/google/tokens"
 
 
 def registry_path() -> str:
-    """JASPER_GOOGLE_ACCOUNTS_PATH override, or DEFAULT_REGISTRY_PATH."""
     return os.environ.get("JASPER_GOOGLE_ACCOUNTS_PATH", DEFAULT_REGISTRY_PATH)
 
 
-# Read-only v1 scopes. The OIDC triplet (openid/email/profile) is used
-# during the OAuth dance to fetch the user's email + display name so
-# the wizard can show "Jane Doe (user@example.com)" rather than a
-# bare label. Costs nothing extra at Google's end. Calendar/Gmail are
-# the two read scopes the v1 tool surface needs.
+# Read-only. The OIDC triplet (openid/email/profile) lets the wizard show "Jane
+# Doe (user@example.com)" rather than a bare label.
 GOOGLE_SCOPES = [
     "openid",
     "https://www.googleapis.com/auth/userinfo.email",
@@ -109,11 +84,6 @@ _OAUTH_ERROR_CODES = frozenset({
 })
 
 
-# ----------------------------------------------------------------------
-# Registry — one entry per household member.
-# ----------------------------------------------------------------------
-
-
 @dataclass
 class GoogleAccount:
     name: str
@@ -123,7 +93,6 @@ class GoogleAccount:
 
 
 class GoogleRegistry(RecordRegistry[GoogleAccount]):
-    """Per-household-member Google OAuth token index."""
 
     default_path: ClassVar[str] = DEFAULT_REGISTRY_PATH
 
@@ -137,7 +106,6 @@ class GoogleRegistry(RecordRegistry[GoogleAccount]):
         )
 
     def save(self) -> None:
-        # accounts.json's directory may not exist yet before the first OAuth link.
         os.makedirs(os.path.dirname(self.path), mode=0o750, exist_ok=True)
         super().save()
 
@@ -163,16 +131,9 @@ def default_token_path_for(name: str) -> str:
     return os.path.join(DEFAULT_TOKEN_DIR, f"{account_file_stem(name)}.json")
 
 
-# ----------------------------------------------------------------------
-# Token I/O — strip-and-restore the client_id/secret around persistence.
-# ----------------------------------------------------------------------
-
-
 def save_token(token_path: str, *, refresh_token: str, scopes: list[str] | None = None,
                token_uri: str = GOOGLE_TOKEN_URI) -> None:
-    """Persist a token JSON at mode 0640 (group-readable). Refuses to write
-    a payload without a refresh_token — that's the only field that's
-    actually durable, and a file without it is useless to load_credentials."""
+    """Persist a token JSON at mode 0640."""
     if not refresh_token:
         raise ValueError("refusing to save token without a refresh_token")
     payload = {
@@ -181,11 +142,10 @@ def save_token(token_path: str, *, refresh_token: str, scopes: list[str] | None 
         "scopes": list(scopes) if scopes else list(GOOGLE_SCOPES),
     }
     os.makedirs(os.path.dirname(token_path), mode=0o750, exist_ok=True)
-    # 0o640 group read — the token dir is setgid `jasper-secrets`, and
-    # group_from_parent (the default) republishes that group on the file
-    # even when makedirs above just created a non-setgid dir; group read
-    # lets jasper-voice load a token jasper-web's OAuth wrote, with no
-    # access for any other daemon. No world read.
+    # The token dir is setgid `jasper-secrets`, and group_from_parent (the
+    # default) republishes that group even when makedirs above just created a
+    # non-setgid dir. Group read lets jasper-voice load a token that
+    # jasper-web's OAuth wrote.
     atomic_write_json(token_path, payload, mode=0o640)
 
 
@@ -251,8 +211,8 @@ def valid_access_token(
     client_id: str,
     client_secret: str,
 ) -> str | None:
-    """`load_credentials` for a caller with no event loop (jasper-doctor);
-    None as well when Google cannot be reached."""
+    """`load_credentials` for a caller with no event loop. None as well when
+    Google cannot be reached."""
     import httpx  # lazy — wizards import this module and never call Google here
 
     async def refresh() -> str | None:
@@ -270,21 +230,13 @@ def valid_access_token(
         return None
 
 
-# ----------------------------------------------------------------------
-# Tool-side accessor.
-# ----------------------------------------------------------------------
-
-
 GoogleGet = Callable[..., Awaitable[dict[str, Any]]]
 
 
 @dataclass
 class GoogleClients:
-    """Account lookup + authorised reads for the per-account tools.
-
-    Tools call `resolve_account(name)` to convert the model's `account`
-    arg ("brittany" or "" for default) into a canonical name, then read
-    inside `session(name)`. Tests inject `transport` to stand in for Google."""
+    """Tools read inside `session(name)`. Tests inject `transport` to stand in
+    for Google."""
     registry: GoogleRegistry
     client_id: str
     client_secret: str
@@ -298,9 +250,8 @@ class GoogleClients:
         return d.name if d is not None else None
 
     def resolve_account(self, name: str) -> str | None:
-        """Convert the model's `account` arg to a canonical name. Empty
-        string → use the default account. Unknown name → None (the
-        caller surfaces "no account named X — try Y or Z")."""
+        """The canonical name for the model's `account` arg ("" is the default
+        account), or None for an unknown name."""
         if not name:
             return self.default_account_name()
         match = self.registry.get(name)
@@ -339,8 +290,7 @@ class GoogleClients:
 
 
 def build_google_clients(cfg) -> GoogleClients | None:
-    """Build a `GoogleClients` from a `Config`, or return None if
-    Google is not configured at the env level (no CLIENT_ID/SECRET)."""
+    """None when CLIENT_ID/SECRET are not set."""
     if not cfg.google_enabled:
         return None
     return GoogleClients(

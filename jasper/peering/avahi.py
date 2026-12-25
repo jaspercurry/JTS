@@ -21,12 +21,9 @@ from jasper.platform.log_event import log_event
 logger = logging.getLogger(__name__)
 
 
-# Where install.sh drops the template. Lives outside /etc/avahi/services
-# so Avahi doesn't try to parse it as-is (the placeholders aren't
-# valid XML attributes). Owned by root, mode 0644.
+# install.sh drops the template outside /etc/avahi/services, so Avahi doesn't try
+# to parse it with its placeholders.
 DEFAULT_TEMPLATE_PATH = "/etc/jasper/avahi-templates/jasper-peer.service"
-
-# Where the rendered file goes for Avahi to pick up.
 DEFAULT_RENDERED_PATH = "/etc/avahi/services/jasper-peer.service"
 
 
@@ -38,16 +35,8 @@ def render_and_install(
     template_path: str = DEFAULT_TEMPLATE_PATH,
     rendered_path: str = DEFAULT_RENDERED_PATH,
 ) -> bool:
-    """Render the Avahi service template with this peer's metadata
-    and atomic-write it into /etc/avahi/services/.
-
-    Returns True if the file was written (or already up-to-date),
-    False if the template is missing or unreadable (in which case the
-    caller should log + fall back to running without advertising —
-    still browses + arbitrates, just won't be visible to others).
-
-    Unchanged content skips the write.
-    """
+    """False when the template is missing or unreadable: this speaker still
+    browses and arbitrates, but the others don't see it."""
     substitutions = {
         "__PEER_ID__": peer_id,
         "__ROOM__": room,
@@ -78,13 +67,8 @@ def uninstall(
     *,
     rendered_path: str = DEFAULT_RENDERED_PATH,
 ) -> None:
-    """Remove the rendered Avahi service file (best-effort).
-
-    Called when peering is turned off via the wizard. Other peers on
-    the network stop seeing us in their browse results once Avahi's
-    inotify watch picks up the removal. Idempotent: if the file is
-    already missing, this is a no-op.
-    """
+    """Best-effort and idempotent. Peers stop seeing us once Avahi's inotify watch
+    picks up the removal."""
     try:
         os.unlink(rendered_path)
         log_event(logger, "peering.avahi.uninstalled", path=rendered_path)

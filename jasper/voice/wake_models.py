@@ -4,12 +4,10 @@
 
 """Curated catalogue of wake-word models the speaker can run.
 
-One source of truth for three callers: `install.sh` (which openWakeWord assets
-and non-bundled `.onnx` files to fetch); the `/assistant/wake/` wizard
-(`jasper/web/wake_setup.py`) and `jasper-settings wake`, which switch models
-through `select_wake_model`, the selection's one writer (ADR-0350); and the
-voice daemon's `Config.wake_model`, which resolves the active selection (a
-registry key OR a raw path/stock name set by hand).
+One source of truth for `install.sh` (which assets to fetch), for the
+`/assistant/wake/` wizard and `jasper-settings wake`, which switch models through
+`select_wake_model`, the selection's one writer (ADR-0350), and for the voice
+daemon's `Config.wake_model`.
 
 A hand-set `JASPER_WAKE_MODEL=/abs/path/to/foo.onnx` in `/etc/jasper/jasper.env`
 still loads; the wizard shows it as a `Custom` row so it is never silently
@@ -47,18 +45,14 @@ if TYPE_CHECKING:
 logger = logging.getLogger("jasper.wake_models")
 
 
-# The systemd unit for jasper-voice sources this AFTER /etc/jasper/jasper.env,
-# so wizard-written values win over operator-managed defaults — same pattern
-# as voice_provider.env and spotify_credentials.env.
+# The jasper-voice unit sources this AFTER /etc/jasper/jasper.env, so
+# wizard-written values win over operator-managed defaults.
 WAKE_MODEL_FILE = WAKE_MODEL_ENV_PATH
 #: Also the header of jasper-control's sensitivity-slider write
 #: (JASPER_WAKE_THRESHOLD), which the /assistant/wake/ page drives too.
 WAKE_MODEL_ENV_OWNER = "jasper.wake_models; change it at /assistant/wake/ or with jasper-settings"
 
-# Where install.sh stages downloaded non-bundled models. Files here
-# survive package reinstalls because they live under /var/lib, not
-# /opt/jasper (which install.sh rewrites). Owner: root; mode 0644 so
-# the voice daemon (also root) can mmap them at startup.
+# Under /var/lib so the files survive a reinstall, which rewrites /opt/jasper.
 WAKE_MODELS_DIR = "/var/lib/jasper/wake"
 
 
@@ -66,19 +60,12 @@ WAKE_MODELS_DIR = "/var/lib/jasper/wake"
 class WakeModelEntry:
     """One row in the wake-word picker.
 
-    `model` is what gets passed to `WakeWordDetector(model_name=...)`:
-      - bundled openWakeWord names (`hey_jarvis`, `hey_mycroft`, ...) are
-        resolved by openwakeword.model.Model to its packaged ONNX
-        bundle.
-      - absolute paths to a `.onnx` file outside that bundle are
-        loaded by file path. The path MUST exist at daemon startup
-        or the daemon will fail to start (caught at install time:
-        install.sh seeds wake_model.env only when the file is
-        present, and `is_available()` keeps a row whose file isn't
-        downloaded yet from being selected).
+    `model` goes to `WakeWordDetector(model_name=...)`: a bundled openWakeWord
+    name, or an absolute path to a `.onnx` file, which MUST exist at daemon
+    startup or the daemon fails to start.
 
-    `fa_per_hour` is the trainer/author's published self-report — not
-    independently measured. Treat as ballpark, not guarantee.
+    `fa_per_hour` is the author's published self-report, not independently
+    measured.
     """
 
     key: str
@@ -98,10 +85,8 @@ class WakeModelEntry:
 class OpenWakeWordAsset:
     """A stock ONNX file that openWakeWord expects under resources/models.
 
-    JTS runs openWakeWord with `inference_framework="onnx"` because
-    tflite-runtime does not ship a Python 3.13 wheel for PiOS Trixie.
-    These are therefore the exact package-resource files install.sh
-    stages through the hash-checked asset manifest below.
+    ONNX because tflite-runtime does not ship a Python 3.13 wheel for PiOS
+    Trixie.
     """
 
     key: str
@@ -173,10 +158,7 @@ OPENWAKEWORD_REQUIRED_RUNTIME_ASSET_KEYS = frozenset({
 })
 
 
-# ---- Registry ---------------------------------------------------------
-
-# Order matters — this is the display order on the picker page. Put the
-# recommended default first so a new household lands on it.
+# Display order on the picker page: the recommended default first.
 REGISTRY: tuple[WakeModelEntry, ...] = (
     # fwartner/home-assistant-wakewords-collection is MIT-licensed
     # (copyright Florian Wartner), and this model is downloaded from the
@@ -240,10 +222,7 @@ REGISTRY: tuple[WakeModelEntry, ...] = (
 DEFAULT_KEY = "jarvis_v2"
 
 
-# ---- Lookup helpers ---------------------------------------------------
-
 def by_key(key: str) -> WakeModelEntry | None:
-    """Find a registry entry by its short id (e.g. "jarvis_v2")."""
     for entry in REGISTRY:
         if entry.key == key:
             return entry
@@ -251,11 +230,8 @@ def by_key(key: str) -> WakeModelEntry | None:
 
 
 def by_model(model: str) -> WakeModelEntry | None:
-    """Reverse-lookup a registry entry from the `model` string the
-    daemon was configured with. Returns None when the configured
-    model isn't one of ours (e.g. operator pointed JASPER_WAKE_MODEL
-    at a custom .onnx the wizard doesn't know about) — the caller
-    should treat that as a "Custom" row."""
+    """None for a model outside the registry (e.g. an operator's custom .onnx);
+    the caller should treat that as a "Custom" row."""
     for entry in REGISTRY:
         if entry.model == model:
             return entry
@@ -263,21 +239,17 @@ def by_model(model: str) -> WakeModelEntry | None:
 
 
 def downloadable() -> Iterable[WakeModelEntry]:
-    """Iterate entries that install.sh has to fetch over the network.
-    Bundled openWakeWord names are excluded; their package-resource
-    ONNX files are tracked separately in `OPENWAKEWORD_ASSETS`."""
+    """Entries that install.sh has to fetch over the network."""
     for entry in REGISTRY:
         if entry.download_url:
             yield entry
 
 
 def openwakeword_assets() -> Iterable[OpenWakeWordAsset]:
-    """Iterate openWakeWord package-resource ONNX files install.sh owns."""
     return iter(OPENWAKEWORD_ASSETS)
 
 
 def openwakeword_asset_by_key(key: str) -> OpenWakeWordAsset | None:
-    """Find an openWakeWord package-resource asset by registry/stock key."""
     for asset in OPENWAKEWORD_ASSETS:
         if asset.key == key:
             return asset
@@ -285,7 +257,7 @@ def openwakeword_asset_by_key(key: str) -> OpenWakeWordAsset | None:
 
 
 def required_openwakeword_assets() -> Iterable[OpenWakeWordAsset]:
-    """Iterate the ONNX assets openWakeWord needs before any wake model runs."""
+    """The ONNX assets openWakeWord needs before any wake model runs."""
     return (
         asset
         for asset in OPENWAKEWORD_ASSETS
@@ -294,12 +266,8 @@ def required_openwakeword_assets() -> Iterable[OpenWakeWordAsset]:
 
 
 def openwakeword_asset_for_model(model: str) -> OpenWakeWordAsset | None:
-    """Return the package asset for a bare stock wake-model string.
-
-    ``JASPER_WAKE_MODEL`` may be a registry model value ("hey_jarvis")
-    or an operator-set stock name that is not shown in the picker
-    ("timer"). Absolute/external ONNX paths return ``None`` because
-    those are staged under /var/lib/jasper/wake instead.
+    """The package asset for a bare stock wake-model string, which may name a
+    stock model outside the registry ("timer"). ``None`` for a file path.
     """
     if "/" in model or model.endswith((".onnx", ".tflite")):
         return None
@@ -337,16 +305,11 @@ def active_wake_model(
     return model or default().model
 
 
-# ---- Selecting a model (ADR-0350) ---------------------------------------
-
 def is_available(entry: WakeModelEntry) -> bool:
-    """Return whether the model can be selected without crashing voice.
+    """Whether the model can be selected without crashing voice.
 
-    Bundled openWakeWord names are install-owned package resources. We
-    check their resource path via importlib metadata rather than importing
-    openwakeword on every page render. External files have to exist on
-    disk to be loadable; a missing file means a failed install-time
-    download, flagged in the UI so the household knows what's going on.
+    A bundled model's path is checked via importlib metadata rather than by
+    importing openwakeword on every page render.
     """
     if entry.bundled:
         asset_path = _bundled_asset_path(entry)
@@ -370,7 +333,7 @@ def _bundled_asset_path(entry: WakeModelEntry) -> Path | None:
 
 
 class WakeModelRefused(ValueError):
-    """:func:`select_wake_model` declined; ``reason`` is the slug a front end prints."""
+    """``reason`` is the slug a front end prints."""
 
     def __init__(self, reason: str, detail: str) -> None:
         super().__init__(detail)
@@ -379,8 +342,8 @@ class WakeModelRefused(ValueError):
 
 @dataclass(frozen=True)
 class WakeSelection:
-    """The entry :func:`select_wake_model` selected, and the sensitivity the
-    file still carries (``""`` when unset)."""
+    """``threshold`` is the sensitivity the file still carries (``""`` when
+    unset)."""
 
     entry: WakeModelEntry
     threshold: str
@@ -408,12 +371,11 @@ def select_wake_threshold(value: float, *, via: str, client: str | None = None) 
 def select_wake_model(
     key: str, *, via: str, client: str | None = None, path: str | None = None, threshold: float | None = None,
 ) -> WakeSelection:
-    """Select the registry entry ``key`` names for every front end.
+    """Select the registry entry ``key`` names.
 
-    Refuses (:class:`WakeModelRefused`) a key outside the registry and a model
-    not on this speaker. The threshold is preserved unless supplied. ``via``
-    names the front end on the ``event=wake.model`` line. Raises OSError when
-    the file cannot be written.
+    Refuses a key outside the registry and a model not on this speaker. The
+    threshold is preserved unless supplied. ``via`` names the front end on the
+    ``event=wake.model`` line. Raises OSError when the file cannot be written.
     """
     entry = by_key(key)
     if entry is None:
@@ -440,8 +402,8 @@ def select_wake_model(
     return WakeSelection(entry, state.get("JASPER_WAKE_THRESHOLD", ""))
 
 
-# ---- install.sh staging (jasper.voice.model_downloads is a leaf; this registry
-# builds its own StageAsset lists rather than being reached into) --------
+# jasper.voice.model_downloads is a leaf, so this registry builds its own
+# StageAsset lists.
 
 def openwakeword_stage_assets(
     models_dir: str | os.PathLike[str],

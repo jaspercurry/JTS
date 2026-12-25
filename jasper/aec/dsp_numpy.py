@@ -4,15 +4,12 @@
 
 """numpy stand-ins for the `scipy.signal` calls the resident audio daemons make.
 
-`import scipy.signal` costs ~75 MB RSS and ~800 modules over numpy alone.
-The smallest supported box is a 415 MB Pi Zero 2 W, and the mic daemons run
-under `jts-mic.slice`, which sets `MemorySwapMax=0` — those pages never leave
-RAM (issue #3697).
+`import scipy.signal` costs ~75 MB RSS and ~800 modules over numpy alone. The
+smallest supported box is a 415 MB Pi Zero 2 W, and the mic daemons run under
+`jts-mic.slice`, whose `MemorySwapMax=0` keeps those pages in RAM (issue #3697).
 
-Every function here reproduces its scipy counterpart on the inputs the daemons
-actually feed it: `tests/test_dsp_numpy.py` pins the agreement against scipy
-whenever scipy is installed. This is not a general DSP library; it covers the
-calls the daemons make, at the rates they make them.
+`tests/test_dsp_numpy.py` pins the agreement with scipy on the inputs the daemons
+feed it. This is not a general DSP library.
 """
 from __future__ import annotations
 
@@ -67,12 +64,9 @@ def _polyphase_plan(
 
 
 def resample_poly(x: Any, up: int, down: int) -> np.ndarray[Any, Any]:
-    """Rational resample of a 1-D signal, float64 out.
-
-    Matches `scipy.signal.resample_poly(x, up, down)` — same Kaiser(5.0)
-    windowed-sinc taps, same group-delay trim, same zero-padded edges — to
-    float64 rounding, so the group delay and passband a caller already ships
-    are unchanged. scipy returns the input dtype; this always returns float64.
+    """Matches `scipy.signal.resample_poly(x, up, down)` to float64 rounding (same
+    Kaiser(5.0) windowed-sinc taps, group-delay trim and zero-padded edges), but
+    always returns float64; scipy returns the input dtype.
     """
     common = math.gcd(up, down)
     up //= common
@@ -132,11 +126,8 @@ class StreamResampler:
 def butter2_highpass_sos(
     cutoff_hz: float, rate_hz: float,
 ) -> np.ndarray[Any, Any]:
-    """One second-order-section row for a 2nd-order Butterworth high-pass.
-
-    Matches `scipy.signal.butter(2, cutoff_hz, btype="highpass", fs=rate_hz,
-    output="sos")`: the same bilinear transform of the same analog prototype,
-    written out in closed form for the Butterworth `Q = 1 / sqrt(2)`.
+    """The one row of `scipy.signal.butter(2, cutoff_hz, btype="highpass",
+    fs=rate_hz, output="sos")`, in closed form for the Butterworth `Q = 1 / sqrt(2)`.
     """
     nyquist = 0.5 * rate_hz
     if not 0.0 < cutoff_hz < nyquist:
@@ -160,14 +151,10 @@ def sosfilt(
 ) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
     """Cascaded biquads carrying state, returning `(filtered, final state)`.
 
-    The textbook transposed-direct-form-II recursion per section, in float64,
-    with the `(n_sections, 2)` state layout `scipy.signal.sosfilt` uses, so
-    filtering a stream in chunks gives the same samples as filtering it whole
-    and a `zi` from either side fits. Sections run outermost here and
-    innermost in scipy, which is free to differ because each biquad is an
-    independent stage. Agreement with scipy is to float rounding, not to the
-    bit: scipy rounds this recursion its own way. Like scipy, each section's
-    `a0` (column 3) is assumed to be 1.
+    Transposed direct form II per section, in float64, with the `(n_sections, 2)`
+    state layout of `scipy.signal.sosfilt`, so a `zi` from either side fits. Agreement
+    with scipy is to float rounding, not to the bit. Like scipy, each section's `a0`
+    (column 3) is assumed to be 1.
     """
     sections = np.asarray(sos, dtype=np.float64)
     state = np.array(zi, dtype=np.float64, copy=True)

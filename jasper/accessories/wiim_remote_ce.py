@@ -29,15 +29,12 @@ from jasper.platform.logging_setup import configure_logging
 
 logger = logging.getLogger(__name__)
 
-# AF_BLUETOOTH / BTPROTO_HCI exist on Linux, not on a macOS dev box. Resolve
-# them once so this module still imports (and its pure logic still tests) off
-# the Pi; the socket helpers raise a clear error instead of AttributeError.
+# Linux-only names; resolved once so this module imports on a dev host.
 _AF_BLUETOOTH = getattr(socket, "AF_BLUETOOTH", None)
 _BTPROTO_HCI = getattr(socket, "BTPROTO_HCI", None)
 
-# The Pi's on-board controller. Hardcoded rather than exposed as a flag: the
-# unit's ExecStart takes no arguments at all, which is what makes "an
-# unprivileged caller cannot aim this" true by construction.
+# The Pi's on-board controller. Not a flag: the unit's ExecStart takes no
+# arguments, so an unprivileged caller cannot aim this.
 HCI_DEVICE_ID = 0
 
 SOL_HCI = 0
@@ -59,19 +56,14 @@ HCIGETCONNLIST = 0x800448D4
 _CONN_INFO = struct.Struct("<H6sBBHI")
 # struct hci_conn_list_req: __u16 dev_id; __u16 conn_num; conn_info[];
 _CONN_LIST_HEADER = struct.Struct("<HH")
-# The adapter carries a handful of links at most (a remote, a phone, maybe a
-# speaker). 16 is generous and bounds the ioctl buffer at 260 bytes.
+# Bounds the ioctl buffer at 260 bytes; an adapter carries a handful of links.
 HCI_MAX_CONN_LIST = 16
 LE_LINK = 0x80
 
-# ---- HCI_LE_Connection_Update parameters ---------------------------------
-# All seven fields go out every time: the command has no "leave this one
-# alone" encoding. And HCI offers no way to READ a live connection's current
-# parameters back — HCIGETCONNLIST returns handle/bdaddr/type/out/state/
-# link_mode and nothing else — so the three below are FORCED to fixed values,
-# not echoed. They are set to what this link is expected to already be using,
-# so forcing them should be a no-op; only the two CE fields further down were
-# measured to change throughput.
+# HCI_LE_Connection_Update sends all seven fields every time, and HCI offers no way
+# to READ a live connection's current parameters, so interval, latency and timeout
+# are FORCED to what this link is expected to use already. Only the two CE fields
+# were measured to change throughput.
 CONN_INTERVAL_MIN = 0x0009      # 11.25 ms (units of 1.25 ms)
 CONN_INTERVAL_MAX = 0x0009      # 11.25 ms
 CONN_LATENCY = 0x0000           # measured NOT to be the lever; keep it at 0
@@ -91,18 +83,15 @@ CONN_LATENCY = 0x0000           # measured NOT to be the lever; keep it at 0
 #      mis-detecting gate would silently reinstate the original starvation bug
 #      on a Zero. Measuring the negotiated value removes both at once.
 SUPERVISION_TIMEOUT = 0x0258
-# The whole point of this helper. 0x0000/0x0000 is the BlueZ default that
-# starves the link to ~24 % of realtime (see the table in the module
-# docstring). Reverting these two to zero re-breaks the microphone.
+# 0x0000/0x0000 is the BlueZ default that starves the link to ~24 % of realtime;
+# reverting these two to zero re-breaks the microphone.
 CE_LENGTH_MIN = 0x0008          # 5.0 ms (units of 0.625 ms)
 CE_LENGTH_MAX = 0x000C          # 7.5 ms
 
-# How long to wait for the controller's LE Connection Update Complete. The
-# controller has to reach the next connection event on both sides to apply an
-# update, so a couple of intervals plus slack; a timeout means "not applied".
+# The controller has to reach the next connection event on both sides to apply an
+# update; a timeout means "not applied".
 HCI_EVENT_TIMEOUT_SEC = 5.0
-# BlueZ ObjectManager read bound. The mic adapter just finished talking
-# to the same bus, so this only has to cover a wedged bus, not a cold one.
+# The mic adapter just talked to the same bus, so this only covers a wedged one.
 BLUEZ_TIMEOUT_SEC = 5.0
 # Largest HCI event packet: 1 B type + 2 B header + 255 B payload.
 _HCI_EVENT_BUF_BYTES = 258
@@ -112,7 +101,6 @@ BLUEZ_DEVICE_IFACE = "org.bluez.Device1"
 
 @dataclass(frozen=True)
 class HciConnection:
-    """One row of the controller's live connection list."""
 
     handle: int
     bdaddr: str
@@ -122,7 +110,7 @@ class HciConnection:
 
 @dataclass(frozen=True)
 class TargetSelection:
-    """Which live link (if any) this helper is allowed to touch."""
+    """The link this helper may touch, or None."""
 
     connection: HciConnection | None
     reason: str
@@ -132,7 +120,6 @@ class TargetSelection:
 
 @dataclass(frozen=True)
 class UpdateOutcome:
-    """Verified result of one HCI_LE_Connection_Update."""
 
     applied: bool
     reason: str
@@ -144,21 +131,18 @@ class UpdateOutcome:
     detail: str | None = None
 
 
-# Outcomes where the command was never written to the controller: the link
-# moved out from under us, or the confirm-time enumeration failed. Both are
-# benign and self-healing — the adapter re-requests on the next reconnect —
-# so they exit 0 rather than parking the unit in `failed`. Named once here
-# because :func:`apply_reservation` produces them and :func:`run` routes them.
+# The command was never written: the link moved, or the confirm-time enumeration
+# failed. The adapter re-requests on the next reconnect, so these exit 0 rather
+# than park the unit in `failed`.
 NOTHING_WRITTEN_REASONS = frozenset({"handle_reused", "conn_list_failed"})
 
 
 def hci_event_filter() -> bytes:
     """The HCI_FILTER socket option: events only, all events, any opcode.
 
-    ``struct hci_ufilter`` is 16 bytes — ``u32 type_mask; u32 event_mask[2];
-    le16 opcode`` plus two bytes of trailing pad. The pad is load-bearing:
-    newer kernels' ``copy_safe_from_sockptr`` rejects a short 14-byte option
-    with EINVAL, so ``2x`` is not cosmetic. Verified on jts4.
+    ``struct hci_ufilter`` is 16 bytes, and the ``2x`` trailing pad is
+    load-bearing: newer kernels reject a 14-byte option with EINVAL (verified on
+    jts4).
     """
     return struct.pack(
         "<IIIH2x",
@@ -170,7 +154,6 @@ def hci_event_filter() -> bytes:
 
 
 def encode_connection_update(handle: int) -> bytes:
-    """Build the full HCI command packet for one connection handle."""
     params = struct.pack(
         "<HHHHHHH",
         handle,
@@ -188,12 +171,11 @@ def encode_connection_update(handle: int) -> bytes:
 
 
 def format_bdaddr(raw: bytes) -> str:
-    """Render a little-endian ``bdaddr_t`` as the usual big-endian text form."""
+    """``bdaddr_t`` is little-endian; the usual text form is big-endian."""
     return ":".join(f"{byte:02X}" for byte in reversed(raw))
 
 
 def parse_connection_list(buf: bytes) -> list[HciConnection]:
-    """Decode a filled ``struct hci_conn_list_req`` buffer."""
     if len(buf) < _CONN_LIST_HEADER.size:
         return []
     _dev_id, count = _CONN_LIST_HEADER.unpack_from(buf, 0)
@@ -221,7 +203,6 @@ def _hci_socket() -> socket.socket:
 
 
 def live_connections(device_id: int = HCI_DEVICE_ID) -> list[HciConnection]:
-    """Ask the controller for its live connection list."""
     with _hci_socket() as sock:
         buf = bytearray(
             _CONN_LIST_HEADER.pack(device_id, HCI_MAX_CONN_LIST)
@@ -234,7 +215,7 @@ def live_connections(device_id: int = HCI_DEVICE_ID) -> list[HciConnection]:
 def connected_bluez_names(
     managed_objects: Mapping[str, Mapping[str, Mapping[str, Any]]],
 ) -> dict[str, str]:
-    """Map upper-case BD_ADDR -> advertised name, for *connected* devices only."""
+    """Upper-case BD_ADDR -> advertised name, for *connected* devices only."""
     from jasper.accessories._dbus import variant_value
 
     names: dict[str, str] = {}
@@ -260,11 +241,8 @@ def select_target(
     *,
     name_regex: str = WIIM_REMOTE_2_NAME_RE,
 ) -> TargetSelection:
-    """Pick the one live LE link that is the WiiM remote, or pick nothing.
-
-    Ambiguity is a refusal, not a coin flip: two connected remotes means we
-    cannot tell which link carries the mic this helper was asked about, and
-    retuning the wrong household device is worse than doing nothing.
+    """The one live LE link that is the WiiM remote, or nothing. Two connected
+    remotes are a refusal: retuning the wrong device is worse than doing nothing.
     """
     pattern = re.compile(name_regex)
     le_links = [conn for conn in connections if conn.link_type == LE_LINK]
@@ -286,10 +264,8 @@ def confirm_target(
 ) -> bool:
     """True when ``handle`` is still an LE link to ``bdaddr``.
 
-    The anti-TOCTOU check. Controllers recycle connection handles, so the
-    handle we validated a moment ago can belong to a different device by the
-    time we send — and nothing downstream would notice, because
-    ``LE Connection Update Complete`` reports a handle and no address.
+    The anti-TOCTOU check: controllers recycle handles, and ``LE Connection Update
+    Complete`` reports a handle and no address, so nothing downstream would notice.
     """
     return any(
         conn.handle == handle
@@ -300,13 +276,8 @@ def confirm_target(
 
 
 def interpret_event(packet: bytes, *, handle: int) -> UpdateOutcome | None:
-    """Classify one HCI event packet. ``None`` means "keep waiting".
-
-    Only two things end the wait: the controller refusing the command
-    outright (a non-zero Command Status for our opcode), or an LE Connection
-    Update Complete **for the handle we targeted**. A completion for another
-    link is somebody else's update and is ignored.
-    """
+    """Classify one HCI event packet. ``None`` means "keep waiting"; a completion
+    for another handle is somebody else's update."""
     if len(packet) < 3 or packet[0] != HCI_EVENT_PKT:
         return None
     code = packet[1]
@@ -352,7 +323,6 @@ def read_update_outcome(
     handle: int,
     timeout: float = HCI_EVENT_TIMEOUT_SEC,
 ) -> UpdateOutcome:
-    """Read HCI events until the update is confirmed, refused, or times out."""
     deadline = time.monotonic() + timeout
     while True:
         remaining = deadline - time.monotonic()
@@ -377,28 +347,22 @@ def apply_reservation(
     device_id: int = HCI_DEVICE_ID,
     timeout: float = HCI_EVENT_TIMEOUT_SEC,
 ) -> UpdateOutcome:
-    """Send the connection update on ``handle`` and verify the controller's answer.
+    """Send the update on ``handle`` and verify the controller's answer.
 
-    ``expect_bdaddr`` is required, not optional: re-confirming the handle
-    still belongs to that address is the last thing done before ``send``, so
-    a recycled handle cannot be retuned. Keeping the check in here rather
-    than in :func:`run` means no caller can skip it.
+    ``expect_bdaddr`` is required: re-confirming that the handle still belongs to
+    it is the last thing done before ``send``, so no caller can retune a recycled
+    handle.
     """
     with _hci_socket() as sock:
-        # Order matters: the filter must be installed BEFORE bind(), or the
-        # early events are dropped. bind() takes a 1-TUPLE on this CPython —
-        # a 2-tuple raises "bind(): wrong format"; the channel defaults to
-        # HCI_CHANNEL_RAW. Both verified on jts4.
+        # The filter must be installed BEFORE bind(), or the early events are
+        # dropped. bind() takes a 1-TUPLE on this CPython: a 2-tuple raises
+        # "bind(): wrong format". Both verified on jts4.
         sock.setsockopt(SOL_HCI, HCI_FILTER, hci_event_filter())
         sock.bind((device_id,))
-        # Last check before the write: one ioctl, then one send. Anything
-        # slower than that in between is a window a recycled handle can fit
-        # through.
-        #
-        # Its OSError is caught HERE rather than left to run(): by the time it
-        # reached run() the only thing left to say was "hci_send_failed",
-        # which is a lie — nothing was sent. bluetooth.service restarting
-        # between the two enumerations is enough to produce it (ENODEV).
+        # Last check before the write: anything slower than one ioctl in between
+        # is a window a recycled handle can fit through. OSError is caught HERE
+        # because run() would report it as "hci_send_failed", and nothing was
+        # sent. A bluetooth.service restart produces it (ENODEV).
         try:
             live = live_connections(device_id)
         except OSError as exc:
@@ -414,9 +378,7 @@ def apply_reservation(
 async def _bluez_managed_objects(
     timeout: float,
 ) -> Mapping[str, Mapping[str, Mapping[str, Any]]]:
-    # Lazy import: reuse the accessory reconciler's single BlueZ enumeration
-    # rather than growing a second one, without paying its imports when this
-    # helper never gets that far.
+    # lazy: import cost, on the paths that never get this far
     from jasper.accessories.reconcile import bluez_managed_objects
 
     return await asyncio.wait_for(bluez_managed_objects(), timeout)
@@ -430,21 +392,15 @@ def run(
 ) -> int:
     """Discover the WiiM link, apply the reservation, verify it. Returns an exit code.
 
-    Exit 1 is reserved for failures where the command actually reached (or
-    should have reached) the controller: it refused the update, never
-    confirmed it, or the socket/send itself failed. Everything that wrote
-    nothing — no LE links, no WiiM among them, two of them, an unreachable
-    BlueZ, either enumeration failing, or a handle that changed owner
-    mid-flight — is logged at WARNING and exits 0, so a transient condition
-    does not park the unit in ``failed``. Every one of those is still an
-    anomaly worth reading: in production this only runs *after* the adapter
-    subscribed to a live, name-matched LE link.
+    Exit 1 means the command reached (or should have reached) the controller: it
+    refused, never confirmed, or the socket/send failed. Everything that wrote
+    nothing is logged at WARNING and exits 0, so a transient condition does not
+    park the unit in ``failed``.
     """
     from dbus_next.errors import DBusError  # type: ignore
 
     try:
-        # TimeoutError covers asyncio.wait_for on 3.11+ (they are the same
-        # class); DBusError is what a missing/wedged BlueZ raises.
+        # DBusError is what a missing or wedged BlueZ raises.
         managed = asyncio.run(_bluez_managed_objects(bluez_timeout))
     except (DBusError, OSError, RuntimeError, TimeoutError) as exc:
         log_event(
@@ -453,9 +409,8 @@ def run(
         )
         return 0
 
-    # Enumerate AFTER the bus read, never before: handles are recycled, and
-    # this is the value we are about to write a command against. See the
-    # module docstring.
+    # AFTER the bus read, never before: handles are recycled, and this is the value
+    # the command goes to.
     try:
         connections = live_connections()
     except OSError as exc:
@@ -496,9 +451,7 @@ def run(
         }
         if outcome.detail:
             fields["err"] = outcome.detail
-        # fields=, not **fields: log_event reserves `level`, and a dict that
-        # ever gained a "level" key would blow up the splat with a duplicate
-        # keyword argument. The explicit parameter exists for exactly this.
+        # fields=, not **fields: log_event reserves `level`.
         log_event(
             logger, "wiim_remote_ce.skipped", level=logging.WARNING, fields=fields,
         )
@@ -509,10 +462,9 @@ def run(
             logger, "wiim_remote_ce.applied",
             handle=f"0x{target.handle:04x}",
             bdaddr=target.bdaddr,
-            # "requested", not "applied": LE Connection Update Complete
-            # carries no CE fields — per spec they are hints the controller
-            # may ignore. Only the interval/latency/timeout below are
-            # confirmed values read back off the completion event.
+            # "requested", not "applied": LE Connection Update Complete carries no
+            # CE fields, and per spec the controller may ignore them. The
+            # interval/latency/timeout below are read back.
             ce_min_ms_requested=CE_LENGTH_MIN * 0.625,
             ce_max_ms_requested=CE_LENGTH_MAX * 0.625,
             interval_ms=outcome.interval_ms,

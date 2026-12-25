@@ -61,17 +61,16 @@ from jasper.platform.paths import SOUNDS_DIR, WAKE_EVENTS_DIR
 class VoiceConfigError(RuntimeError):
     """A config value the daemon cannot start on.
 
-    The type is the routing: `daemon_main.main()` catches this, speaks the
-    park cue and exits 78, which jasper-voice.service holds the unit down on.
-    A bare RuntimeError tracebacks to exit 1 instead and climbs
-    Restart=on-failure until the burst is spent (AGENTS.md non-negotiable 6). The restart remedy lives as a structured
-    field at the park site (daemon_main.py), not here: str(exc) stays the
-    bare message so the accessory-mic parser can mirror it verbatim.
+    The type is the routing: `daemon_main.main()` speaks the park cue and exits
+    78, which jasper-voice.service holds the unit down on. A bare RuntimeError
+    exits 1 instead and climbs Restart=on-failure until the burst is spent
+    (AGENTS.md non-negotiable 6). str(exc) stays the bare message, because the
+    accessory-mic parser mirrors it verbatim.
     """
 
 
 class VoiceProviderNotConfigured(VoiceConfigError):
-    """Raised when first-time setup has not selected a voice provider."""
+    """First-time setup has not selected a voice provider."""
 
 
 def _env(name: str, default: str | None = None, *, required: bool = False) -> str:
@@ -112,25 +111,18 @@ def _env_int(name: str, default: int) -> int:
 
 
 def env_bool(name: str, default: bool = False) -> bool:
-    """Read a named env var through :func:`jasper.platform.env_load.parse_bool_value`,
-    falling back to ``default`` when it gives no answer."""
+    """``default`` when the variable gives no answer."""
     value = parse_bool_value(os.environ.get(name))
     return default if value is None else value
 
 
 def local_mic_present_from_env() -> bool | None:
-    """``jasper-aec-reconcile``'s published local-microphone verdict.
-
-    Public because the verdict has more than one reader and they must not
-    disagree about the shape of the speaker: ``Config.local_mic_present``
-    below is this call, and so is ``jasper-doctor``'s wake-leg check, which
-    has to know a no-room-mic box arms zero wake legs *on purpose* before it
-    can tell that apart from a bridge that died. One parse, two readers.
+    """``jasper-aec-reconcile``'s published local-microphone verdict, shared
+    with ``jasper-doctor``'s wake-leg check.
 
     ``None`` means the writer published no answer (unset, or the literal
-    ``unknown`` it writes for a custom ``JASPER_MIC_DEVICE`` it deliberately
-    does not manage) — never "absent". Only an explicit ``False`` may change
-    behaviour anywhere.
+    ``unknown`` it writes for a custom ``JASPER_MIC_DEVICE``), never "absent".
+    Only an explicit ``False`` may change behaviour anywhere.
     """
     return parse_bool_value(os.environ.get("JASPER_LOCAL_MIC_PRESENT"))
 
@@ -437,11 +429,7 @@ def _validate(cfg: "Config") -> "Config":
 
 @dataclass(frozen=True)
 class Config:
-    # Voice provider: one of jasper.voice.catalog.VALID_PROVIDER_IDS. The
-    # corresponding *_api_key + *_model + *_voice fields are read for
-    # whichever provider is selected. Other providers' keys may be
-    # blank and the daemon still starts — only the active provider's
-    # credentials are required.
+    # Only the active provider's API key is required.
     voice_provider: str
 
     gemini_api_key: str = field(repr=False)
@@ -464,11 +452,7 @@ class Config:
     wake_model: str
     wake_threshold: float
     mic_device: str
-    # jasper-aec-reconcile's published half of "is there usable voice input":
-    # True/False when it resolved local-microphone presence, None when it
-    # deliberately did not (a custom JASPER_MIC_DEVICE) or never ran. Only an
-    # explicit False lets the leg planner drop the wake leg — see
-    # `configured_wake_legs`.
+    # None means "no answer", never "absent": see `local_mic_present_from_env`.
     local_mic_present: bool | None
     manual_mic_sources: MappingProxyType[str, str]
     aec_chip_aec_enabled: bool
@@ -490,36 +474,19 @@ class Config:
     idle_timeout_sec: int
     followup_timeout_sec: float
     response_stall_timeout_sec: int
-    # Per-provider idle context reset thresholds (seconds). 0 = disabled
-    # (default). Without a reset, the persistent live session keeps
-    # conversational context indefinitely; OpenAI Realtime auto-truncates
-    # past 128K and caps sessions at 60 min, so unbounded growth is
-    # impossible. Set a positive value (e.g. 21600 = 6 h) to force a
-    # periodic fresh session as a safety hedge against stale-context
-    # weirdness. Per-provider so e.g. Gemini's resumption-handle path
-    # can be tuned separately from OpenAI's reconnect path.
+    # 0 = disabled (default). OpenAI Realtime auto-truncates past 128K tokens
+    # and caps sessions at 60 min, so unbounded growth is impossible anyway.
     openai_context_reset_sec: int
     gemini_context_reset_sec: int
     grok_context_reset_sec: int
 
     daily_spend_cap_usd: float
-    # Multiplier applied to the rolling 24h spend before comparing to the
-    # cap. Keeps the circuit breaker conservative without inflating the
-    # dashboard's displayed (true-estimate) cost. See usage.SpendCap.
+    # See usage.SpendCap.
     daily_spend_cap_safety_multiplier: float
     usage_db: str
 
-    # Path to the librespot state file written by the --onevent hook
-    # (jasper-librespot-event). Read by mux, volume_observers, and
-    # RendererClient. Default written by librespot.service via
-    # systemd RuntimeDirectory.
     librespot_state_path: str
 
-    # The speaker's mDNS hostname — what other devices on the LAN type
-    # into their browser to reach the speaker. Default is `jts.local`
-    # (canonical reference deployment). Override at install time if you
-    # ran `hostnamectl set-hostname` to something else; the URLs below
-    # default to `http://${hostname}` when not explicitly set.
     hostname: str
 
     spotify_client_id: str
@@ -528,27 +495,15 @@ class Config:
     spotify_accounts_path: str
     spotify_setup_url: str
 
-    # Google integration: per-household-member Calendar + Gmail OAuth.
-    # CLIENT_ID/SECRET come from a single Google Cloud Console OAuth
-    # client (same shape as Spotify). Per-account refresh tokens live
-    # under the registry path; the wizard at /assistant/google/ writes them.
     google_client_id: str
     google_client_secret: str = field(repr=False)
     google_redirect_uri: str
     google_accounts_path: str
     google_setup_url: str
 
-    # Top-level URL for the speaker's management dashboard. Used by
-    # the audio-cue subsystem to tell the user where to go when they
-    # hit a wake-blocking failure (e.g., spend cap reached). The
-    # spotify setup wizard at /spotify/ is the seed of what will
-    # become a broader dashboard at /. The hostname (without scheme
-    # or path) is what gets injected into cue templates.
+    # Cue templates take the hostname from this URL.
     management_url: str
 
-    # Where pre-rendered cue WAVs live. Path is in
-    # ReadWritePaths=/var/lib/jasper of the systemd unit so the
-    # daemon (and `jasper-cues regenerate`) can write here.
     sounds_dir: str
 
     weather_default_lat: float | None
@@ -556,25 +511,13 @@ class Config:
     weather_default_display_name: str
     weather_units: str
 
-    # Transit (NYC subway / bus / Citi Bike) is NOT
-    # a Config field: each provider under jasper.transit.providers parses its
-    # OWN env keys in build_client(env), so adding a city/mode needs no edit
-    # here. The doctor + voice-eval read the same env keys directly.
+    # Transit is NOT a Config field: each provider under
+    # jasper.transit.providers parses its OWN env keys in build_client(env).
 
-    # Home Assistant integration. The /ha wizard writes
-    # /var/lib/jasper-intsecrets/home_assistant.env with these values; daemon picks
-    # them up via systemd EnvironmentFile. URL is the base of the HA
-    # install (e.g. "http://homeassistant.local:8123"); token is a
-    # Long-Lived Access Token from HA's profile page; agent_id is an
-    # optional override to route JTS to a specific conversation agent
-    # (empty = use HA's default).
     ha_url: str
     ha_token: str = field(repr=False)
     ha_agent_id: str
-    # When False, HAClient skips TLS verification — needed for HA
-    # installs running HTTPS with a self-signed cert (a common
-    # configuration HA users have). Wizard exposes a checkbox under
-    # connection details that only renders when the URL is https://.
+    # False for an HA install that runs HTTPS with a self-signed cert.
     ha_verify_ssl: bool
 
     volume_state_path: str
@@ -583,25 +526,13 @@ class Config:
 
     voice_control_socket: str
 
-    # Multi-device peering (multi-Pi wake arbitration). Read once at
-    # startup from the JASPER_PEERING env var which systemd merges in
-    # from /var/lib/jasper/peering.env (written by /sound/pair/). When False
-    # (the default), every peer-arbitrate code
-    # path is a no-op — single-Pi installs pay zero cost. When True,
-    # WakeLoop calls jasper-control's peering UDS on every wake event
-    # to ask "should I take this turn?" — see jasper.peering for the
-    # full design. Live-toggling requires a jasper-voice restart
-    # (which the wizard performs).
+    # See jasper.peering. A change needs a jasper-voice restart, which the
+    # wizard performs.
     peering_enabled: bool
     peering_uds_socket: str
 
-    # Gemini one-shot TTS model used by the cue subsystem when the
-    # active voice provider is `gemini` (or a fallback path picks
-    # Gemini). Defaults to 3.1 Flash TTS Preview; `gemini-2.5-flash-preview-tts`
-    # returns `FinishReason.OTHER` with empty content for ~60 % of
-    # calls in production, so it must not be the default — set
-    # JASPER_GEMINI_TTS_MODEL=gemini-2.5-flash-preview-tts only to
-    # reproduce that failure mode for testing.
+    # `gemini-2.5-flash-preview-tts` returned `FinishReason.OTHER` with empty
+    # content for ~60 % of calls in production, so it must not be the default.
     gemini_tts_model: str
 
     @classmethod
@@ -609,13 +540,8 @@ class Config:
         from jasper.mics import mute_persistence  # lazy: keep config imports light
         from ..peering import config as peering_config  # lazy: keep config imports light
 
-        # No default — the user MUST pick a provider via the wizard at
-        # http://${JASPER_HOSTNAME}/assistant/voice/. Empty value here is a clear
-        # signal that first-time setup hasn't happened yet, not a
-        # silent "use gemini" fallback. The wizard writes
-        # /var/lib/jasper/voice_provider.env which the systemd unit
-        # sources after /etc/jasper/jasper.env; the wizard file is the
-        # canonical source of truth for this variable.
+        # No default: an empty value means first-time setup hasn't happened
+        # yet, not a silent "use gemini" fallback.
         provider = _env("JASPER_VOICE_PROVIDER", "")
         if not provider:
             raise VoiceProviderNotConfigured(
@@ -630,15 +556,10 @@ class Config:
                 f"unsupported JASPER_VOICE_PROVIDER={provider!r}; expected "
                 f"one of: {', '.join(sorted(VALID_PROVIDER_IDS))}"
             )
-        # Only the active provider's API key is required; every other
-        # provider setting has a default.
         _env(entry.key_env, required=True)
         gemini_key = _env("GEMINI_API_KEY")
         openai_key = _env("OPENAI_API_KEY")
         grok_key = _env("XAI_API_KEY")
-        # Speaker hostname is the single source of truth for "where do
-        # other devices reach this speaker?" — read first so URL
-        # defaults below can derive from it.
         hostname = resolve_hostname()
         weather_lat, weather_lon, weather_name = _weather_defaults()
         return _validate(cls(
@@ -675,34 +596,24 @@ class Config:
     def provider_setting(
         self, provider: str, field: Literal["api_key", "model", "voice"],
     ) -> str:
-        """``field`` ("api_key", "model" or "voice") for a catalog provider
-        id, or "" for an unknown id. Each provider's fields here are named
-        ``<provider id>_<field>``.
+        """Empty for an unknown id.
 
-        Reads THIS process's own environment, where a calling-shell
-        export of e.g. ``JASPER_GEMINI_MODEL`` outranks both
-        ``jasper.env`` and the wizard file (``env_load.load_env_files``
-        uses ``setdefault``). Correct for ``jasper-voice`` itself, whose
-        environment is always fresh (restarted on every relevant
-        switch) — but a reader describing a DIFFERENT, possibly-polluted
-        process (jasper-doctor's pricing check) should call
+        Reads THIS process's own environment, where a calling-shell export
+        outranks the env files. A reader that describes another process
+        (jasper-doctor's pricing check) must call
         ``jasper.voice.provider_state.read_active_model_from_env_files``
-        instead, which merges the same files without touching
-        ``os.environ`` (issue #3133)."""
+        instead (issue #3133)."""
         if provider not in VALID_PROVIDER_IDS:
             return ""
         return str(getattr(self, f"{provider}_{field}"))
 
     @property
     def active_voice_model(self) -> str:
-        """Model name configured for the active provider, or "" for an
-        unset/unknown provider. Used by the daemon whose environment
-        defines "active" — jasper-voice, restarted on every switch."""
+        """Empty for an unset/unknown provider."""
         return self.provider_setting(self.voice_provider, "model")
 
     @property
     def weather_prompt_location(self) -> str:
-        """Human-readable default location for the system addendum."""
         if self.weather_default_display_name:
             return self.weather_default_display_name
         if self.weather_default_lat is not None and self.weather_default_lon is not None:
@@ -711,23 +622,15 @@ class Config:
 
     @property
     def spotify_enabled(self) -> bool:
-        # PKCE: only the client_id is needed; no secret. A client_id
-        # alone is enough to authorize accounts and refresh their
-        # tokens against Spotify.
+        # PKCE: only the client_id is needed; no secret.
         return bool(self.spotify_client_id)
 
     @property
     def google_enabled(self) -> bool:
-        """True iff Google CLIENT_ID + CLIENT_SECRET are set. The voice
-        tools also require at least one OAuthed account before they
-        register — see `_build_registry`."""
+        """The voice tools also require at least one OAuthed account."""
         return bool(self.google_client_id and self.google_client_secret)
 
     @property
     def ha_enabled(self) -> bool:
-        """True iff Home Assistant URL + token are both set. The
-        home_assistant tool is gated on this in `_build_registry`; when
-        false, the model never sees the tool and handles smart-home
-        requests conversationally ("smart-home control isn't set up
-        yet — visit jts.local/assistant/ha/")."""
+        """When false, the model never sees the home_assistant tool."""
         return bool(self.ha_url and self.ha_token)

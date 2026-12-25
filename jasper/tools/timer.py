@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Timer voice tools — set, list, cancel kitchen timers.
-
-Backed by `jasper.tools.timers.TimerScheduler`, which owns persistence,
-asyncio task lifecycle, AND the optional pre-render hook (so the
-fire-time announcement WAV is cached before fire_at). This module
-is the function-tool surface the voice loop sees.
-"""
+"""Timer voice tools over `jasper.tools.timers.TimerScheduler`."""
 from __future__ import annotations
 
 import logging
@@ -24,9 +18,8 @@ logger = logging.getLogger(__name__)
 
 
 def _serialise(timer: "Timer") -> dict:
-    """Tool-response shape for a single timer. Includes both raw
-    seconds and pre-formatted strings so the model can pick whichever
-    is easier to read aloud without doing duration math."""
+    """Raw seconds and pre-formatted strings, so the model never does duration
+    math."""
     return {
         "id": timer.id,
         "label": timer.label,
@@ -38,12 +31,8 @@ def _serialise(timer: "Timer") -> dict:
 
 
 def _set_confirm(timer: "Timer") -> str:
-    """Natural-English spoken confirmation for a freshly set timer.
-
-    Compound-modifier form ("a 5-minute timer") only composes
-    cleanly for single-unit durations; "Your 1-hour-and-30-minute
-    pasta timer" reads worse than "Your pasta timer for 1 hour
-    and 30 minutes". Use noun form universally for consistency.
+    """Noun form throughout: "Your 1-hour-and-30-minute pasta timer" reads worse
+    than "Your pasta timer for 1 hour and 30 minutes".
     """
     duration = human_duration(timer.total_seconds)
     if timer.label:
@@ -59,11 +48,7 @@ def _cancel_confirm(timer: "Timer") -> str:
 
 
 def _update_confirm(new_timer: "Timer") -> str:
-    """Spoken confirmation for an updated timer.
-
-    Single-sentence form mirrors how a human would describe an
-    in-place change ("Updated the pasta timer to 2 minutes.") —
-    one action, one sentence, no cancel+set sequence."""
+    """One sentence for one in-place change, no cancel+set sequence."""
     duration = human_duration(new_timer.total_seconds)
     if new_timer.label:
         return f"Updated the {new_timer.label} timer to {duration}."
@@ -242,12 +227,6 @@ def _update_timer_tool(scheduler: "TimerScheduler"):
 
 
 def make_timer_tools(scheduler: "TimerScheduler"):
-    """Build the timer CRUD tools. Returns a list of decorated
-    coroutines suitable for `ToolRegistry.register(...)`.
-
-    The scheduler handles its own pre-render hook (set via
-    `scheduler.set_pre_render(...)` on the daemon side); this
-    module doesn't need a cue-manager reference."""
     return [
         _set_timer_tool(scheduler),
         _list_timers_tool(scheduler),

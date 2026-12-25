@@ -50,19 +50,13 @@ BLUEZ_PROPERTIES_IFACE = "org.freedesktop.DBus.Properties"
 
 HID_REPORT_UUID = "00002a4d-0000-1000-8000-00805f9b34fb"
 REPORT_REFERENCE_UUID = "00002908-0000-1000-8000-00805f9b34fb"
-# WIIM_REMOTE_2_NAME_RE is imported from .constants — single source of truth.
 WIIM_VOICE_REPORT_REFERENCE = bytes((0x03, 0x01))
 
 WIIM_VOICE_PACKET_BYTES = 131
-# The 3 bytes ahead of the ADPCM payload are an IMA block header carrying the
-# encoder's own state: a BIG-endian int16 predictor then the step index. Both
-# were confirmed against hardware (jts3, issue #2198). In a 147-packet
-# single-burst capture, int16be(payload[0:2]) equalled the last sample the
-# previous packet decoded to on 146/146 boundaries, and payload[2] equalled the
-# decoder's step index on 147/147. Little-endian — the WAV IMA convention —
-# matched 1/146, and that one was coincidence: a header of ff ff 01 reads as -1
-# little-endian, which the previous packet happened to end on. So the byte order
-# is load-bearing.
+# An IMA block header with the encoder's own state: a BIG-endian int16 predictor,
+# then the step index. Confirmed on jts3 (issue #2198) in a 147-packet burst: the
+# predictor equalled the last decoded sample on 146/146 boundaries big-endian, and
+# on 1/146 little-endian (the WAV IMA convention).
 WIIM_VOICE_FRAMING_BYTES = 3
 WIIM_VOICE_PACKET_SAMPLES = 256
 MANUAL_MIC_FRAME_SAMPLES = 1280
@@ -70,10 +64,9 @@ MANUAL_MIC_FRAME_BYTES = MANUAL_MIC_FRAME_SAMPLES * 2
 WIIM_STREAM_GAP_SEC = 0.250
 DEFAULT_UDP_PORT = WIIM_REMOTE_2_MIC_UDP_PORT
 
-# Root helper that reserves BLE connection-event length on the live remote
-# link. BlueZ hardcodes that reservation to 0, which lets the controller carry
-# roughly one Link Layer PDU per connection event — a quarter of the six PDUs
-# each 16 ms voice notification needs. See wiim_remote_ce.py.
+# Root helper that reserves BLE connection-event length on the live link. BlueZ
+# hardcodes it to 0, which carries roughly one Link Layer PDU per connection event,
+# a quarter of the six PDUs each 16 ms voice notification needs.
 CE_HELPER_UNIT = "jasper-wiim-remote-ce.service"
 CE_REQUEST_TIMEOUT_SEC = 5.0
 
@@ -125,7 +118,6 @@ def _connected_remotes(
     managed_objects: Mapping[str, Mapping[str, Mapping[str, Any]]],
     name_regex: str,
 ) -> set[str]:
-    """Device paths BlueZ reports connected whose name is this remote's."""
     pattern = re.compile(name_regex)
     devices: set[str] = set()
     for path, ifaces in managed_objects.items():
@@ -149,13 +141,11 @@ def voice_characteristic_candidates(
     *,
     name_regex: str = WIIM_REMOTE_2_NAME_RE,
 ) -> list[VoiceCharacteristicCandidate]:
-    """Return connected WiiM HID report characteristics worth probing.
+    """Connected WiiM HID report characteristics worth probing.
 
-    The HID service has multiple 0x2a4d Report characteristics. The voice
-    stream is the one whose Report Reference descriptor reads ``03 01``; when
-    BlueZ already has the descriptor value in ObjectManager state tests can
-    fully resolve it here, and at runtime ``_find_voice_characteristic`` reads
-    missing descriptor values over D-Bus.
+    The HID service has several 0x2a4d Report characteristics; the voice stream is
+    the one whose Report Reference descriptor reads ``03 01``. BlueZ may not have
+    that value yet, and ``_find_voice_characteristic`` then reads it over D-Bus.
     """
     devices = _connected_remotes(managed_objects, name_regex)
     candidates: list[VoiceCharacteristicCandidate] = []
@@ -198,15 +188,9 @@ def voice_characteristic_candidates(
 class ImaAdpcmDecoder:
     """IMA ADPCM decoder, low nibble first.
 
-    TI's BLE voice HID examples use this nibble order, and the WiiM Remote 2
-    capture confirmed the same shape: each 128-byte report payload decodes to
-    256 signed 16-bit samples at 16 kHz. Decoding high-nibble-first on the same
-    hardware capture railed 1572 samples and pulled DC to -26085, so the order
-    is not a coin flip.
-
-    State is normally carried across packets, but every WiiM packet also
-    reports the encoder's state in its header, so ``resync`` can realign the
-    two — see ``WiimVoicePacketStream.feed_notification``.
+    Each 128-byte report payload decodes to 256 signed 16-bit samples at 16 kHz.
+    High-nibble-first on the same hardware capture railed 1572 samples and pulled
+    DC to -26085.
     """
 
     def __init__(self) -> None:
@@ -216,10 +200,9 @@ class ImaAdpcmDecoder:
     def resync(self, predictor: int, index: int) -> None:
         """Adopt the encoder's own state, as reported in a packet header.
 
-        IMA ADPCM is a pure integrator with no leakage, so any disagreement
-        between encoder and decoder state is permanent — it never decays out.
-        Adopting the transmitted state each packet keeps the two in lockstep
-        and bounds the damage from a dropped packet to that packet alone.
+        IMA ADPCM is a pure integrator with no leakage, so an encoder/decoder
+        disagreement never decays; this bounds the damage of a dropped packet to
+        that packet.
         """
         self.predictor = max(-32768, min(32767, predictor))
         self.index = max(0, min(len(_ADPCM_STEP_TABLE) - 1, index))
@@ -268,18 +251,13 @@ class WiimVoicePacketStream:
     def close_segment(self) -> None:
         """Log the delivery rate of the stream segment that just ended.
 
-        This is the starved-link detector, and the *rate* is the whole point:
-        a packet count on its own has no denominator. The remote only streams
-        while the button is held, so a per-connection count mixes holds with
-        idle time — the same 10 s hold logs ~625 packets healthy and ~148
-        starved, and a journal reader has no way to tell which hold produced
-        which. Per segment the two separate at a glance: ~62/s healthy, ~15/s
-        when the BLE connection-event reservation is not in force (see
-        ``wiim_remote_ce.py``), and no line at all when idle.
+        This is the starved-link detector: ~62 packets/s healthy, ~15/s when the
+        connection-event reservation is not in force (see ``wiim_remote_ce.py``). A
+        count alone cannot tell, because the remote only streams while the button is
+        held.
 
-        The rate is over the observed arrival span, so N packets divide by the
-        N-1 gaps between them; a segment too short to have a gap is dropped
-        rather than reported at a made-up rate.
+        N packets divide by the N-1 gaps between them; a segment too short to have a
+        gap is dropped.
         """
         first, last = self._segment_first_at, self._segment_last_at
         packets = self._segment_packets
@@ -300,14 +278,9 @@ class WiimVoicePacketStream:
         )
 
     def reset(self) -> None:
-        # Only the partial frame is dropped, so a silence is not spliced onto
-        # the audio either side of it. The decoder needs no reset: the next
-        # packet's header supplies the encoder's state before anything is
-        # decoded from it.
-        #
-        # A reset is exactly a segment boundary — in practice the end of one
-        # push-to-talk hold — so this is where the closing segment's rate is
-        # reported.
+        # Drops the partial frame, so a silence is not spliced onto the audio either
+        # side of it. The decoder needs no reset: the next packet's header supplies
+        # the encoder's state.
         self.close_segment()
         self._pcm.clear()
         self._last_packet_at = None
@@ -349,10 +322,8 @@ class WiimVoicePacketStream:
         self._segment_last_at = now
         self._segment_packets += 1
 
-        # Adopt the encoder's state before decoding. In an unbroken stream this
-        # is what the decoder already holds, so it changes nothing; after a lost
-        # packet it is the difference between losing that packet's 16 ms and
-        # decoding every later packet from a predictor that never recovers.
+        # In an unbroken stream this changes nothing; after a lost packet, it keeps
+        # the later ones from decoding from a predictor that never recovers.
         self._decoder.resync(
             int.from_bytes(payload[0:2], "big", signed=True),
             payload[2],
@@ -389,15 +360,13 @@ class UdpPcmSink:
 
 
 def _start_ce_helper() -> dict[str, Any]:
-    """Blocking broker call. Runs on a worker thread — never the event loop."""
+    """Blocking broker call: run it on a worker thread, never the event loop."""
     return restart_broker.manage_units(
         CE_HELPER_UNIT,
         verb="start",
         reason="wiim-remote-mic-notify-started",
-        # The broker answers as soon as systemd has queued the job; the helper
-        # journals its own verified verdict under event=wiim_remote_ce.*. We
-        # only need to know the request was accepted, so don't wait for the
-        # oneshot to finish.
+        # The helper journals its own verdict under event=wiim_remote_ce.*; only the
+        # acceptance matters here.
         no_block=True,
         timeout=CE_REQUEST_TIMEOUT_SEC,
     )
@@ -406,21 +375,15 @@ def _start_ce_helper() -> dict[str, Any]:
 async def _request_ce_reservation() -> None:
     """Ask the root helper to reserve connection-event time for this link.
 
-    Per-connection and transient: the reservation dies with the connection,
-    and this process outlives disconnects (``_run_subscription`` returns and
-    ``run`` loops), so unit ordering cannot do this — it has to fire here, on
-    every reconnect.
+    The reservation dies with the connection and this process outlives disconnects,
+    so it fires on every reconnect; unit ordering cannot do it.
 
-    Offloaded to a thread on purpose. ``manage_units`` is a blocking socket
-    call, and this coroutine shares its event loop with the D-Bus reader that
-    delivers the mic notifications; calling it inline would stall that loop
-    and drop exactly the packets this reservation exists to save. The wait is
-    bounded by the broker client's own socket timeout, so no outer deadline is
-    needed (and none is added — cancelling a ``to_thread`` would orphan the
-    thread rather than stop it).
+    On a thread: ``manage_units`` is a blocking socket call, and stalling the loop
+    that delivers the mic notifications drops exactly the packets this reservation
+    exists to save. No outer deadline, because cancelling a ``to_thread`` orphans
+    the thread; the broker client's own socket timeout bounds the wait.
 
-    Fail-soft in every direction: a broken broker means degraded audio, never
-    a dead adapter.
+    Fail-soft: a broken broker means degraded audio, never a dead adapter.
     """
     try:
         result = await asyncio.to_thread(_start_ce_helper)
@@ -448,7 +411,7 @@ async def _request_ce_reservation() -> None:
 
 
 async def _first_of(*awaitables: Any) -> None:
-    """Return when the first awaitable completes; cancel and drain the rest."""
+    """Cancels and drains the rest."""
 
     tasks = [asyncio.ensure_future(item) for item in awaitables]
     try:
@@ -501,7 +464,6 @@ async def _find_voice_characteristic(
 
 @dataclass(frozen=True)
 class MicAdapterConfig:
-    """Where the decoded stream goes and how fast reconnects are retried."""
 
     source_id: str = WIIM_REMOTE_2_SOURCE_ID
     device_name_regex: str = WIIM_REMOTE_2_NAME_RE
@@ -514,8 +476,7 @@ async def _run_subscription(config: MicAdapterConfig, link: MicLink) -> None:
     with ExitStack() as cleanup:
         cleanup.callback(link.update, subscribed=False)
         bus = MessageBus(bus_type=BusType.SYSTEM)
-        # connect_bounded drops the bus itself when the connect fails, so the
-        # stack takes it over only once there is a live connection to close.
+        # connect_bounded drops the bus itself when the connect fails.
         await connect_bounded(bus, BUS_CONNECT_TIMEOUT_SEC, site="wiim_mic")
         cleanup.callback(bus.disconnect)
         sink = UdpPcmSink(config.udp_host, config.udp_port)
@@ -594,10 +555,9 @@ async def _run_subscription(config: MicAdapterConfig, link: MicLink) -> None:
                 udp=f"{config.udp_host}:{config.udp_port}",
             )
             await _request_ce_reservation()
-            # Also wake on the BUS dying (a bluetoothd restart), not only on
-            # the device's Connected property going false: on a dead bus no
-            # property change can ever arrive, so waiting on `done` alone hangs
-            # this task forever with nothing raised for the supervisor to see.
+            # Also wake on the BUS dying (a bluetoothd restart): no property change
+            # can ever arrive on a dead bus, so `done` alone would hang this task
+            # forever.
             await _first_of(done.wait(), bus.wait_for_disconnect())
         finally:
             try:
@@ -606,9 +566,8 @@ async def _run_subscription(config: MicAdapterConfig, link: MicLink) -> None:
                 pass
         # A dead bus says nothing about the remote itself.
         link.update(connected=False if done.is_set() else None, subscribed=False)
-        # A hold still in progress when the link drops never sees a gap, so
-        # close it here or its rate is never reported — and that is precisely
-        # the sample an operator chasing a slow-mic report wants.
+        # A hold still in progress when the link drops never sees a gap, so its
+        # rate would never be reported.
         stream.close_segment()
         log_event(
             logger,
@@ -624,10 +583,9 @@ async def _run_subscription(config: MicAdapterConfig, link: MicLink) -> None:
 async def run(config: MicAdapterConfig, link: MicLink) -> None:
     """Stream the remote's mic for as long as this task lives.
 
-    Reconnect is owned here rather than left to the supervisor: a WiiM link
-    drops on every idle timeout, which is ordinary rather than a fault, and
-    each reconnect must re-request the connection-event reservation. While
-    the remote sleeps, each retry is the probe that notices it is back.
+    Reconnect is owned here, not by the supervisor: a WiiM link drops on every idle
+    timeout, which is no fault. While the remote sleeps, each retry is the probe
+    that notices it is back.
     """
     last_error_key: str | None = None
     last_error_logged_at = 0.0

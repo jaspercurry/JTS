@@ -3,12 +3,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The voice providers: one entry per provider owns everything that varies
-by provider (its keys, models, voices, adapter, cue TTS and model lister).
+by provider.
 
-The model and voice lists are not a runtime allow-list: the adapters pass
-the configured model string to the provider SDK, so an operator can still try a newly released model before
-this file is refreshed. Unknown configured models are surfaced by the
-wizard as custom experimental choices rather than silently replaced.
+The model and voice lists are not a runtime allow-list: the adapters pass the
+configured model string to the provider SDK, so an operator can try a newly
+released model before this file is refreshed.
 """
 from __future__ import annotations
 
@@ -26,7 +25,6 @@ class ModelStatus(StrEnum):
 class InterruptReconcile(StrEnum):
     """Provider history support after interruption.
 
-    Client truncation uses an owned item's confirmed local ledger boundary.
     Gemini server truncation retains content already sent to the client; it
     cannot account for JTS playback queues. JTS reopens without that context
     after cancellation.
@@ -88,17 +86,10 @@ class ProviderCatalogEntry:
     cost_hint: str
     models: tuple[ModelOption, ...]
     voices: tuple[VoiceOption, ...]
-    # Barge-in reconciliation kind — the "pack" capability declaration. The
-    # runtime dispatch is isinstance(turn, Interruptible) in
-    # jasper/voice/turn_playback.py, NOT a branch on this field; this is the
-    # declared, test-validated, observable contract (resolved once per
-    # daemon, surfaced on event=barge.detected / /state) — see
-    # ``InterruptReconcile`` and ``resolve_interrupt_reconcile``. REQUIRED,
-    # no default: a correctness-bearing capability is declared per provider,
-    # never silently defaulted (same no-silent-fallback stance the active-
-    # provider selection takes). A future provider that omits it fails loudly
-    # at construction instead of inheriting a wrong barge-in behaviour.
-    # tests/test_voice_catalog.py pins the known values.
+    # Reported on event=barge.detected and /state. The runtime dispatch is
+    # isinstance(turn, Interruptible) in jasper/voice/turn_playback.py, NOT a
+    # branch on this field. No default: a new provider that omits it must fail
+    # at construction.
     interrupt_reconcile: InterruptReconcile
     # "module:attr" paths, imported only by ``resolve`` so importing this
     # catalog never loads a provider SDK (ADR-0226: google.genai alone is
@@ -130,8 +121,7 @@ class ProviderCatalogEntry:
 
     @property
     def runtime_imports(self) -> tuple[str, ...]:
-        """Every module that must import for the adapter to run: the
-        adapter module, then its lazily imported SDKs."""
+        """The adapter module, then its lazily imported SDKs."""
         return (self.connection.partition(":")[0], *self.lazy_sdk_imports)
 
 
@@ -226,9 +216,7 @@ PROVIDERS: tuple[ProviderCatalogEntry, ...] = (
             ),
         ),
         # Gender/style hints sourced from OpenAI's voice catalogue
-        # (platform.openai.com/docs/guides/realtime). The user picked
-        # `ash` once expecting feminine and got masculine - these
-        # hints exist to head that off.
+        # (platform.openai.com/docs/guides/realtime).
         voices=(
             VoiceOption(id="marin", label="marin - feminine, warm", default=True),
             VoiceOption(id="cedar", label="cedar - masculine, calm"),
@@ -372,7 +360,7 @@ def provider_by_id(provider_id: str) -> ProviderCatalogEntry | None:
 
 
 def resolve(path: str) -> Any:
-    """Import and return the object a catalog "module:attr" path names."""
+    """``path`` is a catalog "module:attr" path."""
     module, _, attr = path.partition(":")
     return getattr(importlib.import_module(module), attr)
 
@@ -385,8 +373,6 @@ def _require_provider(provider_id: str) -> ProviderCatalogEntry:
 
 
 def resolve_interrupt_reconcile(provider_id: str) -> InterruptReconcile:
-    """A provider's declared barge-in reconciliation kind. Raises
-    ``KeyError`` for an unknown provider id."""
     return _require_provider(provider_id).interrupt_reconcile
 
 

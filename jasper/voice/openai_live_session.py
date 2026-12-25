@@ -60,9 +60,9 @@ SILENCE_BRIDGE_SEC = 0.8
 PLAYOUT_RESERVE_SEC = 0.25
 
 # Seconds a host talk-over arm waits for Live's own output to go quiet
-# before it lapses. Live stops within about one 100 ms
-# delta of deciding the user spoke, but its VAD can decide well after the
-# host's 200 ms arm. See ADR-0456.
+# before it lapses. Live stops within about one 100 ms delta of deciding the
+# user spoke, but its VAD can decide well after the host's 200 ms arm. See
+# ADR-0456.
 TALKOVER_CONFIRM_SEC = 1.5
 
 # int16 RMS floor for "this delta carries speech" (about -60 dBFS).
@@ -75,20 +75,17 @@ OUTPUT_DELTA_DEFICIT_SEC = 0.04
 OUTPUT_PCM_RATE = 24000
 OUTPUT_PCM_BYTES_PER_SEC = OUTPUT_PCM_RATE * 2
 
-# Ceiling on waiting for the server's `session.close` ack. Live bills per
-# connected minute, so the close is still sent and the transport still
-# torn down; only the ack is given up on. Measured ~2.9 s per turn end on
-# jts.local, which is dead time the next wake would inherit.
+# Ceiling on waiting for the server's `session.close` ack. The close is still
+# sent and the transport still torn down; only the ack is given up on.
+# Measured ~2.9 s per turn end on jts.local, dead time for the next wake.
 CLOSE_ACK_TIMEOUT_SEC = 1.5
 
 # Ceiling on the whole turn-acquire handshake, every attempt together, so
-# a retry never doubles what a wake waits for. The daemon puts no bound of
-# its own on `acquire_turn`.
+# a retry never doubles what a wake waits for. The daemon adds no bound.
 SESSION_OPEN_BUDGET_SEC = 15.0
 
-# Session opens one wake pays for. Live holds no socket between
-# conversations, so the acquire is the only retry it has — there is no
-# supervisor behind it. The second attempt covers the 409 race against the
+# Live holds no socket between conversations, so there is no supervisor
+# behind the acquire. The second attempt covers the 409 race against the
 # session the previous conversation just closed (`_supervisor.is_transient`).
 SESSION_OPEN_ATTEMPTS = 2
 
@@ -97,9 +94,8 @@ def _parse_call(call: dict) -> ToolCall:
     """A backend `function_call` item. Arguments that are not a JSON
     object are answered without dispatching the tool.
 
-    Must be total: this runs in `on_event`, ahead of the round task, so a
-    raise here would escape `_receive`'s exception boundary and drop the
-    whole connection instead of just this round.
+    Must be total: a raise here would escape `_receive`'s exception boundary
+    and drop the whole connection instead of this round.
     """
     call_id = call.get("call_id", "")
     name = call.get("name", "")
@@ -115,8 +111,7 @@ def _parse_call(call: dict) -> ToolCall:
 class OpenAILiveTurn(BaseLiveTurn):
     # Live's own VAD stops generation when the user talks over it, and the
     # protocol carries no frontend cancel/truncate command, so this turn is
-    # deliberately not `session.Interruptible`. The host's own detector
-    # arms and measures a talk-over here; it cuts nothing (ADR-0456).
+    # deliberately not `session.Interruptible` (ADR-0456).
     continuous_input = True
 
     def __init__(self, conn, started_at):
@@ -296,10 +291,8 @@ class OpenAILiveTurn(BaseLiveTurn):
                 self.drop_pending_audio(record_discard=True)
 
     def usage(self) -> TurnUsage:
-        # Live bills the frontend session per minute, not per token, so
-        # this replaces the base turn's token counts with the metered
-        # seconds. The backend's own tokens are a separate spend row
-        # (`_on_backend_event`), not part of this turn's usage.
+        # Live bills the frontend session per minute, not per token. The
+        # backend's own tokens are a separate spend row (`_on_backend_event`).
         return TurnUsage(breakdown={"seconds": self._seconds, "finalized": self._finalized})
 
     def capture(self) -> TurnCapture:
@@ -327,8 +320,6 @@ class OpenAILiveTurn(BaseLiveTurn):
             await self._conn._on_turn_released(self)
 
     def _release_fields(self) -> dict[str, Any]:
-        """Live bills the frontend session per metered second, not per
-        token, and bridges the quiet between audible deltas."""
         return {
             "seconds": round(self._seconds, 3),
             "finalized": self._finalized,
@@ -446,9 +437,8 @@ class OpenAILiveTurn(BaseLiveTurn):
             calls = self._calls.pop(response_id, [])
             if calls:
                 await self._drain_tool_round()
-                # Must stay after the drain above: setting this before the
-                # old round's task is cancelled would let it answer under
-                # the new delegation.
+                # After the drain: set earlier, the old round could still
+                # answer under the new delegation.
                 self._round_delegation = delegation
                 self._start_tool_calls([_parse_call(c) for c in calls])
             else:
@@ -461,9 +451,8 @@ class OpenAILiveTurn(BaseLiveTurn):
     def _set_backend_pending(self, pending: bool, reason: str) -> None:
         """Move the backend-obligation flag, recording why.
 
-        This flag is what buys a slow answer the 30-second allowance instead
-        of the follow-up window, so a turn that ends before the user's answer
-        is spoken turns on exactly when and why it cleared. See #5091.
+        The flag buys a slow answer the 30-second allowance instead of the
+        follow-up window. See #5091.
         """
         if pending and reason == "delegation_started":
             self._reserve_pending = True
@@ -609,17 +598,15 @@ class OpenAILiveConnection(BaseLiveConnection):
         """Whether one more session open is worth this wake's time.
 
         Live's upgrade path is constant and the model rides in
-        `session.start`, so a handshake 404 cannot mean the missing model
-        ADR-0215 reads it as — retry it once before that terminal
-        handling applies."""
+        `session.start`, so a handshake 404 cannot mean the missing model that
+        ADR-0215 reads it as."""
         if attempt >= SESSION_OPEN_ATTEMPTS or self._stopping.is_set():
             return False
         return is_transient(exc) or http_status(exc) == 404
 
     async def _open_session_for_turn(self) -> OpenAILiveTurn:
         """Each attempt gets its own turn, because tearing a half-open
-        session down marks the turn it was opened for lost.
-        """
+        session down marks its turn lost."""
         attempt = 0
         while True:
             attempt += 1

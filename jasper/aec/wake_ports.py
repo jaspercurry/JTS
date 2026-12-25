@@ -15,7 +15,6 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class LegSpec:
-    """One wake audio leg: its frozen wire token and localhost UDP port."""
 
     token: str
     udp_port: int
@@ -27,15 +26,9 @@ DEFAULT_AEC_ON_PORT = ON_LEG.udp_port
 
 
 def parse_udp_device(device: str) -> tuple[str, int] | None:
-    """If `device` denotes a UDP mic source, return (host, port).
-
-    Accepted forms:
-      - `udp://<host>:<port>`     full URL form
-      - `udp:<port>`              shorthand, host = 127.0.0.1
-
-    Returns None if the device string is not a UDP form, so callers
-    fall through to the PortAudio path. Raises ValueError if the
-    string starts with `udp` but is malformed (typo guard).
+    """(host, port) for `udp://<host>:<port>` or `udp:<port>` (host 127.0.0.1); None for
+    any other device, which takes the PortAudio path. Raises ValueError for a string
+    that starts with `udp` but is malformed (typo guard).
     """
     if not device.lower().startswith("udp"):
         return None

@@ -49,18 +49,11 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class ToolDeps:
-    """Everything a tool pack's build/gate needs — the exact args
-    _build_registry already received, as one typed bundle.
+    """Everything a tool pack's build/gate needs.
 
-    Fields carry the real collaborator types as forward refs (resolved
-    only under `from __future__ import annotations`, so there is no
-    runtime import cost and no import cycle). Typing them means the
-    daemon's construction of this bundle is type-checked, guarding
-    against a field-swap (e.g. weather <-> renderer). Tests pass
-    None/sentinel deps: each factory captures its dep lazily in a
-    closure (no dep is touched at build time), so a None/stub builds the
-    same schema a live dep would. Only the two gate predicates below
-    ever read a dep here."""
+    Typed, so the daemon's construction is checked against a field-swap. A
+    factory touches no dep at build time, so None/sentinel deps build the same
+    schema as live ones."""
     volume_coordinator: VolumeCoordinator
     renderer: RendererClient
     router: Router | None  # Spotify Router, already resolved by the daemon
@@ -68,18 +61,16 @@ class ToolDeps:
     spotify_device_name: str
     spotify_setup_url: str
     google_setup_url: str
-    # Pre-built by jasper.tools.transit_pack.active_transit in run() (it owns the aclose
-    # lifecycle); here just the flat list of decorated tool callables.
+    # Pre-built by jasper.tools.transit_pack.active_transit, which owns the
+    # aclose lifecycle.
     transit_tools: Iterable[Callable[..., Any]]
     google_routes: GoogleRoutesClient | None
     ha: HAClient | None
     timer_scheduler: TimerScheduler | None
     google_clients: GoogleClients | None
     wake_event_store: WakeEventStore | None
-    # Shared untrusted-content taint monitor: the gmail/calendar packs stamp
-    # it (they return third-party text); the home_assistant pack reads it to
-    # gate consequential actions. None is fail-safe (gmail no-ops its mark,
-    # home_assistant always confirms). The daemon passes a real one.
+    # gmail/calendar stamp it and home_assistant reads it. None is fail-safe:
+    # home_assistant always confirms.
     untrusted_monitor: UntrustedContentMonitor | None = None
 
 
@@ -87,21 +78,15 @@ class ToolDeps:
 class CatalogPack:
     """Optional user-facing grouping for the /assistant/tools/ catalog.
 
-    This is deliberately separate from CapabilityPack itself:
-    CapabilityPack is the internal registration/fault-isolation unit,
-    while a CatalogPack is a
-    display affordance. Multiple internal packs may share one catalog pack
-    (calendar + gmail -> Google), and some internal packs may expose their
-    tools as standalone rows by leaving this unset.
+    Separate from CapabilityPack, the registration/fault-isolation unit: several
+    internal packs may share one catalog pack (calendar + gmail -> Google), or
+    leave it unset for standalone rows.
     """
     id: str
     title: str
     summary: str
     setup_url: str | None = None
-    # True when tools in this catalog pack can be present in the codebase
-    # but withheld until the user configures/opts into the pack. Pack-level
-    # metadata owns that setup state; the catalog must not grow per-tool
-    # setup URL tables as new packs arrive.
+    # True when the pack's tools are withheld until the user configures it.
     setup_required: bool = False
 
 
@@ -113,19 +98,9 @@ else:
 
 @dataclass(frozen=True)
 class CapabilityPack:
-    """One copyable capability pack.
-
-    `build(deps)` returns either decorated Python callables or already-built
-    `Tool` objects (ToolDefinition + ToolExecutor), in registration order.
-    That keeps `@tool` authoring ergonomic while making the explicit
-    definition/executor boundary the unit future generated or contributor
-    packs compile into.
-
-    `gate(deps)` decides whether this pack attempts `build` at all — for
-    packs like timer/calendar/gmail where the daemon must not even try
-    without a scheduler or a linked account. Default gate is always-on —
-    the common case where the factory self-gates on a None dep instead
-    (home_assistant, diagnostic, transit's per-provider build).
+    """`build(deps)` returns decorated callables or already-built `Tool`
+    objects, in registration order. `gate(deps)` decides whether `build` runs
+    at all; most factories self-gate on a None dep instead.
     """
     name: str
     build: Callable[[Any], Iterable[ToolBuildItem]]
@@ -135,11 +110,8 @@ class CapabilityPack:
 
 
 def outcomes_to_state(outcomes: Iterable[PackOutcome]) -> list[dict[str, Any]]:
-    """JSON-serializable view of pack outcomes for /state.voice.tool_packs.
-
-    The single home for the wire shape, so the daemon emitter
-    (WakeLoop.session_status) and the doctor consumer (_assess_tool_packs)
-    can't drift."""
+    """The wire shape of /state.voice.tool_packs, shared by the daemon and the
+    doctor."""
     return [
         {
             "name": o.name,
@@ -152,10 +124,8 @@ def outcomes_to_state(outcomes: Iterable[PackOutcome]) -> list[dict[str, Any]]:
 
 
 def _google_ready(d: ToolDeps) -> bool:
-    # Stricter than make_calendar_tools' own `clients is None` self-gate:
-    # the daemon also required ≥1 linked account so the model never sees a
-    # tool whose every call fails with "no accounts linked". Lifted
-    # verbatim from _build_registry.
+    # Stricter than make_calendar_tools' own `clients is None` self-gate, so the
+    # model never sees a tool whose every call fails with "no accounts linked".
     return d.google_clients is not None and bool(d.google_clients.list_account_names())
 
 
@@ -221,8 +191,7 @@ DIAGNOSTIC_PACK = CatalogPack(
 )
 
 
-# Order is load-bearing — see module docstring; PACK_ORDER in
-# tests/_tool_pack_contract.py pins it.
+# Order is load-bearing: see the module docstring.
 TOOL_PACKS: tuple[CapabilityPack, ...] = (
     CapabilityPack(
         "audio", lambda d: make_audio_tools(d.volume_coordinator),
@@ -249,9 +218,6 @@ TOOL_PACKS: tuple[CapabilityPack, ...] = (
         category="Utilities",
         catalog_pack=WEATHER_PACK,
     ),
-    # Transit is pre-built by jasper.tools.transit_pack.active_transit in run() (it owns an
-    # aclose lifecycle the daemon needs); here we only register the flat
-    # list. Each provider already self-gated, so an empty list is correct.
     CapabilityPack(
         "transit", lambda d: d.transit_tools,
         category="Transit", catalog_pack=NYC_TRANSIT_PACK,
@@ -262,10 +228,6 @@ TOOL_PACKS: tuple[CapabilityPack, ...] = (
         category="Transit",
         catalog_pack=TRAVEL_ROUTES_PACK,
     ),
-    # home_assistant + diagnostic self-gate inside the factory (return []
-    # on a None dep), so no pack gate is needed — default always-on
-    # reproduces today's behavior exactly. home_assistant reads the shared
-    # taint monitor to gate consequential actions.
     CapabilityPack(
         "home_assistant",
         lambda d: make_home_assistant_tools(d.ha, monitor=d.untrusted_monitor),
@@ -286,8 +248,6 @@ TOOL_PACKS: tuple[CapabilityPack, ...] = (
         category="Productivity",
         catalog_pack=TIMERS_PACK,
     ),
-    # calendar + gmail stamp the shared taint monitor when they return
-    # third-party text (arming home_assistant's confirmation window).
     CapabilityPack(
         "calendar",
         lambda d: make_calendar_tools(
@@ -333,8 +293,7 @@ def _register_pack(
     try:
         if not pack.gate(deps):
             return PackOutcome(pack.name, "skipped")
-        # Materialize inside the guard so a factory returning a lazy
-        # generator that raises mid-iteration is still fault-isolated.
+        # Materialize inside the guard: a lazy generator may raise mid-iteration.
         fns = list(pack.build(deps))
 
         pack_disabled = (
@@ -358,9 +317,8 @@ def _register_pack(
             registry.register_tool(t)
             registry.tool_packs[t.name] = pack.name
             if pack_disabled or t.name in disabled:
-                # Registered, then removed by user choice — keeps the
-                # filter at the single registration point and works
-                # regardless of declared @tool name vs fn.__name__.
+                # Registered, then removed by user choice: works regardless of
+                # the declared @tool name vs fn.__name__.
                 del registry.tools[t.name]
                 registry.tool_packs.pop(t.name, None)
                 log_event(
@@ -370,9 +328,8 @@ def _register_pack(
                 continue
             registered += 1
     except Exception as e:  # noqa: BLE001
-        # Treat gate, build, and registration as one pack transaction. A
-        # bad contributor must not stop sibling packs or leave a
-        # half-registered pack behind.
+        # One transaction: a bad contributor must not stop sibling packs or
+        # leave a half-registered pack behind.
         for name, (had_tool, old_tool, old_pack) in reversed(
             list(originals.items()),
         ):

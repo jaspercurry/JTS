@@ -2,17 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Read-only audio profile classification.
+"""Audio profile classification for `/aec`, `/assistant/wake/` and `jasper-doctor`.
 
-This module is intentionally small. It does not open audio devices, call
-systemd, write env files, or touch the XVF chip: the one probe it owns
-(`probe_xvf_mic`) reads /proc/asound identity only. Callers hand it the
-observed facts, and it turns them into the shared vocabulary that status
-surfaces can show consistently.
-
-Why this exists: `/aec`, `/assistant/wake/` and `jasper-doctor` all need
-the same runtime truth. That classification should not live in one HTTP
-handler.
+Read-only: it opens no audio device, calls no systemd, writes no env file and never
+touches the XVF chip. `probe_xvf_mic` reads /proc/asound identity only.
 """
 from __future__ import annotations
 
@@ -49,7 +42,6 @@ class RuntimeAecEnv:
 
 @dataclass(frozen=True)
 class MicProbe:
-    """Cheap, non-streaming mic probe result."""
 
     xvf_present: bool
     capture_channels: int | None
@@ -76,11 +68,8 @@ def env_value(
     *,
     process_env: Mapping[str, str] | None = None,
 ) -> str:
-    """Read a key from a fresh env-file mapping with optional fallback.
-
-    Long-lived daemons like jasper-control should pass a freshly parsed
-    `/etc/jasper/jasper.env` mapping first because `os.environ` can be
-    stale after the reconciler mutates the env file.
+    """`env` first, then `process_env`: a long-lived daemon passes a freshly parsed
+    env file, because its `os.environ` is stale after a reconcile.
     """
 
     if key in env:
@@ -95,7 +84,6 @@ def runtime_env_from_mapping(
     *,
     process_env: Mapping[str, str] | None = None,
 ) -> RuntimeAecEnv:
-    """Build the runtime AEC env snapshot from env-file key/value data."""
 
     return RuntimeAecEnv(
         primary_device=env_value(env, "JASPER_MIC_DEVICE", "Array", process_env=process_env),
@@ -176,11 +164,9 @@ def _wake_engine(
 ) -> _Engine | None:
     """The engine carrying the wake path right now, or None if none is.
 
-    The single answer for every arm that names one — ready, direct,
-    disclosed — so one box cannot report chip-AEC on one surface and direct on
-    another from the same facts. ADR-0101 makes `disclosed_stale` a RUNNING
-    state, so it may only be claimed on the same live evidence the other arms
-    use: a chip beam on the bridge's carrier, or a real card.
+    The one answer for every arm that names an engine. ADR-0101 makes
+    `disclosed_stale` a RUNNING state, so it is claimed only on live evidence: a
+    chip beam on the bridge's carrier, or a real card.
     """
 
     if not aec_auto:
@@ -191,9 +177,9 @@ def _wake_engine(
     if (
         runtime.primary_device
         and not carrier
-        # `Array` in both device keys is the never-configured default that
-        # `_direct_mic_configured` rejects; a probed chip behind it is the
-        # deliberate handover the reconciler makes with the bridge down.
+        # `Array` in both device keys is the never-configured default; a probed
+        # chip behind it is the deliberate handover the reconciler makes with the
+        # bridge down.
         and (_direct_mic_configured(runtime) or mic.xvf_present)
     ):
         return _direct_mic_engine(runtime)
@@ -233,8 +219,6 @@ def build_audio_profile_status(
     """Classify observed runtime facts into the `/aec` `audio_profile` and
     `microphone` objects."""
 
-    # A present XVF is managed: chip-AEC is what it asks for, whatever it ends
-    # up running, so a disclosed fallback reads as chip-AEC-not-armed.
     managed_xvf = mic.xvf_present
     hardware_requested = chip_aec_requested(mic)
     direct_mic_configured = _direct_mic_configured(runtime)
@@ -268,11 +252,9 @@ def build_audio_profile_status(
     alignment = runtime.chip_aec_alignment
     alignment_status = alignment.status
     chip_cancelling = alignment.echo_cancelling
-    # A device mismatch means the bridge is not capturing the detected XVF, so
-    # what arrives cannot be this mic's chip beam. The beam plan answers
-    # whether chip-AEC may arm, not what the bridge is carrying, so it gates
-    # the ready arm alone: a disclosed box keeps the armed chip legs the
-    # reconciler left running under its disclosure.
+    # A device mismatch means the bridge is not capturing the detected XVF. The
+    # beam plan says whether chip-AEC may arm, not what the bridge is carrying, so
+    # it gates the ready arm alone.
     chip_claimable = bool(
         not aec_device_mismatch
         and (
@@ -329,10 +311,8 @@ def build_audio_profile_status(
         )
         profile_action = alignment.action
     elif disclosed_engine is not None:
-        # ADR-0101: disclosed_stale is a RUNNING state — name the engine the
-        # wake path actually has, and let the reconciler's own reason/action
-        # say what chip-AEC lost. A disclosed box with no live engine keeps
-        # the pending/waiting arms below: it is not running anything to claim.
+        # ADR-0101: disclosed_stale is a RUNNING state, so name the engine the wake
+        # path has; the reconciler's reason/action say what chip-AEC lost.
         processing_mode, session_source, wake_legs, active_profile = disclosed_engine
         if active_profile == PROFILE_XVF_CHIP_AEC and not chip_cancelling:
             processing_mode = "Chip-AEC pending"
@@ -362,9 +342,7 @@ def build_audio_profile_status(
             profile_state = "waiting_bridge"
             profile_reason = "AEC bridge is not active yet."
         elif hardware_requested and not chip_available:
-            # ADR-0101: unproven chip-AEC is a disclosure on a box that is
-            # hearing and a refusal only on one that is not, so the state
-            # follows the engine the wake path actually has.
+            # ADR-0101: the state follows the engine the wake path actually has.
             profile_reason = (
                 "Chip-AEC needs a validated XVF3800 chip beam plan for "
                 "the detected mic geometry."
@@ -414,8 +392,7 @@ def build_audio_profile_status(
         "state": profile_state,
         "reason": profile_reason,
         "action": profile_action,
-        # Structured decode of `action` against the writers' shared constant,
-        # so UI surfaces gate on a boolean rather than matching prose.
+        # A boolean, so UI surfaces don't match prose.
         "commission_recommended": profile_action == ACTION_RECOMMISSION,
         "echo_cancelling": bool(
             chip_cancelling and active_profile == PROFILE_XVF_CHIP_AEC
@@ -442,12 +419,10 @@ def build_audio_profile_status(
 
 
 def probe_xvf_mic() -> MicProbe:
-    """One cheap XVF snapshot: /proc/asound identity, no stream, no chip write.
+    """/proc/asound identity: no stream, no chip write.
 
-    The only mic probe behind an audio-profile status (ADR-0233 rule 1) —
-    /aec polls it every 3 s and jasper-doctor runs it per check, so it must
-    stay total: any probe failure becomes a `probe_error` MicProbe, never an
-    exception.
+    /aec polls it every 3 s and jasper-doctor runs it per check, so any probe
+    failure becomes a `probe_error` MicProbe, never an exception.
     """
 
     try:
@@ -477,13 +452,8 @@ def audio_profile_status(
     bridge_active: bool,
     mic: MicProbe | None = None,
 ) -> dict[str, Any]:
-    """Probe the mic, then classify: the one audio-profile status reader.
-
-    Both /aec and jasper-doctor consume this, so one box cannot answer the
-    profile question two ways. Chip availability is not a parameter: since
-    the probe owns `chip_aec_supported`, taking it separately is how the two
-    copies could disagree.
-    """
+    """Probe the mic, then classify. Both /aec and jasper-doctor read this
+    (ADR-0233)."""
 
     if mic is None:
         mic = probe_xvf_mic()

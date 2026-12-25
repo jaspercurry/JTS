@@ -36,23 +36,18 @@ def _measurement_hold_live() -> bool:
 def play_park_cue(slug: str, *, logger: logging.Logger) -> str:
     """Play `slug` through the fan-in TTS socket. Never raises.
 
-    Returns the result code the caller logs: ``ok``, ``deferred`` (a
-    measurement hold is live, so nothing was opened; see ADR-0499),
-    ``play_failed``, ``play_error``, ``timeout`` or ``interrupted``. The
-    ``event=`` line stays with the caller so each park keeps its own
-    package's event prefix.
+    Returns ``ok``, ``deferred`` (a measurement hold is live, so nothing was
+    opened; see ADR-0499), ``play_failed``, ``play_error``, ``timeout`` or
+    ``interrupted``.
 
-    Owns its own event loop, so callers must not be inside a running one.
-    Nothing escapes — not even a ``BaseException``: this is called from inside
-    the caller's ``except`` handler or return path, where an escape would skip
-    the park's exit code and the process would exit 1, which is neither a park
-    nor a success code for systemd.
+    Owns its own event loop, so callers must not be inside a running one. Not
+    even a ``BaseException`` escapes: that would skip the park's exit code, and
+    the process would exit 1.
     """
-    # The cap is held out here so the classifier below can ask which bound
-    # fired: TtsPlayout's own 1.0 s connect timeout raises TimeoutError too,
-    # and `asyncio.TimeoutError is TimeoutError` on 3.11+, so the exception
-    # type alone cannot tell the two apart. `asyncio.timeout()` reads the
-    # running loop's clock, so it can only be built inside the coroutine.
+    # Held out here so the classifier below can ask which bound fired:
+    # TtsPlayout's own 1.0 s connect timeout raises TimeoutError too.
+    # `asyncio.timeout()` reads the running loop's clock, so it can only be
+    # built inside the coroutine.
     cap: asyncio.Timeout | None = None
 
     async def _play() -> str:
@@ -84,9 +79,9 @@ def play_park_cue(slug: str, *, logger: logging.Logger) -> str:
 def announce_park(slug: str, *, event: str, logger: logging.Logger) -> str:
     """Play a self-parked daemon's cue once, after any live measurement hold.
 
-    For a daemon that parks on its own exit (no `failed` state, so the
-    recover sweep never sees it): the parked process owns its deferred cue and
-    stays in start-up until the hold ends. Never raises; returns the result.
+    Such a park has no `failed` state, so the recover sweep never sees it: the
+    parked process owns its deferred cue and stays in start-up until the hold
+    ends. Never raises.
     """
     result = play_park_cue(slug, logger=logger)
     try:

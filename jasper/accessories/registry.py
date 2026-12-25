@@ -20,9 +20,7 @@ from .constants import (
 )
 
 
-# Subset of evdev keycodes we care about for HID consumer-control
-# devices. Full list is in /usr/include/linux/input-event-codes.h
-# (also exposed by evdev.ecodes.keys at runtime).
+# evdev keycodes; the full list is in linux/input-event-codes.h.
 KEY_MUTE = 113
 KEY_VOLUMEDOWN = 114
 KEY_VOLUMEUP = 115
@@ -38,15 +36,14 @@ RemoteMicStatus = Literal[
 
 @dataclass(frozen=True)
 class KeyAction:
-    """One HID keycode → one HTTP call against jasper-control."""
+    """One HID keycode → one HTTP call against jasper-control. An empty body dict
+    means no body."""
 
-    method: str   # "POST" or "GET"
-    path: str     # e.g. "/volume/adjust"
-    body: dict    # JSON body (empty dict = no body)
-    # If True, multiple events for this keycode arriving within the
-    # bridge's coalesce window are summed into one POST. Use for
-    # rotation encoders that emit one event per detent at ~20 Hz —
-    # otherwise we hammer jasper-control on a fast spin.
+    method: str
+    path: str
+    body: dict
+    # Sum the events inside the bridge's coalesce window into one POST. For
+    # rotation encoders, which emit one event per detent at ~20 Hz.
     coalesce: bool = False
 
 
@@ -54,31 +51,22 @@ class KeyAction:
 class TapAction:
     """One HID keycode → tap-count-dependent HTTP calls.
 
-    Each press of the bound key advances a counter; the counter
-    commits after `window_ms` of quiescence, or immediately on the
-    third tap (which is unambiguous — we don't define quadruple-tap
-    semantics, so no need to wait further).
-
-    Cost: each single tap is delayed by `window_ms` before its HTTP
-    call fires (we have to wait to be sure no second tap is coming).
-    For mute-style "I need this now" actions, use KeyAction instead.
+    Every single tap waits `window_ms` before its call fires, so use KeyAction for
+    an "I need this now" action such as mute.
     """
 
     on_single: KeyAction
     on_double: KeyAction | None = None
     on_triple: KeyAction | None = None
-    # Inter-tap quiescence window: too short drops human double/triple
-    # taps on BT HID, where knob springback delays the next press; too
-    # long makes a single tap feel laggy.
+    # ms. Too short drops human double/triple taps on BT HID, where knob
+    # springback delays the next press; too long makes a single tap feel laggy.
     window_ms: int = 400
 
 
 @dataclass(frozen=True)
 class HoldAction:
-    """One HID keycode press/release pair → two HTTP calls.
-
-    Use for deliberate "hold while active" controls such as the WiiM
-    voice button: press starts the manual session, release ends it.
+    """One HID keycode press/release pair → two HTTP calls, for a deliberate "hold
+    while active" control such as the WiiM voice button.
     """
 
     on_press: KeyAction
@@ -90,11 +78,8 @@ Action = Union[KeyAction, TapAction, HoldAction]
 
 @dataclass(frozen=True)
 class RemoteIdentity:
-    """Stable matchers for one remote profile.
-
-    USB VID/PID is the strict match. Bluetooth HID devices often expose
-    different IDs from their USB mode, so profiles may also declare
-    advertised-name regexes for the pairing/runtime fallback path.
+    """Stable matchers for one remote profile. Bluetooth HID devices often expose
+    other IDs than over USB, so a profile may also match by advertised name.
     """
 
     usb_ids: tuple[tuple[int, int], ...]
@@ -113,22 +98,17 @@ class RemoteIdentity:
 
 @dataclass(frozen=True)
 class RemoteMicSupport:
-    """Remote microphone integration state for this profile.
-
-    The HID bridge does not consume audio. This metadata records whether
-    a remote is known to expose a standard Linux capture device, or
-    whether a vendor/profile-specific adapter can publish a manual mic
-    source for jasper-voice.
+    """Whether the remote exposes a standard Linux capture device, or needs a
+    profile-specific adapter that publishes a manual mic source. The HID bridge does
+    not consume audio.
     """
 
     status: RemoteMicStatus = "none"
     detail: str = "No remote microphone integration."
     capture_profile_id: str | None = None
     device: str | None = None
-    # The unit whose process RUNS the adapter, not a unit the adapter owns:
-    # adapters are tasks inside the always-on HID bridge (ADR-0225), so
-    # jasper-accessory-reconcile refreshes this unit and never enables,
-    # disables or stops it.
+    # The unit whose process RUNS the adapter: the always-on HID bridge (ADR-0225),
+    # so jasper-accessory-reconcile never enables, disables or stops it.
     adapter_host_service: str | None = None
 
 
@@ -144,23 +124,18 @@ class RemoteProfile:
 
 
 # Anticater VK-01 Desktop Volume Knob (USB-C / BT 5.1 HID).
-# Default factory keymap: rotate = vol ±, click sends KEY_MUTE. Long-
-# press is indistinguishable from a tap on the wire (firmware emits a
-# ~3 ms press+release regardless of physical hold duration), so it has
-# no entry here — hold-to-talk needs LQ-app reconfig or RE'd Pi-side
-# config (deferred).
+# Factory keymap: rotate = vol ±, click sends KEY_MUTE. A long press looks like a
+# tap on the wire (the firmware emits a ~3 ms press+release regardless of hold
+# duration), so it has no entry here.
 #
-# We map the click (KEY_MUTE keycode) to a TapAction so single = play/
-# pause toggle, double = next, triple = previous. The hardware sends
-# KEY_MUTE per press but we treat the
-# keycode as opaque button-id and dispatch by tap count.
+# The click's KEY_MUTE is only a button id: single = play/pause, double = next,
+# triple = previous.
 VK01 = RemoteProfile(
     id="anticater_vk01",
     name="Anticater VK-01",
     identity=RemoteIdentity(
         usb_ids=((0x514C, 0x8850),),
-        # Anticater's BT advertised name pattern (per the manual).
-        # Case-insensitive — some firmware revs lowercase it.
+        # Per the manual. Some firmware revs lowercase it.
         bt_name_regexes=(r"(?i)anticater",),
     ),
     keymap={
@@ -188,15 +163,10 @@ VK01 = RemoteProfile(
 )
 
 
-# WiiM Voice Remote 2 (BLE HID over GATT).
-#
-# Captured with Linux evdev:
-#   - Consumer Control: volume, play/pause, next, previous, mute
-#   - Keyboard: input/source as KEY_BACK
-#   - Consumer Control: voice as KEY_SEARCH
-#
-# Input/source needs a JTS source-selection semantic. Voice is mapped
-# as hold-to-talk against the WiiM BLE voice-report adapter.
+# WiiM Voice Remote 2 (BLE HID over GATT). Captured with Linux evdev:
+#   - Consumer Control: volume, play/pause, next, previous, mute; voice as
+#     KEY_SEARCH
+#   - Keyboard: input/source as KEY_BACK, which has no JTS meaning yet
 WIIM_REMOTE_2 = RemoteProfile(
     id="wiim_remote_2",
     name="WiiM Remote 2",
@@ -241,8 +211,6 @@ KNOWN_PROFILES: list[RemoteProfile] = [VK01, WIIM_REMOTE_2]
 
 
 def adapter_mic_profiles() -> tuple[RemoteProfile, ...]:
-    """Profiles that can publish a manual mic source through an adapter."""
-
     return tuple(
         profile for profile in KNOWN_PROFILES
         if profile.mic.status == "adapter"
@@ -253,7 +221,6 @@ def adapter_mic_profiles() -> tuple[RemoteProfile, ...]:
 
 
 def lookup(vendor_id: int, product_id: int) -> RemoteProfile | None:
-    """Return the profile for a USB (vid, pid), or None."""
     for profile in KNOWN_PROFILES:
         if profile.identity.matches_usb(vendor_id, product_id):
             return profile
@@ -261,15 +228,9 @@ def lookup(vendor_id: int, product_id: int) -> RemoteProfile | None:
 
 
 def lookup_by_name(name: str) -> RemoteProfile | None:
-    """Return the profile whose Bluetooth name matcher accepts `name`.
-
-    Used as a fallback when VID/PID lookup misses — over BT-HID the
-    kernel exposes whatever vendor/product the device's HID descriptor
-    advertises (the VK-01 reuses Apple's Magic Mouse IDs, for example),
-    so USB-VID/PID matching alone misses BT-paired versions of devices
-    we already know about. Name matching is the stable identity across
-    transports.
-    """
+    """Fallback when the VID/PID lookup misses: over BT-HID the kernel exposes the
+    IDs of the device's HID descriptor, and the VK-01 reuses Apple's Magic Mouse
+    IDs."""
     for profile in KNOWN_PROFILES:
         if profile.identity.matches_name(name):
             return profile

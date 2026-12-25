@@ -41,78 +41,44 @@ DEFAULT_TOOL_TIMEOUT_SEC = 12.0
 _DISPATCH_OBSERVER_TIMEOUT_SEC = 0.1
 
 
-# Version of the derived tool-manifest shape (Tool.to_manifest_entry).
-# Bump when a manifest field is added/removed/renamed so a consumer can
-# detect a breaking change. The manifest is a stable, provider-neutral
-# description built straight from existing Tool fields — additive, with
-# no effect on dispatch or the provider serializers.
+# Bump when a manifest field is added/removed/renamed.
 MANIFEST_SCHEMA_VERSION = 2
 
 
 @dataclass(frozen=True)
 class ToolDefinition:
-    """Provider-neutral tool schema and metadata.
-
-    `providers` is None when the tool works across every voice provider
-    (the common case — a tool that calls into our own subsystems). Set
-    it to a frozenset of provider names (e.g. `frozenset({"openai"})`)
-    when the tool depends on something only one provider can do (image
-    input, MCP, model-specific built-ins). Tools with a non-None
-    `providers` are filtered out of the per-provider tool list when the
-    active provider isn't in the set, so the model literally cannot see
-    or call them.
-    """
+    """`providers` is None when the tool works across every voice provider. A
+    frozenset of provider names hides the tool from every other provider."""
     name: str
     description: str
     parameters: dict[str, Any]
     providers: frozenset[str] | None = None
     # Queue and execution wait budget, in seconds.
     timeout: float = DEFAULT_TOOL_TIMEOUT_SEC
-    # Whether INFO-level tool dispatch logs may include a repr preview
-    # of the returned payload. Content-bearing tools opt out so
-    # journald keeps timing/shape diagnostics without message bodies.
+    # Content-bearing tools opt out, so journald keeps timing/shape diagnostics
+    # without message bodies.
     log_payload: bool = True
-    # Whether INFO-level tool dispatch logs may include argument values.
-    # Tools whose args carry close-to-verbatim user requests opt out so
-    # the start line still shows shape without household utterances.
+    # Tools whose args carry close-to-verbatim user requests opt out.
     log_args: bool = True
-    # Optional model-facing description override — a SHORTER text than the
-    # engineer-facing `description`. None (default) sends the model the
-    # full description. See `default_model_facing_description`.
+    # A SHORTER model-facing text than `description`; None sends the full one.
     llm_description: str | None = None
-    # User-edited override loaded from /var/lib/jasper/tool_prompt_overrides.json.
-    # This takes precedence over the code default at runtime, but the code
-    # default remains available for UI diff/reset and docs.
+    # User-edited override from /var/lib/jasper/tool_prompt_overrides.json.
     user_description_override: str | None = None
-    # Catalog facet for the /assistant/tools/ catalog (never sent to
-    # the model — zero token cost). See `tool()`'s `labels` param and
-    # docs/extensibility.md.
+    # Catalog facet for /assistant/tools/; never sent to the model.
     labels: tuple[str, ...] = ()
-    # Prompt-injection risk category. DECLARATIVE metadata, not extra prompt
-    # text and not a permission boundary (ADR-0338): today's fencing,
-    # taint-marking, and the consequential-action confirmation are wired
-    # explicitly inside the tools, not read from these flags. A test pins
-    # these to current reality so they don't drift. They are also surfaced
-    # in `to_manifest_entry()` below as a `risk_flags` block (manifest
-    # schema v2) so the catalog can read them without sending the model
-    # extra text.
-    #   untrusted_output — the tool's RESULT can contain attacker-controllable
-    #     third-party text (an injection SOURCE: gmail, calendar, a future
-    #     web-fetch). Such tools fence their output and arm the taint window.
-    #   consequential — the tool performs a real-world / irreversible ACTION
-    #     (a SINK that's dangerous if hijacked: home_assistant). Such tools
-    #     gate behind the taint-conditional confirmation.
-    # A tool can be neither, either, or both.
+    # DECLARATIVE prompt-injection risk metadata, not a permission boundary
+    # (ADR-0338): the fencing, taint window and confirmation are wired inside
+    # the tools, not read from these flags.
+    #   untrusted_output: the RESULT can contain attacker-controllable text.
+    #   consequential: the tool performs a real-world / irreversible ACTION.
     untrusted_output: bool = False
     consequential: bool = False
 
     def default_model_facing_description(self) -> str:
-        """Code default: the `llm_description` override when set, else the
-        full docstring `description`."""
         return self.llm_description if self.llm_description is not None else self.description
 
     def model_facing_description(self) -> str:
-        """What the LLM sees: user override first, then the code default."""
+        """User override first, then the code default."""
         if self.user_description_override is not None:
             return self.user_description_override
         return self.default_model_facing_description()
@@ -121,11 +87,7 @@ class ToolDefinition:
         return self.user_description_override is not None
 
     def to_manifest_entry(self) -> dict[str, Any]:
-        """One tool's manifest record — a stable, provider-neutral
-        description built straight from the ToolDefinition. `description`
-        is the MODEL-FACING text (llm_description override or docstring).
-        `providers` is None for "all providers". `labels` are the
-        catalog's sort/filter tags (declared order preserved)."""
+        """`description` is the MODEL-FACING text."""
         return {
             "schema_version": MANIFEST_SCHEMA_VERSION,
             "name": self.name,
@@ -144,21 +106,15 @@ class ToolDefinition:
 
 
 class ToolExecutor(Protocol):
-    """Execution side of a tool definition.
-
-    Dispatch owns timeout/logging/error shaping; executors only know how to
-    run their backing implementation. Current in-repo tools use
-    `PythonExecutor`; future executor types should cross this same seam.
-    """
+    """Dispatch owns timeout/logging/error shaping; an executor only runs its
+    implementation."""
 
     async def execute(self, args: dict[str, Any]) -> Any:
-        """Run the tool with already-parsed JSON arguments."""
         ...
 
 
 @dataclass(frozen=True)
 class PythonExecutor:
-    """ToolExecutor for the current trusted in-process Python callable."""
 
     fn: Callable[..., Any]
 
@@ -171,12 +127,8 @@ class PythonExecutor:
 
 @dataclass(frozen=True)
 class Tool:
-    """A registered voice tool.
-
-    Compatibility wrapper around the explicit boundary: `definition` is
-    the provider-neutral schema/metadata, and `executor` is the runtime
-    implementation. Properties below preserve the pre-boundary Tool API.
-    """
+    """`definition` is the provider-neutral schema/metadata, `executor` the
+    runtime implementation; the properties read through to them."""
     definition: ToolDefinition
     executor: ToolExecutor
 
@@ -250,27 +202,18 @@ class Tool:
 
 @dataclass(frozen=True)
 class PackOutcome:
-    """The observability record for one pack's registration — what makes
-    a silently-missing tool family visible WITHOUT grepping the journal.
+    """One pack's registration, so that a silently-missing tool family shows
+    WITHOUT grepping the journal.
 
     `status` is one of:
-      - "registered": the pack's gate passed and `build` returned without
-        raising. `tool_count` is how many tools it contributed (0 is
-        legitimate — a factory that self-gates on a None dep, e.g.
-        home_assistant unconfigured, builds successfully but empty).
-      - "skipped": the pack's `gate` predicate returned False (timer with
-        no scheduler, calendar/gmail with no linked account). Expected,
-        not a fault.
-      - "failed": `gate`, `build`, or registration RAISED (ImportError in a
-        tool module, a bad explicit ToolDefinition/ToolExecutor object, a
-        predicate/factory that throws). The tool family is missing from voice;
-        this is the alarm condition `check_tool_packs` fails on. `error`
-        carries the exception repr.
+      - "registered": `build` returned. `tool_count` 0 is legitimate: a factory
+        that self-gates on a None dep builds successfully but empty.
+      - "skipped": the pack's `gate` returned False (timer with no scheduler,
+        calendar/gmail with no linked account). Not a fault.
+      - "failed": `gate`, `build` or registration RAISED; `error` carries the
+        exception repr. `check_tool_packs` fails on this.
 
-    Surfaced via jasper-voice STATUS -> /state.voice.tool_packs and
-    cross-checked by jasper-doctor's check_tool_packs. Mirrors and
-    slightly improves on jasper.tools.transit_pack.active_transit, which today logs a
-    failed provider only to the journal."""
+    Surfaced as /state.voice.tool_packs."""
     name: str
     status: str  # "registered" | "skipped" | "failed"
     tool_count: int = 0
@@ -282,16 +225,10 @@ class ToolRegistry:
     tools: dict[str, Tool] = field(default_factory=dict)
     _execution_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False, repr=False, compare=False)
     _execution_task: asyncio.Task | None = field(default=None, init=False, repr=False, compare=False)
-    # Tool name -> internal CapabilityPack.name for registries populated by
-    # jasper.tools.packs.register_packs. Manual/test registries that call
-    # register() directly leave this empty. The mapping is catalog metadata
-    # only; provider serializers and dispatch never read it.
+    # Tool name -> CapabilityPack.name, set by jasper.tools.packs.register_packs.
+    # Catalog metadata only; serializers and dispatch never read it.
     tool_packs: dict[str, str] = field(default_factory=dict)
-    # How each tool pack's registration went — set by register_packs (the
-    # producer also mutates `tools`), read back by the daemon to surface
-    # silently-missing tool families via /state.voice.tool_packs and
-    # jasper-doctor. Empty for registries built tool-by-tool (tests, the
-    # voice-eval harness) that never run the pack walk.
+    # Set by register_packs; empty for registries built tool-by-tool.
     pack_outcomes: list[PackOutcome] = field(default_factory=list)
     # A dispatch keeps the same event-bound observer through completion.
     dispatch_observer: Callable[[], Callable[[str, str], Awaitable[None]]] | None = field(
@@ -317,12 +254,6 @@ class ToolRegistry:
             task.exception()
 
     def register_tool(self, tool: Tool) -> Tool:
-        """Register an already-built tool definition/executor pair.
-
-        This is the explicit boundary for non-`@tool` authors. The
-        `register(fn)` helper below is the compatibility sugar for the
-        current in-process Python callables.
-        """
         self.tools[tool.name] = tool
         self.tool_packs.pop(tool.name, None)
         return tool
@@ -334,15 +265,8 @@ class ToolRegistry:
         name: str | None = None,
         providers: Iterable[str] | None = None,
     ) -> Tool:
-        """Register a decorated callable or explicit Tool.
-
-        `@tool(...)` callables remain the ergonomic first-party path.
-        Explicit Tool objects are the copyable ToolDefinition +
-        ToolExecutor boundary for richer packs and future non-Python
-        executors. `providers` overrides any allowlist the callable or
-        Tool definition set — useful when a wiring point needs to gate a
-        generic tool to one backend without editing the tool itself.
-        """
+        """Register a decorated callable or explicit Tool. `providers` overrides
+        the allowlist that the callable or Tool set."""
         if isinstance(fn, Tool):
             tool = fn
             if name is not None:
@@ -378,11 +302,8 @@ class ToolRegistry:
     def function_declarations(
         self, *, provider: str = "gemini",
     ) -> list[dict[str, Any]]:
-        """Gemini-shaped function declarations: {name, description, parameters}.
-
-        Filtered to tools visible to `provider`. Default `"gemini"` keeps
-        the existing call sites in `GeminiLiveConnection._build_config`
-        working unchanged."""
+        """Gemini-shaped function declarations, filtered to tools visible to
+        `provider`."""
         return [
             {
                 "name": t.name,
@@ -395,13 +316,8 @@ class ToolRegistry:
     def openai_tools(
         self, *, provider: str = "openai",
     ) -> list[dict[str, Any]]:
-        """OpenAI Realtime tool schema (flat shape):
-        ``{type: "function", name, description, parameters}``.
-
-        Note this is the Realtime shape — different from Chat
-        Completions, which nests under ``function: {...}``. Used by
-        `OpenAIRealtimeConnection` and (via the same wire format) by
-        the xAI Grok Voice Agent."""
+        """OpenAI Realtime tool schema (flat shape), also the xAI Grok Voice
+        Agent's. Chat Completions differs: it nests under ``function: {...}``."""
         return [
             {
                 "type": "function",
@@ -413,11 +329,8 @@ class ToolRegistry:
         ]
 
     def apply_prompt_overrides(self, overrides: dict[str, str]) -> None:
-        """Apply user-edited model-facing prompt overrides in-place.
-
-        Unknown names are ignored; this keeps stale override files fail-soft
-        while preserving code defaults for every real tool.
-        """
+        """Unknown names are ignored, so a stale override file stays
+        fail-soft."""
         for name, prompt in overrides.items():
             tool = self.tools.get(name)
             if tool is not None and prompt.strip():
@@ -442,38 +355,10 @@ def tool(
     untrusted_output: bool = False,
     consequential: bool = False,
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-    """Tag a function for registration.
-
-    `providers` may be an iterable of provider names (`"gemini"`,
-    `"openai"`, `"openai_live"`, `"grok"`) — when set, the tool is hidden
-    from any provider not in the set. None (default) means visible to
-    every provider.
+    """Tag a function for `ToolRegistry.register()`.
 
     `timeout` bounds queue and execution wait in the shared registry, in
-    seconds. None keeps `DEFAULT_TOOL_TIMEOUT_SEC`.
-
-    `llm_description` overrides the MODEL-FACING description only. None
-    (default) sends the model the full docstring `description`. Set it to
-    a shorter string when the engineer-facing docstring is longer than the
-    model needs; the docstring stays the source of truth for humans.
-
-    `labels` are free-form catalog tags (e.g. ("transit", "nyc",
-    "subway")) for the /assistant/tools/ catalog to sort/filter/search on.
-    They are NOT sent to the model — organizational metadata surfaced only
-    in the derived manifest.
-
-    `log_payload=False` keeps the INFO dispatch line redacted for
-    content-bearing tool results; `log_args=False` does the same for
-    content-bearing tool arguments.
-
-    `untrusted_output=True` declares the tool's RESULT can carry
-    attacker-controllable third-party text (an injection SOURCE);
-    `consequential=True` declares the tool takes a real-world / irreversible
-    ACTION (a SINK). These are declarative risk categories (see
-    `ToolDefinition`), surfaced in the manifest and catalog; they don't
-    change runtime behavior today.
-
-    Use with `ToolRegistry.register()`."""
+    seconds. See `ToolDefinition` for the rest."""
 
     def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
         fn.__jasper_tool_name__ = name or fn.__name__  # type: ignore[attr-defined]
@@ -495,19 +380,10 @@ def tool(
 
 
 def build_tool(fn: Callable[..., Any], *, name: str | None = None) -> Tool:
-    """Build a `Tool` from a decorated function.
+    """The full cleaned docstring becomes `description`.
 
-    `@tool(...)` is sugar for a `ToolDefinition` plus a `PythonExecutor`.
-    The full cleaned docstring becomes the rich `description`; the
-    LLM-facing description is either a shorter `llm_description` override
-    or that full docstring (see the module docstring for what belongs in
-    each).
-
-    This does NOT validate or coerce the tool's return shape. The
-    JTS upstream-failure contract (a tool returns
-    ``{error: <speakable string>}`` on a hard failure and never an
-    empty success payload) is a documented convention enforced by
-    each tool's docstring, not by a base class here."""
+    The return shape is not validated: a tool returns
+    ``{error: <speakable string>}`` on a hard failure by convention."""
     declared = name or getattr(fn, "__jasper_tool_name__", None) or fn.__name__
     desc = (inspect.getdoc(fn) or "").strip() or declared
     params = _params_schema(fn)
@@ -520,14 +396,9 @@ def build_tool(fn: Callable[..., Any], *, name: str | None = None) -> Tool:
     decl_untrusted_output = getattr(fn, "__jasper_tool_untrusted_output__", False)
     decl_consequential = getattr(fn, "__jasper_tool_consequential__", False)
     if not asyncio.iscoroutinefunction(fn):
-        # One line per registration (daemon startup), not per dispatch.
-        # `dispatch_tool` runs a non-coroutine fn INLINE on the voice
-        # event loop through PythonExecutor. The async
-        # timeout cannot preempt a sync body that never yields, so a slow
-        # sync tool still stalls wake detection and audio playout. Every
-        # shipped tool is `async def` (blocking backends go through
-        # asyncio.to_thread inside the tool); this flags stragglers before
-        # they ship.
+        # `dispatch_tool` runs a non-coroutine fn INLINE on the voice event
+        # loop, and the timeout cannot preempt a sync body that never yields,
+        # so a slow sync tool stalls wake detection and audio playout.
         log_event(
             logger,
             "tool.sync_fn",
@@ -593,22 +464,17 @@ def _params_schema(fn: Callable[..., Any]) -> dict[str, Any]:
 def _annotation_to_schema(annotation: Any) -> dict[str, Any]:
     origin = typing.get_origin(annotation)
     # `typing.Union` matches Optional[X] / Union[...]; `types.UnionType` matches
-    # PEP 604 `X | None` syntax, which get_origin reports as a *separate* origin
-    # on Python 3.10-3.13 (the Pi runs 3.13). Both must unwrap a single non-None
-    # arm — otherwise an `int | None` tool param silently degrades to the
-    # catch-all {"type": "string"}, sending the model a wrong schema. `X | None`
-    # is the codebase's house style, so a copyable contributor pack would hit
-    # this first. (Python 3.14 unifies the two origins.)
+    # `X | None`, a *separate* origin on Python 3.10-3.13 (the Pi runs 3.13).
+    # Without both, an `int | None` param silently degrades to the catch-all
+    # {"type": "string"}.
     if origin is typing.Union or origin is types.UnionType:
         args = [a for a in typing.get_args(annotation) if a is not type(None)]
         if len(args) == 1:
             return _annotation_to_schema(args[0])
     if origin is typing.Literal:
         members = typing.get_args(annotation)
-        # Enum is only meaningful for a homogeneous string literal — that's
-        # the only kind any current tool declares. Mixed-type literals fall
-        # back to a bare string schema rather than emitting a heterogeneous
-        # enum the providers can't validate.
+        # A mixed-type literal falls back to a bare string schema: the providers
+        # can't validate a heterogeneous enum.
         if members and all(isinstance(m, str) for m in members):
             return {"type": "string", "enum": list(members)}
         return {"type": "string"}
@@ -621,45 +487,25 @@ def _annotation_to_schema(annotation: Any) -> dict[str, Any]:
         return {"type": _PY_TO_JSON[annotation]}
     if isinstance(annotation, type) and issubclass(annotation, str):
         return {"type": "string"}
-    # dict and any other unrecognized annotation stay a bare string — no
-    # current tool declares a structured dict param, so object-schema
-    # generation would be speculative.
     return {"type": "string"}
 
 
 async def dispatch_tool(
     registry: ToolRegistry, name: str, args: dict[str, Any],
 ) -> dict[str, Any]:
-    """Run one model-issued tool call; return the JSON-able payload dict
-    the model should see back.
+    """Run one model-issued tool call; return the JSON-able payload dict the
+    model should see back. Every session adapter routes through it, so the
+    behaviour cannot drift between providers.
 
-    This is the single, cross-provider home for the tool-dispatch
-    contract. Every session adapter — Gemini, OpenAI, Grok via the OpenAI
-    subclass, and OpenAI Live — routes through it, so the behaviour the
-    model observes when a tool runs cannot drift between providers. Each
-    adapter keeps only its genuinely provider-specific parts: parsing the
-    call's arguments (Gemini hands us a dict, OpenAI a JSON string) and
-    packaging the returned `payload` onto the wire
-    (`types.FunctionResponse` vs a `conversation.item.create` event).
-
-    The contract owned here:
-      * unknown tool   -> ``{"error": "unknown tool <name>"}``
-      * per-tool timeout -> ``{"error": "<name> timed out"}`` at ``tool.timeout``;
-                          execution retains the registry slot until it finishes
+      * unknown tool     -> ``{"error": "unknown tool <name>"}``
+      * per-tool timeout -> ``{"error": "<name> timed out"}`` at
+                            ``tool.timeout``; execution retains the registry
+                            slot until it finishes
       * any other error  -> ``{"error": str(exc)}``
-      * dict result    -> passed straight through
-      * scalar result  -> wrapped as ``{"value": <result>}`` so the model
-                          never sees a bare scalar
-      * registered call lifecycle -> the optional host observer sees
-                          ``called`` then ``completed``; observer failure
-                          never changes the model-visible payload, and
-                          unknown names are not reported as registered
-    plus the ``tool.dispatch_start`` / ``tool.dispatch_done`` structured
-    events (and plain ``TIMED OUT`` / ``RAISED`` lines on failure)
-    journalctl shows for every call — identical across providers.
-
-    A future provider adapter gets timeout, logging, and error-shaping
-    for free by calling this.
+      * dict result      -> passed straight through
+      * scalar result    -> wrapped as ``{"value": <result>}``
+      * registered call  -> the optional host observer sees ``called`` then
+                            ``completed``; its failure never changes the payload
     """
     tool = registry.get(name)
     if tool is None:
@@ -682,13 +528,9 @@ async def dispatch_tool(
     t_fn = _time.monotonic()
     try:
         out = await registry._execute(tool, args)
-        # Pass dict outputs straight through; only wrap scalars so the
-        # model doesn't see {"result": {"ok": true}}.
         payload = out if isinstance(out, dict) else {"value": out}
         fn_ms = (_time.monotonic() - t_fn) * 1000
-        # Truncate the payload preview — weather/subway responses can be
-        # 4-8 KB and flood the journal. Content-bearing tools redact the
-        # preview entirely but keep length/timing diagnostics.
+        # Weather/subway responses can be 4-8 KB and flood the journal.
         preview = _payload_preview(tool, payload)
         log_event(logger, "tool.dispatch_done", name=name, fn_ms=round(fn_ms), payload=preview)
     except asyncio.TimeoutError:

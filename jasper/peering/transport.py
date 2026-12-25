@@ -28,29 +28,18 @@ from .rank import WakeReport
 logger = logging.getLogger(__name__)
 
 
-# Message type identifiers (kept short on the wire). The `proto` field
-# is bumped when we make a breaking change; receivers reject anything
-# with a higher proto than they understand.
+# Bumped on a breaking wire change; receivers drop any other proto.
 PROTO_VERSION = 1
 
 
-# Max size we'll accept from recvfrom. Real messages are <300 bytes;
-# this cap protects against deliberately-large packets eating memory.
+# Real messages are <300 bytes; the cap keeps a deliberately large packet from
+# eating memory.
 MAX_DATAGRAM_BYTES = 4096
 
 
-# Parsed message types — receivers get one of these out of recv().
-# Frozen dataclasses with slots: ~25% smaller than __dict__-backed
-# instances on Pi 5, immutable so the state machine can stash them
-# without defensive copying, generated __init__/__repr__/__eq__.
-
 class IncomingMessage:
-    """Marker base. Use isinstance() to dispatch.
-
-    Empty __slots__ here lets subclasses' `@dataclass(slots=True)` take
-    full effect — otherwise the inherited __dict__ defeats the memory
-    win we're after.
-    """
+    """Marker base. The empty __slots__ lets the subclasses' `slots=True` take
+    effect."""
     __slots__ = ()
 
 
@@ -83,15 +72,8 @@ class IncomingEnd(IncomingMessage):
     ts_ns: int
 
 
-# ---------- Encoding ----------
-
-
 def _envelope(t: str, peer_id: str, ts_ns: int, **extra) -> bytes:
-    """Build a compact JSON datagram with the common envelope fields.
-
-    Every message carries `t` (type), `proto` (version), `peer`
-    (sender id), `ts` (monotonic ns — local to sender, for tracing
-    only). Encoders pass any type-specific fields as kwargs."""
+    """`ts` is monotonic ns, local to the sender, for tracing only."""
     return _encode({
         "t": t,
         "proto": PROTO_VERSION,
@@ -125,23 +107,18 @@ def encode_end(epoch: str, peer_id: str, reason: str, ts_ns: int) -> bytes:
     return _envelope(
         "END", peer_id, ts_ns,
         epoch=epoch,
-        reason=reason[:64],  # cap to keep datagram small
+        reason=reason[:64],  # keeps the datagram small
     )
 
 
 def _encode(obj: dict) -> bytes:
-    """Compact JSON encoding (no whitespace) — keeps datagrams small."""
+    """No whitespace, which keeps datagrams small."""
     return json.dumps(obj, separators=(",", ":")).encode("utf-8")
 
 
-# ---------- Decoding ----------
-
-
 def decode(raw: bytes) -> Optional[IncomingMessage]:
-    """Parse a raw datagram. Returns None for any malformed input —
-    silently dropping a bad packet is correct behavior here. We log at
-    DEBUG so a misbehaving neighbor doesn't fill the journal.
-    """
+    """None for any malformed input, logged at DEBUG so a misbehaving neighbour
+    doesn't fill the journal."""
     try:
         msg = json.loads(raw.decode("utf-8", errors="strict"))
     except (UnicodeDecodeError, json.JSONDecodeError) as e:
@@ -152,9 +129,6 @@ def decode(raw: bytes) -> Optional[IncomingMessage]:
         return None
     proto = msg.get("proto")
     if proto != PROTO_VERSION:
-        # Future-proof: if a peer running newer software arrives, drop
-        # politely rather than crash. Once we have a v2, the receiver
-        # will need to handle multiple protos explicitly.
         logger.debug("peering: dropped proto=%r (expected %d)", proto, PROTO_VERSION)
         return None
     t = msg.get("t")
@@ -198,31 +172,20 @@ def decode(raw: bytes) -> Optional[IncomingMessage]:
         return None
 
 
-# ---------- Socket plumbing ----------
-
-
 def open_multicast_socket(
     *,
     group: str = MULTICAST_GROUP,
     port: int = MULTICAST_PORT,
     ttl: int = MULTICAST_TTL,
 ) -> socket.socket:
-    """Open a UDP socket configured for our peering multicast group.
-
-    Returns a non-blocking socket suitable for use with asyncio's
-    loop.add_reader() / sock_sendto() helpers. Caller owns close().
-
-    Idiomatic Linux multicast socket setup — same options
-    python-zeroconf uses for the mDNS group.
-    """
+    """A non-blocking UDP socket joined to the peering group, for asyncio's sock_*
+    calls. The caller closes it."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
     sock.setblocking(False)
 
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    # SO_REUSEPORT is the Linux-correct version for multicast. On
-    # macOS in tests it also exists (BSD-origin), so this is portable
-    # for our developer workflow. Wrap in try in case we're on a
-    # platform that doesn't expose it (Windows).
+    # Linux needs SO_REUSEPORT for shared multicast ports; not every platform
+    # exposes it.
     if hasattr(socket, "SO_REUSEPORT"):
         try:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
@@ -232,16 +195,14 @@ def open_multicast_socket(
     try:
         sock.bind(("0.0.0.0", port))
 
-        # Outbound TTL: 1 = single subnet, dies at first router hop.
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, ttl)
 
         # We receive our own multicast (LOOP=1); the daemon ignores its own
         # messages by sender peer id.
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
 
-        # Join the multicast group on the default outbound interface.
-        # struct mreq: 4 bytes group + 4 bytes interface; INADDR_ANY for
-        # interface = "let the kernel pick the default outbound iface".
+        # struct mreq: 4 bytes group + 4 bytes interface; INADDR_ANY lets the
+        # kernel pick the default outbound interface.
         mreq = struct.pack(
             "4sl", socket.inet_aton(group), socket.INADDR_ANY,
         )
@@ -254,14 +215,7 @@ def open_multicast_socket(
 
 
 class MulticastTransport:
-    """Async wrapper around a multicast UDP socket.
-
-    Lifecycle:
-      t = MulticastTransport()
-      await t.start(loop, on_message=callback)  # spawns recv task
-      await t.send(encode_wake(...))
-      await t.stop()
-    """
+    """`start()` spawns the receive task; `stop()` ends it."""
 
     def __init__(
         self,
@@ -320,9 +274,8 @@ class MulticastTransport:
         log_event(logger, "peering.transport.stopped")
 
     async def send(self, payload: bytes) -> None:
-        """Send one datagram to the multicast group. Best-effort —
-        OS-level errors are logged and swallowed (we don't want a
-        transient send failure to crash arbitration)."""
+        """Best-effort: OS-level errors are logged and swallowed, so a transient
+        send failure can't crash arbitration."""
         if self._sock is None:
             logger.debug("peering: send before start; dropped")
             return
@@ -344,8 +297,7 @@ class MulticastTransport:
             except asyncio.CancelledError:
                 raise
             except OSError as e:
-                # Transient socket errors (kernel buffer fill, etc.) —
-                # log at WARNING and keep going.
+                # Transient (kernel buffer full, etc.): keep going.
                 logger.warning("peering: recv failed: %s", e)
                 await asyncio.sleep(0.1)
                 continue

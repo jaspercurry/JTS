@@ -37,17 +37,14 @@ MANUAL_MIC_SOURCES_KEY = "JASPER_MANUAL_MIC_SOURCES"
 class ManualMicSourcesError(ValueError):
     """The published file exists and was read, but its content is not parsable.
 
-    A ``ValueError`` subclass on purpose: display surfaces
-    (``jasper.voice.mic_presence``) already degrade the whole "I could not determine
-    the accessory half" family to "no accessory" behind one
-    ``except (OSError, UnicodeDecodeError, ValueError)``, so they need no edit
-    to keep never raising. The gate writer, which must tell the two apart, does
-    not catch it.
+    A ``ValueError`` subclass, so display surfaces such as
+    ``jasper.voice.mic_presence`` degrade it to "no accessory" with their
+    ``except (OSError, UnicodeDecodeError, ValueError)``.
     """
 
 
 def accessory_mic_env_path() -> str:
-    """Resolved accessory-mic env path (env override wins, for tests)."""
+    """The env override wins, for tests."""
     return os.environ.get(
         "JASPER_ACCESSORY_MIC_ENV_FILE",
         DEFAULT_ACCESSORY_MIC_ENV_FILE,
@@ -55,12 +52,8 @@ def accessory_mic_env_path() -> str:
 
 
 def render_manual_mic_env(sources: Mapping[str, str], *, header: str = "") -> str:
-    """The exact file body for ``sources`` — empty string means "no file".
-
-    Empty sources render to ``""`` rather than an empty assignment: the writer
-    unlinks the file instead, so a reader never sees a published key with no
-    value.
-    """
+    """The exact file body for ``sources``; "" means "no file": the writer unlinks
+    it, so a reader never sees a published key with no value."""
     if not sources:
         return ""
     value = ",".join(
@@ -70,17 +63,12 @@ def render_manual_mic_env(sources: Mapping[str, str], *, header: str = "") -> st
 
 
 def parse_manual_mic_sources(body: str) -> tuple[str, ...]:
-    """Source ids in ``body``, or ``()`` when it publishes none.
+    """Source ids in ``body``, or ``()`` when it publishes none: an absent key, an
+    empty value, or only separators.
 
-    Raises ``ManualMicSourcesError`` when the key IS present with a value that
-    does not parse exactly. That is a different fact from "publishes none", and
-    the caller that writes the gate marker says which one it saw out loud.
-
-    Mirrors ``jasper.voice.config._env_mapping``'s validation — same three
-    conditions, same three messages — so this reader and the daemon's own
-    parser can never disagree about whether a file is usable *or about why*.
-    An absent key, an empty value, and a value of only separators all publish
-    nothing without raising: those are answers, not failures.
+    Raises ``ManualMicSourcesError`` when the key IS present with a value that does
+    not parse. Must accept and refuse the same values, with the same messages, as
+    ``jasper.voice.config._env_mapping``, the daemon's own parser.
     """
     raw: str | None = None
     for line in body.splitlines():
@@ -120,28 +108,14 @@ def parse_manual_mic_sources(body: str) -> tuple[str, ...]:
 def read_accessory_mic_sources(path: str | None = None) -> tuple[str, ...]:
     """Source ids currently published by ``jasper-accessory-reconcile``.
 
-    Read FRESH from disk on every call, never from ``os.environ``: the status
-    daemons (``jasper-control``, ``jasper-doctor``) load their environment once
-    at start and are not restarted when a remote is paired or forgotten, so a
-    cached value goes stale exactly when it matters.
+    Read FRESH from disk on every call, never from ``os.environ``:
+    ``jasper-control`` is not restarted when a remote is paired or forgotten.
 
-    Three outcomes, deliberately NOT collapsed into one. Every one of them
-    parks voice, so the *verdict* is the same; the *fact* is not, and the fact
-    is what reaches an operator through the doctor headline:
-
-    * **No file, or a file that publishes nothing** → ``()``. A real answer: no
-      accessory microphone is paired.
-    * **A file that exists but cannot be read** (``EACCES``, ``EIO``,
-      undecodable bytes) → the ``OSError``/``UnicodeDecodeError``
-      **propagates**. "I could not look" is not "I looked and there is
-      nothing".
-    * **A file that reads but does not parse** → ``ManualMicSourcesError``.
-      "I read it and it is corrupt" is not "no remote is paired" either — and
-      that collapse is the one that told an operator no remote was paired while
-      a file naming their remote sat on disk.
-
-    Display surfaces that must never raise (``jasper.voice.mic_presence``) catch all
-    three themselves and degrade to ``()``.
+    No file, or a file that publishes nothing, is ``()``: no accessory microphone
+    is paired. A file that cannot be read raises
+    ``OSError``/``UnicodeDecodeError``, and one that does not parse raises
+    ``ManualMicSourcesError``. All three park voice, but the doctor must report
+    which one it was.
     """
     target = path or accessory_mic_env_path()
     try:

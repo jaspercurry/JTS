@@ -27,12 +27,9 @@ DB_PATH_ENV = "JASPER_CONVERSATION_HISTORY_DB"
 CAPTURE_ENABLED_ENV = "JASPER_CONVERSATION_CAPTURE"
 RETENTION_DAYS_ENV = "JASPER_CONVERSATION_HISTORY_RETENTION_DAYS"
 RETENTION_MAX_ROWS_ENV = "JASPER_CONVERSATION_HISTORY_MAX_ROWS"
-# Code defaults so retention is bounded even when the env vars are ABSENT.
-# `.env.example` only documents these (and is copied to jasper.env once, on
-# fresh install), so a Pi first-installed before the vars existed would
-# otherwise have no retention at all and grow the SQLite store unbounded.
-# Semantics, matching the `.env.example` comments: env var absent -> use
-# these defaults; env var explicitly blank or 0 -> that guard is disabled.
+# Code defaults, so that a missing env var cannot leave the SQLite store
+# unbounded. Var absent -> these defaults; explicitly blank or 0 -> that guard
+# is disabled.
 DEFAULT_RETENTION_DAYS = 30
 DEFAULT_RETENTION_MAX_ROWS = 500
 SETTINGS_FILE_MODE = 0o644
@@ -72,7 +69,6 @@ class ConversationStats:
 
 @dataclass(frozen=True)
 class ConversationSettings:
-    """Fresh read of the conversation-history feature settings."""
 
     capture_enabled: bool
     db_path: str
@@ -312,12 +308,8 @@ def read_settings(
     path: str | None = None,
     environ: dict[str, str] | None = None,
 ) -> ConversationSettings:
-    """Read conversation-history settings fresh from the wizard-owned file.
-
-    The ``/assistant/chat/`` privacy and retention controls own
-    ``/var/lib/jasper/conversation_history.env``. Read-side surfaces such as
-    ``/state`` and ``jasper-doctor`` must not rely on their process
-    environment, because those daemons are not restarted by a wizard save.
+    """Read the wizard-owned file fresh, not the process environment: the
+    daemons that show these settings are not restarted by a wizard save.
     """
     base_env = dict(os.environ if environ is None else environ)
     settings_path = path or base_env.get(SETTINGS_PATH_ENV) or DEFAULT_SETTINGS_PATH
@@ -338,11 +330,7 @@ def read_settings(
 
 def health(*, warn_unavailable: bool = False) -> dict[str, Any]:
     """One fresh read of capture settings plus the store's own status.
-
-    The sole computation of availability, turn count, and write age for
-    ``jasper-doctor``, which applies only its own verdict/wire shape on top.
-    ``warn_unavailable`` controls whether an unavailable store logs.
-    """
+    ``warn_unavailable`` controls whether an unavailable store logs."""
     settings = read_settings()
     if not settings.capture_enabled:
         # Capture off is the shipped default: open nothing, log nothing.
@@ -392,12 +380,8 @@ def write_settings(
     path: str | None = None,
     environ: dict[str, str] | None = None,
 ) -> ConversationSettings:
-    """Persist the household-owned capture switch to the settings file.
-
-    The capture gate intentionally lives in
-    ``/var/lib/jasper/conversation_history.env`` instead of a daemon process
-    environment: `/assistant/chat/`, `/state`, doctor, and jasper-voice all read this
-    file fresh so a browser toggle takes effect without a restart.
+    """Persist the capture switch. Every reader reads this file fresh, so a
+    browser toggle takes effect without a restart.
     """
     base_env = dict(os.environ if environ is None else environ)
     settings_path = path or base_env.get(SETTINGS_PATH_ENV) or DEFAULT_SETTINGS_PATH
@@ -420,12 +404,8 @@ def prune_for_settings(
     *,
     anchor_ts_utc: str,
 ) -> int:
-    """Apply retention configured for production conversation writes.
-
-    Failures are contained by ``ConversationStore.prune``; callers should
-    treat the return value as best-effort observability, never as a write
-    precondition.
-    """
+    """Best-effort: the return value is observability, never a write
+    precondition."""
     older_than_ts = _retention_cutoff_ts(
         anchor_ts_utc,
         settings.retention_days,
@@ -484,14 +464,8 @@ def _env_retention_int(
     key: str,
     default: int,
 ) -> int | None:
-    """Resolve a retention guard, distinguishing "absent" from "disabled".
-
-    Absent key -> ``default`` (the speaker stays bounded out of the box).
-    Present-but-blank or ``0`` -> ``None`` (household opted the guard off).
-    Present positive int -> that value. This preserves the documented
-    escape hatch (blank/0 disables) while never leaving retention off
-    just because the env var predates these settings.
-    """
+    """Absent key -> ``default``. Present-but-blank or ``0`` -> ``None`` (the
+    household opted the guard off)."""
     if key not in merged:
         return default
     return _env_optional_positive_int(merged.get(key))

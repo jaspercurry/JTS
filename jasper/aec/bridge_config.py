@@ -38,8 +38,7 @@ OUTPUTD_REF_UDP_PORT = 9891
 # The bridge's only reference source: outputd's final speaker monitor.
 REF_SOURCE = "outputd_udp"
 
-# The env keys the reconciler writes for the above; this bridge is the
-# only reader, so the value defaults and the key names live in one place.
+# Written by the reconciler; read by this bridge and jasper-doctor.
 OUTPUTD_REF_UDP_HOST_ENV = "JASPER_AEC_OUTPUTD_REF_UDP_HOST"
 OUTPUTD_REF_UDP_PORT_ENV = "JASPER_AEC_OUTPUTD_REF_UDP_PORT"
 AEC_MIC_GAIN_DB_DEFAULT = "0"
@@ -81,8 +80,7 @@ class BridgeConfig:
             mic_geometry=os.environ.get("JASPER_XVF_GEOMETRY", "unknown"),
             out_host=os.environ.get("JASPER_AEC_UDP_HOST", OUT_HOST),
             out_port=int(os.environ.get("JASPER_AEC_UDP_PORT", str(DEFAULT_AEC_ON_PORT))),
-            # Product wiring, not an operator knob: the relay owns the paired
-            # listener constant and accessories are regression-guarded from it.
+            # Product wiring, not an operator knob.
             out_port_usb_host_mic=USB_HOST_MIC_UDP_PORT,
             emit_usb_host_mic=usb_mic_enabled(USB_MIC_INTENT_PATH),
             usb_mic_leg=(
@@ -116,7 +114,7 @@ def resolve_usb_mic_source(
     plan: _mic_profile.ChipBeamPlan | None,
     chip_aec_primary_leg: str,
 ) -> dict[str, object]:
-    """Resolve the configured selector to the physical stream being emitted."""
+    """Turn the configured selector into the physical stream being emitted."""
 
     allowed = {USB_MIC_PRIMARY_LEG, *(plan.leg_tokens if plan else ())}
     if plan is not None:
@@ -153,16 +151,12 @@ def resolve_usb_mic_source(
 def _chip_aec_primary_leg(
     plan: _mic_profile.ChipBeamPlan | None,
 ) -> str:
-    """The primary leg is the beam plan's first leg."""
     return plan.leg_tokens[0] if plan and plan.legs else "chip_aec_150"
 
 
 def validate_mic_device(config: BridgeConfig | None = None) -> None:
-    """Fail before opening the far-end reference if the mic is absent.
-
-    Ordering matters: missing hardware must fail before the reference thread
-    and its UDP socket start.
-    """
+    """Missing hardware must fail before the reference thread and its UDP socket
+    start."""
     import sounddevice as sd  # Pi-side dep, lazy — see module top.
 
     config = config or BridgeConfig.from_env()
