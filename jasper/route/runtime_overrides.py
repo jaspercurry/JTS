@@ -4,9 +4,8 @@
 
 """Lab override artifact for audio runtime settings.
 
-Runtime defaults and hardware floors live in code/profile data. Temporary lab
-tuning belongs here, with a reason and optional expiry, rather than in
-``/etc/jasper/jasper.env`` where it looks permanent and can shadow reconciler
+Temporary lab tuning belongs here, with a reason and optional expiry, rather than
+in ``/etc/jasper/jasper.env`` where it looks permanent and can shadow reconciler
 state months later.
 """
 
@@ -29,8 +28,6 @@ AUDIO_RUNTIME_OVERRIDES_PATH_ENV = "JASPER_AUDIO_RUNTIME_OVERRIDES_PATH"
 
 
 def runtime_overrides_path(env: Mapping[str, str] | None = None) -> str:
-    """Resolve the override artifact path from env, falling back to production."""
-
     values = os.environ if env is None else env
     raw = str(values.get(AUDIO_RUNTIME_OVERRIDES_PATH_ENV, "")).strip()
     return raw or DEFAULT_AUDIO_RUNTIME_OVERRIDES_PATH

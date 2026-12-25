@@ -65,7 +65,7 @@ def validate_outputd_env(
     """Judge a candidate outputd.env: ``(ok, report lines)``.
 
     The lines are what the CLI prints and what the audio-hardware reconciler
-    logs. A supplied topology avoids a second read.
+    logs.
     """
     base = read_env_file_state(base_env)
     outputd = read_env_file_state(outputd_env)
@@ -125,7 +125,7 @@ def validate_outputd_env(
 def output_endpoint_devices_from_statefiles(
     *paths: str | Path,
 ) -> dict[str, Any] | None:
-    """Compatibility wrapper returning only loaded endpoint devices."""
+    """Only the loaded endpoint devices of :func:`output_endpoint_evidence_from_statefiles`."""
 
     evidence = output_endpoint_evidence_from_statefiles(*paths)
     return dict(evidence.devices) if evidence.devices is not None else None
@@ -137,9 +137,8 @@ def output_endpoint_evidence_from_statefiles(
     """Return the loaded Camilla graph that actually feeds outputd.
 
     Active leaders keep a program-bake graph in the primary statefile and the
-    driver/outputd endpoint in the crossover statefile. Inspect both in order
-    and select the first recognized output endpoint, using the same vocabulary
-    as :class:`TransportTopology`.
+    driver/outputd endpoint in the crossover statefile, so inspect both in order
+    and select the first recognized output endpoint.
     """
 
     from jasper.active_speaker.environment import (  # lazy: import cost, keeps the plan off the active-speaker tree (ADR-0226)
@@ -149,11 +148,10 @@ def output_endpoint_evidence_from_statefiles(
 
     fallback: dict[str, Any] | None = None
     errors: list[str] = []
-    # EVERY device that can be a post-DSP output endpoint. An endpoint absent
-    # from this set is not merely unrecognized: the evidence degrades to
-    # ``endpoint_recognized=False`` and every consumer downgrades to "coherence
-    # unknown", so a healthy box on a new endpoint would look unverifiable
-    # forever rather than fail loudly once.
+    # EVERY device that can be a post-DSP output endpoint. One absent from this
+    # set degrades the evidence to ``endpoint_recognized=False`` and every consumer
+    # to "coherence unknown", so a healthy box on a new endpoint would look
+    # unverifiable forever rather than fail loudly once.
     output_endpoints = {
         DEFAULT_PLAYBACK_DEVICE,
         ACTIVE_OUTPUTD_PLAYBACK_DEVICE,

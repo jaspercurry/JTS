@@ -32,8 +32,6 @@ LatencyPhase = Literal[
 
 @dataclass(frozen=True)
 class LatencyRuntime:
-    """One interpretation of the live fan-in latency telemetry."""
-
     phase: LatencyPhase
     applied_mode: str | None
     effective_mode: str | None
@@ -126,7 +124,6 @@ def classify_runtime(
     resampler: Mapping[str, Any],
     host_clock: Mapping[str, Any] | None = None,
 ) -> LatencyRuntime:
-    """Classify fan-in facts without adding control or presentation state."""
     clock = host_clock or {}
     decay = as_mapping(resampler.get("decay"))
     applied = _reported_mode(decay.get("mode"))
