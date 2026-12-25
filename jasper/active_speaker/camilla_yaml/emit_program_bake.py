@@ -17,7 +17,7 @@ from jasper.sound.camilla_yaml import emit_sound_config
 from jasper.sound.profile import SoundProfile
 
 from ..profile import ActiveSpeakerConfigError
-from .document import _atomic_write_text, logger
+from .document import _write_graph, logger
 
 # The active-LEADER's camilla#1 program-domain bake: ONLY the program domain
 # (Layer B + Layer C + program headroom) to a ``File`` sink writing the
@@ -96,12 +96,7 @@ def emit_active_speaker_program_bake_config(
     yaml = program_yaml.replace(_SOUND_SOURCE_LINE, _PROGRAM_BAKE_SOURCE_LINE, 1)
 
     if out_path is not None:
-        out_path = Path(out_path)
-        if not out_path.parent.exists():
-            raise FileNotFoundError(
-                f"parent directory does not exist: {out_path.parent}"
-            )
-        _atomic_write_text(out_path, yaml)
+        _write_graph(out_path, yaml)
         logger.info(
             "event=active_speaker_program_bake_config_written path=%s pipe=%s "
             "room_peqs=%d output_trim=%.3f",

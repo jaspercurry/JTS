@@ -18,6 +18,23 @@ from ..profile import ActiveSpeakerConfigError
 logger = logging.getLogger("jasper.active_speaker.camilla_yaml")
 
 
+def _graph_document(header: str, *, devices: str, filters: str, mixers: str, pipeline: str) -> str:
+    return f"""---
+{header}
+
+{devices}
+
+filters:
+{filters}
+
+mixers:
+{mixers}
+
+pipeline:
+{pipeline}
+"""
+
+
 def _read_graph(text: str) -> Any:
     """An emitted config as CamillaDSP reads it; the emit gates judge this, never the emitter's own parts."""
     try:
@@ -37,7 +54,10 @@ def _reserialize_keeping_header(text: str, payload: Mapping[str, Any]) -> str:
     return header + "\n" + yaml.safe_dump(dict(payload), sort_keys=False)
 
 
-def _atomic_write_text(path: Path, text: str) -> None:
+def _write_graph(out_path: str | Path, text: str) -> None:
+    out_path = Path(out_path)
+    if not out_path.parent.exists():
+        raise FileNotFoundError(f"parent directory does not exist: {out_path.parent}")
     # Active-speaker configs are read by both root-owned CamillaDSP helpers and
     # the non-root jasper-web commissioning route. Keep them group-readable.
-    atomic_write_text(path, text, mode=0o640)
+    atomic_write_text(out_path, text, mode=0o640)

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -25,6 +26,7 @@ from .transport_camilla_fixtures import (
 )
 from jasper.active_speaker import camilla_yaml as active_camilla_yaml
 from jasper.active_speaker.crossover_section import sections_by_role
+from jasper.active_speaker.profile import ActiveSpeakerConfigError
 from jasper.active_speaker.camilla_yaml.devices import (
     FORBIDDEN_ACTIVE_PLAYBACK_TOKENS,
     _assert_ring_playback_width,
@@ -1111,10 +1113,8 @@ def test_the_ring_geometry_reaches_the_emitted_yaml():
     assert f'device: "{RING_ACTIVE_PLAYBACK_DEVICE}"' in yaml
 
 
-def test_an_active_ring_emit_refuses_a_width_the_ring_cannot_carry(monkeypatch):
+def test_an_active_ring_emit_refuses_a_width_the_ring_cannot_carry():
     """The emitter-side twin of the endpoint width bound."""
-    from jasper.active_speaker.profile import ActiveSpeakerConfigError
-
     with pytest.raises(ActiveSpeakerConfigError, match="active-ring playback"):
         _assert_ring_playback_width(RING_ACTIVE_PLAYBACK_DEVICE, 9)
     with pytest.raises(ActiveSpeakerConfigError, match="active-ring playback"):
@@ -1125,47 +1125,22 @@ def test_an_active_ring_emit_refuses_a_width_the_ring_cannot_carry(monkeypatch):
     _assert_ring_playback_width(ACTIVE_OUTPUTD_PLAYBACK_DEVICE, 99)
 
 
-def test_the_width_refusal_actually_fires_through_an_emitter(monkeypatch):
-    """Exercise the ring width guard and pin every remaining emit call site."""
-    import re as _re
-
-    from jasper.active_speaker.profile import ActiveSpeakerConfigError
-
+def test_every_active_emitter_refuses_a_width_the_ring_cannot_carry(monkeypatch):
     preset = _mono_two_way_preset()  # 2 outputs (woofer + tweeter)
-    monkeypatch.setattr(
-        "jasper.active_speaker.camilla_yaml.devices.MAX_RING_CHANNELS", 1
+    emits = (
+        active_camilla_yaml.emit_active_speaker_baseline_config,
+        partial(
+            active_camilla_yaml.emit_active_speaker_program_config, role_channels={"woofer": 0, "tweeter": 1},
+            protection_sections_by_role=sections_by_role(preset.crossover_regions),
+        ),
     )
-    with pytest.raises(ActiveSpeakerConfigError, match="active-ring playback"):
-        active_camilla_yaml.emit_active_speaker_baseline_config(
-            preset,
-            playback_device=RING_ACTIVE_PLAYBACK_DEVICE,
-        )
-    # The SAME emit onto the ALSA lane is untouched by the guard — so the
-    # refusal above is the ring rule firing, not a generic width complaint.
-    active_camilla_yaml.emit_active_speaker_baseline_config(
-        preset,
-        playback_device=ACTIVE_OUTPUTD_PLAYBACK_DEVICE,
-    )
-    # ...and with the real bound restored, the ring emit succeeds — so the
-    # refusal is the bound, not the device.
-    monkeypatch.undo()
-    active_camilla_yaml.emit_active_speaker_baseline_config(
-        preset,
-        playback_device=RING_ACTIVE_PLAYBACK_DEVICE,
-    )
-
-    # Every remaining active emitter must check the ring width:
-    # every active emitter that can name a ring must ask.
-    source = "\n".join(
-        path.read_text(encoding="utf-8")
-        for path in sorted(Path(active_camilla_yaml.__file__).parent.rglob("*.py"))
-    )
-    call_sites = _re.findall(r"^\s+_assert_ring_playback_width\(", source, _re.M)
-    assert len(call_sites) == 2, (
-        f"expected 2 emitter call sites of _assert_ring_playback_width, found "
-        f"{len(call_sites)} — a new active emitter must ask, or an existing one "
-        "stopped asking"
-    )
+    for emit in emits:
+        emit(preset, playback_device=RING_ACTIVE_PLAYBACK_DEVICE)
+    monkeypatch.setattr("jasper.active_speaker.camilla_yaml.devices.MAX_RING_CHANNELS", 1)
+    for emit in emits:
+        emit(preset, playback_device=ACTIVE_OUTPUTD_PLAYBACK_DEVICE)
+        with pytest.raises(ActiveSpeakerConfigError, match="active-ring playback"):
+            emit(preset, playback_device=RING_ACTIVE_PLAYBACK_DEVICE)
 
 
 def test_the_flat_lane_is_refused_on_a_roleful_box_so_its_ring_kwargs_cannot_stomp():

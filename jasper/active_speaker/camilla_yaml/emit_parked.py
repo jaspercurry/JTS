@@ -16,7 +16,7 @@ from jasper.camilla.emit import emit_devices_block, emit_gain_filter, emit_mixer
 
 from ..camilla_names import STARTUP_MUTE_GAIN_DB, output_commission_mute_name
 from .devices import _camilla_latency, _positive_int, _yaml_string
-from .document import _atomic_write_text, _read_graph
+from .document import _graph_document, _read_graph, _write_graph
 from .gates import _assert_parked_outputs_muted
 
 # The PARKED graph's on-disk name + internal vocabulary — a generated,
@@ -105,8 +105,6 @@ def emit_active_speaker_parked_config(
             f"    channels: [{index}]",
             f"    names: [{mute_name}]",
         ])
-    filter_yaml = "\n".join(filter_lines)
-    pipeline_yaml = "\n".join(pipeline_lines)
     mixer_yaml = emit_mixer(
         PARKED_SILENCE_MIXER,
         channels_in=2,
@@ -120,51 +118,29 @@ def emit_active_speaker_parked_config(
         ],
         description="parked: every output muted, no crossover claimed",
     )
-    metadata_comments = []
-    if topology_id:
-        metadata_comments.append(
-            f"# topology_id={_yaml_string(topology_id, 'topology_id')}"
-        )
-    metadata_yaml = "\n".join(metadata_comments)
-    devices_yaml = emit_devices_block(
-        samplerate=sample_rate, chunksize=chunksize, queuelimit=queuelimit,
-        target_level=target_level, enable_rate_adjust=False,
-        capture_channels=2, capture_device=capture_device, capture_format=capture_format,
-        playback_channels=output_count, playback_target=PARKED_SINK_PATH,
-        playback_format=DEFAULT_PIPE_SINK_FORMAT, file_sink=True,
-        rate_measure_interval_s=PARKED_RATE_MEASURE_INTERVAL_S,
-    )
-
-    yaml = f"""---
-# Auto-generated active-speaker PARKED config.
+    topology_line = f"# topology_id={_yaml_string(topology_id, 'topology_id')}" if topology_id else ""
+    yaml = _graph_document(
+        f"""# Auto-generated active-speaker PARKED config.
 # Source: {ACTIVE_PARKED_SOURCE}
-{metadata_yaml}
+{topology_line}
 # DO NOT HAND-EDIT. The saved output topology declares roleful/protected
 # outputs but has no approved active-speaker graph yet, so this graph parks
 # every physical output hard-muted behind a File sink. It claims no crossover
 # and no driver protection; it exists so the speaker holds SILENCE instead of
 # running an illegal full-range graph. Save the driver values and press Save to
-# speaker, or reset output setup and choose an explicit passive layout.
-
-{devices_yaml}
-
-filters:
-{filter_yaml}
-
-mixers:
-{mixer_yaml}
-
-pipeline:
-{pipeline_yaml}
-"""
-
+# speaker, or reset output setup and choose an explicit passive layout.""",
+        devices=emit_devices_block(
+            samplerate=sample_rate, chunksize=chunksize, queuelimit=queuelimit,
+            target_level=target_level, enable_rate_adjust=False,
+            capture_channels=2, capture_device=capture_device, capture_format=capture_format,
+            playback_channels=output_count, playback_target=PARKED_SINK_PATH,
+            playback_format=DEFAULT_PIPE_SINK_FORMAT, file_sink=True,
+            rate_measure_interval_s=PARKED_RATE_MEASURE_INTERVAL_S,
+        ),
+        filters="\n".join(filter_lines), mixers=mixer_yaml, pipeline="\n".join(pipeline_lines),
+    )
     _assert_parked_outputs_muted(_read_graph(yaml), output_count)
 
     if out_path is not None:
-        out_path = Path(out_path)
-        if not out_path.parent.exists():
-            raise FileNotFoundError(
-                f"parent directory does not exist: {out_path.parent}"
-            )
-        _atomic_write_text(out_path, yaml)
+        _write_graph(out_path, yaml)
     return yaml

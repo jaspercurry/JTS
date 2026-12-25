@@ -8,6 +8,7 @@ from dataclasses import dataclass, fields
 from typing import Any
 
 from jasper.camilla.config_contract import DEFAULT_CAPTURE_FORMAT, resolve_enable_rate_adjust
+from jasper.camilla.emit import emit_devices_block
 from jasper.camilla.latency import resolve_camilla_latency_for_devices
 from jasper.fanin.coupling import (
     DEFAULT_PLAYBACK_FORMAT,
@@ -214,4 +215,35 @@ def _camilla_latency(
         _positive_int(chunksize, "chunksize"),
         _positive_int(target_level, "target_level"),
         _positive_int(queuelimit, "queuelimit"),
+    )
+
+
+def _playing_devices_block(
+    *, playback_device: str, output_count: int, capture_channels: int = 2,
+    capture_device: str, capture_format: str, playback_format: str, sample_rate: int,
+    chunksize: int | None, target_level: int | None, queuelimit: int | None,
+    enable_rate_adjust: bool | None,
+) -> str:
+    """The checked ``devices:`` block of a graph whose sink reaches drivers."""
+    playback_device = _yaml_string(playback_device, "playback_device")
+    forbidden_token = forbidden_playback_token(playback_device)
+    if forbidden_token:
+        raise ActiveSpeakerConfigError(
+            "active-speaker graphs require an explicit active playback "
+            f"device, not the existing {forbidden_token} lane"
+        )
+    _assert_ring_playback_width(playback_device, output_count)
+    capture_device = _yaml_string(capture_device, "capture_device")
+    chunksize, target_level, queuelimit = _camilla_latency(
+        capture_device, playback_device, chunksize, target_level, queuelimit
+    )
+    if enable_rate_adjust is None:
+        enable_rate_adjust = resolve_enable_rate_adjust(playback_device)
+    return emit_devices_block(
+        samplerate=_positive_int(sample_rate, "sample_rate"), chunksize=chunksize,
+        queuelimit=queuelimit, target_level=target_level, enable_rate_adjust=enable_rate_adjust,
+        capture_channels=capture_channels, capture_device=capture_device,
+        capture_format=_yaml_string(capture_format, "capture_format"),
+        playback_channels=output_count, playback_target=playback_device,
+        playback_format=_yaml_string(playback_format, "playback_format"),
     )
