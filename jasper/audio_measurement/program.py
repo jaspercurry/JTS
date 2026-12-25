@@ -1382,10 +1382,13 @@ def write_program_wav(path: str | Path, program: ExcitationProgram) -> None:
     import numpy as np
     from scipy.io import wavfile
 
-    pcm = render_program_pcm(program)
-    clipped = np.clip(pcm, -1.0, 1.0)
-    int16 = (clipped * 32767.0).astype(np.int16)
-    wavfile.write(str(path), program.sample_rate_hz, int16)
+    scaled = np.clip(render_program_pcm(program), -1.0, 1.0).astype(np.float64)
+    scaled *= 32767.0
+    # Truncation follows the signal, a third harmonic at -57 dB for a -46 dBFS sweep. Plain
+    # rounding lifts a crest half a step over the declared peak, which admission refuses.
+    crest = np.floor(np.abs(scaled).max(axis=0))
+    np.clip(np.rint(scaled, out=scaled), -crest, crest, out=scaled)
+    wavfile.write(str(path), program.sample_rate_hz, scaled.astype(np.int16))
 
 
 def segment_sweep_meta(segment: ProgramSegment) -> SweepMeta:
