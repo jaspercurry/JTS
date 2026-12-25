@@ -61,7 +61,7 @@ network. If you choose another hostname, use `<hostname>.local` instead.
 | Computer | Raspberry Pi 5, 2 GB recommended (1 GB fits). A Pi Zero 2 W runs the `streambox` profile only. |
 | SD card | microSD, 32 GB or larger. |
 | Microphone | Seeed ReSpeaker XVF3800 USB, legacy square/circular board, on 6-channel firmware: chip echo cancel. On 2-channel firmware, the ReSpeaker Flex boards, or any other microphone: works with no echo cancel. |
-| Output DAC | Apple USB-C to 3.5 mm adapter, HiFiBerry DAC8x, HiFiBerry DAC8x Studio, InnoMaker HiFi AMP Pro, or a pair of Apple adapters (4 channels). Any other USB stereo DAC runs as a generic DAC. |
+| Output DAC | Apple USB-C to 3.5 mm adapter, HiFiBerry DAC8x, HiFiBerry DAC8x Studio or InnoMaker HiFi AMP Pro. Any other USB stereo DAC runs as a generic DAC. Fit one DAC only: two Apple adapters do not work as one output, and the speaker is silent until you remove one. |
 | Amplifier and speakers | Your choice. |
 
 The DAC registry is `REGISTRY` in
@@ -70,7 +70,8 @@ list. To add a DAC, add one `DacProfile` row there.
 
 The microphone registry is [`jasper/mics/xvf3800.py`](jasper/mics/xvf3800.py);
 the [microphone reference](jasper/mics/README.md) owns which board and
-firmware gets echo cancel. `sudo jasper-xvf-firmware-update` flashes the
+firmware gets echo cancel. On the Pi,
+`sudo /opt/jasper/.venv/bin/jasper-xvf-firmware-update` flashes the
 6-channel firmware that the registry selects for the detected board.
 
 Wake-word licences: the default "Jarvis" model is MIT. The other openWakeWord
