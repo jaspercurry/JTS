@@ -4,32 +4,12 @@
 
 from __future__ import annotations
 
-import fcntl
-import os
-import threading
 from pathlib import Path
 
 import pytest
 
-from jasper.active_speaker import staging as staging_mod
-from jasper.active_speaker.reset import (
-    clear_active_speaker_measurement_journey,
-    clear_active_speaker_setup_state,
-)
+from jasper.active_speaker.reset import clear_active_speaker_setup_state
 from jasper.audio_measurement import measurement_geometry
-
-# The GRAPH half of the staged startup-anchor pair. Reset never deletes it, but
-# it is what the pair's lock is KEYED on (`staged_anchor_lock_path` derives the
-# lock from this path), so every test in this module has to redirect it or the
-# reset's lock acquisition reaches for the real /var/lib/camilladsp/configs.
-_STAGED_CONFIG_ENV = "JASPER_ACTIVE_SPEAKER_STAGED_CONFIG_PATH"
-
-
-@pytest.fixture(autouse=True)
-def _staged_graph_half(monkeypatch, tmp_path: Path) -> Path:
-    path = tmp_path / "staged.yml"
-    monkeypatch.setenv(_STAGED_CONFIG_ENV, str(path))
-    return path
 
 
 @pytest.fixture(autouse=True)
@@ -39,21 +19,8 @@ def _declared_rig(monkeypatch, tmp_path: Path) -> Path:
     return path
 
 
-# The subset clear_active_speaker_measurement_journey() must remove.
-_MEASUREMENT_JOURNEY_ENVS = {
-    "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH": "staged.json",
-}
-
-# The subset it MUST preserve: driver research/manual settings, the applied
-# Layer-A anchor.
-_MEASUREMENT_JOURNEY_KEPT_ENVS = {
-    "JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE": "design.json",
-    "JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE": "baseline.json",
-}
-
 _STATE_ENVS = {
     "JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE": "design.json",
-    "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH": "staged.json",
     "JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE": "baseline.json",
 }
 
@@ -96,188 +63,19 @@ def test_clear_active_speaker_setup_state_removes_reset_owned_artifacts(
     assert second["errors"] == []
 
 
-def test_clear_active_speaker_measurement_journey_clears_only_journey_subset(
+def test_a_file_the_reset_cannot_remove_blocks_only_its_own_entry(
     monkeypatch,
     tmp_path: Path,
-    _declared_rig: Path,
 ) -> None:
-    """A scoped "start over" clears the measurement journey and nothing else."""
-
-    journey_paths: list[Path] = []
-    for env_name, filename in _MEASUREMENT_JOURNEY_ENVS.items():
-        path = tmp_path / filename
-        path.write_text('{"stale": true}\n', encoding="utf-8")
-        monkeypatch.setenv(env_name, str(path))
-        journey_paths.append(path)
-
-    _declared_rig.write_text('{"keep": true}\n', encoding="utf-8")
-    kept_paths: list[Path] = [_declared_rig]
-    for env_name, filename in _MEASUREMENT_JOURNEY_KEPT_ENVS.items():
-        path = tmp_path / filename
-        path.write_text('{"keep": true}\n', encoding="utf-8")
-        monkeypatch.setenv(env_name, str(path))
-        kept_paths.append(path)
-
-    payload = clear_active_speaker_measurement_journey()
-
-    assert payload["kind"] == "jts_active_speaker_measurement_journey_reset"
-    assert payload["status"] == "cleared"
-    assert len(payload["cleared"]) == len(journey_paths)
-    assert payload["errors"] == []
-    assert {entry["id"] for entry in payload["cleared"]} == {
-        "staged_config",
-    }
-
-    assert all(not path.exists() for path in journey_paths)
-    assert all(path.exists() for path in kept_paths)
-    for path in kept_paths:
-        assert "keep" in path.read_text(encoding="utf-8")
-
-    second = clear_active_speaker_measurement_journey()
-
-    assert second["status"] == "cleared"
-    assert second["cleared"] == []
-    assert len(second["missing"]) == len(journey_paths)
-    assert second["errors"] == []
-    assert all(path.exists() for path in kept_paths)
-
-
-# --- #2590: the staged anchor's metadata half is unlinked under the pair lock -
-
-
-class _StagePublish:
-    """A second thread standing in for a concurrent staging writer."""
-
-    def __init__(self, *, graph: Path, metadata: Path) -> None:
-        self._graph = graph
-        self._metadata = metadata
-        self._lock_path = staging_mod.staged_anchor_lock_path(graph)
-        self.holding = threading.Event()
-        self.may_publish = threading.Event()
-        self.done = threading.Event()
-        self._thread = threading.Thread(target=self._run, daemon=True)
-
-    def _run(self) -> None:
-        fd = os.open(self._lock_path, os.O_RDWR | os.O_CREAT, 0o600)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            os.write(fd, b"pid 4242 the-staging-writer\n")
-            self.holding.set()
-            # Held across the reset's whole bounded wait, then the pair is
-            # published — the interleaving a lock-free reset would have torn.
-            self.may_publish.wait(timeout=10)
-            self._graph.write_text("# staged graph\n", encoding="utf-8")
-            self._metadata.write_text('{"status": "staged"}', encoding="utf-8")
-        finally:
-            os.close(fd)
-            self.done.set()
-
-    def __enter__(self) -> "_StagePublish":
-        self._thread.start()
-        assert self.holding.wait(timeout=10), "staging thread never took the lock"
-        return self
-
-    def __exit__(self, *_exc) -> None:
-        self.may_publish.set()
-        self._thread.join(timeout=10)
-        assert self.done.is_set(), "staging thread never released the lock"
-
-
-def test_reset_refuses_the_staged_anchor_while_a_stage_holds_the_pair_lock(
-    monkeypatch,
-    tmp_path: Path,
-    _staged_graph_half: Path,
-) -> None:
-    """The lost-reset race is closed: a held pair blocks ONLY its own unlink."""
     paths = _seed_state_paths(monkeypatch, tmp_path)
-    metadata = tmp_path / _STATE_ENVS["JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH"]
-    others = [path for path in paths if path != metadata]
-    assert len(others) == len(paths) - 1
-    # Bounded wait, so the refusal is the test's outcome rather than its runtime.
-    monkeypatch.setattr(staging_mod, "STAGED_ANCHOR_LOCK_TIMEOUT_SEC", 0.2)
+    paths[0].unlink()
+    paths[0].mkdir()
 
-    with _StagePublish(graph=_staged_graph_half, metadata=metadata):
-        payload = clear_active_speaker_setup_state()
+    payload = clear_active_speaker_setup_state()
 
-    # (2) the existing refusal contract carried the contention.
     assert payload["status"] == "partial"
-    assert [entry["id"] for entry in payload["errors"]] == ["staged_config"]
-    assert "StagedAnchorLockContended" in payload["errors"][0]["error"]
-    assert "the-staging-writer" in payload["errors"][0]["error"]
-    assert "staged_config" not in {entry["id"] for entry in payload["cleared"]}
-
-    # (1) the pair the concurrent stage published survived intact — AND the
-    # reset never claimed to have removed a file that is sitting on disk. That
-    # pairing is the lost-reset shape itself: unguarded, the unlink lands
-    # BEFORE the stage's publish, so the operator is told "cleared" and the
-    # metadata is back a moment later.
-    assert metadata.exists()
-    assert metadata.read_text(encoding="utf-8") == '{"status": "staged"}'
-    assert _staged_graph_half.read_text(encoding="utf-8") == "# staged graph\n"
-
-    # (3) the hold was scoped to one unlink.
+    assert [entry["id"] for entry in payload["errors"]] == ["design_draft"]
     assert {entry["id"] for entry in payload["cleared"]} == {
-        "design_draft",
         "baseline_profile",
         "measurement_geometry",
     }
-    assert all(not path.exists() for path in others)
-
-    # POSITIVE CONTROL. Without this, a guard that ALWAYS errored on
-    # `staged_config` would satisfy every assertion above. The lock is free
-    # now, so the same call must clear the artifact it just refused.
-    second = clear_active_speaker_setup_state()
-    assert second["status"] == "cleared"
-    assert second["errors"] == []
-    assert [entry["id"] for entry in second["cleared"]] == ["staged_config"]
-    assert not metadata.exists()
-    # Still by design: the graph half is left for forensics (module docstring).
-    assert _staged_graph_half.exists()
-
-
-def test_reset_takes_the_pair_lock_keyed_on_the_graph_half(
-    monkeypatch,
-    tmp_path: Path,
-    _staged_graph_half: Path,
-) -> None:
-    """The reset locks the SAME file the two staging writers lock."""
-    _seed_state_paths(monkeypatch, tmp_path)
-    monkeypatch.setattr(staging_mod, "STAGED_ANCHOR_LOCK_TIMEOUT_SEC", 0.2)
-    writers_key = staging_mod.staged_anchor_lock_path(
-        staging_mod.staged_config_path()
-    )
-    assert writers_key == staging_mod.staged_anchor_lock_path(_staged_graph_half)
-
-    fd = os.open(writers_key, os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        payload = clear_active_speaker_setup_state()
-    finally:
-        os.close(fd)
-
-    assert [entry["id"] for entry in payload["errors"]] == ["staged_config"]
-
-
-def test_measurement_journey_reset_also_locks_the_staged_anchor(
-    monkeypatch,
-    tmp_path: Path,
-    _staged_graph_half: Path,
-) -> None:
-    """The scoped "start over" clears ``staged_config`` too, so it locks too."""
-    for env_name, filename in _MEASUREMENT_JOURNEY_ENVS.items():
-        path = tmp_path / filename
-        path.write_text('{"stale": true}\n', encoding="utf-8")
-        monkeypatch.setenv(env_name, str(path))
-    monkeypatch.setattr(staging_mod, "STAGED_ANCHOR_LOCK_TIMEOUT_SEC", 0.2)
-
-    lock_path = staging_mod.staged_anchor_lock_path(_staged_graph_half)
-    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        payload = clear_active_speaker_measurement_journey()
-    finally:
-        os.close(fd)
-
-    assert payload["status"] == "partial"
-    assert [entry["id"] for entry in payload["errors"]] == ["staged_config"]
-    assert len(payload["cleared"]) == len(_MEASUREMENT_JOURNEY_ENVS) - 1

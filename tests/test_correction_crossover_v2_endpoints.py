@@ -1365,7 +1365,7 @@ def test_recover_session_volume_routes_to_the_plan(monkeypatch):
 
 def test_web_binding_carries_declared_protection_and_the_same_graph(monkeypatch, tmp_path):
     from jasper.active_speaker.crossover_v2 import composition, door
-    from jasper.active_speaker.staging import DEFAULT_CAMILLA_CONFIG_DIR
+    from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
 
     bound = {}
     graph = SimpleNamespace(installed_graph_yaml=lambda: "graph", level_reference_yaml="graph")
@@ -1387,7 +1387,7 @@ def test_web_binding_carries_declared_protection_and_the_same_graph(monkeypatch,
     )
     assert play.graph is graph and play.compose == "composer"
     assert bound["profile"].protection_sections_by_role is protection
-    assert bound["graph_dir"] == bound["composer"]["config_dir"] == str(DEFAULT_CAMILLA_CONFIG_DIR)
+    assert bound["graph_dir"] == bound["composer"]["config_dir"] == str(CANONICAL_CAMILLA_CONFIG_DIR)
     assert bound["composer"]["graph_yaml"]() == "graph"
 
 
@@ -2100,13 +2100,8 @@ def test_v2_session_start_ensures_preview_and_survives_start_over_then_reapply(
     )
     assert payload["status"] == "applied", payload.get("issues")
 
-    # Start-over — the REAL handle_reset (real reset_measurement_journey;
-    # only the envelope-rendering tail is stubbed, mirroring
-    # test_correction_crossover_reset.py's real-clear pattern). The other
-    # measurement-journey artifacts route to tmp_path too so the real clear
-    # never touches /var/lib/jasper.
-    env_name = "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH"
-    monkeypatch.setenv(env_name, str(tmp_path / f"{env_name.lower()}.json"))
+    # Start-over — the REAL handle_reset; only the envelope-rendering tail is
+    # stubbed.
     monkeypatch.setattr(reset_flow, "handle_status", lambda *, capture=None: ({}, 200))
     monkeypatch.setattr(
         "jasper.web.correction_crossover_flow._build_envelope_logged",

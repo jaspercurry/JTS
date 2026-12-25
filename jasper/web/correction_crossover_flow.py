@@ -154,40 +154,17 @@ def handle_envelope(
 def handle_reset(
     *, capture: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], HTTPStatus]:
-    """POST /crossover/reset: scoped "start over" for the measurement journey.
+    """POST /crossover/reset: forget the measurement run.
 
-    Clears comparison-set/level-lock state and the driver/summed/staged
-    measurement evidence, then returns the same envelope shape
-    :func:`handle_envelope` does so the page can re-render from a clean
-    start screen in one round trip. Driver research and whatever crossover
-    is currently applied/loaded are untouched — see
-    ``jasper.web.correction_crossover_backend.reset_measurement_journey``.
-
-    The caller (``correction_handlers._handle_crossover_reset``) has already
-    requested a stop of any crossover-owned capture before this runs; ``capture``
-    here is only the freshest capture snapshot for the response, matching
-    :func:`handle_status`/:func:`handle_envelope`.
+    Answers with the envelope :func:`handle_envelope` builds, so the page
+    re-renders from a clean start screen in one round trip. Driver research and
+    the applied crossover are untouched. The caller has already stopped any
+    crossover-owned capture; ``capture`` is only the snapshot for the response.
     """
-    from . import correction_crossover_backend as backend
-
-    reset_result = backend.reset_measurement_journey()
-
-    # The stored failure goes too, or the page would keep its failure screen.
-    # The applied crossover keeps playing: Start Over resets the run, not the tune.
     from .correction_crossover_v2_state import reset_v2_journey_state
 
     reset_v2_journey_state()
 
     status, _ = handle_status(capture=capture)
     envelope = _build_envelope_logged(status)
-    # Surface the honest outcome, not the static intent: ``status`` is
-    # ``partial`` when any file failed to unlink, and ``errors`` names them —
-    # the page branches its message on this rather than always painting green.
-    envelope["reset"] = {
-        "status": reset_result.get("status"),
-        "cleared": reset_result.get("cleared_ids"),
-        "missing": reset_result.get("missing_ids"),
-        "errors": reset_result.get("error_ids"),
-        "kept": reset_result.get("kept_ids"),
-    }
     return envelope, HTTPStatus.OK
