@@ -4,8 +4,8 @@
 
 """One length declared in inches or metric, read back in metres.
 
-The pair is mutually exclusive: without the group the reader's check order
-decides which of two supplied units wins. ``metric`` = (suffix, metres/unit).
+Without the mutually exclusive group the reader's check order decides which of two supplied units
+wins. ``metric`` = (suffix, metres/unit).
 """
 from __future__ import annotations
 
@@ -23,7 +23,6 @@ MILLIMETRES = ("mm", 0.001)
 def add_unit_pair(
     parser: argparse.ArgumentParser, name: str, *, label: str, metric: tuple[str, float] = METRES,
 ) -> None:
-    """Add ``--<name>-in`` and ``--<name>-<suffix>``, never both."""
     suffix, _ = metric
     metavar, word = _UNIT_WORDS[suffix]
     group = parser.add_mutually_exclusive_group()

@@ -80,14 +80,10 @@ def _cmd_reconcile_current_dsp(args: argparse.Namespace) -> int:
 
 
 def _cmd_render_flat_cutover(args: argparse.Namespace) -> int:
-    """Render both flat startup configs through the product emitter.
-
-    The ONE entry every writer uses — deploy/install.sh, the root
-    jasper-audio-hardware-reconcile, and jasper-output-topology-reset — so the
-    file a box boots cannot depend on which of them ran last. Write-on-change,
-    and the graph is width-matched to the saved output topology (a mono layout
-    gets its unclaimed channel hard muted and both program channels folded onto
-    the one it claims; see jasper.sound.camilla_yaml.flat_graph_channel_plan).
+    """Render both flat startup configs through the product emitter, which
+    jasper-audio-hardware-reconcile calls too, so the file a box boots cannot depend on which of
+    them ran last. Write-on-change, and the graph is width-matched to the saved output topology
+    (see jasper.sound.camilla_yaml.flat_graph_channel_plan).
     """
 
     from jasper.camilla.config_contract import parse_camilla_devices_config
@@ -97,11 +93,8 @@ def _cmd_render_flat_cutover(args: argparse.Namespace) -> int:
     try:
         result = render_flat_cutover_configs(config_dir=args.config_dir)
     except OutputTopologyError as exc:
-        # Fail LOUD and write nothing. The reconciler has no guard behind this
-        # render, so silently emitting the unmuted golden graph for an
-        # unparseable topology would overwrite a healthy width-matched one.
-        # Keeping the previous file on disk is the fail-closed answer; the
-        # operator sees the reason in the journal / install transcript.
+        # Fail LOUD and write nothing: the unmuted golden graph for an unparseable topology would
+        # overwrite a healthy width-matched one.
         print(
             f"refusing to render flat cutover configs: {exc}",
             file=sys.stderr,
@@ -189,12 +182,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     configure_logging(fmt="%(levelname)s %(message)s")
-    # Hydrate os.environ from the wizard-owned env files (same set the daemons
-    # load, fanin.env wins last) so a reconcile run from the CLI / install.sh —
-    # neither of which pre-sources those files — sees the persisted
-    # chunksize / target-level keys the emit consults from the live env. The
-    # ring format is fixed; setdefault keeps an explicit shell override
-    # winning for the keys that remain configurable.
+    # The CLI and install.sh do not pre-source the wizard-owned env files, and the emit consults
+    # the live env for the persisted chunksize / target-level keys. setdefault keeps an explicit
+    # shell override winning.
     from jasper.platform.env_load import load_env_files
 
     load_env_files()

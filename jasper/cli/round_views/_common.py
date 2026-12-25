@@ -48,8 +48,7 @@ from jasper.platform.id_prefix import ID_AMBIGUOUS
 
 _ROUND_TOOL_ERRORS = ROUND_INPUT_ERRORS
 
-#: What the usage line calls a directory positional, so ``--help`` reads as
-#: the shape to type rather than as this module's own parameter names.
+#: What the usage line calls a directory positional.
 _ROUND_DIR_METAVAR = "<round-dir>"
 _BUNDLE_DIR_METAVAR = "<bundle-dir>"
 
@@ -96,10 +95,9 @@ def expand_ids(args: argparse.Namespace) -> int | None:
     return None
 
 
-#: The named ``reason`` each failing stage publishes. The bucket is the STAGE,
-#: never the exception type — one ``RoundViewsError`` is raised both for a
-#: round that could not be read and for a view that declined one, so a
-#: type-based split answers the operator's "where do I go" wrong.
+#: The ``reason`` each failing stage publishes: the STAGE, never the exception type, because one
+#: ``RoundViewsError`` is raised both for a round that could not be read and for a view that
+#: declined one.
 
 _REASON_BY_CODE = {
     EXIT_REFUSED: REASON_REFUSED,
@@ -112,8 +110,8 @@ def _write(
     payload: Mapping[str, Any], out: str | Path | None, default_path: Path, *, schema: str,
     make_parents: bool = False,
 ) -> Path:
-    """Publish one view under the schema its answer carries; only filesystem
-    errors become write refusals."""
+    """Publish one view under the schema its answer carries; only filesystem errors become write
+    refusals."""
 
     return stage(
         EXIT_WRITE_FAILED, (OSError,), write_report, {**payload, "schema": schema}, out, default_path,
@@ -129,8 +127,8 @@ def captures_first(round_dir: Path) -> None:
 def resolve_set_take(
     round_dir: Path, set_id: str | None, take: str | None, role: str | None,
 ) -> tuple[dict[str, Any], str, str, Mapping[str, Any]]:
-    """One take of a set: the subject naming it, its id, ``role`` or else the
-    response the set measured, and the take read with its record."""
+    """One take of a set: the subject naming it, its id, ``role`` or else the response the set
+    measured, and the take read with its record."""
     inputs = round_inputs(round_dir)
     # A named take the run did not keep refuses with its record's verdict (#6067).
     selected = resolve_set(inputs, set_id, take=take).with_records(inputs.session_dir, every_take=take is not None)
@@ -153,16 +151,14 @@ def omitted_note(omitted: Iterable[Mapping[str, str]]) -> str:
 def refused_by_name(
     reason: str, detail: Mapping[str, Any] | str, *, code: int = EXIT_REFUSED
 ) -> int:
-    """An instrument that refuses BY NAME publishes its own name and its
-    evidence here — fields, or a sentence — never this tool's stage bucket."""
+    """An instrument that refuses BY NAME publishes its own name and evidence, never this tool's
+    stage bucket."""
     return failed(code, reason, detail)
 
 
 def resolved_out(round_dir: Path, artifact: str, set_id: str | None = None) -> Path:
-    """Where a view lands beside a round it read WITHOUT the round resolver.
-
-    A round the resolver cannot place still gets its artifact, beside itself.
-    """
+    """Where a view lands beside a round it read WITHOUT the round resolver, which may not be able
+    to place it."""
     try:
         return default_out(round_inputs(round_dir), round_dir, artifact, set_id)
     except RoundViewsError:
@@ -185,9 +181,7 @@ def add_rungs_ms_argument(
     parser: argparse.ArgumentParser, *, flag: str = "--rungs-ms",
     dest: str | None = None, repeatable: bool = False,
 ) -> None:
-    """The gate ladder flag, so the shipped ladder has one owner.
-
-    ``repeatable=True`` defaults to ``None``, never the shipped rungs: an
+    """The gate ladder flag. ``repeatable=True`` defaults to ``None``, never the shipped rungs: an
     argparse ``append`` over a non-empty default ADDS to it, not replaces it.
     """
     shipped = " ".join(f"{r:g}" for r in DEFAULT_RUNGS_MS)

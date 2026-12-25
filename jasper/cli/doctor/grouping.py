@@ -97,16 +97,12 @@ def grouping_gate() -> GateVerdict:
 
 def _camilla_block_field(text: str, block: str, key: str) -> str | None:
     """The FIRST value of ``key`` inside the top-level ``block:`` of a
-    CamillaDSP config text (comment + surrounding quotes stripped), or None
-    when block or key is absent.
+    CamillaDSP config text (comment + surrounding quotes stripped), or None when
+    block or key is absent. ``""`` for a key whose value is a nested block.
 
-    The value is ``""`` for a key whose value is a nested block (a mixer name
-    like ``channel_select:``), so ``... is not None`` is the presence test.
-
-    A deliberately fail-soft line scan that never raises, unlike
-    ``yaml.safe_load`` on a malformed config — the doctor must stay total.
-    Block-scoped, but not depth-scoped: use it only for keys unambiguous at
-    any depth within their block. Depth-sensitive safety fields such as
+    A line scan that never raises, unlike ``yaml.safe_load`` on a malformed
+    config. Not depth-scoped: use it only for keys unambiguous at any depth
+    within their block. Depth-sensitive safety fields such as
     ``devices.volume_limit`` use
     :func:`jasper.camilla.config_contract.parse_camilla_devices_config`."""
     in_block = False
@@ -126,15 +122,14 @@ def _camilla_block_field(text: str, block: str, key: str) -> str | None:
 
 
 def _devices_rate_adjust_from_text(text: str) -> bool | None:
-    """``devices.enable_rate_adjust`` from a CamillaDSP config — True/False, or
-    None when absent or unparseable."""
+    """``devices.enable_rate_adjust``, or None when absent or unparseable."""
     value = _camilla_block_field(text, "devices", "enable_rate_adjust")
     return parse_bool_value(value)
 
 
 def _unit_active_word(unit: str) -> str:
-    """A unit's ``systemctl is-active`` word, from the shared evidence cache
-    (ADR-0233 rule 4); ``"unknown"`` when systemctl itself is unavailable."""
+    """A unit's ``systemctl is-active`` word; ``"unknown"`` when systemctl
+    itself is unavailable."""
     state = evidence.unit_state(unit)
     if state is None:
         return "unknown"
@@ -142,9 +137,8 @@ def _unit_active_word(unit: str) -> str:
 
 
 def _compute_grouping_runtime(cfg: GroupingConfig) -> dict:
-    """The one runtime-health derivation both grouping checks need: the
-    snap-unit batch, the leader's stream-client probe, and
-    :func:`derive_grouping_runtime` itself, run once per doctor run."""
+    """The snap-unit states, the leader's stream-client probe, and
+    :func:`derive_grouping_runtime` on both."""
     from ...grouping.config import SNAP_STREAM_ID
     from ...multiroom.leader_config import active_leader_pipe_path
     from ...multiroom.reconcile_plan import plan
@@ -154,17 +148,12 @@ def _compute_grouping_runtime(cfg: GroupingConfig) -> dict:
     units = [it.unit for it in plan(cfg).intents]
     states = {u: _unit_active_word(u) for u in units}
 
-    # Leader producer feed: the ACTIVE CamillaDSP config is
-    # scanned for the pipe sink — daemon-adjacent truth (camilla's own
-    # statefile names the config), never an env-intent mirror. Consulted only
-    # for a valid leader; harmless to compute unconditionally since
-    # `derive_grouping_runtime` ignores it otherwise.
+    # The leader's pipe sink is read from the ACTIVE CamillaDSP config that
+    # camilla's own statefile names, never from an env-intent mirror.
     stream_clients: list[dict[str, object]] | str | None = None
     if cfg.role == "leader":
-        # The stream-client probe detects silent bonds
-        # (stale group→stream binding / muted client / leader's own client
-        # absent); RPC failure maps to an explicit unreachable verdict, same
-        # as read_grouping_state — the doctor and the page must tell one story.
+        # Detects a silent bond (stale group→stream binding, muted client,
+        # leader's own client absent).
         stream_clients = read_stream_clients()
         if stream_clients is None:
             stream_clients = "unreachable"
@@ -180,21 +169,16 @@ def _compute_grouping_runtime(cfg: GroupingConfig) -> dict:
 
 
 def _grouping_runtime(cfg: GroupingConfig) -> dict:
-    """:func:`_compute_grouping_runtime`, read once per doctor run —
-    check_grouping's one fact."""
+    """:func:`_compute_grouping_runtime`, read once per doctor run."""
     return evidence.get("grouping_runtime", lambda: _compute_grouping_runtime(cfg))
 
 
 @doctor_check()
 def check_grouping() -> CheckResult:
-    """Verify /var/lib/jasper/grouping.env is consistent AND actually up.
-
-    `warn` on two failure classes:
-      - **config invalid** — GroupingConfig.error's fail-LOUD "enabled but
-        broken" state;
-      - **runtime degraded** — the verdict of the same pure
-        `derive_grouping_runtime` that ``/grouping`` serves, plus the one fact
-        only this check reads: outputd's enabled bonded lane gets no bytes."""
+    """Verify /var/lib/jasper/grouping.env is consistent AND actually up: warns
+    on an invalid config, or when `derive_grouping_runtime`, which ``/grouping``
+    also serves, says degraded. Only this check gives it outputd's STATUS, so
+    only it sees an enabled bonded lane that gets no bytes."""
     label = "grouping"
     cfg = evidence.grouping_config()
     if cfg.error is not None:
@@ -215,30 +199,18 @@ def check_grouping() -> CheckResult:
     return CheckResult(label, "ok", detail)
 
 
-# The PCM-resolution probe, run in a CHILD interpreter.
-#
-# WHAT IT DELIBERATELY DOES NOT DO: play, record, or reach `prepare`. The ioplug
-# attaches the SHM ring in its `prepare` callback
+# The PCM-resolution probe. It opens and closes, and never plays, records or
+# reaches `prepare`: the ioplug attaches the SHM ring in its `prepare` callback
 # (`jts_ring_prepare` / `jts_ring_capture_prepare` in
-# `c/jts-ring-ioplug/pcm_jts_ring.c`); its plugin-open function only parses the
-# conf.d block, allocates, and calls `snd_pcm_ioplug_create`, touching `path`
-# only as a string. So open-then-close resolves the name AND dlopen()s the
-# ioplug — the whole of the failure this check exists to predict — while
-# touching no ring file, taking no writer flock, and stamping no pid. That is
-# what makes it safe to run against a LIVE bond, which the sibling
-# `_jts_ring_pcm_resolves` probe in the audio_runtime domain is not: that one
-# runs `aplay`/`arecord` for a second, which does reach `prepare` and would
-# create-or-attach the ring, so it is gated (`_jts_ring_probeable_pcms`) on
-# fan-in being inactive AND the ring file being absent. There is no equivalent
-# state to gate on here — a bonded endpoint's grouping
-# ring is live whenever snapclient holds it — so the probe itself has to be the
-# thing that cannot perturb. `tests/test_grouping_ring_observability.py` pins
-# the attach-site claim against the C source.
+# `c/jts-ring-ioplug/pcm_jts_ring.c`), and its open function uses `path` only as a
+# string. So this resolves the name AND dlopen()s the ioplug while it touches no
+# ring file, takes no writer flock and stamps no pid, which makes it safe against
+# a LIVE bond. `_jts_ring_pcm_resolves` in the audio_runtime domain is not: it runs
+# `aplay`/`arecord`, which reach `prepare`. `tests/test_grouping_ring_observability.py`
+# pins the attach-site claim against the C source.
 #
-# A CHILD INTERPRETER rather than an in-process ctypes call, matching the
-# audio_runtime probe's isolation posture: `snd_pcm_open` dlopens third-party
-# plugin code, and jasper-doctor runs dozens of other checks whose results must
-# not be lost to a fault inside one of them.
+# In a CHILD interpreter: `snd_pcm_open` dlopens plugin code, and a fault in it
+# must not lose the results of every other check.
 _GROUPING_PCM_PROBE = """\
 import ctypes, sys
 lib = ctypes.CDLL("libasound.so.2")
@@ -255,18 +227,16 @@ if rc == 0:
 print(rc)
 """
 
-#: Budget for the probe child. Generous against a cold interpreter start on a
-#: Pi; the probe itself does no I/O beyond parsing /etc/alsa/conf.d and one
-#: dlopen, so exhausting this means something is wedged, not slow.
+#: Generous against a cold interpreter start on a Pi; the probe does no I/O beyond
+#: parsing /etc/alsa/conf.d and one dlopen.
 _GROUPING_PCM_PROBE_TIMEOUT_SEC = 15.0
 
 
 def _probe_grouping_pcm(pcm: str) -> tuple[int | None, str]:
     """Open-and-close ``pcm`` in a child interpreter.
 
-    Returns ``(rc, "")`` with alsa-lib's own return code, or ``(None, reason)``
-    when the probe could not be run at all (no interpreter, no libasound, an
-    unparseable answer) — which is a warn, not a verdict about the PCM.
+    ``(rc, "")`` with alsa-lib's own return code, or ``(None, reason)`` when the
+    probe could not be run at all, which is no verdict about the PCM.
     """
     try:
         proc = run(
@@ -287,40 +257,15 @@ def _probe_grouping_pcm(pcm: str) -> tuple[int | None, str]:
 def check_grouping_ring_device() -> CheckResult:
     """Does ``pcm.jts_ring_grouping`` actually open on this box?
 
-    THE GAP THIS CLOSES. The grouping ring's conf.d block installs
-    unconditionally on every box, but the ioplug ``.so`` it names is BUILT — and
-    when that build fails transiently the installer degrades to ``return 0``
-    rather than aborting the deploy. The two halves then disagree silently: a
-    name is declared that nothing can resolve, and the first thing to notice is
-    snapclient taking ``-EINVAL`` at open on the day the household bonds a pair.
-    Nothing predicted it, because presence of the conf.d proves nothing about
-    the plugin and no check opened the name. This one does.
+    The ring's conf.d block installs on every box, but the ioplug ``.so`` it names
+    is BUILT, and a failed build does not abort the deploy. The name then resolves
+    to nothing, and snapclient is the first to notice (``-EINVAL`` at open) when
+    the household bonds a pair.
 
-    SAFE AGAINST A LIVE BOND, which is the constraint that shapes it — see the
-    note above :data:`_GROUPING_PCM_PROBE`. It opens and immediately closes; the
-    ring is attached at ``prepare``, which this never reaches, so a bonded
-    endpoint carrying audio is not touched.
-
-    SEVERITY IS WEIGHED BY WHAT A BROKEN NAME COSTS *THIS* BOX, the same way
-    ``check_ring_platform_assets`` weighs its own missing assets: on a BONDED box
-    the name is load-bearing right now, so a failure to resolve is ``fail``; on a
-    solo box nothing opens it yet, so the same defect is a ``warn`` that gets
-    fixed by the next deploy before it can cost anyone a bond.
-
-    NO BUSY CASE, and that follows from the safety property rather than being a
-    separate policy. Every ``-EBUSY`` the ring can produce comes from
-    ``jts_ring_writer_open`` / ``jts_ring_reader_open`` — the single-writer and
-    single-reader guards — and both are reached only from the ``prepare``
-    callbacks this probe never enters. A ring busy with live bonded audio is
-    therefore indistinguishable here from an idle one: both simply resolve. The
-    outcomes are name-resolves, name-does-not-resolve, and probe-could-not-run.
-
-    Statuses:
-      - ok   — the name resolved and the ioplug loaded.
-      - warn — the probe could not be run (no libasound on this host), or the
-               name did not resolve on a box that is not bonded.
-      - fail — the conf.d block is missing, or the name did not resolve on a
-               bonded box.
+    An unresolved name is ``fail`` on a bonded box and ``warn`` on a solo one,
+    where nothing opens it yet. A ring busy with live audio still resolves: every
+    ``-EBUSY`` comes from the ``prepare`` callbacks this probe never enters (see
+    :data:`_GROUPING_PCM_PROBE`).
     """
     from ...route.grouping_ring import GROUPING_RING_CONF_D, GROUPING_RING_PCM
     from jasper.route.ring_assets import RING_ALSA_PLUGIN_DIR, RING_IOPLUG_SO
@@ -360,11 +305,10 @@ def check_grouping_ring_device() -> CheckResult:
 
 @doctor_check()
 def check_grouping_snapcast_installed() -> CheckResult:
-    """Grouping needs the snapcast binaries — snapserver hosts the stream,
-    snapclient plays it. install.sh ships the JTS snap units but deliberately
-    does NOT apt-install the binaries (off-by-default, like the usbsink overlay),
-    and the grouping reconciler owns the opt-in install. This check fails if
-    either binary is missing after provisioning, with the one-line remediation."""
+    """Fails when snapserver or snapclient is missing. On the full profile install.sh
+    ships the JTS snap units but not the binaries, and the grouping reconciler
+    installs those at the first opt-in; the streambox profile installs them with its
+    packages (deploy/lib/install/deps.sh)."""
     label = "grouping: snapcast installed"
     missing = [b for b in ("snapserver", "snapclient") if shutil.which(b) is None]
     if missing:
@@ -382,51 +326,27 @@ def check_grouping_snapcast_installed() -> CheckResult:
 
 @doctor_check(needs=("check_camilla_volume_limit",))
 def check_grouping_rate_adjust() -> CheckResult:
-    """No CamillaDSP **in a bonded chain**
-    runs ``enable_rate_adjust: true`` — on either role.
+    """No CamillaDSP **in a bonded chain** runs ``enable_rate_adjust: true``.
 
-    snapclient's sample-stuffing is the single rate-tracker for the synced
-    chain; a second rate-adjuster in the leader's CamillaDSP (the one
-    daemon writing the shared stream) fights it and oscillates (the
-    documented ``rate_adjust`` + ``AsyncSinc`` trap). The no-rate-adjust rule is
-    SPECIFIC to the leader's pipe-writing CamillaDSP (a File/pipe sink has no
-    output clock, so snapclient is the sole tracker). An ACTIVE follower's
-    CamillaDSP IS in the bonded path
-    (it captures the grouping ring and runs
-    Layer A) but is not a tracker there either. snapclient is — in BOTH endpoint
-    roles, follower and active leader, each writing its own box's grouping ring.
-    CamillaDSP's ``enable_rate_adjust`` follows the SINK it plays into, and on a
-    ring CAPTURE the request cannot be actuated at all — a ring PCM is an
-    ioplug, so CamillaDSP builds no HCtl and finds no mixer element to steer.
-    A stray ``true`` on an active follower is therefore INERT, which is exactly
-    why this stays ``warn`` rather than ``fail``: it is an observability lie, not
-    a hazard, and the check's job is to catch a bond apply that did not land.
+    snapclient's sample-stuffing is the single rate-tracker for the synced chain.
+    A second one in the leader's pipe-writing CamillaDSP would fight it and
+    oscillate (the ``rate_adjust`` + ``AsyncSinc`` trap); a File sink has no output
+    clock to follow anyway.
 
-    A DUMB (passive, single-DAC) follower is the one bonded shape still OUT of
-    scope, and deliberately so: it plays the round-tripped stream through
-    outputd's ``dac_content`` lane, and its own CamillaDSP stays on the solo
-    fallback feed — whose sink is Ring B, so
-    :func:`jasper.camilla.config_contract.resolve_enable_rate_adjust` emits
-    ``false`` there too. Its local CamillaDSP never joins the bonded chain, so
-    there is no bond apply here to catch.
-
-    This reads the ACTIVE config, so it
-    catches every generator and a config generated BEFORE the bond formed
-    (stale → still rate_adjust on; the reconciler regenerates on bond
-    form, so a warn here means that apply failed — check its journal)."""
+    On an ACTIVE follower, whose CamillaDSP captures the grouping ring, a stray
+    ``true`` is inert: CamillaDSP finds no mixer element on an ioplug (ADR-0218).
+    Hence ``warn`` and not ``fail``: it means a bond apply did not land, as does a
+    config generated BEFORE the bond formed. A DUMB (passive) follower is out of
+    scope: its local CamillaDSP never joins the bonded chain."""
     from ...grouping.config import is_active_member
     from ...multiroom.grouping_env import is_active_speaker_box
 
     label = "grouping: rate_adjust"
     cfg = evidence.grouping_config()
-    # "In the bonded chain" for the instance this check reads (the ACTIVE
-    # statefile's config — camilla#1 on a passive leader and on an active
-    # follower, camilla#2 on an active leader): a LEADER of either kind bakes the
-    # program to the snapfifo, and an ACTIVE-speaker FOLLOWER captures the
-    # grouping ring and runs Layer A. A dumb follower is neither.
-    # `is_active_speaker_box` is total and
-    # fail-soft to False, so an unreadable topology narrows the scope rather than
-    # inventing a warn.
+    # The config this check reads is camilla#1's on a passive leader and on an
+    # active follower, camilla#2's on an active leader. `is_active_speaker_box`
+    # answers False for an unreadable topology, which narrows the scope rather
+    # than inventing a warn.
     in_bonded_chain = is_active_member(cfg) and (
         cfg.role == "leader" or is_active_speaker_box()
     )
@@ -452,10 +372,7 @@ def check_grouping_rate_adjust() -> CheckResult:
             reason=REASON_RATE_ADJUST_ON,
         )
     if rate_adjust is None:
-        # ``_devices_rate_adjust_from_text`` returns None for ABSENT *or*
-        # unparseable, and neither supports the claim "rate_adjust off" — the
-        # old ``ok`` here reported a fact the file does not carry. The invariant
-        # is unconfirmed, so say so.
+        # ABSENT *or* unparseable; neither supports the claim "rate_adjust off".
         return CheckResult(
             label, "warn",
             f"could not confirm enable_rate_adjust in {config_path} — the "
@@ -467,17 +384,13 @@ def check_grouping_rate_adjust() -> CheckResult:
 
 
 def _airplay_latency_fit_finding(cfg) -> tuple[str, str]:
-    """Does a bonded LEADER's hidden downstream delay (~150 ms pipeline +
-    the Snapcast ``buffer_ms``) fit inside the budget the AirPlay sender
-    negotiated? A miss lands leader output AFTER the AirPlay anchor →
-    bounded residual lip-sync lag (the "Stage D" gap).
+    """Does a bonded LEADER's hidden downstream delay (~150 ms pipeline + the
+    Snapcast ``buffer_ms``) fit inside the budget the AirPlay sender negotiated? A
+    miss lands leader output AFTER the AirPlay anchor: a bounded lip-sync lag.
 
-    OBSERVABILITY ONLY — folded into :func:`check_grouping_leader_pipe`'s
-    row rather than a row of its own; assumes the caller already confirmed
-    ``is_active_leader``. Absence from shairport's journal fail-softs to the
-    default ~2.0 s budget (comfortable). Pinned to the same pure
-    :func:`jasper.multiroom.airplay_latency.assess_fit` the /rooms.json surface
-    uses, so the doctor and the dashboard tell one story.
+    Observability only. Without a notified budget in shairport's journal it
+    assumes the default ~2.0 s. ``/rooms.json`` uses the same
+    :func:`jasper.multiroom.airplay_latency.assess_fit`.
     """
     from ...multiroom.airplay_latency import (
         SHAIRPORT_BACKEND_BUFFER_SEC,
@@ -492,10 +405,9 @@ def _airplay_latency_fit_finding(cfg) -> tuple[str, str]:
         f"shairport backend buffer {SHAIRPORT_BACKEND_BUFFER_SEC:.3f}s"
     )
     if fit.tight:
-        # No local control grows the budget (AP2 latency is sender-authored)
-        # and no page writes buffer_ms, so the only lever is to lower
-        # JASPER_GROUPING_BUFFER_MS in /var/lib/jasper/grouping.env if it was
-        # raised.
+        # The budget is sender-authored (AP2) and no /sound/pair/ control writes
+        # buffer_ms, so the one lever is JASPER_GROUPING_BUFFER_MS (default 400)
+        # in /var/lib/jasper/grouping.env.
         return (
             f"AirPlay budget too short for the bonded round-trip: {budget_desc} "
             f"=> shairport drops the offset => ~{fit.residual_lag_sec * 1000:.0f} ms "
@@ -510,15 +422,12 @@ def _airplay_latency_fit_finding(cfg) -> tuple[str, str]:
 
 @doctor_check(needs=("check_camilla_volume_limit",))
 def check_grouping_leader_pipe() -> CheckResult:
-    """A bonded LEADER's ACTIVE CamillaDSP config must write snapserver's
-    pipe (``devices.playback`` = File → SNAPFIFO) — else snapserver streams
-    an empty FIFO and every member (including the leader's own round-trip)
-    hears silence while every unit shows green. The silent-wrong-config
-    class this check exists for.
+    """A bonded LEADER's ACTIVE CamillaDSP config must write snapserver's pipe
+    (``devices.playback`` = File → SNAPFIFO), or every member, the leader
+    included, hears silence while every unit shows green.
 
-    Once the pipe is confirmed wired, also folds in the AirPlay-latency
-    budget fit (:func:`_airplay_latency_fit_finding`) — a silent pipe makes
-    that timing fact moot, so it only rides an ``ok`` verdict.
+    An ``ok`` row also carries the AirPlay-latency budget fit
+    (:func:`_airplay_latency_fit_finding`).
     """
     from ...grouping.config import is_active_leader
     from jasper.camilla.config_contract import playback_is_pipe
@@ -553,14 +462,11 @@ def check_grouping_leader_pipe() -> CheckResult:
 
 
 def _outputd_grouping_env_or_error() -> tuple[dict[str, str] | None, OSError | None]:
-    """``grouping-outputd.env``'s parsed mapping, read once per run — the
-    channel-pick and TTS-lane checks both consume it (ADR-0233 rule 4).
+    """``grouping-outputd.env``'s parsed mapping, read once per run.
 
-    Tri-state so a caller never needs a second ``exists()`` to tell missing
-    from present-but-empty: ``(None, None)`` — the file does not exist, the
-    ordinary state for a solo box, not a fault. ``(None, the OSError)`` — it
-    exists but could not be read. ``(mapping, None)`` — parsed, possibly
-    empty.
+    ``(None, None)``: no such file, the ordinary state of a solo box.
+    ``(None, the OSError)``: it exists but could not be read. ``(mapping, None)``:
+    parsed, possibly empty.
     """
     from jasper.platform.env_load import OUTPUTD_GROUPING_ENV_FILE  # lazy: tests patch env_load.OUTPUTD_GROUPING_ENV_FILE at call time
 
@@ -577,20 +483,17 @@ def _outputd_grouping_env_or_error() -> tuple[dict[str, str] | None, OSError | N
 
 
 def _resolved_jasper_voice_env() -> tuple[dict[str, str] | None, str]:
-    """Return the environment jasper-voice actually starts with, or None.
+    """The environment jasper-voice actually starts with, or None.
 
     ``systemctl show -p Environment`` reports a unit's inline ``Environment=``
-    directives ONLY — never the ``EnvironmentFile=`` layers where the
-    reconciler-owned grouping keys live (issue #2387). jasper-voice.service
-    layers ``grouping-voice.env`` LAST, so that file is overlaid here the same
-    way, read fresh rather than taken from this process's environment.
+    ONLY, never its ``EnvironmentFile=`` layers, where the reconciler-owned
+    grouping keys live (issue #2387). jasper-voice.service layers
+    ``grouping-voice.env`` LAST, so that file is overlaid here the same way.
 
-    None means no authority answered: the grouping file exists but cannot be
-    read, or systemctl was unreadable AND the file carried nothing. The
-    fail-soft reader ``env_load.parse_env_file`` is deliberately not used here — it
-    collapses an unreadable file into ``{}``, which is the same false green
-    as #2387 wearing a different hat, and a doctor that cannot read its
-    authority must say so.
+    None means no authority answered: the grouping file cannot be read, or
+    systemctl was unreadable AND the file carried nothing. The fail-soft
+    ``env_load.parse_env_file`` would collapse an unreadable file into ``{}``, a
+    false green.
     """
     from jasper.platform.env_load import VOICE_GROUPING_ENV_FILE, read_env_file_state
 
@@ -604,7 +507,6 @@ def _resolved_jasper_voice_env() -> tuple[dict[str, str] | None, str]:
     grouping = read_env_file_state(VOICE_GROUPING_ENV_FILE)
     if grouping.status == "unreadable":
         return None, f"{VOICE_GROUPING_ENV_FILE}: {grouping.error}"
-    # The unit layers this file LAST, so it wins over the inline directives.
     resolved = {**(unit_env or {}), **grouping.values}
     if unit_env is None and not resolved:
         return None, error
@@ -614,10 +516,8 @@ def _resolved_jasper_voice_env() -> tuple[dict[str, str] | None, str]:
 @doctor_check()
 def check_grouping_channel_pick() -> CheckResult:
     """An ACTIVE member's outputd round-trip lane must be wired with THIS
-    speaker's channel — the canonical home of the channel drop (outputd
-    ``ChannelPick``). A missing or drifted env is SILENT (the speaker plays the
-    full stereo program — the wrong channel), so this drift check is the
-    only way a wrong-channel member is visible."""
+    speaker's channel. A missing or drifted env is SILENT (the speaker plays the
+    full stereo program), so this row is the only place it shows."""
     from jasper.platform.env_load import (  # lazy: tests patch env_load.OUTPUTD_GROUPING_ENV_FILE at call time
         OUTPUTD_GROUPING_ENV_FILE,
     )
@@ -639,14 +539,12 @@ def check_grouping_channel_pick() -> CheckResult:
             reason=REASON_NOT_APPLICABLE,
         )
 
-    # The reconciler's OWN rule, asked with the reconciler's own inputs, so this
-    # check can never expect a lane the writer would not have armed.
+    # The reconciler's OWN rule on the reconciler's own inputs, so this check
+    # cannot expect a lane the writer would not have armed.
     active_box_state, flat_output_allowed = output_topology_state()
     if active_box_state is None:
-        # The reconciler took its own `active_speaker_topology_unknown` branch
-        # and never asked the lane rule at all, so reporting "the topology does
-        # not permit a flat graph" would name the wrong fault and offer no
-        # remedy for the real one.
+        # The reconciler took this branch too and never asked the lane rule, so
+        # "the topology does not permit a flat graph" would name the wrong fault.
         return CheckResult(
             label, "warn",
             "this box's saved output topology could not be read, so the "
@@ -678,9 +576,8 @@ def check_grouping_channel_pick() -> CheckResult:
     env = env or {}
 
     want_channel = cfg.channel or "stereo"
-    # The lane is armed by a BARE marker, so this asks the same predicate
-    # outputd's own accept-set backs rather than comparing a path: the ring file
-    # is derived at both ends from one constant and no env names it.
+    # The lane is armed by a BARE marker: the ring file is derived at both ends
+    # from one constant and no env names it.
     lane_armed = dac_content_lane_marker_armed(env)
     channel = env.get(OUTPUTD_DAC_CONTENT_CHANNEL_ENV, "")
     if decision.reason == LANE_REFUSED_ACTIVE_ENDPOINT:
@@ -698,8 +595,7 @@ def check_grouping_channel_pick() -> CheckResult:
             label, "ok",
             "active endpoint picks its channel off jts_ring_grouping",
         )
-    # The refusal below is the reconciler's own decision, not drift, so it
-    # prescribes no reconcile: it would change nothing.
+    # The reconciler's own decision, not drift, so the row prescribes no reconcile.
     if decision.reason == LANE_REFUSED_FLAT_OUTPUT_DENIED:
         return CheckResult(
             label, "warn",
@@ -723,12 +619,10 @@ def check_grouping_channel_pick() -> CheckResult:
 
 @doctor_check()
 def check_grouping_tts_lane() -> CheckResult:
-    """A bonded passive member's assistant TTS must route to its OWN outputd
-    (member-local, instant), not ride the synced stream (delayed by the sync
-    buffer + audible on every bonded speaker). Active endpoints are the
-    crossover safety exception.
-    The route matrix wires grouping-voice.env and grouping-outputd.env so the
-    voice socket, voice park flag, and outputd TTS server state agree."""
+    """A bonded passive member's assistant TTS must route to its OWN outputd, not
+    ride the synced stream (delayed by the sync buffer and audible on every
+    bonded speaker). Active endpoints are the crossover safety exception. The
+    voice socket, the voice park flag and outputd's TTS server state must agree."""
     # lazy: tests patch env_load.OUTPUTD_GROUPING_ENV_FILE / VOICE_GROUPING_ENV_FILE at call time
     from jasper.platform.env_load import OUTPUTD_GROUPING_ENV_FILE, VOICE_GROUPING_ENV_FILE
     from ...grouping.config import is_active_member
@@ -747,9 +641,8 @@ def check_grouping_tts_lane() -> CheckResult:
     label = "grouping: TTS lane"
     cfg = evidence.grouping_config()
     active = is_active_member(cfg)
-    # The reconciler's OWN two facts, from its own one read: the route is a
-    # function of both, and asking with only one would expect a socket the
-    # writer never armed.
+    # Both facts from the reconciler's own one read: with only one, this would
+    # expect a socket the writer never armed.
     active_box_state, flat_output_allowed = (
         output_topology_state() if active else (False, False)
     )
@@ -782,8 +675,7 @@ def check_grouping_tts_lane() -> CheckResult:
         )
 
     if not active:
-        # Solo must resolve to fan-in. With grouping-voice.env layered last,
-        # stale bonded overrides can target an unarmed socket or leave voice
+        # A stale bonded override can target an unarmed socket or leave voice
         # parked after unbond. A PRESENT-but-empty key is drift too: systemd
         # resolves it to an empty socket path, which breaks TTS playout.
         if (
@@ -886,15 +778,11 @@ def check_grouping_tts_lane() -> CheckResult:
 
 @doctor_check(probe=True)
 def check_grouping_pair_channels() -> CheckResult:
-    """Cross-MEMBER channel coherence — the one drift no member-local check
-    can see. A same-channel pair ({left,left} / {right,right}) is the
-    residue of an interrupted swap whose rollback also failed: audibly
-    wrong, yet each member's env matches its OWN config, so runtime health
-    and the channel-pick check both read green. The FOLLOWER owns this
-    probe (it already knows its leader's address; the leader would need
-    mDNS discovery) — one GET of the leader's /grouping, compared against
-    our own channel. Remediation is one tap: Swap on /sound/pair/
-    repairs a same-channel pair to left/right."""
+    """Cross-MEMBER channel coherence. A same-channel pair is the residue of an
+    interrupted swap whose rollback also failed: audibly wrong, yet each member's
+    env matches its OWN config, so every member-local check reads green. The
+    FOLLOWER probes, because it knows its leader's address. Swap on /sound/pair/ repairs a
+    same-channel pair to left/right."""
     from ...grouping.config import is_active_member
 
     label = "grouping: pair channels"
@@ -952,15 +840,12 @@ def check_grouping_pair_channels() -> CheckResult:
 
 @doctor_check()
 def check_grouping_household_credential() -> CheckResult:
-    """A BONDED member must hold the household credential — the device-to-device
-    secret that authenticates the cross-device ``/grouping/set`` fan-out.
+    """A BONDED member must hold the household credential that authenticates the
+    cross-device ``/grouping/set`` fan-out.
 
-    A bonded member with NO secret is the recovery shape after filesystem
-    loss or an incomplete adopt: its ``/grouping/set`` is
-    fail-safe-OPEN to any LAN caller until it re-pairs, and this is the only
-    place that loss is visible. A solo speaker needs no credential (absence =
-    not-yet-paired), so it reads ``ok``. Strictly secret-free — it reports only
-    whether the file is present, never reads or echoes the value."""
+    Without it (filesystem loss, an incomplete adopt) ``/grouping/set`` is
+    fail-safe-OPEN to any LAN caller until the member re-pairs. Secret-free: it
+    reports only whether the file is present, never the value."""
     from ...multiroom import household_credential
     from ...grouping.config import is_active_member
 
@@ -987,25 +872,13 @@ def check_grouping_household_credential() -> CheckResult:
 
 @doctor_check(probe=True)
 def check_crossover_unit_installed() -> CheckResult:
-    """An ACTIVE LEADER must have camilla#2's endpoint-crossover unit
-    installed and parseable.
+    """An ACTIVE LEADER must have ``jasper-camilla-crossover.service`` installed
+    and parseable.
 
-    camilla#2 (``jasper-camilla-crossover.service``, :1235) is the per-driver
-    crossover instance an active leader runs alongside the always-on camilla#1.
-    It is shipped INERT — not
-    enabled, not yet reconciler-gated — so this check only asserts the dormant
-    infrastructure is *present and valid* on the one box that will eventually
-    run it; it does NOT assert the unit is active (a later PR arms it).
-
-    Active leader = an active/roleful output topology (so this box runs a
-    per-driver crossover at all) AND a bonded leader (so it is the leader half
-    of the pair). Any other box — an ordinary speaker, a passive leader, an
-    active follower — skips cleanly with ``ok``: the unit file is installed
-    everywhere by install.sh, but it is only *meaningful* on an active leader,
-    and a normal box that never enables it needs no health signal here.
-
-    A missing or unparseable unit on an active leader is a real gap (the
-    reconciler PR would have nothing to arm), so it warns."""
+    That is camilla#2 (:1235), the per-driver crossover instance the grouping
+    reconciler arms beside the always-on camilla#1. install.sh ships the unit on
+    every box, but only an active leader runs it: any other box is ``skipped``.
+    Whether the unit is running is not judged here."""
     from ...grouping.config import is_active_leader
     from jasper.output.topology import OutputTopologyError
 
@@ -1017,10 +890,8 @@ def check_crossover_unit_installed() -> CheckResult:
             reason=REASON_NOT_APPLICABLE,
         )
 
-    # Active/roleful topology is the second half of "active leader": only a
-    # box that runs a per-driver crossover needs camilla#2. A passive leader
-    # (full-range, no roleful outputs) skips. Imported lazily and read through
-    # the shared output contract, same as check_active_speaker_runtime_graph.
+    # Only a box that runs a per-driver crossover needs camilla#2; a passive
+    # leader skips.
     from ...active_speaker.output_contract import (
         active_topology_requires_roleful_graph,
     )
@@ -1028,8 +899,7 @@ def check_crossover_unit_installed() -> CheckResult:
     try:
         topology = evidence.output_topology_strict()
     except OutputTopologyError:
-        # No usable topology means this is not a commissioned active speaker,
-        # so camilla#2 is not its concern. Skip rather than warn — the active
+        # No usable topology means no commissioned active speaker. The active
         # speaker runtime graph check owns topology-validity reporting.
         return CheckResult(
             label, "skipped", "no active-speaker topology",
@@ -1042,10 +912,8 @@ def check_crossover_unit_installed() -> CheckResult:
         )
 
     unit = "jasper-camilla-crossover.service"
-    # LoadState answers "is the unit installed" off the shared evidence cache
-    # (ADR-0233 rule 1) rather than a dedicated `systemctl cat`; `not-found` /
-    # `masked` are the only "nothing to arm" states — a broken-but-present
-    # unit file (`error` / `bad-setting`) still counts as installed.
+    # `not-found` / `masked` are the only "nothing to arm" states: a
+    # broken-but-present unit file (`error` / `bad-setting`) counts as installed.
     state = evidence.unit_state(unit)
     load_state = state.get("load_state") if state else None
     if load_state in (None, "not-found", "masked"):
@@ -1057,10 +925,8 @@ def check_crossover_unit_installed() -> CheckResult:
             reason=REASON_CROSSOVER_UNIT_MISSING,
         )
 
-    # `systemd-analyze verify` is the parse check. It is not always present
-    # (dev hosts); when it is, a non-zero exit means the unit is malformed.
-    # When it is absent we fall back to installed-only (above) — a parse
-    # probe we cannot run must never produce a false warning.
+    # systemd-analyze is absent on dev hosts; a parse probe that cannot run must
+    # not produce a false warning.
     if shutil.which("systemd-analyze") is None:
         return CheckResult(
             label, "skipped",

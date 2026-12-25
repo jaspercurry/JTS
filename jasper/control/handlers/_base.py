@@ -18,13 +18,9 @@ logger = logging.getLogger("jasper.control")
 
 
 class ControlHandlerMixin(BaseHTTPRequestHandler):
-    """Methods and factory-owned state consumed by concern route mixins.
-
-    ``server._ControlHandler`` supplies most of these methods, the subclass
-    ``server._make_handler`` builds binds these attributes, and ``PeeringRoutes``
-    implements ``_maybe_forward_pair_action_to_leader``. Keeping the contract
-    here lets mypy check the extracted route bodies without changing their
-    runtime dispatch shape.
+    """What the route mixins may use: methods from ``server._ControlHandler`` and
+    ``PeeringRoutes``, attributes bound by ``server._make_handler``. Declared here
+    so mypy can check the route bodies.
     """
 
     _audio_health_sampler: Any
@@ -45,11 +41,7 @@ class ControlHandlerMixin(BaseHTTPRequestHandler):
         voice_socket_path: str,
         audio_health_snapshot: Any = None,
     ) -> Any:
-        """The cross-daemon /state aggregate, as an awaitable.
-
-        A whole-callable seam: route-level tests replace it outright to test
-        caching/error handling without running the real aggregation.
-        """
+        """The /state aggregate, as an awaitable. Route-level tests replace it."""
         raise NotImplementedError
 
     def _maybe_forward_pair_action_to_leader(self) -> bool:
@@ -71,10 +63,8 @@ class ControlHandlerMixin(BaseHTTPRequestHandler):
         self._send_json({**extra, "ok": True, "status": "accepted"}, status=202)
 
     def _send_refused(self, *, error: str, code: str, **extra: Any) -> None:
-        """Answer 502 for work systemd would not take: what stood, then why.
-
-        The envelope keys are written last, so an `extra` field can never
-        turn a refusal into an ok.
+        """Answer 502 for work systemd would not take. The envelope keys are
+        written last, so an `extra` field can never turn a refusal into an ok.
         """
         self._send_json({**extra, "error": error, "code": code}, status=502)
 

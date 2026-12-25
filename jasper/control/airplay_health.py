@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Lightweight AirPlay health sampler for the ``/system`` dashboard, inside
-jasper-control.
+"""AirPlay health collector for the ``/system`` dashboard, inside jasper-control.
 
 The hot loop stays cheap (fan-in STATUS is a short-timeout local read; journal
 scans run less often), history is in memory only, and every failure is soft:
@@ -40,32 +39,22 @@ logger = logging.getLogger(__name__)
 
 SAMPLE_INTERVAL_SEC = 5.0
 JOURNAL_INTERVAL_SEC = 30.0
-# R21 (#4416): a journalctl fork per scan adds up on an idle box with no
-# AirPlay session in sight. Once no session has been active for
-# JOURNAL_IDLE_THRESHOLD_SEC, SHAIRPORT's scan widens to
-# JOURNAL_IDLE_INTERVAL_SEC; the connect-grace re-arm on the next
-# idle->active transition puts the 30 s cadence right back for the
-# session that follows. CAMILLA's scan is unaffected — CamillaDSP sits on
-# every source's audio path, not only AirPlay's, so it always runs at
-# JOURNAL_INTERVAL_SEC.
+# A journalctl fork per scan adds up on an idle box (#4416), so shairport's scan
+# widens after this long with no session. CamillaDSP's scan never widens: it
+# sits on every source's audio path.
 JOURNAL_IDLE_THRESHOLD_SEC = 5 * 60.0
 JOURNAL_IDLE_INTERVAL_SEC = 120.0
 BUCKET_SECONDS = 10.0
 HISTORY_SECONDS = 30 * 60.0
 EVENT_RING_SIZE = 20
 
-# Boot warmup: suppress transient audio-path event RECORDING for the
-# first DEFAULT_WARMUP_SEC after the sampler starts (~ jasper-control
-# start ~ boot). A reboot's AirPlay-resync settling would
-# otherwise show as incidents. Mirrors the cold_start gate in
-# system_supervisor (120 s) / shairport_supervisor (60 s).
-# Sustained/real problems still surface after the window (doctor +
-# persistent counters unaffected).
+# Suppresses audio-path event RECORDING after the sampler starts: a reboot's
+# AirPlay-resync settling would otherwise show as incidents. Persistent counters
+# are unaffected.
 DEFAULT_WARMUP_SEC = 120.0
-# Per-session grace armed when AirPlay transitions idle->active: the
-# PTP-anchor settle at session establish emits expected sync-correction
-# / out-of-sequence bursts. >= JOURNAL_INTERVAL_SEC so the next 30 s
-# journal scan after a connect is covered.
+# Per-session grace armed when AirPlay goes idle->active: the PTP-anchor settle at
+# session establish emits expected sync-correction / out-of-sequence bursts.
+# >= JOURNAL_INTERVAL_SEC so the next journal scan after a connect is covered.
 DEFAULT_CONNECT_GRACE_SEC = 45.0
 
 SUBPROCESS_TIMEOUT_SEC = 2.0
@@ -112,11 +101,8 @@ EVENT_BUCKET_FIELD = {
 
 
 def classify_journal_line(unit: str, line: str) -> dict[str, Any] | None:
-    """Classify one shairport-sync journal line into the compact dashboard
-    event shape (CamillaDSP's lines: ``camilla_health.classify_camilla_line``).
-
-    The patterns are intentionally literal and pinned to the messages.
-    Unknown log lines are ignored.
+    """Classify one shairport-sync journal line into the compact dashboard event
+    shape. Unknown lines are ignored.
     """
     if unit == SHAIRPORT_UNIT:
         if "Dropping out of date packet" in line:
@@ -176,19 +162,12 @@ def classify_journal_line(unit: str, line: str) -> dict[str, Any] | None:
                 "title": "AirPlay output error",
                 "detail": "shairport output transport error",
             }
-        # shairport could not fully apply the backend latency offset — the
-        # configured offset exceeds the sender's negotiated AP2 latency
-        # budget, so output plays late. The classifier has no bond context,
-        # so the detail states only the fact shairport reported; the expected
-        # trigger is a bonded LEADER whose Snapcast round-trip pushes the
-        # offset past a tight budget (the proactive, bond-aware diagnosis +
-        # remediation lives in jasper/multiroom/airplay_latency.py + the
-        # grouping doctor check). The fleet runs both shairport-sync 4.3.7
-        # and 5.2.3, and this warn()'s wording differs between them (4.3.7
-        # rtp.c:1822 vs. 5.2.3 rtp.c:1717) — verified against both trees at
-        # their pinned commits, so the match is trimmed to the substring
-        # both share rather than either version's full wording. warn()
-        # never consults debuglev, so it prints at any verbosity.
+        # The configured latency offset exceeds the sender's negotiated AP2
+        # latency budget, so output plays late. The expected trigger is a bonded
+        # LEADER whose Snapcast round-trip pushes the offset past a tight budget
+        # (jasper/multiroom/airplay_latency.py). The match is the substring that
+        # shairport-sync 4.3.7 (rtp.c:1822) and 5.2.3 (rtp.c:1717) share. warn()
+        # ignores debuglev, so it prints at any verbosity.
         if "too short to accommodate an" in line:
             return {
                 "type": "shairport_offset_too_short",
@@ -220,7 +199,7 @@ def _read_wireless_iface() -> str | None:
 
 def _read_snmp_line_fields(text: str, prefix: str) -> dict[str, str]:
     """/proc/net/snmp pairs a header line with a values line, both prefixed
-    e.g. "Udp:"/"Tcp:" — zip the two into a name->value dict."""
+    e.g. "Udp:"/"Tcp:"."""
     lines = text.splitlines()
     for i in range(len(lines) - 1):
         if lines[i].startswith(prefix) and lines[i + 1].startswith(prefix):
@@ -229,10 +208,9 @@ def _read_snmp_line_fields(text: str, prefix: str) -> dict[str, str]:
 
 
 def _read_link_counters() -> dict[str, Any]:
-    """Pure /proc + /sys reads for the AirPlay link block. No subprocess,
-    no privilege (ADR-0226). Every field is None when its source file is
-    missing or unparseable — never 0, which would read as "no traffic"
-    rather than "couldn't tell".
+    """/proc + /sys reads for the AirPlay link block (ADR-0226: no subprocess).
+    A field is None when its source file is missing or unparseable, never 0,
+    which would read as "no traffic".
     """
     iface = _read_wireless_iface()
     rx_bytes = (
@@ -252,10 +230,8 @@ def _read_link_counters() -> dict[str, Any]:
 
 
 class AirPlayHealthSampler:
-    """Collector for recent AirPlay health.
-
-    Composed into AudioHealthSampler's loop, which calls sample_once().
-    """
+    """Collector for recent AirPlay health; ``AudioHealthSampler``'s loop calls
+    :meth:`sample_once`."""
 
     def __init__(
         self,
@@ -288,15 +264,13 @@ class AirPlayHealthSampler:
         self._link_probe = link_probe or _read_link_counters
         self._maintenance_suppress_path = maintenance_suppress_path
         self._time = time_fn
-        # Warmup / connect-grace suppression (see DEFAULT_*_SEC above).
         self._warmup_sec = warmup_sec
         self._connect_grace_sec = connect_grace_sec
         self._started_at = time_fn()
         self._connect_grace_until: float | None = None
         self._playing: bool | None = None
         self._airplay_active = False
-        # Idle-widen clock for the journal scan (R21, #4416): starts at
-        # construction so a box that never sees a session widens too.
+        # Starts at construction so a box that never sees a session widens too.
         self._last_airplay_active_at = self._started_at
         self._warmup_active = warmup_sec > 0.0
         self._suppressed_reason: str | None = None
@@ -361,11 +335,6 @@ class AirPlayHealthSampler:
         self._sample_link(now)
         self._camilla.sample(now)
 
-        # R21 (#4416): no AirPlay session in sight for a while widens
-        # SHAIRPORT's scan cadence — the next idle->active transition
-        # re-arms the connect grace above, which covers the 30 s cadence
-        # resuming for it. CamillaDSP sits on every source's audio path, so
-        # its scan stays on the base cadence regardless of AirPlay activity.
         shairport_interval = (
             self._journal_idle_interval
             if now - self._last_airplay_active_at >= self._journal_idle_threshold
@@ -404,9 +373,7 @@ class AirPlayHealthSampler:
             self._suppressed_reason = reason
 
     def _sample_link(self, now: float) -> None:
-        """Wireless link rates. Pure reads, no subprocess (ADR-0226); fails
-        soft to an all-None block on any probe error.
-        """
+        """Wireless link rates; an all-None block on any probe error."""
         try:
             counters = self._link_probe()
         except Exception:  # noqa: BLE001
@@ -486,11 +453,8 @@ class AirPlayHealthSampler:
         now: float,
         classify: Callable[[str, str], dict[str, Any] | None],
     ) -> list[dict[str, Any]]:
-        """Read one unit's journal lines, record each event ``classify``
-        finds and return those events. The shairport scan and
-        :meth:`CamillaHealth.scan_journal` share it, each on its own cadence
-        and cursor (R21, #4416).
-        """
+        """Read one unit's journal lines, record each event ``classify`` finds
+        and return those events."""
         try:
             entries = self._journal_reader((unit,), since, now)
         except Exception:  # noqa: BLE001
@@ -580,10 +544,8 @@ class AirPlayHealthSampler:
         units: tuple[str, ...], since: float, now: float,
     ) -> list[tuple[str, str]]:
         """``(unit, message)`` for every scanned unit, in ONE journalctl fork.
-
-        ``-o json`` rather than ``-o cat`` because a merged scan has to know
-        which unit emitted each line; one fork per scan instead of one per unit
-        keeps this 30 s cadence off the Pi's process budget (ADR-0226).
+        ``-o json`` because a merged scan has to know which unit emitted each
+        line.
         """
         try:
             rows = run_journalctl_json(

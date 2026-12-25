@@ -2,12 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared runtime mechanics for jasper-control's background coroutines.
-
-Subsystem policy, event names, operator warnings, singleton ownership, and
-public start wrappers stay in each supervisor module.  This module owns only
-the identical execution mechanics those supervisors rely on, and the one
-thread and event loop that host every one of them.
+"""Shared runtime mechanics for jasper-control's background coroutines, and the
+one thread and event loop that host every one of them. Policy, event names and
+singleton ownership stay in each supervisor module.
 """
 from __future__ import annotations
 
@@ -38,7 +35,7 @@ async def run_supervisor_loop(
     sleep: Callable[[float], Awaitable[None]] | None = None,
     uniform: Callable[[float, float], float] | None = None,
 ) -> None:
-    """Run one supervisor's cold-start and isolated polling loop."""
+    """Wait out the cold start, then tick forever; a broken tick is logged."""
     sleep_fn = asyncio.sleep if sleep is None else sleep
     uniform_fn = random.uniform if uniform is None else uniform
     log_event(logger, start_event, fields=dict(start_fields))
@@ -61,7 +58,6 @@ async def run_supervisor_loop(
 def snapshot_or_disabled(
     snapshot_fn: Callable[[], dict[str, Any]] | None,
 ) -> dict[str, Any]:
-    """Return live supervisor state or the common not-running shape."""
     if snapshot_fn is None:
         return {"enabled": False}
     return snapshot_fn()
@@ -73,7 +69,7 @@ _host_loop: asyncio.AbstractEventLoop | None = None
 
 
 def _control_loop() -> asyncio.AbstractEventLoop:
-    """Return the one background loop, starting its thread on first use."""
+    """The one background loop, starting its thread on first use."""
     global _host_loop
     with _host_lock:
         if _host_loop is None:
@@ -93,8 +89,8 @@ def _host_thread(loop: asyncio.AbstractEventLoop) -> None:
     try:
         loop.run_forever()
     finally:
-        # Nothing stops this loop, so reaching here means every supervisor
-        # and the peering daemon were abandoned: say so once, attributably.
+        # Nothing stops this loop, so reaching here means every supervisor and
+        # the peering daemon were abandoned.
         log_event(
             logger,
             "control_loop.exit",
@@ -111,9 +107,8 @@ def spawn_on_control_loop(
     logger: logging.Logger,
     crash_event: str,
 ) -> Future[None]:
-    """Run one long-lived coroutine on jasper-control's single background
-    thread and event loop (ADR-0226: the Pi Zero 2 W has 415 MB, so the
-    supervisors and the peering daemon share one loop). A target that raises
+    """Run one long-lived coroutine on jasper-control's single background thread
+    and event loop (ADR-0226: the Pi Zero 2 W has 415 MB). A target that raises
     logs `crash_event` and takes down only itself."""
 
     async def _guarded() -> None:
@@ -132,7 +127,6 @@ def spawn_on_control_loop(
 
 
 def signal_on_control_loop(event: asyncio.Event) -> None:
-    """Set an asyncio.Event owned by the control loop from another thread
-    (asyncio.Event.set touches loop-owned waiters, so a caller off the loop
-    must hop through it)."""
+    """Set an asyncio.Event owned by the control loop from another thread:
+    asyncio.Event.set touches loop-owned waiters."""
     _control_loop().call_soon_threadsafe(event.set)

@@ -7,8 +7,7 @@ detector in ADR-0487).
 
 An AP2 wedge leaves the process, mDNS and MPRIS alive while new SETUPs hang,
 so ``Restart=always`` cannot see it. Restarts happen only after consecutive
-RTSP ``OPTIONS`` failures with no active session. A unit the household
-disabled is not a wedge: failing probes then idle the supervisor.
+RTSP ``OPTIONS`` failures with no active session.
 """
 from __future__ import annotations
 
@@ -34,9 +33,9 @@ from .supervisor_runtime import (
 logger = logging.getLogger(__name__)
 
 
-# Minimal RFC 2326 OPTIONS. shairport-sync's handle_options_2 replies
-# `RTSP/1.0 200 OK` pre-pair and independent of any in-flight
-# `principal_conn`, so the probe doesn't disturb an active session.
+# shairport-sync's handle_options_2 replies `RTSP/1.0 200 OK` pre-pair and
+# independent of any in-flight `principal_conn`, so the probe does not disturb an
+# active session.
 _OPTIONS_REQUEST = (
     b"OPTIONS * RTSP/1.0\r\n"
     b"CSeq: 0\r\n"
@@ -46,11 +45,7 @@ _OPTIONS_REQUEST = (
 
 
 class ShairportSupervisor:
-    """Probes shairport-sync's RTSP surface; restarts on confident wedge.
-
-    Override `probe`, `is_session_active`, or `restart_shairport` to
-    inject test doubles. The policy in `_tick` is the unit under test.
-    """
+    """Probes shairport-sync's RTSP surface; restarts on confident wedge."""
 
     DEFAULT_INTERVAL_SEC = 30.0
     DEFAULT_JITTER_SEC = 3.0
@@ -79,29 +74,21 @@ class ShairportSupervisor:
         self._threshold = failure_threshold
         self._rate_limit = rate_limit_sec
         self._cold_start = cold_start_sec
-        # Observable state — read by snapshot() for /state. Both
-        # *_at fields are wall-clock (time.time()) so the dashboard
-        # can render them as timestamps.
+        # Read by snapshot() for /state; both *_at fields are wall-clock.
         self.consecutive_failures: int = 0
         self.last_probe_at: float | None = None
         self.last_probe_ok: bool | None = None
         self.last_restart_at: float | None = None
         self.restart_count: int = 0
         self.suppressed_count: int = 0
-        # True while the probe is intentionally idle because this
-        # speaker is a bonded follower with shairport parked.
+        # Idle because this speaker is a bonded follower with shairport parked.
         self.parked_by_role: bool = False
-        # True while failing probes are attributed to a deliberate
-        # household disable (/sources/ AirPlay off) rather than a
-        # wedge. Edge-triggers the shairport.probe_idle log line.
+        # Failing probes attributed to a household disable; edge-triggers the
+        # shairport.probe_idle log line.
         self.unit_disabled: bool = False
-        # The broker's error/stderr from the most recent refused or
-        # failed restart attempt; cleared on the next successful one.
+        # From the most recent refused or failed restart; cleared on success.
         self.last_restart_error: str | None = None
-        # Monotonic clock for rate-limit math — separated from
-        # last_restart_at so display and arithmetic don't share
-        # a time base. time.monotonic() can't go backwards on NTP
-        # jumps; time.time() can.
+        # Monotonic for the rate-limit math: it cannot go backwards on NTP jumps.
         self._last_restart_monotonic: float | None = None
 
     # ---- main loop ----
@@ -124,11 +111,8 @@ class ShairportSupervisor:
 
     async def _tick(self) -> None:
         if self.shairport_parked_by_role():
-            # A bonded FOLLOWER deliberately parks shairport-sync (the
-            # dumb-follower profile — its sources are structurally
-            # unplayable while bonded). Probing it would WARN every tick
-            # against intended state; the grouping reconciler owns the
-            # unit, /sound/pair/ + the doctor own the user-facing story.
+            # A bonded follower parks shairport-sync on purpose, so a probe would
+            # WARN every tick against intended state.
             self.consecutive_failures = 0
             self.last_probe_ok = None
             self.parked_by_role = True
@@ -151,11 +135,10 @@ class ShairportSupervisor:
             self.consecutive_failures = 0
             self.unit_disabled = False
             return
-        # A failing probe only counts toward a wedge when the household
-        # wants the unit running. /sources/ turns AirPlay off with
-        # `systemctl disable --now`; counting those refused connections
-        # would end in a restart that revives a deliberately-disabled
-        # source. Checked only on failure so the healthy path stays subprocess-free.
+        # /sources/ turns AirPlay off by disabling the unit. Counting those
+        # refused connections would end in a restart that revives a
+        # deliberately-disabled source. Checked only on failure, so the healthy
+        # path stays subprocess-free.
         if await self.is_shairport_unit_disabled():
             if not self.unit_disabled:
                 log_event(
@@ -177,8 +160,7 @@ class ShairportSupervisor:
         )
         if self.consecutive_failures < self._threshold:
             return
-        # Gate. Unexpected exception → fail-safe to "active" so we
-        # never risk disrupting a real listener on an unknown state.
+        # Fail-safe to "active": never disrupt a real listener on an unknown state.
         try:
             active = await self.is_session_active()
         except Exception:  # noqa: BLE001
@@ -198,7 +180,6 @@ class ShairportSupervisor:
                 level=logging.WARNING,
             )
             return
-        # Rate-limit: at most one supervisor-driven restart per window.
         mono = self._now()
         if (
             self._last_restart_monotonic is not None
@@ -212,9 +193,8 @@ class ShairportSupervisor:
                 level=logging.WARNING,
             )
             return
-        # Stamp the attempt, not the outcome, so a persistent denial rate-
-        # limits instead of retrying every tick. restart_shairport() never
-        # raises (a per-tick crash net still lives in run_supervisor_loop).
+        # Stamp the attempt, not the outcome, so a persistent denial rate-limits
+        # instead of retrying every tick.
         self._last_restart_monotonic = mono
         if not await self.restart_shairport():
             return
@@ -254,36 +234,21 @@ class ShairportSupervisor:
                 await asyncio.wait_for(writer.wait_closed(), timeout=1.0)
             except (OSError, asyncio.TimeoutError):
                 pass
-        # Trailing space pins to a real 3-digit 200 (RFC 2326 §6.1
-        # mandates the SP after the status code) — keeps a future
-        # 2001/2002 status from spuriously matching.
+        # RFC 2326 §6.1 mandates the SP after the status code.
         return data.startswith(b"RTSP/1.0 200 ")
 
     async def is_session_active(self) -> bool:
         """True when MPRIS reports Playing.
 
-        Deliberately the uncorroborated predicate: this gate fails safe
-        toward "a listener is there", and a genuine sender that publishes no
-        track title must not be restarted out from under.
+        Deliberately the uncorroborated predicate: a genuine sender that
+        publishes no track title must not be restarted out from under.
 
-        A shairport whose MPRIS name is absent from the bus answers a
-        definite "not playing" — there is no session for a wedge restart to
-        interrupt. Only a transport failure is unknown, and that fails safe
-        to "active" while systemd still reports shairport-sync live or
-        unknown. A dead/inactive unit cannot be protecting a listener, so it
-        bypasses the gate and lets the restart path recover it.
-
-        An absent MPRIS bus name is not unknown: the probe classifies it as a
-        definite not-Playing, so a wedged shairport-sync with no bus name is
-        restarted without a systemd cross-check and without a
-        `shairport.gate_bypass` event (that event covers only the
-        unknown-probe path). The shipped build is `--with-mpris-interface`, so
-        a missing bus name means no session for mux either.
-
-        A *deliberately disabled* unit is diverted before this gate:
-        each failing tick checks `is_shairport_unit_disabled()` before
-        the counter can arm, so the unit_inactive bypass is reached
-        only after the tick confirms the unit is not deliberately off.
+        An absent MPRIS bus name is a definite "not playing": there is no session
+        to interrupt, and it logs no `shairport.gate_bypass`. Only a transport
+        failure is unknown. That fails safe to "active" while systemd reports
+        shairport-sync live or unknown; an inactive unit protects no listener, so
+        it bypasses the gate. The caller has already diverted a deliberately
+        disabled unit.
         """
         playing = await airplay_playbackstatus_observed()
         if playing is None:
@@ -300,12 +265,9 @@ class ShairportSupervisor:
         return playing
 
     def shairport_parked_by_role(self) -> bool:
-        """True when this speaker is an ACTIVE bonded follower — the
-        dumb-follower profile parks shairport-sync, so the wedge probe
-        must idle. The grouping reconciler's fingerprinted effective-role fact
-        keeps a refused follower that safely landed solo under supervision;
-        missing/stale status still parks fail-safe. Overridable in tests.
-        Fail-open to NOT-parked: a broken read must never
+        """True when this speaker is an ACTIVE bonded follower. Reads the
+        grouping reconciler's effective role, so a refused follower that landed
+        solo stays supervised. Fail-open to NOT-parked: a broken read must never
         silently disable the wedge supervisor on a solo speaker."""
         try:
             return effective_local_sources_park_reason(
@@ -321,14 +283,9 @@ class ShairportSupervisor:
         return None if result is None else (result.returncode, result.stdout.strip())
 
     async def is_shairport_unit_active(self) -> bool | None:
-        """Return systemd's shairport unit liveness.
-
-        ``False`` is load-bearing: a dead/failed shairport process must
-        bypass the MPRIS "unknown means active" fail-safe, because the
-        DBus probe returns unknown precisely when there is no live
-        process to disrupt. Unknown systemctl failures still fail safe
-        to None so the caller preserves the active-session guard.
-        """
+        """Systemd's shairport unit liveness; None when systemctl could not say.
+        ``False`` bypasses the MPRIS "unknown means active" fail-safe, because
+        the DBus probe also answers unknown when the process is dead."""
         result = await self._systemctl_query("is-active")
         if result is None:
             return None
@@ -342,19 +299,9 @@ class ShairportSupervisor:
         return None
 
     async def is_shairport_unit_disabled(self) -> bool:
-        """True when the unit is deliberately turned off — `systemctl
-        is-enabled` reports disabled or masked, the state the
-        /sources/ wizard's AirPlay-off toggle writes.
-
-        Deliberate-off is matched on explicit state strings, not on a
-        non-zero exit: the anticipated error paths
-        (systemctl missing, timeout, not-found, unparseable state)
-        resolve False so a broken enablement read degrades to today's
-        behavior — keep supervising — rather than silently turning
-        this supervisor off. An unexpected exception escapes to `run()`'s
-        tick_crash handler: loud, and the aborted tick restarts
-        nothing.
-        """
+        """True when `systemctl is-enabled` reports disabled or masked, the state
+        the /sources/ AirPlay-off toggle writes. Matched on explicit strings, not
+        on a non-zero exit, so a broken read keeps supervising."""
         result = await self._systemctl_query("is-enabled")
         if result is None:
             return False
@@ -362,14 +309,13 @@ class ShairportSupervisor:
         return state in {"disabled", "masked", "masked-runtime"}
 
     async def restart_shairport(self) -> bool:
-        """`restart`, not active-only `try-restart`: a fully dead desired-On
-        receiver must be started. A concurrent source Off/role park still
-        wins at the final systemd start boundary via the source-intent/
-        effective-role marker gate.
+        """`restart`, not `try-restart`: a dead desired-On receiver must be
+        started. A concurrent source Off or role park still wins, at the unit's
+        start gate.
 
-        Returns False, never raises, on a broker refusal or nonzero
-        systemctl result — the caller must not count that as a restart.
-        A wedge restart does not reset the failed state (ADR-0487 decision 1).
+        Returns False, never raises, on a broker refusal or nonzero systemctl
+        result. A wedge restart does not reset the failed state (ADR-0487
+        decision 1).
         """
         result = await asyncio.to_thread(
             restart_broker.manage_units,
@@ -395,7 +341,6 @@ class ShairportSupervisor:
     # ---- accessors ----
 
     def _now(self) -> float:
-        # Seam for rate-limit testing — overridden in tests.
         return time.monotonic()
 
     def snapshot(self) -> dict[str, Any]:
@@ -413,25 +358,20 @@ class ShairportSupervisor:
         }
 
 
-# Module-level supervisor instance, set by start_supervisor().
-# snapshot() reads it; the HTTP handler thread is read-only wrt the
-# instance and Python attribute reads are atomic at the snapshot dict's
-# resolution.
+# Set by start_supervisor(). HTTP handler threads only read it.
 _supervisor: ShairportSupervisor | None = None
 
 
 def snapshot() -> dict[str, Any]:
-    """Read-only state for /state. Returns `{"enabled": False}` until
-    the supervisor is running."""
+    """State for /state; `{"enabled": False}` until the supervisor runs."""
     return snapshot_or_disabled(
         None if _supervisor is None else _supervisor.snapshot,
     )
 
 
 def start_supervisor() -> None:
-    """Start the supervisor on jasper-control's shared background loop.
-    Idempotent under sequential calls — the sole caller is
-    `jasper-control`'s single-threaded `main()`."""
+    """Start the supervisor on jasper-control's shared background loop. Not
+    locked: only `main()` calls it."""
     global _supervisor
     if _supervisor is not None:
         return

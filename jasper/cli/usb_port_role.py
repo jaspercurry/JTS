@@ -4,8 +4,7 @@
 
 """Resolve or reconcile the USB data-port role (ADR-0235).
 
-Every `event=` line goes to stderr (ADR-0235 R4), which is what reaches the
-journal on every invocation; the shell callers read only the exit status.
+Every `event=` line goes to stderr (ADR-0235 R4); the shell callers read only the exit status.
 """
 
 from __future__ import annotations

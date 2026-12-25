@@ -155,14 +155,12 @@ def check_camilla_recover_park() -> CheckResult:
 
 @doctor_check(core=True)
 def check_outputd_failure_reconcile_park() -> CheckResult:
-    """outputd is running, and carries no park record from its stop helper.
+    """outputd is running, and carries no park record from its stop helper
+    (deploy/bin/jasper-outputd-failure-reconcile says why a stop can park it for good).
 
-    Why a stop can park outputd for good: see
-    deploy/bin/jasper-outputd-failure-reconcile. This check owns outputd's
-    runtime state (it is deliberately not in ``units.UNITS``), so one
-    failed outputd is one fail row — including a stuck ``activating``/
-    ``deactivating`` unit, which warns rather than fails: not yet silent, but
-    not settled either.
+    This check owns outputd's runtime state (it is deliberately not in ``units.UNITS``),
+    a stuck ``activating``/``deactivating`` unit included, which warns rather than fails:
+    not yet silent, but not settled either.
     """
     label = "outputd failure-reconcile"
     reader = outputd_failure_reconcile_state
@@ -232,7 +230,7 @@ def check_outputd_failure_reconcile_park() -> CheckResult:
     return CheckResult(label, "ok", detail)
 
 
-# Both markers name their controller: `xhci-hcd xhci-hcd.0: <message>`.
+# e.g. `xhci-hcd xhci-hcd.0: <message>`.
 _XHCI_LINE = re.compile(r"xhci-hcd ([^\s:]+): (.*)")
 
 # `HC died` does NOT deregister the root hubs: they stay registered and `lsusb`
@@ -244,11 +242,8 @@ _HCD_LIVE_MARKER = "new USB bus registered"
 
 
 def usb_host_controller_states(kernel_log: str) -> dict[str, bool]:
-    """Map xHCI controller name -> alive, over one boot's kernel log.
-
-    Last marker wins: `new USB bus registered` (boot, or a driver re-bind)
-    means live; `HC died` means dead. A controller with neither marker in the
-    log is absent from the result rather than guessed at."""
+    """xHCI controller name -> alive, over one boot's kernel log. The last marker wins,
+    and a controller with no marker is absent from the result."""
     states: dict[str, bool] = {}
     for line in kernel_log.splitlines():
         match = _XHCI_LINE.search(line)
@@ -302,16 +297,14 @@ def check_usb_host_controllers() -> CheckResult:
     )
 
 
-#: The platform driver the recovery watcher writes. A controller BOUND here is
-#: what makes the watcher applicable; the bare directory exists wherever the
-#: module loaded.
+#: The platform driver the recovery watcher writes. A controller BOUND here is what makes
+#: the watcher applicable; the bare directory exists wherever the module loaded.
 XHCI_PLATFORM_DRIVER_DIR = Path("/sys/bus/platform/drivers/xhci-hcd")
 
 
 def bound_xhci_platform_controllers(
     driver_dir: Path = XHCI_PLATFORM_DRIVER_DIR,
 ) -> list[str]:
-    """Names of the xHCI controllers bound to the platform driver."""
     try:
         return sorted(
             entry.name for entry in driver_dir.glob("xhci-hcd.*")
@@ -322,11 +315,9 @@ def bound_xhci_platform_controllers(
 
 @doctor_check()
 def check_usb_hcd_recovery_watcher() -> CheckResult:
-    """The re-bind watcher is running on a box that has a controller to save.
-
-    Its unit is Restart=always behind a start limit, so a watcher that cannot
-    stay up stops trying and sits inactive — the row above would then go on
-    reporting a dead controller nothing is acting on (#5443)."""
+    """The re-bind watcher is running on a box that has a controller to save. Its unit is
+    Restart=always behind a start limit, so one that cannot stay up stops trying and sits
+    inactive (#5443)."""
     label = "usb host controller recovery"
     controllers = bound_xhci_platform_controllers()
     if not controllers:
@@ -401,13 +392,11 @@ def check_bootloop_guard() -> CheckResult:
     )
 
 
-# Wall-clock skew tolerance before a future-dated last-reboot timestamp
-# is worth a warning. The Pi has no hardware RTC — fake-hwclock restores
-# an old time at boot and NTP corrects it within ~a minute — so small
-# negative ages are routine and harmless. Beyond this, the supervisor's
-# 24h rate-limit window reads as un-elapsed and a genuinely-needed
-# reboot is suppressed until the clock catches up (bounded by the skew,
-# but invisible without this line).
+# Wall-clock skew tolerance before a future-dated last-reboot timestamp is worth a
+# warning. The Pi has no hardware RTC: fake-hwclock restores an old time at boot and NTP
+# corrects it within ~a minute, so small negative ages are routine. Beyond this, the
+# supervisor's 24h rate-limit window reads as un-elapsed and a genuinely-needed reboot is
+# suppressed until the clock catches up.
 _REBOOT_STATE_FUTURE_SKEW_SEC = 300.0
 
 
@@ -415,17 +404,13 @@ _REBOOT_STATE_FUTURE_SKEW_SEC = 300.0
 def check_supervisor_reboot_state(
     path: Path = DEFAULT_REBOOT_STATE_PATH, *, now: float | None = None,
 ) -> CheckResult:
-    """The supervisor's reboot rate-limit file. The supervisor reads it
-    fail-open (missing or corrupt: rate-limit unarmed); this row names which
-    of those states the file is in, and a future-dated file, which suppresses
-    a needed reboot until the clock catches up."""
+    """The supervisor's reboot rate-limit file. The supervisor reads it fail-open (missing
+    or corrupt: rate-limit unarmed); this row names which of those states it is in."""
     name = "supervisor reboot state"
     now = time.time() if now is None else now
     try:
         raw = path.read_text(encoding="utf-8")
     except FileNotFoundError:
-        # Normal on a fresh install, or any Pi the supervisor has never had
-        # to reboot.
         return CheckResult(
             name, "ok", "no supervisor reboot recorded",
             reason=REASON_REBOOT_STATE_ABSENT,

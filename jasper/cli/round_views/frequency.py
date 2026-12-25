@@ -31,11 +31,9 @@ from ._common import (
 )
 
 def _frequency_default_out(source: Path) -> Path:
-    """:func:`_cmd_frequency`'s own default: it takes sources the round
-    resolver does not (a JSON document, a bundle that banked no round), so it
-    reads the live shape directly — under the same rule as
-    :func:`default_out`: beside the round a bundle was banked into, and never
-    inside a daemon-owned session bundle.
+    """This verb takes sources the round resolver does not (a JSON document, a bundle that banked
+    no round), so it reads the live shape directly, under the same rule as :func:`default_out`:
+    beside the round a bundle was banked into, and never inside a daemon-owned session bundle.
     """
     name = ARTIFACT_BY_VIEW["frequency"].artifact
     if not source.is_dir():
@@ -74,10 +72,8 @@ def _frequency_source(path: Path):
 
 def _cmd_frequency(args: argparse.Namespace) -> int:
     sources = [Path(source) for source in (args.source_a, args.source_b) if source]
-    # A banked round reads the view its bank filed (#5928 TB5).
     read = [(_banked_view(source) if source.is_dir() else None) or source for source in sources]
-    # Resolving a source IS this verb's load stage, "that document holds no
-    # curves" included: the fix is to name a different source.
+    # Resolving a source IS this verb's load stage, "that document holds no curves" included.
     runs = [stage(EXIT_UNREADABLE, _ROUND_TOOL_ERRORS, _frequency_source, path) for path in read]
     payload, series = frequency_payload(*runs, ref_band_hz=args.ref_band_hz, normalize=args.normalize)
     schema = ARTIFACT_BY_VIEW[args.command].schema

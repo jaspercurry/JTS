@@ -14,11 +14,9 @@ from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import CheckResult
 
-# Warn threshold: a box can sit idle overnight, so under a day is not stale.
+# A box can sit idle overnight, so under a day is not stale.
 WAKE_RECENCY_STALE_SEC = 24 * 60 * 60  # seconds
 
-# Machine-stable codes naming which branch of a wake check produced a result
-# (AGENTS.md: tests pin status + reason, never detail prose).
 REASON_MODELS_DIR_MISSING = "models_dir_missing"
 REASON_REQUIRED_ASSET_MISSING = "required_asset_missing"
 REASON_REQUIRED_ASSET_HASH_MISMATCH = "required_asset_hash_mismatch"
@@ -140,16 +138,13 @@ def check_openwakeword_model(cfg: Config) -> CheckResult:
         )
 
 def _voice_state() -> "dict | None":
-    """/state.voice, or None if jasper-control is unreachable/absent."""
     payload = evidence.control_state().payload
     voice = payload.get("voice") if isinstance(payload, dict) else None
     return voice if isinstance(voice, dict) else None
 
 def _voice_wake_legs_runtime() -> "set[str] | None":
-    """Wake-leg tokens jasper-voice actually opened, from jasper-control's
-    /state.voice.wake_legs. None when jasper-control is unreachable or the
-    field is absent (voice down) — callers treat None as "can't tell", not
-    "no legs"."""
+    """Wake-leg tokens jasper-voice actually opened, from /state.voice.wake_legs. None
+    means "can't tell", not "no legs"."""
     voice = _voice_state()
     if voice is None:
         return None
@@ -159,25 +154,18 @@ def _voice_wake_legs_runtime() -> "set[str] | None":
     return {str(t) for t in legs}
 
 def _push_to_talk_only_speaker() -> bool:
-    """This box has no microphone of its own but a push-to-talk accessory —
-    the one shape where jasper-voice arms ZERO wake legs deliberately.
+    """This box has no microphone of its own but a push-to-talk accessory: the one shape
+    where jasper-voice arms ZERO wake legs deliberately.
 
-    Reads the same two published facts ``configured_wake_legs``
-    (jasper/voice/wake_detect.py) reads — the AEC reconciler's
-    ``JASPER_LOCAL_MIC_PRESENT`` tri-state and the accessory owner's
-    published source file — but fresh on every call rather than from the
-    daemon's process-start ``Config`` snapshot, which is why this still
-    works when jasper-voice is down.
-
-    Only an explicit "no local mic" counts. ``unknown`` (a custom
-    ``JASPER_MIC_DEVICE`` the reconciler declines to resolve) and an absent
-    key mean the daemon still plans its wake leg, so an empty armed set
-    there is a real fault and must still warn.
+    Reads the two published facts ``configured_wake_legs`` (jasper/voice/wake_detect.py)
+    reads, fresh, so it works when jasper-voice is down. Only an explicit "no local mic"
+    counts: ``unknown`` (a custom ``JASPER_MIC_DEVICE`` the reconciler declines to
+    resolve) and an absent key mean the daemon still plans its wake leg, so an empty armed
+    set there is a real fault.
     """
     if local_mic_present_from_env() is not False:
         return False
-    # The accessory half comes from its owner's published file, read fresh —
-    # never os.environ, per jasper.voice.mic_presence. mic_presence() never raises.
+    # From its owner's published file, never os.environ: see jasper.voice.mic_presence.
     return evidence.mic_presence().accessory_present
 
 def _push_to_talk_only_skip(name: str) -> CheckResult:
@@ -192,8 +180,7 @@ def _push_to_talk_only_skip(name: str) -> CheckResult:
 def _assess_wake_leg(
     armed_runtime: "set[str] | None", *, push_to_talk_only: bool = False,
 ) -> CheckResult:
-    """Whether jasper-voice armed its one wake leg, "on". Pure — the armed
-    set is passed in; None means the daemon is unreachable."""
+    """Whether jasper-voice armed its one wake leg, "on"."""
     if push_to_talk_only:
         return _push_to_talk_only_skip("Wake leg")
     if armed_runtime is None:
@@ -215,9 +202,8 @@ def _assess_wake_leg(
 
 @doctor_check()
 def check_wake_leg_armed() -> CheckResult:
-    """Reports whether jasper-voice armed its wake leg; check_aec_bridge_running
-    reports the bridge that feeds it. Skips on a push-to-talk-only speaker,
-    which arms no leg by design."""
+    """jasper-voice armed its wake leg; check_aec_bridge_running reports the bridge that
+    feeds it."""
     push_to_talk_only = _push_to_talk_only_speaker()
     return _assess_wake_leg(
         None if push_to_talk_only else _voice_wake_legs_runtime(),
@@ -226,7 +212,7 @@ def check_wake_leg_armed() -> CheckResult:
 
 @doctor_check()
 def check_wake_recency() -> CheckResult:
-    """Warns after WAKE_RECENCY_STALE_SEC of silence; unreachable voice is not a false stale."""
+    """Warns after WAKE_RECENCY_STALE_SEC of silence."""
     if _push_to_talk_only_speaker():
         return _push_to_talk_only_skip("Wake recency")
     voice = _voice_state()

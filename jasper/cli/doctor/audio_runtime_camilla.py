@@ -4,7 +4,7 @@
 
 """jasper-doctor checks for the loaded CamillaDSP graph and the runtime plan.
 
-One-way audio-runtime import chain ``audio_runtime_camilla`` -> ``_fanin`` ->
+First link of the one-way import chain ``audio_runtime_camilla`` -> ``_fanin`` ->
 ``_outputd`` -> ``_ring``: this module may not import from any of the three.
 `CheckResult.reason` vocabulary and the skipped-vs-ok rule: ADR-0233 rule 3.
 """
@@ -78,19 +78,12 @@ REASON_CAMILLA_TOPOLOGY_STAMP_VERSION_SKEW = "camilla_topology_stamp_version_ske
 
 @doctor_check(core=True)
 def check_camilla_service() -> CheckResult:
-    """The jasper-camilla systemd unit must never stay stopped.
+    """jasper-camilla must never stay stopped, a CLEAN stop included, which
+    `check_service_runtime_state` does not flag (#2163).
 
-    Owns the CLEAN-stop state its peers miss (#2163): `check_service_runtime_state`
-    flags only `failed`, and `check_camilla_websocket` reports it as an
-    unreachable 127.0.0.1:1234. "Enabled but not active" is unambiguous here:
-    unlike jasper-outputd (missing-DAC `ExecCondition`) or jasper-voice
-    (`voice-input-absent` marker), CamillaDSP's own `ExecCondition` gate skips
-    the start only on a topology mismatch, which is a silent speaker and not a
-    legitimate rest state — `check_camilla_topology_gate` names that case.
-
-    Returns:
-      - ok when enabled and active.
-      - fail when the unit is missing, disabled, or enabled and not active.
+    "Enabled but not active" is unambiguous here: the unit's `ExecCondition` gate
+    skips the start only on a topology mismatch, which is a silent speaker and not a
+    legitimate rest state. `check_camilla_topology_gate` names that case.
     """
     label = "jasper-camilla service"
     service_failure = service_state_failure(
@@ -154,13 +147,9 @@ async def check_camilla_websocket(cfg: Config) -> CheckResult:
 def _camilla_configs_writable_result(
     path: Path, *, expected_group: str = "jasper"
 ) -> CheckResult:
-    """CheckResult for the CamillaDSP config dir's group-write posture.
-
-    ``jasper-web`` runs non-root and writes active-speaker and
-    room-correction configs into this dir atomically (temp file in-dir +
-    rename), which needs directory group-write. install.sh's intended posture
-    is ``root:jasper 2775``; anything narrower fails the write with
-    ``PermissionError`` at the wizard instead of here."""
+    """The CamillaDSP config dir's group-write posture, meant to be ``root:jasper
+    2775``. ``jasper-web`` runs non-root and writes configs there atomically (temp
+    file in-dir + rename), which needs directory group-write."""
 
     label = "CamillaDSP config dir writable"
     try:
@@ -194,7 +183,6 @@ def _camilla_configs_writable_result(
 
 @doctor_check()
 def check_camilla_configs_writable() -> CheckResult:
-    """Guard the CamillaDSP config dir's group-write posture for jasper-web."""
 
     return _camilla_configs_writable_result(CAMILLA_CONFIGS_DIR)
 
@@ -202,7 +190,7 @@ def check_camilla_configs_writable() -> CheckResult:
 def evidence_statefile() -> Path:
     """The statefile behind :meth:`Evidence.camilla_config_path`, from the same
     single read (same memo key)."""
-    # Lazy: at module scope this drags `correction` into every `--core` run.
+    # At module scope this drags `correction` into every `--core` run.
     from .correction import active_camilla_config_path
 
     statefile, _config_path = evidence.get(
@@ -213,11 +201,8 @@ def evidence_statefile() -> Path:
 
 def loaded_device_fields(config_path: Path | str | None) -> dict[str, Any]:
     """Every ``devices.*`` field the audio-runtime checks compare, keyed
-    ``<block>_<field>``, from ONE read of ``config_path`` per doctor run.
-
-    The loaded graph's fields must all come from the SAME revision of the file:
-    reading them one at a time re-opened it per field and could answer from two
-    revisions.
+    ``<block>_<field>``, from ONE read of ``config_path`` per doctor run, so all of
+    them are of the SAME revision of the file.
     """
     if not config_path:
         return {}
@@ -236,13 +221,8 @@ def loaded_device_fields(config_path: Path | str | None) -> dict[str, Any]:
 def _expected_playback_format(
     playback_type: str | None, playback_device: str | None
 ) -> tuple[str, str]:
-    """``(expected_format, constant_name)`` for a loaded config's playback lane.
-
-    Three lanes, three owners of the width — see
-    :func:`check_camilla_playback_format`. The first two predicates are DISJOINT
-    in every reachable config (a ``File`` sink carries no ``device`` key), so
-    their order is not load-bearing.
-    """
+    """``(expected_format, constant_name)`` for a loaded config's playback lane; see
+    :func:`check_camilla_playback_format`."""
     from jasper.fanin.coupling import (
         DEFAULT_PLAYBACK_FORMAT,
         RING_ACTIVE_PLAYBACK_DEVICE,
@@ -252,8 +232,8 @@ def _expected_playback_format(
 
     if playback_type == "File":
         return DEFAULT_PIPE_SINK_FORMAT, "DEFAULT_PIPE_SINK_FORMAT"
-    # MEMBERSHIP over every ring device, not one `==`: the resolved ring WIRE
-    # format is one axis per box, shared by all three ring ends.
+    # Every ring device: the ring WIRE format is one axis per box, shared by all
+    # three ring ends.
     if playback_device in (RING_PLAYBACK_DEVICE, RING_ACTIVE_PLAYBACK_DEVICE):
         return resolve_ring_wire().sample_format, "resolve_ring_wire"
     return DEFAULT_PLAYBACK_FORMAT, "DEFAULT_PLAYBACK_FORMAT"
@@ -261,27 +241,18 @@ def _expected_playback_format(
 
 @doctor_check()
 def check_camilla_playback_format() -> CheckResult:
-    """The loaded CamillaDSP config's declared playback format must match its
-    LANE's expected format.
+    """The loaded CamillaDSP config's declared playback format must match its LANE's
+    expected format:
 
-    LANE-AWARE, and there are THREE lanes (:func:`_expected_playback_format`):
-
-    - a ``File`` sink (the bonded-leader pipe, or the active-speaker parked
-      graph's ``/dev/null``) expects ``DEFAULT_PIPE_SINK_FORMAT``, pinned narrow
-      by the snapserver wire contract;
-    - a ring playback device expects the wire ``resolve_ring_wire`` resolves —
-      an armed ring is ``type: Alsa``, so the File split alone does not cover
-      it, and the ring LAYOUT accepts both S16LE and S32LE, so nothing but this
-      catches a ring config that drifted to the other one;
+    - a ``File`` sink (the bonded-leader pipe, or the parked graph's ``/dev/null``)
+      expects ``DEFAULT_PIPE_SINK_FORMAT``, pinned narrow by the snapserver wire
+      contract;
+    - a ring playback device expects the wire ``resolve_ring_wire`` resolves; the
+      ring LAYOUT accepts both S16LE and S32LE, so a drift does not fail at open;
     - every other sink expects ``DEFAULT_PLAYBACK_FORMAT``.
 
-    Keyed on the LOADED CONFIG's own ``device``/``type``, never on the persisted
-    coupling, so a box mid-arm reads as whatever the config in front of it says.
-
-    THIS CHECK FORMS NO VERDICT ON A CONFIG IT CANNOT READ: an
-    unreadable/absent statefile, an unresolvable ``config_path``, or a missing
-    ``devices.playback.format`` all return ``skipped``. The unreadable half is owned
-    by :func:`check_camilla_volume_limit`.
+    A config that cannot be read, or that declares no format, is ``skipped``;
+    :func:`check_camilla_volume_limit` owns the unreadable case.
     """
     label = "camilla playback format"
     config_path = evidence.camilla_config_path()
@@ -332,10 +303,9 @@ def check_camilla_playback_format() -> CheckResult:
 async def check_camilla_live_volume_limit() -> CheckResult:
     """The graph CamillaDSP is RUNNING carries the non-positive fader cap.
 
-    Non-negotiable #1's live half. ``check_camilla_volume_limit`` reads the
-    persisted file; this one reads ``GetConfig`` back, which is the only
-    surface that sees a graph installed by ``set_active_config_raw`` (no parse
-    on upload).
+    Non-negotiable #1's live half: ``check_camilla_volume_limit`` reads the persisted
+    file, this one reads ``GetConfig`` back, so it also sees a graph installed by
+    ``set_active_config_raw``.
     """
     label = "CamillaDSP live volume_limit"
     controller: CamillaController | None = None
@@ -369,11 +339,10 @@ async def check_camilla_live_volume_limit() -> CheckResult:
 
 @doctor_check(core=True)
 def check_camilla_volume_limit() -> CheckResult:
-    """Verify the active Camilla config has JTS's non-positive fader cap."""
+    """The active Camilla config has JTS's non-positive fader cap."""
     config_path = evidence.camilla_config_path()
     if config_path is None:
-        # `warn`: the reader returns the same None for an unreadable statefile
-        # and for a readable one without a `config_path:` line.
+        # An unreadable statefile, or a readable one without a `config_path:` line.
         return CheckResult(
             "CamillaDSP volume_limit", "warn",
             f"could not read config_path from {evidence_statefile()}",
@@ -412,15 +381,14 @@ def check_camilla_volume_limit() -> CheckResult:
 
 @doctor_check(needs=("check_camilla_volume_limit",))
 def check_camilla_ring_chunk_fits() -> CheckResult:
-    """Verify a ring-crossing Camilla config asks for a chunk the ring can hold.
+    """A ring-crossing Camilla config asks for a chunk the ring can hold.
 
-    CamillaDSP sets ``avail_min`` to its chunksize and ALSA refuses an
-    ``avail_min`` above the device's buffer, so a ring config with a chunk over
-    the ring's capacity does not degrade: CamillaDSP exits at open, systemd
-    restart-loops it, and the speaker emits nothing. A non-ring playback
-    device governs ``resolve_camilla_latency_for_devices``, so a graph with
-    Ring A capture and a DAC playback takes the default chunk, above Ring A's
-    capacity.
+    CamillaDSP sets ``avail_min`` to its chunksize and ALSA refuses an ``avail_min``
+    above the device's buffer, so an oversized chunk does not degrade: CamillaDSP
+    exits at open, systemd restart-loops it, and the speaker emits nothing. A
+    non-ring playback device governs ``resolve_camilla_latency_for_devices``, so a
+    graph with Ring A capture and a DAC playback takes the default chunk, above Ring
+    A's capacity.
     """
     label = "camilla ring chunk"
     if evidence.camilla_config_text() is None:
@@ -441,9 +409,9 @@ def check_camilla_ring_chunk_fits() -> CheckResult:
             reason=REASON_RING_CHUNK_NOT_APPLICABLE,
         )
     # CamillaDSP's own ceiling on the pair: target_level <= chunksize *
-    # (queuelimit + 4), measured against CamillaDSP 4.1.3 and exact across
-    # chunk 128/256/512 and queuelimit 1/2/4. Checked separately because a
-    # config can carry a chunk that fits the ring and STILL be refused here.
+    # (queuelimit + 4), measured against CamillaDSP 4.1.3 and exact across chunk
+    # 128/256/512 and queuelimit 1/2/4. A chunk that fits the ring can STILL be
+    # refused here.
     queuelimit = devices.get("queuelimit")
     target_level = devices.get("target_level")
     if queuelimit is not None and target_level is not None:
@@ -458,9 +426,7 @@ def check_camilla_ring_chunk_fits() -> CheckResult:
                 reason=REASON_RING_TARGET_LEVEL_ABOVE_CEILING,
             )
 
-    # Ring A and Ring B/the active ring are sized independently (#4124 widened
-    # Ring A only), so a shared chunksize is judged against EACH named end's
-    # own capacity, not one number for the whole config.
+    # Ring A and Ring B/the active ring are sized independently (#4124).
     capacities = {name: ring_capacity_frames(name) for name in ring_ends}
     for name in ring_ends:
         if int(chunksize) > capacities[name]:
@@ -472,11 +438,9 @@ def check_camilla_ring_chunk_fits() -> CheckResult:
                 "Regenerate the config: `sudo jasper-sound reconcile-current-dsp`.",
                 reason=REASON_RING_CHUNK_ABOVE_CAPACITY,
             )
-    # target_level is the playback-buffer fill CamillaDSP steers towards, so
-    # it is judged against the ring only when the ring IS the playback end. A
-    # target the ring cannot hold is a graph emitted before the ring geometry
-    # owned it (a DAC floor's 1536 against a 256-frame ring): it plays, with
-    # rate_adjust off, but is stale — regenerate it.
+    # target_level is the playback-buffer fill CamillaDSP steers towards, so it is
+    # judged against the ring only when the ring IS the playback end. A target the
+    # ring cannot hold still plays (rate_adjust is off), but the graph is stale.
     playback_device = devices.get("playback_device")
     if (
         playback_device in RING_PCM_DEVICES
@@ -499,11 +463,8 @@ def check_camilla_ring_chunk_fits() -> CheckResult:
 
 @doctor_check()
 def check_audio_runtime_plan() -> CheckResult:
-    """Explainable SSOT check for audio latency/coupling knobs.
-
-    The plan's transport contradictions are left out:
-    ``check_content_transport_coherence`` reports them.
-    """
+    """The audio runtime plan resolves. ``check_content_transport_coherence`` reports
+    its transport contradictions."""
 
     from jasper.route.plan import (
         ROUTE_POLICY_TRANSPORT_INCOHERENT,
@@ -511,8 +472,8 @@ def check_audio_runtime_plan() -> CheckResult:
     )
 
     plan = evidence.get("audio_runtime_plan", build_audio_runtime_plan_from_system)
-    # Policy vs observation: see AudioRuntimePlan.camilla_emitted. Reported, not
-    # judged — the `camilla ring chunk` check owns the over-capacity failure.
+    # Reported, not judged: the `camilla ring chunk` check owns the over-capacity
+    # failure.
     emitted = plan.camilla_emitted
     summary = (
         f"profile={plan.profile_id}, route={plan.route_mode}, "
@@ -557,16 +518,14 @@ def check_camilla_topology_gate() -> CheckResult:
     """CamillaDSP is not held down by a statefile/topology mismatch.
 
     ``deploy/bin/jasper-camilla-topology-gate`` is jasper-camilla's
-    ``ExecCondition=``: it skips the start when the graph the statefile names
-    was proved against a different speaker topology than the one the last
-    convergence was working on, so the previous speakers' crossover and
-    protection cannot reach these drivers (#4416 R8, ADR-0283). Severity is
-    ``fail``: the speaker emits NOTHING and only a convergence that succeeds
-    clears it. The record's own ``action=``/``re_arm=`` text is surfaced
-    verbatim rather than restated here.
+    ``ExecCondition=``: it skips the start when the graph the statefile names was
+    proved against a different speaker topology than the one the last convergence was
+    working on, so the previous speakers' crossover and protection cannot reach these
+    drivers (ADR-0283). ``fail``: the speaker emits NOTHING until a convergence
+    succeeds.
 
-    No refusal is not automatically ``ok``, because the gate ALLOWS on unknown:
-    see :func:`_topology_gate_allowed_result`.
+    No refusal is not automatically ``ok``; see
+    :func:`_topology_gate_allowed_result`.
     """
     label = "camilla statefile topology"
 
@@ -623,16 +582,11 @@ def check_camilla_topology_gate() -> CheckResult:
 
 
 def _topology_gate_allowed_result(label: str) -> CheckResult:
-    """No refusal this boot — but say whether the gate could have refused.
+    """No refusal this boot, and whether the gate could have refused at all.
 
-    The gate allows on UNKNOWN, so "no refusal" alone cannot tell a working
-    speaker from a blind gate. Both ways it can be blind are read off the
-    stamps, not off the /run record, which only a refusal writes: no proof stamp
-    to compare with, and two stamps minted by different fingerprint projections,
-    whose digests say nothing about each other — the gate's shell script logs
-    that case on its allowed journal line with reason=stamp_version_mismatch
-    (see `deploy/bin/jasper-camilla-topology-gate`). The next convergence that
-    writes a statefile clears either.
+    The gate allows on UNKNOWN. It is blind without a proof stamp, or when the two
+    stamps were minted by different fingerprint projections. The next convergence
+    that writes a statefile clears either.
     """
     from jasper.output.topology_store import (
         read_topology_fingerprint_stamp,

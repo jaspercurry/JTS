@@ -2,11 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Mux activity truth, the live signal-path classifier, and its cause-naming
-detectors for the audio-health composer (read every fast tick).
-
-The override sequence and its guard stay in the composer; only the detectors
-live here.
+"""The live signal-path classifier and its cause-naming detectors, read by the
+audio-health composer every fast tick. The composer owns their rank order.
 """
 from __future__ import annotations
 
@@ -40,8 +37,7 @@ class PathShape(NamedTuple):
     detail: str = ""
 
 
-# Two detectors, one household fact: no transport serves this box. One shape, so
-# a household is never told two things about a speaker that is silent either way.
+# Two detectors, one household fact: no transport serves this box.
 _PARKED = PathShape(
     "issue", True, "Sound cannot come out of the speaker",
     "The speaker's audio setup does not fit together, so nothing can play. "
@@ -50,11 +46,10 @@ _PARKED = PathShape(
 _DSP_STOPPED = "Sound processing has stopped"
 _SOURCE_LOST = "This source is not reaching the speaker"
 
-# The closed vocabulary of signal-path shapes: every `code` a signal path can
-# carry, with the household's words for it. The incident rows read their
-# sentences here too; doctor phrases its own operator remedy. ``silent`` is the
-# published verdict (ADR-0270 rule 3): True = the speaker emits nothing, None =
-# not judged. An empty ``detail`` names something only its producer knows.
+# Every `code` a signal path can carry, with the household's words for it.
+# ``silent`` is the published verdict (ADR-0270 rule 3): True = the speaker emits
+# nothing, None = not judged. An empty ``detail`` names something only its
+# producer knows.
 SIGNAL_PATH_CODES: dict[str, PathShape] = {
     "activity_unknown": PathShape(
         "unknown", None, "Playback activity unavailable",
@@ -146,11 +141,8 @@ def path_signal(code: str, detail: str = "") -> dict[str, Any]:
     }
 
 
-# One household sentence per ADR-0178 park class, in the register this card
-# owns (#2472); the classifier's own `detail` is operator copy and is never
-# spliced in here. The class token is imported rather than retyped so a rename
-# cannot silently orphan a row. A class with no row here contributes no
-# sentence; a park set with no rows at all degrades whole to `_PARKED`'s.
+# One household sentence per ADR-0178 park class; the classifier's own `detail`
+# is operator copy and is never spliced in here (#2472).
 _PARK_MESSAGES: dict[str, str] = {
     PARK_MONO_FULL_RANGE: (
         "This speaker is set up as a single mono output, and JTS now needs at "
@@ -162,10 +154,8 @@ _PARK_MESSAGES: dict[str, str] = {
     ),
 }
 
-# What a park's household sentence adds when the class carries a recorded
-# command rather than a tracked issue: where the household finds it. The
-# command itself stays in doctor and `/system/snapshot`'s `transport_park`
-# (#2472).
+# Added when the class carries a recorded command rather than a tracked issue.
+# The command itself stays in doctor and `/system/snapshot`'s `transport_park`.
 _PARK_REPAIRABLE = "Run diagnostics for the one step that repairs it."
 
 _LABEL_TO_SOURCE = {
@@ -189,7 +179,7 @@ def source_playing(
     mux_status: Mapping[str, Any] | None,
     source_id: str | None,
 ) -> bool | None:
-    """Project mux's canonical per-source activity without inventing fallback."""
+    """Mux's own answer for ``source_id``; None when it gave none."""
     if source_id is None or not isinstance(mux_status, Mapping):
         return None
     source = mapping(mapping(mux_status.get("sources")).get(source_id))
@@ -259,24 +249,15 @@ def classify_signal_path(
     output = mapping(fanin.get("output"))
     ring = mapping(output.get("ring"))
     if ring.get("stall_active") is True:
-        # ABOVE `output_deaf` for the same reason the fan-in watchdog is: a
-        # ring the reader has stopped draining is what leaves outputd with
-        # nothing to play, and the cause outranks its own symptom.
+        # Above `output_deaf`: an undrained ring is what leaves outputd with
+        # nothing to play, and the cause outranks its symptom.
         return path_signal("output_ring_stalled")
 
-    # outputd is writing periods, but what it writes is silence it did not
-    # intend: a deaf chain leaves both watchdogs progressing and every xrun
-    # count flat (#3458). The verdict is outputd's own — it owns the DAC
-    # geometry its threshold is derived from.
-    #
-    # BELOW the fan-in watchdog deliberately: a stalled fan-in starves
-    # CamillaDSP, which empties the ring, so outputd latches deaf at 2 s while
-    # FANIN_STALE_MS only trips at 5 — the cause outranks its own symptom, the
-    # same way `camilla_stopped` outranks this in `compose_audio_health`.
-    #
-    # Not during warmup: outputd primes and starts reading an empty ring before
-    # CamillaDSP is producing (the gate `stopped_dsp_signal` carries for the
-    # same reason).
+    # outputd writes periods of unintended silence while both watchdogs progress
+    # and every xrun count stays flat (#3458). Below the fan-in watchdog: a
+    # stalled fan-in empties the ring, and outputd latches deaf at 2 s while
+    # FANIN_STALE_MS trips only at 5 s. Not during warmup: outputd reads an empty
+    # ring before CamillaDSP produces.
     if not warmup and mapping(outputd_map.get("content")).get("deaf") is True:
         return path_signal("output_deaf")
 
@@ -302,9 +283,7 @@ def classify_signal_path(
             f"{source} is selected, but no sound is coming from it. Play it "
             "again, or try another source.",
         )
-    # Losing periods, from either end: the ring dropped a period the reader
-    # never took, or the active lane is xrunning. Both are rates, so neither
-    # latches once the box recovers.
+    # Both terms are rates, so neither latches once the box recovers.
     ring_drops = finite_number(ring.get("drops_per_sec"))
     input_xrun_rate = finite_number(active_input.get("xruns_per_sec"))
     if (
@@ -313,23 +292,19 @@ def classify_signal_path(
     ):
         return path_signal("path_pressured")
 
-    # Both TTS lanes can be armed at once — fan-in's socket has a non-optional
-    # default, and outputd's arms on a passive bonded member — so the enabled
-    # flag cannot pick between them. Report on whichever is deepest against its
-    # own budget; an idle lane can never mask a backed-up one.
+    # Both TTS lanes can be armed at once, so the enabled flag cannot pick
+    # between them: report the deepest against its own budget.
     if _tts_backlog_ratio(fanin.get("tts"), outputd_map.get("tts")) >= 1.0:
         return path_signal("tts_queue_full")
     return path_signal("clean")
 
 
 def parked_signal(route: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Return the parked signal-path state, or None when the transport is sane.
+    """The parked signal path, or None when the transport is coherent.
 
-    When the cause is a DAC that cannot host the saved layout at all, the
-    detail names the DAC and where the household fixes it — no reconcile or
-    restart clears that one. Otherwise it says only what the household can act
-    on: the contradiction itself is operator evidence and stays in doctor's
-    transport-coherence check, which fails on the same fact.
+    A DAC that cannot host the saved layout is named, because no reconcile or
+    restart clears it. Any other contradiction is operator evidence and stays
+    in doctor's ``content transport coherence`` row.
     """
     transport = mapping(route.get("transport"))
     errors = [
@@ -351,15 +326,9 @@ def parked_signal(route: Mapping[str, Any]) -> dict[str, Any] | None:
 
 
 def park_detail(parks: Any) -> str:
-    """The household sentence for one or more live transport parks.
-
-    Composed from :data:`_PARK_MESSAGES` plus the park record's OWN ``issue``
-    and ``remedy``. Falls back whole to the shared parked sentence when no park
-    in ``parks`` has a message, so an unknown class still says something.
-
-    Joins every park's sentence rather than picking one: a box can be in two
-    classes at once (a bonded mono speaker waits on both), and ADR-0178 keeps
-    them all for the same reason.
+    """One household sentence per live transport park, joined: a box can be in
+    two classes at once (ADR-0178). Falls back to the shared parked sentence
+    when no park has a message.
     """
     messages: list[str] = []
     for park in parks if isinstance(parks, (list, tuple)) else []:
@@ -379,14 +348,9 @@ def park_detail(parks: Any) -> str:
 def transport_park_signal(
     transport_park: Mapping[str, Any] | None,
 ) -> dict[str, Any] | None:
-    """Return the signal path for a LIVE transport park, or ``None``.
-
-    Only ``status="parked"`` reaches the household: that is the state where no
-    transport serves this box and it emits nothing.
-
-    Presentation only, like :func:`parked_signal`: the incident rows
-    :func:`~jasper.control.audio_state_issues.state_issues` writes from the
-    same snapshot keep one row per park class, named by its key.
+    """The signal path for a live transport park, or ``None``. Only
+    ``status="parked"`` reaches the household: no transport serves this box, so
+    it emits nothing.
     """
     state = mapping(transport_park)
     if state.get("status") != "parked":
@@ -405,14 +369,10 @@ def stopped_dsp_signal(
     free-run-drops, outputd zero-fills, and both `last_progress_age_ms`
     counters time the work loop's iteration, not audio actually moving.
 
-    Wider than a bare `failed` check on purpose (:func:`~jasper.platform.
-    service_units.unit_not_running`): a clean stop and a park (ADR-0487) both
-    count, because CamillaDSP has no `Condition*`/`ExecCondition` of its own
-    and runs `Restart=always`. A never-installed unit keeps its own code: no
-    restart can clear it.
-
-    Silent during warmup, so a deploy's coordinated restart does not flicker
-    the card.
+    A clean stop and a park (ADR-0487) count as well as a failure
+    (:func:`~jasper.platform.service_units.unit_not_running`). A never-installed
+    unit keeps its own code: no restart can clear it. Silent during warmup, so
+    a deploy's coordinated restart does not flicker the card.
     """
     if bool(airplay.get("warmup_active")):
         return None
@@ -428,33 +388,18 @@ def undeclared_hardware_signal(
     output_hardware: Any,
     output_topology_snapshot: Any,
 ) -> dict[str, Any] | None:
-    """Return the "ready hardware is waiting to be declared" signal, or None.
+    """The "ready hardware is waiting to be declared" signal, or None.
 
-    ``output_hardware`` is the reconciler-published
-    :class:`~jasper.output.classify.OutputHardwareState` (or ``None`` when
-    unreadable); ``output_topology_snapshot`` is a
-    :class:`~jasper.output.topology_store.OutputTopologySnapshot` (or ``None``
-    before the sampler's first read) — the bare topology is not enough, see
-    below.
+    Two conditions (#2812): the detected hardware is usable at all, and the
+    declared topology does not already match it. Without the second, an
+    ordinary outputd fault on a configured box would say "finish setup".
 
-    Two conjuncts (#2812 B1); neither is re-derived here, each calls its
-    owner.
-    :func:`~jasper.output.classify.detected_hardware_adoption_precondition`
-    (INNER) says the detected hardware is usable at all — known profile, no
-    blocking issue, at least one output — and says nothing about whether the
-    household already declared it.
-    :func:`~jasper.output.topology_observation.declared_hardware_mismatch` (OUTER) says
-    the DECLARED topology does not already match what is attached; skipping it
-    told an already-armed box hitting an ordinary outputd hiccup to "finish
-    setup" for a setup that already happened.
-
-    A never-declared box does NOT reach that second conjunct (#2812 B2).
-    ``load_output_topology``'s missing-file fallback (``new_topology_draft``)
-    auto-seeds ``hardware`` FROM the observed record whenever it has outputs —
-    which the inner conjunct just proved. ``declared_hardware_mismatch`` on
-    that ephemeral draft would always find a match, making the two conjuncts
-    mutually exclusive on a fresh box. ``snapshot.revision == "missing"`` is
-    read directly instead and satisfies the outer conjunct on its own.
+    A never-declared box is told by ``revision == "missing"``, not by the
+    second condition: ``load_output_topology``'s missing-file draft
+    (``new_topology_draft``) seeds ``hardware`` from the observed record, so
+    ``declared_hardware_mismatch`` would always find a match there. That is why
+    this takes the :class:`~jasper.output.topology_store.OutputTopologySnapshot`
+    and not the bare topology.
     """
     if output_hardware is None or output_topology_snapshot is None:
         return None

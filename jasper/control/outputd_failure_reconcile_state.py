@@ -5,14 +5,12 @@
 """Read-only snapshot of the outputd failure-reconcile park.
 
 ``deploy/bin/jasper-outputd-failure-reconcile`` (jasper-outputd.service's
-``ExecStopPost=``) writes the record read here when outputd exits 78, which
-systemd does not retry; that unit's ``ExecStartPost=`` removes it once outputd is READY
-again. Why exit 78 parks lives in the script — the actor that knows.
+``ExecStopPost=``) writes the record when outputd exits 78, which systemd does
+not retry; the unit's ``ExecStartPost=`` removes it once outputd is READY again.
+Why exit 78 parks lives in that script.
 
-The reader for jasper-doctor's ``check_outputd_failure_reconcile_park``. The
-systemd half is passed in, never re-read here: the caller holds a
-``systemctl show`` view already. Re-read on every call — the caller does
-not restart when outputd parks.
+Read by jasper-doctor's ``check_outputd_failure_reconcile_park``, which passes in
+the ``systemctl show`` view it already holds.
 """
 from __future__ import annotations
 
@@ -22,8 +20,6 @@ from typing import Any, Mapping
 from jasper.platform import park_record
 from jasper.platform.service_units import OUTPUTD_SERVICE, unit_failed, unit_unstable
 
-#: The unit whose ``ExecStopPost=`` writes the record and ``ExecStartPost=``
-#: removes it.
 UNIT = OUTPUTD_SERVICE
 
 #: Must equal ``PARK_RECORD``'s default in the script and the path the unit's
@@ -50,10 +46,9 @@ def snapshot(
     """Fail-soft read of the outputd park record. Never raises.
 
     ``unit_state`` is ``jasper-outputd.service``'s record from
-    :func:`jasper.platform.service_units.read_unit_states`, ``None`` where the caller has
-    no systemd view. ``parked`` is True iff the record exists — the helper
-    writes one only where it knows outputd is parked, so the record IS the park,
-    and the unit view serves only to spot a stale one. ``reason``:
+    :func:`jasper.platform.service_units.read_unit_states`, ``None`` without a
+    systemd view. ``parked`` is True iff the record exists: the unit view serves
+    only to spot a stale one. ``reason``:
 
     * ``parked`` — record present; ``parked_at``/``exit_status``/
       ``park_reason`` carry the writer's fields, None where a partial write
@@ -68,9 +63,8 @@ def snapshot(
       this module cannot read must not report a healthy speaker.
     * ``ok`` — no record, outputd running.
 
-    ``last_park`` carries the most recently retired park (R15, #4416), or
-    ``None`` when this box has not retired one — the ``.last`` convention
-    itself lives in :mod:`jasper.platform.park_record`.
+    ``last_park`` carries the most recently retired park, or ``None``; the
+    ``.last`` convention lives in :mod:`jasper.platform.park_record`.
     """
     target = path if path is not None else os.environ.get(
         "JASPER_OUTPUTD_RECONCILE_PARK_STATE", DEFAULT_RECORD_PATH

@@ -48,12 +48,9 @@ _probe_memo = threading.local()
 
 @contextlib.contextmanager
 def _batched_unit_probes(*units: str) -> Iterator[None]:
-    """Answer several is-active probes with ONE systemctl invocation.
-
-    /aec is polled every 3 s and asks about three units; one spawn answers all
-    of them. The per-unit probe functions below stay the patchable seams —
-    they consult this memo only when it holds their unit, and a unit the batch
-    could not resolve falls back to the per-unit spawn.
+    """Answer several is-active probes with ONE systemctl invocation: /aec is
+    polled every 3 s and asks about three units. A unit the batch could not
+    resolve falls back to its own spawn below.
     """
     states = systemd_probe.unit_states(units, timeout=_PROBE_TIMEOUT_SEC)
     _probe_memo.states = {
@@ -77,12 +74,10 @@ def _aec_bridge_active() -> bool:
 
 
 def unit_active(unit: str, *, activating_is_live: bool = True) -> bool:
-    """Whether a foreground maintenance unit is live or starting.
-
-    ``systemctl is-active`` reports a long-running ``Type=oneshot`` as
-    ``activating`` until its foreground command exits. Callers use this as
-    job-liveness truth, so treating only ``active`` as live would make a
-    real multi-minute install/update/measurement look interrupted.
+    """Whether a foreground maintenance unit is live or starting. ``systemctl
+    is-active`` reports a long ``Type=oneshot`` as ``activating`` until its
+    command exits, so ``active`` alone would make a running multi-minute job look
+    interrupted.
     """
     state = _memoized_unit_state(unit)
     if state is not None:
@@ -99,11 +94,9 @@ def _read_xvf_firmware_update_state() -> dict[str, Any]:
 
 
 def _commission_status() -> dict[str, Any]:
-    """The /aec `commission` object: live job truth + last-run verdict.
-
-    `state`/`detail` come from the commissioner's persisted outcome record
-    (empty strings before the first run), so a failed run's reason survives
-    for the wake page instead of dying in the journal."""
+    """The /aec `commission` object: live job truth + the last run's verdict.
+    `state`/`detail` come from the commissioner's persisted outcome record; empty
+    strings before the first run."""
     last = commission_record.read(commission_record.OUTCOME_PATH)
     outcome = last if last is not None else commission_record.CommissionOutcome()
     return outcome.to_public(running=unit_active(AEC_COMMISSION_SERVICE))
@@ -137,12 +130,9 @@ def _xvf_firmware_update_status() -> dict[str, Any]:
 
 
 def fresh_jasper_env() -> dict[str, str]:
-    """Fresh view of /etc/jasper/jasper.env.
-
-    jasper-control is long-lived while the AEC reconciler mutates this
-    file when mic mode changes, so `os.environ` can be stale. Status
-    surfaces should prefer the file and fall back to process env only for
-    keys absent from the file.
+    """Fresh view of /etc/jasper/jasper.env, over process env for absent keys:
+    the AEC reconciler rewrites the file while jasper-control runs, so
+    `os.environ` can be stale.
     """
     return env_load.parse_env_file(env_file_path())
 
@@ -172,12 +162,9 @@ def aec_full_status() -> dict:
 
 
 def _build_aec_full_status() -> dict:
-    """JSON shape returned by GET /aec — the single source of truth
-    for the /assistant/wake/ page's detection card: the observed mic, bridge
-    and chip-AEC state.
-
-    `legs.chip_aec.available` says whether the detected XVF has a validated
-    chip beam plan; the page shows its alignment controls only then."""
+    """The GET /aec body, which feeds the /assistant/wake/ detection card.
+    `legs.chip_aec.available` says whether the detected XVF has a validated chip
+    beam plan; the page shows its alignment controls only then."""
     bridge_active = _aec_bridge_active()
     env = fresh_jasper_env()
     runtime = runtime_env_from_mapping(env, process_env=os.environ)
@@ -212,12 +199,9 @@ def _fresh_bridge_usb_mic_source(
     bridge_active: bool,
     now_monotonic_sec: float | None = None,
 ) -> dict[str, Any] | None:
-    """Return only an authoritative, fresh bridge-applied source.
-
-    Persisted intent changes before the non-blocking bridge restart completes,
-    so status must never present the request as applied. The bridge stats file
-    is the runtime authority; missing, stale, malformed, or inactive state has
-    no applied answer.
+    """The bridge-applied source from fresh bridge stats, else no answer.
+    Persisted intent changes before the bridge restart completes, so the request
+    must never be presented as applied.
     """
 
     if not bridge_active:
@@ -248,11 +232,8 @@ def _usb_mic_effective_label(
     source: dict[str, Any],
     choices: list[dict[str, Any]],
 ) -> str:
-    """Name the physical source proved by fresh bridge stats.
-
-    ``selection`` is persisted intent and can stay on a beam the bridge falls
-    back from. The applied label must therefore come from the physical
-    ``leg``, never from selection alone.
+    """Name the physical source proved by fresh bridge stats: the ``leg``, never
+    ``selection`` alone, because the bridge can fall back from the selected beam.
     """
 
     leg = source["leg"]
@@ -275,7 +256,6 @@ def _usb_mic_source_selection(
     bridge_active: bool,
     now_monotonic_sec: float | None = None,
 ) -> dict[str, Any]:
-    """Build requested/available/applied computer-mic source status."""
 
     requested = read_usb_mic_leg()
     choices = usb_mic_leg_choices(env)

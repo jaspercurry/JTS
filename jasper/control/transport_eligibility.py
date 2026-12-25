@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The named parks of the one-audio-transport rule: the one answer to *which park*.
+"""The named parks of the one-audio-transport rule: which park a box is in.
 
 Ring eligibility is read from ``jasper.active_speaker.output_contract``, never
 re-derived here. Topology and env are re-read per call, never from
@@ -23,37 +23,26 @@ from jasper.output.topology_store import load_output_topology_strict
 if TYPE_CHECKING:
     from jasper.output.topology import OutputTopology
 
-#: Park class tokens. Structured, matched by tests and by the web surface;
-#: the human prose beside them is presentation. See ADR-0178 for what each
-#: shape is and why it is a class of its own.
+#: Park class tokens, matched by tests and by the web surface. See ADR-0178.
 PARK_MONO_FULL_RANGE = "mono_full_range"
 PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED = "roleful_active_endpoint_unconverged"
 
-#: The tracked rebuild issue each shape waits on, in the tree's ``#NNNN``
-#: spelling. ``roleful_active_endpoint_unconverged`` has none on purpose: it
-#: needs no rebuild, only the ladder below.
+#: The tracked rebuild issue. ``roleful_active_endpoint_unconverged`` has none:
+#: it needs no rebuild, only the remedy below.
 ISSUE_MONO_ON_RING = "#3117"
 
-#: The operator remedy for an unconverged ACTIVE endpoint.
-#:
-#: BOTH steps, because the first one alone does not clear this park.
-#: ``baseline-reemit --endpoint ring`` moves the GRAPH; the endpoint marker
-#: this park reads has exactly one writer, ``jasper-audio-hardware-reconcile``,
-#: which derives it from that graph. Recording only step 1 would send an
-#: operator to re-run the doctor and find the identical park still there —
-#: the dead-remedy defect this campaign is removing, one level in.
-#:
-#: The doctor's content transport coherence check reads
-#: :func:`active_endpoint_remedy` and adds its own third step to this ladder, so
-#: the two surfaces cannot drift.
+#: The operator remedy for an unconverged ACTIVE endpoint. Both steps:
+#: ``baseline-reemit --endpoint ring`` moves the graph, but the endpoint marker
+#: this park reads has one writer, ``jasper-audio-hardware-reconcile``, which
+#: derives it from that graph. The first step alone leaves the park standing.
+#: The doctor's content transport coherence check adds its own third step.
 ACTIVE_ENDPOINT_REMEDY = (
     "sudo /opt/jasper/.venv/bin/jasper-active-speaker baseline-reemit "
     "--endpoint ring && sudo systemctl start jasper-audio-hardware-reconcile"
 )
 
-#: Recorded text when the reconciler's last-observed output hardware names no
-#: registry DAC: neither remedy step has anything to drive, so naming the
-#: normal command would send the household to run one that cannot work (#2575).
+#: No registry DAC was observed, so neither remedy step has anything to drive
+#: (#2575).
 NO_RECOGNIZED_DAC_REMEDY = "no recognized DAC; the remedy cannot converge"
 
 #: The layout belongs to another DAC, so the lane stays disarmed (ADR-0508).
@@ -63,26 +52,19 @@ SAVED_DAC_NOT_ATTACHED_REMEDY = (
     "speaker setup at /sound/speaker/ and save a layout for the attached DAC"
 )
 
-#: Display name of the jasper-doctor check that catches the underlying cause
-#: for an I2S box: its dtoverlay line dropped from config.txt ahead of the
-#: reboot that would lose the DAC. Owned here, not in the check's own module,
-#: so every reader of a park record (doctor, /state, the web card) names the
-#: same check without the control layer importing the cli layer.
+#: Display name of the jasper-doctor check for an I2S box whose dtoverlay line
+#: is missing from config.txt. Owned here because the control layer must not
+#: import the cli layer.
 I2S_DAC_OVERLAY_CHECK_NAME = "I2S DAC overlay persists"
 
 
 def active_endpoint_remedy(topology: "OutputTopology") -> str:
     """The remedy for :data:`PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED`.
 
-    Reads the reconciler's last-observed output hardware ONCE, for whether the
-    DAC is *recognized* (``observed_profile_id`` — what the reconciler SAW),
-    never whether it is *driven* (``ready`` with a selected card): a recognized
-    DAC that is merely not ready yet keeps the normal remedy. Consuming that already-written
-    fact is not re-deriving ring eligibility — see the module docstring.
-
-    No record at all (state unavailable) is inconclusive and keeps the normal
-    remedy; only a record that POSITIVELY names no DAC, or not the saved one,
-    swaps the text.
+    Asks whether the DAC is *recognized* (``observed_profile_id``), never whether
+    it is *driven* (``ready`` with a selected card): a recognized DAC that is not
+    ready yet keeps the normal remedy. So does a missing record; only a record
+    that positively names no DAC, or not the saved one, swaps the text.
     """
     state = _load_output_hardware_state()
     if state is None:
@@ -104,7 +86,6 @@ def active_endpoint_remedy(topology: "OutputTopology") -> str:
 
 @dataclass(frozen=True)
 class TransportPark:
-    """One named park: the class token, its tracked issue, its remedy."""
 
     park_class: str
     issue: str | None
@@ -117,52 +98,35 @@ class TransportPark:
 
 @dataclass(frozen=True)
 class _Assessment:
-    """One pass over the topology + env: the parks, and the honest silence."""
+    """One pass over the topology and env. The last three fields are operator
+    signals: not a park, not a household claim."""
 
     parks: tuple[TransportPark, ...]
-    #: Configured, yet the eligibility SSOT resolved NO ring geometry of
-    #: either kind. When no class then names it, the box is neither servable
-    #: nor named, and saying "the ring can serve this box" would be false.
+    #: Configured, yet no ring geometry of either kind resolved.
     ring_unresolved: bool
-    #: The wide ring resolves a width for this box, nothing has armed the
-    #: endpoint that would carry it, and no park class covers the gap — the
-    #: coverage seam [ADR-0184](../../docs/adr/0184-a-resolvable-width-with-no-armed-endpoint-signals-rather-than-parks.md)
-    #: records. Operator-only: NOT a park, NOT a household claim.
+    #: The wide ring resolves a width, nothing has armed the endpoint that would
+    #: carry it, and no park class covers the gap (ADR-0184).
     unproven_endpoint: bool
-    #: Why the loaded graph is not at the endpoint its marker claims, or
-    #: ``None``. The second not-a-park signal, and the complement of BOTH the
-    #: ones above: same width, same marker, marker ARMED. See
-    #: :func:`_endpoint_graph_refusal`.
+    #: Why the loaded graph is not at the endpoint its ARMED marker claims, or
+    #: ``None``. See :func:`_endpoint_graph_refusal`.
     converge_refused: str | None
-    #: A width resolves, the endpoint marker IS armed, and the layout declares
-    #: no active-crossover mode — the fourth combination of the same three
-    #: facts, and the one ADR-0184 did not model.
-    #: [ADR-0189](../../docs/adr/0189-an-armed-endpoint-under-no-active-modes-discloses-on-non-composite-sinks.md)
-    #: gives it its meaning. Operator-only: NOT a park, NOT a household claim.
+    #: A width resolves, the marker IS armed, and the layout declares no
+    #: active-crossover mode (ADR-0189).
     endpoint_armed_without_active_modes: bool
 
 
 def _endpoint_graph_refusal() -> str | None:
     """Why the loaded graph is not at the endpoint its marker claims, or ``None``.
 
-    The shape the named classes and ADR-0184's seam all miss: a box the
-    ring CAN serve, whose endpoint marker IS armed, whose program was never
-    moved onto that endpoint. :mod:`jasper.control.fanin_converge` refuses such a box
-    on every unattended pass and — by its own contract — leaves it exactly as
-    it found it, but the refusal is a journald line and nothing else: no
-    statefile, no env key, no ``/state`` field. So the box reads ``parked:
-    false`` on every surface while its program goes nowhere.
+    The shape the named classes and ADR-0184's seam all miss: a box the ring can
+    serve, whose endpoint marker is armed, whose program was never moved onto
+    that endpoint. :mod:`jasper.control.fanin_converge` refuses such a box on
+    every unattended pass and leaves it as it found it. Not a park class: the
+    graph already loaded keeps running, so "this box emits nothing" would be
+    false.
 
-    NOT a park class, for the same reason ADR-0178 refuses one to the ADR-0184
-    seam and one more of its own: a refusal leaves whatever graph was already
-    loaded running, so "this box emits NOTHING" — the claim ``parked`` makes on
-    the household card — would be false here. This is an operator signal that
-    changes no status and adds no park.
-
-    Reads the graph rather than predicting the converge pass, and answers only
-    when it positively read one: an unreadable graph is unknown, not a refusal,
-    and the surfaces that own that shape (``active_speaker_parked``,
-    ``camilla_recover``) are already loud about it.
+    Answers only when it positively read a graph: an unreadable one is unknown,
+    not a refusal.
     """
     from ..route.ring_readiness import (  # lazy: import cost, ring_readiness stays out of jasper-doctor; test patch boundary (tests/test_transport_eligibility.py)
         graph_at_active_ring_endpoint,
@@ -201,11 +165,9 @@ def _assess(
 
     if topology is None:
         # STRICT, not the fail-soft loader: that one degrades a corrupt or
-        # unreadable topology to an empty draft, which classifies as
-        # not-configured and would report a box with a rotted topology file as
-        # a healthy speaker on all three surfaces. Raising here is what makes
-        # this module's documented "unavailable" posture reachable. Missing is
-        # still an empty draft — a fresh box must not park on never-configured.
+        # unreadable topology to an empty draft, which would report the box as
+        # healthy. A missing file is still an empty draft: a fresh box must not
+        # park.
         topology = load_output_topology_strict()
     if env is None:
         env = outputd_reconciled_env(require_readable=True)
@@ -220,10 +182,8 @@ def _assess(
     parks: list[TransportPark] = []
 
     if ring_unresolved:
-        # The eligibility SSOT resolved NO ring geometry of either kind for
-        # this saved layout. Name which shape it is; a shape with no name here
-        # leaves `ring_unresolved` standing and is disclosed as unclassified
-        # rather than reported servable.
+        # A shape with no name here is disclosed as unclassified rather than
+        # reported servable.
         if contract.classification == CONTRACT_NORMAL_MONO_FULL_RANGE:
             parks.append(
                 TransportPark(
@@ -240,11 +200,9 @@ def _assess(
 
     endpoint_armed = ring_active_endpoint_armed(env)
 
-    # ACTIVE-CROSSOVER boxes only, not every roleful one. `requires_roleful_graph`
-    # is also True for a passive stereo box that merely adds a subwoofer or a
-    # protected output, and those have no active-speaker baseline to re-emit —
-    # parking them would hand the household a remedy that cannot run. The
-    # narrower `active_modes` is the fact the remedy actually needs.
+    # ACTIVE-CROSSOVER boxes only. `requires_roleful_graph` is also True for a
+    # passive stereo box that merely adds a subwoofer or a protected output, and
+    # those have no active-speaker baseline to re-emit: the remedy could not run.
     if active_ring is not None and contract.active_modes and not endpoint_armed:
         parks.append(
             TransportPark(
@@ -259,35 +217,23 @@ def _assess(
             )
         )
 
-    # The coverage seam ADR-0184 records, and the ONLY new fact this module
-    # reports beyond the named classes. It is deliberately the complement of the
-    # class-(c) condition above — same width, same marker, `active_modes`
-    # inverted — so the two can never both describe one box and ADR-0178's
-    # double-report objection does not apply.
+    # The complement of the class above (`active_modes` inverted), so the two can
+    # never both describe one box.
     unproven_endpoint = bool(
         active_ring is not None and not contract.active_modes and not endpoint_armed
     )
 
-    # A third arm off the same three facts, reached by a combination neither
-    # of the two above claims: class (c) needs the marker NOT armed, ADR-0184's
-    # seam needs no active modes AND no marker, and this needs the marker armed
-    # ON an active-crossover box — so nothing else asks whether the program
-    # actually moved. Only then is the graph read at all, and a box with no
-    # active ring pays nothing for this.
-    #
+    # Only an armed marker on an active-crossover box reads the graph; any other
+    # box pays nothing for this.
     converge_refused = (
         _endpoint_graph_refusal()
         if active_ring is not None and contract.active_modes and endpoint_armed
         else None
     )
 
-    # The fourth combination of the same three facts, and the last one with no
-    # answer: width resolved, marker ARMED, no active modes (ADR-0189).
-    # The marker's writers arm it for an accepted active-speaker graph, so on a
-    # roleful box that declares no active mode the pair means one of two things
-    # — reconfiguration lag, since the hardware reconciler disarms on its NEXT
-    # pass rather than instantly, or a genuine mismatch. Neither deserves the
-    # greenest verdict.
+    # The marker's writer arms it for an accepted active-speaker graph, so on a
+    # box with no active mode it means reconfiguration lag (the hardware
+    # reconciler disarms on its next pass) or a genuine mismatch (ADR-0189).
     endpoint_armed_without_active_modes = bool(
         active_ring is not None
         and not contract.active_modes
@@ -307,7 +253,8 @@ def snapshot(
     topology: "OutputTopology | None" = None,
     env: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Fail-soft park verdict for jasper-doctor, ``/state`` and the web card.
+    """Fail-soft park verdict for jasper-doctor, ``/system/snapshot`` and the
+    audio card. Never raises.
 
     Shapes, discriminated by ``status``:
 
@@ -318,37 +265,17 @@ def snapshot(
         No ring serves this box: it emits NOTHING. Loud on every surface.
 
     ``{"status": "unclassified", "parked": False, "parks": []}``
-        Configured, no ring geometry of either kind, and none of the named
-        classes names it — a mid-commissioning layout with an unassigned lane,
-        say. NOT a park class and not a household incident; it is the refusal
-        to claim "the ring can serve this box" about a box the ring demonstrably
-        cannot serve, which is the false quiet ADR-0100 exists to prevent.
+        Configured, no ring geometry of either kind, and no class names it (a
+        layout with an unassigned lane, say). Not a park class and not a
+        household incident; it refuses to claim that the ring serves this box.
 
     ``{"status": "unavailable", "parked": False, "parks": [], "error": ...}``
-        Topology or env could not be read. Reported distinctly rather than as
-        a healthy box, the same posture the other park readers hold.
+        Topology or env could not be read, reported apart from a healthy box.
 
-    Three signals ride alongside ``status``, never inside it. All are OPERATOR
-    facts: none changes a status, adds a park, or reaches the household card,
-    and all are always present.
-
-    ``unproven_endpoint``
-        The ADR-0184 coverage seam — a box whose wide-ring width resolves with
-        no armed endpoint and no class to name it. ``False`` when it cannot be
-        assessed.
-
-    ``converge_refused``
-        Why the loaded graph is not at the endpoint its ARMED marker claims,
-        or ``None`` — see :func:`_endpoint_graph_refusal`. A box in this shape
-        is ring-eligible and reads ``parked: false`` everywhere while its
-        program goes nowhere, which is why it needs a name of its own.
-
-    ``endpoint_armed_without_active_modes``
-        A width resolves, the marker IS armed, the layout declares no active
-        mode — ADR-0189. ``False`` when it
-        cannot be assessed.
-
-    Never raises.
+    ``unproven_endpoint``, ``converge_refused`` and
+    ``endpoint_armed_without_active_modes`` (see :class:`_Assessment`) are always
+    present beside ``status``. They change no status and never reach the
+    household card; each is ``False``/``None`` when it cannot be assessed.
     """
     try:
         assessment = _assess(topology, env)

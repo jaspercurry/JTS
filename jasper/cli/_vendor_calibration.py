@@ -4,9 +4,8 @@
 
 """Fetch a measurement mic's calibration file from its vendor, by serial.
 
-The network half of ``jts-tune setup mic fetch``: Dayton Audio's lookup
-form and miniDSP's per-serial files. What a fetch returns is parsed and filed
-by :mod:`jasper.audio_measurement.calibration`.
+The network half of ``jts-tune setup mic fetch``. What a fetch returns is parsed and filed by
+:mod:`jasper.audio_measurement.calibration`.
 """
 from __future__ import annotations
 
@@ -68,12 +67,9 @@ _FETCH_ERRORS = (OSError, http.client.HTTPException, UnicodeError)
 
 
 def _on_vendor_host(base_url: str, link: str) -> bool:
-    """Whether ``link`` is https to ``base_url``'s own host and port.
-
-    urljoin lets an absolute href, and a server its redirect, replace the
-    scheme and host, so a vendor could otherwise send this lookup to a local
-    file, a LAN or loopback service, or over cleartext.
-    """
+    """Whether ``link`` is https to ``base_url``'s own host and port. urljoin lets an absolute
+    href, and a server its redirect, replace the scheme and host, so a vendor could otherwise
+    send this lookup to a local file, a LAN or loopback service, or over cleartext."""
     try:
         base, target = urllib.parse.urlsplit(base_url), urllib.parse.urlsplit(link)
         base_port, target_port = base.port or 443, target.port or 443
@@ -139,9 +135,8 @@ def _extract_links(base_url: str, text: str) -> list[str]:
             split = urllib.parse.urlsplit(href.lower())
         except ValueError:
             continue
-        # The calibration filename can live in the URL path (…/abc.txt) or, as
-        # Dayton's tool does, only in a query parameter
-        # (…/Download?CalibrationFileName=abc.txt&…), so both are checked.
+        # The filename can live in the URL path (…/abc.txt) or, as Dayton's tool does, only in
+        # a query parameter (…/Download?CalibrationFileName=abc.txt&…).
         candidates = [split.path]
         candidates.extend(value for _key, value in urllib.parse.parse_qsl(split.query))
         if any(c.endswith(_CALIBRATION_SUFFIXES) for c in candidates):
@@ -156,11 +151,8 @@ def fetch_dayton_calibration_text(
     opener: UrlOpen | None = None,
     timeout: float = 15.0,
 ) -> tuple[str, str]:
-    """Fetch a Dayton Audio mic calibration file.
-
-    Dayton's public tool is a regular form POST; a page response is scraped for
-    calibration-file links, and a direct text-file response works too.
-    """
+    """Dayton's public tool is a regular form POST. A page response is scraped for
+    calibration-file links, and a direct text-file response works too."""
     opener = opener or _default_urlopen
     url = "https://support.daytonaudio.com/MicrophoneCalibrationTool"
     data = urllib.parse.urlencode({
@@ -214,16 +206,15 @@ def _minidsp_candidate_urls(
     digits = re.sub(r"[^0-9]", "", serial)
     if not digits:
         return []
-    # UMIK ships 0-degree + 90-degree files. Default to 0-degree for two-channel
-    # room correction, with the other orientation as a fallback candidate.
+    # UMIK ships 0-degree + 90-degree files: 0-degree by default, the other as a fallback.
     if vendor_model == "umik-1":
         suffixes = (
             [f"{digits}_90deg.txt", f"{digits}.txt"]
             if orientation == "90deg"
             else [f"{digits}.txt", f"{digits}_90deg.txt"]
         )
-        # The legacy UMIK-1 direct path is /images/umik/<sn>.txt; keep
-        # model-specific folders as secondary probes for site drift.
+        # The direct path is /images/umik/<sn>.txt; the model-specific folders are secondary
+        # probes for site drift.
         dirs = [
             "https://www.minidsp.com/images/umik/",
             "https://www.minidsp.com/images/umik/Umik-1/",
@@ -231,12 +222,10 @@ def _minidsp_candidate_urls(
         ]
         return [base + suffix for base in dirs for suffix in suffixes]
 
-    # UMIK-2 serves calibration files through per-orientation PHP scripts, each
-    # of which accepts only its own suffix: umik.php ONLY "<serial>.txt"
-    # (0-degree), umik90.php ONLY "<serial>_90deg.txt" (90-degree). Crossing the
-    # pairing returns HTTP 200 with an error page rather than a 404, so the
-    # pairing avoids a wasted round-trip. The legacy /images/umik... family
-    # answers 404 for every UMIK-2 serial; one dir is kept below as drift
+    # UMIK-2 serves calibration files through per-orientation PHP scripts, each of which accepts
+    # only its own suffix: umik.php ONLY "<serial>.txt" (0-degree), umik90.php ONLY
+    # "<serial>_90deg.txt". Crossing the pairing returns HTTP 200 with an error page. The
+    # /images/umik... family answers 404 for every UMIK-2 serial; one dir is kept as drift
     # insurance.
     scripts = [
         ("https://www.minidsp.com/scripts/umik2cal/umik.php/", f"{digits}.txt"),
@@ -266,18 +255,14 @@ def fetch_minidsp_calibration_text(
     opener: UrlOpen | None = None,
     timeout: float = 15.0,
 ) -> tuple[str, str]:
-    """Fetch a miniDSP UMIK calibration file by serial.
-
-    The known static URL families are tried first, falling back to an actionable
-    error if none returns a parseable file.
-    """
+    """A miniDSP UMIK calibration file by serial, from the first known static URL that returns a
+    parseable file."""
     opener = opener or _default_urlopen
     errors: list[str] = []
     saw_not_found = False
     for url in _minidsp_candidate_urls(vendor_model, serial, orientation=orientation):
-        # miniDSP blanket-blocks urllib's default "Python-urllib/x.y" User-Agent
-        # site-wide (a 403, not the real 404), so every request needs an
-        # explicit non-default header.
+        # miniDSP blocks urllib's default "Python-urllib/x.y" User-Agent site-wide (a 403, not
+        # the real 404).
         req = urllib.request.Request(
             url, headers={"User-Agent": "JTS correction calibration lookup"},
         )
@@ -330,11 +315,9 @@ def fetch_vendor_calibration(
     spec = SUPPORTED_MODELS[model_key]
     provider = spec["provider"]
     vendor_model = spec["vendor_model"]
-    # serial_hash, never the raw serial — the serial identifies a user's
-    # hardware and is treated as private metadata everywhere else.
+    # serial_hash, never the raw serial: it identifies a user's hardware.
     log_serial_hash = serial_hash(serial)
-    # Re-use a previously-stored calibration for this serial so a repeat lookup
-    # never depends on the vendor being reachable.
+    # A repeat lookup must not depend on the vendor being reachable.
     cached = find_stored_calibration(
         provider=provider, model_key=model_key, serial=serial,
         orientation=orientation, root=root,
@@ -364,10 +347,8 @@ def fetch_vendor_calibration(
                 orientation=orientation,
                 opener=opener,
             )
-            # Stamp the orientation the vendor ACTUALLY served, not the
-            # pre-fetch hint: every miniDSP candidate URL ends in exactly one of
-            # "<serial>.txt" (0-degree) or "<serial>_90deg.txt" (90-degree), so
-            # the winning `source` URL is ground truth.
+            # The orientation the vendor ACTUALLY served, not the pre-fetch hint: every miniDSP
+            # candidate URL ends in "<serial>.txt" (0-degree) or "<serial>_90deg.txt".
             orientation = "90deg" if source.endswith("_90deg.txt") else "0deg"
         else:
             raise ValueError(f"no fetcher for provider: {provider}")
@@ -380,7 +361,6 @@ def fetch_vendor_calibration(
             serial=serial,
             orientation=orientation,
             # Vendor files are RESPONSE curves; the correction is the negation.
-            # The vendor owns this quirk, so the registry states it.
             sign_convention=str(
                 spec.get("sign_convention") or DEFAULT_SIGN_CONVENTION
             ),

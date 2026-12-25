@@ -48,25 +48,18 @@ RECONCILE_KICK_HELPER = "/usr/local/sbin/jasper-grouping-reconcile-kick"
 
 
 def _paired_follower_channel(leader_channel: str) -> str | None:
-    """A pair is always a 2-speaker left/right stereo pair."""
+    """A pair is two speakers, left and right."""
     return {"left": "right", "right": "left"}.get(leader_channel)
 
 
 class GroupingSupervisor:
-    """Polls bond runtime truth; kicks the reconciler on confident starvation.
-
-    Override `load_grouping`, `outputd_status`, `repair_bindings`, or
-    `kick_reconciler` to inject test doubles. The policy in `_tick` is
-    the unit under test.
-    """
+    """Polls bond runtime truth; kicks the reconciler on confident starvation."""
 
     DEFAULT_INTERVAL_SEC = 30.0
     DEFAULT_JITTER_SEC = 3.0
     DEFAULT_PROBE_TIMEOUT_SEC = 2.0
-    # 3 polls ≈ 90 s of sustained fallback before the kick — long
-    # enough to absorb a deploy's outputd restart or a reconcile
-    # mid-run, short enough that a dead dataplane self-heals inside
-    # two minutes.
+    # 3 polls ≈ 90 s: long enough to absorb a deploy's outputd restart or a
+    # reconcile mid-run, short enough that a dead dataplane heals in two minutes.
     DEFAULT_STARVED_THRESHOLD = 3
     DEFAULT_KICK_RATE_LIMIT_SEC = 600.0
     DEFAULT_COLD_START_SEC = 60.0
@@ -87,8 +80,7 @@ class GroupingSupervisor:
         self._threshold = starved_threshold
         self._rate_limit = kick_rate_limit_sec
         self._cold_start = cold_start_sec
-        # Observable state — read by snapshot() for /state. *_at fields
-        # are wall-clock (time.time()) for dashboard rendering.
+        # Read by snapshot() for /state; *_at fields are wall-clock.
         self.watching: bool = False          # bonded-active at last poll
         self.last_poll_at: float | None = None
         self.last_poll_starved: bool | None = None
@@ -105,16 +97,11 @@ class GroupingSupervisor:
         self.reassert_last_attempt_at: float | None = None
         self.reassert_last_ok: bool | None = None
         self.reassert_last_detail: str = ""
-        # Monotonic clock for rate-limit math — separate from the
-        # wall-clock display fields so NTP jumps can't reopen or
-        # extend the window.
+        # Monotonic, so an NTP jump cannot reopen or extend the window.
         self._last_kick_monotonic: float | None = None
-        # Journal-noise latches. A follower whose leader is unplugged
-        # for WEEKS is a legitimate long-lived state — the journal gets
-        # the full WARN buildup once per starvation streak and one
-        # rate-limited WARN per kick window, then one ERROR per kick;
-        # everything else drops to DEBUG. (/state carries the live
-        # counters regardless.) Both reset on a healthy poll.
+        # Journal-noise latches: a follower whose leader is unplugged for weeks is
+        # a legitimate state. WARN once per starvation streak and once per kick
+        # window, ERROR once per kick, DEBUG otherwise.
         self._streak_warned: bool = False
         self._rate_limit_warned_window: float | None = None
         self._reassert_failed_latched: bool = False
@@ -141,16 +128,11 @@ class GroupingSupervisor:
         cfg = self.load_grouping()
         self.last_poll_at = time.time()
         if not is_active_member(cfg):
-            # Solo, or bonded-but-invalid (the reconciler refuses to run
-            # a broken bond, so there is no dataplane to supervise — the
-            # doctor owns the configured-but-broken story). Reset so a
-            # later re-bond starts from a clean confidence window.
+            # Solo, or bonded-but-invalid: the reconciler refuses to run a broken
+            # bond, so there is no dataplane to supervise.
             self.watching = False
             self.last_poll_starved = None
             self.consecutive_starved = 0
-            # The noise latches end with the streak: unbonding closes it,
-            # so a later re-bond's first starvation logs its full WARN
-            # buildup again (the docstring's once-per-streak promise).
             self._streak_warned = False
             self._rate_limit_warned_window = None
             return
@@ -162,7 +144,7 @@ class GroupingSupervisor:
             await self._reassert_peer_tick(cfg)
 
     async def _binding_tick(self) -> None:
-        """Continuous read-repair of snapcast group→stream bindings."""
+        """Read-repair of snapcast group→stream bindings, on every poll."""
         try:
             report = await self.repair_bindings()
         except Exception:  # noqa: BLE001
@@ -180,9 +162,8 @@ class GroupingSupervisor:
         self.binding_failed_total += failed
         if fixed or failed:
             self.binding_last_repair_at = time.time()
-            # Runtime drift is rare and always operator-relevant —
-            # someone or something rebound a group out from under the
-            # bond since the last reconcile.
+            # Runtime drift is rare: something rebound a group since the last
+            # reconcile.
             log_event(
                 logger,
                 "grouping_supervisor.binding_repaired",
@@ -193,14 +174,12 @@ class GroupingSupervisor:
             )
 
     async def _reassert_peer_tick(self, cfg: GroupingConfig) -> None:
-        """Leader-only autonomous re-grouping for the persisted pair sibling.
+        """Leader-only re-grouping of the persisted pair sibling.
 
-        The /sound/pair/ wizard records a 2-speaker roster on the leader. Use that
-        roster, not broad discovery, so a foreign same-bond claimer cannot be
-        reconfigured by a repair loop. A matching follower is left untouched
-        (avoids a 30 s idempotent /grouping/set that would kick its reconciler);
-        a missing/drifted follower gets the same body the bond flow would
-        send, authenticated by X-JTS-Household when this leader has one.
+        Uses the roster the /sound/pair/ page recorded on the leader, not broad
+        discovery, so a repair loop cannot reconfigure a foreign same-bond
+        claimer. A matching follower is left untouched: an idempotent
+        /grouping/set every 30 s would kick its reconciler.
         """
         desired = self.peer_reassert_body(cfg)
         if desired is None:
@@ -259,12 +238,9 @@ class GroupingSupervisor:
                 exc_info=True,
             )
         dac: Mapping[str, Any] = (status.get("dac_content") if status else None) or {}
-        # A bonded member is healthy only when the lane is armed AND
-        # serving. "outputd unreachable" and "lane never armed" both
-        # count as starved on purpose: each is a state the reconciler
-        # kick converges (env write + outputd restart), and the
-        # threshold absorbs the transient shapes (deploy restart,
-        # reconcile mid-run).
+        # "outputd unreachable" and "lane never armed" count as starved on
+        # purpose: the reconciler kick converges both, and the threshold absorbs
+        # a deploy restart or a reconcile mid-run.
         starved = not (
             dac.get("enabled") is True and dac.get("serving_fifo") is True
         )
@@ -312,9 +288,7 @@ class GroupingSupervisor:
         self._last_kick_monotonic = mono
         self.last_kick_at = time.time()
         self.kick_count += 1
-        # Reset the confidence window so the reconciler gets a full
-        # threshold's worth of polls to take effect before we conclude
-        # the kick didn't help.
+        # Give the reconciler a full threshold's worth of polls to take effect.
         self.consecutive_starved = 0
         log_event(
             logger,
@@ -336,7 +310,6 @@ class GroupingSupervisor:
     # ---- overridable IO ----
 
     def load_grouping(self) -> GroupingConfig:
-        """Fresh read of the wizard-owned grouping.env (one file read)."""
         return load_config()
 
     def output_topology_state(self) -> tuple[bool | None, bool]:
@@ -348,18 +321,15 @@ class GroupingSupervisor:
         ))
 
     async def repair_bindings(self) -> dict[str, Any]:
-        """Run the binding pin once (no retries — we poll again in 30 s).
-
-        ensure_groups_on_stream is sync urllib against loopback; run it
-        off the event loop so a hung snapserver accept can't stall the
-        supervisor's loop beyond the RPC timeout.
-        """
+        """Run the binding pin once; the next poll is the retry.
+        ensure_groups_on_stream is sync urllib, so it runs off the event loop."""
         return await asyncio.to_thread(
             ensure_groups_on_stream, SNAP_STREAM_ID, attempts=1,
         )
 
     def peer_reassert_body(self, cfg: GroupingConfig) -> dict[str, Any] | None:
-        """Desired follower /grouping/set payload, or None outside v1 pairs."""
+        """Desired follower /grouping/set payload, or None when this speaker is
+        not the leader of a left/right pair."""
         if cfg.role != "leader" or not cfg.peer_addr or not cfg.bond_id:
             return None
         follower_channel = _paired_follower_channel(cfg.channel)
@@ -371,8 +341,7 @@ class GroupingSupervisor:
             "channel": follower_channel,
             "bond_id": cfg.bond_id,
             "leader_addr": peers.leader_handle(),
-            # Match the bond fan-out: followers must not retain a stale
-            # roster from a previous leadership role.
+            # A follower must not retain a roster from a previous leadership role.
             "peer_addr": "",
             "peer_name": "",
         }
@@ -380,7 +349,6 @@ class GroupingSupervisor:
     def peer_grouping_matches(
         self, current: dict[str, Any] | None, desired: dict[str, Any],
     ) -> bool:
-        """True when the peer is already in the intended follower role."""
         if not isinstance(current, dict):
             return False
         for key in (
@@ -392,12 +360,9 @@ class GroupingSupervisor:
         return True
 
     async def kick_reconciler(self) -> None:
-        """Launch the shared drain-then-fresh helper without blocking polls.
-
-        The helper resets prior failure parking, joins any in-flight ordered
-        transaction, and queues one fresh pass. It never restarts a oneshot
-        mid-transition.
-        """
+        """Launch the shared kick helper without blocking polls. It joins any
+        in-flight pass and queues one fresh pass; it never restarts a oneshot
+        mid-transition."""
         await asyncio.create_subprocess_exec(
             RECONCILE_KICK_HELPER,
             stdout=asyncio.subprocess.DEVNULL,
@@ -407,7 +372,6 @@ class GroupingSupervisor:
     # ---- accessors ----
 
     def _now(self) -> float:
-        # Seam for rate-limit testing — overridden in tests.
         return time.monotonic()
 
     def snapshot(self) -> dict[str, Any]:
@@ -436,16 +400,16 @@ class GroupingSupervisor:
         }
 
 
-# The running supervisor and its task while this speaker is an active bond
-# member; both None otherwise. HTTP handler threads call sync_supervisor().
+# Both None unless this speaker is an active bond member. HTTP handler threads
+# call sync_supervisor().
 _supervisor: GroupingSupervisor | None = None
 _task: Future[None] | None = None
 _lock = threading.Lock()
 
 
 def snapshot() -> dict[str, Any]:
-    """Read-only state for /state. Returns `{"enabled": False}` while
-    the supervisor is not running (this speaker is not a bond member)."""
+    """State for /state; `{"enabled": False}` on a speaker that is not a bond
+    member."""
     return snapshot_or_disabled(
         None if _supervisor is None else _supervisor.snapshot,
     )

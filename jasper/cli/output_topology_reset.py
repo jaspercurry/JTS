@@ -4,10 +4,9 @@
 
 """Clear saved speaker intent and leave the audio path parked.
 
-This is the command-line recovery counterpart of ``/sound/speaker/``.  It has
-one safe meaning: replace the saved output topology with zero speaker groups.
-The runtime-convergence seam parks audio before the write; the root hardware
-reconciler owns rendering and final outputd convergence after it.
+The command-line recovery counterpart of ``/sound/speaker/``: it replaces the saved output
+topology with zero speaker groups. The runtime-convergence seam parks audio before the write;
+the root hardware reconciler owns rendering and final outputd convergence after it.
 """
 
 from __future__ import annotations
@@ -50,8 +49,7 @@ def _print_summary(result: dict[str, Any], *, dry_run: bool) -> None:
     elif reconcile.get("ok"):
         print(f"  reconcile: completed {RECONCILE_UNIT}")
     elif reconcile.get("converging"):
-        # Past trigger_reconcile's wait budget but still running underneath
-        # (#3094) -- not a failure, so it must not print as one.
+        # Still running past trigger_reconcile's wait budget (#3094): not a failure.
         print("  reconcile: still converging; audio should come up shortly")
     else:
         print("  reconcile: did not complete; audio remains parked")

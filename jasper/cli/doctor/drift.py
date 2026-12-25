@@ -4,15 +4,10 @@
 
 """jasper-doctor check — installed-settings drift.
 
-One table-driven row for the facts ``install.sh`` puts in place and the
-kernel, systemd or the filesystem then reports back. It is ``ok`` when no fact
-disagrees; drift is ``warn`` unless a fact marks itself ``fail`` (ADR-0488
-decision 8).
-
-A fact that does not exist on this box (a unit the profile never installs, a
-knob the kernel does not expose, no systemd) is skipped, not drift. A unit's
-OOM score is owned by its unit file (ADR-0487); the zram target by
-``jasper/platform/memory_policy.py``.
+One row for the facts ``install.sh`` puts in place and the kernel, systemd or the
+filesystem then reports back. Drift is ``warn`` unless a fact marks itself ``fail``
+(ADR-0488 decision 8). A fact that does not exist on this box (a unit the profile never
+installs, a knob the kernel does not expose, no systemd) is skipped, not drift.
 """
 from __future__ import annotations
 
@@ -34,8 +29,6 @@ from ._shared import CheckResult, group_writable_dir, run
 
 _LABEL = "installed settings"
 
-# Machine-stable code naming the one branch that turns this check non-ok
-# (AGENTS.md: tests pin status + reason, never detail prose).
 REASON_SETTINGS_DRIFTED = "settings_drifted"
 
 _INSTALL_FIX = "redeploy (bash scripts/deploy-to-pi.sh)"
@@ -47,7 +40,6 @@ _TMPFILES_FIX = "`sudo systemd-tmpfiles --create /etc/tmpfiles.d/jts-mglru.conf`
 
 @dataclass(frozen=True)
 class DriftItem:
-    """One setting whose live value disagrees with what was installed."""
 
     item: str
     got: str
@@ -90,9 +82,7 @@ _GROUP_WRITABLE = "group jasper, group-writable"
 
 
 def _mglru_installed_ms(text: str) -> str | None:
-    """The ``min_ttl_ms`` argument off the conf's ``w-`` line, or None when
-    the conf carries no such line — read fresh rather than hardcoded so a
-    future retune of the knob needs one edit (the conf), not two."""
+    """The ``min_ttl_ms`` argument off the conf's ``w-`` line, or None without one."""
     for line in text.splitlines():
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
@@ -107,9 +97,9 @@ def _oom_score_drift() -> tuple[list[DriftItem], int, list[str]]:
     """Each running rostered unit's live ``oom_score_adj`` against the
     ``OOMScoreAdjust=`` its unit configures (ADR-0487 decision 3).
 
-    systemd applies the directive only at process start, and install writes it
-    into running processes, so a difference is a process neither reached. A
-    reported 0 is systemd's default for an unset directive: nothing to judge.
+    systemd applies the directive only at process start, and install writes it into
+    running processes, so a difference is a process neither reached. A reported 0 is
+    systemd's default for an unset directive: nothing to judge.
     """
     states = evidence.unit_states()
     if states is None:
@@ -145,14 +135,11 @@ def _oom_score_drift() -> tuple[list[DriftItem], int, list[str]]:
 
 
 def _sysctl_drift() -> tuple[list[DriftItem], int, list[str]]:
-    """vm.* knobs: the installed conf is the expectation, /proc/sys the live
-    value.
+    """vm.* knobs: the installed conf is the expectation, /proc/sys the live value.
 
-    Expected values are read from the conf rather than hardcoded because
-    install.sh computes ``vm.min_free_kbytes`` per-Pi (2% of RAM), so the
-    right target is hardware-specific. A value still wearing its
-    ``__TEMPLATE__`` placeholder means install.sh's sed step failed and the
-    kernel silently kept its own default.
+    Read from the conf because install.sh computes ``vm.min_free_kbytes`` per-Pi (2% of
+    RAM). A value still wearing its ``__TEMPLATE__`` placeholder means install.sh's sed
+    step failed and the kernel silently kept its own default.
     """
     try:
         text = _JTS_SYSCTL_CONF.read_text()
@@ -196,19 +183,16 @@ def _sysctl_drift() -> tuple[list[DriftItem], int, list[str]]:
 def _mglru_drift() -> tuple[list[DriftItem], int, list[str]]:
     """MGLRU's ``min_ttl_ms``, installed via /etc/tmpfiles.d/jts-mglru.conf.
 
-    Only the kernel default 0 is drift: the tmpfiles ``w-`` line silently
-    no-ops on kernels without MGLRU (< 6.1), and any other non-zero value is
-    an operator override this check must not fight. The expected value is
-    read from the installed conf (the sysctl row's own pattern), not a
-    hardcoded constant, so the two can't quietly diverge.
+    Only the kernel default 0 is drift: the tmpfiles ``w-`` line silently no-ops on
+    kernels without MGLRU (< 6.1), and any other non-zero value is an operator override
+    this check must not fight.
     """
     if not _MGLRU_MIN_TTL.exists():
         return [], 0, ["kernel lacks MGLRU"]
     try:
         got = _MGLRU_MIN_TTL.read_text().strip()
     except OSError:
-        # Not drift: re-running tmpfiles cannot fix a knob we could not
-        # read, so this must not carry that remedy.
+        # Not drift: re-running tmpfiles cannot fix a knob we could not read.
         return [], 0, [f"{_MGLRU_MIN_TTL} unreadable"]
     if got != "0":
         return [], 1, []
@@ -368,12 +352,12 @@ def _journald_drift() -> tuple[list[DriftItem], int, list[str]]:
 def _state_dir_drift(
     usage_db: Path, volume_state_path: Path,
 ) -> tuple[list[DriftItem], int, list[str]]:
-    """The state dir stays ``root:jasper 0770`` and its multi-writer files
-    group-jasper and group-writable.
+    """The state dir stays ``root:jasper 0770`` and its multi-writer files group-jasper
+    and group-writable.
 
-    No setgid is required on the dir: every writer declares ``Group=jasper``
-    in its own unit. The doctor runs as root, so ``os.access`` cannot answer
-    "writable by the daemons"; the mode and group are read instead."""
+    No setgid is required on the dir: every writer declares ``Group=jasper`` in its own
+    unit. The mode and group are read because the doctor runs as root, so ``os.access``
+    cannot answer "writable by the daemons"."""
     state_dir = usage_db.parent
     try:
         st = state_dir.stat()
@@ -451,7 +435,6 @@ def _classify_drift(
 # Two probes here can each wait 10 s (systemd-analyze, the unit-state read).
 @doctor_check(label=_LABEL, needs_cfg=True, timeout_s=25.0, probe=True)
 def check_installed_settings_drift(cfg: Config) -> CheckResult:
-    """Name every installed setting whose live value has drifted."""
     drift: list[DriftItem] = []
     notes: list[str] = []
     checked = 0

@@ -4,9 +4,8 @@
 
 """HTTP routes for the measurement hold.
 
-Shaped like jasper-mux's ``TEST_SELECT`` and ``TEST_RELEASE`` pair, not as a
-REST resource: acquire doubles as renew for the incumbent, so the owner's
-refresh loop re-issues one command. TTL, expiry and owner scoping live in
+Acquire doubles as renew for the incumbent, so the owner's refresh loop
+re-issues one command. TTL, expiry and owner scoping live in
 ``jasper.measurement_window.hold``.
 """
 
@@ -18,18 +17,14 @@ from ._base import ControlHandlerMixin
 
 class MeasurementRoutes(ControlHandlerMixin):
     def _get_measurement(self) -> None:
-        # The same projection /state.measurement carries, on its own cheap
-        # route. Preflight reads it before measuring; /state is the heavy
-        # aggregate — camilla, renderers, mux, a 20 s budget. This is one
-        # in-memory dict. Ungated: it is a read, and it reveals only what
-        # /state already does.
+        # What /state.measurement carries, on its own cheap route: preflight
+        # reads it before measuring, and /state has a 20 s budget. Ungated: it
+        # reveals only what /state already does.
         self._send_json({"measurement": measurement_hold.snapshot()})
 
     def _post_measurement_hold(self) -> None:
-        # POST /measurement/hold body: {"owner": "<name>"}.
-        # Idempotent for the incumbent (that is the renewal path); a DIFFERENT
-        # owner gets 409 naming the incumbent, which is the cross-process
-        # mutex jasper-control exists to provide here.
+        # Body: {"owner": "<name>"}. A DIFFERENT owner gets 409 naming the
+        # incumbent: this is the cross-process mutex.
         body = self._read_json()
         owner = str(body.get("owner") or "").strip()
         if not owner:
@@ -50,9 +45,8 @@ class MeasurementRoutes(ControlHandlerMixin):
         self._send_json({"measurement": state})
 
     def _post_measurement_release(self) -> None:
-        # POST /measurement/release body: {"owner": "<name>"}. Owner-scoped:
-        # releasing a hold somebody else owns is a 409, never a silent
-        # un-gate of their live capture.
+        # Body: {"owner": "<name>"}. Releasing a hold somebody else owns is a
+        # 409, never a silent un-gate of their live capture.
         body = self._read_json()
         owner = str(body.get("owner") or "").strip()
         if not owner:

@@ -2,9 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper-doctor checks — host resources: live memory headroom, pressure,
-audio-path swap, disk space and the supply voltage. The installed memory
-settings (sysctls, MGLRU, zram sizing, the memory cgroup) are rows of the
+"""jasper-doctor checks for live host resources: memory headroom, pressure, audio-path
+swap, disk space and the supply voltage. The installed memory settings are rows of the
 drift table (``drift.py``)."""
 from __future__ import annotations
 
@@ -26,8 +25,6 @@ from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import CheckResult, nested_dict
 
-# Machine-stable codes naming which branch of a memory check produced a
-# result (AGENTS.md: tests pin status + reason, never detail prose).
 REASON_MEMORY_HEADROOM_UNREADABLE = "memory_headroom_unreadable"
 REASON_MEMORY_HEADROOM_FAIL = "memory_headroom_critical"
 REASON_MEMORY_HEADROOM_WARN = "memory_headroom_tight"
@@ -52,29 +49,17 @@ REASON_THROTTLED_BITS_UNREPORTED = "supply_voltage_throttled_bits_unreported"
 REASON_UNDERVOLTAGE_NOW = "supply_voltage_undervoltage_now"
 REASON_UNDERVOLTAGE_HISTORY = "supply_voltage_undervoltage_history"
 
-# "memory-sample" keeps this off the wire while another check is holding a
-# large transient allocation of its own. Today that is voice.py's
-# check_provider_importable, whose import child costs ~70 MB of MemAvailable
-# — enough to cross this check's 100 MB warn threshold on a 1 GB Pi and make
-# the doctor report a shortage it caused. A future check that allocates on
-# that scale should join the same lane.
+# "memory-sample" keeps this apart from any check that holds a large transient
+# allocation: voice.py's check_provider_importable child costs ~70 MB of MemAvailable,
+# enough to cross this check's 100 MB warn threshold on a 1 GB Pi and make the doctor
+# report a shortage it caused.
 @doctor_check(exclusive_group="memory-sample")
 def check_memory_headroom() -> CheckResult:
-    """Live memory pressure check: WARN if MemAvailable is so low that
-    the next ad-hoc allocation will tip the box into zram-thrash.
+    """WARN when MemAvailable is so low that the next ad-hoc allocation tips the box into
+    zram-thrash (a PIO compile can consume ~250 MB in ~10 s).
 
-    Thresholds are percentage-of-RAM with absolute MB floors, so this
-    fires sanely on every Pi SKU (1 GB through 16 GB) without needing
-    per-tier branching:
       warn if  available < max(100 MB, 10% of total)
-      fail if  available < max(30 MB,  3% of total)
-
-    On 1 GB:  warn at 100 MB, fail at 30 MB
-    On 2 GB:  warn at 200 MB, fail at 60 MB
-    On 8 GB:  warn at 800 MB, fail at 240 MB
-
-    A PIO compile can consume ~250 MB of available memory in ~10 s;
-    run this check before that allocation."""
+      fail if  available < max(30 MB,  3% of total)"""
     total_kb = evidence.mem_total_kb() or 0
     avail_kb = meminfo_kb("MemAvailable")  # live: inside the exclusive lane
     if avail_kb is None or total_kb == 0:
@@ -109,13 +94,10 @@ def check_memory_headroom() -> CheckResult:
 
 @doctor_check()
 def check_memory_pressure() -> CheckResult:
-    """Surface kernel memory-stall pressure, which MemAvailable does not show.
-
-    ``check_memory_headroom`` measures how much room is left; PSI measures how
-    much time the box already spends waiting on reclaim, swap-in, or page-cache
-    thrash. The verdict is the LIVE 60-second average only. The OOM-kill count
-    is cumulative since boot, so it rides in the detail and never latches the
-    row into a permanent warn.
+    """Kernel memory-stall pressure: how much time the box already spends waiting on
+    reclaim, swap-in, or page-cache thrash, which MemAvailable does not show. The verdict
+    is the LIVE 60-second average; the OOM-kill count is cumulative since boot, so it
+    rides in the detail and never latches the row into a permanent warn.
     """
     name = "memory pressure"
     pressure = memory_pressure()
@@ -123,9 +105,8 @@ def check_memory_pressure() -> CheckResult:
     kills = pressure.oom_kills
     since_boot = "" if not kills else f"; {kills} OOM kill(s) since boot"
     if psi is None:
-        # A kill observed without PSI is still an observation, so it is `ok`
-        # with the count and never `skipped` (jasper.platform.doctor_contract); the
-        # /system tile draws the same line (sections.js: `cur.oom_kill > 0`).
+        # A kill observed without PSI is still an observation, so it is `ok` with the
+        # count and never `skipped` (jasper.platform.doctor_contract).
         return CheckResult(
             name, "ok" if kills else "skipped",
             "kernel publishes no PSI (needs psi=1 on the cmdline and "
@@ -146,11 +127,8 @@ def check_memory_pressure() -> CheckResult:
         reason=REASON_MEMORY_PRESSURE_LOW,
     )
 
-# Audio-path pages must stay out of zram: decompression jitter can exceed
-# the ALSA buffer timing budget and distort playback. The check
-# is permissive about small transient values (kernel sometimes evicts
-# a few pages during process startup) but warns if any daemon has
-# meaningful swap, which can disrupt audio timing.
+# Audio-path pages must stay out of zram: decompression jitter can exceed the ALSA buffer
+# timing budget and distort playback.
 _AUDIO_PATH_UNITS = (
     "jasper-fanin",
     "jasper-outputd",
@@ -167,19 +145,15 @@ _AUDIO_PATH_UNITS = (
 def _audio_path_units() -> tuple[str, ...]:
     return _AUDIO_PATH_UNITS
 
-# Threshold for "this daemon has meaningful pages in zram" — well above
-# the small (<100 kB) transient that's normal at startup, well below
-# the 42 MB observed on aec-bridge under memory pressure.
+# Well above the small (<100 kB) transient that's normal at startup, well below the 42 MB
+# observed on aec-bridge under memory pressure.
 _AUDIO_VMSWAP_WARN_KB = 1024  # 1 MB
 
 @doctor_check()
 def check_audio_path_no_swap() -> CheckResult:
-    """Verify audio-path daemons have ~0 pages in zram. If any are
-    swapped meaningfully (>1 MB), it means either the slice's
-    `MemorySwapMax=0` isn't enforcing (cgroup memory not enabled,
-    Slice= not assigned, or daemon not in the slice) — OR pressure
-    has already started evicting audio pages, in which case music
-    quality is at risk."""
+    """Audio-path daemons have ~0 pages in zram. More means the slice's
+    `MemorySwapMax=0` isn't enforcing (cgroup memory not enabled, Slice= not assigned) or
+    pressure is already evicting audio pages."""
     swapped: list[str] = []
     missing: list[str] = []
     units = _audio_path_units()
@@ -227,24 +201,16 @@ def check_audio_path_no_swap() -> CheckResult:
     )
 
 
-# A full SD card can leave failed ext4 metadata writes vulnerable to a
-# power cut. Fail takes precedence over warn so raising the warn threshold
-# cannot suppress a full-disk failure.
+# A full SD card can leave failed ext4 metadata writes vulnerable to a power cut. Fail
+# takes precedence over warn, so raising the warn threshold cannot suppress it.
 
 _GIB = 1024 ** 3
 
 
 @doctor_check()
 def check_disk_space() -> CheckResult:
-    """WARN/FAIL on root-filesystem fullness before writes start failing.
-
-    A full root partition is the failure that turns a routine power-cut
-    into ext4 corruption.
-
-    Skips cleanly when the filesystem cannot be measured (non-POSIX dev
-    host, zero-sized) — same skip-on-not-applicable posture as the /proc
-    and /sys checks above. The path and the numbers are the only detail, so
-    it is inherently secret-free."""
+    """WARN/FAIL on root-filesystem fullness before writes start failing. A filesystem
+    that cannot be measured is skipped."""
     path = "/"
     try:
         usage = disk_usage(path)
@@ -287,22 +253,19 @@ def check_disk_space() -> CheckResult:
     return CheckResult("disk space", "ok", summary)
 
 
-# vcgencmd get_throttled bit layout (Pi firmware): raw bit 0 = under-voltage
-# now, raw bit 16 = under-voltage since boot.
-# jasper.control.system_metrics._read_throttled() splits the raw value into
-# (throttled_now=raw & 0xF, throttled_history=(raw >> 16) & 0xF) before
-# publishing it, so the published throttled_history is pre-shifted — its own
-# bit 0 is raw bit 16.
+# vcgencmd get_throttled (Pi firmware): raw bit 0 = under-voltage now, raw bit 16 =
+# under-voltage since boot. jasper.control.system_metrics._read_throttled() publishes
+# throttled_now=raw & 0xF and throttled_history=(raw >> 16) & 0xF, so the published
+# history's bit 0 is raw bit 16.
 _UNDER_VOLTAGE_NOW_BIT = 0x1
 _UNDER_VOLTAGE_HISTORY_BIT = 0x1
 
 
 @doctor_check()
 def check_supply_voltage() -> CheckResult:
-    """Surface the Pi firmware's under-voltage flags (`vcgencmd
-    get_throttled`, read from jasper-control's existing poller). NOW fails;
-    the since-boot history bit reports `ok` — latched until reboot, so it
-    cannot be acted on. Both bits stay in the detail."""
+    """The Pi firmware's under-voltage flags (`vcgencmd get_throttled`, read from
+    jasper-control's poller). NOW fails; the since-boot history bit reports `ok`: it is
+    latched until reboot, so it cannot be acted on."""
     name = "Supply voltage"
     current = evidence.system_metrics_current()
     if current is None:

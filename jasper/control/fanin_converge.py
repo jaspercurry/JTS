@@ -22,11 +22,10 @@ logger = logging.getLogger(__name__)
 
 
 def _ring_gates() -> tuple[tuple[str, rr.RingGate], ...]:
-    """The ring-readiness proofs a graph move must pass, in ONE order.
-
-    Order is a diagnostic decision, not cost: the coarser roleful-admission
-    refusal first, then asset presence before the two gates that read those
-    assets, then capability before width.
+    """The ring-readiness proofs a graph move must pass. The order is a
+    diagnostic decision, not cost: the coarser roleful-admission refusal first,
+    then asset presence before the two gates that read those assets, then
+    capability before width.
     """
     return (
         ("ring_roleful_unattended", rr.ring_roleful_unattended_ready),
@@ -53,11 +52,10 @@ def converge_active_endpoint(*, reason: str = "converge") -> str:
 
     Returns the ``result=`` token it logged. A refusal leaves the box exactly as
     it was found. The caller must still guard the call: a corrupt ``fanin.env``
-    raises ``UnicodeDecodeError`` out of the very first read, and this step runs
-    ahead of everything else the pass does.
+    raises ``UnicodeDecodeError`` out of the first read.
     """
-    # Fail-closed on an unreadable topology: a graph move cannot be proved right
-    # against a topology this pass cannot read.
+    # Fail-closed: a graph move cannot be proved right against an unreadable
+    # topology.
     try:
         topology = load_output_topology_strict()
         roleful = active_ring_channels_for_topology(topology) is not None
@@ -83,10 +81,9 @@ def converge_active_endpoint(*, reason: str = "converge") -> str:
         try:
             ok, detail = gate()
         except (OSError, ValueError) as exc:
-            # The derived set, not a catch-all: a truncated SD card reaches
-            # ``read_text`` as ``UnicodeDecodeError`` (a ``ValueError``), plus
-            # the ``OSError`` its file reads can throw. Anything else is a bug
-            # and belongs at the caller's boundary.
+            # Not a catch-all: a truncated SD card reaches ``read_text`` as
+            # ``UnicodeDecodeError`` (a ``ValueError``) or an ``OSError``.
+            # Anything else is a bug and belongs at the caller's boundary.
             ok, detail = False, f"{type(exc).__name__}: {exc}"
         if not ok:
             return _emit(
@@ -142,10 +139,9 @@ def _reemit_graph_at_ring() -> tuple[bool, str]:
     """Run ``baseline-reemit --endpoint ring``. (ok, detail).
 
     Through the CLI's own ``main`` so what this publishes is byte-identical to
-    what an operator's ``baseline-reemit`` publishes.
-
-    ``--statefile`` is passed from the resolver ``applied_profile_displacement``
-    reads, so the divergence check and the re-emit name one statefile.
+    what an operator's run publishes. ``--statefile`` comes from the resolver
+    ``applied_profile_displacement`` reads, so the divergence check and the
+    re-emit name one statefile.
     """
     from jasper.cli import active_speaker as cli  # lazy: import cost, the whole CLI tree (ADR-0226)
 
@@ -153,16 +149,12 @@ def _reemit_graph_at_ring() -> tuple[bool, str]:
     argv = ["baseline-reemit", "--endpoint", "ring", "--statefile", statefile]
     try:
         rc = int(cli.main(argv))
-    # SystemExit first: it is not an ``Exception`` subclass, so the order cannot
-    # change what is caught, but reading it after a bare ``Exception`` invites a
-    # "tidy" of the pair in the direction that would.
     except SystemExit as exc:
         rc = int(exc.code or 0)
     except Exception as exc:  # noqa: BLE001 - availability wrap around an ENTIRE CLI
-        # Breadth is the point: ``main()``'s converter turns exactly three
-        # classes into ``parser.exit``, so everything else the CLI tree can
-        # raise arrives here live. Past this frame the box loses its reconcile,
-        # not merely its convergence.
+        # ``main()`` turns three exception classes into ``parser.exit``;
+        # everything else the CLI tree can raise arrives here live, and past this
+        # frame the box loses its reconcile, not merely its convergence.
         return False, f"baseline-reemit raised: {type(exc).__name__}: {exc}"
     if rc == 0:
         return True, ""

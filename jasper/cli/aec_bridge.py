@@ -68,8 +68,8 @@ from jasper.platform.logging_setup import configure_logging
 
 OUT_RATE = 16000
 
-# Drop-frame threshold: if queues fill faster than they drain (CPU
-# starvation, clock drift past the margin), log and drop rather than block.
+# If a queue fills faster than it drains (CPU starvation, clock drift past the margin), log
+# and drop rather than block.
 QUEUE_MAXSIZE = 32
 
 _shutdown = threading.Event()
@@ -89,17 +89,13 @@ def _bridge_stats_writer(path: Path = BRIDGE_STATS_PATH) -> None:
 
 
 class BridgeStalled(RuntimeError):
-    """Mic capture has stalled — either no frames for the configured
-    continuous threshold (JASPER_AEC_STALL_RESTART_SEC, default 5s) or a
-    sustained sub-usable frame *rate* (the slow-drip case caught by
-    `_MicStarvationWatchdog`).
+    """Mic capture has stalled: no frames for JASPER_AEC_STALL_RESTART_SEC, or the slow drip
+    `_MicStarvationWatchdog` catches.
 
-    Raised by `_aec_loop` to bail with a non-zero exit code so systemd's
-    `Restart=on-failure` revives the bridge with a fresh `sd.InputStream`.
-    PortAudio's InputStream is one-shot: once its ALSA capture PCM enters an
-    unrecoverable state (typically a USB underrun on the XVF chip's UAC2
-    endpoint) the callback simply stops being invoked, and no in-process
-    recovery path exists — only a new process gets a working stream.
+    `_aec_loop` raises it to exit non-zero, so systemd's `Restart=on-failure` revives the
+    bridge. PortAudio's InputStream is one-shot: once its ALSA capture PCM enters an
+    unrecoverable state (typically a USB underrun on the XVF chip's UAC2 endpoint) the
+    callback stops being invoked, and only a new process gets a working stream.
     """
 
 
@@ -113,28 +109,18 @@ def _apply_mic_output_gain(
         return pcm, 0, 0
     arr = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) * gain_lin
     clipped = int(np.sum(np.abs(arr) > 32767))
-    # tanh soft-clip: smoothly asymptotic to ±32767 instead of hard-clipping.
+    # Smoothly asymptotic to ±32767 instead of hard-clipping.
     arr = 32767.0 * np.tanh(arr / 32767.0)
     return arr.astype(np.int16).tobytes(), clipped, len(arr)
 
 
 class _MicStarvationWatchdog:
-    """Catches a *slow-drip* mic stall that the continuous-empty detector
-    (`consecutive_empty_sec >= stall_restart_sec`) structurally misses.
+    """Catches a *slow-drip* mic stall. The continuous-empty detector resets to zero on a
+    single mic frame, so a frame every few seconds keeps it below its threshold even though
+    the mic is effectively dead (under 1 usable frame/s against ~12.5/s healthy).
 
-    That detector resets to zero on a single mic frame, so an intermittent
-    trickle — a frame every few seconds — keeps it oscillating below the
-    threshold indefinitely even though the mic is effectively dead (well
-    under 1 usable frame/s against ~12.5/s healthy).
-
-    This watchdog measures the mic frame *rate* over rolling windows and
-    flags a restart only after `max_starved_windows` *consecutive* low-rate
-    windows. Conservative by design: one low window clears when the next
-    recovers, a healthy or merely degraded mic never trips, and
-    `max_starved_windows <= 0` disables it entirely.
-
-    No threads and no blocking I/O: feed it `record_frame()` per consumed
-    frame and `stalled(now)` once per loop iteration with a monotonic clock.
+    Flags a restart only after `max_starved_windows` *consecutive* low-rate windows, so one
+    low window clears when the next recovers. `max_starved_windows <= 0` disables it.
     """
 
     def __init__(
@@ -152,14 +138,11 @@ class _MicStarvationWatchdog:
         self._starved_windows = 0
 
     def record_frame(self) -> None:
-        """Call once per mic frame actually consumed from the queue."""
         self._frames += 1
 
     def stalled(self, now: float) -> bool:
-        """Call every loop iteration with a monotonic timestamp. True once
-        the mic frame rate has stayed below the floor for
-        `max_starved_windows` consecutive windows — time to exit non-zero
-        for a systemd restart."""
+        """Call every loop iteration with a monotonic timestamp. True means it is time to
+        exit non-zero for a systemd restart."""
         if self._max_starved <= 0:
             return False
         if self._window_start is None:
@@ -169,8 +152,7 @@ class _MicStarvationWatchdog:
             return False
         if self._frames < self._min_frames:
             self._starved_windows += 1
-            # Mirrors the continuous detector's "stall growing" warnings so a
-            # slow-drip restart is never a surprise in the journal.
+            # A slow-drip restart must not be a surprise in the journal.
             logger.warning(
                 "mic starvation: %d frames in last ~%.0fs window (floor %d) "
                 "— %d/%d low-rate windows before bridge restart",
@@ -188,22 +170,17 @@ def _open_production_legs(
     emitters: dict[str, LegEmitter],
     config: BridgeConfig,
 ) -> tuple[LegEmitter, LegEmitter | None]:
-    """Open the on and usb_host_mic legs into `emitters`.
-
-    UDP output: localhost, non-blocking sendto. `sendto` never blocks on
-    `lo` at this rate (~256 kbps), so the main thread can always observe
-    SIGTERM and exit inside the unit's `TimeoutStopSec=5s`.
+    """Open the on and usb_host_mic legs into `emitters`. `sendto` never blocks on `lo` at
+    this rate (~256 kbps), so the main thread can always observe SIGTERM and exit inside the
+    unit's `TimeoutStopSec=5s`.
     """
     add_emitter = partial(add_loop_emitter, emitters, _bridge_stats, config.out_host)
-    # Voice/wake LegEmitters aggregate four 320-sample frames into one
-    # 1280-sample UDP packet, holding UdpMicCapture's wire contract. The
-    # dedicated USB host-mic consumer emits each 320-sample frame
-    # immediately: it is latency-sensitive and has no voice consumer.
+    # Voice/wake LegEmitters aggregate four 320-sample frames into one 1280-sample UDP packet,
+    # UdpMicCapture's wire contract. The USB host-mic leg is latency-sensitive and has no
+    # voice consumer, so it emits each 320-sample frame immediately.
     on_emitter = add_emitter("on", config.out_port)
-    # Dedicated non-wake consumer for the optional USB host microphone. This
-    # duplicate keeps jasper-voice's frozen :9876 ownership intact: the
-    # jasper-usbmic service may bind and unbind independently with no effect
-    # on the primary wake/session carrier.
+    # Its own leg, so jasper-usbmic can bind and unbind with no effect on the primary
+    # wake/session carrier.
     usb_host_mic_emitter = (
         add_emitter(
             "usb_host_mic",
@@ -241,8 +218,8 @@ def _publish_capture_plan(
 
 def _check_mic_stall(consecutive_empty_sec: int, stall_restart_sec: int) -> None:
     """Log a growing mic stall; raise `BridgeStalled` once it hits the threshold."""
-    # Log once at stall onset, then every 2 s so the journal
-    # shows the stall growing without flooding 1 line/sec.
+    # Once at stall onset, then every 2 s, so the journal shows the stall growing without
+    # flooding.
     if consecutive_empty_sec == 1 or consecutive_empty_sec % 2 == 0:
         logger.warning(
             "mic queue empty for %ds — bridge stalled (will exit "
@@ -261,9 +238,8 @@ def _check_mic_stall(consecutive_empty_sec: int, stall_restart_sec: int) -> None
 def _next_reference(ref_q: Queue, last_ref_bytes: bytes, window: _RmsWindow) -> bytes:
     """Consume exactly ONE ref frame in arrival order, else carry the last forward.
 
-    The reference arrives in bursts while the mic delivers smoothly at the
-    20 ms cadence, so a burst is consumed one frame per iteration. Do NOT
-    drain to the newest frame: that discards half the real reference.
+    The reference arrives in bursts while the mic delivers smoothly at the 20 ms cadence. Do
+    NOT drain to the newest frame: that discards half the real reference.
     """
     try:
         return ref_q.get_nowait()
@@ -274,12 +250,8 @@ def _next_reference(ref_q: Queue, last_ref_bytes: bytes, window: _RmsWindow) -> 
 
 
 def _drain_raw0(raw0_q: Optional[Queue]) -> bytes:
-    """Take at most one truly-raw mic 0 frame (chip channel 2, no chip DSP).
-
-    Drained independently of mic_q so a backlog on one cannot stall the
-    other. The same PortAudio callback feeds both queues, so there is
-    nominally one new raw0 frame per iteration; a gap is simply skipped.
-    """
+    """Take at most one truly-raw mic 0 frame (chip channel 2, no chip DSP). Drained
+    independently of mic_q so a backlog on one cannot stall the other."""
     if raw0_q is None:
         return b""
     try:
@@ -316,10 +288,9 @@ def _chip_primary_frame(
 
 
 class _UsbHostMicLeg:
-    """Pick the `usb_host_mic` leg's source frame each iteration, then emit it.
-
-    Selection runs every frame even with the leg closed, so the published
-    effective source follows the resolved plan.
+    """Pick the `usb_host_mic` leg's source frame each iteration, then emit it. Selection runs
+    every frame even with the leg closed, so the published effective source follows the
+    resolved plan.
     """
 
     def __init__(
@@ -342,9 +313,7 @@ class _UsbHostMicLeg:
         fallback_active = self._planned_fallback
         self._frame = None
         if self._selected_leg == USB_MIC_RAW_XVF_LEG:
-            # raw0_bytes is the physical XVF channel-2 frame this bridge
-            # already captured: reuse it directly — no parallel capture
-            # stack, no voice gain, and no clean/chip fallback.
+            # The raw source gets no voice gain and no clean/chip fallback.
             self._frame = raw0_bytes
             if not raw0_bytes:
                 if outcome := self._raw0_missing_log.record(time.monotonic()):
@@ -383,14 +352,12 @@ class _UsbHostMicLeg:
             return
         usb_mic_clean: bytes | None = clean
         if self._selected_leg == USB_MIC_RAW_XVF_LEG:
-            # Missing raw frames remain missing: an explicit lab
-            # source must never silently become production-clean
-            # audio, not even for one USB-export frame.
+            # Missing raw frames remain missing: an explicit lab source must never silently
+            # become production-clean audio.
             usb_mic_clean = self._frame
         elif self._frame is not None:
-            # USB beam selection is downstream-only but keeps the same
-            # output-level contract as the primary clean leg. Its
-            # clipping does not belong in voice's out_clip metric.
+            # The same output-level contract as the primary clean leg. Its clipping does not
+            # belong in voice's out_clip metric.
             usb_mic_clean, _clipped, _total = _apply_mic_output_gain(
                 self._frame, gain_lin,
             )
@@ -399,12 +366,10 @@ class _UsbHostMicLeg:
 
 
 class _RmsWindow:
-    """Accumulate one `RMS_LOG_INTERVAL_SEC` window, then publish it.
-
-    Publishing writes the stats snapshot's RMS window, and a journal line only
-    when the window clipped or starved. It counts post-gain output clipping
-    (the reference pre-clip stage keeps its own pair in `bridge_reference`)
-    and `ref_starved_frames`, the polls that found `ref_q` empty.
+    """Accumulate one `RMS_LOG_INTERVAL_SEC` window, then publish it to the stats snapshot,
+    with a journal line only when the window clipped or starved. It counts post-gain output
+    clipping (the reference pre-clip stage keeps its own pair in `bridge_reference`) and
+    `ref_starved_frames`, the polls that found `ref_q` empty.
     """
 
     def __init__(self, *, chip_primary_leg: str) -> None:
@@ -412,8 +377,7 @@ class _RmsWindow:
         self._last_log = 0.0
         self._frames = 0
         self._sum_mic_sq = self._sum_ref_sq = self._sum_aec_sq = 0.0
-        # Counted separately: raw0 is drained opportunistically, so a
-        # window can hold fewer raw0 frames than mic frames.
+        # raw0 is drained opportunistically, so a window can hold fewer raw0 than mic frames.
         self._raw0_frames = 0
         self._sum_raw0_sq = 0.0
         self.out_clipped_samples = self.out_total_samples = 0
@@ -486,12 +450,9 @@ def _aec_loop(
     chip_aec_primary_leg: str = "chip_aec_150",
     config: BridgeConfig | None = None,
 ) -> None:
-    """Drain the mic/ref queues and forward the chip's primary beam.
-
-    Each iteration consumes one mic frame and one reference frame in arrival
-    order; the mic queue paces the loop and feeds both stall watchdogs. The
-    primary beam goes out on the `on` leg after the post gain; a missing
-    primary frame skips the iteration.
+    """Drain the mic/ref queues and forward the chip's primary beam on the `on` leg, after the
+    post gain. The mic queue paces the loop and feeds both stall watchdogs; a missing primary
+    frame skips the iteration.
     """
     config = config or BridgeConfig.from_env()
     chip_beam_plan = chip_beam_plan or config.chip_beam_plan
@@ -517,9 +478,7 @@ def _aec_loop(
         usb_mic_source, usb_host_mic_emitter,
         chip_aec_primary_leg=chip_aec_primary_leg,
     )
-    # Cold-start value for ref carry-forward, used only until the first real
-    # ref frame arrives; after that `last_ref_bytes` always holds a
-    # previously-real reference.
+    # Carried forward only until the first real ref frame arrives.
     last_ref_bytes = np.zeros(FRAME_SAMPLES, dtype=np.int16).tobytes()
     frames_processed = 0
     chip_primary_missing_log = DropLogDebouncer()
@@ -594,8 +553,6 @@ def _park(code: int, reason: str, detail: str) -> int:
 
 def main() -> int:
     configure_logging()
-    # Log flight recorder + runtime debug toggle. See
-    # jasper/platform/flight_recorder.py.
     from jasper.platform import flight_recorder
     flight_recorder.install("aec")
     config = BridgeConfig.from_env()
@@ -684,11 +641,9 @@ def main() -> int:
     )
     stats_t.start()
 
-    # Watchdog heartbeat (ADR-0487), bumped after each successful frame in
-    # `_aec_loop`: if the loop wedges (e.g. the mic InputStream stops
-    # invoking its callback after a USB underrun on the XVF UAC2 capture),
-    # the daemon stops patting, the unit's `WatchdogSec=` expires, and
-    # systemd revives it. See jasper/platform/watchdog.py.
+    # Bumped after each successful frame in `_aec_loop` (ADR-0487): if the loop wedges, the
+    # daemon stops patting, the unit's `WatchdogSec=` expires, and systemd revives it. See
+    # jasper/platform/watchdog.py.
     heartbeat = Heartbeat(stale_threshold_sec=5.0, interval_sec=10.0)
     heartbeat.start()
 

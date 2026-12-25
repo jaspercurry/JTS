@@ -28,21 +28,18 @@ from jasper.route.coupling import (
 
 
 def main(argv: "list[str] | None" = None) -> int:
-    """CLI: ``jasper-fanin-coupling-reconcile shm_ring`` (an operator asking for
-    the ring convergence now) or ``--auto`` (the unattended boot/deploy pass,
-    which also converges the USB combo from household intent).
-
-    Every verb runs under the shared entry flock (:func:`_acquire_entry_lock`)
-    so two passes can never interleave their ordered daemon convergences.
+    """``jasper-fanin-coupling-reconcile shm_ring`` is an operator asking for the ring
+    convergence now; ``--auto`` is the unattended boot/deploy pass, which also converges the USB
+    combo from household intent. Both run under the shared entry flock
+    (:func:`_acquire_entry_lock`), so two passes can never interleave their ordered daemon
+    convergences.
     """
-    # This CLI is the jasper-fanin-coupling-auto systemd entrypoint, so its
-    # journal is where INFO-level transition evidence lands. Without a configured
-    # handler the root logger falls back to Python's lastResort handler (WARNING+)
-    # and silently drops normal confirmations.
+    # Without a configured handler the root logger falls back to Python's lastResort handler
+    # (WARNING+), and the INFO-level transition evidence never reaches the journal.
     configure_logging()
 
-    # `reconcile_current_dsp` swaps the live graph from this process, so its
-    # swap duck needs a canonical target to release to.
+    # `reconcile_current_dsp` swaps the live graph from this process, so its swap duck needs a
+    # canonical target to release to.
     from jasper.volume.volume_process import (  # lazy: import cost, CLI-only (ADR-0226)
         install_env_canonical_target_provider,
     )
@@ -126,27 +123,19 @@ def _handle_entry_lock_contention(args, *, detail: str = "") -> int:
 
 
 def _run_entry_verb(args) -> int:
-    """Body after validation and entry-lock acquisition."""
-    # Hydrate os.environ from the wizard-owned env files BEFORE reconciling, so
-    # the camilla reconcile this triggers emits with the persisted
-    # JASPER_CAMILLA_{CHUNKSIZE,TARGET_LEVEL} rather than their defaults. Without
-    # it, arming from a bare CLI/install shell RESETS a tuned chunksize to 1024.
-    # setdefault semantics keep an explicit shell override winning.
+    # Before reconciling, so the camilla reconcile this triggers emits with the persisted
+    # JASPER_CAMILLA_{CHUNKSIZE,TARGET_LEVEL} and not the defaults (chunksize 1024). setdefault
+    # semantics keep an explicit shell override winning.
     env_load.load_env_files()
 
-    # Converge the ACTIVE endpoint before the ring convergence reads it.
-    # Inside the entry flock, so it can never interleave with another pass.
-    # UNATTENDED PATH ONLY. A refusal is NOT an abort: it leaves the box as it
-    # found it and the box parks under its own name if nothing carries its
-    # program.
+    # Converge the ACTIVE endpoint before the ring convergence reads it, UNATTENDED PATH ONLY. A
+    # refusal is NOT an abort: it leaves the box as it found it.
     if args.auto:
         from jasper.control.fanin_converge import converge_active_endpoint  # lazy: test patch boundary (tests/test_active_endpoint_convergence.py); --auto only
 
-        # Guarded because this step runs BEFORE the rest of the pass: a
-        # convergence that cannot decide must cost the box its convergence, never
-        # its reconcile. The catch is NARROW and derived — a corrupt fanin.env
-        # arrives as ``UnicodeDecodeError`` (a ``ValueError``), plus ``OSError``
-        # from its file reads.
+        # Guarded because this step runs BEFORE the rest of the pass: a convergence that cannot
+        # decide must cost the box its convergence, never its reconcile. A corrupt fanin.env
+        # arrives as ``UnicodeDecodeError`` (a ``ValueError``).
         try:
             converge_active_endpoint(reason=args.reason)
         except (OSError, ValueError) as exc:

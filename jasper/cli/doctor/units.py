@@ -5,13 +5,10 @@
 """jasper-doctor checks — is each systemd unit up, judged from one table,
 and is the speaker making sound (jasper-control's signal-path verdict).
 
-:data:`UNITS` names every unit these rows judge. Each one is swept for a
-``failed`` state, or a stuck ``activating``/``deactivating`` unless it is a
-oneshot (``check_service_runtime_state``). A unit with a :class:`UnitRow`
-must also be ``active``; the units that share a row share its label, reason,
-remedy, core flag and skip rules, and one registered check judges each row.
-
-A unit whose own row reads more than its state (a binary, a STATUS reply,
+:data:`UNITS` names every unit these rows judge. Each one is swept for a ``failed``
+state, or a stuck ``activating``/``deactivating`` (``check_service_runtime_state``). A
+unit with a :class:`UnitRow` must also be ``active``, and one registered check judges
+each row. A unit whose own row reads more than its state (a binary, a STATUS reply,
 start-limit values) is judged by that row instead, not here.
 """
 from __future__ import annotations
@@ -67,7 +64,7 @@ REASON_SIGNAL_PATH_UNOBSERVED = "signal_path_unobserved"
 
 @dataclass(frozen=True)
 class UnitRow:
-    """A row whose units must be ``active``; any other observed state fails it."""
+    """A row whose units must be ``active``."""
 
     label: str
     reason: str
@@ -154,9 +151,9 @@ UNITS: tuple[Unit, ...] = (
 
 @doctor_check(core=True)
 def check_service_runtime_state() -> CheckResult:
-    """`failed`, or a non-oneshot stuck in `activating`/`deactivating`, fails
-    the row. A non-zero `NRestarts` rides in the detail but is informational
-    only — systemd latches the counter until `reset-failed` or reboot."""
+    """`failed`, or a non-oneshot stuck in `activating`/`deactivating`, fails the row. A
+    non-zero `NRestarts` only rides in the detail: systemd latches the counter until
+    `reset-failed` or reboot."""
     label = "service runtime state"
     states = evidence.unit_states()
     if states is None:
@@ -202,7 +199,6 @@ def check_service_runtime_state() -> CheckResult:
 
 
 def judge_row(row: UnitRow) -> CheckResult:
-    """The verdict for one :class:`UnitRow` over its units in :data:`UNITS`."""
     if row.stops_when_parked:
         parked = parked_follower_result(row.label)
         if parked is not None:
@@ -271,17 +267,15 @@ for _row in dict.fromkeys(u.row for u in UNITS if u.row is not None):
 
 @doctor_check(core=True)
 def check_accessory_bridges() -> CheckResult:
-    """jasper-input's bridges (ADR-0225) each restart independently, so a
-    bridge stuck in restart backoff never fails the unit itself —
-    ``check_required_units_active`` sees jasper-input.service happily
-    ``active`` while one bridge loops. ``last_error`` in the published
-    status is set only while a bridge waits out its backoff, so it is the
-    live "looping now" signal, not the cumulative ``restarts`` count.
+    """jasper-input's bridges (ADR-0225) each restart independently, so a bridge stuck in
+    restart backoff never fails the unit itself. ``last_error`` in the published status
+    is set only while a bridge waits out its backoff, so it is the live "looping now"
+    signal, not the cumulative ``restarts`` count.
 
-    Each armed or registered accessory mic also reports its readiness here. A
-    remote asleep is ``disconnected``, which is normal; under any other
-    not-ready code a hold cannot stream for as long as it lasts. A registered
-    remote the reconciler has not armed is its own warning (ADR-0372).
+    Each armed or registered accessory mic also reports its readiness here. A remote
+    asleep is ``disconnected``, which is normal; under any other not-ready code a hold
+    cannot stream for as long as it lasts. A registered remote the reconciler has not
+    armed is its own warning (ADR-0372).
     """
     label = "accessory bridges"
     snap = accessory_status.snapshot()
@@ -351,28 +345,19 @@ _VOICE_UNIT = JASPER_VOICE_SERVICE
 @doctor_check(core=True)
 def check_voice_unit_running() -> CheckResult:
     """jasper-voice is up on a box whose speaker should be able to answer.
+    ``check_service_runtime_state`` does not flag an ``inactive`` jasper-voice, such as
+    one parked by ``RestartPreventExitStatus=66 78``.
 
-    The gap: ``check_service_runtime_state`` counts only ``failed`` and
-    stuck-mid-transition units, so an ``inactive`` jasper-voice — including
-    one parked by ``RestartPreventExitStatus=66 78`` — produced no row.
-
-    What goes silent here is the ASSISTANT; music still plays with the voice
-    daemon down, so this row never claims ``speaker_silent``.
-
-    Severity follows the tier. A full box runs an always-on wake loop, so
-    ``inactive`` fails. A streambox runs the assistant only while a
-    mic-bearing remote is armed (ADR-0217, ADR-0372): with none armed the
-    state is correct and reads ``skipped``, and with one armed ``inactive``
-    warns —
-    the remote's talk button gets no answer, but the reconciler that owns
-    that lifecycle may still be mid-pass.
+    Severity follows the tier. A full box runs an always-on wake loop, so ``inactive``
+    fails. A streambox runs the assistant only while a mic-bearing remote is armed
+    (ADR-0217, ADR-0372): with none armed the row is ``skipped``, and with one armed
+    ``inactive`` warns, because the reconciler that owns that lifecycle may still be
+    mid-pass.
 
     Three other states are not a fault on either tier: the unit's
-    ``ConditionPathExists=!/var/lib/jasper/voice-input-absent`` parks it
-    ``inactive`` on a box the AEC reconciler found to have neither a local
-    nor an accessory mic, a box the ``/voice`` wizard has not given a
-    provider parks it on ``EX_CONFIG`` under ``RestartPreventExitStatus``,
-    and a unit systemd cannot load was not observed.
+    ``ConditionPathExists=!/var/lib/jasper/voice-input-absent`` parks it on a box with
+    neither a local nor an accessory mic, a box with no provider chosen yet parks it on
+    ``EX_CONFIG``, and a unit systemd cannot load was not observed.
     """
     label = "voice daemon running"
     streambox = evidence.install_profile_is_streambox()
@@ -405,8 +390,8 @@ def check_voice_unit_running() -> CheckResult:
             "reconciler found neither a local nor an armed accessory mic",
             reason=REASON_VOICE_UNIT_PARKED_NO_INPUT,
         )
-    # Only a file that says nothing: an unreadable or invalid one is a
-    # bad read, not a box that has yet to choose, so it falls through.
+    # Only a file that says nothing: an unreadable or invalid one is a bad read, not a
+    # box that has yet to choose.
     if read_active_provider_state().status in ("unset", "missing"):
         return CheckResult(
             label, "skipped",
@@ -435,12 +420,10 @@ def check_voice_unit_running() -> CheckResult:
 
 @doctor_check(core=True)
 def check_speaker_silence() -> CheckResult:
-    """The doctor's silence lead: jasper-control's own signal-path verdict,
-    the same block the /system dashboard headline renders, so the two surfaces
-    cannot disagree. ``reason`` IS the published code. ``warn``, never ``fail``
-    — ``speaker_silent`` leads the summary without touching severity or exit
-    code (jasper/platform/doctor_contract.py). With no verdict published the row skips
-    and this run's own unit-state rows lead instead.
+    """jasper-control's own signal-path verdict, the same block the /system dashboard
+    headline renders. ``reason`` IS the published code. ``warn``, never ``fail``:
+    ``speaker_silent`` leads the summary without touching severity or exit code
+    (jasper/platform/doctor_contract.py).
     """
     label = "speaker silence"
     signal_path = control_signal_path()
