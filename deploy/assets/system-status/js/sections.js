@@ -325,12 +325,12 @@ export function updateUsbLatency(refs, state) {
 // ---- network -------------------------------------------------------------
 
 export function networkList(cur) {
-  const tn = cur.throttled_now || 0, th = cur.throttled_history || 0;
+  const tn = cur.throttled_now, th = cur.throttled_history;
   return defList([
     ["Total RX since boot", fmtBytes(cur.net_rx_bytes)],
     ["Total TX since boot", fmtBytes(cur.net_tx_bytes)],
-    ["Throttle bits", (tn || th)
-      ? "0x" + (tn || 0).toString(16) + " (since-boot 0x" + (th || 0).toString(16) + ")"
+    ["Throttle bits", tn == null ? "not read"
+      : (tn || th) ? "0x" + tn.toString(16) + " (since-boot 0x" + th.toString(16) + ")"
       : "0x0 (healthy)"],
   ]);
 }
