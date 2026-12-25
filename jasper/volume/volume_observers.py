@@ -38,7 +38,7 @@ from jasper.platform.log_event import log_event
 from jasper.local_sources.music_sources import Source
 from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.volume.volume_reconcile import read_fader_hold
-from jasper.volume.volume_scales import bt_volume_to_listening_level
+from jasper.volume.volume_scales import BT_VOLUME_MAX, bt_volume_to_listening_level
 
 logger = logging.getLogger("jasper.volume_observers")
 
@@ -119,8 +119,10 @@ class VolumeObserver:
                 self._bluetooth_connection += 1
             return
         if pcm != self._bluetooth_pcm:
-            # A level above BlueZ's copy can be the phone's own, with no touch.
-            if self._bluetooth_pcm or 0 < (self._bluetooth_volume or 0) < volume:
+            # The phone's own level can follow BlueZ's copy with no touch, and
+            # BlueZ answers 127 until it has one. See ADR-0503.
+            copy = self._bluetooth_volume or 0
+            if self._bluetooth_pcm or not volume <= copy < BT_VOLUME_MAX:
                 self._bluetooth_connection += 1
             self._bluetooth_pcm = pcm
         self._bluetooth_volume = volume

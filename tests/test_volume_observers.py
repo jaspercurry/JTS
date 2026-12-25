@@ -159,7 +159,7 @@ def _avrcp(percent: float) -> int:
 
 def test_every_level_comes_back_after_the_phones_mute():
     """The rounding of every pair, in percent. See ADR-0503."""
-    for level in range(101):
+    for level in range(1, 101):
         for phone in range(1, 101):
             scale = PhoneScale()
             assert [
@@ -170,7 +170,7 @@ def test_every_level_comes_back_after_the_phones_mute():
             assert scale.apply(100, scale.level, first=False) <= scale.base + 0.5
 
 
-async def test_a_phone_that_connects_never_makes_the_speaker_louder(tmp_path):
+async def test_a_phone_that_connects_never_makes_the_speaker_louder(tmp_path, bluez):
     """A hearing pin: a phone sends its own level with no touch. See ADR-0503."""
     backend = _FakeBackend(active={"btactive": True})
     coord, cam, _ = _coord(tmp_path, backend=backend, level=30)
@@ -196,6 +196,13 @@ async def test_a_phone_that_connects_never_makes_the_speaker_louder(tmp_path):
     backend._active = {"btactive": True}
     await obs._tick()
     assert coord.get_listening_level() == 20
+
+    # Nor does it end a mute, when BlueZ last saw that phone at 0 %.
+    await coord.mute()
+    bluez.volume = 0
+    for volume in (None, 127):
+        await _phone_signals(obs, _PHONE_PCM, volume)
+        assert (volume, cam.muted) == (volume, True)
 
 
 @pytest.mark.parametrize(
@@ -227,6 +234,10 @@ async def test_a_phone_that_connects_never_makes_the_speaker_louder(tmp_path):
         pytest.param(
             30, [(100, 30), ("set", 0), (50, 0), (100, 0)], id="set_to_zero",
         ),
+        pytest.param(
+            30, [(100, 30), (0, 0), ("reconnect", 0), (60, 0), (54, 0), (66, 13), (100, 20)],
+            id="a_phone_left_it_at_zero",
+        ),
     ],
 )
 async def test_a_phone_scales_the_level_that_a_person_set(tmp_path, level, steps):
@@ -238,7 +249,9 @@ async def test_a_phone_scales_the_level_that_a_person_set(tmp_path, level, steps
         if phone == "set":
             await coord.set_listening_level(expected)
         else:
-            await _phone_signals(obs, _PHONE_PCM, _avrcp(phone))
+            await _phone_signals(
+                obs, _PHONE_PCM, None if phone == "reconnect" else _avrcp(phone),
+            )
         assert (step, coord.get_listening_level()) == (step, expected)
         assert cam._db == pytest.approx(percent_to_db(expected))
         assert cam.muted is (expected == 0)
@@ -278,7 +291,7 @@ async def test_no_sequence_of_readings_takes_the_speaker_above_its_base(
             trail.append((event, percent))
             before = coord.get_volume_state()
             first = event in ("connect", "resume") or (
-                event == "other" if copy is None else 0 < copy < percent
+                event == "other" if copy is None else not percent <= copy < 100
             )
             copy = None
             if event == "connect":
@@ -299,10 +312,9 @@ async def test_no_sequence_of_readings_takes_the_speaker_above_its_base(
             else:
                 if first or before.listening_level != given:
                     in_force = percent if first else phone
-                    base = min(100.0, (
-                        before.listening_level * 100 / in_force if in_force
-                        else before.listening_level or 20
-                    ))
+                    base = min(100.0, before.listening_level * 100 / (in_force or 100))
+                    if first and before.listening_level == 0:
+                        base = 20
                 given = after.listening_level
                 assert given <= min(percent, base + 0.5), trail
             if first or percent <= phone:
@@ -312,7 +324,7 @@ async def test_no_sequence_of_readings_takes_the_speaker_above_its_base(
                 percent_to_db(after.effective_percent), abs=RECONCILE_DRIFT_DB,
             ), trail
             assert cam.muted is after.muted, trail
-        if event == "tap" and phone:
+        if event == "tap" and phone and start:
             assert coord.get_volume_state().listening_level == min(start, phone), trail
 
 
@@ -337,9 +349,9 @@ async def test_a_reading_that_fails_half_way_is_not_applied_twice(tmp_path):
     [
         # The phone's own level may still follow, with no touch.
         pytest.param(90, 20, 20, [(100, 20), (50, 10)], id="signal_above_the_copy"),
-        pytest.param(30, 100, 30, [(50, 15), (100, 30)], id="signal_below_the_copy"),
-        pytest.param(30, 0, 0, [(100, 30)], id="unmuted_after_the_read"),
-        pytest.param(0, 0, 0, [(50, 10), (100, 20)], id="mux_restarted_while_muted"),
+        pytest.param(60, 100, 60, [(50, 50), (25, 25)], id="copy_that_can_be_unknown"),
+        pytest.param(30, 0, 0, [(50, 0), (100, 20)], id="signal_above_a_copy_of_zero"),
+        pytest.param(30, 50, 30, [(25, 15), (50, 30)], id="signal_below_the_copy"),
     ],
 )
 async def test_a_phone_that_comes_back_at_its_old_level_is_read_once(

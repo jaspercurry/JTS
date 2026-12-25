@@ -343,10 +343,13 @@ Look for `event=volume.observer_tick_failed` in
 A Bluetooth phone's volume scales the level that you set on the speaker: with the
 speaker at 30 %, a phone at 50 % gives 15 %, and at 100 % gives 30 %
 ([ADR-0503](adr/0503-bluetooth-volume-is-applied-by-the-one-master-fader.md)).
-Set the speaker by voice or on the web page if:
+The slider can do nothing when:
 
-- The phone is at 100 % and the speaker is too quiet.
-- Someone set the speaker to 0 %, or another phone left it at 0 %.
+- The phone has just connected. Its first press can do nothing. Press again.
+- The speaker was at 0 % when the phone connected. Only a press up brings the
+  sound back, so turn a phone that is at 100 % down first, then up.
+- The phone is at 100 % and the speaker is too quiet, or someone set the speaker
+  to 0 %. Set the speaker by voice or on the web page.
 
 ### More logs
 

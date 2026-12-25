@@ -23,11 +23,12 @@
      phone at 100 %. A connection's first reading sets it, and so does the next reading after
      someone set the speaker by voice, the web page or a remote: `base = min(100, level * 100 /
      phone)`, with the phone's volume that was in force while that level was set. If that was 0 %,
-     `base` is the level itself, or 20 % if the level is 0 % too. The formula runs only at a first
-     reading and when the phone's percentage changes.
+     `base` is the level itself. At a first reading of a speaker at 0 %, `base` is 20 %. The formula
+     runs only at a first reading and when the phone's percentage changes.
   4. A new `PCM1` object, another phone or Bluetooth becoming active starts with a first reading. So
-     does a first signal above BlueZ's copy, unless that copy was 0 %: a phone can send its own
-     level with no touch. A first reading can lower the level, never raise it.
+     does the first signal after BlueZ's copy, unless it is at or below a copy of less than 100 %: a
+     phone can send its own level with no touch, and BlueZ answers 100 % until it has one. A first
+     reading or a move down never raises the level.
   5. On a muted speaker, a first reading or a move down keeps the mute and scales the level that the
      mute restores. A move up ends the mute.
 - **Consequences:**
@@ -38,11 +39,13 @@
     phone at 100 % gives 100 %.
   - A level that someone sets above the phone's percentage stands until the phone moves. The next
     press up then lowers it: speaker 60 %, phone from 50 % to 56 % gives 56 %.
-  - A speaker that someone set to 0 %, or that a phone left at 0 %, stays silent for a phone above
-    0 %. Voice, the page or a remote ends that.
+  - A speaker that is at 0 % when a phone connects stays there until that phone's next move up, and
+    then plays at 20 % at most. If someone sets it to 0 % later, that phone cannot end it before its
+    next first reading.
   - A restart of jasper-mux forgets `base`; the next first reading sets it again.
-  - BlueZ answers 100 % until it has a phone's level. If that level comes after the read, the
-    speaker goes down with it.
+  - The first press of a phone that comes back at the 100 % it had is a first reading, so one press
+    down changes nothing, and `base` can end higher: speaker 30 %, phone to 50 % in one move and
+    back to 100 % gives 60 %.
   - During a measurement only a phone at 0 % changes the sound. The rest lands when the hold ends.
   - A lost signal waits for the next move.
   - bluealsa keeps `SoftVolume=false` per phone. After a rollback, `--volume=software` corrects it.

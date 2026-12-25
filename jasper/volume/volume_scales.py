@@ -45,15 +45,16 @@ class PhoneScale:
     def apply(self, phone: int, level_now: int, *, first: bool) -> int:
         """The speaker's level for a phone at ``phone``. ``base`` follows
         ``level_now`` at a connection's ``first`` reading, and when someone
-        else set ``level_now``."""
+        else set ``level_now``. Only a move up raises the level."""
         if first or level_now != self.level:
             in_force = phone if first else self.reading
-            self.base = (
-                min(100.0, level_now * 100 / in_force) if in_force
-                else level_now or REGRESS_SAFE_LOW_PCT
-            )
-        self.reading = phone
+            self.base = min(100.0, level_now * 100 / (in_force or 100))
+            if first and not level_now:
+                self.base = REGRESS_SAFE_LOW_PCT
         self.level = round(self.base * phone / 100)
+        if first or phone <= self.reading:
+            self.level = min(self.level, level_now)
+        self.reading = phone
         return self.level
 
 
