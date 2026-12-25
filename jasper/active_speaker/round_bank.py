@@ -45,7 +45,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple
 
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable, unavailable
-from jasper.platform.atomic_io import advisory_file_lock
+from jasper.platform.atomic_io import advisory_file_lock, atomic_write_json
 from jasper.platform.id_prefix import ID_AMBIGUOUS, ambiguity, ids_named
 from jasper.platform.log_event import log_event
 
@@ -250,10 +250,16 @@ def bank_round(
     session_id = str(info.get("session_id") or session_dir.name)
     target = Path(campaign_root or candidate_campaign_root()) / session_id
     if target.exists():
-        existing = json.loads((target / "provenance.json").read_text())
-        if existing.get("session_id") == session_id:
-            return BankedRound(target, existing)
-        raise RoundBankError(REASON_ALREADY_BANKED, f"{target} is already banked")
+        try:
+            existing = json.loads((target / "provenance.json").read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError):
+            existing = None
+        if isinstance(existing, dict):
+            if existing.get("session_id") == session_id:
+                return BankedRound(target, existing)
+            raise RoundBankError(REASON_ALREADY_BANKED, f"{target} is already banked")
+        # Provenance is a bank's last write, so a power cut stopped this one.
+        shutil.rmtree(target)
 
     documents = _ssot_documents(
         design_draft_path,
@@ -285,10 +291,7 @@ def bank_round(
             "session_id": session_id,
             "views": views,
         }
-        (target / "provenance.json").write_text(
-            json.dumps(provenance, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
+        atomic_write_json(target / "provenance.json", provenance)
         banked = True
     finally:
         if not banked:

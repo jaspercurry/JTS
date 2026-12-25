@@ -146,6 +146,37 @@ def test_a_banked_round_is_never_overwritten(tmp_path):
     assert (first.path / "provenance.json").is_file()
 
 
+@pytest.mark.parametrize("provenance", [None, '{"session_id": "', "[]"], ids=["missing", "truncated", "not-an-object"])
+def test_a_round_cut_while_banking_is_banked_again(tmp_path, provenance):
+    session_dir = _live_session(tmp_path)
+    kwargs = {"campaign_root": tmp_path / "campaigns", **_ssot(tmp_path, present=False)}
+    cut = bank_round(session_dir, **kwargs).path
+    (cut / "provenance.json").unlink()
+    if provenance is not None:
+        (cut / "provenance.json").write_text(provenance)
+    (cut / "half-written").touch()
+
+    banked = bank_round(session_dir, **kwargs)
+
+    assert banked.path == cut and not (cut / "half-written").exists()
+    assert json.loads((cut / "provenance.json").read_text()) == banked.provenance
+    assert load_banked_round(cut).session_dir == round_inputs(cut).session_dir
+
+
+def test_a_round_whose_provenance_cannot_be_opened_is_not_removed(tmp_path):
+    """An error of the disk is not a cut bank: the round stays."""
+    session_dir = _live_session(tmp_path)
+    kwargs = {"campaign_root": tmp_path / "campaigns", **_ssot(tmp_path, present=False)}
+    banked = bank_round(session_dir, **kwargs).path
+    (banked / "provenance.json").unlink()
+    (banked / "provenance.json").mkdir()
+
+    with pytest.raises(OSError):
+        bank_round(session_dir, **kwargs)
+
+    assert (banked / "packet.json").is_file()
+
+
 def test_a_round_its_bookkeeping_refuses_leaves_no_half_built_round(tmp_path):
     session_dir = _live_session(tmp_path)
     write_manifest(session_dir, program="close/woofer")
