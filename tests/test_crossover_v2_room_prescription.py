@@ -54,7 +54,6 @@ from jasper.active_speaker.crossover_v2.room_prescription import (
     read_room_prescription,
     room_prescription_to_candidate_fields,
 )
-from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.platform.biquad import PeqFilter
 from jasper.active_speaker.tuning_calls import program_call, tune_call
@@ -62,7 +61,7 @@ from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS
 from jasper.cli import tune
 from jasper.platform.id_prefix import ID_AMBIGUOUS
 
-from tests.crossover_v2_banked_round import SEAT_GRID_HZ, bank_seat_round
+from tests.crossover_v2_banked_round import SEAT_GRID_HZ, bank_round_beside, bank_seat_round
 from tests.active_speaker_fixtures import base_is
 from tests.run_manifest_fixture import IN_ROOM_CLEARED, manifest_set, write_manifest
 from tests.room_median_fixture import analyzed_room_documents as analyzed_room_documents
@@ -384,9 +383,7 @@ def _bank_room_round(tmp_path: Path, *, split: int | None = None) -> Path:
         manifest_set(members, set_id=None if split is None else f"set-{number}", cleared_layers=IN_ROOM_CLEARED)
         for number, members in enumerate([rows] if split is None else [rows[:split], rows[split:]])])
     mark_state(inputs.session_dir, "applied")
-    absent = {name: tmp_path / "absent" / name for name in (
-        "design_draft_path", "applied_profile_path", "repeat_floor_path", "declared_geometry_path")}
-    return bank_round(inputs.session_dir, campaign_root=tmp_path / "bank", view_runner=run_bookkeeping, **absent).path
+    return bank_round_beside(inputs.session_dir, campaign_root=tmp_path / "bank", view_runner=run_bookkeeping).path
 
 
 def _banked_room_views(bank: Path, view: str = "room") -> dict[str, Path]:
