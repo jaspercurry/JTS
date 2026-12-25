@@ -34,6 +34,10 @@ def _spend_cap_section_html(state: dict[str, str], csrf_token: str, selected: st
         status_badge = _badge_html("disabled", "idle")
         compare = "disabled"
         remaining = "disabled"
+    elif status["usage_error"]:
+        status_badge = _badge_html("unreadable", "danger")
+        compare = "—"
+        remaining = "—"
     elif not status["usage_available"]:
         status_badge = _badge_html("no usage yet", "idle")
         compare = "—"

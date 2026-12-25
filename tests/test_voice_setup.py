@@ -314,6 +314,21 @@ def test_costs_renders_spend_cap_status_and_save_form(tmp_path: Path):
     assert "$0.2500" in page
 
 
+@pytest.mark.parametrize("ledger, tone, remaining", [
+    (None, "idle", "$2.0000"), (b"not a sqlite database at all", "danger", "—"),
+])
+def test_costs_tells_an_unreadable_ledger_from_an_absent_one(tmp_path: Path, ledger, tone, remaining):
+    db = tmp_path / "usage.db"
+    if ledger is not None:
+        db.write_bytes(ledger)
+    page = voice_cost_page.costs_html(
+        {"JASPER_USAGE_DB": str(db), "JASPER_DAILY_SPEND_CAP_USD": "2.00"}, "tok",
+    ).decode()
+
+    assert f'<dt>Status</dt><dd><span class="badge badge--{tone}">' in page
+    assert f"<dt>Remaining</dt><dd>{remaining}</dd>" in page
+
+
 def test_apply_spend_cap_writes_env_keys_and_preserves_provider_state():
     current = {"JASPER_VOICE_PROVIDER": "openai", "OPENAI_API_KEY": "sk-x"}
     new, err = voice_setup.apply_spend_cap({
