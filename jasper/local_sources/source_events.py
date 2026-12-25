@@ -9,6 +9,9 @@ producer notifications into ``notify(source, via)`` hints; :mod:`jasper.mux`
 then re-reads every authoritative source state and runs its one policy path.
 Notifications may be duplicated, stale, or lost. The mux coalesces duplicates
 and its fixed 1 Hz patrol repairs lost alerts.
+
+A Bluetooth phone's volume is the one value taken from a signal: bluealsa
+sends it with each change (ADR-0503). A lost one waits for the next move.
 """
 from __future__ import annotations
 
@@ -29,6 +32,7 @@ from jasper.local_sources.source_state import MPRIS_DEST, MPRIS_PATH, MPRIS_PLAY
 logger = logging.getLogger("jasper.source_events")
 
 Notify = Callable[[Source, str], None]
+NotifyBluetoothVolume = Callable[[str, int | None], None]
 
 _IN_CLOSE_WRITE = 0x00000008
 _IN_MOVED_TO = 0x00000080
@@ -41,7 +45,11 @@ _INOTIFY_EVENT = struct.Struct("iIII")
 
 _PROPERTIES_IFACE = "org.freedesktop.DBus.Properties"
 _OBJECT_MANAGER_IFACE = "org.freedesktop.DBus.ObjectManager"
-_BT_INTERFACES = frozenset({"org.bluez.MediaTransport1", "org.bluealsa.PCM1"})
+_BLUEALSA_PCM_IFACE = "org.bluealsa.PCM1"
+# The PCM that carries a phone's audio to us. A headset or an HFP link has
+# another suffix.
+_BLUEALSA_PHONE_PCM_SUFFIX = "/a2dpsnk/source"
+_BT_INTERFACES = frozenset({"org.bluez.MediaTransport1", _BLUEALSA_PCM_IFACE})
 _DBUS_IFACE = "org.freedesktop.DBus"
 # A producer that dies mid-stream emits no PropertiesChanged and no
 # InterfacesRemoved; its bus name simply loses its owner. Without these the
@@ -109,6 +117,42 @@ def classify_source_signal(
         if names.intersection(_BT_INTERFACES):
             return (Source.BLUETOOTH,)
     return ()
+
+
+def bluetooth_volume_from_signal(
+    *,
+    interface: str | None,
+    member: str | None,
+    path: str | None,
+    body: list[Any],
+) -> tuple[str, int | None] | None:
+    """The phone PCM a bluealsa signal names, with its volume (0-127).
+
+    The volume is None when the PCM was just created or is gone. A new PCM
+    reads 127 until the phone sends its own level, so that value is not passed
+    on. The whole answer is None for every other signal.
+    """
+    if len(body) < 2:
+        return None
+    if (
+        interface == _OBJECT_MANAGER_IFACE
+        and member in {"InterfacesAdded", "InterfacesRemoved"}
+        and _BLUEALSA_PCM_IFACE in body[1]
+        and str(body[0]).endswith(_BLUEALSA_PHONE_PCM_SUFFIX)
+    ):
+        return str(body[0]), None
+    if (
+        interface == _PROPERTIES_IFACE
+        and member == "PropertiesChanged"
+        and body[0] == _BLUEALSA_PCM_IFACE
+        and path is not None
+        and path.endswith(_BLUEALSA_PHONE_PCM_SUFFIX)
+        and "Volume" in body[1]
+    ):
+        # Two channels, one byte each: bit 7 is bluealsa's own mute, bits 0-6
+        # the level. Channel 1 is the high byte; a mono PCM's low byte is 0.
+        return path, (body[1]["Volume"].value >> 8) & 0x7F
+    return None
 
 
 def inotify_changed_names(data: bytes) -> tuple[str, ...]:
@@ -213,7 +257,9 @@ async def _watch_spotify_state_once(path: Path, notify: Notify) -> None:
         os.close(fd)
 
 
-async def watch_dbus_sources(notify: Notify) -> None:
+async def watch_dbus_sources(
+    notify: Notify, notify_bluetooth_volume: NotifyBluetoothVolume,
+) -> None:
     """Subscribe to AirPlay and Bluetooth state-change signals on system D-Bus."""
     delay = _RETRY_INITIAL_SEC
     warned = False
@@ -250,7 +296,7 @@ async def watch_dbus_sources(notify: Notify) -> None:
                 "type='signal',interface='org.freedesktop.DBus.Properties',"
                 "member='PropertiesChanged',arg0='org.bluez.MediaTransport1'",
                 "type='signal',interface='org.freedesktop.DBus.Properties',"
-                "member='PropertiesChanged',arg0='org.bluealsa.PCM1'",
+                f"member='PropertiesChanged',arg0='{_BLUEALSA_PCM_IFACE}'",
                 "type='signal',interface='org.freedesktop.DBus.ObjectManager'",
                 *(
                     "type='signal',interface='org.freedesktop.DBus',"
@@ -273,13 +319,22 @@ async def watch_dbus_sources(notify: Notify) -> None:
             def _message(message: Any) -> None:
                 if message.message_type != MessageType.SIGNAL:
                     return
+                body = list(message.body or ())
                 for source in classify_source_signal(
                     interface=message.interface,
                     member=message.member,
                     path=message.path,
-                    body=list(message.body or ()),
+                    body=body,
                 ):
                     notify(source, "dbus")
+                volume = bluetooth_volume_from_signal(
+                    interface=message.interface,
+                    member=message.member,
+                    path=message.path,
+                    body=body,
+                )
+                if volume is not None:
+                    notify_bluetooth_volume(*volume)
 
             bus.add_message_handler(_message)
             log_event(logger, "source_event.adapter_ready", adapter="dbus")
@@ -311,6 +366,7 @@ async def watch_dbus_sources(notify: Notify) -> None:
 
 def start_source_event_tasks(
     notify: Notify,
+    notify_bluetooth_volume: NotifyBluetoothVolume,
     *,
     spotify_state_path: str,
 ) -> list[asyncio.Task[None]]:
@@ -327,7 +383,7 @@ def start_source_event_tasks(
             name="mux-spotify-events",
         ),
         asyncio.create_task(
-            watch_dbus_sources(notify),
+            watch_dbus_sources(notify, notify_bluetooth_volume),
             name="mux-dbus-events",
         ),
     ]

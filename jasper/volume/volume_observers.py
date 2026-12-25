@@ -4,32 +4,15 @@
 
 """Inbound source-volume observers for the volume coordinator.
 
-When the user drags the Spotify app's slider or hits the BT volume
-buttons on their phone, the corresponding receiver-side daemon sees the
-change immediately. We poll those daemons at 1 Hz so the coordinator's
-canonical `listening_level` reflects user-side movements without
-requiring the user to also tell Jarvis.
+When the user moves the Spotify app's slider or a Bluetooth phone's volume,
+the observer feeds that into the coordinator's canonical `listening_level`.
 
-AirPlay is intentionally different: its inbound path is shairport's own
-volume hook (deploy/bin/jasper-airplay-volume, ADR-0206), and receiver→sender
-reflection stays impossible on AirPlay 2 (ADR-0176), so JTS keeps AirPlay
-speaker volume on CamillaDSP.
-
-Why polling (not DBus PropertiesChanged subscriptions). The codebase
-already uses `busctl` subprocess for DBus one-shot calls (renderer.py,
-mux.py). A live subscription would require a different DBus library
-(dbus-next). For our use case the ergonomic wins of subscriptions
-don't materialize: source-side volume changes happen at finger-touch
-speed (1 Hz polling captures everything), and a polling loop is
-simpler to reason about — one well-placed sleep, one error path per
-source, no long-lived subscription state to manage.
-
-Cadence: 1 Hz, mirroring jasper-mux's source-state poll. A tick probes at
-most one daemon, the active source's — every other reading was discarded,
-and the BT probe forks a subprocess — so an idle box runs none. AirPlay and
-USB sink run none even when active: both are event-driven inbound (the
-shairport volume hook; the usbsink daemon's `source="usbsink"` posts to
-jasper-control), so this observer never polls them.
+Spotify is polled: a 1 Hz tick reads librespot's state file while Spotify is
+the active source. A Bluetooth phone's volume is pushed: bluealsa signals it,
+`jasper.local_sources.source_events` hands it to `note_bluetooth_volume`, and
+that wakes the tick. AirPlay and USB sink never come through here: both post
+to jasper-control (shairport's volume hook, ADR-0206; the usbsink daemon's
+`source="usbsink"`).
 
 Echo prevention belongs to the coordinator: an observation matching a
 value it wrote within ECHO_WINDOW_SEC is ignored as its own echo.
@@ -44,36 +27,33 @@ the backstop.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
-import re
-from functools import partial
 from typing import Optional
 
-from jasper.platform import busctl
 from jasper.local_sources import librespot_state
-from jasper.bluetooth.bluealsa_probe import active_transport_path
 from jasper.platform.log_event import log_event
 from jasper.local_sources.music_sources import Source
 from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.volume.volume_reconcile import read_fader_hold
 
 logger = logging.getLogger("jasper.volume_observers")
-_bluez_alsa_active_transport_path = partial(active_transport_path, logger)
 
 
 class VolumeObserver:
-    """Polls the active source's current volume at a fixed cadence and
-    feeds detected changes into the coordinator. One instance covers
-    the built-in protocol-volume surfaces (AirPlay, Spotify,
-    Bluetooth); USB sink's host-volume observer lives in
-    `jasper.volume.volume_bridge`. Per-source last-seen state makes
-    change detection cheap.
+    """Feeds the active source's volume changes into the coordinator.
+    One instance covers Spotify and Bluetooth; USB sink's host-volume
+    observer lives in `jasper.volume.volume_bridge`. Per-source last-seen
+    state makes change detection cheap.
 
     The observer runs as one asyncio task and is started/stopped by
     jasper-mux's ``run``. Cancelling the task is the documented
     shutdown path."""
 
     POLL_INTERVAL_SEC = 1.0
+    # Half CamillaDSP's 400 ms fader ramp, so a held volume key is one
+    # continuous ramp, not one restarted at every step.
+    WAKE_SPACING_SEC = 0.2
 
     def __init__(
         self,
@@ -93,13 +73,19 @@ class VolumeObserver:
             Source.BLUETOOTH: None,
         }
         # Renderer values are not unique transition identities: two rapid
-        # mutes can both present zero. Track the coordinator-owned revision
-        # alongside the native value so a new mute token is observed even
-        # when the renderer number did not change.
-        self._last_seen_revision: dict[Source, str | None] = {
+        # mutes can both present zero, and two phones can both present 50%.
+        # Track the coordinator's mute token (Spotify) or the phone connection
+        # (Bluetooth) alongside the native value.
+        self._last_seen_revision: dict[Source, str | int | None] = {
             Source.SPOTIFY: None,
             Source.BLUETOOTH: None,
         }
+        # The phone's last signalled volume (0-127), the bluealsa PCM that
+        # signalled it, and a count that names that PCM's connection.
+        self._bluetooth_volume: int | None = None
+        self._bluetooth_pcm: str | None = None
+        self._bluetooth_connection = 0
+        self._wake = asyncio.Event()
         # Last observed active_source (idle / airplay / spotify / bt).
         self._last_active_source: Source | None = None
         self._task: asyncio.Task | None = None
@@ -122,6 +108,19 @@ class VolumeObserver:
             pass
         self._task = None
 
+    def note_bluetooth_volume(self, pcm: str, volume: int | None) -> None:
+        """Take a phone's volume (0-127) and wake the tick. ``None`` forgets
+        ``pcm``: it was just created, or it is gone."""
+        if volume is None:
+            if pcm == self._bluetooth_pcm:
+                self._bluetooth_pcm = self._bluetooth_volume = None
+            return
+        if pcm != self._bluetooth_pcm:
+            self._bluetooth_pcm = pcm
+            self._bluetooth_connection += 1
+        self._bluetooth_volume = volume
+        self._wake.set()
+
     async def _run(self) -> None:
         # Reported on its edges only: at 1 Hz a per-tick line is 3,600 an
         # hour, and a held fault says nothing the first one did not.
@@ -142,10 +141,13 @@ class VolumeObserver:
                     log_event(logger, "volume.observer_tick_recovered",
                               consecutive_failures=consecutive_failures)
                     consecutive_failures = 0
-            try:
-                await asyncio.sleep(self.POLL_INTERVAL_SEC)
-            except asyncio.CancelledError:
-                raise
+            await asyncio.sleep(self.WAKE_SPACING_SEC)
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(
+                    self.POLL_INTERVAL_SEC - self.WAKE_SPACING_SEC,
+                ):
+                    await self._wake.wait()
+            self._wake.clear()
 
     async def _tick(self) -> None:
         try:
@@ -163,16 +165,17 @@ class VolumeObserver:
                 self._last_seen_revision[current_active] = None
             self._last_active_source = current_active
 
-        # Exactly one probe, the active source's: the other readings were
-        # discarded and each but Spotify's forks a busctl/bluealsa-cli child.
         if current_active == Source.SPOTIFY:
             spotify_pct = await self._read_spotify_percent()
             if spotify_pct is not None:
                 await self._maybe_observe(Source.SPOTIFY, float(spotify_pct))
-        elif current_active == Source.BLUETOOTH:
-            bt_vol = await self._read_bluetooth_volume()
-            if bt_vol is not None:
-                await self._maybe_observe(Source.BLUETOOTH, float(bt_vol))
+        elif (
+            current_active == Source.BLUETOOTH
+            and self._bluetooth_volume is not None
+        ):
+            await self._maybe_observe(
+                Source.BLUETOOTH, float(self._bluetooth_volume),
+            )
 
         # Self-healing convergence backstop; internally gated and idempotent.
         # See `VolumeCoordinator.maybe_reconcile_camilla` for the gates.
@@ -186,16 +189,21 @@ class VolumeObserver:
 
     async def _maybe_observe(self, source: Source, value: float) -> None:
         last = self._last_seen[source]
-        revision = self._coord.source_observation_revision(source)
         last_revision = self._last_seen_revision[source]
-        # First observation per source DOES propagate. Each source
-        # owns its own remembered volume (Spotify cloud restores
-        # per-account; macOS restores per-AirPlay-device; phone
-        # restores per-BT-device), so the source's reality on first
-        # contact is the right value for listening_level to reflect.
-        # Subsequent observations propagate only on a real change
-        # (>0.5 unit delta) — AirPlay's dB is fractional and can
-        # jitter; we don't want polling churn.
+        revision: str | int | None
+        may_raise = True
+        if source == Source.BLUETOOTH:
+            revision = self._bluetooth_connection
+            # A phone's first reading after it connects, and a slider moved
+            # down, never make the speaker louder. See ADR-0503.
+            may_raise = (
+                last is not None and revision == last_revision and value > last
+            )
+        else:
+            revision = self._coord.source_observation_revision(source)
+        # First observation per source DOES propagate: Spotify's cloud
+        # restores its own volume per account, and listening_level follows
+        # it. Later ones propagate only on a real change.
         if (
             last is None
             or abs(value - last) > 0.5
@@ -208,7 +216,7 @@ class VolumeObserver:
             accepted = await self._coord.observe_source_volume(
                 source,
                 value,
-                initial=last is None,
+                may_raise=may_raise,
             )
             # A declined observation has not crossed the coordinator's
             # source/mute/echo policy. Do not cache it as truth: retry on the
@@ -229,27 +237,3 @@ class VolumeObserver:
         active session (no recent volume event) or when the file
         doesn't exist yet."""
         return librespot_state.volume_percent(self._librespot_state_path)
-
-    async def _read_bluetooth_volume(self) -> Optional[int]:
-        """Read the active A2DP transport's MediaTransport1.Volume
-        (uint16 0..127). Returns None on no active transport or any
-        DBus error."""
-        path = await _bluez_alsa_active_transport_path()
-        if path is None:
-            return None
-        out = await busctl.get_property(
-            "org.bluealsa", path,
-            "org.bluez.MediaTransport1", "Volume",
-            bus="--system",
-        )
-        if out is None:
-            return None
-        # busctl Get returns "v q <number>" for uint16.
-        m = re.search(r"\d+", out)
-        if not m:
-            return None
-        try:
-            v = int(m.group(0))
-        except ValueError:
-            return None
-        return max(0, min(127, v))

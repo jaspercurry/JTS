@@ -10,7 +10,7 @@ import logging
 import threading
 import time
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -28,11 +28,9 @@ from tests.volume_coordinator_fixtures import (
     pushes as pushes,
 )
 
-from jasper.bluetooth import bluealsa_probe
 from jasper.camilla import client as camilla
 from jasper.volume import volume_process
 from jasper.local_sources import spotify_router as spotify_router_mod
-from jasper.volume import volume_push_sources as vps_mod
 from jasper.local_sources.spotify_accounts import Account
 from jasper.control.volume_ops import with_coordinator
 from jasper.platform.control_client import ControlError
@@ -43,9 +41,6 @@ from jasper.measurement_window.voice_lease import MEASUREMENT_AUTOCLEAR_SEC
 from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.volume.volume_echo import ECHO_WINDOW_SEC
 from jasper.volume.volume_scales import (
-    BT_VOLUME_MAX,
-    bt_volume_to_listening_level,
-    listening_level_to_bt_volume,
     listening_level_to_spotify_percent,
     spotify_percent_to_listening_level,
 )
@@ -61,13 +56,6 @@ from jasper.volume.volume_state import VolumeState
 from jasper.web import sound_profile_apply
 
 
-@pytest.fixture(autouse=True)
-def _reset_bluealsa_probe_state():
-    bluealsa_probe.note_probe_success()
-    yield
-    bluealsa_probe.note_probe_success()
-
-
 # ---------- mapping helpers -------------------------------------------------
 
 
@@ -75,19 +63,6 @@ def _reset_bluealsa_probe_state():
 def test_spotify_round_trip(level):
     pct = listening_level_to_spotify_percent(level)
     assert spotify_percent_to_listening_level(pct) == level
-
-
-@pytest.mark.parametrize("level", [0, 25, 50, 75, 100])
-def test_bt_round_trip(level):
-    vol = listening_level_to_bt_volume(level)
-    assert 0 <= vol <= BT_VOLUME_MAX
-    # ±1pp slack for the percent↔127 conversion at non-multiples
-    assert abs(bt_volume_to_listening_level(vol) - level) <= 1
-
-
-def test_clamping_below_zero_and_above_100():
-    assert listening_level_to_bt_volume(-10) == 0
-    assert listening_level_to_bt_volume(150) == BT_VOLUME_MAX
 
 
 # ---------- outbound dispatch ----------------------------------------------
@@ -125,14 +100,14 @@ async def test_set_volume_nonzero_clears_mute_after_volume_write(tmp_path):
     ]
 
 
-async def test_set_volume_airplay_active_routes_to_camilla(tmp_path, pushes):
-    """AirPlay is camilla-as-master: remote/voice/HTTP changes must be
-    audible even though modern AirPlay 2 sender slider reflection via
-    shairport-sync is unavailable."""
-    coord, cam, _ = _coord(tmp_path, active={"aplactive": True})
+@pytest.mark.parametrize("active_key", ["aplactive", "btactive", "usbsinkactive"])
+async def test_set_volume_routes_to_camilla(tmp_path, pushes, active_key):
+    """Every source but Spotify is camilla-as-master: JTS never writes the
+    sender's own slider, so a remote/voice/HTTP change lands on the fader."""
+    coord, cam, _ = _coord(tmp_path, active={active_key: True})
     await coord.set_listening_level(50)
     assert cam.set_calls == [pytest.approx(percent_to_db(50))]
-    assert pushes.calls == []
+    assert pushes.spotify == []
 
 
 async def test_manual_selected_source_overrides_raw_renderer_probe(
@@ -157,7 +132,7 @@ async def test_set_volume_spotify_active_routes_to_spotify(tmp_path, pushes):
     assert cam.set_calls == []  # Spotify is push-mode; camilla untouched
 
 
-# ---------- the real Spotify/Bluetooth pushes (every other test stubs them) --
+# ---------- the real Spotify push (every other test stubs it) ---------------
 
 
 def _spotify_account(*, devices_fn, volume_fn=None) -> AccountClient:
@@ -230,41 +205,6 @@ async def test_set_spotify_push_result_and_echo_stamp(
         assert volume_calls == [listening_level_to_spotify_percent(55)]
 
 
-@pytest.mark.parametrize("ok", [True, False], ids=["ok", "failure"])
-async def test_set_bluetooth_push_result_and_echo_stamp(tmp_path, monkeypatch, ok):
-    monkeypatch.setattr(
-        vps_mod,
-        "_bluez_alsa_active_transport_path",
-        AsyncMock(return_value="/transport"),
-    )
-    set_property = AsyncMock(return_value=ok)
-    monkeypatch.setattr(vps_mod.busctl, "set_property", set_property)
-    _use_real_pushes(monkeypatch)
-    coord, cam, _ = _real_coord(tmp_path, active={"btactive": True})
-
-    await coord.set_listening_level(55)
-
-    set_property.assert_awaited_once_with(
-        "org.bluealsa",
-        "/transport",
-        "org.bluez.MediaTransport1",
-        "Volume",
-        "q",
-        str(listening_level_to_bt_volume(55)),
-        bus="--system",
-    )
-    assert cam.set_calls == ([] if ok else [pytest.approx(percent_to_db(55))])
-    observed = listening_level_to_bt_volume(30)
-    assert await coord.observe_source_volume(Source.BLUETOOTH, observed) is (not ok)
-
-
-async def test_set_volume_bluetooth_active_routes_to_bt(tmp_path, pushes):
-    coord, cam, _ = _coord(tmp_path, active={"btactive": True}, db=-25.0)
-    await coord.set_listening_level(60)
-    assert pushes.bluetooth == [60]
-    assert cam.set_calls == []  # BT is push-mode; camilla untouched
-
-
 @pytest.mark.parametrize(
     ("active", "level"),
     [
@@ -287,7 +227,7 @@ async def test_airplay_outranks_every_other_active_renderer(
     await coord.set_listening_level(level)
 
     assert cam.set_calls == [pytest.approx(percent_to_db(level))]
-    assert pushes.calls == []
+    assert pushes.spotify == []
     # AirPlay, not the USB sink, is the source whose readings count.
     assert await coord.observe_source_volume(Source.USBSINK, level) is False
     assert await coord.observe_source_volume(Source.AIRPLAY, level) is True
@@ -1106,16 +1046,6 @@ async def test_volume_coordinator_proceeds_when_camilla_unreachable(tmp_path):
 # ---------- USB sink (camilla-master, host-slider observed inbound) --------
 
 
-async def test_set_volume_usbsink_active_routes_to_camilla(tmp_path, pushes):
-    """USB sink behaves like AirPlay for outbound: remote/voice writes
-    land on CamillaDSP. The gadget mixer is NOT written back to (the
-    host's slider is observed-only)."""
-    coord, cam, _ = _coord(tmp_path, active={"usbsinkactive": True})
-    await coord.set_listening_level(60)
-    assert cam.set_calls == [pytest.approx(percent_to_db(60))]
-    assert pushes.calls == []
-
-
 async def test_observe_usbsink_updates_listening_level_when_active(tmp_path):
     """Host slider moves while USB is the active source — listening
     level follows and CamillaDSP, the USB carrier, is updated."""
@@ -1267,75 +1197,6 @@ async def test_observe_usbsink_clamps_out_of_range(tmp_path):
 
     await coord.observe_source_volume(Source.USBSINK, -20)
     assert coord.get_listening_level() == 0
-
-
-# ---------- bluealsa transport-path probe goes through shared backoff -------
-#
-# volume_push_sources._bluez_alsa_active_transport_path runs in
-# jasper-control on every BT volume set from the remote/web. It must reuse
-# jasper.bluetooth.bluealsa_probe so a D-Bus permission denial backs off process-wide
-# instead of hammering the system bus once per volume set. These tests fail
-# if the helper reverts to its own raw `bluealsa-cli list-pcms` subprocess.
-
-
-def _fake_pcm_list(monkeypatch, stdout: bytes, returncode: int = 0) -> dict[str, int]:
-    """Stand in for `bluealsa-cli list-pcms`, counting spawns."""
-    calls = {"n": 0}
-
-    class _Proc:
-        def __init__(self) -> None:
-            self.returncode = returncode
-
-        async def communicate(self):
-            return stdout, b"permission denied" if returncode else b""
-
-    async def fake_exec(*args, **kwargs):
-        calls["n"] += 1
-        return _Proc()
-
-    monkeypatch.setattr("asyncio.create_subprocess_exec", fake_exec)
-    return calls
-
-
-@pytest.mark.parametrize(
-    ("stdout", "expected"),
-    [
-        pytest.param(
-            b"/org/bluealsa/hci0/dev_AA_BB_CC_DD_EE_FF/a2dpsnk/source PCM ...\n",
-            "/org/bluealsa/hci0/dev_AA_BB_CC_DD_EE_FF/a2dpsnk/source",
-            id="one_transport",
-        ),
-        pytest.param(b"", None, id="no_transport"),
-    ],
-)
-async def test_bluez_transport_path_parses_the_pcm_list(
-    monkeypatch, stdout, expected,
-):
-    _fake_pcm_list(monkeypatch, stdout)
-
-    assert await vps_mod._bluez_alsa_active_transport_path() == expected
-
-
-@pytest.mark.parametrize(
-    "tripped_by_another_consumer",
-    [pytest.param(False, id="own_failure"), pytest.param(True, id="shared_backoff")],
-)
-async def test_bluez_transport_path_honours_the_shared_probe_backoff(
-    monkeypatch, tripped_by_another_consumer,
-):
-    """The backoff is process-wide: a D-Bus rejection recorded by ANY
-    bluealsa_probe consumer short-circuits this helper's next probe without
-    spawning. Pins the 'shared module', not a per-caller, contract."""
-    calls = _fake_pcm_list(monkeypatch, b"", returncode=1)
-    if tripped_by_another_consumer:
-        bluealsa_probe.note_probe_failure("rc=1", vps_mod.logger)
-        expected_spawns = 0
-    else:
-        assert await vps_mod._bluez_alsa_active_transport_path() is None
-        expected_spawns = 1
-
-    assert await vps_mod._bluez_alsa_active_transport_path() is None
-    assert calls["n"] == expected_spawns
 
 
 # ---------- graph-swap duck release -----------------------------------------

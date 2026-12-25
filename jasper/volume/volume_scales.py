@@ -2,10 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Native-units <-> canonical listening_level maps for each push source.
+"""Native-units <-> canonical listening_level maps for each source.
 
 `jasper.volume.volume_coordinator` owns which attenuator carries the canonical
-0-100 `listening_level`; observers and push writers share these conversions.
+0-100 `listening_level`; observers and the push writer share these conversions.
 """
 from __future__ import annotations
 
@@ -23,14 +23,8 @@ def spotify_percent_to_listening_level(pct: int) -> int:
     return max(0, min(100, int(pct)))
 
 
-# Bluetooth's MediaTransport1.Volume is uint16 0..127 (AVRCP 1.6
-# absolute-volume scale).
+# AVRCP's absolute-volume scale is 0..127.
 BT_VOLUME_MAX = 127
-
-
-def listening_level_to_bt_volume(level: int) -> int:
-    p = max(0, min(100, int(level)))
-    return round(p * BT_VOLUME_MAX / 100.0)
 
 
 def bt_volume_to_listening_level(vol: int) -> int:

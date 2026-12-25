@@ -1258,7 +1258,7 @@ async def test_a_failed_auto_handoff_is_retried_unless_a_newer_start_wins(
 
 
 @pytest.mark.parametrize(
-    ("winner", "handed_back"), [(S, True), (B, True), (A, False)],
+    ("winner", "handed_back"), [(S, True), (B, False), (A, False)],
 )
 async def test_a_push_mode_winner_stopping_hands_camilla_the_idle_level(
     mux, probes, winner, handed_back,
@@ -1296,6 +1296,9 @@ async def test_run_restores_the_level_once_then_starts_the_one_observer(
         def __init__(self, coordinator, *, librespot_state_path):
             assert coordinator is coord
             lifecycle.append("observer")
+
+        def note_bluetooth_volume(self, pcm, volume):
+            pass
 
         async def start(self):
             lifecycle.append("observer_start")
