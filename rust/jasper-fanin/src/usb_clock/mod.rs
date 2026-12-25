@@ -74,13 +74,11 @@ pub fn build_obs(signals: &HostClockSignals) -> Obs {
             && !signals.resampler.decay_refilling.load(Ordering::Relaxed),
         // Cursor-relative fill (frame-granular), DESCENT-COMPENSATED into
         // ceiling terms: `fill + (ceiling − held)`. During a cushion descent
-        // the raw fill follows the commanded held-target ramp down; fed raw it
-        // inflated the ladder's fill-variance telemetry (the cascade
-        // limit-cycle falsifier) with the decay's own ramp — the same #3466
-        // contamination class as the correction observable below. A tracked
-        // descent now feeds ~ceiling (flat); with the decay idle
-        // (held == ceiling) this is bit-identical to the raw fill. Second
-        // consumer: the ladder's `published_fill_frames()` mean, so during a
+        // the raw fill follows the commanded held-target ramp down; fed raw, the
+        // decay's own ramp would read as fill motion (#3466). A tracked descent
+        // feeds ~ceiling (flat); with the decay idle (held == ceiling) this is
+        // bit-identical to the raw fill. The published mean reads the same
+        // value, so during a
         // descent /state's `host_clock.fill_frames` reads ~ceiling while the
         // lane's `resampler.fill_frames` reads the true descending fill — two
         // same-named fields that legitimately diverge. One-sided by construction
@@ -88,11 +86,6 @@ pub fn build_obs(signals: &HostClockSignals) -> Obs {
         fill_frames: signals.resampler.fill_frames.load(Ordering::Relaxed) as f64
             + signals.resampler.target_fill_frames as f64
             - signals.resampler.held_target_frames.load(Ordering::Relaxed) as f64,
-        // RAW cumulative input: any correction term subtracted here injects
-        // the divergence step it claims to cancel.
-        capture_frames: signals.resampler.input_frames.load(Ordering::Relaxed),
-        // DAC-paced — the divergence anchor.
-        playback_frames: signals.resampler.output_frames.load(Ordering::Relaxed),
         // Buffer motion is applied separately; this is clock correction only.
         correction_ppm: (signals.resampler.ratio_milli_ppm.load(Ordering::Relaxed) as i64) as f64
             / 1000.0,
@@ -143,7 +136,6 @@ where
     refreshes: u64,
     open_failures: u64,
     write_failures: u64,
-    readback_ctl_value: Option<i64>,
 }
 
 impl<C, F> HostClockActuator<C, F>
@@ -163,7 +155,6 @@ where
             refreshes: 0,
             open_failures: 0,
             write_failures: 0,
-            readback_ctl_value: None,
         }
     }
 
@@ -174,14 +165,12 @@ where
             refreshes: self.refreshes,
             open_failures: self.open_failures,
             write_failures: self.write_failures,
-            readback_ctl_value: self.readback_ctl_value,
         }
     }
 
     fn invalidate(&mut self, now_ms: u64) {
         self.ctl = None;
         self.control_generation = None;
-        self.readback_ctl_value = None;
         self.last_refresh_attempt_ms = Some(now_ms);
     }
 
@@ -190,9 +179,7 @@ where
             .ctl
             .as_mut()
             .ok_or_else(|| "pitch control unavailable".to_string())?;
-        ctl.write(value)?;
-        self.readback_ctl_value = ctl.read().ok().flatten();
-        Ok(())
+        ctl.write(value)
     }
 
     /// Make the actuator trustworthy for `capture_generation`. A generation
@@ -247,7 +234,6 @@ where
             }
             self.ctl = None;
             self.control_generation = None;
-            self.readback_ctl_value = None;
         }
 
         if self
@@ -294,12 +280,11 @@ where
         self.control_generation = Some(capture_generation);
         self.refreshes = self.refreshes.saturating_add(1);
         log::info!(
-            "event=fanin.host_clock_control_refresh_succeeded card={} capture_generation={} control_generation={} refreshes={} readback_ctl_value={}",
+            "event=fanin.host_clock_control_refresh_succeeded card={} capture_generation={} control_generation={} refreshes={}",
             self.card,
             capture_generation,
             capture_generation,
             self.refreshes,
-            self.readback_ctl_value.map_or_else(|| "none".to_string(), |v| v.to_string()),
         );
         true
     }
@@ -542,18 +527,6 @@ mod tests {
     }
 
     #[test]
-    fn obs_capture_and_playback_are_the_raw_resampler_counters() {
-        // The divergence the slope estimator differences must carry no
-        // correction term on either side.
-        let s = signals();
-        s.resampler.input_frames.store(100_000, Ordering::Relaxed);
-        s.resampler.output_frames.store(95_000, Ordering::Relaxed);
-        let obs = build_obs(&s);
-        assert_eq!(obs.capture_frames, 100_000);
-        assert_eq!(obs.playback_frames, 95_000);
-    }
-
-    #[test]
     fn obs_fill_frames_is_frame_granular_from_the_gauge() {
         // held == ceiling (decay idle) ⇒ the compensated feed IS the raw fill.
         let s = signals();
@@ -564,8 +537,8 @@ mod tests {
     #[test]
     fn obs_fill_is_descent_compensated_into_ceiling_terms() {
         // During a TRACKED descent the raw fill follows the held target down;
-        // fed raw, that commanded ramp inflates the ladder's fill-variance
-        // falsifier (#3466). The compensated feed `fill + (ceiling − held)`
+        // fed raw, that commanded ramp reads as fill motion (#3466). The
+        // compensated feed `fill + (ceiling − held)`
         // stays flat at ~ceiling through the descent and equals the raw fill
         // whenever the decay is idle (pinned by the test above).
         let s = signals();
@@ -636,10 +609,6 @@ mod tests {
             }
             self.writes.borrow_mut().push(value);
             Ok(())
-        }
-
-        fn read(&mut self) -> Result<Option<i64>, String> {
-            Ok(self.writes.borrow().last().copied())
         }
     }
 

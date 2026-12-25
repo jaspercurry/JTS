@@ -4,7 +4,6 @@
       "capture_generation": "number",
       "control_generation": "null",
       "open_failures": "number",
-      "readback_ctl_value": "null",
       "ready": "bool",
       "refreshes": "number",
       "write_failures": "number"
@@ -14,8 +13,6 @@
     "enabled": "bool",
     "fallback_reason": "null",
     "fill_frames": "number",
-    "fill_slope_ppm": "number",
-    "fill_variance": "number",
     "hold": {
       "active": "bool",
       "reason": "null",

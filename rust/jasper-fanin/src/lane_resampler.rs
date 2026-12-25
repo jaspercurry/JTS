@@ -1634,8 +1634,6 @@ mod tests {
                     steady: r.locked && !gauges.decay_refilling.load(Ordering::Relaxed),
                     fill_frames: gauges.fill_frames.load(Ordering::Relaxed) as f64 + 2560.0
                         - gauges.held_target_frames.load(Ordering::Relaxed) as f64,
-                    capture_frames: gauges.input_frames.load(Ordering::Relaxed),
-                    playback_frames: gauges.output_frames.load(Ordering::Relaxed),
                     correction_ppm: (gauges.ratio_milli_ppm.load(Ordering::Relaxed) as i64) as f64
                         / 1000.0,
                 };
