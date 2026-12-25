@@ -35,10 +35,7 @@ from .state import (
     CancelTimer,
     Event,
     LocalWake,
-    PeerClaim,
-    PeerEnd,
-    PeerHeartbeat,
-    PeerWake,
+    PeerMessage,
     PeeringStateMachine,
     ScheduleTimer,
     StandDown,
@@ -49,11 +46,6 @@ from .state import (
     VoiceSessionStarted,
 )
 from .transport import (
-    IncomingClaim,
-    IncomingEnd,
-    IncomingHeartbeat,
-    IncomingMessage,
-    IncomingWake,
     MulticastTransport,
     encode_claim,
     encode_end,
@@ -236,29 +228,10 @@ class PeeringDaemon:
 
     # ---------- inbound: multicast ----------
 
-    async def _on_multicast_message(self, msg: IncomingMessage) -> None:
-        # Filter our own loopback first (IP_MULTICAST_LOOP=1 makes
-        # the kernel echo every send back to us). Every message type
-        # carries a sender peer id, just at different attribute paths.
-        if _sender_peer_id(msg) == self._cfg.peer_id:
-            return
-        now = self._loop.time()  # type: ignore[union-attr]
-
-        if isinstance(msg, IncomingWake):
-            self._dispatch(PeerWake(epoch=msg.epoch, report=msg.report, now=now))
-        elif isinstance(msg, IncomingClaim):
-            self._dispatch(PeerClaim(
-                epoch=msg.epoch, peer_id=msg.peer_id, now=now,
-            ))
-        elif isinstance(msg, IncomingHeartbeat):
-            self._dispatch(PeerHeartbeat(
-                epoch=msg.epoch, peer_id=msg.peer_id, now=now,
-            ))
-        elif isinstance(msg, IncomingEnd):
-            self._dispatch(PeerEnd(
-                epoch=msg.epoch, peer_id=msg.peer_id,
-                reason=msg.reason, now=now,
-            ))
+    def _on_multicast_message(self, msg: PeerMessage) -> None:
+        # IP_MULTICAST_LOOP=1: the kernel echoes every send back to us.
+        if msg.peer_id != self._cfg.peer_id:
+            self._dispatch(msg)
 
     # ---------- inbound: UDS RPC from voice ----------
 
@@ -411,12 +384,3 @@ class PeeringDaemon:
         if self._loop is None:
             return
         self._dispatch(TimerFired(timer_id=timer_id, now=self._loop.time()))
-
-
-def _sender_peer_id(msg: IncomingMessage) -> str:
-    """WAKE nests the sender in `.report.peer_id`; the rest carry it flat."""
-    if isinstance(msg, IncomingWake):
-        return msg.report.peer_id
-    if isinstance(msg, (IncomingClaim, IncomingHeartbeat, IncomingEnd)):
-        return msg.peer_id
-    raise TypeError(f"unknown peering message: {type(msg).__name__}")

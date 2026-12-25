@@ -16,14 +16,14 @@ import json
 import logging
 import socket
 import struct
-from dataclasses import dataclass
-from typing import Awaitable, Callable, Optional
+from typing import Callable, Optional
 
 from jasper.platform.json_fields import as_float
 from jasper.platform.log_event import log_event
 
 from .config import MULTICAST_GROUP, MULTICAST_PORT, MULTICAST_TTL
 from .rank import WakeReport
+from .state import PeerClaim, PeerEnd, PeerHeartbeat, PeerMessage, PeerWake
 
 logger = logging.getLogger(__name__)
 
@@ -37,50 +37,6 @@ PROTO_VERSION = 1
 # Max size we'll accept from recvfrom. Real messages are <300 bytes;
 # this cap protects against deliberately-large packets eating memory.
 MAX_DATAGRAM_BYTES = 4096
-
-
-# Parsed message types — receivers get one of these out of recv().
-# Frozen dataclasses with slots: ~25% smaller than __dict__-backed
-# instances on Pi 5, immutable so the state machine can stash them
-# without defensive copying, generated __init__/__repr__/__eq__.
-
-class IncomingMessage:
-    """Marker base. Use isinstance() to dispatch.
-
-    Empty __slots__ here lets subclasses' `@dataclass(slots=True)` take
-    full effect — otherwise the inherited __dict__ defeats the memory
-    win we're after.
-    """
-    __slots__ = ()
-
-
-@dataclass(frozen=True, slots=True)
-class IncomingWake(IncomingMessage):
-    epoch: str
-    report: WakeReport
-    ts_ns: int
-
-
-@dataclass(frozen=True, slots=True)
-class IncomingClaim(IncomingMessage):
-    epoch: str
-    peer_id: str
-    ts_ns: int
-
-
-@dataclass(frozen=True, slots=True)
-class IncomingHeartbeat(IncomingMessage):
-    epoch: str
-    peer_id: str
-    ts_ns: int
-
-
-@dataclass(frozen=True, slots=True)
-class IncomingEnd(IncomingMessage):
-    epoch: str
-    peer_id: str
-    reason: str
-    ts_ns: int
 
 
 # ---------- Encoding ----------
@@ -137,10 +93,11 @@ def _encode(obj: dict) -> bytes:
 # ---------- Decoding ----------
 
 
-def decode(raw: bytes) -> Optional[IncomingMessage]:
-    """Parse a raw datagram. Returns None for any malformed input —
-    silently dropping a bad packet is correct behavior here. We log at
-    DEBUG so a misbehaving neighbor doesn't fill the journal.
+def decode(raw: bytes, now: float) -> Optional[PeerMessage]:
+    """Parse a raw datagram received at ``now`` (monotonic seconds).
+
+    None for malformed input: dropping a bad packet is correct here, and DEBUG
+    keeps a misbehaving neighbour out of the journal.
     """
     try:
         msg = json.loads(raw.decode("utf-8", errors="strict"))
@@ -160,9 +117,9 @@ def decode(raw: bytes) -> Optional[IncomingMessage]:
     t = msg.get("t")
     try:
         if t == "WAKE":
-            return IncomingWake(
+            return PeerWake(
                 epoch=str(msg["epoch"]),
-                ts_ns=int(msg.get("ts", 0)),
+                now=now,
                 report=WakeReport(
                     peer_id=str(msg["peer"]),
                     score=float(msg["score"]),
@@ -173,23 +130,23 @@ def decode(raw: bytes) -> Optional[IncomingMessage]:
                 ),
             )
         if t == "CLAIM":
-            return IncomingClaim(
+            return PeerClaim(
                 epoch=str(msg["epoch"]),
                 peer_id=str(msg["peer"]),
-                ts_ns=int(msg.get("ts", 0)),
+                now=now,
             )
         if t == "HEART":
-            return IncomingHeartbeat(
+            return PeerHeartbeat(
                 epoch=str(msg["epoch"]),
                 peer_id=str(msg["peer"]),
-                ts_ns=int(msg.get("ts", 0)),
+                now=now,
             )
         if t == "END":
-            return IncomingEnd(
+            return PeerEnd(
                 epoch=str(msg["epoch"]),
                 peer_id=str(msg["peer"]),
                 reason=str(msg.get("reason", ""))[:64],
-                ts_ns=int(msg.get("ts", 0)),
+                now=now,
             )
         logger.debug("peering: dropped unknown t=%r", t)
         return None
@@ -275,14 +232,11 @@ class MulticastTransport:
         self._ttl = ttl
         self._sock: Optional[socket.socket] = None
         self._recv_task: Optional[asyncio.Task] = None
-        self._on_message: Optional[Callable[[IncomingMessage], Awaitable[None] | None]] = None
+        self._on_message: Optional[Callable[[PeerMessage], None]] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._stopped = asyncio.Event()
 
-    async def start(
-        self,
-        on_message: Callable[[IncomingMessage], Awaitable[None] | None],
-    ) -> None:
+    async def start(self, on_message: Callable[[PeerMessage], None]) -> None:
         if self._sock is not None:
             raise RuntimeError("MulticastTransport.start() called twice")
         self._sock = open_multicast_socket(
@@ -350,7 +304,7 @@ class MulticastTransport:
                 await asyncio.sleep(0.1)
                 continue
             try:
-                msg = decode(data)
+                msg = decode(data, self._loop.time())
             except Exception as e:  # noqa: BLE001 — neighbour-controlled input: no traceback flood
                 log_event(logger, "peering.transport.datagram_failed",
                           level=logging.WARNING, error=repr(e))
@@ -358,8 +312,6 @@ class MulticastTransport:
             if msg is None:
                 continue
             try:
-                result = self._on_message(msg)
-                if asyncio.iscoroutine(result):
-                    await result
+                self._on_message(msg)
             except Exception:  # noqa: BLE001
                 logger.exception("peering: on_message callback raised")
