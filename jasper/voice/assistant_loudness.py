@@ -57,6 +57,10 @@ K_WEIGHTING_RLB_COEFFICIENTS = (
     -1.99004745483398,
     0.99007225036621,
 )
+_K_FFT_SIZE = 65_536
+#: Samples of history per block: the slowest K-weighting pole (radius 0.995)
+#: decays below float64 rounding in this many, so blocks join exactly.
+_K_FFT_PREROLL = 8_192
 ABSOLUTE_GATE_LUFS = -70.0
 RELATIVE_GATE_LU = -10.0
 BLOCK_SEC = 0.400
@@ -327,6 +331,8 @@ def measure_pcm_24k_mono(pcm: bytes, *, wide: bool = False) -> LoudnessMeasureme
     """
     import numpy as np
 
+    from jasper.aec.dsp_numpy import resample_poly  # lazy: import cost, numpy stays out of jasper-control and jasper-mux
+
     if wide:
         mono = np.frombuffer(pcm, dtype=np.int32).astype(np.float64) / SPINE_SCALE
     else:
@@ -335,7 +341,7 @@ def measure_pcm_24k_mono(pcm: bytes, *, wide: bool = False) -> LoudnessMeasureme
         raise ValueError("empty PCM")
     if mono.size % 2:
         mono = mono[:-1]
-    upsampled = upsample_2x(mono)
+    upsampled = resample_poly(mono, 2, 1)
     weighted = _k_weighted_stereo_energy(upsampled)
     lufs, voiced_frames = _gated_lufs(weighted, MEASURE_RATE)
     peak = float(np.max(np.abs(upsampled))) / FULL_SCALE
@@ -348,59 +354,28 @@ def measure_pcm_24k_mono(pcm: bytes, *, wide: bool = False) -> LoudnessMeasureme
     )
 
 
-#: INPUT samples either side of an output sample that `upsample_2x` reads. A
-#: chunk resampled on its own is wrong within this distance of both its edges,
-#: so a caller resampling a stream in chunks has to carry that much context
-#: across every join. `jasper.aec.dsp_numpy` sizes the taps; the value is pinned
-#: against them by tests/test_tts_playout.py.
-UPSAMPLE_2X_CONTEXT = 10
-
-
-def upsample_2x(samples: "Any") -> "Any":
-    """Interpolate 24 kHz mono speech to 48 kHz. Returns float64.
-
-    Polyphase FIR (anti-imaged), not zero-order hold or linear
-    interpolation: this feeds the assistant's audible output path.
-    Equals ``scipy.signal.resample_poly(x, up=2, down=1)`` to within
-    float rounding (worst case -332 dB RMS in float64, better than -150 dB
-    through the float32 playout path); numpy-only for the RSS reason
-    ``jasper.aec.dsp_numpy`` states (issue #3697). One dimension only.
-    """
-    from jasper.aec.dsp_numpy import resample_poly  # lazy: import cost, numpy stays out of jasper-control and jasper-mux
-
-    return resample_poly(samples, 2, 1)
-
-
 def _k_weighted_stereo_energy(samples_48k: "Any") -> "Any":
+    """Both K-weighting sections as one overlap-save FFT filter.
+
+    A per-sample Python loop holds the GIL for most of the clip's length on a
+    Pi; scipy is out for the RSS reason ``jasper.aec.dsp_numpy`` states.
+    """
     import numpy as np
 
-    pre = _biquad(samples_48k, *K_WEIGHTING_PRE_COEFFICIENTS)
-    rlb = _biquad(pre, *K_WEIGHTING_RLB_COEFFICIENTS)
+    z = np.exp(-2j * np.pi * np.arange(_K_FFT_SIZE // 2 + 1) / _K_FFT_SIZE)
+    response = np.ones_like(z)
+    for b0, b1, b2, a1, a2 in (K_WEIGHTING_PRE_COEFFICIENTS, K_WEIGHTING_RLB_COEFFICIENTS):
+        response *= (b0 + z * (b1 + z * b2)) / (1.0 + z * (a1 + z * a2))
+    padded = np.concatenate((np.zeros(_K_FFT_PREROLL), samples_48k))
+    weighted = np.empty(len(samples_48k))
+    hop = _K_FFT_SIZE - _K_FFT_PREROLL
+    for start in range(0, len(weighted), hop):
+        spectrum = np.fft.rfft(padded[start:start + _K_FFT_SIZE], _K_FFT_SIZE)
+        block = np.fft.irfft(spectrum * response, _K_FFT_SIZE)[_K_FFT_PREROLL:]
+        weighted[start:start + hop] = block[:len(weighted) - start]
     # Outputd measures duplicated mono as stereo by summing both channel
     # energies per frame, then dividing by frame count.
-    return 2.0 * np.square(rlb)
-
-
-def _biquad(
-    x: "Any",
-    b0: float,
-    b1: float,
-    b2: float,
-    a1: float,
-    a2: float,
-) -> "Any":
-    import numpy as np
-
-    y = np.empty_like(x, dtype=np.float64)
-    x1 = x2 = y1 = y2 = 0.0
-    for i, x0 in enumerate(x):
-        y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
-        y[i] = y0
-        x2 = x1
-        x1 = float(x0)
-        y2 = y1
-        y1 = float(y0)
-    return y
+    return 2.0 * np.square(weighted)
 
 
 def _gated_lufs(energy_per_frame: "Any", sample_rate: int) -> tuple[float, int]:

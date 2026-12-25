@@ -289,7 +289,7 @@ def _unread_summary_tool(clients: "GoogleClients", setup_url: str, monitor):
             n = 1
         elif n > _MAX_UNREAD:
             n = _MAX_UNREAD
-        service = clients.build_gmail(canonical)
+        service = await asyncio.to_thread(clients.build_gmail, canonical)
         if service is None:
             return no_credentials_error(canonical, setup_url)
         try:
@@ -346,7 +346,7 @@ def _read_thread_tool(clients: "GoogleClients", setup_url: str, monitor):
             return no_account_error(clients, account, setup_url)
         if not thread_id or not isinstance(thread_id, str):
             return {"ok": False, "error": "thread_id is required."}
-        service = clients.build_gmail(canonical)
+        service = await asyncio.to_thread(clients.build_gmail, canonical)
         if service is None:
             return no_credentials_error(canonical, setup_url)
         try:

@@ -942,7 +942,7 @@ async def test_probe_from_env_accepts_shared_false_value(tmp_path, monkeypatch):
     )
     seen = {}
 
-    async def fake_probe(url, token, *, force=False, verify_ssl=True):
+    async def fake_probe(url, token, *, verify_ssl=True):
         seen["verify_ssl"] = verify_ssl
         return {}
 

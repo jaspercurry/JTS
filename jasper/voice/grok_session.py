@@ -64,10 +64,6 @@ class GrokRealtimeConnection(OpenAIRealtimeConnection):
             model=model,
             voice=voice,
             context_reset_sec=context_reset_sec,
-            # `reasoning_effort` accepts a string but the parent's
-            # `_build_session_payload` only emits it when the model
-            # name contains "-2" — Grok models don't, so the field is
-            # naturally skipped without a separate override.
             reasoning_effort="",
             session_max_sec=session_max_sec,
             proactive_buffer_sec=proactive_buffer_sec,

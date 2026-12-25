@@ -38,10 +38,10 @@ Response shape:
   today: {date, temperature_high, temperature_low, condition,
           precipitation_probability, will_rain, sunrise, sunset}
   tomorrow: same shape as today
-  hourly_forecast: list of {time, temperature, condition,
-          precipitation_probability} for 168 hours (7 days) starting at the
-          current hour. Use this for any specific-hour question within the
-          next week.
+  hourly_forecast: {date: {hour: [temperature, condition,
+          precipitation_probability]}} for 168 hours (7 days) starting at the
+          current hour; hour is "00" to "23", local time. Use this for any
+          specific-hour question within the next week.
   daily_next_14d: list of 14 daily summaries (same shape as today, including
           sunrise/sunset), index 0 = today, index 13 = today + 13 days
   next_rain_window: {start, end, peak_probability, duration_hours,
@@ -72,8 +72,7 @@ Pick the relevant sub-object based on the user's question:
   'this evening' / 'tonight' /
   'tomorrow morning' /
   'what time will it rain
-   on Saturday' / etc.            -> filter hourly_forecast by the entry's
-                                    'time' field
+   on Saturday' / etc.            -> hourly_forecast[date][hour]
   'this week'                     -> daily_next_14d[0:7], summarise
   'next week'                     -> daily_next_14d[7:14], summarise
   'on Friday' / 'this weekend'    -> filter daily_next_14d by date, then for
@@ -108,7 +107,9 @@ the qualifier down to only the city.
 Use the response object that matches the question: now for current conditions,
 today/tomorrow for day-level answers, hourly_forecast for specific hours in
 the next 7 days, daily_next_14d for week or named-day questions, and
-today/tomorrow sunrise or sunset for sun-time questions.
+today/tomorrow sunrise or sunset for sun-time questions. hourly_forecast is
+{date: {hour: [temperature, condition, precipitation_probability]}}, with hour
+"00" to "23" in local time.
 
 For rain timing questions, including when rain starts, stops, or how long it
 lasts, use next_rain_window and quote BOTH endpoints. If

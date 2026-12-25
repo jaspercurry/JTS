@@ -16,8 +16,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from jasper.aec.dsp_numpy import StreamResampler
 from jasper.voice import tts_playout
-from jasper.voice.assistant_loudness import UPSAMPLE_2X_CONTEXT, upsample_2x
 from jasper.fanin.tts_client import TtsStream
 from jasper.voice.tts_playout import (
     _OUTPUTD_AUDIO_FRAME_BYTES,
@@ -82,8 +82,7 @@ def test_the_adapter_writes_the_audio32_header():
 def test_the_wide_wire_keeps_bits_the_narrow_wire_has_no_code_for():
     pcm = _probe_pcm()
     samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
-    context = 2 * UPSAMPLE_2X_CONTEXT
-    resampled = upsample_2x(np.pad(samples, (context, 0)))[context:context + 2 * samples.size]
+    resampled = StreamResampler(2, 1)(samples)
     narrow = np.repeat(np.clip(resampled, -32768, 32767).astype(np.int16), 2)
     wide = np.frombuffer(_emit(pcm), dtype="<i4")
 

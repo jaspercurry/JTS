@@ -9,6 +9,7 @@ import base64
 import json
 import logging
 
+import numpy as np
 import pytest
 
 from tests._provider_fakes import (
@@ -20,6 +21,7 @@ from tests._provider_fakes import (
 )
 from openai.types.realtime import ResponseDoneEvent
 
+from jasper.aec.dsp_numpy import StreamResampler
 from jasper.tools.registry import ToolRegistry, tool
 from jasper.voice._base import ToolCall, upsample_16k_to_24k
 from jasper.voice._supervisor import (
@@ -87,28 +89,23 @@ def _find_event(sent: list[dict], event_type: str) -> dict | None:
 # ---------------------------------------------------------------------------
 
 
-def test_upsample_16k_to_24k_produces_correct_length():
-    """80 ms of 16 kHz mono int16 → 80 ms of 24 kHz mono int16. The
-    polyphase ratio is 3:2, so output samples = input samples * 3 / 2.
-    Checks the math, not just that the call succeeds."""
-    # 80 ms * 16000 Hz = 1280 samples * 2 bytes = 2560 bytes.
-    pcm_16k = b"\x00\x00" * 1280
-    out, state = upsample_16k_to_24k(pcm_16k, None)
-    assert len(out) > 0
-    # 80 ms * 24000 Hz = 1920 samples * 2 bytes = 3840 bytes ± 1 sample
-    # of edge effect. ratecv may emit slightly fewer on the very first
-    # call as the filter warms up; allow a small slack.
-    assert 3800 <= len(out) <= 3840
+def test_mic_upsample_keeps_a_6_khz_tone_and_adds_no_image():
+    """An image of the 6 kHz consonant band would land at 10 kHz."""
+    n = 16_000
+    tone = np.rint(8_000 * np.sin(2 * np.pi * 6_000 * np.arange(n) / 16_000)).astype(np.int16)
+    resampler = StreamResampler(3, 2)
 
+    out = b"".join(
+        upsample_16k_to_24k(tone[start:start + 1280].tobytes(), resampler)
+        for start in range(0, n, 1280)
+    )
 
-def test_upsample_state_continuity_across_chunks():
-    """State persistence is the whole point — passing None in for every
-    frame causes audible discontinuities at frame boundaries. Two
-    successive 40 ms chunks with state should yield ~80 ms total."""
-    pcm = b"\x00\x00" * 640  # 40 ms @ 16 kHz
-    out1, s1 = upsample_16k_to_24k(pcm, None)
-    out2, _ = upsample_16k_to_24k(pcm, s1)
-    assert len(out1) + len(out2) >= 3700
+    # One second of audio, so each FFT bin is 1 Hz.
+    levels = np.abs(np.fft.rfft(np.frombuffer(out, dtype=np.int16) * np.hanning(24_000)))
+    level_db = 20 * np.log10(levels[6_000] / (8_000 * 24_000 / 4))
+    image_db = 20 * np.log10(levels[10_000] / levels[6_000])
+    assert abs(level_db) < 0.5
+    assert image_db < -40
 
 
 @pytest.mark.parametrize("value", ["potato", "off"])
@@ -474,17 +471,18 @@ async def test_typed_setup_error_preserves_retry_and_cue(error_type, code, trans
     await conn.stop()
 
 
-async def test_reasoning_effort_skipped_for_non_dash2_models():
-    """``reasoning.effort`` is only meaningful on reasoning-capable
-    models (gpt-realtime-2). On gpt-realtime-mini it must be omitted —
-    the SDK rejects unknown fields. Adapter checks via "-2" substring."""
-    conn, factory = _make_conn(model="gpt-realtime-mini")
-    registry = ToolRegistry()
-    await conn.start(registry, "system")
+@pytest.mark.parametrize("model, takes_reasoning", [
+    ("gpt-realtime-2-2026-05-07", True),
+    ("gpt-realtime-2.1", True),
+    ("gpt-realtime-mini", False),
+    ("gpt-realtime-2025-08-28", False),
+])
+async def test_reasoning_effort_is_sent_only_to_reasoning_models(model, takes_reasoning):
+    conn, factory = _make_conn(model=model)
+    await conn.start(ToolRegistry(), "system")
     try:
         upd = _find_event(factory.conns[0].sent, "session.update")
-        assert upd is not None
-        assert "reasoning" not in upd["session"]
+        assert ("reasoning" in upd["session"]) is takes_reasoning
     finally:
         await conn.stop()
 
@@ -2145,7 +2143,7 @@ async def test_aborted_input_is_cleared_before_the_fresh_command():
         await fresh.send_audio(command)
         await fresh.end_input()
         assert factory.conns == [wire]
-        assert committed == [upsample_16k_to_24k(command, None)[0]]
+        assert committed == [upsample_16k_to_24k(command, StreamResampler(3, 2))]
     finally:
         await conn.stop()
 

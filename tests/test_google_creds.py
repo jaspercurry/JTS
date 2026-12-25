@@ -4,14 +4,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import stat
+import threading
 from pathlib import Path
 
 import pytest
 
 from jasper.tools import google_creds as gc
+from jasper.tools.calendar import make_calendar_tools
+from jasper.tools.gmail import make_gmail_tools
 from jasper.tools.google_creds import (
     GoogleAccount,
     GoogleClients,
@@ -21,6 +25,7 @@ from jasper.tools.google_creds import (
     save_token,
     valid_access_token,
 )
+from tests._google_client_fakes import make_google_clients
 
 
 # --- helpers ------------------------------------------------------
@@ -312,3 +317,24 @@ def test_build_gmail_returns_none_for_unknown_account(monkeypatch):
     # No load_credentials patch needed — registry.get returns None
     # before we get to credentials().
     assert clients.build_gmail("frank") is None
+
+
+@pytest.mark.parametrize("make_tools, index, args", [
+    (make_gmail_tools, 0, ()),
+    (make_gmail_tools, 1, ("thread-1",)),
+    (make_calendar_tools, 0, ()),
+    (make_calendar_tools, 1, ()),
+])
+async def test_tools_keep_the_event_loop_running_while_google_refreshes(
+    monkeypatch, make_tools, index, args,
+):
+    clients = make_google_clients(monkeypatch)
+    loop_ran = threading.Event()
+    ran_during_build = []
+    clients.service_factory = lambda *_: ran_during_build.append(loop_ran.wait(timeout=1.0))
+    asyncio.get_running_loop().call_soon(loop_ran.set)
+
+    out = await make_tools(clients)[index](*args)
+
+    assert out["ok"] is False
+    assert ran_during_build == [True]

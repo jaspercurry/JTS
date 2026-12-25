@@ -419,22 +419,17 @@ def _hourly_forecast(
     hourly: dict,
     current_time: str | None,
     hours: int = 168,
-) -> list[dict]:
-    """Slice the hourly forecast to `hours` entries starting from the
-    current local hour. Open-Meteo's hourly array starts at 00:00 today
-    (location-local) and extends through the forecast period; we match
-    by 'YYYY-MM-DDTHH' prefix to find the current hour.
+) -> dict[str, dict[str, list]]:
+    """The next `hours` hours, the current local hour first, as
+    `{"2024-05-15": {"14": [temperature, condition, precipitation_probability]}}`.
 
-    Default 168 hours = 7 days, enough to answer 'what time will it
-    rain on Saturday' from any day of the week. Open-Meteo returns
-    14*24 = 336 hourly entries with forecast_days=14, so we have headroom
-    if we need to go longer."""
+    A dict per hour more than doubles the answer, and the provider bills it
+    again on each later turn. 168 hours = 7 days, enough to answer 'what
+    time will it rain on Saturday' from any day of the week."""
     times = hourly.get("time") or []
     temps = hourly.get("temperature_2m") or []
     codes = hourly.get("weather_code") or []
     probs = hourly.get("precipitation_probability") or []
-    if not times:
-        return []
 
     start_idx = 0
     if current_time:
@@ -447,14 +442,13 @@ def _hourly_forecast(
                 break
 
     end_idx = min(start_idx + hours, len(times))
-    out = []
+    out: dict[str, dict[str, list]] = {}
     for i in range(start_idx, end_idx):
-        out.append({
-            "time": times[i],
-            "temperature": temps[i] if i < len(temps) else None,
-            "condition": _describe(codes[i] if i < len(codes) else None),
-            "precipitation_probability": probs[i] if i < len(probs) else None,
-        })
+        out.setdefault(times[i][:10], {})[times[i][11:13]] = [
+            temps[i] if i < len(temps) else None,
+            _describe(codes[i] if i < len(codes) else None),
+            probs[i] if i < len(probs) else None,
+        ]
     return out
 
 

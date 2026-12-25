@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import types
 from collections.abc import Iterator
@@ -42,6 +43,16 @@ def test_guard_installs_stub_preserving_openwakeword_all(
     assert isinstance(stub, types.ModuleType)
     assert hasattr(stub, "train_custom_verifier")
     assert stub.train_custom_verifier is None
+
+
+def test_guard_turns_off_onnxruntime_telemetry(
+    clean_verifier_slot: None, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ORT_DISABLE_TELEMETRY", raising=False)
+
+    ensure_openwakeword_import_safe()
+
+    assert os.environ["ORT_DISABLE_TELEMETRY"] == "1"
 
 
 def test_guard_is_idempotent_and_quiet(

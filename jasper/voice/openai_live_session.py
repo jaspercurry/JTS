@@ -10,7 +10,6 @@ One billable Live session is owned by one wake conversation.
 from __future__ import annotations
 
 import asyncio
-import audioop
 import base64
 import json
 import logging
@@ -18,6 +17,9 @@ import time
 from collections import Counter
 from typing import TYPE_CHECKING, Any, AsyncIterator, Callable
 
+import numpy as np
+
+from jasper.aec.dsp_numpy import StreamResampler
 from jasper.platform.backoff import reconnect_delay
 from jasper.platform.log_event import log_event
 from ._base import SESSION_CLOSE_TIMEOUT_SEC, BaseLiveConnection, BaseLiveTurn, ToolCall, upsample_16k_to_24k
@@ -120,7 +122,7 @@ class OpenAILiveTurn(BaseLiveTurn):
     def __init__(self, conn, started_at):
         super().__init__(conn, started_at)
         self._conn: OpenAILiveConnection = conn
-        self._resample_state = None
+        self._upsampler = StreamResampler(3, 2)
         self._input_q: asyncio.Queue[bytes] = asyncio.Queue(maxsize=16)
         self._input_admitted = True
         self._input_caught_up = 0.0
@@ -160,14 +162,14 @@ class OpenAILiveTurn(BaseLiveTurn):
 
     def discard_input(self) -> None:
         self._input_admitted = False
-        self._resample_state = None
+        self._upsampler = StreamResampler(3, 2)
         while not self._input_q.empty():
             self._input_q.get_nowait()
 
     async def _send_input(self, pcm: bytes) -> None:
         if not self._input_admitted:
             pcm = bytes(len(pcm))
-        wire, self._resample_state = upsample_16k_to_24k(pcm, self._resample_state)
+        wire = upsample_16k_to_24k(pcm, self._upsampler)
         await self._conn._send({"type": "session.input_audio.append", "audio": base64.b64encode(wire).decode("ascii")})
 
     async def _send_audio_stream(self) -> None:
@@ -370,7 +372,8 @@ class OpenAILiveTurn(BaseLiveTurn):
         if not pcm:
             return
         now = time.monotonic()
-        audible = audioop.rms(pcm, 2) > AUDIBLE_RMS_FLOOR
+        samples = np.frombuffer(pcm, dtype=np.int16)
+        audible = np.sqrt(np.mean(np.square(samples, dtype=np.float64))) > AUDIBLE_RMS_FLOOR
         self._output_quiet = not audible
         if self._talkover is not None:
             if now - self._talkover[0] > TALKOVER_CONFIRM_SEC:
