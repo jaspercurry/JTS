@@ -42,34 +42,27 @@ def alignment_delay_grid(fc_hz, anchor_delay_us, seed_delay_us, delay_bounds_us)
     return [*grid, seed_delay_us], step_us if grid else 0.0
 
 
-def summed_fit_comparator(freqs, W, T, reference, band_hz, anchor_delay_us) -> Score:
+def summed_fit_comparator(W, T, reference, band_hz, anchor_delay_us) -> Score:
+    """``W`` and ``T`` are on ``reference.freqs_hz``: every analysis FFT is :data:`ANALYSIS_NFFT` points."""
     # A 1/N-octave box has half-width 1/(2N) octaves. Retain its edge samples.
     radius = 2 ** (0.5 / VERIFY_TRACKING_SMOOTHING_FRACTION)
     lo, hi = band_hz
     axis = reference.freqs_hz
     mask = (axis >= lo / radius) & (axis <= hi * radius)
-    axis = axis[mask]
+    axis, W, T = axis[mask], W[mask], T[mask]
     band = analysis._band_mask(axis, band_hz)
     measured = analysis.smooth_fractional_octave(axis, reference.magnitude_db[mask], VERIFY_TRACKING_SMOOTHING_FRACTION)[band]
     # smooth_fractional_octave's boxes, read in band only: the search scores thousands of delays (#6227).
     first, last = analysis.fractional_octave_windows(axis, axis[band], VERIFY_TRACKING_SMOOTHING_FRACTION)
-    start = max(0, np.searchsorted(freqs, axis[0]) - 1)
-    stop = np.searchsorted(freqs, axis[-1], side="right") + 1
-    freqs, W, T = freqs[start:stop], W[start:stop], T[start:stop]
-    on_axis = np.array_equal(freqs[1:-1], axis)
 
     # The pooled fit and each repeat's fit revisit the same delays.
     @functools.cache
     def score(sign, delay):
         predicted = predicted_branch_sum(
-            W, T, 0.0, 0.0, sign, freqs_hz=freqs,
+            W, T, 0.0, 0.0, sign, freqs_hz=axis,
             residual_delay_us=summed_model_residual_delay_us(anchor_delay_us, delay),
         )
-        if on_axis:  # on the reference's own bins its dB interpolation is the identity
-            power = predicted.real[1:-1] ** 2 + predicted.imag[1:-1] ** 2
-        else:
-            power = 10 ** (np.interp(axis, freqs, 20 * np.log10(np.maximum(np.abs(predicted), 1e-12))) / 10)
-        prefix = np.concatenate(([0.0], np.cumsum(power)))
+        prefix = np.concatenate(([0.0], np.cumsum(predicted.real ** 2 + predicted.imag ** 2)))
         smoothed = 10 * np.log10(np.maximum((prefix[last] - prefix[first]) / (last - first), 1e-12))
         rms, _ = analysis._offset_invariant_rms_and_max(measured, smoothed)
         return rms
@@ -92,7 +85,7 @@ def fit_summed_alignment(
     ``saved`` is a ``(polarity_sign, delay_us)`` pair to score as well.
     """
     scores = [summed_fit_comparator(
-        freqs, w * summed.response_by_role[woofer_role](freqs),
+        w * summed.response_by_role[woofer_role](freqs),
         t * summed.response_by_role[tweeter_role](freqs), summed, band_hz, anchor_delay_us,
     ) for summed in (reference, *reference.repeat_responses) for w, t in ((W, T), *repeats)]
 

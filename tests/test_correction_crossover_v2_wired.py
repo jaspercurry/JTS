@@ -59,7 +59,7 @@ from jasper.audio_measurement.calibration import MicSensitivity
 from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
 from jasper.audio_measurement.program_analysis.model import SWEEP_PEAK_TO_RMS_DB
 from jasper.audio_measurement.program import ExcitationProgram, build_check_program, build_measure_program
-from jasper.audio_measurement.program_analysis.model import AppliedAlignment, SummedAlignmentReference
+from jasper.audio_measurement.program_analysis.model import ANALYSIS_NFFT, AppliedAlignment, SummedAlignmentReference
 from jasper.audio_measurement.wired_capture import (
     CODE_WIRED_MIC_MISSING,
     WiredCaptureAnswer,
@@ -1075,8 +1075,8 @@ async def test_executor_retains_summed_reference_before_measure(
     conductor = _conductor(FlowSeams(), index_phase_map={1: "check", 2: "timing", 3: "measure"}, timing_prior=None)
     monkeypatch.setattr(conductor, "_applied_alignment", lambda: AppliedAlignment(191.6, "normal", "authored_by_model"))
     conductor._check_ambient_report = {"bands": [{"band_id": "mid", "band_hz": [1000, 4000], "level_dbfs": -45}]}
-    freqs = np.linspace(100, 20000, 100)
-    reference = SummedAlignmentReference(freqs, np.zeros(100),
+    freqs = np.fft.rfftfreq(ANALYSIS_NFFT, 1 / RATE)
+    reference = SummedAlignmentReference(freqs, np.zeros_like(freqs),
                                          {role: np.ones_like for role in ("woofer", "tweeter")}, (1200, 5000))
     build_reference = Mock(return_value=reference)
     monkeypatch.setattr(summed_alignment, "session_reference", build_reference)

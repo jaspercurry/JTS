@@ -17,7 +17,7 @@ from jasper.audio_measurement.alignment import (
     parabolic_peak,
 )
 from jasper.audio_measurement.program import ProgramSegment
-from .model import CLIP_ABS_THRESHOLD, CLIP_RUN_SAMPLES, DBFS_FLOOR, WITNESS_BAND_FLOOR_HZ
+from .model import ANALYSIS_NFFT, CLIP_ABS_THRESHOLD, CLIP_RUN_SAMPLES, DBFS_FLOOR, WITNESS_BAND_FLOOR_HZ
 
 if TYPE_CHECKING:
     from jasper.audio_measurement.calibration import CalibrationCurve
@@ -113,14 +113,13 @@ def _complex_tf(
     ir: np.ndarray,
     sample_rate: int,
     *,
-    n_fft: int,
     calibration: "CalibrationCurve | None",
     bins: np.ndarray | None = None,
 ):
-    """Complex TF of an IR on a fixed grid, with the mic cal folded in (real);
+    """Complex TF of an IR on the :data:`ANALYSIS_NFFT` grid, with the mic cal folded in (real);
     only at ``bins`` of that grid when given, sampled before the cal."""
-    freqs = np.fft.rfftfreq(n_fft, d=1.0 / sample_rate)
-    H = np.fft.rfft(ir, n=n_fft)
+    freqs = np.fft.rfftfreq(ANALYSIS_NFFT, d=1.0 / sample_rate)
+    H = np.fft.rfft(ir, n=ANALYSIS_NFFT)
     if bins is not None:
         freqs, H = freqs[bins], H[bins]
     if calibration is not None:

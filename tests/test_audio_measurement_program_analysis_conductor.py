@@ -23,6 +23,7 @@ from jasper.audio_measurement.program_analysis import (
     MeasurementPriors,
     analyze_program_capture,
 )
+from jasper.audio_measurement.program_analysis.model import ANALYSIS_NFFT
 
 from tests.test_audio_measurement_program_analysis import (
     FC_HZ,
@@ -102,7 +103,7 @@ def test_configured_path_matches_legacy_through_analyzer_and_fitter(
     # pinned at rtol+atol 1e-6 (float32 eps is 1.2e-7, ~8 ULP), then at the
     # plan's 1e-6 ABSOLUTE over the band a role declared. Every other field,
     # including every complex response, already agrees to <= 1.02e-10.
-    claimed = np.fft.rfftfreq(n_fft, 1.0 / SR) <= max(
+    claimed = np.fft.rfftfreq(ANALYSIS_NFFT, 1.0 / SR) <= max(
         role.band.upper_hz for role in roles
     )
 

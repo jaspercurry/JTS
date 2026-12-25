@@ -282,7 +282,6 @@ def driver_response(
     calibration: "CalibrationCurve | None",
     ambient_report: Mapping[str, Any] | None,
     fc_hz: float | None,
-    n_fft: int,
     radiated_band_hz: tuple[float, float] | None = None,
     capture_segment: np.ndarray | None = None,
     geometry: MeasurementGeometry = MeasurementGeometry(),
@@ -335,7 +334,7 @@ def driver_response(
         }
         validity_floor_hz = _gate_floor_hz(fragment)
 
-    freqs, H = _complex_tf(gated_ir, sample_rate, n_fft=n_fft, calibration=calibration)
+    freqs, H = _complex_tf(gated_ir, sample_rate, calibration=calibration)
     shift = np.exp(-2j * np.pi * freqs * window[0] / sample_rate) if preserve_timing else None
     if shift is not None:
         H = H * shift
@@ -345,7 +344,7 @@ def driver_response(
         # costs a Pi tens of MB per take (ADR-0226).
         bins = evidence_bins(freqs)
         ungated_tf = _complex_tf(arrival(1000 * DEFAULT_VERIFY_TAIL_S)[1], sample_rate,
-                                 n_fft=n_fft, calibration=calibration, bins=bins)[1]
+                                 calibration=calibration, bins=bins)[1]
         if shift is not None:
             # Both windows open at the same sample, so one shift re-times both.
             ungated_tf = ungated_tf * shift[bins]
@@ -375,7 +374,6 @@ def driver_response(
 def _aligned_branch_tf(
     full_ir: np.ndarray,
     sample_rate: int,
-    n_fft: int,
     *,
     calibration: "CalibrationCurve | None",
     declared_first_bounce_s: float | None = None,
@@ -399,7 +397,7 @@ def _aligned_branch_tf(
     gated_ir, fragment = gating.gate_impulse_response(
         ir, sample_rate, declared_first_bounce_s=declared_first_bounce_s,
     )
-    freqs, H = _complex_tf(gated_ir, sample_rate, n_fft=n_fft, calibration=calibration)
+    freqs, H = _complex_tf(gated_ir, sample_rate, calibration=calibration)
     return freqs, H, fragment
 
 
@@ -578,8 +576,3 @@ def solve_branch_trims(
     )
     target = min(level_w, level_t)  # attenuate the louder branch
     return target - level_w, target - level_t, level_w, level_t
-
-
-def n_fft_for(*irs: np.ndarray) -> int:
-    longest = max(ir.size for ir in irs)
-    return max(8192, 1 << (max(longest, 1) - 1).bit_length())

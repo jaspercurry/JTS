@@ -21,7 +21,6 @@ from jasper.audio_measurement.program_analysis.response import (
     _aligned_branch_tf,
     _gate_floor_hz,
     _ripple_db,
-    n_fft_for,
     branch_level_bands_hz,
     predicted_branch_sum,
     summed_model_residual_delay_us,
@@ -81,6 +80,7 @@ from jasper.audio_measurement.program_analysis.summary import timing_fit_json as
 from jasper.audio_measurement.timing_verification import timing_next_action
 from jasper.audio_measurement.program_analysis.summed_fit import alignment_delay_grid, fit_summed_alignment, summed_fit_comparator
 from jasper.audio_measurement.program_analysis.model import (
+    ANALYSIS_NFFT,
     AppliedAlignment,
     DriverResponse,
     SummedAlignmentReference,
@@ -944,14 +944,14 @@ def test_driver_snr_verdict_is_absent_rather_than_computed_across_domains():
 
     unpaired = driver_response(
         "woofer", ir, SR, calibration=None, ambient_report=raw_report,
-        fc_hz=FC_HZ, n_fft=8192, capture_segment=None,
+        fc_hz=FC_HZ, capture_segment=None,
     )
     assert unpaired.snr is None
 
     deconvolved = driver_response(
         "woofer", ir, SR, calibration=None,
         ambient_report={**raw_report, "domain": "deconvolved"},
-        fc_hz=FC_HZ, n_fft=8192, capture_segment=None,
+        fc_hz=FC_HZ, capture_segment=None,
     )
     assert deconvolved.snr is not None
     # Only "mid" has a matching noise row; the rest report method "none".
@@ -963,7 +963,7 @@ def test_driver_snr_verdict_is_absent_rather_than_computed_across_domains():
     # says `unknown` over zero bands, never a number.
     degenerate = driver_response(
         "woofer", ir, SR, calibration=None, ambient_report=raw_report,
-        fc_hz=FC_HZ, n_fft=8192, capture_segment=np.zeros(0),
+        fc_hz=FC_HZ, capture_segment=np.zeros(0),
     )
     assert degenerate.snr is not None
     assert degenerate.snr["bands"] == []
@@ -980,7 +980,7 @@ def test_diagnostic_summary_names_the_band_behind_each_driver_snr_pair():
     ]}
     resp = driver_response(
         "woofer", ir, SR, calibration=None, ambient_report=ambient,
-        fc_hz=FC_HZ, n_fft=8192, capture_segment=None,
+        fc_hz=FC_HZ, capture_segment=None,
     )
     worst = resp.snr["worst_relevant"]
     assert worst["band_id"] == "mid"
@@ -2047,7 +2047,7 @@ def test_build_candidate_banks_the_seed_it_scored(snapped):
         anchor_delay_us=-physical_gap_us, snapped_delay_us=snapped,
     )
     candidate, _predicted = _build_candidate(
-        woofer_ir, tweeter_ir, SR, 16_384, 2000.0, "woofer", "tweeter",
+        woofer_ir, tweeter_ir, SR, 2000.0, "woofer", "tweeter",
         alignment, None, alignment_delay_bounds_us=(0.0, 1000.0),
     )
     assert candidate.snap_found is (snapped is not None)
@@ -2093,7 +2093,6 @@ def test_build_candidate_anchor_overrides_wrong_periodic_gcc_lobe():
         woofer_ir,
         tweeter_ir,
         SR,
-        16_384,
         2000.0,
         "woofer",
         "tweeter",
@@ -2510,7 +2509,6 @@ def test_predicted_sum_carries_the_committed_delay_and_ripple_does_not(forecast_
     """
     fc_hz = 2000.0
     woofer_ir, tweeter_ir = _impulse_branches()
-    n_fft = 16_384
     anchor_us = _IMPULSE_ANCHOR_US
     # A snap the aligner found 60 us off the anchor — inside the +/-(period/6)
     # radius at Fc (83.3 us), so this is a reachable correlation seed.
@@ -2522,7 +2520,7 @@ def test_predicted_sum_carries_the_committed_delay_and_ripple_does_not(forecast_
         anchor_delay_us=anchor_us, snapped_delay_us=snapped_us,
     )
     candidate, (pred_freqs, pred_db) = _build_candidate(
-        woofer_ir, tweeter_ir, SR, n_fft, fc_hz, "woofer", "tweeter",
+        woofer_ir, tweeter_ir, SR, fc_hz, "woofer", "tweeter",
         alignment, None,
         # A declared |delay| ceiling BELOW the anchor's own magnitude (229 us),
         # which is what keeps this fixture's residual large enough for (2) to
@@ -2536,8 +2534,8 @@ def test_predicted_sum_carries_the_committed_delay_and_ripple_does_not(forecast_
     assert candidate.delay_us == pytest.approx(snapped_us, abs=1e-9)
     assert candidate.snap_delta_us == pytest.approx(60.0, abs=1e-9)
 
-    freqs, W, gate_w = _aligned_branch_tf(woofer_ir, SR, n_fft, calibration=None)
-    _f2, T, gate_t = _aligned_branch_tf(tweeter_ir, SR, n_fft, calibration=None)
+    freqs, W, gate_w = _aligned_branch_tf(woofer_ir, SR, calibration=None)
+    _f2, T, gate_t = _aligned_branch_tf(tweeter_ir, SR, calibration=None)
     trim_w = forecast_trims["woofer"]
     trim_t = forecast_trims["tweeter"]
     aligned = predicted_branch_sum(W, T, trim_w, trim_t, 1)
@@ -2577,7 +2575,6 @@ def test_zero_residual_predicted_sum_is_bit_identical_to_the_pre_r10b_model(fore
     """The reduction that keeps every anchor-selected session unchanged."""
     fc_hz = 2000.0
     woofer_ir, tweeter_ir = _impulse_branches()
-    n_fft = 16_384
     anchor_us = _IMPULSE_ANCHOR_US
     for snapped_us, anchor in ((None, anchor_us), (None, None)):
         alignment = AlignmentEstimate(
@@ -2590,11 +2587,11 @@ def test_zero_residual_predicted_sum_is_bit_identical_to_the_pre_r10b_model(fore
             anchor_delay_us=anchor, snapped_delay_us=snapped_us,
         )
         candidate, (_pred_freqs, pred_db) = _build_candidate(
-            woofer_ir, tweeter_ir, SR, n_fft, fc_hz, "woofer", "tweeter",
+            woofer_ir, tweeter_ir, SR, fc_hz, "woofer", "tweeter",
             alignment, None, alignment_delay_bounds_us=(0.0, 1000.0),
         )
-        freqs, W, _gw = _aligned_branch_tf(woofer_ir, SR, n_fft, calibration=None)
-        _f2, T, _gt = _aligned_branch_tf(tweeter_ir, SR, n_fft, calibration=None)
+        freqs, W, _gw = _aligned_branch_tf(woofer_ir, SR, calibration=None)
+        _f2, T, _gt = _aligned_branch_tf(tweeter_ir, SR, calibration=None)
         legacy = predicted_branch_sum(
             W, T, forecast_trims["woofer"], forecast_trims["tweeter"], 1,
         )
@@ -2607,7 +2604,6 @@ def test_committed_delay_model_tracks_the_real_applied_sum_better(forecast_trims
     """The reason this is an improvement and not just a change."""
     fc_hz = 2000.0
     woofer_ir, tweeter_ir = _impulse_branches()
-    n_fft = 16_384
     # Zero drift, zero parallax ⇒ the anchor IS the negated argmax gap, so the
     # model's residual and the physical sum's residual are the SAME number and
     # the loop can be closed exactly rather than approximately.
@@ -2621,12 +2617,12 @@ def test_committed_delay_model_tracks_the_real_applied_sum_better(forecast_trims
     )
     # A saved timing at the anchor is the committed delay; the seed is 60 us off it.
     candidate, (freqs, applied_model_db) = _build_candidate(
-        woofer_ir, tweeter_ir, SR, n_fft, fc_hz, "woofer", "tweeter",
+        woofer_ir, tweeter_ir, SR, fc_hz, "woofer", "tweeter",
         alignment, None, alignment_delay_bounds_us=(0.0, 1000.0),
         applied_alignment=AppliedAlignment(anchor_us, "normal", "measured"),
     )
-    _f, W, _gw = _aligned_branch_tf(woofer_ir, SR, n_fft, calibration=None)
-    _f2, T, _gt = _aligned_branch_tf(tweeter_ir, SR, n_fft, calibration=None)
+    _f, W, _gw = _aligned_branch_tf(woofer_ir, SR, calibration=None)
+    _f2, T, _gt = _aligned_branch_tf(tweeter_ir, SR, calibration=None)
     seed_model_db = 20.0 * np.log10(np.maximum(np.abs(predicted_branch_sum(
         W, T, forecast_trims["woofer"], forecast_trims["tweeter"], 1,
         freqs_hz=freqs,
@@ -2641,9 +2637,9 @@ def test_committed_delay_model_tracks_the_real_applied_sum_better(forecast_trims
     g_t = 10.0 ** (forecast_trims["tweeter"] / 20.0)
     applied_us = candidate.delay_us
     physical = (
-        np.fft.rfft(woofer_ir, n=n_fft) * g_w
+        np.fft.rfft(woofer_ir, n=ANALYSIS_NFFT) * g_w
         * np.exp(-1j * 2.0 * np.pi * freqs * max(0.0, -applied_us) * 1e-6)
-        + np.fft.rfft(tweeter_ir, n=n_fft) * g_t
+        + np.fft.rfft(tweeter_ir, n=ANALYSIS_NFFT) * g_t
         * np.exp(-1j * 2.0 * np.pi * freqs * max(0.0, applied_us) * 1e-6)
     )
     physical_db = 20.0 * np.log10(np.maximum(np.abs(physical), 1e-12))
@@ -2802,14 +2798,13 @@ def test_snap_production_path_preserves_parallax_contract(
     # Close the physics loop in the fixture's original common time origin.
     # This assertion fails if the production path discards the physical peak
     # gap even though its peak-referenced objective may still look flat.
-    n_fft = (responses["woofer"].freqs_hz.size - 1) * 2
     freqs_hz = responses["woofer"].freqs_hz
     g_w = 10.0 ** (forecast_trims["woofer"] / 20.0)
     g_t = 10.0 ** (forecast_trims["tweeter"] / 20.0)
 
     def physical_sum(applied_delay_us: float) -> np.ndarray:
-        W_physical = np.fft.rfft(woofer_ir, n=n_fft) * g_w
-        T_physical = np.fft.rfft(tweeter_ir, n=n_fft) * g_t
+        W_physical = np.fft.rfft(woofer_ir, n=ANALYSIS_NFFT) * g_w
+        T_physical = np.fft.rfft(tweeter_ir, n=ANALYSIS_NFFT) * g_t
         W_physical *= np.exp(
             -1j * 2.0 * np.pi * freqs_hz
             * max(0.0, -applied_delay_us) * 1e-6
@@ -4724,7 +4719,7 @@ def _reflection_branch(peak: int, f_lo: float, f_hi: float, amp: float,
     return direct + reflection
 
 
-def _old_fixed_window_branch_tf(full_ir: np.ndarray, n_fft: int):
+def _old_fixed_window_branch_tf(full_ir: np.ndarray):
     """Byte-for-byte the pre-W6.9 ``_aligned_branch_tf``: fixed
     ``IR_PRE_MS``/``IR_POST_MS`` window, no reflection gating."""
     peak_idx = int(np.argmax(np.abs(full_ir)))
@@ -4733,7 +4728,7 @@ def _old_fixed_window_branch_tf(full_ir: np.ndarray, n_fft: int):
         pre_arrival_ms=IR_PRE_MS, post_arrival_ms=IR_POST_MS,
     )
     ir = deconv.apply_arrival_window(full_ir, window)
-    return _complex_tf(ir, SR, n_fft=n_fft, calibration=None)
+    return _complex_tf(ir, SR, calibration=None)
 
 
 #: The fixture's desk bounce, declared so the gate ends where it begins.
@@ -4749,24 +4744,24 @@ def _reflection_fixture(fc_hz: float, *, peak: int = 300, n: int = 8192):
         reflection_delay_s=0.70e-3, reflection_amp=1.0, n=n,
     )
     tweeter_ir = _reflection_branch(peak, 300.0, 20000.0, 0.7, n=n)
-    return woofer_ir, tweeter_ir, n_fft_for(woofer_ir, tweeter_ir)
+    return woofer_ir, tweeter_ir
 
 
 def test_aligned_branch_tf_applies_the_same_gate_as_driver_response():
     """Fix 2, isolated: ``_aligned_branch_tf`` must gate at the declared bounce
     exactly like ``driver_response`` does, not use the fixed 65 ms window alone."""
     fc_hz = 2000.0
-    woofer_ir, _tweeter_ir, n_fft = _reflection_fixture(fc_hz)
+    woofer_ir, _tweeter_ir = _reflection_fixture(fc_hz)
 
     freqs, W_new, fragment = _aligned_branch_tf(
-        woofer_ir, SR, n_fft, calibration=None,
+        woofer_ir, SR, calibration=None,
         declared_first_bounce_s=_DESK_BOUNCE.declared_first_bounce_s,
     )
     assert fragment["search_bound_source"] == gating.SEARCH_BOUND_DECLARED
     floor_hz = _gate_floor_hz(fragment)
     assert floor_hz is not None and floor_hz > fc_hz / 2.0  # gate is tighter than the nominal band
 
-    _f2, W_old = _old_fixed_window_branch_tf(woofer_ir, n_fft)
+    _f2, W_old = _old_fixed_window_branch_tf(woofer_ir)
     # Around the injected reflection's comb notch, the OLD fixed-window TF is
     # badly depressed while the NEW gated TF stays flat — the collapse the
     # forensics cited (a fixed-window null vs. a gated peak at the same bin).
@@ -4786,7 +4781,7 @@ def test_gating_consistent_candidate_removes_reflection_notch_end_to_end(forecas
     consistent prediction is clean and the SAME real capture passes."""
     fc_hz = 2000.0
     lo, hi = fc_hz / 2.0, fc_hz * 2.0
-    woofer_ir, tweeter_ir, n_fft = _reflection_fixture(fc_hz)
+    woofer_ir, tweeter_ir = _reflection_fixture(fc_hz)
 
     alignment = AlignmentEstimate(
         delay_us=0.0, raw_delay_us=0.0, parallax_us=0.0,
@@ -4794,7 +4789,7 @@ def test_gating_consistent_candidate_removes_reflection_notch_end_to_end(forecas
         confidence=0.9, status=ALIGNMENT_OK,
     )
     candidate, (pred_freqs, pred_db) = _build_candidate(
-        woofer_ir, tweeter_ir, SR, n_fft, fc_hz, "woofer", "tweeter", alignment, None,
+        woofer_ir, tweeter_ir, SR, fc_hz, "woofer", "tweeter", alignment, None,
         geometry=_DESK_BOUNCE,
     )
     # NEW: gating-consistent prediction is clean.
@@ -4802,8 +4797,8 @@ def test_gating_consistent_candidate_removes_reflection_notch_end_to_end(forecas
 
     # OLD: byte-for-byte the pre-fix fixed-window path bakes in a notch that
     # would fail the same ±1.5 dB VERIFY tolerance the run-7/8 bug tripped.
-    freqs_old, W_old = _old_fixed_window_branch_tf(woofer_ir, n_fft)
-    _f2, T_old = _old_fixed_window_branch_tf(tweeter_ir, n_fft)
+    freqs_old, W_old = _old_fixed_window_branch_tf(woofer_ir)
+    _f2, T_old = _old_fixed_window_branch_tf(tweeter_ir)
     trim_w_old, trim_t_old, _lw, _lt = solve_branch_trims(freqs_old, W_old, T_old, fc_hz)
     old_ripple = _ripple_db(
         freqs_old, predicted_branch_sum(W_old, T_old, trim_w_old, trim_t_old, +1), lo, hi,
@@ -4846,14 +4841,14 @@ def test_validity_floor_clamp_excludes_only_sub_floor_divergence(forecast_trims)
     """Fix 1: the VERIFY tracking comparator drops bins below THIS capture's
     own gate-derived validity floor."""
     fc_hz = 2000.0
-    woofer_ir, tweeter_ir, n_fft = _reflection_fixture(fc_hz)
+    woofer_ir, tweeter_ir = _reflection_fixture(fc_hz)
     alignment = AlignmentEstimate(
         delay_us=0.0, raw_delay_us=0.0, parallax_us=0.0,
         polarity="normal", polarity_sign=1, polarity_agrees_with_sum=True,
         confidence=0.9, status=ALIGNMENT_OK,
     )
     candidate, (pred_freqs, pred_db) = _build_candidate(
-        woofer_ir, tweeter_ir, SR, n_fft, fc_hz, "woofer", "tweeter", alignment, None,
+        woofer_ir, tweeter_ir, SR, fc_hz, "woofer", "tweeter", alignment, None,
         geometry=_DESK_BOUNCE,
     )
     g_w = 10.0 ** (forecast_trims["woofer"] / 20.0)
@@ -4919,7 +4914,6 @@ def test_build_candidate_raises_when_validity_floor_consumes_whole_band():
         reflection_delay_s=1.5e-3, reflection_amp=1.0,  # floor ~ 1/0.0015 = 667 Hz > 200 Hz
     )
     tweeter_ir = _reflection_branch(300, 100.0, 500.0, 0.7)
-    n_fft = n_fft_for(woofer_ir, tweeter_ir)
     alignment = AlignmentEstimate(
         delay_us=0.0, raw_delay_us=0.0, parallax_us=0.0,
         polarity="normal", polarity_sign=1, polarity_agrees_with_sum=True,
@@ -4927,7 +4921,7 @@ def test_build_candidate_raises_when_validity_floor_consumes_whole_band():
     )
     with pytest.raises(ValueError):
         _build_candidate(
-            woofer_ir, tweeter_ir, SR, n_fft, fc_hz, "woofer", "tweeter", alignment, None,
+            woofer_ir, tweeter_ir, SR, fc_hz, "woofer", "tweeter", alignment, None,
             geometry=MeasurementGeometry(declared_first_bounce_s=1.5e-3),
         )
 
@@ -4963,7 +4957,6 @@ def test_build_candidate_threads_overlap_band_into_trim_and_ripple(monkeypatch):
     fc_hz = 2000.0
     woofer_ir = _band_impulse(300, 500.0, 6000.0, 1.0)
     tweeter_ir = _band_impulse(300, 300.0, 20000.0, 0.7)
-    n_fft = n_fft_for(woofer_ir, tweeter_ir)
     alignment = AlignmentEstimate(
         delay_us=0.0, raw_delay_us=0.0, parallax_us=0.0,
         polarity="normal", polarity_sign=1, polarity_agrees_with_sum=True,
@@ -4982,7 +4975,7 @@ def test_build_candidate_threads_overlap_band_into_trim_and_ripple(monkeypatch):
     monkeypatch.setattr(program_analysis.response, "_ripple_db", _spy_ripple_db)
 
     _build_candidate(
-        woofer_ir, tweeter_ir, SR, n_fft, fc_hz, "woofer", "tweeter", alignment, None,
+        woofer_ir, tweeter_ir, SR, fc_hz, "woofer", "tweeter", alignment, None,
         tweeter_sweep_lo_hz=fc_hz, woofer_sweep_hi_hz=3000.0,
     )
     # A clean (non-reflective) fixture never trips the branch-floor clamp, so
@@ -5170,10 +5163,9 @@ def test_build_candidate_refuses_a_tweeter_swept_above_fc():
     catch-all classifies as ``internal_error``."""
     fc_hz = 2000.0
     woofer_ir, tweeter_ir = _lr_pair_irs(fc_hz, order=4)
-    n_fft = n_fft_for(woofer_ir, tweeter_ir)
     with pytest.raises(ValueError, match="does not reach Fc"):
         _build_candidate(
-            woofer_ir, tweeter_ir, SR, n_fft, fc_hz, "woofer", "tweeter",
+            woofer_ir, tweeter_ir, SR, fc_hz, "woofer", "tweeter",
             _candidate_alignment(), None,
             tweeter_sweep_lo_hz=2500.0, woofer_sweep_hi_hz=4.0 * fc_hz,
             woofer_sweep_lo_hz=150.0, tweeter_sweep_hi_hz=20000.0,
@@ -5211,7 +5203,7 @@ def test_build_candidate_trim_is_the_branch_solver(forecast_trims, sweeps):
     fc_hz = 2000.0
     woofer_ir, tweeter_ir = _lr_pair_irs(fc_hz, order=4)
     _build_candidate(
-        woofer_ir, tweeter_ir, SR, n_fft_for(woofer_ir, tweeter_ir), fc_hz, "woofer", "tweeter",
+        woofer_ir, tweeter_ir, SR, fc_hz, "woofer", "tweeter",
         _candidate_alignment(), None, **sweeps(fc_hz),
     )
     assert forecast_trims["woofer"] == 0.0
@@ -5226,9 +5218,8 @@ def test_build_candidate_logs_the_level_match_frame_ledger(caplog):
     caplog.set_level(logging.INFO, logger="jasper.audio_measurement.program_analysis")
     fc_hz = 2000.0
     woofer_ir, tweeter_ir = _lr_pair_irs(fc_hz, order=4)
-    n_fft = n_fft_for(woofer_ir, tweeter_ir)
     _candidate, _pred = _build_candidate(
-        woofer_ir, tweeter_ir, SR, n_fft, fc_hz, "woofer", "tweeter",
+        woofer_ir, tweeter_ir, SR, fc_hz, "woofer", "tweeter",
         _candidate_alignment(), None, **_one_sided_sweeps(fc_hz),
     )
     fields = event_fields(caplog, "program_analysis.branch_level_match")
@@ -5249,7 +5240,7 @@ def test_the_sum_prediction_gates_each_branch_as_far_as_its_take(caplog, geometr
     caplog.set_level(logging.INFO, logger="jasper.audio_measurement.program_analysis")
     woofer_ir, tweeter_ir = _lr_pair_irs(500.0, order=4)
     _build_candidate(
-        woofer_ir, tweeter_ir, SR, n_fft_for(woofer_ir, tweeter_ir), 500.0, "woofer", "tweeter",
+        woofer_ir, tweeter_ir, SR, 500.0, "woofer", "tweeter",
         _candidate_alignment(), None, **_one_sided_sweeps(500.0), geometry=geometry,
     )
     assert event_fields(caplog, "program_analysis.branch_level_match")["woofer_band_hz"] == woofer_band_hz
@@ -5501,9 +5492,8 @@ def test_level_match_frame_agrees_with_the_fit_frame_on_the_jts3_corpus(forecast
         irs[role] = deconvolve_window(
             capture, segment, offset + segment.start_sample, SR, epsilon=epsilon,
         )[0]
-    n_fft = n_fft_for(irs["woofer"], irs["tweeter"])
     for role, ir in irs.items():
-        _f, tf, _gate = _aligned_branch_tf(ir, SR, n_fft, calibration=calibration)
+        _f, tf, _gate = _aligned_branch_tf(ir, SR, calibration=calibration)
         # BYTE-identical, not merely close, and complex — the refuted claim was
         # a "reference mismatch between the two paths", which a phase-only
         # divergence would also be. `array_equal` on the complex arrays is the
@@ -5816,32 +5806,28 @@ def test_summed_fit_sliced_comparator_matches_full_axis(bins):
     T = .45 * np.exp(.02j * (freqs / FC_HZ) ** 2)
     measured = 20 * np.log10(abs(predicted_branch_sum(W, T, 0, 0, -1, freqs_hz=freqs, residual_delay_us=191)))
     reference = SummedAlignmentReference(freqs, measured, {}, (0.0, math.inf))
-    score = summed_fit_comparator(freqs, W, T, reference, (1200, 5000), 0)
+    score = summed_fit_comparator(W, T, reference, (1200, 5000), 0)
     predicted = 20 * np.log10(abs(predicted_branch_sum(W, T, 0, 0, 1, freqs_hz=freqs, residual_delay_us=125)))
     full_rms, _ = analysis.tracking_error_db(freqs, analysis.smooth_fractional_octave(freqs, measured, 6),
                                             analysis.smooth_fractional_octave(freqs, predicted, 6), (1200, 5000))
     assert score(1, 125) == pytest.approx(full_rms, rel=0, abs=1e-9)
 
 
-def _horn_two_way_takes(seed, sign, residual_us, *, measure_repeats=1, timing_repeats=0, reference_bins=(1 << 18) + 1):
-    """MEASURE's branches on the production grid (a 2**19-point FFT at 48 kHz), each take with
+def _horn_two_way_takes(seed, sign, residual_us, *, measure_repeats=1, timing_repeats=0):
+    """MEASURE's branches on a 2**19-point FFT grid at 48 kHz, each take with
     its own 1% noise, and the same-pose summed takes: the tweeter played 9.5 dB down, at ``sign``
     and ``residual_us`` past the anchor."""
     rng = np.random.default_rng(seed)
 
-    def speaker(bins):
-        freqs, woofer, tweeter = _lr4_branches(FC_HZ, bins, SR / 2)
-        return freqs, woofer / (1 + 1j * freqs / 6000), 3 * tweeter * (1 + .1 * np.exp(-.8e-3j * np.pi * freqs))
-
     def noisy(tf):
         return tf * (1 + .01 * (rng.standard_normal(tf.size) + 1j * rng.standard_normal(tf.size)))
 
-    freqs, woofer, tweeter = speaker((1 << 18) + 1)
+    freqs, woofer, tweeter = _lr4_branches(FC_HZ, (1 << 18) + 1, SR / 2)
+    woofer, tweeter = woofer / (1 + 1j * freqs / 6000), 3 * tweeter * (1 + .1 * np.exp(-.8e-3j * np.pi * freqs))
     (W, T), *repeats = [(noisy(woofer), noisy(tweeter)) for _ in range(1 + measure_repeats)]
-    axis, woofer, tweeter = speaker(reference_bins)
-    summed_db = 20 * np.log10(abs(woofer + sign * tweeter / 3 * np.exp(-2e-6j * np.pi * residual_us * axis)))
+    summed_db = 20 * np.log10(abs(woofer + sign * tweeter / 3 * np.exp(-2e-6j * np.pi * residual_us * freqs)))
     played = {"woofer": np.ones_like, "tweeter": lambda f: np.full(f.shape, 1 / 3)}
-    references = [SummedAlignmentReference(axis, summed_db + .05 * rng.standard_normal(axis.size), played, (1200.0, 5000.0))
+    references = [SummedAlignmentReference(freqs, summed_db + .05 * rng.standard_normal(freqs.size), played, (1200.0, 5000.0))
                   for _ in range(1 + timing_repeats)]
     return freqs, W, T, dataclasses.replace(references[0], repeat_responses=tuple(references[1:])), tuple(repeats)
 
@@ -5851,11 +5837,9 @@ def _horn_two_way_takes(seed, sign, residual_us, *, measure_repeats=1, timing_re
      (-1, 96, 3, 0, .012038688712, .656441525837, .006118892138)),
     ({"seed": 2, "sign": 1, "residual_us": -105.0, "measure_repeats": 0, "timing_repeats": 1},
      (1, -43, 2, 0, .002975309919, .617997715095, .000374018979)),
-    ({"seed": 3, "sign": 1, "residual_us": 150.0, "reference_bins": (1 << 17) + 1},
-     (1, 212, 2, 0, .002473976722, .459812377664, .000311989424)),
     ({"seed": 4, "sign": -1, "residual_us": 330.0},
      (-1, 392, 2, 0, .001410864292, .342458575451, .000614331329)),
-], ids=["inverted", "timing_repeat", "coarser_reference_grid", "far_lobe"])
+], ids=["inverted", "timing_repeat", "far_lobe"])
 def test_the_timing_fit_on_the_old_fixed_band_gives_the_old_numbers(takes, expected):
     """ADR-0464: given the fixed band it used to read, the one estimator returns the numbers pinned
     for the old selection (#6227), so the band is its only change. Each repeat is kept, and the fit
@@ -5892,7 +5876,7 @@ def _timing_candidate(monkeypatch, W, T, reference, *, freqs, tweeter_repeats=()
                                      repeat_responses=tuple(DriverResponse(role, freqs, np.zeros(freqs.size), r, {}, None, None)
                                                             for r in rs))
                       for role, tf, rs in (("woofer", W, (W,) * len(tweeter_repeats)), ("tweeter", T, tweeter_repeats)))
-    return _build_candidate(np.zeros(1), np.zeros(1), SR, 2048, fc_hz, "woofer", "tweeter",
+    return _build_candidate(np.zeros(1), np.zeros(1), SR, fc_hz, "woofer", "tweeter",
         AlignmentEstimate(0, 0, 0, "normal", 1, .9, anchor_delay_us=0), None,
         alignment_delay_bounds_us=(0, 500), summed_alignment=reference, repeat_responses=responses,
         branch_snr_insufficient=snr_short,
@@ -6017,7 +6001,7 @@ def test_saved_timing_is_held_until_the_record_is_removed(
         repeat_responses=(DriverResponse(role, freqs, np.zeros(freqs.size), tf, {}, None, None),) * count)
         for (role, tf), count in zip((("woofer", W), ("tweeter", T)), repeat_counts))
     timing = AppliedAlignment(22, "normal", "measured", {"take_id": "original"}) if saved else None
-    candidate, _ = _build_candidate(np.zeros(1), np.zeros(1), SR, 2048, FC_HZ, "woofer", "tweeter",
+    candidate, _ = _build_candidate(np.zeros(1), np.zeros(1), SR, FC_HZ, "woofer", "tweeter",
         AlignmentEstimate(0, 0, 0, "normal", 1, .9, anchor_delay_us=0), None,
         alignment_delay_bounds_us=(0, 500), summed_alignment=reference, repeat_responses=responses,
         geometry=MeasurementGeometry(position_deg=pose[0], vertical_deg=pose[1]), applied_alignment=timing)
@@ -6058,7 +6042,7 @@ def test_saved_timing_verification_names_why_it_is_not_comparable(monkeypatch, s
     reference = SummedAlignmentReference(freqs, 20 * np.log10(abs(measured)),
         {role: np.ones_like for role in ("woofer", "tweeter")}, (1200, 5000))
     reference = dataclasses.replace(reference, repeat_responses=(dataclasses.replace(reference, unmodelled_targets=unmodelled),))
-    candidate, _ = _build_candidate(np.zeros(1), np.zeros(1), SR, 2048, FC_HZ, "woofer", "tweeter",
+    candidate, _ = _build_candidate(np.zeros(1), np.zeros(1), SR, FC_HZ, "woofer", "tweeter",
         AlignmentEstimate(0, 0, 0, "normal", 1, .9, anchor_delay_us=0), None,
         alignment_delay_bounds_us=(0, 500), summed_alignment=reference, branch_snr_insufficient=snr_short,
         geometry=MeasurementGeometry(position_deg=0, vertical_deg=0),

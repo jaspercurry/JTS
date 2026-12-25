@@ -84,7 +84,6 @@ from .response import (
     driver_response,
     _gate_floor_hz,
     half_period_us,
-    n_fft_for,
     polarity_label,
     polarity_sign_of,
     predicted_branch_sum,
@@ -352,7 +351,6 @@ def _repeat_driver_responses(
     calibration: "CalibrationCurve | None",
     ambient_report: Mapping[str, Any] | None,
     fc_hz: float | None,
-    n_fft: int,
     impulses: Mapping[str, RecordedImpulse],
     alignment_band_hz: tuple[float, float] | None = None,
     geometry: MeasurementGeometry = MeasurementGeometry(),
@@ -365,9 +363,7 @@ def _repeat_driver_responses(
         resp = driver_response(
             role, full_ir, sample_rate,
             calibration=calibration, ambient_report=ambient_report,
-            fc_hz=fc_hz, n_fft=n_fft,
-            radiated_band_hz=_radiated_band_hz(seg),
-            alignment_band_hz=alignment_band_hz,
+            fc_hz=fc_hz, radiated_band_hz=_radiated_band_hz(seg), alignment_band_hz=alignment_band_hz,
             capture_segment=_raw_sweep_segment(
                 capture, seg, global_offset + seg.start_sample,
             ),
@@ -420,7 +416,6 @@ def _analyze_measure(
         ), pre)
     woofer_full_ir = sweep_irs[seg_w.segment_id][0]
     tweeter_full_ir = sweep_irs[seg_t.segment_id][0] if seg_t is not None else None
-    n_fft = n_fft_for(*[ir for ir in (woofer_full_ir, tweeter_full_ir) if ir is not None])
 
     branches = [(seg_w, woofer_full_ir)]
     if seg_t is not None and tweeter_full_ir is not None:
@@ -430,9 +425,7 @@ def _analyze_measure(
             driver_response(
                 seg.role, full_ir, sample_rate,
                 calibration=calibration, ambient_report=priors.ambient_report,
-                fc_hz=fc_hz, n_fft=n_fft,
-                radiated_band_hz=_radiated_band_hz(seg),
-                alignment_band_hz=alignment_band_hz,
+                fc_hz=fc_hz, radiated_band_hz=_radiated_band_hz(seg), alignment_band_hz=alignment_band_hz,
                 capture_segment=_raw_sweep_segment(
                     capture, seg, global_offset + seg.start_sample,
                 ),
@@ -444,9 +437,7 @@ def _analyze_measure(
                 occurrences_by_role.get(seg.role, ()),
                 role=seg.role,
                 calibration=calibration, ambient_report=priors.ambient_report,
-                fc_hz=fc_hz, n_fft=n_fft, impulses=impulses,
-                alignment_band_hz=alignment_band_hz,
-                geometry=geometry,
+                fc_hz=fc_hz, impulses=impulses, alignment_band_hz=alignment_band_hz, geometry=geometry,
             ),
         )
         for seg, full_ir in branches
@@ -472,7 +463,7 @@ def _analyze_measure(
             if resp.role in alignment_roles
             and driver_alignment_snr_verdict(resp) == ALIGNMENT_SNR_REFUSAL_VERDICT}))
         candidate, predicted_sum = _build_candidate(
-            woofer_full_ir, tweeter_full_ir, sample_rate, n_fft, fc_hz,
+            woofer_full_ir, tweeter_full_ir, sample_rate, fc_hz,
             seg_w.role, seg_t.role, alignment, calibration,
             tweeter_sweep_lo_hz=seg_t.f1_hz, woofer_sweep_hi_hz=seg_w.f2_hz,
             woofer_sweep_lo_hz=seg_w.f1_hz, tweeter_sweep_hi_hz=seg_t.f2_hz,
@@ -522,7 +513,7 @@ def _analyze_measure(
 
 
 def _build_candidate(
-    woofer_full_ir, tweeter_full_ir, sample_rate, n_fft, fc_hz,
+    woofer_full_ir, tweeter_full_ir, sample_rate, fc_hz,
     woofer_role, tweeter_role, alignment, calibration,
     *,
     tweeter_sweep_lo_hz: float | None = None,
@@ -537,9 +528,9 @@ def _build_candidate(
     geometry: MeasurementGeometry | None = None,
 ) -> tuple[CrossoverCandidate, tuple[np.ndarray, np.ndarray]]:
     bounce_s = geometry.declared_first_bounce_s if geometry is not None else None
-    freqs, W, gate_w = _aligned_branch_tf(woofer_full_ir, sample_rate, n_fft, calibration=calibration,
+    freqs, W, gate_w = _aligned_branch_tf(woofer_full_ir, sample_rate, calibration=calibration,
                                           declared_first_bounce_s=bounce_s)
-    _f2, T, gate_t = _aligned_branch_tf(tweeter_full_ir, sample_rate, n_fft, calibration=calibration,
+    _f2, T, gate_t = _aligned_branch_tf(tweeter_full_ir, sample_rate, calibration=calibration,
                                         declared_first_bounce_s=bounce_s)
     lo, hi = overlap_band_hz(
         fc_hz, tweeter_sweep_lo_hz=tweeter_sweep_lo_hz, woofer_sweep_hi_hz=woofer_sweep_hi_hz,
@@ -798,10 +789,9 @@ def _analyze_verify(
         capture,
         seg, global_offset + seg.start_sample, sample_rate
     )
-    n_fft = n_fft_for(full_ir)
     summed = driver_response(
         "summed", full_ir, sample_rate,
-        calibration=calibration, ambient_report=None, fc_hz=fc_hz, n_fft=n_fft,
+        calibration=calibration, ambient_report=None, fc_hz=fc_hz,
         radiated_band_hz=_radiated_band_hz(seg),
         geometry=geometry,
     )

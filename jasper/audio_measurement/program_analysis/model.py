@@ -178,6 +178,10 @@ DRIVER_SNR_ALIGNMENT_KEY = "alignment"
 IR_PRE_MS = 5.0
 IR_POST_MS = 60.0
 
+#: Points of every program-analysis FFT, so MEASURE and VERIFY share one grid. The longest window
+#: transformed is 505 ms, 24,240 samples at 48 kHz; more points only pad it with zeros.
+ANALYSIS_NFFT = 1 << 16
+
 # Gain solve: land the MEASURE capture peak in [-12, -9] dBFS with >=6 dB
 # guard. A CEILING rather than a target — see `_solve_role_gain`.
 DEFAULT_TARGET_CAPTURE_DBFS = -10.5

@@ -35,7 +35,7 @@ def evidence_bins(freqs: np.ndarray) -> np.ndarray:
     grid = lateral_evidence_grid_hz()
     # ``searchsorted`` + a one-step comparison is the nearest native bin on a
     # monotonically increasing rfft grid, without materialising an N x M
-    # distance matrix: the analysis grid is hundreds of thousands of bins.
+    # distance matrix: the analysis grid is tens of thousands of bins.
     right = np.searchsorted(freqs, grid).clip(1, freqs.size - 1)
     left = right - 1
     return np.where(
