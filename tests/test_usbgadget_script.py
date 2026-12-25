@@ -887,17 +887,17 @@ def _compose_fact(fact: str, env: dict[str, str]) -> subprocess.CompletedProcess
     'JASPER_SPEAKER_NAME="-Kitchen-"\n',
     'JASPER_SPEAKER_NAME="Café"\n',
     'JASPER_SPEAKER_ROOM="Kitchen"\n',
-    # Hand-edited shapes, where the shell must follow shlex rather than the
-    # looser env_load parse the network key uses.
+    # Hand-edited shapes.
     "JASPER_SPEAKER_NAME=Kitchen # home\n",
+    'JASPER_SPEAKER_NAME="Kitchen" # home\n',
+    'JASPER_SPEAKER_NAME="Kitchen"\nJASPER_SPEAKER_NAME="Kitchen/Bath"\n',
     "  JASPER_SPEAKER_NAME = Kitchen \n",
     "JASPER_SPEAKER_NAME=Living Room\n",
     "",
 ])
 def test_shell_and_python_name_readers_cannot_disagree(tmp_path: Path, body: str):
     """One answer from both readers: quoting, whitespace, length, character
-    policy and the JTS fallback. A quoted value with trailing text is the one
-    shape left out — it lands on JTS, as an unreadable file does."""
+    policy and the JTS fallback."""
     from jasper.identity.speaker_name import read_state
 
     state = tmp_path / "speaker_name.env"

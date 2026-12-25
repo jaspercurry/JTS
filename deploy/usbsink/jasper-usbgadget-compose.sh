@@ -76,14 +76,10 @@ emit() {
 }
 
 _jasper_usbgadget_env_value() {
-    # `$1` file, `$2` key, `$3` byte cap, `$4` shlex mode -> the resolved value,
-    # empty for every failure, out of which each caller reads its own fail-safe
-    # direction. Never source/eval: this runs as root, and sourcing turns an
-    # inert config value into a code path.
-    #
-    # Mode 0 mirrors jasper.platform.env_file.parse_env_mapping; mode 1 adds
-    # jasper.identity.speaker_name's shlex rules on top — `KEY=` with no spacing, and an
-    # unquoted value ends at the first whitespace or `#`.
+    # `$1` file, `$2` key, `$3` byte cap -> the resolved value, empty for every
+    # failure, out of which each caller reads its own fail-safe direction.
+    # Never source/eval: this runs as root, and sourcing turns an inert config
+    # value into a code path. Mirrors jasper.platform.env_file.parse_env_mapping.
     #
     # This NARROWS jasper.platform.atomic_io.read_regular_bytes_nofollow, it does not
     # mirror it: the cap counts bytes as read (trailing X so command
@@ -96,9 +92,8 @@ _jasper_usbgadget_env_value() {
     # where present (absent only on a dev box without GNU coreutils), the same
     # fixed path jasper_usbgadget_refresh_consumers uses.
     local LC_ALL=C
-    local file="$1" key="$2" max_bytes="$3" shlex_mode="${4:-0}"
-    local pattern="^[[:space:]]*${key}[[:space:]]*=" bound="" text line value quoted=0
-    if [[ "${shlex_mode}" == "1" ]]; then pattern="^[[:space:]]*${key}="; fi
+    local file="$1" key="$2" max_bytes="$3"
+    local pattern="^[[:space:]]*${key}[[:space:]]*=" bound="" text line value
     if [[ -x /usr/bin/timeout ]]; then bound="/usr/bin/timeout 1"; fi
     if [[ -L "${file}" ]]; then return 0; fi
     if [[ ! -f "${file}" || ! -r "${file}" ]]; then return 0; fi
@@ -114,11 +109,8 @@ _jasper_usbgadget_env_value() {
     value="${value%"${value##*[![:space:]]}"}"
     if [[ "${#value}" -ge 2 ]]; then
         case "${value}" in
-            \"*\"|\'*\') value="${value:1:${#value}-2}"; quoted=1 ;;
+            \"*\"|\'*\') value="${value:1:${#value}-2}" ;;
         esac
-    fi
-    if [[ "${shlex_mode}" == "1" && "${quoted}" == "0" ]]; then
-        value="${value%%[[:space:]#]*}"
     fi
     printf '%s' "${value}"
 }
@@ -154,14 +146,12 @@ jasper_usbgadget_speaker_name() {
     # Ports jasper.identity.speaker_name.validate_name for descriptor strings and module
     # labels, JTS on any rejection; pinned equal to that validator by
     # tests/test_usbgadget_script.py. LC_ALL=C so the ranges cannot admit an
-    # accented character Python's isascii() rejects. The readers still part on
-    # a hand-edited QUOTED value with trailing text (`="Kitchen" # note`),
-    # which lands on JTS here — what an unreadable file gives.
+    # accented character Python's isascii() rejects.
     local LC_ALL=C
     local max_chars=32
     local allowed="^[A-Za-z0-9]([A-Za-z0-9 .,'&()+_#-]*[A-Za-z0-9])?$"
     local name
-    name="$(_jasper_usbgadget_env_value "${SPEAKER_NAME_FILE}" JASPER_SPEAKER_NAME 65536 1)"
+    name="$(_jasper_usbgadget_env_value "${SPEAKER_NAME_FILE}" JASPER_SPEAKER_NAME 65536)"
     name="${name//$'\t'/ }"
     while [[ "${name}" == *"  "* ]]; do
         name="${name//  / }"
