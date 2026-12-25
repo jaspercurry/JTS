@@ -111,10 +111,9 @@ def _run_controls(
         key: c1[key]["excursion_us"] - baseline[key]["excursion_us"] for key in keys
     }
 
-    # C2: an all-pass, read as a difference curve referenced far from f0 (the
+    # C2: an all-pass, read as a difference curve referenced far from f0: the
     # excess-GD curve carries an arbitrary constant, so a raw read at f0 would
-    # measure the detrend). The expectation is the exact digital filter's group
-    # delay over the identical band, NOT the raw 4Q/w0 peak.
+    # measure the detrend.
 
     c2: dict[str, Any] = {}
     for f0 in CONTROL_ALLPASS_HZ:
@@ -140,14 +139,12 @@ def _run_controls(
             "detrend_offset_removed_us": offset,
         }
 
-    # C3: the research spec's interference case: |gain| = 0.5 is MINIMUM phase,
-    # so a correct pipeline must read it flat. "Flat" is the known answer for
-    # the FILTER, not this chain's reading of it: the declared edge hold discards
-    # the comb's DC null and the reconstruction error lands in band.
-    # :func:`injection_excess_gd` derives that from the injection and edge
-    # constants alone, so it is removed rather than tolerated by a wider bar.
-    # Subtracted from the CURVE, because ``excursion_us`` peak-picks and does
-    # not carry an offset additively.
+    # C3: |gain| = 0.5 is MINIMUM phase, so a correct pipeline must read it flat.
+    # "Flat" is the known answer for the FILTER, not this chain's reading of it:
+    # the declared edge hold discards the comb's DC null and the reconstruction
+    # error lands in band. :func:`injection_excess_gd` derives that error, so it is
+    # removed rather than tolerated by a wider bar, and from the CURVE, because
+    # ``excursion_us`` peak-picks and does not carry an offset additively.
     echo = add_delayed_copy(ir, CONTROL_ECHO_GAIN, CONTROL_ECHO_MS, sample_rate)
     c3_bias = injection_excess_gd(
         CONTROL_ECHO_GAIN,
@@ -202,7 +199,6 @@ def _run_controls(
     c2_ok = all(ratio_lo <= entry["ratio"] <= ratio_hi for entry in c2.values())
     separation = min(entry["separation_us"] for entry in pair.values())
     required = CONTROL_SEPARATION_MARGIN * max(c1_max, c3_max, 1.0)
-    # WHICH control missed, named once and reduced to ``passes``.
     failed = [
         name
         for name, ok in (
@@ -220,8 +216,7 @@ def _run_controls(
         "C2_ratio_band": [ratio_lo, ratio_hi],
         "C3_max_false_positive_us": c3_max,
         "C3_limit_us": CONTROL_MAX_ECHO_FALSE_POSITIVE_US,
-        # What the bar did NOT have to be widened by; rides the verdict because
-        # only the verdict reaches a refusal.
+        # Rides the verdict because only the verdict reaches a refusal.
         "C3_injection_bias_removed_us": max(map(abs, c3_bias_removed.values())),
         "C4_min_separation_us": separation,
         "C4_required_separation_us": required,

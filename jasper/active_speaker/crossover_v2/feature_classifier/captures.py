@@ -31,14 +31,7 @@ ADMISSIBLE_PHASES = frozenset({PHASE_VERIFY, PHASE_LATERAL})
 @dataclass(frozen=True)
 class RoundPoseCurve:
     """One banked speaker take's one driver-role curve at its pose, magnitude only.
-
-    Read from :func:`~.spatial.pose_curve_record`'s magnitude+phase bank (ruling
-    S3) through the reader :mod:`.delay_landscape` and
-    ``jts-tune view delay-landscape`` use: never a raw lateral WAV, and
-    never a second tree-walker over the bundle (house ruling R11). ``band_hz`` is
-    the role's own driven sweep band, parsed by
-    :func:`~.position_cycle.parse_curve_magnitude`.
-    """
+    ``band_hz`` is the role's own driven sweep band."""
 
     pose_id: str
     position_deg: int | None
@@ -46,26 +39,19 @@ class RoundPoseCurve:
     freqs_hz: np.ndarray
     magnitude_db: np.ndarray
     band_hz: tuple[float, float]
-    #: Signed whole-degree elevation above mark height. Carried beside
-    #: ``position_deg`` because the two together are the pose key: a pooling
-    #: read has to tell a raised seat from the bearing it shares.
+    #: Signed whole-degree elevation above mark height; with ``position_deg`` it is
+    #: the pose key, so a pooling read can tell a raised seat from its bearing.
     vertical_deg: int = 0
 
 
 def load_round_pose_curves(bundle_dir: Path) -> tuple[RoundPoseCurve, ...]:
     """Every gated pose curve of a MEASURE or lateral speaker take this bundle's
-    round kept, magnitude only.
+    round kept, magnitude only: one entry per (kept take, role).
 
     ``bundle_dir`` is the commissioning bundle, not the round's own artifact
-    directory. Reuses
-    :func:`~jasper.active_speaker.run_manifest.kept_measurements` (the take
-    index) and :func:`~.position_cycle.take_curves` (the banked-curve reader).
-
-    One entry per (kept take, role). The run manifest keeps one take per stop:
-    a retake's superseded attempts stay banked but never speak for their stop,
-    so a pooling read never averages a retake with the noise it replaced. Empty
-    when this round kept no such take, which lets :func:`classify_round` tell
-    "no pose" from a directory error.
+    directory. The run manifest keeps one take per stop, so a pooling read never
+    averages a retake with the noise it replaced. Empty when the round kept no such
+    take.
     """
 
     out: list[RoundPoseCurve] = []

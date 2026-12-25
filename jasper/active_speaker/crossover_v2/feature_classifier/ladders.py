@@ -48,29 +48,24 @@ from ..take_reading import TakeRead
 from .captures import RoundPoseCurve
 
 #: A ladder of one rung: the window verdict compares the shortest and longest
-#: resolution-valid rung, so one rung compares with nothing. Costs only the
-#: window verdict.
+#: resolution-valid rung.
 GATE_LADDER_NEEDS_TWO_RUNGS = "gate_ladder_needs_two_rungs"
 
-#: The engine declined this ladder or a bin on it (:exc:`ValueError`); carried
-#: through rather than raised, like the rung above.
+#: The engine declined this ladder or a bin on it (:exc:`ValueError`).
 GATE_LADDER_UNUSABLE = "gate_ladder_unusable"
 
 
-#: Half-width of the direct-sound window the timing residual is measured over.
-#: Wide enough to hold the arrival's own main lobe, narrow enough to exclude
-#: the first reflection at any usable gate.
+#: Half-width of the direct-sound window the timing residual is measured over:
+#: holds the arrival's own main lobe, excludes the first reflection.
 DIRECT_SOUND_HALF_WINDOW_MS = 1.0
 
 
-#: The drop time-to-decay is measured against; ``time_to_neg20_db_ms`` and
-#: ``below_floor`` read the same number.
+#: The drop time-to-decay is measured against.
 DECAY_TARGET_DROP_DB = 20.0
 
-#: How far beyond a feature's own +/-``FEATURE_HALF_OCT`` skirts a flanking
-#: decay band's matching skirt sits: one third-octave, so the flanks show
-#: whether ringing is peculiar to the resonance or the room's tail nearby.
-#: Each flank is the SAME width as the centre band.
+#: Gap between the centre decay band's skirt and a flank's matching skirt: one
+#: third-octave, so the flanks show whether ringing is peculiar to the
+#: resonance or the room's tail nearby.
 DECAY_FLANK_SKIRT_OFFSET_OCT = 1.0 / 3.0
 
 
@@ -86,11 +81,10 @@ def _sweep_ladder(
 ]:
     """Every feature through :func:`~.gate_sweep.sweep_features`, plus its frame.
 
-    Returns ``(by_feature, frame, poses, refusal)``. ``refusal`` is ``None``
-    when the ladder ran; otherwise it names why and ``by_feature`` is empty:
-    the LADDER is refused for the round, never the classification, and every
-    row says so by name rather than reading :data:`GATE_STABLE` off a test that
-    never ran. ``poses`` is who each pose row of every feature IS, in row order.
+    Returns ``(by_feature, frame, poses, refusal)``. A ``refusal`` declines the
+    LADDER for the round, never the classification: ``by_feature`` is empty and
+    no row reads :data:`GATE_STABLE` off a test that did not run. ``poses``
+    names each pose row of every feature, in row order.
     """
     rungs = tuple(sorted(float(rung) for rung in rungs_ms))
     frame = frame_descriptor(rungs, analysis_grid())
@@ -107,7 +101,6 @@ def _sweep_ladder(
         for pose in captures
     ]
     if len(rungs) < 2:
-        # The engine raises on this; a one-rung ladder still leaves every other fact.
         return (
             {},
             frame,
@@ -126,9 +119,8 @@ def _sweep_ladder(
     except EvidenceUnavailable as refusal:
         return {}, frame, banked_poses, {"reason": refusal.reason, **refusal.detail}
     except ValueError as exc:
-        # Anything else the engine's input check refuses; today only a bin off
-        # its 200-20000 Hz grid, reachable with a long enough `gate_ms`. The
-        # message rides the refusal into the artifact.
+        # Anything else the engine's input check refuses, such as a bin off
+        # its 200-20000 Hz grid.
         return (
             {},
             frame,
@@ -235,8 +227,8 @@ def _subsample_delay_us(
     return float(-slope * 1e6)
 
 
-#: Fewest samples needed to read an extremum on the lateral walk's grid
-#: (``evidence_grid.LATERAL_EVIDENCE_POINTS_PER_OCTAVE`` = 12/octave).
+#: Fewest samples needed to read an extremum on the lateral walk's
+#: 12-points-per-octave grid.
 _POSE_MIN_CENTRE_SAMPLES = 3
 
 
@@ -247,11 +239,7 @@ def _centre_search_mask(freqs: np.ndarray, fc: float) -> np.ndarray:
 def _extremum_reading(
     values: np.ndarray, freqs: np.ndarray, fc: float, is_dip: bool
 ) -> tuple[float, float]:
-    """The extremum inside ``fc``'s centre-search window: (value, centre_hz).
-
-    The one definition of "where is this feature's centre", shared by the gate
-    ladder and the pose-persistence read.
-    """
+    """The extremum inside ``fc``'s centre-search window: (value, centre_hz)."""
     search = _centre_search_mask(freqs, fc)
     window = values[search]
     apex = int(np.argmin(window) if is_dip else np.argmax(window))
@@ -263,11 +251,10 @@ def _pose_reading(
 ) -> dict[str, Any]:
     """One pose curve's own depth/centre near ``fc``, or NOT-RESOLVED.
 
-    Read on the curve's own banked ``(freqs_hz, magnitude_db)`` and detrended
-    with this module's :func:`detrend`. NOT-RESOLVED (``resolved=False``, both
-    numbers ``None``) when ``fc``'s neighbourhood is outside the curve's driven
-    ``band_hz`` or too few grid points land in the centre-search span; never a
-    fabricated 0 dB. ``detrended`` is computed once per curve by the caller.
+    NOT-RESOLVED (``resolved=False``, both numbers ``None``) when ``fc``'s
+    neighbourhood is outside the curve's driven ``band_hz`` or too few grid
+    points land in the centre-search span; never a fabricated 0 dB.
+    ``detrended`` is computed once per curve by the caller.
     """
     lo = fc * 2**-NEIGHBOURHOOD_OCT
     hi = fc * 2**NEIGHBOURHOOD_OCT
@@ -292,9 +279,8 @@ def _pose_reading(
 def _pose_persistence_block(readings: list[dict[str, Any]]) -> dict[str, Any]:
     """One feature's pose table, under the spread across the poses that RESOLVED it.
 
-    ``sigma_pooled_db`` is the sample standard deviation (ddof=1) of those
-    rows' ``pooled_db``, ``None`` under two of them (a fabricated 0.0 would
-    read as perfect agreement). A statistic, never a verdict.
+    ``sigma_pooled_db`` is ``None`` under two resolved rows: a 0.0 would read
+    as perfect agreement.
     """
     resolved = [row["pooled_db"] for row in readings if row["resolved"]]
     return {
@@ -308,10 +294,7 @@ def _pose_persistence_block(readings: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _pose_bank_block(pose_curves: Sequence[RoundPoseCurve]) -> dict[str, Any]:
-    """This round's lateral-pose bank, once; what every row's
-    ``pose_persistence`` table is read against.
-
-    Same NOT-RUN shape as :func:`_timing_scatter`: no lateral poses banked is a
+    """This round's lateral-pose bank, once. No lateral poses banked is a
     different fact from every pose reading not-resolved.
     """
     if not pose_curves:
@@ -331,11 +314,7 @@ def _pose_bank_block(pose_curves: Sequence[RoundPoseCurve]) -> dict[str, Any]:
 
 
 def _decay_bands_hz(fc: float) -> dict[str, tuple[float, float]]:
-    """The centre band and its two flanks, every one ``FEATURE_HALF_OCT`` wide.
-
-    The centre band is :func:`read_feature`'s. Each flank has its inner edge
-    :data:`DECAY_FLANK_SKIRT_OFFSET_OCT` beyond the centre band's matching skirt.
-    """
+    """The centre band and its two flanks, every one ``2 * FEATURE_HALF_OCT`` wide."""
     half = FEATURE_HALF_OCT
     far = 3 * half + DECAY_FLANK_SKIRT_OFFSET_OCT
     near = half + DECAY_FLANK_SKIRT_OFFSET_OCT
@@ -349,8 +328,7 @@ def _decay_bands_hz(fc: float) -> dict[str, tuple[float, float]]:
 @dataclass(frozen=True)
 class _DecayHost:
     """One IR's forward FFT, computed once for every band read, and the noise
-    before its arrival that every band's floor is read from.
-    """
+    before its arrival that every band's floor is read from."""
 
     sample_rate: int
     ir: tuple[np.ndarray, int]
@@ -373,8 +351,7 @@ def _band_limited_envelope(
     transform: tuple[np.ndarray, int], sample_rate: int, band_hz: tuple[float, float]
 ) -> np.ndarray:
     """The analytic envelope of a signal, given its ``(rfft, length)``,
-    restricted to ``band_hz`` by an FFT-domain brick-wall mask.
-    """
+    restricted to ``band_hz`` by an FFT-domain brick-wall mask."""
     spectrum, n = transform
     freqs = np.fft.rfftfreq(n, d=1.0 / sample_rate)
     mask = (freqs >= band_hz[0]) & (freqs <= band_hz[1])
@@ -382,7 +359,7 @@ def _band_limited_envelope(
 
 
 def _decay_read(host: _DecayHost, band_hz: tuple[float, float]) -> dict[str, Any]:
-    """Time-to-``DECAY_TARGET_DROP_DB`` in one band, or an honest non-answer.
+    """Time-to-``DECAY_TARGET_DROP_DB`` in one band.
 
     ``noise_floor_db`` is the band's level in the noise before the arrival, dB
     relative to THIS band's own peak. ``time_to_neg20_db_ms`` is ``None``
@@ -412,20 +389,19 @@ def _decay_read(host: _DecayHost, band_hz: tuple[float, float]) -> dict[str, Any
     }
 
 
-#: The two cycle counts research 03's Stage 3 names: a narrow one that best
-#: rejects reflections and a wide one near the primary window's length.
-#: ADR-0201: re-analysis EVIDENCE only; no FDW output feeds a target or grade.
+#: A narrow window that best rejects reflections and a wide one near the
+#: primary window's length. Re-analysis EVIDENCE only: no FDW output feeds a
+#: target or grade (ADR-0201).
 FDW_CYCLES: tuple[float, ...] = (5.0, 15.0)
 
-#: Half-width of the band an FDW rung is read over: :data:`NEIGHBOURHOOD_OCT`,
-#: which both feature readers' search spans fit inside.
+#: Half-width of the band an FDW rung is read over; both feature readers'
+#: search spans fit inside.
 FDW_BAND_OCT = NEIGHBOURHOOD_OCT
 
 #: Points across that band, log-spaced. FDW re-picks its window at EVERY
-#: point (a direct read, not a shared FFT bin), so hundreds, not ~2000/octave.
+#: point (a direct read, not a shared FFT bin), so few points.
 FDW_GRID_POINTS = 300
 
-#: Taper shape for the FDW window; Hann, the family :func:`gate`'s tail uses.
 FDW_TAPER = "hann"
 
 
@@ -458,9 +434,7 @@ def _fdw_local_curve(
     ir: np.ndarray, sample_rate: int, peak: int, fc: float, cycles: float
 ) -> tuple[np.ndarray, np.ndarray]:
     """One capture's FDW-``cycles`` curve across ``fc``'s own local band, as
-    ``(grid, db)`` so :func:`detrend`, :func:`read_feature` and
-    :func:`_extremum_reading` apply unmodified.
-    """
+    ``(grid, db)``."""
     grid = np.geomspace(fc * 2**-FDW_BAND_OCT, fc * 2**FDW_BAND_OCT, FDW_GRID_POINTS)
     db = np.array(
         [_fdw_read_hz(ir, sample_rate, peak, float(f), cycles) for f in grid]
@@ -476,10 +450,7 @@ def _fdw_rungs(
     is_dip: bool,
 ) -> dict[str, Any]:
     """This feature's :data:`FDW_CYCLES` variants, pooled like a gate rung.
-
-    Diagnostic only (ADR-0201): nothing downstream reads this key for a target
-    or a grade.
-    """
+    Diagnostic only (ADR-0201)."""
     out: dict[str, Any] = {}
     for cycles in FDW_CYCLES:
         pooled_values: list[float] = []
@@ -497,19 +468,15 @@ def _fdw_rungs(
     return out
 
 
-#: The engine's three words in the register's own. ``unresolved`` becomes
-#: :data:`UNRESOLVED`, never :data:`GATE_STABLE`, which is a finding.
+#: ``unresolved`` becomes :data:`UNRESOLVED`, never :data:`GATE_STABLE`, which
+#: is a finding.
 _GATE_VERDICT_OF = {WINDOW_STABLE: GATE_STABLE, WINDOW_MOVED: GATE_MOVED}
 
 
 def _gate_call(
     sweep: Mapping[str, Any] | None, refusal: Mapping[str, Any] | None
 ) -> dict[str, Any]:
-    """One feature's window verdict and its working, off the engine's result.
-
-    Which routes fired and their thresholds are the engine's, carried through
-    in ``gate_sensitivity`` rather than re-derived here.
-    """
+    """One feature's window verdict and its working, off the engine's result."""
     notes: list[str] = []
     if refusal is not None:
         notes.append(f"gate ladder refused: {refusal['reason']}")
@@ -529,8 +496,7 @@ def _gate_call(
     if sweep is not None and sensitivity is not None:
         long_key = f"{sensitivity['longest_valid_rung_ms']:g}"
         delta = float(sensitivity["corrected_delta_db"])
-        # Keyed by the rung the delta was read AT, against the shortest valid
-        # one; both endpoints are named in `gate_sensitivity`.
+        # Keyed by the rung the delta was read AT, against the shortest valid one.
         excess_loss[long_key] = delta
         slack_by_rung[long_key] = GATE_DELTA_SLACK_DB
         if not sensitivity["sigma_growth_readable"]:
@@ -576,11 +542,7 @@ def _gate_call(
 
 
 def _gate_rungs(sweep: Mapping[str, Any] | None) -> dict[str, Any]:
-    """Every rung's own facts, additive to the verdict the ladder composed.
-
-    Includes rungs whose resolution bars them from bounding a sensitivity; the
-    per-pose values are in ``gate_sensitivity``, this is their pooled form.
-    """
+    """Every rung's pooled facts, rungs too short to bound a sensitivity included."""
     if sweep is None:
         return {}
     poses = sweep["poses"]
