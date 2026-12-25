@@ -2451,6 +2451,64 @@ done
     assert events == ["first", *did, "unchanged", "changed", *did, "replaced", *did]
 
 
+def test_a_renderer_is_fetched_or_built_only_for_a_new_pin_and_parks_first(tmp_path):
+    rooted = tmp_path / "renderers.sh"
+    rooted.write_text(
+        re.sub(
+            "/(etc|usr)/",
+            lambda m: f"{tmp_path}{m.group(0)}",
+            _RENDERERS_LIB.read_text(encoding="utf-8"),
+        ),
+        encoding="utf-8",
+    )
+    script = f"""
+source {shlex.quote(str(rooted))}
+ROOT={shlex.quote(str(tmp_path))}
+for tool in seed_speaker_name_env install bash autoreconf systemctl apt-get getent; do
+    eval "$tool() {{ :; }}"
+done
+binary() {{
+    mkdir -p "$ROOT${{1%/*}}"
+    printf '#!/bin/sh\\n[ "$1" != %s ] || echo "%s"\\n' "$2" "$3" >"$ROOT$1"
+    chmod 0755 "$ROOT$1"
+}}
+curl() {{ echo "event fetch librespot"; }}
+sha256sum() {{ if [[ "$*" == "-c -" ]]; then cat >/dev/null; else command sha256sum; fi; }}
+apt() {{ binary /usr/bin/librespot --version "librespot $LIBRESPOT_VERSION"; }}
+fetch_verified_source_archive() {{
+    echo "event fetch ${{3##*/}}"
+    mkdir -p "$3"; printf '#!/bin/sh\\n' >"$3/configure"; chmod 0755 "$3/configure"
+}}
+park_units_before_build() {{ echo "event park"; }}
+run_contained_build() {{ echo "event build $1"; }}
+make() {{
+    case "$PWD" in
+        */nqptp) binary /usr/local/bin/nqptp -V "Version: $NQPTP_VERSION" ;;
+        *) binary /usr/local/bin/shairport-sync -V "$SHAIRPORT_SYNC_VERSION-AirPlay2" ;;
+    esac
+}}
+for pass in first current unstamped repinned; do
+    echo "event $pass"
+    [[ $pass != unstamped ]] || rm "$ROOT"/usr/bin/*.jts-key "$ROOT"/usr/local/bin/*.jts-key
+    [[ $pass != repinned ]] || {{ RASPOTIFY_SHA256=new; NQPTP_SHA256=new; }}
+    install_renderers
+done
+"""
+
+    result = _run_contained_build(script)
+
+    assert result.returncode == 0, result.stderr
+    pinned = ["fetch librespot", "fetch nqptp", "park", "build nqptp"]
+    assert [
+        line.removeprefix("event ")
+        for line in result.stdout.splitlines()
+        if line.startswith("event ")
+    ] == [
+        "first", *pinned, "fetch sps", "park", "build shairport-sync",
+        "current", "unstamped", "repinned", *pinned,
+    ]
+
+
 def _systemd_run_stub(tmp_path: Path, rc: int) -> tuple[dict[str, str], Path]:
     """A `systemd-run` first on PATH that records its argv and exits `rc`."""
     fake_bin = tmp_path / "bin"
