@@ -35,6 +35,7 @@ import jasper.sound.profile as sound_profile_mod
 import jasper.sound.settings as sound_settings_mod
 from jasper.multiroom import active_leader_config as alc
 from jasper.multiroom import follower_config as fc
+from jasper.multiroom import role_stash
 from jasper.grouping.config import GroupingConfig
 from jasper.sound.profile import SoundProfile
 from tests.test_bass_extension_dynamic import _descriptor
@@ -516,7 +517,7 @@ def test_apply_bake_loads_camilla1_and_stashes(monkeypatch, tmp_path) -> None:
 
     assert applied == alc.LEADER_BAKE_CONFIG_PATH
     assert cam.loaded == [alc.LEADER_BAKE_CONFIG_PATH]
-    assert fc.read_stash(alc.LEADER_BAKE_PRIOR_STASH) == (
+    assert role_stash.read_stash(alc.LEADER_BAKE_PRIOR_STASH) == (
         "/var/lib/camilladsp/configs/active_speaker_baseline.yml"
     )
 
@@ -564,7 +565,7 @@ def test_apply_bake_live_proof_failure_rolls_back_before_unlock(
     # raise sites and originally only one was pinned; this closes that gap.
     assert "candidate proof refused" in str(exc.value)
     assert cam.loaded == [alc.LEADER_BAKE_CONFIG_PATH, prior]
-    assert fc.read_stash(alc.LEADER_BAKE_PRIOR_STASH) is None
+    assert role_stash.read_stash(alc.LEADER_BAKE_PRIOR_STASH) is None
     assert dsp_apply_mod._DSP_LOCK_OWNERSHIP.get() is None
 
 
@@ -579,7 +580,7 @@ def test_apply_bake_does_not_stash_itself(monkeypatch, tmp_path) -> None:
 
     cam = _FakeCamilla(current=str(tmp_path / "grouping_active_leader_bake.yml"))
     asyncio.run(alc.apply_active_leader_bake(camilla_factory=lambda: cam))
-    assert fc.read_stash(alc.LEADER_BAKE_PRIOR_STASH) is None
+    assert role_stash.read_stash(alc.LEADER_BAKE_PRIOR_STASH) is None
 
 
 def test_seed_crossover_statefile_points_at_driver_domain(monkeypatch, tmp_path) -> None:
@@ -637,21 +638,21 @@ def test_restore_prefers_leader_stash(monkeypatch, tmp_path) -> None:
     _patch_restore_reproof(monkeypatch, allowed=True)
     solo = tmp_path / "active_speaker_baseline.yml"
     solo.write_text("# solo active baseline\n", encoding="utf-8")
-    fc._write_stash(str(solo), path=alc.LEADER_BAKE_PRIOR_STASH)
-    real_clear_stash = fc._clear_stash
+    role_stash.write_stash(str(solo), alc.LEADER_BAKE_PRIOR_STASH)
+    real_clear_stash = role_stash.clear_stash
 
     def clear_stash_while_locked(path):
         assert dsp_apply_mod._DSP_LOCK_OWNERSHIP.get() is not None
         real_clear_stash(path)
 
-    monkeypatch.setattr(fc, "_clear_stash", clear_stash_while_locked)
+    monkeypatch.setattr(role_stash, "clear_stash", clear_stash_while_locked)
 
     cam = _FakeCamilla(current=alc.LEADER_BAKE_CONFIG_PATH)
     restored = asyncio.run(alc.restore_active_leader_solo(camilla_factory=lambda: cam))
 
     assert restored == str(solo)
     assert cam.loaded == [str(solo)]
-    assert fc.read_stash(alc.LEADER_BAKE_PRIOR_STASH) is None
+    assert role_stash.read_stash(alc.LEADER_BAKE_PRIOR_STASH) is None
 
 
 def test_restore_refuses_unprovable_candidate_never_loads_passive(
@@ -669,7 +670,7 @@ def test_restore_refuses_unprovable_candidate_never_loads_passive(
     _patch_restore_reproof(monkeypatch, allowed=False)
     corrupt = tmp_path / "active_speaker_baseline.yml"
     corrupt.write_text("# a flat/passive config that slipped onto disk\n", encoding="utf-8")
-    fc._write_stash(str(corrupt), path=alc.LEADER_BAKE_PRIOR_STASH)
+    role_stash.write_stash(str(corrupt), alc.LEADER_BAKE_PRIOR_STASH)
 
     cam = _FakeCamilla(current=alc.LEADER_BAKE_CONFIG_PATH)
     restored = asyncio.run(alc.restore_active_leader_solo(camilla_factory=lambda: cam))

@@ -24,7 +24,7 @@ from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
 from jasper.platform.log_event import log_event
 from jasper.grouping.config import GroupingConfig
 from jasper.grouping.member_config import member_camilla_kwargs
-from .role_stash import RoleStash
+from . import role_stash
 from jasper.grouping.snapfifo import SNAPFIFO
 from jasper.output.topology_store import load_output_topology_strict
 
@@ -44,17 +44,6 @@ SOLO_RESTORE_PATH = str(CANONICAL_CAMILLA_CONFIG_DIR / "grouping_solo_restore.ym
 PRIOR_STASH = "/var/lib/jasper/grouping-prior-camilla.txt"
 
 REGEN_SOURCE = "grouping-reconcile"
-
-
-# ---------- prior-config stash ----------
-# Ladder owned by role_stash.RoleStash (shared with follower_config); these
-# stay as module-level names so this arm's tests can monkeypatch them, and
-# so the default `path=` keeps pointing at THIS arm's stash.
-_ROLE_STASH = RoleStash(PRIOR_STASH)
-_camilla = _ROLE_STASH.camilla
-read_stash = _ROLE_STASH.read_stash
-_write_stash = _ROLE_STASH.write_stash
-_clear_stash = _ROLE_STASH.clear_stash
 
 
 def _is_pipe_config(path: str) -> bool:
@@ -101,7 +90,7 @@ def restore_action(
 # ---------- the two apply flows ----------
 
 async def apply_bonded_leader_config(
-    cfg: GroupingConfig, *, camilla_factory=_camilla,
+    cfg: GroupingConfig, *, camilla_factory=role_stash.camilla,
 ) -> str:
     """Regenerate + apply the bonded-leader pipe config. Returns the
     applied path; raises on failure (caller logs and continues).
@@ -163,7 +152,7 @@ async def apply_bonded_leader_config(
         and current != BONDED_CONFIG_PATH
         and not _is_pipe_config(current)
     ):
-        _write_stash(current)
+        role_stash.write_stash(current, PRIOR_STASH)
     log_event(
         logger,
         "multiroom.camilla_apply",
@@ -174,7 +163,7 @@ async def apply_bonded_leader_config(
     return BONDED_CONFIG_PATH
 
 
-async def restore_solo_config(*, camilla_factory=_camilla) -> str | None:
+async def restore_solo_config(*, camilla_factory=role_stash.camilla) -> str | None:
     """Unwind CamillaDSP to a solo config per the restore ladder.
 
     Returns the applied path, or None when there was nothing to do.
@@ -192,7 +181,7 @@ async def restore_solo_config(*, camilla_factory=_camilla) -> str | None:
     from jasper.sound.profile import load_profile
     from jasper.sound.settings import load_sound_settings, output_trim_db
 
-    stash = read_stash()
+    stash = role_stash.read_stash(PRIOR_STASH)
     cam = camilla_factory()
     current = await cam.get_config_file_path(best_effort=True)
     action = restore_action(
@@ -288,7 +277,7 @@ async def restore_solo_config(*, camilla_factory=_camilla) -> str | None:
             best_effort=True,
         ),
     )
-    _clear_stash()
+    role_stash.clear_stash(PRIOR_STASH)
     log_event(
         logger,
         "multiroom.camilla_apply",
