@@ -12,13 +12,13 @@ from __future__ import annotations
 import pytest
 
 from jasper.control import audio_signal_path
-from jasper.control.audio_health import compose_audio_health
 from jasper.control.audio_health_sampler import AudioHealthSampler
 from jasper.output.classify import OutputHardwareState
 from jasper.platform.status_socket import OUTPUTD_STALE_MS
 from jasper.output.classify import write_state as write_output_hardware_state
 
 from .audio_health_fixtures import (
+    compose_audio_health,
     _CAMILLA_CLEAN_STOP,
     _ROUTE_DISCONNECTED,
     _FakeAirPlay,

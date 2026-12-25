@@ -9,10 +9,10 @@ import re
 import pytest
 
 from jasper.control import audio_signal_path, audio_state_issues
-from jasper.control.audio_health import compose_audio_health
 from jasper.control.audio_health_sampler import AudioHealthSampler
 
 from .audio_health_fixtures import (
+    compose_audio_health,
     _CAMILLA_CLEAN_STOP,
     _ROUTE_DISCONNECTED,
     _FakeAirPlay,

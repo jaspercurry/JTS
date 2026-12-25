@@ -739,8 +739,8 @@ _HEALTH_SAMPLED_AT = 1000.0
 
 def test_dashboard_audio_health_keys_exist_in_normalized_sampler():
     """Every name the Audio view reads must survive producer → payload."""
-    from jasper.control.audio_health import compose_audio_health
     from jasper.control.audio_incidents import IssueTracker, SessionRollup, issue_row
+    from tests.audio_health_fixtures import compose_audio_health
 
     # An active USB source with one recurring, recovered incident — the one box
     # shape that reaches every optional block of the composed contract.

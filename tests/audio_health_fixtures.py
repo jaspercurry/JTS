@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
-from jasper.control.audio_health import compose_audio_health
+from typing import Any
+
+from jasper.control import audio_health
 from jasper.local_sources.music_sources import MUSIC_SOURCE_SPECS
 from jasper.output.classify import OutputHardwareState
 from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
@@ -36,6 +38,26 @@ _RING = {
     "full_waits_per_sec": 0.0,
     "drops_per_sec": 0.0,
 }
+
+
+def compose_audio_health(
+    *,
+    airplay: dict,
+    outputd: dict | None,
+    route: dict,
+    mux_status: dict | None = None,
+    output_hardware: OutputHardwareState | None = None,
+    output_topology_snapshot: OutputTopologySnapshot | None = None,
+    **rest: Any,
+) -> dict[str, Any]:
+    """The sampler's classify-then-compose pair, from raw observations."""
+    return audio_health.compose_audio_health(
+        prelude=audio_health.health_prelude(
+            airplay, outputd, mux_status, route,
+            output_hardware, output_topology_snapshot,
+        ),
+        airplay=airplay, outputd=outputd, route=route, **rest,
+    )
 
 
 def _mux(selected: str | None = None) -> dict:

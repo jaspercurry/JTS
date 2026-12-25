@@ -7,9 +7,8 @@ from __future__ import annotations
 import pytest
 
 from jasper.control import audio_signal_path
-from jasper.control.audio_health import compose_audio_health
 
-from .audio_health_fixtures import _airplay, _mux, _outputd, _route
+from .audio_health_fixtures import compose_audio_health, _airplay, _mux, _outputd, _route
 
 
 # --- mux activity truth -----------------------------------------------------
