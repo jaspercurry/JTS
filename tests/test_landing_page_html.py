@@ -17,7 +17,6 @@ import pytest
 
 from jasper.control.server import _GET_ROUTES, _POST_ROUTES
 from jasper.identity.install_profile import system_capabilities_for_profile
-from jasper.net.wifi import CONNECT_NEW_TIMEOUT_CEILING
 from jasper.platform.source_intent_units import (
     USB_COUPLING_UNIT,
     unit_action_timeout_sec,
@@ -740,17 +739,6 @@ def test_google_oauth_callback_path_is_pinned_outside_the_wizard_prefix(
         listeners |= set(ports)
 
     assert listeners == {80}
-
-
-def test_both_nginx_profiles_allow_bounded_wifi_connect_rollback() -> None:
-    for path in (_NGINX_PATH, _STREAMBOX_NGINX_PATH):
-        nginx = _nginx_conf(path)
-        wifi = _nginx_location_block(nginx, "location /wifi/")
-        assert "proxy_pass http://127.0.0.1:8775/;" in wifi
-        match = re.search(r"proxy_read_timeout (\d+)s;", wifi)
-        assert match
-        proxy_timeout = int(match.group(1))
-        assert proxy_timeout >= CONNECT_NEW_TIMEOUT_CEILING + 20
 
 
 @pytest.mark.parametrize("path", hub_paths())

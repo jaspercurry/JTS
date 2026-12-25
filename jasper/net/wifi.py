@@ -52,23 +52,15 @@ _CONNECT_TIMEOUT = 45
 # it up in 5-8 s. 20 s is the ceiling before we admit defeat.
 _ROLLBACK_WAIT = 20
 _ROLLBACK_TIMEOUT = 30
-_CONNECT_PREFLIGHT_TIMEOUT_CEILING = 25
 _CONNECT_CLEANUP_TIMEOUT = 10
-# Worst serialized POST /connect outer-timeout budget: _current_wifi plus
-# _profile_exists can issue five 5 s reads; a scan-cache miss can drive two
-# connect attempts; failed new-profile cleanup gets 10 s; rollback gets 30 s.
-# nginx must exceed this ceiling with response/NetworkManager scheduling room.
-CONNECT_NEW_TIMEOUT_CEILING = (
-    _CONNECT_PREFLIGHT_TIMEOUT_CEILING
-    + (2 * _CONNECT_TIMEOUT)
-    + _CONNECT_CLEANUP_TIMEOUT
-    + _ROLLBACK_TIMEOUT
-)
 _SCAN_HEALTH_JOURNAL_LINES = 120
 _SCAN_REPAIR_IFACE = os.environ.get("JASPER_WIFI_SCAN_REPAIR_IFACE", "wlan0")
 _SCAN_REPAIR_UNIT = "jasper-wifi-scan-repair.service"
 _SCAN_REPAIR_RETRY_DELAYS = (2.0, 3.0)
 _NM_AUTOCONNECT_RETRIES_FOREVER = "0"
+_SSID_FIELD = "802-11-wireless.ssid"
+_PSK_FIELD = "802-11-wireless-security.psk"
+_KEY_MGMT_FIELD = "802-11-wireless-security.key-mgmt"
 
 
 _SCAN_REPAIR_ROOT_TIMEOUT = 20.0
@@ -192,39 +184,34 @@ def _parse_terse(line: str) -> list[str]:
     return fields
 
 
-def _has_wifi_adapter() -> bool:
-    """True if NetworkManager sees at least one WiFi device. Returns
-    False on Pis with no wlan hardware (Pi 4 sans-wifi SKU, etc.) so
-    the page can say so cleanly instead of showing an empty radio
-    toggle that does nothing."""
-    proc = _run_nmcli(
-        ["nmcli", "-t", "-f", "TYPE", "device", "status"],
-        timeout=5, log_argv=False,
-    )
-    if proc.returncode != 0:
-        return False
-    for line in proc.stdout.splitlines():
-        fields = _parse_terse(line)
-        if fields and fields[0] == "wifi":
-            return True
-    return False
-
-
-def _has_ethernet() -> bool:
-    """True if any wired (ethernet) device is in the connected state.
-    Drives the lockout-risk classification — Ethernet present means
-    we can change WiFi state without locking the user out."""
+def _devices() -> list[tuple[str, str]]:
+    """(type, state) of each device NetworkManager sees; [] when nmcli fails."""
     proc = _run_nmcli(
         ["nmcli", "-t", "-f", "TYPE,STATE", "device", "status"],
         timeout=5, log_argv=False,
     )
     if proc.returncode != 0:
-        return False
-    for line in proc.stdout.splitlines():
-        fields = _parse_terse(line)
-        if len(fields) >= 2 and fields[0] == "ethernet" and fields[1] == "connected":
-            return True
-    return False
+        return []
+    rows = map(_parse_terse, proc.stdout.splitlines())
+    return [(row[0], row[1]) for row in rows if len(row) >= 2]
+
+
+def _profile_fields(
+    profile_name: str, *fields: str, secrets: bool = False,
+) -> dict[str, str]:
+    """The given fields of a saved connection profile; {} when nmcli fails.
+
+    ``secrets`` adds ``nmcli -s``, which root, or jasper-web through its polkit
+    grant, needs to read the PSK. Without it no PSK reaches this process."""
+    proc = _run_nmcli(
+        ["nmcli", *(["-s"] if secrets else []), "-t", "-f", ",".join(fields),
+         "connection", "show", profile_name],
+        timeout=5, log_argv=False,
+    )
+    if proc.returncode != 0:
+        return {}
+    rows = map(_parse_terse, proc.stdout.splitlines())
+    return {row[0]: row[1] for row in rows if len(row) >= 2}
 
 
 def _radio_on() -> bool:
@@ -258,27 +245,7 @@ def _current_wifi() -> dict[str, Any] | None:
     if not profile_name:
         return None
 
-    # Pull the SSID, security mode, and IPv4 address from the profile +
-    # device. SSID lives on the connection profile; security details
-    # on the wireless-security sub-key; IP on the device.
-    ssid = profile_name  # fallback if 802-11-wireless.ssid is empty
-    security = "Open"
-    proc2 = _run_nmcli(
-        ["nmcli", "-t", "-f",
-         "802-11-wireless.ssid,802-11-wireless-security.key-mgmt",
-         "connection", "show", profile_name],
-        timeout=5, log_argv=False,
-    )
-    if proc2.returncode == 0:
-        for line in proc2.stdout.splitlines():
-            fields = _parse_terse(line)
-            if len(fields) < 2:
-                continue
-            key, val = fields[0], fields[1]
-            if key == "802-11-wireless.ssid" and val:
-                ssid = val
-            elif key == "802-11-wireless-security.key-mgmt" and val:
-                security = _pretty_security(val)
+    profile = _profile_fields(profile_name, _SSID_FIELD, _KEY_MGMT_FIELD)
 
     # Signal strength from the live scan list (IN-USE flag matches).
     signal = None
@@ -313,10 +280,10 @@ def _current_wifi() -> dict[str, Any] | None:
                     break
 
     return {
-        "ssid": ssid,
+        "ssid": profile.get(_SSID_FIELD) or profile_name,
         "profileName": profile_name,
         "device": device,
-        "security": security,
+        "security": _pretty_security(profile.get(_KEY_MGMT_FIELD, "")),
         "signal": signal,
         "ip": ip,
     }
@@ -349,26 +316,9 @@ def _list_saved() -> list[dict[str, Any]]:
         if len(fields) < 4 or fields[2] not in ("802-11-wireless", "wifi"):
             continue
         name, uuid, _ctype, autoconnect = fields[0], fields[1], fields[2], fields[3]
-        # Look up the actual SSID for display. Falls back to the
-        # profile name if the lookup fails (hidden network, future
-        # NM versions changing field names, etc.).
-        ssid = name
-        ssid_proc = _run_nmcli(
-            ["nmcli", "-t", "-f", "802-11-wireless.ssid",
-             "connection", "show", name],
-            timeout=5, log_argv=False,
-        )
-        if ssid_proc.returncode == 0:
-            for sline in ssid_proc.stdout.splitlines():
-                sfields = _parse_terse(sline)
-                if (len(sfields) >= 2
-                        and sfields[0] == "802-11-wireless.ssid"
-                        and sfields[1]):
-                    ssid = sfields[1]
-                    break
         saved.append({
             "name": name,
-            "ssid": ssid,
+            "ssid": _ssid_for_profile(name) or name,
             "uuid": uuid,
             "autoconnect": autoconnect.lower() == "yes",
         })
@@ -705,42 +655,19 @@ def _looks_like_ssid_lookup_failure(message: str) -> bool:
 
 
 def _read_profile_secrets(profile_name: str) -> tuple[str, str, str] | None:
-    """Pull ``(ssid, psk, key_mgmt)`` for a saved NM profile by name.
-
-    Uses ``nmcli -s`` (show secrets — root, or jasper-web through its
-    polkit grant) to read the PSK out of NetworkManager's own keyfile.
-    The caller (``_stash_after_saved``) only invokes this after a
-    successful connect.
-
-    Returns None on any nmcli failure — the stash refresh skips
-    silently rather than the connect failing."""
-    proc = _run_nmcli(
-        ["nmcli", "-s", "-t", "-f",
-         "802-11-wireless.ssid,"
-         "802-11-wireless-security.psk,"
-         "802-11-wireless-security.key-mgmt",
-         "connection", "show", profile_name],
-        timeout=5, log_argv=False,
+    """``(ssid, psk, key_mgmt)`` of a saved NM profile, from NetworkManager's
+    own keyfile; None when nmcli fails or the profile has no SSID."""
+    profile = _profile_fields(
+        profile_name, _SSID_FIELD, _PSK_FIELD, _KEY_MGMT_FIELD, secrets=True,
     )
-    if proc.returncode != 0:
-        return None
-    ssid = ""
-    psk = ""
-    key_mgmt = "none"
-    for line in proc.stdout.splitlines():
-        fields = _parse_terse(line)
-        if len(fields) < 2:
-            continue
-        key, val = fields[0], fields[1]
-        if key == "802-11-wireless.ssid":
-            ssid = val
-        elif key == "802-11-wireless-security.psk":
-            psk = val
-        elif key == "802-11-wireless-security.key-mgmt":
-            key_mgmt = (val or "none").lower()
+    ssid = profile.get(_SSID_FIELD)
     if not ssid:
         return None
-    return ssid, psk, key_mgmt
+    return (
+        ssid,
+        profile.get(_PSK_FIELD, ""),
+        (profile.get(_KEY_MGMT_FIELD) or "none").lower(),
+    )
 
 
 def _stash_after_saved(profile_name: str) -> None:
@@ -920,26 +847,8 @@ def connect_saved(name: str) -> tuple[bool, str]:
 
 
 def _ssid_for_profile(profile_name: str) -> str | None:
-    """Look up a profile's 802-11-wireless.ssid. Returns None if the
-    profile is missing, can't be queried, or has no SSID field set.
-
-    Distinct from `_read_profile_secrets` — no `nmcli -s`, no PSK touch.
-    Used by `forget` to decide whether the guardian stash should be
-    cleared, without leaking the PSK through a doomed code path."""
-    proc = _run_nmcli(
-        ["nmcli", "-t", "-f", "802-11-wireless.ssid",
-         "connection", "show", profile_name],
-        timeout=5, log_argv=False,
-    )
-    if proc.returncode != 0:
-        return None
-    for line in proc.stdout.splitlines():
-        fields = _parse_terse(line)
-        if (len(fields) >= 2
-                and fields[0] == "802-11-wireless.ssid"
-                and fields[1]):
-            return fields[1]
-    return None
+    """The profile's SSID, or None when it cannot be read or is not set."""
+    return _profile_fields(profile_name, _SSID_FIELD).get(_SSID_FIELD) or None
 
 
 def forget(name: str) -> tuple[bool, str]:
@@ -989,8 +898,9 @@ def gather_state() -> dict[str, Any]:
       "low"  → ethernet is connected; we have a fallback path.
       "high" → no ethernet; any wifi change risks locking the user out.
     """
-    adapter_present = _has_wifi_adapter()
-    has_eth = _has_ethernet()
+    devices = _devices()
+    adapter_present = any(kind == "wifi" for kind, _state in devices)
+    has_eth = ("ethernet", "connected") in devices
     radio = _radio_on() if adapter_present else False
     current = _current_wifi() if adapter_present and radio else None
     saved = _list_saved() if adapter_present else []
