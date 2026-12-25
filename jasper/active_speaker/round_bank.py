@@ -280,23 +280,29 @@ def bank_round(
         repeat_floor_path,
         declared_geometry_path,
     )
-    kept: dict[str, bytes] = {}
-    if target.exists():
+    kept: set[str] = set()
+    again = target.exists()
+    if again:
         existing = _banked_json(target / "provenance.json")
         if existing is None:
             # What lies beside the cut bundle is the run's own: the speaker may play another tune by now. A document
             # missing there was absent at the run, unless the bundle lies alone: then none was copied yet.
+            # The run's documents stay on the disk throughout: a second bank can fail, or be cut, too.
             held = {entry.name for entry in target.iterdir()}
             if held - {"bundle"}:
                 documents = tuple(row for row in documents if row[0] in held)
-            kept = {name: (target / name).read_bytes() for name, _ in documents if _banked_json(target / name) is not None}
-            shutil.rmtree(target)
+            kept = {name for name, _ in documents if _banked_json(target / name) is not None}
+            for entry in (target / name for name in held - kept):
+                if entry.is_dir():
+                    shutil.rmtree(entry)
+                else:
+                    entry.unlink()
         elif existing.get("session_id") == session_id:
             return BankedRound(target, existing)
         else:
             raise RoundBankError(REASON_ALREADY_BANKED, f"{target} is already banked")
 
-    target.mkdir(parents=True)
+    target.mkdir(parents=True, exist_ok=again)
     banked = False
     try:
         shutil.copytree(
@@ -305,9 +311,7 @@ def bank_round(
             copy_function=_link_or_copy,
         )
         for name, source in documents:
-            if name in kept:
-                (target / name).write_bytes(kept[name])
-            elif source is not None and source.is_file():
+            if name not in kept and source is not None and source.is_file():
                 shutil.copy2(source, target / name)
         manifest, views = _bookkeeping(
             target, target / "bundle" / session_dir.name, view_runner,
@@ -325,8 +329,9 @@ def bank_round(
         atomic_write_json(target / "provenance.json", provenance)
         banked = True
     finally:
-        if not banked:
-            # Never leave a half-assembled round where a reader would find one.
+        if not banked and not again:
+            # Never leave a half-assembled round where a reader would find one. One that a cut left stays: the next
+            # wait finds it.
             shutil.rmtree(target, ignore_errors=True)
     return BankedRound(target, provenance)
 

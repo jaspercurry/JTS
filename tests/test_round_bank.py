@@ -10,6 +10,7 @@ import asyncio
 from dataclasses import replace
 import errno
 import json
+import shutil
 from itertools import combinations
 from unittest.mock import Mock
 
@@ -162,11 +163,11 @@ def test_a_round_cut_while_banking_is_banked_again(tmp_path, provenance):
 
 
 @pytest.mark.parametrize("cut_at, banked_again_as", [
-    ("views", "run"), ("no-tune-then", None), ("truncated", "today"), ("bundle", "today"),
+    ("views", "run"), ("no-tune-then", None), ("truncated", "today"), ("bundle", "today"), ("second-bank", "run"),
 ])
-def test_a_round_banked_again_names_the_tune_its_run_played(tmp_path, cut_at, banked_again_as):
+def test_a_round_banked_again_names_the_tune_its_run_played(tmp_path, monkeypatch, cut_at, banked_again_as):
     """Another tune applied between the cut and the second bank is not the run's: only a document
-    the cut lost is read from the speaker again."""
+    the cut lost is read from the speaker again. A second bank that fails loses none."""
     session_dir = _live_session(tmp_path)
     paths = _ssot(tmp_path, present=True)
     kwargs = {"campaign_root": tmp_path / "campaigns", **paths}
@@ -188,6 +189,10 @@ def test_a_round_banked_again_names_the_tune_its_run_played(tmp_path, cut_at, ba
             if entry.is_file():
                 entry.unlink()
     apply("today")
+    if cut_at == "second-bank":
+        with monkeypatch.context() as patch, pytest.raises(OSError):
+            patch.setattr(shutil, "copytree", Mock(side_effect=OSError(errno.ENOSPC, "disk full")))
+            bank_round(session_dir, **kwargs)
 
     bank_round(session_dir, **kwargs)
 

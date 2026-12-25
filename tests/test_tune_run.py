@@ -5,6 +5,7 @@
 """``jts-tune plan``, ``measure`` and ``wait`` through the wizard's fake HTTP transport."""
 from __future__ import annotations
 
+import errno
 import io
 import json
 import shlex
@@ -40,7 +41,7 @@ from jasper.active_speaker.round_copy import round_lines
 from jasper.active_speaker.run_request import REQUEST_KEYS, RunRequest, resolve_plan
 from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import tune, tune_run
-from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, LOCAL_STATE_PATHS
+from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, LOCAL_STATE_PATHS
 from jasper.output.speaker_layout import measurement_target_id
 from jasper.web import correction_capture, correction_crossover_v2 as v2host, correction_handlers, correction_runtime
 from jasper.web import correction_crossover_backend
@@ -628,10 +629,11 @@ def test_wait_with_no_live_run_refuses_and_names_the_plan(monkeypatch, capsys):
     assert len(opener.requests) == 1
 
 
-@pytest.mark.parametrize("record", [None, '{"session_id": "', "whole", "older"], ids=["missing", "truncated", "whole", "older"])
+@pytest.mark.parametrize("record", [None, '{"session_id": "', "whole", "older", "disk full"],
+                         ids=["missing", "truncated", "whole", "older", "disk-full"])
 def test_wait_banks_a_round_that_a_restart_cut(record, monkeypatch, capsys, tmp_path):
     """A restarted service holds no run: the newest round, cut from banking, is found on disk. A whole one is
-    left, and so is a cut one with a newer round after it."""
+    left, and so is a cut one with a newer round after it. A wait that fails to bank it names the wait that does."""
     session = round_inputs(bank_measure_round(tmp_path / "live")).session_dir
     mark_state(session, "closed")
     monkeypatch.setenv(SESSIONS_DIR_ENV, str(session.parent))
@@ -646,6 +648,11 @@ def test_wait_banks_a_round_that_a_restart_cut(record, monkeypatch, capsys, tmp_
     elif record:
         (banked.path / "provenance.json").write_text(whole if record == "whole" else record)
     (banked.path / "left-by-the-first-bank").touch()
+    if record == "disk full":
+        with monkeypatch.context() as patch:
+            patch.setattr(round_packet, "write_round_packet", Mock(side_effect=OSError(errno.ENOSPC, record)))
+            code, body = _tune(["wait", "--timeout", "0"], _opener(), monkeypatch, capsys)
+        assert (code, _calls(body)) == (EXIT_WRITE_FAILED, [tune_call("wait", "--timeout", "0", installed=True)])
 
     code, body = _tune(["wait", "--timeout", "0"], _opener(), monkeypatch, capsys)
 
