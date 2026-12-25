@@ -37,8 +37,8 @@ OUTPUTD_ENV_FILE="${JASPER_OUTPUTD_ENV_FILE:-/var/lib/jasper/outputd.env}"
 # A unit this install placed or changed has its file or a drop-in here.
 INSTALL_UNIT_DIR=/etc/systemd/system/
 RECOVERED_AFTER_SEC=60
-# Longer than any owner's own stop-to-start window (a topology save, a fan-in
-# restart), so the sweep never cuts into one.
+# Longer than an owner's own stop-to-start window (a topology save, a fan-in
+# restart).
 STOPPED_AFTER_SEC=180
 # Seconds: a start still running after this counts as a retry (exit 124).
 START_TIMEOUT_SEC=15
