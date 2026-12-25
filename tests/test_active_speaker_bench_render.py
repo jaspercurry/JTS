@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""R5/R9 — binary resolution and the argv contract, plus the replay paths."""
+"""Binary resolution and the argv contract, plus the replay paths."""
 
 from __future__ import annotations
 
@@ -194,7 +194,7 @@ def _stub_subprocess_run(
 
 
 # --------------------------------------------------------------------------- #
-# R5: binary resolution
+# binary resolution
 # --------------------------------------------------------------------------- #
 
 
@@ -219,7 +219,6 @@ def test_resolve_render_binary_reads_exec_start_path(
     assert identity.path == str(binary_path)
     assert "4.1.3" in identity.version_output
     assert len(identity.sha256) == 64
-    assert identity.camilladsp_build_id == f"camilladsp-v4.1.3-{identity.sha256[:12]}"
 
 
 def test_resolve_render_binary_refuses_on_set_but_different_env_override(
@@ -296,19 +295,14 @@ def test_resolve_render_binary_refuses_when_resolved_path_missing(
 
 
 # --------------------------------------------------------------------------- #
-# R9: the argv contract
+# the argv contract
 # --------------------------------------------------------------------------- #
 
 
 def test_render_config_argv_carries_the_bracketed_fader_gain(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """B1/B-A: the render argv MUST carry ``--gain=<fader_db>`` as ONE
-    ``=``-joined token — R4(c) always resolves to "reproduce the recorded
-    fader gain" for the pinned build, and a render that omits it is
-    systematically off by the fader's dB (silently permissive on the
-    Discovery path, since finish_discovery never cross-checks against a
-    live capture)."""
+    """The whole argv: one ``=``-joined gain token, and no statefile or websocket flag."""
 
     output_path = tmp_path / "out.raw"
     seen_argv: list[Any] = []
@@ -336,62 +330,6 @@ def test_render_config_argv_carries_the_bracketed_fader_gain(
     assert seen_argv == [expected]
     # Never two separate tokens ("--gain", "-6.5") — the documented-broken form.
     assert "--gain" not in result.argv
-
-
-@pytest.mark.parametrize("forbidden", ["--statefile", "-p", "--port", "-a", "--address"])
-def test_render_config_refuses_forbidden_argv_tokens_before_starting(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, forbidden: str
-) -> None:
-    called = False
-
-    def _responder(argv, kwargs):  # type: ignore[no-untyped-def]
-        nonlocal called
-        called = True
-        return _FakeCompleted(returncode=0)
-
-    _stub_subprocess_run(monkeypatch, _responder)
-    bounds = render.RenderBounds(timeout_s=5.0, rlimit_as_bytes=1 << 28, rlimit_cpu_s=5, nice=10)
-    # Simulate a hypothetical caller bug by invoking render_config with a
-    # binary "path" that IS the forbidden token, proving the guard fires
-    # before any subprocess starts.
-    with pytest.raises(render.RenderError):
-        render.render_config(
-            forbidden,
-            tmp_path / "cfg.yml",
-            output_path=tmp_path / "out.raw",
-            bounds=bounds,
-            fader_db=0.0,
-        )
-    assert not called
-
-
-@pytest.mark.parametrize("forbidden", ["--statefile", "-p", "--port", "-a", "--address"])
-def test_render_config_refuses_forbidden_token_embedded_via_equals(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, forbidden: str
-) -> None:
-    """N-1: the forbidden-token check must split each argv token on "=" — an
-    exact-string membership check alone would miss a hypothetical
-    "--port=1234"-shaped single token, now that --gain=<value> establishes
-    "=" as a valid argv-token shape in this exact construction path."""
-
-    called = False
-
-    def _responder(argv, kwargs):  # type: ignore[no-untyped-def]
-        nonlocal called
-        called = True
-        return _FakeCompleted(returncode=0)
-
-    _stub_subprocess_run(monkeypatch, _responder)
-    bounds = render.RenderBounds(timeout_s=5.0, rlimit_as_bytes=1 << 28, rlimit_cpu_s=5, nice=10)
-    with pytest.raises(render.RenderError):
-        render.render_config(
-            f"{forbidden}=evil",
-            tmp_path / "cfg.yml",
-            output_path=tmp_path / "out.raw",
-            bounds=bounds,
-            fader_db=0.0,
-        )
-    assert not called
 
 
 def test_render_config_refuses_on_nonzero_exit(
@@ -453,20 +391,6 @@ def test_render_config_refuses_when_no_output_produced(
 _BOUNDS = render.RenderBounds(
     timeout_s=5.0, rlimit_as_bytes=1 << 28, rlimit_cpu_s=5, nice=10
 )
-
-
-def test_binary_identity_tap_implementation_id_excludes_binary_path() -> None:
-    a = render.BinaryIdentity(
-        path="/path/one", version_output="v", sha256="a" * 64, camilladsp_build_id="b"
-    )
-    b = render.BinaryIdentity(
-        path="/path/two", version_output="v", sha256="a" * 64, camilladsp_build_id="b"
-    )
-    assert a.tap_implementation_id == b.tap_implementation_id
-    artifact = a.identity_artifact()
-    assert artifact["binary_path"] == "/path/one"
-    assert "camilladsp_version" in artifact
-    assert "binary_sha256" in artifact
 
 
 # --------------------------------------------------------------------------- #

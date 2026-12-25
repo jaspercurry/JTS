@@ -2,51 +2,16 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Binary resolution and bounded-subprocess offline render invocation.
+"""Binary resolution and bounded-subprocess offline render invocation. See ADR-0304.
 
-Native-render derivation: see
-``docs/adr/0304-the-bass-level-axis-is-fixed-level-windows.md``.
+Facts of the pinned CamillaDSP v4.1.3 (``src/bin.rs``) that the argv rests on:
 
-This module owns its own binary resolution and subprocess shape. It does
-**not** import :mod:`jasper.camilla.apply` — that module's ``_camilladsp_binary``
-prefers ``JASPER_CAMILLADSP_BIN`` (R5 explicitly forbids that for renders: a
-set-but-different override must refuse, not be silently preferred), and its
-``--check`` validation invocation is a different operation from a real render.
-The bounded-subprocess *shape* (explicit argv, timeout, captured
-stdout/stderr, typed result) mirrors ``jasper/camilla/apply.py``'s pattern per R5's own
-text, tightened with the R9 rlimits.
-
-Upstream citations verified against the pinned CamillaDSP v4.1.3 source
-(https://github.com/HEnquist/camilladsp/tree/v4.1.3):
-
-* **No websocket / statefile without the flags.** ``src/bin.rs``: the
-  websocket server only starts ``if let Some(port) = matches.get_one::<usize>
-  ("port")`` — omitting ``-p``/``--port`` (and therefore ``-a``/``--address``,
-  which ``.requires("port")``) starts no server. ``--statefile`` is a
-  separate, independent flag. Passing only a bare positional config path
-  loads it, processes until the ``WavFile`` capture reaches EOF, and (since
-  ``--wait`` is not passed) the outer loop's ``!wait && !has_commands`` branch
-  returns ``EXIT_OK`` — a clean one-shot batch run.
-* **``--version`` reports "4.1.3".** ``Cargo.toml`` pins ``version = "4.1.3"``
-  with the ``cargo`` clap feature enabled, so clap's derived ``--version``
-  output contains that exact string.
-* **``--gain`` reproduces the recorded fader gain, immediately, no ramp.**
-  ``src/bin.rs``: ``Arg::new("gain").short('g').long("gain")`` takes one
-  numeric value (``parse_gain_value``, range [-120, 20]) and sets
-  ``initial_volumes[0]`` — index 0, the exact index
-  ``Pipeline::from_config`` reads via ``processing_params.current_volume(0)``
-  for ``self.volume``. ``filters/basicfilters.rs``'s ``Volume::new`` sets
-  ``ramp_start: current_volume`` and starts with ``ramp_step: 0`` ("not in a
-  ramp") — the first processed chunk already applies the ``--gain`` value
-  directly, no startup fade.
-* **``--gain`` and its value MUST be one ``=``-joined argv token.** The
-  ``gain`` ``Arg`` above has no ``.allow_hyphen_values(true)``, and clap is
-  pinned at ``4.5.4`` (``Cargo.toml``). The README's own "Initial volume"
-  section is explicit: ``--gain=-12.3`` and ``-g-12.3`` work; ``--gain
-  -12.3`` (a space, i.e. two argv elements) is listed under "have a space
-  before the minus sign and do **NOT** work." JTS fader values are always
-  ``<= 0`` dB, so :func:`render_config` always emits the single-token
-  ``--gain=<value>`` form — see its docstring.
+* A bare config path starts no websocket server and no statefile: both need
+  their own flag. Without ``--wait`` the process exits when the ``WavFile``
+  capture reaches its end.
+* ``--gain`` sets the Main fader before the first chunk, with no ramp.
+* A negative gain must be one ``=``-joined token (``--gain=-12.3``); as two
+  tokens the value is refused.
 """
 
 from __future__ import annotations
@@ -60,64 +25,25 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.platform.json_fields import sha256_file
 
 PINNED_CAMILLADSP_VERSION = "v4.1.3"
 _VERSION_SUBSTRING = "4.1.3"
-# The deployed release binary (deploy/install.sh's camilladsp-linux-aarch64
-# tarball for CAMILLA_VERSION=v4.1.3) is built by upstream's `linux_aarch64`
-# release job as plain `cargo build --release` (no --features), so it carries
-# no `32bit` Cargo feature. `src/lib.rs` then pins `PrcFmt = f64` for that
-# build: the deployed processing precision is 64-bit float. "F64_LE" is the
-# CORRECT CamillaDSP v4.1.3 device-format spelling for that precision
-# (src/config/mod.rs `FileSampleFormat`/`BinarySampleFormat`, both
-# `{..., S24_4_RJ_LE, S24_4_LJ_LE, S24_3_LE, S32_LE, F32_LE, F64_LE}`) —
-# "FLOAT64LE" is a retired v1/v2 spelling and is REJECTED by this pinned
-# build (`deny_unknown_fields`). See derivation.py's module docstring for
-# the full citation chain.
+# The deployed release binary carries no `32bit` Cargo feature, so it processes
+# in 64-bit float; v4.1.3 spells that sample format "F64_LE" and rejects the
+# retired "FLOAT64LE".
 DEPLOYED_PROCESSING_PRECISION = "F64_LE"
-# Increment when offline derivation changes the transform or device geometry.
-DERIVATION_FUNCTION_VERSION = "1"
 
 _DEFAULT_UNIT_NAME = "jasper-camilla.service"
 _EXEC_START_PATH_RE = re.compile(r"path=(\S+)")
-_FORBIDDEN_ARGV_TOKENS = frozenset({"--statefile", "-p", "--port", "-a", "--address"})
 
 
 class RenderError(RuntimeError):
-    """A binary resolution or render invocation failed.
-
-    **This module's whole failure surface.** Every filesystem operation
-    converts ``OSError``; every subprocess call converts ``OSError`` and
-    ``TimeoutExpired``; and the ONE call that carries a ``preexec_fn``
-    (:func:`render_config`) additionally converts ``SubprocessError``. That
-    asymmetry is deliberate rather than an oversight: ``subprocess.run``
-    reports an ordinary startup failure as an ``OSError`` subclass, and the
-    only route by which a child's failure arrives as something else is a
-    ``preexec_fn`` raising — which CPython reports as ``SubprocessError``. The
-    other two sites pass no ``preexec_fn``, so an arm there would handle an
-    exception that cannot occur for any cause a maintainer will meet. (Not
-    strictly none: CPython also falls back to ``SubprocessError("Bad exception
-    data from child: …")`` when the errpipe payload does not split into three
-    fields. That is memory-corruption-grade, and an arm for it would still be
-    dead weight.) A caller that handles ``RenderError`` has therefore handled
-    the module.
-
-    That is load-bearing rather than tidy: callers refuse on ``RenderError``
-    and map it to a "no verdict was reached" exit, while anything escaping them
-    lands as "a graded branch did not match" — a finding reported for a run
-    that never rendered a sample. Anything added here that touches the
-    filesystem or spawns a child converts too;
-    ``tests/test_active_speaker_bench_render.py`` pins the sites.
-    """
+    """A binary resolution or render invocation failed: this module's whole failure surface."""
 
 
 @dataclass(frozen=True, slots=True)
 class RenderBounds:
-    """R9's process-local bounds — recorded campaign-manifest inputs, never
-    unstated constants."""
-
     timeout_s: float
     rlimit_as_bytes: int
     rlimit_cpu_s: int
@@ -126,45 +52,16 @@ class RenderBounds:
 
 @dataclass(frozen=True, slots=True)
 class BinaryIdentity:
-    """R5's resolved, recorded render-binary identity."""
-
     path: str
     version_output: str
     sha256: str
-    camilladsp_build_id: str
-
-    @property
-    def tap_implementation_id(self) -> str:
-        """The frozen protocol's string ``tap_implementation_id`` fingerprint.
-
-        The canonical lowercase SHA-256 ``json_fingerprint`` over
-        ``{camilladsp_version, binary_sha256, derivation_function_version}``.
-        ``binary_path`` is deliberately excluded (a filesystem path is not a
-        stable identity input); it lives only in the retained identity
-        artifact alongside the fingerprinted fields.
-        """
-
-        return json_fingerprint(
-            {
-                "camilladsp_version": PINNED_CAMILLADSP_VERSION,
-                "binary_sha256": self.sha256,
-                "derivation_function_version": DERIVATION_FUNCTION_VERSION,
-            },
-            field_name="tap_implementation_id",
-        )
 
     def identity_artifact(self) -> dict[str, object]:
-        """The retained identity artifact: the fingerprinted fields plus the
-        (non-fingerprinted) resolved path, so the resolution stays replayable."""
-
         return {
             "binary_path": self.path,
             "camilladsp_version": PINNED_CAMILLADSP_VERSION,
             "version_output": self.version_output,
             "binary_sha256": self.sha256,
-            "derivation_function_version": DERIVATION_FUNCTION_VERSION,
-            "tap_implementation_id": self.tap_implementation_id,
-            "camilladsp_build_id": self.camilladsp_build_id,
         }
 
 
@@ -176,18 +73,7 @@ def _sha256_file(path: Path) -> str:
 
 
 def _running_unit_exec_start_path(unit_name: str) -> str:
-    """R5: resolve the binary path from the running unit's ``ExecStart``.
-
-    Uses ``systemctl show <unit> --property=ExecStart --value``: systemd's own
-    resolved view (handles drop-ins / relative-to-absolute resolution), rather
-    than hand-parsing the unit file text (line continuations, comments). The
-    property value is systemd's structured
-    ``{ path=... ; argv[]=... ; ... }`` form for a single ``ExecStart=``; the
-    ``path=`` field is the exact executable path systemd invokes. This is the
-    simplest robust read available without a D-Bus client dependency; verify
-    the parse holds on-device before relying on it (there is no CI host with
-    a real systemd + jasper-camilla.service to exercise this against).
-    """
+    """The executable path systemd runs for the unit, from its structured ``ExecStart`` property."""
 
     try:
         result = subprocess.run(
@@ -219,12 +105,10 @@ def _running_unit_exec_start_path(unit_name: str) -> str:
 def resolve_render_binary(
     *, unit_name: str = _DEFAULT_UNIT_NAME, env: dict[str, str] | None = None
 ) -> BinaryIdentity:
-    """R5: resolve, verify, and record the render binary's identity.
+    """The binary the running unit executes, refused unless it is :data:`PINNED_CAMILLADSP_VERSION`.
 
-    ``JASPER_CAMILLADSP_BIN`` is ignored for renders; if it is set AND differs
-    from the unit-resolved path, the campaign refuses rather than silently
-    preferring the override. The recorded version must equal
-    :data:`PINNED_CAMILLADSP_VERSION` or the campaign refuses.
+    A ``JASPER_CAMILLADSP_BIN`` that names another path refuses: a render must
+    use the binary the speaker plays through.
     """
 
     environ = os.environ if env is None else env
@@ -234,15 +118,9 @@ def resolve_render_binary(
         raise RenderError(
             "JASPER_CAMILLADSP_BIN is set to "
             f"{override!r} but the running unit resolves to {resolved_path!r} — "
-            "refusing rather than silently preferring the override (R5)"
+            "refusing rather than silently preferring the override"
         )
     binary_path = Path(resolved_path)
-    # The `raise RenderError` NESTED inside this `try` propagates rather than
-    # being caught by the `except OSError` below it — RenderError subclasses
-    # RuntimeError, never OSError. Three sites in this module take that shape
-    # (here, and both blocks in `render_config`) because hoisting the check out
-    # would cost more in readability than it buys. It is not a latent bug; do
-    # not "fix" it, and do not reorder it into one by widening the except.
     try:
         if not binary_path.is_file():
             raise RenderError(f"resolved render binary does not exist: {binary_path}")
@@ -274,13 +152,10 @@ def resolve_render_binary(
             f"{PINNED_CAMILLADSP_VERSION}: {version_output!r}"
         )
 
-    sha256 = _sha256_file(binary_path)
-    build_id = f"camilladsp-{PINNED_CAMILLADSP_VERSION}-{sha256[:12]}"
     return BinaryIdentity(
         path=str(binary_path),
         version_output=version_output.strip(),
-        sha256=sha256,
-        camilladsp_build_id=build_id,
+        sha256=_sha256_file(binary_path),
     )
 
 
@@ -322,22 +197,9 @@ def render_config(
     bounds: RenderBounds,
     fader_db: float,
 ) -> RenderInvocation:
-    """Render files with the recorded Main fader value.
-
-    Negative gains need the single-token ``--gain=<db>`` syntax in v4.1.3.
-    Omitting websocket/statefile flags keeps this process isolated.
-    """
+    """Render files with the recorded Main fader value."""
 
     argv = (binary_path, f"--gain={fader_db}", str(config_path))
-    # Split each token on its FIRST "=" before the membership check: an
-    # embedded forbidden flag (e.g. a hypothetical "--port=1234" token)
-    # would otherwise bypass an exact-string check that only ever sees
-    # "--gain=<value>"-shaped tokens as a single opaque string.
-    if any(token.split("=", 1)[0] in _FORBIDDEN_ARGV_TOKENS for token in argv):
-        raise RenderError(
-            "render argv carries a statefile or websocket-bind token — refusing "
-            f"before start: {argv!r}"
-        )
     try:
         if not output_path.parent.exists():
             raise RenderError(
@@ -346,10 +208,6 @@ def render_config(
         if output_path.exists():
             output_path.unlink()
     except OSError as exc:
-        # Not redundant with the guards above: `exists()` re-raises anything
-        # that is not ENOENT/ENOTDIR (an unsearchable bundle directory), and a
-        # DIRECTORY at output_path satisfies `exists()` and then fails to
-        # unlink. Both are OSError, which is not this module's failure type.
         raise RenderError(
             f"could not prepare the render destination {output_path}: {exc}"
         ) from exc
@@ -365,28 +223,13 @@ def render_config(
             preexec_fn=_rlimit_preexec(bounds),
         )
     except subprocess.TimeoutExpired as exc:
-        # MUST stay ahead of the SubprocessError arm below — TimeoutExpired
-        # SUBCLASSES SubprocessError, so swapping these two silently relabels
-        # every genuine render timeout as a bounds-setup failure. A swap is
-        # caught by tests/test_active_speaker_bench_render.py::
-        # test_render_config_refuses_on_timeout, but ONLY because its match is
-        # ANCHORED at "^render timed out after". Do not relax that anchor: the
-        # bounds message below interpolates the exception, and TimeoutExpired
-        # renders as "Command '...' timed out after 5.0 seconds", so an
-        # unanchored search for "timed out" matches the WRONG message and the
-        # guard silently stops guarding. Verified by mutation, both ways.
+        # Ahead of its parent class below, which means the bounds were not applied.
         raise RenderError(
             f"render timed out after {bounds.timeout_s}s: argv={argv!r}"
         ) from exc
     except subprocess.SubprocessError as exc:
-        # An exception inside `preexec_fn` reaches the parent as
-        # SubprocessError, NOT OSError: CPython's _posixsubprocess deliberately
-        # declines to report the child's failure as an OSError, so the arm
-        # below never sees it. With check=False that makes this the only way
-        # this arm fires in practice — the child could not apply the bounds,
-        # typically because an ambient hard rlimit is already below the one
-        # requested, or because the platform refuses that limit outright
-        # (macOS rejects a finite RLIMIT_AS at any value).
+        # CPython reports a raising `preexec_fn` this way, never as OSError. macOS
+        # refuses every finite RLIMIT_AS.
         raise RenderError(
             f"could not apply the render bounds in the child process: {exc} "
             f"(requested {bounds})"
@@ -427,7 +270,6 @@ def render_config(
 __all__ = [
     "BinaryIdentity",
     "DEPLOYED_PROCESSING_PRECISION",
-    "DERIVATION_FUNCTION_VERSION",
     "PINNED_CAMILLADSP_VERSION",
     "RenderBounds",
     "RenderError",
