@@ -35,9 +35,8 @@ MAX_EFFECTIVE_ROLE_STATUS_BYTES = 4096
 def grouping_request_fingerprint(cfg: GroupingConfig) -> str:
     """Stable identity for one fully parsed grouping request.
 
-    ``GroupingConfig`` is a frozen dataclass whose repr includes every resolved
-    field, including nested bond members.  A code change that alters that shape
-    intentionally invalidates the old decision and therefore fails safe.
+    The repr covers every resolved field, nested bond members included. A code change that
+    alters that shape invalidates the old decision, which fails safe.
     """
 
     return hashlib.sha256(repr(cfg).encode("utf-8")).hexdigest()
@@ -50,10 +49,9 @@ def read_effective_role_status(
 
     status_path = path or FOLLOWER_STATUS_FILE
     if status_path == FOLLOWER_STATUS_FILE:
-        # This file authorizes source starts. Nofollow protects the final name,
-        # but not replacement of that name inside a writable parent. The
-        # packaged systemd unit creates /var/lib/jasper-grouping as root:root
-        # 0755; refuse the fact if that ownership boundary drifts at runtime.
+        # This file authorizes source starts. Nofollow protects the final name, but not its
+        # replacement inside a writable parent, so refuse the fact unless the parent is the
+        # root:root 0755 directory the systemd unit creates.
         try:
             parent = os.lstat(os.path.dirname(status_path))
             inode = os.lstat(status_path)
@@ -101,7 +99,7 @@ def _status_matches_current_boot(
     status: Mapping[str, Any],
     boot_id_reader: Callable[[], str] | None,
 ) -> bool:
-    """Whether a published decision is proven to belong to this Linux boot."""
+    """Whether a published decision belongs to this Linux boot."""
 
     reader = boot_id_reader or read_current_boot_id
     try:
@@ -120,12 +118,10 @@ def effective_local_sources_park_reason(
 ) -> str | None:
     """Why the role that actually landed parks local sources, if any.
 
-    A follower request is parked unless a matching, same-boot reconciler
-    decision explicitly records that the bond was refused and the speaker
-    safely landed solo. A new solo/leader request also remains parked while a
-    prior role's explicit source deny is still present; grouping replaces that
-    deny only after the non-follower transition has landed. The permission is
-    authoritative for both active and dumb followers.
+    A follower request is parked unless a matching, same-boot reconciler decision records
+    that the bond was refused and the speaker safely landed solo. A new solo/leader request
+    stays parked while a prior role's explicit source deny is still present; grouping
+    replaces that deny only after the non-follower transition has landed.
     """
 
     requested_reason = local_sources_park_reason(cfg)

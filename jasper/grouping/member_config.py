@@ -19,28 +19,17 @@ from . import config
 from .config import GroupingConfig
 from .snapfifo import SNAPFIFO
 
-# `load_config` / `is_active_leader` are resolved through the `config` module
-# at call time (``config.load_config`` / ``config.is_active_leader``), NOT
-# captured via ``from .config import ...``: a from-import binds a private
-# reference at import time, so if this module is imported while a test has
-# monkeypatched ``jasper.grouping.config.load_config`` (the grouping-doctor
-# tests do), the reference sticks to the stub past the monkeypatch teardown
-# (#1270). Call-time resolution honours both the patch and its teardown.
+# Resolve `load_config` / `is_active_leader` through the `config` module at call time. A
+# from-import binds a private reference: imported while a test has monkeypatched
+# ``jasper.grouping.config.load_config``, it sticks to the stub past the monkeypatch
+# teardown (#1270).
 
 
 def member_camilla_kwargs(
     cfg: GroupingConfig | None = None, *, path: str = GROUPING_ENV_FILE,
 ) -> dict[str, Any]:
-    """The ``emit_sound_config(**kwargs)`` a member's config needs, derived from
-    grouping state.
-
-    ACTIVE LEADER: ``playback_pipe_path`` (the bonded-leader pipe sink), plus
-    the leader's L/R delays when it carries any. Every other shape: ``{}`` —
-    the emitter's own solo defaults, byte-for-byte unchanged.
-
-    ``cfg`` defaults to a fresh read of ``grouping.env`` (the wizard
-    apply paths); the reconciler passes its already-resolved ``cfg``.
-    """
+    """The ``emit_sound_config(**kwargs)`` a member's config needs: the pipe sink plus any
+    L/R delays for an ACTIVE LEADER, ``{}`` for every other shape."""
     if cfg is None:
         cfg = config.load_config(path)
     if not config.is_active_leader(cfg):
@@ -48,10 +37,8 @@ def member_camilla_kwargs(
 
     out: dict[str, Any] = {"playback_pipe_path": SNAPFIFO}
     if cfg.left_delay_ms > 0.0 or cfg.right_delay_ms > 0.0:
-        # Non-zero per-channel delay requires distinct L/R room chains. If a
-        # follower room PEQ has not been measured yet, the right room segment is
-        # explicitly flat rather than an accidental duplicate of the leader's
-        # room PEQ chain.
+        # Per-channel delay requires distinct L/R room chains. The right one is explicitly
+        # flat, never an accidental duplicate of the leader's.
         out["room_peqs_right"] = []
         out["channel_delays_ms"] = (cfg.left_delay_ms, cfg.right_delay_ms)
     return out
