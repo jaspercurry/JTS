@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pure ownership and readiness contract for an applied crossover graph.
-
-This module is the domain-owned single source of truth shared by setup status,
-the crossover wizard, and the apply transaction.  It deliberately accepts
-plain mappings so those callers can expose the same decision without acquiring
-one another's I/O responsibilities.
-"""
+"""The crossover page's verdict on the applied crossover: valid or not, and who tuned it."""
 
 from __future__ import annotations
 

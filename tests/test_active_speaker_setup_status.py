@@ -113,7 +113,7 @@ def test_setup_binding_uses_the_banked_candidate_and_live_declaration(tmp_path, 
                                     preference_filters=preference_filters, output_trim_db=trim_db)
     assert target.read_text() == expected
     binding = setup_mod._applied_layer_a_binding(topology, applied_profile=applied,
-        active_config_path=str(target), active_config_text=None)
+        active_config_path=str(target))
     assert binding["status"] == "current"
     assert binding["expected_fingerprint"] == binding["loaded_fingerprint"] == active_layer_a_fingerprint(expected)
 

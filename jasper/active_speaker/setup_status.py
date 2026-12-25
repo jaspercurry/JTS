@@ -113,7 +113,6 @@ def _applied_layer_a_binding(
     *,
     applied_profile: Mapping[str, Any] | None,
     active_config_path: str | None,
-    active_config_text: str | None,
 ) -> dict[str, Any]:
     """Compare the compiled applied candidate with the loaded graph."""
 
@@ -137,16 +136,10 @@ def _applied_layer_a_binding(
             "differences": differences or [],
         }
 
-    if not isinstance(applied_profile, Mapping) or (
-        active_config_text is None and not active_config_path
-    ):
+    if not isinstance(applied_profile, Mapping) or not active_config_path:
         return _payload("unverifiable")
     try:
-        loaded_yaml = (
-            active_config_text
-            if active_config_text is not None
-            else Path(str(active_config_path)).read_text(encoding="utf-8")
-        )
+        loaded_yaml = Path(active_config_path).read_text(encoding="utf-8")
         # A bonded active leader's primary Camilla instance carries only the
         # program-domain bake; its driver-domain Layer A lives on the crossover
         # instance. The solo v1 fingerprint cannot bind that distributed graph,
@@ -208,7 +201,7 @@ def read_active_speaker_setup_status(
     if include_diagnostics and status["protected_profile"] is not None:
         status["protected_profile"]["layer_a_binding"] = _applied_layer_a_binding(
             topology, applied_profile=applied_profile,
-            active_config_path=active_config_path, active_config_text=None,
+            active_config_path=active_config_path,
         )
     return status
 
