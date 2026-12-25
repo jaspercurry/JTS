@@ -16,9 +16,7 @@ from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import (
     CheckResult,
-    REASON_CAMILLA_CONFIG_MISSING,  # noqa: F401 — re-exported, see below
-    REASON_CAMILLA_CONFIG_UNREADABLE,  # noqa: F401 — re-exported, see below
-    REASON_CAMILLA_STATEFILE_UNREADABLE,  # noqa: F401 — re-exported, see below
+    camilla_config_not_read,
     group_writable_dir,
     run,
     systemctl_unavailable_result,
@@ -344,7 +342,8 @@ def active_camilla_config_path() -> tuple[Path, str | None]:
     statefile = camilla_statefile()
     return statefile, read_camilla_statefile_config_path(statefile)
 
-@doctor_check()
+
+@doctor_check(needs=("check_camilla_volume_limit",))
 def check_correction_current_config() -> CheckResult:
     from jasper.sound.camilla_yaml import (
         extract_room_peqs_from_config_text,
@@ -352,32 +351,15 @@ def check_correction_current_config() -> CheckResult:
         is_jts_generated_config,
     )
 
-    statefile, config_path = evidence.get("camilla_config", active_camilla_config_path)
-    if config_path is None:
-        return CheckResult(
-            "current correction", "warn",
-            f"could not read config_path from {statefile}",
-            reason=REASON_CAMILLA_STATEFILE_UNREADABLE,
-        )
+    config_path = evidence.camilla_config_path()
+    text = evidence.camilla_config_text()
+    if config_path is None or text is None:
+        return camilla_config_not_read("current correction")
     path = Path(config_path)
-    if not path.exists():
-        return CheckResult(
-            "current correction", "fail",
-            f"CamillaDSP statefile points at missing config {config_path}",
-            reason=REASON_CAMILLA_CONFIG_MISSING,
-        )
     if is_base_config(path):
         return CheckResult(
             "current correction", "ok", "flat base config",
             reason=REASON_CURRENT_CONFIG_FLAT_BASE,
-        )
-    try:
-        text = path.read_text()
-    except OSError as e:
-        return CheckResult(
-            "current correction", "warn",
-            f"could not read the loaded config {config_path}: {e}",
-            reason=REASON_CAMILLA_CONFIG_UNREADABLE,
         )
     summary = classify_camilla_config_text(text)
     # Provenance is a JTS name in the canonical config dir, a `# Source:`

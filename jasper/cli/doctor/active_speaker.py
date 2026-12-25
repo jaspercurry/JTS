@@ -15,12 +15,12 @@ from jasper.active_speaker.applied_identity import applied_identity
 
 from ._evidence import evidence
 from ._registry import doctor_check
-from ._shared import REASON_TOPOLOGY_UNREADABLE, CheckResult
-from .correction import (
-    REASON_CAMILLA_CONFIG_MISSING,
+from ._shared import (
     REASON_CAMILLA_STATEFILE_UNREADABLE,
-    active_camilla_config_path,
+    REASON_TOPOLOGY_UNREADABLE,
+    CheckResult,
 )
+from .correction import active_camilla_config_path
 
 REASON_GRAPH_PASSIVE_LAYOUT = "runtime_graph_passive_layout"
 REASON_GRAPH_PASSIVE_LAYOUT_PARKED = "runtime_graph_passive_layout_parked"
@@ -87,7 +87,7 @@ def _incomplete_layout_detail(contract) -> str:
     return f"{blocker}. Fix the layout at {_SPEAKER_SETUP_URL}"
 
 
-@doctor_check()
+@doctor_check(needs=("check_camilla_volume_limit",))
 def check_active_speaker_runtime_graph() -> CheckResult:
     """Report the graph selected for saved speaker intent, fail closed if unsafe.
 
@@ -156,12 +156,6 @@ def check_active_speaker_runtime_graph() -> CheckResult:
                 "does not permit an unchecked flat fallback"
             ),
             reason=REASON_CAMILLA_STATEFILE_UNREADABLE,
-        )
-    if not Path(config_path).exists():
-        return CheckResult(
-            name, "fail",
-            f"statefile points at missing config {config_path}",
-            reason=REASON_CAMILLA_CONFIG_MISSING,
         )
     from ...active_speaker.state_paths import baseline_profile_state_path
     from ...active_speaker.staging import staged_metadata_path

@@ -116,15 +116,6 @@ def _stage_unreadable_statefile(monkeypatch, tmp_path):
     monkeypatch.setenv("JASPER_CAMILLA_STATEFILE", str(tmp_path / "gone-statefile.yml"))
 
 
-def _stage_missing_config(monkeypatch, tmp_path):
-    from tests.active_speaker_fixtures import _active_topology
-
-    _save_topology(monkeypatch, tmp_path, _active_topology("mono", "active_2_way"))
-    statefile = tmp_path / "statefile.yml"
-    statefile.write_text(f"config_path: {tmp_path / 'gone.yml'}\n")
-    monkeypatch.setenv("JASPER_CAMILLA_STATEFILE", str(statefile))
-
-
 def _stage_unconfigured_parked(monkeypatch, tmp_path):
     from tests.active_speaker_fixtures import _topology
 
@@ -214,10 +205,6 @@ def _seed_control_reports_playing() -> None:
         (
             _stage_unreadable_statefile, "fail",
             active_speaker.REASON_CAMILLA_STATEFILE_UNREADABLE, False,
-        ),
-        (
-            _stage_missing_config, "fail",
-            active_speaker.REASON_CAMILLA_CONFIG_MISSING, False,
         ),
         (
             _stage_unconfigured_parked, "warn",

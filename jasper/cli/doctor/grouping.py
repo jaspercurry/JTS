@@ -23,6 +23,7 @@ from ._evidence import evidence
 from ._registry import GateVerdict, doctor_check, doctor_module_gate
 from ._shared import (
     CheckResult,
+    camilla_config_not_read,
     parse_systemd_environment,
     run,
 )
@@ -382,7 +383,7 @@ def check_grouping_snapcast_installed() -> CheckResult:
     return CheckResult(label, "ok", "snapserver + snapclient present")
 
 
-@doctor_check()
+@doctor_check(needs=("check_camilla_volume_limit",))
 def check_grouping_rate_adjust() -> CheckResult:
     """inv-5: no CamillaDSP **in a bonded chain**
     runs ``enable_rate_adjust: true`` — on either role.
@@ -416,14 +417,8 @@ def check_grouping_rate_adjust() -> CheckResult:
     catches every generator and a config generated BEFORE the bond formed
     (stale → still rate_adjust on; the reconciler regenerates on bond
     form, so a warn here means that apply failed — check its journal)."""
-    from jasper.platform.paths import camilla_statefile
     from ...grouping.config import is_active_member
     from ...multiroom.grouping_env import is_active_speaker_box
-    from .correction import (
-        REASON_CAMILLA_CONFIG_MISSING,
-        REASON_CAMILLA_CONFIG_UNREADABLE,
-        REASON_CAMILLA_STATEFILE_UNREADABLE,
-    )
 
     label = "grouping: rate_adjust"
     cfg = evidence.grouping_config()
@@ -445,23 +440,9 @@ def check_grouping_rate_adjust() -> CheckResult:
         )
 
     config_path = evidence.camilla_config_path()
-    if config_path is None:
-        return CheckResult(
-            label, "warn",
-            f"could not read config_path from {camilla_statefile()}",
-            reason=REASON_CAMILLA_STATEFILE_UNREADABLE,
-        )
-    if not Path(config_path).exists():
-        return CheckResult(
-            label, "warn", f"active config missing: {config_path}",
-            reason=REASON_CAMILLA_CONFIG_MISSING,
-        )
     text = evidence.camilla_config_text()
     if text is None:
-        return CheckResult(
-            label, "skipped", f"could not read {config_path}",
-            reason=REASON_CAMILLA_CONFIG_UNREADABLE,
-        )
+        return camilla_config_not_read(label)
     rate_adjust = _devices_rate_adjust_from_text(text)
 
     if rate_adjust is True:
@@ -531,7 +512,7 @@ def _airplay_latency_fit_finding(cfg) -> tuple[str, str]:
     return f"{budget_desc} fits", ""
 
 
-@doctor_check()
+@doctor_check(needs=("check_camilla_volume_limit",))
 def check_grouping_leader_pipe() -> CheckResult:
     """A bonded LEADER's ACTIVE CamillaDSP config must write snapserver's
     pipe (``devices.playback`` = File → SNAPFIFO) — else snapserver streams
@@ -543,15 +524,9 @@ def check_grouping_leader_pipe() -> CheckResult:
     budget fit (:func:`_airplay_latency_fit_finding`) — a silent pipe makes
     that timing fact moot, so it only rides an ``ok`` verdict.
     """
-    from jasper.platform.paths import camilla_statefile
     from ...grouping.config import is_active_leader
     from jasper.camilla.config_contract import playback_is_pipe
     from ...grouping.snapfifo import SNAPFIFO
-    from .correction import (
-        REASON_CAMILLA_CONFIG_MISSING,
-        REASON_CAMILLA_CONFIG_UNREADABLE,
-        REASON_CAMILLA_STATEFILE_UNREADABLE,
-    )
 
     label = "grouping: leader pipe"
     cfg = evidence.grouping_config()
@@ -562,23 +537,9 @@ def check_grouping_leader_pipe() -> CheckResult:
         )
 
     config_path = evidence.camilla_config_path()
-    if config_path is None:
-        return CheckResult(
-            label, "warn",
-            f"could not read config_path from {camilla_statefile()}",
-            reason=REASON_CAMILLA_STATEFILE_UNREADABLE,
-        )
-    if not Path(config_path).exists():
-        return CheckResult(
-            label, "warn", f"active config missing: {config_path}",
-            reason=REASON_CAMILLA_CONFIG_MISSING,
-        )
     text = evidence.camilla_config_text()
     if text is None:
-        return CheckResult(
-            label, "skipped", f"could not read {config_path}",
-            reason=REASON_CAMILLA_CONFIG_UNREADABLE,
-        )
+        return camilla_config_not_read(label)
     if not playback_is_pipe(text, SNAPFIFO):
         return CheckResult(
             label, "warn",

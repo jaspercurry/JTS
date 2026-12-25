@@ -30,9 +30,8 @@ from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import (
     CheckResult,
-    REASON_CAMILLA_CONFIG_MISSING,
-    REASON_CAMILLA_CONFIG_UNREADABLE,
     REASON_CAMILLA_STATEFILE_UNREADABLE,
+    camilla_config_not_read,
     group_writable_dir,
     service_state_failure,
 )
@@ -44,6 +43,8 @@ REASON_CAMILLA_INACTIVE = "camilla_inactive"
 REASON_CAMILLA_UNREACHABLE = "camilla_unreachable"
 REASON_CAMILLA_VOLUME_ABOVE_CEILING = "camilla_volume_above_ceiling"
 
+REASON_CAMILLA_CONFIG_MISSING = "camilla_config_missing"
+REASON_CAMILLA_CONFIG_UNREADABLE = "camilla_config_unreadable"
 REASON_CAMILLA_CONFIG_DIR_MISSING = "camilla_config_dir_missing"
 REASON_CAMILLA_CONFIG_DIR_UNREADABLE = "camilla_config_dir_unreadable"
 REASON_CAMILLA_CONFIG_DIR_NOT_WRITABLE = "camilla_config_dir_not_writable"
@@ -371,6 +372,8 @@ def check_camilla_volume_limit() -> CheckResult:
     """Verify the active Camilla config has JTS's non-positive fader cap."""
     config_path = evidence.camilla_config_path()
     if config_path is None:
+        # `warn`: the reader returns the same None for an unreadable statefile
+        # and for a readable one without a `config_path:` line.
         return CheckResult(
             "CamillaDSP volume_limit", "warn",
             f"could not read config_path from {evidence_statefile()}",
@@ -406,7 +409,8 @@ def check_camilla_volume_limit() -> CheckResult:
         f"{config_path} devices.volume_limit={limit:.1f} dB",
     )
 
-@doctor_check()
+
+@doctor_check(needs=("check_camilla_volume_limit",))
 def check_camilla_ring_chunk_fits() -> CheckResult:
     """Verify a ring-crossing Camilla config asks for a chunk the ring can hold.
 
@@ -419,24 +423,9 @@ def check_camilla_ring_chunk_fits() -> CheckResult:
     capacity.
     """
     label = "camilla ring chunk"
-    config_path = evidence.camilla_config_path()
-    if config_path is None:
-        return CheckResult(
-            label, "warn",
-            f"could not read config_path from {evidence_statefile()}",
-            reason=REASON_CAMILLA_STATEFILE_UNREADABLE,
-        )
-    path = Path(config_path)
-    if not path.exists():
-        return CheckResult(
-            label, "fail", f"statefile points at missing config {config_path}",
-            reason=REASON_CAMILLA_CONFIG_MISSING,
-        )
     if evidence.camilla_config_text() is None:
-        return CheckResult(
-            label, "fail", f"could not read {config_path}",
-            reason=REASON_CAMILLA_CONFIG_UNREADABLE,
-        )
+        return camilla_config_not_read(label)
+    config_path = evidence.camilla_config_path()
     devices = loaded_device_fields(config_path)
 
     ring_ends = [
