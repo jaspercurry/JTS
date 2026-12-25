@@ -11,7 +11,6 @@ from collections import deque
 from dataclasses import dataclass
 import json
 import logging
-import os
 from pathlib import Path
 import re
 import signal
@@ -35,6 +34,7 @@ from jasper.usbsink.usb_mic import (
     USB_MIC_SOURCE_AGE_SCOPE,
     USB_MIC_PACKET_MAGIC,
     USB_MIC_PACKET_VERSION,
+    relay_audio_issue,
 )
 from jasper.platform.logging_setup import configure_logging
 
@@ -46,10 +46,7 @@ SAMPLE_BYTES = 2
 PERIOD_FRAMES = 320
 PERIOD_BYTES = PERIOD_FRAMES * SAMPLE_BYTES
 # The bridge's dedicated USB-mic leg emits one native AEC frame (20 ms).
-# Both accepted shapes (raw and v2) carry one 20 ms sink period.
-PACKET_BYTES = PERIOD_BYTES
-V2_PACKET_BYTES = USB_MIC_HEADER_BYTES + PACKET_BYTES
-ACCEPTED_PACKET_BYTES = frozenset((PACKET_BYTES, V2_PACKET_BYTES))
+PACKET_BYTES = USB_MIC_HEADER_BYTES + PERIOD_BYTES
 QUEUE_PERIODS = 2
 SOURCE_AGE_WINDOW_PERIODS = 512
 SOURCE_AGE_BASIS = USB_MIC_SOURCE_AGE_BASIS
@@ -97,7 +94,7 @@ class QueuedFrame:
     """One native AEC frame plus bridge-emit metadata."""
 
     t_bridge_emit_ns: int
-    seq: int | None
+    seq: int
     pcm: bytes
 
 
@@ -116,7 +113,6 @@ class WriterPeriod:
     """One exact pyalsaaudio period derived from a 20 ms bridge frame."""
 
     t_bridge_emit_ns: int
-    seq: int | None
     pcm: bytes
     record_source_age: bool
 
@@ -129,12 +125,6 @@ class WriterSnapshot:
     splices: int
     xruns: int
     resets: int
-    idle_sanitizations: int
-    silence_periods: int
-    discarded_periods: int
-    target_ms: float
-    pcm_period_ms: float
-    pcm_buffer_ms: float
 
 
 @dataclass
@@ -145,9 +135,6 @@ class SequenceTracker:
     resets: int = 0
     reorders: int = 0
     discontinuities: int = 0
-
-    def clear_baseline(self) -> None:
-        self.last_seq = None
 
     def observe(self, seq: int) -> int:
         if self.last_seq is None:
@@ -257,18 +244,8 @@ def _split_writer_periods(frame: QueuedFrame) -> tuple[WriterPeriod, WriterPerio
     first = frame.pcm[:ALSA_PERIOD_BYTES]
     second = frame.pcm[ALSA_PERIOD_BYTES:]
     return (
-        WriterPeriod(
-            frame.t_bridge_emit_ns,
-            frame.seq,
-            first,
-            False,
-        ),
-        WriterPeriod(
-            frame.t_bridge_emit_ns,
-            frame.seq,
-            second,
-            frame.seq is not None,
-        ),
+        WriterPeriod(frame.t_bridge_emit_ns, first, False),
+        WriterPeriod(frame.t_bridge_emit_ns, second, True),
     )
 
 
@@ -290,8 +267,6 @@ class AlsaGadgetSink:
         start_thread: bool = True,
     ) -> None:
         self.queue = LatestAudioQueue()
-        self.frames_written = 0
-        self.last_progress_epoch_sec = 0.0
         self.last_progress_monotonic = 0.0
         self.error = ""
         self._progress_lock = threading.Lock()
@@ -322,8 +297,6 @@ class AlsaGadgetSink:
         self._writer_xruns = 0
         self._writer_resets = 0
         self._idle_sanitizations = 0
-        self._silence_periods = 0
-        self._discarded_periods = 0
         self._xrun_times: deque[float] = deque()
         self._last_splice_log_monotonic = 0.0
         self._last_xrun_log_monotonic = 0.0
@@ -413,7 +386,7 @@ class AlsaGadgetSink:
 
     @staticmethod
     def _silence_period() -> WriterPeriod:
-        return WriterPeriod(0, None, bytes(ALSA_PERIOD_BYTES), False)
+        return WriterPeriod(0, bytes(ALSA_PERIOD_BYTES), False)
 
     def _write_exact(self, period: WriterPeriod) -> bool:
         """Write one whole period; return false only for nonblocking EAGAIN."""
@@ -437,9 +410,8 @@ class AlsaGadgetSink:
                 f"expected={ALSA_PERIOD_FRAMES}"
             )
         now_monotonic = time.monotonic()
-        now_epoch = time.time()
         with self._progress_lock:
-            if period.record_source_age and period.seq is not None:
+            if period.record_source_age:
                 source_age_ms = max(
                     0.0,
                     (
@@ -450,9 +422,7 @@ class AlsaGadgetSink:
                 )
                 self._source_ages_ms.append(source_age_ms)
                 self._source_age_samples_appended += 1
-            self.frames_written += written
             self.last_progress_monotonic = now_monotonic
-            self.last_progress_epoch_sec = now_epoch
         return True
 
     def _prime_pcm(self, freshest: QueuedFrame | None) -> None:
@@ -467,8 +437,6 @@ class AlsaGadgetSink:
         for period in periods:
             if not self._write_exact(period):
                 raise RelayError("ALSA PCM filled before its four-period preload")
-            if period.seq is None:
-                self._silence_periods += 1
         self._fill_ms = self._pcm_buffer_ms
         self._settling = True
 
@@ -503,7 +471,6 @@ class AlsaGadgetSink:
     def _discard_pending(self) -> int:
         discarded = len(self._pending)
         self._pending.clear()
-        self._discarded_periods += discarded
         return discarded
 
     def _replace_pending_with_freshest(self) -> bool:
@@ -515,7 +482,6 @@ class AlsaGadgetSink:
             return False
         queue_frames_discarded = max(0, self.queue.dropped - dropped_before)
         pending_discarded = self._discard_pending()
-        self._discarded_periods += queue_frames_discarded * 2
         self._pending.extend(_split_writer_periods(freshest))
         return bool(pending_discarded or queue_frames_discarded)
 
@@ -691,7 +657,6 @@ class AlsaGadgetSink:
                 if not self._write_exact(period):
                     if self._pending:
                         self._pending.popleft()
-                        self._discarded_periods += 1
                         self._record_splice(
                             direction="drop",
                             fill_ms=current_fill_ms,
@@ -706,10 +671,8 @@ class AlsaGadgetSink:
             if self._pending:
                 self._pending.popleft()
             if inserting_silence:
-                self._silence_periods += 1
                 # Two exact 10 ms sink periods restore one 20 ms source-frame
-                # deficit. Count that correction as one drift splice while the
-                # exact inserted-period total remains separately observable.
+                # deficit. Count that correction as one drift splice.
                 if not insert_splice_recorded:
                     self._record_splice(
                         direction="insert",
@@ -744,15 +707,11 @@ class AlsaGadgetSink:
         if self._thread is not None and not self._thread.is_alive():
             raise RelayError("ALSA writer thread exited unexpectedly")
 
-    def progress(self) -> tuple[int, float, float]:
-        """Return frames, monotonic progress time, and wall-clock progress time."""
+    def progress_monotonic(self) -> float:
+        """Return the monotonic time of the last whole period written."""
 
         with self._progress_lock:
-            return (
-                self.frames_written,
-                self.last_progress_monotonic,
-                self.last_progress_epoch_sec,
-            )
+            return self.last_progress_monotonic
 
     def source_ages_ms(self) -> tuple[float, ...]:
         """Return a stable snapshot of recent bridge-emit-to-write ages."""
@@ -787,12 +746,6 @@ class AlsaGadgetSink:
             splices=self._writer_splices,
             xruns=self._writer_xruns,
             resets=self._writer_resets,
-            idle_sanitizations=self._idle_sanitizations,
-            silence_periods=self._silence_periods,
-            discarded_periods=self._discarded_periods,
-            target_ms=WRITER_TARGET_MS,
-            pcm_period_ms=ALSA_PERIOD_MS,
-            pcm_buffer_ms=self._pcm_buffer_ms,
         )
 
     def close(self) -> None:
@@ -807,35 +760,28 @@ def _decode_audio_packet(
     payload: bytes,
     *,
     received_monotonic_ns: int,
-) -> tuple[QueuedFrame, ...] | None:
-    """Decode one supported relay datagram; return ``None`` if malformed."""
+) -> QueuedFrame | None:
+    """Decode one relay datagram; return ``None`` if malformed."""
 
-    if len(payload) == V2_PACKET_BYTES:
-        try:
-            magic, version, flags, seq, t_bridge_emit_ns = struct.unpack(
-                USB_MIC_HEADER_STRUCT,
-                payload[:USB_MIC_HEADER_BYTES],
-            )
-        except struct.error:
-            return None
-        if (
-            magic != USB_MIC_PACKET_MAGIC
-            or version != USB_MIC_PACKET_VERSION
-            or flags != 0
-            or t_bridge_emit_ns <= 0
-            or t_bridge_emit_ns > received_monotonic_ns
-        ):
-            return None
-        return (
-            QueuedFrame(
-                t_bridge_emit_ns=t_bridge_emit_ns,
-                seq=seq,
-                pcm=payload[USB_MIC_HEADER_BYTES:],
-            ),
-        )
-    if len(payload) == PACKET_BYTES:
-        return (QueuedFrame(received_monotonic_ns, None, payload),)
-    return None
+    if len(payload) != PACKET_BYTES:
+        return None
+    magic, version, flags, seq, t_bridge_emit_ns = struct.unpack(
+        USB_MIC_HEADER_STRUCT,
+        payload[:USB_MIC_HEADER_BYTES],
+    )
+    if (
+        magic != USB_MIC_PACKET_MAGIC
+        or version != USB_MIC_PACKET_VERSION
+        or flags != 0
+        or t_bridge_emit_ns <= 0
+        or t_bridge_emit_ns > received_monotonic_ns
+    ):
+        return None
+    return QueuedFrame(
+        t_bridge_emit_ns=t_bridge_emit_ns,
+        seq=seq,
+        pcm=payload[USB_MIC_HEADER_BYTES:],
+    )
 
 
 def _source_age_percentiles(samples_ms: Iterable[float]) -> dict[str, float | None]:
@@ -890,14 +836,12 @@ class HostProgressTracker:
         self._previous = HostPcmSnapshot(False, None)
         self._running_since_monotonic = 0.0
         self.last_progress_monotonic = 0.0
-        self.last_progress_epoch_sec = 0.0
 
     def observe(
         self,
         snapshot: HostPcmSnapshot,
         *,
         now_monotonic: float,
-        now_epoch_sec: float,
     ) -> bool:
         advanced = bool(
             snapshot.running
@@ -910,7 +854,6 @@ class HostProgressTracker:
             self._running_since_monotonic = now_monotonic
         if advanced:
             self.last_progress_monotonic = now_monotonic
-            self.last_progress_epoch_sec = now_epoch_sec
         if not snapshot.running:
             self._running_since_monotonic = 0.0
         self._previous = snapshot
@@ -959,7 +902,7 @@ def _audio_health_snapshot(
     host_snapshot: HostPcmSnapshot,
     host_progress: HostProgressTracker,
     sustained_drops: bool,
-) -> dict[str, bool | float | None | str]:
+) -> dict[str, bool]:
     """Classify source, writer, and host-clock progress without side effects."""
 
     source_baseline = last_packet_monotonic or started_monotonic
@@ -973,12 +916,6 @@ def _audio_health_snapshot(
         and host_progress_age is not None
         and host_progress_age <= AUDIO_PROGRESS_FRESH_SECONDS
     )
-    host_stalled = bool(
-        host_snapshot.running
-        and host_was_streaming
-        and host_progress_age is not None
-        and host_progress_age > AUDIO_PROGRESS_FRESH_SECONDS
-    )
     sink_baseline = last_sink_progress_monotonic or started_monotonic
     sink_progress_age = max(0.0, now_monotonic - sink_baseline)
     sink_stalled = bool(
@@ -989,29 +926,14 @@ def _audio_health_snapshot(
     # A non-advancing gadget hw_ptr is also what an idle Mac looks like, so it
     # clears Streaming but is not by itself a product fault. Drops become a
     # fault only while the independently observed host clock is advancing.
-    drop_stalled = bool(host_progressing and sustained_drops)
-    audio_stalled = source_stalled or drop_stalled
-    reasons: list[str] = []
-    if source_stalled:
-        reasons.append("AEC source packets stopped")
-    if drop_stalled:
-        reasons.append("USB audio queue is dropping continuously")
+    audio_stalled = source_stalled or (host_progressing and sustained_drops)
     return {
         "audio_healthy": not audio_stalled,
         "audio_stalled": audio_stalled,
-        "audio_health_detail": "; ".join(reasons),
         "source_stalled": source_stalled,
-        "sink_stalled": sink_stalled,
-        "host_stalled": host_stalled,
+        "sustained_drops": sustained_drops,
         "host_streaming": bool(
             host_progressing and not sink_stalled and not audio_stalled
-        ),
-        "packet_age_ms": round(source_age * 1000.0, 1),
-        "sink_progress_age_ms": round(sink_progress_age * 1000.0, 1),
-        "host_progress_age_ms": (
-            round(host_progress_age * 1000.0, 1)
-            if host_progress_age is not None
-            else None
         ),
     }
 
@@ -1023,6 +945,46 @@ def _write_status(path: str, payload: dict[str, Any]) -> None:
         "updated_epoch_sec": time.time(),
     }
     atomic_write_text(path, json.dumps(payload, sort_keys=True) + "\n", mode=0o644)
+
+
+def _status_payload(
+    state: str,
+    *,
+    sink: AlsaGadgetSink,
+    sequence: SequenceTracker,
+    packets_lost: int,
+    drop_regimes: DropRegimeCounters,
+) -> dict[str, Any]:
+    """The counters that both a running and a stopped relay publish."""
+
+    source_age = sink.source_age_snapshot()
+    writer = sink.writer_snapshot()
+    return {
+        "state": state,
+        "packets_lost": packets_lost,
+        "sequence_resets": sequence.resets,
+        "sequence_reorders": sequence.reorders,
+        "sequence_discontinuities": sequence.discontinuities,
+        "periods_dropped": sink.queue.dropped,
+        "periods_dropped_streaming": drop_regimes.streaming,
+        "periods_dropped_idle": drop_regimes.idle,
+        "drop_regime_basis": DROP_REGIME_BASIS,
+        "source_age_basis": SOURCE_AGE_BASIS,
+        "source_age_scope": SOURCE_AGE_SCOPE,
+        "source_age_sample_count": len(source_age.samples_ms),
+        "source_age_samples_appended": source_age.samples_appended,
+        "source_age_window_generation": source_age.generation,
+        "source_age_window_started_epoch_sec": source_age.started_epoch_sec,
+        **_source_age_percentiles(source_age.samples_ms),
+        "writer_fill_ms": writer.fill_ms,
+        "writer_target_ms": WRITER_TARGET_MS,
+        "writer_pcm_rate_hz": SOURCE_RATE,
+        "writer_pcm_period_frames": ALSA_PERIOD_FRAMES,
+        "writer_pcm_buffer_frames": ALSA_BUFFER_FRAMES,
+        "writer_splices": writer.splices,
+        "writer_xruns": writer.xruns,
+        "writer_resets": writer.resets,
+    }
 
 
 def run_relay(
@@ -1043,17 +1005,10 @@ def run_relay(
     sock.bind(("127.0.0.1", udp_port))
     sock.settimeout(0.2)
     sink = AlsaGadgetSink()
-    packets = 0
-    v2_packets = 0
-    v1_packets = 0
-    periods = 0
-    malformed_packets = 0
     packets_lost = 0
     sequence = SequenceTracker()
     started_monotonic = time.monotonic()
-    relay_started_epoch_sec = time.time()
     last_packet_monotonic = 0.0
-    last_packet_epoch_sec = 0.0
     last_status = 0.0
     last_status_drops = 0
     drop_regimes = DropRegimeCounters()
@@ -1069,41 +1024,19 @@ def run_relay(
                 payload, _address = sock.recvfrom(65_536)
             except socket.timeout:
                 payload = b""
-            if payload:
-                if len(payload) not in ACCEPTED_PACKET_BYTES:
-                    malformed_packets += 1
-                else:
-                    received_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
-                    frames = _decode_audio_packet(
-                        payload,
-                        received_monotonic_ns=received_ns,
-                    )
-                    if frames is None:
-                        malformed_packets += 1
-                    else:
-                        packets += 1
-                        if len(payload) == V2_PACKET_BYTES:
-                            v2_packets += 1
-                        else:
-                            v1_packets += 1
-                        last_packet_monotonic = time.monotonic()
-                        last_packet_epoch_sec = time.time()
-                        packet_seq = frames[0].seq
-                        if packet_seq is None:
-                            sequence.clear_baseline()
-                        else:
-                            packets_lost += sequence.observe(packet_seq)
-                        for frame in frames:
-                            sink.queue.put(frame)
-                            periods += 1
+            frame = _decode_audio_packet(
+                payload,
+                received_monotonic_ns=time.clock_gettime_ns(time.CLOCK_MONOTONIC),
+            )
+            if frame is not None:
+                last_packet_monotonic = time.monotonic()
+                packets_lost += sequence.observe(frame.seq)
+                sink.queue.put(frame)
             now = time.monotonic()
             if now - last_status >= 0.5:
-                now_epoch = time.time()
                 host_snapshot = _read_host_pcm_status()
                 host_clock_advanced = host_progress.observe(
-                    host_snapshot,
-                    now_monotonic=now,
-                    now_epoch_sec=now_epoch,
+                    host_snapshot, now_monotonic=now,
                 )
                 # While the host clock is idle, repeatedly discard any samples
                 # produced while the gadget ring is frozen. The first samples
@@ -1111,10 +1044,6 @@ def run_relay(
                 # fresh generation instead of mixing with a prior recording.
                 if not host_clock_advanced:
                     sink.reset_source_age_window()
-                sink_frames, sink_progress_monotonic, sink_progress_epoch = (
-                    sink.progress()
-                )
-                frames_written = sink_frames
                 periods_dropped = sink.queue.dropped
                 drops_since_status = max(0, periods_dropped - last_status_drops)
                 status_interval = max(0.001, now - last_status) if last_status else 0.5
@@ -1123,31 +1052,26 @@ def run_relay(
                     drop_streak += 1
                 else:
                     drop_streak = 0
-                sustained_drops = drop_streak >= DROP_STREAK_WARN_INTERVALS
                 health = _audio_health_snapshot(
                     now_monotonic=now,
                     started_monotonic=started_monotonic,
                     last_packet_monotonic=last_packet_monotonic,
-                    last_sink_progress_monotonic=sink_progress_monotonic,
+                    last_sink_progress_monotonic=sink.progress_monotonic(),
                     host_snapshot=host_snapshot,
                     host_progress=host_progress,
-                    sustained_drops=sustained_drops,
+                    sustained_drops=drop_streak >= DROP_STREAK_WARN_INTERVALS,
                 )
                 drop_regimes.record(
                     drops_since_status,
                     host_clock_advancing=host_clock_advanced,
                 )
-                source_age = sink.source_age_snapshot()
-                source_ages_ms = source_age.samples_ms
-                age_percentiles = _source_age_percentiles(source_ages_ms)
-                writer = sink.writer_snapshot()
-                audio_stalled = bool(health["audio_stalled"])
+                audio_stalled = health["audio_stalled"]
                 if audio_stalled != last_audio_stalled:
                     log_event(
                         logger,
                         "usb_mic.audio_health",
                         state="stalled" if audio_stalled else "healthy",
-                        detail=str(health["audio_health_detail"]),
+                        detail=relay_audio_issue(health),
                         host_pcm_running=int(host_snapshot.running),
                         periods_dropped=periods_dropped,
                         level=logging.WARNING if audio_stalled else logging.INFO,
@@ -1156,64 +1080,18 @@ def run_relay(
                 _write_status(
                     status_path,
                     {
-                        "state": "running",
-                        "packets_received": packets,
-                        "v2_packets_received": v2_packets,
-                        "v1_packets_received": v1_packets,
-                        "malformed_packets": malformed_packets,
-                        "packets_lost": packets_lost,
-                        "sequence_resets": sequence.resets,
-                        "sequence_reorders": sequence.reorders,
-                        "sequence_discontinuities": sequence.discontinuities,
-                        "periods_queued": periods,
-                        "periods_dropped": periods_dropped,
-                        "periods_dropped_streaming": drop_regimes.streaming,
-                        "periods_dropped_idle": drop_regimes.idle,
-                        "periods_dropped_since_status": drops_since_status,
+                        **_status_payload(
+                            "running",
+                            sink=sink,
+                            sequence=sequence,
+                            packets_lost=packets_lost,
+                            drop_regimes=drop_regimes,
+                        ),
                         "drop_rate_periods_per_sec": round(
                             drops_since_status / status_interval,
                             1,
                         ),
-                        "sustained_drops": sustained_drops,
-                        "frames_written": frames_written,
-                        "last_packet_epoch_sec": last_packet_epoch_sec,
-                        "last_sink_progress_epoch_sec": sink_progress_epoch,
-                        "last_host_progress_epoch_sec": (
-                            host_progress.last_progress_epoch_sec
-                        ),
-                        "host_pcm_running": host_snapshot.running,
-                        "host_hw_ptr": host_snapshot.hw_ptr,
-                        "host_appl_ptr": host_snapshot.appl_ptr,
-                        "source_age_basis": SOURCE_AGE_BASIS,
-                        "source_age_scope": SOURCE_AGE_SCOPE,
-                        "source_age_sample_count": len(source_ages_ms),
-                        "source_age_samples_appended": source_age.samples_appended,
-                        "source_age_window_generation": source_age.generation,
-                        "source_age_window_started_epoch_sec": (
-                            source_age.started_epoch_sec
-                        ),
-                        "drop_regime_basis": DROP_REGIME_BASIS,
-                        "writer_fill_ms": writer.fill_ms,
-                        "writer_target_ms": writer.target_ms,
-                        "writer_pcm_rate_hz": SOURCE_RATE,
-                        "writer_pcm_period_frames": ALSA_PERIOD_FRAMES,
-                        "writer_pcm_buffer_frames": round(
-                            writer.pcm_buffer_ms * SOURCE_RATE / 1000.0
-                        ),
-                        "gadget_hardware_rate_hz": GADGET_RATE,
-                        "writer_pcm_period_ms": writer.pcm_period_ms,
-                        "writer_pcm_buffer_ms": writer.pcm_buffer_ms,
-                        "writer_splices": writer.splices,
-                        "writer_xruns": writer.xruns,
-                        "writer_resets": writer.resets,
-                        "writer_idle_sanitizations": writer.idle_sanitizations,
-                        "writer_silence_periods": writer.silence_periods,
-                        "writer_discarded_periods": writer.discarded_periods,
-                        **age_percentiles,
                         **health,
-                        "udp_port": udp_port,
-                        "relay_pid": os.getpid(),
-                        "relay_started_epoch_sec": relay_started_epoch_sec,
                     },
                 )
                 last_status = now
@@ -1221,63 +1099,23 @@ def run_relay(
     finally:
         sink.close()
         sock.close()
-        residual_drops = max(0, sink.queue.dropped - last_status_drops)
         drop_regimes.record(
-            residual_drops,
+            max(0, sink.queue.dropped - last_status_drops),
             host_clock_advancing=last_host_clock_advancing,
         )
-        final_source_age = sink.source_age_snapshot()
-        final_source_ages_ms = final_source_age.samples_ms
-        final_writer = sink.writer_snapshot()
         _write_status(
             status_path,
             {
-                "state": "stopped",
-                "packets_received": packets,
-                "v2_packets_received": v2_packets,
-                "v1_packets_received": v1_packets,
-                "malformed_packets": malformed_packets,
-                "packets_lost": packets_lost,
-                "sequence_resets": sequence.resets,
-                "sequence_reorders": sequence.reorders,
-                "sequence_discontinuities": sequence.discontinuities,
-                "periods_queued": periods,
-                "periods_dropped": sink.queue.dropped,
-                "periods_dropped_streaming": drop_regimes.streaming,
-                "periods_dropped_idle": drop_regimes.idle,
-                "frames_written": sink.progress()[0],
-                "source_age_basis": SOURCE_AGE_BASIS,
-                "source_age_scope": SOURCE_AGE_SCOPE,
-                "source_age_sample_count": len(final_source_ages_ms),
-                "source_age_samples_appended": final_source_age.samples_appended,
-                "source_age_window_generation": final_source_age.generation,
-                "source_age_window_started_epoch_sec": (
-                    final_source_age.started_epoch_sec
+                **_status_payload(
+                    "stopped",
+                    sink=sink,
+                    sequence=sequence,
+                    packets_lost=packets_lost,
+                    drop_regimes=drop_regimes,
                 ),
-                "drop_regime_basis": DROP_REGIME_BASIS,
-                "writer_fill_ms": final_writer.fill_ms,
-                "writer_target_ms": final_writer.target_ms,
-                "writer_pcm_rate_hz": SOURCE_RATE,
-                "writer_pcm_period_frames": ALSA_PERIOD_FRAMES,
-                "writer_pcm_buffer_frames": round(
-                    final_writer.pcm_buffer_ms * SOURCE_RATE / 1000.0
-                ),
-                "gadget_hardware_rate_hz": GADGET_RATE,
-                "writer_pcm_period_ms": final_writer.pcm_period_ms,
-                "writer_pcm_buffer_ms": final_writer.pcm_buffer_ms,
-                "writer_splices": final_writer.splices,
-                "writer_xruns": final_writer.xruns,
-                "writer_resets": final_writer.resets,
-                "writer_idle_sanitizations": final_writer.idle_sanitizations,
-                "writer_silence_periods": final_writer.silence_periods,
-                "writer_discarded_periods": final_writer.discarded_periods,
-                **_source_age_percentiles(final_source_ages_ms),
                 "host_streaming": False,
                 "audio_healthy": False,
                 "audio_stalled": False,
-                "udp_port": udp_port,
-                "relay_pid": os.getpid(),
-                "relay_started_epoch_sec": relay_started_epoch_sec,
             },
         )
     return 0

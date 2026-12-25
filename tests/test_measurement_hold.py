@@ -303,9 +303,9 @@ def test_a_held_measurement_declines_source_observed_volume(control_server):
     _post(f"{base}/measurement/hold", {"owner": "seat-level"})
 
     status, body = _post(
-        f"{base}/volume/set", {"percent": 91, "source": "usbsink"},
+        f"{base}/volume/set", {"percent": 91, "source": "airplay"},
     )
-    assert status == 200, "the bridge's existing contract is 200 + a flag"
+    assert status == 200, "a source-observed write gets 200 + a flag"
     assert body["observation_applied"] is False
     assert body["percent"] == 60, "the fader must be reported untouched"
     assert all(call[0] != "set" for call in fake.calls), fake.calls
@@ -319,7 +319,7 @@ def test_repeated_declines_log_once_at_info_then_debug(control_server, caplog):
     with caplog.at_level(logging.DEBUG, logger="jasper.control"):
         for _ in range(5):
             status, body = _post(
-                f"{base}/volume/set", {"percent": 91, "source": "usbsink"},
+                f"{base}/volume/set", {"percent": 91, "source": "airplay"},
             )
             assert status == 200
             assert body["observation_applied"] is False
@@ -336,8 +336,8 @@ def test_a_new_hold_gets_its_own_info_line(control_server, caplog):
     with caplog.at_level(logging.DEBUG, logger="jasper.control"):
         for owner in ("seat-level", "correction-measurement"):
             _post(f"{base}/measurement/hold", {"owner": owner})
-            _post(f"{base}/volume/set", {"percent": 91, "source": "usbsink"})
-            _post(f"{base}/volume/set", {"percent": 92, "source": "usbsink"})
+            _post(f"{base}/volume/set", {"percent": 91, "source": "airplay"})
+            _post(f"{base}/volume/set", {"percent": 92, "source": "airplay"})
             _post(f"{base}/measurement/release", {"owner": owner})
 
     records = event_records(caplog, "volume.observation_declined")
@@ -353,9 +353,9 @@ def test_a_renewal_does_not_re_announce(control_server, caplog):
     _post(f"{base}/measurement/hold", {"owner": "seat-level"})
 
     with caplog.at_level(logging.DEBUG, logger="jasper.control"):
-        _post(f"{base}/volume/set", {"percent": 91, "source": "usbsink"})
+        _post(f"{base}/volume/set", {"percent": 91, "source": "airplay"})
         _post(f"{base}/measurement/hold", {"owner": "seat-level"})  # renewal
-        _post(f"{base}/volume/set", {"percent": 92, "source": "usbsink"})
+        _post(f"{base}/volume/set", {"percent": 92, "source": "airplay"})
 
     assert [
         r.levelno for r in event_records(caplog, "volume.observation_declined")
@@ -369,7 +369,7 @@ def test_the_release_line_reports_what_the_demotion_suppressed(control_server, c
     base, _ = control_server
     _post(f"{base}/measurement/hold", {"owner": "seat-level"})
     for _ in range(4):
-        _post(f"{base}/volume/set", {"percent": 91, "source": "usbsink"})
+        _post(f"{base}/volume/set", {"percent": 91, "source": "airplay"})
 
     with caplog.at_level(
         logging.DEBUG, logger="jasper.measurement_window.hold",
@@ -395,7 +395,7 @@ def test_a_declined_state_read_failure_is_a_502(control_server, monkeypatch):
     monkeypatch.setattr(srv_mod, "_read_volume_state", exploding_read)
 
     status, body = _post(
-        f"{base}/volume/set", {"percent": 91, "source": "usbsink"},
+        f"{base}/volume/set", {"percent": 91, "source": "airplay"},
     )
     assert status == 502
     assert "persistence unreadable" in body["error"]
@@ -527,14 +527,14 @@ def test_both_end_of_hold_lines_report_the_refusals(caplog):
 
 
 def test_the_observation_applies_once_the_hold_is_released(control_server):
-    """The USB bridge's own retry re-applies the household slider afterwards."""
+    """A sender's slider moves the speaker again."""
     base, fake = control_server
     _post(f"{base}/measurement/hold", {"owner": "seat-level"})
-    _post(f"{base}/volume/set", {"percent": 91, "source": "usbsink"})
+    _post(f"{base}/volume/set", {"percent": 91, "source": "airplay"})
     _post(f"{base}/measurement/release", {"owner": "seat-level"})
 
     status, body = _post(
-        f"{base}/volume/set", {"percent": 91, "source": "usbsink"},
+        f"{base}/volume/set", {"percent": 91, "source": "airplay"},
     )
     assert status == 200
     assert body["observation_applied"] is True

@@ -68,7 +68,6 @@ class FaninInput(TypedDict):
     frames_read: float
     label: str
     last_xrun_age_ms: float | None
-    muted: bool
     pcm: str
     # Only on a lane whose resampler is armed (state.rs `input.resampler`).
     resampler: NotRequired[FaninResampler]

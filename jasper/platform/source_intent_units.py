@@ -56,7 +56,6 @@ _SOURCE_UNIT_SYSTEMD_TIMEOUT_SEC: dict[str, tuple[float, float]] = {
     "bt-agent.service": (2.0, 10.0),
     USBGADGET_SERVICE: (5.0, 5.0),
     "jasper-usbsink.service": (40.0, 5.0),
-    "jasper-usbsink-volume.service": (2.0, 5.0),
 }
 _CONTROL_UNIT_SYSTEMD_TIMEOUT_SEC: dict[str, tuple[float, float]] = {
     BLUETOOTH_SERVICE: (10.0, 10.0),
@@ -106,9 +105,6 @@ _USB_GADGET_START_DEPENDENCY_SEC: dict[str, float] = {
 # gadget pays the same way for the three units above.
 _SOURCE_UNIT_START_DEPENDENCY_TIMEOUT_SEC: dict[str, float] = {
     SHAIRPORT_SYNC_SERVICE: _SOURCE_UNIT_SYSTEMD_TIMEOUT_SEC["nqptp.service"][0],
-    "jasper-usbsink.service": _SOURCE_UNIT_SYSTEMD_TIMEOUT_SEC[
-        "jasper-usbsink-volume.service"
-    ][0],
     USBGADGET_SERVICE: sum(_USB_GADGET_START_DEPENDENCY_SEC.values()),
 }
 # `reset-failed` is a bookkeeping call against PID 1 with no unit transition to
@@ -129,57 +125,6 @@ def operation_ceiling_sec(timeout: float, *, reset_failed: bool) -> float:
     return preamble + timeout + _CLIENT_SOCKET_MARGIN_SEC
 
 
-# How long a blocking START of jasper-camilla may take.
-#
-# jasper-camilla.service is Type=simple, but it declares Wants= AND After=
-# jasper-audio-hardware-reconcile.service, a Type=oneshot whose RemainAfterExit
-# is unset. Wants= is queued and awaited exactly like Requires= here; only the
-# failure propagation differs (#4416 R8), so the bound below is unchanged. That
-# reconciler is therefore inactive between runs and RE-RUNS IN
-# FULL on every camilla start, with PID 1 holding camilla's start job until the
-# oneshot reports terminal. On a Pi Zero 2 W a camilla restart measures ~30 s,
-# of which the re-queued reconciler is ~26 s; on a Pi 5, ~4 s.
-#
-# ALL THREE PULLED DEPENDENCIES ARE TERMS, not just the oneshot: fan-in and
-# outputd can be inactive-or-activating when this start runs. So the dependency
-# term is the CRITICAL PATH through what camilla pulls, not the largest of the
-# three: jasper-audio-hardware-reconcile declares
-# ``Before=jasper-outputd.service``, so those two run in series while fan-in runs
-# alongside them.
-#
-#     hw-reconcile 50 -> outputd 95   = 145   (serialised by that Before=)
-#     fan-in 95                       =  95   (unordered w.r.t. both)
-#     critical path                   = 145
-#
-# Declared ceilings set the value. Pinned to the shipped units — including that
-# ordering edge — by tests/test_fanin_coupling_reconcile.py, so adding an edge
-# that lengthens the path fails rather than silently under-bounding this call.
-_CAMILLA_REQUEUED_RECONCILE_START_SEC = _USB_GADGET_START_DEPENDENCY_SEC[
-    AUDIO_HARDWARE_RECONCILE_UNIT
-]
-# jasper-fanin and jasper-outputd each declare no TimeoutStartSec= override, so
-# each takes the manager default, plus its RestartSec when in restart backoff.
-_NOTIFY_DEP_RESTART_BACKOFF_SEC = _FANIN_RESTART_BACKOFF_SEC
-_CAMILLA_NOTIFY_DEP_START_SEC = (
-    _SYSTEMD_DEFAULT_TIMEOUT_START_SEC + _NOTIFY_DEP_RESTART_BACKOFF_SEC
-)
-_CAMILLA_DEPENDENCY_CRITICAL_PATH_SEC = max(
-    # hw-reconcile -> outputd, serialised by that Before= edge
-    _CAMILLA_REQUEUED_RECONCILE_START_SEC + _CAMILLA_NOTIFY_DEP_START_SEC,
-    _CAMILLA_NOTIFY_DEP_START_SEC,  # fan-in, in parallel with both
-)
-# The manager's DefaultTimeoutStartSec: jasper-camilla.service declares no
-# TimeoutStartSec= override, so this is the ceiling PID 1 applies to its start.
-# A mirror of a MANAGER default cannot be pinned to a unit file, so it drifts
-# silently if DefaultTimeoutStartSec is ever changed — ledgered, not guarded.
-_CAMILLA_OWN_START_SEC = _SYSTEMD_DEFAULT_TIMEOUT_START_SEC
-_DAEMON_OP_CLIENT_MARGIN_SEC = 1.0
-_CAMILLA_START_TIMEOUT_SEC = (
-    _CAMILLA_DEPENDENCY_CRITICAL_PATH_SEC
-    + _CAMILLA_OWN_START_SEC
-    + _DAEMON_OP_CLIENT_MARGIN_SEC
-)
-
 # How long the ENDPOINT-CONVERGENCE kick (``jasper.control.fanin_converge``) may wait
 # on a blocking start of the audio-hardware reconciler: the same bound the
 # topology save/reset wizard surfaces use
@@ -193,62 +138,24 @@ _HARDWARE_RECONCILE_TIMEOUT_SEC = 15.0
 #
 # ``jasper-fanin-coupling-auto.service`` is the Type=oneshot that runs
 # :func:`~jasper.route.coupling.reconcile_auto`. Its TimeoutStartSec
-# must outlast the pass's blocking work. Two multipliers apply to every daemon op:
-#
-#   * a start-consuming verb on a crash-budget unit is preceded by a blocking
-#     best-effort ``reset-failed`` (see
-#     :func:`~jasper.route.coupling._restart_unit`), and
-#   * ``restart_broker.manage_units`` waits ``timeout + 5 s`` on the socket, then
-#     — as root, which this unit is — retries the SAME call through
-#     ``_direct_systemctl`` when the socket raises ``BrokerUnavailable`` (a
-#     socket timeout is converted to exactly that). So one op can legally cost
-#     twice its timeout plus the socket margin.
-#
-# THE CEILING IS SIZED FOR A LIVE BROKER: the doubling fires only on
-# ``BrokerUnavailable``, an independently loud degraded mode, and stretching the
-# ceiling to cover it would hide every real wedge for that length. With a dead
-# broker AND maximally slow hardware a pass is killed at the ceiling mid-heal and
-# retries on the next trigger.
-
+# must outlast the pass's blocking work. The enumeration is for a live broker.
+# As root, ``restart_broker.manage_units`` repeats a call through
+# ``_direct_systemctl`` when the socket raises ``BrokerUnavailable``; that time
+# comes out of the headroom below.
 
 # Entry-lock wait (10 s), convergence gate/graph/applied-record reads (4 s),
 # the baseline re-emit (25 s, an unmeasured allowance for its imports, compile
 # and proof on a Pi Zero 2 W), and two
 # :data:`~jasper.platform.atomic_io.ENV_FILE_LOCK_TIMEOUT_SECONDS` waits
-# (10 s each: the combo write and the fanin write) — the in-process figures
-# that no broker multiplier touches.
+# (10 s each: the combo write and the fanin write).
 _COUPLING_AUTO_NON_DAEMON_WORK_SEC = 59.0
-
-
-def _coupling_auto_pass_ceiling_sec() -> float:
-    """One ``--auto`` pass, enumerated along its worst reachable path.
-
-    The coupling half and the USB-combo half are ADDITIVE, in that order:
-    :func:`~jasper.route.coupling.reconcile_auto` delegates convergence
-    to ``reconcile_coupling`` and only THEN runs the coordinated restart, so
-    fan-in is restarted TWICE
-    across the worst path — once by the convergence spine, once by the combo
-    coordination.
-    """
-    op = operation_ceiling_sec
-    spine = (
-        op(8.0, reset_failed=True)  # outputd restart
-        + op(8.0, reset_failed=True)  # fan-in restart
-    )
-    combo = (
-        op(8.0, reset_failed=False)  # camilla stop: not a start verb, so no reset preamble
-        + op(8.0, reset_failed=True)  # fan-in restart
-        + op(_CAMILLA_START_TIMEOUT_SEC, reset_failed=True)  # the camilla resume
-    )
-    return (
-        _COUPLING_AUTO_NON_DAEMON_WORK_SEC
-        + op(_HARDWARE_RECONCILE_TIMEOUT_SEC, reset_failed=False)  # endpoint-convergence kick
-        + spine
-        + combo
-    )
-
-
-COUPLING_AUTO_ENUMERATED_WORST_SEC = _coupling_auto_pass_ceiling_sec()
+COUPLING_AUTO_ENUMERATED_WORST_SEC = (
+    _COUPLING_AUTO_NON_DAEMON_WORK_SEC
+    + operation_ceiling_sec(_HARDWARE_RECONCILE_TIMEOUT_SEC, reset_failed=False)
+    # ``reconcile_coupling`` restarts outputd and fan-in; when its fan-in
+    # restart fails, the USB combo asks for one more.
+    + 3 * operation_ceiling_sec(8.0, reset_failed=True)
+)
 # THE UNQUANTIFIED TERM: :func:`~jasper.route.coupling._reconcile_camilla`
 # calls ``asyncio.run(reconcile_current_dsp())`` with NO timeout of its own, so no
 # finite ceiling covers the pass and this headroom is a courtesy.
@@ -320,8 +227,8 @@ _NON_SYSTEMD_RECONCILE_BUDGET_SEC = 15.0
 _MAX_ENABLEMENT_TRANSITIONS = 7
 _MAX_ENSURE_ACTIVE_TRANSITIONS = len(_WORST_CASE_ORDINARY_START_ACTIONS)
 # Ordinary/Bluetooth appliers converge every runtime unit. USB converges only
-# its intent unit through _ensure_active; gadget/volume are ordered
-# dependencies. Equals sum(1 if lifecycle.source == Source.USBSINK else
+# its intent unit through _ensure_active; the gadget is an ordered
+# dependency. Equals sum(1 if lifecycle.source == Source.USBSINK else
 # len(lifecycle.runtime_units) for lifecycle in local_source_lifecycles())
 # over the fixed 4-source registry (airplay 2, spotify 1, bluetooth 3, usbsink
 # 1) — frozen rather than computed so this leaf stays near-stdlib (no

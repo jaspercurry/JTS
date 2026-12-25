@@ -144,7 +144,7 @@ peripheral mode). The USB-A ports do not change.
 | Toggle unavailable because the DAC owns the port | A Pi Zero using its one data port for a USB DAC | Use a supported I²S DAC if you need USB input |
 | Computer does not list the speaker | Data leg not connected, or the gadget did not add its audio function | `journalctl -u jasper-usbgadget` |
 | Mac shows "Playback Inactive" as the name | The name patch did not apply. Audio still plays | `sudo systemctl restart jasper-usbgadget`; check the doctor's `usbsink name` row |
-| Mac volume slider does nothing | The gadget has no `PCM Capture Volume` control | `journalctl -u jasper-usbsink-volume` |
+| Mac volume slider does nothing | The gadget has no `PCM Capture Volume` control | `journalctl -u jasper-mux -g volume_bridge` |
 
 ### Turn it off
 

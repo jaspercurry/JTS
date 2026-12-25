@@ -83,10 +83,6 @@ MANAGED_UNITS = frozenset({
     "nqptp.service",
     LIBRESPOT_SERVICE,
     "jasper-usbsink.service",
-    # The UAC2 host-volume observer. jasper.local_sources.registry declares it a
-    # USB-sink runtime/park/audio-refresh unit, so every restart path the
-    # registry drives (dashboard audio refresh, follower parking) targets it.
-    "jasper-usbsink-volume.service",
     # Durable, naturally-debounced USB microphone descriptor/producer apply.
     # jasper-control restarts it after persisting intent; the root oneshot owns
     # the delayed recompose so an in-process timer cannot be lost on exit.
@@ -193,13 +189,11 @@ _DEFAULT_EXEC_TIMEOUT_SEC = 30.0
 # server; a client-supplied number alone never grants a longer broker thread.
 _EXEC_TIMEOUT_CEILING_SEC = 120.0
 _SOURCE_INTENT_RECONCILE_UNIT = SOURCE_INTENT_RECONCILE_UNIT
-_CAMILLA_UNIT = CAMILLA_SERVICE
 # Blocking single-unit requests whose target can legally outrun the ordinary
 # ceiling, keyed per (unit, verb) so the 120 s backstop still governs every other
 # request — including every other verb against these same units.
 _EXTENDED_EXEC_TIMEOUT_CEILING_SEC: dict[tuple[str, str], float] = {
     (_SOURCE_INTENT_RECONCILE_UNIT, "start"): _SOURCE_INTENT_EXEC_TIMEOUT_CEILING_SEC,
-    (_CAMILLA_UNIT, "start"): source_intent_units._CAMILLA_START_TIMEOUT_SEC,
     (USB_COUPLING_UNIT, "start"): unit_action_timeout_sec(USB_COUPLING_UNIT, "start"),
 }
 _MAX_REQUEST_BYTES = 4096
@@ -667,9 +661,8 @@ def request_restart(
             # OSError. A peer that has fully closed makes the read below
             # return at once, whereas a send that TIMED OUT would buy a
             # second full socket deadline on top of the first — settimeout is
-            # per-operation — and the source-intent budget has no room for
-            # it: 2567 s + a 5 s margin, doubled, is 5144 s against nginx's
-            # derived proxy_read_timeout of 5700s.
+            # per-operation — and nginx's proxy_read_timeout has no room for
+            # it beside two source-intent passes.
             #
             # The honest cost of narrowing: a send failing ENOBUFS under
             # memory pressure could in principle have an answer waiting and

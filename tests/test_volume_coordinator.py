@@ -1062,29 +1062,6 @@ async def test_observe_usbsink_updates_listening_level_when_active(tmp_path):
     assert cam.mute_calls[-1] is False
 
 
-async def test_observe_usbsink_initial_snapshot_cannot_clear_remote_mute(tmp_path):
-    """Bridge activation/restart state yields to an already-latched mute."""
-    coord, cam, persistence = _real_coord(
-        tmp_path,
-        active={"usbsinkactive": True},
-        db=percent_to_db(60),
-        level=60,
-    )
-    persistence.save_mute_state(60, "remote-mute")
-    cam.muted = True
-
-    accepted = await coord.observe_source_volume(Source.USBSINK, 60, initial=True)
-
-    assert accepted is False
-    state = coord.get_volume_state()
-    assert state.effective_percent == 0
-    assert state.restore_percent == 60
-
-    # A later changed host value is explicit intent and may end the mute.
-    assert await coord.observe_source_volume(Source.USBSINK, 65) is True
-    assert coord.get_volume_state().effective_percent == 65
-
-
 @pytest.mark.parametrize(
     ("active", "selected", "expected"),
     [

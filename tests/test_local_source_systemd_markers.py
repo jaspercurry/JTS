@@ -29,9 +29,6 @@ PARKED_UNIT_DEPLOY_FILES = {
     ),
     "bt-agent.service": REPO / "deploy/systemd/bt-agent.service",
     "jasper-usbsink.service": REPO / "deploy/systemd/jasper-usbsink.service",
-    "jasper-usbsink-volume.service": (
-        REPO / "deploy/systemd/jasper-usbsink-volume.service"
-    ),
     "jasper-mux.service": REPO / "deploy/systemd/jasper-mux.service",
 }
 

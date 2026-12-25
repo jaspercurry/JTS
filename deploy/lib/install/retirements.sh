@@ -87,6 +87,8 @@ JASPER_RETIRED_FILES=(
     "/etc/systemd/system/jasper-grouping-reconcile-trailing.service"
     "/usr/local/sbin/jasper-grouping-reconcile-trailing"
     "/usr/local/sbin/jasper-camilla-crossover-guard"
+    "/etc/systemd/system/jasper-usbsink-volume.service"
+    "/etc/systemd/system/multi-user.target.wants/jasper-usbsink-volume.service"
     /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3
     /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3-*.dist-info
     /opt/jasper/.venv/lib/python3*/site-packages/apiclient
@@ -119,6 +121,7 @@ JASPER_RETIRED_UNITS=(
     "jasper-chat-web.service"
     "jasper-bluetooth-web.socket"
     "jasper-bluetooth-web.service"
+    "jasper-usbsink-volume.service"
 )
 
 retire_leftovers() {

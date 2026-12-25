@@ -226,9 +226,10 @@ async def _measurement_hold_command(path: str, body: dict) -> tuple[int, dict]:
 async def _acquire_measurement_hold(owner: str) -> bool:
     """Take (or renew) jasper-control's volume hold; True when it is ours.
 
-    Fail-soft on unreachable: the writes this lease holds back are served BY
-    jasper-control, so a down daemon cannot cause the hazard. Fail-CLOSED on 409:
-    a different measurement holds the speaker, the cross-process mutex
+    Fail-soft on unreachable: the writes that only this lease holds back are served
+    BY jasper-control, so a down daemon cannot cause the hazard, and jasper-mux's
+    own writes also stand down for the mux gate (ADR-0455). Fail-CLOSED on 409: a
+    different measurement holds the speaker, the cross-process mutex
     ``_window_active`` cannot be. False means "not yet": the refresh task retries.
     """
     try:
@@ -247,7 +248,7 @@ async def _acquire_measurement_hold(owner: str) -> bool:
         # RuntimeError covers platform.control_client's ControlError.
         logger.warning(
             "jasper-control measurement hold unavailable (%s) — proceeding "
-            "without it; host-slider volume observations are not held off",
+            "without it",
             exc,
         )
         return False
@@ -260,8 +261,7 @@ async def _acquire_measurement_hold(owner: str) -> bool:
     if status < 200 or status >= 300:
         logger.warning(
             "jasper-control refused the measurement hold (HTTP %s: %s) — "
-            "proceeding without it; host-slider volume observations are not "
-            "held off",
+            "proceeding without it",
             status,
             payload.get("error", ""),
         )

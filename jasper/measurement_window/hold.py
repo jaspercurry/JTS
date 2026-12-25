@@ -233,12 +233,10 @@ class MeasurementHold:
         locked read: a hold that lapsed between two reads would name a stale owner
         or mis-rank the line.
 
-        ``is_first`` sets the log level. The declined caller is the USB volume
-        bridge, which re-presents the host's slider for as long as the decline
-        lasts, up to ~720 posts/hour at its 5 s ceiling
-        (``volume.volume_bridge.POST_RETRY_CEILING_SEC``), so only the first is
-        INFO. The release/expiry lines report the count as
-        ``declined_observations``.
+        ``is_first`` sets the log level. The declined caller is AirPlay's volume
+        hook, which posts up to 5 times a second while a sender's slider moves
+        (ADR-0206), so only the first is INFO. The release/expiry lines report the
+        count as ``declined_observations``.
         """
         with self._lock:
             owner = self._live_owner_locked()

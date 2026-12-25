@@ -67,7 +67,6 @@
       "frames_read": "number",
       "label": "string",
       "last_xrun_age_ms": "null|number",
-      "muted": "bool",
       "pcm": "string",
       "resampler": {
         "anti_windup_count": "number",

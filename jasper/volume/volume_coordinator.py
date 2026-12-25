@@ -18,7 +18,7 @@ is a final-output mute rather than source-side attenuation. Idle, AirPlay,
 Bluetooth, and USB sink are camilla-as-master: CamillaDSP `main_volume`
 carries `listening_level`. AirPlay's inbound observation arrives from
 shairport's volume hook (ADR-0206), Bluetooth's from bluealsa's volume signal
-(ADR-0503).
+(ADR-0503), and a USB host's from the gadget's mixer (ADR-0513).
 
 Every outbound write timestamps itself per source; an inbound observation of
 the same source within `ECHO_WINDOW_SEC` (500 ms) is treated as our own echo
@@ -355,7 +355,6 @@ class VolumeCoordinator:
         Persists. Returns the level that was actually applied."""
         target = max(0, min(100, int(percent)))
         async with self._mutation():
-            self._refresh_from_disk()
             self._measurement.refuse_level_write()
             self._level = target
             self._pre_mute_level = None  # any explicit set clears mute state
@@ -374,7 +373,6 @@ class VolumeCoordinator:
         visible — without this, voice "louder" right after a remote
         click would compute from a stale baseline."""
         async with self._mutation():
-            self._refresh_from_disk()
             target = max(0, min(100, self._level + int(delta)))
             self._measurement.refuse_level_write()
             self._level = target
@@ -625,7 +623,7 @@ class VolumeCoordinator:
         """The persisted ``pre_mute_level`` and ``mute_token``, read without
         refreshing the cache.
 
-        Source observers live in jasper-voice while HTTP/accessory mute may
+        Source observers live in jasper-mux while HTTP/accessory mute may
         have landed through jasper-control. Inspect the persisted mute latch
         before interpreting an observation, but preserve the prior cached
         level until `is_recent_cross_process_write` has compared it with
@@ -641,10 +639,9 @@ class VolumeCoordinator:
         self, source: Source, level: int, persisted_pre_mute: int | None,
         *, push_mode: bool, initial: bool,
     ) -> bool:
-        """USB's bridge publishes the mixer's current value when it starts or
-        becomes active. That snapshot predates any proof of user intent and
-        must not erase a mute asserted elsewhere. A phone's first reading
-        keeps the mute by itself (ADR-0503)."""
+        """An AirPlay session's first observation is the sender's state, not a
+        move (ADR-0206), and must not erase a mute asserted elsewhere. A
+        phone's first reading keeps the mute by itself (ADR-0503)."""
         if (
             initial and persisted_pre_mute is not None
             and not push_mode and source != Source.BLUETOOTH

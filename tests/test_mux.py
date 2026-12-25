@@ -21,6 +21,7 @@ import pytest
 
 import jasper.local_sources.airplay_session as airplay_session
 import jasper.mux as mux_module
+from jasper.local_sources.markers import marker_path
 from jasper.local_sources.spotify_accounts import Account
 from jasper.platform.busctl import BusctlResult
 from jasper.local_sources.music_sources import MUSIC_SOURCES, VolumeMode
@@ -188,7 +189,7 @@ def _record_order(mux: Mux) -> list[str]:
     return events
 
 
-def _usb_direct_lane(mux: Mux, monkeypatch, streaming, *, fanin=None):
+def _usb_direct_lane(mux: Mux, monkeypatch, streaming):
     """Drive the real USB liveness probe from fan-in's per-tick STATUS: each
     element is the direct lane's ``streaming`` edge, ``None`` a STATUS miss;
     the last element repeats."""
@@ -196,12 +197,6 @@ def _usb_direct_lane(mux: Mux, monkeypatch, streaming, *, fanin=None):
         mux, "_usbsink_streaming", Mux._usbsink_streaming.__get__(mux, Mux),
     )
     ticks = list(streaming)
-    if fanin is not None:
-        async def lane_mute(_label, muted):
-            fanin["muted"] = muted
-            return {}
-
-        mux._fanin_lane_mute = AsyncMock(side_effect=lane_mute)
 
     async def status(_socket_path, **_):
         value = ticks.pop(0) if len(ticks) > 1 else ticks[0]
@@ -214,7 +209,6 @@ def _usb_direct_lane(mux: Mux, monkeypatch, streaming, *, fanin=None):
                     "label": "usbsink",
                     "source": "direct",
                     "direct": {"streaming": value},
-                    **(fanin or {}),
                 },
             ],
         }
@@ -561,15 +555,12 @@ async def test_the_latest_start_wins(mux, probes, steps):
     """Each step is one snapshot: who plays, who wins, whom that tick paused.
     AirPlay is dropped rather than paused (see the AirPlay cleanup pins)."""
     _stub_pauses(mux)
-    preempt = mux._usbsink_set_preempt = AsyncMock()
     for playing, winner, paused in steps:
         mux._pause.reset_mock()
         probes.play(*playing)
         await mux._tick()
         assert mux._winner is winner
         assert sorted(c.args[0] for c in mux._pause.await_args_list) == sorted(paused)
-    # USB was never muted, so there is no unmute to send.
-    preempt.assert_not_awaited()
 
 
 async def test_one_pause_failure_does_not_abort_pausing_the_rest(mux, probes):
@@ -623,7 +614,7 @@ async def test_without_a_client_id_there_is_no_web_api_pause(mux, monkeypatch):
     assert await mux._spotify_pause_via_web_api() is False
 
 
-# --- USB: liveness off fan-in's direct lane, preemption as a lane mute ------
+# --- USB: liveness off fan-in's direct lane ---------------------------------
 
 
 @pytest.mark.parametrize(
@@ -650,93 +641,19 @@ async def test_usb_liveness_is_fanins_direct_streaming_edge(
     assert status["sources"]["usbsink"]["playing"] is (winners[-1] is not None)
 
 
-async def test_usb_lane_is_muted_while_preempted_and_unmuted_once_others_idle(
+async def test_a_silenced_usb_host_gets_the_gate_back_when_airplay_stops(
     mux, probes, monkeypatch,
 ):
-    """The mute sits downstream of the lane's telemetry, so a muted host still
-    reads as playing (no release/re-mute flap). A fan-in restart drops the
-    mute, and the next tick's STATUS makes mux mute the lane again."""
-    fanin = {"muted": False}
-    _usb_direct_lane(
-        mux, monkeypatch, [False, True, True, True, False], fanin=fanin,
-    )
-    mute = mux._fanin_lane_mute
+    """The gate is all that silences a USB host, which plays on (ADR-0514)."""
+    _usb_direct_lane(mux, monkeypatch, [False, True])
     await mux._tick()
-    await mux._tick()
-    assert mux._winner is U
+    for playing, winner in (((), U), ((A,), A), ((), U)):
+        probes.play(*playing)
+        await mux._tick()
+        assert mux._winner is winner
+        assert mux._status_payload()["sources"]["usbsink"]["playing"] is True
 
-    probes.play(A)
-    await mux._tick()
-    assert mux._winner is A
-    assert mux._status_payload()["sources"]["usbsink"]["playing"] is True
-
-    fanin["muted"] = False
-    await mux._tick()
-    assert fanin["muted"] is True
-
-    probes.play()
-    await mux._tick()
-    assert mute.await_args_list == [
-        call("usbsink", True), call("usbsink", True), call("usbsink", False),
-    ]
-    assert fanin["muted"] is False
-
-
-async def test_mux_restart_unmutes_a_lane_fanin_still_holds_muted(
-    mux, probes, monkeypatch,
-):
-    """Fan-in keeps a lane mute across a mux-only restart. A fresh mux must
-    read it from STATUS and unmute the lane when USB should be audible."""
-    _stub_pauses(mux)
-    fanin = {"muted": True}
-    _usb_direct_lane(mux, monkeypatch, [True], fanin=fanin)
-
-    await mux._tick()
-    await mux._tick()
-    assert mux._winner is U
-    assert mux._fanin_lane_mute.await_args_list == [call("usbsink", False)]
-
-
-async def test_a_new_usb_start_clears_its_old_mute_inside_the_handoff(
-    mux, probes,
-):
-    """Latest-start-wins holds for USB too: a restart while AirPlay owns the
-    gate unmutes the lane under the transition lock, so a concurrent manual
-    selection cannot land between the unmute and the handoff."""
-    _stub_pauses(mux)
-    unmutes = []
-
-    async def set_preempt(silenced, *, reason):
-        unmutes.append((silenced, reason, mux._transition_lock.locked()))
-        mux._usbsink_preempted = silenced
-
-    mux._usbsink_set_preempt = set_preempt
-    mux._usbsink_preempted = True
-    probes.play(A)
-    await mux._tick()
-
-    probes.play(A, U)
-    await mux._tick()
-
-    assert mux._winner is U
-    assert unmutes == [(False, "new_transition", True)]
-    mux._airplay_session.release.assert_awaited()
-
-
-async def test_a_failed_usb_mute_is_retried_not_latched(mux, caplog):
-    """A failed mute is one WARN; the tracked flag stays put so the next tick
-    re-attempts it."""
-    mute = mux._fanin_lane_mute = AsyncMock(side_effect=RuntimeError("gone"))
-    with caplog.at_level(logging.WARNING, logger="jasper.mux"):
-        await mux._usbsink_set_preempt(True, reason="preempted_by_winner")
-    assert mux._usbsink_preempted is False
-    assert event_fields(caplog, "usbsink.preempt_failed")["reason"] == (
-        "preempted_by_winner"
-    )
-
-    mute.side_effect = None
-    await mux._usbsink_set_preempt(True, reason="preempted_by_winner")
-    assert mux._usbsink_preempted is True
+    assert [c.args[0] for c in mux._fanin_select.await_args_list] == [U, A, U]
 
 
 async def test_status_holds_the_last_committed_source_mid_handoff(mux, probes):
@@ -1283,7 +1200,8 @@ async def test_run_restores_the_level_once_then_starts_the_one_observer(
 ):
     """jasper-mux owns the boot restore and the slider observer (ADR-0455):
     the restore lands before the first reconcile, a phone's signalled volume
-    reaches the observer (ADR-0503), and the observer stops with `run()`."""
+    and a USB host's move reach the observer (ADR-0503, ADR-0513), and the
+    observer stops with `run()`."""
     lifecycle: list[str] = []
     reconciled = asyncio.Event()
     coord = mux._volume_coordinator
@@ -1300,6 +1218,9 @@ async def test_run_restores_the_level_once_then_starts_the_one_observer(
         def note_bluetooth_volume(self, pcm, volume):
             lifecycle.append(f"{pcm}={volume}")
 
+        def note_host_volume(self, percent):
+            lifecycle.append(f"host={percent}")
+
         async def start(self):
             lifecycle.append("observer_start")
 
@@ -1314,8 +1235,20 @@ async def test_run_restores_the_level_once_then_starts_the_one_observer(
         notify_bluetooth_volume("phone", 64)
         return []
 
+    class _Bridge:
+        def __init__(self, on_move, *, enabled_marker, card_name):
+            assert enabled_marker == marker_path("usbsink")
+            assert card_name == "TestCard"
+            self._on_move = on_move
+
+        async def run(self):
+            self._on_move(30)
+            await asyncio.Future()
+
     coord.initialize = initialize
     monkeypatch.setattr(mux_module, "VolumeObserver", _Observer)
+    monkeypatch.setattr(mux_module, "VolumeBridge", _Bridge)
+    monkeypatch.setenv("JASPER_USBSINK_MIXER_CARD", "TestCard")
     task = _run(mux, monkeypatch, reconcile, patrol_sec=30.0)
     monkeypatch.setattr(mux_module, "start_source_event_tasks", start_event_tasks)
     try:
@@ -1324,8 +1257,8 @@ async def test_run_restores_the_level_once_then_starts_the_one_observer(
         await _stop(task)
 
     assert lifecycle == [
-        "observer", "phone=64", "initialize", "observer_start", "startup",
-        "observer_stop",
+        "observer", "phone=64", "initialize", "observer_start",
+        "startup", "host=30", "observer_stop",
     ]
 
 

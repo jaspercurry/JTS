@@ -143,9 +143,9 @@ while [ "$attempt" -lt 3 ]; do
         # `rm` succeeds only for the process that actually removes the marker,
         # so consuming it IS the claim on this session start. Both of a
         # session's posts carry `observation_initial`, which makes the
-        # coordinator defer them while a mute is latched at the speaker — the
-        # same flag USBSINK's bridge uses. A user's nudge carries no marker
-        # and still tracks the slider step by step.
+        # coordinator defer them while a mute is latched at the speaker. A
+        # user's nudge carries no marker and still tracks the slider step by
+        # step.
         if rm "$session_start" 2>/dev/null; then
             initial=", \"observation_initial\": true"
             restore="$(cat "$restore_state" 2>/dev/null)" || restore=""

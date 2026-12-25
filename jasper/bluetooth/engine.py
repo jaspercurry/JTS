@@ -610,7 +610,12 @@ class BluetoothEngine:
         # Connect for device classes that support it.
         yield {"stage": "connecting"}
         try:
-            await dev_iface.call_connect()
+            await _await_with_timeout(
+                dev_iface.call_connect(),
+                CONNECT_TIMEOUT_S,
+                "org.bluez.Error.Failed",
+                "connect-timeout",
+            )
         except DBusError as e:
             # Some devices (BLE-only sensors, GATT peripherals)
             # may not support a generic Connect — record the

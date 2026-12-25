@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import tomllib
 from pathlib import Path
 
 from tests.test_install_core_audio_graph_loop import staged_file_copies
@@ -23,7 +22,6 @@ NAME_INDEX_UNIT_PATH = REPO / "deploy" / "systemd" / "jasper-usbsink-name-index.
 HARDWARE_RECONCILE_UNIT_PATH = (
     REPO / "deploy" / "systemd" / "jasper-audio-hardware-reconcile.service"
 )
-PYPROJECT_PATH = REPO / "pyproject.toml"
 
 USB_ROLE_TEST_SEAMS = {
     "JASPER_PI_MODEL_FILE",
@@ -68,7 +66,6 @@ def test_readiness_marker_is_process_free_and_reproved_with_gadget_lifecycle():
     # pull a gadget recompose into this marker's start transaction, which the
     # coordinator's start budget for this unit does not carry (#4416 R8).
     assert "jasper-usbgadget.service" not in _values_for(body, "Requires")
-    assert "jasper-usbsink-volume.service" in _values_for(body, "Wants")
 
     for retired in (
         "jasper-usbsink-audio",
@@ -138,15 +135,6 @@ def test_readiness_marker_remains_unprivileged_and_read_only():
     assert _value_for(body, "ProtectSystem") == "strict"
     assert _value_for(body, "ProtectHome") == "true"
     assert _value_for(body, "PrivateDevices") == "true"
-
-
-def test_only_volume_observer_keeps_a_usb_console_script():
-    scripts = tomllib.loads(PYPROJECT_PATH.read_text())["project"]["scripts"]
-    assert "jasper-usbsink-python-lab" not in scripts
-    assert "jasper-usbsink" not in scripts
-    assert scripts.get("jasper-usbsink-volume") == (
-        "jasper.cli.usbsink_volume_main:main"
-    )
 
 
 def test_name_index_unit_keeps_depmod_off_the_gadget_start_budget(tmp_path) -> None:

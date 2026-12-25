@@ -287,7 +287,7 @@ pub enum LaneSource {
     Direct,
     /// The USB lane with `JASPER_FANIN_USB_DIRECT` off: it opens nothing and renders
     /// silence, and keeps its roster label because mux still addresses it by
-    /// SELECT/MUTE. Distinct from an armed direct lane whose gadget is unplugged
+    /// SELECT. Distinct from an armed direct lane whose gadget is unplugged
     /// (`direct.present=false`).
     Disabled,
 }
@@ -313,8 +313,8 @@ pub(crate) fn planned_lane_source(config: &Config, pcm_name: &str) -> LaneSource
     }
 }
 
-/// A lane's gauges and mute flag. The mixer thread writes the gauges and STATUS
-/// reads the same atomics; the control socket writes `muted`.
+/// A lane's gauges. The mixer thread writes them and STATUS reads the same
+/// atomics.
 pub struct LaneObservability {
     pub xrun_count: AtomicU64,
     /// `CLOCK_MONOTONIC` milliseconds of this lane's last xrun, or
@@ -330,12 +330,6 @@ pub struct LaneObservability {
     pub catchup_resync_frames: AtomicU64,
     /// Cumulative catch-up resync EVENTS, one per high-water crossing.
     pub catchup_events: AtomicU64,
-    /// Per-lane MIX MUTE, set over the control socket (`MUTE`/`UNMUTE <label>`): mux's
-    /// arbitration primitive for the USB lane, and its only silencing mechanism. The
-    /// SUM stage reads it, and `lane_fade` then takes the lane to zero over 10 ms.
-    /// Capture, `frames_read` and `rms_dbfs_x100` are accounted BEFORE the gate. NOT
-    /// persisted: a fan-in restart comes up unmuted and mux reasserts.
-    pub muted: AtomicBool,
 }
 
 impl Default for LaneObservability {
@@ -347,7 +341,6 @@ impl Default for LaneObservability {
             rms_dbfs_x100: AtomicI32::new((RMS_DBFS_FLOOR * 100.0) as i32),
             catchup_resync_frames: AtomicU64::new(0),
             catchup_events: AtomicU64::new(0),
-            muted: AtomicBool::new(false),
         }
     }
 }
@@ -599,15 +592,9 @@ impl Mixer {
             if let Some(r) = input.resampler.as_mut() {
                 r.tick_decay(decay_l0);
             }
-            // Selection AND mute apply at the SUM only. The counters above are already
-            // accounted, so mux still sees a muted host's frame flow (no
-            // mute→release→mute flap).
-            let contributes = lane_mix_contributes(
-                selected_input,
-                idx,
-                &input.label,
-                input.obs.muted.load(Ordering::Relaxed),
-            );
+            // Selection applies at the SUM only. The counters above are already
+            // accounted, so mux still sees the frame flow of a host it silenced.
+            let contributes = input_selected(selected_input, idx, &input.label);
             // Application half (#3443). The gate's verdict is an INPUT rather than a
             // `continue`: a lane mux has just dropped keeps reaching the sum until its
             // window closes, so a switch never cuts a full-amplitude waveform between
@@ -708,14 +695,10 @@ impl Input {
     }
 }
 
-fn input_selected(selected_input: i32, input_index: usize, label: &str) -> bool {
-    selected_input == input_index as i32 || label == MEASUREMENT_LANE
-}
-
 /// Whether a lane is WANTED in the sum this period. Not the gate: `mixer::lane_fade`
 /// carries the lane to or from that state across a 10 ms window.
-fn lane_mix_contributes(selected_input: i32, input_index: usize, label: &str, muted: bool) -> bool {
-    input_selected(selected_input, input_index, label) && !muted
+fn input_selected(selected_input: i32, input_index: usize, label: &str) -> bool {
+    selected_input == input_index as i32 || label == MEASUREMENT_LANE
 }
 
 /// How many WHOLE periods a lane with `avail` readable frames must discard to come back
@@ -988,34 +971,6 @@ mod tests {
         assert_eq!(LaneSource::Lane.as_str(), "lane");
         assert_eq!(LaneSource::Direct.as_str(), "direct");
         assert_eq!(LaneSource::Disabled.as_str(), "disabled");
-    }
-
-    #[test]
-    fn lane_mix_contributes_selection_only_when_unmuted() {
-        assert!(lane_mix_contributes(2, 2, "usbsink", false));
-        assert!(!lane_mix_contributes(2, 0, "spotify", false));
-        // NONE (-2): no lane contributes (except correction, below).
-        assert!(!lane_mix_contributes(-2, 2, "usbsink", false));
-        // The correction/test lane always passes selection.
-        assert!(lane_mix_contributes(-2, 3, "correction", false));
-    }
-
-    #[test]
-    fn lane_mix_contributes_mute_overrides_selection() {
-        assert!(!lane_mix_contributes(2, 2, "usbsink", true));
-        assert!(!lane_mix_contributes(-2, 2, "usbsink", true));
-        // Mute wins even over the always-pass correction lane.
-        assert!(!lane_mix_contributes(-2, 3, "correction", true));
-    }
-
-    #[test]
-    fn lane_mix_contributes_is_side_effect_free() {
-        // Muting a lane must not perturb the frame flow mux reads.
-        assert_eq!(
-            lane_mix_contributes(2, 2, "usbsink", true),
-            lane_mix_contributes(2, 2, "usbsink", true),
-        );
-        assert!(lane_mix_contributes(2, 2, "usbsink", false));
     }
 
     #[test]

@@ -113,12 +113,13 @@ later records' Status lines too.
 | [0452](0452-the-path-door-refuses-a-graph-file-it-cannot-read.md) | The path door refuses a graph file it cannot read: `set_config_file_path` and `dsp_apply`'s apply gate refuse a graph file they cannot read or decode with `VolumeLimitViolation` code `volume_limit_missing`, because CamillaDSP runs as root and could load a file the door never checked | accepted |
 | [0455](0455-jasper-mux-owns-music-volume-convergence.md) | jasper-mux owns music-volume convergence: mux runs the one volume observer and the boot restore, and hands Camilla the idle level when a push-mode winner stops; the voice-side observer, its transition path and the voice-session gate go; a `held` measurement hold stops the reconciler in both directions, an `unreadable` one stops only a raise | accepted |
 | [0503](0503-bluetooth-volume-is-applied-by-the-one-master-fader.md) | Bluetooth volume is applied by the one master fader: `bluealsa-aplay --volume=none`, the phone's volume comes from bluealsa's `PCM1` signal, with one read of BlueZ before the first signal, and that volume scales the level that a person set on the speaker: `level = round(base * phone / 100)`; a connection's first reading never raises the level | accepted |
+| [0513](0513-jasper-mux-owns-the-usb-volume-slider.md) | jasper-mux owns the USB volume slider: it reads the gadget's mixer itself, only while USB input is on, and gives each host move to the one volume observer, which honors the measurement hold; the `jasper-usbsink-volume` daemon goes | accepted |
 
 ### Local sources & renderers
 
 | ADR | Decision | Status |
 |---|---|---|
-| [0107](0107-usb-gadget-audio-has-one-capture-pipeline.md) | USB gadget audio has one capture pipeline, and no hidden fallback | amended by 0281 |
+| [0107](0107-usb-gadget-audio-has-one-capture-pipeline.md) | USB gadget audio has one capture pipeline, and no hidden fallback | amended by 0281; its lane mute superseded by 0514 |
 | [0108](0108-a-latency-claim-is-earned-by-a-measured-artifact.md) | A low-latency route claim is earned by a measured artifact, never by configuration | amended by 0185 |
 | [0109](0109-the-combo-host-clock-servo-observes-resampler-correction.md) | The combo host-clock servo observes resampler correction, not gadget fill | amended by 0250, 0314, 0516 |
 | [0118](0118-the-airplay-latency-offset-is-derived-never-hand-set.md) | The AirPlay backend latency offset is derived from the live chain, never hand-set | accepted |
@@ -140,6 +141,7 @@ later records' Status lines too.
 | [0275](0275-usb-buffer-motion-is-separate-from-clock-correction.md) | USB buffer motion is separate from clock correction | amended by 0276 |
 | [0276](0276-usb-buffer-acquisition-overlaps-the-timing-check.md) | USB buffer acquisition overlaps the timing check | accepted |
 | [0279](0279-airplay-session-release-belongs-to-source-takeover.md) | AirPlay session release belongs to source takeover | accepted |
+| [0514](0514-the-usb-lane-has-no-mute.md) | The USB lane has no mute; `SELECT` silences it: fan-in's `MUTE`/`UNMUTE` and `muted` go, because the gate already sums only the selected lane | accepted |
 
 ### Multiroom & grouping
 

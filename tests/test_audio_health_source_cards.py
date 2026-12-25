@@ -165,11 +165,6 @@ def test_optional_usb_volume_observer_failure_does_not_disable_audio() -> None:
             "load_state": "loaded",
             "result": "success",
         },
-        "jasper-usbsink-volume.service": {
-            "active_state": "failed",
-            "load_state": "loaded",
-            "result": "exit-code",
-        },
     })
 
     usb = next(

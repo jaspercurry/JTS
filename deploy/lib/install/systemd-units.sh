@@ -152,7 +152,6 @@ JASPER_UNIT_FILE_ROWS=(
     "both 0644 deploy/systemd/jasper-usbgadget.service ${SYSTEMD_DIR}/jasper-usbgadget.service"
     "both 0644 deploy/systemd/jasper-usbsink-name-index.service ${SYSTEMD_DIR}/jasper-usbsink-name-index.service"
     "both 0644 deploy/systemd/jasper-usbsink.service ${SYSTEMD_DIR}/jasper-usbsink.service"
-    "both 0644 deploy/systemd/jasper-usbsink-volume.service ${SYSTEMD_DIR}/jasper-usbsink-volume.service"
     "both 0644 deploy/systemd/jasper-usbmic.service ${SYSTEMD_DIR}/jasper-usbmic.service"
     "both 0644 deploy/systemd/jasper-usbmic-apply.service ${SYSTEMD_DIR}/jasper-usbmic-apply.service"
     "both 0644 deploy/systemd/jasper-usbnet-dhcp.service ${SYSTEMD_DIR}/jasper-usbnet-dhcp.service"
@@ -496,14 +495,11 @@ fence_fanin_coupling() {
         }
     fi
     _FANIN_COUPLING_LOCKED=1
-    # The pass's own contention report names the holder from this stamp.
-    printf '%s\n' "$$" >"${FANIN_COUPLING_ENTRY_LOCK}"
 }
 
 # The explicit unlock matters: install children inherit descriptor 8.
 release_fanin_coupling_fence() {
     if [[ "${_FANIN_COUPLING_LOCKED}" == 1 ]]; then
-        : >"${FANIN_COUPLING_ENTRY_LOCK}"
         flock -u 8
         exec 8>&-
         _FANIN_COUPLING_LOCKED=0
@@ -570,7 +566,6 @@ JASPER_LOCAL_SOURCE_REFRESH_UNITS=(
     librespot.service
     bt-agent.service
     jasper-usbsink.service
-    jasper-usbsink-volume.service
 )
 
 # What the build park stops together with JASPER_CORE_GRAPH_PARK_UNITS.
