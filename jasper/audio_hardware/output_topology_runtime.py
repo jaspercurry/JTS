@@ -112,12 +112,15 @@ def trigger_reconcile(*, reason: str = "output_topology_reset") -> dict[str, Any
 def unconfigured_draft(last: OutputTopology) -> OutputTopology:
     """The layout a reset saves: no speaker groups, on the attached DAC when it is usable.
 
-    With none attached, ``last``'s DAC stays as a description: zero groups means unconfigured, and
-    audio stays parked.
+    With none attached, or one whose record is not valid, ``last``'s DAC stays as a description: zero
+    groups means unconfigured, and audio stays parked.
     """
     observed = load_output_hardware_state()
     if observed is not None and detected_hardware_adoption_precondition(observed)["allowed"]:
-        return new_topology_draft(hardware=OutputHardware.from_mapping(topology_hardware_from_state(observed)))
+        try:
+            return new_topology_draft(hardware=OutputHardware.from_mapping(topology_hardware_from_state(observed)))
+        except OutputTopologyError:
+            pass
     return new_topology_draft(hardware=last.hardware)
 
 

@@ -104,9 +104,11 @@ def test_reset_parks_before_saving_empty_topology(
     assert load_output_topology_strict().speaker_groups == ()
 
 
-@pytest.mark.parametrize("attached, kept", [("ready", "hifiberry_dac8x"), ("missing", "apple_usb_c_dongle")])
+@pytest.mark.parametrize("attached, outputs, kept", [
+    ("ready", 8, "hifiberry_dac8x"), ("missing", 8, "apple_usb_c_dongle"), ("ready", 2, "apple_usb_c_dongle"),
+], ids=["usable", "absent", "invalid_record"])
 def test_reset_adopts_the_hardware_it_reads_after_parking(
-    topo_path: Path, monkeypatch: pytest.MonkeyPatch, attached: str, kept: str,
+    topo_path: Path, monkeypatch: pytest.MonkeyPatch, attached: str, outputs: int, kept: str,
 ) -> None:
     """A DAC that cannot be used leaves the last layout's DAC as the description."""
     save_output_topology(_active_topology())
@@ -123,7 +125,7 @@ def test_reset_adopts_the_hardware_it_reads_after_parking(
     def park_and_commit(_topology, commit, **_kwargs):
         write_state(OutputHardwareState(
             profile_id="hifiberry_dac8x", profile_label="HiFiBerry DAC8x",
-            status=attached, physical_output_count=8,
+            status=attached, physical_output_count=outputs,
         ))
         monkeypatch.setattr(topology_runtime, "load_output_hardware_state",
                             record("read", topology_runtime.load_output_hardware_state))
