@@ -4,12 +4,8 @@
 
 """Per-process registration of the canonical main_volume target and fader owner.
 
-Every process that performs a CamillaDSP graph swap needs both;
-`install_env_canonical_target_provider` is the one call that gives a process
-both, and its docstring names the callers' pin. `jasper-voice` is the
-exception: it already owns a long-lived `VolumeCoordinator` and registers
-that coordinator's own reader and owner instead of building throwaway ones
-here.
+A process that swaps the CamillaDSP graph needs both;
+`install_env_canonical_target_provider` gives it both.
 """
 from __future__ import annotations
 
@@ -18,7 +14,6 @@ from jasper.camilla.volume_owner import install_volume_owner
 
 
 async def env_canonical_target_db() -> float:
-    """Read current household intent through the active source coordinator."""
     from jasper.camilla.client import primary_controller  # lazy: test patch boundary (tests/test_volume_coordinator.py)
     from jasper.volume.volume_coordinator import load_one_shot_coordinator  # lazy: import cost, the actuator graph loads only when a swap releases its duck
 
@@ -28,31 +23,20 @@ async def env_canonical_target_db() -> float:
 def install_env_canonical_target_provider() -> None:
     """Register this process's canonical main_volume target AND its fader owner.
 
-    Both, from one call: a process with one but not the other would be
-    half-arbitrated, and every existing call site gets the owner without an
-    edit of its own — so the two cannot drift apart.
+    A swap's duck release lands at ``min(canonical, current + own depth)``;
+    with no canonical target it falls back to the entry snapshot, which ignores
+    a volume change made during the swap.
 
-    Every process that performs a CamillaDSP graph swap needs one. A swap's
-    duck release lands at ``min(canonical, current + own depth)``; with no
-    canonical target it falls back to the entry snapshot, which ignores a
-    volume change made during the swap.
-    Every swap that ducks now uses the canonical target, with no exception.
+    jasper-voice does not call this: it registers the target reader and the
+    owner of its own long-lived coordinator. Here the coordinator is built per
+    call, because a release happens once per graph swap and a socket-activated
+    wizard has to stay light.
 
-    A process that already owns a long-lived coordinator registers that
-    coordinator's own :meth:`VolumeCoordinator.get_camilla_target_db` instead
-    (jasper-voice does), and registers that coordinator's ``volume_owner`` as
-    the process owner rather than building a second. The rest call this: the
-    coordinator is built per call rather than held, because a release happens
-    once per graph swap and a socket-activated wizard has to stay light.
+    The owner is held, not per call: it carries the claim ledger, so a fresh
+    one per call would arbitrate nothing. Its controller connects on first use.
 
-    **The owner is held, not per call** — unlike the target reader above. It
-    carries the claim ledger, so a fresh one per call would be a fresh set of
-    claims and no arbitration at all. Its controller is lazy (``_ensure``
-    connects on first use), so holding one costs a wizard nothing until
-    something actually claims the fader.
-
-    Which processes call it is pinned by
-    ``tests/test_canonical_target_registration.py``.
+    ``tests/test_canonical_target_registration.py`` pins which processes call
+    this.
     """
     from jasper.camilla.client import primary_controller, set_canonical_target_db_provider  # lazy: test patch boundary (tests/test_volume_coordinator.py)
 

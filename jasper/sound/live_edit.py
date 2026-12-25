@@ -52,8 +52,6 @@ class LiveEditPlan:
 def plan_live_edit(
     running_yaml: str | None, wanted_yaml: str | None,
 ) -> LiveEditPlan:
-    """Return how to get from the running graph to the wanted one."""
-
     if not running_yaml or not wanted_yaml:
         return LiveEditPlan.swap("graph_unreadable")
     try:
@@ -94,10 +92,9 @@ def plan_live_edit(
 async def plan_live_edit_for(cam: Any, wanted_yaml: str) -> LiveEditPlan:
     """The plan for writing ``wanted_yaml`` onto whatever ``cam`` runs now.
 
-    Both sides must be CamillaDSP's own normalization: ``ReadConfig`` parses
-    and default-fills without applying, and the running readback is that same
-    default-filled superset of what JTS wrote. Comparing the emitted bytes
-    against it instead would differ on every edit and duck every one.
+    Both sides must be CamillaDSP's own normalization: the running readback is
+    a default-filled superset of what JTS wrote, so a compare with the emitted
+    bytes would differ, and duck, on every edit.
     """
 
     running = await cam.get_active_config_raw(best_effort=True)

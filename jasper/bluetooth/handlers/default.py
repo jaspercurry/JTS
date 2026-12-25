@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Catch-all handler. Matches anything; runs last in the registry.
-
-Used for BLE-only sensors, GATT peripherals, and any device we
-don't have specialised behaviour for yet. Pair + Trust + Connect
-already happened in the engine; this handler just declares "done".
-"""
+"""Catch-all handler: pair, trust and connect already happened in the engine."""
 from __future__ import annotations
 
 from typing import AsyncIterator

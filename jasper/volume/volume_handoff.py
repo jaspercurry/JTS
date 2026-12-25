@@ -5,8 +5,7 @@
 """Source-handoff transactions and downstream push-volume guards.
 
 The caller (jasper-mux) holds its volume mutation lease across prepare, lane
-selection, and finalize or abort. All carrier I/O uses the coordinator's
-existing doors.
+selection, and finalize or abort.
 """
 from __future__ import annotations
 
@@ -25,10 +24,8 @@ logger = logging.getLogger("jasper.volume_handoff")
 
 @dataclass(frozen=True)
 class SourceHandoff:
-    """Preparation result for a mux-owned source transition.
-
-    ``level`` is the effective level captured during preparation, not the
-    separately remembered post-unmute level.
+    """Preparation result for a mux-owned source transition. ``level`` is the
+    effective level at preparation, not the remembered post-unmute level.
     """
     prev_source: Source
     current_source: Source
@@ -56,7 +53,7 @@ class GuardWriter(Protocol):
 
 
 class VolumeHandoff:
-    """Own handoff timing and guard transitions, with no cached volume intent."""
+    """Owns handoff timing and guard transitions, with no cached volume intent."""
 
     def __init__(
         self,
@@ -91,10 +88,7 @@ class VolumeHandoff:
     ) -> bool:
         """Fall back to Camilla after a source-volume push fails.
 
-        Callers own their operator-facing warning wording; this helper owns
-        the safety sequence so dispatch and source-transition
-        paths cannot drift. The bounded success suffix may reference
-        ``guard_db`` and ``level``; every failure path shares the same suffix.
+        ``guarded_warning_suffix`` may reference ``guard_db`` and ``level``.
         """
         guard_db = percent_to_db(level)
         guarded = await self._set_camilla_db(
@@ -149,13 +143,9 @@ class VolumeHandoff:
     async def prepare_source_handoff(
         self, prev_source: Source, current_source: Source, *, reason: str,
     ) -> SourceHandoff:
-        """Prepare downstream volume before mux exposes a new fan-in lane.
-
-        This is the synchronous safety gate used by jasper-mux. It
-        enforces the invariant that a new source is not made audible
-        until its volume carrier is safe for the canonical state's
-        effective level.
-        """
+        """Prepare downstream volume before mux exposes a new fan-in lane: a
+        new source must not be audible until its volume carrier is safe for
+        the effective level."""
         level = self._effective_level()
         prev_mode = volume_mode(prev_source)
         current_mode = volume_mode(current_source)
@@ -348,9 +338,8 @@ class VolumeHandoff:
             # Keep the guard in place when the push surface failed.
             return True
         if handoff.current_mode == VolumeMode.CAMILLA_MASTER:
-            # If the guard had to be quieter than the canonical level,
-            # converge back to the intended level after the selected
-            # lane is open. Camilla's own ramp makes this smooth.
+            # The guard may be quieter than the canonical level. Converge now
+            # that the lane is open; Camilla's own ramp makes this smooth.
             return await self._set_camilla(self._effective_level())
         return True
 
@@ -359,12 +348,10 @@ class VolumeHandoff:
     ) -> tuple[int, float, int, bool]:
         """Wait for Camilla's volume ramp and catch a lowering user edit.
 
-        The mux must not expose a camilla-master lane while Camilla is
-        still ramping down. If the user lowers the canonical level
-        during that settle window, lower Camilla again and settle once
-        more before allowing the handoff. If the user keeps dragging
-        continuously, fail safe rather than opening the lane at a stale
-        louder level.
+        The mux must not expose a camilla-master lane while Camilla still ramps
+        down. A level lowered during the settle lowers Camilla again and
+        settles again; continuous dragging fails safe rather than opening the
+        lane at a stale louder level.
         """
         settled_ms = 0
         adjustments = 0
@@ -414,7 +401,7 @@ class VolumeHandoff:
             logger,
             "volume.push_guard_clear_failed",
             level=logging.WARNING,
-            # `level` field collides with log_event's level= param → fields=.
+            # `level` is a reserved log_event param, so the fields ride fields=.
             fields=fields,
         )
 
@@ -423,11 +410,10 @@ class VolumeHandoff:
     ) -> bool:
         """Clear a degraded Camilla guard after push-volume confirmation.
 
-        A push-mode source proves it can carry `listening_level` in two
-        ways: an outbound source write succeeds, or the observer sees the
-        active source already sitting at the canonical level. In either
-        case, keeping a stale downstream Camilla guard or final mute would
-        create the "source says 100%, speaker is quiet" failure mode.
+        A push-mode source proves that it carries `listening_level` when an
+        outbound write succeeds or the observer sees it at the canonical level.
+        A guard or final mute kept after that makes "source says 100%, speaker
+        is quiet".
         """
         if volume_mode(source) != VolumeMode.PUSH:
             return False
@@ -450,7 +436,7 @@ class VolumeHandoff:
             log_event(
                 logger,
                 "volume.push_guard_cleared",
-                # `level` collides with log_event's level= param → fields=.
+                # `level` is a reserved log_event param, so the fields ride fields=.
                 fields={
                     "source": source.value,
                     "level": level,
@@ -503,10 +489,9 @@ class VolumeHandoff:
     ) -> tuple[bool, bool]:
         """Keep Camilla's final carrier consistent for push-mode sources.
 
-        For 1-100%, the source carries volume and Camilla returns
-        to an unmuted 0 dB pin. At 0%, the source slider is still pushed
-        to zero, but Camilla also asserts `main_mute` so content/music
-        silence does not depend on the renderer's idea of "zero".
+        For 1-100% the source carries volume and Camilla returns to an unmuted
+        0 dB. At 0% Camilla also asserts `main_mute`, so silence does not
+        depend on the renderer's idea of "zero".
         """
         if volume_mode(source) != VolumeMode.PUSH:
             return False, False
@@ -533,11 +518,8 @@ class VolumeHandoff:
         return cleared, cleared
 
     async def abort_source_handoff(self, handoff: SourceHandoff) -> bool:
-        """Best-effort rollback when fan-in selection fails after prepare.
-
-        Prepare may have changed Camilla to guard the target source.
-        If the low-level fan-in gate does not move, restore the carrier
-        expected by the source that is still audible.
+        """Best-effort rollback when fan-in selection fails after prepare:
+        restore the carrier of the source that is still audible.
         """
         if not handoff.ok:
             return True

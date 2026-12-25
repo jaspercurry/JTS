@@ -13,10 +13,9 @@ def exception_chain(
 ) -> Iterator[BaseException]:
     """``exc`` and what it was raised from, nearest first, each link once.
 
-    Follows ``__cause__``. ``context=True`` also follows an implicit
-    ``__context__``, for an SDK that re-raises inside the ``except`` that
-    caught the original; otherwise it would surface an unrelated earlier
-    error from an enclosing ``except``."""
+    ``context=True`` also follows an implicit ``__context__``, for an SDK that
+    re-raises inside the ``except`` that caught the original; otherwise that could
+    surface an unrelated earlier error from an enclosing ``except``."""
     seen: set[int] = set()
     link: BaseException | None = exc
     while link is not None and id(link) not in seen:
@@ -26,10 +25,8 @@ def exception_chain(
 
 
 def root_os_error(exc: BaseException) -> OSError | None:
-    """The deepest ``OSError`` down the ``__cause__`` chain, if any.
-
-    Wrappers nest: an SDK re-raises ``from`` a socket error, an evidence
-    store raises through a bundle reader that wrapped an artifact reader."""
+    """The deepest ``OSError`` down the ``__cause__`` chain, if any: wrappers
+    nest."""
     found: OSError | None = None
     for link in exception_chain(exc):
         if isinstance(link, OSError):

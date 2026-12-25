@@ -3,11 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The reconcile pass's systemd steps: role-unit gating, the output park,
-the restarts and the coupling kick.
-
-Each step reads the pass's state and names what it did on the pass's own
-journal line; ``Pass.execute`` decides which ones run, and in what order.
-"""
+the restarts and the coupling kick."""
 
 from __future__ import annotations
 
@@ -49,14 +45,11 @@ def systemctl_call(
     """Run one systemctl verb. Returns its exit code, never raises.
 
     ``timeout`` bounds only how long an UNRESPONSIVE MANAGER may stall the
-    pass; the default is :data:`SYSTEMCTL_TIMEOUT_SEC`, read at call time.
-    A BLOCKING lifecycle verb passes ``None`` and is bounded instead by
-    this unit's own ``TimeoutStartSec=50s``
-    (``deploy/systemd/jasper-audio-hardware-reconcile.service``), the way
-    the shell reconciler ran them: capping ``stop jasper-voice.service``
-    below that unit's ``TimeoutStopSec=14s`` would report a failure for a
-    stop that is still within its shutdown budget, and capping
-    an ``enable`` would abort the pass mid-restart on a slow daemon-reload.
+    pass. A BLOCKING lifecycle verb passes ``None`` and is bounded by this
+    unit's own ``TimeoutStartSec=50s``: a shorter cap on ``stop
+    jasper-voice.service`` (``TimeoutStopSec=14s``) would report a failure for
+    a stop still within its budget, and one on ``enable`` would abort the pass
+    mid-restart on a slow daemon-reload.
     """
     bound = SYSTEMCTL_TIMEOUT_SEC if timeout == _MANAGER_BOUND else timeout
     try:
@@ -67,8 +60,7 @@ def systemctl_call(
     except OSError:
         return 127
     except subprocess.TimeoutExpired:
-        # An unresponsive manager is a FAILED call, not a reason to hang a
-        # pass that runs from udev. 124 is timeout(1)'s own code.
+        # An unresponsive manager is a FAILED call. 124 is timeout(1)'s code.
         run.log(
             "systemctl_timeout",
             command=" ".join(args),
@@ -88,12 +80,11 @@ def systemctl_required(
 def restart_dac_init_for_record_change(run: Pass) -> None:
     """Restart the mixer pin only when the record it reads CHANGED.
 
-    RemainAfterExit makes a plain `start` a no-op otherwise, and a restart
-    per pass would spawn an interpreter on every udev sound event
-    (ADR-0226). --no-block: the unit is ordered Before= camilla and the
-    renderers. Called from gate_role_services AND from every early exit
-    between the record write and it, so a pass that aborts there still
-    restarts the pin its own changed record earned.
+    RemainAfterExit makes a plain `start` a no-op, and a restart per pass would
+    spawn an interpreter on every udev sound event (ADR-0226). --no-block: the
+    unit is ordered Before= camilla and the renderers. An early exit after the
+    record write calls this too, so the pin its changed record earned still
+    restarts.
     """
     if not run.record_changed:
         return
@@ -102,12 +93,9 @@ def restart_dac_init_for_record_change(run: Pass) -> None:
 
 
 def gate_role_services(run: Pass) -> None:
-    # The pin is enabled on every box: which controls a DAC pins is the
-    # registry's answer, and jasper-dac-init is where it is asked.
-    # --no-reload: this pass does not write the unit's file, so the
-    # implicit reload `enable` would otherwise trigger buys nothing and
-    # only costs time under memory pressure (#3639, the same fix
-    # jasper/local_sources/source_intent.py's _UNIT_ENABLEMENT_VERBS already made).
+    # Enabled on every box: jasper-dac-init asks the registry which controls a
+    # DAC pins. --no-reload: this pass does not write the unit's file, so the
+    # reload only costs time under memory pressure.
     systemctl_required(run, "enable", "--no-reload", DAC_INIT_UNIT, timeout=None)
     if run.record_changed:
         restart_dac_init_for_record_change(run)
@@ -116,9 +104,9 @@ def gate_role_services(run: Pass) -> None:
 
 
 def park_output_audio(run: Pass) -> None:
-    # Blocking, so the reset finds both stopped and the sweep leaves them off:
-    # one transaction, voice's TimeoutStopSec=14s bounds it (outputd's is 5s),
-    # inside this unit's TimeoutStartSec=50s.
+    # Blocking, in one transaction, so the reset finds both stopped and the
+    # sweep leaves them off: voice's TimeoutStopSec=14s bounds it (outputd's is
+    # 5s), inside this unit's TimeoutStartSec=50s.
     stop_for_change(VOICE_UNIT, OUTPUTD_UNIT, timeout=None, executable=run.systemctl)
     run.log(
         "output_parked",
@@ -132,8 +120,7 @@ def park_output_audio(run: Pass) -> None:
 
 
 def install_profile(path: str) -> str:
-    """The box's install profile; only a genuinely absent marker gets the
-    historical full-brain default."""
+    """The box's install profile; only a genuinely absent marker means full."""
     marker = Path(path)
     if not marker.exists() and not marker.is_symlink():
         return "full"
@@ -148,15 +135,13 @@ def restart_audio_if_needed(run: Pass) -> None:
     profile = install_profile(run.install_profile_file)
     if profile == "full":
         systemctl_call(run, "stop", VOICE_UNIT, quiet=True, timeout=None)
-    # These are SEPARATE transactions, deliberately unordered. Correctness
-    # does not depend on winning the race with jasper-aec-init: it refuses
-    # to certify a STATUS older than outputd.env and leaves the chip
-    # bypassed; the AEC reconciler keeps the chip beam lane, disclosed, until
-    # the init unit runs again (ADR-0450).
+    # SEPARATE transactions, deliberately unordered: jasper-aec-init refuses to
+    # certify a STATUS older than outputd.env, and the AEC reconciler keeps the
+    # chip beam lane, disclosed, until that unit runs again (ADR-0450).
     restart_for_change(OUTPUTD_UNIT, no_block=True, executable=run.systemctl)
     if profile == "full":
-        # A plain restart: this oneshot declares no start-rate limit, so it
-        # has no parked state a reset-failed would have to clear first.
+        # A plain restart: this oneshot declares no start-rate limit, so there
+        # is no parked state to reset.
         systemctl_call(
             run, "--no-block", "restart", AEC_RECONCILE_UNIT, quiet=True
         )
@@ -170,13 +155,9 @@ def restart_audio_if_needed(run: Pass) -> None:
 
 
 def restart_outputd_only(run: Pass) -> None:
-    """Bounce ONLY jasper-outputd for an outputd.env-only change.
-
-    None of those can move the mic/input profile, so unlike the full path
-    this must NOT stop jasper-voice or kick the AEC reconciler: wake
-    detection stays up across the restart instead of being deafened for
-    ~10-15 s on a routine /sources/ toggle (#1257).
-    """
+    """Bounce ONLY jasper-outputd for an outputd.env-only change, which cannot
+    move the mic/input profile: stopping jasper-voice would deafen the speaker
+    for ~10-15 s."""
     restart_for_change(OUTPUTD_UNIT, no_block=True, executable=run.systemctl)
     run.log(
         "outputd_only_restarted",
@@ -196,15 +177,14 @@ def restart_route_runtime_if_needed(run: Pass) -> None:
 
 
 def kick_fanin_coupling_auto(run: Pass, dac_changed: int, render_moved: int) -> None:
-    """Ask the coupling reconciler to converge after a successful runtime
-    graph convergence — the DAC-swap edge (#2285 P7): it owns the ring files
-    a width change leaves stale. One direction only; that pass writes no
-    outputd.env and does not start this one for it.
+    """Ask the coupling reconciler to converge: it owns the ring files that a
+    DAC swap to another width leaves stale. That pass can start this one too:
+    jasper.control.fanin_converge does so after it re-emits the graph at the ring.
 
     --no-block: the coupling pass can run for minutes, and this unit's
     TimeoutStartSec is 50 s.
     """
-    # Refused while an install owns the core-graph window (#5470).
+    # Refused while an install owns the core-graph window.
     rc = systemctl_call(run, "--no-block", "start", COUPLING_AUTO_UNIT, quiet=True)
     result = "started" if rc == 0 else "start_failed"
     run.log(
@@ -216,10 +196,9 @@ def kick_fanin_coupling_auto(run: Pass, dac_changed: int, render_moved: int) -> 
 
 
 def start_outputd_if_recognized(run: Pass) -> None:
-    # A plain start, no reset-failed: this pass changed nothing, and a failure
-    # path never resets outputd's start count (ADR-0409). jasper-camilla
-    # Wants= this unit, so a reset here would let a camilla crash loop keep
-    # an outputd crash loop off its StartLimitAction.
+    # A plain start, no reset-failed (ADR-0409): jasper-camilla Wants= this
+    # unit, so a reset here would let a camilla crash loop keep an outputd
+    # crash loop off its StartLimitAction.
     systemctl_call(run, "--no-block", "start", OUTPUTD_UNIT, quiet=True)
     run.log(
         "outputd_start_requested",

@@ -3,10 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Live Bluetooth device-list observer over BlueZ ObjectManager signals.
-
-Actions are ``add``, ``update`` and ``remove``. The full list stays in memory
-so a client that subscribes mid-flight gets an initial snapshot.
-"""
+Actions are ``add``, ``update`` and ``remove``."""
 
 from __future__ import annotations
 
@@ -39,7 +36,6 @@ def _battery_level_characteristic_path(
     managed_objects: dict,
     device_path: str,
 ) -> str | None:
-    """Return the standard Battery Level characteristic path, if present."""
     prefix = f"{device_path}/"
     for path, ifaces in managed_objects.items():
         if not str(path).startswith(prefix):
@@ -54,7 +50,6 @@ def _battery_level_characteristic_path(
 
 
 def _battery_percent_from_read_value(value) -> int | None:
-    """Decode a BLE Battery Level characteristic ReadValue result."""
     if not value:
         return None
     try:
@@ -67,35 +62,25 @@ def _battery_percent_from_read_value(value) -> int | None:
 
 
 class DeviceObserver:
-    """Maintains a live list of `BluetoothDevice`s. Used by the web
-    layer to stream updates and by the engine to look up devices by
-    path or MAC.
+    """A live list of `BluetoothDevice`s; one instance per process.
 
-    One instance per process. The web server keeps it running for
-    the lifetime of the daemon; per-request streams hook into its
-    event queue.
-
-    Tracks both `org.bluez.Device1` properties and `org.bluez.Battery1`
-    properties (when present) so the merged BluetoothDevice carries
-    a battery percentage. Battery is a separate D-Bus interface that
-    can appear after a device pairs; we subscribe to InterfacesAdded
-    to catch it.
+    Battery is a separate D-Bus interface (`org.bluez.Battery1`) that can
+    appear after a device pairs, so it is merged from InterfacesAdded.
     """
 
     def __init__(self) -> None:
         self._devices: dict[str, BluetoothDevice] = {}
-        # Cached raw prop dicts so PropertiesChanged deltas can rebuild
-        # the BluetoothDevice without losing any field. Keyed by
-        # device D-Bus path.
+        # Raw prop dicts by device D-Bus path, so a PropertiesChanged delta can
+        # rebuild the BluetoothDevice without losing a field.
         self._device_props: dict[str, dict] = {}
         self._battery_props: dict[str, dict] = {}
         self._battery_read_tasks: dict[str, asyncio.Task] = {}
         self._listeners: set[asyncio.Queue] = set()
         self._bus: MessageBus | None = None
         self._om: Any = None  # dbus-next proxy; methods come from introspection
-        # Idempotency key. `_bus` is set the moment the bus connects, so keying
-        # on it would make a start() that died in the BlueZ snapshot below
-        # self-no-op forever; the engine's lazy recovery retries on this.
+        # Not `_bus`, which is set the moment the bus connects: keyed on it, a
+        # start() that died in the BlueZ snapshot would no-op forever, and the
+        # engine's lazy recovery retries on this.
         self._started = False
         self._unsubscribes: list[Callable[[], None]] = []
         self._device_unsubscribes: dict[str, Callable[[], None]] = {}
@@ -123,17 +108,15 @@ class DeviceObserver:
         return None
 
     async def start(self) -> None:
-        """Connect to the system bus, subscribe to bluez signals,
-        snapshot the current devices into memory.
+        """Connect to the system bus, subscribe to BlueZ signals and snapshot
+        the current devices.
 
-        Bounded end to end (5 s connect + 5 s for the BlueZ exchange): a
-        bluetoothd that owns org.bluez without answering ObjectManager would
-        otherwise hang the caller's start() forever, and dbus-next proxy calls
-        carry no timeout of their own. On any failure this unwinds fully, so
-        the next call is a clean retry rather than a second half-built bus.
+        Bounded end to end (5 s connect + 5 s for the BlueZ exchange):
+        dbus-next proxy calls carry no timeout of their own. On any failure
+        this unwinds fully, so the next call is a clean retry.
 
-        Serialized on `_lock` so two concurrent callers can't both connect a
-        bus: the second would overwrite `self._bus` and leak the first.
+        Serialized on `_lock`: two concurrent callers would each connect a bus
+        and leak the first.
         """
         async with self._lock:
             if self._started:
@@ -146,8 +129,7 @@ class DeviceObserver:
                 await self._start_subscribed(bus)
                 subscribed = True
             finally:
-                # `finally` also unwinds a cancelled start, not just a raised
-                # exception -- a cancellation must not leave a half-init bus.
+                # `finally` also unwinds a cancelled start.
                 if subscribed:
                     self._started = True
                 else:
@@ -161,7 +143,6 @@ class DeviceObserver:
                 "/",
                 intro,
             ).get_interface("org.freedesktop.DBus.ObjectManager")
-            # Snapshot existing devices + battery interfaces.
             managed = await self._om.call_get_managed_objects()
         om = self._om
 
@@ -175,7 +156,6 @@ class DeviceObserver:
                 self._battery_props[path] = dict(batt_props)
             self._devices[path] = self._build(path)
 
-        # Live signals.
         def _on_added(path: str, ifaces: dict) -> None:
             if self._bus is not bus or self._om is not om:
                 return
@@ -206,9 +186,8 @@ class DeviceObserver:
                     self._watch_tasks.add(task)
                     task.add_done_callback(self._watch_tasks.discard)
             elif batt_props is not None and path in self._device_props:
-                # Battery interface appeared on an existing device
-                # (typical right after pairing — bluez attaches
-                # Battery1 once it reads the GATT 0x180f service).
+                # Typical right after pairing: BlueZ attaches Battery1 once it
+                # reads the GATT 0x180f service.
                 self._unsubscribe_path(self._battery_unsubscribes, path)
                 battery_task = self._battery_read_tasks.pop(path, None)
                 if battery_task is not None and not battery_task.done():
@@ -237,7 +216,6 @@ class DeviceObserver:
                     self._broadcast("remove", dev)
             elif "org.bluez.Battery1" in interfaces:
                 # Battery interface dropped (device disconnected).
-                # Keep the device entry but clear the battery field.
                 self._unsubscribe_path(self._battery_unsubscribes, path)
                 battery_task = self._battery_read_tasks.pop(path, None)
                 if battery_task is not None and not battery_task.done():
@@ -252,7 +230,6 @@ class DeviceObserver:
         self._unsubscribes.append(lambda: om.off_interfaces_added(_on_added))
         self._unsubscribes.append(lambda: om.off_interfaces_removed(_on_removed))
 
-        # Subscribe to PropertiesChanged on every existing device + battery.
         for path in list(self._devices.keys()):
             task = asyncio.create_task(self._watch_device_props(path))
             self._watch_tasks.add(task)
@@ -268,10 +245,8 @@ class DeviceObserver:
             await self._stop_locked()
 
     async def _stop_locked(self) -> None:
-        """Body of `stop()`. Callable while `_lock` is already held, so
-        `start()`'s failure-unwind path can call this directly instead of
-        deadlocking on a re-entrant `stop()`.
-        """
+        """Body of `stop()` for a caller that already holds `_lock`, which is
+        not re-entrant."""
         self._started = False
         bus = self._bus
         self._bus = None
@@ -316,7 +291,6 @@ class DeviceObserver:
             pass
 
     def _build(self, path: str) -> BluetoothDevice:
-        """Construct a BluetoothDevice from the cached prop dicts."""
         return BluetoothDevice.from_props(
             path,
             self._device_props.get(path, {}),
@@ -350,7 +324,6 @@ class DeviceObserver:
                 or self._device_props.get(path) is not live_props
             ):
                 return
-            # Merge the delta into our cached Device1 props.
             live_props.update(changed)
             for k in invalidated:
                 live_props.pop(k, None)
@@ -369,9 +342,6 @@ class DeviceObserver:
         )
 
     async def _watch_battery_props(self, path: str) -> None:
-        """Watch org.bluez.Battery1.Percentage changes. Same shape as
-        device-props watcher; updates the cached battery dict and
-        rebuilds the merged BluetoothDevice."""
         bus = self._bus
         live_device_props = self._device_props.get(path)
         live_battery_props = self._battery_props.get(path)
@@ -444,11 +414,8 @@ class DeviceObserver:
     async def _refresh_battery_from_gatt(self, path: str) -> None:
         """Directly read BLE Battery Level.
 
-        BlueZ normally mirrors the standard Battery Service to
-        org.bluez.Battery1.Percentage, but some BLE HID devices leave
-        that convenience property stale while the characteristic itself
-        has the correct value. Reading 0x2a19 keeps the UI honest
-        without changing pairing/control semantics.
+        Some BLE HID devices leave org.bluez.Battery1.Percentage stale while
+        the characteristic itself (0x2a19) has the correct value.
         """
         bus = self._bus
         om = self._om
@@ -503,12 +470,10 @@ class DeviceObserver:
                 pass
 
     async def subscribe(self) -> "_Subscription":
-        """Create a new event subscription. Yields the current
-        snapshot first, then live events. Caller must call .close()
-        when done (use as a context manager)."""
+        """A new event subscription, seeded with the current devices as
+        ``add`` events. Use it as a context manager."""
         q: asyncio.Queue = asyncio.Queue(maxsize=1024)
         self._listeners.add(q)
-        # Seed with the current snapshot.
         for d in self._devices.values():
             q.put_nowait(("add", d))
         return _Subscription(self, q)

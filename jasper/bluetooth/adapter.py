@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Adapter-level bluez ops: power, pairing window, and device removal.
-
-Thin async wrappers around `org.bluez.Adapter1`. The web layer owns
-the policy ("pairing mode defaults off; auto-off after 5 min when on");
-this module is the mechanism.
-"""
+"""Adapter-level BlueZ operations: power, pairing window, device removal."""
 from __future__ import annotations
 
 import asyncio
@@ -28,11 +23,8 @@ logger = logging.getLogger(__name__)
 BLUEZ_BUS = "org.bluez"
 DEFAULT_ADAPTER = "hci0"
 
-# When the user flips pairing mode ON via the web UI, auto-revert it
-# OFF after this many seconds. Set on bluez via DiscoverableTimeout
-# and PairableTimeout.
-# This is the safety net so even if they forget to flip it back off,
-# the radio closes the pairing window after a few minutes.
+# Pairing mode turns itself OFF after this many seconds (DiscoverableTimeout
+# and PairableTimeout), so a forgotten toggle does not leave it open.
 DISCOVERABLE_AUTO_OFF_SEC = 300
 
 # dbus-next reports an unreachable bus, a refused connection, a rejected
@@ -42,30 +34,25 @@ BLUEZ_ERRORS = (
     AttributeError, AuthError, DBusError, EOFError, OSError, TypeError, ValueError,
 )
 
-# `connect()` is an exchange with dbus-daemon, not with bluetoothd: it awaits
-# the Hello reply, which the broker answers whether or not BlueZ has claimed
-# org.bluez yet. A broker that accepts the socket without answering hangs it
-# forever, so bound it. Shared by callers that keep the bus open past this call
-# (engine.py, scan.py) and so can't use `_system_bus`'s connect-use-drop shape.
+# `connect()` awaits the Hello reply from dbus-daemon, not from bluetoothd. A
+# broker that accepts the socket without answering hangs it forever.
 BUS_CONNECT_TIMEOUT_SEC = 5.0
 
-# Bound one BlueZ method exchange on an already-connected bus (introspect, an
-# ObjectManager snapshot, an Adapter1 call). Unlike Hello these do wait on
-# bluetoothd, which can own its name and still never answer.
+# Bound one BlueZ method exchange on a connected bus (introspect, an
+# ObjectManager snapshot, an Adapter1 call): bluetoothd can own its name and
+# still never answer.
 BLUEZ_CALL_TIMEOUT_SEC = 5.0
 
 
 async def connect_bounded(bus: MessageBus, timeout: float, *, site: str) -> None:
-    """Connect `bus` under a bound, dropping it unless it comes up.
+    """Connect `bus` under a bound: on return it is connected or dropped.
 
     dbus-next opens the socket in `MessageBus.__init__` and registers the loop
     reader before it awaits Hello, so a `connect()` abandoned by the bound (or
     by a cancel) strands a live reader on that fd unless `disconnect()` still
-    runs — the same invariant `_system_bus` states below. `disconnect()` only
-    shuts the socket down; that EOF is what makes dbus-next drop the reader,
-    and the fd itself goes when the bus object is collected. Cleanup lives here
-    so no caller can get it wrong: on return the bus is either connected or
-    dropped. `site` names the caller in the timeout line.
+    runs. `disconnect()` only shuts the socket down; that EOF is what makes
+    dbus-next drop the reader, and the fd itself goes when the bus object is
+    collected. `site` names the caller in the timeout line.
     """
     connected = False
     try:
@@ -80,21 +67,15 @@ async def connect_bounded(bus: MessageBus, timeout: float, *, site: str) -> None
         raise
     finally:
         if not connected:
-            # A bus that never finished connecting can refuse the teardown;
-            # the connect failure is the news, not the socket already going.
+            # A bus that never finished connecting can refuse the teardown.
             with suppress(*BLUEZ_ERRORS):
                 bus.disconnect()
 
 
 @asynccontextmanager
 async def _system_bus() -> AsyncIterator[MessageBus]:
-    """Connect one system bus and always disconnect it on exit.
-
-    The socket is opened by the constructor and `connect()` awaits the Hello
-    reply, so a cancellation (a caller's timeout) landing inside `connect()`
-    must still reach `disconnect()`, or the reader dbus-next registered stays
-    on the loop for good.
-    """
+    """Connect one system bus and always disconnect it on exit, a cancelled
+    `connect()` included (why: `connect_bounded`)."""
 
     bus = MessageBus(bus_type=BusType.SYSTEM)
     try:
@@ -105,12 +86,9 @@ async def _system_bus() -> AsyncIterator[MessageBus]:
 
 
 async def _close_pairing_window(props, *, best_effort: bool = False) -> None:
-    """Close every BlueZ knob that admits new pairings.
-
-    A failure on one property must not leave the remaining admission knobs
-    open.  Direct callers still receive the first error after all close
-    attempts; rollback callers log each error and remain best-effort.
-    """
+    """Close every BlueZ knob that admits new pairings. A failure on one must
+    not leave the others open, so the first error is raised only after every
+    attempt (never when ``best_effort``)."""
     first_error: Exception | None = None
     for key, signature, value in (
         ("Discoverable", "b", False),
@@ -143,7 +121,6 @@ async def _close_pairing_window(props, *, best_effort: bool = False) -> None:
 
 
 async def _adapter(bus: MessageBus, adapter: str = DEFAULT_ADAPTER):
-    """Build a proxy for org.bluez.Adapter1 on the given hci."""
     path = f"/org/bluez/{adapter}"
     intro = await bus.introspect(BLUEZ_BUS, path)
     obj = bus.get_proxy_object(BLUEZ_BUS, path, intro)
@@ -156,11 +133,9 @@ async def _adapter(bus: MessageBus, adapter: str = DEFAULT_ADAPTER):
 class BluezSession:
     """One already-connected system bus plus the proxies built from it.
 
-    Every helper here otherwise opens its own bus and introspects again on
-    every call. A long-lived caller (the pairing agent's floor watch) pays
-    that per iteration forever; handing it a session makes the steady state
-    zero new connections and zero repeated introspection. The session does
-    NOT own the bus — whoever connected it disconnects it.
+    Without one, every helper here opens its own bus and introspects again on
+    every call. The session does NOT own the bus: whoever connected it
+    disconnects it.
     """
 
     def __init__(self, bus: MessageBus) -> None:
@@ -176,8 +151,7 @@ class BluezSession:
 
     async def call(self, msg: Message) -> Any:
         """One method call, raising `DBusError` on an error reply. No
-        introspection: the ObjectManager and BlueZ media interfaces are fixed,
-        so the proxy round-trip would only cost a message per session."""
+        introspection: the ObjectManager and BlueZ media interfaces are fixed."""
         reply = await self.bus.call(msg)
         if reply.message_type == MessageType.ERROR:
             raise DBusError(reply.error_name, reply.body[0] if reply.body else "")
@@ -214,10 +188,8 @@ async def state(
     *,
     session: BluezSession | None = None,
 ) -> dict[str, Any]:
-    """Snapshot the adapter state: powered, discoverable, pairable,
-    discovering, plus our name/alias. Returns a flat JSON-able dict.
-    Raises DBusError if bluez itself is unreachable; caller decides
-    whether to surface "Bluetooth daemon not running" in the UI."""
+    """A flat JSON-able snapshot of the adapter. Raises `DBusError` when BlueZ
+    is unreachable."""
     async with bluez_session(session) as sess:
         props = await sess.adapter_props(adapter)
         all_props = await props.call_get_all("org.bluez.Adapter1")
@@ -263,19 +235,15 @@ async def set_discoverable(
 ) -> None:
     """Open or close the JTS pairing window.
 
-    BlueZ separates visibility (`Discoverable`) from `Pairable`. For JTS the
-    UI intentionally treats the Discoverable toggle as "pairing mode":
-    turning it on makes the speaker visible and pairable for a bounded
-    window; turning it off closes both knobs. Already-paired devices can
-    still reconnect after Pairable is false.
+    BlueZ separates visibility (`Discoverable`) from `Pairable`; one toggle here
+    drives both. Already-paired devices still reconnect after Pairable is false.
 
     `Pairable` is NOT incoming-only. It maps to the kernel's bondable flag,
     which sets the Bonding bit of the SMP pairing request we send when WE
     initiate. With it off, a pair still succeeds but stores no long-term
     key, so the bond evaporates on the next disconnect. Captured on jts4
     pairing a WiiM Remote 2: ours "No bonding", the remote's "Bonding".
-    Anything initiating a pair must therefore raise it first -- see
-    `set_pairable`.
+    Anything initiating a pair must therefore raise it first (`set_pairable`).
     """
     async with bluez_session(session) as sess:
         props = await sess.adapter_props(adapter)
@@ -312,11 +280,8 @@ async def set_discoverable(
 
 
 async def has_paired_hid(adapter: str = DEFAULT_ADAPTER) -> bool:
-    """True if any currently-known device is paired AND advertises a
-    HID profile (BR/EDR 0x1124 or BLE HOGP 0x1812). Used by the
-    Bluetooth / Sources wizards to confirm before turning the adapter
-    off while a wireless remote (e.g. the VK-01 knob) would lose its
-    host. Cheap: one ObjectManager.GetManagedObjects round-trip."""
+    """True if a paired device advertises a HID profile: a wireless remote
+    would lose its host when the adapter goes off."""
     for _path, ifaces in (await managed_objects()).items():
         dev = ifaces.get("org.bluez.Device1")
         if not dev:
@@ -334,7 +299,6 @@ async def has_paired_hid(adapter: str = DEFAULT_ADAPTER) -> bool:
 async def remove_device(
     mac: str, adapter: str = DEFAULT_ADAPTER,
 ) -> None:
-    """Remove a known BlueZ device."""
     async with _system_bus() as bus:
         a, _ = await _adapter(bus, adapter)
         dev_path = (
@@ -344,11 +308,8 @@ async def remove_device(
 
 
 async def set_pairable(value: bool, adapter: str = DEFAULT_ADAPTER) -> None:
-    """Raise or lower the adapter's bondable flag on its own.
-
-    Narrower than `set_discoverable`, which also makes the speaker visible.
-    An outbound pair needs the bondable flag but has no reason to advertise.
-    """
+    """Raise or lower the adapter's bondable flag without making the speaker
+    visible: an outbound pair needs the flag but no advertising."""
     async with _system_bus() as bus:
         _, props = await _adapter(bus, adapter)
         await props.call_set(
@@ -362,21 +323,18 @@ async def untrust_unbonded(
     session: BluezSession | None = None,
 ) -> tuple[str, ...]:
     """Drop Trusted from every device on this adapter that is not Paired.
+    Returns the addresses it untrusted, for the caller to log.
 
     Trust is what makes BlueZ auto-reconnect a device on every advertisement.
-    Outliving the pairing is the stranding case: an unbonded HID cannot bring
-    its profile up (`input-hog profile accept failed`), the reconnect repeats
-    for as long as it is in range, and the device stops advertising as
-    pairable -- so it can be neither used nor paired again. Granting trust
-    only to a paired device is not enough on its own, because a pairing that
-    never bonded disappears on the next disconnect and leaves the trust
-    behind.
+    An unbonded HID cannot bring its profile up (`input-hog profile accept
+    failed`), so the reconnect repeats for as long as it is in range, and the
+    device stops advertising as pairable: it can be neither used nor paired
+    again. Granting trust only to a paired device is not enough, because a
+    pairing that never bonded disappears on the next disconnect and leaves the
+    trust behind.
 
     `Paired` rather than `Bonded`: Paired is what BlueZ drops when an
-    unbonded pairing evaporates, and it is the flag whose absence strands
-    the device.
-
-    Returns the addresses it untrusted, for the caller to log.
+    unbonded pairing evaporates.
     """
     prefix = f"/org/bluez/{adapter}/"
     untrusted: list[str] = []
@@ -404,9 +362,8 @@ async def untrust_unbonded(
                     "org.bluez.Device1", "Trusted", Variant("b", False),
                 )
             except Exception as exc:  # noqa: BLE001
-                # A device BlueZ pruned between the listing and this write is
-                # the common case, and it is already the outcome we wanted.
-                # One unreachable device must not abandon the rest of the sweep.
+                # Usually a device BlueZ pruned between the listing and this
+                # write. One failure must not abandon the rest of the sweep.
                 log_event(
                     logger,
                     "bluetooth.untrust_unbonded_skipped",

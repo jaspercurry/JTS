@@ -62,16 +62,14 @@ def flat_program_graph_block(
 ) -> FlatProgramGraphBlock | None:
     """Typed refusal for a flat full-range *program* graph, or ``None``.
 
-    The program lane emits a 2-channel passthrough with no per-driver crossover
-    or protection, so it may reach the DAC only for one complete explicit
-    passive mono/stereo layout. Unconfigured, invalid, subwoofer and
-    roleful/protected layouts are blocked; the last would send full range to a
-    compression-driver tweeter (hearing, AGENTS.md #1).
+    The program lane is a 2-channel passthrough with no per-driver crossover or
+    protection, so it may reach the DAC only for one complete explicit passive
+    mono/stereo layout. On a roleful/protected layout it would send full range
+    to a compression-driver tweeter (hearing, AGENTS.md #1).
 
-    A TOPOLOGY predicate, not a graph check — verifying a graph that should be
-    protective is :func:`classify_camilla_graph`'s job. Policy callers branch on
-    the returned code; prose is presentation only. Fail-closed: a corrupt saved
-    topology returns a block rather than raising.
+    A TOPOLOGY predicate; :func:`classify_camilla_graph` verifies graphs. Branch
+    on the returned code; prose is presentation only. A corrupt saved topology
+    returns a block rather than raising.
     """
     try:
         contract = classify_output_contract(topology or load_output_topology_strict())
@@ -96,7 +94,7 @@ def flat_program_graph_block(
 def flat_program_graph_blocked_reason(
     topology: OutputTopology | None = None,
 ) -> str | None:
-    """Household-readable flat-program refusal detail, or ``None``."""
+    """The household-readable detail of that refusal, or ``None``."""
 
     block = flat_program_graph_block(topology)
     return block[1] if block is not None else None
@@ -113,12 +111,8 @@ def _protected_output_detail(contract: OutputContract) -> str:
 
 def _playback_is_program_bake_pipe(text: str) -> bool:
     """True iff a flat graph's ``devices.playback`` is the snapserver File pipe
-    the active-leader's camilla#1 program bake writes.
-
-    This is the load-bearing key for the program-bake exemption: a ``File`` sink
-    has no DAC, so no driver can be over-driven — safe regardless of topology.
-    The leader-pipe liveness check reads the same predicate and ``SNAPFIFO``, so
-    the two cannot disagree about what "pipe-shaped" means."""
+    the active-leader's camilla#1 program bake writes. A ``File`` sink has no
+    DAC, so no driver can be over-driven whatever the topology."""
     return playback_is_pipe(text, SNAPFIFO)
 
 
@@ -127,9 +121,7 @@ def _flat_output_terminally_muted(
     view: GraphView,
     index: int,
 ) -> bool:
-    """This module's binding of :func:`output_terminally_muted` for a flat graph:
-    the flat graph's commission-mute NAME for ``index`` and the startup mute floor.
-    """
+    """:func:`output_terminally_muted` with the flat graph's mute name and floor."""
 
     return output_terminally_muted(
         payload,
@@ -142,11 +134,8 @@ def _flat_output_terminally_muted(
 
 def _flat_hard_muted_outputs(text: str, playback_channels: Any) -> frozenset[int]:
     """The flat graph's terminally-muted playback channels, parsed from ``text``.
-
-    Derived at ``classify_camilla_graph``'s scope, where the config text lives,
-    so :func:`_flat_graph_allowed` stays text-free — the same split the
-    ``program_bake_pipe`` fact already uses. Fails closed (empty set) on an
-    unparseable graph, which leaves every channel counted as emitting.
+    An unparseable graph gives an empty set, so every channel counts as
+    emitting.
     """
 
     if not isinstance(playback_channels, int) or isinstance(playback_channels, bool):
@@ -167,25 +156,20 @@ def _flat_hard_muted_outputs(text: str, playback_channels: Any) -> frozenset[int
     )
 
 
-# The flat family's one Mixer step. Its emitter of record,
-# ``jasper.camilla.emit.emit_master_gain_pipeline``, hard-codes the same literal
-# for the same reason: the name IS the byte contract of every flat config in the
-# field, so there is nothing to parameterise.
+# The flat family's one Mixer step; the name IS the byte contract of every flat
+# config, and ``jasper.camilla.emit.emit_master_gain_pipeline`` spells it too.
 _MASTER_GAIN_MIXER = "master_gain"
 
 
 def _flat_mono_fold_proved(text: str, fold_output: int) -> bool:
     """True iff ``text``'s ``master_gain`` mixer really folds L+R onto
-    ``fold_output``, at the clip-safe gain, and really runs.
+    ``fold_output``, at the clip-safe gain, and really runs:
 
-    Derived at ``classify_camilla_graph``'s scope like the mute set, so
-    :func:`_flat_graph_allowed` stays text-free. Three required facts:
-
-    * the pipeline's Mixer steps are exactly one un-bypassed ``master_gain`` — a
-      mixer the pipeline never runs folds nothing, a second could re-route what
-      this one summed, and CamillaDSP skips a ``bypassed:`` step entirely;
-    * that mixer feeds ``fold_output`` from BOTH program channels, neither
-      source muted, order-free (a mixer is a sum);
+    * the pipeline's Mixer steps are exactly one un-bypassed ``master_gain``: a
+      second could re-route what this one summed, and CamillaDSP skips a
+      ``bypassed:`` step entirely;
+    * it feeds ``fold_output`` from BOTH program channels, neither source muted,
+      in any order;
     * each feed carries :data:`~jasper.camilla.emit.MONO_SUM_GAIN_DB` and its
       polarity: two unity feeds sum 6 dB hotter and a mono track then clips
       against ``volume_limit: 0.0``.
@@ -222,11 +206,8 @@ def _flat_graph_allowed(
     required_mono_fold: int | None = None,
     mono_fold_proved: bool = False,
 ) -> GraphSafety:
-    # Program-bake exemption: a flat program graph whose playback is a File/pipe
-    # sink, not a DAC, is safe regardless of the saved topology — no driver can
-    # be over-driven, so the full-range-to-tweeter invariant cannot fire. It
-    # keys strictly on the File-pipe playback, so an ALSA-sink flat graph takes
-    # the roleful-topology block below unchanged.
+    # A File/pipe sink is no DAC, so no driver can be over-driven whatever the
+    # saved topology. An ALSA-sink flat graph takes the topology rules below.
     if program_bake_pipe:
         return GraphSafety(
             classification=GRAPH_PROGRAM_BAKE_PIPE,
@@ -246,17 +227,15 @@ def _flat_graph_allowed(
     allowed = topology_allows_flat_dac_graph(contract)
     playback_channels = summary.get("playback_channels")
     full_range_outputs = flat_full_range_outputs(contract)
-    # The invariant is "no emission on an output the topology does not claim".
-    # A channel proved hard muted emits nothing; everything else is LIVE.
-    # `hard_muted_outputs` is proved structurally off the graph, never taken
-    # from the renderer's intent.
+    # No emission on an output the topology does not claim. A channel proved
+    # hard muted off the graph itself emits nothing; everything else is LIVE.
     #
     # A graph WIDER than the program is refused outright: no emitter writes one.
-    # Otherwise a claim inside the graph means dest index IS physical output
-    # index, so the exact question is asked, which is what makes muting the
-    # WRONG channel useless. A claim outside the graph leaves the mapping
-    # undecided, so only the count can speak: more live channels than assigned
-    # outputs means at least one lands somewhere undeclared.
+    # A claim inside the graph means dest index IS physical output index, so
+    # each live output is judged, which catches a mute on the WRONG channel. A
+    # claim outside the graph leaves the mapping undecided, so only the count
+    # can speak: more live channels than assigned outputs means at least one
+    # lands somewhere undeclared.
     playback_width = (
         playback_channels
         if isinstance(playback_channels, int) and not isinstance(playback_channels, bool)
@@ -315,15 +294,10 @@ def _flat_graph_allowed(
                 "A flat full-range graph requires a complete saved passive "
                 "mono or stereo layout.",
             ))
-    # The fold, re-proved off the emitted YAML. Muting the complement satisfies
-    # "no emission on an undeclared output" but leaves a mono cabinet playing
-    # the program's LEFT channel only — quietly wrong rather than loudly wrong.
-    #
-    # BELOW the layout ladder above, deliberately: a box refused only for a
-    # missing fold has a perfectly good layout, so refusing here keeps the
-    # operator from re-saving a topology that is already right.
-    # `required_mono_fold` is the RENDERER's own plan, so a topology the
-    # renderer would not fold is never asked to.
+    # Muting the complement alone leaves a mono cabinet playing the program's
+    # LEFT channel only: quietly wrong rather than loudly wrong. Below the layout
+    # ladder, because a box refused only for a missing fold has a good layout
+    # and its operator must not re-save it.
     if required_mono_fold is not None and not mono_fold_proved:
         allowed = False
         issues.append(_issue(

@@ -4,13 +4,8 @@
 
 """Persist + restore the user-driven mic mute flag across daemon restarts.
 
-Without this, every jasper-voice restart (deploys, wizard saves, AEC
-reconciler events, watchdog timeouts) silently un-mutes the mic. Mute is a
-privacy promise.
-
-File format mirrors wake_model.env: ``JASPER_MIC_MUTED=1``. Written atomically
-(tempfile + rename), so the file is safe to read from another process
-(jasper-doctor) without a lock.
+Mute is a privacy promise: without this, every jasper-voice restart (a deploy, a
+wizard save, a watchdog timeout) silently un-mutes the mic.
 
 A missing, unreadable or malformed file is treated as unmuted: listening beats
 a corrupted byte silently deafening the speaker.
@@ -55,13 +50,11 @@ def read_mic_muted(path: str | os.PathLike) -> bool:
 
 
 def write_mic_muted(path: str | os.PathLike, muted: bool) -> None:
-    """Best-effort atomic write. Logs on failure but does not raise —
-    losing the persistence write should not crash the mute toggle."""
+    """Best-effort: a lost write should not crash the mute toggle."""
     p = Path(path)
     body = f"{_KEY}={1 if muted else 0}\n"
     try:
-        # mode 0644: jasper-doctor (and any non-root reader) inspects
-        # this file; same mode the hand-rolled writer used pre-atomic_io.
+        # 0644: non-root readers inspect this file.
         atomic_write_text(p, body, mode=0o644)
     except OSError as e:
         logger.warning(

@@ -13,8 +13,6 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class BusctlResult:
-    """Completed ``busctl`` process result, including diagnostic stderr."""
-
     returncode: int
     stdout: bytes
     stderr: bytes
@@ -45,11 +43,9 @@ async def run_busctl(
     bus: str = "--system",
     timeout: float = 2.0,
 ) -> BusctlResult | None:
-    """Run one bounded busctl command; return ``None`` when unavailable.
-
-    A non-zero process is still a completed result so callers that distinguish
-    a missing D-Bus name from a transport failure can inspect stderr.
-    """
+    """Run one bounded busctl command; ``None`` when unavailable. A non-zero exit
+    is still a result, so a caller can tell a missing D-Bus name from a transport
+    failure by its stderr."""
 
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -79,12 +75,8 @@ async def system_busctl(
     *args: str,
     timeout: float = 2.0,
 ) -> bytes | None:
-    """Return stdout for a successful system-bus call, otherwise ``None``.
-
-    Timeout kills and reaps the child. Spawn failures and non-zero exits are
-    ordinary unavailable results so fail-soft probes and best-effort control
-    adapters do not leak subprocesses or crash their owning daemons.
-    """
+    """Stdout of a successful system-bus call, otherwise ``None``. Timeout kills
+    and reaps the child."""
 
     result = await run_busctl(*args, timeout=timeout)
     if result is None or result.returncode != 0:

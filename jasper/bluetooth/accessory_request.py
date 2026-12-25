@@ -13,9 +13,8 @@ from pathlib import Path
 from jasper.platform.atomic_io import atomic_write_text
 
 
-# Request protocol for jasper-accessory-reconcile.path. This module is the
-# single source of truth for it: the path unit watches this file, and every
-# writer goes through the two functions below.
+# The path unit jasper-accessory-reconcile.path watches this file. Every
+# writer and the claiming reader go through the two functions below.
 DEFAULT_RECONCILE_REQUEST_FILE = "/var/lib/jasper/accessory-reconcile.request"
 _CLAIMED_SUFFIX = ".claimed"
 # 0664, not 0600: the reconciler runs as root with an empty
@@ -28,10 +27,10 @@ def request_reconcile(reason: str, *, path: str | None = None) -> None:
     """Ask for one fresh accessory pass. Any member of group ``jasper`` may call
     this; no systemd privilege is involved.
 
-    Published atomically so the path unit never sees a half-written request, and
-    so a request racing a pass either lands before the claim (this pass carries
-    it) or after (the path unit re-triggers). Raises ``OSError`` if the request
-    could not be published — a silent failure here is a lost refresh.
+    Published atomically, so a request that races a pass lands either before the
+    claim (this pass carries it) or after (the path unit re-triggers). Raises
+    ``OSError`` if it could not be published: a silent failure here is a lost
+    refresh.
     """
     atomic_write_text(
         path or DEFAULT_RECONCILE_REQUEST_FILE, reason, mode=_REQUEST_FILE_MODE,
@@ -43,13 +42,10 @@ def claim_reconcile_request(path: str | None = None) -> str | None:
 
     The rename is the claim, and it must happen before the pass reads any
     BlueZ state: a request written after it survives under the original name
-    and re-triggers the path unit, so no requester is ever answered by a pass
-    that predates it. Reading and then unlinking would instead destroy that
-    racing request. A failed claim other than "no request" propagates: the
-    request survives either way, so failing loudly leaves the oneshot in
-    `failed` and stops the watcher at systemd's path trigger limit, which the
-    doctor's `check_service_runtime_state` reports. Swallowing it would
-    instead re-run full BlueZ passes silently forever.
+    and re-triggers the path unit. Reading and then unlinking would destroy
+    that racing request. A failed claim other than "no request" propagates, so
+    the oneshot ends `failed` and systemd's path trigger limit stops the
+    watcher; swallowed, it would re-run full BlueZ passes forever.
     """
     target = path or DEFAULT_RECONCILE_REQUEST_FILE
     claimed = target + _CLAIMED_SUFFIX

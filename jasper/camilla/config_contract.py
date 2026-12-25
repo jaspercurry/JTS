@@ -4,12 +4,11 @@
 
 """Lightweight CamillaDSP config contract shared by DSP config emitters.
 
-Keep this module import-cheap. Socket-activated web surfaces use these
-defaults to build and inspect CamillaDSP YAML without pulling NumPy/SciPy
-into the combined ``jasper-web`` process.
+Keep this module import-cheap: socket-activated web surfaces build and inspect
+CamillaDSP YAML with it, and must not pull NumPy/SciPy into ``jasper-web``.
 
 Vocabulary only. Resolution that reads hardware, the environment or the lab
-override artifact lives above, in :mod:`jasper.camilla.latency`.
+override artifact lives in :mod:`jasper.camilla.latency`.
 """
 
 from __future__ import annotations
@@ -28,34 +27,20 @@ from jasper.fanin.coupling import (
 )
 
 
-# Capture is Ring A, aliased rather than respelled so the emitters' no-kwargs
-# answer and the ring's own device name cannot drift apart. The ring is the only
-# fan-in -> CamillaDSP transport (ADR-0100), so an emit that receives no coupling
-# kwargs must still name a lane fan-in actually writes.
+# Capture is Ring A and playback is Ring B, aliased so that they cannot drift
+# from the rings' own device names. The rings are the only fan-in -> CamillaDSP
+# -> outputd transport (ADR-0100): a config that names another playback lane
+# takes music around jasper-outputd while TTS still goes through it.
 DEFAULT_CAPTURE_DEVICE = RING_CAPTURE_DEVICE
-# Playback is Ring B, aliased for the same reason capture is aliased to Ring A:
-# the ring is the only CamillaDSP -> outputd transport (ADR-0100), so a
-# generated correction or sound-profile config must name the lane outputd
-# actually reads. Routing a profile anywhere else would take music around
-# jasper-outputd while TTS still went through it.
 DEFAULT_PLAYBACK_DEVICE = RING_PLAYBACK_DEVICE
 ACTIVE_OUTPUTD_PLAYBACK_DEVICE = "outputd_active_content_playback"
 DEFAULT_CAPTURE_FORMAT = "S32_LE"
-# The bonded-leader pipe sink (jasper.sound.camilla_yaml's playback_pipe_path
-# axis) and the active-speaker parked graph's /dev/null File sink are pinned
-# to THIS format, independently of
-# :data:`~jasper.fanin.coupling.DEFAULT_PLAYBACK_FORMAT`: snapserver's pipe
-# source is a fixed-format wire contract —
-# jasper.multiroom.reconcile_plan.snapserver_argv hardcodes `sampleformat=
-# 48000:16:2` — so a future DEFAULT_PLAYBACK_FORMAT widening (the
-# wide-output-path program) must not also widen the bytes snapserver reads
-# off the FIFO. Pipe/File sinks are a different axis from the ALSA loopback
-# lane's format.
+# The bonded-leader pipe and the parked graph's /dev/null File sink. Pinned apart
+# from :data:`~jasper.fanin.coupling.DEFAULT_PLAYBACK_FORMAT`: snapserver's pipe
+# source is a fixed-format wire contract (`sampleformat=48000:16:2` in
+# jasper.multiroom.reconcile_plan).
 DEFAULT_PIPE_SINK_FORMAT = "S16_LE"
-# Canonical live pair-balance Gain identity for the active driver-domain graph.
-# The emitter and runtime patcher share this lightweight vocabulary; the safety
-# verifier deliberately retains an independent private literal and re-proves
-# compatibility through the driver-domain round-trip tests.
+# The live pair-balance Gain of the active driver-domain graph.
 DRIVER_DOMAIN_PAIR_TRIM_FILTER = "pair_balance_trim"
 
 
@@ -63,7 +48,7 @@ DEFAULT_SAMPLE_RATE = RESPONSE_SAMPLE_RATE_HZ
 DEFAULT_CHUNKSIZE = 1024
 DEFAULT_TARGET_LEVEL = 2048
 #: CamillaDSP frames queued ahead of an ordinary (non-ring) ALSA sink. A
-#: ring-ended graph takes ``fanin_coupling.RING_CAMILLA_QUEUELIMIT`` instead.
+#: ring-ended graph takes ``jasper.fanin.coupling.RING_CAMILLA_QUEUELIMIT``.
 DEFAULT_QUEUELIMIT = 4
 #: camilla#1's websocket port with nothing overriding it.
 DEFAULT_CAMILLA_PORT = 1234
@@ -72,15 +57,11 @@ DEFAULT_CAMILLA_PORT = 1234
 def resolve_enable_rate_adjust(playback_device: str | None) -> bool:
     """Whether CamillaDSP's rate adjuster can steer THIS graph's sink.
 
-    A property of the SINK, never of the graph's role. False for ``None``, the
-    clockless ``File`` sink
-    :func:`~jasper.camilla.latency.resolve_camilla_latency_for_devices` reads
-    the same way, because it has no output clock to follow. False for a ring
-    PCM (:data:`~jasper.fanin.coupling.RING_PCM_DEVICES`) because it is an
-    ioplug: alsa-lib reports card -1 for every ioplug, so CamillaDSP builds no
-    HCtl and has no mixer element to actuate, and a requested ``true`` would
-    only echo back on ``capture_status.rate_adjust`` while nothing moved. True
-    for an ordinary ALSA sink, whose own clock the adjuster can track. See
+    False for ``None``, the ``File`` sink, which has no output clock to follow.
+    False for a ring PCM (:data:`~jasper.fanin.coupling.RING_PCM_DEVICES`): it
+    is an ioplug, alsa-lib reports card -1 for every ioplug, so CamillaDSP
+    builds no HCtl and has no mixer element to actuate; a requested ``true``
+    would echo back on ``capture_status.rate_adjust`` while nothing moved. See
     ADR-0218.
     """
 
@@ -90,8 +71,7 @@ def resolve_enable_rate_adjust(playback_device: str | None) -> bool:
 class VolumeLimitViolation(ValueError):
     """A CamillaDSP graph write that breaks the JTS hearing ceiling.
 
-    ``code`` is the stable machine name for the refusal:
-    ``volume_limit_missing``, ``volume_limit_positive``, or
+    ``code`` is stable: ``volume_limit_missing``, ``volume_limit_positive``, or
     ``patch_touches_devices`` (a partial-config patch may write running-filter
     parameters, never the ``devices`` block the ceiling lives in).
     """
@@ -105,12 +85,10 @@ def check_volume_limit(text: str) -> None:
     """Raise :class:`VolumeLimitViolation` unless a CamillaDSP graph text
     carries ``devices.volume_limit`` at or below the 0 dB ceiling.
 
-    The one rule behind AGENTS.md non-negotiable 1, asked by every writer
-    that installs a graph. A missing key is as unsafe as a positive one:
-    CamillaDSP defaults the main fader's maximum to +50 dB when it is
-    omitted, and its own ``--check`` accepts both. Ambiguous configs fail
-    closed through :func:`parse_camilla_devices_config`, which omits the
-    limit when duplicate keys make it unreadable. See ADR-0313.
+    A missing key is as unsafe as a positive one: CamillaDSP then defaults the
+    main fader's maximum to +50 dB, and its own ``--check`` accepts both.
+    Duplicate keys that make the limit unreadable count as missing. See
+    ADR-0313.
     """
 
     limit = parse_camilla_devices_config(text).get("volume_limit")
@@ -155,31 +133,15 @@ def _yaml_indent(line: str) -> int:
 
 
 def parse_camilla_devices_config(text: str) -> dict[str, Any]:
-    """Return the small ``devices:`` subset JTS needs for observability.
+    """Return the small ``devices:`` subset that JTS inspects.
 
-    Generated Camilla configs in this repo use a stable, simple YAML
-    shape. Keeping this parser dependency-free preserves the existing
-    no-PyYAML runtime contract while still giving dashboards and health
-    checks one shared way to inspect samplerate/chunksize/target level
-    and ALSA endpoints. Ambiguous duplicate ``devices`` or direct
-    ``volume_limit`` keys omit the limit so safety callers fail closed.
+    Generated configs have a stable, simple YAML shape, so this parser needs no
+    PyYAML. Ambiguous duplicate ``devices`` or direct ``volume_limit`` keys
+    omit the limit so safety callers fail closed. A field that the block does
+    not declare, or an unparseable value, omits its key.
 
-    ``queuelimit`` and ``enable_rate_adjust`` join the direct subset because they
-    are half the RING's CamillaDSP-side contract (queue 1 / rate_adjust off — a
-    blocking slot handshake gives the rate controller nothing to adjust to), and
-    a drift pin that read only chunk/target would have called a seed correct with
-    either of them moved. ``enable_rate_adjust`` is the one BOOL here; anything
-    that is not ``true``/``false`` omits the key rather than guessing, like every
-    other field.
-
-    ``*_format``, ``*_type`` and ``*_filename`` join ``*_device`` /
-    ``*_channels`` because the callers that judge a lane judge several of its
-    fields at once — the ring's width gate
-    (``jasper.route.ring_readiness.ring_edge_width_ready``) and the doctor's
-    transport-coherence and playback-format checks — and one file read per field lets
-    those answers come from different revisions of it. A key is omitted when
-    the block declares no such field, exactly like the others, so every
-    existing caller is unaffected.
+    One read returns every field of a lane, because fields read one at a time
+    can come from different revisions of the file.
     """
 
     text = textwrap.dedent(text)
@@ -298,11 +260,8 @@ def parse_camilla_devices_config(text: str) -> dict[str, Any]:
 
 def devices_playback_is_pipe(devices: Mapping[str, Any], fifo: str) -> bool:
     """True when a parsed ``devices`` subset's playback lane is a ``File``
-    sink writing ``fifo`` — the bonded-leader pipe.
-
-    The FILENAME is compared exactly (the parser has already stripped its
-    quotes), not just the type: any other ``File`` sink — the parked graph's
-    ``/dev/null``, a stale local pipe — is not the bond.
+    sink writing ``fifo``, the bonded-leader pipe. The FILENAME counts: any
+    other ``File`` sink (the parked graph's ``/dev/null``) is not the bond.
     """
 
     return (
@@ -312,8 +271,7 @@ def devices_playback_is_pipe(devices: Mapping[str, Any], fifo: str) -> bool:
 
 
 def playback_is_pipe(text: str, fifo: str) -> bool:
-    """:func:`devices_playback_is_pipe` for config text rather than a parsed
-    ``devices`` block."""
+    """:func:`devices_playback_is_pipe` for config text."""
     return devices_playback_is_pipe(parse_camilla_devices_config(text), fifo)
 
 

@@ -6,13 +6,12 @@
 
 One formatter per verb; the readers each must match:
 
-* fan-in's source gate — ``rust/jasper-fanin/src/state.rs``;
-* the TTS playout verbs — ``rust/jasper-tts-protocol/src/lib.rs``;
-* mux's own verbs — ``jasper/mux.py``'s command handler;
-* the voice daemon's external-IPC verbs — ``jasper/voice/control_socket.py``.
+* fan-in's source gate: ``rust/jasper-fanin/src/state.rs``;
+* the TTS playout verbs: ``rust/jasper-tts-protocol/src/lib.rs``;
+* mux's own verbs: ``jasper/mux.py``;
+* the voice daemon's external-IPC verbs: ``jasper/voice/control_socket.py``.
 
-Formatters return the command LINE without its terminator; :func:`encode` adds
-it. :mod:`jasper.platform.uds` terminates and encodes the string itself.
+Formatters return the command LINE without its terminator; :func:`encode` adds it.
 """
 from __future__ import annotations
 
@@ -20,9 +19,8 @@ from typing import Protocol, Sequence
 
 
 class _EffectiveVolumeContext(Protocol):
-    """The five fields ``_volume_context_tokens`` reads — a structural stand-in
-    for ``jasper.volume.assistant_volume.EffectiveVolumeContext`` so this bottom-layer
-    module carries no upward import; callers pass the real dataclass."""
+    """Structural stand-in for ``jasper.volume.assistant_volume.EffectiveVolumeContext``, so
+    this bottom-layer module carries no upward import."""
 
     @property
     def canonical_db(self) -> float: ...
@@ -48,7 +46,7 @@ def encode(command: str) -> bytes:
 # Every JTS daemon answers a diagnostic snapshot to the same word.
 STATUS = "STATUS"
 
-# --- jasper-fanin control socket: mux's source gate ---------------------
+# jasper-fanin control socket: mux's source gate.
 
 FANIN_NONE = "NONE"
 
@@ -63,7 +61,7 @@ def fanin_lane_mute(label: str, *, muted: bool) -> str:
     return f"{'MUTE' if muted else 'UNMUTE'} {label}"
 
 
-# --- jasper-mux control socket ------------------------------------------
+# jasper-mux control socket.
 
 MUX_AUTO = "AUTO"
 
@@ -84,7 +82,7 @@ def mux_test_release(owner: str) -> str:
     return f"TEST_RELEASE {owner}"
 
 
-# --- TTS playout socket (fan-in or outputd, per the resolved route) -----
+# TTS playout socket (fan-in or outputd, per the resolved route).
 
 TTS_CLOSE = "CLOSE"
 TTS_FLUSH_SYNC = "FLUSH_SYNC"
@@ -97,7 +95,7 @@ TTS_AUDIO_WIDE = "AUDIO32"
 
 
 def tts_program_duck(on: bool) -> str:
-    """Switch fan-in's program-lane attenuation. Depth is fan-in's."""
+    """Depth is fan-in's."""
     return "PROGRAM_DUCK_ON" if on else "PROGRAM_DUCK_OFF"
 
 
@@ -115,7 +113,7 @@ def tts_segment_start(
 
 
 def _volume_context_tokens(context: _EffectiveVolumeContext) -> list[str]:
-    """The five absolute fields, in the order both verbs carry them."""
+    """The absolute fields, in the order both verbs carry them."""
     return [
         f"{context.canonical_db:.3f}",
         f"{context.downstream_db:.3f}",
@@ -149,7 +147,7 @@ def tts_prepare_assistant(
     return " ".join(parts)
 
 
-# --- jasper-voice control socket (external IPC into the wake loop) ------
+# jasper-voice control socket (external IPC into the wake loop).
 
 VOICE_END = "END"
 VOICE_MEASURE_PAUSE = "MEASURE_PAUSE"
@@ -157,17 +155,14 @@ VOICE_MEASURE_RESUME = "MEASURE_RESUME"
 
 
 def voice_start(source: str | None = None) -> str:
-    """Manual session start (long-press begin). ``source`` names the input
-    for a push-to-talk speaker; omitted, the daemon uses its default mic."""
+    """``source`` names the input for a push-to-talk speaker; omitted, the daemon uses its
+    default mic."""
     return f"START {source}" if source else "START"
 
 
 def voice_cue_play(slug: str) -> str:
-    """Play a registered audio cue through the daemon's fan-in-backed
-    TtsPlayout, so a caller doesn't have to recreate the output path."""
     return f"CUE_PLAY {slug}"
 
 
 def voice_mic_mute(muted: bool) -> str:
-    """User-driven mic mute/unmute at the wake-loop gate."""
     return "MUTE" if muted else "UNMUTE"

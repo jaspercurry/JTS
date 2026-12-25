@@ -15,15 +15,12 @@ gives the level. AirPlay and USB sink never come through here: both post
 to jasper-control (shairport's volume hook, ADR-0206; the usbsink daemon's
 `source="usbsink"`).
 
-Echo prevention belongs to the coordinator: an observation matching a
-value it wrote within ECHO_WINDOW_SEC is ignored as its own echo.
 
-jasper-mux runs the one observer (ADR-0455). Mux performs every source
-handoff itself (ADR-0150), so the observer only reads sliders and runs the
-reconciler. Mux never receives MEASURE_PAUSE: its own test-lane lease raises
-the coordinator's measurement gate, and jasper-control's measurement hold is
-the backstop.
-
+jasper-mux runs the one observer (ADR-0455) and performs every source handoff
+itself (ADR-0150), so the observer only reads sliders and runs the reconciler.
+Mux never receives MEASURE_PAUSE: its own test-lane lease raises the
+coordinator's measurement gate, and jasper-control's measurement hold is the
+backstop.
 """
 from __future__ import annotations
 
@@ -44,14 +41,8 @@ logger = logging.getLogger("jasper.volume_observers")
 
 
 class VolumeObserver:
-    """Feeds the active source's volume changes into the coordinator.
-    One instance covers Spotify and Bluetooth; USB sink's host-volume
-    observer lives in `jasper.volume.volume_bridge`. Per-source last-seen
-    state makes change detection cheap.
-
-    The observer runs as one asyncio task and is started/stopped by
-    jasper-mux's ``run``. Cancelling the task is the documented
-    shutdown path."""
+    """Feeds the volume changes of Spotify and Bluetooth into the coordinator,
+    as one asyncio task; `jasper.volume.volume_bridge` observes the USB sink."""
 
     POLL_INTERVAL_SEC = 1.0
     # Half CamillaDSP's 400 ms fader ramp, so a held volume key is one
@@ -66,17 +57,15 @@ class VolumeObserver:
     ) -> None:
         self._coord = coordinator
         self._librespot_state_path = librespot_state_path
-        # Last value seen per source, in percent, so `observe_source_volume`
-        # fires on a real change only. None: this source just became active,
-        # so its next value is a first one.
+        # In percent, per source. None: the source just became active, so its
+        # next value is a first one.
         self._last_seen: dict[Source, Optional[float]] = {
             Source.SPOTIFY: None,
             Source.BLUETOOTH: None,
         }
-        # Renderer values are not unique transition identities: two rapid
-        # mutes can both present zero, and two phones can both present 50%.
-        # Track the coordinator's mute token (Spotify) or the phone connection
-        # (Bluetooth) alongside the native value.
+        # Values are not unique transition identities: two rapid mutes can both
+        # present zero, and two phones can both present 50%. Track the
+        # coordinator's mute token (Spotify) or the phone connection (Bluetooth).
         self._last_seen_revision: dict[Source, str | int | None] = {
             Source.SPOTIFY: None,
             Source.BLUETOOTH: None,
@@ -88,7 +77,6 @@ class VolumeObserver:
         self._bluetooth_pcm: str | None = None
         self._bluetooth_connection = 0
         self._wake = asyncio.Event()
-        # Last observed active_source (idle / airplay / spotify / bt).
         self._last_active_source: Source | None = None
         self._task: asyncio.Task | None = None
 
@@ -164,10 +152,9 @@ class VolumeObserver:
             current_active = None
         if current_active is not None and current_active != self._last_active_source:
             if current_active in self._last_seen:
-                # A source becoming audible is a fresh confirmation
-                # point even if its protocol volume equals the last
-                # cached value from an older session. Forward one
-                # observation so push-mode guards can self-heal.
+                # A source becoming audible is a fresh confirmation point even
+                # at an unchanged protocol volume: forward one observation so
+                # push-mode guards can self-heal.
                 self._last_seen[current_active] = None
                 self._last_seen_revision[current_active] = None
             self._last_active_source = current_active
@@ -184,14 +171,10 @@ class VolumeObserver:
                     float(bt_volume_to_listening_level(bluetooth_volume)),
                 )
 
-        # Self-healing convergence backstop; internally gated and idempotent.
-        # See `VolumeCoordinator.maybe_reconcile_camilla` for the gates.
         try:
             await self._coord.maybe_reconcile_camilla(source=current_active)
         except Exception as e:  # noqa: BLE001
-            # Should never raise (the method swallows internally),
-            # but never let a reconcile bug bring down the observer
-            # — observation is the more important responsibility.
+            # A reconcile fault must not bring down the observer.
             logger.warning("reconciler raised %s; skipping", e)
 
     async def _maybe_observe(self, source: Source, value: float) -> None:
@@ -219,24 +202,15 @@ class VolumeObserver:
                 value,
                 initial=last is None or revision != last_revision,
             )
-            # A declined observation has not crossed the coordinator's
-            # source/mute/echo policy. Do not cache it as truth: retry on the
-            # next bounded poll even if the renderer value remains unchanged.
+            # A declined observation is not truth: leave it uncached, so the
+            # next poll retries even if the renderer value is unchanged.
             if accepted:
                 self._last_seen[source] = value
                 self._last_seen_revision[source] = revision
 
-    # ------------------------------------------------------------------
-    # Per-source readers — each returns None on "source not active /
-    # not reachable" rather than raising, so a missing daemon doesn't
-    # crash the observer.
-    # ------------------------------------------------------------------
-
     async def _read_spotify_percent(self) -> Optional[int]:
-        """Read librespot's current volume from the state file written
-        by the --onevent hook. Returns None when librespot has no
-        active session (no recent volume event) or when the file
-        doesn't exist yet."""
+        """librespot's current volume from the state file written by the
+        --onevent hook; None with no active session or no file."""
         return librespot_state.volume_percent(self._librespot_state_path)
 
     async def _read_bluetooth_volume(self) -> int | None:

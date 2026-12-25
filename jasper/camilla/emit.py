@@ -5,11 +5,9 @@
 """Shared CamillaDSP YAML *emission* primitives: the leaf helpers that spell a
 gain, biquad, crossover, mixer or ``devices:`` block as CamillaDSP YAML.
 
-Owns *how* a value is spelled (4-decimal floats, 2-space indent, inline-flow
-``Gain``, nested ``Biquad``/``BiquadCombo``); changing it re-formats every
-generated config. Config assembly stays in each subsystem's emitter.
-``devices.volume_limit`` is fixed at :data:`DEFAULT_VOLUME_LIMIT_DB`.
-Stdlib only, so socket-activated web surfaces stay import-cheap.
+Changing how a value is spelled re-formats every generated config. Config
+assembly stays in each subsystem's emitter. Stdlib only, so socket-activated
+web surfaces stay import-cheap.
 """
 from __future__ import annotations
 
@@ -17,18 +15,14 @@ import json
 import math
 from collections.abc import Sequence
 
-# CamillaDSP defaults the main fader's maximum to +50 dB when omitted.
-# JTS treats 0 dB as the hard software ceiling; source/headroom logic
-# should attenuate below this, never boost above full scale.
+# CamillaDSP defaults the main fader's maximum to +50 dB when it is omitted.
+# 0 dB is the hard software ceiling: source and headroom logic attenuates below
+# it and never boosts above full scale.
 DEFAULT_VOLUME_LIMIT_DB = 0.0
 
 
 def fmt(value: float) -> str:
-    """Format a float for CamillaDSP YAML — 4 decimal places.
-
-    The one true formatter. Was copied verbatim into the sound,
-    active-speaker, and multi-room emitters; this is the original.
-    """
+    """Format a float for CamillaDSP YAML: 4 decimal places."""
     return f"{value:.4f}"
 
 
@@ -57,9 +51,8 @@ def emit_devices_block(
     ``volume_limit`` is always :data:`DEFAULT_VOLUME_LIMIT_DB` (0.0): no caller
     can spell another, which is AGENTS.md non-negotiable 1 by construction.
     ``playback_target`` is an ALSA device, or with ``file_sink`` the file a
-    File sink writes (a snapserver pipe, the parked sink).
-    ``rate_measure_interval_s`` is emitted only when given; CamillaDSP's
-    default is 1 s. Returns the block without a trailing newline.
+    File sink writes (a snapserver pipe, the parked sink). CamillaDSP's own
+    ``rate_measure_interval`` default is 1 s.
     """
     sink_type, target_key = ("File", "filename") if file_sink else ("Alsa", "device")
     rate_measure_line = (
@@ -96,12 +89,7 @@ def emit_gain_filter(
     inverted: bool = False,
     mute: bool = False,
 ) -> list[str]:
-    """A CamillaDSP ``Gain`` filter (one inline-flow params line).
-
-    Reproduces the prior `sound._emit_gain_filter` (which always emitted
-    ``mute: false``) and `active_speaker._emit_gain_filter` (which took a
-    ``mute`` flag) byte-for-byte.
-    """
+    """A CamillaDSP ``Gain`` filter (one inline-flow params line)."""
     return [
         f"  {name}:",
         "    type: Gain",
@@ -114,12 +102,7 @@ def emit_gain_filter(
 
 
 def emit_delay_filter(name: str, *, delay_ms: float) -> list[str]:
-    """A CamillaDSP ``Delay`` filter in milliseconds.
-
-    This primitive is deliberately gainless: callers own the policy of
-    where a delay belongs, while this shared emitter owns only the YAML
-    spelling.
-    """
+    """A CamillaDSP ``Delay`` filter in milliseconds."""
     return [
         f"  {name}:",
         "    type: Delay",
@@ -130,11 +113,7 @@ def emit_delay_filter(name: str, *, delay_ms: float) -> list[str]:
 
 
 def emit_peaking_biquad(name: str, *, freq: float, q: float, gain: float) -> list[str]:
-    """A CamillaDSP ``Biquad`` / ``Peaking`` filter (parametric EQ band).
-
-    Reproduces the sound room-PEQ/preference-PEQ spelling byte-for-byte
-    (``:.4f`` on freq/q/gain).
-    """
+    """A CamillaDSP ``Biquad`` / ``Peaking`` filter (parametric EQ band)."""
     return [
         f"  {name}:",
         "    type: Biquad",
@@ -153,12 +132,8 @@ def emit_linkwitz_riley(
     freq_hz: float,
     order: int,
 ) -> list[str]:
-    """A CamillaDSP ``BiquadCombo`` Linkwitz-Riley crossover section.
-
-    This is CamillaDSP's *native* LR crossover — an order-N
-    ``LinkwitzRileyLowpass`` / ``LinkwitzRileyHighpass``. An LR4 (the
-    standard sub/woofer slope) is ``order=4``.
-    """
+    """CamillaDSP's native Linkwitz-Riley crossover section
+    (``BiquadCombo``); ``order=4`` is an LR4."""
     kind = "LinkwitzRileyHighpass" if highpass else "LinkwitzRileyLowpass"
     return [
         f"  {name}:",
@@ -185,16 +160,9 @@ def emit_mixer(
     description: str | None = None,
     labels: Sequence[str] | None = None,
 ) -> str:
-    """A CamillaDSP ``Mixer`` block (channel routing / matrix).
+    """A CamillaDSP ``Mixer`` block, joined for a top-level ``mixers:`` map.
 
     ``mapping`` is ``[(dest_index, [(src_channel, gain_db, inverted), …]), …]``.
-    Optional ``description`` / ``labels`` lines (used by the
-    active-speaker split mixer) are emitted only when provided, so the
-    multi-room channel-select mixer — which omits them — is unchanged.
-
-    Reproduces `active_speaker._emit_split_mixer` and
-    `multiroom._select_mixer_block` byte-for-byte. Returns a joined
-    block (callers splice it under a top-level ``mixers:`` map).
     """
     lines = [f"  {name}:"]
     if description is not None:
@@ -216,61 +184,38 @@ def emit_mixer(
     return "\n".join(lines)
 
 
-# --- channel-select (inter-speaker pick) vocabulary --------------------------
-# The 2->2 mixer that picks WHICH channel of the stereo program a whole speaker
-# plays in a bond (left / right / a clip-safe mono sum). This is the
-# INTER-speaker axis; it composes BEFORE any intra-speaker driver split. It is a
-# pure format/routing primitive (the "how"), so it lives here in the shared leaf
-# rather than in the caller — ``jasper.active_speaker.camilla_yaml`` (prepends
-# it to a follower's driver-domain-only crossover graph). A bonded DUMB
-# member's channel pick is a SEPARATE, receiver-side mechanism instead
-# (`jasper-outputd`'s Rust `ChannelPick`, driven by
-# ``jasper.multiroom.reconcile.outputd_grouping_env``) — not a consumer of
-# this Python primitive.
-
-# The split mixer's name. Distinct from ``master_gain`` on purpose: a whole-box
-# channel pick is a separate concern from the program's own routing, so it is a
-# SEPARATE mixer inserted after it. (Ducking is unrelated to either.)
+# The 2->2 mixer that picks WHICH channel of the stereo program a whole bonded
+# speaker plays (left / right / a clip-safe mono sum). It comes before any
+# driver split. `jasper.multiroom.active_profile` inserts it into a member's
+# crossover graph; a passive member's pick is outputd's Rust `ChannelPick`.
 CHANNEL_SELECT_MIXER = "channel_select"
 
 # Per-source gain for a 2-channel L+R mono sum. 20*log10(0.5) = -6.0206 dB:
 # identical L==R inputs (a mono track) sum to EXACTLY 0 dBFS, so they cannot clip
-# under ``volume_limit: 0.0``. Uncorrelated content is correspondingly quieter;
-# that is the safe trade for a household speaker (loudness is recovered
-# downstream by the volume fader, not by risking a clip here). A rounded -6.0 dB
-# (= 0.50119 linear) would add +0.02 dB toward the ceiling — use this constant.
+# under ``volume_limit: 0.0``. Uncorrelated content comes out quieter. A rounded
+# -6.0 dB (0.50119 linear) would add +0.02 dB toward the ceiling.
 MONO_SUM_GAIN_DB = 20.0 * math.log10(0.5)  # -6.020599913…
 
-# Unity route gain (dB). Selecting a single channel onto an output is a plain
-# copy — no attenuation, no boost.
 _CHANNEL_ROUTE_GAIN_DB = 0.0
 
 
 def mono_sum_sources() -> list[tuple[int, float, bool]]:
-    """The clip-safe L+R mono-sum mixer sources: two :data:`MONO_SUM_GAIN_DB`
-    feeds so identical L==R sums to exactly 0 dBFS.
+    """The clip-safe L+R mono sum: identical L==R sums to exactly 0 dBFS.
 
-    The one recipe for "sum L and R without gaining toward the clip ceiling",
-    composed by both speaker axes: the INTER-speaker channel-select (when a whole
-    box plays the mono program) and the INTRA-speaker active split (when a mono
-    cabinet feeds the summed program to its drivers). Neither inverts.
+    Both the channel-select mixer (a whole box plays mono) and the active
+    driver split (a mono cabinet) compose it.
     """
     return [(0, MONO_SUM_GAIN_DB, False), (1, MONO_SUM_GAIN_DB, False)]
 
 
 def channel_select_sources(channel: str) -> list[tuple[int, float, bool]]:
     """The ``(input_channel, gain_db, inverted)`` sources mixed onto EACH of the
-    two output channels for one inter-speaker channel assignment.
+    two output channels for one channel assignment.
 
-    One unity source for a ``left`` / ``right`` route; the clip-safe
-    :func:`mono_sum_sources` for a ``mono`` L+R sum. Both output channels get
-    the SAME content, so the assigned channel reaches the driver regardless of
-    how the physical speaker taps the stereo bus. ``stereo`` is passthrough and
-    has no mixer, so it is not a valid argument here (callers handle it
-    separately).
-
-    Raises ``ValueError`` for an unknown / passthrough channel — this is an
-    internal (resolved) value, so fail loud rather than emit a silent mis-route.
+    Both outputs get the SAME content, so the assigned channel reaches the
+    driver however the speaker taps the stereo bus. ``stereo`` is passthrough
+    with no mixer, so it raises ``ValueError`` like an unknown channel: fail
+    loud rather than emit a silent mis-route.
     """
     if channel == "left":
         return [(0, _CHANNEL_ROUTE_GAIN_DB, False)]
@@ -289,13 +234,8 @@ def emit_channel_select_mixer(
     *,
     name: str = CHANNEL_SELECT_MIXER,
 ) -> str:
-    """The 2->2 ``channel_select`` Mixer block for one inter-speaker channel.
-
-    Both output channels carry the same content (see
-    :func:`channel_select_sources`). Returns a joined block (callers splice it
-    under a top-level ``mixers:`` map). ``stereo`` is rejected via
-    :func:`channel_select_sources` — it is passthrough and emits no mixer.
-    """
+    """The 2->2 ``channel_select`` Mixer block, joined for a top-level
+    ``mixers:`` map. ``stereo`` raises (:func:`channel_select_sources`)."""
     sources = channel_select_sources(channel)
     return emit_mixer(
         name,
@@ -306,8 +246,7 @@ def emit_channel_select_mixer(
 
 
 # The PROGRAM's width: capture channels, the `master_gain` mixer's `in`, and the
-# channels `mono_sum_sources()` sums. FIXED — `emit_master_gain_pipeline` is a
-# deliberately 2-channel shape (the config contract is stereo-pinned).
+# channels `mono_sum_sources()` sums. The config contract is stereo-pinned.
 FLAT_PROGRAM_WIDTH = 2
 
 
@@ -315,32 +254,18 @@ def emit_master_gain_pipeline(
     left_names: Sequence[str],
     right_names: Sequence[str] | None = None,
 ) -> str:
-    """The standard JTS 2-channel ``pipeline:`` block — ``master_gain``
-    Mixer step, then one ``Filter`` step per channel.
+    """The standard 2-channel ``pipeline:`` block, joined for a top-level
+    ``pipeline:`` map: the ``master_gain`` Mixer step, then one ``Filter`` step
+    per channel.
 
-    Like :func:`emit_mixer`, this spells STRUCTURE with caller data: the
-    filter-name lists are policy and stay in each subsystem's emitter
-    (``peq_*`` vs ``room_peq_*`` naming, chain order); this function owns
-    only how the pipeline is written. The ``master_gain`` step name is
-    deliberately hard-coded — it IS the contract of the configs that
-    carry it (the base outputd config and the correction/sound family;
-    active-speaker configs have no ``master_gain``). Its MAPPING is an
-    identity placeholder on every shape but one: a mono passive topology
+    The ``master_gain`` step name is part of the config contract. Its mapping
+    is an identity placeholder on every shape but one: a mono passive topology
     folds both program channels onto its single declared output there
-    (``jasper.sound.camilla_yaml._master_gain_mixer_yaml``). The step name
-    is the stable anchor a downstream weave would position against — the
-    multi-room channel-split weave once spliced ``channel_select``
-    immediately after it this way, before it was removed as dead code
-    (Wave 1 cleanup, 2026-08-25) — and the reserved hook for future mixer
-    ops. Ducking rides none of this. See the sound-emitter tests for the
-    byte-level contract.
+    (``jasper.sound.camilla_yaml._master_gain_mixer_yaml``). Active-speaker
+    configs have no ``master_gain``.
 
-    ``right_names=None`` (solo) duplicates ``left_names`` onto channel 1 —
-    reproduces the sound emitter's solo pipeline byte-for-byte (the
-    solo-impact contract). A distinct ``right_names`` is the
-    multi-room leader-bake (per-seat correction per channel). Deliberately a
-    2-channel shape: the config contract is stereo-pinned. Returns a joined
-    block (callers splice it under a top-level ``pipeline:`` map).
+    ``right_names=None`` duplicates ``left_names`` onto channel 1; a distinct
+    list carries per-seat correction for each channel.
     """
     left = "[" + ", ".join(left_names) + "]"
     right = left if right_names is None else "[" + ", ".join(right_names) + "]"

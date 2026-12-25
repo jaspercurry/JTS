@@ -4,20 +4,12 @@
 
 """Observe the host's volume slider via ALSA mixer, route to JTS.
 
-The UAC2 gadget exposes the host's volume slider as ALSA mixer
-controls on the Pi side:
-
-  - "PCM Capture Volume"   (integer, range card-defined)
-  - "PCM Capture Switch"   (bool — Mac mute toggle)
-
-This module maps the raw value to JTS's 0-100 listening_level by
-inverting macOS's observed square-root step transfer (see
-`_raw_to_pct`), and POSTs to jasper-control's /volume/set endpoint with
-source="usbsink". The endpoint routes through
-VolumeCoordinator.observe_source_volume(), which goes through echo
-prevention — so a remote twist that triggered an outbound write to the
-gadget mixer (we don't actually do this — see ADR-0281) wouldn't bounce
-back as a phantom user-side change.
+The UAC2 gadget exposes the host's slider as ALSA mixer controls on the Pi:
+"PCM Capture Volume" (integer step index) and "PCM Capture Switch" (bool, the
+Mac mute toggle). This module maps the raw step to the 0-100 listening_level
+(see `_raw_to_pct`) and POSTs it to jasper-control's /volume/set with
+source="usbsink", which reaches VolumeCoordinator.observe_source_volume().
+JTS never writes the gadget mixer (ADR-0281).
 
 Reads are event-driven: `alsaaudio.Mixer.polldescriptors()` hands over
 the control FDs and `asyncio.add_reader` wakes the loop, so nothing runs
@@ -39,20 +31,18 @@ from jasper.output.usbgadget import UAC2_CARD_NAME
 logger = logging.getLogger(__name__)
 
 
-# A host move can precede USB activation or arrive during a measurement hold.
-# A 30 s retry ceiling held a measured +24.75 dB handoff error too long.
+# A host move can precede USB activation or arrive during a measurement hold,
+# and until it lands the level error is audible: keep the retry ceiling short.
 # Startup state is not host intent. An unanswered read can race control startup;
 # an explicit decline needs no further attempt.
 POST_RETRY_INTERVAL_SEC = 1.0
 POST_RETRY_BACKOFF_FACTOR = 2.0
 POST_RETRY_CEILING_SEC = 5.0
-# Equals jasper.active_speaker.session_volume_plan.MAX_WALL_CLOCK_CEILING_S
-# (not imported here — a test pin ties the two): the hard ceiling of any
-# guided measurement, so a slider move during one is still re-presented once
-# the hold lifts. The OTHER decline producer — jasper.volume.volume_coordinator's
-# inactive-source gate — has no ceiling of its own; this cap is what bounds
-# it too. Remove when the coordinator answers a decline with a reason code
-# the bridge can act on.
+# Equals jasper.active_speaker.session_volume_plan.MAX_WALL_CLOCK_CEILING_S,
+# the hard ceiling of a guided measurement (a test ties the two), so a slider
+# move during one is still re-presented once the hold lifts. It also bounds the
+# coordinator's inactive-source decline, which has no ceiling of its own.
+# Remove when a decline carries a reason code that the bridge can act on.
 POST_RETRY_MAX_SEC = 3600.0
 
 # ALSA's simple-mixer layer merges the card's "PCM Capture Volume" and "PCM
@@ -63,12 +53,7 @@ MIXER_ELEMENT_NAME = "PCM"
 
 
 def default_control_url() -> str:
-    """Where jasper-control listens.
-
-    The /volume/set endpoint accepts an optional `source` field; with
-    source="usbsink" the coordinator routes through observe_source_volume
-    (echo-prevented) rather than set_listening_level (authoritative). See
-    jasper.control.server for the handler."""
+    """Where jasper-control listens."""
     return f"http://127.0.0.1:{CONTROL_PORT}"
 
 
@@ -83,16 +68,10 @@ def _load_alsaaudio() -> ModuleType:
 class VolumeBridge:
     """Watches the gadget mixer's control FDs, POSTs changes to jasper-control.
 
-    Lifecycle:
-        bridge.run()  # async, blocks until cancelled
-
-    The bridge does NOT cache jasper-control state. Every observed
-    mixer change triggers one POST; a declined value (e.g. the
-    active-source gate — USB isn't the active source — or a recent
-    cross-process write within the persistence echo window; NOT the
-    coordinator's own-echo window, which is never stamped for USB) is
-    retried with a capped exponential backoff until the controller
-    acknowledges it. Accepted values are deduplicated locally, while the
+    It does not cache jasper-control state. A declined value (USB is not the
+    active source, a measurement holds the fader, or another process wrote the
+    level within the persistence echo window) is retried with a capped
+    exponential backoff. Accepted values are deduplicated here; the
     coordinator owns source and echo policy.
     """
 
@@ -111,47 +90,40 @@ class VolumeBridge:
         self._http_timeout = http_timeout_sec
         self._alsa = alsaaudio_module
 
-        # Read by _open_mixer(). The range is the kernel's STEP INDEX (0 to its
-        # step count), NOT dB; u_audio publishes dB only as the control's TLV.
+        # The kernel's STEP INDEX range, NOT dB; u_audio publishes dB only as
+        # the control's TLV.
         self._vol_min: int = 0
         self._vol_max: int = 0
         self._has_switch: bool = False
 
-        # Last value we POSTed — dedupes repeated observations.
-        # None until jasper-control confirms that the observation was accepted;
-        # transport success alone is insufficient because the controller
-        # deliberately declines observations from an inactive source.
+        # None until jasper-control confirms that it accepted the observation;
+        # transport success alone is not enough, because the controller
+        # declines observations from an inactive source.
         self._last_published_pct: Optional[int] = None
-        # Last value the mixer reported, and whether the host has moved the
-        # slider since startup. Until it has, what we read is state discovery
-        # rather than a host action — a restarted bridge must not erase a mute
+        # Until the host has moved the slider, what we read is state discovery
+        # and not a host action: a restarted bridge must not erase a mute
         # asserted by another surface. The latch stays set once armed, so a
         # move back to the startup value is still intent.
         self._last_observed_pct: Optional[int] = None
         self._host_moved: bool = False
-        # Raw step index + mute state behind the most recent _last_observed_pct,
-        # carried to _post() purely for the usbsink.volume_observed log fields.
+        # Behind the most recent _last_observed_pct, for the
+        # usbsink.volume_observed log fields only.
         self._last_raw: Optional[int] = None
         self._last_muted: bool = False
         self._retry_task: Optional[asyncio.Task[None]] = None
 
-        # Simple-mixer handle for the card, None until _open_mixer() succeeds.
         self._mixer: Any | None = None
 
-        # Bound once the mixer opens. The client carries no connection pool, so
-        # there's nothing to close on shutdown.
+        # The client carries no connection pool, so nothing closes it.
         self._control: Optional[AsyncControlClient] = None
 
     async def run(self) -> None:
         """Open the gadget mixer, then serve its control-FD events forever.
-        Cancellable from the daemon's shutdown path. A mixer that breaks under
-        us (the gadget function re-enumerated) is opened again rather than
-        exiting."""
+        A mixer that breaks under us (the gadget function re-enumerated) is
+        opened again."""
         try:
             while True:
-                # Defer mixer discovery until run() — at __init__ time the
-                # gadget card may not have enumerated yet (init.service has
-                # only just returned).
+                # Not at __init__: the gadget card may not have enumerated yet.
                 try:
                     self._open_mixer()
                 except VolumeBridgeUnavailable as e:
@@ -178,13 +150,9 @@ class VolumeBridge:
             self._cancel_retry()
             self._close_mixer()
 
-    # ------------------------------------------------------------------
-    # Mixer event loop
-    # ------------------------------------------------------------------
-
     def _open_mixer(self) -> None:
         """Open the card's simple-mixer element and read its range, or raise
-        Unavailable."""
+        VolumeBridgeUnavailable."""
         try:
             if self._alsa is None:
                 self._alsa = _load_alsaaudio()
@@ -281,18 +249,12 @@ class VolumeBridge:
                 loop.remove_reader(fd)
             self._close_mixer()
 
-    # ------------------------------------------------------------------
-    # Observation: read both controls, post if changed
-    # ------------------------------------------------------------------
-
     async def _observe(self) -> None:
-        """Read the mixer once and publish the value if it is new."""
         mixer = self._mixer
         assert mixer is not None and self._alsa is not None
-        # The merged "PCM" simple element also has a playback half whenever
-        # the USB mic export is on (p_chmask=1); an unqualified getvolume()
-        # then defaults to PCM_PLAYBACK and returns the kernel's playback
-        # default (80/100) instead of this capture control's value.
+        # With the USB mic export on, "PCM" also has a playback half, and an
+        # unqualified getvolume() defaults to PCM_PLAYBACK: it returns the
+        # kernel's playback default (80/100), not this capture control.
         values = mixer.getvolume(
             units=self._alsa.VOLUME_UNITS_RAW, pcmtype=self._alsa.PCM_CAPTURE,
         )
@@ -301,10 +263,8 @@ class VolumeBridge:
         raw = int(values[0])
         muted = False
         if self._has_switch:
-            # getrec() reports the capture switch: 0 on a muted channel, and
-            # raises on an element that has none. Mute overrides to 0% —
-            # better to underrepresent volume than to let a channel through
-            # when the user expected silence.
+            # getrec() reads 0 on a muted channel and raises on an element
+            # with no switch.
             muted = any(int(v) == 0 for v in mixer.getrec())
         pct = 0 if muted else self._raw_to_pct(raw)
         if pct == self._last_observed_pct:
@@ -364,41 +324,30 @@ class VolumeBridge:
     def _raw_to_pct(self, raw: int) -> int:
         """THE volume curve: raw mixer STEP INDEX -> JTS 0-100 percent.
 
-        The kernel u_audio control reports a 0-based step index, not dB. On
-        the live Mac/UAC2 path, macOS maps its visible slider fraction to approximately the square root of
-        that normalized step index. The bridge must invert that transfer:
+        The kernel u_audio control reports a 0-based step index, not dB. macOS
+        sets it to about the square root of its visible slider fraction, so
+        invert that:
 
             visible_fraction = normalized_step_fraction ** 2
 
-        Hardware points pin the contract: Mac 13% -> step 18/50 -> 12.96%;
-        Mac 25% -> step 25/50 -> 25%; and Mac 64% -> step 40/50 -> 64%.
-        The prior physical-dB-to-amplitude conversion double-applied a
-        perceptual correction: step 40 is -10 dB and became 31.6%, producing
-        the observed Mac 64% / JTS 31% mismatch.
+        Measured on a Mac: 13% -> step 18/50 -> 12.96%; 25% -> step 25/50 ->
+        25%; 64% -> step 40/50 -> 64%.
 
         This is one END of a two-ended contract. The other end is
         jasper.volume.volume_curve.percent_to_db, which turns the resulting
-        listening_level back into a CamillaDSP output dB over the SAME
-        -50 dB floor we advertise to the host. Keep the two aligned:
-        host slider -> UAC2 step index (over the advertised -50..0 dB) ->
-        _raw_to_pct (here) ->
-        listening_level -> percent_to_db.
+        listening_level back into a CamillaDSP dB over the SAME -50 dB floor
+        we advertise to the host. Keep the two aligned.
 
-        The control's physical dB range is only logged: it proves that configfs
-        accepted the intended range. It is not the Mac slider's displayed
-        percent and must not be amplitude-normalized.
+        Do not derive the percent from the control's dB range: step 40 is
+        -10 dB, which reads as 31.6% in amplitude against the Mac's 64%.
         """
         span = self._vol_max - self._vol_min
         if span <= 0:
-            return 50  # degenerate step range; pick something sane
+            return 50
         step_fraction = (raw - self._vol_min) / span
         step_fraction = max(0.0, min(1.0, step_fraction))
         pct = step_fraction * step_fraction * 100.0
         return max(0, min(100, round(pct)))
-
-    # ------------------------------------------------------------------
-    # jasper-control POST
-    # ------------------------------------------------------------------
 
     async def _post(self, pct: int, *, initial: bool = False) -> Optional[bool]:
         """True when jasper-control applied the observation, False when it
@@ -444,8 +393,7 @@ class VolumeBridge:
                 )
                 return False
         else:
-            # A successful but unparseable response cannot prove that the
-            # source-active gate accepted the observation.
+            # An unparseable success cannot prove that the observation landed.
             return None
         log_event(
             logger,
@@ -459,7 +407,4 @@ class VolumeBridge:
 
 
 class VolumeBridgeUnavailable(RuntimeError):
-    """Raised by _open_mixer() when the gadget mixer can't be read.
-    The helper retries with a bounded sleep; `jasper-doctor`'s
-    usbsink state check surfaces the underlying cause when the card or
-    descriptor stays broken."""
+    """Raised by _open_mixer() when the gadget mixer can't be read."""

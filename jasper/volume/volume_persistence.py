@@ -16,8 +16,7 @@
   renderer. A record with one and not the other loads unmuted.
 
 Soft regression at boot: a saved `listening_level` older than 30 min is clamped
-into [20%, 70%] before applying, so yesterday's late-night 90% is not a blast
-in the morning. Within-session restarts keep continuity.
+into [20%, 70%], so last night's 90% is not a blast in the morning.
 
 JSON, atomic tmp+rename, `"version": 2`. A record without a valid
 `listening_level` loads it as None, and boot applies the first-boot default.
@@ -48,22 +47,18 @@ logger = logging.getLogger("jasper.volume_persistence")
 class VolumeRecord:
     main_volume_db: float
     updated_at: datetime
-    # Canonical user-facing volume 0-100; main_volume is derived from it (or
-    # pinned at 0 dB while a push-mode source is active).
+    # main_volume is derived from this, or pinned at 0 dB while a push-mode
+    # source is active.
     listening_level: int | None = None
-    # When the user (or an observed source-side slider) last touched
-    # the volume. Used by the boot-time idle-reset to decide whether
-    # to fall back to a safe default after a long quiet period.
+    # When a user or an observed source slider last touched the volume; the
+    # boot regression measures staleness from it.
     last_used_at: datetime | None = None
-    # Pre-mute listening_level if the speaker is currently muted; None
-    # otherwise. Persisted so a per-request coordinator (jasper-control
-    # builds a fresh one per HTTP call) can see prior mute state set by
-    # an earlier call. Cleared by initialize() at boot — mute state is
-    # per-session, not per-deployment.
+    # The level to restore while muted; None = not muted. Persisted because
+    # jasper-control builds a coordinator per HTTP call. initialize() clears
+    # it: mute state is per session.
     pre_mute_level: int | None = None
-    # Opaque identity for one temporary-mute transition. A long-lived source
-    # observer confirms renderer zero against this token before it may treat a
-    # later nonzero observation as a new user intent.
+    # Identity of one temporary mute: the observer confirms renderer zero
+    # against it before a later nonzero observation counts as user intent.
     mute_token: str | None = None
 
 
@@ -78,9 +73,7 @@ class VolumePersistence:
         self._operation_lock_path = self._path.with_name(
             f".{self._path.name}.operation.lock",
         )
-        # In-memory copy of all persisted fields, so we can write the
-        # full record whenever any single field changes (avoids losing
-        # one field when only another updates).
+        # All persisted fields, so a write of one field does not lose another.
         self._current_main_volume_db: float | None = None
         self._current_listening_level: int | None = None
         self._current_last_used_at: datetime | None = None
@@ -112,11 +105,10 @@ class VolumePersistence:
     async def operation_lock(self):
         """Serialize source-changing volume intents across all daemons.
 
-        The state-file lock above is deliberately tiny. This separate lease may
-        span a slow Spotify actuator without blocking unrelated state
-        readers or handoff diagnostics. Acquisition runs off the event loop so
-        jasper-voice remains responsive while another process owns the lease; a
-        cancelled waiter propagates at once and a lease its worker wins
+        This lease may span a slow Spotify actuator, so it is separate from the
+        tiny state-file lock and blocks no reader. Acquisition runs off the
+        event loop so jasper-voice stays responsive while another process owns
+        it; a cancelled waiter propagates at once, and a lease its worker wins
         afterwards is released.
         """
         async with advisory_file_lock_async(
@@ -126,10 +118,8 @@ class VolumePersistence:
             yield
 
     def load(self) -> VolumeRecord | None:
-        """Read the persisted record. Returns None on missing /
-        corrupt / out-of-range main_volume (caller decides default).
-
-        Legacy fields that no longer have runtime meaning are ignored."""
+        """Read the persisted record. None when it is missing, corrupt or has
+        an out-of-range main_volume; the caller decides the default."""
         try:
             raw = self._path.read_text(encoding="utf-8")
         except FileNotFoundError:
@@ -149,8 +139,7 @@ class VolumePersistence:
             logger.warning("volume persistence: parse failed (%s)", e)
             return None
         if not (VOLUME_FLOOR_MIN_DB - 1.0 <= db <= VOLUME_CEILING_DB + 1.0):
-            # Out of plausible range — refuse rather than restore a
-            # bogus value that could cause loud / silent surprise.
+            # Refuse rather than restore a loud or silent surprise.
             logger.warning(
                 "volume persistence: stored main_volume_db=%.1f out of range; ignoring",
                 db,
@@ -180,9 +169,6 @@ class VolumePersistence:
                 )
         except (TypeError, ValueError, AttributeError):
             last_used_at = None
-        # pre_mute_level — set when the speaker is in the muted state
-        # so the next unmute (potentially from a different coordinator
-        # instance) can restore the prior level.
         pre_mute_level: int | None = None
         try:
             raw_pre_mute = data.get("pre_mute_level")
@@ -209,8 +195,6 @@ class VolumePersistence:
                 "volume persistence: incomplete mute latch; loading unmuted",
             )
             pre_mute_level = mute_token = None
-        # Cache loaded values so subsequent partial-update writes don't
-        # lose any field.
         self._current_main_volume_db = db
         self._current_listening_level = listening_level
         self._current_last_used_at = last_used_at
@@ -239,8 +223,8 @@ class VolumePersistence:
         """Atomically persist or clear one temporary-mute transition.
 
         ``level`` is the restore target. ``mute_token`` identifies this exact
-        mute across jasper-control and jasper-voice so an observer cannot
-        mistake the renderer's stale pre-push value for a post-mute user edit.
+        mute across processes, so jasper-mux's observer cannot mistake the
+        renderer's stale pre-push value for a post-mute user edit.
         """
         with self._state_update():
             if level is not None:
@@ -254,8 +238,8 @@ class VolumePersistence:
             self._current_pre_mute_level = level
             self._current_mute_token = mute_token
             if self._current_main_volume_db is None:
-                # No disk record and no main-volume context. A mute latch by itself
-                # is not enough to invent a synthetic listening level.
+                # A mute latch by itself is not enough to invent a listening
+                # level.
                 logger.debug(
                     "volume persistence: skipping pre_mute write "
                     "(no main_volume context yet)",
@@ -266,18 +250,13 @@ class VolumePersistence:
     def save_listening_level(
         self, percent: int, *, mark_user_change: bool = True,
     ) -> None:
-        """Write the canonical listening_level (0-100) to disk, so a
-        crash doesn't lose the user's last command.
+        """Write the canonical listening_level (0-100) to disk.
 
-        `mark_user_change` controls whether last_used_at is bumped to
-        now. Set False for boot-time restore writes — otherwise every
-        daemon restart would reset the idle-reset clock, masking truly
-        stale levels.
-
-        If `main_volume_db` hasn't been written yet (no save_now call
-        in this process), derive it from listening_level so the file
-        always has a coherent main_volume_db field for diagnostics and
-        external readers of the persisted schema."""
+        ``mark_user_change=False`` (boot restore) leaves ``last_used_at``
+        alone: otherwise every restart would mask a truly stale level. With no
+        `main_volume_db` on disk yet, it is derived from the level so the file
+        always has a coherent one.
+        """
         clamped = max(0, min(100, int(percent)))
         with self._state_update():
             self._current_listening_level = clamped
@@ -288,9 +267,7 @@ class VolumePersistence:
             self._write_full()
 
     def _write_full(self) -> None:
-        """Write the current in-memory state to disk atomically.
-        Always writes known independent state fields so a partial update
-        doesn't lose the others."""
+        """Write every known field to disk atomically."""
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
         except OSError as e:
@@ -300,8 +277,6 @@ class VolumePersistence:
             )
             return
         if self._current_main_volume_db is None:
-            # Shouldn't happen — caller should always set main_volume
-            # before writing. Defensive: skip.
             logger.debug(
                 "volume persistence: skipping write (no main_volume in memory)",
             )
@@ -326,12 +301,9 @@ class VolumePersistence:
                 payload["mute_token"] = self._current_mute_token
         body = json.dumps(payload, indent=2)
         try:
-            # Atomic write via the canonical helper (same-dir tempfile + os.replace).
-            # mode 0660 (group rw): jasper-voice and jasper-mux run as non-root service
-            # users in the shared `jasper` group, and all three of voice/mux/control
-            # read+write this file fresh. Group rw + the group-shared /var/lib/jasper dir
-            # lets them converge; the file carries no secret (just the listening level),
-            # so group read is not a disclosure concern.
+            # mode 0660: jasper-voice and jasper-mux run as non-root users in
+            # the shared `jasper` group, and voice, mux and control all read and
+            # write this file. It carries no secret.
             atomic_write_text(self._path, body, mode=0o660)
         except OSError as e:
             logger.warning(
@@ -368,12 +340,8 @@ def _regress_percent(
     safe_high_pct: int,
     first_boot_default_pct: int,
 ) -> tuple[int, str]:
-    """Shared regression rules. Returns (target_percent, reason).
-
-    No level (pct is None) → first-boot default.
-    Fresh → use as-is. Stale + extreme → clamp into [safe_low, safe_high].
-    Stale but already in safe band → use as-is.
-    """
+    """Returns (target_percent, reason): fresh is used as-is, stale is clamped
+    into [safe_low, safe_high]."""
     if pct is None or age_sec is None:
         return first_boot_default_pct, f"first-boot default ({first_boot_default_pct}%)"
     if age_sec < stale_after_sec:
@@ -406,13 +374,9 @@ def regress_listening_level_if_stale(
     safe_high_pct: int = REGRESS_SAFE_HIGH_PCT,
     first_boot_default_pct: int = FIRST_BOOT_DEFAULT_PCT,
 ) -> tuple[int, str]:
-    """Compute the listening_level (0-100) to restore at boot.
-
-    Prefers `last_used_at` for staleness if present (the timestamp of
-    the last user-initiated change), falling back to `updated_at`. A record
-    without a listening_level gets the first-boot default.
-    Returns (target_percent, reason_string).
-    """
+    """The listening_level (0-100) to restore at boot, as
+    (target_percent, reason). Staleness counts from `last_used_at`, else
+    `updated_at`."""
     now = now or datetime.now(timezone.utc)
     age_sec = (
         None

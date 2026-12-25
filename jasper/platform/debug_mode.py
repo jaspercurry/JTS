@@ -4,8 +4,7 @@
 
 """Single source of truth for the runtime **debug-logging toggle**.
 
-Persisted by ``jasper-control`` to ``/var/lib/jasper/debug.env`` (a
-wizard-owned ``*.env`` SSOT, like ``voice_provider.env``). Schema, all keys
+``jasper-control`` persists it to ``/var/lib/jasper/debug.env``. All keys are
 optional (absence means normal INFO)::
 
     JASPER_DEBUG_VOICE=1            # one per subsystem id (see SUBSYSTEMS)
@@ -13,19 +12,16 @@ optional (absence means normal INFO)::
     JASPER_DEBUG_CONTROL=1
     JASPER_DEBUG_EXPIRES_AT=1717000000   # unix epoch; shared auto-expiry
 
-**Additive only.** It only raises verbosity (INFO to DEBUG); it never lowers a
-logger and never touches WARNING/ERROR or the structured ``event=`` lines.
+It only raises verbosity (INFO to DEBUG); it never touches WARNING/ERROR or the
+structured ``event=`` lines.
 
-**Auto-expiry.** One shared ``JASPER_DEBUG_EXPIRES_AT`` bounds the session
-(default 2 h, re-armed on each toggle change). Once it passes,
-:func:`resolve_debug_state` reports everything inactive even if the flags are
-still ``1``. Each daemon owns its in-process self-quiet timer; nothing rewrites
-the file at expiry.
+Once ``JASPER_DEBUG_EXPIRES_AT`` passes, :func:`resolve_debug_state` reports
+everything inactive even if the flags are still ``1``. Each daemon owns its
+in-process self-quiet timer; nothing rewrites the file at expiry.
 
-Daemons read the file, not ``os.environ`` (frozen at process start; see
-:mod:`jasper.voice.provider_state`). The level is set once at startup
-(``apply_for`` right after ``logging_setup.configure_logging``); a toggle
-applies in process or by restarting the unit, per subsystem policy.
+Daemons read the file, not ``os.environ`` (frozen at process start). The level is
+set at startup (:func:`apply_for`); a toggle applies in process or by restarting
+the unit, per subsystem policy.
 """
 from __future__ import annotations
 
@@ -38,14 +34,10 @@ from typing import Literal
 from jasper.platform.env_load import parse_env_file
 from jasper.platform.service_units import AEC_BRIDGE_SERVICE, JASPER_VOICE_SERVICE
 
-# Wizard-owned SSOT. Path (not contents) overridable for tests / headless
-# imaging via JASPER_DEBUG_FILE — a static deploy constant, so reading it
-# once is fine; only the file's *contents* are read fresh on every call.
 DEBUG_FILE = "/var/lib/jasper/debug.env"
 
-# Default debug-session lifetime. Verbose-in-production is a session,
-# never a default — so the toggle auto-expires. 2 h is long enough to
-# reproduce an issue, short enough that a forgotten toggle self-heals.
+# Long enough to reproduce an issue, short enough that a forgotten toggle
+# self-heals.
 DEFAULT_TTL_SEC = 2 * 60 * 60
 
 EXPIRES_KEY = "JASPER_DEBUG_EXPIRES_AT"
@@ -56,11 +48,9 @@ ApplyPolicy = Literal["in_process", "restart"]
 
 @dataclass(frozen=True)
 class Subsystem:
-    """One togglable subsystem. ``unit`` is the systemd unit
-    ``jasper-control`` touches to apply a change; ``apply_policy`` says
-    whether that is an in-process apply or a restart. ``loggers`` are the logger
-    names raised to DEBUG inside that daemon's process (each daemon is one
-    process, so the daemon's whole ``jasper`` tree is the natural unit)."""
+    """One togglable subsystem. ``unit`` is the systemd unit that
+    ``jasper-control`` restarts when ``apply_policy`` is ``restart``. ``loggers``
+    are raised to DEBUG inside that daemon's process."""
 
     id: str
     unit: str
@@ -69,11 +59,7 @@ class Subsystem:
     apply_policy: ApplyPolicy = "restart"
 
 
-# The subsystems the Debug card exposes. Extensible: add a row here, wire
-# apply_for() into that daemon's startup, and it appears on /system.
-# (mux takes its level from a --log-level CLI arg and shairport from its own
-# config-file log_verbosity — both read their level from somewhere other than
-# the Debug card, deferred.)
+# To add one: a row here, and :func:`apply_for` in that daemon's startup.
 SUBSYSTEMS: dict[str, Subsystem] = {
     "voice": Subsystem(
         "voice", JASPER_VOICE_SERVICE, "Voice", ("jasper",),
@@ -87,16 +73,13 @@ SUBSYSTEMS: dict[str, Subsystem] = {
 
 
 def env_key(subsystem_id: str) -> str:
-    """The per-subsystem env key, e.g. ``voice`` → ``JASPER_DEBUG_VOICE``."""
     return f"JASPER_DEBUG_{subsystem_id.upper()}"
 
 
 @dataclass(frozen=True)
 class DebugState:
-    """Resolved debug state at a point in time. ``configured`` is the raw
-    set of subsystems flagged ``=1`` in the file; ``active`` applies the
-    shared expiry (empty once expired). Consumers gating behaviour use
-    ``active``; the UI shows ``configured`` + ``remaining_sec``."""
+    """``configured`` is the raw set of subsystems flagged ``=1`` in the file;
+    ``active`` applies the shared expiry."""
 
     configured: frozenset[str]
     expires_at: float | None
@@ -118,8 +101,7 @@ class DebugState:
 
 
 def resolve_debug_state(env: dict[str, str], now: float) -> DebugState:
-    """Pure resolver from an already-parsed env mapping. No IO, so the
-    file readers below and ``jasper-control``'s endpoint share one rule.
+    """The one rule for the file readers and ``jasper-control``'s endpoint.
     Unknown/malformed values fail toward *off* (normal INFO)."""
     configured = frozenset(
         sid for sid in SUBSYSTEMS if (env.get(env_key(sid)) or "").strip() == "1"
@@ -129,16 +111,14 @@ def resolve_debug_state(env: dict[str, str], now: float) -> DebugState:
         expires_at: float | None = float(raw) if raw else None
     except ValueError:
         expires_at = None
-    # An expiry with nothing configured is meaningless; normalise to None.
+    # An expiry with nothing configured is meaningless.
     if not configured:
         expires_at = None
     return DebugState(configured=configured, expires_at=expires_at, now=now)
 
 
 def read_debug_state(path: str | None = None, now: float | None = None) -> DebugState:
-    """Read debug state fresh from the SSOT file. Best-effort: a missing
-    or unreadable file resolves to "nothing in debug" rather than
-    raising (``parse_env_file`` returns ``{}`` on any OSError)."""
+    """A missing or unreadable file resolves to "nothing in debug"."""
     return resolve_debug_state(
         parse_env_file(path or DEBUG_FILE),
         time.time() if now is None else now,
@@ -153,12 +133,9 @@ def compute_env_update(
     now: float,
     ttl: float = DEFAULT_TTL_SEC,
 ) -> dict[str, str]:
-    """Pure computation of the env-file updates for toggling one
-    subsystem. Builds on the *active* set and rewrites every flag, so a
-    flag left on disk past its expiry goes back to ``0`` instead of being
-    revived by the new expiry. Re-arms the shared expiry to ``now + ttl``
-    whenever anything is (or stays) enabled; clears it when the last
-    subsystem goes off."""
+    """The env-file updates for toggling one subsystem. Builds on the *active* set
+    and rewrites every flag, so a flag left on disk past its expiry is not revived
+    by the new expiry. Re-arms the shared expiry while anything is enabled."""
     if subsystem_id not in SUBSYSTEMS:
         raise ValueError(f"unknown debug subsystem: {subsystem_id!r}")
     after = set(resolve_debug_state(current, now).active)
@@ -170,17 +147,12 @@ def compute_env_update(
 
 
 def _console_handler() -> "logging.Handler | None":
-    """The live journal ``StreamHandler`` (the one ``configure_logging`` adds to
-    root, writing to stderr). The debug toggle raises/lowers *this* handler's
-    level — the logger is held at DEBUG by the flight recorder (Tier C), so
-    the handler is the knob that decides whether DEBUG reaches the journal.
+    """The live journal ``StreamHandler``. The flight recorder holds the logger at
+    DEBUG, so this handler's level decides whether DEBUG reaches the journal.
 
-    Prefer the handler whose stream is stderr/stdout so an unrelated
-    StreamHandler can't be mistaken for the console (which could leave the
-    real journal handler emitting DEBUG). The fallback for setups without a
-    stderr/stdout handler (e.g. tests) matches exact type only, so a
-    subclass like pytest's ``LogCaptureHandler`` is never mistaken for the
-    console."""
+    Prefer the handler whose stream is stderr/stdout, so an unrelated
+    StreamHandler is not mistaken for the console. The fallback matches the exact
+    type only, so pytest's ``LogCaptureHandler`` is not either."""
     import sys
     consoles = (sys.stderr, sys.stdout)
     fallback = None
@@ -193,17 +165,14 @@ def _console_handler() -> "logging.Handler | None":
 
 
 def set_console_debug(on: bool) -> None:
-    """Raise (DEBUG) or lower (INFO) the journal handler. No-op when there's
-    no console handler yet (e.g. before ``configure_logging``)."""
+    """No-op before ``configure_logging`` installs a console handler."""
     h = _console_handler()
     if h is not None:
         h.setLevel(logging.DEBUG if on else logging.INFO)
 
 
-# Per-process self-quiet: when a debug session's shared TTL elapses, the
-# daemon drops its OWN journal handler back to INFO *in process* — no restart.
-# Armed by apply_for whenever the journal is raised to DEBUG with a future
-# expiry; one timer per process. `_make_timer` is a seam for tests.
+# When the shared TTL elapses, the daemon drops its OWN journal handler back to
+# INFO in process, with no restart. One timer per process.
 _self_quiet_timer = None
 _self_quiet_lock = threading.Lock()
 
@@ -237,13 +206,10 @@ def apply_for(
     now: float | None = None,
     path: str | None = None,
 ) -> bool:
-    """Apply the persisted debug toggle for a subsystem at daemon startup
-    (called by the flight recorder, or directly when the recorder is
-    disabled). When the subsystem is toggled on, raise its loggers AND the
-    journal handler to DEBUG; when off, pin the journal handler back to
-    INFO. Returns whether the subsystem is actively toggled on.
-    Best-effort — never raises, so a malformed ``debug.env`` can't break
-    daemon startup (fails toward off)."""
+    """Apply the persisted toggle for a subsystem at daemon startup: its loggers
+    AND the journal handler go to DEBUG when it is on, and the journal handler to
+    INFO when off. Returns whether it is on. Never raises, so a malformed
+    ``debug.env`` cannot break startup."""
     sub = SUBSYSTEMS.get(subsystem_id)
     if sub is None:
         return False
@@ -254,7 +220,6 @@ def apply_for(
             for name in sub.loggers:
                 logging.getLogger(name).setLevel(logging.DEBUG)
         set_console_debug(active)
-        # Drop the journal handler back to INFO at the TTL, in process.
         if active and state.remaining_sec > 0:
             _arm_self_quiet(state.remaining_sec)
         else:

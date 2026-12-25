@@ -4,10 +4,9 @@
 
 """Canonical structured-log emitter for JTS `event=` lines.
 
-Renders the grep-friendly ``event=<domain>.<action> k=v`` shape, with an
-opt-in JSON sink (``JASPER_LOG_JSON=1``). Stdlib-only; it emits through the
-caller's own logger so handler levels, the flight recorder and journald
-routing keep working.
+Renders the grep-friendly ``event=<domain>.<action> k=v`` shape, or JSON with
+``JASPER_LOG_JSON=1``. Stdlib-only; it emits through the caller's own logger so
+handler levels, the flight recorder and journald routing keep working.
 """
 from __future__ import annotations
 
@@ -19,12 +18,8 @@ from typing import Any
 __all__ = ["log_event", "render_logfmt", "render_json", "json_mode_enabled"]
 
 
-# Printable characters that force a value to be quoted in logfmt. A bare token
-# (no ASCII space/control, no `=`, no quote, no backslash) is emitted as-is. C0/DEL
-# controls and Unicode line separators are handled by _unsafe_logfmt_char.
-# A backslash forces quoting too: a bare `C:\x` is not safely
-# round-trippable by a logfmt parser, and backslashes are rare in JTS
-# field values (log paths are POSIX), so the churn is negligible.
+# Printable characters that force a value to be quoted; `_unsafe_logfmt_char` adds
+# the controls. Backslash too: a logfmt parser cannot round-trip a bare `C:\x`.
 _NEEDS_QUOTING = (" ", "\t", "\n", "\r", "=", '"', "\\")
 
 
@@ -59,13 +54,9 @@ def _escape_logfmt_text(text: str) -> str:
 
 
 def json_mode_enabled(env: dict[str, str] | None = None) -> bool:
-    """True when the JSON log sink is requested via JASPER_LOG_JSON.
-
-    Read per call (one dict lookup) rather than cached at import so a
-    test — or an operator flipping the env for one daemon — gets the
-    live value without import-order surprises. Mirrors the lazy read
-    in ``jasper.platform.flight_recorder``. The set is the truthy half of
-    ``jasper.platform.env_load.parse_bool_value``, spelled here to stay stdlib-only.
+    """Read per call, so an operator or a test can flip the env. The set is the
+    truthy half of ``jasper.platform.env_load.parse_bool_value``, spelled here to
+    stay stdlib-only.
     """
     source = os.environ if env is None else env
     raw = source.get("JASPER_LOG_JSON")
@@ -75,15 +66,8 @@ def json_mode_enabled(env: dict[str, str] | None = None) -> bool:
 
 
 def _render_value(value: Any) -> str:
-    """Render one field value to its logfmt token.
-
-    Predictable scalars: ``None`` → ``null``; ``bool`` → ``true`` /
-    ``false`` (checked before int, since ``bool`` is an ``int``
-    subclass); ``float`` via ``repr`` so ``1.0`` stays ``1.0`` and
-    doesn't collapse to ``1``. Everything else is stringified, then
-    quoted+escaped only if it is empty or contains an ASCII space, ``=``,
-    a quote, a backslash, an ASCII control, or a Unicode line separator.
-    """
+    """One field value as its logfmt token. ``bool`` is checked before int because
+    it is an ``int`` subclass; ``repr`` keeps ``1.0`` from collapsing to ``1``."""
     if value is None:
         return "null"
     if isinstance(value, bool):
@@ -100,12 +84,8 @@ def _render_value(value: Any) -> str:
 
 
 def render_logfmt(name: str, fields: dict[str, Any]) -> str:
-    """Render ``event=<name> k=v ...`` in logfmt, fields in call order.
-
-    ``name`` is emitted unescaped as the ``event=`` value — names are
-    the ``domain.action`` vocabulary, never untrusted, so quoting them
-    would just churn every existing grep.
-    """
+    """``event=<name> k=v ...``, fields in call order. ``name`` is unescaped: it is
+    from the ``domain.action`` vocabulary, never untrusted."""
     parts = [f"event={name}"]
     for key, value in fields.items():
         parts.append(f"{key}={_render_value(value)}")
@@ -113,12 +93,8 @@ def render_logfmt(name: str, fields: dict[str, Any]) -> str:
 
 
 def render_json(name: str, fields: dict[str, Any]) -> str:
-    """Render one JSON object: ``{"event": name, ...fields}``.
-
-    Non-JSON-native values (e.g. an exception) fall back to ``str``
-    so a non-JSON-serializable object does not raise. ``event`` is
-    always the first key.
-    """
+    """One JSON object, ``event`` first. A non-JSON-native value (an exception)
+    falls back to ``str``."""
     payload: dict[str, Any] = {"event": name}
     payload.update(fields)
     return json.dumps(payload, default=str)
@@ -134,44 +110,25 @@ def log_event(
     fields: dict[str, Any] | None = None,
     **kwfields: Any,
 ) -> None:
-    """Emit one canonical structured event line through ``logger``.
+    """Emit one structured event line through ``logger``.
 
-    ``name`` is the ``domain.action`` event name (e.g.
-    ``"knob.action"``); keyword fields become ``k=v`` pairs in the
-    order given. Renders logfmt by default, or a JSON object when
-    ``JASPER_LOG_JSON`` is truthy. The line is fully rendered before
-    it reaches ``logger`` (no lazy ``%`` args), so values containing
-    ``%`` are safe.
+    ``name`` is the ``domain.action`` event name (e.g. ``"knob.action"``); keyword
+    fields become ``k=v`` pairs in the order given. The line is fully rendered
+    before it reaches ``logger``, so values containing ``%`` are safe.
 
-    ``exc_info`` is passed straight to ``logger.log`` — pass ``True``
-    from an ``except`` block to attach the current traceback. It defaults to
-    ``False`` for the common non-exception path.
-
-    ``fields`` is an explicit ordered mapping merged *before* the
-    keyword fields. Use it for a field whose name can't be a keyword
-    argument: one that collides with a reserved parameter — chiefly
-    ``level`` (the volume level is a field literally named ``level``)
-    or ``exc_info`` — or one that isn't a valid Python identifier.
-    Order is preserved (``fields`` first, then ``**kwfields``), so a
-    collision-free event can keep using plain keywords and only the
-    rare colliding one reaches for ``fields=``.
-
-    ``logger`` and ``name`` are positional-only so an event can carry
-    fields literally named ``logger`` or ``name`` without colliding.
+    ``fields`` is merged *before* the keyword fields. Use it for a field whose name
+    cannot be a keyword: ``level`` (the volume level), ``exc_info``, or one that is
+    not a Python identifier. ``logger`` and ``name`` are positional-only so an event
+    can carry fields with those names.
     """
     merged: dict[str, Any] = {**(fields or {}), **kwfields}
     if json_mode_enabled():
         message = render_json(name, merged)
     else:
         message = render_logfmt(name, merged)
-    # `jasper_event` carries the event name as a record attribute. The
-    # rendered message interpolates every field value, so it does not
-    # identify the call site; handlers that group records by origin
-    # (jasper.platform.flight_recorder) need the name separately.
+    # The rendered message interpolates every field value, so a handler that groups
+    # records by origin (jasper.platform.flight_recorder) needs the name separately.
     extra = {"jasper_event": name}
-    # Only thread exc_info when asked, so the common (non-exception)
-    # path is exactly `logger.log(level, message)` — same LogRecord
-    # (exc_info=None) as the plain call this replaces.
     if exc_info:
         logger.log(level, message, exc_info=exc_info, extra=extra)
     else:

@@ -4,25 +4,19 @@
 
 """Global sound-output settings (distinct from per-profile EQ).
 
-These shape the single output gain stage shared by every preference
-profile, so they live apart from :class:`~jasper.sound.profile.SoundProfile`:
+Every preference profile shares this output gain stage:
 
-- ``headroom_trim_db`` — a fixed digital attenuation the listener can dial
-  in for clip safety when running JTS at full digital volume into an
-  external amp (with headroom, boosts can't reach 0 dBFS and clip).
-  ``0`` by default, so boosts apply at unity — how a consumer EQ behaves.
-- ``match_loudness`` — when on, each profile is turned down by its
-  loudness-weighted gain so switching profiles compares tone, not volume.
-  ``False`` by default.
-- ``volume_floor_db`` — the calibrated audible floor for the global
-  1..100% speaker-volume curve. 0% remains a true mute; 1% maps to this
-  floor. The default preserves the original shipped curve.
+- ``headroom_trim_db``: fixed digital attenuation for clip safety when JTS runs
+  at full digital volume into an external amp. ``0`` by default, so boosts
+  apply at unity.
+- ``match_loudness``: turns each profile down by its loudness-weighted gain, so
+  switching profiles compares tone, not volume.
+- ``volume_floor_db``: the floor of the global 1..100% speaker-volume curve. 0%
+  is a true mute; 1% sits strictly above this floor.
 
-Single source of truth: ``/var/lib/jasper/sound_settings.json``,
-wizard-owned (the split ``/sound/eq/`` and ``/sound/output/`` pages). Absence or
-corruption fails soft to
-the defaults above — which are also the "change nothing" state — so a
-missing or bad file can never silently alter the sound.
+``/var/lib/jasper/sound_settings.json`` is wizard-owned (``/sound/eq/`` and
+``/sound/output/``). An absent or corrupt file gives the "change nothing"
+defaults, so it can never silently alter the sound.
 """
 
 from __future__ import annotations
@@ -67,15 +61,12 @@ __all__ = [
 
 SETTINGS_PATH = "/var/lib/jasper/sound_settings.json"
 
-# Bound on the manual headroom trim. ±12 dB mirrors the per-band EQ range;
-# more than 12 dB of global attenuation is volume control, not headroom.
+# More than 12 dB of global attenuation is volume control, not headroom.
 HEADROOM_TRIM_MAX_DB = 12.0
 
 
 @dataclass(frozen=True)
 class SoundSettings:
-    """Global output settings shared by every preference profile."""
-
     headroom_trim_db: float = 0.0
     match_loudness: bool = False
     volume_floor_db: float = DEFAULT_VOLUME_FLOOR_DB

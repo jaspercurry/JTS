@@ -42,9 +42,8 @@ RecordT = TypeVar("RecordT", bound=_NamedRecord)
 
 
 class RecordRegistry(Generic[RecordT]):
-    """Load/save/lookup half of an on-disk registry of per-household-member
-    records keyed by `name`. A subclass owns its record dataclass, its
-    `_record_from_dict` and its own `add_or_update`."""
+    """On-disk registry of per-household-member records keyed by `name`. A
+    subclass owns its record dataclass, `_record_from_dict` and `add_or_update`."""
 
     # Group read (never world): the index names household members, and every
     # reader in the compartment's group must load what the wizard wrote.
@@ -67,10 +66,8 @@ class RecordRegistry(Generic[RecordT]):
 
     @classmethod
     def load(cls, path: str | None = None) -> Self:
-        """Load from disk, or return an empty registry if the file is
-        missing. Empty is a valid state — it means no accounts have been
-        configured yet (e.g., fresh install before anyone has run the
-        web setup)."""
+        """A missing file is an empty registry: a valid state before the web
+        setup has run."""
         path = path if path is not None else cls.default_path
         try:
             with open(path) as f:

@@ -2,12 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""BlueZ AVRCP transport control and the A2DP-sink presence probe.
-
-One ObjectManager read answers each question: whether a phone has an A2DP
-transport to us (mux and the source-state poll), its volume, and which
-MediaPlayer1 to drive (Play/Pause/Next).
-"""
+"""BlueZ AVRCP transport control and the A2DP-sink presence probe, each from
+one ObjectManager read."""
 from __future__ import annotations
 
 import asyncio
@@ -25,8 +21,8 @@ BLUEZ_PLAYER_IFACE = "org.bluez.MediaPlayer1"
 BLUEZ_TRANSPORT_IFACE = "org.bluez.MediaTransport1"
 
 # BlueZ answers GetManagedObjects out of its own cache, so this bounds a
-# wedged bus, not a slow one. Two callers are on hot paths: every mux BT
-# transport command, and the per-tick source-state poll.
+# wedged bus, not a slow one. Hot paths: every mux BT transport command, and
+# the per-tick source-state poll.
 BLUEZ_PROBE_TIMEOUT_SEC = 2.0
 
 
@@ -34,8 +30,7 @@ async def _bluez_objects(session: BluezSession | None = None) -> dict[str, Any] 
     """One bounded object-tree read; None when BlueZ failed."""
     try:
         # lazy: import cost. dbus_next behind .adapter is ~10 MB RSS that the
-        # resident mux/voice daemons importing this module must not hold for a
-        # path used once per Bluetooth preempt (tests/test_lazy_imports.py).
+        # resident daemons importing this module must not hold.
         # Guarded: an absent dbus_next is an unreachable bus, not a raise into
         # mux's probe gather, and BLUEZ_ERRORS below is unbound if it fails.
         from .adapter import BLUEZ_ERRORS, managed_objects  # lazy
@@ -55,8 +50,7 @@ def _a2dp_sink_transport(objects: dict[str, Any]) -> dict[str, Any] | None:
     """The first A2DP-sink transport with a Device1 path, in any state.
 
     Such a ``MediaTransport1`` exists exactly while a phone has the A2DP sink
-    profile connected — the same fact the bluealsa PCM list used to report —
-    so a connected-but-paused phone still counts.
+    profile connected, so a connected-but-paused phone still counts.
 
     The UUID filter is load-bearing: bluez-alsa also runs an a2dp-source
     endpoint (JTS -> headset) and SCO/HFP transports surface on this same
@@ -118,9 +112,8 @@ async def a2dp_sink_volume() -> int | None:
 async def bluetooth_avrcp_call(method: str, session: BluezSession | None = None) -> None:
     """Invoke a no-arg AVRCP method on the active BlueZ MediaPlayer1."""
     try:
-        # Guarded for the same reason as in _bluez_objects: an absent
-        # dbus_next is one failed transport command, not a ModuleNotFoundError
-        # escaping into mux's preempt path.
+        # Guarded: an absent dbus_next is one failed transport command, not a
+        # ModuleNotFoundError escaping into mux's preempt path.
         from dbus_next import Message  # type: ignore  # lazy: import cost
 
         from .adapter import BLUEZ_BUS, BLUEZ_ERRORS, bluez_session  # lazy: import cost
