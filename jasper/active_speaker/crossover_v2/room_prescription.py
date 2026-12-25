@@ -22,7 +22,7 @@ imported from it or :mod:`._prescription_common`.
 from __future__ import annotations
 
 from ._prescription_common import (
-    SECTION_PRESCRIPTION_MAX_BYTES, Advisory, advise, parse_peq, read_prescriber, read_rationale, refuse,
+    Advisory, Header, advise, check_evaluable, check_header, parse_peq, read_prescriber, read_rationale, refuse,
 )
 
 from collections.abc import Mapping, Sequence
@@ -73,7 +73,6 @@ from .blend_prescription import (
     PRESCRIPTION_PROHIBITED_FIELD,
     PRESCRIPTION_SCHEMA_UNSUPPORTED,
     BlendPrescriptionRefused,
-    find_prohibited_keys,
     # Renamed only to stay distinct from this module's own identifiers.
     BLEND_PRESCRIPTION_MALFORMED as PRESCRIPTION_MALFORMED,
 )
@@ -91,7 +90,6 @@ __all__ = [
     "SIDE_MALFORMED",
     "TAPER_VIOLATED",
     "RoomMedian",
-    "check_room_document_size",
     "RoomPrescription",
     "RoomPrescriptionRefused",
     "read_room_median",
@@ -151,24 +149,17 @@ ROOM_CANDIDATE_FIELD = "room_correction"
 #: One refusal class for both doors.
 RoomPrescriptionRefused = BlendPrescriptionRefused
 
-#: Top-level fields a proposal may carry. Anything else is refused, so a
-#: misspelled ``sides`` cannot leave the gate accepting an empty prescription.
-_PRESCRIPTION_FIELDS = frozenset({
+#: A field the header does not list is refused, so a misspelled ``sides``
+#: cannot leave the gate accepting an empty prescription.
+_HEADER = Header(ROOM_PRESCRIPTION_KIND, ROOM_PRESCRIPTION_SCHEMA_VERSION, frozenset({
     "artifact_schema_version",
     "kind",
     ROOM_MEDIAN_FIELD,
     "prescriber",
     "sides",
     "rationale",
-})
-
-
-def check_room_document_size(payload: bytes) -> None:
-    """The room section's size bound, applied where the driver section's is."""
-    if len(payload) > SECTION_PRESCRIPTION_MAX_BYTES:
-        refuse(ROOM_PRESCRIPTION_TOO_LARGE,
-               f"a room prescription may be at most {SECTION_PRESCRIPTION_MAX_BYTES} bytes, got {len(payload)}",
-               max_bytes=SECTION_PRESCRIPTION_MAX_BYTES, got_bytes=len(payload))
+}), malformed=PRESCRIPTION_MALFORMED, unsupported=PRESCRIPTION_SCHEMA_UNSUPPORTED,
+    prohibited=PRESCRIPTION_PROHIBITED_FIELD, evidence=frozenset({"supported"}))
 
 
 def _unavailable(detail: str, **evidence: Any) -> NoReturn:
@@ -439,52 +430,6 @@ def _parse_sides(raw: Any) -> dict[str, tuple[dict[str, Any], ...]]:
     return sides
 
 
-def _parse_prescription(
-    raw: Mapping[str, Any],
-) -> tuple[dict[str, tuple[dict[str, Any], ...]], Any, str, str, str, int]:
-    """Shape, identity and provenance — and none of the bounds."""
-    if not isinstance(raw, Mapping):
-        refuse(
-            PRESCRIPTION_MALFORMED,
-            f"a prescription must be a mapping, got {type(raw).__name__}",
-        )
-    # BEFORE the unknown-field check: every prohibited key is also an unknown
-    # one, so `volume_db` would otherwise read as a typo.
-    prohibited = sorted(set(find_prohibited_keys(raw)))
-    if prohibited:
-        refuse(
-            PRESCRIPTION_PROHIBITED_FIELD,
-            f"a prescription may not name {', '.join(prohibited)}: it supplies "
-            "numbers into a fixed shape, never configuration, coefficients, or "
-            "a per-role value",
-            prohibited=prohibited,
-        )
-    unknown = sorted(set(raw) - _PRESCRIPTION_FIELDS)
-    if unknown:
-        refuse(
-            PRESCRIPTION_MALFORMED,
-            f"unknown prescription field(s): {', '.join(unknown)}",
-        )
-    if raw.get("kind") != ROOM_PRESCRIPTION_KIND:
-        refuse(
-            PRESCRIPTION_MALFORMED,
-            f"a prescription must name kind={ROOM_PRESCRIPTION_KIND!r}, got "
-            f"{raw.get('kind')!r}",
-        )
-    version = raw.get("artifact_schema_version")
-    if version != ROOM_PRESCRIPTION_SCHEMA_VERSION:
-        refuse(
-            PRESCRIPTION_SCHEMA_UNSUPPORTED,
-            "this build speaks room prescription schema "
-            f"{ROOM_PRESCRIPTION_SCHEMA_VERSION}, got {version!r}",
-            supported=ROOM_PRESCRIPTION_SCHEMA_VERSION,
-        )
-    echoed = raw.get(ROOM_MEDIAN_FIELD)
-    model, operator = read_prescriber(raw.get("prescriber"))
-    rationale, dropped = read_rationale(raw.get("rationale"), reason=PRESCRIPTION_MALFORMED)
-    return _parse_sides(raw.get("sides")), echoed, model, operator, rationale, dropped
-
-
 def _checked_median(
     median: RoomMedian | None, supplied_sha256: Any, round_id: str
 ) -> RoomMedian:
@@ -495,10 +440,6 @@ def _checked_median(
     if not round_id.strip():
         _unavailable("no round names the supplied room median")
     return median
-
-
-#: Above this a gain's 10**(gain/40) overflows 64-bit arithmetic.
-_GAIN_DB_EVALUABLE_MAX = 40.0 * float(np.log10(np.finfo(np.float64).max))
 
 
 _advise = partial(advise, "room")
@@ -519,20 +460,8 @@ def _check_filters(
     advisories: list[Advisory] = []
     for side, entries in sides.items():
         for position, entry in enumerate(entries):
-            where = f"side {side!r} filter {position}"
+            check_evaluable(entry, reason=FILTER_MALFORMED, where=f"side {side!r} filter {position}")
             freq, q, gain = entry["freq"], entry["q"], entry["gain"]
-            if not EVALUABLE_HZ_MIN <= freq <= EVALUABLE_HZ_MAX:
-                refuse(FILTER_MALFORMED, f"{where} at {freq:g} Hz is outside {EVALUABLE_HZ_MIN:g}-"
-                       f"{EVALUABLE_HZ_MAX:g} Hz, where this system builds and evaluates it",
-                       freq_hz=freq, evaluable_hz=[EVALUABLE_HZ_MIN, EVALUABLE_HZ_MAX])
-            if not EVALUABLE_Q_MIN <= q <= EVALUABLE_Q_MAX:
-                refuse(FILTER_MALFORMED, f"{where} Q {q:g} is outside {EVALUABLE_Q_MIN:g}-{EVALUABLE_Q_MAX:g}",
-                       q=q, evaluable_q=[EVALUABLE_Q_MIN, EVALUABLE_Q_MAX])
-            # 10**(gain/40) is exactly 0.0 below ~-12960 dB, and the biquad
-            # evaluator divides by it.
-            if gain > _GAIN_DB_EVALUABLE_MAX or 10.0 ** (gain / 40.0) == 0.0:
-                refuse(FILTER_MALFORMED, f"{where} gain {gain:g} dB exceeds finite 64-bit arithmetic "
-                       "and cannot be evaluated or emitted")
             at = {"side": side, "filter": position, "freq_hz": freq}
             if not lo <= freq <= hi:
                 advisories.append(_advise(FILTER_OUTSIDE_REGION, at, freq, lo if freq < lo else hi, "Hz"))
@@ -625,7 +554,9 @@ def _room_inputs(
     round_id: str,
     sides: Sequence[str],
 ) -> tuple[dict[str, tuple[dict[str, Any], ...]], bool | None, str, str, str, int, RoomMedian]:
-    prescribed, echoed, model, operator, rationale, dropped = _parse_prescription(raw)
+    check_header(raw, _HEADER)
+    rationale, dropped = read_rationale(raw.get("rationale"), reason=PRESCRIPTION_MALFORMED)
+    prescribed = _parse_sides(raw.get("sides"))
     if set(prescribed) != set(sides):
         refuse(
             SIDE_MALFORMED,
@@ -637,8 +568,8 @@ def _room_inputs(
     measured_side = (median.evidence or {}).get("basis", {}).get("side")
     if measured_side is not None and set(sides) != {measured_side}:
         refuse(SIDE_MALFORMED, "the median measures another side", measured_side=measured_side)
-    answers_median = echoed == room_median_sha256 if ROOM_MEDIAN_FIELD in raw else None
-    return prescribed, answers_median, model, operator, rationale, dropped, median
+    answers_median = raw[ROOM_MEDIAN_FIELD] == room_median_sha256 if ROOM_MEDIAN_FIELD in raw else None
+    return prescribed, answers_median, *read_prescriber(raw.get("prescriber")), rationale, dropped, median
 
 
 def preview_room_prescription(raw: Mapping[str, Any], *, room_median: RoomMedian,
@@ -655,12 +586,10 @@ def preview_room_prescription(raw: Mapping[str, Any], *, room_median: RoomMedian
 
 
 def read_room_prescription(
-    raw: Mapping[str, Any] | None, *, room_median: RoomMedian | None,
+    raw: Mapping[str, Any], *, room_median: RoomMedian | None,
     room_median_sha256: str | None, round_id: str, sides: Sequence[str],
-) -> RoomPrescription | None:
+) -> RoomPrescription:
     """Parse the measured basis, then check filter shape and report each advisory."""
-    if raw is None:
-        return None
     prescribed, answers_median, model, operator, rationale, dropped, median = _room_inputs(
         raw, room_median=room_median, room_median_sha256=room_median_sha256, round_id=round_id, sides=sides,
     )
@@ -691,18 +620,13 @@ def read_room_prescription(
     )
 
 
-def room_prescription_to_candidate_fields(
-    prescription: RoomPrescription | None,
-) -> dict[str, Any]:
+def room_prescription_to_candidate_fields(prescription: RoomPrescription) -> dict[str, Any]:
     """The candidate fields a validated prescription contributes.
 
     The value must enter at CANDIDATE-BUILD time:
     ``MeasuredCrossoverCandidate.fingerprint`` is ``field(init=False)``, so a
     later application is invisible to it or refused as ``candidate_tampered``.
-    ``{}`` for ``None``, so a caller can splat it.
     """
-    if prescription is None:
-        return {}
     return {
         ROOM_CANDIDATE_FIELD: {
             "sides": {

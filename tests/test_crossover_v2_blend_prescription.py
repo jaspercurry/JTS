@@ -16,7 +16,6 @@ import pytest
 
 from jasper.active_speaker.camilla_yaml.filters import _validated_blend_correction
 from jasper.active_speaker.branch_chain import chain_response
-from jasper.active_speaker.crossover_v2 import blend_prescription as bp
 from jasper.active_speaker.crossover_v2.blend_prescription import (
     BLEND_MAX_FILTERS,
     BLEND_CANDIDATE_FIELD,
@@ -556,81 +555,6 @@ def test_a_well_formed_cut_is_accepted_and_classified(packet):
     assert accepted.packet_fingerprint == packet["packet_fingerprint"]
 
 
-def test_no_prescription_is_the_deterministic_path_untouched(packet):
-    assert _gate(packet, None) is None
-
-
-@pytest.mark.parametrize("document,reason", [
-    pytest.param({"filters": []}, "prescription_malformed", id="no-kind"),
-    pytest.param("a string", "prescription_malformed", id="not-a-mapping"),
-    pytest.param([], "prescription_malformed", id="a-list"),
-])
-def test_a_document_that_is_not_a_prescription_is_refused(packet, document, reason):
-    with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        _gate(packet, document)
-    assert excinfo.value.reason == reason
-
-
-@pytest.mark.parametrize("filters,reason", [
-    pytest.param([_cut(freq=30000.0)], "filter_malformed", id="freq-past-evaluable-ceiling"),
-    pytest.param([_cut(q=0.0)], "filter_malformed", id="q-not-positive"),
-    pytest.param([_cut(q=-2.0)], "filter_malformed", id="q-negative"),
-    pytest.param([_cut(q=5e-5)], "filter_malformed", id="cut-q-below-evaluable-floor"),
-    pytest.param(
-        [_cut(q=2e6)], "filter_malformed", id="cut-q-past-evaluable-ceiling",
-    ),
-    pytest.param(
-        [_cut(gain=-13000.0)], "filter_malformed", id="gain-underflows-f64",
-    ),
-    pytest.param(
-        [{"biquad_type": "Lowshelf", "freq": 1000.0, "q": 2.0, "gain": -1.0}],
-        "filter_malformed", id="a-shelf",
-    ),
-    pytest.param(
-        [{"biquad_type": "Peaking", "freq": 1000.0, "q": 2.0, "gain": "-1.0"}],
-        "filter_malformed", id="gain-as-string",
-    ),
-    pytest.param(
-        [{"biquad_type": "Peaking", "freq": 1000.0, "q": 2.0, "gain": True}],
-        "filter_malformed", id="gain-as-bool",
-    ),
-    pytest.param(
-        [{"biquad_type": "Peaking", "freq": 1000.0, "q": 2.0, "gain": float("nan")}],
-        "filter_malformed", id="gain-nan",
-    ),
-    pytest.param(
-        [{"biquad_type": "Peaking", "freq": 1000.0, "q": 2.0, "gain": -1.0, "x": 1}],
-        "filter_malformed", id="unknown-filter-field",
-    ),
-    pytest.param([_cut(freq=-1000.0)], "filter_malformed", id="negative-freq"),
-    pytest.param("not-a-list", "filter_malformed", id="filters-not-a-list"),
-    pytest.param({"a": 1}, "filter_malformed", id="filters-a-mapping"),
-    pytest.param([[]], "filter_malformed", id="filter-not-an-object"),
-])
-def test_the_gate_refuses_every_malformed_or_out_of_bounds_filter(
-    packet, filters, reason
-):
-    with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        _gate(packet, _document(filters, packet))
-    assert excinfo.value.reason == reason
-    assert excinfo.value.reason in BLEND_PRESCRIPTION_REFUSAL_REASONS
-    assert excinfo.value.detail.strip()
-
-
-@pytest.mark.parametrize("over,reason", [
-    pytest.param(
-        {"artifact_schema_version": 99}, "prescription_schema_unsupported", id="version",
-    ),
-    pytest.param({"kind": "something_else"}, "prescription_malformed", id="kind"),
-    pytest.param({"apply": True}, "prescription_malformed", id="unknown-top-level"),
-    pytest.param({"rationale": 17}, "prescription_malformed", id="rationale-not-text"),
-])
-def test_the_gate_refuses_a_malformed_identity_or_provenance(packet, over, reason):
-    with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        _gate(packet, _document([_cut()], packet, **over))
-    assert excinfo.value.reason == reason
-
-
 @pytest.mark.parametrize("echo,author,expected", [
     (None, None, {"model": "", "operator": ""}),
     ("0" * 64, {}, {"model": "", "operator": ""}),
@@ -649,32 +573,6 @@ def test_optional_evidence_echo_and_author_are_disclosed(packet, echo, author, e
     assert receipt["answers_packet"] is (None if echo is None else False)
     assert receipt["prescriber"] == expected
     assert {"prescription_packet_mismatch", "prescription_provenance_missing"}.isdisjoint(BLEND_PRESCRIPTION_REFUSAL_REASONS)
-
-
-@pytest.mark.parametrize("payload", [
-    pytest.param({"volume_db": -6}, id="top-level"),
-    pytest.param({"prescriber": {"model": "m", "operator": "o", "shell": "x"}},
-                 id="nested"),
-])
-def test_a_prescription_may_not_reach_past_numbers_into_a_fixed_shape(packet, payload):
-    """The recursive blocklist, at any depth."""
-    assert {
-        "camilladsp_config", "execute", "fir_coefficients",
-        "set_volume", "shell", "volume_db",
-    } <= bp.PROHIBITED_PRESCRIPTION_KEYS
-    document = _document([_cut()], packet)
-    document.update(payload)
-    with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        _gate(packet, document)
-    assert excinfo.value.reason == "prescription_prohibited_field"
-
-
-def test_a_per_role_key_is_refused_because_this_region_is_common_mode(packet):
-    document = _document([_cut()], packet)
-    document["role_attenuations_db"] = {"woofer": -1.0}
-    with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        _gate(packet, document)
-    assert excinfo.value.reason == "prescription_prohibited_field"
 
 
 def test_a_cut_is_admitted_at_any_depth_width_and_composition(packet):
@@ -909,14 +807,6 @@ def test_a_supplied_gate_written_field_is_ignored_not_trusted(packet):
     assert accepted.band_hz == BAND
 
 
-def test_a_document_carrying_the_retired_positional_support_refuses_by_that_field(packet):
-    """No receipt writes it any more, so no reader accepts it (#2902)."""
-    with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        _gate(packet, _document([_cut()], packet, positional_support=[]))
-    assert (excinfo.value.reason, excinfo.value.evidence["unknown"]) == (
-        bp.BLEND_PRESCRIPTION_MALFORMED, ["positional_support"])
-
-
 def test_a_gate_written_class_cannot_launder_a_boost_into_a_cut(packet):
     """The direction that would matter if the field were trusted."""
     with pytest.raises(BlendPrescriptionRefused) as excinfo:
@@ -953,13 +843,6 @@ def test_an_accepted_prescription_reaches_candidate_build_with_provenance_intact
     assert candidate.fingerprint != _candidate().fingerprint
 
 
-def test_no_prescription_leaves_the_candidate_byte_identical_to_today(packet):
-    assert blend_prescription_to_candidate_fields(None) == {}
-    assert _candidate(**blend_prescription_to_candidate_fields(None)).fingerprint == (
-        _candidate().fingerprint
-    )
-
-
 def test_a_prescribed_correction_cannot_be_edited_out_after_the_fact(packet):
     """Why the value must enter at build time rather than be stamped on."""
     accepted = _gate(packet, _document([_cut(-1.5)], packet))
@@ -969,11 +852,6 @@ def test_a_prescribed_correction_cannot_be_edited_out_after_the_fact(packet):
     with pytest.raises(MeasuredCrossoverCandidateError) as excinfo:
         MeasuredCrossoverCandidate.from_mapping(persisted)
     assert excinfo.value.code == "candidate_tampered"
-
-
-# --------------------------------------------------------------------------- #
-# the CLI — the exit-code contract IS this loop's API
-# --------------------------------------------------------------------------- #
 
 
 # --------------------------------------------------------------------------- #
@@ -1004,40 +882,6 @@ def test_the_builder_reads_a_real_banked_round():
 
 
 _PEAK = {"biquad_type": "Peaking", "freq": 1000.0, "q": 2.0, "gain": -1.5}
-
-
-@pytest.mark.parametrize("filters,expected", [
-    ([], []),
-    ([_PEAK, {**_PEAK, "freq": 1500, "q": 4, "gain": 0}],
-     [_PEAK, {**_PEAK, "freq": 1500.0, "q": 4.0, "gain": 0.0}]),
-    (None, "filter_malformed"),
-    ({"0": _PEAK}, "filter_malformed"),
-    ("Peaking", "filter_malformed"),
-    ([_PEAK, _PEAK, "junk"], "filter_malformed"),
-    (["junk"], "filter_malformed"),
-    ([{k: v for k, v in _PEAK.items() if k != "q"}], "filter_malformed"),
-    ([{k: v for k, v in _PEAK.items() if k != "biquad_type"}], "filter_malformed"),
-    ([{**_PEAK, "role": "woofer"}], "filter_malformed"),
-    ([{**_PEAK, "biquad_type": "Lowshelf"}], "filter_malformed"),
-    ([{**_PEAK, "q": "2"}], "filter_malformed"),
-    ([{**_PEAK, "gain": True}], "filter_malformed"),
-    ([{**_PEAK, "freq": math.nan}], "filter_malformed"),
-    ([{**_PEAK, "freq": 10**400}], "filter_malformed"),
-    ([{**_PEAK, "freq": 0.0}], "filter_malformed"),
-    ([{**_PEAK, "q": 1e-5}], "filter_malformed"),
-    ([{**_PEAK, "q": 1e9}], "filter_malformed"),
-    ([{**_PEAK, "gain": -20000.0}], "filter_malformed"),
-    ([{**_PEAK, "gain": 0.5}], "boost_route_unavailable"),
-])
-def test_the_blend_filter_list_parses_to_this_or_refuses_with_this_code(filters, expected):
-    document = _document(filters, {"packet_fingerprint": "fp"})
-    if isinstance(expected, str):
-        with pytest.raises(BlendPrescriptionRefused) as excinfo:
-            read_blend_prescription(document, packet_fingerprint="fp", band_hz=BAND, fc_hz=FC)
-        assert excinfo.value.reason == expected
-    else:
-        accepted = read_blend_prescription(document, packet_fingerprint="fp", band_hz=BAND, fc_hz=FC)
-        assert [list(f.items()) for f in accepted.filters] == [list(f.items()) for f in expected]
 
 
 def test_the_count_and_the_region_are_advisories():

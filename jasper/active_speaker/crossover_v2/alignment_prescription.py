@@ -20,7 +20,9 @@ from ._prescription_common import (
     PRESCRIPTION_MALFORMED as _PRESCRIPTION_MALFORMED,
     Advisory,
     BlendPrescriptionRefused,
+    Header,
     advise,
+    check_header,
     finite_number,
     read_artifacts,
 )
@@ -115,7 +117,7 @@ ALIGNMENT_ADVISORY_CODES = frozenset({
     PRESCRIPTION_POLARITY_OFF_FIT,
 })
 
-_PRESCRIPTION_FIELDS = frozenset({
+_HEADER = Header(ALIGNMENT_PRESCRIPTION_KIND, ALIGNMENT_PRESCRIPTION_SCHEMA_VERSION, frozenset({
     "kind",
     "artifact_schema_version",
     "delay_us",
@@ -124,14 +126,12 @@ _PRESCRIPTION_FIELDS = frozenset({
     "basis_note",
     # Optional; absent is the automatic path.
     "polarity",
-    # Not required by the gate, but tolerated: a request that echoes a receipt
-    # this gate emitted is harmless (the gate overwrites the first two, and
-    # ``residual_us``/``out_of_lobe`` are properties, never read).
+    # A receipt's own fields, accepted and never read: the gate states what it checked.
     "checked_at_fc_hz",
     "lobe_us",
     "residual_us",
     "out_of_lobe",
-})
+}), malformed=ALIGNMENT_PRESCRIPTION_MALFORMED, unsupported=ALIGNMENT_PRESCRIPTION_SCHEMA_UNSUPPORTED)
 
 
 #: One refusal class for the whole prescription family (:mod:`._prescription_common`),
@@ -192,53 +192,13 @@ class AlignmentPrescription:
         }
 
 
-def _parse_prescription(raw: Mapping[str, Any]) -> AlignmentPrescription:
-    """The shape and the provenance, and NOT the bound."""
-    if not isinstance(raw, Mapping):
-        raise AlignmentPrescriptionRefused(
-            ALIGNMENT_PRESCRIPTION_MALFORMED,
-            f"a prescription must be a mapping, got {type(raw).__name__}",
-        )
-    unknown = sorted(set(raw) - _PRESCRIPTION_FIELDS)
-    if unknown:
-        raise AlignmentPrescriptionRefused(
-            ALIGNMENT_PRESCRIPTION_MALFORMED,
-            f"unknown prescription field(s): {', '.join(unknown)}",
-        )
-    if raw.get("kind") != ALIGNMENT_PRESCRIPTION_KIND:
-        raise AlignmentPrescriptionRefused(
-            ALIGNMENT_PRESCRIPTION_MALFORMED,
-            f"a prescription must name kind={ALIGNMENT_PRESCRIPTION_KIND!r}, "
-            f"got {raw.get('kind')!r}",
-        )
-    version = raw.get("artifact_schema_version")
-    if version != ALIGNMENT_PRESCRIPTION_SCHEMA_VERSION:
-        raise AlignmentPrescriptionRefused(
-            ALIGNMENT_PRESCRIPTION_SCHEMA_UNSUPPORTED,
-            f"this build speaks alignment-prescription schema "
-            f"{ALIGNMENT_PRESCRIPTION_SCHEMA_VERSION}, got {version!r}",
-        )
+def _read_delay_us(raw: Mapping[str, Any]) -> float:
     if "delay_us" not in raw:
-        raise AlignmentPrescriptionRefused(
-            PRESCRIPTION_DELAY_INVALID, "a prescription must state delay_us",
-        )
-    delay_us = finite_number(
-        raw["delay_us"], reason=PRESCRIPTION_DELAY_INVALID, field="delay_us",
-    )
+        raise AlignmentPrescriptionRefused(PRESCRIPTION_DELAY_INVALID, "a prescription must state delay_us")
+    delay_us = finite_number(raw["delay_us"], reason=PRESCRIPTION_DELAY_INVALID, field="delay_us")
     if abs(delay_us) > MAX_DSP_DELAY_US:
         raise AlignmentPrescriptionRefused(PRESCRIPTION_DELAY_INVALID, f"{delay_us:.1f} us is past the DSP delay's reach")
-    basis_delay_us = finite_float(raw.get("basis_delay_us"))
-    artifacts = read_artifacts(raw.get("basis_artifacts"))
-    note = raw.get("basis_note", "")
-    return AlignmentPrescription(
-        delay_us=delay_us,
-        basis_delay_us=basis_delay_us,
-        basis_artifacts=artifacts,
-        basis_note=note if isinstance(note, str) else "",
-        polarity=_read_polarity(raw.get("polarity")),
-        checked_at_fc_hz=finite_float(raw.get("checked_at_fc_hz")),
-        lobe_us=finite_float(raw.get("lobe_us")),
-    )
+    return delay_us
 
 
 _PINNABLE_POLARITIES = frozenset({POLARITY_KEEP, POLARITY_INVERT})
@@ -263,13 +223,13 @@ def _read_polarity(value: Any) -> str | None:
 
 
 def read_alignment_prescription(
-    raw: Mapping[str, Any] | None,
+    raw: Mapping[str, Any],
     *,
     fc_hz: float | None,
     declared_bounds_us: tuple[float, float] | None,
     way_count: int | None = None,
     fit: Mapping[str, Any] | None = None,
-) -> AlignmentPrescription | None:
+) -> AlignmentPrescription:
     """Advise against the preset's declared delay window and the round's timing fit; disclose the optional lobe.
 
     ``declared_bounds_us`` is the preset's unsigned delay-magnitude window,
@@ -278,8 +238,6 @@ def read_alignment_prescription(
     (``alignment_evidence.round_alignment``), or ``None``. A way-1 speaker has
     nothing to align.
     """
-    if raw is None:
-        return None
     # Before the parse and the corner: on a way-1 speaker any other answer
     # sends a prescriber to re-derive a number that cannot exist.
     if way_count == 1:
@@ -288,10 +246,20 @@ def read_alignment_prescription(
             "this speaker is full_range_passive (way-1): it has no crossover "
             "region, so there is no handoff for a delay to align",
         )
-    prescription = _parse_prescription(raw)
+    check_header(raw, _HEADER)
     corner = finite_float(fc_hz)
     if corner is not None and corner <= 0.0:
         corner = None
+    note = raw.get("basis_note", "")
+    prescription = AlignmentPrescription(
+        delay_us=_read_delay_us(raw),
+        basis_delay_us=finite_float(raw.get("basis_delay_us")),
+        basis_artifacts=read_artifacts(raw.get("basis_artifacts")),
+        basis_note=note if isinstance(note, str) else "",
+        polarity=_read_polarity(raw.get("polarity")),
+        checked_at_fc_hz=corner,
+        lobe_us=half_period_us(corner) if corner is not None else None,
+    )
     advisories: tuple[Advisory, ...] = ()
     if declared_bounds_us is not None:
         lo_us, hi_us = (abs(float(b)) for b in declared_bounds_us)
@@ -300,9 +268,7 @@ def read_alignment_prescription(
         if not (lo_us <= magnitude_us <= hi_us):
             advisories = (_advise(PRESCRIPTION_OUTSIDE_DECLARED_WINDOW, {"delay_us": prescription.delay_us},
                                   magnitude_us, lo_us if magnitude_us < lo_us else hi_us, "us"),)
-    advisories += _fit_advisories(prescription, fit or {})
-    return replace(prescription, checked_at_fc_hz=corner, advisories=advisories,
-                   lobe_us=half_period_us(corner) if corner is not None else None)
+    return replace(prescription, advisories=advisories + _fit_advisories(prescription, fit or {}))
 
 
 def _fit_advisories(prescription: AlignmentPrescription, fit: Mapping[str, Any]) -> tuple[Advisory, ...]:

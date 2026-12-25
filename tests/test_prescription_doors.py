@@ -16,11 +16,14 @@ from jasper.active_speaker.crossover_v2 import (
     alignment_prescription as alignment, blend_prescription as blend, driver_prescription as driver,
     room_prescription as room, topology_prescription as topology,
 )
-from jasper.active_speaker.crossover_v2._prescription_common import BlendPrescriptionRefused
-from jasper.platform.biquad import EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, EVALUABLE_Q_MAX, EVALUABLE_Q_MIN
+from jasper.active_speaker.crossover_v2._prescription_common import (
+    SECTION_PRESCRIPTION_MAX_BYTES, BlendPrescriptionRefused, check_section_size,
+)
+from jasper.platform.biquad import EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, EVALUABLE_Q_MAX, EVALUABLE_Q_MIN, SHELF_Q
 from tests.test_crossover_v2_room_prescription import MEDIAN_SHA256, _room_median
 
 _PEAK = {"biquad_type": "Peaking", "freq": 2000.0, "q": 2.0, "gain": -1.5}
+_SHELF = {"role": "woofer", "biquad_type": "Lowshelf", "freq": 100.0, "q": "ignored", "gain": -2.0}
 _BANDS = {"woofer": (40.0, 1600.0), "tweeter": (1600.0, 20000.0)}
 
 
@@ -83,8 +86,9 @@ def _header_rows() -> list[Any]:
             (door, "kind_before_version", {"kind": None, "artifact_schema_version": 2}, malformed, {}),
             (door, "other_version", {"artifact_schema_version": 2}, unsupported, supported),
             (door, "no_version", {"artifact_schema_version": _ABSENT}, unsupported, supported),
-            (door, "prohibited_key_before_unknown_field", {"volume_db": -3, alien: 1}, prohibited,
-             {"prohibited": ["volume_db"]} if filters else {}),
+            (door, "prohibited_keys_before_unknown_field",
+             {"volume_db": -3, "role_attenuations_db": {"tweeter": -2.0}, alien: 1}, prohibited,
+             {"prohibited": ["role_attenuations_db", "volume_db"]} if filters else {}),
             (door, "nested_prohibited_key", {"prescriber": {"shell": "x"}}, prohibited,
              {"prohibited": ["shell"]} if filters else {}),
             (door, "rationale_not_text", {"rationale": 7}, malformed, {}),
@@ -103,9 +107,10 @@ def _filter_rows() -> list[Any]:
         role = {"role": "tweeter"} if door == "driver" else {}
         for name, change, evidence in (
             ("junk", "junk", {}), ("extra_field", {"extra": 1}, {}), ("no_q", {"q": _ABSENT}, {}),
-            ("shelf_q_text", {"q": "2"}, {}), ("gain_bool", {"gain": True}, {}), ("freq_nan", {"freq": math.nan}, {}),
+            ("q_text", {"q": "2"}, {}), ("gain_bool", {"gain": True}, {}), ("freq_nan", {"freq": math.nan}, {}),
             ("freq_past_float", {"freq": 10**400}, {}), ("freq_zero", {"freq": 0.0}, {}),
-            ("type_the_emitter_lacks", {"biquad_type": "Notch"}, {}),
+            ("type_the_emitter_lacks", {"biquad_type": "Notch"}, {}), ("null_type", {"biquad_type": None}, {}),
+            ("type_that_does_not_hash", {"biquad_type": ["Peaking"]}, {}),
             ("freq_below_evaluable", {"freq": 0.5}, {**role, "freq_hz": 0.5, "evaluable_hz": hz}),
             ("freq_past_evaluable", {"freq": 23999.0}, {**role, "freq_hz": 23999.0, "evaluable_hz": hz}),
             ("freq_before_q", {"freq": 23999.0, "q": 0.0}, {**role, "freq_hz": 23999.0, "evaluable_hz": hz}),
@@ -140,15 +145,24 @@ _FIELD_ROWS = [
     ("driver", {"filters": None}, "driver_filter_malformed"),
     ("driver", {"filters": {"0": _PEAK}}, "driver_filter_malformed"),
     ("driver", {"filters": [_PEAK]}, "driver_filter_malformed"),
+    ("driver", {"filters": [{**_PEAK, "role": " "}]}, "driver_filter_malformed"),
     ("driver", {"filters": [{**_PEAK, "role": "mid"}]}, "driver_role_unknown"),
+    ("driver", {"filters": [{**_SHELF, "gain": math.inf}]}, "driver_filter_malformed"),
+    ("driver", {"filters": [{**_PEAK, "role": "woofer", "freq": 900.0}, _SHELF]}, "driver_filter_malformed"),
     # The filters are read before the rationale, and the rationale before the pins.
     ("driver", {"filters": None, "rationale": 7}, "driver_filter_malformed"),
     ("driver", {"pinned_trim_db": 7, "rationale": 7}, "driver_prescription_malformed"),
     ("driver", {"pinned_trim_db": 7}, "driver_trim_pin_malformed"),
     ("blend", {"filters": None}, "filter_malformed"),
+    ("blend", {"filters": "Peaking"}, "filter_malformed"),
+    ("blend", {"filters": [_PEAK, _PEAK, "junk"]}, "filter_malformed"),
+    ("blend", {"filters": [{**_PEAK, "role": "woofer"}]}, "filter_malformed"),
+    ("blend", {"filters": [{"freq": 2000.0, "q": 2.0, "gain": -1.5}]}, "filter_malformed"),
     ("blend", {"filters": [{**_PEAK, "biquad_type": "Lowshelf"}]}, "filter_malformed"),
     ("blend", {"filters": None, "rationale": 7}, "prescription_malformed"),
     ("room", {"sides": None}, "side_malformed"),
+    ("room", {"sides": {"mono": {"0": _PEAK}}}, "side_malformed"),
+    ("room", {"sides": {"mono": "Peaking"}}, "side_malformed"),
     ("room", {"sides": {"left": [_PEAK]}}, "side_malformed"),
     ("room", {"sides": {"mono": [_PEAK], " mono ": [_PEAK]}}, "side_malformed"),
     ("room", {"sides": None, "rationale": 7}, "prescription_malformed"),
@@ -183,3 +197,29 @@ def test_a_door_refuses_this_input_with_this_code(door, change, code, evidence):
     assert code in reasons
     if evidence is not None:
         assert refused.value.evidence == evidence
+
+
+@pytest.mark.parametrize("door,filters,expected", [
+    *((door, [], []) for door in ("driver", "blend", "room")),
+    ("driver", [{**_PEAK, "role": " tweeter ", "freq": 5000, "q": 5, "gain": 3}, _SHELF],
+     [{"role": "tweeter", **_PEAK, "freq": 5000.0, "q": 5.0, "gain": 3.0}, {**_SHELF, "q": SHELF_Q}]),
+    ("driver", [{key: value for key, value in _SHELF.items() if key != "q"}], [{**_SHELF, "q": SHELF_Q}]),
+    ("blend", [_PEAK, {**_PEAK, "freq": 1500, "q": 4, "gain": 0}], [_PEAK, {**_PEAK, "freq": 1500.0, "q": 4.0, "gain": 0.0}]),
+    ("room", [{**_PEAK, "freq": 33, "q": 3, "gain": -2}, {"freq": 60.0, "q": 2.0, "gain": -2.0}],
+     [{"freq": 33.0, "q": 3.0, "gain": -2.0}, {"freq": 60.0, "q": 2.0, "gain": -2.0}]),
+])
+def test_an_accepted_filter_list_is_reduced_to_the_emitters_record(door, filters, expected):
+    read, document, _ = DOORS[door]
+    key = "filters" if "filters" in document else "sides"
+    accepted = read({"artifact_schema_version": 1, **document, key: filters if key == "filters" else {"mono": filters}})
+    records = accepted.filters if key == "filters" else accepted.sides["mono"]
+    assert [list(record.items()) for record in records] == [list(record.items()) for record in expected]
+
+
+def test_a_section_is_refused_one_byte_past_its_cap():
+    at_cap = {"rationale": "x" * (SECTION_PRESCRIPTION_MAX_BYTES - len('{"rationale": ""}'))}
+    check_section_size(at_cap, reason="too_large")
+    with pytest.raises(BlendPrescriptionRefused) as refused:
+        check_section_size({"rationale": at_cap["rationale"] + "x"}, reason="too_large")
+    assert (refused.value.reason, refused.value.evidence) == ("too_large", {
+        "max_bytes": SECTION_PRESCRIPTION_MAX_BYTES, "got_bytes": SECTION_PRESCRIPTION_MAX_BYTES + 1})
