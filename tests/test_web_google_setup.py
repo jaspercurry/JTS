@@ -659,7 +659,7 @@ def test_callback_with_long_error_caps_the_flash_cookie():
         assert not bf.called
     cookie = next(v for n, v in fake.response_headers if n == "Set-Cookie")
     flash = urllib.parse.unquote(cookie.split(";", 1)[0].split("=", 1)[1])
-    assert len(flash) <= len("Google returned error: ") + web_common._FLASH_DETAIL_CAP
+    assert len(flash) <= len("danger:Google returned error: ") + web_common._FLASH_DETAIL_CAP
 
 
 # ----------------------------------------------------------------------

@@ -148,15 +148,8 @@ def test_render_no_default_state():
     assert "No weather default is set yet." in _render()
 
 
-def test_render_banner_mirrors_flash_severity():
-    # canonical_banner classes by substring: "saved"/"cleared" prefix -> ok,
-    # "error"/"fail" anywhere -> danger, otherwise info. These are the exact
-    # flash strings the page emits on save/clear, plus a danger-trigger one.
-    assert "banner banner--ok" in _render(status_msg="Saved. Voice daemon restarting.")
-    assert "banner banner--ok" in _render(status_msg="Cleared weather default. Voice restarting.")
-    assert "banner banner--danger" in _render(status_msg="Could not save: write failed")
-    # A neutral flash (no save/clear prefix, no error/fail) is info-toned.
-    assert "banner banner--info" in _render(status_msg="Enter a location first.")
+def test_render_shows_its_flash():
+    assert "banner banner--ok" in _render(status_msg="ok:Saved.")
     assert 'class="banner' not in _render(status_msg="")
 
 
@@ -254,7 +247,7 @@ def test_post_clear_describes_the_restart_it_actually_got(
     flash = next(
         urllib.parse.unquote(c.value) for c in jar if c.name == "jts_flash"
     )
-    assert flash == "Cleared weather default." + RESTART_CLAUSE[outcome]
+    assert flash.partition(":")[2] == "Cleared weather default." + RESTART_CLAUSE[outcome]
 
 
 def test_post_save_rejection_rerenders_with_submitted_values(live_server):

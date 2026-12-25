@@ -74,7 +74,7 @@ import secrets
 import urllib.parse
 from collections.abc import Callable, Mapping
 from http.server import BaseHTTPRequestHandler
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, get_args
 
 from ..control.service_restart import (
     RestartOutcome,
@@ -103,6 +103,10 @@ _API_KEY_TOKEN_RE = re.compile(r"^[A-Za-z0-9_\-.~]+$")
 # without the message" rather than the previous page in the wizard flow.
 # Cookies disappear on the next render; URLs stay clean and shareable.
 FLASH_COOKIE_NAME = "jts_flash"
+
+# The `.banner--<tone>` a flash renders with, carried inside its value.
+FlashTone = Literal["ok", "info", "danger"]
+FLASH_TONES = get_args(FlashTone)
 
 # Double-submit CSRF token. Lives in a cookie set on any wizard GET and
 # echoed back as a hidden form field on every POST. Server compares the
@@ -399,8 +403,13 @@ def _format_set_cookie(
     return "; ".join(parts)
 
 
+def toned_flash(text: str, tone: FlashTone) -> str:
+    """The flash value `chrome.canonical_banner` decodes."""
+    return f"{tone}:{text}"
+
+
 def read_flash(handler: BaseHTTPRequestHandler) -> str:
-    """Read the flash cookie's text (urldecoded) off the request. Empty
+    """Read the flash cookie's value (urldecoded) off the request. Empty
     string if not set. Caller is responsible for clearing the cookie on
     the response — `send_html_response()` does this automatically when
     `flash` is non-empty in the request context."""
@@ -943,6 +952,7 @@ def send_see_other(
     location: str,
     *,
     flash: str = "",
+    tone: FlashTone = "ok",
 ) -> None:
     """Send a 303 SEE_OTHER redirect. Optionally sets the flash cookie so
     the GET target renders a status banner without a `?msg=...` query
@@ -952,8 +962,24 @@ def send_see_other(
     handler.send_header("Content-Length", "0")
     handler.send_header("Cache-Control", "no-store")
     if flash:
-        handler.send_header("Set-Cookie", _flash_set_cookie_header(flash))
+        handler.send_header(
+            "Set-Cookie", _flash_set_cookie_header(toned_flash(flash, tone)),
+        )
     handler.end_headers()
+
+
+def flash_saved(
+    handler: BaseHTTPRequestHandler,
+    text: str,
+    outcome: RestartOutcome,
+    *,
+    location: str = "./",
+) -> None:
+    """Redirect after a landed save, with what the voice daemon did about it."""
+    send_see_other(
+        handler, location, flash=text + RESTART_CLAUSE[outcome],
+        tone="danger" if outcome is RestartOutcome.REFUSED else "ok",
+    )
 
 
 # Cap on the provider/OS text a failure flash quotes: the whole message is
@@ -964,17 +990,20 @@ _FLASH_DETAIL_CAP = 220
 
 def flash_error(
     handler: BaseHTTPRequestHandler,
-    prefix: str,
-    exc: BaseException | str,
+    text: str,
+    exc: BaseException | str | None = None,
+    *,
+    location: str = "./",
 ) -> None:
-    """Redirect to `./` with a failure banner built from `exc`.
+    """Redirect with a failure banner: `text`, and what `exc` says if given.
 
     A provider token-endpoint rejection, an `OSError`, or a raw
     provider-echoed query value (e.g. an OAuth callback's `error=`) can
-    quote the very credential it was handed, so the text is scrubbed and
+    quote the very credential it was handed, so `exc` is scrubbed and
     bounded before it reaches the flash cookie and the rendered banner."""
-    detail = redact_secrets(str(exc))[:_FLASH_DETAIL_CAP]
-    send_see_other(handler, "./", flash=f"{prefix}: {detail}")
+    if exc is not None:
+        text = f"{text}: {redact_secrets(str(exc))[:_FLASH_DETAIL_CAP]}"
+    send_see_other(handler, location, flash=text, tone="danger")
 
 
 def send_rejected_form(
@@ -998,7 +1027,7 @@ def send_rejected_form(
     ctx = begin_request(handler)
     send_html_response(
         handler,
-        render(csrf_token=ctx["csrf_token"], status_msg=flash),
+        render(csrf_token=ctx["csrf_token"], status_msg=toned_flash(flash, "danger")),
         status=http.HTTPStatus.UNPROCESSABLE_ENTITY,
     )
 

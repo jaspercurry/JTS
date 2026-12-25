@@ -452,7 +452,7 @@ def test_http_post_save_describes_the_restart_it_actually_got(
     )
     entry = wake_models.by_model("hey_mycroft")
     label = entry.label if entry else "hey_mycroft"
-    assert flash == f"Saved {label}.{RESTART_CLAUSE[outcome]}"
+    assert flash.partition(":")[2] == f"Saved {label}.{RESTART_CLAUSE[outcome]}"
 
 
 def test_http_post_save_preserves_existing_threshold(running_server, monkeypatch):

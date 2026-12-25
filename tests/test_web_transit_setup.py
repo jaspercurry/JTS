@@ -221,15 +221,7 @@ def test_advanced_stop_overrides_present_with_a_home_location(stub_gbfs):
 
 
 def test_flash_renders_canonical_banner():
-    # canonical_banner() classes by message text: "saved"/"cleared" prefix
-    # -> ok, a message containing "error"/"fail" -> danger, anything else
-    # -> info. The flash strings the wizard writes hit those buckets.
-    assert "banner--ok" in _render({}, flash="Saved. Voice daemon restarting.")
-    assert "banner--ok" in _render({}, flash="Cleared transit settings. Voice restarting.")
-    assert "banner--danger" in _render({}, flash="MTA BusTime rejected that key (probe failed).")
-    # A neutral flash -> info banner.
-    assert "banner--info" in _render({}, flash="Default travel mode must be transit, drive, walk, or bicycle.")
-    # No flash → no banner element.
+    assert "banner--danger" in _render({}, flash="danger:MTA BusTime rejected that key.")
     assert 'class="banner' not in _render({})
 
 
@@ -309,7 +301,7 @@ def test_post_clear_describes_the_restart_it_actually_got(
         c for c in h.header_values("Set-Cookie") if c.startswith("jts_flash=")
     )
     flash = urllib.parse.unquote(cookie.split("jts_flash=", 1)[1].split(";", 1)[0])
-    assert flash == "Cleared transit settings." + RESTART_CLAUSE[outcome]
+    assert flash.partition(":")[2] == "Cleared transit settings." + RESTART_CLAUSE[outcome]
 
 
 def test_post_save_writes_routes_key_to_secret_file_and_default_to_transit_env(

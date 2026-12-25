@@ -40,14 +40,13 @@ from jasper.platform.log_event import log_event
 from jasper.platform.env_file import delete_env_file, read_env_file
 from jasper.platform.env_load import TRANSIT_ENV_PATH, WEATHER_ENV_PATH, GOOGLE_ROUTES_ENV_PATH
 from ._common import (
-    RESTART_CLAUSE,
     WizardHandler,
     api_key_token_is_valid,
     begin_request,
     flash_error,
+    flash_saved,
     form_guarded,
     send_html_response,
-    send_see_other,
     SECRET_ENV_MODE,
 )
 from .chrome import return_to_href
@@ -315,12 +314,12 @@ def _post_save(
     current = _load_state(cfg["state_path"])
     new, err = _apply_save(form, current)
     if err is not None:
-        send_see_other(handler, "./", flash=err)
+        flash_error(handler, err)
         return
     routes_current = read_env_file(cfg["routes_secret_path"])
     routes_new, routes_err = _apply_routes_save(form, routes_current)
     if routes_err is not None:
-        send_see_other(handler, "./", flash=routes_err)
+        flash_error(handler, routes_err)
         return
     try:
         _locked_apply(cfg["state_path"], current, new)
@@ -332,8 +331,7 @@ def _post_save(
     # No station/stop/dock IDs in the log — those reveal the
     # household's home location. Record only that a save landed.
     log_event(logger, "transit.save", client=handler.address_string())
-    clause = RESTART_CLAUSE[restart_voice_daemon().outcome]
-    send_see_other(handler, "./", flash=f"Saved.{clause}")
+    flash_saved(handler, "Saved.", restart_voice_daemon().outcome)
 
 
 def _post_clear(
@@ -349,10 +347,7 @@ def _post_clear(
         flash_error(handler, "Could not save", e)
         return
     log_event(logger, "transit.clear", client=handler.address_string())
-    clause = RESTART_CLAUSE[restart_voice_daemon().outcome]
-    send_see_other(
-        handler, "./", flash=f"Cleared transit settings.{clause}",
-    )
+    flash_saved(handler, "Cleared transit settings.", restart_voice_daemon().outcome)
 
 
 def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:

@@ -59,6 +59,8 @@ from ._common import (
     WizardHandler,
     api_key_token_is_valid,
     begin_request,
+    flash_error,
+    flash_saved,
     form_guarded,
     send_html_response,
     send_rejected_form,
@@ -328,10 +330,7 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
             return
         outcome = restart_voice_daemon().outcome
         active = new.get("JASPER_VOICE_PROVIDER", "")
-        send_see_other(
-            handler, "./",
-            flash=f"Saved {_provider_label(active)}.{RESTART_CLAUSE[outcome]}",
-        )
+        flash_saved(handler, f"Saved {_provider_label(active)}.", outcome)
 
     @form_guarded
     def _post_save_test(
@@ -381,26 +380,20 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
                     result="skipped",
                     level=logging.WARNING,
                 )
-        clause = RESTART_CLAUSE[restart_voice_daemon().outcome]
+        outcome = restart_voice_daemon().outcome
         if seed_error:
-            send_see_other(
+            flash_error(
                 handler,
-                "./",
-                flash=(
-                    f"Saved, but {label} voice test failed: "
-                    f"{seed_error}{clause}"
-                ),
+                f"Saved, but {label} voice test failed: "
+                f"{seed_error}{RESTART_CLAUSE[outcome]}",
             )
             return
         assert profile is not None
-        send_see_other(
+        flash_saved(
             handler,
-            "./",
-            flash=(
-                f"Saved and tested {label}. "
-                f"Measured voice at {profile.source_lufs:.1f} LUFS."
-                f"{clause}"
-            ),
+            f"Saved and tested {label}. "
+            f"Measured voice at {profile.source_lufs:.1f} LUFS.",
+            outcome,
         )
 
     @form_guarded
@@ -411,7 +404,7 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         current = _load_merged(cfg)
         new, err = _apply_clear(form, current)
         if err is not None:
-            send_see_other(handler, "./", flash=err)
+            flash_error(handler, err)
             return
         try:
             # _write_split deletes whichever file's slice is now empty —
@@ -420,9 +413,9 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
             _write_split(cfg, current, new)
         except OSError as e:
             logger.exception("could not write voice provider env file")
-            send_see_other(handler, f"./?provider={pid}", flash=f"Could not save: {e}")
+            flash_error(handler, "Could not save", e, location=f"./?provider={pid}")
             return
-        clause = RESTART_CLAUSE[restart_voice_daemon().outcome]
+        outcome = restart_voice_daemon().outcome
         log_event(
             logger,
             "voice.clear",
@@ -433,8 +426,8 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
             (p.label for p in PROVIDERS if p.id == pid),
             pid,
         )
-        send_see_other(
-            handler, f"./?provider={pid}", flash=f"Cleared {label} credentials.{clause}",
+        flash_saved(
+            handler, f"Cleared {label} credentials.", outcome, location=f"./?provider={pid}",
         )
 
     @form_guarded
@@ -445,18 +438,16 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         pid = (form.get("provider") or "").strip()
         provider = provider_by_id(pid)
         if provider is None:
-            send_see_other(handler, "./", flash="Choose a provider.")
+            flash_error(handler, "Choose a provider.")
             return
         api_key = current.get(provider.key_env, "").strip()
         if not api_key:
-            send_see_other(
+            flash_error(
                 handler,
-                f"./?provider={pid}",
-                flash=(
-                    f"{provider.label} has no API key configured yet. "
-                    f"Paste a {provider.key_env} value before refreshing "
-                    "available models."
-                ),
+                f"{provider.label} has no API key configured yet. "
+                f"Paste a {provider.key_env} value before refreshing "
+                "available models.",
+                location=f"./?provider={pid}",
             )
             return
         try:
@@ -475,10 +466,9 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
                 error=repr(str(e)),
                 level=logging.WARNING,
             )
-            send_see_other(
-                handler,
-                f"./?provider={pid}",
-                flash=f"Could not refresh {provider.label} models: {e}",
+            flash_error(
+                handler, f"Could not refresh {provider.label} models", e,
+                location=f"./?provider={pid}",
             )
             return
         log_event(
@@ -504,7 +494,7 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         current = _load_merged(cfg)
         new, err = apply_spend_cap(form, current)
         if err is not None:
-            send_see_other(handler, _costs_location(form), flash=err)
+            flash_error(handler, err, location=_costs_location(form))
             return
         try:
             # current came from _load_merged, so `new` still carries the API
@@ -513,15 +503,11 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
             _write_split(cfg, current, new)
         except OSError as e:
             logger.exception("could not write spend-cap env settings")
-            send_see_other(handler, _costs_location(form), flash=f"Could not save spend cap: {e}")
+            flash_error(handler, "Could not save spend cap", e, location=_costs_location(form))
             return
-        clause = RESTART_CLAUSE[restart_voice_daemon().outcome]
+        outcome = restart_voice_daemon().outcome
         log_event(logger, "voice.spend_cap", client=handler.address_string())
-        send_see_other(
-            handler,
-            _costs_location(form),
-            flash=f"Saved spend cap.{clause}",
-        )
+        flash_saved(handler, "Saved spend cap.", outcome, location=_costs_location(form))
 
     @form_guarded
     def _post_pricing(
@@ -530,7 +516,7 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         pid = (form.get("provider") or "").strip()
         provider = provider_by_id(pid)
         if provider is None:
-            send_see_other(handler, _costs_location(form), flash=f"Unknown provider {pid!r}.")
+            flash_error(handler, f"Unknown provider {pid!r}.", location=_costs_location(form))
             return
         discovery = load_cache(cfg["discovery_cache_path"])
         model_ids = _provider_model_ids(provider, discovery.get(provider.id))
@@ -552,9 +538,7 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
                     pass
         except OSError as e:
             logger.exception("could not write pricing override")
-            send_see_other(
-                handler, _costs_location(form), flash=f"Could not save pricing: {e}",
-            )
+            flash_error(handler, "Could not save pricing", e, location=_costs_location(form))
             return
         log_event(
             logger,
@@ -562,10 +546,9 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
             provider=provider.id,
             models=len(new_models),
         )
-        clause = RESTART_CLAUSE[restart_voice_daemon().outcome]
-        send_see_other(
-            handler, _costs_location(form),
-            flash=f"Saved {provider.label} pricing.{clause}",
+        outcome = restart_voice_daemon().outcome
+        flash_saved(
+            handler, f"Saved {provider.label} pricing.", outcome, location=_costs_location(form),
         )
 
     @form_guarded
@@ -574,7 +557,7 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
     ) -> None:
         models, as_of, err = apply_pricing_paste(form.get("payload") or "")
         if models is None:
-            send_see_other(handler, _costs_location(form), flash=err or "")
+            flash_error(handler, err or "", location=_costs_location(form))
             return
         # MERGE into existing overrides (like the per-provider editor):
         # pasted models overlay, models the paste omitted are preserved.
@@ -596,9 +579,7 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
                     pass
         except OSError as e:
             logger.exception("could not write imported pricing")
-            send_see_other(
-                handler, _costs_location(form), flash=f"Could not save pricing: {e}",
-            )
+            flash_error(handler, "Could not save pricing", e, location=_costs_location(form))
             return
         log_event(
             logger,
@@ -606,10 +587,10 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
             imported=len(models),
             total=len(merged),
         )
-        clause = RESTART_CLAUSE[restart_voice_daemon().outcome]
-        send_see_other(
-            handler, _costs_location(form),
-            flash=f"Imported rates for {len(models)} model(s).{clause}",
+        outcome = restart_voice_daemon().outcome
+        flash_saved(
+            handler, f"Imported rates for {len(models)} model(s).", outcome,
+            location=_costs_location(form),
         )
 
     _GET_ROUTES = {"/": _get_index, "/costs": _get_costs}

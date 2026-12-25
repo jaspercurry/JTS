@@ -203,11 +203,9 @@ def test_read_flash_returns_empty_when_unset():
 
 
 def test_read_flash_urldecodes_value():
-    # Server sets the flash via send_see_other(flash="Saved.+Voice...")
-    # which url-encodes the message. read_flash reverses that.
-    encoded = "Saved.%20Voice%20daemon%20restarting."
+    encoded = "ok%3ASaved.%20Voice%20daemon%20restarting."
     h = _FakeHandler(cookies=f"jts_flash={encoded}")
-    assert _common.read_flash(h) == "Saved. Voice daemon restarting."
+    assert _common.read_flash(h) == "ok:Saved. Voice daemon restarting."
 
 
 def test_read_flash_tolerates_malformed_encoding():
@@ -228,7 +226,7 @@ def test_send_see_other_sets_flash_cookie_with_correct_shape():
     assert len(cookies) == 1
     cookie = cookies[0]
     # Required attributes for the flash cookie's contract:
-    assert cookie.startswith("jts_flash=Saved.")
+    assert cookie.startswith("jts_flash=ok%3ASaved.")
     assert "Path=/" in cookie
     assert "Max-Age=15" in cookie
     assert "HttpOnly" in cookie
@@ -272,7 +270,7 @@ def test_send_rejected_form_rerenders_at_422_with_token_and_message():
     assert h.wfile.getvalue() == b"<form>typed</form>"
     assert seen == {
         "csrf_token": token,
-        "status_msg": "Enter a location first.",
+        "status_msg": "danger:Enter a location first.",
     }
 
 
@@ -674,37 +672,26 @@ def test_safe_back_href_rejects_non_local_or_obfuscated_values(raw):
 
 def test_canonical_banner_blank_renders_nothing():
     assert chrome.canonical_banner("") == ""
-    assert chrome.canonical_banner("   ") == ""
+    assert chrome.canonical_banner("ok:   ") == ""
 
 
-def test_canonical_banner_ok_for_saved_and_cleared():
-    for msg in ("Saved. Speaker renamed.", "Cleared the cache."):
-        out = chrome.canonical_banner(msg)
-        assert 'class="banner banner--ok"' in out
-        assert 'role="status"' in out
-
-
-def test_canonical_banner_danger_for_error_or_fail():
-    for msg in ("Could not save: disk error", "That request failed"):
-        assert 'class="banner banner--danger"' in chrome.canonical_banner(msg)
-
-
-def test_canonical_banner_info_for_neutral_message():
-    out = chrome.canonical_banner("Name unchanged.")
-    assert 'class="banner banner--info"' in out
-
-
-def test_canonical_banner_classing_matches_flash_contract():
-    # A flash string lands in the expected severity bucket on canonical pages.
-    cases = {
-        "Saved.": "ok",
-        "Cleared.": "ok",
-        "Could not save: error": "danger",
-        "Connection failed": "danger",
-        "Name unchanged.": "info",
-    }
-    for msg, expected in cases.items():
-        assert f"banner--{expected}" in chrome.canonical_banner(msg)
+@pytest.mark.parametrize(("answer", "tone"), [
+    (lambda h: _common.send_see_other(h, "./", flash="No errors, nothing failed."), "ok"),
+    (lambda h: _common.send_see_other(h, "./", flash="Saved already.", tone="info"), "info"),
+    (lambda h: _common.flash_error(h, "Client ID is required."), "danger"),
+    (lambda h: _common.flash_error(h, "Saved, but untested", OSError("disk")), "danger"),
+    (lambda h: _common.flash_saved(h, "Linked.", service_restart.RestartOutcome.RAN), "ok"),
+    (lambda h: _common.flash_saved(h, "Linked.", service_restart.RestartOutcome.SKIPPED), "ok"),
+    (lambda h: _common.flash_saved(h, "Saved.", service_restart.RestartOutcome.REFUSED), "danger"),
+])
+def test_banner_shows_the_tone_its_flash_was_sent_with(answer, tone):
+    sent = _FakeHandler()
+    answer(sent)
+    cookie = sent.set_cookies()[0].split(";", 1)[0]
+    flash = _common.begin_request(_FakeHandler(cookies=cookie))["flash"]
+    out = chrome.canonical_banner(flash)
+    assert f'class="banner banner--{tone}" role="status"' in out
+    assert f"{tone}:" not in out
 
 
 def test_canonical_banner_escapes_message():

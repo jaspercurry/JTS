@@ -68,12 +68,12 @@ from jasper.platform.atomic_io import write_env_file
 from jasper.platform.env_file import delete_env_file, read_env_file
 from ..control.service_restart import RestartOutcome, restart_systemd_units
 from ._common import (
-    RESTART_CLAUSE,
     SECRET_ENV_MODE,
     WizardHandler,
     begin_request,
     csrf_field_html,
     flash_error,
+    flash_saved,
     form_guarded,
     send_html_response,
     send_json_response,
@@ -866,18 +866,16 @@ def _handle_setup_credentials(
     client_id = form.get("client_id", "").strip()
     mode = form.get("mode", "").strip() or "bounce"
     if mode not in OAUTH_MODES:
-        send_see_other(handler, "./", flash="Invalid OAuth mode.")
+        flash_error(handler, "Invalid OAuth mode.")
         return
     if not client_id:
-        send_see_other(handler, "./", flash="Client ID is required.")
+        flash_error(handler, "Client ID is required.")
         return
     if not _CLIENT_ID_RE.fullmatch(client_id):
-        send_see_other(
-            handler, "./",
-            flash=(
-                "Client ID should be 32 lowercase hex characters."
-                " Double-check the value from Spotify."
-            ),
+        flash_error(
+            handler,
+            "Client ID should be 32 lowercase hex characters."
+            " Double-check the value from Spotify.",
         )
         return
     try:
@@ -891,15 +889,13 @@ def _handle_setup_credentials(
     # client_id change invalidates every cached token-health
     # verdict (verdicts are computed against the old client_id).
     _invalidate_health_cache()
-    clause = RESTART_CLAUSE[_restart_spotify_consumers()]
+    outcome = _restart_spotify_consumers()
     # Action + requester only — no client_id/account in the line.
     log_event(logger, "spotify.credentials", client=handler.address_string())
-    send_see_other(
-        handler, "./",
-        flash=(
-            "Credentials saved. Now add the redirect URL to your "
-            f"Spotify app.{clause}"
-        ),
+    flash_saved(
+        handler,
+        "Credentials saved. Now add the redirect URL to your Spotify app.",
+        outcome,
     )
 
 
@@ -914,20 +910,20 @@ def _handle_reset_credentials(
     cfg["client_id"] = ""
     cfg["mode"] = "bounce"
     _invalidate_health_cache()
-    clause = RESTART_CLAUSE[_restart_spotify_consumers()]
+    outcome = _restart_spotify_consumers()
     log_event(logger, "spotify.reset", client=handler.address_string())
-    send_see_other(handler, "./", flash=f"Credentials cleared.{clause}")
+    flash_saved(handler, "Credentials cleared.", outcome)
 
 
 def _handle_start(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, form: dict[str, str],
 ) -> None:
     if not cfg["client_id"]:
-        send_see_other(handler, "./", flash="Set up Spotify credentials first.")
+        flash_error(handler, "Set up Spotify credentials first.")
         return
     name = form.get("name", "").strip()
     if not valid_account_name(name):
-        send_see_other(handler, "./", flash="Invalid name (letters/digits/_- only)")
+        flash_error(handler, "Invalid name (letters/digits/_- only)")
         return
 
     registry = Registry.load(cfg["registry_path"])
@@ -970,7 +966,7 @@ def _get_oauth_callback(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) ->
         flash_error(handler, "Spotify returned error", err)
         return
     if not (code and state):
-        send_see_other(handler, "./", flash="Missing code or state from Spotify")
+        flash_error(handler, "Missing code or state from Spotify")
         return
     _exchange_and_finish(cfg, handler, code, state)
 
@@ -983,16 +979,14 @@ def _handle_paste_callback(
     code+state. Parse and exchange."""
     pasted = form.get("pasted", "").strip()
     if not pasted:
-        send_see_other(handler, "./", flash="Paste the full URL including code and state.")
+        flash_error(handler, "Paste the full URL including code and state.")
         return
     parsed = _parse_callback_url(pasted)
     if parsed is None:
-        send_see_other(
-            handler, "./",
-            flash=(
-                "Could not find code and state in the pasted URL."
-                " Make sure you copied the whole thing."
-            ),
+        flash_error(
+            handler,
+            "Could not find code and state in the pasted URL."
+            " Make sure you copied the whole thing.",
         )
         return
     code, state = parsed
@@ -1003,16 +997,14 @@ def _exchange_and_finish(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, code: str, state: str,
 ) -> None:
     if not cfg["client_id"]:
-        send_see_other(handler, "./", flash="Credentials were cleared mid-flow. Start over.")
+        flash_error(handler, "Credentials were cleared mid-flow. Start over.")
         return
     entry = _PENDING_FLOWS.consume(state)
     if entry is None:
-        send_see_other(
-            handler, "./",
-            flash=(
-                "That authorization expired or wasn't started from"
-                " this speaker. Start over."
-            ),
+        flash_error(
+            handler,
+            "That authorization expired or wasn't started from"
+            " this speaker. Start over.",
         )
         return
     account_name, verifier, challenge = entry
@@ -1025,13 +1017,11 @@ def _exchange_and_finish(
         flash_error(handler, "Auth exchange failed", e)
         return
     _invalidate_health_cache()
-    clause = RESTART_CLAUSE[_restart_spotify_consumers()]
+    outcome = _restart_spotify_consumers()
     # No account name in the line — a household-member label is mild PII
     # and the journal gets bundled/shared for debugging.
     log_event(logger, "spotify.link", client=handler.address_string())
-    send_see_other(
-        handler, "./", flash=f"Linked {account_name} successfully.{clause}",
-    )
+    flash_saved(handler, f"Linked {account_name} successfully.", outcome)
 
 
 def _exchange_code(
@@ -1063,7 +1053,7 @@ def _handle_remove(
     registry = Registry.load(cfg["registry_path"])
     removed = registry.remove(name)
     if removed is None:
-        send_see_other(handler, "./", flash="Account not found")
+        flash_error(handler, "Account not found")
         return
     try:
         delete_env_file(removed.cache_path)
@@ -1072,9 +1062,9 @@ def _handle_remove(
         return
     registry.save()
     _invalidate_health_cache()
-    clause = RESTART_CLAUSE[_restart_spotify_consumers()]
+    outcome = _restart_spotify_consumers()
     log_event(logger, "spotify.unlink", client=handler.address_string())
-    send_see_other(handler, "./", flash=f"Removed {name}.{clause}")
+    flash_saved(handler, f"Removed {name}.", outcome)
 
 
 def _handle_default(
@@ -1083,14 +1073,14 @@ def _handle_default(
     name = form.get("name", "")
     registry = Registry.load(cfg["registry_path"])
     if not registry.set_default(name):
-        send_see_other(handler, "./", flash="Account not found")
+        flash_error(handler, "Account not found")
         return
     registry.save()
-    clause = RESTART_CLAUSE[_restart_spotify_consumers()]
+    outcome = _restart_spotify_consumers()
     # Account-identity config (which account voice cold-starts from)
     # + a 3-daemon restart — same audit category as link/unlink.
     log_event(logger, "spotify.default", client=handler.address_string())
-    send_see_other(handler, "./", flash=f"Default set to {name}.{clause}")
+    flash_saved(handler, f"Default set to {name}.", outcome)
 
 
 def _get_playlist_preview(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
@@ -1127,30 +1117,27 @@ def _handle_playlist_add(
     raw = form.get("url_or_uri", "").strip()
     uri = parse_playlist_uri(raw)
     if not uri:
-        send_see_other(handler, "./", flash="Not a Spotify playlist URL or URI")
+        flash_error(handler, "Not a Spotify playlist URL or URI")
         return
     sp = _spotify_client_for_account(cfg, account_name)
     if sp is None:
-        send_see_other(handler, "./", flash=f"Account {account_name} not found or not signed in")
+        flash_error(handler, f"Account {account_name} not found or not signed in")
         return
     try:
         name = _resolve_playlist_name(sp, uri)
     except Exception as e:  # noqa: BLE001
         logger.info("playlist add lookup failed for %s: %s", uri, e)
-        send_see_other(handler, "./", flash="Spotify couldn't find that playlist")
+        flash_error(handler, "Spotify couldn't find that playlist")
         return
     if not name:
-        send_see_other(handler, "./", flash="Couldn't find that playlist's name")
+        flash_error(handler, "Couldn't find that playlist's name")
         return
     registry = Registry.load(cfg["registry_path"])
     if not registry.add_playlist(account_name, uri, name):
-        send_see_other(handler, "./", flash="Account not found")
+        flash_error(handler, "Account not found")
         return
     registry.save()
-    clause = RESTART_CLAUSE[restart_voice_daemon().outcome]
-    send_see_other(
-        handler, "./", flash=f"Added {name} to {account_name}.{clause}",
-    )
+    flash_saved(handler, f"Added {name} to {account_name}.", restart_voice_daemon().outcome)
 
 
 def _handle_playlist_remove(
@@ -1159,18 +1146,16 @@ def _handle_playlist_remove(
     account_name = form.get("account", "").strip()
     uri = form.get("uri", "").strip()
     if not (account_name and uri):
-        send_see_other(handler, "./", flash="Missing account or uri")
+        flash_error(handler, "Missing account or uri")
         return
     registry = Registry.load(cfg["registry_path"])
     if registry.remove_playlist(account_name, uri):
         registry.save()
-        clause = RESTART_CLAUSE[restart_voice_daemon().outcome]
-        send_see_other(
-            handler, "./",
-            flash=f"Removed playlist from {account_name}.{clause}",
+        flash_saved(
+            handler, f"Removed playlist from {account_name}.", restart_voice_daemon().outcome,
         )
     else:
-        send_see_other(handler, "./", flash="Playlist not found")
+        flash_error(handler, "Playlist not found")
 
 
 def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:

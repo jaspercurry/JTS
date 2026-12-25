@@ -177,13 +177,6 @@ def test_blank_flash_renders_no_banner():
     assert 'class="banner' not in out
 
 
-def test_error_flash_renders_danger_banner():
-    out = spotify_setup._setup_wizard_html(
-        CSRF, status_msg="Auth exchange failed: nope",
-    ).decode()
-    assert "banner--danger" in out
-
-
 # ---------------------------------------------------------------------------
 # Account-card render tests (token-health + escaping + confirm).
 # ---------------------------------------------------------------------------
@@ -308,7 +301,7 @@ def test_post_reset_credentials_flashes_via_cookie_not_query_param(monkeypatch):
     assert location == "./"
     assert "msg=" not in location
     cookies = h.header_values("Set-Cookie")
-    assert any("jts_flash=Credentials%20cleared." in c for c in cookies)
+    assert any("jts_flash=ok%3ACredentials%20cleared." in c for c in cookies)
 
 
 @pytest.mark.parametrize("outcome", list(RestartOutcome))
@@ -331,7 +324,7 @@ def test_reset_credentials_describes_the_restart_it_actually_got(
         next(c for c in h.header_values("Set-Cookie") if "jts_flash=" in c)
         .split("jts_flash=", 1)[1].split(";", 1)[0],
     )
-    assert flash == "Credentials cleared." + RESTART_CLAUSE[outcome]
+    assert flash.partition(":")[2] == "Credentials cleared." + RESTART_CLAUSE[outcome]
 
 
 @pytest.mark.parametrize("outcome", list(RestartOutcome))
@@ -367,7 +360,7 @@ def test_playlist_remove_uses_guarded_voice_restart(monkeypatch, outcome):
         .split("jts_flash=", 1)[1].split(";", 1)[0],
     )
     assert effects == ["save", "restart"]
-    assert flash == "Removed playlist from brittany." + RESTART_CLAUSE[outcome]
+    assert flash.partition(":")[2] == "Removed playlist from brittany." + RESTART_CLAUSE[outcome]
 
 
 def test_remove_deletes_the_account_and_its_token_cache(monkeypatch, tmp_path):
@@ -618,7 +611,7 @@ def test_oauth_callback_exchange_failure_redirects_error(monkeypatch):
     assert location == "./"
     cookies = h.header_values("Set-Cookie")
     assert any(
-        "jts_flash=Auth%20exchange%20failed%3A%20disk%20denied" in cookie
+        "jts_flash=danger%3AAuth%20exchange%20failed%3A%20disk%20denied" in cookie
         for cookie in cookies
     )
     assert all("Linked" not in cookie for cookie in cookies)
@@ -672,7 +665,7 @@ def test_oauth_callback_with_error_redirects_without_exchange(monkeypatch):
     assert exchanged == []
     cookies = h.header_values("Set-Cookie")
     assert any(
-        "jts_flash=Spotify%20returned%20error%3A%20access_denied" in c
+        "jts_flash=danger%3ASpotify%20returned%20error%3A%20access_denied" in c
         for c in cookies
     )
 

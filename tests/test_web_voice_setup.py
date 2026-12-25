@@ -109,20 +109,8 @@ def test_voice_blank_flash_renders_no_banner():
 
 
 def test_voice_flash_is_routed_through_canonical_banner():
-    # The page's only job is to route the flash through the shared
-    # canonical_banner() (presentation parity). The exact severity classing
-    # is canonical_banner's contract, covered by test_web_common.py — so we
-    # assert the page embeds *exactly* what the shared helper produces for
-    # the same message, for the success/failure/cleared flashes the save
-    # handlers actually write back. (Asserting equality with the helper,
-    # rather than a hard-coded tone class, keeps this test correct if the
-    # shared classing is ever retuned.)
-    for flash in (
-        "Saved. Voice daemon restarting on Google Gemini.",
-        "Could not refresh OpenAI models: connection failed",
-        "Cleared Gemini Live credentials.",
-    ):
-        assert chrome.canonical_banner(flash) in _render(flash=flash)
+    flash = "danger:Could not refresh OpenAI models: connection failed"
+    assert chrome.canonical_banner(flash) in _render(flash=flash)
 
 
 def _handler_cls(tmp_path):

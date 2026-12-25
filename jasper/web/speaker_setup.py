@@ -49,6 +49,7 @@ from ._common import (
     WizardHandler,
     begin_request,
     csrf_field_html,
+    flash_error,
     form_guarded,
     send_html_response,
     send_rejected_form,
@@ -472,7 +473,7 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         state = read_state(cfg["state_path"])
         current = state.name
         if requested == current and requested_room == state.room:
-            send_see_other(handler, "./", flash="Name unchanged.")
+            send_see_other(handler, "./", flash="Name unchanged.", tone="info")
             return
 
         # Conflict-check only the renderer-visible name. The room label
@@ -514,17 +515,17 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
             saved=repr(saved),
             room=repr(requested_room),
         )
-        sources_ok = _apply_name(saved, name_changed=(saved != current))
-        if sources_ok:
-            flash = (
-                f'Saved. Speaker renamed to "{saved}". Services restarting.'
+        if _apply_name(saved, name_changed=(saved != current)):
+            send_see_other(
+                handler, "./",
+                flash=f'Saved. Speaker renamed to "{saved}". Services restarting.',
             )
         else:
-            flash = (
+            flash_error(
+                handler,
                 f'Saved the name "{saved}", but some audio sources could '
-                "not restart. Try again or check System status."
+                "not restart. Try again or check System status.",
             )
-        send_see_other(handler, "./", flash=flash)
 
     _GET_ROUTES = {"/": _get_index}
     _POST_ROUTES = {"/save": _post_save}

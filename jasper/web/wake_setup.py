@@ -38,10 +38,11 @@ from jasper.platform.env_load import BASE_ENV_PATH, WAKE_MODEL_ENV_PATH
 from ._common import (
     pair_banner_html,
     DEFAULT_CONTROL_BASE,
-    RESTART_CLAUSE,
     WizardHandler,
     begin_request,
     csrf_field_html,
+    flash_error,
+    flash_saved,
     form_guarded,
     header_guarded,
     json_body,
@@ -49,7 +50,6 @@ from ._common import (
     proxy_post,
     send_html_response,
     send_proxy_json,
-    send_see_other,
 )
 from .chrome import canonical_banner, canonical_header, canonical_page, toggle_html
 
@@ -576,7 +576,7 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         key = (form.get("model") or "").strip()
         if not key:
             # A Custom model's radio renders disabled, so the browser posts none.
-            send_see_other(handler, "./", flash="No model selected.")
+            flash_error(handler, "No model selected.")
             return
         try:
             picked = wake_models.select_wake_model(
@@ -584,18 +584,15 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
                 path=cfg["state_path"],
             )
         except wake_models.WakeModelRefused as e:
-            send_see_other(handler, "./", flash=str(e))
+            flash_error(handler, str(e))
             return
         except OSError as e:
             logger.exception("could not write wake-model env file")
-            send_see_other(handler, "./", flash=f"Could not save: {e}")
+            flash_error(handler, "Could not save", e)
             return
-        clause = RESTART_CLAUSE[restart_voice_daemon().outcome]
+        outcome = restart_voice_daemon().outcome
         extra = f" (sensitivity {picked.threshold})" if picked.threshold else ""
-        send_see_other(
-            handler, "./",
-            flash=f"Saved {picked.entry.label}{extra}.{clause}",
-        )
+        flash_saved(handler, f"Saved {picked.entry.label}{extra}.", outcome)
 
     _POST_ROUTES = {
         "/sensitivity": _post_sensitivity,
