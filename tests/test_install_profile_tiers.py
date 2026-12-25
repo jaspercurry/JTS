@@ -306,6 +306,10 @@ _REQUIRED_ORDER = (
     ("state_modes", "systemd_units"),
     # `systemctl disable --now` is never part of a unit-staging transaction.
     ("retired", "systemd_units"),
+    # The retire list holds a CamillaDSP graph (the staged startup anchor), so the
+    # statefiles must name another graph before it goes (ADR-0504).
+    ("outputd_statefile", "retired"),
+    ("crossover_statefile", "retired"),
     # The unit install's coupling pass calls the broker; a polkit denial has no root fallback.
     ("control_polkit", "systemd_units"),
     # Above service_users each compartment re-assert is a silent no-op (its
