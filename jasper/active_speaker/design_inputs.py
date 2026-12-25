@@ -50,9 +50,7 @@ def resolve_design_inputs(
             # Installation belongs to the operator, not an AI specification.
             facts.pop("pad", None)
             facts.pop("installation", None)
-            if isinstance(facts.get("cabinet"), Mapping):
-                facts["cabinet"] = {key: value for key, value in facts["cabinet"].items()
-                                    if key != "enclosure_kind"}
+            facts.pop("cabinet", None)
             edits = manual_rows.get(target_id, {})
             if not facts and not edits:
                 continue

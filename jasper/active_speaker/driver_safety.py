@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import json
-import math
 from functools import partial
 from typing import Any, Mapping, Sequence
 
@@ -26,17 +25,14 @@ from ._common import (
 from .design_inputs import drivers_by_target, resolve_design_inputs
 from .driver_pad import effective_sensitivity_db
 from .driver_protection import (
-    DRIVER_PROTECTION_POLICY_VERSION,
     FULL_RANGE_ROLES,
     LOW_LIMIT_DECLARED,
     LOW_LIMIT_PLAUSIBILITY_FACTOR,
     apply_driver_low_limit,
     declared_protection_highpass_floor_hz,
     declared_protection_lowpass_ceiling_hz,
-    driver_excitation_floor_hz,
     driver_low_limit_plausibility_band_hz,
     driver_low_limit_plausible,
-    driver_protection_profile,
     resolve_driver_low_limit,
 )
 from .linearization_budget import normalise_fit_budget
@@ -57,14 +53,6 @@ SUPPORTED_ENCLOSURE_KINDS = {
     "unknown",
 }
 SUPPORTED_PROTECTION_KINDS = {"highpass", "lowpass"}
-SUPPORTED_FIELD_CONFIDENCE = {"low", "medium", "high", "unknown"}
-MAX_UNKNOWNS = 32
-MAX_PROVENANCE_FIELDS = 32
-MAX_PROVENANCE_SOURCES = 8
-#: Cap for a provenance entry's single free-text ``source`` citation. The same
-#: budget as a ``sources[]`` URL, because the citation slot legitimately holds a
-#: datasheet URL and any URL the list accepts must be promotable here verbatim.
-MAX_PROVENANCE_SOURCE_CHARS = 320
 
 
 class DriverSafetyProfileError(CodedFieldError):
@@ -79,18 +67,8 @@ _text = partial(_fields._text, max_chars=320)
 _finite_float = _fields._finite_float
 _positive_float = _fields._positive_float
 _sequence = _fields._sequence
+_frequency_range = _fields._frequency_range
 _reject_unknown_keys = _fields._reject_unknown_keys
-
-
-DRIVER_SAFETY_FIELDS = (
-    "hard_excitation_band_hz", "required_protection_filters",
-    "measurement_band_hz", "level_duration_limits", "cabinet",
-)
-assert set(DRIVER_SAFETY_FIELDS) <= set(MANUAL_DRIVER_FIELDS)
-
-
-def _canonical_json(value: Any) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
 
 def _driver_research_channels(
@@ -117,90 +95,6 @@ def driver_research_targets(topology: OutputTopology) -> list[dict[str, Any]]:
     ]
 
 
-def _resolved_target_values(topology, manual_settings, driver_research):
-    return drivers_by_target(resolve_design_inputs(topology, manual_settings, driver_research))
-
-
-def driver_protection_policy_view(
-    topology: OutputTopology,
-    manual_settings: Mapping[str, Any] | None = None,
-    driver_research: Mapping[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Return the code-owned protection bounds /sound/ needs to *explain* itself.
-
-    Display-only, derived, never persisted-authoritative: every design-draft
-    load that knows the topology re-stamps it, so a saved copy can never be read
-    back as current policy.
-
-    The class low limit travels only as ``low_limit_hz`` +
-    ``low_limit_provenance``, never as a bare ``min_highpass_hz`` beside a
-    declared figure — two unlabelled floats one key apart is the ambiguity this
-    replaced. Resolving that needs the operator's
-    visible values, hence ``manual_settings``; without them every target reports
-    the class fallback, labelled as such.
-
-    ``policy_version`` has no reader yet and is kept as staleness detection on a
-    view whose whole contract is that it gets re-stamped.
-    """
-
-    manual_by_target = _resolved_target_values(topology, manual_settings, driver_research)
-    entries: list[dict[str, Any]] = []
-    for target in driver_research_targets(topology):
-        target_id = str(target["target_id"])
-        role = str(target.get("role") or "")
-        style = _topology_driver_style(topology, target_id)
-        policy = driver_protection_profile(role, driver_style=style)
-        visible = manual_by_target.get(target_id, {})
-        low_limit = resolve_driver_low_limit(visible, role=role, driver_style=style)
-        entries.append({
-            "target_id": target_id,
-            "role_class": policy.role_class,
-            "max_auto_level_dbfs": policy.max_auto_level_dbfs,
-            "low_limit_hz": low_limit.frequency_hz if low_limit is not None else None,
-            "low_limit_provenance": (
-                low_limit.provenance if low_limit is not None else None
-            ),
-        })
-    return {
-        "policy_version": DRIVER_PROTECTION_POLICY_VERSION,
-        "targets": entries,
-    }
-
-
-def _topology_driver_style(topology: OutputTopology, target_id: str) -> str | None:
-    """The topology-owned driver style for one physical target, or None."""
-
-    for group in topology.speaker_groups:
-        for channel in group.channels:
-            if channel.target_id(group.id) == target_id:
-                return channel.driver_style
-    return None
-
-
-def _bounded_int(
-    value: Any,
-    field_name: str,
-    *,
-    minimum: int,
-    maximum: int,
-) -> int | None:
-    if value in (None, ""):
-        return None
-    if isinstance(value, bool):
-        raise DriverSafetyProfileError(f"{field_name} must be an integer")
-    try:
-        out = int(value)
-    except (TypeError, ValueError) as exc:
-        raise DriverSafetyProfileError(f"{field_name} must be an integer") from exc
-    if isinstance(value, float) and value != out:
-        raise DriverSafetyProfileError(f"{field_name} must be an integer")
-    if not minimum <= out <= maximum:
-        raise DriverSafetyProfileError(
-            f"{field_name} must be between {minimum} and {maximum}"
-        )
-    return out
-
-
 def _reject_bool_tree(value: Any, field_name: str) -> None:
     if isinstance(value, bool):
         raise DriverSafetyProfileError(f"{field_name} must not be boolean", code="field_boolean_forbidden")
@@ -210,19 +104,6 @@ def _reject_bool_tree(value: Any, field_name: str) -> None:
     elif isinstance(value, list):
         for index, item in enumerate(value):
             _reject_bool_tree(item, f"{field_name}[{index}]")
-
-
-def _frequency_band(value: Any, field_name: str) -> list[float] | None:
-    if value is None:
-        return None
-    items = _sequence(value, field_name, limit=2)
-    if len(items) != 2:
-        raise DriverSafetyProfileError(f"{field_name} must contain two values")
-    low = _positive_float(items[0], f"{field_name}[0]")
-    high = _positive_float(items[1], f"{field_name}[1]")
-    if low is None or high is None or low >= high:
-        raise DriverSafetyProfileError(f"{field_name} must be an increasing range")
-    return [low, high]
 
 
 def _normalise_protection_filters(value: Any, field_name: str) -> list[dict[str, Any]]:
@@ -280,12 +161,13 @@ def _normalise_protection_filters(value: Any, field_name: str) -> list[dict[str,
     return sorted(filters, key=lambda item: str(item["kind"]))
 
 
-def _normalise_cabinet(value: Any, field_name: str, radiating_diameter_mm: float | None, fix: str) -> dict[str, Any] | None:
+def _normalise_cabinet(value: Any, field_name: str, fix: str) -> dict[str, Any] | None:
     if value is None:
         return None
     if not isinstance(value, Mapping):
         raise DriverSafetyProfileError(f"{field_name} must be an object")
     # A cabinet holds no size: a driver's is its own radiating_diameter_mm (ADR-0384).
+    # Stored drafts hold the last three keys; a read accepts them and drops them.
     _reject_unknown_keys(value, field_name, {"enclosure_kind", "radiator_count", "baffle_width_mm",
                                              "lf_reconstruction_capability"}, fix)
     enclosure = (
@@ -300,35 +182,7 @@ def _normalise_cabinet(value: Any, field_name: str, radiating_diameter_mm: float
         raise DriverSafetyProfileError(
             f"{field_name}.enclosure_kind is unsupported: {enclosure}"
         )
-    radiator_count = _bounded_int(
-        value.get("radiator_count"),
-        f"{field_name}.radiator_count",
-        minimum=1,
-        maximum=16,
-    )
-    baffle_width = _positive_float(
-        value.get("baffle_width_mm"),
-        f"{field_name}.baffle_width_mm",
-    )
-    if enclosure == "sealed" and radiator_count == 1 and radiating_diameter_mm is not None and baffle_width is not None:
-        reconstruction = "sealed_single_radiator_supported"
-    elif enclosure == "unknown":
-        reconstruction = "refused_unknown_enclosure"
-    elif enclosure in {"vented", "passive_radiator"}:
-        reconstruction = "refused_multi_radiator_contract_missing"
-    elif radiator_count != 1:
-        reconstruction = "refused_single_radiator_contract_not_proven"
-    else:
-        reconstruction = "refused_geometry_incomplete"
-    out: dict[str, Any] = {
-        "enclosure_kind": enclosure,
-        "lf_reconstruction_capability": reconstruction,
-    }
-    if radiator_count is not None:
-        out["radiator_count"] = radiator_count
-    if baffle_width is not None:
-        out["baffle_width_mm"] = baffle_width
-    return out
+    return {"enclosure_kind": enclosure}
 
 
 def _normalise_level_duration_limits(
@@ -358,103 +212,11 @@ def _normalise_level_duration_limits(
     return {key: item for key, item in out.items() if item is not None} or None
 
 
-def _normalise_unknowns(value: Any, field_name: str) -> list[str]:
-    unknowns: list[str] = []
-    for index, raw in enumerate(_sequence(value, field_name, limit=MAX_UNKNOWNS)):
-        item = _text(raw, f"{field_name}[{index}]", required=True, max_chars=160)
-        if item and item not in unknowns:
-            unknowns.append(item)
-    return unknowns
-
-
-def _normalise_field_provenance(value: Any, field_name: str) -> dict[str, Any]:
-    """Normalize per-field provenance assertions.
-
-    A value carries three facts: the number, whether it is published or the
-    researcher's best engineering estimate, and one citation either way.
-    ``source`` is that citation as a short free string (often a name, not a
-    URL), separate from the ``sources`` URL list, and OPTIONAL — an absent key
-    is omitted rather than stored as ``None``, so an entry written before it
-    existed normalises byte-identically and stays canonical.
-
-    There is deliberately no ``state`` key: ``confidence`` is the single writer
-    of "published or estimated" and display derives the badge from it.
-    """
-
-    if value is None:
-        return {}
-    if not isinstance(value, Mapping):
-        raise DriverSafetyProfileError(f"{field_name} must be an object")
-    if len(value) > MAX_PROVENANCE_FIELDS:
-        raise DriverSafetyProfileError(
-            f"{field_name} must contain <= {MAX_PROVENANCE_FIELDS} fields"
-        )
-    out: dict[str, Any] = {}
-    for raw_key, raw_assertion in value.items():
-        key = _text(raw_key, f"{field_name} key", required=True, max_chars=80)
-        if not isinstance(raw_assertion, Mapping):
-            raise DriverSafetyProfileError(f"{field_name}.{key} must be an object")
-        _reject_unknown_keys(
-            raw_assertion, f"{field_name}.{key}", {"confidence", "basis", "source", "sources"},
-        )
-        confidence = (
-            _text(
-                raw_assertion.get("confidence") or "unknown",
-                f"{field_name}.{key}.confidence",
-                max_chars=20,
-            )
-            or "unknown"
-        )
-        if confidence not in SUPPORTED_FIELD_CONFIDENCE:
-            raise DriverSafetyProfileError(
-                f"{field_name}.{key}.confidence is unsupported"
-            )
-        basis = _text(
-            raw_assertion.get("basis"),
-            f"{field_name}.{key}.basis",
-            required=True,
-            max_chars=240,
-        )
-        # `citation`, not `source`: the loop below already binds `source` per
-        # URL, and reusing the name silently overwrote this one with the last
-        # URL in `sources`.
-        citation = _text(
-            raw_assertion.get("source"),
-            f"{field_name}.{key}.source",
-            max_chars=MAX_PROVENANCE_SOURCE_CHARS,
-        )
-        sources: list[str] = []
-        for index, raw_source in enumerate(
-            _sequence(
-                raw_assertion.get("sources"),
-                f"{field_name}.{key}.sources",
-                limit=MAX_PROVENANCE_SOURCES,
-            )
-        ):
-            source = _text(
-                raw_source,
-                f"{field_name}.{key}.sources[{index}]",
-                required=True,
-                max_chars=320,
-            )
-            if source and source not in sources:
-                sources.append(source)
-        assertion: dict[str, Any] = {
-            "confidence": confidence,
-            "basis": basis,
-            "sources": sources,
-        }
-        if citation is not None:
-            assertion["source"] = citation
-        out[str(key)] = assertion
-    return out
-
-
 def normalise_driver_safety_fields(
     value: Any,
     field_name: str,
     *,
-    include_research_evidence: bool,
+    research: bool,
 ) -> dict[str, Any]:
     """Normalize the safety fields shared by research and visible settings."""
 
@@ -490,7 +252,7 @@ def normalise_driver_safety_fields(
         "hard_excitation_band_hz",
         "measurement_band_hz",
     ):
-        band = _frequency_band(value.get(key), f"{field_name}.{key}")
+        band = _frequency_range(value.get(key), f"{field_name}.{key}")
         if band is not None:
             out[key] = band
     if "required_protection_filters" in value:
@@ -500,7 +262,7 @@ def normalise_driver_safety_fields(
         )
         # Without its owner another declaration or the style default binds, possibly below this high-pass (#2902).
         if low_limit_hz is None and declared_protection_highpass_floor_hz(out) is not None:
-            fix = REIMPORT_RESEARCH if include_research_evidence else (
+            fix = REIMPORT_RESEARCH if research else (
                 f"; type its {MINIMUM_CROSSOVER_LABEL}, or remove the stored high-pass under "
                 '"Details and custom settings", at /sound/speaker/')
             raise DriverSafetyProfileError(
@@ -515,8 +277,7 @@ def normalise_driver_safety_fields(
             raise DriverSafetyProfileError(f"{field_name}.{exc}") from exc
     cabinet = _normalise_cabinet(
         value.get("cabinet"), f"{field_name}.cabinet",
-        _positive_float(value.get("radiating_diameter_mm"), f"{field_name}.radiating_diameter_mm"),
-        REIMPORT_RESEARCH if include_research_evidence else
+        REIMPORT_RESEARCH if research else
         '; remove them under "Details and custom settings" at /sound/speaker/, then save')
     if cabinet is not None:
         out["cabinet"] = cabinet
@@ -526,18 +287,12 @@ def normalise_driver_safety_fields(
     )
     if limits is not None:
         out["level_duration_limits"] = limits
-    if include_research_evidence:
+    if research:
         out["target_id"] = _text(
             value.get("target_id"),
             f"{field_name}.target_id",
             required=True,
             max_chars=160,
-        )
-        out["unknowns"] = _normalise_unknowns(
-            value.get("unknowns"), f"{field_name}.unknowns"
-        )
-        out["field_provenance"] = _normalise_field_provenance(
-            value.get("field_provenance"), f"{field_name}.field_provenance"
         )
     return out
 
@@ -864,13 +619,13 @@ def _normalise_profile_manual_settings(
             normalise_driver_safety_fields(
                 raw,
                 field_name,
-                include_research_evidence=False,
+                research=False,
             )
         )
-        # Validated where the declaration is saved; the tweeter cap derivation and the sealed-cabinet
-        # check read them (ADR-0227 §9, ADR-0384).
-        driver.update({key: raw[key] for key in ("sensitivity_db_2v83_1m", "pad", "radiating_diameter_mm")
-                       if raw.get(key) is not None})
+        # The beaming and near-field readers take the stored value as it is.
+        _positive_float(raw.get("radiating_diameter_mm"), f"{field_name}.radiating_diameter_mm")
+        # Validated where the declaration is saved; the tweeter cap derivation reads them (ADR-0227 §9).
+        driver.update({key: raw[key] for key in ("sensitivity_db_2v83_1m", "pad") if raw.get(key) is not None})
         drivers.append(driver)
     for index, raw_candidate in enumerate(
         _sequence(
@@ -982,10 +737,9 @@ def compute_driver_safety_profile(
     manual_settings: Mapping[str, Any] | None,
     driver_research: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
-    """Compute limits, provenance and issues from the current declaration."""
+    """Compute limits and issues from the current declaration."""
     manual_settings = _normalise_profile_manual_settings(topology, manual_settings)
-    manual_by_target = _resolved_target_values(topology, manual_settings, driver_research)
-    research_by_target = drivers_by_target(driver_research)
+    manual_by_target = drivers_by_target(resolve_design_inputs(topology, manual_settings, driver_research))
     physical_targets = active_driver_targets(topology)
     driver_styles = {
         channel.target_id(group.id): channel.driver_style
@@ -999,73 +753,9 @@ def compute_driver_safety_profile(
         target_id = str(physical["target_id"])
         role = str(physical["role"])
         visible = manual_by_target.get(target_id, {})
-        research = research_by_target.get(target_id, {})
-
-        provenance: dict[str, Any] = {}
-        unknowns = list(research.get("unknowns", []))
-        research_provenance = research.get("field_provenance", {})
-        research_provenance = (
-            research_provenance if isinstance(research_provenance, Mapping) else {}
-        )
-        for field in DRIVER_SAFETY_FIELDS:
-            if field not in visible:
-                continue
-            if (
-                field in research
-                and _canonical_json(visible.get(field))
-                == _canonical_json(research.get(field))
-                and field in research_provenance
-            ):
-                provenance[field] = research_provenance[field]
-            else:
-                provenance[field] = {
-                    "confidence": "unknown",
-                    "basis": (
-                        "Operator-entered visible value; no matching research "
-                        "assertion is authoritative."
-                    ),
-                    "sources": [],
-                }
-                unknown = f"{field}: operator override has no matching research source"
-                if unknown not in unknowns:
-                    unknowns.append(unknown)
         style = driver_styles.get(target_id) or "unspecified"
         low_limit = resolve_driver_low_limit(visible, role=role, driver_style=style)
         derived = apply_driver_low_limit(visible, role=role, driver_style=style)
-        for field in ("hard_excitation_band_hz", "measurement_band_hz",
-                      "required_protection_filters"):
-            if _canonical_json(derived.get(field)) == _canonical_json(visible.get(field)):
-                continue
-            provenance[field] = {
-                "confidence": "unknown",
-                "basis": (
-                    "Derived from the declared minimum recommended crossover "
-                    "frequency; not an independently sourced value."
-                ),
-                "sources": [],
-            }
-            derived_note = (
-                f"{field}: derived from recommended_highpass_hz "
-                f"({low_limit.frequency_hz:g} Hz, {low_limit.provenance})"
-                if low_limit is not None
-                else f"{field}: derived from the declared driver low limit"
-            )
-            # "Derived" alone hides the case that costs an operator something: a
-            # stored high-pass cutoff or slope (typed under "Details and custom
-            # settings") that the derivation overwrites, so the replacement is
-            # named to stay reviewable before the save.
-            replaced = _superseded_typed_highpass(visible, derived) if (
-                field == "required_protection_filters"
-            ) else ()
-            for was, now, what in replaced:
-                supersede_note = (
-                    f"{field}: the typed high-pass {what} {was:g} was replaced "
-                    f"by the derived {now:g}"
-                )
-                if supersede_note not in unknowns:
-                    unknowns.append(supersede_note)
-            if derived_note not in unknowns:
-                unknowns.append(derived_note)
         declared_limit = (
             low_limit
             if low_limit is not None and low_limit.provenance == LOW_LIMIT_DECLARED
@@ -1111,35 +801,13 @@ def compute_driver_safety_profile(
                 finite_float(visible.get("sensitivity_db_2v83_1m")), visible.get("pad"),
             ),
             "fit_budget": visible.get("fit_budget"),
-            # Judged on the merged declaration: each value manual over research (ADR-0384).
-            "cabinet": _normalise_cabinet(visible.get("cabinet") or {}, f"{target_id}.cabinet",
-                                          visible.get("radiating_diameter_mm"), REIMPORT_RESEARCH),
-            "unknowns": unknowns,
-            "field_provenance": provenance,
+            "cabinet": visible.get("cabinet") or {"enclosure_kind": "unknown"},
             "authority": "operator_visible_values",
-        }
-        policy = driver_protection_profile(
-            role,
-            driver_style=driver_styles.get(target_id) or "unspecified",
-            declared_floor_hz=driver_excitation_floor_hz(entry),
-        )
-        entry["code_owned_policy"] = {
-            "policy_version": DRIVER_PROTECTION_POLICY_VERSION,
-            "max_auto_level_dbfs": policy.max_auto_level_dbfs,
-            "min_highpass_hz": policy.min_highpass_hz,
-            "floor_test_frequency_hz": policy.floor_test_frequency_hz,
-            "floor_test_duration_ms": policy.floor_test_duration_ms,
         }
         entry = {
             key: value
             for key, value in entry.items()
-            if value not in (None, {}, [])
-            or key
-            in {
-                "required_protection_filters",
-                "unknowns",
-                "field_provenance",
-            }
+            if value not in (None, {}, []) or key == "required_protection_filters"
         }
         target_issues = [blocker_issue(
             code, f"{target_id}: " + _ISSUE_MESSAGES[code.rsplit(":", 1)[-1]].format(role=role),
@@ -1155,49 +823,6 @@ def compute_driver_safety_profile(
         "issues": issues,
         "authority": "operator_visible_values",
     }
-
-
-def _superseded_typed_highpass(
-    visible: Mapping[str, Any],
-    derived: Mapping[str, Any],
-) -> tuple[tuple[float, float, str], ...]:
-    """``(typed, derived, what)`` for each high-pass value the projection replaced.
-
-    Only reports a value that actually MOVED, so the disclosure stays a signal
-    rather than a line on every save.
-    """
-
-    def highpass(source: Mapping[str, Any]) -> Mapping[str, Any] | None:
-        entries = source.get("required_protection_filters")
-        if not isinstance(entries, list):
-            return None
-        for item in entries:
-            if not isinstance(item, Mapping):
-                continue
-            if str(item.get("kind") or "").strip().lower() == "highpass":
-                return item
-        return None
-
-    def number(value: Any) -> float | None:
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            return None
-        return float(value) if math.isfinite(float(value)) else None
-
-    typed = highpass(visible)
-    now = highpass(derived)
-    if typed is None or now is None:
-        return ()
-    out: list[tuple[float, float, str]] = []
-    for key, what in (
-        ("cutoff_hz", "cutoff"),
-        ("minimum_slope_db_per_octave", "slope"),
-    ):
-        was_value = number(typed.get(key))
-        now_value = number(now.get(key))
-        if was_value is None or now_value is None or was_value == now_value:
-            continue
-        out.append((was_value, now_value, what))
-    return tuple(out)
 
 
 def driver_floor_issues(profile: Mapping[str, Any]) -> list[dict[str, Any]]:

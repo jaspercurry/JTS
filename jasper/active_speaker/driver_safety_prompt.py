@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 from typing import Any, Mapping
 
-from ._common import MANUAL_DRIVER_FIELDS
 from .declaration_vocabulary import (
     supported_declaration_filter_types,
     supported_declaration_slopes_db_per_octave,
@@ -29,13 +28,6 @@ _PROMPT_TARGET_KEYS = (
     "driver_style",
     "installation",
 )
-
-# Only excitation limits carry per-field provenance in the ask.
-_PROMPT_PROVENANCE_KEYS = (
-    "hard_excitation_band_hz", "recommended_highpass_hz", "required_protection_filters",
-    "level_duration_limits", "sensitivity_db_2v83_1m",
-)
-assert set(_PROMPT_PROVENANCE_KEYS) <= set(MANUAL_DRIVER_FIELDS)
 
 
 def _driver_research_prompt_targets(request: Mapping[str, Any]) -> str:
@@ -131,14 +123,13 @@ def build_driver_research_prompt(request: Mapping[str, Any]) -> str:
     so the browser's paste box can recover the object from an ordinary chat reply.
 
     **The estimate contract.** The ask orders the answer: published value first,
-    then the researcher's best reality-grounded engineering estimate tagged
-    ``confidence: "low"`` with its derivation in ``basis``, and null only for
-    the genuinely unknowable. Fields like ``hard_excitation_band_hz`` appear in
-    essentially no consumer datasheet while ``_target_issues`` requires them, so
-    forbidding estimates deadlocked most real drivers. Safety never lived in a
-    number's timidity: it lives in ``_target_issues``, the per-style
-    plausibility screen on the reply, and the quiet-start ramp, and /sound/
-    echoes every consumed value back with its badge and source before a save.
+    then the researcher's best reality-grounded engineering estimate, named as
+    one in ``notes``, and null only for the genuinely unknowable. Fields like
+    ``hard_excitation_band_hz`` appear in essentially no consumer datasheet
+    while ``_target_issues`` requires them, so forbidding estimates deadlocked
+    most real drivers. Safety never lived in a number's timidity: it lives in
+    ``_target_issues``, the per-style plausibility screen on the reply, and the
+    quiet-start ramp.
 
     ``max_effective_peak_dbfs`` is asked for as a published fact or not at all:
     naming a class-default ceiling and reading the echo back as a declaration
@@ -174,22 +165,21 @@ def build_driver_research_prompt(request: Mapping[str, Any]) -> str:
             "You are a loudspeaker-driver datasheet researcher. Your entire reply is data for a machine to parse, not prose for a human.",
             "",
             "OUTPUT RULE",
-            "Reply with exactly one ```json fenced code block containing exactly one JSON object. No text before the fence, no text after it. Do not ask clarifying questions; record any ambiguity in unknowns instead.",
+            "Reply with exactly one ```json fenced code block containing exactly one JSON object. No text before the fence, no text after it. Do not ask clarifying questions; record any ambiguity in notes instead.",
             "",
             "TASK",
-            "Research the real published specifications of each target below. Use the manufacturer datasheet first and reputable independent measurements second. When sources conflict, prefer the datasheet and record the conflict in unknowns.",
+            "Research the real published specifications of each target below. Use the manufacturer datasheet first and reputable independent measurements second. When sources conflict, prefer the datasheet and record the conflict in notes.",
             "If you can browse, browse silently: no search narration, no source summaries outside the JSON.",
             "",
             "TARGETS",
             _driver_research_prompt_targets(request),
             "",
             "ACCURACY",
-            'When a datasheet or a reputable independent measurement gives the number, report that number, with provenance confidence "high" for a datasheet and "medium" for a measurement.',
-            'When the number is not published, give your best reality-grounded engineering estimate from the driver\'s published facts and physics. Tag it confidence "low", say in basis how you derived it (for example "estimated: 25 mm soft dome, Fs unpublished"), and round it — an estimate should look like one.',
-            "Declare every estimate as an estimate and name one source in that field's provenance either way: the datasheet or measurement for a published number, and for an estimate the one fact or document it leaned on.",
-            "Use null only for a field with no engineering basis at all, and add one entry to that driver's unknowns saying which fact is missing.",
-            "Never infer physical installation choices such as enclosure kind or horn or waveguide use. Use the build notes for installation choices; otherwise leave them unknown.",
-            "For cabinet geometry, research radiator count and baffle width only when supported by evidence, while preserving any operator-declared enclosure choice.",
+            "When a datasheet or a reputable independent measurement gives the number, report that number.",
+            "When the number is not published, give your best reality-grounded engineering estimate from the driver's published facts and physics, and round it — an estimate should look like one.",
+            'Declare every estimate as an estimate: name its key in that driver\'s notes with the one fact it leaned on (for example "estimated hard_excitation_band_hz: 25 mm soft dome").',
+            "Use null only for a field with no engineering basis at all, and say in notes which fact is missing.",
+            "Never infer physical installation choices such as enclosure kind or horn or waveguide use. TARGETS and the build notes state them.",
             "For a tweeter or compression driver, recommended_highpass_hz is the priority lookup.",
             "",
             "THE MINIMUM CROSSOVER FREQUENCY, AND HOW IT IS PUBLISHED",
@@ -197,8 +187,8 @@ def build_driver_research_prompt(request: Mapping[str, Any]) -> str:
             "Horn and compression-driver makers print it on a dedicated spec line. The exact wording varies — \"Recommended Crossover\" (B&C, BMS, 18 Sound), \"Minimum Crossover Frequency\" or \"Recommended min. crossover\" (FaitalPro, Celestion) — so match the meaning, not the phrase.",
             "Dome tweeters usually have no such line at all. Look instead at the test condition footnoted to the POWER HANDLING rating, which states the filter used: \"IEC 268-5, high-pass Butterworth, 2600 Hz, 12 dB/oct\" or \"X-over: 2. order HP Butterworth, 2.5 kHz\". That frequency is the answer.",
             "recommended_highpass_slope_db_per_octave is the slope CONDITION the manufacturer attaches to that frequency, reported separately. Convert a filter order to dB/octave: 2nd order is 12, 3rd is 18, 4th is 24. Send it only when the manufacturer states one — it is not universal, and some datasheets give the frequency with no slope at all.",
-            "If the manufacturer publishes no minimum crossover frequency, send null for both and add an entry to unknowns. Absent is a correct answer here. Do NOT estimate this one: a safety margin is computed downstream by this build, and an invented number would be indistinguishable from a datasheet figure.",
-            "The numbers in RESULT SHAPE below are format placeholders, not answers — recommended_highpass_hz especially. Send this driver's own published figure, or null. Never copy the example's number, and never badge a number you did not read on a datasheet as confidence \"high\".",
+            "If the manufacturer publishes no minimum crossover frequency, send null for both and say so in notes. Absent is a correct answer here. Do NOT estimate this one: a safety margin is computed downstream by this build, and an invented number would be indistinguishable from a datasheet figure.",
+            "The numbers in RESULT SHAPE below are format placeholders, not answers — recommended_highpass_hz especially. Send this driver's own published figure, or null. Never copy the example's number.",
             "",
             "ESTIMATING THE REMAINING PROTECTION FIELDS",
             "required_protection_filters: send this ONLY for a mid, which needs a low-pass. A high-pass requirement is DERIVED from recommended_highpass_hz and must not be sent. cutoff_hz and minimum_slope_db_per_octave are both numbers, never null.",
@@ -207,7 +197,7 @@ def build_driver_research_prompt(request: Mapping[str, Any]) -> str:
             "measurement_band_hz is the driver's published frequency-response range — for example a compression driver rated 1.0-18.0 kHz sends [1000, 18000]. Send the published range even when it extends below the minimum crossover; this build clamps the analysis window up into the allowed band itself.",
             "Nest the bands: the measurement band sits inside the hard excitation band. A reply that does not nest is refused.",
             f"level_duration_limits: measurement-protocol discipline, not datasheet facts. Send max_sweep_duration_s at the role's protocol ceiling ({sweep_durations}; other roles {DEFAULT_DRIVER_SWEEP_DURATION_S:g} s) unless a datasheet says stricter.",
-            "max_effective_peak_dbfs is the one key in that object that IS a datasheet fact, so send it ONLY when the manufacturer publishes a level limit for this driver — a maximum input level, or a power rating stated as a limit you can convert. Omit the key entirely when they publish none; that is the ordinary answer and it is not a gap to record in unknowns. Never estimate it, and never send a protocol default in its place: this build chooses the measurement level from the driver's declared sensitivity against its low-frequency sibling's own limit, and a made-up number here would override that with a guess.",
+            "max_effective_peak_dbfs is the one key in that object that IS a datasheet fact, so send it ONLY when the manufacturer publishes a level limit for this driver — a maximum input level, or a power rating stated as a limit you can convert. Omit the key entirely when they publish none; that is the ordinary answer and it is not a gap to record in notes. Never estimate it, and never send a protocol default in its place: this build chooses the measurement level from the driver's declared sensitivity against its low-frequency sibling's own limit, and a made-up number here would override that with a guess.",
             "",
             *_driver_research_prompt_limits(request),
             "RESULT SHAPE",
@@ -227,17 +217,9 @@ def build_driver_research_prompt(request: Mapping[str, Any]) -> str:
             f'    "hard_excitation_band_hz": [{hard_low}, 20000],',
             f'    "measurement_band_hz": [{hp - 1000}, 18000],',
             f'    "level_duration_limits": {{"max_sweep_duration_s":{example_duration:g}}},',
-            '    "cabinet": {"enclosure_kind":"sealed|vented|passive_radiator|open_baffle|transmission_line|unknown","radiator_count":1,"baffle_width_mm":null},',
             '    "driver_class": "compression_horn|soft_dome|metal_dome|beryllium_diamond_dome|ribbon_amt|unknown",',
             '    "radiating_diameter_mm": 25,',
-            '    "unknowns": ["facts that could not be established"],',
-            # The high-confidence exemplar is deliberately NOT
-            # recommended_highpass_hz: that field's example is a number this
-            # build COMPUTED from its style table, so badging it
-            # high/datasheet would teach the very mistake the prompt forbids.
-            # sensitivity_db_2v83_1m is genuinely a datasheet line.
-            '    "field_provenance": {"sensitivity_db_2v83_1m":{"confidence":"high","basis":"datasheet sensitivity line","source":"manufacturer datasheet","sources":["https://..."]},"level_duration_limits":{"confidence":"low","basis":"estimated: protocol default, no published limit","source":"measurement protocol, no published limit","sources":[]}},',
-            '    "notes": "one short sentence",',
+            '    "notes": "estimated keys, missing facts, source conflicts",',
             '    "sources": ["https://..."]',
             "  }],",
             '  "crossover_candidates": [{"between_roles":["woofer","tweeter"],"frequency_hz":2500,"filter_type":"Linkwitz-Riley","slope_db_per_octave":24,"confidence":"low|medium|high","rationale":"why this point","warnings":[]}]',
@@ -249,12 +231,8 @@ def build_driver_research_prompt(request: Mapping[str, Any]) -> str:
             "KEY GUIDE",
             "- Every numeric key names its own unit (_hz, _ohm, _db, _mm, _s, _dbfs).",
             "- All numbers are bare JSON numbers. No units, no comments, no text after a value.",
-            '- Confidence vocabulary is "low", "medium", "high", or "unknown".',
-            "- field_provenance covers only these five keys: "
-            + ", ".join(_PROMPT_PROVENANCE_KEYS)
-            + ". Each entry is confidence + basis (12 words or fewer) + source (one citation, 12 words or fewer) + at most 2 source URLs.",
             "- sources: at most 3 URLs you actually consulted for that driver.",
-            "- notes: one sentence, 15 words or fewer.",
+            "- notes: 60 words or fewer: the estimated keys, the missing facts and the source conflicts.",
             "- crossover_candidates[].filter_type is one of: "
             + ", ".join(supported_declaration_filter_types())
             + ". crossover_candidates[].slope_db_per_octave is one of: "
