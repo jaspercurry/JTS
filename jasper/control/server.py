@@ -112,7 +112,6 @@ _POST_ROUTES: dict[str, tuple[str, Capability | None]] = {
     "/aec/firmware/update": ("_post_aec_firmware_update", Capability.WAKE_DETECTION),
     "/aec/commission": ("_post_aec_commission", Capability.WAKE_DETECTION),
     "/debug": ("_post_debug", None),
-    "/system/audio-quality": ("_post_system_audio_quality", None),
     "/system/usb-latency": ("_post_system_usb_latency", None),
     "/measurement/hold": ("_post_measurement_hold", None),
     "/measurement/release": ("_post_measurement_release", None),

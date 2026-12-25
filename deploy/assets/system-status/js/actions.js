@@ -3,26 +3,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // actions.js — the page's mutating interactions: restart / reboot / power-off,
-// the audio-conversion apply, and run-diagnostics. Each surfaces failure
+// the USB-latency apply, and run-diagnostics. Each surfaces failure
 // honestly (button label or status text, plus console.error) — no silent paths.
 
 import { h } from "/assets/shared/js/dom.js";
 import { postControlAction, postJSON } from "/assets/shared/js/http.js";
-import { updateAudioQuality } from "./sections.js";
 import { jtsConfirm } from "/assets/shared/js/dialog.js";
-
-const QUALITY_CONFIRM =
-  "Change audio conversion quality? Music renderers will restart briefly.";
-
-const BEST_QUALITY_CONFIRM =
-  "Switch to Best audio conversion? Music renderers will restart briefly.\n\n" +
-  "Best uses more CPU. On lower-powered hardware, especially with synced " +
-  "AirPlay, it can cause packet drops or underruns. Medium is recommended " +
-  "unless this hardware has been verified.";
-
-function qualityConfirmMessage(converter) {
-  return converter === "samplerate_best" ? BEST_QUALITY_CONFIRM : QUALITY_CONFIRM;
-}
 
 // confirm (one or two prompts) → POST → reflect Working…/Sent/Failed → restore.
 // opts.statusEl + opts.sentMessage: on a successful POST, write a contextual
@@ -53,28 +39,6 @@ export async function postAction(path, btn, confirmLines, opts = {}) {
     btn.textContent = "Failed: " + e.message;
   }
   setTimeout(() => { btn.disabled = false; btn.textContent = original; }, 3000);
-}
-
-export async function setQuality(refs, converter, onApplied) {
-  if (!await jtsConfirm(qualityConfirmMessage(converter))) return;
-  const aq = refs.aq;
-  aq.buttons.forEach((b) => { b.el.disabled = true; b.el.dataset.applying = "1"; });
-  aq.status.textContent = "Applying…";
-  try {
-    const body = await postJSON("/system/audio-quality", { converter });
-    // Reflect the new active/pressed state immediately rather than waiting
-    // for the next 5 s poll.
-    if (body.audio_quality) {
-      updateAudioQuality(aq, body.audio_quality);
-      if (onApplied) onApplied(body.audio_quality);
-    }
-    aq.status.textContent = "Applied. Music renderers are restarting briefly.";
-  } catch (e) {
-    console.error("system: audio-quality apply failed", e);
-    aq.status.textContent = "Failed: " + e.message;
-  } finally {
-    aq.buttons.forEach((b) => { delete b.el.dataset.applying; b.el.disabled = false; });
-  }
 }
 
 export async function setLatencyMode(refs, mode, onApplied) {

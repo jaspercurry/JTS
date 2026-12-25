@@ -6,7 +6,7 @@ import { buildSystemPanel, update } from "./views.js";
 import { buildAudioPanel, updateAudio } from "./audio-view.js";
 import { header } from "./components.js";
 import { getJSON, startPolling } from "/assets/shared/js/http.js";
-import { postAction, setQuality, setLatencyMode, runDiagnostics } from "./actions.js";
+import { postAction, setLatencyMode, runDiagnostics } from "./actions.js";
 
 const POLL_MS = 5000;
 const root = document.getElementById("app");
@@ -37,9 +37,6 @@ const handlers = {
      "Are you absolutely sure? You will need physical access to turn the speaker back on."],
     { statusEl: activeEntry.refs.actionsStatus, danger: true,
       sentMessage: "Powering off — the speaker will stay off until you physically re-plug power." }),
-  setQuality: (converter) => setQuality(activeEntry.refs, converter, (quality) => {
-    latestSnapshot = { ...(latestSnapshot || {}), audio_quality: quality };
-  }),
   setLatencyMode: (mode) => setLatencyMode(activeEntry.refs, mode, () => {
     latestSnapshot = {
       ...(latestSnapshot || {}),

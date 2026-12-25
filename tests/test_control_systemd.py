@@ -137,13 +137,6 @@ def test_readwritepaths_pins_control_write_contracts():
         "rate-limit at /var/lib/jasper/system_supervisor_reboot.json depends "
         f"on it. Got {paths!r}"
     )
-    assert "-/var/lib/jasper-asound" in paths, (
-        "ReadWritePaths must include /var/lib/jasper-asound; the /system "
-        "audio-quality control renders asound.conf there from inside "
-        "jasper-control's sandbox. The `-` is required: a box without the "
-        "directory must lose the render, not the whole control plane. "
-        f"Got {paths!r}"
-    )
     assert "-/var/lib/camilladsp/configs" in paths, (
         "ReadWritePaths must include /var/lib/camilladsp/configs; the /system "
         "usb-latency control runs the coupling reconcile in-process, which "
