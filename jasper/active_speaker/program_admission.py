@@ -30,6 +30,7 @@ from jasper.audio_measurement.program import (
     KIND_SUMMED_SWEEP,
     PROGRAM_SAMPLE_RATE_HZ,
     ExcitationProgram,
+    ProgramSegment,
 )
 
 from jasper.audio_measurement.branch_program import is_branch_program
@@ -335,6 +336,14 @@ def _evaluate_program(
         refusals.append(ProgramAdmissionRefusal.CHANNEL_ROLE_INCONSISTENT)
         channel_roles = {}
 
+    def refuse(segment: ProgramSegment, role: str, band_hz: tuple[float, float],
+               reason: ProgramAdmissionRefusal) -> None:
+        refusals.append(reason)
+        segments.append(SegmentAdmission(
+            segment.segment_id, role, int(segment.channel or 0), band_hz,
+            float(segment.effective_peak_dbfs), False, (reason.value,),
+        ))
+
     # --- per-segment prepared plans -----------------------------------------
     for segment in program.stimulus_segments():
         role = segment.role or ""
@@ -342,18 +351,7 @@ def _evaluate_program(
         band_hz = (float(segment.f1_hz), float(segment.f2_hz))
         target_fingerprint = role_targets.get(role)
         if not target_fingerprint:
-            refusals.append(ProgramAdmissionRefusal.TARGET_NOT_MAPPED)
-            segments.append(
-                SegmentAdmission(
-                    segment_id=segment.segment_id,
-                    role=role,
-                    channel=int(segment.channel or 0),
-                    band=band_hz,
-                    effective_peak_dbfs=float(segment.effective_peak_dbfs),
-                    execution_allowed=False,
-                    refusals=(ProgramAdmissionRefusal.TARGET_NOT_MAPPED.value,),
-                )
-            )
+            refuse(segment, role, band_hz, ProgramAdmissionRefusal.TARGET_NOT_MAPPED)
             continue
         duration_s = segment.n_samples / PROGRAM_SAMPLE_RATE_HZ
         peak = _driver_segment_peak_dbfs(band_hz, segment.gain_db, duration_s, session_volume_db)
@@ -366,19 +364,7 @@ def _evaluate_program(
                 topology, safety_profile, target_fingerprint, target_id=role,
             )
         except ExcitationSafetyPlanError as exc:
-            reason = _map_safety_plan_error(exc)
-            refusals.append(reason)
-            segments.append(
-                SegmentAdmission(
-                    segment_id=segment.segment_id,
-                    role=role,
-                    channel=int(segment.channel or 0),
-                    band=band_hz,
-                    effective_peak_dbfs=float(segment.effective_peak_dbfs),
-                    execution_allowed=False,
-                    refusals=(reason.value,),
-                )
-            )
+            refuse(segment, role, band_hz, _map_safety_plan_error(exc))
             continue
         failed, detail = excitation_refusals(
             band_hz=band_hz, band_ok=FrequencyBand(*band_hz).is_subset_of(permitted),
@@ -420,19 +406,13 @@ def _evaluate_program(
             channels.append(facts)
             refusals.extend(reasons)
 
-    # De-duplicate refusals while preserving first-seen order.
-    seen: dict[ProgramAdmissionRefusal, None] = {}
-    for reason in refusals:
-        seen.setdefault(reason, None)
-    unique_refusals = tuple(seen)
-
     admission = ProgramAdmission(
         stimulus_id=program.stimulus_id,
         phase=program.phase,
         session_volume_db=float(session_volume_db),
         segments=tuple(segments),
         channels=tuple(channels),
-        refusals=unique_refusals,
+        refusals=tuple(dict.fromkeys(refusals)),
     )
     _log_program_refusal(admission)
     return admission
@@ -654,8 +634,7 @@ def readmit_summed_program_from_wav(
     if pcm is None:
         return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.RENDER_SHAPE_MISMATCH)
     if branches:
-        mapping = [entry for name, mixer in payload["mixers"].items()
-                   if name.startswith(ACTIVE_SPLIT_MIXER_PREFIX) for entry in mixer["mapping"]]
+        mapping = _split_entries(payload)
         if {channel for channel in channels.values() if channel is not None} != {0, 1}:
             return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.TARGET_NOT_MAPPED)
         for target_id, fingerprint, _label in outputs:

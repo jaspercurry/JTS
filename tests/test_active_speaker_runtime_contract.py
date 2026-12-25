@@ -3590,7 +3590,7 @@ def test_parked_decision_emits_no_event_until_something_is_written(
     statefile = tmp_path / "outputd-statefile.yml"
     statefile.write_text("config_path: /nonexistent.yml\n", encoding="utf-8")
 
-    with caplog.at_level(logging.INFO, logger="jasper.active_speaker.runtime_contract"):
+    with caplog.at_level(logging.INFO, logger="jasper.active_speaker.graph_selector"):
         decision = safe_graph_for_current_topology(
             topology,
             statefile_path=statefile,
@@ -3600,7 +3600,7 @@ def test_parked_decision_emits_no_event_until_something_is_written(
     assert decision.status == PARKED_MUTED_STATUS
     assert not event_records(caplog, "active_speaker.runtime_graph")
 
-    with caplog.at_level(logging.INFO, logger="jasper.active_speaker.runtime_contract"):
+    with caplog.at_level(logging.INFO, logger="jasper.active_speaker.graph_selector"):
         apply_safe_graph_decision_to_statefile(
             decision, statefile_path=statefile, topology=topology
         )
