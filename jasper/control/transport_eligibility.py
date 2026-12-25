@@ -76,9 +76,8 @@ def active_endpoint_remedy(topology: "OutputTopology") -> str:
 
     Reads the reconciler's last-observed output hardware ONCE, for whether the
     DAC is *recognized* (``observed_profile_id`` — what the reconciler SAW),
-    never whether it is *driven* (``active_profile_id`` needs ``ready`` and a
-    selected card, which is irrelevant here: a recognized DAC that is merely
-    not ready yet keeps the normal remedy). Consuming that already-written
+    never whether it is *driven* (``ready`` with a selected card): a recognized
+    DAC that is merely not ready yet keeps the normal remedy. Consuming that already-written
     fact is not re-deriving ring eligibility — see the module docstring.
 
     No record at all (state unavailable) is inconclusive and keeps the normal

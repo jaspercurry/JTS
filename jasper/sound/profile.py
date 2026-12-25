@@ -847,8 +847,8 @@ def response_preview(
 
 def estimate_headroom_db(profile: SoundProfile) -> float:
     """Peak-boost metric: attenuation that WOULD be needed before preference
-    boosts to avoid clipping. Advisory only — surfaced by doctor and
-    `/state`; nothing applies it. The actual applied
+    boosts to avoid clipping. Advisory only — surfaced by doctor and carried in
+    the sound page's payload; nothing applies it. The actual applied
     attenuation is the user-set ``headroom_trim_db`` in
     jasper/sound/settings.py.
     """

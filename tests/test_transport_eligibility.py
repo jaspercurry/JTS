@@ -131,10 +131,6 @@ def _apple_active_2_way_mono() -> OutputTopology:
     })
 
 
-def _classes(parks) -> set[str]:
-    return {park["park_class"] for park in parks}
-
-
 def _by_class(parks, park_class):
     return next(park for park in parks if park["park_class"] == park_class)
 
@@ -735,9 +731,8 @@ def test_the_remedy_converges_the_marker_it_reads():
             {"ACTIVE_ENDPOINT_REMEDY"}, id="recognized_and_ready",
         ),
         pytest.param(
-            # active_profile_id needs ready+card-selected; observed_profile_id
-            # does not — a recognized-but-not-ready DAC keeps the normal
-            # remedy, never the reconciler's DRIVEN question.
+            # Recognized is enough: the remedy does not ask whether the box
+            # drives the DAC (ready with a selected card).
             "hifiberry_dac8x", "blocked",
             lambda: _active_topology("stereo", "active_2_way"),
             {"ACTIVE_ENDPOINT_REMEDY"}, id="recognized_but_not_ready",

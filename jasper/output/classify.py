@@ -218,28 +218,10 @@ class OutputHardwareState:
         says about its usability — the right question for diagnostics
         (jasper-doctor's hardware checks) and the topology wizard, both of
         which must describe attached hardware even when it is only partly
-        usable. See :attr:`active_profile_id` for "what does the box drive".
+        usable. The box drives it only while this record is ``ready`` and
+        names a selected card.
         """
         return None if self.profile_id in ("", "unknown") else self.profile_id
-
-    @property
-    def active_profile_id(self) -> str | None:
-        """The profile the reconciler DRIVES, or None.
-
-        Answers "what does the box play through"; diagnostics want
-        :attr:`observed_profile_id` instead. Mirrors
-        ``apply_observed_single_policy`` in
-        ``jasper/audio_hardware/reconcile_hardware.py`` bit for bit: a DAC
-        counts only while this record is ``ready`` AND names the card it
-        selected. Pinned against the reconciler by
-        ``test_env_publication_names_the_dac_the_record_names``.
-        """
-        observed = self.observed_profile_id
-        if observed is None:
-            return None
-        if self.status == "ready" and self.selected_card_id:
-            return observed
-        return None
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any]) -> "OutputHardwareState":

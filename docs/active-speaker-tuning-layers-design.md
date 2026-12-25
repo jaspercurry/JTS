@@ -170,8 +170,8 @@ claims need the evidence the analysis requires. Room measures through the same
 wired microphone, as a layer of the one toolbox (ADR-0259). The crossover phone
 relay was retired in ADR-0222.
 
-The [measurement engine](../jasper/active_speaker/crossover_v2/session.py) owns the common
-session lifetime. Domain tools retain analysis, fitting, and application policy.
+The [measurement door](../jasper/active_speaker/crossover_v2/door.py) holds the fader
+and the graph for a run. Domain tools retain analysis, fitting, and application policy.
 Layer separation does not require a second capture host or an automatic phase
 machine.
 

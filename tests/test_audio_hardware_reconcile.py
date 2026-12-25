@@ -2057,13 +2057,14 @@ def test_reconcile_active_graph_does_not_render_route_aliases(tmp_path: Path):
 
 
 def _assert_publications_agree(tmp_path: Path) -> None:
-    """After one reconcile pass, JASPER_AUDIO_DAC_ID names what the record's
-    ``active_profile_id`` names — the one contract between the two."""
+    """After one reconcile pass, JASPER_AUDIO_DAC_ID names the DAC of a record
+    that is ready with a selected card, else ``unknown``."""
     from jasper.platform.env_load import parse_env_file
 
     env = parse_env_file(str(tmp_path / "jasper.env"))
-    recorded = load_state(tmp_path / "output_hardware.json").active_profile_id
-    assert env["JASPER_AUDIO_DAC_ID"] == (recorded or "unknown")
+    record = load_state(tmp_path / "output_hardware.json")
+    driven = record.status == "ready" and record.selected_card_id
+    assert env["JASPER_AUDIO_DAC_ID"] == ((driven and record.observed_profile_id) or "unknown")
 
 
 def test_reconcile_publishes_the_management_transport_verdict_as_a_marker(

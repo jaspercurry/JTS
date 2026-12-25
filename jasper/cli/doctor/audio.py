@@ -539,9 +539,8 @@ def _output_hardware_state_or_none() -> OutputHardwareState | None:
 
 def _observed_output_dac_id(state: OutputHardwareState | None) -> str:
     """The DAC the reconciler last SAW, or ``unknown`` — never an env or Apple
-    default. Hardware diagnostics ask this, not whether the box drives it
-    (:attr:`OutputHardwareState.active_profile_id`) — a record the reconciler
-    parked still names the hardware it observed."""
+    default. A record that the reconciler parked still names the hardware it
+    observed."""
     return (state.observed_profile_id if state is not None else None) or "unknown"
 
 

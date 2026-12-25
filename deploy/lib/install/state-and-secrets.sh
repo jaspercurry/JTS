@@ -522,8 +522,9 @@ widen_control_secret_env_modes() {
     #     have created it owner-only before the non-root reality was accounted
     #     for, and ensure()/adopt() deliberately never overwrite an existing
     #     secret, so the migration must fix the upgrade path.
-    #   - non-secret state: sound_profile.json / sound_settings.json (the EQ
-    #     config in jasper-control's active-speaker verdict). No secret.
+    #   - non-secret state: sound_profile.json / sound_settings.json (saved EQ
+    #     and output settings; jasper-control and jasper-voice read the volume
+    #     floor from sound_settings.json). No secret.
     #   - wizard location state: transit.env (DOES carry a secret — the BusTime
     #     API key — and jasper-control reads it off disk, see the doctor's
     #     privsep MANIFEST) and weather.env (coords + units, no secret; the
