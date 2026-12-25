@@ -63,8 +63,8 @@ Type=oneshot
 #     finite ceiling covers it. Bounding that call is tracked on issue #2802.
 #
 # Erring LONG stays the safe direction within the live-broker envelope: a systemd
-# kill between camilla-stop and camilla-start leaves CamillaDSP cleanly stopped,
-# which jasper-recover does NOT catch (clean stop != failed).
+# kill between camilla-stop and camilla-start leaves CamillaDSP stopped until
+# jasper-recover's sweep starts it (ADR-0501).
 TimeoutStartSec=682
 # The CLI hydrates the trusted base and reconciler-owned fanin env internally.
 # Do not inject the group-writable fanin.env into this root Python process:

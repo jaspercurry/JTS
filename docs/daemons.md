@@ -53,7 +53,7 @@ Web pages listen on loopback only. nginx (`:80`, [`nginx-jasper.conf`](../deploy
 | [`jasper-grouping-reconcile.service`](../deploy/systemd/jasper-grouping-reconcile.service) | boot | Reconcile multi-room grouping |
 | [`jasper-identity-reconcile.service`](../deploy/systemd/jasper-identity-reconcile.service) | boot; timer below | Snapshot the mDNS identity |
 | [`jasper-identity-reconcile.timer`](../deploy/systemd/jasper-identity-reconcile.timer) | 45 s after boot, then every 5 min | Starts the identity reconcile |
-| [`jasper-recover.service`](../deploy/systemd/jasper-recover.service) | timer below | Start failed units again |
+| [`jasper-recover.service`](../deploy/systemd/jasper-recover.service) | timer below | Start failed units, and a core unit left cleanly stopped, again |
 | [`jasper-recover.timer`](../deploy/systemd/jasper-recover.timer) | 5 min after boot, then every 3 min | Starts the recover sweep |
 | [`jasper-recover@.service`](../deploy/systemd/jasper-recover@.service) | `OnFailure=` of jasper-camilla, jasper-voice, jasper-aec-bridge | Record the park; capture ALSA evidence (camilla) or play the park cue (voice, bridge) |
 | [`jasper-source-intent-reconcile.service`](../deploy/systemd/jasper-source-intent-reconcile.service) | boot; udev, Bluetooth adapter add | Reconcile local-source intent |

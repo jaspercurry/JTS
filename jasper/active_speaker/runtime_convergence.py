@@ -360,7 +360,8 @@ async def _park_and_commit_topology(
                     parked.error or "could not safely park audio before changing topology"
                 )
         # A durable atomic write still raises on a pre-publish content-fsync
-        # failure (nothing published, safe to propagate and stay parked). A
+        # failure (nothing published, safe to propagate: the audio stays parked
+        # until jasper-recover restarts CamillaDSP, ADR-0501). A
         # post-publish directory-fsync failure is fail-soft in atomic_io: the
         # new topology is already on disk, so it is not reported as a commit
         # failure here.

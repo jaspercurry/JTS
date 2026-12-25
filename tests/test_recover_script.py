@@ -19,6 +19,7 @@ from tests.systemd_unit_helpers import values_for
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "deploy" / "bin" / "jasper-recover"
 CAMILLA = "jasper-camilla.service"
+OUTPUTD = "jasper-outputd.service"
 VOICE = "jasper-voice.service"
 BRIDGE = "jasper-aec-bridge.service"
 PARK_CUE = "park voice_assets_missing"
@@ -27,7 +28,8 @@ UPTIME_S = 10_000
 
 # Answers `show` from $FAKE_UNITS/<unit> (key=value lines), lists the units
 # whose ActiveState is failed, and logs every other call. `start` exits with
-# $FAKE_UNITS/<unit>.rc when that file exists.
+# $FAKE_UNITS/<unit>.rc when that file exists. A `restart` brings up every
+# inactive unit, as a CamillaDSP restart does through its Wants=.
 _FAKE_SYSTEMCTL = r"""#!/usr/bin/env bash
 unit="${!#}"
 case "$1" in
@@ -37,6 +39,7 @@ case "$1" in
             grep -qx 'ActiveState=failed' "$f" 2>/dev/null && echo "${f##*/} loaded failed failed x"
         done ;;
     *) printf '%s\n' "$*" >> "$FAKE_CALLS"
+       [[ "$1" == restart ]] && perl -pi -e 's/^ActiveState=inactive/ActiveState=active/' "$FAKE_UNITS"/*
        [[ "$1" == start && -f "$FAKE_UNITS/$unit.rc" ]] && exit "$(<"$FAKE_UNITS/$unit.rc")" ;;
 esac
 exit 0
@@ -74,6 +77,9 @@ def box(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         "JASPER_ASOUND_ROOT": str(tmp_path / "asound"),
         "JASPER_DEV_SND_ROOT": str(tmp_path / "dev_snd"),
         "JASPER_INSTALL_IN_PROGRESS_MARKER": str(tmp_path / "install_in_progress"),
+        "JASPER_CAMILLA_TOPOLOGY_GATE_STATE": str(tmp_path / "topology_gate"),
+        "JASPER_OUTPUTD_RECONCILE_PARK_STATE": str(tmp_path / "outputd_park"),
+        "JASPER_OUTPUTD_ENV_FILE": str(tmp_path / "outputd.env"),
     }
     monkeypatch.setenv("JASPER_PARK_DIR", env["JASPER_PARK_DIR"])
     return Box(tmp_path, env)
@@ -87,14 +93,18 @@ class Box:
     def unit(self, name: str, state: str, *, status: int = 1,
              type_: str = "simple", active_for_s: int = 0, load: str = "loaded",
              fragment: str | None = None, dropins: str = "",
-             start_rc: int | None = None, result: str = "exit-code") -> None:
+             start_rc: int | None = None, result: str = "exit-code",
+             stopped_for_s: int = 0, sub: str = "", enabled: str = "enabled") -> None:
         enter_us = (UPTIME_S - active_for_s) * 1_000_000
+        stop_us = (UPTIME_S - stopped_for_s) * 1_000_000
         if fragment is None:
             fragment = f"/etc/systemd/system/{name}"
         (self.root / "units" / name).write_text(
             f"ActiveState={state}\nResult={result}\nExecMainStatus={status}\n"
             f"Type={type_}\nActiveEnterTimestampMonotonic={enter_us}\n"
             f"LoadState={load}\nFragmentPath={fragment}\nDropInPaths={dropins}\n"
+            f"InactiveEnterTimestampMonotonic={stop_us}\nSubState={sub}\n"
+            f"UnitFileState={enabled}\n"
         )
         if start_rc is not None:
             (self.root / "units" / f"{name}.rc").write_text(str(start_rc))
@@ -284,6 +294,55 @@ def test_sweep_retires_the_record_of_a_oneshot_after_a_good_pass(
 
     assert (box.record(unit) is None) is retired
     assert (f"event=recovery.recovered unit={unit}" in run.stderr) is retired
+
+
+def _stopped_core(box: Box, *, camilla: str = "active", outputd: str = "inactive",
+                  stopped_for_s: int = 180, enabled: str = "enabled") -> None:
+    for unit, state in ((CAMILLA, camilla), (OUTPUTD, outputd)):
+        box.unit(unit, state, status=0, result="success",
+                 stopped_for_s=stopped_for_s, enabled=enabled)
+
+
+@pytest.mark.parametrize(
+    ("camilla", "outputd", "unit"),
+    [("active", "inactive", OUTPUTD), ("inactive", "active", CAMILLA),
+     ("inactive", "inactive", OUTPUTD)],
+)
+def test_a_cleanly_stopped_core_unit_is_started_through_camilla(
+    box: Box, camilla: str, outputd: str, unit: str,
+):
+    _stopped_core(box, camilla=camilla, outputd=outputd)
+
+    result = box.run("--sweep")
+
+    assert box.calls() == [f"restart -- {CAMILLA}"]
+    assert [e["unit"] for e in stderr_events(result.stderr, "recovery.retry")] == [unit]
+    assert park_record.recovery_counts().retried == 1
+
+
+@pytest.mark.parametrize("hold", [
+    "just_stopped", "disabled", "running", "installer", "topology_gate",
+    "outputd_park", "no_dac",
+])
+def test_a_core_unit_that_is_down_on_purpose_stays_down(box: Box, hold: str):
+    _stopped_core(
+        box, camilla="inactive",
+        stopped_for_s=179 if hold == "just_stopped" else 3600,
+        enabled="disabled" if hold == "disabled" else "enabled",
+    )
+    if hold == "running":
+        _stopped_core(box, outputd="active")
+    elif hold == "installer":
+        box.unit("jts-install.service", "active", sub="running")
+    elif hold in {"topology_gate", "outputd_park"}:
+        (box.root / hold).write_text("reason=x\n")
+    elif hold == "no_dac":
+        (box.root / "outputd.env").write_text(
+            "JASPER_OUTPUTD_BACKEND=fake\nJASPER_OUTPUTD_SINK=single_alsa\n")
+
+    box.run("--sweep")
+
+    assert box.calls() == []
 
 
 def test_open_parks_and_counts_follow_a_park_through_recovery(box: Box):
