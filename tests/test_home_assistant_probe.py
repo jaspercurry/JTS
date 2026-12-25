@@ -2,131 +2,183 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+"""`probe_status` against a real HTTP server: it carries a bearer token."""
 from __future__ import annotations
 
-import httpx
+import contextlib
+import json
+import logging
+import ssl
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from jasper.tools.home_assistant_client import HAClient, probe_status
+import pytest
+
+from jasper.tools.home_assistant_client import probe_status
+
+_RUNNING = (200, {"message": "API running."})
+_CONFIG = (200, {"location_name": "Home", "version": "2026.5.1"})
 
 
-# ---- probe_status (async) ---------------------------------------------------
+@contextlib.contextmanager
+def _ha(answers, *, certfile=None):
+    """Serve ``{path: (status, json) | callable(handler)}``; yields the base
+    URL and the (path, Authorization) pairs received."""
+    seen: list[tuple[str, str | None]] = []
 
-def _mock_client(handler):
-    """Return an httpx.AsyncClient backed by MockTransport with the
-    auth header set, mirroring HAClient._client() output. Returned
-    client is passed via monkeypatch into a captured HAClient instance."""
-    transport = httpx.MockTransport(handler)
-    return httpx.AsyncClient(
-        transport=transport,
-        headers={"Authorization": "Bearer test"},
-    )
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            seen.append((self.path, self.headers.get("Authorization")))
+            answer = answers.get(self.path, (404, {}))
+            if callable(answer):
+                answer(self)
+                return
+            status, payload = answer
+            body = json.dumps(payload).encode()
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    if certfile is not None:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(certfile)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    scheme = "http" if certfile is None else "https"
+    try:
+        yield f"{scheme}://127.0.0.1:{server.server_port}", seen
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
 
-async def test_probe_status_returns_unconfigured_when_url_missing():
-    result = await probe_status("", "any-token")
-    assert result == {
-        "configured": False, "connected": False, "url": "",
+@pytest.mark.parametrize("url, token", [
+    ("", "any-token"),
+    ("http://homeassistant.local:8123", ""),
+])
+def test_missing_credentials_are_unconfigured(url, token):
+    assert probe_status(url, token) == {
+        "configured": False, "connected": False, "url": url,
         "instance_name": None, "version": None, "error": None,
     }
 
 
-async def test_probe_status_returns_unconfigured_when_token_missing():
-    result = await probe_status("http://homeassistant.local:8123", "")
-    assert result["configured"] is False
-    assert result["connected"] is False
+@pytest.mark.parametrize("pasted", ["", "/", "/api", "/api/"])
+def test_connected_reads_the_instance_metadata(pasted):
+    with _ha({"/api/": _RUNNING, "/api/config": _CONFIG}) as (url, seen):
+        result = probe_status(url + pasted, "test")
+
+    assert result == {
+        "configured": True, "connected": True, "url": url,
+        "instance_name": "Home", "version": "2026.5.1", "error": None,
+    }
+    assert seen == [("/api/", "Bearer test"), ("/api/config", "Bearer test")]
 
 
-async def test_probe_status_connected_returns_instance_metadata(monkeypatch):
-    """Healthy HA: GET /api/ returns API running, GET /api/config returns
-    location_name + version."""
-    requested: list[str] = []
+def test_connected_survives_a_failing_config_endpoint():
+    with _ha({"/api/": _RUNNING, "/api/config": (500, {})}) as (url, _seen):
+        result = probe_status(url, "test")
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        path = request.url.path
-        requested.append(path)
-        if path == "/api/":
-            return httpx.Response(200, json={"message": "API running."})
-        if path == "/api/config":
-            return httpx.Response(200, json={
-                "location_name": "Home",
-                "version": "2026.5.1",
-            })
-        return httpx.Response(404)
-
-    # Patch HAClient._client to return the mocked client.
-
-    async def fake_client(self):
-        if self._http is None:
-            self._http = _mock_client(handler)
-        return self._http
-    monkeypatch.setattr(HAClient, "_client", fake_client)
-
-    result = await probe_status("http://homeassistant.local:8123", "test")
-
-    assert result["configured"] is True
     assert result["connected"] is True
-    assert result["url"] == "http://homeassistant.local:8123"
-    assert result["instance_name"] == "Home"
-    assert result["version"] == "2026.5.1"
-    assert result["error"] is None
-    # Both endpoints exercised in order.
-    assert requested == ["/api/", "/api/config"]
-
-
-async def test_probe_status_unreachable_returns_error(monkeypatch):
-    def handler(request):
-        raise httpx.ConnectError("Connection refused")
-
-    async def fake_client(self):
-        if self._http is None:
-            self._http = _mock_client(handler)
-        return self._http
-    monkeypatch.setattr(HAClient, "_client", fake_client)
-
-    result = await probe_status("http://homeassistant.local:8123", "test")
-
-    assert result["configured"] is True
-    assert result["connected"] is False
-    assert result["instance_name"] is None
-    assert result["error"] and "Couldn't reach" in result["error"]
-
-
-async def test_probe_status_401_marks_not_connected(monkeypatch):
-    def handler(request):
-        return httpx.Response(401, text="Unauthorized")
-
-    async def fake_client(self):
-        if self._http is None:
-            self._http = _mock_client(handler)
-        return self._http
-    monkeypatch.setattr(HAClient, "_client", fake_client)
-
-    result = await probe_status("http://homeassistant.local:8123", "bad")
-    assert result["configured"] is True
-    assert result["connected"] is False
-    # Token error is surfaced through the generic "couldn't reach" copy —
-    # probe_status doesn't differentiate auth from network at the UI
-    # layer (that's the wizard's job). The error string just needs to
-    # exist.
-    assert result["error"]
-
-
-async def test_probe_status_falls_back_when_config_endpoint_fails(monkeypatch):
-    """GET /api/ OK but /api/config returns 500 — still report connected,
-    just without the enriched name/version."""
-    def handler(request):
-        if request.url.path == "/api/":
-            return httpx.Response(200, json={"message": "API running."})
-        return httpx.Response(500)
-
-    async def fake_client(self):
-        if self._http is None:
-            self._http = _mock_client(handler)
-        return self._http
-    monkeypatch.setattr(HAClient, "_client", fake_client)
-
-    result = await probe_status("http://homeassistant.local:8123", "test")
-    assert result["connected"] is True
-    # Defaults when /api/config didn't give us anything.
     assert result["instance_name"] == "Home Assistant"
     assert result["version"] is None
+
+
+def _assert_unreachable(result, url):
+    assert result["error"]
+    assert {**result, "error": None} == {
+        "configured": True, "connected": False, "url": url,
+        "instance_name": None, "version": None, "error": None,
+    }
+
+
+@pytest.mark.parametrize("answer", [
+    (401, {"message": "Unauthorized"}),
+    (200, {"message": "Something else"}),
+    (200, ["not", "a", "dict"]),
+    lambda handler: handler.wfile.write(b"not http\r\n\r\n"),
+])
+def test_an_answer_that_is_not_home_assistant_is_not_connected(answer):
+    with _ha({"/api/": answer}) as (url, seen):
+        _assert_unreachable(probe_status(url, "bad"), url)
+        assert [path for path, _auth in seen] == ["/api/"]
+
+
+@pytest.mark.parametrize("url", [
+    "http://127.0.0.1:1", "http://127.0.0.1:notaport", "ftp://127.0.0.1", "http://[::1",
+])
+def test_an_address_that_cannot_be_reached_is_not_connected(url):
+    _assert_unreachable(probe_status(url, "test"), url)
+
+
+def test_a_redirect_never_carries_the_token_to_another_host():
+    with _ha({"/api/": _RUNNING, "/api/config": _CONFIG}) as (other, other_seen):
+        def redirect(handler):
+            handler.send_response(302)
+            handler.send_header("Location", f"{other}/api/")
+            handler.send_header("Content-Length", "0")
+            handler.end_headers()
+
+        with _ha({"/api/": redirect}) as (url, _seen):
+            _assert_unreachable(probe_status(url, "test"), url)
+
+    assert other_seen == []
+
+
+def test_a_server_that_drips_bytes_meets_one_deadline():
+    def drip(handler):
+        handler.send_response(200)
+        handler.send_header("Content-Length", "1000")
+        handler.end_headers()
+        with contextlib.suppress(OSError):
+            for _ in range(200):
+                handler.wfile.write(b" ")
+                time.sleep(0.05)
+
+    with _ha({"/api/": drip}) as (url, _seen):
+        started = time.monotonic()
+        result = probe_status(url, "test", timeout_sec=0.5)
+        elapsed = time.monotonic() - started
+        _assert_unreachable(result, url)
+
+    assert elapsed < 5.0
+
+
+def test_a_token_that_cannot_be_sent_is_not_logged(caplog):
+    caplog.set_level(logging.DEBUG)
+    with _ha({"/api/": _RUNNING}) as (url, seen):
+        _assert_unreachable(probe_status(url, "secret-one\nsecret-two"), url)
+
+    assert seen == []
+    assert "secret" not in caplog.text
+
+
+def test_a_self_signed_instance_needs_verify_ssl_off(tmp_path):
+    certfile = tmp_path / "ha.pem"
+    made = subprocess.run(
+        [
+            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+            "-days", "1", "-subj", "/CN=localhost",
+            "-keyout", str(certfile), "-out", str(tmp_path / "cert.pem"),
+        ],
+        capture_output=True, timeout=30, check=False,
+    )
+    assert made.returncode == 0, made.stderr
+    with certfile.open("ab") as f:
+        f.write((tmp_path / "cert.pem").read_bytes())
+
+    with _ha(
+        {"/api/": _RUNNING, "/api/config": _CONFIG}, certfile=certfile,
+    ) as (url, seen):
+        _assert_unreachable(probe_status(url, "test", verify_ssl=True), url)
+        assert seen == []
+        assert probe_status(url, "test", verify_ssl=False)["connected"] is True

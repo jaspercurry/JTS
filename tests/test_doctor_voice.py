@@ -799,7 +799,7 @@ def _ha_cfg(monkeypatch, *, url: str = "", token: str = "") -> Config:
 
 
 def _ha_probe(monkeypatch, result=None, raises: Exception | None = None):
-    async def fake_probe(url, token, *, verify_ssl=True):
+    def fake_probe(url, token, *, verify_ssl=True):
         if raises is not None:
             raise raises
         return dict(result or {}, url=url)

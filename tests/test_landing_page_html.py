@@ -15,8 +15,13 @@ from pathlib import Path
 
 import pytest
 
+from jasper.control.server import _GET_ROUTES, _POST_ROUTES
 from jasper.identity.install_profile import system_capabilities_for_profile
 from jasper.net.wifi import CONNECT_NEW_TIMEOUT_CEILING
+from jasper.platform.source_intent_units import (
+    USB_COUPLING_UNIT,
+    unit_action_timeout_sec,
+)
 from jasper.web.landing import render_landing
 from jasper.web.nav import hub_paths, render_hub
 
@@ -308,11 +313,11 @@ def test_volume_slider_pointer_drag_updates_from_bar_coordinates(tmp_path: Path)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_volume_slider_measurement_hold_state_machine(tmp_path: Path) -> None:
-    """The measurement-hold lock is SERVER-derived on every /volume poll
-    tick, never a local deadline — see poll()'s `holdOwnerFrom` and
-    jasper/control/handlers/volume.py's `_refuse_authoritative_write`, whose
-    409 body carries `owner` and `measurement`.
+def test_volume_slider_lock_state_machine(tmp_path: Path) -> None:
+    """Each refused write (409, jasper/control/handlers/volume.py) locks the
+    fader for the reason the server gave, and only the server clears it: a
+    /volume poll ends a measurement hold, a /system snapshot ends the
+    speaker-setup lock.
     """
     node = shutil.which("node")
     if node is None:
@@ -342,12 +347,17 @@ def test_volume_slider_measurement_hold_state_machine(tmp_path: Path) -> None:
           }};
         }}
 
-        function ownerlessConflictBody() {{
-          return {{
+        const refusals = [
+          heldBody(),
+          {{
             error: 'speaker output is not ready',
-            active_speaker_setup: {{ detail: 'not confirmed' }},
-          }};
-        }}
+            active_speaker_setup: {{ volume_allowed: false }},
+          }},
+          {{ error: 'some other conflict' }},
+        ];
+        elements['volume-safety-note'] = makeElement('volume-safety-note');
+        const locked = () => elements['vol-control'].classes.has('safety-muted');
+        const noteHidden = () => elements['volume-safety-note'].hidden;
 
         (async () => {{
           const context = {{
@@ -357,11 +367,8 @@ def test_volume_slider_measurement_hold_state_machine(tmp_path: Path) -> None:
             }},
             fetch: async (url, options = {{}}) => {{
               if (url === '/volume/set') {{
+                const body = refusals[posted.length];
                 posted.push(JSON.parse(options.body));
-                // (a) the first write lands on a live measurement's hold;
-                // (c) every write after the fader unlocks hits a DIFFERENT
-                // conflict — no owner — which must not read as a hold.
-                const body = posted.length === 1 ? heldBody() : ownerlessConflictBody();
                 return {{ ok: false, status: 409, json: async () => body }};
               }}
               if (url === '/volume') {{
@@ -390,7 +397,7 @@ def test_volume_slider_measurement_hold_state_machine(tmp_path: Path) -> None:
             JSON,
           }};
 
-          vm.runInNewContext(script, context, {{ timeout: 1000 }});
+          const onSnapshot = vm.runInNewContext(script, context, {{ timeout: 1000 }});
           await delay(0);
 
           // (a) named-owner 409 locks the fader and shows the incumbent.
@@ -424,19 +431,28 @@ def test_volume_slider_measurement_hold_state_machine(tmp_path: Path) -> None:
           );
           assertEqual(elements['vol-percent'].textContent, '55%', 'percent restored from the server');
 
-          // (c) a 409 WITHOUT an owner is a different conflict; it falls
-          // back to the ordinary write-failed dash, never the hold lock.
+          // (c) a 409 that names the speaker setup locks at once and says why;
+          // the next snapshot that allows volume clears it.
           dispatch('keydown', keyEvent('ArrowUp'));
           await delay(200);
           assertEqual(posted.length, 2, 'second write attempted after unlock');
+          assertEqual(locked(), true, 'setup refusal locks the fader');
+          assertEqual(noteHidden(), false, 'setup refusal shows its note');
+          onSnapshot({{ active_speaker_output_safety: {{ safety_muted: true }} }});
+          assertEqual(locked(), true, 'a snapshot that still refuses keeps the lock');
+          onSnapshot({{ active_speaker_output_safety: {{ safety_muted: false }} }});
+          assertEqual(locked(), false, 'a snapshot that allows volume clears the lock');
+          assertEqual(noteHidden(), true, 'and hides the note');
+
+          // (d) any other 409 falls back to the ordinary write-failed dash.
+          dispatch('keydown', keyEvent('ArrowUp'));
+          await delay(200);
+          assertEqual(posted.length, 3, 'third write attempted after unlock');
           assertEqual(
             elements['vol-percent'].textContent, '\u2014',
-            'ownerless conflict falls back to the write-failed dash',
+            'an unnamed conflict falls back to the write-failed dash',
           );
-          assertEqual(
-            elements['vol-control'].classes.has('safety-muted'), false,
-            'ownerless conflict does not lock the fader',
-          );
+          assertEqual(locked(), false, 'an unnamed conflict does not lock the fader');
         }})().catch((err) => {{
           console.error(err && err.stack ? err.stack : err);
           process.exit(1);
@@ -587,6 +603,7 @@ def test_both_nginx_profiles_have_canonical_sound_route_parity() -> None:
 # Removal condition and the rest of the rule: ADR-0253 §7, ADR-0268.
 _CONF_LOCATION_DIFF_ALLOWLIST = {
     frozenset({80}): frozenset({
+        "/aec",
         "/assistant/wake/",
         "/mic",
     }),
@@ -661,6 +678,48 @@ def test_assistant_pages_proxy_at_their_hub_path(conf_path: Path) -> None:
 
     assert served == set(_ASSISTANT_PAGES) - (
         set() if conf_path == _NGINX_PATH else {"/wake/"}
+    )
+
+
+# Public path -> the jasper-control route that answers it. A page polls or posts
+# these, so none may pass through a socket-activated wizard and hold it awake.
+_CONTROL_READS = {
+    "/volume": "/volume",
+    "/grouping": "/grouping",
+    "/source/state": "/source/state",
+    "/system/data.json": "/system/snapshot",
+    "/system/diagnostics.json": "/system/diagnostics",
+}
+_CONTROL_POSTS = {
+    path: path for path in _POST_ROUTES if path.startswith("/system/")
+}
+_CONTROL_WAKE_READS = {"/aec": "/aec", "/mic": "/mic"}
+_CONTROL_WAKE_POSTS = {
+    path: path for path in _POST_ROUTES if path.startswith("/aec/")
+}
+
+
+@pytest.mark.parametrize(("profile", "reads", "posts"), [
+    ("full", _CONTROL_READS | _CONTROL_WAKE_READS, _CONTROL_POSTS | _CONTROL_WAKE_POSTS),
+    ("streambox", _CONTROL_READS, _CONTROL_POSTS),
+])
+def test_what_an_open_page_calls_goes_straight_to_jasper_control(
+    profile, reads, posts,
+) -> None:
+    assert set(reads.values()) <= set(_GET_ROUTES)
+    for path, route in (reads | posts).items():
+        assert nginx_site.upstream(profile, path) == f"127.0.0.1:8780{route}"
+
+
+def test_nginx_waits_for_the_usb_latency_verdict() -> None:
+    [(_, locations)] = nginx_site.servers(nginx_site.conf_text("full"))
+    wait = re.search(
+        r"proxy_read_timeout (\d+)s;", locations[("=", "/system/usb-latency")],
+    )
+    # jasper-control waits this long for the unit's start; the margin covers the
+    # broker socket.
+    assert wait and int(wait.group(1)) >= (
+        unit_action_timeout_sec(USB_COUPLING_UNIT, "start") + 20
     )
 
 

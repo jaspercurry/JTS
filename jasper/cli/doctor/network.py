@@ -957,7 +957,7 @@ def _usbnet_management_probe() -> CheckResult:
     observed_cidr = observation.cidr
     assert observed_cidr is not None
     address = observed_cidr.split("/", 1)[0]
-    probe_url = f"http://{address}/system/data.json"
+    probe_url = f"http://{address}/system/"
     host = resolve_hostname()
     try:
         status, detail = web.read_management_response(probe_url, host)
@@ -974,7 +974,7 @@ def _usbnet_management_probe() -> CheckResult:
         hint = (
             " — the management-host guard rejected the fallback address; "
             "check tests/test_http_security.py's private-address acceptance "
-            "and `journalctl -u jasper-control | grep event=http.reject`"
+            "and `journalctl -u jasper-web | grep event=http.reject`"
         )
     elif status == 502:
         hint = web.MANAGEMENT_502_HINT

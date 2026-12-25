@@ -51,8 +51,11 @@ we'll know.
 """
 from __future__ import annotations
 
+import io
+import json
 import logging
 import time
+import urllib.parse
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -61,6 +64,8 @@ from jasper.platform.env_load import parse_bool_value, read_env_file_state, HOME
 from jasper.platform.log_event import log_event
 
 if TYPE_CHECKING:
+    import socket
+
     import httpx
 
 logger = logging.getLogger("jasper.home_assistant")
@@ -86,6 +91,9 @@ HEALTH_PATH = "/api/"
 CONFIG_PATH = "/api/config"
 STATES_PATH = "/api/states"
 
+# What `GET /api/` answers on Home Assistant and on nothing else.
+_API_SIGIL = "API running."
+
 # httpx is imported lazily (inside the timeout helpers below and the
 # methods that actually perform I/O), never at module level: this module
 # is on `jasper.voice.config`'s import chain for the JASPER_HA_* env-var names
@@ -109,6 +117,10 @@ DEFAULT_CONNECT_TIMEOUT_SEC = 3.0
 # Cheap health-check timeout — used by the wizard validation cascade.
 # Short because GET /api/ should return in <100ms on a healthy HA.
 HEALTH_READ_TIMEOUT_SEC = 5.0
+
+# One budget for all of `probe_status`, both requests together.
+STATUS_PROBE_TIMEOUT_SEC = 9.0
+_STATUS_PROBE_MAX_BYTES = 1024 * 1024
 
 
 def _default_timeout() -> "httpx.Timeout":
@@ -196,6 +208,12 @@ class HAResponse:
         }
 
 
+def _base_url(url: str) -> str:
+    """The bare base URL every endpoint path is joined to: a pasted URL may
+    end in ``/``, ``/api`` or ``/api/``."""
+    return url.rstrip("/").removesuffix("/api").rstrip("/")
+
+
 class HAClient:
     """Persistent async client for one HA instance.
 
@@ -224,12 +242,7 @@ class HAClient:
         http: httpx.AsyncClient | None = None,
         clock=None,
     ) -> None:
-        # Normalize: strip trailing slash and any trailing /api so callers
-        # can paste any of: http://homeassistant.local:8123,
-        # http://homeassistant.local:8123/, http://homeassistant.local:8123/api,
-        # http://homeassistant.local:8123/api/. Endpoints below assume
-        # we hold the bare base URL.
-        self._url = url.rstrip("/").removesuffix("/api").rstrip("/")
+        self._url = _base_url(url)
         self._token = token
         self._agent_id = agent_id.strip() if agent_id else ""
         self._language = language.strip() or "en"
@@ -535,23 +548,21 @@ class HAClient:
             body = None
         if not isinstance(body, dict):
             return HealthProbe(OUTCOME_PARSE_ERROR, status)
-        if body.get("message") != "API running.":
+        if body.get("message") != _API_SIGIL:
             return HealthProbe(OUTCOME_NOT_HA, status)
         return HealthProbe(OUTCOME_OK, status)
 
     async def probe(
-        self, *, with_agents: bool = False,
+        self,
     ) -> tuple[HealthProbe, dict[str, Any], list[dict[str, str]]]:
-        """`probe_health()`, then — only when it passed — the extras callers
-        display: `config()`, plus `list_agents()` when `with_agents`. The two
-        are independent, so run concurrently; either failing leaves {} / []."""
+        """`probe_health()`, then — only when it passed — the extras the wizard
+        displays: `config()` and `list_agents()`. The two are independent, so
+        run concurrently; either failing leaves {} / []."""
         import asyncio  # lazy — import cost, same reason as httpx above
 
         health = await self.probe_health()
         if not health.ok:
             return health, {}, []
-        if not with_agents:
-            return health, (await self.config()) or {}, []
         cfg, agents = await asyncio.gather(self.config(), self.list_agents())
         return health, cfg or {}, agents
 
@@ -632,7 +643,7 @@ def read_ha_env_file(path: str = HA_ENV_FILE) -> dict[str, str]:
     see updates across process restarts — so any consumer that needs
     to reflect wizard changes immediately (jasper-control's /state
     aggregator and /system/snapshot endpoints) must read this file
-    directly rather than `os.environ`. See `probe_status_from_env`.
+    directly rather than `os.environ`.
     """
     state = read_env_file_state(path)
     if state.status == "unreadable":
@@ -645,30 +656,12 @@ def verify_ssl_from_state(state: Mapping[str, str]) -> bool:
     return parse_bool_value(state.get(ENV_VERIFY_SSL)) is not False
 
 
-async def probe_status_from_env(
-    *, env_file_path: str = HA_ENV_FILE,
-) -> dict[str, Any]:
-    """Probe HA reachability using the URL/token/verify_ssl values from
-    the wizard-written env file directly (not `os.environ`).
-
-    Used by jasper-control's `/state` aggregator and `/system/snapshot`
-    section. `os.environ` is a snapshot from jasper-control's start, and the
-    wizard restarts only jasper-voice, so a save would not show there.
-    """
-    state = read_ha_env_file(env_file_path)
-    return await probe_status(
-        state.get(ENV_URL, "").strip(),
-        state.get(ENV_TOKEN, "").strip(),
-        verify_ssl=verify_ssl_from_state(state),
-    )
-
-
 def unconfigured_status(url: str, token: str) -> dict[str, Any] | None:
     """The status card for credentials that cannot be probed, or None
     when both a URL and a token are present.
 
-    Sole definition of `configured`: the child probe and
-    jasper-control's parent-side fast path must never disagree.
+    Sole definition of `configured`: the probe and jasper-control's
+    no-credentials path must never disagree.
     """
     if url and token:
         return None
@@ -691,10 +684,100 @@ def failed_status(error: str) -> dict[str, Any]:
     }
 
 
-async def probe_status(
-    url: str, token: str, *, verify_ssl: bool = True,
+def _remaining_sec(deadline: float) -> float:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("probe deadline passed")
+    return left
+
+
+class _DeadlineReader(io.RawIOBase):
+    """A socket whose reads share one deadline. A plain socket timeout starts
+    again at every recv, so a peer that sends a byte at a time never meets it."""
+
+    def __init__(self, sock: socket.socket, deadline: float) -> None:
+        self._sock = sock
+        self._deadline = deadline
+
+    def makefile(self, *_args: Any) -> io.BufferedReader:
+        return io.BufferedReader(self)
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        self._sock.settimeout(_remaining_sec(self._deadline))
+        return self._sock.recv_into(buffer)
+
+
+def _get_json(
+    url: str, token: str, *, verify_ssl: bool, deadline: float,
+) -> dict[str, Any] | None:
+    """The JSON object a 200 to one authorized GET carries, else None.
+
+    ``http.client`` follows no redirect, so the bearer token goes only to the
+    configured host. A failure is None and never its text: http.client quotes a
+    header it refuses, and that header is the token.
+    """
+    # Lazy like httpx above: `jasper.voice.config` imports this module.
+    import http.client
+    import ssl
+
+    conn: http.client.HTTPConnection | None = None
+    try:
+        parts = urllib.parse.urlsplit(url)
+        connect_timeout = min(DEFAULT_CONNECT_TIMEOUT_SEC, _remaining_sec(deadline))
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            return None
+        if parts.scheme == "http":
+            conn = http.client.HTTPConnection(
+                parts.hostname, parts.port, timeout=connect_timeout,
+            )
+        else:
+            if verify_ssl:
+                import certifi
+
+                # httpx's trust store: the card and the voice tool must agree.
+                context = ssl.create_default_context(cafile=certifi.where())
+            else:
+                context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                context.check_hostname = False
+                context.verify_mode = ssl.CERT_NONE
+            conn = http.client.HTTPSConnection(
+                parts.hostname, parts.port, timeout=connect_timeout,
+                context=context,
+            )
+        conn.request("GET", parts.path, headers={"Authorization": f"Bearer {token}"})
+        resp = http.client.HTTPResponse(
+            _DeadlineReader(conn.sock, deadline), method="GET",  # type: ignore[arg-type]
+        )
+        resp.begin()
+        if resp.status != 200:
+            return None
+        body = json.loads(resp.read(_STATUS_PROBE_MAX_BYTES))
+    except (OSError, http.client.HTTPException, ValueError) as e:
+        log_event(logger, "ha.status_probe", outcome="error",
+                  error_type=type(e).__name__, level=logging.DEBUG)
+        return None
+    finally:
+        if conn is not None:
+            conn.close()
+    return body if isinstance(body, dict) else None
+
+
+def probe_status(
+    url: str,
+    token: str,
+    *,
+    verify_ssl: bool = True,
+    timeout_sec: float = STATUS_PROBE_TIMEOUT_SEC,
 ) -> dict[str, Any]:
     """One-shot reachability + version probe of an HA instance.
+
+    Blocking, and on ``http.client``, because the resident jasper-control runs
+    it on a worker thread. See ADR-0515. ``timeout_sec`` is one budget for the
+    reads of both requests, and no connect starts after it; the name lookup has
+    the resolver's own bound, and each address DEFAULT_CONNECT_TIMEOUT_SEC.
 
     Result shape:
       {
@@ -709,20 +792,23 @@ async def probe_status(
     unconfigured = unconfigured_status(url, token)
     if unconfigured is not None:
         return unconfigured
-    client = HAClient(url=url, token=token, verify_ssl=verify_ssl)
-    try:
-        health, cfg, _ = await client.probe()
-        if not health.ok:
-            return {
-                "configured": True, "connected": False, "url": client.url,
-                "instance_name": None, "version": None,
-                "error": "Couldn't reach Home Assistant — check the URL and token.",
-            }
+    base = _base_url(url)
+    deadline = time.monotonic() + timeout_sec
+    health = _get_json(
+        base + HEALTH_PATH, token, verify_ssl=verify_ssl, deadline=deadline,
+    )
+    if (health or {}).get("message") != _API_SIGIL:
         return {
-            "configured": True, "connected": True, "url": client.url,
-            "instance_name": cfg.get("location_name") or "Home Assistant",
-            "version": cfg.get("version"),
-            "error": None,
+            "configured": True, "connected": False, "url": base,
+            "instance_name": None, "version": None,
+            "error": "Couldn't reach Home Assistant — check the URL and token.",
         }
-    finally:
-        await client.aclose()
+    cfg = _get_json(
+        base + CONFIG_PATH, token, verify_ssl=verify_ssl, deadline=deadline,
+    ) or {}
+    return {
+        "configured": True, "connected": True, "url": base,
+        "instance_name": cfg.get("location_name") or "Home Assistant",
+        "version": cfg.get("version"),
+        "error": None,
+    }

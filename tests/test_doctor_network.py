@@ -884,7 +884,7 @@ def test_management_probes(
 ):
     _iface_and_nginx(monkeypatch, tmp_path)
     monkeypatch.setenv("JASPER_HOSTNAME", "jts3.local")
-    url = f"http://{address}/system/data.json"
+    url = f"http://{address}/system/"
     response = MagicMock(status=200)
     response.__enter__.return_value = response
     response.read.return_value = b"{}"

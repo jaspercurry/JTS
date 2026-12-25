@@ -239,13 +239,13 @@ later records' Status lines too.
 | [0372](0372-a-remote-mic-is-armed-only-after-its-adapter-runs.md) | A remote mic is armed only after its adapter runs | accepted |
 | [0451](0451-the-lan-is-the-trust-boundary.md) | The LAN is the trust boundary: no login, no control token; the Host / Origin / Fetch-Metadata guard and wizard CSRF stay, and a paired speaker's `/grouping/set` keeps the household credential | accepted |
 | [0488](0488-the-doctors-report-is-a-contract.md) | The doctor's report is a contract: a row has `id`, `module`, `evidence`, `remedy` and `unit`; a check whose needed row failed is `skipped` with `blocked_by`, so failing rows are root causes; the doctor reads and reports and never heals; a threshold lives in one Python `snapshot()` owner and every surface projects it; `--core` keeps every probe | accepted; extends 0233, 0270; amends 0242 |
+| [0515](0515-the-home-assistant-status-is-probed-inside-jasper-control.md) | The Home Assistant status is probed inside jasper-control: one daemon thread, `http.client`, one 9 s read budget, no redirect with the token, a card good for 60 s; no child Python | accepted |
 
 ### Web & UI
 
 | ADR | Decision | Status |
 |---|---|---|
 | [0120](0120-one-management-frontend-gated-by-capability.md) | One management frontend for every install profile, gated by capability | accepted |
-| [0171](0171-rarely-viewed-dashboard-probes-run-in-short-lived-child-processes.md) | Rarely-viewed dashboard probes run in short-lived child processes | accepted |
 | [0187](0187-park-presentation-is-the-system-screen-only.md) | Park presentation is the system screen, not a banner | accepted |
 | [0253](0253-web-ia-manifest-and-url-policy.md) | Web IA — manifest ownership, hub scope, and URL-move policy | §7 amended by 0268 |
 | [0268](0268-the-conf-parity-exception-set-lives-in-the-test.md) | The conf-parity exception set lives in the test | accepted |
@@ -501,6 +501,7 @@ later records' Status lines too.
 | [0164](0164-a-pi-image-is-a-cached-versioned-input-to-the-installer-not-a-second-installer.md) | A Pi image is a cached, versioned input to the installer, not a second installer | superseded by 0348 |
 | [0165](0165-the-active-voice-provider-lives-in-one-file-and-unconfigured-parks.md) | The active voice provider lives in exactly one file, has no default, and an unconfigured speaker parks | superseded by 0293 |
 | [0170](0170-a-selectable-audio-input-profile-owns-its-whole-wake-leg-set.md) | A selectable audio-input profile owns its whole wake-leg set | superseded by 0458 |
+| [0171](0171-rarely-viewed-dashboard-probes-run-in-short-lived-child-processes.md) | Rarely-viewed dashboard probes run in short-lived child processes | superseded by 0515 |
 | [0173](0173-post-deploy-health-is-surfaced-never-gating.md) | Post-deploy health is surfaced, never gating | superseded by 0248 |
 | [0177](0177-duck-ownership-is-asked-of-the-owner-never-inferred-from-a-db-gap.md) | Duck ownership is asked of the owner, never inferred from a dB gap | superseded by 0376 |
 | [0182](0182-the-verify-pilot-transfer-ceiling-rests-on-one-clean-session.md) | The VERIFY pilot-transfer ceiling rests on one clean multi-attempt session | superseded by 0415 |

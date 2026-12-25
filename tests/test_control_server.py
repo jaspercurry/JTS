@@ -113,35 +113,29 @@ def _access_log_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRec
 @pytest.mark.parametrize(
     ("path", "headers", "expected_status", "expected_info_records"),
     [
-        pytest.param("/healthz", None, 200, 0, id="200_healthz_not_logged"),
-        pytest.param(
-            "/healthz", {"Host": "evil.example"}, 403, 1,
-            id="non_200_healthz_still_logged",
-        ),
-        pytest.param(
-            "/system/snapshot", None, 200, 0, id="200_system_snapshot_not_logged",
-        ),
-        pytest.param(
-            "/system/snapshot", {"Host": "evil.example"}, 403, 1,
-            id="non_200_system_snapshot_still_logged",
-        ),
-        pytest.param("/volume", None, 200, 1, id="other_path_still_logged"),
+        pytest.param("/volume", None, 200, 0, id="a_poll_that_worked"),
+        pytest.param("/volume", {"Host": "evil.example"}, 403, 1, id="a_refused_read"),
     ],
 )
-def test_access_log_skips_only_200_on_quiet_paths(
+def test_access_log_skips_only_a_read_that_worked(
     server_with_coordinator, caplog, path, headers, expected_status,
     expected_info_records,
 ):
-    # The supervisor's own successful liveness self-poll otherwise fills
-    # ~45% of this daemon's idle journal volume (measured on jts4,
-    # jts.local, jts3). The dashboard's 5s /system/snapshot poll adds up
-    # to ~720 lines/hour per open tab on top of that (see
-    # jasper/control/server.py Handler.log_request).
+    # An open home page reads /volume each 500 ms; every read that worked would
+    # be a journal line.
     base, _ = server_with_coordinator
     with caplog.at_level("INFO", logger="jasper.control.server"):
         status, _ = _get(f"{base}{path}", headers=headers)
     assert status == expected_status
     assert len(_access_log_records(caplog)) == expected_info_records
+
+
+def test_access_log_keeps_every_write(server_with_coordinator, caplog):
+    base, _ = server_with_coordinator
+    with caplog.at_level("INFO", logger="jasper.control.server"):
+        status, _ = _post(f"{base}/volume/set", {"percent": 40})
+    assert status == 200
+    assert len(_access_log_records(caplog)) == 1
 
 
 _ROUTES = [

@@ -37,7 +37,7 @@ const alerts = [];
 globalThis.__jtsAlert = async (message) => { alerts.push(message); };
 let getCalls = 0;
 globalThis.__getJSON = async (path) => {
-  assert.equal(path, "detection.json"); getCalls++; return {};
+  assert.equal(path, "/aec"); getCalls++; return {};
 };
 let response = () => ({});
 globalThis.__postJSON = async (path, body) => {
@@ -112,11 +112,11 @@ confirmAnswer = true;
 await button.click();
 assert.equal(confirmCalls, 2);
 assert.equal(posts.length, 1);
-assert.equal(posts[0].path, "commission");
+assert.equal(posts[0].path, "/aec/commission");
 
 const cases = [
-  ["usb-mic", { enabled: true }, () => postUsbMic(true), "usb-mic-toggle"],
-  ["sensitivity", { value: 0.7 }, () => node("sensitivity-save").click(), "sensitivity-save"],
+  ["/aec/usb-mic", { enabled: true }, () => postUsbMic(true), "usb-mic-toggle"],
+  ["/aec/threshold", { threshold: 0.7 }, () => node("sensitivity-save").click(), "sensitivity-save"],
 ];
 for (const [path, body, act, id] of cases) {
   for (const fails of [false, true]) {
@@ -128,15 +128,15 @@ for (const [path, body, act, id] of cases) {
     const alertCount = alerts.length;
     const task = act();
     assert.deepEqual(posts.at(-1), { path, body });
-    if (path === "usb-mic" || path === "sensitivity") assert.equal(node(id).disabled, true);
+    if (path === "/aec/usb-mic" || path === "/aec/threshold") assert.equal(node(id).disabled, true);
     applyState({});
-    if (path === "usb-mic") assert.equal(node(id).checked, true);
+    if (path === "/aec/usb-mic") assert.equal(node(id).checked, true);
     if (fails) reject(new Error("test failure"));
     else resolve({ usb_mic: { enabled: true, toggle_enabled: true } });
     await task;
     assert.equal(alerts.length, alertCount + Number(fails));
-    if (path === "usb-mic") assert.equal(node(id).checked, !fails);
-    if (path === "sensitivity") assert.equal(node(id).classList.contains("is-dirty"), fails);
+    if (path === "/aec/usb-mic") assert.equal(node(id).checked, !fails);
+    if (path === "/aec/threshold") assert.equal(node(id).classList.contains("is-dirty"), fails);
   }
 }
 now += 3000;

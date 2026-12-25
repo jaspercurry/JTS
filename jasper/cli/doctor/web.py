@@ -105,19 +105,16 @@ def check_web_design_assets() -> CheckResult:
 
 # Probe target for check_management_surface. Module constants so tests can
 # point them at fixtures; loopback on purpose — the probe exercises
-# nginx → wizard → jasper-control, not LAN reachability.
+# nginx → wizard, not LAN reachability.
 NGINX_SITE = Path("/etc/nginx/sites-enabled/jasper.conf")
-MANAGEMENT_PROBE_URL = "http://127.0.0.1/system/data.json"
+MANAGEMENT_PROBE_URL = "http://127.0.0.1/system/"
 
 # Shared with the "USB management network" row (jasper/cli/doctor/network.py),
-# which probes the same /system/ chain over the USB fallback address.
+# which probes the same page over the USB fallback address.
 MANAGEMENT_502_HINT = (
-    " — two hops produce this identically: the socket-activated "
-    "jasper-web wizard (nginx got no answer) or jasper-control behind "
-    "it (the wizard answered but could not reach it). This run's `wizard "
-    "socket start limits` check covers the commonest wizard cause; "
-    "`systemctl status jasper-web.service jasper-control` separates "
-    "the rest"
+    " — nginx got no answer from the socket-activated jasper-web wizard. "
+    "This run's `wizard socket start limits` check covers the commonest "
+    "cause; `systemctl status jasper-web.service` shows the rest"
 )
 
 
@@ -136,10 +133,9 @@ def read_management_response(url: str, host: str) -> tuple[int, str]:
 
 @doctor_check(core=True)
 def check_management_surface() -> CheckResult:
-    """Probe nginx → system wizard → control under the speaker's hostname.
-
-    Both upstream hops can return 502; MANAGEMENT_502_HINT names both.
-    """
+    """Probe nginx → system wizard under the speaker's hostname. The page and
+    not its data: nginx sends the data to jasper-control, so a dead wizard would
+    pass there. The unit checks own jasper-control."""
     label = "management surface (/system/)"
     if not NGINX_SITE.exists():
         return CheckResult(
@@ -163,8 +159,8 @@ def check_management_surface() -> CheckResult:
     if status == 403:
         hint = (
             " — the management-host guard rejected the request; check "
-            "`journalctl -u jasper-control | grep event=http.reject` and "
-            "JASPER_CONTROL_HOST / JASPER_MANAGEMENT_ALLOWED_HOSTS in the env"
+            "`journalctl -u jasper-web | grep event=http.reject` and "
+            "JASPER_HOSTNAME / JASPER_MANAGEMENT_ALLOWED_HOSTS in the env"
         )
     elif status == 502:
         hint = MANAGEMENT_502_HINT

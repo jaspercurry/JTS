@@ -79,12 +79,12 @@ def test_post_sends_json_body(server):
     assert resp.json()["echo"] == {"percent": 42, "source": "test"}
 
 
-def test_post_raw_data_is_forwarded_verbatim(server):
-    # The wizard proxy forwards pre-encoded JSON bytes via `data=`.
-    raw = b'{"threshold": 0.4}'
-    resp = client.post("/aec/threshold", data=raw, base_url=server)
+def test_raw_data_is_forwarded_verbatim(server):
+    # A pair follower forwards its caller's bytes via `data=`.
+    raw = b'{"percent": 40}'
+    resp = client.request("POST", "/volume/set", data=raw, base_url=server)
     assert resp.ok
-    assert resp.json()["echo"] == {"threshold": 0.4}
+    assert resp.json()["echo"] == {"percent": 40}
 
 
 def test_non_2xx_is_not_an_error(server):
@@ -279,7 +279,7 @@ def header_server():
 
 def test_post_forwards_x_jts_household_header(header_server):
     resp = client.post(
-        "/grouping/set", data=b"{}", base_url=header_server,
+        "/grouping/set", {}, base_url=header_server,
         headers={"X-JTS-Household": "the-secret"},
     )
     echoed = resp.json()
@@ -290,7 +290,7 @@ def test_post_forwards_x_jts_household_header(header_server):
 
 def test_caller_header_cannot_clobber_content_type(header_server):
     resp = client.post(
-        "/grouping/set", data=b"{}", base_url=header_server,
+        "/grouping/set", {}, base_url=header_server,
         headers={"Content-Type": "text/evil", "X-JTS-Household": "tok"},
     )
     echoed = resp.json()
@@ -307,7 +307,7 @@ def test_get_forwards_x_jts_household_header(header_server):
 
 
 def test_no_headers_sends_no_x_jts_household(header_server):
-    resp = client.post("/grouping/set", data=b"{}", base_url=header_server)
+    resp = client.post("/grouping/set", {}, base_url=header_server)
     assert resp.json()["x_jts_household"] is None
 
 
