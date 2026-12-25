@@ -18,7 +18,7 @@ from typing import Any
 import yaml
 
 from jasper.active_speaker.camilla_names import driver_baseline_limiter_name
-from jasper.active_speaker.graph_safety import view_from_emitted_text
+from jasper.active_speaker.graph_evidence import filter_params, filter_type
 from jasper.active_speaker.program_headroom import written_headroom_db
 from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.json_fields import require_finite
@@ -198,9 +198,7 @@ def _assert_graph_preserved(source_text: str, derived: Mapping[str, Any]) -> Non
             )
 
 
-def _branch_steps(
-    text: str, pipeline: Sequence[Any], roles: Sequence[str]
-) -> tuple[BranchStep, ...]:
+def _branch_steps(graph: dict[str, Any], roles: Sequence[str]) -> tuple[BranchStep, ...]:
     """Discover each role's own pipeline step, by its baseline limiter's name.
 
     The limiter is the marker rather than the channel set, because a channel
@@ -209,20 +207,14 @@ def _branch_steps(
     Every driver chain ends with ``driver_baseline_limiter_name(role)`` — a
     name the EMITTER owns and re-exports — so matching on it identifies the
     branch exactly and, as a side effect, proves the limiter is still there.
-
-    ``view_from_emitted_text`` is used for the filter definitions because it
-    deliberately parses only the JTS emitter's own dialect and not CamillaDSP's
-    re-serialized one: reading the clip limit through it makes emitter drift a
-    refusal here rather than a surprise on device.
     """
 
-    view = view_from_emitted_text(text)
     steps: list[BranchStep] = []
     for role in roles:
         limiter = driver_baseline_limiter_name(role)
         matches = [
             step
-            for step in pipeline
+            for step in graph["pipeline"]
             if isinstance(step, Mapping)
             and step.get("type") == "Filter"
             and isinstance(step.get("names"), list)
@@ -245,13 +237,12 @@ def _branch_steps(
                 for channel in raw_channels
             )
         )
-        definition = view.filters.get(limiter)
-        if definition is None or definition.type != "Limiter":
+        if filter_type(graph, limiter) != "Limiter":
             raise EmitDerivationError(
                 f"{limiter!r} is not a Limiter in the emitted graph"
             )
         clip_limit = _finite_float(
-            definition.params.get("clip_limit"), f"{limiter}.clip_limit"
+            filter_params(graph, limiter).get("clip_limit"), f"{limiter}.clip_limit"
         )
         if clip_limit > 0.0:
             raise EmitDerivationError(f"{limiter!r} clip_limit is above 0 dBFS")
@@ -404,7 +395,7 @@ def derive_offline_render_config(
         derived[key] = derived_devices if key == "devices" else value
     _assert_graph_preserved(emitted_text, derived)
 
-    branches = _branch_steps(emitted_text, pipeline, roles) if roles is not None else ()
+    branches = _branch_steps(live, roles) if roles is not None else ()
     for branch in branches:
         if branch.channels[-1] >= playback_channels:
             raise EmitDerivationError(

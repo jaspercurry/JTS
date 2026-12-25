@@ -5,11 +5,8 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Collection, Mapping
+from typing import Any, Collection
 
-import yaml
-
-from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.log_event import log_event
 from jasper.output.speaker_layout import measurement_target_id
 
@@ -20,13 +17,11 @@ from ..camilla_names import (
 )
 from ..driver_protection import format_protection_hz, protection_highpass_floor_satisfied
 from ..graph_safety import (
-    GraphView,
     output_hard_muted_and_wired,
     output_highpass_protected,
     pipeline_reference_closure_errors,
     tweeter_guard_present,
     unprotected_tweeter_outputs,
-    view_from_emitted_text,
     view_from_yaml_dict,
 )
 from ..profile import ActiveSpeakerConfigError, ActiveSpeakerPreset, required_driver_roles
@@ -105,15 +100,13 @@ def _assert_tweeter_crossover_honours_declared_floor(
     )
 
 
-def _assert_tweeter_outputs_protected(
-    yaml_text: str, preset: ActiveSpeakerPreset, *, decorated: bool = False,
-) -> None:
+def _assert_tweeter_outputs_protected(graph: Any, preset: ActiveSpeakerPreset) -> None:
     """Fail-closed L0 emit gate: refuse a graph with an unprotected tweeter output.
 
     Runs on every active-speaker graph this module emits, right before it is
-    returned or written, and re-proves against the EMITTED TEXT (not the
-    emitter's construction) that every physical output the preset assigns a
-    ``tweeter`` role carries a protective high-pass.
+    returned or written, and re-proves on the emitted graph (:func:`_read_graph`)
+    that every physical output the preset assigns a ``tweeter`` role carries a
+    protective high-pass.
 
     Structure only — whether the corner clears the driver's declared floor is
     :func:`_assert_tweeter_crossover_honours_declared_floor`'s separate concern.
@@ -123,30 +116,11 @@ def _assert_tweeter_outputs_protected(
     protect and the gate is a no-op. A block emits
     ``event=active_speaker.emit_gate`` before raising.
     """
-    # ``decorated`` picks the view, and the choice is itself a check: the text
-    # view REFUSES CamillaDSP's re-serialised dialect, which is how it catches
-    # emitter drift, so an undecorated graph must still read in the emitter's
-    # own spelling. Only a graph a decoration (dynamic bass, the rear
-    # calibration stage) has re-serialised is read back parsed.
-    if decorated:
-        try:
-            view = view_from_yaml_dict(load_graph_yaml(yaml_text))
-        except yaml.YAMLError as exc:
-            raise ActiveSpeakerConfigError(
-                f"decorated active-speaker config did not parse as YAML: {exc}"
-            ) from exc
-    else:
-        view = view_from_emitted_text(yaml_text)
-    _assert_view_tweeters_protected(view, preset)
-
-
-def _assert_view_tweeters_protected(view: GraphView, preset: ActiveSpeakerPreset) -> None:
-    """:func:`_assert_tweeter_outputs_protected` over a graph already read."""
     tweeter_channels = _channels_for_role(preset, "tweeter")
     if not tweeter_channels:
         return
     unprotected = unprotected_tweeter_outputs(
-        view, tweeter_channels=set(tweeter_channels),
+        view_from_yaml_dict(graph), tweeter_channels=set(tweeter_channels),
     )
     if not unprotected:
         return
@@ -165,10 +139,10 @@ def _assert_view_tweeters_protected(view: GraphView, preset: ActiveSpeakerPreset
     )
 
 
-def _assert_parked_outputs_muted(yaml_text: str, output_count: int) -> None:
+def _assert_parked_outputs_muted(graph: Any, output_count: int) -> None:
     """Refuse to emit a parked graph unless EVERY output is a wired hard mute."""
 
-    view = view_from_emitted_text(yaml_text)
+    view = view_from_yaml_dict(graph)
     unmuted = [
         index
         for index in range(output_count)
@@ -273,16 +247,12 @@ def _validate_program_role_channels(
     return normalized
 
 
-def _assert_pipeline_references_closed(
-    yaml_text: str, preset: ActiveSpeakerPreset
-) -> None:
+def _assert_pipeline_references_closed(graph: Any, preset: ActiveSpeakerPreset) -> None:
     """Fail-closed L0 emit gate: refuse a graph whose pipeline points at an
     undefined mixer or filter name.
 
-    Runs on every active-speaker graph this module emits, right before it is
-    returned or written — the same prove-it-against-the-emitted-text shape as
-    :func:`_assert_tweeter_outputs_protected`, but structural: it reasons about
-    no channels and no filter parameters, only whether every
+    Runs beside :func:`_assert_tweeter_outputs_protected`, but structural: it
+    reasons about no channels and no filter parameters, only whether every
     ``Mixer.name``/``Filter.names`` entry resolves against the graph's own
     ``mixers:``/``filters:`` sections.
 
@@ -291,20 +261,7 @@ def _assert_pipeline_references_closed(
     agree; CamillaDSP catches a dangling reference only at LOAD time, and only
     the first one.
     """
-    try:
-        payload = load_graph_yaml(yaml_text)
-    except yaml.YAMLError as e:
-        raise ActiveSpeakerConfigError(
-            f"emitted active-speaker config did not parse as YAML: {e}"
-        ) from e
-    _assert_graph_references_closed(payload, preset)
-
-
-def _assert_graph_references_closed(
-    payload: Mapping[str, Any], preset: ActiveSpeakerPreset
-) -> None:
-    """:func:`_assert_pipeline_references_closed` over a graph already read."""
-    errors = pipeline_reference_closure_errors(payload)
+    errors = pipeline_reference_closure_errors(graph)
     if not errors:
         return
     log_event(
@@ -322,7 +279,7 @@ def _assert_graph_references_closed(
 
 
 def _assert_program_graph_proven(
-    yaml_text: str,
+    graph: Any,
     preset: ActiveSpeakerPreset,
     *,
     min_corner_hz: float,
@@ -331,7 +288,7 @@ def _assert_program_graph_proven(
     """Build-and-prove the emitted program graph against graph_safety (fail-closed).
 
     The reference-closure gate plus the three L0 tweeter proofs, run on the
-    EMITTED text — the same evidence a later readback would inspect. The program
+    emitted graph — the same evidence a later readback would inspect. The program
     builder cannot return a graph whose pipeline points at an undefined
     mixer/filter name, nor one whose tweeter output is not high-pass protected
     against the declared floor AND wrapped by ``tweeter_hp_name`` + limiter
@@ -340,11 +297,11 @@ def _assert_program_graph_proven(
     could false-PASS on the 2-way preset (program ch1 numerically coincides with
     tweeter output 1).
     """
-    _assert_pipeline_references_closed(yaml_text, preset)
+    _assert_pipeline_references_closed(graph, preset)
     tweeter_channels = _channels_for_role(preset, "tweeter")
     if not tweeter_channels:
         return
-    view = view_from_emitted_text(yaml_text)
+    view = view_from_yaml_dict(graph)
     tweeter_set = set(tweeter_channels)
     unprotected = unprotected_tweeter_outputs(
         view, tweeter_channels=tweeter_set, min_corner_hz=min_corner_hz

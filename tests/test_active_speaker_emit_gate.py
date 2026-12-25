@@ -18,13 +18,16 @@ from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeake
 from jasper.active_speaker.camilla_yaml import decorate_dynamic_bass, emit_baseline, emit_program, pipeline
 import jasper.active_speaker.camilla_yaml as camilla_yaml
 from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
-from jasper.active_speaker.camilla_yaml.gates import _assert_pipeline_references_closed
+from jasper.active_speaker.camilla_yaml.document import _read_graph
+from jasper.active_speaker.camilla_yaml.gates import (
+    _assert_parked_outputs_muted, _assert_pipeline_references_closed, _assert_tweeter_outputs_protected,
+)
 from jasper.active_speaker.graph_safety import (
     TWEETER_PROTECTIVE_HP_MIN_CORNER_HZ,
     output_highpass_protected,
     pipeline_reference_closure_errors,
     unprotected_tweeter_outputs,
-    view_from_emitted_text,
+    view_from_yaml_dict,
 )
 from jasper.active_speaker.graph_types import GRAPH_APPROVED_ACTIVE_RUNTIME
 from jasper.active_speaker.graph.bass_extension import classify_bass_extension_graph
@@ -44,6 +47,10 @@ ACTIVE_PCM = "hw:CARD=DAC8x,DEV=0"
 def _preset(layout: str = "mono", way: int = 2) -> ActiveSpeakerPreset:
     raw = _two_way_preset(layout) if way == 2 else _three_way_preset(layout)
     return ActiveSpeakerPreset.from_mapping(raw)
+
+
+def _view(text: str):
+    return view_from_yaml_dict(yaml.safe_load(text))
 
 
 def _program_protection(preset: ActiveSpeakerPreset) -> dict:
@@ -127,13 +134,13 @@ pipeline:
 
 def test_predicate_flat_graph_with_tweeter_role_is_flagged() -> None:
     # FLAT + tweeter role: ch1 carries no high-pass, so it is flagged unsafe.
-    view = view_from_emitted_text(_FLAT_TWEETER_GRAPH)
+    view = _view(_FLAT_TWEETER_GRAPH)
     assert unprotected_tweeter_outputs(view, tweeter_channels={1}) == (1,)
 
 
 def test_predicate_protected_active_graph_is_allowed() -> None:
     # Properly crossed-over: the tweeter output (ch1) carries the crossover HP.
-    view = view_from_emitted_text(_PROTECTED_ACTIVE_GRAPH)
+    view = _view(_PROTECTED_ACTIVE_GRAPH)
     assert output_highpass_protected(view, channel=1, allowed_channels={1}) is True
     assert unprotected_tweeter_outputs(view, tweeter_channels={1}) == ()
 
@@ -141,20 +148,30 @@ def test_predicate_protected_active_graph_is_allowed() -> None:
 def test_predicate_passive_full_range_graph_is_not_over_blocked() -> None:
     # Passive full-range: no tweeter role -> nothing to protect -> not blocked,
     # even though the flat graph itself has no high-pass anywhere.
-    view = view_from_emitted_text(_FLAT_TWEETER_GRAPH)
+    view = _view(_FLAT_TWEETER_GRAPH)
     assert unprotected_tweeter_outputs(view, tweeter_channels=set()) == ()
 
 
 def test_predicate_lowpass_does_not_satisfy_highpass_protection() -> None:
     # A low-pass is NOT high-pass protection: it band-limits from ABOVE, leaving
     # low-frequency energy on the driver. Fail closed on the wrong LR variant.
-    view = view_from_emitted_text(_PROTECTED_ACTIVE_GRAPH)
+    view = _view(_PROTECTED_ACTIVE_GRAPH)
     assert output_highpass_protected(view, channel=0, allowed_channels={0}) is False
 
 
 def test_predicate_fails_closed_on_empty_graph() -> None:
-    view = view_from_emitted_text("")
+    view = _view("")
     assert unprotected_tweeter_outputs(view, tweeter_channels={1}) == (1,)
+
+
+@pytest.mark.parametrize("text", ["", "pipeline: ["], ids=["empty", "not_yaml"])
+def test_the_emit_gates_refuse_text_that_holds_no_graph(text) -> None:
+    for gate, subject in (
+        (_assert_tweeter_outputs_protected, _preset()), (_assert_pipeline_references_closed, _preset()),
+        (_assert_parked_outputs_muted, 2),
+    ):
+        with pytest.raises(ActiveSpeakerConfigError):
+            gate(_read_graph(text), subject)
 
 
 # --- corner-frequency floor (#2) --------------------------------------------- #
@@ -176,7 +193,7 @@ def test_predicate_too_low_tweeter_corner_is_flagged() -> None:
     # A tweeter "high-pass" at 100 Hz leaves the excursion hazard band on a
     # ~25 dB-hotter driver: below the 400 Hz corner floor -> flagged unsafe.
     assert TWEETER_PROTECTIVE_HP_MIN_CORNER_HZ == 400.0
-    view = view_from_emitted_text(_TOO_LOW_CORNER_GRAPH)
+    view = _view(_TOO_LOW_CORNER_GRAPH)
     assert unprotected_tweeter_outputs(view, tweeter_channels={1}) == (1,)
 
 
@@ -184,17 +201,14 @@ def test_predicate_corner_at_floor_is_allowed() -> None:
     # Exactly at the floor is acceptable (>=), and the real 1600 Hz presets are
     # far above it — so a genuine crossover is never over-blocked.
     graph = _TOO_LOW_CORNER_GRAPH.replace("freq: 100.0", "freq: 400.0")
-    view = view_from_emitted_text(graph)
+    view = _view(graph)
     assert unprotected_tweeter_outputs(view, tweeter_channels={1}) == ()
 
 
 def test_predicate_real_1600hz_preset_is_well_above_floor() -> None:
     # Guard the "can't over-block a real preset" claim directly: the shipped
     # DE250 + woofer crossover at 1600 Hz clears the 400 Hz floor with margin.
-    yaml = emit_active_speaker_baseline_config(
-        _preset("mono", 2), playback_device=ACTIVE_PCM
-    )
-    view = view_from_emitted_text(yaml)
+    view = _view(emit_active_speaker_baseline_config(_preset("mono", 2), playback_device=ACTIVE_PCM))
     assert unprotected_tweeter_outputs(view, tweeter_channels={1}) == ()
 
 
@@ -219,7 +233,7 @@ def test_predicate_pre_split_program_bus_hp_does_not_false_pass_tweeter() -> Non
     # only {1}; the [0, 1] step is not a subset of {1}, so it does not protect
     # ch1. This is the drift class the gate exists to catch (not reachable today:
     # preference EQ emits a plain Biquad, not a BiquadCombo).
-    view = view_from_emitted_text(_PRE_SPLIT_PROGRAM_HP_GRAPH)
+    view = _view(_PRE_SPLIT_PROGRAM_HP_GRAPH)
     assert (
         output_highpass_protected(view, channel=1, allowed_channels={1}) is False
     )
@@ -240,7 +254,7 @@ pipeline:
     channels: [1, 3]
     names: [as_tweeter_hp]
 """
-    view = view_from_emitted_text(graph)
+    view = _view(graph)
     assert unprotected_tweeter_outputs(view, tweeter_channels={1, 3}) == ()
 
 
@@ -361,8 +375,7 @@ def test_baseline_correction_safety_gate(
 # -- CamillaDSP's SetConfig rejected every program-graph load with
 # "Use of missing mixer 'split_active_2way'". None of the predicates above
 # could have caught this: GraphView drops Mixer pipeline steps entirely
-# (view_from_emitted_text / _emitted_step returns None for anything but
-# `type: Filter`) and never tracks the mixers: section at all, so every test in
+# (it keeps only `type: Filter`) and never tracks the mixers: section at all, so every test in
 # this file up to here is blind to a mixer-name mismatch by construction.
 # pipeline_reference_closure_errors is the dedicated, independent primitive
 # that closes that hole; these tests pin it directly and at the
@@ -428,7 +441,7 @@ def test_assert_pipeline_references_closed_passes_the_real_program_config() -> N
         preset, role_channels=ROLE_CHANNELS, playback_device=ACTIVE_PCM,
         protection_sections_by_role=_program_protection(preset),
     )
-    _assert_pipeline_references_closed(yaml_text, preset)  # must not raise
+    _assert_pipeline_references_closed(_read_graph(yaml_text), preset)  # must not raise
 
 
 def test_assert_pipeline_references_closed_passes_the_real_baseline_config() -> None:
@@ -436,7 +449,7 @@ def test_assert_pipeline_references_closed_passes_the_real_baseline_config() -> 
     yaml_text = emit_active_speaker_baseline_config(
         preset, playback_device=ACTIVE_PCM
     )
-    _assert_pipeline_references_closed(yaml_text, preset)  # must not raise
+    _assert_pipeline_references_closed(_read_graph(yaml_text), preset)  # must not raise
 
 
 def test_build_and_prove_refuses_program_graph_with_dropped_mixer(monkeypatch) -> None:

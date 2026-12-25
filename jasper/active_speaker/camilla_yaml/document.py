@@ -10,9 +10,20 @@ from typing import Any, Mapping
 
 import yaml
 
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.atomic_io import atomic_write_text
 
+from ..profile import ActiveSpeakerConfigError
+
 logger = logging.getLogger("jasper.active_speaker.camilla_yaml")
+
+
+def _read_graph(text: str) -> Any:
+    """An emitted config as CamillaDSP reads it; the emit gates judge this, never the emitter's own parts."""
+    try:
+        return load_graph_yaml(text)
+    except yaml.YAMLError as exc:
+        raise ActiveSpeakerConfigError(f"emitted active-speaker config did not parse as YAML: {exc}") from exc
 
 
 def _reserialize_keeping_header(text: str, payload: Mapping[str, Any]) -> str:

@@ -12,9 +12,11 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
-from jasper.active_speaker.camilla_yaml.decorate_dynamic_bass import _with_dynamic_bass
+from jasper.active_speaker.camilla_yaml.decorate_dynamic_bass import _dynamic_bass_graph
+from jasper.active_speaker.camilla_yaml.document import _reserialize_keeping_header
 from jasper.active_speaker.candidate_bank import BankedCandidate, bank_candidate
 from jasper.active_speaker.design_draft import DRIVER_RESEARCH_KIND, build_design_draft
 from jasper.active_speaker.driver_safety import driver_research_targets
@@ -188,7 +190,9 @@ def driver_domain_graph(preset, *, playback_device, program_channel, pair_trim_d
     text = text.replace("mixers:\n", "mixers:\n" + emit_channel_select_mixer(program_channel) + "\n", 1)
     text = text.replace("pipeline:\n", f"pipeline:\n  - type: Mixer\n    name: {CHANNEL_SELECT_MIXER}\n", 1)
     text = f"# program_channel={program_channel}\n# pair_trim_db={pair_trim_db:.3f}\n" + text
-    return _with_dynamic_bass(text, preset, bass_extension)
+    if not bass_extension:
+        return text
+    return _reserialize_keeping_header(text, _dynamic_bass_graph(yaml.safe_load(text), preset, bass_extension))
 
 
 def valid_camilla_config(path: str | Path) -> CamillaConfigValidationResult:

@@ -37,7 +37,7 @@ from .devices import (
     _yaml_string,
     forbidden_playback_token,
 )
-from .document import _atomic_write_text, logger
+from .document import _atomic_write_text, _read_graph, logger
 from .filters import (
     STARTUP_LIMITER_CLIP_LIMIT_DB,
     _emit_program_filter_definitions,
@@ -167,7 +167,7 @@ def emit_active_speaker_program_config(
     Two fail-closed gates run before the graph can leave: a build-time proof
     that the tweeter protection high-pass corner clears the program floor (its
     slope only discloses, ADR-0446), and :func:`_assert_program_graph_proven`
-    over the emitted text.
+    over the emitted graph.
     """
 
     preset.validate()
@@ -205,7 +205,7 @@ def emit_active_speaker_program_config(
         raise ActiveSpeakerConfigError("program protection must cover every driver role")
     # Asked of the role that DECLARES one: a 1-way main has no tweeter for
     # a high-pass to protect, so the gate is absent, not waived
-    # (``_assert_program_graph_proven`` agrees from the emitted text).
+    # (``_assert_program_graph_proven`` agrees from the emitted graph).
     if "tweeter" in required_roles:
         tweeter_hps = [
             (index, section)
@@ -283,16 +283,15 @@ pipeline:
 {pipeline_yaml}
 """
 
-    # L0 emit gate (fail-closed): the shared per-output tweeter-protection re-proof.
     # A rear target with its own program channel is the take's second branch;
     # muting it would record silence. Every other rear output keeps the mute.
     yaml = _mute_unfitted_rear_outputs(
         yaml, preset, excited_target_ids=frozenset(role_channels),
     )
-    _assert_tweeter_outputs_protected(yaml, preset)
-    # Build-and-prove the program graph's return contract against graph_safety.
+    graph = _read_graph(yaml)
+    _assert_tweeter_outputs_protected(graph, preset)
     _assert_program_graph_proven(
-        yaml, preset, min_corner_hz=protective_hp_min_corner_hz,
+        graph, preset, min_corner_hz=protective_hp_min_corner_hz,
         tweeter_hp_name=tweeter_hp_name,
     )
 

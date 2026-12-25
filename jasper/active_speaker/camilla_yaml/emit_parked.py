@@ -16,7 +16,7 @@ from jasper.camilla.emit import emit_devices_block, emit_gain_filter, emit_mixer
 
 from ..camilla_names import STARTUP_MUTE_GAIN_DB, output_commission_mute_name
 from .devices import _camilla_latency, _positive_int, _yaml_string
-from .document import _atomic_write_text
+from .document import _atomic_write_text, _read_graph
 from .gates import _assert_parked_outputs_muted
 
 # The PARKED graph's on-disk name + internal vocabulary — a generated,
@@ -158,10 +158,7 @@ pipeline:
 {pipeline_yaml}
 """
 
-    # Fail-closed emit gate: re-prove against the EMITTED TEXT (not the
-    # emitter's construction) that every physical output is hard-muted and that
-    # mute is wired to its channel.
-    _assert_parked_outputs_muted(yaml, output_count)
+    _assert_parked_outputs_muted(_read_graph(yaml), output_count)
 
     if out_path is not None:
         out_path = Path(out_path)

@@ -4,14 +4,12 @@
 
 """Shared CamillaDSP graph-safety primitives for active-speaker commissioning.
 
-Three adapters normalise a graph into one :class:`GraphView` — the emitted text
-(a strict shape check that doubles as the emitter-drift guard), CamillaDSP's
-own read-back dialect, and a ``yaml.safe_load``ed candidate — and the
-fail-closed predicates then run on the view, so the logic is shared while each
-source keeps its parsing semantics. Everything is pure: an unparseable graph, a
+Two adapters normalise a parsed graph into one :class:`GraphView`: a graph as
+JTS writes it, and CamillaDSP's own read-back dialect. The fail-closed
+predicates then run on the view. Everything is pure: an unparseable graph, a
 missing filter or a mismatched wiring yields ``parsed_ok=False``/``False``, so a
 caller can never read "safe" out of a graph it could not prove safe. A leaf
-(stdlib and ``jasper.platform.json_fields`` only — callers own the ``yaml.safe_load`` and
+(stdlib and ``jasper.platform.json_fields`` only: callers own the YAML load and
 pass in filter names), and the single home of the shared scalar matchers no
 verifier may re-implement.
 """
@@ -22,59 +20,6 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
 from jasper.platform.json_fields import as_float
-
-# --------------------------------------------------------------------------- #
-# Scalar / inline-collection text parsing (the emitted-config dialect).
-# --------------------------------------------------------------------------- #
-
-
-def _parse_scalar(value: str) -> Any:
-    cleaned = value.split("#", 1)[0].strip()
-    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in {"'", '"'}:
-        return cleaned[1:-1]
-    if cleaned in {"true", "false"}:
-        return cleaned == "true"
-    try:
-        if "." in cleaned:
-            return float(cleaned)
-        return int(cleaned)
-    except ValueError:
-        return cleaned
-
-
-def _parse_inline_mapping(value: str) -> dict[str, Any]:
-    value = value.strip()
-    if not (value.startswith("{") and value.endswith("}")):
-        return {}
-    out: dict[str, Any] = {}
-    for item in value[1:-1].split(","):
-        if ":" not in item:
-            continue
-        key, raw_value = item.split(":", 1)
-        out[key.strip()] = _parse_scalar(raw_value)
-    return out
-
-
-def _parse_inline_list(value: str) -> list[Any]:
-    value = value.strip()
-    if not (value.startswith("[") and value.endswith("]")):
-        return []
-    return [_parse_scalar(item) for item in value[1:-1].split(",") if item.strip()]
-
-
-def _top_level_sections(text: str) -> dict[str, list[str]]:
-    sections: dict[str, list[str]] = {}
-    current: str | None = None
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped and not line.startswith(" ") and stripped.endswith(":"):
-            current = stripped[:-1]
-            sections[current] = []
-            continue
-        if current:
-            sections[current].append(line)
-    return sections
-
 
 # --------------------------------------------------------------------------- #
 # Scalar matchers — the shared scalar vocabulary, owned HERE (the leaf).
@@ -201,14 +146,13 @@ def _running_step_channels(step: dict[str, Any]) -> frozenset[int]:
 
 
 def view_from_yaml_dict(config: Any) -> GraphView:
-    """Adapter for ``runtime_contract``'s candidate/unknown graph (already parsed).
+    """Adapter for a graph text JTS wrote or was handed, already parsed.
 
     Accepts ONLY the ``channels: [..]`` list form — never CamillaDSP's scalar
     ``channel: N`` sugar, which is a read-back artifact no candidate graph
     carries, so a list-only reader keeps candidate verification from accepting
-    one. Dict-taking: the caller owns the ``yaml.safe_load``, so the candidate
-    text is parsed once. Fails closed on a non-mapping; ``bool`` channels and
-    ``None`` names are dropped, which only makes a wiring check stricter.
+    one. Fails closed on a non-mapping; ``bool`` channels and ``None`` names are
+    dropped, which only makes a wiring check stricter.
     """
     if not isinstance(config, dict):
         return GraphView(parsed_ok=False)
@@ -226,92 +170,6 @@ def view_from_yaml_dict(config: Any) -> GraphView:
             )
             steps.append(GraphPipelineStep(channels, _names_tuple(step.get("names"))))
     return GraphView(True, _filters_from_dict(config), tuple(steps))
-
-
-def view_from_emitted_text(text: str) -> GraphView:
-    """Adapter for the *JTS-emitted* config text (the emitter-drift guard).
-
-    A line/indent parser that reads the inline shapes the JTS emitter writes and
-    intentionally does NOT accept CamillaDSP's re-serialised dialect — that is
-    what catches emitter drift. Always ``parsed_ok=True``: an empty or garbled
-    graph yields no filters/steps, so predicates still fail closed.
-    """
-    sections = _top_level_sections(text)
-
-    filters: dict[str, GraphFilter] = {}
-    current_name: str | None = None
-    in_parameters = False
-    pending: dict[str, dict[str, Any]] = {}
-    for line in sections.get("filters", []):
-        if not line.strip():
-            continue
-        indent = len(line) - len(line.lstrip(" "))
-        stripped = line.strip()
-        if indent == 2 and stripped.endswith(":"):
-            current_name = stripped[:-1]
-            pending[current_name] = {"type": None, "parameters": {}}
-            in_parameters = False
-            continue
-        if not current_name or ":" not in stripped:
-            continue
-        key, raw_value = stripped.split(":", 1)
-        key = key.strip()
-        if indent == 4 and key == "type":
-            pending[current_name]["type"] = str(_parse_scalar(raw_value))
-            in_parameters = False
-            continue
-        if indent == 4 and key == "parameters":
-            pending[current_name]["parameters"].update(_parse_inline_mapping(raw_value))
-            in_parameters = True
-            continue
-        if indent > 4 and in_parameters:
-            pending[current_name]["parameters"][key] = _parse_scalar(raw_value)
-    for name, spec in pending.items():
-        filters[name] = GraphFilter(type=spec["type"], params=spec["parameters"])
-
-    # _emitted_step returns None for non-Filter steps; filtering at the append
-    # sites rather than at the end keeps mypy's narrowing version-independent.
-    steps: list[GraphPipelineStep] = []
-    current: dict[str, Any] | None = None
-    for line in sections.get("pipeline", []):
-        stripped = line.strip()
-        if not stripped:
-            continue
-        if stripped.startswith("- "):
-            if current is not None:
-                step = _emitted_step(current)
-                if step is not None:
-                    steps.append(step)
-            current = {}
-            stripped = stripped[2:]
-        if current is None or ":" not in stripped:
-            continue
-        key, raw_value = stripped.split(":", 1)
-        key = key.strip()
-        raw_value = raw_value.strip()
-        if raw_value.startswith("["):
-            current[key] = _parse_inline_list(raw_value)
-        else:
-            current[key] = _parse_scalar(raw_value)
-    if current is not None:
-        step = _emitted_step(current)
-        if step is not None:
-            steps.append(step)
-
-    return GraphView(True, filters, tuple(steps))
-
-
-def _emitted_step(item: dict[str, Any]) -> GraphPipelineStep | None:
-    if item.get("type") != "Filter":
-        return None
-    # `bool` is a subclass of `int`; a `true`/`false` in a channel list is
-    # malformed, so exclude it. Excluding only makes a wiring check stricter.
-    channels = frozenset(
-        int(channel)
-        for channel in item.get("channels", [])
-        if isinstance(channel, int) and not isinstance(channel, bool)
-    )
-    return GraphPipelineStep(channels, _names_tuple(item.get("names")))
 
 
 # --------------------------------------------------------------------------- #

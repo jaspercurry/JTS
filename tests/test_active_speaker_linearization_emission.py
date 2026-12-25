@@ -16,7 +16,6 @@ from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker
 from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
 from jasper.platform.biquad import SHELF_Q, PeqFilter
 from jasper.active_speaker import program_headroom
-from jasper.active_speaker.graph_safety import GraphFilter, GraphView
 from jasper.active_speaker.camilla_names import (
     blend_correction_name, driver_linearization_peak_name, driver_linearization_shelf_name,
     driver_linearization_taper_name, room_peq_name,
@@ -881,13 +880,12 @@ def test_runaway_program_headroom_is_refused():
 
 
 @pytest.mark.parametrize("headroom", [
-    None, GraphFilter("Gain", {"gain": float("nan")}), GraphFilter("Biquad", {"gain": -3.0}),
+    "{}", "{type: Gain, parameters: {gain: .nan}}", "{type: Biquad, parameters: {gain: -3.0}}", "[",
 ])
 def test_an_active_graph_without_one_finite_headroom_gain_is_malformed(headroom):
     """#5909: every emitted active program graph carries one finite pre-split ``Gain``."""
-    filters = {} if headroom is None else {program_headroom.PROGRAM_HEADROOM_FILTER: headroom}
     with pytest.raises(program_headroom.ProgramHeadroomUnreadable) as refused:
-        program_headroom.graph_headroom_db(GraphView(parsed_ok=True, filters=filters))
+        program_headroom.graph_headroom_db(f"filters: {{{program_headroom.PROGRAM_HEADROOM_FILTER}: {headroom}}}")
     assert refused.value.code == "program_headroom_unreadable"
 
 

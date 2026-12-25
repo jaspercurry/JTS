@@ -29,7 +29,7 @@ from jasper.active_speaker.measured_crossover_candidate import (
     prove_candidate_config,
 )
 from jasper.active_speaker.camilla_names import STARTUP_MUTE_GAIN_DB, output_rear_pending_mute_name
-from jasper.active_speaker.graph_safety import output_terminally_muted, view_from_emitted_text, view_from_yaml_dict
+from jasper.active_speaker.graph_safety import output_terminally_muted, view_from_yaml_dict
 from jasper.active_speaker.measurement import side_outputs
 from jasper.active_speaker.measurement_programs import GRAPH_LAYERS
 from jasper.active_speaker.profile import (
@@ -201,7 +201,7 @@ def compile_tuning_graph(
     if scope == "timing":
         charged = compile_tuning_graph(profile, candidate, preference_filters=preference_filters,
                                        output_trim_db=output_trim_db)
-        candidate = timing_candidate(candidate, headroom_db=graph_headroom_db(view_from_emitted_text(charged)))
+        candidate = timing_candidate(candidate, headroom_db=graph_headroom_db(charged))
         preference_filters, output_trim_db = (), 0.0
     # The shared reducer skips malformed records; refuse before it loses identity.
     if set(candidate.linearization) - set(required_driver_roles(candidate.source_preset.way_count)) or any(

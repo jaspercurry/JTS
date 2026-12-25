@@ -13,18 +13,16 @@ from jasper.camilla.config_contract import (
     DEFAULT_SAMPLE_RATE,
     resolve_enable_rate_adjust,
 )
-from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.biquad import SHELF_Q, SHELF_Q_EMIT_DECIMALS, FilterSpec, PeqFilter
 from jasper.camilla.emit import emit_devices_block
 from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT
 
 from ..camilla_names import blend_correction_name, room_peq_name
-from ..graph_safety import view_from_yaml_dict
 from ..profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
 from ..program_headroom import charge_db
 
 from ..crossover_section import CrossoverSection
-from .decorate_dynamic_bass import _dynamic_bass_graph, _with_dynamic_bass
+from .decorate_dynamic_bass import _dynamic_bass_graph
 from .decorate_protection import _add_baseline_protection
 from .decorate_rear import (
     _mute_unfitted_rear_outputs,
@@ -39,7 +37,7 @@ from .devices import (
     _yaml_string,
     forbidden_playback_token,
 )
-from .document import _atomic_write_text, _reserialize_keeping_header, logger
+from .document import _atomic_write_text, _read_graph, _reserialize_keeping_header, logger
 from .filters import (
     ProgramHeadroomExhausted,
     _emit_baseline_filter_definitions,
@@ -49,11 +47,9 @@ from .filters import (
     _validated_linearization,
 )
 from .gates import (
-    _assert_graph_references_closed,
     _assert_pipeline_references_closed,
     _assert_tweeter_crossover_honours_declared_floor,
     _assert_tweeter_outputs_protected,
-    _assert_view_tweeters_protected,
 )
 from .ledger import MAX_PROGRAM_HEADROOM_DB
 from .pipeline import _emit_baseline_pipeline, _emit_split_mixer
@@ -163,7 +159,7 @@ def emit_active_speaker_baseline_config(
     # _assert_ring_playback_width).
     _assert_ring_playback_width(playback_device, output_count)
 
-    def _emit(headroom_db: float) -> str:
+    def _emit(headroom_db: float) -> tuple[str, Any]:
         filter_yaml = _emit_baseline_filter_definitions(
             preset,
             headroom_db=headroom_db,
@@ -217,42 +213,34 @@ pipeline:
 {pipeline_yaml}
 """
 
+        if bass_extension or safe_rear_calibration:
+            graph = _read_graph(yaml)
+            if bass_extension:
+                graph = _dynamic_bass_graph(graph, preset, bass_extension)
+            if safe_rear_calibration:
+                graph = _rear_calibration_graph(graph, preset, safe_rear_calibration)
+            yaml = _reserialize_keeping_header(yaml, graph)
         # The rear output plays only behind its own fitted stage; without one it stays
         # terminally muted (ADR-0318, issue #5161) — unless a measurement take names
         # it as an excited target, which is how the stage's own transfer gets
         # measured in the first place. Empty for every household graph.
-        #
+        if not safe_rear_calibration:
+            yaml = _mute_unfitted_rear_outputs(yaml, preset, excited_target_ids=excited_target_ids)
         # L0 emit gates (fail-closed) run on the FINAL graph so every decoration is
-        # inside them: the durable (unmuted) baseline is what a household plays
-        # through, so re-prove every tweeter output carries its crossover /
-        # protective high-pass, and that the pipeline the baseline assembled from
-        # independent helper calls references nothing undefined.
-        if safe_rear_calibration:
-            # Read ONCE, decorated in place, dumped once below.
-            graph = load_graph_yaml(yaml)
-            if bass_extension:
-                graph = _dynamic_bass_graph(graph, preset, bass_extension)
-            graph = _rear_calibration_graph(graph, preset, safe_rear_calibration)
-            _assert_view_tweeters_protected(view_from_yaml_dict(graph), preset)
-            _assert_graph_references_closed(graph, preset)
-            yaml = _reserialize_keeping_header(yaml, graph)
-        else:
-            yaml = _mute_unfitted_rear_outputs(
-                _with_dynamic_bass(yaml, preset, bass_extension), preset,
-                excited_target_ids=excited_target_ids,
-            )
-            _assert_tweeter_outputs_protected(yaml, preset, decorated=bool(bass_extension))
-            _assert_pipeline_references_closed(yaml, preset)
-        return yaml
+        # inside them: the durable (unmuted) baseline is what a household plays through.
+        graph = _read_graph(yaml)
+        _assert_tweeter_outputs_protected(graph, preset)
+        _assert_pipeline_references_closed(graph, preset)
+        return yaml, graph
 
     # The charge is measured on the graph this call emits, its headroom gain held
     # at 0 dB; only that gain's value differs between the two emits (ADR-0385).
-    yaml = _emit(0.0)
-    charge = charge_db(load_graph_yaml(yaml), output_trim_db=output_trim_db)
+    yaml, graph = _emit(0.0)
+    charge = charge_db(graph, output_trim_db=output_trim_db)
     if charge > MAX_PROGRAM_HEADROOM_DB:
         raise ProgramHeadroomExhausted(charge)
     if charge:
-        yaml = _emit(charge)
+        yaml, _ = _emit(charge)
 
     if out_path is not None:
         out_path = Path(out_path)

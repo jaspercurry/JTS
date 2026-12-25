@@ -3338,10 +3338,10 @@ def test_parked_emitter_gate_refuses_before_the_graph_leaves_the_emitter() -> No
     from jasper.active_speaker.camilla_yaml.gates import _assert_parked_outputs_muted
 
     text, _graph = build_parked_muted_graph(_active_topology("mono", "active_2_way"))
-    _assert_parked_outputs_muted(text, 2)  # the real graph passes
+    _assert_parked_outputs_muted(yaml.safe_load(text), 2)  # the real graph passes
 
     with pytest.raises(ActiveSpeakerConfigError, match="left outputs unmuted"):
-        _assert_parked_outputs_muted(text.replace("mute: true", "mute: false"), 2)
+        _assert_parked_outputs_muted(yaml.safe_load(text.replace("mute: true", "mute: false")), 2)
 
 
 def test_parked_statefile_write_reproves_and_survives_volume_and_restart(

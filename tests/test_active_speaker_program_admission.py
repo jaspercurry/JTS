@@ -57,7 +57,6 @@ from jasper.active_speaker.measurement_level import scope_gains_db
 from jasper.active_speaker.measurement_programs import (
     available_presets, offered_here, preset, programs_for_topology, run_preset,
 )
-from jasper.active_speaker.graph_safety import view_from_emitted_text
 from jasper.active_speaker.program_headroom import charge_db, graph_headroom_db
 from jasper.active_speaker.program_playback import ProgramPlaybackRefused
 from jasper.active_speaker.profile import ActiveSpeakerPreset
@@ -1916,7 +1915,7 @@ def test_the_park_changes_only_the_muted_rears_split_entry(monkeypatch, scope, c
     assert desired_graph_approved(prove_desired_graph(topology, parked, snapshot=measurement_graph_evidence(
         scope=scope, candidate=candidate, cleared_layers=cleared)))
     assert charge_db(yaml.safe_load(parked)) == charge_db(yaml.safe_load(unparked)) == pytest.approx(
-        graph_headroom_db(view_from_emitted_text(parked)))
+        graph_headroom_db(parked))
 
 
 def _shipped_scoped_variants(topology, roles_bands, candidate_id):
