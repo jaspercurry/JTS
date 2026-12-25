@@ -87,12 +87,12 @@ class Box:
     def unit(self, name: str, state: str, *, status: int = 1,
              type_: str = "simple", active_for_s: int = 0, load: str = "loaded",
              fragment: str | None = None, dropins: str = "",
-             start_rc: int | None = None) -> None:
+             start_rc: int | None = None, result: str = "exit-code") -> None:
         enter_us = (UPTIME_S - active_for_s) * 1_000_000
         if fragment is None:
             fragment = f"/etc/systemd/system/{name}"
         (self.root / "units" / name).write_text(
-            f"ActiveState={state}\nResult=exit-code\nExecMainStatus={status}\n"
+            f"ActiveState={state}\nResult={result}\nExecMainStatus={status}\n"
             f"Type={type_}\nActiveEnterTimestampMonotonic={enter_us}\n"
             f"LoadState={load}\nFragmentPath={fragment}\nDropInPaths={dropins}\n"
         )
@@ -231,6 +231,7 @@ def test_sweep_waits_out_an_install(box: Box):
     [
         ("jasper-aec-commission.service", {"type_": "oneshot"}, False),
         ("jasper-source-intent-reconcile.service", {"type_": "oneshot"}, True),
+        ("jasper-aec-reconcile.service", {"type_": "oneshot"}, True),
         ("jasper-recover@jasper-camilla.service.service", {}, False),
         ("jasper-recover.service", {}, False),
         ("jasper-recoverx.service", {}, True),
@@ -264,6 +265,25 @@ def test_sweep_retires_the_record_of_a_unit_active_for_a_minute(
 
     assert (box.record(MUX) is None) is retired
     assert (f"event=recovery.recovered unit={MUX}" in result.stderr) is retired
+
+
+@pytest.mark.parametrize(
+    ("state", "result", "retired"),
+    [("inactive", "success", True), ("activating", "success", False),
+     ("inactive", "signal", False)],
+)
+def test_sweep_retires_the_record_of_a_oneshot_after_a_good_pass(
+    box: Box, state: str, result: str, retired: bool,
+):
+    unit = "jasper-aec-reconcile.service"
+    box.unit(unit, "failed", type_="oneshot", result="oom-kill")
+    box.run("--sweep")
+    box.unit(unit, state, type_="oneshot", result=result)
+
+    run = box.run("--sweep")
+
+    assert (box.record(unit) is None) is retired
+    assert (f"event=recovery.recovered unit={unit}" in run.stderr) is retired
 
 
 def test_open_parks_and_counts_follow_a_park_through_recovery(box: Box):

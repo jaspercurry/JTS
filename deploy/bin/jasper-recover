@@ -11,7 +11,8 @@
 #                            class action. Never starts anything.
 #   jasper-recover --sweep   timer: record, then start again every failed unit
 #                            of interest; retire the record of a unit that has
-#                            stayed active for RECOVERED_AFTER_SEC.
+#                            stayed active for RECOVERED_AFTER_SEC, or of a
+#                            oneshot whose last pass succeeded.
 #
 # The park kind is derived from the unit's current exit on every pass; the
 # record only reports what the last pass saw, and recovery never depends on
@@ -47,8 +48,9 @@ CUE_DEFERRED_RC=75
 PATH="${PATH}:/opt/jasper/.venv/bin"
 
 # The only oneshots swept: idempotent observe-plan-apply passes that leave
-# every source or remote mic off when a boot pass fails.
-REPEATABLE_ONESHOTS=" jasper-source-intent-reconcile.service jasper-accessory-reconcile.service "
+# every source or remote mic off, or voice stopped behind its marker, when a
+# pass fails or is killed.
+REPEATABLE_ONESHOTS=" jasper-source-intent-reconcile.service jasper-accessory-reconcile.service jasper-aec-reconcile.service "
 
 WRITE_FAILED_LOGGED=0
 
@@ -281,8 +283,11 @@ retire_recovered() {
             log "record_dropped unit=${unit} reason=not_loaded"
             continue
         fi
-        [[ "$PROP_ActiveState" == active &&"$PROP_ActiveEnterTimestampMonotonic" =~ ^[0-9]+$ ]] || continue
-        (( now_us - PROP_ActiveEnterTimestampMonotonic >= RECOVERED_AFTER_SEC * 1000000 )) || continue
+        # A oneshot without RemainAfterExit= ends a good pass inactive.
+        if [[ "$PROP_Type/$PROP_ActiveState/$PROP_Result" != oneshot/inactive/success ]]; then
+            [[ "$PROP_ActiveState" == active && "$PROP_ActiveEnterTimestampMonotonic" =~ ^[0-9]+$ ]] || continue
+            (( now_us - PROP_ActiveEnterTimestampMonotonic >= RECOVERED_AFTER_SEC * 1000000 )) || continue
+        fi
         read_record "$path" || continue
         rm -f -- "$path"
         log "recovered unit=${unit} parked_s=$(( $(date -u +%s) - $(epoch_of_utc "$REC_parked_utc") )) retries=${REC_retries}"
