@@ -119,8 +119,8 @@ class VolumeReconciler:
         1. No correction measurement is active in this process (voice's
            MEASURE_PAUSE, mux's test lane) — the measurement's ramp owns
            camilla, and a write would clobber it.
-        2. Active source is camilla-as-master (idle / AirPlay / USBSINK).
-           On push-mode sources camilla is pinned at 0 dB by design and
+        2. Active source is camilla-as-master (every one but Spotify).
+           On a push-mode source camilla is pinned at 0 dB by design and
            listening_level lives on the source's own slider.
         3. `|main_volume_db − expected| > RECONCILE_DRIFT_DB` — a dead band
            around camilla's normal jitter, the same in both directions: a dB

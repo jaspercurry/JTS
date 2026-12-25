@@ -8,8 +8,8 @@
   "set volume to 50%" and remote-knob ticks drive.
 - `main_volume_db`: the CamillaDSP setting captured for boot restore. The
   coordinator (`jasper/volume/volume_coordinator.py`) pins it at 0 dB during
-  Spotify/BT push-mode playback (no double attenuation) and tracks
-  `listening_level` during idle and AirPlay.
+  Spotify's push-mode playback (no double attenuation) and tracks
+  `listening_level` otherwise.
 - `pre_mute_level` + `mute_token`: the temporary-mute latch and its transition
   identity. The token lets a different process tell a stale pre-mute renderer
   observation from a later user change after that exact mute has reached the
@@ -113,7 +113,7 @@ class VolumePersistence:
         """Serialize source-changing volume intents across all daemons.
 
         The state-file lock above is deliberately tiny. This separate lease may
-        span a slow Spotify/Bluetooth actuator without blocking unrelated state
+        span a slow Spotify actuator without blocking unrelated state
         readers or handoff diagnostics. Acquisition runs off the event loop so
         jasper-voice remains responsive while another process owns the lease; a
         cancelled waiter propagates at once and a lease its worker wins

@@ -38,8 +38,6 @@ User=jasper-mux
 Group=jasper
 # mux builds a Spotify Web API router for guarded handoff; spotipy
 # can refresh and persist OAuth tokens, so it joins the integration-secret group.
-# `audio`: the bluealsa D-Bus policy grants org.bluealsa to that group, and
-# mux reads the Bluetooth slider there (ADR-0455).
 SupplementaryGroups=audio jasper-intsecrets
 CapabilityBoundingSet=
 SystemCallFilter=@system-service

@@ -375,8 +375,8 @@ async def _reconcile_volume_curve_after_settings(
     """Apply the newly saved floor to the current listening level when safe.
 
     ``maybe_reconcile_camilla`` only writes for camilla-master sources
-    (idle/AirPlay/USB), so changing the floor cannot unguard a
-    Spotify/Bluetooth push-mode handoff. ``False`` when it stood down for a
+    (every one but Spotify), so changing the floor cannot unguard a
+    Spotify push-mode handoff. ``False`` when it stood down for a
     DSP writer or, before a louder write, a measurement; the floor then lands
     on jasper-mux's next reconcile tick (ADR-0368, ADR-0455).
     """

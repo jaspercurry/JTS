@@ -63,8 +63,6 @@ create_jasper_service_users() {
     if ! getent passwd jasper-mux >/dev/null 2>&1; then
         useradd -r -M -s /usr/sbin/nologin -g jasper -G audio,jasper-intsecrets jasper-mux
     fi
-    # The bluealsa D-Bus policy grants org.bluealsa to group `audio`; mux reads
-    # the Bluetooth slider (ADR-0455).
     usermod -aG audio jasper-mux 2>/dev/null || true
     if ! getent passwd jasper-input >/dev/null 2>&1; then
         useradd -r -M -s /usr/sbin/nologin -g jasper -G input jasper-input

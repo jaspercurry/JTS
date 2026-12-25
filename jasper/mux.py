@@ -268,14 +268,15 @@ class Mux:
                   librespot_state=self._librespot_state_path)
         await self._fanin_none_best_effort(reason="startup")
         control_task = asyncio.create_task(self._run_control_server())
-        event_tasks = start_source_event_tasks(
-            self.notify_source_changed,
-            spotify_state_path=self._librespot_state_path,
-        )
         # The one writer of slider observations and drift repair (ADR-0455).
         observer = VolumeObserver(
             self._ensure_volume_coordinator(),
             librespot_state_path=self._librespot_state_path,
+        )
+        event_tasks = start_source_event_tasks(
+            self.notify_source_changed,
+            observer.note_bluetooth_volume,
+            spotify_state_path=self._librespot_state_path,
         )
         try:
             await self._restore_listening_level()

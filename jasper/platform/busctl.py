@@ -8,10 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import logging
 from dataclasses import dataclass
-
-logger = logging.getLogger("jasper.busctl")
 
 
 @dataclass(frozen=True)
@@ -93,58 +90,3 @@ async def system_busctl(
     if result is None or result.returncode != 0:
         return None
     return result.stdout
-
-
-async def set_property(
-    bus_name: str,
-    object_path: str,
-    interface: str,
-    prop: str,
-    signature: str,
-    value: str,
-    *,
-    bus: str = "--system",
-) -> bool:
-    """Run `busctl set-property` for one property. Returns True on
-    success, False on any error (logged at debug)."""
-    # `--` before the typed value keeps a leading-`-` value out of busctl's
-    # option parser.
-    result = await run_busctl(
-        "set-property",
-        bus_name, object_path, interface, prop, signature, "--", value,
-        bus=bus,
-    )
-    if result is None:
-        logger.debug("busctl set-property %s.%s failed", interface, prop)
-        return False
-    if result.returncode != 0:
-        logger.debug(
-            "busctl set-property %s.%s rc=%d stderr=%s",
-            interface, prop, result.returncode,
-            result.stderr.decode("utf-8", "replace") if result.stderr else "",
-        )
-        return False
-    return True
-
-
-async def get_property(
-    bus_name: str,
-    object_path: str,
-    interface: str,
-    prop: str,
-    *,
-    bus: str = "--system",
-) -> str | None:
-    """Run `busctl get-property` and return the raw stdout, or None
-    on any error. Caller parses the typed-variant value."""
-    result = await run_busctl(
-        "get-property",
-        bus_name, object_path, interface, prop,
-        bus=bus,
-    )
-    if result is None:
-        logger.debug("busctl get-property %s.%s failed", interface, prop)
-        return None
-    if result.returncode != 0:
-        return None
-    return result.stdout.decode("utf-8", "replace").strip()

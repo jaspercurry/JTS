@@ -337,7 +337,22 @@ doctor's grouping check reports a half-set voice lane.
 ### The phone's volume slider does nothing
 
 Look for `event=volume.observer_tick_failed` in
-`journalctl -u jasper-voice -f`.
+`journalctl -u jasper-mux -f`, and for a Bluetooth phone also
+`event=source_event.adapter_unavailable`.
+
+A Bluetooth phone moves the speaker by as many points as its own volume moves,
+up and down
+([ADR-0503](adr/0503-bluetooth-volume-is-applied-by-the-one-master-fader.md)).
+The two numbers can differ, so a press can do nothing:
+
+- The phone is at 100 %. Turn it down first, then up. A phone that has just
+  connected never makes the speaker louder by itself.
+- The phone has just connected. Its first press can do nothing. Press again.
+- The speaker is at its lowest level, 1 %, and the phone still shows a higher
+  number. Presses down change nothing until the phone is at 0 %, which mutes the
+  speaker. The next press up makes the speaker louder.
+- The phone was at 0 %. Its first move up goes no higher than the speaker's level
+  just before that, or than a level set since. Press again.
 
 ### More logs
 

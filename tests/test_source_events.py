@@ -15,7 +15,11 @@ import pytest
 
 from jasper.local_sources.music_sources import Source
 from jasper.local_sources import source_events
-from jasper.local_sources.source_events import classify_source_signal, inotify_changed_names
+from jasper.local_sources.source_events import (
+    bluetooth_volume_from_signal,
+    classify_source_signal,
+    inotify_changed_names,
+)
 
 from ._async_wait import wait_signalled
 from ._log_events import event_field_maps, event_fields
@@ -53,6 +57,52 @@ def test_bluetooth_transport_changes_wake_bluetooth_reconcile():
         path="/",
         body=["/org/bluez/hci0/dev_x/fd0", {"org.bluez.MediaTransport1": {}}],
     ) == (Source.BLUETOOTH,)
+
+
+_PHONE_PCM = "/org/bluealsa/hci0/dev_x/a2dpsnk/source"
+_HEADSET_PCM = "/org/bluealsa/hci0/dev_x/a2dpsrc/sink"
+
+
+@pytest.mark.parametrize(
+    ("path", "iface", "changed", "expected"),
+    [
+        pytest.param(_PHONE_PCM, "org.bluealsa.PCM1", {"Volume": 0x4040},
+                     (_PHONE_PCM, 64), id="stereo"),
+        pytest.param(_PHONE_PCM, "org.bluealsa.PCM1", {"Volume": 0x4000},
+                     (_PHONE_PCM, 64), id="mono_has_no_low_byte"),
+        pytest.param(_PHONE_PCM, "org.bluealsa.PCM1", {"Volume": 0xC0C0},
+                     (_PHONE_PCM, 64), id="mute_bits_are_not_level"),
+        pytest.param(_PHONE_PCM, "org.bluealsa.PCM1", {"Running": True},
+                     None, id="another_property"),
+        pytest.param(_HEADSET_PCM, "org.bluealsa.PCM1", {"Volume": 0x4040},
+                     None, id="a_headset"),
+        pytest.param("/org/bluez/hci0/dev_x/fd0", "org.bluez.MediaTransport1",
+                     {"Volume": 64}, None, id="the_bluez_transport"),
+    ],
+)
+def test_a_phone_volume_comes_from_the_bluealsa_pcm(path, iface, changed, expected):
+    assert bluetooth_volume_from_signal(
+        interface="org.freedesktop.DBus.Properties",
+        member="PropertiesChanged",
+        path=path,
+        body=[iface, {k: SimpleNamespace(value=v) for k, v in changed.items()}, []],
+    ) == expected
+
+
+@pytest.mark.parametrize(
+    ("member", "interfaces"),
+    [
+        ("InterfacesAdded", {"org.bluealsa.PCM1": {}}),
+        ("InterfacesRemoved", ["org.bluealsa.PCM1"]),
+    ],
+)
+def test_a_new_or_gone_phone_pcm_has_no_volume(member, interfaces):
+    assert bluetooth_volume_from_signal(
+        interface="org.freedesktop.DBus.ObjectManager",
+        member=member,
+        path="/org/bluealsa",
+        body=[_PHONE_PCM, interfaces],
+    ) == (_PHONE_PCM, None)
 
 
 @pytest.mark.parametrize(
@@ -118,6 +168,7 @@ async def test_dbus_adapter_reconnects_and_delivers_signal(monkeypatch):
     attempts = 0
     recovered = asyncio.Event()
     notifications = []
+    volumes = []
 
     class FakeMessage:
         def __init__(self, **kwargs):
@@ -154,6 +205,17 @@ async def test_dbus_adapter_reconnects_and_delivers_signal(monkeypatch):
                     [],
                 ],
             ))
+            self.handler(SimpleNamespace(
+                message_type="signal",
+                interface="org.freedesktop.DBus.Properties",
+                member="PropertiesChanged",
+                path=_PHONE_PCM,
+                body=[
+                    "org.bluealsa.PCM1",
+                    {"Volume": SimpleNamespace(value=0x4040)},
+                    [],
+                ],
+            ))
             recovered.set()
             await asyncio.Future()
 
@@ -177,6 +239,7 @@ async def test_dbus_adapter_reconnects_and_delivers_signal(monkeypatch):
 
     task = asyncio.create_task(source_events.watch_dbus_sources(
         lambda source, via: notifications.append((source, via)),
+        lambda pcm, volume: volumes.append((pcm, volume)),
     ))
     try:
         await wait_signalled(recovered, "recovery after dbus reconnect", producer=task)
@@ -185,7 +248,9 @@ async def test_dbus_adapter_reconnects_and_delivers_signal(monkeypatch):
         await asyncio.gather(task, return_exceptions=True)
 
     assert attempts == 2
+    # A volume is no reason to choose a source again.
     assert notifications == [(Source.AIRPLAY, "dbus")]
+    assert volumes == [(_PHONE_PCM, 64)]
 
 
 async def test_dbus_adapter_bounds_a_hung_connect_and_retries(monkeypatch, caplog):
@@ -252,6 +317,7 @@ async def test_dbus_adapter_bounds_a_hung_connect_and_retries(monkeypatch, caplo
 
     task = asyncio.create_task(source_events.watch_dbus_sources(
         lambda source, via: notifications.append((source, via)),
+        lambda pcm, volume: None,
     ))
     try:
         with caplog.at_level(logging.WARNING, logger=source_events.__name__):
@@ -280,6 +346,7 @@ async def test_unexpected_adapter_exit_is_observable(monkeypatch, caplog):
     with caplog.at_level(logging.ERROR, logger="jasper.source_events"):
         tasks = source_events.start_source_event_tasks(
             lambda source, via: None,
+            lambda pcm, volume: None,
             spotify_state_path="/run/librespot/state.env",
         )
         await asyncio.gather(*tasks, return_exceptions=True)

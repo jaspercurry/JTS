@@ -2,32 +2,25 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Push-mode source writers: Spotify Web API and Bluetooth AVRCP.
+"""The push-mode source writer: Spotify Web API.
 
-Spotify and Bluetooth carry `listening_level` on their own protocol
-sliders rather than CamillaDSP (see `volume_coordinator`'s module
-docstring). The coordinator owns echo stamps for successful writes.
+Spotify carries `listening_level` on its own protocol slider rather than
+CamillaDSP (see `volume_coordinator`'s module docstring). The coordinator
+owns echo stamps for successful writes.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
-from functools import partial
 from typing import TYPE_CHECKING
 
-from jasper.platform import busctl
-from jasper.bluetooth.bluealsa_probe import active_transport_path
 from jasper.local_sources.spotify_router import DEVICES_TIMEOUT_SEC
-from jasper.volume.volume_scales import (
-    listening_level_to_bt_volume,
-    listening_level_to_spotify_percent,
-)
+from jasper.volume.volume_scales import listening_level_to_spotify_percent
 
 if TYPE_CHECKING:
     from jasper.local_sources.spotify_router import Router
 
 logger = logging.getLogger("jasper.volume_push_sources")
-_bluez_alsa_active_transport_path = partial(active_transport_path, logger)
 
 
 async def push_spotify_volume(
@@ -81,33 +74,3 @@ async def push_spotify_volume(
         pct, device_name,
     )
     return False
-
-
-async def push_bluetooth_volume(level: int) -> bool:
-    vol = listening_level_to_bt_volume(level)
-    # bluez-alsa exposes one MediaTransport1 path per active
-    # transport; we have to find it before we can set the
-    # property. Empty list = no active BT transport (caller
-    # invoked us during a brief BT-active window that closed).
-    path = await _bluez_alsa_active_transport_path()
-    if path is None:
-        logger.debug(
-            "bluetooth volume set: no active transport, skipping",
-        )
-        return False
-    ok = await busctl.set_property(
-        "org.bluealsa", path,
-        "org.bluez.MediaTransport1",
-        "Volume",
-        "q",
-        str(vol),
-        bus="--system",
-    )
-    if ok:
-        logger.info("bluetooth volume set: %d%% (uint16=%d)", level, vol)
-        return True
-    else:
-        logger.warning(
-            "bluetooth volume set FAILED: %d%% (uint16=%d)", level, vol,
-        )
-        return False

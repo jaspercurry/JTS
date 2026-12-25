@@ -7,18 +7,18 @@
 The user perceives "speaker volume" as one 0-100 number. Underneath,
 several attenuators sit on the real audio chain:
 
-    track_loudness × airplay_sender_vol × spotify_connect_vol
-        × bt_avrcp_vol × camilla_main_volume → DAC
+    track_loudness × spotify_connect_vol × camilla_main_volume → DAC
 
 This module owns which one the number applies to. One canonical state
 persists at ``volume_persistence.configured_path()``, interpreted by
 ``VolumeState`` as ``listening_level`` plus temporary mute intent. Spotify
-and Bluetooth are push-mode: their own protocol sliders carry
-`listening_level` and CamillaDSP stays at 0 dB, asserting `main_mute` at 0%
-so content/music zero is a final-output mute rather than source-side
-attenuation. Idle, AirPlay, and USB sink are camilla-as-master: CamillaDSP
-`main_volume` carries `listening_level`. AirPlay's inbound observation
-arrives from shairport's volume hook rather than a poller (ADR-0206).
+is push-mode: its own protocol slider carries `listening_level` and
+CamillaDSP stays at 0 dB, asserting `main_mute` at 0% so content/music zero
+is a final-output mute rather than source-side attenuation. Idle, AirPlay,
+Bluetooth, and USB sink are camilla-as-master: CamillaDSP `main_volume`
+carries `listening_level`. AirPlay's inbound observation arrives from
+shairport's volume hook (ADR-0206), Bluetooth's from bluealsa's volume signal
+(ADR-0503).
 
 Every outbound write timestamps itself per source; an inbound observation of
 the same source within `ECHO_WINDOW_SEC` (500 ms) is treated as our own echo
@@ -139,6 +139,10 @@ class VolumeCoordinator:
         # Canonical level. Loaded from persistence by initialize();
         # before that, the level a record without one projects.
         self._level: int = FIRST_BOOT_DEFAULT_PCT
+        # One move of a phone up from 0 % or from the 1 % floor goes no higher
+        # than either of these. See ADR-0503.
+        self._level_above_floor: int = REGRESS_SAFE_LOW_PCT
+        self._level_before_bottom: int = REGRESS_SAFE_LOW_PCT
         # Mute state. None = not muted; int = pre-mute level to
         # restore on unmute.
         self._pre_mute_level: int | None = None
@@ -296,10 +300,10 @@ class VolumeCoordinator:
         async with self._mutation():
             self._level = target_level
             source = await self.active_source()
-            # Make camilla consistent with the boot mode. Idle and
-            # AirPlay use camilla as the remembered/audible volume;
-            # Spotify and Bluetooth carry listening_level on their own
-            # protocol surfaces. Push-mode 0% is the exception: assert
+            # Make camilla consistent with the boot mode. Every source but
+            # Spotify uses camilla as the remembered/audible volume;
+            # Spotify carries listening_level on its own protocol
+            # surface. Push-mode 0% is the exception: assert
             # Camilla main_mute as the content/music mute guarantee (while a
             # hold defers this write, the observer's first reading does).
             # A held fader is the run's: the reconciler restores a
@@ -405,7 +409,7 @@ class VolumeCoordinator:
             muted=muted,
         )
         # Final-output mute is local and safety-critical; never wait for a
-        # Spotify/BT cloud or protocol round trip before asserting it.
+        # Spotify cloud round trip before asserting it.
         if muted:
             await self._carrier.write_main_mute(True, context=context)
         await self._dispatch(level, persist=restore_level is None, source=source)
@@ -509,6 +513,8 @@ class VolumeCoordinator:
             return  # A failed read is not a reset: keep this process's state.
         state = VolumeState.from_record(record)
         self._level = state.listening_level
+        if self._level > 1:
+            self._level_above_floor = self._level
         self._pre_mute_level = state.pre_mute_level
         self._mute_token = state.mute_token
 
@@ -524,11 +530,15 @@ class VolumeCoordinator:
         native_value: float | int,
         *,
         initial: bool = False,
+        move: int | None = None,
     ) -> bool:
         """Inbound observer entrypoint. `native_value` is in the
         source's own units (percent for AirPlay, Spotify and USB sink,
-        uint16 for BT). The coordinator converts and updates the
-        canonical level if this isn't an echo. Returns True when the
+        0-127 for BT). The coordinator converts and updates the
+        canonical level if this isn't an echo. ``move`` is how many points
+        a phone moved its volume, 0 for a connection's first reading: the
+        level then moves by it instead of becoming ``native_value``
+        (ADR-0503). Returns True when the
         observation was accepted for the active source and False when
         it was intentionally declined.
         """
@@ -569,7 +579,17 @@ class VolumeCoordinator:
                 return False
             else:
                 self._refresh_from_disk()
-                if level == self._level and self._pre_mute_level is None:
+                if move is not None:
+                    level = self._moved_level(level, move)
+                    if move <= 0 and level == self._level:
+                        return True
+                if move is not None and move <= 0 and self.is_muted():
+                    # The mute stays; the level it restores follows the phone.
+                    self._level = self._pre_mute_level = max(1, level)
+                    self._persistence.save_mute_state(self._level, self._mute_token)
+                    self._persistence.save_listening_level(self._level)
+                    publish_needed = True
+                elif level == self._level and self._pre_mute_level is None:
                     publish_needed = await self._sync_observed_carrier(source, level)
                 else:
                     await self._accept_user_side_change(source, level)
@@ -579,6 +599,28 @@ class VolumeCoordinator:
             # lock; volume commands must not queue behind observability work.
             await self.publish_volume_context()
         return True
+
+    def _moved_level(self, phone_level: int, move: int) -> int:
+        """The level after a phone moved ``move`` points to ``phone_level``.
+        Only a phone at 0 % takes it below 1 %. See ADR-0503."""
+        before = self._level
+        from_zero = move == phone_level
+        if move == 0 or phone_level == 0:
+            level = min(phone_level, before)
+        elif from_zero and before and not self.is_muted():
+            level = before  # Someone set it while the phone was at 0 %.
+        else:
+            top = 100
+            if from_zero or before <= 1:
+                top = min(self._level_above_floor, self._level_before_bottom)
+            level = max(min(1, before), min(top, before + move))
+        if phone_level:
+            self._level_before_bottom = (
+                before if level <= 1 < before else REGRESS_SAFE_LOW_PCT
+            )
+        elif move or before:
+            self._level_before_bottom = before
+        return level
 
     async def _ignore_inactive_source(self, source: Source, level: int) -> bool:
         active = await self.active_source()
@@ -665,7 +707,7 @@ class VolumeCoordinator:
     def _defer_until_mute_zero(
         self, source: Source, level: int, persisted_mute_token: str | None,
     ) -> bool:
-        """mute() persists intent before the slow Spotify/BT push. Until this
+        """mute() persists intent before the slow Spotify push. Until this
         observer has seen zero for the same durable token, a nonzero renderer
         reading can only be the pre-push value (or an ambiguous concurrent
         edit). Mute intent wins that race."""
@@ -739,7 +781,7 @@ class VolumeCoordinator:
         So an observation must update both the canonical
         ``listening_level`` and Camilla's ``main_volume``. This is
         deliberately separate from the push-mode guard-clear path used
-        by Spotify/Bluetooth.
+        by Spotify.
         """
         expected_db = percent_to_db(level)
         expected_mute = main_mute_for_level(level)
@@ -786,8 +828,8 @@ class VolumeCoordinator:
         determines whether `last_used_at` is bumped. Default True
         for set/adjust/observe paths; False for boot-time restore.
 
-        Camilla volume is normally not touched for push-mode sources
-        (Spotify/BT). The exceptions are 0% content mute and degraded
+        Camilla volume is normally not touched for a push-mode source
+        (Spotify). The exceptions are 0% content mute and degraded
         safety: if the source's own volume write fails, Camilla remains
         a fallback attenuator because every renderer lane still flows
         through it. AirPlay is
@@ -812,10 +854,10 @@ class VolumeCoordinator:
                     ),
                 )
             else:
-                # USBSINK is camilla-master like AirPlay; we don't write
-                # back to the gadget's mixer (the host's slider is
-                # observed-only — see observe_source_volume above and
-                # ADR-0281).
+                # USBSINK and BLUETOOTH are camilla-master like AirPlay; we
+                # don't write back to the gadget's mixer or the phone (their
+                # sliders are observed-only — see observe_source_volume
+                # above, ADR-0281 and ADR-0503).
                 await self._set_camilla(level)
         finally:
             if persist:
@@ -911,17 +953,14 @@ class VolumeCoordinator:
 
     async def _push_source(self, source: Source, level: int) -> bool:
         """Push `level` to a push-mode source's own slider; stamp the echo."""
-        if source == Source.SPOTIFY:
-            ok = await volume_push_sources.push_spotify_volume(
-                self._spotify_router, self._spotify_device_name, level,
-            )
-        elif source == Source.BLUETOOTH:
-            ok = await volume_push_sources.push_bluetooth_volume(level)
-        else:
+        if source != Source.SPOTIFY:
             logger.warning(
                 "source handoff: %s is not a push-mode source", source.value,
             )
             return False
+        ok = await volume_push_sources.push_spotify_volume(
+            self._spotify_router, self._spotify_device_name, level,
+        )
         if ok:
             self._stamp_outbound(source)
         return bool(ok)

@@ -81,7 +81,7 @@ def _make_get_volume(coordinator: "VolumeCoordinator"):
 
         Call this for any "what's the volume?" / "how loud is it?"
         question; don't change the volume on a query. This tracks
-        the user-perceived level — for music via AirPlay/Spotify/BT,
+        the user-perceived level — for music via AirPlay/Spotify,
         that's the source slider's position; otherwise CamillaDSP's
         main fader.
 
