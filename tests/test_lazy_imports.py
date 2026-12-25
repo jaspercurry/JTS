@@ -45,14 +45,6 @@ def _is_skipped_dir(name: str) -> bool:
         "node_modules", "__pycache__", "site-packages", "build", "dist",
     }
 
-_OPENWAKEWORD_SKIP_REASON = (
-    "openwakeword and scikit-learn are not installed in this environment; "
-    "the static guard in test_every_openwakeword_import_site_is_guarded "
-    "still runs. CI installs both — scikit-learn from the openwakeword-onnx "
-    "dependency group, openwakeword itself from the separate `uv pip install "
-    "--no-deps openwakeword==0.6.0` step — so these run there."
-)
-
 
 def _run_probe(probe: str) -> dict[str, bool]:
     out = subprocess.check_output(
@@ -75,17 +67,6 @@ def _module_installed(name: str) -> bool:
         return importlib.util.find_spec(name) is not None
     except (ImportError, ValueError):
         return False
-
-
-_needs_openwakeword = pytest.mark.skipif(
-    not (_module_installed("openwakeword") and _module_installed("sklearn")),
-    reason=_OPENWAKEWORD_SKIP_REASON,
-)
-
-_SKLEARN_PROBE_TAIL = (
-    "loaded = any(m == 'sklearn' or m.startswith('sklearn.') for m in sys.modules)\n"
-    "print(f'sklearn_loaded={str(loaded).lower()}')\n"
-)
 
 
 def _names_openwakeword(module: str) -> bool:
@@ -443,47 +424,36 @@ def test_importing_wake_has_no_openwakeword_side_effect() -> None:
     )
 
 
-@_needs_openwakeword
-def test_vad_alone_does_not_load_sklearn() -> None:
-    """A process that imports ONLY jasper.voice.vad must still dodge sklearn."""
+@pytest.mark.skipif(
+    not (_module_installed("openwakeword") and _module_installed("sklearn")),
+    reason="openwakeword or scikit-learn is not installed here; CI installs both",
+)
+@pytest.mark.parametrize("use", [
+    pytest.param(
+        "from jasper.voice.wake import WakeWordDetector as use; use('hey_jarvis')",
+        id="wake",
+    ),
+    pytest.param("from jasper.voice.vad import SpeechVAD as use; use()", id="vad"),
+    pytest.param(
+        "from types import SimpleNamespace as config; "
+        "from jasper.cli.doctor.wake import check_openwakeword_model as use; "
+        "use(config(wake_model='hey_jarvis'))",
+        id="doctor",
+    ),
+])
+def test_an_openwakeword_import_site_does_not_load_sklearn(use: str) -> None:
+    """One process per product import site, so no site rides on another's
+    guard. See jasper/voice/openwakeword_guard.py."""
     probe = (
         "import sys\n"
-        "import jasper.voice.vad\n"
         "try:\n"
-        "    jasper.voice.vad.SpeechVAD()\n"
+        f"    {use}\n"
         "except BaseException:\n"
-        "    pass  # missing Silero assets are fine; the import already ran\n"
+        "    pass  # missing model files are fine; the import already ran\n"
         "assert 'openwakeword' in sys.modules, 'probe never reached openwakeword'\n"
-        + _SKLEARN_PROBE_TAIL
+        "print('sklearn_loaded=' + str('sklearn' in sys.modules).lower())\n"
     )
-    result = _run_probe(probe)
-    assert result.get("sklearn_loaded") is False, (
-        "constructing jasper.voice.vad.SpeechVAD pulled scikit-learn into the "
-        "process. jasper/voice/vad.py must call ensure_openwakeword_import_safe() "
-        "before its openwakeword import."
-    )
-
-
-@_needs_openwakeword
-def test_doctor_wake_check_does_not_load_sklearn() -> None:
-    """jasper-doctor is its own process and never imports jasper.voice.wake."""
-    probe = (
-        "import sys\n"
-        "from types import SimpleNamespace\n"
-        "from jasper.cli.doctor.wake import check_openwakeword_model\n"
-        "try:\n"
-        "    check_openwakeword_model(SimpleNamespace(wake_model='hey_jarvis'))\n"
-        "except BaseException:\n"
-        "    pass  # unstaged assets are fine; the import already ran\n"
-        "assert 'openwakeword' in sys.modules, 'probe never reached openwakeword'\n"
-        + _SKLEARN_PROBE_TAIL
-    )
-    result = _run_probe(probe)
-    assert result.get("sklearn_loaded") is False, (
-        "jasper-doctor's openWakeWord check pulled scikit-learn into the "
-        "process. jasper/cli/doctor/wake.py must call "
-        "ensure_openwakeword_import_safe() before its openwakeword import."
-    )
+    assert _run_probe(probe).get("sklearn_loaded") is False
 
 
 @pytest.mark.parametrize("module", ["sounddevice", "numpy"])
