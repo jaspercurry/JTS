@@ -68,7 +68,6 @@ from .chrome import (
     canonical_header,
     canonical_page,
     follower_delegation_page,
-    json_island,
 )
 from .volume_floor_tone import VOLUME_FLOOR_TONE_SESSION
 from . import sound_speaker_setup
@@ -123,10 +122,6 @@ def _coerce_page_mode(page_mode: str) -> str:
     return page_mode if page_mode in _PAGE_PATHS else "eq"
 
 
-def _sound_page_island(*, page_mode: str, follower: bool) -> str:
-    return json_island("sound-page-data", {"mode": page_mode, "follower": follower})
-
-
 def _follower_sound_html(
     csrf_token: str = "", *, page_mode: str, title: str
 ) -> bytes:
@@ -159,7 +154,6 @@ def _follower_sound_html(
         leader_label="Open leader sound",
         extra_actions=[local_setup_link],
         main_extra=f"\n  {local_setup}\n",
-        page_extra=f"\n{_sound_page_island(page_mode=page_mode, follower=True)}",
         css_href="/assets/sound-profile/sound.css",
     )
 
@@ -214,9 +208,8 @@ def _index_html(csrf_token: str = "", *, page_mode: str = "eq") -> bytes:
 </main>
 """
     )
-    page_island = _sound_page_island(page_mode=page_mode, follower=False)
     script = "main" if page_mode == "eq" else page_mode
-    body = editor_chrome + page_island + f'<script type="module" src="/assets/sound-profile/js/{script}.js"></script>'
+    body = editor_chrome + f'<script type="module" src="/assets/sound-profile/js/{script}.js"></script>'
     return canonical_page(
         title,
         body,
@@ -547,9 +540,6 @@ def _make_handler(
                 )
                 self._send_json(_error_body(e), status=502)
                 return
-            if path == "/preview":
-                self._send_json(_state_payload(profile))
-                return
             try:
                 if path == "/live-draft":
                     expected_epoch = raw.get("dsp_write_epoch")
@@ -631,7 +621,6 @@ def _make_handler(
         "/cardioid-compare": Handler._dispatch_post_route,
         "/apply": Handler._dispatch_post_route,
         "/live-draft": Handler._dispatch_post_route,
-        "/preview": Handler._dispatch_post_route,
         "/settings": Handler._dispatch_post_route,
         "/volume-floor/audition": Handler._dispatch_post_route,
         "/volume-floor/stop": Handler._dispatch_post_route,

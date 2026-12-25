@@ -341,13 +341,12 @@ def canonical_header(
 def follower_delegation_page(
     title: str, header: str, heading: str, lead_html: str, *, csrf_token: str,
     leader_url: str, leader_label: str, extra_actions: Sequence[str] = (),
-    main_extra: str = "", page_extra: str = "", css_href: str = "",
+    main_extra: str = "", css_href: str = "",
 ) -> bytes:
     """The page a bonded follower gets where the control lives on the leader.
 
     An empty ``leader_url`` (an unknown leader) drops the leader link;
-    ``main_extra`` is what the follower still owns locally, ``page_extra``
-    what follows ``</main>``.
+    ``main_extra`` is what the follower still owns locally.
     """
     leader_link = (
         f'<a class="btn btn--primary" href="{html.escape(leader_url)}">'
@@ -365,7 +364,7 @@ def follower_delegation_page(
       {actions}
     </div>
   </section>{main_extra}
-</main>{page_extra}
+</main>
 """
     return canonical_page(title, body, csrf_token=csrf_token, page_css_href=css_href)
 
