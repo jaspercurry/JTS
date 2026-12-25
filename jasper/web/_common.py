@@ -85,6 +85,7 @@ import logging
 import os
 import re
 import secrets
+import traceback
 import urllib.parse
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
@@ -691,6 +692,10 @@ def reject_csrf(handler: BaseHTTPRequestHandler) -> None:
     handler.wfile.write(body)
 
 
+# A JSON route's answer: the body, or the body and a status that is not 200.
+JsonAnswer = dict[str, Any] | tuple[dict[str, Any], int]
+
+
 @dataclass(frozen=True)
 class Flash:
     """A form route's answer: a 303 to `to`, which shows `text` as a banner.
@@ -742,7 +747,9 @@ def saving(
     try:
         yield
     except (OSError, ValueError) as exc:
-        logger.exception("settings file write failed")
+        logger.error(
+            "settings file write failed\n%s", redact_secrets(traceback.format_exc()),
+        )
         raise Refused(
             failure_text(text, exc), http.HTTPStatus.INTERNAL_SERVER_ERROR,
             to=to, render=render,
