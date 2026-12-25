@@ -39,6 +39,7 @@ later records' Status lines too.
 | [0495](0495-the-leaf-grouping-facts-are-their-own-package.md) | The leaf grouping facts are their own package: the grouping config, the snapcast FIFO path, the member config and the effective role are `jasper/grouping/` (`config`, `snapfifo`, `member_config`, `effective_role`), ranked one line below `local_sources`; `jasper/multiroom/` keeps the feature | accepted; extends 0489 |
 | [0496](0496-the-cue-package-lives-inside-the-voice-package.md) | The cue package lives inside the voice package: `jasper/cues/` moves whole to `jasper/voice/cues/` (init holds a docstring only); the `cues`–`voice` package pair is gone; the `jasper-cues` command keeps its name; non-negotiable 6 names `jasper/voice/cues/registry.py` | accepted; extends 0489 |
 | [0500](0500-the-owner-rulings-of-2026-12-20.md) | The owner's rulings of 2026-12-20: two-dongle (dual Apple DAC) output is deleted, and the park class `passive_stereo_composite` with it; a one-time install step goes when each upgraded speaker has run it (the retire list stays until the household speaker's next install; the key moves are not one-time steps); the lab probe tools are deleted; the registry default is the only wake fallback and `alexa` leaves the registry; the installer is the one ledger of downloads; the old voice clips are deleted from the speakers; the git history is not rewritten | accepted |
+| [0508](0508-the-owner-rulings-of-2026-12-25.md) | The owner's rulings of 2026-12-25: the active lane arms only on the DAC the layout was saved for; the audio-validation ladder, two laptop scripts and the Medium/Best conversion switch are deleted | accepted |
 
 ### Deploy, install & system
 
@@ -122,7 +123,7 @@ later records' Status lines too.
 | [0149](0149-a-blocking-unit-start-client-waits-past-pid-1s-legal-maximum.md) | A blocking unit-start client waits past PID 1's legal maximum, not a generic ceiling | accepted |
 | [0150](0150-source-adapters-hint-the-mux-reconciler-decides.md) | Source adapters hint; the mux reconciler decides | accepted |
 | [0151](0151-a-new-source-is-camilla-master-until-it-proves-an-observable-volume-surface.md) | A new source is Camilla-master until it proves an observable volume surface | accepted |
-| [0185](0185-latency-is-monitored-and-adapted-never-certified.md) | Latency is monitored and adapted, never certified | accepted; its "Measured, on demand" bullet superseded by 0453 |
+| [0185](0185-latency-is-monitored-and-adapted-never-certified.md) | Latency is monitored and adapted, never certified | accepted; its "Measured, on demand" bullet superseded by 0453, its validation-artifact line by 0508 |
 | [0191](0191-usb-transport-is-not-gated-on-derived-state.md) | USB transport is not gated on derived state | accepted |
 | [0205](0205-the-airplay-offset-ledger-is-four-terms-not-three.md) | The AirPlay offset ledger is four terms, not three | amended by 0266; its `jasper-pipe-probe` validation path superseded by 0500 |
 | [0221](0221-source-start-gates-are-marker-files-published-by-the-coordinator.md) | Source start gates are marker files published by the coordinator | accepted |

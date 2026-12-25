@@ -50,6 +50,9 @@ for that session.
 
 ## Decisions for the owner
 
+The owner said yes to the first four on 2026-12-25
+([ADR-0508](../adr/0508-the-owner-rulings-of-2026-12-25.md)). The others are open.
+
 | ID | Question | Pick |
 |---|---|---|
 | AUDIOPY-01 | Build the fix of #6673 (the active lane arms on a DAC that the layout was not saved for)? | yes |
