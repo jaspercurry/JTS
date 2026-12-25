@@ -355,7 +355,6 @@ class VolumeCoordinator:
         Persists. Returns the level that was actually applied."""
         target = max(0, min(100, int(percent)))
         async with self._mutation():
-            self._refresh_from_disk()
             self._measurement.refuse_level_write()
             self._level = target
             self._pre_mute_level = None  # any explicit set clears mute state
@@ -374,7 +373,6 @@ class VolumeCoordinator:
         visible — without this, voice "louder" right after a remote
         click would compute from a stale baseline."""
         async with self._mutation():
-            self._refresh_from_disk()
             target = max(0, min(100, self._level + int(delta)))
             self._measurement.refuse_level_write()
             self._level = target

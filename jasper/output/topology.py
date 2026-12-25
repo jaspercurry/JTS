@@ -45,15 +45,6 @@ SCHEMA_VERSION = 1
 OUTPUT_TOPOLOGY_KIND = "jts_output_topology"
 
 OUTPUT_STATES = {"unused", "assigned", "blocked"}
-# Pure-data pairing intent recorded at commission time: "is this box meant to
-# run solo, become a wireless follower, or host one?" It seeds later reconciler
-# defaults and carries NO behavior in this layer — nothing here reads it,
-# evaluate_output_topology ignores it, and the emitted CamillaDSP config is
-# unaffected. The multiroom reconciler keeps the final runtime say (mirrors
-# member_camilla_kwargs). Absent == "solo", so older topology JSON loads
-# unchanged.
-PAIRING_INTENTS = {"solo", "will_be_follower", "has_follower"}
-DEFAULT_PAIRING_INTENT = "solo"
 
 
 class OutputTopologyError(CodedFieldError):
@@ -555,7 +546,6 @@ class OutputTopology:
     hardware: OutputHardware
     speaker_groups: tuple[SpeakerGroup, ...] = field(default_factory=tuple)
     routing: TopologyRouting = field(default_factory=TopologyRouting)
-    pairing_intent: str = DEFAULT_PAIRING_INTENT
 
     @classmethod
     def from_mapping(cls, raw: Any) -> "OutputTopology":
@@ -574,11 +564,6 @@ class OutputTopology:
                 for item in _sequence(raw.get("speaker_groups", []), "speaker_groups")
             ),
             routing=TopologyRouting.from_mapping(raw.get("routing", {})),
-            pairing_intent=_enum(
-                raw.get("pairing_intent", DEFAULT_PAIRING_INTENT),
-                "pairing_intent",
-                PAIRING_INTENTS,
-            ),
         )
         topology._validate_references()
         if raw["artifact_schema_version"] < topology.schema_version:
@@ -641,7 +626,6 @@ class OutputTopology:
             "hardware": self.hardware.to_dict(),
             "speaker_groups": [group.to_dict() for group in self.speaker_groups],
             "routing": self.routing.to_dict(),
-            "pairing_intent": self.pairing_intent,
             "safety": evaluation["safety"],
         }
         if include_evaluation:
@@ -663,10 +647,6 @@ def topology_config_fingerprint(topology: OutputTopology) -> str:
     that determines no filter — and hashing them made every warning reword move
     every persisted anchor (#2500). ``topology_id`` and ``name`` are identity
     and label; each anchor site compares ``topology_id`` separately.
-    ``pairing_intent`` stays out because it drives no config either: the
-    multiroom reconciler resolves the runtime role from ``grouping.env``. That
-    exclusion is pinned by
-    ``test_pairing_intent_change_does_not_invalidate_baseline_cache``.
 
     Reading only the dataclass fields also means this never runs
     :meth:`OutputTopology.evaluation`, so the gate that compares two of these
