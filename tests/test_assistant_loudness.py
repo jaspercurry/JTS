@@ -40,6 +40,17 @@ def test_bs1770_impulse_matches_rust_runtime_golden():
     assert lufs == pytest.approx(-48.24314664579623, abs=1e-10)
 
 
+def test_k_weighting_does_not_depend_on_where_a_long_clip_starts():
+    np = pytest.importorskip("numpy")
+    clip = np.random.default_rng(3).normal(0.0, 3000.0, 70_000)
+    delay = 30_000
+
+    alone = assistant_loudness._k_weighted_stereo_energy(clip)
+    delayed = assistant_loudness._k_weighted_stereo_energy(np.pad(clip, (delay, 0)))
+
+    np.testing.assert_allclose(delayed[delay:], alone, rtol=0, atol=1e-9 * alone.max())
+
+
 def test_profile_round_trip_and_merge(tmp_path):
     path = _profile_path(tmp_path)
     first = LoudnessMeasurement(

@@ -641,12 +641,9 @@ class TtsPlayout:
     def _schedule_assistant_source_profile_save(self) -> None:
         """Run the profile save off the chirp's critical path.
 
-        ``meter.finish()`` runs a pure-Python per-sample IIR filter twice
-        over the reply audio (assistant_loudness.py's ``_biquad``); awaited
-        inline here it blocked the loop for ~0.7s per second of reply,
-        delaying the end-of-turn chirp. The meter is popped now, by value,
-        so a segment that starts before this task gets to run cannot steal
-        it from the segment that just ended.
+        The meter is popped now, by value, so a segment that starts before
+        this task gets to run cannot steal it from the segment that just
+        ended.
         """
         meter = self._pop_assistant_meter()
         task = asyncio.create_task(self._save_assistant_source_profile(meter))
