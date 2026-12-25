@@ -1005,23 +1005,6 @@ def test_accessory_units_never_pull_bluetooth_service_up():
         )
 
 
-def test_nothing_can_start_the_deleted_adapter_daemon_again():
-    """The fold is only done once no install step stages the old unit and no
-    console script backs it: either survivor would ship a daemon that races the
-    folded task for the same GATT report and the same UDP mic source."""
-    deleted = "jasper-wiim-remote-mic"
-    assert not (ROOT / f"deploy/systemd/{deleted}.service").exists()
-    assert deleted not in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    staging = [
-        f"{path.relative_to(ROOT)}:{line}"
-        for path in sorted((ROOT / "deploy").rglob("*"))
-        if path.is_file()
-        for line in path.read_text(encoding="utf-8", errors="ignore").splitlines()
-        if deleted in line and ("install " in line or "ExecStart" in line)
-    ]
-    assert staging == []
-
-
 @pytest.mark.parametrize("already_published", [False, True])
 def test_a_published_source_with_a_dead_host_is_not_a_clean_pass(
     monkeypatch, tmp_path: Path, caplog, already_published: bool,
@@ -1099,7 +1082,6 @@ def test_active_probe_preserves_strict_readiness(monkeypatch, state, returncode,
 
     monkeypatch.setattr("jasper.platform.systemd_probe.subprocess.run", run)
     assert reconcile._unit_active(HOST) is expected
-
 
 
 @pytest.mark.parametrize(

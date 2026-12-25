@@ -74,9 +74,7 @@ Every test is bounded at **300 s** (`timeout` / `timeout_method` in
   `tests/voice_eval/conftest.py` raises the paid suite to `VOICE_EVAL_TIMEOUT_S`
   (900 s).
 - For the `await <event>.wait()` shape, `tests/_async_wait.py::wait_signalled()`
-  fails in ~10 s and names the producing task's exception; the bounded-wait row
-  in [Guard & contract test patterns](#guard--contract-test-patterns) is the
-  CI-time net.
+  fails in ~10 s and names the producing task's exception.
 
 ---
 
@@ -122,14 +120,12 @@ guard style.
 |---|---|
 | Ban a literal outside its owning constant, matched by VALUE not spelling | `tests/test_audio_measurement_boundary_ssot.py`, `tests/test_correction_substream_ssot.py` — AST `ast.Constant` values, so prose mentioning the literal is never a false positive |
 | Freeze a convention's offenders and block new ones, or enforce one that lives only in a comment | `tests/test_atomic_io_conventions.py` (two-sided ratchet: a stale entry fails too, so the list only shrinks), `tests/test_shell_awk_environ_convention.py` (mutation-verified, names file:line and the replacement) |
-| Require every call site of a dangerous import to be preceded by its guard, or assert an import chain stays light | `tests/test_lazy_imports.py` (whole-tree AST discovery, a non-empty assertion so a broken scanner fails loudly, and a companion test that fails when an exclusion stops matching anything), `tests/test_web_wizard_import_chain.py` (subprocess import with the heavy module poisoned in `sys.modules`) |
+| Assert an import chain stays light | `tests/test_lazy_imports.py` (one fresh interpreter per probe), `tests/test_web_wizard_import_chain.py` (subprocess import with the heavy module poisoned in `sys.modules`) |
 | Enforce a convention across every handler of a class | `tests/test_web_wizard_event_audit.py` (every state-mutating wizard handler emits an `event=` line), `tests/test_web_wizard_conventions.py` (the CSRF chokepoint, route-check-before-guard ordering, and a shape-based ban on interpolation into generated inline `on<event>=` handlers) |
 | Keep deploy/ artifacts and install.sh wiring in lockstep | `tests/test_deploy_wiring_guards.py` — two-sided orphan coverage, wizard-env `EnvironmentFile=` precedence, udev → unit, socket↔nginx port parity |
 | Keep a registry and its call sites in set-equality | `tests/test_cue_registry_coverage.py` — cue registry ↔ `cues.play()` sites, both directions, no allowlist (AGENTS.md's no-silent-deafness rule) |
 | Pin a Rust↔Python wire shape, command vocabulary, or env-knob readership | `tests/test_wire_contracts.py` — `STATUS` keys, the mux command vocabulary, socket paths, `JASPER_OUTPUTD_*`/`JASPER_FANIN_*` read-by-Rust with a two-sided exceptions list, dashboard payload keys |
-| Stop a test flaking when the OS momentarily refuses a resource under load | **Retry the acquisition, narrowly and loudly** — `tests/test_wifi_guardian_script.py`, `tests/test_restart_broker.py`. Every instance owes a narrow classifier, bounded attempts with a final re-raise, one dedicated `UserWarning` subclass, and a way to tell the harness hiccup from a real failure wearing the same signature |
 | Stop a loaded run running *out* of file descriptors | **Close what you open, and attribute the leak before fixing it.** `loop.stop()` frees nothing — copy [`supervisor_runtime.py`](../jasper/control/supervisor_runtime.py)'s `_host_thread` (the thread that owns the loop closes it in a `finally`). Pinned by `tests/test_lint_contracts.py`, which walks the **AST** because three text-based versions were each fooled by prose about the anti-pattern. A log line naming a resource is not evidence it ran out |
-| Keep a concurrency test's coordination waits bounded | `tests/test_async_wait_contract.py` — repo-wide AST guard, two shrink-only ratchets (a bare `await <event>.wait()`, and a `wait_for(…)` bounded below the 1.0 s floor). Fix with `tests/_async_wait.py`'s `wait_signalled()`, which names the producing task's exception |
 
 ---
 

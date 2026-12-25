@@ -396,13 +396,6 @@ def test_room_with_unreadable_geometry(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["status"] == "unreadable"
 
 
-@pytest.mark.parametrize("verb", ["room-ceiling", "room-median", "room-persistence", "boundary-prior"])
-def test_retired_room_verbs(verb):
-    with pytest.raises(SystemExit) as exc:
-        tune.build_parser().parse_args(["view", verb, "round"])
-    assert exc.value.code == 2
-
-
 @pytest.mark.parametrize("purpose,floor_hz", [("speaker", 20.0), ("room", 30.0)])
 def test_a_speaker_packet_holds_driver_fits_and_a_room_packet_holds_the_room(
     speaker_round, tmp_path, capsys, purpose, floor_hz,

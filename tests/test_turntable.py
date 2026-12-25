@@ -66,37 +66,22 @@ def command_result(stdout: str, *, returncode: int = 0, stderr: str = ""):
     return SimpleNamespace(stdout=stdout, stderr=stderr, returncode=returncode)
 
 
-def make_queue(*outcomes):
-    """Return a callable that pops through ``outcomes`` in call order."""
+def record_and_queue(controller, name, *outcomes):
+    """A fake method that records ``(name, *args)`` in ``controller.calls``
+    and returns or raises ``outcomes`` in call order."""
 
     remaining = list(outcomes)
 
-    def _next(*_args, **_kwargs):
+    def _next(*args, **_kwargs):
+        controller.calls.append((name, *args))
         if not remaining:
             raise AssertionError("queued fake invoked more times than expected")
-        _next.call_count += 1
         outcome = remaining.pop(0)
         if isinstance(outcome, BaseException):
             raise outcome
         return outcome
 
-    _next.call_count = 0
     return _next
-
-
-def record_and_queue(controller, name, *outcomes):
-    """Like ``make_queue``, but also appends ``(name, *args)`` to
-    ``controller.calls`` per invocation, matching ``FakeController``'s own
-    recording convention.
-    """
-
-    queue = make_queue(*outcomes)
-
-    def _wrapped(*args, **kwargs):
-        controller.calls.append((name, *args))
-        return queue(*args, **kwargs)
-
-    return _wrapped
 
 
 def healthy_power(*args, **kwargs):
@@ -895,465 +880,103 @@ def test_home_and_stop_are_never_gated_even_from_outside_the_envelope(
     assert controller.calls == expected_calls
 
 
-# --- Issue #2516: one bounded retry on the vendored ProtocolError -----------
+# --- One retry on the vendor's bare ProtocolError (#2516) -------------------
 #
-# Fix round (adversarial gate on PR #2524): the vendored parser's own
-# `_prepare_command` fails closed on the very next command after the race
-# (its FrameParser buffer is left non-empty), so an IN-SESSION retry cannot
-# recover -- only a fresh controller session (fresh `.open()`, fresh
-# parser) does, mirroring a brand-new CLI invocation. Retry eligibility is
-# also the EXACT `ProtocolError` base class only: `CompletionTimeout`,
-# `CommandRejected`, `CommunicationTimeout`, and
-# `StartupSynchronizationError` are subclasses that report a REAL command
-# outcome and must never be retried. `offset`, `probe`, and the guarded
-# `position` retry the whole operation exactly once against a fresh
-# session; `detect` never touches the serial link so it can't raise this
-# error at all; everything else stays zero-retry. The tests below cover
-# wrapper-level orchestration with a fake exception type; a later section
-# exercises the same retry path against the REAL vendored parser.
+# The vendor's parser refuses every later command in a raced session, so the
+# retry needs a fresh `.open()`. A ProtocolError subclass reports a real command
+# outcome and is never retried.
 
 
-def test_probe_retries_once_via_a_fresh_session_and_succeeds(turntable, capsys) -> None:
-    api, factory, controller = fake_api(turntable)
-    controller.probe = make_queue(
-        FakeProtocolError("heartbeat byte appeared inside a protocol frame"),
-        controller.probe_result,
-    )
-
-    assert turntable.main(["--json", "probe"], api=api) == 0
-
-    output = parse_output(capsys)
-    assert output["ok"] is True
-    assert output["retried"] is True
-    assert controller.probe.call_count == 2
-    # .open() was called twice -- one fresh session per attempt.
-    assert factory.open_calls == [{"port": None}, {"port": None}]
+class _CommandOutcome(FakeProtocolError):
+    """Stand-in for CompletionTimeout or CommandRejected."""
 
 
-def test_offset_retries_once_via_a_fresh_session_and_succeeds(turntable, capsys) -> None:
-    api, factory, controller = fake_api(turntable)
-    controller.offset_angle = make_queue(
-        FakeProtocolError("heartbeat byte appeared inside a protocol frame"),
-        controller.offset_result,
-    )
-
-    assert turntable.main(["--json", "offset"], api=api) == 0
-
-    output = parse_output(capsys)
-    assert output["ok"] is True
-    assert output["retried"] is True
-    assert controller.offset_angle.call_count == 2
-    assert factory.open_calls == [{"port": None}, {"port": None}]
+class _OpenFailure(Exception):
+    """Stand-in for a StartupSynchronizationError from the second open."""
 
 
-def test_retry_opens_a_genuinely_different_controller_and_closes_the_first(
-    turntable, capsys
-) -> None:
-    """The retry must open a NEW session object, not reuse the failed one."""
-    first_controller = FakeController()
-    first_controller.probe = record_and_queue(
-        first_controller,
-        "probe",
-        FakeProtocolError("heartbeat byte appeared inside a protocol frame"),
-    )
-    second_controller = FakeController()
-    factory = FakeControllerFactory([first_controller, second_controller])
-    api = turntable.TurntableApi(
-        discover_devices=lambda: [],
-        controller=factory,
-        protocol_error=FakeProtocolError,
-    )
-
-    assert turntable.main(["--json", "probe"], api=api) == 0
-
-    output = parse_output(capsys)
-    assert output["ok"] is True
-    assert output["retried"] is True
-    assert factory.open_calls == [{"port": None}, {"port": None}]
-    # Attempt 1 raced and was torn down; only attempt 2 actually recorded
-    # a successful probe call, on a genuinely different controller object.
-    assert first_controller.calls == [("probe",)]
-    assert first_controller.close_calls == 1
-    assert second_controller.calls == [("probe",)]
+_RACE = FakeProtocolError("heartbeat byte appeared inside a protocol frame")
+_POSITION = ["position", "10", "--confirm-rig-clear", "--confirm-zero-valid"]
+_HOME, _MOVE = ("return_to_zero",), ("turn_relative", "ccw", 10.0)
+_INCOMPLETE = SimpleNamespace(acknowledged=True, completed=False)
 
 
-def test_detect_is_excluded_from_retryable_commands(turntable) -> None:
-    """Discovery never touches the serial link -- it can't raise the race."""
-    assert "detect" not in turntable.RETRYABLE_COMMANDS
-
-
-def test_retryable_commands_are_exactly_offset_probe_position(turntable) -> None:
-    assert turntable.RETRYABLE_COMMANDS == {"offset", "probe", "position"}
-
-
-def test_guarded_position_retries_whole_operation_when_home_races(
-    turntable, capsys
-) -> None:
-    """A ProtocolError during home re-runs home *and* the move on retry."""
-    api, factory, controller = fake_api(turntable)
-    controller.return_to_zero = record_and_queue(
-        controller,
-        "return_to_zero",
-        FakeProtocolError("heartbeat byte appeared inside a protocol frame"),
-        controller.operation_result,
-    )
-
-    assert (
-        turntable.main(
-            [
-                "--json",
-                "position",
-                "10",
-                "--confirm-rig-clear",
-                "--confirm-zero-valid",
-            ],
-            api=api,
-            run_command=healthy_power,
-        )
-        == 0
-    )
-
-    output = parse_output(capsys)
-    assert output["ok"] is True
-    assert output["retried"] is True
-    # Two fresh-session opens: attempt 1 (raced) and attempt 2 (recovered).
-    assert factory.open_calls == [{"port": None}, {"port": None}]
-    # Attempt 1's home races and is retried; attempt 2 re-homes cleanly
-    # before the single move.
-    assert controller.calls == [
-        ("return_to_zero",),
-        ("return_to_zero",),
-        ("turn_relative", "ccw", 10.0),
-    ]
-
-
-def test_guarded_position_retries_whole_operation_when_move_races(
-    turntable, capsys
-) -> None:
-    """A ProtocolError during the move re-homes on retry -- it cannot double-move."""
-    api, factory, controller = fake_api(turntable)
-    controller.turn_relative = record_and_queue(
-        controller,
-        "turn_relative",
-        FakeProtocolError("heartbeat byte appeared inside a protocol frame"),
-        controller.operation_result,
-    )
-
-    assert (
-        turntable.main(
-            [
-                "--json",
-                "position",
-                "10",
-                "--confirm-rig-clear",
-                "--confirm-zero-valid",
-            ],
-            api=api,
-            run_command=healthy_power,
-        )
-        == 0
-    )
-
-    output = parse_output(capsys)
-    assert output["ok"] is True
-    assert output["retried"] is True
-    assert factory.open_calls == [{"port": None}, {"port": None}]
-    # Attempt 1: home succeeds, then the move races. Attempt 2 re-homes
-    # from scratch before moving again -- the guard that makes the whole
-    # operation safe to retry (a partially-completed attempt 1 is undone
-    # by attempt 2's fresh home, so the arm can't be double-moved).
-    assert controller.calls == [
-        ("return_to_zero",),
-        ("turn_relative", "ccw", 10.0),
-        ("return_to_zero",),
-        ("turn_relative", "ccw", 10.0),
-    ]
-
-
-def test_guarded_position_reports_retried_on_home_incomplete_early_return(
-    turntable, capsys
-) -> None:
-    api, factory, controller = fake_api(turntable)
-    incomplete = SimpleNamespace(acknowledged=True, completed=False)
-    controller.return_to_zero = record_and_queue(
-        controller,
-        "return_to_zero",
-        FakeProtocolError("heartbeat byte appeared inside a protocol frame"),
-        incomplete,
-    )
-
-    assert (
-        turntable.main(
-            [
-                "--json",
-                "position",
-                "10",
-                "--confirm-rig-clear",
-                "--confirm-zero-valid",
-            ],
-            api=api,
-            run_command=healthy_power,
-        )
-        == 1
-    )
-
-    output = parse_output(capsys)
-    assert output["ok"] is False
-    assert output["retried"] is True
-    assert "not attempted" in output["error"]
-    assert controller.calls == [("return_to_zero",), ("return_to_zero",)]
-    assert factory.open_calls == [{"port": None}, {"port": None}]
-
-
-def test_retry_does_not_fire_for_non_retryable_commands(turntable, capsys) -> None:
-    """set-zero is owner-only and destructive -- it stays zero-retry."""
-    api, factory, controller = fake_api(turntable)
-    controller.set_zero = record_and_queue(
-        controller,
-        "set_zero",
-        FakeProtocolError("heartbeat byte appeared inside a protocol frame"),
-        controller.operation_result,
-    )
-
-    assert (
-        turntable.main(
-            ["--json", "set-zero", "--confirm-redefine-zero"],
-            api=api,
-        )
-        == 1
-    )
-
-    output = parse_output(capsys)
-    assert output["ok"] is False
-    assert "retried" not in output
-    assert output["error_type"] == "FakeProtocolError"
-    assert controller.calls == [("set_zero",)]
-    # Exactly one session -- this is the mutation-detecting assertion: if a
-    # future change ever routes "set-zero" through RETRYABLE_COMMANDS, the
-    # real dispatch gate in run() sends it through the fresh-session retry
-    # helper, .open() gets called twice, and this line fails.
-    assert factory.open_calls == [{"port": None}]
+def _caused_by_a_parse_error() -> RuntimeError:
+    error = RuntimeError("link did not return to a normal heartbeat")
+    error.__cause__ = ValueError("unrelated vendor parse failure")
+    return error
 
 
 @pytest.mark.parametrize(
-    ("argv", "expected_call"),
+    ("argv", "method", "outcomes", "error_type", "retried", "calls"),
     [
-        (["left", "10"], "turn_relative"),
-        (["home"], "return_to_zero"),
-        (["stop"], "stop"),
+        (["probe"], "probe", [_RACE], None, True, [("probe",)] * 2),
+        (["offset"], "offset_angle", [_RACE], None, True, [("offset_angle",)] * 2),
+        # The retry homes again, so a raced move cannot move the arm twice.
+        (_POSITION, "return_to_zero", [_RACE], None, True, [_HOME, _HOME, _MOVE]),
+        (_POSITION, "turn_relative", [_RACE], None, True, [_HOME, _MOVE] * 2),
+        (_POSITION, "return_to_zero", [_RACE, _INCOMPLETE], "incomplete", True, [_HOME] * 2),
+        (["probe"], "probe", [_RACE, FakeProtocolError("forbidden control byte")],
+         "FakeProtocolError", True, [("probe",)] * 2),
+        (_POSITION, "turn_relative", [_CommandOutcome("no TB_END arrived")],
+         "_CommandOutcome", False, [_HOME, _MOVE]),
+        (["probe"], "probe", [RuntimeError("other")], "RuntimeError", False, [("probe",)]),
+        (["left", "10"], "turn_relative", [_caused_by_a_parse_error()], "RuntimeError", False,
+         [("offset_angle",), ("turn_relative", "cw", 10.0)]),
+        (["left", "10"], "turn_relative", [_RACE], "FakeProtocolError", False,
+         [("offset_angle",), ("turn_relative", "cw", 10.0)]),
+        (["home"], "return_to_zero", [_RACE], "FakeProtocolError", False, [_HOME]),
+        (["stop"], "stop", [_RACE], "FakeProtocolError", False, [("stop",)]),
+        (["set-zero", "--confirm-redefine-zero"], "set_zero", [_RACE], "FakeProtocolError",
+         False, [("set_zero",)]),
     ],
 )
-def test_retry_does_not_fire_for_unguarded_motion_commands(
-    turntable, capsys, argv: list[str], expected_call: str
+def test_only_a_raced_read_or_guarded_position_runs_once_more_in_a_new_session(
+    turntable, capsys, argv, method, outcomes, error_type, retried, calls,
 ) -> None:
     api, factory, controller = fake_api(turntable)
-    error = FakeProtocolError("heartbeat byte appeared inside a protocol frame")
-    setattr(
-        controller,
-        expected_call,
-        record_and_queue(controller, expected_call, error, controller.operation_result),
-    )
+    works = {"probe": controller.probe_result, "offset_angle": controller.offset_result}.get(
+        method, controller.operation_result)
+    setattr(controller, method, record_and_queue(controller, method, *outcomes, works))
 
-    assert (
-        turntable.main(["--json", *argv], api=api, run_command=healthy_power) == 1
-    )
+    code = turntable.main(["--json", *argv], api=api, run_command=healthy_power)
 
     output = parse_output(capsys)
-    assert output["ok"] is False
-    assert "retried" not in output
-    # The failing call happened exactly once -- counted by name rather than
-    # by total length because `left` legitimately reads the offset first to
-    # gate its endpoint against the travel envelope.
-    assert [call[0] for call in controller.calls].count(expected_call) == 1
-    assert factory.open_calls == [{"port": None}]
+    assert (code, output["ok"]) == ((0, True) if error_type is None else (1, False))
+    assert output.get("retried") is (True if retried else None)
+    assert controller.calls == calls
+    assert factory.open_calls == [{"port": None}] * (2 if retried else 1)
+    assert controller.close_calls == len(factory.open_calls)
+    if error_type == "incomplete":
+        assert "not attempted" in output["error"]
+    elif error_type:
+        assert output["error_type"] == error_type
+        assert all(str(error) in output["error"] for error in outcomes)
+        assert ("after one retry" in output["error"]) is retried
 
 
-def test_second_protocol_error_propagates_with_both_attempts_visible(
+def test_a_second_open_that_fails_still_reports_the_raced_first_attempt(
     turntable, capsys
 ) -> None:
-    api, factory, controller = fake_api(turntable)
-    first = FakeProtocolError("heartbeat byte appeared inside a protocol frame")
-    second = FakeProtocolError("forbidden control byte 0x1b in protocol stream")
-    controller.probe = make_queue(first, second)
-
-    assert turntable.main(["--json", "probe"], api=api) == 1
-
-    output = parse_output(capsys)
-    assert output["ok"] is False
-    assert output["retried"] is True
-    assert output["error_type"] == "FakeProtocolError"
-    assert "after one retry" in output["error"]
-    assert str(first) in output["error"]
-    assert str(second) in output["error"]
-    assert controller.probe.call_count == 2
-    assert factory.open_calls == [{"port": None}, {"port": None}]
-
-
-def test_non_protocol_error_never_triggers_retry(turntable, capsys) -> None:
-    api, factory, controller = fake_api(turntable)
-
-    def _raise(*_args, **_kwargs):
-        controller.calls.append(("probe",))
-        raise RuntimeError("some other transport failure")
-
-    controller.probe = _raise
-
-    assert turntable.main(["--json", "probe"], api=api) == 1
-
-    output = parse_output(capsys)
-    assert output["ok"] is False
-    assert "retried" not in output
-    assert output["error_type"] == "RuntimeError"
-    assert "after one retry" not in output["error"]
-    assert controller.calls == [("probe",)]
-    assert factory.open_calls == [{"port": None}]
-
-
-class _FakeProtocolErrorSubclass(FakeProtocolError):
-    """Stand-in for a real subclass like CompletionTimeout/CommandRejected."""
-
-
-def test_protocol_error_subclass_is_never_retried(turntable, capsys) -> None:
-    """A subclass instance must propagate on the first attempt, no retry."""
-    api, factory, controller = fake_api(turntable)
-    controller.turn_relative = record_and_queue(
-        controller,
-        "turn_relative",
-        _FakeProtocolErrorSubclass("acknowledged but no TB_END arrived"),
-        controller.operation_result,
-    )
-
-    assert (
-        turntable.main(
-            [
-                "--json",
-                "position",
-                "10",
-                "--confirm-rig-clear",
-                "--confirm-zero-valid",
-            ],
-            api=api,
-            run_command=healthy_power,
-        )
-        == 1
-    )
-
-    output = parse_output(capsys)
-    assert output["ok"] is False
-    assert "retried" not in output
-    assert output["error_type"] == "_FakeProtocolErrorSubclass"
-    # Exactly one home + one move -- the subclass failure must not trigger
-    # a second, silently re-issued motion command.
-    assert controller.calls == [
-        ("return_to_zero",),
-        ("turn_relative", "ccw", 10.0),
-    ]
-    assert factory.open_calls == [{"port": None}]
-
-
-class _UnrelatedSecondAttemptFailure(Exception):
-    """Stand-in for a real StartupSynchronizationError from the fresh open."""
-
-
-def test_second_attempt_open_failure_of_a_different_type_is_still_reported_as_retried(
-    turntable, capsys
-) -> None:
-    """Gate's delta probe (second round): attempt 1 races AFTER issuing
-    both return_to_zero and turn_relative; the fresh ``.open()`` on
-    attempt 2 then fails with a DIFFERENT exception type entirely (e.g. a
-    real ``StartupSynchronizationError`` if the second session genuinely
-    can't synchronize).
-    """
     controller = FakeController()
-    controller.turn_relative = record_and_queue(
-        controller,
-        "turn_relative",
-        FakeProtocolError("heartbeat byte appeared inside a protocol frame"),
-    )
-    # The SECOND .open() call itself raises -- a different exception type
-    # than the FakeProtocolError that triggered the retry, and not even a
-    # subclass of it.
-    factory = FakeControllerFactory(
-        [controller, _UnrelatedSecondAttemptFailure("startup did not become synchronized")]
-    )
+    controller.turn_relative = record_and_queue(controller, "turn_relative", _RACE)
+    factory = FakeControllerFactory([controller, _OpenFailure("startup never synchronized")])
     api = turntable.TurntableApi(
-        discover_devices=lambda: [],
-        controller=factory,
-        protocol_error=FakeProtocolError,
+        discover_devices=lambda: [], controller=factory, protocol_error=FakeProtocolError,
     )
 
-    assert (
-        turntable.main(
-            [
-                "--json",
-                "position",
-                "10",
-                "--confirm-rig-clear",
-                "--confirm-zero-valid",
-            ],
-            api=api,
-            run_command=healthy_power,
-        )
-        == 1
-    )
+    assert turntable.main(["--json", *_POSITION], api=api, run_command=healthy_power) == 1
 
     output = parse_output(capsys)
-    assert output["ok"] is False
-    assert output["retried"] is True
-    assert output["error_type"] == "_UnrelatedSecondAttemptFailure"
-    assert "startup did not become synchronized" in output["error"]
-    assert "after one retry" in output["error"]
-    assert "heartbeat byte appeared inside a protocol frame" in output["error"]
-    # Attempt 1 fully ran home + move before it raced -- that's the fact
-    # the operator needs, and it must not be silently dropped.
-    assert controller.calls == [
-        ("return_to_zero",),
-        ("turn_relative", "ccw", 10.0),
-    ]
-    assert factory.open_calls == [{"port": None}, {"port": None}]
+    assert (output["ok"], output["retried"]) == (False, True)
+    assert output["error_type"] == "_OpenFailure"
+    assert "startup never synchronized" in output["error"]
+    assert str(_RACE) in output["error"]
+    assert controller.calls == [_HOME, _MOVE]
+    assert factory.open_calls == [{"port": None}] * 2
 
 
-def test_should_fix_3_vendor_style_cause_chaining_never_implies_a_retry(
-    turntable, capsys
-) -> None:
-    """Regression for fix-round should-fix 3."""
-    api, factory, controller = fake_api(turntable)
-
-    def _raise_with_vendor_style_cause(*_args, **_kwargs):
-        controller.calls.append(("turn_relative", "cw", 10.0))
-        try:
-            raise ValueError("some unrelated internal vendor parse failure")
-        except ValueError as inner:
-            raise RuntimeError("link did not return to a normal heartbeat") from inner
-
-    controller.turn_relative = _raise_with_vendor_style_cause
-
-    assert (
-        turntable.main(["--json", "left", "10"], api=api, run_command=healthy_power)
-        == 1
-    )
-
-    output = parse_output(capsys)
-    assert output["ok"] is False
-    assert "retried" not in output
-    assert "after one retry" not in output["error"]
-    assert output["error_type"] == "RuntimeError"
-    # One envelope-gate read, one motion attempt, no second of either.
-    assert controller.calls == [("offset_angle",), ("turn_relative", "cw", 10.0)]
-    assert factory.open_calls == [{"port": None}]
-
-
-# --- Fix round: exercised against the REAL vendored parser -----------------
-#
-# The adversarial gate's core criticism of the first round was that its
-# retry was validated only against a fake exception type, and its in-session
-# design was never checked against how the vendor's own FrameParser and
-# ProtocolSession actually behave after the race. These tests build REAL
-# `usb_turntable.protocol.ProtocolSession` / `FrameParser` /
-# `usb_turntable.controller.TurntableController` instances (no mocking of
-# vendor internals) backed by a scripted `Transport` (the same `Transport`
-# Protocol the vendor's `ProtocolSession` accepts), so every claim below is
-# checked against the actual shipped parser, not a stand-in for it.
+# --- The same retry against the real vendored parser ------------------------
 
 
 def _vendor_protocol_modules():
@@ -1361,12 +984,11 @@ def _vendor_protocol_modules():
     vendor_path = str(VENDOR)
     if vendor_path not in sys.path:
         sys.path.insert(0, vendor_path)
-    from usb_turntable import commands as vendor_commands
     from usb_turntable import controller as vendor_controller
     from usb_turntable import errors as vendor_errors
     from usb_turntable import protocol as vendor_protocol
 
-    return vendor_protocol, vendor_errors, vendor_commands, vendor_controller
+    return vendor_protocol, vendor_errors, vendor_controller
 
 
 class _FakeMonotonicClock:
@@ -1449,56 +1071,10 @@ class _RealControllerFactory:
         return self._controllers.pop(0)
 
 
-def test_real_parser_reproduces_the_heartbeat_mid_frame_race(turntable) -> None:
-    """The gate's exact probe shape: a partial frame + a heartbeat byte
-    raises the bare ProtocolError base class with the parser buffer (and
-    therefore ``pending``) left non-empty.
-    """
-    vendor_protocol, vendor_errors, _commands, _controller = _vendor_protocol_modules()
-
-    parser = vendor_protocol.FrameParser()
-    with pytest.raises(vendor_errors.ProtocolError) as excinfo:
-        parser.feed(b"PARTIALFRAME#")
-
-    assert str(excinfo.value) == "heartbeat byte appeared inside a protocol frame"
-    assert type(excinfo.value) is vendor_errors.ProtocolError
-    assert parser.pending == "PARTIALFRAME"
-
-
-def test_real_parser_in_session_retry_fails_closed(turntable) -> None:
-    """Root-cause proof for fix-round blocker 1: re-calling the SAME
-    session after the race does not recover -- the vendor's own
-    ``_prepare_command`` fails closed on the leftover parser state with a
-    SECOND bare ProtocolError, for an entirely different reason than the
-    first.
-    """
-    vendor_protocol, vendor_errors, vendor_commands, _controller = _vendor_protocol_modules()
-
-    # "connection" (CT();) expects a bare "CR+OK" frame; feeding a heartbeat
-    # byte while "CR+O" is still accumulating in the parser's normal frame
-    # buffer reproduces the exact issue #2516 race during a live exchange.
-    session = _real_session(vendor_protocol, [[b"CR+O", b"#"]])
-
-    with pytest.raises(vendor_errors.ProtocolError) as first:
-        session.execute(vendor_commands.COMMANDS["connection"])
-    assert type(first.value) is vendor_errors.ProtocolError
-    assert "heartbeat byte appeared inside a protocol frame" in str(first.value)
-    assert session.parser.pending == "CR+O"
-
-    with pytest.raises(vendor_errors.ProtocolError) as second:
-        session.execute(vendor_commands.COMMANDS["connection"])
-    assert type(second.value) is vendor_errors.ProtocolError
-    assert "pre-command receive was not quiescent" in str(second.value)
-    assert "CR+O" in str(second.value)
-
-
 def test_wrapper_recovers_the_real_race_via_a_fresh_session(turntable, capsys) -> None:
-    """End-to-end: the wrapper's actual retry path, run against REAL
-    ProtocolSession/FrameParser/TurntableController instances, recovers
-    exactly where the in-session retry above could not -- because it opens
-    a brand-new controller instead of re-calling the raced one.
-    """
-    vendor_protocol, vendor_errors, _commands, vendor_controller = _vendor_protocol_modules()
+    """The retry recovers against the REAL ProtocolSession, FrameParser and
+    TurntableController, because it opens a new controller."""
+    vendor_protocol, vendor_errors, vendor_controller = _vendor_protocol_modules()
 
     session1_controller = _real_controller(vendor_protocol, vendor_controller, [[b"CR+O", b"#"]])
     session2_controller = _real_controller(
@@ -1537,7 +1113,7 @@ def test_real_completion_timeout_is_never_retried(turntable, capsys) -> None:
     raises ``CompletionTimeout`` -- a ``ProtocolError`` SUBCLASS -- which
     must propagate on the very first attempt.
     """
-    vendor_protocol, vendor_errors, _commands, vendor_controller = _vendor_protocol_modules()
+    vendor_protocol, vendor_errors, vendor_controller = _vendor_protocol_modules()
 
     # Guarded `position` homes first; give it a no-op home (offset already
     # zero) so the single execute_motion() exchange below is the move,

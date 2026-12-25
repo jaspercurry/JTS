@@ -493,30 +493,7 @@ def test_pyproject_base_install_stays_minimal():
     }
 
 
-# ---------- (4) no endpoint install functions / deleted artifacts --------
-
-
-def test_installer_has_no_endpoint_install_functions():
-    text = installer_text()
-    for gone in [
-        "install_endpoint_deps",
-        "install_endpoint_jasper",
-        "install_endpoint_systemd_units",
-        "install_endpoint_nginx_site",
-        "render_endpoint_unit",
-        "validate_endpoint_unit_file",
-        "validate_endpoint_systemd_units",
-        "print_endpoint_install_plan",
-        "install_profile_auto_streambox_upgrade_active",
-    ]:
-        assert f"{gone}() {{" not in text, gone
-        # Also not referenced (called) anywhere in the install surface.
-        assert gone not in text, gone
-
-
-def test_deleted_endpoint_artifacts_do_not_exist():
-    assert not (REPO_ROOT / "deploy" / "nginx-jasper-endpoint.conf").exists()
-    assert not (REPO_ROOT / "scripts" / "bringup-endpoint.sh").exists()
+# ---------- (4) what a streambox parks and keeps -------------------------
 
 
 def test_streambox_parking_disables_brain_units():

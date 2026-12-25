@@ -514,7 +514,6 @@ def branch_chain_peak_db(
     *,
     sections: Sequence[CrossoverSection] = (),
     trim_db: float = 0.0,
-    grid_hz: np.ndarray | None = None,
 ) -> float:
     """The evaluated peak of ``crossover ⊗ linearization ⊗ trim``, dB (#1808). The real gain
     this branch applies to the program at its loudest frequency; positive means the
@@ -524,9 +523,7 @@ def branch_chain_peak_db(
     exactly. Cut-only short-circuit: with no positive filter gain the answer is ``min(0,
     trim_db)`` without evaluating anything (numpy-free).
     """
-    return branch_chain_peak(
-        filters, sections=sections, trim_db=trim_db, grid_hz=grid_hz,
-    )[0]
+    return branch_chain_peak(filters, sections=sections, trim_db=trim_db)[0]
 
 
 def branch_chain_peak(
@@ -534,7 +531,6 @@ def branch_chain_peak(
     *,
     sections: Sequence[CrossoverSection] = (),
     trim_db: float = 0.0,
-    grid_hz: np.ndarray | None = None,
 ) -> tuple[float, float]:
     """:func:`branch_chain_peak_db`'s answer AND the frequency it occurs at. WHERE a chain
     peaks says whether it is the requested boost or an unpredicted cascade extremum
@@ -543,7 +539,7 @@ def branch_chain_peak(
     """
     if not any(float(f.get("gain") or 0.0) > 0.0 for f in filters):
         return min(0.0, float(trim_db)), math.nan
-    grid = _evaluation_grid(filters, grid_hz)
+    grid = _evaluation_grid(filters, None)
     magnitude_db = 20.0 * np.log10(
         np.maximum(np.abs(chain_response(filters, grid)), 1e-12)
     )
@@ -557,14 +553,11 @@ def branch_headroom_db(
     *,
     sections: Sequence[CrossoverSection] = (),
     trim_db: float = 0.0,
-    grid_hz: np.ndarray | None = None,
 ) -> float:
     """One branch's headroom charge: :func:`headroom_charge_db` of its
     :func:`branch_chain_peak_db`. The number the household is told, the emitter
     attenuates by, and the runtime contract proves.
     """
     return headroom_charge_db(
-        branch_chain_peak_db(
-            filters, sections=sections, trim_db=trim_db, grid_hz=grid_hz,
-        )
+        branch_chain_peak_db(filters, sections=sections, trim_db=trim_db)
     )
