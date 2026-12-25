@@ -8,7 +8,6 @@ Errors return ``{ok: false, error}`` dicts so the model speaks the reason.
 """
 from __future__ import annotations
 
-import asyncio
 from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -19,6 +18,8 @@ from .google_errors import api_error, no_account_error, no_credentials_error
 if TYPE_CHECKING:
     from jasper.tools.google_creds import GoogleClients
 
+
+_EVENTS_URL = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
 
 # Cap on items per response. Voice output is slow (~3 words/second) and
 # the model condenses anyway; sending more events just costs latency
@@ -92,25 +93,23 @@ def _serialise_event(item: dict) -> dict:
     return out
 
 
-def _list_events_sync(service, *, time_min: datetime, time_max: datetime) -> list[dict]:
-    """Blocking call into the discovery client. Run in a thread via
-    asyncio.to_thread so the voice loop's event loop isn't blocked."""
-    resp = service.events().list(
-        calendarId="primary",
-        timeMin=time_min.isoformat(),
-        timeMax=time_max.isoformat(),
-        singleEvents=True,
-        orderBy="startTime",
-        maxResults=_MAX_EVENTS,
-    ).execute()
-    return list(resp.get("items") or [])
-
-
-async def _calendar_events(service, account: str, start: datetime, end: datetime, scope: str, monitor) -> dict:
+async def _calendar_events(
+    clients: "GoogleClients", setup_url: str, account: str,
+    start: datetime, end: datetime, scope: str, monitor,
+) -> dict:
     try:
-        items = await asyncio.to_thread(
-            _list_events_sync, service, time_min=start, time_max=end,
-        )
+        async with clients.session(account) as get:
+            if get is None:
+                return no_credentials_error(account, setup_url)
+            reply = await get(
+                _EVENTS_URL,
+                timeMin=start.isoformat(),
+                timeMax=end.isoformat(),
+                singleEvents=True,
+                orderBy="startTime",
+                maxResults=_MAX_EVENTS,
+            )
+        items = reply.get("items") or []
     except Exception as e:  # noqa: BLE001
         return api_error("calendar", account, e)
     events = [_serialise_event(it) for it in items]
@@ -153,9 +152,6 @@ def _make_calendar_today_summary(clients: "GoogleClients", setup_url: str, monit
         canonical = clients.resolve_account(account)
         if canonical is None:
             return no_account_error(clients, account, setup_url)
-        service = await asyncio.to_thread(clients.build_calendar, canonical)
-        if service is None:
-            return no_credentials_error(canonical, setup_url)
         now = datetime.now().astimezone()
         # End-of-day in local time so events that started yesterday
         # but extend into today still surface (Google's timeMin filter
@@ -165,7 +161,7 @@ def _make_calendar_today_summary(clients: "GoogleClients", setup_url: str, monit
             now.date(), time(23, 59, 59), tzinfo=now.tzinfo,
         )
         return await _calendar_events(
-            service, canonical, now, end_of_day, "today", monitor,
+            clients, setup_url, canonical, now, end_of_day, "today", monitor,
         )
 
     return calendar_today_summary
@@ -210,13 +206,10 @@ def _make_calendar_upcoming(clients: "GoogleClients", setup_url: str, monitor):
         # multi-megabyte response (Google enforces 250-event maxResults
         # but we cap earlier for predictable latency).
         window_hours = min(window_hours, 24 * 30)
-        service = await asyncio.to_thread(clients.build_calendar, canonical)
-        if service is None:
-            return no_credentials_error(canonical, setup_url)
         now = datetime.now().astimezone()
         cutoff = now + timedelta(hours=window_hours)
         return await _calendar_events(
-            service, canonical, now, cutoff, f"next_{window_hours}h", monitor,
+            clients, setup_url, canonical, now, cutoff, f"next_{window_hours}h", monitor,
         )
 
     return calendar_upcoming

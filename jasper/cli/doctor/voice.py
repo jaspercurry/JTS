@@ -85,7 +85,6 @@ REASON_PRICING_MODEL_PRICED = "pricing_active_model_priced"
 REASON_PRICING_UNREADABLE = "pricing_unreadable"
 
 REASON_GOOGLE_TOKENS_NOT_CONFIGURED = "google_tokens_not_configured"
-REASON_GOOGLE_TOKENS_IMPORT_FAILED = "google_tokens_import_failed"
 REASON_GOOGLE_TOKENS_NO_ACCOUNTS = "google_tokens_no_accounts_linked"
 REASON_GOOGLE_TOKENS_REFRESH_FAILED = "google_tokens_refresh_failed"
 
@@ -722,14 +721,7 @@ def check_google_tokens(cfg: Config) -> CheckResult:
             f"to enable Calendar + Gmail tools",
             reason=REASON_GOOGLE_TOKENS_NOT_CONFIGURED,
         )
-    try:
-        from jasper.tools.google_creds import GoogleRegistry, valid_access_token
-    except ImportError as e:
-        return CheckResult(
-            label, "warn",
-            f"google-auth import failed: {e}. Re-run install.sh.",
-            reason=REASON_GOOGLE_TOKENS_IMPORT_FAILED,
-        )
+    from jasper.tools.google_creds import GoogleRegistry, valid_access_token
     registry = GoogleRegistry.load(cfg.google_accounts_path)
     if not registry.accounts:
         return CheckResult(

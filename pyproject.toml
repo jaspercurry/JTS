@@ -25,9 +25,7 @@ streambox = [
     "gtfs-realtime-bindings==3.0.0",
     "protobuf==7.36.2",
     "rapidfuzz>=3.6,<4",
-    "google-auth>=2.56.0",
     "google-auth-oauthlib>=1.2",
-    "google-api-python-client>=2.150",
     "evdev>=2.0; sys_platform == 'linux'",
     "pyalsaaudio>=0.11; sys_platform == 'linux'",
     "pyudev>=0.24",
@@ -63,8 +61,7 @@ full = [
     # The subway fallback only needs the standard GTFS-Realtime wire
     # schema. nyct-gtfs hard-pins the unsupported protobuf 4.25.3 runtime;
     # use the maintained schema bindings and keep the shared protobuf
-    # runtime explicit because ONNX Runtime and the Google client stack
-    # consume it too.
+    # runtime explicit because ONNX Runtime consumes it too.
     "gtfs-realtime-bindings==3.0.0",
     "protobuf==7.36.2",
     "rapidfuzz>=3.6,<4",
@@ -79,13 +76,9 @@ full = [
     # jasper-outputd's UDP speaker monitor now (the bridge since U4/P7-1),
     # so nothing opens a custom asoundrc PCM for it any more.
     "pyalsaaudio>=0.11; sys_platform == 'linux'",
-    # Google integration (Calendar + Gmail voice tools). google-auth and
-    # google-auth-oauthlib drive the per-account OAuth + refresh flow;
-    # google-api-python-client is the discovery-based service factory
-    # (resource shapes for `calendar` and `gmail`). Pure-Python, tiny.
-    "google-auth>=2.56.0",
+    # The OAuth exchange of the Google link page. The Calendar and Gmail voice
+    # tools use httpx alone.
     "google-auth-oauthlib>=1.2",
-    "google-api-python-client>=2.150",
     # jasper-input: third-party HID accessory bridge (volume knobs,
     # macro pads, etc.) reads /dev/input/event* via python-evdev and
     # watches for hot-plug via pyudev. Tiny pure-Python deps.
@@ -163,21 +156,16 @@ requires = ["setuptools>=82.0.1"]
 build-backend = "setuptools.build_meta"
 
 [tool.uv]
-# Security floors for packages we never import directly — both are
-# transitive-only — pyasn1 via google-auth → pyasn1-modules, httplib2
-# via google-api-python-client and google-auth-httplib2. A plain
-# pyproject.toml dependency line would misrepresent them as things JTS
-# imports; a uv constraint bounds whatever pulls them in without adding
-# a fake direct dependency. Bump the floor (never lower it) if a future
-# CVE lands here.
+# Security floors for packages we never import directly — pyasn1 comes in via
+# google-auth → pyasn1-modules. A plain pyproject.toml dependency line would
+# misrepresent it as something JTS imports; a uv constraint bounds whatever
+# pulls it in without adding a fake direct dependency. Bump the floor (never
+# lower it) if a future CVE lands here.
 constraint-dependencies = [
     # CVE-2026-59884 / CVE-2026-59885 / CVE-2026-59886 (quadratic-time
     # OID decode, unbounded BER tag length, Real.__float__ cost) — all
     # three fixed in 0.6.4.
     "pyasn1>=0.6.4",
-    # CVE-2026-59939 (unbounded gzip/deflate decompression bomb) — fixed
-    # in 0.32.0.
-    "httplib2>=0.32.0",
 ]
 
 [tool.setuptools.packages.find]

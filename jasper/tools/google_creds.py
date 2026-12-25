@@ -45,20 +45,27 @@ them in every per-user file would duplicate secrets across N copies):
       "scopes": ["https://www.googleapis.com/auth/calendar.readonly", ...]
     }
 
-Access tokens (short-lived, ~1 h) are NOT persisted — google-auth
-refreshes on every load. Same shape as spotipy's cache, just shorter
-because we don't keep the access token between voice commands.
+Access tokens (short-lived, ~1 h) are NOT persisted: each voice command
+refreshes one. Same shape as spotipy's cache, just shorter because we don't
+keep the access token between voice commands.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
-from dataclasses import dataclass, field
-from typing import Any, Callable, ClassVar
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from jasper.platform.account_registry import RecordRegistry, account_file_stem
 from jasper.platform.atomic_io import atomic_write_json
+from jasper.platform.log_event import log_event
+
+if TYPE_CHECKING:
+    import httpx
 
 logger = logging.getLogger("jasper.google_creds")
 
@@ -90,6 +97,16 @@ GOOGLE_SCOPES = [
 ]
 
 GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
+
+# Seconds, for a whole tool call. Below registry.DEFAULT_TOOL_TIMEOUT_SEC: a
+# call that outlives that keeps the only tool slot until it ends.
+_TIMEOUT_SEC = 10.0
+
+# RFC 6749 section 5.2. Any other value in an error reply is not logged.
+_OAUTH_ERROR_CODES = frozenset({
+    "invalid_request", "invalid_client", "invalid_grant",
+    "unauthorized_client", "unsupported_grant_type", "invalid_scope",
+})
 
 
 # ----------------------------------------------------------------------
@@ -172,24 +189,19 @@ def save_token(token_path: str, *, refresh_token: str, scopes: list[str] | None 
     atomic_write_json(token_path, payload, mode=0o640)
 
 
-def load_credentials(
+async def load_credentials(
     account: GoogleAccount,
     *,
     client_id: str,
     client_secret: str,
-):
-    """Reconstruct ``google.oauth2.credentials.Credentials`` from the
-    stored refresh token plus the env-file's client_id/secret, then
-    refresh to get a fresh access token. Returns None on any failure
-    (missing file, malformed JSON, network error, revoked token) so
-    callers can treat the account as silently disabled and surface a
-    re-link instruction to the user.
+    http: httpx.AsyncClient,
+) -> str | None:
+    """Trade the stored refresh token for a fresh access token.
 
-    The access token is short-lived (~1 h), so we refresh on every
-    call rather than caching across voice commands. One HTTP per
-    voice command is cheap compared to the Google API call that
-    follows it; the alternative (caching with TTL) would just be a
-    second copy of state to keep coherent."""
+    None when the account itself is at fault (no token file, a refused
+    refresh), so the caller can tell the user to link it again. Raises when
+    Google cannot be reached or fails. The request and the reply body are
+    never logged: they carry the client secret and the tokens."""
     if not account.token_path:
         return None
     try:
@@ -208,31 +220,29 @@ def load_credentials(
             account.name, account.token_path,
         )
         return None
-    try:
-        from google.oauth2.credentials import Credentials
-        from google.auth.transport.requests import Request
-    except ImportError:
-        logger.warning("google-auth not installed; google tools unavailable")
-        return None
-    info = {
-        "refresh_token": refresh_token,
-        "token_uri": raw.get("token_uri") or GOOGLE_TOKEN_URI,
-        "client_id": client_id,
-        "client_secret": client_secret,
-        "scopes": raw.get("scopes") or list(GOOGLE_SCOPES),
-    }
-    try:
-        creds = Credentials.from_authorized_user_info(info, scopes=info["scopes"])
-        if not creds.valid:
-            creds.refresh(Request())
-        return creds
-    except Exception as e:  # noqa: BLE001
-        logger.warning(
-            "google account %s: token refresh failed (%s); "
-            "user may need to re-link at the wizard",
-            account.name, e,
-        )
-        return None
+    response = await http.post(
+        raw.get("token_uri") or GOOGLE_TOKEN_URI,
+        data={
+            "grant_type": "refresh_token",
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "refresh_token": refresh_token,
+            "scope": " ".join(raw.get("scopes") or GOOGLE_SCOPES),
+        },
+    )
+    if response.is_server_error:
+        response.raise_for_status()
+    reply = response.json()
+    if response.is_success and reply.get("access_token"):
+        return reply["access_token"]
+    code = reply.get("error")
+    log_event(
+        logger, "google.token_refresh_failed",
+        account=account.name, status=response.status_code,
+        error=code if code in _OAUTH_ERROR_CODES else "other",
+        level=logging.WARNING,
+    )
+    return None
 
 
 def valid_access_token(
@@ -241,17 +251,23 @@ def valid_access_token(
     client_id: str,
     client_secret: str,
 ) -> str | None:
-    """Return a freshly-refreshed access token for this account, or
-    None if anything went wrong. Used by jasper-doctor and ad-hoc
-    probes; tools usually want the full Credentials object so they
-    can hand it straight to googleapiclient."""
-    creds = load_credentials(
-        account, client_id=client_id, client_secret=client_secret,
-    )
-    if creds is None:
+    """`load_credentials` for a caller with no event loop (jasper-doctor);
+    None as well when Google cannot be reached."""
+    import httpx  # lazy — wizards import this module and never call Google here
+
+    async def refresh() -> str | None:
+        async with httpx.AsyncClient(timeout=_TIMEOUT_SEC) as http:
+            return await load_credentials(
+                account, client_id=client_id, client_secret=client_secret, http=http,
+            )
+
+    try:
+        return asyncio.run(refresh())
+    except (httpx.HTTPError, ValueError) as e:
+        logger.warning(
+            "google account %s: token refresh failed (%s)", account.name, type(e).__name__,
+        )
         return None
-    token = getattr(creds, "token", None)
-    return token if isinstance(token, str) and token else None
 
 
 # ----------------------------------------------------------------------
@@ -259,29 +275,20 @@ def valid_access_token(
 # ----------------------------------------------------------------------
 
 
-def _default_service_factory(api_name: str, version: str, credentials):
-    """googleapiclient.discovery.build, with the discovery cache
-    suppressed so we don't print the "file_cache is only supported with
-    oauth2client<4.0.0" startup warning. The discovery JSON is small
-    enough that the in-process LRU is plenty."""
-    from googleapiclient.discovery import build
-    return build(
-        api_name, version, credentials=credentials, cache_discovery=False,
-    )
+GoogleGet = Callable[..., Awaitable[dict[str, Any]]]
 
 
 @dataclass
 class GoogleClients:
-    """Lookup + service-build surface for the per-account tools.
+    """Account lookup + authorised reads for the per-account tools.
 
     Tools call `resolve_account(name)` to convert the model's `account`
-    arg ("brittany" or "" for default) into a canonical name, then
-    `build_calendar(name)` / `build_gmail(name)` for the API resource.
-    Tests inject a `service_factory` to avoid hitting Google."""
+    arg ("brittany" or "" for default) into a canonical name, then read
+    inside `session(name)`. Tests inject `transport` to stand in for Google."""
     registry: GoogleRegistry
     client_id: str
     client_secret: str
-    service_factory: Callable[..., Any] = field(default=_default_service_factory)
+    transport: httpx.AsyncBaseTransport | None = None
 
     def list_account_names(self) -> list[str]:
         return [a.name for a in self.registry.accounts]
@@ -299,45 +306,45 @@ class GoogleClients:
         match = self.registry.get(name)
         return match.name if match is not None else None
 
-    def credentials(self, name: str):
-        a = self.registry.get(name)
-        if a is None:
-            return None
-        return load_credentials(
-            a, client_id=self.client_id, client_secret=self.client_secret,
-        )
+    @asynccontextmanager
+    async def session(self, name: str) -> AsyncIterator[GoogleGet | None]:
+        """One HTTP client and one fresh token for one tool call.
 
-    def build_calendar(self, name: str):
-        creds = self.credentials(name)
-        if creds is None:
-            return None
-        return self.service_factory("calendar", "v3", creds)
+        Yields `get(url, **params)`, which returns the decoded reply and
+        raises on any HTTP error; None when the account cannot be refreshed.
+        Raises TimeoutError when the call outlives its bound."""
+        import httpx  # lazy — see valid_access_token
 
-    def build_gmail(self, name: str):
-        creds = self.credentials(name)
-        if creds is None:
-            return None
-        return self.service_factory("gmail", "v1", creds)
+        account = self.registry.get(name)
+        if account is None:
+            yield None
+            return
+        async with (
+            asyncio.timeout(_TIMEOUT_SEC),
+            httpx.AsyncClient(timeout=_TIMEOUT_SEC, transport=self.transport) as http,
+        ):
+            token = await load_credentials(
+                account, client_id=self.client_id, client_secret=self.client_secret,
+                http=http,
+            )
+
+            async def get(url: str, **params: Any) -> dict[str, Any]:
+                response = await http.get(
+                    url, params=params, headers={"Authorization": f"Bearer {token}"},
+                )
+                response.raise_for_status()
+                return response.json()
+
+            yield get if token else None
 
 
-def build_google_clients(
-    cfg,
-    *,
-    registry: GoogleRegistry | None = None,
-    service_factory: Callable[..., Any] | None = None,
-) -> GoogleClients | None:
+def build_google_clients(cfg) -> GoogleClients | None:
     """Build a `GoogleClients` from a `Config`, or return None if
-    Google is not configured at the env level (no CLIENT_ID/SECRET).
-
-    The voice daemon calls this in `_build_registry`; tests construct
-    `GoogleClients(...)` directly with a fake registry + factory."""
+    Google is not configured at the env level (no CLIENT_ID/SECRET)."""
     if not cfg.google_enabled:
         return None
-    reg = registry if registry is not None else GoogleRegistry.load(cfg.google_accounts_path)
-    factory = service_factory or _default_service_factory
     return GoogleClients(
-        registry=reg,
+        registry=GoogleRegistry.load(cfg.google_accounts_path),
         client_id=cfg.google_client_id,
         client_secret=cfg.google_client_secret,
-        service_factory=factory,
     )

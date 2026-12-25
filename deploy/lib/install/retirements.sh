@@ -85,6 +85,9 @@ JASPER_RETIRED_FILES=(
     "/var/lib/jasper/usage-tuning.db-journal"
     /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3
     /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3-*.dist-info
+    /opt/jasper/.venv/lib/python3*/site-packages/apiclient
+    /opt/jasper/.venv/lib/python3*/site-packages/googleapiclient
+    /opt/jasper/.venv/lib/python3*/site-packages/google_api_python_client-*.dist-info
 )
 
 # Units of earlier installs. Each is stopped and disabled before its file is
