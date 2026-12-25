@@ -21,13 +21,11 @@ from jasper.output.topology_store import load_output_topology, load_output_topol
 from jasper.grouping.config import is_active_member, load_config
 
 from .candidate_bank import load_applied_candidate
-from .crossover_contract import crossover_snapshot_state
 from .environment import read_camilla_statefile_config_path
 from .graph_evidence import active_layer_a_fingerprint, active_layer_a_projection
 from .measurement import active_driver_targets
 from .profile import ActiveSpeakerConfigError
 from .setup_readiness import readiness_snapshot
-from .state_paths import baseline_profile_state_path
 
 
 # ``ActiveSpeakerConfigError`` is named even though it subclasses ``ValueError``:
@@ -52,75 +50,6 @@ def _grouped_active_runtime() -> bool:
     """Fresh Active-owned scope fact for both bonded leaders and followers."""
 
     return is_active_member(load_config())
-
-
-def _idle_commissioning_summary() -> dict[str, Any]:
-    return {
-        "phase": "idle",
-        "applied_profile_fingerprint": None,
-        "last_failure_code": None,
-    }
-
-
-def _derive_commissioning_summary(
-    topology: Any,
-    *,
-    profile: Mapping[str, Any] | None,
-    applied_profile: Mapping[str, Any] | None,
-) -> dict[str, Any]:
-    profile = profile if isinstance(profile, Mapping) else None
-    applied_profile = applied_profile if isinstance(applied_profile, Mapping) else None
-
-    # Phase derivation is pinned in priority order: failed, then
-    # proposal_ready, else idle.
-    last_failure_code: str | None = None
-    if profile is not None and profile.get("status") == "apply_failed":
-        phase = "failed"
-        for issue_entry in profile.get("issues") or []:
-            if (
-                isinstance(issue_entry, Mapping)
-                and issue_entry.get("severity") == "blocker"
-            ):
-                code = issue_entry.get("code")
-                last_failure_code = str(code) if code else None
-                break
-    elif profile is not None and bool(as_mapping(profile.get("permissions")).get("may_compile")):
-        phase = "proposal_ready"
-    else:
-        phase = "idle"
-
-    applied_profile_fingerprint = (applied_profile or {}).get(
-        "candidate_fingerprint"
-    )
-
-    return {
-        "phase": phase,
-        "applied_profile_fingerprint": applied_profile_fingerprint,
-        "last_failure_code": last_failure_code,
-    }
-
-
-def commissioning_summary(
-    topology: Any,
-    *,
-    profile: Mapping[str, Any] | None,
-    applied_profile: Mapping[str, Any] | None,
-) -> dict[str, Any]:
-    """Small household/operator commissioning summary for ``/system/snapshot``.
-
-    Pure over ``profile``/``applied_profile`` and fail-soft: any unreadable or
-    malformed input degrades to the safest phase (``"idle"``) rather than
-    raising. Detailed curves and bundle paths belong to the session report, not
-    ``/system/snapshot``.
-    """
-    try:
-        return _derive_commissioning_summary(
-            topology,
-            profile=profile,
-            applied_profile=applied_profile,
-        )
-    except _READINESS_DERIVATION_ERRORS:
-        return _idle_commissioning_summary()
 
 
 def active_config_path_from_statefile(
@@ -249,14 +178,12 @@ def _applied_layer_a_binding(
 def read_active_speaker_setup_status(
     *,
     active_config_path: str | None = None,
-    active_config_text: str | None = None,
-    baseline_state_path: str | Path | None = None,
     include_diagnostics: bool = True,
 ) -> dict[str, Any]:
-    """Read output permission, then optionally add the setup report.
+    """Read output permission, then optionally bind the loaded graph to the applied tune.
 
-    Volume controls skip diagnostics. Both views use the same fresh applied
-    profile and readiness decision; candidate compilation cannot change it.
+    The binding compiles the applied tune, so only the doctor asks for it; it
+    cannot change the permission.
     """
     topology = None
     applied_profile = None
@@ -271,69 +198,22 @@ def read_active_speaker_setup_status(
         if active_config_path is None:
             active_config_path = active_config_path_from_statefile()
         try:
-            applied_profile = load_applied_baseline_profile_state(baseline_state_path)
+            applied_profile = load_applied_baseline_profile_state()
         except _READINESS_DERIVATION_ERRORS as exc:
             read_error = type(exc).__name__
     status = readiness_snapshot(
         topology, applied_profile=applied_profile,
         active_config_path=active_config_path, read_error=read_error,
     )
-    if not include_diagnostics:
-        return status
-
-    profile = None
-    if topology is not None and status["active"]:
-        from .applied_tune import compile_commissioning_profile  # lazy: import cost — setup diagnostics
-        from .design_draft import load_design_draft  # lazy: import cost — setup diagnostics
-
-        try:
-            profile = compile_commissioning_profile(
-                applied_profile=applied_profile, topology=topology,
-                design_draft=load_design_draft(),
-                find_candidate=lambda fingerprint: load_applied_candidate(
-                    fingerprint, applied_profile=applied_profile or {},
-                ),
-            )
-        except _READINESS_DERIVATION_ERRORS as exc:
-            profile = {"status": "unavailable", "issues": [{
-                "severity": "warning", "code": "setup_diagnostics_unavailable",
-                "message": f"speaker setup diagnostics could not be derived: {type(exc).__name__}",
-            }]}
-        source = as_mapping(profile.get("source"))
-        status["baseline_profile"] = {
-            "status": profile.get("status"),
-            "path": str(baseline_profile_state_path(baseline_state_path)),
-            "config_path": as_mapping(profile.get("config")).get("path"),
-            "source_fingerprint": source.get("fingerprint"),
-            "candidate_fingerprint": profile.get("candidate_fingerprint"),
-            "provisional": bool(profile.get("provisional")),
-            "issues": [{
-                "severity": str(item.get("severity") or "blocker"),
-                "code": str(item.get("code") or "baseline_profile_issue"),
-                "message": str(item.get("message") or "active speaker baseline issue"),
-            } for item in profile.get("issues", []) if isinstance(item, Mapping)],
-            "role": "staging_candidate",
-            "live_answer_key": "protected_profile",
-            "matches_applied": None if applied_profile is None else bool(
-                profile.get("candidate_fingerprint")
-                and profile.get("candidate_fingerprint") == applied_profile.get("candidate_fingerprint")
-            ),
-        }
+    if include_diagnostics and status["protected_profile"] is not None:
         status["protected_profile"]["layer_a_binding"] = _applied_layer_a_binding(
             topology, applied_profile=applied_profile,
-            active_config_path=active_config_path, active_config_text=active_config_text,
+            active_config_path=active_config_path, active_config_text=None,
         )
-        status["applied_crossover"] = crossover_snapshot_state(
-            applied_profile, expected_topology_id=topology.topology_id,
-            expected_topology_fingerprint=str(source.get("topology_fingerprint") or "") or None,
-        )
-    status["commissioning"] = commissioning_summary(
-        topology, profile=profile, applied_profile=applied_profile,
-    )
     return status
 
 
-def conductor_status(*, setup: Mapping[str, Any] | None = None) -> dict[str, Any]:
+def conductor_status() -> dict[str, Any]:
     """The live status
     :func:`~jasper.active_speaker.crossover_v2.conductor_context.resolve_conductor_context`
     reads.
@@ -345,8 +225,6 @@ def conductor_status(*, setup: Mapping[str, Any] | None = None) -> dict[str, Any
 
     ``active`` counts the crossover groups, never the driver targets: a subless
     ``full_range_passive`` speaker carries a driver target too.
-
-    ``setup`` is a setup report the caller already holds; ``None`` reads it.
     """
     topology = load_output_topology()
     return {
@@ -355,5 +233,5 @@ def conductor_status(*, setup: Mapping[str, Any] | None = None) -> dict[str, Any
         "topology": {"topology_id": topology.topology_id, "status": topology.status},
         "targets": {"drivers": active_driver_targets(topology)},
         "active": bool(crossover_speaker_groups(topology)),
-        "setup": read_active_speaker_setup_status() if setup is None else setup,
+        "setup": read_active_speaker_setup_status(include_diagnostics=False),
     }

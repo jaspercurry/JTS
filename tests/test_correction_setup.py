@@ -10,6 +10,7 @@ import asyncio
 import concurrent.futures
 import io
 import inspect
+import json
 import logging
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -427,28 +428,19 @@ def _capture(monkeypatch, status, run="wired-live"):
     return correction_capture._get_capture_slot_for("crossover_v2:")
 
 
-def _spy_slow_reads(monkeypatch, tmp_path):
-    """Log the crossover status answer's slow reads; each read answers with its call ordinal."""
-    from jasper.active_speaker import setup_status
+def _spy_timing_reads(monkeypatch, tmp_path):
+    """Log the crossover status answer's scans of the banked rounds."""
     from jasper.web import correction_crossover_backend as backend
     from jasper.web import correction_crossover_v2_state as v2state
 
     calls: list[str] = []
     applied = {"config": {"sha256": "a" * 64}, "source": {"measured_candidate_fingerprint": "fp"}}
-
-    def read(name, answer):
-        def spy(*_args, **_kwargs):
-            calls.append(name)
-            return {**answer, "read": len(calls)}
-        return spy
-
     monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(tmp_path / "output_topology.json"))
     monkeypatch.setattr(v2state, "_state_path_override", tmp_path / "v2_state.json")
     monkeypatch.setattr(v2volume, "session_volume_plan", lambda: SimpleNamespace(needs_recovery=False))
     monkeypatch.setattr(backend, "_run_snapshot", None)
     monkeypatch.setattr(backend, "load_applied_baseline_profile_state", lambda: applied)
-    monkeypatch.setattr(setup_status, "read_active_speaker_setup_status", read("setup", {"active": False}))
-    monkeypatch.setattr(backend, "latest_banked_rounds", read("rounds", {}))
+    monkeypatch.setattr(backend, "latest_banked_rounds", lambda *_args, **_kwargs: calls.append("rounds") or {})
     return calls, applied
 
 
@@ -457,10 +449,10 @@ def test_a_live_capture_reuses_its_first_status_answer_until_an_apply_or_another
     monkeypatch, tmp_path, status,
 ):
     """#5632 F1: the microphone reader shares this process, so a live run's
-    polls must not recompile graphs or rescan the banks."""
+    polls must not rescan the banks."""
     from jasper.web import correction_crossover_flow as flow
 
-    calls, applied = _spy_slow_reads(monkeypatch, tmp_path)
+    calls, applied = _spy_timing_reads(monkeypatch, tmp_path)
     idle, _ = flow.handle_status(capture=_capture(monkeypatch, None))
     capture = _capture(monkeypatch, status)
     first, _ = flow.handle_status(capture=capture)
@@ -470,25 +462,46 @@ def test_a_live_capture_reuses_its_first_status_answer_until_an_apply_or_another
     assert calls == []
     assert set(again) == set(idle)
     assert (idle["snapshot_at"], first["snapshot_at"], again["snapshot_at"]) == (None, None, first["generated_at"])
-    assert [again[key] for key in ("setup", "timing")] == [first[key] for key in ("setup", "timing")]
+    assert again["timing"] == first["timing"]
     assert (envelope["capture"]["session_id"], envelope["snapshot_at"]) == ("wired-live", first["generated_at"])
     applied["config"] = {"sha256": "b" * 64}
     assert flow.handle_status(capture=capture)[0]["snapshot_at"] is None
-    assert calls == ["setup", "rounds"]
+    assert calls == ["rounds"]
     calls.clear()
     assert flow.handle_status(capture=_capture(monkeypatch, status, run="wired-next"))[0]["snapshot_at"] is None
-    assert calls == ["setup", "rounds"]
+    assert calls == ["rounds"]
 
 
 @pytest.mark.parametrize("status", [None, "complete", "stopped", "failed"])
-def test_status_outside_a_live_capture_reads_every_slow_block_fresh(monkeypatch, tmp_path, status):
+def test_status_outside_a_live_capture_reads_the_timing_fresh(monkeypatch, tmp_path, status):
     from jasper.web import correction_crossover_flow as flow
 
-    calls, _ = _spy_slow_reads(monkeypatch, tmp_path)
+    calls, _ = _spy_timing_reads(monkeypatch, tmp_path)
     capture = _capture(monkeypatch, status)
     answers = [flow.handle_status(capture=capture)[0] for _ in range(2)]
-    assert calls == ["setup", "rounds"] * 2
-    assert [(answer["snapshot_at"], answer["setup"]["read"]) for answer in answers] == [(None, 1), (None, 3)]
+    assert calls == ["rounds"] * 2
+    assert [answer["snapshot_at"] for answer in answers] == [None, None]
+
+
+def test_a_status_poll_names_the_applied_tune_and_compiles_no_graph(monkeypatch, tmp_path):
+    """The open page asks every 5 s (#6674)."""
+    from jasper.active_speaker import bundles, measurement_emit
+    from jasper.active_speaker.design_draft import load_design_draft
+    from jasper.web import correction_crossover_flow as flow
+    from tests.apply_fixtures import prepare_candidate
+    from tests.test_correction_crossover_v2_endpoints import _run6_measured_candidate, _seed_baseline_apply_environment
+
+    topology, preset = _seed_baseline_apply_environment(monkeypatch, tmp_path)
+    monkeypatch.setattr(bundles, "sessions_dir", lambda: tmp_path / "sessions")
+    applied = prepare_candidate(_run6_measured_candidate(preset), topology, tmp_path / "applied.yml",
+                                design_draft=load_design_draft(topology=topology))
+    (tmp_path / "baseline_profile.json").write_text(json.dumps({**applied, "status": "applied"}))
+    compiled = []
+    monkeypatch.setattr(measurement_emit, "compile_tuning_graph", lambda *_args, **_kwargs: compiled.append(1) or "")
+
+    envelope, _ = flow.handle_envelope(capture=_capture(monkeypatch, None))
+
+    assert (envelope["applied"]["state"], compiled) == ("automatic", [])
 
 def test_capture_stop_callback_is_atomic_with_starting_state():
     stopped = threading.Event()

@@ -171,7 +171,7 @@ async def test_a_session_from_the_real_preparer_drives_the_measure_verb(monkeypa
 def test_the_pages_rear_pair_choice_starts_a_session_on_the_applied_base(monkeypatch, isolated_candidate_bank):
     """A rear pair plays its parent with the rear stage cleared, so the page's
     choice names no candidate and nothing is banked for it (ADR-0386)."""
-    monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda: {
+    monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda **_: {
         "programs": RUNNABLE_PROGRAMS, "near_field_drivers": (), "next_action": {"program": "rear"}})
     resolve = v2host.resolve_conductor_context
     for owner in (v2ctx, v2host):

@@ -116,7 +116,6 @@ def readiness_snapshot(
         "configured": not blocked,
         "volume_allowed": not blocked,
         "grouping_allowed": not blocked,
-        "commissioning": None,
         "safety_muted": blocked,
         "reason": headline["code"] if headline else None,
         "detail": headline["message"]
@@ -127,7 +126,6 @@ def readiness_snapshot(
             else "active speaker baseline is applied and output control is ready"
         ),
         "active_config_path": active_config_path or None,
-        "baseline_profile": None,
         "protected_profile": protected,
         "issues": issues,
     }

@@ -700,7 +700,7 @@ def _presets_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
         ("preset_catalog", lambda context: []),
     ):
         monkeypatch.setattr(tune_run, name, value)
-    monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda: {"next_action": {}})
+    monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda **_: {"next_action": {}})
     return ["plan"]
 
 
