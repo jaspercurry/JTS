@@ -305,8 +305,7 @@ def _offset_invariant_rms_and_max(
 
     **Pass a REAL prediction.** A CONSTANT ``predicted`` array collapses this into plain
     flatness-vs-band-mean on ``measured`` alone — the retired per-capture construction PR-5
-    removed. That reading is single-position, exclusion-blind, and NOT the speaker's flatness
-    (``active_speaker.flat_spec`` owns that claim on the spatial cloud).
+    removed. That reading is single-position, exclusion-blind, and NOT the speaker's flatness.
     """
     error = measured - predicted
     error -= float(np.mean(error))

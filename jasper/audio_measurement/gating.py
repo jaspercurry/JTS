@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import logging
 import math
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -48,19 +47,13 @@ PHASE_GATE_LEAD_MS = 1.0
 # 3/5/7/10 ms gates below this floor, holding to <=0.006 dB above it,
 # captures/gating-experiments-20260731 §4).
 #
-# SIZES NO WINDOW, and no refusal rule reads it. It bounds one verdict (#2551): the flat spec's
-# band clamps grade above it.
+# SIZES NO WINDOW, and no refusal rule reads it.
 TRUSTED_FLOOR_MULTIPLIER = 2.5
 
 
 FLOOR_SEARCH_BOUND = "search_span_bound"
-# Entanglement-floor provenance (:func:`f_entanglement_floor_hz`), the vocabulary's single home
-# (#3502). Unknown is NEVER read as clean: nothing was proven.
+#: Where a declared geometry's entanglement floor (:func:`f_entanglement_floor_hz`) came from.
 ENTANGLEMENT_SOURCE_DECLARED = "declared_geometry"
-ENTANGLEMENT_SOURCE_UNKNOWN = "unknown"
-#: The closed set of provenance words. A value outside it is a caller bug,
-#: not data: the field is a vocabulary, not free text.
-ENTANGLEMENT_SOURCES = frozenset({ENTANGLEMENT_SOURCE_DECLARED, ENTANGLEMENT_SOURCE_UNKNOWN})
 #: Where a gate's search bound came from: the declared room's first bounce at the
 #: capture's distance, or :data:`SEARCH_T_MAX_MS` with no room declared.
 SEARCH_BOUND_DECLARED = ENTANGLEMENT_SOURCE_DECLARED
@@ -78,8 +71,7 @@ def f_valid_floor_hz(window_s: float) -> float:
 
 def f_trusted_floor_hz(window_s: float) -> float:
     """``f_trusted ~= 2.5 / window_s``, disclosed beside :func:`f_valid_floor_hz`. Nothing in
-    the gate or refusal rules reads this; the flat spec's band clamps do (see
-    :data:`TRUSTED_FLOOR_MULTIPLIER`)."""
+    the gate or refusal rules reads this (see :data:`TRUSTED_FLOOR_MULTIPLIER`)."""
     return TRUSTED_FLOOR_MULTIPLIER * f_valid_floor_hz(window_s)
 
 
@@ -98,34 +90,6 @@ def intersect_bands(a: tuple[float, float], b: tuple[float, float]) -> tuple[flo
     """Strict ``lo < hi``: a zero-width touch, and any non-finite edge, is ``None``."""
     lo, hi = max(a[0], b[0]), min(a[1], b[1])
     return (lo, hi) if lo < hi else None
-
-
-@dataclass(frozen=True)
-class EntanglementFloor:
-    """The invariant lives HERE: a floor is known exactly when its source is not
-    :data:`ENTANGLEMENT_SOURCE_UNKNOWN`, enforced at construction."""
-
-    hz: float | None
-    source: str
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.source, str) or self.source not in ENTANGLEMENT_SOURCES:
-            raise ValueError(
-                f"source must be one of {sorted(ENTANGLEMENT_SOURCES)} "
-                f"(got {self.source!r})"
-            )
-        if (self.hz is None) != (self.source == ENTANGLEMENT_SOURCE_UNKNOWN):
-            raise ValueError(
-                f"floor and source disagree (got {self.hz!r} and {self.source!r}): "
-                "a known floor names where it came from, and an unknown one "
-                "carries no number"
-            )
-        if self.hz is not None:
-            if isinstance(self.hz, bool):
-                raise TypeError(f"floor must be a frequency, not a bool (got {self.hz!r})")
-            object.__setattr__(self, "hz", float(self.hz))
-        if self.hz is not None and not (math.isfinite(self.hz) and self.hz > 0.0):
-            raise ValueError(f"floor must be finite and positive (got {self.hz!r})")
 
 
 def analytic_signal(x: np.ndarray) -> np.ndarray:

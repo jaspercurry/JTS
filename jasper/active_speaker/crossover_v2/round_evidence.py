@@ -50,8 +50,7 @@ def measured_response_from_analysis(
 
     Block-average onto the analysis grid first (the smoother is an
     O(bins x window) Python loop and a raw grid costs seconds on a Pi), then
-    1/3-octave smooth, so the curve grades like every other in this subsystem
-    under ``flat_spec.evaluate_flat_spec``.
+    1/3-octave smooth.
     """
 
     if analysis is None:

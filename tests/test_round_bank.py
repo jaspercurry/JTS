@@ -10,7 +10,7 @@ import asyncio
 from dataclasses import replace
 import errno
 import json
-import re
+import shutil
 from itertools import combinations
 from unittest.mock import Mock
 
@@ -39,7 +39,6 @@ from jasper.active_speaker.crossover_v2.round_inputs import (
     round_inputs,
 )
 from jasper.active_speaker.crossover_v2.round_views import load_banked_round
-from jasper.active_speaker.crossover_v2.round_inputs import INDEX_FILENAME
 from jasper.active_speaker.run_manifest import RUN_MANIFEST_FILENAME
 from tests.run_manifest_fixture import manifest_set, write_bundle_manifest, write_manifest
 from tests.test_crossover_v2_round_frequency_view import summed_capture_bundle  # noqa: F401
@@ -144,6 +143,74 @@ def test_a_banked_round_is_never_overwritten(tmp_path):
 
     assert bank_round(session_dir, **kwargs) == first
     assert (first.path / "provenance.json").is_file()
+
+
+@pytest.mark.parametrize("provenance", [None, '{"session_id": "', "[]"], ids=["missing", "truncated", "not-an-object"])
+def test_a_round_cut_while_banking_is_banked_again(tmp_path, provenance):
+    session_dir = _live_session(tmp_path)
+    kwargs = {"campaign_root": tmp_path / "campaigns", **_ssot(tmp_path, present=False)}
+    cut = bank_round(session_dir, **kwargs).path
+    (cut / "provenance.json").unlink()
+    if provenance is not None:
+        (cut / "provenance.json").write_text(provenance)
+    (cut / "half-written").touch()
+
+    banked = bank_round(session_dir, **kwargs)
+
+    assert banked.path == cut and not (cut / "half-written").exists()
+    assert json.loads((cut / "provenance.json").read_text()) == banked.provenance
+    assert load_banked_round(cut).session_dir == round_inputs(cut).session_dir
+
+
+@pytest.mark.parametrize("cut_at, banked_again_as", [
+    ("views", "run"), ("no-tune-then", None), ("truncated", "today"), ("bundle", "today"), ("second-bank", "run"),
+])
+def test_a_round_banked_again_names_the_tune_its_run_played(tmp_path, monkeypatch, cut_at, banked_again_as):
+    """Another tune applied between the cut and the second bank is not the run's: only a document
+    the cut lost is read from the speaker again. A second bank that fails loses none."""
+    session_dir = _live_session(tmp_path)
+    paths = _ssot(tmp_path, present=True)
+    kwargs = {"campaign_root": tmp_path / "campaigns", **paths}
+
+    def apply(when):
+        paths["applied_profile_path"].write_text(json.dumps({
+            "kind": bp.BASELINE_PROFILE_KIND, "artifact_schema_version": bp.SCHEMA_VERSION,
+            "status": "applied", "applied_at": when, "recomposition_snapshot": {}}))
+
+    apply("run")
+    if cut_at == "no-tune-then":
+        paths["applied_profile_path"].unlink()
+    cut = bank_round(session_dir, **kwargs).path
+    (cut / "provenance.json").unlink()
+    if cut_at == "truncated":
+        (cut / "applied-profile.json").write_text('{"kind": "')
+    if cut_at == "bundle":
+        for entry in cut.iterdir():
+            if entry.is_file():
+                entry.unlink()
+    apply("today")
+    if cut_at == "second-bank":
+        with monkeypatch.context() as patch, pytest.raises(OSError):
+            patch.setattr(shutil, "copytree", Mock(side_effect=OSError(errno.ENOSPC, "disk full")))
+            bank_round(session_dir, **kwargs)
+
+    bank_round(session_dir, **kwargs)
+
+    assert json.loads((cut / "packet.json").read_text())["applied"].get("applied_at") == banked_again_as
+
+
+def test_a_round_whose_provenance_cannot_be_opened_is_not_removed(tmp_path):
+    """An error of the disk is not a cut bank: the round stays."""
+    session_dir = _live_session(tmp_path)
+    kwargs = {"campaign_root": tmp_path / "campaigns", **_ssot(tmp_path, present=False)}
+    banked = bank_round(session_dir, **kwargs).path
+    (banked / "provenance.json").unlink()
+    (banked / "provenance.json").mkdir()
+
+    with pytest.raises(OSError):
+        bank_round(session_dir, **kwargs)
+
+    assert (banked / "packet.json").is_file()
 
 
 def test_a_round_its_bookkeeping_refuses_leaves_no_half_built_round(tmp_path):
@@ -431,14 +498,6 @@ def test_packet_keeps_program_analysis_views_and_series_stats(tmp_path, request,
         assert series["stats"]["band_means_db"] and series["stats"]["low_end_means_db"]
         if purpose == "room":
             assert series["pose"]["kind"] == "seat"
-    index = (banked.path / INDEX_FILENAME).read_text().splitlines()
-    assert f"Fingerprint: {packet['packet_fingerprint']}" in index
-    for series in packet["series"]:
-        assert any(f"candidate {series['candidate_id']}; set {series['set_id']}; take {series['take_id']}" in line for line in index)
-    heads = ("Measured:", "Applied:", "Result:", "gate ", "series ",
-             "## Artifacts", "## Tools", "Fingerprint:")
-    positions = [next(i for i, line in enumerate(index) if line.startswith(head)) for head in heads]
-    assert positions == sorted(positions)
 
 
 @pytest.mark.parametrize("probe", [False, True], ids=["", "probed"])
@@ -586,8 +645,8 @@ def test_a_kept_take_whose_record_cannot_be_read_is_listed_with_the_gap(tmp_path
 
 
 def test_the_bank_tags_every_series_and_draws_the_kept_takes(tmp_path, monkeypatch):
-    """Every banked take's series carries its selection; the bank's picture and
-    its index draw the takes the round kept (#5737 C1b)."""
+    """Every banked take's series carries its selection; the bank's picture draws
+    the takes the round kept (#5737 C1b)."""
     source = bank_seat_round(tmp_path / "source")
     session = round_inputs(source).session_dir
     refused = next(document["take_id"] for _, document in measurement_documents(session))
@@ -605,8 +664,6 @@ def test_the_bank_tags_every_series_and_draws_the_kept_takes(tmp_path, monkeypat
     view = json.loads((banked.path / "frequency_view.json").read_text())
     curves = {f"{run['slot']}:{curve['id']}": curve for run in view["runs"] for curve in run["series"]}
     assert drawn and all(curves[selector]["selected"] for selector in drawn)
-    listed = [line for line in (banked.path / INDEX_FILENAME).read_text().splitlines() if line.startswith("series ")]
-    assert listed and not any(f"take {refused};" in line or line.endswith(f"take {refused}") for line in listed)
 
 
 def test_each_view_set_banks_the_layers_it_played(tmp_path):
@@ -685,12 +742,6 @@ def test_packet_stats_measure_flatness_about_the_series_mean(tmp_path, window, l
         "applied_at": applied["applied_at"], "layer_fingerprints": layer_fingerprints(applied),
         "layers": {"driver": True, "room": True, "bass": True, "rear": False},
     }
-    match = re.search(r"^Applied: candidate ([0-9a-f]{12}) · record ([0-9a-f]{12}) · (.+)$",
-                      (banked.path / INDEX_FILENAME).read_text(), re.MULTILINE)
-    assert match is not None
-    assert match.groups()[:2] == (packet["applied"]["candidate"][:12], packet["applied"]["record"])
-    assert len(packet["applied"]["candidate"]) == 64
-    assert json.loads(match[3]) == packet["applied"]["layers"]
 
 
 @pytest.mark.parametrize("purpose", ["room", "speaker"])

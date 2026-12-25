@@ -52,7 +52,6 @@ from jasper.active_speaker.run_manifest import (
 from jasper.active_speaker.round_packet import write_round_packet
 from jasper.active_speaker.alignment_evidence import commissioning_alignment
 from jasper.active_speaker.round_copy import PLACE_MICROPHONE, coverage_lines, pose_name, round_lines
-from jasper.active_speaker.round_packet_report import _pose_token
 from jasper.active_speaker.capture_provenance import stimulus_peak_dbfs
 from jasper.active_speaker.session_volume_plan import SessionVolumeRestoreResult
 from jasper.audio_measurement.calibration import MicSensitivity
@@ -205,10 +204,10 @@ def test_a_walk_groups_configs_and_repeats_under_one_pose_grant(angles, candidat
 
 
 @pytest.mark.parametrize("read", [
-    pose_name, _pose_token, lambda pose: directivity_pose({"pose": pose}),
+    pose_name, lambda pose: directivity_pose({"pose": pose}),
     lambda pose: SetTakes("set", {}, ({"selected": True, "pose": pose},)).on_axis,
     lambda pose: commissioning_alignment([{"pose": pose, "base": True, "candidate_id": None}]),
-], ids=["round_lines", "packet_index", "directivity", "mark_takes", "alignment"])
+], ids=["round_lines", "directivity", "mark_takes", "alignment"])
 def test_each_reader_of_a_banked_pose_tells_the_azimuth_the_executor_wrote(read):
     banked = {degrees: plan_run._pose(SimpleNamespace(pose=Pose(degrees, 0))) for degrees in (0, 20)}
     assert banked[20]["azimuth_deg"] == 20

@@ -14,7 +14,9 @@ from typing import Any, Literal, Mapping, NamedTuple, overload
 import numpy as np
 
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, EvidenceUnavailable
+from jasper.audio_measurement.gating import f_trusted_floor_hz
 from jasper.audio_measurement.trusted_band import TrustedBand, banked_band
+from jasper.platform.json_fields import finite_float
 
 from ..measurement_programs import PURPOSE_BASS, PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER
 from ..run_manifest import kept_measurements
@@ -125,6 +127,14 @@ def take_curve(
             "record": record.get("record_id"), "take_id": record.get("take_id"), "field": "curves",
             "role": role, "window": window})
     return curve
+
+
+def gate_fields(curve: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The gate a banked curve was read through; each field is ``None`` for no curve or no gate."""
+    curve = curve or {}
+    window = finite_float(curve.get("gate_window_ms"))
+    return {**{key: curve.get(key) for key in ("gate_window_ms", "validity_floor_hz", "floor_source")},
+            "trusted_floor_hz": finite_float(f_trusted_floor_hz(window / 1000)) if window is not None else None}
 
 
 def curve_band(record: Mapping[str, Any], curve: Mapping[str, Any]) -> TrustedBand:

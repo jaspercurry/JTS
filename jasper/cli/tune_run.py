@@ -24,7 +24,7 @@ from jasper.active_speaker.crossover_v2.contracts import CrossoverV2FlowError
 from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS, REASON_USER_STOPPED, SETUP_CALLS, CrossoverV2Refused
 from jasper.active_speaker.crossover_v2.round_inputs import round_artifact_dir
 from jasper.active_speaker.measurement_programs import (
-    RUNNABLE_PROGRAMS, DriverNotOfferedError, LayoutNotOfferedError, PosesNameALayoutError, UnknownPresetError,
+    PURPOSE_REAR, RUNNABLE_PROGRAMS, DriverNotOfferedError, LayoutNotOfferedError, PosesNameALayoutError, UnknownPresetError,
     available_presets, first_plan, near_field_drivers, trial_preset,
 )
 from jasper.active_speaker.movers import MOVER_ARM, MOVER_CONFIRMED, MOVERS
@@ -34,7 +34,7 @@ from jasper.active_speaker.preset_catalog import preset_catalog
 from jasper.active_speaker.round_copy import packet_lines, status_lines
 from jasper.active_speaker.run_request import REQUEST_KEYS, RunRequest, resolve_plan, run_envelope, run_mover
 from jasper.active_speaker.setup_status import conductor_status
-from jasper.active_speaker.tuning_calls import TUNE, program_call, tune_call
+from jasper.active_speaker.tuning_calls import FIT_REAR, TUNE, program_call, tune_call
 from jasper.active_speaker.wizard_client import (
     CSRF_PAGE_PATH, REASON_RUN_NOT_LIVE, REASON_WAIT_TIMEOUT, WizardClient, connection_args, error_of, wait_for_round,
 )
@@ -56,7 +56,7 @@ WAIT_TIMEOUT_S = 90.0
 ARM_TIMEOUT_S = 900.0
 #: argparse reads a lone negative number as a value, but not a bearing list that starts with one.
 _BEARINGS = re.compile(r"^-\d+(\.\d+)?(,[+-]?\d+(\.\d+)?)*$")
-_RUN_FLAGS = ("program", "tune", "request", "layout", "poses", "driver", "candidates", "repeats", "mover", "level_db")
+_RUN_FLAGS = ("program", "tune", "request", *REQUEST_KEYS[1:])
 _PLAN: NextCall = ((TUNE, "plan"), "lists the runs this speaker can measure now")
 _WAIT_NOW: NextCall = ((TUNE, "wait", "--timeout", "0"), "reads where the run stands")
 _NO_RUN = ("No run is live on this speaker. A run ends when it finishes or stops, and when the speaker's "
@@ -166,12 +166,16 @@ def _cmd_catalog(args: argparse.Namespace) -> int:
     rows = presets if args.detail else [_catalog_row(row) for row in presets]
     action = commissioning_coordinator.load_commissioning_view().get("next_action") or {}
     ready = next((row["preset"] for row in map(_catalog_row, presets) if row["ready"]), None)
+    words: tuple[str, ...]
+    if action.get("id") == "run_program":
+        words, why = FIT_REAR if action["program"] == PURPOSE_REAR else (
+            ("plan", "--program", action["program"]), f"{action['label']} ({action['reason_code']})")
+    elif ready:
+        words, why = ("plan", "--program", ready), "the preflight and price of one run"
+    else:
+        words, why = ("plan", "--detail"), "each preset's layouts and why it is blocked"
     return answer("plan", schema=ANSWER_SCHEMAS["plan"], subject={}, parameters={"detail": args.detail},
-                  line=f"{len(rows)} presets", presets=rows,
-                  next=[_call("plan", "--program", action["program"], why=f"{action['label']} ({action['reason_code']})")
-                        if action.get("id") == "run_program" else
-                        _call("plan", "--program", ready, why="the preflight and price of one run") if ready
-                        else _call("plan", "--detail", why="each preset's layouts and why it is blocked")])
+                  line=f"{len(rows)} presets", presets=rows, next=[_call(*words, why=why)])
 
 
 def _cmd_plan(args: argparse.Namespace) -> int:
@@ -327,12 +331,17 @@ def _wait(client: WizardClient, args: argparse.Namespace, *, timeout_s: float, r
     if arm.get("arm", {}).get("exit") == "arm_park_unconfirmed":
         return failed(EXIT_UNREADABLE, "arm_park_unconfirmed", {}, code="arm_park_unconfirmed", evidence=arm,
                       next_call=_WAIT_NOW)
+    session_dir = ""
     if result["status"] in ("lost", "failed"):
         code = str(result["reason"])
-        return failed(EXIT_UNREADABLE if result["status"] == "lost" else EXIT_REFUSED, code,
-                      _NO_RUN if code == REASON_RUN_NOT_LIVE else {}, code=code,
-                      next_call=_PLAN if code == REASON_RUN_NOT_LIVE else _WAIT_NOW)
-    if result["status"] != "terminal":
+        # A restart of the service drops the run, not the session it had begun to bank.
+        cut = round_bank.cut_bundle() if code == REASON_RUN_NOT_LIVE and run_id is None else None
+        if cut is None:
+            return failed(EXIT_UNREADABLE if result["status"] == "lost" else EXIT_REFUSED, code,
+                          _NO_RUN if code == REASON_RUN_NOT_LIVE else {}, code=code,
+                          next_call=_PLAN if code == REASON_RUN_NOT_LIVE else _WAIT_NOW)
+        session_dir, result = str(cut), {}
+    elif result["status"] != "terminal":
         if arm:
             return failed(EXIT_UNREADABLE, REASON_WAIT_TIMEOUT, {}, evidence=arm,
                           next_call=((TUNE, "wait", "--stop"), "ends the run the arm no longer walks"))
@@ -341,7 +350,7 @@ def _wait(client: WizardClient, args: argparse.Namespace, *, timeout_s: float, r
         return answer(args.verb, schema=ANSWER_SCHEMAS["wait"], subject={}, parameters={}, line="",
                       state=_end(result.get("code")), reason=result.get("code"), **arm,
                       next=[_ended_next(result.get("code"))])
-    session_dir = _round_session_dir(str(result["run_id"]))
+    session_dir = session_dir or _round_session_dir(str(result["run_id"]))
     if not session_dir:
         return failed(EXIT_UNREADABLE, "capture_bundle_unavailable", {}, evidence=arm, next_call=_WAIT_NOW)
     banked, error = round_bank.finish_round(Path(session_dir))

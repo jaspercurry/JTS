@@ -38,9 +38,7 @@ _ROLES = ("woofer", "tweeter")
 #: number under the old rule is the incident's; one that only produced the
 #: good number under the new rule would prove nothing.
 #:
-#: ``scripts/derive-crossover-incident-fixture.py`` builds this shape from a
-#: real bundle when one is on the laptop; these terms are the in-repo
-#: equivalent, so the pin runs in CI with no gitignored evidence.
+#: The incident's bundle is not in the repo; these terms stand in for it.
 _RAW_TRIM_DB = {"woofer": 0.0, "tweeter": -10.835}
 _TRIM_BAND_AVERAGE_DB = {"woofer": 0.150, "tweeter": -6.893}
 _GIVEBACK_DB = {"woofer": 2.728, "tweeter": 2.728}

@@ -42,12 +42,12 @@ from .crossover_v2.round_inputs import (
 )
 from .design_draft import ActiveSpeakerDesignDraftError, load_design_draft
 from .driver_safety import driver_passbands_from_safety_profile
-from .measurement_programs import IN_ROOM_OPTIONS, PURPOSE_BASS, PURPOSE_ROOM, first_plan
+from .measurement_programs import IN_ROOM_OPTIONS, PURPOSE_BASS, PURPOSE_REAR, PURPOSE_ROOM, first_plan
 from .output_contract import classify_output_contract, topology_rear_cabinets
 from .rear_recipe import REAR_BASIS_STALE, rear_basis_changes
 from .round_bank import RoundBankError, list_rounds, resolve_round
 from .session_volume_plan import MAX_WALL_CLOCK_CEILING_S
-from .tuning_calls import program_call, tune_call
+from .tuning_calls import FIT_REAR, program_call, tune_call
 from .tuning_notes import read_notes
 
 #: The most calls ``next`` names, most useful first, unless more rounds wait: three waiting rounds and a setup call.
@@ -85,9 +85,10 @@ def _recent(session_dir: Path | None) -> tuple[list[Path], dict[str, Any] | None
         return [], unavailable(evidence_code(exc), str(exc))
 
 
-def _setup(*, detail: bool) -> tuple[dict[str, Any], list[dict[str, str]]]:
+def _setup(*, detail: bool) -> tuple[dict[str, Any], list[dict[str, str]], list[dict[str, str]]]:
     """The microphone's calibration and the declared geometry a run needs, read through the owners ``jts-tune
-    setup`` writes through; and the setup call for each one missing, with what the person must give first."""
+    setup`` writes through; and the setup calls for a microphone and for a geometry that is missing, each with what
+    the person must give first."""
     found = resolved_household_mic()
     household = found[0] if found else read_household_mic(path=household_mic_path())
     # The run's preflight refuses without it (measure_spl_calibration_required): the same owner reads it here.
@@ -99,8 +100,8 @@ def _setup(*, detail: bool) -> tuple[dict[str, Any], list[dict[str, str]]]:
         declared = "none" if geometry is None else "declared"
     except (OSError, ValueError, KeyError, TypeError):
         geometry, declared = None, "unreadable"
-    if geometry is None:
-        missing.append(DECLARED_GEOMETRY_UNREADABLE if declared == "unreadable" else "declared_geometry_absent")
+    unplaced = ([] if geometry is not None else
+                [DECLARED_GEOMETRY_UNREADABLE if declared == "unreadable" else "declared_geometry_absent"])
     setup: dict[str, Any] = {
         "mic": None if household is None else {"model": household.model_key, "calibrated": found is not None,
                                                "sensitivity": sensitivity},
@@ -110,9 +111,11 @@ def _setup(*, detail: bool) -> tuple[dict[str, Any], list[dict[str, str]]]:
         setup.update(mic_record=household.to_dict() if household else None,
                      calibration=found[1].public_metadata() if found else None,
                      geometry_facts=geometry.facts() if geometry else None)
-    calls = [{"call": program_call(*SETUP_CALLS[code].words, installed=True), "why": SETUP_CALLS[code].why,
-              **({"person": person} if (person := SETUP_CALLS[code].person) else {})} for code in missing]
-    return setup, calls
+    mic_calls, geometry_calls = ([{
+        "call": program_call(*SETUP_CALLS[code].words, installed=True), "why": SETUP_CALLS[code].why,
+        **({"person": person} if (person := SETUP_CALLS[code].person) else {})} for code in codes]
+        for codes in (missing, unplaced))
+    return setup, mic_calls, geometry_calls
 
 
 def _block(packet: dict[str, Any] | None, name: str) -> dict[str, Any]:
@@ -278,7 +281,7 @@ def rear_basis_stale(document: Mapping[str, Any] | None) -> dict[str, Any] | Non
         return None
     changed = rear_basis_changes(document, geometry, len(topology_rear_cabinets(topology)) or None)
     return {"code": REAR_BASIS_STALE, "changed": changed,
-            "call": tune_call("fit", "rear", "--out", "<document.json>", installed=True)} if changed else None
+            "call": tune_call(*FIT_REAR[0], installed=True)} if changed else None
 
 
 def _needs_round(program: str, why: str) -> dict[str, str]:
@@ -325,11 +328,13 @@ class _Speaker:
             waiting.setdefault(str(self.action.get("program") or PURPOSE_BASS), Path(round_dir).name)
         return waiting
 
-    def next(self, setup: list[dict[str, str]]) -> list[dict[str, str]]:
+    def next(self, mic: list[dict[str, str]], geometry: list[dict[str, str]]) -> list[dict[str, str]]:
         """The one producer of status's ``next`` calls: a ``facts`` call for each round that waits for its
-        document, then the ``setup`` calls a run needs, then the call :func:`next_program_action` leads to, each
-        spelled as the speaker runs it. With no base, the first call says how one comes to exist. Bass is designed on
-        the room's round, so the room row names it too while that round is bass's and bass is not applied."""
+        document, then the ``mic`` and ``geometry`` setup calls a run needs, then the call
+        :func:`next_program_action` leads to, each spelled as the speaker runs it. For an empty rear stage that call
+        is ``fit rear``, which needs the geometry and no microphone. With no base, the first call says how one comes
+        to exist. Bass is designed on the room's round, so the room row names it too while that round is bass's and
+        bass is not applied."""
         bass = (self.rounds.get(PURPOSE_BASS) or {}).get("round_id") if not self.layers.get(PURPOSE_BASS) else None
         calls = [_call("facts", "--round", round_id, *(("--stage", name) if name in IN_ROOM_OPTIONS else ()),
                        why=f"design the {name} layer{' and the bass stage' if name == PURPOSE_ROOM and round_id == bass else ''}"
@@ -337,10 +342,13 @@ class _Speaker:
                  for name, round_id in self._waiting().items()]
         action = self.action
         program = str(action.get("program"))
+        setup = [*mic, *geometry]
         if action["reason_code"] == "complete":
             tail = [_call("status", "--rounds", why="every program is applied: the banked rounds")]
         elif action.get("round_dir"):
             tail = []
+        elif program == PURPOSE_REAR:
+            setup, tail = geometry, [_call(*FIT_REAR[0], why=FIT_REAR[1]), *mic]
         else:
             plan = first_plan(program)
             tail = [_needs_round(program, f"{program} needs a new round ({action['reason_code']}); its first "
@@ -360,7 +368,7 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
     identity = read_identity()
     bundles, context_error = _recent(None)
     context_error = context_error or speaker.bank_error
-    setup, setup_calls = _setup(detail=detail)
+    setup, mic, geometry = _setup(detail=detail)
     now = time.time()
     # A run lives in the daemon; a bundle still open on disk is a live run or one a restart cut, until no run could
     # still be held open.
@@ -389,7 +397,7 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
         **({"context_error": context_error} if context_error else {}),
         **({"run": run} if run else {}),
         "notes": read_notes(NOTES_SHOWN_DETAIL if detail else NOTES_SHOWN),
-        "next": [*wait, *refit, *speaker.next(setup_calls)][:MAX_NEXT],
+        "next": [*wait, *refit, *speaker.next(mic, geometry)][:MAX_NEXT],
     }
     if not detail:
         return answer

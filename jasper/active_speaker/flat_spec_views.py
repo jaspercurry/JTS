@@ -2,13 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The directivity re-reading of one already-graded flat-spec evaluation.
+"""Each measured position's departure from on-axis, over the speaker spec bands.
 
-Derived from a report
-:func:`~jasper.active_speaker.flat_spec.evaluate_flat_spec` already
-produced. Nothing here grades anything — no pass/fail, no tolerance, no
-re-deciding band membership, the reference frame or the trusted floor
-(that stays ``FlatSpecReport.overall_within_target``, #1868).
+Nothing here grades anything: no pass/fail, no tolerance (ADR-0505).
 """
 from __future__ import annotations
 
@@ -17,7 +13,8 @@ from typing import Any
 
 import numpy as np
 
-from jasper.active_speaker.flat_spec import BandResult, FlatSpecReport
+from jasper.active_speaker.flat_spec import graded_lo_hz, reference_band_hz, reference_level_db
+from jasper.audio_measurement.band_ladders import SPEC_BAND_EDGES_HZ
 from jasper.audio_measurement.series_stats import power_mean_across_db, power_mean_db
 
 
@@ -40,24 +37,6 @@ class PositionCurve:
     smoothing_fraction: int
     degrees: float | None = None
     take_id: str = ""
-
-
-def _exclusion_mask(
-    freqs_hz: np.ndarray, intervals: tuple[tuple[float, float], ...],
-) -> np.ndarray | None:
-    """The report's own published exclusion intervals, applied to another
-    axis — a containment test against the published result, not a second
-    run of the screen (which cannot even be evaluated for one position).
-    Endpoints inclusive on both sides. ``None`` when nothing is excluded.
-    """
-    if not intervals:
-        return None
-    mask = np.zeros(len(freqs_hz), dtype=bool)
-    for f_lo, f_hi in intervals:
-        mask |= (freqs_hz >= f_lo) & (freqs_hz <= f_hi)
-    if not bool(mask.any()):
-        return None
-    return mask
 
 
 @dataclass(frozen=True)
@@ -185,20 +164,21 @@ def _unevaluated_row(position: PositionCurve, reason: str) -> DirectivityRow:
 
 
 def _directivity_band(
-    band: BandResult,
+    f_lo_hz: float,
+    f_hi_hz: float,
+    trusted_floor_hz: float | None,
     freqs_hz: np.ndarray,
     position_db: np.ndarray,
     reference_db: np.ndarray,
-    included: np.ndarray,
 ) -> DirectivityBand:
     """One band of one row's split. See :class:`DirectivityBand` for the math."""
-    graded_lo = band.graded_lo_hz if band.graded_lo_hz is not None else band.f_lo_hz
-    inside = included & (freqs_hz >= graded_lo) & (freqs_hz < band.f_hi_hz)
+    graded_lo = graded_lo_hz(f_lo_hz, trusted_floor_hz)
+    inside = (freqs_hz >= graded_lo) & (freqs_hz < f_hi_hz)
     n_bins = int(inside.sum())
     if n_bins == 0:
         return DirectivityBand(
-            f_lo_hz=band.f_lo_hz,
-            f_hi_hz=band.f_hi_hz,
+            f_lo_hz=f_lo_hz,
+            f_hi_hz=f_hi_hz,
             graded_lo_hz=graded_lo,
             n_bins=0,
             level_offset_db=None,
@@ -206,9 +186,7 @@ def _directivity_band(
             shape_max_hz=None,
             shape_rms_db=None,
             evaluable=False,
-            not_evaluated_reason=(
-                "no bin of this grid survives the graded edge and the exclusion mask"
-            ),
+            not_evaluated_reason="no bin of this grid lies inside the graded band",
         )
     level_offset_db = power_mean_db(position_db[inside]) - power_mean_db(
         reference_db[inside],
@@ -216,8 +194,8 @@ def _directivity_band(
     shape = (position_db[inside] - reference_db[inside]) - level_offset_db
     worst = int(np.argmax(np.abs(shape)))
     return DirectivityBand(
-        f_lo_hz=band.f_lo_hz,
-        f_hi_hz=band.f_hi_hz,
+        f_lo_hz=f_lo_hz,
+        f_hi_hz=f_hi_hz,
         graded_lo_hz=graded_lo,
         n_bins=n_bins,
         level_offset_db=level_offset_db,
@@ -230,20 +208,23 @@ def _directivity_band(
 
 
 def directivity_table(
-    report: FlatSpecReport,
     positions: tuple[PositionCurve, ...],
     *,
     reference_role: str,
+    trusted_floor_hz: float | None = None,
+    trusted_ceiling_hz: float | None = None,
 ) -> DirectivityTable:
     """Departure from the per-bin power mean of the ``reference_role``
-    positions, split per graded band into a level difference and residual
+    positions, split per spec band into a level difference and residual
     shape. A shared trim changes neither. All positions
     must share one frequency axis; a mismatched one is a not-evaluated
     row, never resampled. No ``reference_role`` position leaves the table
     ``evaluable=False`` with every position still listed (UNSAMPLED, never
-    an implied flat reference).
+    an implied flat reference). A shared axis that holds no bin of the
+    reference band raises ``ValueError``.
     Consumed by ``jts-tune view directivity``.
     """
+    reference_band = reference_band_hz(trusted_floor_hz, trusted_ceiling_hz)
     reference = [p for p in positions if p.role == reference_role]
     if not reference:
         reason = f"no position carries the reference role {reference_role!r}"
@@ -252,7 +233,7 @@ def directivity_table(
             reference_role=reference_role,
             reference_position_ids=(),
             reference_db=(),
-            reference_band_hz=report.reference_band_hz,
+            reference_band_hz=reference_band,
             rows=tuple(_unevaluated_row(p, reason) for p in positions),
             angles_recorded=False,
             evaluable=False,
@@ -279,7 +260,7 @@ def directivity_table(
             reference_role=reference_role,
             reference_position_ids=(),
             reference_db=(),
-            reference_band_hz=report.reference_band_hz,
+            reference_band_hz=reference_band,
             rows=tuple(_unevaluated_row(p, reason) for p in positions),
             angles_recorded=False,
             evaluable=False,
@@ -288,13 +269,11 @@ def directivity_table(
     reference_db = power_mean_across_db(
         np.vstack([np.asarray(p.magnitude_db, dtype=float) for p in usable_reference]),
     )
-    excluded = _exclusion_mask(grid, report.excluded_intervals)
-    included = np.ones(len(grid), dtype=bool) if excluded is None else ~excluded
+    reference_level = reference_level_db(grid, reference_db, trusted_floor_hz, trusted_ceiling_hz)
     reference_ids = tuple(p.position_id for p in usable_reference)
     # Membership by IDENTITY, never `in`: `==` on dataclasses holding numpy
     # arrays returns an array, not a bool.
     reference_identities = {id(p) for p in usable_reference}
-    ref_lo, ref_hi = report.reference_band_hz
 
     rows: list[DirectivityRow] = []
     for position in positions:
@@ -306,12 +285,7 @@ def directivity_table(
             )
             continue
         position_db = np.asarray(position.magnitude_db, dtype=float)
-        in_band = included & (grid >= ref_lo) & (grid < ref_hi)
-        level_offset_db: float | None = None
-        if bool(in_band.any()):
-            level_offset_db = power_mean_db(
-                position_db[in_band],
-            ) - power_mean_db(reference_db[in_band])
+        level_db = reference_level_db(grid, position_db, trusted_floor_hz, trusted_ceiling_hz)
         rows.append(
             DirectivityRow(
                 position_id=position.position_id,
@@ -319,11 +293,11 @@ def directivity_table(
                 degrees=position.degrees,
                 take_id=position.take_id,
                 in_reference=id(position) in reference_identities,
-                level_offset_db=level_offset_db,
+                level_offset_db=level_db - reference_level,
                 normalized_db=tuple(float(v) for v in (position_db - reference_db)),
                 bands=tuple(
-                    _directivity_band(band, grid, position_db, reference_db, included)
-                    for band in report.bands
+                    _directivity_band(lo, hi, trusted_floor_hz, grid, position_db, reference_db)
+                    for lo, hi in SPEC_BAND_EDGES_HZ
                 ),
                 evaluable=True,
                 not_evaluated_reason="",
@@ -335,7 +309,7 @@ def directivity_table(
         reference_role=reference_role,
         reference_position_ids=reference_ids,
         reference_db=tuple(float(v) for v in reference_db),
-        reference_band_hz=report.reference_band_hz,
+        reference_band_hz=reference_band,
         rows=tuple(rows),
         angles_recorded=bool(evaluated) and all(row.degrees is not None for row in evaluated),
         evaluable=True,

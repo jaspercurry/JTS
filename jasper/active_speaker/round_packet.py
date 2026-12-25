@@ -24,9 +24,9 @@ from .candidate_bank import CandidateBankRefusal, find_banked_candidate
 from .candidate_parts import declared_layer_fingerprints
 from .crossover_v2.evidence_packet import EVIDENCE_KEY, build_round_evidence, fingerprinted
 from .crossover_v2.intervention import CloudFitTerms
-from .crossover_v2.position_cycle import OWN_WINDOW, take_curve
+from .crossover_v2.position_cycle import OWN_WINDOW, gate_fields, take_curve
 from .crossover_v2.round_inputs import (
-    INDEX_FILENAME, PACKET_FILENAME, PICTURE_FILENAME, ROUND_PACKET_SCHEMA, RoundInputs, SetTakes,
+    PACKET_FILENAME, PICTURE_FILENAME, ROUND_PACKET_SCHEMA, RoundInputs, SetTakes,
     round_inputs, prescription_sources, ROUND_INPUT_ERRORS, with_records,
 )
 from .frequency_plot import prepare_plot_curve
@@ -36,7 +36,6 @@ from .round_view_artifacts import ARTIFACT_BY_VIEW, PACKET_FAMILIES
 from .speaker_fit import design_clouds, speaker_fit
 from .measurement_programs import PURPOSE_REAR, PURPOSE_SPEAKER, run_purpose
 from .round_verdicts import round_verdicts
-from .round_packet_report import gate_fields, packet_index
 from .run_manifest import view_sets
 from .crossover_v2.refusal_copy import exception_detail
 
@@ -204,14 +203,14 @@ def write_round_packet(target: Path, manifest_path: str | None, views: list[dict
     if packet["fits"] or purpose == PURPOSE_SPEAKER:
         packet["verdicts"] = round_verdicts(packet, manifest=manifest, clouds=clouds, sources=sources)
     atomic_write_json(target / PACKET_FILENAME, packet)
-    (target / INDEX_FILENAME).write_text(packet_index(packet, target, manifest))
     return packet
 
 
 def wait_answer(banked: BankedRound, result: Mapping[str, Any], *, verbose: bool) -> dict[str, Any]:
     packet_path = banked.path / PACKET_FILENAME
     packet = json.loads(packet_path.read_text()) if packet_path.is_file() else {}
-    return {"result": result.get("result"), "reason": result.get("reason") or packet.get("reason") or result.get("code"),
+    return {"result": result.get("result") or packet.get("result"),
+            "reason": result.get("reason") or packet.get("reason") or result.get("code"),
             "preset": packet.get("preset"), "round_dir": str(banked.path),
             "packet": str(banked.path / PACKET_FILENAME),
             "picture": str(banked.path / PICTURE_FILENAME) if (banked.path / PICTURE_FILENAME).is_file() else None,

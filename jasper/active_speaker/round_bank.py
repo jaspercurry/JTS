@@ -45,11 +45,11 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple
 
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable, unavailable
-from jasper.platform.atomic_io import advisory_file_lock
+from jasper.platform.atomic_io import advisory_file_lock, atomic_write_json
 from jasper.platform.id_prefix import ID_AMBIGUOUS, ambiguity, ids_named
 from jasper.platform.log_event import log_event
 
-from .bundles import _UNFINISHED_STATES
+from .bundles import _UNFINISHED_STATES, list_bundles, sessions_dir
 from .candidate_bank import _directories, campaign_root as candidate_campaign_root
 
 # The first-char class excludes ".", so it rejects ".", ".." and any
@@ -65,6 +65,7 @@ __all__ = [
     "BankedRound",
     "RoundBankError",
     "bank_round",
+    "cut_bundle",
     "list_rounds",
     "resolve_round",
 ]
@@ -197,6 +198,30 @@ def _bookkeeping(
     return str(manifest), results
 
 
+def _banked_json(path: Path) -> dict[str, Any] | None:
+    """The JSON object a bank wrote at ``path``, or ``None`` when a cut lost or truncated it. A round
+    without its ``provenance.json`` was cut: that is a bank's last write."""
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return None
+    return document if isinstance(document, dict) else None
+
+
+def cut_bundle() -> Path | None:
+    """This box's newest session, for :func:`finish_round`, when its bank was cut; else ``None``. An older
+    cut round stays as it is: banked now, it would rank as newer than the rounds measured after it."""
+    root = candidate_campaign_root()
+    try:
+        for info in list_bundles(sessions_dir(), limit=1):
+            target = root / str(info.get("session_id"))
+            if target.exists() and _banked_json(target / "provenance.json") is None:
+                return Path(info["bundle_dir"])
+    except OSError:
+        pass
+    return None
+
+
 def bank_round(
     session_dir: Path,
     *,
@@ -249,19 +274,35 @@ def bank_round(
         )
     session_id = str(info.get("session_id") or session_dir.name)
     target = Path(campaign_root or candidate_campaign_root()) / session_id
-    if target.exists():
-        existing = json.loads((target / "provenance.json").read_text())
-        if existing.get("session_id") == session_id:
-            return BankedRound(target, existing)
-        raise RoundBankError(REASON_ALREADY_BANKED, f"{target} is already banked")
-
     documents = _ssot_documents(
         design_draft_path,
         applied_profile_path,
         repeat_floor_path,
         declared_geometry_path,
     )
-    target.mkdir(parents=True)
+    kept: set[str] = set()
+    again = target.exists()
+    if again:
+        existing = _banked_json(target / "provenance.json")
+        if existing is None:
+            # What lies beside the cut bundle is the run's own: the speaker may play another tune by now. A document
+            # missing there was absent at the run, unless the bundle lies alone: then none was copied yet.
+            # The run's documents stay on the disk throughout: a second bank can fail, or be cut, too.
+            held = {entry.name for entry in target.iterdir()}
+            if held - {"bundle"}:
+                documents = tuple(row for row in documents if row[0] in held)
+            kept = {name for name, _ in documents if _banked_json(target / name) is not None}
+            for entry in (target / name for name in held - kept):
+                if entry.is_dir():
+                    shutil.rmtree(entry)
+                else:
+                    entry.unlink()
+        elif existing.get("session_id") == session_id:
+            return BankedRound(target, existing)
+        else:
+            raise RoundBankError(REASON_ALREADY_BANKED, f"{target} is already banked")
+
+    target.mkdir(parents=True, exist_ok=again)
     banked = False
     try:
         shutil.copytree(
@@ -270,7 +311,7 @@ def bank_round(
             copy_function=_link_or_copy,
         )
         for name, source in documents:
-            if source is not None and source.is_file():
+            if name not in kept and source is not None and source.is_file():
                 shutil.copy2(source, target / name)
         manifest, views = _bookkeeping(
             target, target / "bundle" / session_dir.name, view_runner,
@@ -285,14 +326,12 @@ def bank_round(
             "session_id": session_id,
             "views": views,
         }
-        (target / "provenance.json").write_text(
-            json.dumps(provenance, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
+        atomic_write_json(target / "provenance.json", provenance)
         banked = True
     finally:
-        if not banked:
-            # Never leave a half-assembled round where a reader would find one.
+        if not banked and not again:
+            # Never leave a half-assembled round where a reader would find one. One that a cut left stays: the next
+            # wait finds it.
             shutil.rmtree(target, ignore_errors=True)
     return BankedRound(target, provenance)
 
