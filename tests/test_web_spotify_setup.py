@@ -16,7 +16,6 @@ import urllib.parse
 from email.message import Message
 from html.parser import HTMLParser
 from io import BytesIO
-from unittest import mock
 
 import pytest
 
@@ -406,8 +405,6 @@ def test_a_clear_whose_delete_fails_flashes_a_failure(monkeypatch, tmp_path, rou
         spotify_setup, "_restart_spotify_consumers",
         lambda: restarts.append(None) or RestartOutcome.RAN,
     )
-    flash_error = mock.Mock(wraps=spotify_setup.flash_error)
-    monkeypatch.setattr(spotify_setup, "flash_error", flash_error)
     registry = spotify_setup.Registry(path=str(tmp_path / "accounts.json"))
     cache = tmp_path / "jasper.cache.json"
     cache.write_text("{}")
@@ -425,9 +422,9 @@ def test_a_clear_whose_delete_fails_flashes_a_failure(monkeypatch, tmp_path, rou
     )
     h.do_POST()
 
-    flash_error.assert_called_once()
     assert h.status == int(http.HTTPStatus.SEE_OTHER)
     assert h.header_values("Location") == ["./"]
+    assert any(c.startswith("jts_flash=danger") for c in h.header_values("Set-Cookie"))
     assert restarts == []
     assert cache.exists()
     remaining = spotify_setup.Registry.load(registry.path).accounts

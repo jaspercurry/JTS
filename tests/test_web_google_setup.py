@@ -237,7 +237,6 @@ def patched_common():
     with mock.patch.object(google_setup, "begin_request",
                            return_value={"csrf_token": CSRF, "flash": ""}) as br, \
          mock.patch.object(google_setup, "send_html_response") as shr, \
-         mock.patch.object(google_setup, "send_see_other", send_see_other), \
          mock.patch.object(web_common, "send_see_other", send_see_other), \
          mock.patch.object(
              google_setup, "restart_voice_daemon",
@@ -556,14 +555,12 @@ def test_remove_deletes_the_account_and_only_its_token(
 def test_remove_whose_token_delete_fails_keeps_the_account(patched_common, tmp_path):
     path = _linked_registry(tmp_path, "jasper")
     failure = PermissionError(13, "Permission denied")
-    with mock.patch("os.unlink", side_effect=failure), \
-         mock.patch.object(google_setup, "flash_error",
-                           wraps=google_setup.flash_error) as flash_error:
+    with mock.patch("os.unlink", side_effect=failure):
         _post_handler(_cfg(registry_path=path), "/remove", {"name": "jasper"}).do_POST()
 
-    flash_error.assert_called_once()
     assert patched_common.send_see_other.call_count == 1
     assert patched_common.send_see_other.call_args.args[1] == "./"
+    assert patched_common.send_see_other.call_args.kwargs["tone"] == "danger"
     assert (tmp_path / "jasper.token.json").exists()
     assert [a.name for a in google_setup.GoogleRegistry.load(path).accounts] == ["jasper"]
     assert not patched_common.restart_voice_daemon.called
@@ -650,8 +647,7 @@ def test_callback_with_error_redirects_without_exchange(patched_common):
 def test_callback_with_long_error_caps_the_flash_cookie():
     # An unauthenticated GET can carry an arbitrary ?error= value. It must
     # be redacted and length-capped the same as any exception-derived
-    # flash (google_setup routes it through the same `flash_error` helper),
-    # so it can't inflate the Set-Cookie header. `send_see_other` is left
+    # flash, so it can't inflate the Set-Cookie header. `send_see_other` is left
     # unpatched here so the real cookie-building code runs end to end.
     fake = _make_bound_handler(_cfg(), "/callback?error=" + "x" * 2000)
     with mock.patch.object(google_setup, "_build_flow") as bf:
