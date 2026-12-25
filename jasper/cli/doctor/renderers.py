@@ -1035,8 +1035,7 @@ def check_renderer_device_resolvable() -> CheckResult:
     if failures:
         return CheckResult(
             label, "fail",
-            "; ".join(failures) + ". This is the bug class PR #223 "
-            "addressed — verify /etc/asound.conf exists and is mode "
+            "; ".join(failures) + ". Verify that /etc/asound.conf exists and is mode "
             "0644 so non-root renderer users can resolve user-space "
             "ALSA PCM names. EBUSY is expected only for active fan-in "
             "private lanes; Unknown PCM is always a real failure.",

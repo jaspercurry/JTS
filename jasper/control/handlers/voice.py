@@ -152,7 +152,7 @@ class VoiceRoutes(ControlHandlerMixin):
         # Non-OK outcomes map to non-2xx so remote and automation callers get an
         # actionable status.
         http_status = 200
-        if result.get("result") not in ("OK", "ALREADY_ENDED", None):
+        if result.get("result") not in ("OK", None):
             if result.get("result") in ("CAP", "PAUSED", "MUTED", "MEASURING", "NOT_READY"):
                 http_status = 503
             elif result.get("result") in ("BUSY", "NO_SESSION"):

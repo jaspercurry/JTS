@@ -384,8 +384,8 @@ def check_avahi_daemon() -> CheckResult:
     if (unit_state or {}).get("load_state") == "not-found":
         return CheckResult(
             label, "fail",
-            "avahi-daemon NOT installed. Re-run deploy/install.sh — "
-            "it now installs the package (2026-05-24+). Without it, "
+            "avahi-daemon NOT installed. Re-run deploy/install.sh, "
+            "which installs the package. Without it, "
             "`<hostname>.local` doesn't resolve and control clients can't "
             "discover this Pi.",
             reason=REASON_AVAHI_DAEMON_NOT_INSTALLED,

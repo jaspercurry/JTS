@@ -42,8 +42,8 @@ from jasper.volume.volume_scales import BT_VOLUME_MAX, bt_volume_to_listening_le
 
 logger = logging.getLogger("jasper.volume_observers")
 
-# How long a USB host's move waits for USB to become the active source. Longer
-# than any guided measurement
+# How long a USB host's move waits for USB to become the active source: as
+# long as the longest guided measurement
 # (jasper.active_speaker.session_volume_plan.MAX_WALL_CLOCK_CEILING_S), so a
 # move during one lands when it ends.
 HOST_MOVE_KEEP_SEC = 3600.0
