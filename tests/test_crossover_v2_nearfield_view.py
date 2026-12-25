@@ -187,10 +187,12 @@ def test_placements_past_the_near_field_read_the_gated_band_their_takes_banked(t
     assert [row["trusted"] for row in rows] == [False] * 6 + [True]
 
 
-def test_a_placement_states_the_band_its_take_banked_and_a_curve_without_one_refuses(tmp_path, capsys):
+@pytest.mark.parametrize("field", ["trusted_band", "sample_db"])
+def test_a_placement_states_the_band_its_take_banked_and_a_curve_without_a_field_it_needs_refuses(tmp_path, capsys, field):
     """A placement states the band its take banked on the curve read, as the
-    declarations stood when it was measured; a curve banked without one
-    refuses by that field, naming its take and window (#2902)."""
+    declarations stood when it was measured; a curve banked without one, or
+    without the sample that tells a level from one bin (ADR-0507), refuses by
+    that field, naming its take and window (#2902)."""
     bundle = tmp_path / "sessions" / "nearfield"
     bundle.mkdir(parents=True)
     (bundle / "info.json").write_text(json.dumps({"session_id": bundle.name}))
@@ -199,7 +201,7 @@ def test_a_placement_states_the_band_its_take_banked_and_a_curve_without_one_ref
     take, unbanked = (_take(take_id, "woofer", mm, level, seed=seed, gate_ms=(5.0,) * 3)
                       for take_id, mm, level, seed in (("w500", 500, 86.0, 0), ("w1000", 1000, 80.0, 1)))
     take["curves"][0]["trusted_band"] = banked
-    del unbanked["curves"][0]["trusted_band"]
+    del unbanked["curves"][0][field]
     out = ["--out", str(tmp_path / "nearfield.json")]
 
     write_manifest(bundle, program="drivers/each", groups=[{"set_id": "drivers", "capture_basis": {}, "takes": [take]}])
@@ -212,7 +214,7 @@ def test_a_placement_states_the_band_its_take_banked_and_a_curve_without_one_ref
     assert tune.main(["view", "nearfield", "--round", str(bundle), *out]) == round_views.EXIT_REFUSED
     refusal = json.loads(capsys.readouterr().out)
     assert (refusal["code"], {key: refusal["evidence"][key] for key in ("field", "take_id", "window")}) == (
-        TAKE_CURVES_NOT_BANKED, {"field": "trusted_band", "take_id": "w1000", "window": "gated"})
+        TAKE_CURVES_NOT_BANKED, {"field": field, "take_id": "w1000", "window": "gated"})
 
 
 def test_a_driver_reads_raw_with_its_fader_and_played_graph_divided_out():
@@ -221,7 +223,7 @@ def test_a_driver_reads_raw_with_its_fader_and_played_graph_divided_out():
     read one driver on one reference, over the band they swept only."""
     coarse = _take("coarse", "woofer", 15, 70.0, seed=3)
     curve, = coarse["curves"]
-    coarse["curves"] = [{**curve, **{key: curve[key][::2] for key in ("freqs_hz", "magnitude_db")},
+    coarse["curves"] = [{**curve, **{key: curve[key][::2] for key in ("freqs_hz", "magnitude_db", "sample_db")},
                          "repeat_curves": [{key: value[::2] for key, value in sweep.items()}
                                            for sweep in curve["repeat_curves"]]}]
     unmodelled = _graph(-6.0)

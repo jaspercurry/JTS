@@ -177,6 +177,20 @@ def parse_curve_magnitude(
     return freqs, magnitude, swept
 
 
+def curve_level(
+    record: Mapping[str, Any], curve: Mapping[str, Any],
+) -> tuple[np.ndarray, np.ndarray, tuple[float, float]]:
+    """:func:`parse_curve_magnitude` of a ``curve`` that ``record`` banked. A
+    curve that states no level refuses by ``sample_db``, naming the take, role
+    and window."""
+    parsed = parse_curve_magnitude(curve)
+    if parsed is None:
+        raise EvidenceUnavailable(TAKE_CURVES_NOT_BANKED, {
+            "record": record.get("record_id"), "take_id": record.get("take_id"), "field": "sample_db",
+            "role": curve.get("role"), "window": curve.get("window")})
+    return parsed
+
+
 def measured_curve_band(
     curve: Mapping[str, Any],
 ) -> tuple[np.ndarray, np.ndarray, tuple[float, float]] | None:
