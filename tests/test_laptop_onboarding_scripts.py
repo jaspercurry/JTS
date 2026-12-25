@@ -200,6 +200,12 @@ case "$cmd" in
     printf '%s\n' "${FAKE_SETTLE_SECONDS:-0}"
     exit "${FAKE_SETTLE_RC:-0}"
     ;;
+  *jts-surface*)
+    eval "$cmd"
+    ;;
+  sudo*journalctl\ -k*)
+    printf '%s\n' "${FAKE_JOURNAL:-}"
+    ;;
   *jasper-doctor*)
     printf '\n  \033[32m\xe2\x9c\x93\033[0m service runtime state    no failed units\n\n'
     if [[ -n "${FAKE_DOCTOR_REPORT:-}" ]]; then
@@ -228,6 +234,15 @@ set -euo pipefail
 printf 'RSYNC' >> "$FAKE_LOG"
 for arg in "$@"; do printf ' %q' "$arg" >> "$FAKE_LOG"; done
 printf '\n' >> "$FAKE_LOG"
+"""
+
+
+# The Pi's own curl: 200 for every path but FAKE_DEAD_URL.
+FAKE_CURL = r"""#!/usr/bin/env bash
+url="${*: -1}"
+printf 'CURL %s\n' "$*" >> "$FAKE_LOG"
+if [[ "$url" == "${FAKE_DEAD_URL:-}" ]]; then printf 000; exit 7; fi
+printf 200
 """
 
 
@@ -305,6 +320,7 @@ class FakeRemote:
         self._write_executable(self.bin / "ssh", FAKE_SSH)
         self._write_executable(self.bin / "rsync", FAKE_RSYNC)
         self._write_executable(self.bin / "ping", FAKE_PING)
+        self._write_executable(self.bin / "curl", FAKE_CURL)
         self._write_executable(self.bin / "sleep", FAKE_SLEEP)
         self._write_executable(self.bin / "ssh-keygen", FAKE_SSH_KEYGEN)
         test_case.addCleanup(lambda: shutil.rmtree(self.tmp, ignore_errors=True))
@@ -876,6 +892,59 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                     self.assertIn(
                         "event=deploy.install_signal", result.stderr
                     )
+
+    def test_a_dead_page_or_a_killed_daemon_fails_the_deploy(self):
+        """Every ending marks the maintenance window once and shortens it once."""
+        killed = (
+            "kernel: oom-kill:constraint=CONSTRAINT_NONE,"
+            "task_memcg=/system.slice/nginx.service,task=nginx,pid=5,uid=33"
+        )
+        base = "http://127.0.0.1"
+        for label, overrides, expect_rc, probed in (
+            ("full", {}, 0, 1),
+            ("streambox", {"FAKE_INSTALL_PROFILE": "streambox"}, 0, 6),
+            ("dead page", {"FAKE_DEAD_URL": f"{base}/system/data.json"}, 1, 5),
+            ("no profile", {"FAKE_INSTALL_PROFILE": "other"}, 1, 0),
+            (
+                "dead control",
+                {
+                    "FAKE_INSTALL_PROFILE": "streambox",
+                    "FAKE_DEAD_URL": f"{base}:8780/healthz",
+                },
+                1,
+                30,
+            ),
+            ("killed daemon", {"FAKE_JOURNAL": killed}, 1, 1),
+        ):
+            with self.subTest(label):
+                fake = FakeRemote(self)
+                result = self.run_deploy(
+                    fake,
+                    env_local=None,
+                    PI_HOST="jts3.local",
+                    PI_USER="pi",
+                    JASPER_HOSTNAME="jts3.local",
+                    SKIP_AIRPLAY_HEALTH_SUPPRESS="",
+                    **overrides,
+                )
+
+                combined = result.stdout + result.stderr
+                calls = fake.calls().replace("\\", "").splitlines()
+                self.assertEqual(result.returncode, expect_rc, combined)
+                self.assertEqual("==> Done." in combined, expect_rc == 0)
+                probes = [c for c in calls if c.startswith("CURL ")]
+                self.assertEqual(len(probes), probed)
+                for probe in probes:
+                    self.assertIn("Host: jts3.local", probe)
+                windows = [
+                    c for c in calls if "jasper-airplay-health-suppress-until" in c
+                ]
+                self.assertEqual(len(windows), 2)
+                # A killed daemon still leaves the whole transcript.
+                self.assertEqual(
+                    any("jasper-doctor" in c for c in calls),
+                    expect_rc == 0 or "FAKE_JOURNAL" in overrides,
+                )
 
     def test_a_running_install_is_never_displaced_by_a_second_deploy(self):
         """Two installs must never interleave.

@@ -23,15 +23,10 @@ _FULL = "abc1234deadbeefcafe5678" + "0" * 17  # 40-ish chars, shape only
 _HARNESS = r"""
 set -o pipefail
 JTS_LIB_TARGET_OPTIONAL=1 source "@LIB@"
-# Extract the real verify_manifest_advanced() — def line through the first
-# column-0 '}'. eval defines it; nothing else in the deploy script runs.
-eval "$(awk '/^verify_manifest_advanced\(\) \{/{f=1} f{print} f&&/^\}$/{exit}' "@DEPLOY@")"
+# Extract the real functions — def line through the first column-0 '}'. eval
+# defines them; nothing else in the deploy script runs.
+eval "$(awk '/^(failure_box|deploy_fail|verify_manifest_advanced)\(\) \{/{f=1} f{print} /^\}$/{f=0}' "@DEPLOY@")"
 declare -F verify_manifest_advanced >/dev/null || { echo "harness: extraction failed" >&2; exit 99; }
-# Stub the external seam: the maintenance finalizer is a no-op (it would
-# otherwise try to ssh).
-finish_airplay_health_maintenance() { :; }
-cleanup_remote_facts() { :; }
-trap - EXIT
 SHA_FULL="@FULL@"; DIRTY=""; SHA="${SHA_FULL:0:8}"; PI_HOST="bench-pi.local"
 verify_manifest_advanced "$MANIFEST"
 """

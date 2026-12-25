@@ -410,6 +410,44 @@ finish_airplay_health_maintenance() {
     mark_airplay_health_maintenance "${AIRPLAY_HEALTH_POST_DEPLOY_SUPPRESS_SEC}"
 }
 
+failure_box() {
+    local rule="─────────────────────────────────────────────────────────────"
+    {
+        echo "$rule"
+        printf ' %s\n' "$@"
+        echo " Diagnose on the Pi:"
+        echo "   sudo /opt/jasper/.venv/bin/jasper-doctor --probe"
+        echo "   journalctl -u jasper-control -n 120 --no-pager"
+        echo "$rule"
+    } >&2
+}
+
+# deploy_fail <exit code> <line>...
+# The EXIT trap ends the maintenance window and removes the staged facts.
+deploy_fail() {
+    local rc="$1"
+    shift
+    failure_box "$@"
+    exit "$rc"
+}
+
+# Each path must answer 200 the way a browser reaches it: nginx, then the
+# socket-activated wizard or jasper-control behind its host guard, under the
+# speaker's own name. The retries cover a restart and a wizard's cold start.
+verify_surface() {
+    local body
+    echo "==> Verifying management surface (Host: ${HOSTNAME_FOR_INSTALL}): $*"
+    remote_body body \
+        'host="$1"; shift; n=5' \
+        'while :; do bad=""; for u in "$@"; do code=$(curl -s -o /dev/null -w "%{http_code}" -m 4 -H "Host: $host" "http://127.0.0.1$u") || code=000; [ "$code" = 200 ] || bad="$bad $u=$code"; done; [ -n "$bad" ] || exit 0; n=$(( n - 1 )); [ "$n" -gt 0 ] || break; sleep 3; done' \
+        'echo "event=deploy.surface_probe status=fail$bad" >&2; exit 1'
+    ssh_remote "$(remote_sh jts-surface "$body" "$HOSTNAME_FOR_INSTALL" "$@")" || \
+        deploy_fail 1 \
+            "DEPLOY VERIFICATION FAILED: the management surface is not" \
+            "answering at http://${HOSTNAME_FOR_INSTALL}/ (codes above)."
+    echo "  ✓ all answer 200 via nginx"
+}
+
 # Surface collateral OOM kills during the install window — even when the
 # install itself succeeded. See ADR-0174: on jts2 a source build OOM-killed
 # nginx AND jasper-voice, and the deploy tooling exited silently; the
@@ -486,23 +524,14 @@ verify_manifest_advanced() {
         fi
         return 0
     fi
-    finish_airplay_health_maintenance
-    trap 'cleanup_remote_facts' EXIT
-    cat <<EOF >&2
-─────────────────────────────────────────────────────────────
- DEPLOY VERIFICATION FAILED: the build manifest did not advance
- to the deployed commit on ${PI_HOST}.
-   expected: ${expected} (status=ok)
-   on Pi:    ${installed_full:-<none>} (status=${installed_status:-<none>})
- install.sh writes the manifest only as its final step, so this
- means the install did not run to completion (a half-updated box).
- The Pi still advertises its prior good build to the next deploy.
- Diagnose on the Pi:
-   sudo /opt/jasper/.venv/bin/jasper-doctor --probe
-   journalctl -u jasper-control -n 120 --no-pager
-─────────────────────────────────────────────────────────────
-EOF
-    exit 1
+    deploy_fail 1 \
+        "DEPLOY VERIFICATION FAILED: the build manifest did not advance" \
+        "to the deployed commit on ${PI_HOST}." \
+        "  expected: ${expected} (status=ok)" \
+        "  on Pi:    ${installed_full:-<none>} (status=${installed_status:-<none>})" \
+        "install.sh writes the manifest only as its final step, so this" \
+        "means the install did not run to completion (a half-updated box)." \
+        "The Pi still advertises its prior good build to the next deploy."
 }
 
 # 90 s is systemd's DefaultTimeoutStartSec: past it a Type=notify start has
@@ -543,12 +572,9 @@ gate_core_health() {
     case "${verdict%$'\r'} " in
         *" status=fail "*|*" speaker_silent=true "*)
             echo "  event=deploy.core_health status=fail rc=${rc}"
-            echo "─────────────────────────────────────────────────────────────" >&2
-            echo " DEPLOY VERIFICATION FAILED: the post-deploy core doctor"  >&2
-            echo " reported failed health or speaker silence on ${PI_HOST}." >&2
-            echo " Diagnose on the Pi:"                                      >&2
-            echo "   sudo /opt/jasper/.venv/bin/jasper-doctor --core"        >&2
-            echo "─────────────────────────────────────────────────────────────" >&2
+            failure_box \
+                "DEPLOY VERIFICATION FAILED: the post-deploy core doctor" \
+                "reported failed health or speaker silence on ${PI_HOST}."
             return 1 ;;
         *" status=ok "*) return 0 ;;
     esac
@@ -795,7 +821,8 @@ echo "==> Running install.sh on ${PI_HOST} (transcript: ~${PI_USER}/.jts-install
 # inflicted restart underruns as AirPlay reliability incidents. It is
 # shortened on the way out unless the install is still running.
 mark_airplay_health_maintenance "${AIRPLAY_HEALTH_DEPLOY_SUPPRESS_SEC}"
-trap 'finish_airplay_health_maintenance >/dev/null 2>&1 || true; cleanup_remote_facts' EXIT
+# Not silenced: under attended sudo its prompt must be on screen.
+trap 'finish_airplay_health_maintenance || true; cleanup_remote_facts' EXIT
 
 install_env="JASPER_DEPLOY_SHA=$(shell_quote "${SHA}${DIRTY}") \
 JASPER_DEPLOY_SHA_FULL=$(shell_quote "${SHA_FULL}${DIRTY}") \
@@ -829,31 +856,24 @@ if [[ "$DEPLOY_START_EPOCH" != "0" ]]; then
 fi
 
 if [[ "$install_rc" -ne 0 ]]; then
-    finish_airplay_health_maintenance
-    trap 'cleanup_remote_facts' EXIT
-    echo "─────────────────────────────────────────────────────────────" >&2
+    fail_lines=()
     if [[ "$OOM_PRODUCTION_HIT" == "1" ]]; then
-        echo " A live production daemon was OOM-killed during the build"   >&2
-        echo " (see above) — the build is unbounded for this box's RAM."   >&2
-        echo " Workstream A bounds it; for now free RAM and re-deploy."     >&2
+        fail_lines+=("A live production daemon was OOM-killed during the build (see above):"
+            "free RAM on the Pi and deploy again.")
     fi
-    if [[ "$INSTALL_OUTCOME" == "exited" ]]; then
-        echo " DEPLOY FAILED: install.sh exited ${install_rc} on ${PI_HOST}." >&2
-        echo " The build manifest was NOT advanced, so the Pi still"       >&2
-        echo " advertises its prior good build to the next deploy (no"     >&2
-        echo " half-updated lie)."                                         >&2
-    elif [[ "$INSTALL_OUTCOME" == "running" ]]; then
-        echo " DEPLOY FAILED: the install is still running on ${PI_HOST}"    >&2
-        echo " (see the event= line above); its manifest may yet advance."   >&2
-    else
-        echo " DEPLOY FAILED: ${INSTALL_UNIT} on ${PI_HOST} is gone with no" >&2
-        echo " exit status — a reboot? Transcript: ~${PI_USER}/.jts-install.log" >&2
-    fi
-    echo " Diagnose on the Pi:"                                            >&2
-    echo "   sudo /opt/jasper/.venv/bin/jasper-doctor --probe"             >&2
-    echo "   journalctl -u jasper-control -n 120 --no-pager"               >&2
-    echo "─────────────────────────────────────────────────────────────" >&2
-    exit "$install_rc"
+    case "$INSTALL_OUTCOME" in
+        exited)
+            fail_lines+=("DEPLOY FAILED: install.sh exited ${install_rc} on ${PI_HOST}."
+                "The build manifest was NOT advanced, so the Pi still"
+                "advertises its prior good build to the next deploy.") ;;
+        running)
+            fail_lines+=("DEPLOY FAILED: the install is still running on ${PI_HOST}"
+                "(see the event= line above); its manifest may yet advance.") ;;
+        *)
+            fail_lines+=("DEPLOY FAILED: ${INSTALL_UNIT} on ${PI_HOST} is gone with no"
+                "exit status — a reboot? Transcript: ~${PI_USER}/.jts-install.log") ;;
+    esac
+    deploy_fail "$install_rc" "${fail_lines[@]}"
 fi
 
 # install.sh returned success, but a production daemon may have been
@@ -883,105 +903,21 @@ echo "==> Build manifest now on Pi:"
 BUILD_MANIFEST="$(read_pi_file build.txt 2>/dev/null)" || BUILD_MANIFEST=""
 printf '%s\n' "${BUILD_MANIFEST:-(not present)}"
 
-if ! REMOTE_INSTALL_PROFILE="$(
-    read_pi_file install_profile 2>/dev/null | tail -n1 | tr -d '[:space:]'
-)"; then
-    finish_airplay_health_maintenance
-    trap 'cleanup_remote_facts' EXIT
-    echo "deploy-to-pi: could not read /var/lib/jasper/install_profile after install" >&2
-    echo "The deploy cannot choose the correct post-install verification path." >&2
-    exit 1
-fi
+REMOTE_INSTALL_PROFILE="$(read_pi_file install_profile 2>/dev/null | tail -n1 | tr -d '[:space:]')" || \
+    REMOTE_INSTALL_PROFILE=""
 case "$REMOTE_INSTALL_PROFILE" in
-    full|streambox)
-        ;;
-    "")
-        finish_airplay_health_maintenance
-        trap 'cleanup_remote_facts' EXIT
-        echo "deploy-to-pi: /var/lib/jasper/install_profile is empty after install" >&2
-        exit 1
-        ;;
+    full|streambox) ;;
     *)
-        finish_airplay_health_maintenance
-        trap 'cleanup_remote_facts' EXIT
-        echo "deploy-to-pi: invalid installed profile '${REMOTE_INSTALL_PROFILE}'" >&2
-        echo "Expected 'full' or 'streambox' in /var/lib/jasper/install_profile." >&2
-        exit 1
-        ;;
+        deploy_fail 1 \
+            "DEPLOY VERIFICATION FAILED: /var/lib/jasper/install_profile on ${PI_HOST}" \
+            "is not 'full' or 'streambox' after the install: '${REMOTE_INSTALL_PROFILE}'." ;;
 esac
 echo "==> Installed profile: ${REMOTE_INSTALL_PROFILE}"
 
-# Post-deploy verification: the management surface must answer through
-# nginx under the speaker's real hostname. This exercises the exact
-# path a browser takes — nginx → socket-activated system wizard →
-# jasper-control behind its management-host guard — and fails the
-# deploy loudly instead of leaving a silently broken dashboard: a host
-# guard that 403s every /system/ poll (host_not_allowed) is otherwise
-# invisible at deploy time. Retries cover jasper-control's restart window and
-# the wizard's socket-activation cold start.
 if [[ "$REMOTE_INSTALL_PROFILE" == "streambox" ]]; then
-    echo "==> Verifying streambox management surface (Host: ${HOSTNAME_FOR_INSTALL})"
-    verify_cmd="control=000; root=000; system=000; sources=000; sound=000; spotify=000; \
-for attempt in 1 2 3 4 5; do \
-control=\$(curl -s -o /dev/null -w '%{http_code}' -m 4 \
-http://127.0.0.1:8780/healthz || echo 000); \
-root=\$(curl -s -o /dev/null -w '%{http_code}' -m 4 \
--H $(shell_quote "Host: ${HOSTNAME_FOR_INSTALL}") \
-http://127.0.0.1/ || echo 000); \
-system=\$(curl -s -o /dev/null -w '%{http_code}' -m 4 \
--H $(shell_quote "Host: ${HOSTNAME_FOR_INSTALL}") \
-http://127.0.0.1/system/data.json || echo 000); \
-sources=\$(curl -s -o /dev/null -w '%{http_code}' -m 4 \
--H $(shell_quote "Host: ${HOSTNAME_FOR_INSTALL}") \
-http://127.0.0.1/sources/state || echo 000); \
-sound=\$(curl -s -o /dev/null -w '%{http_code}' -m 4 \
--H $(shell_quote "Host: ${HOSTNAME_FOR_INSTALL}") \
-http://127.0.0.1/sound/speaker/ || echo 000); \
-spotify=\$(curl -s -o /dev/null -w '%{http_code}' -m 4 \
--H $(shell_quote "Host: ${HOSTNAME_FOR_INSTALL}") \
-http://127.0.0.1/spotify/ || echo 000); \
-[ \"\$control\" = 200 ] && [ \"\$root\" = 200 ] && \
-[ \"\$system\" = 200 ] && [ \"\$sources\" = 200 ] && \
-[ \"\$sound\" = 200 ] && [ \"\$spotify\" = 200 ] && exit 0; \
-sleep 3; done; \
-echo \"streambox probes failed: control=\$control root=\$root system=\$system sources=\$sources sound=\$sound spotify=\$spotify\" >&2; exit 1"
-    if ssh_remote "$verify_cmd"; then
-        echo "  ✓ /, /system/data.json, /sources/state, /sound/speaker/, /spotify/, and :8780/healthz answer"
-    else
-        finish_airplay_health_maintenance
-        trap 'cleanup_remote_facts' EXIT
-        echo "─────────────────────────────────────────────────────────────" >&2
-        echo " DEPLOY VERIFICATION FAILED: streambox management is not"   >&2
-        echo " answering at http://${HOSTNAME_FOR_INSTALL}/."             >&2
-        echo " Diagnose on the Pi:"                                       >&2
-        echo "   sudo /opt/jasper/.venv/bin/jasper-doctor --probe"        >&2
-        echo "   systemctl status nginx jasper-control jasper-web.socket" >&2
-        echo "   journalctl -u jasper-control -n 120 --no-pager"          >&2
-        echo "─────────────────────────────────────────────────────────────" >&2
-        exit 1
-    fi
+    verify_surface :8780/healthz / /system/data.json /sources/state /sound/speaker/ /spotify/
 else
-    echo "==> Verifying management surface (Host: ${HOSTNAME_FOR_INSTALL})"
-    verify_cmd="code=000; for attempt in 1 2 3 4 5; do \
-code=\$(curl -s -o /dev/null -w '%{http_code}' -m 4 \
--H $(shell_quote "Host: ${HOSTNAME_FOR_INSTALL}") \
-http://127.0.0.1/system/data.json || echo 000); \
-[ \"\$code\" = 200 ] && exit 0; sleep 3; done; \
-echo \"management-surface probe failed: last HTTP status \$code\" >&2; exit 1"
-    if ssh_remote "$verify_cmd"; then
-        echo "  ✓ /system/data.json answers 200 via nginx as ${HOSTNAME_FOR_INSTALL}"
-    else
-        finish_airplay_health_maintenance
-        trap 'cleanup_remote_facts' EXIT
-        echo "─────────────────────────────────────────────────────────────" >&2
-        echo " DEPLOY VERIFICATION FAILED: the management surface is not"   >&2
-        echo " answering at http://${HOSTNAME_FOR_INSTALL}/system/."        >&2
-        echo " Diagnose on the Pi:"                                          >&2
-        echo "   sudo /opt/jasper/.venv/bin/jasper-doctor --probe"           >&2
-        echo "   journalctl -u jasper-control | grep event=http.reject"      >&2
-        echo "─────────────────────────────────────────────────────────────" >&2
-        exit 1
-    fi
+    verify_surface /system/data.json
 fi
 
 # The HTML shell, unlike /system/data.json, carries the immutable CSS cache
@@ -992,15 +928,10 @@ echo "==> Verifying Status asset version (${SHA}${DIRTY})"
 asset_probe="curl -fsS -m 4 \
 -H $(shell_quote "Host: ${HOSTNAME_FOR_INSTALL}") \
 http://127.0.0.1/system/ | grep -Fq $(shell_quote "/assets/app.css?v=${SHA}${DIRTY}\"")"
-if ssh_remote "$asset_probe"; then
-    echo "  ✓ /system/ advertises current design assets"
-else
-    finish_airplay_health_maintenance
-    trap 'cleanup_remote_facts' EXIT
-    echo "DEPLOY VERIFICATION FAILED: /system/ is serving a stale asset version." >&2
-    echo "Expected /assets/app.css?v=${SHA}${DIRTY}" >&2
-    exit 1
-fi
+ssh_remote "$asset_probe" || deploy_fail 1 \
+    "DEPLOY VERIFICATION FAILED: /system/ is serving a stale asset version." \
+    "Expected /assets/app.css?v=${SHA}${DIRTY}"
+echo "  ✓ /system/ advertises current design assets"
 
 verify_manifest_advanced "$BUILD_MANIFEST"
 HEALTH_START_EPOCH="$(ssh_remote 'date +%s' 2>/dev/null | tr -dc '0-9')" || true
@@ -1010,26 +941,11 @@ gate_core_health || HEALTH_RC=$?
 if [[ "${HEALTH_START_EPOCH}" != "0" ]]; then
     report_oom_collateral "$HEALTH_START_EPOCH"
 fi
-if [[ "$OOM_PRODUCTION_HIT" == "1" ]]; then
-    finish_airplay_health_maintenance
-    trap 'cleanup_remote_facts' EXIT
-    echo "─────────────────────────────────────────────────────────────" >&2
-    echo " DEPLOY VERIFICATION FAILED: a live production daemon was" >&2
-    echo " OOM-killed during this deploy. The Pi may have recovered," >&2
-    echo " but this is not clean enough to merge." >&2
-    echo " Diagnose on the Pi:" >&2
-    echo "   sudo /opt/jasper/.venv/bin/jasper-doctor --probe" >&2
-    echo "   journalctl -k --since @${DEPLOY_START_EPOCH} --no-pager | grep -Ei 'oom|killed process'" >&2
-    echo "─────────────────────────────────────────────────────────────" >&2
-    exit 1
-fi
-if [[ "$HEALTH_RC" != "0" ]]; then
-    finish_airplay_health_maintenance
-    trap 'cleanup_remote_facts' EXIT
-    exit "$HEALTH_RC"
-fi
+[[ "$OOM_PRODUCTION_HIT" != "1" ]] || deploy_fail 1 \
+    "DEPLOY VERIFICATION FAILED: a live production daemon was" \
+    "OOM-killed during this deploy. The Pi may have recovered," \
+    "but this is not clean enough to merge." \
+    "  journalctl -k --since @${DEPLOY_START_EPOCH} --no-pager | grep -Ei 'oom|killed process'"
+[[ "$HEALTH_RC" == "0" ]] || exit "$HEALTH_RC"
 
-finish_airplay_health_maintenance
-cleanup_remote_facts
-trap - EXIT
 echo "==> Done."
