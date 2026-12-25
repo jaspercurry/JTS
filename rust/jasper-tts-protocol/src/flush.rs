@@ -45,7 +45,7 @@ pub struct FlushSummary {
     pub flushed_frames: u64,
     pub segments: usize,
     pub max_audio_played_ms: u64,
-    // JSON formatting belongs on the socket thread, never fan-in's mixer (R-023).
+    // JSON formatting belongs on the socket thread, never on fan-in's mixer.
     events: Vec<FlushEvent>,
 }
 

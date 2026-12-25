@@ -4,20 +4,14 @@
 
 //! The JTS assistant/TTS protocol and shared playout policy.
 //!
-//! Newline-framed text commands with binary AUDIO32 payloads, spoken by
-//! `jasper-voice` (client) to whichever daemon owns assistant playout:
-//! `jasper-fanin` on a solo speaker, `jasper-outputd` on a bonded
-//! multiroom member. Both
-//! daemons consume this one crate, which makes wire drift impossible —
-//! the parser, command vocabulary, and the SEGMENT_START profile types
-//! are defined once and consumed by both ends.
+//! Newline-framed text commands with binary AUDIO32 payloads, spoken by `jasper-voice`
+//! (client) to whichever daemon owns assistant playout: `jasper-fanin` on a solo
+//! speaker, `jasper-outputd` on a bonded multiroom member.
 //!
-//! It also owns the shared K-weighted assistant loudness policy used by
-//! fan-in and outputd, and the versioned on-disk record that carries a
-//! learned assistant reference across restarts ([`assistant_reference`]).
-//! The [`flush`] transport shares queue geometry and acknowledgement rendering.
-//! Ledgers, metrics and mixing stay per-daemon: fan-in reports mix-commit
-//! progress while outputd reports DAC drain progress.
+//! The crate also owns the K-weighted loudness policy ([`loudness`]), the on-disk
+//! learned assistant reference ([`assistant_reference`]) and the [`flush`] transport.
+//! Ledgers, metrics and mixing stay per-daemon: fan-in reports mix-commit progress,
+//! outputd reports DAC drain progress.
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read};
@@ -36,13 +30,12 @@ pub mod assistant_reference;
 pub mod flush;
 pub mod loudness;
 
-/// Hard payload byte cap: ~5.5 s of stereo S32 at 48 kHz.
-/// A malformed length header cannot OOM the daemon.
+/// Payload cap: ~5.5 s of stereo S32 at 48 kHz. A malformed length header cannot OOM
+/// the daemon.
 pub const MAX_AUDIO_BYTES: usize = 2 * 1024 * 1024;
 
-/// Hard cap for one newline-delimited command header. Production commands are
-/// well under 1 KiB; this leaves generous metadata headroom while preventing a
-/// local client from growing either daemon's parser buffer without bound.
+/// Cap for one newline-delimited command header (production commands are well under 1
+/// KiB), so a client cannot grow the parser buffer without bound.
 pub const MAX_COMMAND_LINE_BYTES: usize = 8 * 1024;
 
 /// Program-lane attenuation (dB) while assistant audio plays: the voice duck
@@ -58,10 +51,8 @@ pub fn program_duck_db_from_env() -> anyhow::Result<f32> {
     Ok(duck_db)
 }
 
-/// Canonical top-level JSON keys of a `FLUSH_SYNC` acknowledgement line.
-///
-/// Both daemon ledgers feed [`flush::FlushSummary`]. The Python consumer and
-/// barge-in truncation require these keys despite different drain accounting.
+/// Canonical top-level JSON keys of a `FLUSH_SYNC` acknowledgement line. The Python
+/// consumer and barge-in truncation require them.
 pub const FLUSH_SYNC_ACK_KEYS: &[&str] = &[
     "ok",
     "requests",
@@ -72,9 +63,8 @@ pub const FLUSH_SYNC_ACK_KEYS: &[&str] = &[
     "events",
 ];
 
-/// Canonical JSON keys of each object in a `FLUSH_SYNC` ack's `events`
-/// array (the per-segment playout records barge-in truncation consumes).
-/// See [`FLUSH_SYNC_ACK_KEYS`] for the contract rationale.
+/// Keys of each object in the ack's `events` array: the per-segment playout records
+/// barge-in truncation consumes.
 pub const FLUSH_SYNC_ACK_EVENT_KEYS: &[&str] = &[
     "segment",
     "kind",
@@ -123,10 +113,9 @@ pub struct AssistantProfile {
 
 /// Absolute speaker-volume facts supplied by the canonical volume owner.
 ///
-/// ``canonical_db`` tracks user intent. ``downstream_db`` is attenuation
-/// applied after the TTS mixer (CamillaDSP today). Keeping both absolute
-/// makes updates idempotent and lets the mixer compensate across source
-/// handoffs without knowing which renderer is active.
+/// ``canonical_db`` tracks user intent. ``downstream_db`` is the attenuation applied
+/// after the TTS mixer (CamillaDSP). Both are absolute, so an update is idempotent and
+/// the mixer can compensate across source handoffs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VolumeContext {
     pub canonical_db: f32,
@@ -180,7 +169,6 @@ impl TtsCommand {
         matches!(self, TtsCommand::AudioWide(_))
     }
 
-    /// Whole stereo frames this command carries; 0 for a non-audio command.
     pub fn audio_frames(&self) -> u64 {
         let samples = match self {
             TtsCommand::AudioWide(samples) => samples.len(),
@@ -376,11 +364,6 @@ pub fn read_command<R: BufRead>(reader: &mut R) -> io::Result<Option<TtsCommand>
     ))
 }
 
-// ---------------------------------------------------------------------
-// The server half — bounds, counters and accept loop, defined once and
-// consumed by both daemons.
-// ---------------------------------------------------------------------
-
 /// How long a client may take to finish a command it has ALREADY started
 /// writing — a stall bound, not a latency target. See ADR-0254.
 pub const TTS_FRAME_DEADLINE: Duration = Duration::from_secs(30);
@@ -391,14 +374,12 @@ pub const TTS_MAX_CLIENTS: usize = 16;
 
 /// Read one command, bounding only the time spent MID-FRAME.
 ///
-/// An IDLE connection must never be dropped: the voice daemon holds one
-/// connection for its whole process lifetime and idles for hours between
-/// turns. So this blocks with no timeout until the first byte of the next
-/// command arrives, arms `deadline` over the rest of that command — the verb
-/// line plus any `AUDIO32` payload — then disarms it again.
+/// An IDLE connection must never be dropped: the voice daemon holds one connection for
+/// its whole process lifetime and idles for hours between turns. So this blocks with no
+/// timeout until the first byte of the next command, arms `deadline` over the rest of
+/// that command, then disarms it.
 ///
-/// A client that stalls mid-frame surfaces as an error for which
-/// [`is_frame_timeout`] is true; the caller closes the connection.
+/// A mid-frame stall surfaces as an error for which [`is_frame_timeout`] is true.
 pub fn read_command_deadlined(
     reader: &mut BufReader<UnixStream>,
     deadline: Duration,
@@ -408,17 +389,15 @@ pub fn read_command_deadlined(
     }
     reader.get_ref().set_read_timeout(Some(deadline))?;
     let command = read_command(reader);
-    // Disarm on every path: the next command may be hours away, and a still
-    // armed deadline would read as a stall. Best-effort, because a failing
-    // disarm must not discard a command that was read whole, nor replace the
-    // timeout error `is_frame_timeout` has to recognise.
+    // Disarm on every path: a still-armed deadline would read the idle wait as a stall.
+    // Best-effort, because a failing disarm must not discard a whole command nor
+    // replace the timeout error `is_frame_timeout` has to recognise.
     let _ = reader.get_ref().set_read_timeout(None);
     command
 }
 
-/// True for the error a read deadline produces. Unix reports a socket read
-/// timeout as `EAGAIN`, which maps to `WouldBlock`; other platforms report
-/// `TimedOut`.
+/// Unix reports a socket read timeout as `EAGAIN`, which maps to `WouldBlock`; other
+/// platforms report `TimedOut`.
 pub fn is_frame_timeout(err: &io::Error) -> bool {
     matches!(
         err.kind(),
@@ -426,13 +405,9 @@ pub fn is_frame_timeout(err: &io::Error) -> bool {
     )
 }
 
-/// Bounded pool of per-connection server slots, and the refusals it has
-/// handed back.
-///
-/// An accept loop takes a slot BEFORE it spawns the reader thread and moves
-/// the slot into that thread, so the slot returns when the thread exits and
-/// retained threads cannot exceed the capacity. Refusals are counted here, so
-/// a server publishes them without keeping a second counter of its own.
+/// Bounded pool of per-connection server slots. An accept loop takes a slot BEFORE it
+/// spawns the reader thread and moves it into that thread, so retained threads cannot
+/// exceed the capacity.
 #[derive(Clone, Debug)]
 pub struct TtsClientSlots {
     in_use: Arc<AtomicUsize>,
@@ -449,9 +424,7 @@ impl TtsClientSlots {
         }
     }
 
-    /// A slot, or `Err` carrying this pool's refusal count INCLUDING this
-    /// one — so a caller journals `Err(1)` and every Nth refusal after,
-    /// letting the counter carry the rest.
+    /// A slot, or `Err` carrying this pool's refusal count INCLUDING this one.
     pub fn try_acquire(&self) -> Result<TtsClientSlot, u64> {
         let capacity = self.capacity;
         match self
@@ -470,13 +443,11 @@ impl TtsClientSlots {
         self.in_use.load(Ordering::Relaxed)
     }
 
-    /// Connections refused because every slot was taken.
     pub fn rejected(&self) -> u64 {
         self.rejected.load(Ordering::Relaxed)
     }
 }
 
-/// One occupied slot; returns to its pool on drop.
 #[derive(Debug)]
 pub struct TtsClientSlot {
     in_use: Arc<AtomicUsize>,
@@ -488,9 +459,7 @@ impl Drop for TtsClientSlot {
     }
 }
 
-/// The socket-side tallies both TTS servers publish in their STATUS `tts`
-/// block: the client-slot pool plus what the reader threads refused, timed
-/// out on, or dropped. Cloneable handle over shared atomics — reader
+/// The socket-side tallies both TTS servers publish in their STATUS `tts` block. Reader
 /// threads write, the state server reads. See ADR-0254.
 #[derive(Clone, Debug)]
 pub struct TtsServerCounters {
@@ -499,11 +468,9 @@ pub struct TtsServerCounters {
     protocol_errors: Arc<AtomicU64>,
     dropped_commands: Arc<AtomicU64>,
     dropped_audio_frames: Arc<AtomicU64>,
-    /// Milliseconds after `epoch` at the last dropped AUDIO32 command, or
-    /// [`NEVER_MS`] while nothing has been dropped.
+    /// Milliseconds after `epoch`, or [`NEVER_MS`].
     last_drop_ms: Arc<AtomicU64>,
-    /// Monotonic reference for `last_drop_ms`, captured once and copied (not
-    /// re-read) by every clone, so all holders age a drop identically.
+    /// Copied (not re-read) by every clone, so all holders age a drop identically.
     epoch: Instant,
 }
 
@@ -522,13 +489,11 @@ impl Default for TtsServerCounters {
 }
 
 impl TtsServerCounters {
-    /// The pool [`serve`] draws connection slots from.
     pub fn slots(&self) -> &TtsClientSlots {
         &self.slots
     }
 
-    /// One AUDIO32 command shed because the playout queue was full — the
-    /// command and the frames it carried are counted together.
+    /// One AUDIO32 command shed because the playout queue was full.
     pub fn mark_dropped_audio(&self, frames: u64) {
         self.dropped_commands.fetch_add(1, Ordering::Relaxed);
         self.dropped_audio_frames
@@ -541,7 +506,6 @@ impl TtsServerCounters {
         self.frame_timeouts.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// One connection dropped because the client broke the wire protocol.
     pub fn mark_protocol_error(&self) {
         self.protocol_errors.fetch_add(1, Ordering::Relaxed);
     }
@@ -570,9 +534,8 @@ impl TtsServerCounters {
         self.dropped_audio_frames.load(Ordering::Relaxed)
     }
 
-    /// How long ago the last AUDIO32 command was dropped, `None` until one is.
-    /// Recency for `dropped_commands`: a count that stopped moving hours ago
-    /// reads differently from one a live overload is still bumping.
+    /// `None` until the first drop. A count that stopped moving hours ago reads
+    /// differently from one a live overload is still bumping.
     pub fn last_drop_age_ms(&self) -> Option<u64> {
         event_age_ms(
             self.epoch.elapsed().as_millis() as u64,
@@ -581,12 +544,10 @@ impl TtsServerCounters {
     }
 }
 
-/// Bind `path` and serve TTS clients on it, returning once it is listening.
-///
-/// One detached thread accepts; each admitted connection gets its own
-/// thread running `handle`, which holds that connection's slot until it
-/// returns. `daemon` (`fanin` / `outputd`) names the owner in thread names,
-/// error contexts and `event=` lines.
+/// Bind `path` and serve TTS clients on it, returning once it is listening. Each
+/// admitted connection runs `handle` on its own thread, which holds that connection's
+/// slot until it returns. `daemon` (`fanin` / `outputd`) names the owner in thread
+/// names, error contexts and `event=` lines.
 pub fn serve<H>(
     daemon: &'static str,
     path: &Path,
@@ -621,15 +582,11 @@ where
                     continue;
                 }
             };
-            // Best-effort: a socket that refuses the option is still
-            // worth serving. See ADR-0254.
+            // A socket that refuses the option is still worth serving. See ADR-0254.
             let _ = stream.set_write_timeout(Some(TTS_FRAME_DEADLINE));
             let slot = match slots.try_acquire() {
                 Ok(slot) => slot,
-                // Every refusal is counted for STATUS; only the first
-                // and every 100th afterward are worth a journal line, so
-                // a real ceiling stays visible past one transient
-                // refusal at boot.
+                // Journal the first refusal and every 100th; STATUS counts them all.
                 Err(count) if count == 1 || count % 100 == 0 => {
                     log::warn!(
                         "event={daemon}.tts_socket.connection_rejected \
@@ -641,8 +598,6 @@ where
             };
             let handle = handle.clone();
             let spawned = spawn_helper(format!("{daemon}-tts-client"), move || {
-                // Held for the connection's life; released when this
-                // thread ends.
                 let _slot = slot;
                 handle(stream);
             });
@@ -655,18 +610,14 @@ where
     Ok(())
 }
 
-/// One command a reader thread took off the wire, stamped with the flush
-/// epoch current when it was read. Consumers gate on that stamp to discard
-/// what a later flush superseded.
+/// One command a reader thread took off the wire, stamped with the flush epoch current
+/// when it was read, so a consumer can discard what a later flush superseded.
 #[derive(Debug)]
 pub struct QueuedTtsCommand {
     pub epoch: u64,
     pub command: TtsCommand,
 }
 
-/// Where one TTS server's reader threads hand what they read: the daemon's
-/// playout queue, the flush epoch they stamp commands with, the socket
-/// counters they bump, and the daemon name its `event=` lines carry.
 #[derive(Clone)]
 pub struct TtsCommandSink {
     pub daemon: &'static str,
@@ -675,13 +626,11 @@ pub struct TtsCommandSink {
     pub counters: TtsServerCounters,
 }
 
-/// Read one admitted client until it closes, stalls mid-frame, breaks the
-/// protocol, or loses its consumer — the loop both TTS servers run.
+/// Read one admitted client until it closes, stalls mid-frame, breaks the protocol, or
+/// loses its consumer.
 ///
-/// Only `FLUSH_SYNC` differs between them (the ack and its bookkeeping belong
-/// to whichever daemon owns the consumer), so `flush` performs one, returning
-/// false to close the connection. `on_command` is the daemon's own tally of
-/// accepted commands, kept where a daemon publishes one.
+/// `flush` performs one `FLUSH_SYNC` and returns false to close the connection: the ack
+/// and its bookkeeping belong to whichever daemon owns the consumer.
 pub fn serve_client(
     sink: &TtsCommandSink,
     stream: UnixStream,
@@ -726,18 +675,13 @@ pub fn serve_client(
     }
 }
 
-/// Hand one command to a daemon's playout queue.
+/// Hand one command to a daemon's playout queue. False only when the consumer is gone.
 ///
-/// AUDIO32 that finds the queue full is DROPPED and counted — late speech is
-/// worse than lost speech, and a reader thread parked on a send cannot read
-/// the `FLUSH_SYNC` that ends the turn. Every other verb waits instead: losing a
-/// `SEGMENT_END` or a `PROGRAM_DUCK_OFF` corrupts consumer state that no
-/// later command repairs. Only the hand-off rule lives here; the queue's
-/// capacity and any pending-frame budget stay with the daemon that owns the
-/// consumer. See ADR-0254.
-///
-/// `daemon` names the owner, exactly as [`serve`] takes it. False only when
-/// the consumer is gone.
+/// AUDIO32 that finds the queue full is DROPPED and counted: late speech is worse than
+/// lost speech, and a reader thread parked on a send cannot read the `FLUSH_SYNC` that
+/// ends the turn. Every other verb waits: losing a `SEGMENT_END` or a
+/// `PROGRAM_DUCK_OFF` corrupts consumer state that no later command repairs. See
+/// ADR-0254.
 pub fn try_enqueue_command(
     daemon: &str,
     tx: &SyncSender<QueuedTtsCommand>,
@@ -763,8 +707,7 @@ pub fn try_enqueue_command(
     }
 }
 
-/// Wait for room, journaling the squeeze: a consumer that has stopped
-/// draining shows up here before the turn stalls on it.
+/// Wait for room, journaling the squeeze before the turn stalls on it.
 fn enqueue_reliable_command(
     daemon: &str,
     tx: &SyncSender<QueuedTtsCommand>,
@@ -1148,7 +1091,6 @@ mod tests {
 
     const TEST_DEADLINE: Duration = Duration::from_millis(20);
 
-    /// A client that announces a payload and then stops writing is cut loose.
     #[test]
     fn a_mid_frame_stall_hits_the_deadline() {
         let (client, server) = UnixStream::pair().unwrap();
@@ -1161,8 +1103,6 @@ mod tests {
         drop(client);
     }
 
-    /// The other half of the same rule: an idle client is NOT cut loose. The
-    /// voice daemon holds one connection for hours between turns.
     #[test]
     fn an_idle_connection_outlives_the_deadline() {
         let (client, server) = UnixStream::pair().unwrap();
@@ -1179,8 +1119,6 @@ mod tests {
         drop(writer.join().unwrap());
     }
 
-    /// Past the ceiling a connection is refused and counted without taking a
-    /// slot, and a slot its holder releases readmits the next one.
     #[test]
     fn the_client_ceiling_counts_refusals_and_readmits_a_released_slot() {
         let slots = TtsClientSlots::new(2);
@@ -1201,9 +1139,6 @@ mod tests {
         assert_eq!(slots.in_use(), 0);
     }
 
-    /// The counters both daemons embed: an AUDIO32 drop bumps the command and
-    /// the frame tally together, and refusals reach STATUS through the pool
-    /// the ceiling opens at.
     #[test]
     fn the_server_counters_tally_drops_timeouts_and_refusals() {
         let counters = TtsServerCounters::default();
@@ -1225,9 +1160,8 @@ mod tests {
         assert_eq!(counters.tts_clients(), 0);
     }
 
-    /// Drive one client through [`serve_client`]: write `payload`, then go
-    /// quiet and wait for the reader thread to end. That join is the "drops
-    /// the client" half of the pins below.
+    /// Drive one client through [`serve_client`]: write `payload`, go quiet, and wait
+    /// for the reader thread to end.
     fn serve_client_payload(payload: &[u8]) -> TtsServerCounters {
         let counters = TtsServerCounters::default();
         let (tx, _rx) = std::sync::mpsc::sync_channel(1);
@@ -1249,8 +1183,6 @@ mod tests {
         counters
     }
 
-    /// A client that breaks the wire is dropped, and the break reaches the
-    /// counters both daemons publish from.
     #[test]
     fn serve_client_counts_a_protocol_error_and_drops_the_client() {
         let counters = serve_client_payload(b"NOT_A_COMMAND\n");
@@ -1259,8 +1191,6 @@ mod tests {
         assert_eq!(counters.frame_timeouts(), 0);
     }
 
-    /// A client that announces a payload and then stops writing is dropped on
-    /// the frame deadline, so its reader thread cannot park forever.
     #[test]
     fn serve_client_counts_a_frame_timeout_and_drops_the_client() {
         let counters = serve_client_payload(b"AUDIO32 1000\n");
@@ -1269,9 +1199,6 @@ mod tests {
         assert_eq!(counters.protocol_errors(), 0);
     }
 
-    /// [`serve`] creates its socket's parent, hands every admitted connection
-    /// to `handle` on its own thread, refuses past the ceiling, and readmits
-    /// when a handler returns its slot.
     #[test]
     fn serve_admits_up_to_the_ceiling_and_readmits_a_released_slot() {
         let dir = std::env::temp_dir().join(format!("jts-tts-serve-{}", std::process::id()));
@@ -1317,8 +1244,6 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// Blocking on a full queue would stall the reader that must read
-    /// the `FLUSH_SYNC` ending the turn.
     #[test]
     fn a_full_queue_sheds_audio_and_counts_it() {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
@@ -1344,9 +1269,6 @@ mod tests {
         assert!(rx.try_recv().is_err(), "the shed command was queued anyway");
     }
 
-    /// A control verb never drops: the reader waits for the consumer to make
-    /// room, because losing a `SEGMENT_END` or a `PROGRAM_DUCK_OFF` corrupts
-    /// state that no later command repairs.
     #[test]
     fn a_control_verb_waits_for_room_instead_of_dropping() {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
@@ -1372,8 +1294,7 @@ mod tests {
             })
         };
 
-        // Freeing the slot is the ONLY way the verb can arrive; had it been
-        // shed like audio, this second read would time out.
+        // Freeing the slot is the ONLY way the verb can arrive.
         assert!(rx
             .recv_timeout(Duration::from_secs(5))
             .unwrap()
