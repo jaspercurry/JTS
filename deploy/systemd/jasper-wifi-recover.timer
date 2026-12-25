@@ -5,9 +5,7 @@ Description=Periodically check whether JTS Wi-Fi needs recovery
 # -retries=0 (retry-forever, set on every JTS profile) already covers the
 # ordinary AP/ISP flap continuously, and the boot guardian covers boot. The
 # timer's unique job is the rare brcmfmac scan-suppression *wedge*, where a
-# few-minutes detection window is fine — so we keep the journal quiet (each
-# oneshot activation costs ~2 systemd log lines regardless of the script's
-# own silence) rather than poll every 90 s. OnBootSec is past the boot
+# few-minutes detection window is fine. OnBootSec is past the boot
 # guardian + wait-online so the first tick doesn't race startup.
 [Timer]
 OnBootSec=2min

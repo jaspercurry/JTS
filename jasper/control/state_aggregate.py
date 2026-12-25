@@ -674,8 +674,8 @@ async def get_state(
             # Bonded-member runtime liveness: dac_content starvation watch
             # + snapcast binding read-repair. Not running when solo.
             "grouping_supervisor": grouping_supervisor.snapshot(),
-            # Userspace-liveness supervisor: probes sshd and /proc/loadavg
-            # every 30 s and clean-reboots after 3 consecutive failures
+            # Userspace-liveness supervisor: probes a process start and
+            # /proc/loadavg every 30 s and clean-reboots after 3 consecutive failures
             # (rate-limited 1/24h).
             "system_supervisor": system_supervisor.snapshot(),
         },

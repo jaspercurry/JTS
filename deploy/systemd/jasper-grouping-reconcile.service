@@ -5,11 +5,10 @@ Description=Reconcile multi-room grouping (snapserver/snapclient) to the wizard 
 # (which of snapserver/snapclient run). It computes a fail-safe plan
 # from /var/lib/jasper/grouping.env (off / invalid => stop both;
 # leader => server + client; follower => client only) and applies it
-# via systemctl. Off-by-default: on a solo box grouping.env reports
-# disabled and the reconciler stops both units (a no-op when they're
-# already inactive). The reconciler — not [Install] — enables/starts
-# the units on opt-in, so this stays cost-free until a household
-# actually groups speakers.
+# via systemctl. The reconciler — not [Install] — enables/starts the
+# units on opt-in. A box that never paired has no grouping.env and skips
+# the pass; an unpair keeps the file, and the pass then stops both units.
+ConditionPathExists=/var/lib/jasper/grouping.env
 After=sound.target jasper-camilla.service jasper-source-intent-reconcile.service
 Wants=sound.target jasper-camilla.service
 

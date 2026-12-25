@@ -9,7 +9,9 @@ import logging
 
 import pytest
 
-
+from jasper.active_speaker import applied_tune
+from jasper.output.topology_store import save_output_topology
+from tests.active_speaker_fixtures import mono_output_topology
 from tests.control_server_fixtures import (
     _explicit_passive_output_topology,
     _get,
@@ -562,7 +564,7 @@ def test_grouping_get_returns_grouping_block(
     monkeypatch.setattr(
         grouping_mod,
         "read_active_speaker_setup_status",
-        lambda: {"active": False, "grouping_allowed": True},
+        lambda **_kwargs: {"active": False, "grouping_allowed": True},
     )
 
     status, body = _get(f"{base}/grouping")
@@ -605,7 +607,7 @@ def test_grouping_get_projects_readiness_under_peer_response_budget(
     monkeypatch.setattr(
         grouping_mod,
         "read_active_speaker_setup_status",
-        lambda: {
+        lambda **_kwargs: {
             "active": True,
             "grouping_allowed": False,
             "detail": "Finish active-speaker commissioning.",
@@ -624,6 +626,24 @@ def test_grouping_get_projects_readiness_under_peer_response_budget(
     assert len(encoded) < PEER_RESPONSE_MAX_BYTES // 8
 
 
+def test_grouping_get_does_not_compile_an_active_speakers_tune(
+    monkeypatch, server_with_coordinator,
+):
+    """The home page polls this route every 10 s."""
+    compiled = []
+    monkeypatch.setattr(
+        applied_tune, "compile_commissioning_profile",
+        lambda **_kwargs: compiled.append(1) or {},
+    )
+    save_output_topology(mono_output_topology(topology_name="Bench mono"))
+    base, _ = server_with_coordinator
+
+    status, body = _get(f"{base}/grouping")
+
+    assert (status, body["readiness"]["allowed"]) == (200, False)
+    assert compiled == []
+
+
 def test_grouping_get_requires_no_csrf(monkeypatch, server_with_coordinator):
     """A plain GET (no Origin / CSRF token) succeeds — /grouping is an
     unauthenticated read on this no-auth LAN surface, like /state and
@@ -635,7 +655,7 @@ def test_grouping_get_requires_no_csrf(monkeypatch, server_with_coordinator):
     monkeypatch.setattr(
         grouping_mod,
         "read_active_speaker_setup_status",
-        lambda: {"active": False, "grouping_allowed": True},
+        lambda **_kwargs: {"active": False, "grouping_allowed": True},
     )
 
     status, body = _get(f"{base}/grouping")
@@ -661,7 +681,7 @@ def test_grouping_get_fails_soft_on_read_error(
     monkeypatch.setattr(
         grouping_mod,
         "read_active_speaker_setup_status",
-        lambda: {"active": False, "grouping_allowed": True},
+        lambda **_kwargs: {"active": False, "grouping_allowed": True},
     )
 
     status, body = _get(f"{base}/grouping")
@@ -683,7 +703,7 @@ def test_grouping_get_surfaces_target_side_active_speaker_block(
     monkeypatch.setattr(
         grouping_mod,
         "read_active_speaker_setup_status",
-        lambda: {
+        lambda **_kwargs: {
             "active": True,
             "grouping_allowed": False,
             "detail": "Finish active-speaker commissioning.",
@@ -720,7 +740,7 @@ def test_grouping_get_fails_readiness_closed_without_hiding_grouping(
     snapshot = {"enabled": False}
     monkeypatch.setattr(grouping_mod, "read_grouping_state", lambda: snapshot)
 
-    def boom():
+    def boom(**_kwargs):
         raise RuntimeError("active setup read exploded")
 
     monkeypatch.setattr(grouping_mod, "read_active_speaker_setup_status", boom)

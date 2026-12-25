@@ -368,11 +368,12 @@ DROPPED = {
     # grouping `ring` block reads the grouping ring's 128-byte shared header,
     # which is 0660 root:jts-ring; control is the only member of that group that
     # never WRITES a ring, and the unit file carries why no narrower grant
-    # exists. Deliberately NOT in jasper-secrets: it reads the active provider
+    # exists. `video` — `vcgencmd get_throttled` opens /dev/vcio.
+    # Deliberately NOT in jasper-secrets: it reads the active provider
     # NAME from the (now keyless) voice_provider.env, never the keys (Phase 4a).
     "jasper-control": (
         "jasper-control",
-        {"systemd-journal", "jasper-intsecrets", "jts-ring"},
+        {"systemd-journal", "jasper-intsecrets", "jts-ring", "video"},
     ),
     # web's NetworkManager writes (the /wifi/ wizard) are granted by polkit
     # (deploy/polkit/49-jasper-web.rules), not a group. Its supplementary groups

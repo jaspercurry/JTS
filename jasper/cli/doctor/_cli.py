@@ -22,7 +22,7 @@ from jasper.local_sources.spotify_accounts import registry_path
 from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
 from jasper.local_sources.librespot_state import DEFAULT_PATH as DEFAULT_LIBRESPOT_STATE
 from jasper.volume.volume_persistence import configured_path as volume_state_path
-from ...voice.config import Config
+from ...voice.config import Config, VoiceProviderNotConfigured
 from jasper.platform.env_load import (
     bounded_env_int,
     load_env_files as _load_env_files,
@@ -245,7 +245,7 @@ def render_json(
 def _local_audio_config_from_env() -> SimpleNamespace:
     """Cfg surface for profiles that run local audio without a voice brain.
 
-    Streambox installs deliberately require no voice provider, so this
+    A streambox needs no voice provider and a full box may have none yet, so this
     namespace carries only the attributes the retained checks read rather
     than the full voice ``Config``.
     """
@@ -327,13 +327,21 @@ def main() -> None:
     if args.out:
         args.json = True
     _load_env_files()
+    config_row = None
     try:
         install_profile = read_install_profile()
         # --core needs no cfg, and Config.from_env() fails a provider-less box.
-        cfg: Config | SimpleNamespace = (
-            SimpleNamespace() if args.core
-            else _doctor_config_from_env(install_profile)
-        )
+        try:
+            cfg: Config | SimpleNamespace = (
+                SimpleNamespace() if args.core
+                else _doctor_config_from_env(install_profile)
+            )
+        except VoiceProviderNotConfigured as e:
+            cfg = _local_audio_config_from_env()
+            config_row = CheckResult(
+                "voice config", "fail", exception_detail(e),
+                reason=REASON_CONFIG_ERROR,
+            )
     except (RuntimeError, ValueError) as e:
         if args.json:
             _emit_json(
@@ -351,6 +359,7 @@ def main() -> None:
     try:
         results = asyncio.run(run_async(
             cfg, core_only=args.core, only=args.only, probe=args.probe,
+            config_row=config_row,
         ))
     except Exception as e:  # noqa: BLE001
         if args.json:

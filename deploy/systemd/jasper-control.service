@@ -85,6 +85,9 @@ RestartSec=5
 # systemd-journal group. `jasper-intsecrets` grants fresh HA reads + Spotify
 # token-cache writes. (The full jasper-doctor runs as ROOT via the
 # jasper-doctor-json.service oneshot, so it does NOT depend on systemd-journal.)
+# `video` owns /dev/vcio (0660 root:video), which `vcgencmd get_throttled` opens
+# for the supply-voltage bits. The device takes every firmware mailbox call, so
+# the grant is wider than that one read.
 #
 # `jts-ring` (issue #2786): /state's grouping `ring` block reads the first 128
 # bytes of /dev/shm/jts-ring/grouping.ring — the shared header that says whether
@@ -112,7 +115,7 @@ RestartSec=5
 # for why the group exists and exactly what it grants.
 User=jasper-control
 Group=jasper
-SupplementaryGroups=systemd-journal jasper-intsecrets jts-ring
+SupplementaryGroups=systemd-journal jasper-intsecrets jts-ring video
 CapabilityBoundingSet=
 SystemCallFilter=@system-service
 # UMask=0007 — speaker_volume.json (written by jasper-control AND jasper-voice)

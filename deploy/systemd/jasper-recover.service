@@ -14,3 +14,7 @@ Nice=10
 IOSchedulingClass=idle
 StandardOutput=journal
 StandardError=journal
+# Drops systemd's own info lines about each timed run; the script's lines go out
+# at notice and stay.
+SyslogLevel=notice
+LogLevelMax=notice

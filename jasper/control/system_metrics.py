@@ -52,9 +52,8 @@ HISTORY_POINTS = 720  # 60 min @ 5 s
 # that makes the pressure worse.
 MIN_SLEEP_SEC = 1.0
 
-# Kernel thermal zone for SoC temperature. Prefer this over vcgencmd because
-# jasper-control runs as a non-root service user and vcgencmd can be blocked
-# by firmware-device permissions even while the same command works over SSH.
+# Kernel thermal zone for SoC temperature. Prefer this over vcgencmd: it needs
+# no child process and no access to the firmware device (/dev/vcio).
 THERMAL_ZONE_PATH = "/sys/class/thermal/thermal_zone0/temp"
 
 # Subprocess timeout for vcgencmd — if the GPU firmware is wedged
@@ -181,8 +180,9 @@ class SystemSampler:
         self._disk_used_pct = 0.0
         self._disk_total_gb = 0.0
         self._temp_c: float | None = None
-        self._throttled_now = 0
-        self._throttled_history = 0  # high bits = "ever throttled since boot"
+        # None = never read; 0 would claim a healthy supply.
+        self._throttled_now: int | None = None
+        self._throttled_history: int | None = None
         self._net_rx_bytes = 0
         self._net_tx_bytes = 0
         self._uptime_sec = 0.0
@@ -922,24 +922,22 @@ class SystemSampler:
         return out
 
     @staticmethod
-    def _read_throttled() -> tuple[int, int]:
-        """Returns (current_bits, history_bits) from vcgencmd get_throttled.
+    def _read_throttled() -> tuple[int, int] | tuple[None, None]:
+        """Returns (current_bits, history_bits) from vcgencmd get_throttled,
+        or (None, None) when the firmware did not answer.
 
         Bits 0-3 are CURRENTLY happening; bits 16-19 are "happened
         since boot." 0x0 = never throttled, all is well."""
         try:
             out = subprocess.run(
                 ["vcgencmd", "get_throttled"],
-                capture_output=True, text=True,
+                capture_output=True, text=True, check=True,
                 timeout=VCGENCMD_TIMEOUT_SEC,
             )
-        except (subprocess.SubprocessError, FileNotFoundError, OSError):
-            return 0, 0
-        # Output: "throttled=0x0\n"
-        try:
+            # Output: "throttled=0x0\n"
             full = int(out.stdout.split("=")[1].strip(), 16)
-        except (IndexError, ValueError):
-            return 0, 0
+        except (subprocess.SubprocessError, OSError, IndexError, ValueError):
+            return None, None
         return full & 0xF, (full >> 16) & 0xF
 
 

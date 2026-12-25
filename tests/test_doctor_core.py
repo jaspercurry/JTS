@@ -835,6 +835,45 @@ def test_core_scope_does_not_build_the_voice_config(monkeypatch, capsys):
     }
 
 
+def test_a_box_with_no_voice_provider_still_reports_its_audio_path(
+    monkeypatch, capsys,
+):
+    def unconfigured():
+        raise VoiceProviderNotConfigured("no provider")
+
+    def check_disk():
+        return CheckResult("disk", "ok")
+
+    def check_camilla(cfg):
+        return CheckResult("camilla", "ok", evidence={"port": cfg.camilla_port})
+
+    def check_provider_key(cfg):
+        raise AssertionError(cfg)
+
+    monkeypatch.delenv("JASPER_CAMILLA_PORT", raising=False)
+    monkeypatch.setattr(_harness, "read_install_profile", lambda: "full")
+    monkeypatch.setattr(_harness, "registered_checks", lambda **_scope: [
+        _reg(check_provider_key, module="voice", needs_cfg=True, label="provider key"),
+        _reg(check_disk),
+        _reg(check_camilla, module="audio_runtime_camilla", needs_cfg=True),
+    ])
+    code, payload = _main_json(
+        monkeypatch, capsys, [],
+        from_env=unconfigured, run_async=_harness.run_async,
+    )
+
+    assert code == 1
+    config_row, *rows = payload["results"]
+    assert (config_row["status"], config_row["reason"]) == (
+        "fail", _shared.REASON_CONFIG_ERROR,
+    )
+    assert {row["name"]: (row["status"], row["evidence"]) for row in rows} == {
+        "provider key": ("skipped", {"blocked_by": config_row["id"]}),
+        "disk": ("ok", {}),
+        "camilla": ("ok", {"port": 1234}),
+    }
+
+
 def test_only_flag_reaches_the_harness(monkeypatch, capsys):
     """`--only` threads the module name into the harness the same way
     `--core` threads a bool, and the run it produces is exactly the

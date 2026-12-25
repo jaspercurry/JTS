@@ -805,7 +805,7 @@ def _start_companion_services() -> Any:
     # plane recovers without manual intervention.
     shairport_supervisor.start_supervisor()
     # Userspace-liveness supervisor for the case where PID 1 still pats the
-    # kernel watchdog but userspace is dead. Probes the sshd banner and
+    # kernel watchdog but userspace is dead. Probes a process start and
     # /proc/loadavg; clean `systemctl reboot` after 3 consecutive failures,
     # rate-limited to 1 reboot per 24 hours.
     system_supervisor.start_supervisor()

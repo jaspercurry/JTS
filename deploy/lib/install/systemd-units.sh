@@ -1261,9 +1261,9 @@ reconcile_grouping_state() {
     # speaker survives reboots/deploys: it re-derives the snapcast args +
     # the outputd round-trip lane env, drives the CamillaDSP bonded/solo
     # config, pins the snapcast stream bindings, and (re)starts the snap
-    # units per the wizard intent. On a solo speaker it is a no-op
-    # oneshot (grouping off => stop both units, clear derived env) —
-    # cost-free. This enables the RECONCILER, not grouping: snapserver/
+    # units per the wizard intent. On a speaker that never paired, the unit's
+    # condition skips the pass, and the restart below still succeeds.
+    # This enables the RECONCILER, not grouping: snapserver/
     # snapclient still ship disabled and only the reconciler starts them
     # on explicit wizard opt-in.
     systemctl enable jasper-grouping-reconcile.service
