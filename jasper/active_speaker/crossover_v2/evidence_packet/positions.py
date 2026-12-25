@@ -4,14 +4,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
-from pathlib import Path
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from jasper.audio_measurement.evidence_reasons import unavailable
 
-from ...commissioning_evidence_store import EVIDENCE_ROOT
-from .. import position_cycle
 from ..journey import PHASE_LATERAL
 from ..record_index import Measurement, whole_degrees
 
@@ -22,6 +19,12 @@ from ..record_index import Measurement, whole_degrees
 #: ``{EVIDENCE_ROOT}/artifacts/``.
 POSITIONS_SUBDIR = "positions"
 
+#: What a lateral take contributes: the identity, the pose, the verifier and
+#: the candidate. ``candidate_id`` tells apart the takes a cycled pose measures
+#: at ONE bearing.
+_TAKE_FIELDS = ("index", "attempt", "take_id", "position_deg", "role",
+                "wav_sha256", "vertical_deg", "candidate_id")
+
 
 def _ordinal(value: Any) -> int:
     """A sort key from an identity field, or ``0`` when it is not a number."""
@@ -31,48 +34,25 @@ def _ordinal(value: Any) -> int:
         return 0
 
 
-def banked_takes(
-    session_dir: Path,
-    rows: Sequence[Measurement],
-    phase: str | None,
-    read: Callable[[Path], dict[str, Any] | None],
-) -> list[dict[str, Any]]:
-    """Every banked take of one ``phase``, narrowed by its own accept rule.
-
-    ``rows`` is the bundle's measurement index, scanned ONCE per packet
-    (:func:`~.record_index.bundle_measurements` rescans on every call).
-    ``phase`` of ``None`` takes every take the round banked. ``read`` still
-    OPENS each selected file and may reject it.
-    """
-    artifacts = session_dir / EVIDENCE_ROOT / "artifacts"
-    takes = [
-        read(artifacts / row.path)
-        for row in rows
-        if phase is None or row.phase == phase
-    ]
-    return [take for take in takes if take is not None]
-
-
 def _distinct_degrees(takes: list[Any], field: str) -> list[int]:
     """The sorted whole degrees ``field`` carries across ``takes``."""
     degrees = (whole_degrees(take.get(field)) for take in takes)
     return sorted({value for value in degrees if value is not None})
 
 
-def _lateral_poses_block(
-    session_dir: Path, rows: Sequence[Measurement],
-) -> dict[str, Any]:
-    """The signed bearings a lateral walk banked, one row per accepted take
-    (:func:`~.position_cycle.read_lateral_take`).
+def _lateral_poses_block(takes_read: Iterable[tuple[Measurement, Mapping[str, Any]]]) -> dict[str, Any]:
+    """The signed bearings a lateral walk banked, one row per accepted take.
+
+    The rule is phase, not bearing presence: a banked cloud position also
+    stamps ``position_deg``, but is a summed sweep judged by gating and ripple.
 
     ``position_deg`` is the SIGNED whole-degree bearing, negative LEFT of the
     design axis: a commanded pose recorded verbatim, so this block publishes no
     uncertainty. Survivors and superseded takes are both listed, since the
     speaker keeps both on disk deliberately.
     """
-    takes = banked_takes(
-        session_dir, rows, PHASE_LATERAL, position_cycle.read_lateral_take,
-    )
+    takes = [{field: document.get(field) for field in _TAKE_FIELDS}
+             for row, document in takes_read if row.phase == PHASE_LATERAL]
     if not takes:
         return {
             **unavailable("source_absent", (

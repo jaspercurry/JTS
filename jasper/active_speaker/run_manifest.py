@@ -70,9 +70,8 @@ def kept_measurements(
     read. A bundle with no run manifest keeps none, and a kept take that names
     no purpose refuses (#2902).
     """
-    kept = _kept_record_ids(Path(bundle_dir))
-    for row, document in measurement_documents(bundle_dir):
-        if row.phase in phases and row.path in kept and take_purpose(row, document) in purposes:
+    for row, document in measurement_documents(bundle_dir, paths=_kept_record_ids(Path(bundle_dir))):
+        if row.phase in phases and take_purpose(row, document) in purposes:
             yield row, document
 
 

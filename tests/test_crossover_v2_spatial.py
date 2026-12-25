@@ -19,8 +19,9 @@ from jasper.active_speaker.crossover_v2.contracts import (
     REFERENCE_MARK_DESIGN_AXIS,
 )
 from jasper.active_speaker.crossover_v2.journey import PHASE_VERIFY
+from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
 from jasper.active_speaker.crossover_v2.position_cycle import (
-    POSITION_EVIDENCE_KIND, parse_curve_complex, parse_curve_magnitude,
+    parse_curve_complex, parse_curve_magnitude,
 )
 from jasper.active_speaker.measurement_programs import POSE_KIND_BEARING, POSE_KIND_SEAT, gate_exemption
 from jasper.audio_measurement import program

@@ -308,8 +308,9 @@ def test_session_summed_alignment_uses_raw_capture_and_played_chain(
                   (row, {**documents[0][1], "take_id": "louder", "level_db": -15}),
                   (row, {**documents[0][1], "take_id": "graph", "provenance": {"graph": {"fingerprint": "other"}}})]
     monkeypatch.setattr(summed_alignment, "measurement_documents", lambda _: documents)
-    monkeypatch.setattr(summed_alignment, "reopen_measurement_capture", lambda *a: (
-        {"program": {}, "graph_fingerprint": "submitted", "provenance": {"graph": {"config": graph, "fingerprint": "played"}}}, b"wav"))
+    monkeypatch.setattr(summed_alignment, "measurement_reader", lambda _bundle: lambda _path: (
+        {"program": {}, "graph_fingerprint": "submitted", "provenance": {"graph": {"config": graph, "fingerprint": "played"}}},
+        lambda: b"wav"))
     monkeypatch.setattr(summed_alignment, "resolve_setup_calibration", lambda *a, **k: None)
     monkeypatch.setattr(summed_alignment.ExcitationProgram, "from_dict", lambda _: None)
     monkeypatch.setattr(summed_alignment, "decode_wav_to_mono", lambda _: ([], 48000))

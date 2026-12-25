@@ -445,6 +445,16 @@ def test_newest_front_pair_round_ignores_identity_and_skips_newer_non_pairs(tmp_
     assert rear_pair_round.newest_rear_pair_round(root)["round_id"] == "banking"
 
 
+def test_the_pair_search_opens_no_take_of_a_round_that_banked_no_pair(tmp_path, monkeypatch):
+    summed = rear_round(tmp_path)
+    (summed / "provenance.json").write_text("{}")
+    opened = Mock(wraps=rear_pair_round.purpose_take_records)
+    monkeypatch.setattr(rear_pair_round, "purpose_take_records", opened)
+
+    assert rear_pair_round.newest_rear_pair_round(summed.parent) is None
+    opened.assert_not_called()
+
+
 def test_pair_round_window_ignores_authored_entries(tmp_path):
     pair = pair_round(tmp_path)
     (pair / "provenance.json").write_text("{}")
@@ -513,15 +523,14 @@ def test_front_pair_round_uses_records_without_spectra(tmp_path, monkeypatch, ca
 def test_pair_round_walk_continues_after_refusal(tmp_path, monkeypatch, error):
     pair = pair_round(tmp_path)
     (pair / "provenance.json").write_text("{}")
-    refused = pair.parent / "refused"
-    (refused / "bundle" / "session").mkdir(parents=True)
-    (refused / "provenance.json").write_text("{}")
+    refused = shutil.copytree(pair, pair.parent / "refused")
+    refused_session = round_inputs(refused).session_dir
     os.utime(pair, (100, 100))
     os.utime(refused, (200, 200))
     records = rear_pair_round.purpose_take_records
 
     def read(session, *, purpose):
-        if session == refused / "bundle" / "session":
+        if session == refused_session:
             raise error
         return records(session, purpose=purpose)
 

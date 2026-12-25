@@ -10,7 +10,6 @@ import json
 import math
 from pathlib import Path
 from typing import Any
-from unittest import mock
 
 import numpy as np
 import pytest
@@ -30,7 +29,6 @@ from jasper.active_speaker.crossover_v2.blend_prescription import (
     read_blend_prescription,
     read_prescription_bytes,
 )
-from jasper.active_speaker.crossover_v2 import position_cycle
 from jasper.active_speaker.crossover_v2.evidence_packet import (
     PACKET_SCHEMA_VERSION,
     CrossoverEvidencePacketError,
@@ -278,21 +276,6 @@ def test_a_hand_edited_pose_sidecar_costs_a_sort_order_not_the_packet(tmp_path):
     assert block["takes"][0]["index"] == "not-a-number"
     # ``bool`` subclasses ``int``, so an unguarded angle set would publish 1.
     assert block["angles_deg"] == [7]
-
-
-def test_the_packet_reads_a_pose_through_the_index_s_own_accept_rule(tmp_path):
-    """One vocabulary for "what is a lateral take", not two."""
-    session = _bundle(tmp_path)
-    _bank_lateral_walk(session, [0, 7])
-    assert build_crossover_evidence_packet(session)["lateral_poses"]["status"] == "available"
-
-    with mock.patch.object(
-        position_cycle, "read_lateral_take", return_value=None
-    ) as refuse:
-        blinded = build_crossover_evidence_packet(session)
-
-    assert refuse.call_count == 2
-    assert blinded["lateral_poses"]["status"] == "unavailable"
 
 
 # --------------------------------------------------------------------------- #

@@ -33,7 +33,7 @@ from jasper.active_speaker.crossover_v2.evidence_packet import (
 )
 from jasper.active_speaker.crossover_v2.measure_spec import branch_target_ids_for
 from jasper.active_speaker.crossover_v2.programs import pilot_gains
-from jasper.active_speaker.crossover_v2.record_index import measurement_documents, record_path, reopen_measurement_record
+from jasper.active_speaker.crossover_v2.record_index import measurement_documents, measurement_reader, record_path
 from jasper.audio_measurement.branch_program import build_branch_program
 from jasper.audio_measurement.distortion import DriveLevel, HarmonicReading, read_segment_distortion
 from jasper.audio_measurement.evidence_reasons import (
@@ -353,7 +353,7 @@ def test_a_driver_take_banks_the_reading_a_decode_of_its_recording_reads(banked_
     live, document = banked_takes[branch]
     program = ExcitationProgram.from_dict(document["program"])
     (row, _), = measurement_documents(live)
-    samples, rate = decode_wav_to_mono(reopen_measurement_record(live, record_path(row))[1]())
+    samples, rate = decode_wav_to_mono(measurement_reader(live)(record_path(row))[1]())
     curve = resolve_setup_calibration(document["capture_setup"], device=document["capture_device"],
                                       root=live.parent.parent / "calibration").curve
     analysis = analyze_program_capture(program, samples, rate, priors=MeasurementPriors(crossover_fc_hz=FC_HZ))
