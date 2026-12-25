@@ -217,8 +217,6 @@ impl AlsaBackend {
         )?;
         let frames_total = samples.len() / channels;
         match self.dac_format {
-            // The one place on the output path where resolution is given up, by
-            // round-to-nearest.
             SampleFormat::S16Le => {
                 narrow_period(samples, &mut self.dac_narrow_buf)?;
                 let io = self
