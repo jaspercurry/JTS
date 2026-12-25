@@ -461,5 +461,5 @@ class VolumeBridge:
 class VolumeBridgeUnavailable(RuntimeError):
     """Raised by _open_mixer() when the gadget mixer can't be read.
     The helper retries with a bounded sleep; `jasper-doctor`'s
-    usbsink card check surfaces the underlying cause when the card or
+    usbsink state check surfaces the underlying cause when the card or
     descriptor stays broken."""

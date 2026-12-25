@@ -5,21 +5,22 @@
 """Unit tests for the jasper-doctor usbsink domain."""
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
 
 import pytest
 
 from jasper.route import settings as audio_settings
 from jasper.route import plan as route_plan
 from jasper.output.usb_port_role import UsbPortRoleState
-from jasper.cli.doctor import _evidence, _shared, usbsink
+from jasper.cli.doctor import _evidence, _harness, _shared, usbsink
 from jasper.cli.doctor._evidence import evidence
 from jasper.route import coupling_auto as _ca
+from jasper.usbsink import usb_mic
 from .doctor_test_support import _make_unit_states_fake
 from .fanin_env_fixtures import declare_fanin_env
 
@@ -108,180 +109,39 @@ def test_check_usb_data_role_verdicts(monkeypatch, role, status, reason):
 # ----------------------------------------------------------------------
 
 
-def _state_env(
-    monkeypatch,
-    tmp_path,
-    *,
-    active: bool,
-    libcomposite: bool,
-    functions: tuple[str, ...] = (),
-    parked: bool = False,
-):
-    monkeypatch.setattr(
-        _evidence,
-        "read_unit_states",
-        _unit_state_fake(usbsink.USBSINK_UNIT, "active" if active else "inactive"),
-    )
-    monkeypatch.setattr(usbsink, "_module_loaded", lambda name: libcomposite)
-    evidence.seed("parked_bonded_follower", parked)
+def _state_env(monkeypatch, tmp_path, *, composed=True, card=True):
     gadget = tmp_path / "jts-usb-audio"
-    for fn in functions:
-        (gadget / "functions" / fn).mkdir(parents=True)
+    if composed:
+        (gadget / "functions" / "uac2.usb0").mkdir(parents=True)
     monkeypatch.setattr(usbsink, "USBSINK_GADGET_PATH", gadget)
-    return gadget
+    card_path = tmp_path / "UAC2Gadget"
+    if card:
+        card_path.mkdir()
+    monkeypatch.setattr(usbsink, "UAC2_CARD_PATH", str(card_path))
+    monkeypatch.setenv("JASPER_UDC_CLASS_DIR", str(tmp_path / "udc"))
 
 
 @pytest.mark.parametrize(
-    "kwargs, status, reason",
+    "kwargs, rate, status, reason",
     [
-        ({"active": False, "libcomposite": False}, "ok", usbsink.REASON_STATE_DISABLED),
-        # Service stopped but libcomposite still loaded: the previous stop did
-        # not tear cleanly.
-        (
-            {"active": False, "libcomposite": True}, "warn",
-            usbsink.REASON_STATE_RAM_DRIFT,
-        ),
-        # uac2 composed while the readiness marker is inactive is the
-        # split-brain that made /sources read off while hosts still saw JTS.
-        (
-            {"active": False, "libcomposite": True, "functions": ("uac2.usb0",)},
-            "fail",
-            usbsink.REASON_STATE_SPLIT_BRAIN,
-        ),
-        # ncm alone is the hardware-conditional management network, not audio
-        # drift.
-        (
-            {"active": False, "libcomposite": True, "functions": ("ncm.usb0",)},
-            "ok",
-            usbsink.REASON_STATE_DISABLED,
-        ),
-        (
-            {"active": False, "libcomposite": False, "parked": True}, "ok",
-            usbsink.REASON_STATE_PARKED,
-        ),
-        (
-            {
-                "active": False,
-                "libcomposite": True,
-                "functions": ("ncm.usb0",),
-                "parked": True,
-            },
-            "ok",
-            usbsink.REASON_STATE_PARKED,
-        ),
-        # A parked follower should have been recomposed without uac2.
-        (
-            {
-                "active": False,
-                "libcomposite": True,
-                "functions": ("uac2.usb0",),
-                "parked": True,
-            },
-            "fail",
-            usbsink.REASON_STATE_PARKED_STILL_ACTIVE,
-        ),
-        # Parked + libcomposite but no uac2 is not audio drift by itself;
-        # check_usbgadget_composition owns composite RAM-drift detection.
-        (
-            {"active": False, "libcomposite": True, "parked": True}, "ok",
-            usbsink.REASON_STATE_PARKED,
-        ),
-        (
-            {"active": True, "libcomposite": True}, "fail",
-            usbsink.REASON_STATE_MARKER_ACTIVE_NO_FUNCTION,
-        ),
+        ({"composed": False}, None, "skipped", usbsink.REASON_AUDIO_NOT_COMPOSED),
+        # Composed in ConfigFS but never bound to the UDC.
+        ({"card": False}, None, "fail", usbsink.REASON_CARD_MISSING),
+        ({}, None, "ok", usbsink.REASON_HOST_STREAM_NO_CONTROL),
+        ({}, 0, "ok", usbsink.REASON_HOST_STREAM_IDLE),
+        ({}, 48000, "ok", usbsink.REASON_HOST_STREAM_ACTIVE),
     ],
-    ids=[
-        "off-clean",
-        "off-libcomposite-drift",
-        "off-uac2-composed",
-        "off-ncm-only",
-        "parked-clean",
-        "parked-ncm-only",
-        "parked-uac2-composed",
-        "parked-module-only",
-        "active-without-function",
-    ],
+    ids=["not-composed", "card-missing", "no-control", "idle", "streaming"],
 )
 def test_check_usbsink_state_verdicts(
-    monkeypatch, tmp_path, kwargs, status, reason
+    monkeypatch, tmp_path, kwargs, rate, status, reason
 ):
     _state_env(monkeypatch, tmp_path, **kwargs)
+    monkeypatch.setattr(usbsink, "_uac2_capture_rate", lambda: rate)
 
     r = usbsink.check_usbsink_state()
 
-    assert r.status == status
-    assert r.reason == reason
-
-
-@pytest.mark.parametrize("state, reason", [
-    ("configured", usbsink.REASON_STATE_HOST_CONNECTED),
-    ("not attached", usbsink.REASON_STATE_HOST_DISCONNECTED),
-])
-def test_check_usbsink_state_active_reads_host_connection_from_the_udc(
-    monkeypatch, tmp_path, state, reason
-):
-    _state_env(
-        monkeypatch, tmp_path, active=True, libcomposite=True,
-        functions=("uac2.usb0",),
-    )
-    controller = tmp_path / "udc" / "controller"
-    controller.mkdir(parents=True)
-    (controller / "state").write_text(state + "\n")
-    monkeypatch.setenv("JASPER_UDC_CLASS_DIR", str(tmp_path / "udc"))
-
-    result = usbsink.check_usbsink_state()
-
-    assert result.status == "ok"
-    assert result.reason == reason
-
-
-# ----------------------------------------------------------------------
-# check_usbsink_card
-# ----------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "active, card_present, rate, status, reason",
-    [
-        (False, False, None, "skipped", usbsink.REASON_USBSINK_SERVICE_INACTIVE),
-        (True, False, None, "fail", usbsink.REASON_CARD_MISSING),
-        # Once the card is present, the #3194 host-stream disclosure
-        # (previously check_usbsink_host_stream) folds into this same row.
-        (True, True, None, "ok", usbsink.REASON_HOST_STREAM_NO_CONTROL),
-        (True, True, 0, "ok", usbsink.REASON_HOST_STREAM_IDLE),
-        (True, True, 48000, "ok", usbsink.REASON_HOST_STREAM_ACTIVE),
-        # The readiness marker being inactive does not withdraw a composed,
-        # bound card — a wedged or still-streaming host (#3194) must still
-        # surface, marker or no marker.
-        (False, True, 48000, "ok", usbsink.REASON_HOST_STREAM_ACTIVE),
-    ],
-    ids=[
-        "disabled", "missing", "present-no-control", "present-idle",
-        "present-streaming", "present-streaming-marker-inactive",
-    ],
-)
-def test_check_usbsink_card_verdicts(
-    monkeypatch, tmp_path, active, card_present, rate, status, reason
-):
-    monkeypatch.setattr(
-        _evidence,
-        "read_unit_states",
-        _unit_state_fake(usbsink.USBSINK_UNIT, "active" if active else "inactive"),
-    )
-    card = tmp_path / "UAC2Gadget"
-    if card_present:
-        card.mkdir()
-    monkeypatch.setattr(usbsink, "_uac2_capture_rate", lambda: rate)
-
-    with patch.object(usbsink, "Path") as mock_path:
-        mock_path.side_effect = lambda p: (
-            card if p == "/proc/asound/UAC2Gadget" else Path(p)
-        )
-        r = usbsink.check_usbsink_card()
-
-    assert r.status == status
-    assert r.reason == reason
+    assert (r.status, r.reason) == (status, reason)
 
 
 @pytest.mark.parametrize(
@@ -292,29 +152,17 @@ def test_check_usbsink_card_verdicts(
     ],
     ids=["amixer-absent", "read-hung"],
 )
-def test_check_usbsink_card_host_stream_read_never_crashes_the_doctor(
-    monkeypatch, tmp_path, raised
-):
+def test_the_host_stream_read_never_crashes_the_doctor(monkeypatch, tmp_path, raised):
     """alsa-utils is not in install.sh's apt lists, and a wedged card can hang
-    the read — the exact state the #3194 disclosure exists to name. The card
-    itself is present and healthy either way, so this stays an ``ok`` row."""
-    monkeypatch.setattr(
-        _evidence, "read_unit_states",
-        _unit_state_fake(usbsink.USBSINK_UNIT, "active"),
-    )
-    card = tmp_path / "UAC2Gadget"
-    card.mkdir()
+    the read — the exact state the #3194 disclosure exists to name."""
+    _state_env(monkeypatch, tmp_path)
 
     def raise_it(*args, **kwargs):
         raise raised
 
     monkeypatch.setattr(_shared.subprocess, "run", raise_it)
 
-    with patch.object(usbsink, "Path") as mock_path:
-        mock_path.side_effect = lambda p: (
-            card if p == "/proc/asound/UAC2Gadget" else Path(p)
-        )
-        result = usbsink.check_usbsink_card()
+    result = usbsink.check_usbsink_state()
 
     assert result.status == "ok"
     assert result.reason == usbsink.REASON_HOST_STREAM_NO_CONTROL
@@ -415,20 +263,9 @@ def test_low_latency_contract_skips_a_route_that_makes_no_claim(monkeypatch):
     assert r.reason == usbsink.REASON_LOW_LATENCY_NO_CLAIM
 
 
-@pytest.mark.parametrize(
-    "audio_reason, status, reason",
-    [
-        ("intent_disabled", "skipped", usbsink.REASON_LOW_LATENCY_NOT_WANTED),
-        ("parked_follower", "skipped", usbsink.REASON_LOW_LATENCY_NOT_WANTED),
-        (
-            _shared.REASON_SOURCE_INTENT_INVALID, "fail",
-            _shared.REASON_SOURCE_INTENT_INVALID,
-        ),
-    ],
-    ids=["user-off", "parked", "invalid-intent"],
-)
-def test_low_latency_contract_reports_why_usb_audio_is_not_wanted(
-    monkeypatch, audio_reason, status, reason
+@pytest.mark.parametrize("audio_reason", ["intent_disabled", "parked_follower"])
+def test_low_latency_contract_skips_when_usb_audio_is_not_wanted(
+    monkeypatch, audio_reason
 ):
     monkeypatch.setattr(
         route_plan,
@@ -438,7 +275,7 @@ def test_low_latency_contract_reports_why_usb_audio_is_not_wanted(
     monkeypatch.setattr(
         usbsink,
         "_audio_wanted",
-        lambda: usbsink._AudioIntent(False, audio_reason, "bad token"),
+        lambda: usbsink._AudioIntent(False, audio_reason),
     )
     monkeypatch.setattr(
         _evidence,
@@ -450,8 +287,8 @@ def test_low_latency_contract_reports_why_usb_audio_is_not_wanted(
 
     result = usbsink.check_usbsink_low_latency_contract()
 
-    assert result.status == status
-    assert result.reason == reason
+    assert result.status == "skipped"
+    assert result.reason == usbsink.REASON_LOW_LATENCY_NOT_WANTED
 
 
 def _claiming_route(monkeypatch, status_reader):
@@ -534,12 +371,8 @@ _MARKER = f"3\t{_KVER}\tKitchen\tKitchen Mic\tdeadbeef"
 _PATCHED = b"\x7fELF Kitchen\x00 patched body, no stock token"
 
 
-def _name_env(monkeypatch, *, active: bool, speaker: str = "Kitchen"):
-    monkeypatch.setattr(
-        _evidence,
-        "read_unit_states",
-        _unit_state_fake(usbsink.USBSINK_UNIT, "active" if active else "inactive"),
-    )
+def _name_env(monkeypatch, *, composed: bool, speaker: str = "Kitchen"):
+    evidence.seed("uac2_function_present", composed)
     monkeypatch.setattr(
         os, "uname", lambda: type("U", (), {"release": _KVER})()
     )
@@ -555,9 +388,9 @@ def _write_override(root: Path, body: bytes, marker: str | None) -> None:
 
 
 @pytest.mark.parametrize(
-    "active, speaker, body, marker, status, reason",
+    "composed, speaker, body, marker, status, reason",
     [
-        (False, "Kitchen", None, None, "skipped", usbsink.REASON_USBSINK_SERVICE_INACTIVE),
+        (False, "Kitchen", None, None, "skipped", usbsink.REASON_AUDIO_NOT_COMPOSED),
         (
             True, "Kitchen", None, None, "warn",
             usbsink.REASON_NAME_OVERRIDE_MISSING,
@@ -604,9 +437,9 @@ def _write_override(root: Path, body: bytes, marker: str | None) -> None:
     ],
 )
 def test_check_usbsink_name_verdicts(
-    monkeypatch, tmp_path, active, speaker, body, marker, status, reason
+    monkeypatch, tmp_path, composed, speaker, body, marker, status, reason
 ):
-    _name_env(monkeypatch, active=active, speaker=speaker)
+    _name_env(monkeypatch, composed=composed, speaker=speaker)
     if body is not None:
         _write_override(tmp_path, body, marker)
 
@@ -619,9 +452,7 @@ def test_check_usbsink_name_verdicts(
 # ----------------------------------------------------------------------
 # check_usbgadget_composition — composed gadget functions vs composed
 # *intent* (network kill switch x audio enablement x follower-park gate).
-# The composite-era replacement for the old "libcomposite loaded <=>
-# usbsink active" invariant; the table below walks every cell of the truth
-# table in jasper-usbgadget-up.
+# The table walks every cell of the truth table in jasper-usbgadget-up.
 # ----------------------------------------------------------------------
 
 
@@ -632,11 +463,12 @@ def _patch_composition_env(
     udc_present: bool,
     network_env: str | None,
     usbsink_enabled: bool,
-    lifecycle_ready: bool | None = None,
     direct_ready: bool | None = None,
     parked_follower: bool = False,
     ncm: bool = False,
     uac2: bool = False,
+    marker: str | None = None,
+    libcomposite: bool = False,
 ):
     udc_dir = tmp_path / "udc"
     if udc_present:
@@ -661,18 +493,16 @@ def _patch_composition_env(
         usbsink, "source_intent_enabled", lambda _source: usbsink_enabled
     )
     evidence.seed("parked_bonded_follower", parked_follower)
-    if lifecycle_ready is None:
-        lifecycle_ready = usbsink_enabled
     if direct_ready is None:
-        direct_ready = lifecycle_ready
+        direct_ready = usbsink_enabled
     monkeypatch.setattr(
-        usbsink,
-        "run",
-        lambda _cmd: SimpleNamespace(
-            returncode=0 if lifecycle_ready else 1,
-            stdout="enabled\n" if lifecycle_ready else "disabled\n",
+        _evidence,
+        "read_unit_states",
+        _unit_state_fake(
+            usbsink.USBSINK_UNIT, marker or ("active" if uac2 else "inactive")
         ),
     )
+    monkeypatch.setattr(usbsink, "_module_loaded", lambda _name: libcomposite)
 
     def fake_read_status_socket(_path, *, timeout=2.0):
         if direct_ready:
@@ -714,28 +544,13 @@ def _patch_composition_env(
             "ok",
             "",
         ),
-        # ADR-0191: a disabled lifecycle mirror no longer suppresses UAC2.
-        # Derived state is a consequence of intent, never a precondition.
+        # ADR-0191: an unarmed DIRECT lane never suppresses UAC2. The endpoint
+        # stays advertised and the consumer state is disclosed instead.
         (
             {
                 "udc_present": True,
                 "network_env": "enabled",
                 "usbsink_enabled": True,
-                "lifecycle_ready": False,
-                "ncm": True,
-                "uac2": True,
-            },
-            "ok",
-            "",
-        ),
-        # ADR-0191: nor does an unarmed DIRECT lane. The endpoint stays
-        # advertised and the consumer state is disclosed instead.
-        (
-            {
-                "udc_present": True,
-                "network_env": "enabled",
-                "usbsink_enabled": True,
-                "lifecycle_ready": True,
                 "direct_ready": False,
                 "ncm": True,
                 "uac2": True,
@@ -819,12 +634,47 @@ def _patch_composition_env(
             "fail",
             usbsink.REASON_COMPOSITION_MISMATCH,
         ),
+        # The readiness marker disagrees with what is composed: computers see
+        # JTS while /sources/ reads off, or the reverse.
+        (
+            {
+                "udc_present": True,
+                "network_env": "enabled",
+                "usbsink_enabled": True,
+                "ncm": True,
+                "uac2": True,
+                "marker": "failed",
+            },
+            "fail",
+            usbsink.REASON_COMPOSITION_MISMATCH,
+        ),
+        (
+            {
+                "udc_present": True,
+                "network_env": "enabled",
+                "usbsink_enabled": True,
+                "parked_follower": True,
+                "ncm": True,
+                "marker": "active",
+            },
+            "fail",
+            usbsink.REASON_COMPOSITION_MISMATCH,
+        ),
+        (
+            {
+                "udc_present": True,
+                "network_env": "disabled",
+                "usbsink_enabled": False,
+                "libcomposite": True,
+            },
+            "warn",
+            usbsink.REASON_COMPOSITION_RAM_DRIFT,
+        ),
     ],
     ids=[
         "no-udc",
         "both-wanted",
         "network-only",
-        "derived-unit-disabled-still-composes",
         "unarmed-lane-still-composes",
         "parked-follower",
         "legacy-audio-only",
@@ -833,6 +683,9 @@ def _patch_composition_env(
         "uac2-missing",
         "ncm-unwanted",
         "uac2-unwanted",
+        "marker-failed",
+        "parked-marker-active",
+        "module-left-loaded",
     ],
 )
 def test_check_usbgadget_composition_verdicts(
@@ -893,7 +746,7 @@ def test_composition_gadget_dir_with_no_functions_is_still_drift(
     r = usbsink.check_usbgadget_composition()
 
     assert r.status == "fail"
-    assert r.reason == usbsink.REASON_COMPOSITION_STALE
+    assert r.reason == usbsink.REASON_COMPOSITION_MISMATCH
 
 
 def test_composition_unreadable_udc_dir_degrades_to_the_no_udc_skip(
@@ -1077,7 +930,7 @@ def _relay_mic_env(monkeypatch, tmp_path, payload: dict):
     relay.write_text(json.dumps(payload))
     monkeypatch.setattr(usbsink, "USBSINK_GADGET_PATH", gadget)
     monkeypatch.setattr(usbsink, "RELAY_STATUS_PATH", str(relay))
-    monkeypatch.setattr(usbsink.time, "time", lambda: 100.5)
+    monkeypatch.setattr(usb_mic.time, "time", lambda: 100.5)
     _mic_intent(monkeypatch)
     monkeypatch.setattr(
         usbsink,
@@ -1113,57 +966,20 @@ def test_usb_mic_export_warns_when_the_live_relay_audio_is_stalled(
 
 
 @pytest.mark.parametrize(
-    "host_streaming, p95_ms, relay_schema, metric_scope, status, reason",
+    "host_streaming, p95_ms, status, reason",
     [
-        (
-            True, 121.0, 4, "bridge_emit_to_alsa_write", "warn",
-            usbsink.REASON_MIC_EXPORT_LATENCY_HIGH,
-        ),
-        (True, 119.0, 4, "bridge_emit_to_alsa_write", "ok", ""),
-        (
-            True, None, 4, "bridge_emit_to_alsa_write", "warn",
-            usbsink.REASON_MIC_EXPORT_LATENCY_UNAVAILABLE,
-        ),
-        (
-            True, "bad", 4, "bridge_emit_to_alsa_write", "warn",
-            usbsink.REASON_MIC_EXPORT_LATENCY_UNAVAILABLE,
-        ),
-        (
-            True, -1.0, 4, "bridge_emit_to_alsa_write", "warn",
-            usbsink.REASON_MIC_EXPORT_LATENCY_UNAVAILABLE,
-        ),
-        (
-            True,
-            float("nan"),
-            4,
-            "bridge_emit_to_alsa_write",
-            "warn",
-            usbsink.REASON_MIC_EXPORT_LATENCY_UNAVAILABLE,
-        ),
-        (
-            True, 20.0, 3, "bridge_emit_to_relay_dequeue", "warn",
-            usbsink.REASON_MIC_EXPORT_METRIC_CONTRACT_UNSUPPORTED,
-        ),
-        (False, 500.0, 4, "bridge_emit_to_alsa_write", "ok", ""),
+        (True, 121.0, "warn", usbsink.REASON_MIC_EXPORT_LATENCY_HIGH),
+        (True, 119.0, "ok", ""),
+        (True, None, "ok", ""),
+        (False, 500.0, "ok", ""),
     ],
-    ids=[
-        "over-budget",
-        "in-budget",
-        "absent",
-        "non-numeric",
-        "negative",
-        "nan",
-        "old-schema",
-        "not-streaming",
-    ],
+    ids=["over-budget", "in-budget", "no-sample-yet", "not-streaming"],
 )
 def test_usb_mic_export_checks_latency_only_during_active_capture(
     monkeypatch,
     tmp_path,
     host_streaming,
     p95_ms,
-    relay_schema,
-    metric_scope,
     status,
     reason,
 ):
@@ -1175,9 +991,6 @@ def test_usb_mic_export_checks_latency_only_during_active_capture(
             "audio_stalled": False,
             "host_streaming": host_streaming,
             "source_age_ms_p95": p95_ms,
-            "schema_version": relay_schema,
-            "source_age_basis": "bridge_emit_monotonic_v2",
-            "source_age_scope": metric_scope,
             "periods_dropped": 0,
         },
     )
@@ -1197,17 +1010,11 @@ def _setup_combo(
     monkeypatch,
     tmp_path,
     *,
-    failed=False,
     gadget=True,
     intent=True,
     parked=False,
     armed=False,
 ):
-    monkeypatch.setattr(
-        _evidence,
-        "read_unit_states",
-        _unit_state_fake(usbsink.USBSINK_UNIT, "failed" if failed else "inactive"),
-    )
     monkeypatch.setattr(_ca, "read_usb_gadget_available", lambda *a, **k: gadget)
     monkeypatch.setattr(
         usbsink, "source_intent_enabled", lambda _source: intent
@@ -1227,7 +1034,6 @@ def _setup_combo(
 @pytest.mark.parametrize(
     "kwargs, status, reason",
     [
-        ({"failed": True}, "fail", usbsink.REASON_COMBO_UNIT_FAILED),
         # A failed post-toggle kick leaves combo unarmed with no marker.
         ({"intent": True, "armed": False}, "warn", usbsink.REASON_COMBO_UNARMED),
         # Desired-On is intentionally disarmed while follower-role parked.
@@ -1239,7 +1045,7 @@ def _setup_combo(
         ({"intent": False, "armed": False}, "ok", usbsink.REASON_COMBO_DISARMED),
         ({"gadget": False}, "skipped", usbsink.REASON_COMBO_NOT_APPLICABLE),
     ],
-    ids=["failed-unit", "intent-on-unarmed", "parked", "armed", "off", "no-gadget"],
+    ids=["intent-on-unarmed", "parked", "armed", "off", "no-gadget"],
 )
 def test_check_usb_combo_consistency_verdicts(
     monkeypatch, tmp_path, kwargs, status, reason
@@ -1252,15 +1058,21 @@ def test_check_usb_combo_consistency_verdicts(
     assert r.reason == reason
 
 
-def test_check_usb_combo_consistency_invalid_intent_is_fail(monkeypatch, tmp_path):
-    _setup_combo(monkeypatch, tmp_path, intent=True, armed=False)
+def test_one_bad_gadget_fact_is_one_red_row(monkeypatch, tmp_path):
+    """Every other USB row waits for the composition row, so a saved choice that
+    cannot be read is reported once."""
+    _patch_composition_env(
+        monkeypatch, tmp_path, udc_present=True, network_env="enabled",
+        usbsink_enabled=True, ncm=True, uac2=True,
+    )
 
     def invalid(_source):
         raise RuntimeError("bad USB intent")
 
     monkeypatch.setattr(usbsink, "source_intent_enabled", invalid)
 
-    result = usbsink.check_usb_combo_consistency()
+    rows = asyncio.run(_harness.run_async(None, only="usbsink"))
 
-    assert result.status == "fail"
-    assert result.reason == _shared.REASON_SOURCE_INTENT_INVALID
+    assert [(r.id, r.reason) for r in rows if r.status in ("warn", "fail")] == [
+        ("check_usbgadget_composition", _shared.REASON_SOURCE_INTENT_INVALID),
+    ]
