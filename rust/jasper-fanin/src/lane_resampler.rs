@@ -63,37 +63,39 @@ pub use decay::{
     CushionDecay, DecayFrozenReason, DecayParams, DecaySignals, LatencyMode, BUFFER_ADJUST_PPM,
 };
 
-#[derive(Clone)]
+/// The lane's gauges. The mixer thread writes them; STATUS and the host-clock
+/// thread read the same atomics.
+#[derive(Default)]
 pub struct LaneResamplerObservability {
-    pub locked: Arc<AtomicBool>,
+    pub locked: AtomicBool,
     /// Cumulative input frames pushed into the resampler.
-    pub input_frames: Arc<AtomicU64>,
+    pub input_frames: AtomicU64,
     /// Cumulative output frames emitted (period-aligned).
-    pub output_frames: Arc<AtomicU64>,
+    pub output_frames: AtomicU64,
     /// Cumulative silence frames emitted while unlocked/underfilled.
-    pub silence_frames: Arc<AtomicU64>,
+    pub silence_frames: AtomicU64,
     /// Cumulative frames dropped by ring overrun. Stays 0 in steady state;
     /// growth means the ring is undersized or the host is wildly off-rate.
-    pub overrun_frames: Arc<AtomicU64>,
+    pub overrun_frames: AtomicU64,
     /// Last bounded resampler ratio, in ppm × 1000 (milli-ppm). Signed value
     /// stored as i64 bits in a u64; the STATUS layer reinterprets.
-    pub ratio_milli_ppm: Arc<AtomicU64>,
+    pub ratio_milli_ppm: AtomicU64,
     /// Times the controller's output ppm clamp engaged (the loop demanded more
     /// than `max_adjust_ppm`). Lifetime count, survives `reset()`.
-    pub clamp_count: Arc<AtomicU64>,
+    pub clamp_count: AtomicU64,
     /// Times the controller reset a clamped loop wound against the fill error
     /// (see `jasper_resampler::RateController::anti_windup_count`). Non-zero
     /// means the lane hit the safety clamp hard. Lifetime count.
-    pub anti_windup_count: Arc<AtomicU64>,
+    pub anti_windup_count: AtomicU64,
     /// Lock acquisitions — a value past 1 means the lane keeps re-locking
     /// (host discontinuities / under-provisioned ring).
-    pub lock_count: Arc<AtomicU64>,
+    pub lock_count: AtomicU64,
     /// Underfill unlocks — the resampler starved (target too low or a host
     /// stall) and fell back to silence rather than reading past the buffer.
-    pub unlock_count: Arc<AtomicU64>,
+    pub unlock_count: AtomicU64,
     /// Current ring fill in frames, republished every `render_period`. Held
     /// near `held_target_frames` by the DLL while locked.
-    pub fill_frames: Arc<AtomicU64>,
+    pub fill_frames: AtomicU64,
     /// The acquisition CEILING (base target plus the full warm-up cushion),
     /// static for the lane's life — the value the held target snaps back to on
     /// any discontinuity.
@@ -104,24 +106,24 @@ pub struct LaneResamplerObservability {
     /// authoritative held-target value: the host-clock DLL reads the same
     /// atomic as its setpoint, so the two controllers can never disagree about
     /// where the fill should sit.
-    pub held_target_frames: Arc<AtomicU64>,
+    pub held_target_frames: AtomicU64,
     /// Live cushion-decay state (all `0`/inert while the decay feature is off).
     /// `enabled` = startup configuration; `active` = actively decaying;
     /// `floor` = the configured decay floor;
     /// `frozen_reason` = the stringly-typed reason decay is currently paused
     /// (`""` while actively decaying).
     pub decay_enabled: bool,
-    pub decay_active: Arc<AtomicBool>,
+    pub decay_active: AtomicBool,
     pub decay_floor_frames: u64,
-    pub learned_floor_frames: Arc<AtomicU64>,
-    pub warm_resumes: Arc<AtomicU64>,
-    pub latency_backoffs: Arc<AtomicU64>,
-    pub decay_frozen_reason: Arc<AtomicU64>,
+    pub learned_floor_frames: AtomicU64,
+    pub warm_resumes: AtomicU64,
+    pub latency_backoffs: AtomicU64,
+    pub decay_frozen_reason: AtomicU64,
     /// Buffer motion in signed milli-ppm, added after clock correction.
-    pub decay_demand_milli_ppm: Arc<AtomicI64>,
+    pub decay_demand_milli_ppm: AtomicI64,
     /// The decay's DECLARED refill window — see `CushionDecay::refilling` and
     /// ADR-0214. Always false while decay is off.
-    pub decay_refilling: Arc<AtomicBool>,
+    pub decay_refilling: AtomicBool,
 }
 
 /// What [`LaneResampler::plan_period`] decided this render period should do.
@@ -187,44 +189,15 @@ pub struct LaneResampler {
     /// priming; after this reaches `acquisition_grace_periods`, underfill is treated as
     /// a real discontinuity and clears stale buffered audio.
     real_periods_since_lock: u32,
-    // Lifetime counters mirrored into observability atomics on update.
-    input_frames: Arc<AtomicU64>,
-    output_frames: Arc<AtomicU64>,
-    silence_frames: Arc<AtomicU64>,
-    overrun_frames: Arc<AtomicU64>,
-    ratio_milli_ppm: Arc<AtomicU64>,
-    clamp_count: Arc<AtomicU64>,
-    anti_windup_count: Arc<AtomicU64>,
-    lock_count: Arc<AtomicU64>,
-    unlock_count: Arc<AtomicU64>,
-    /// Live ring fill in frames, republished every `render_period` so STATUS
-    /// can show the buffer is being held near target.
-    fill_frames: Arc<AtomicU64>,
-    locked_state: Arc<AtomicBool>,
+    obs: Arc<LaneResamplerObservability>,
     /// The DEFAULT-OFF post-lock cushion-decay state machine. Owns the LIVE held
     /// target (`decay.held()`), lowered from the acquisition ceiling toward the
     /// configured floor while locked + DLL-l0 + calm, snapped back on any
     /// discontinuity. When disabled it pins the held target at the ceiling
     /// forever (`hold_fill_frames()` == `target + cushion`, current behaviour).
     decay: CushionDecay,
-    /// The LIVE held target gauge — the single source of truth the STATUS layer
-    /// and the outer host-clock DLL both read. Republished whenever the decay
-    /// tick changes the held target. Owned (written) ONLY here.
-    held_target_frames: Arc<AtomicU64>,
-    /// Decay observability atomics, republished on every decay tick.
-    decay_active: Arc<AtomicBool>,
-    decay_frozen_reason: Arc<AtomicU64>,
-    /// The decay's declared refill window — see
-    /// [`LaneResamplerObservability::decay_refilling`].
-    decay_refilling: Arc<AtomicBool>,
     /// Periods the OPEN window has run, for its leave log only.
     refill_window_periods: u64,
-    /// The decay's live demand gauge — see
-    /// [`LaneResamplerObservability::decay_demand_milli_ppm`].
-    learned_floor_frames: Arc<AtomicU64>,
-    warm_resumes: Arc<AtomicU64>,
-    latency_backoffs: Arc<AtomicU64>,
-    decay_demand_milli_ppm: Arc<AtomicI64>,
 }
 
 impl LaneResampler {
@@ -314,60 +287,22 @@ impl LaneResampler {
             shutdown_ramp_frames_remaining: 0,
             last_frame: vec![0; channels],
             real_periods_since_lock: 0,
-            input_frames: Arc::new(AtomicU64::new(0)),
-            output_frames: Arc::new(AtomicU64::new(0)),
-            silence_frames: Arc::new(AtomicU64::new(0)),
-            overrun_frames: Arc::new(AtomicU64::new(0)),
-            ratio_milli_ppm: Arc::new(AtomicU64::new(0)),
-            clamp_count: Arc::new(AtomicU64::new(0)),
-            anti_windup_count: Arc::new(AtomicU64::new(0)),
-            lock_count: Arc::new(AtomicU64::new(0)),
-            unlock_count: Arc::new(AtomicU64::new(0)),
-            fill_frames: Arc::new(AtomicU64::new(0)),
-            locked_state: Arc::new(AtomicBool::new(false)),
-            held_target_frames: Arc::new(AtomicU64::new(ceiling)),
-            decay_active: Arc::new(AtomicBool::new(false)),
-            decay_frozen_reason: Arc::new(AtomicU64::new(DecayFrozenReason::code(
-                decay.frozen_reason(),
-            ))),
-            learned_floor_frames: Arc::new(AtomicU64::new(decay.floor())),
-            warm_resumes: Arc::new(AtomicU64::new(0)),
-            latency_backoffs: Arc::new(AtomicU64::new(0)),
-            decay_demand_milli_ppm: Arc::new(AtomicI64::new(0)),
-            decay_refilling: Arc::new(AtomicBool::new(false)),
+            obs: Arc::new(LaneResamplerObservability {
+                target_fill_frames: ceiling,
+                held_target_frames: AtomicU64::new(ceiling),
+                decay_enabled: decay.enabled(),
+                decay_floor_frames: decay.floor(),
+                learned_floor_frames: AtomicU64::new(decay.floor()),
+                decay_frozen_reason: AtomicU64::new(DecayFrozenReason::code(decay.frozen_reason())),
+                ..Default::default()
+            }),
             refill_window_periods: 0,
             decay,
         })
     }
 
-    /// Clone the observability handles for the STATUS snapshot.
-    pub fn observability(&self) -> LaneResamplerObservability {
-        LaneResamplerObservability {
-            locked: Arc::clone(&self.locked_state),
-            input_frames: Arc::clone(&self.input_frames),
-            output_frames: Arc::clone(&self.output_frames),
-            silence_frames: Arc::clone(&self.silence_frames),
-            overrun_frames: Arc::clone(&self.overrun_frames),
-            ratio_milli_ppm: Arc::clone(&self.ratio_milli_ppm),
-            clamp_count: Arc::clone(&self.clamp_count),
-            anti_windup_count: Arc::clone(&self.anti_windup_count),
-            lock_count: Arc::clone(&self.lock_count),
-            unlock_count: Arc::clone(&self.unlock_count),
-            fill_frames: Arc::clone(&self.fill_frames),
-            // STATUS's `target_fill_frames` is the static ceiling; the LIVE held
-            // target is the separate `held_target_frames` gauge below.
-            target_fill_frames: self.ceiling_fill_frames() as u64,
-            held_target_frames: Arc::clone(&self.held_target_frames),
-            decay_enabled: self.decay.enabled(),
-            decay_active: Arc::clone(&self.decay_active),
-            decay_floor_frames: self.decay.floor(),
-            decay_frozen_reason: Arc::clone(&self.decay_frozen_reason),
-            learned_floor_frames: Arc::clone(&self.learned_floor_frames),
-            warm_resumes: Arc::clone(&self.warm_resumes),
-            latency_backoffs: Arc::clone(&self.latency_backoffs),
-            decay_demand_milli_ppm: Arc::clone(&self.decay_demand_milli_ppm),
-            decay_refilling: Arc::clone(&self.decay_refilling),
-        }
+    pub fn observability(&self) -> Arc<LaneResamplerObservability> {
+        Arc::clone(&self.obs)
     }
 
     /// Push `samples` (interleaved **spine-scale `i32`**, this lane's just-read
@@ -379,13 +314,16 @@ impl LaneResampler {
         if frames == 0 {
             return;
         }
-        self.input_frames
+        self.obs
+            .input_frames
             .fetch_add(frames as u64, Ordering::Relaxed);
         let dropped = self
             .ring
             .push_interleaved(&samples[..frames * self.channels]);
         if dropped > 0 {
-            self.overrun_frames.fetch_add(dropped, Ordering::Relaxed);
+            self.obs
+                .overrun_frames
+                .fetch_add(dropped, Ordering::Relaxed);
         }
     }
 
@@ -480,7 +418,8 @@ impl LaneResampler {
     fn finish_period(&mut self) -> usize {
         let keep_from = self.next_input_frame.floor() as i64 - RADIUS_FRAMES - 1;
         self.ring.drop_before(keep_from);
-        self.output_frames
+        self.obs
+            .output_frames
             .fetch_add(self.period_frames as u64, Ordering::Relaxed);
         self.real_periods_since_lock = self.real_periods_since_lock.saturating_add(1);
         self.period_frames
@@ -562,7 +501,7 @@ impl LaneResampler {
         self.ring.clear();
         self.next_input_frame = 0.0;
         self.locked = false;
-        self.locked_state.store(false, Ordering::Relaxed);
+        self.obs.locked.store(false, Ordering::Relaxed);
         self.startup_ramp_frames_remaining = 0;
         self.arm_shutdown_ramp();
         self.real_periods_since_lock = 0;
@@ -589,7 +528,7 @@ impl LaneResampler {
         let keep_from = self.next_input_frame.floor() as i64 - RADIUS_FRAMES - 1;
         self.ring.drop_before(keep_from);
         self.locked = true;
-        self.locked_state.store(true, Ordering::Relaxed);
+        self.obs.locked.store(true, Ordering::Relaxed);
         self.startup_ramp_frames_remaining = self.period_frames;
         // A fresh lock supersedes any pending tail: the startup ramp owns the
         // transition back to audio, so a stale tail must not play under it.
@@ -606,14 +545,14 @@ impl LaneResampler {
         }
         self.reopening = false;
         self.reopen_checkpoint = None;
-        self.lock_count.fetch_add(1, Ordering::Relaxed);
+        self.obs.lock_count.fetch_add(1, Ordering::Relaxed);
     }
 
     fn unlock_for_underfill(&mut self) {
         self.reopen_checkpoint = Some((self.controller.clone(), self.decay.clone()));
         self.locked = false;
-        self.locked_state.store(false, Ordering::Relaxed);
-        self.unlock_count.fetch_add(1, Ordering::Relaxed);
+        self.obs.locked.store(false, Ordering::Relaxed);
+        self.obs.unlock_count.fetch_add(1, Ordering::Relaxed);
         let acquisition_underfill = self.real_periods_since_lock < self.acquisition_grace_periods;
         if !acquisition_underfill {
             self.ring.clear();
@@ -644,26 +583,33 @@ impl LaneResampler {
     /// the outer DLL setpoint always read a consistent snapshot. Relaxed
     /// stores; no allocation.
     fn publish_decay_gauges(&self) {
-        self.learned_floor_frames
+        self.obs
+            .learned_floor_frames
             .store(self.decay.learned_floor(), Ordering::Relaxed);
-        self.warm_resumes
+        self.obs
+            .warm_resumes
             .store(self.decay.resumes(), Ordering::Relaxed);
-        self.latency_backoffs
+        self.obs
+            .latency_backoffs
             .store(self.decay.backoffs(), Ordering::Relaxed);
         // Refill flag BEFORE the raised held target: these are unordered relaxed
         // stores, and a servo tick landing between them must never see the raised
         // target with the window still closed — that is the one interleaving that
         // feeds the ladder a railed refill as a measurement (ADR-0214).
-        self.decay_refilling
+        self.obs
+            .decay_refilling
             .store(self.decay.refilling(), Ordering::Relaxed);
-        self.held_target_frames
+        self.obs
+            .held_target_frames
             .store(self.decay.held(), Ordering::Relaxed);
-        self.decay_active
+        self.obs
+            .decay_active
             .store(self.decay.active(), Ordering::Relaxed);
         let demand_ppm = self.decay.demand_ppm();
-        self.decay_demand_milli_ppm
+        self.obs
+            .decay_demand_milli_ppm
             .store((demand_ppm * 1000.0).round() as i64, Ordering::Relaxed);
-        self.decay_frozen_reason.store(
+        self.obs.decay_frozen_reason.store(
             DecayFrozenReason::code(self.decay.frozen_reason()),
             Ordering::Relaxed,
         );
@@ -692,7 +638,8 @@ impl LaneResampler {
                 }
             }
             self.finish_shutdown_tail();
-            self.output_frames
+            self.obs
+                .output_frames
                 .fetch_add(self.period_frames as u64, Ordering::Relaxed);
             return self.period_frames;
         }
@@ -702,7 +649,8 @@ impl LaneResampler {
     }
 
     fn count_silence_period(&mut self) {
-        self.silence_frames
+        self.obs
+            .silence_frames
             .fetch_add(self.period_frames as u64, Ordering::Relaxed);
     }
 
@@ -729,7 +677,7 @@ impl LaneResampler {
     /// `render_period`'s DLL error and the STATUS/outer-DLL setpoint can never
     /// disagree.
     fn hold_fill_frames(&self) -> usize {
-        self.held_target_frames.load(Ordering::Relaxed) as usize
+        self.obs.held_target_frames.load(Ordering::Relaxed) as usize
     }
 
     /// The static acquisition ceiling (`target + full warm-up cushion`) — the
@@ -761,7 +709,7 @@ impl LaneResampler {
             locked: self.locked,
             dll_l0_locked,
             // Allow one capture period of delivery jitter, but preserve the floor.
-            buffer_low: (self.fill_frames.load(Ordering::Relaxed) as f64)
+            buffer_low: (self.obs.fill_frames.load(Ordering::Relaxed) as f64)
                 < (self.decay.held_exact() - self.period_frames as f64).max(
                     self.decay.learned_floor() as f64
                         - crate::config::CUSHION_DECAY_FLOOR_MARGIN_FRAMES as f64,
@@ -777,7 +725,7 @@ impl LaneResampler {
                 self.refill_window_periods = 0;
                 Some(RefillEdge::Enter {
                     deficit_frames: (self.ceiling_fill_frames() as u64)
-                        .saturating_sub(self.fill_frames.load(Ordering::Relaxed)),
+                        .saturating_sub(self.obs.fill_frames.load(Ordering::Relaxed)),
                 })
             }
             (true, false) => Some(RefillEdge::Leave {
@@ -794,19 +742,22 @@ impl LaneResampler {
     fn publish_ratio(&self) {
         // Store ppm × 1000 (milli-ppm) as i64 bits in the u64 atomic.
         let milli_ppm = (self.controller.ratio_ppm() * 1000.0).round() as i64;
-        self.ratio_milli_ppm
+        self.obs
+            .ratio_milli_ppm
             .store(milli_ppm as u64, Ordering::Relaxed);
         // Mirror the controller's lifetime rail counters alongside the ratio
         // they qualify, so STATUS can show when the bounded ratio was pinned at
         // ±max_adjust_ppm (#3464).
-        self.clamp_count
+        self.obs
+            .clamp_count
             .store(self.controller.clamp_count(), Ordering::Relaxed);
-        self.anti_windup_count
+        self.obs
+            .anti_windup_count
             .store(self.controller.anti_windup_count(), Ordering::Relaxed);
     }
 
     fn publish_fill(&self, frames: u64) {
-        self.fill_frames.store(frames, Ordering::Relaxed);
+        self.obs.fill_frames.store(frames, Ordering::Relaxed);
     }
 }
 
@@ -907,12 +858,12 @@ mod tests {
         let mut out = vec![0i32; PERIOD as usize * 2];
         assert_eq!(r.render_period(&mut out), 0);
         assert!(out.iter().all(|&s| s == 0));
-        assert_eq!(r.lock_count.load(Ordering::Relaxed), 0);
+        assert_eq!(r.obs.lock_count.load(Ordering::Relaxed), 0);
 
         r.push_input(&tone(deep_prefill() + 64));
         let n = r.render_period(&mut out);
         assert_eq!(n, PERIOD as usize, "locked render emits a full period");
-        assert_eq!(r.lock_count.load(Ordering::Relaxed), 1);
+        assert_eq!(r.obs.lock_count.load(Ordering::Relaxed), 1);
         assert!(out.iter().any(|&s| s != 0), "real audio, not silence");
     }
 
@@ -1015,7 +966,7 @@ mod tests {
         let mut r = build();
         r.push_input(&tone(RING * 2));
         assert!(
-            r.overrun_frames.load(Ordering::Relaxed) > 0,
+            r.obs.overrun_frames.load(Ordering::Relaxed) > 0,
             "a ring overflow must be counted"
         );
     }
@@ -1039,7 +990,7 @@ mod tests {
             PERIOD as usize,
             "re-locks after reset"
         );
-        assert_eq!(r.lock_count.load(Ordering::Relaxed), 2);
+        assert_eq!(r.obs.lock_count.load(Ordering::Relaxed), 2);
     }
 
     #[test]
@@ -1179,7 +1130,7 @@ mod tests {
         }
 
         assert!(!r.locked, "starved acquisition must unlock");
-        assert_eq!(r.unlock_count.load(Ordering::Relaxed), 1);
+        assert_eq!(r.obs.unlock_count.load(Ordering::Relaxed), 1);
         assert!(
             r.ring.fill_frames() > 0,
             "early acquisition underfill must retain buffered input"
@@ -1213,7 +1164,7 @@ mod tests {
             r.render_period(&mut out);
         }
         assert!(!r.locked, "starved lane must unlock");
-        assert_eq!(r.unlock_count.load(Ordering::Relaxed), 1);
+        assert_eq!(r.obs.unlock_count.load(Ordering::Relaxed), 1);
         assert_eq!(r.ring.fill_frames(), 0, "underfill clears stale audio");
         assert_eq!(
             obs.fill_frames.load(Ordering::Relaxed),
@@ -1224,7 +1175,7 @@ mod tests {
         // A partial refill must not lock: the lane primes from fresh input only.
         r.push_input(&tone(deep_prefill() - 1));
         assert_eq!(r.render_period(&mut out), 0);
-        assert_eq!(r.lock_count.load(Ordering::Relaxed), 1);
+        assert_eq!(r.obs.lock_count.load(Ordering::Relaxed), 1);
     }
 
     #[test]
@@ -1258,11 +1209,11 @@ mod tests {
             "must still prime below the cushion threshold"
         );
         assert!(!r.locked, "no lock until the deep prefill seats");
-        assert_eq!(r.lock_count.load(Ordering::Relaxed), 0);
+        assert_eq!(r.obs.lock_count.load(Ordering::Relaxed), 0);
 
         r.push_input(&tone(CUSHION + PERIOD as usize));
         assert_eq!(r.render_period(&mut out), PERIOD as usize, "locks now");
-        assert_eq!(r.lock_count.load(Ordering::Relaxed), 1);
+        assert_eq!(r.obs.lock_count.load(Ordering::Relaxed), 1);
     }
 
     #[test]
@@ -1272,7 +1223,7 @@ mod tests {
         r.push_input(&tone_at(0, deep_prefill() + PERIOD as usize));
 
         assert_eq!(r.render_period(&mut out), PERIOD as usize);
-        assert_eq!(r.lock_count.load(Ordering::Relaxed), 1);
+        assert_eq!(r.obs.lock_count.load(Ordering::Relaxed), 1);
         let first_frame_peak = out[..2].iter().map(|&sample| sample.abs()).max().unwrap();
         let mid_period_peak = out[(PERIOD as usize)..(PERIOD as usize + 2)]
             .iter()
@@ -1461,12 +1412,12 @@ mod tests {
         }
         assert!(locked_at.is_some(), "must lock on a steady producer");
         assert_eq!(
-            r.lock_count.load(Ordering::Relaxed),
+            r.obs.lock_count.load(Ordering::Relaxed),
             1,
             "steady cold-start must lock exactly once"
         );
         assert_eq!(
-            r.unlock_count.load(Ordering::Relaxed),
+            r.obs.unlock_count.load(Ordering::Relaxed),
             0,
             "steady cold-start must never unlock (no silence thrash)"
         );
@@ -1506,17 +1457,17 @@ mod tests {
 
         assert!(locked_at.is_some(), "bursty cold-start must lock");
         assert_eq!(
-            r.lock_count.load(Ordering::Relaxed),
+            r.obs.lock_count.load(Ordering::Relaxed),
             1,
             "bursty cold-start must lock exactly once"
         );
         assert_eq!(
-            r.unlock_count.load(Ordering::Relaxed),
+            r.obs.unlock_count.load(Ordering::Relaxed),
             0,
             "bursty cold-start must never unlock"
         );
         assert_eq!(
-            r.overrun_frames.load(Ordering::Relaxed),
+            r.obs.overrun_frames.load(Ordering::Relaxed),
             0,
             "bursty cold-start fixture must not hide drops in the resampler ring"
         );
@@ -1739,7 +1690,7 @@ mod tests {
                 "prefill={prefill} offset={offset} short_periods={short_periods}: \
                  unexpected ladder state at end of run (first_low={first_low:?})"
             );
-            assert_eq!(r.unlock_count.load(Ordering::Relaxed), 1);
+            assert_eq!(r.obs.unlock_count.load(Ordering::Relaxed), 1);
             assert_eq!(r.decay.backoffs(), 0);
             if compliant {
                 assert!(
@@ -1827,11 +1778,11 @@ mod tests {
         tight_r.push_input(&tone(burst));
         roomy_r.push_input(&tone(burst));
         assert!(
-            tight_r.overrun_frames.load(Ordering::Relaxed) > 0,
+            tight_r.obs.overrun_frames.load(Ordering::Relaxed) > 0,
             "a burst past the tight ring's headroom must overrun"
         );
         assert_eq!(
-            roomy_r.overrun_frames.load(Ordering::Relaxed),
+            roomy_r.obs.overrun_frames.load(Ordering::Relaxed),
             0,
             "the larger ring must absorb the same burst with no overrun"
         );
@@ -1854,14 +1805,14 @@ mod tests {
         let mut r = build();
         let ceiling = (TARGET + CUSHION) as u64;
         assert_eq!(r.hold_fill_frames() as u64, ceiling);
-        assert_eq!(r.held_target_frames.load(Ordering::Relaxed), ceiling);
+        assert_eq!(r.obs.held_target_frames.load(Ordering::Relaxed), ceiling);
         r.push_input(&tone(deep_prefill() + 64));
         for _ in 0..500 {
             r.push_input(&tone(PERIOD as usize));
             r.render_period(&mut vec![0i32; PERIOD as usize * 2]);
             r.tick_decay(true);
             assert_eq!(r.hold_fill_frames() as u64, ceiling);
-            assert!(!r.decay_active.load(Ordering::Relaxed));
+            assert!(!r.obs.decay_active.load(Ordering::Relaxed));
         }
     }
 
@@ -1897,7 +1848,7 @@ mod tests {
             "decay must descend to the floor under sustained lock+l0"
         );
         // The published gauge tracks the live held target (single source).
-        assert_eq!(r.held_target_frames.load(Ordering::Relaxed), floor);
+        assert_eq!(r.obs.held_target_frames.load(Ordering::Relaxed), floor);
         assert_eq!(
             r.observability().held_target_frames.load(Ordering::Relaxed),
             floor
@@ -1927,7 +1878,7 @@ mod tests {
             ceiling,
             "held target must stay at the ceiling while DLL is not l0"
         );
-        assert!(!r.decay_active.load(Ordering::Relaxed));
+        assert!(!r.obs.decay_active.load(Ordering::Relaxed));
     }
 
     #[test]
@@ -1975,8 +1926,8 @@ mod tests {
         }
         assert_eq!(r.hold_fill_frames(), 576);
         assert_eq!(r.decay.demand_ppm(), 0.0);
-        assert_eq!(r.unlock_count.load(Ordering::Relaxed), 0);
-        assert_eq!(r.overrun_frames.load(Ordering::Relaxed), 0);
+        assert_eq!(r.obs.unlock_count.load(Ordering::Relaxed), 0);
+        assert_eq!(r.obs.overrun_frames.load(Ordering::Relaxed), 0);
     }
 
     #[test]
@@ -2032,7 +1983,7 @@ mod tests {
                 }
                 assert_eq!(r.hold_fill_frames(), 768);
                 assert_eq!(r.decay.resumes(), resumes);
-                assert_eq!(r.unlock_count.load(Ordering::Relaxed), 0);
+                assert_eq!(r.obs.unlock_count.load(Ordering::Relaxed), 0);
             }
         }
     }
@@ -2241,7 +2192,7 @@ mod tests {
             ceiling,
             "reset must snap the held target back to the acquisition ceiling"
         );
-        assert_eq!(r.held_target_frames.load(Ordering::Relaxed), ceiling);
+        assert_eq!(r.obs.held_target_frames.load(Ordering::Relaxed), ceiling);
     }
 
     #[test]
@@ -2368,20 +2319,20 @@ mod tests {
         // Unprimed: silent, 0 real frames, silence counted.
         assert_eq!(r.render_period(&mut out), 0);
         assert!(out.iter().all(|&s| s == 0));
-        assert!(r.silence_frames.load(Ordering::Relaxed) > 0);
+        assert!(r.obs.silence_frames.load(Ordering::Relaxed) > 0);
         assert!(!r.is_locked());
 
         r.push_input(&tone(deep_prefill() + PERIOD as usize));
         assert_eq!(r.render_period(&mut out), PERIOD as usize);
         assert!(r.is_locked());
-        assert_eq!(r.lock_count.load(Ordering::Relaxed), 1);
+        assert_eq!(r.obs.lock_count.load(Ordering::Relaxed), 1);
 
         // Starved: unlocks into silence.
         for _ in 0..8 {
             r.render_period(&mut out);
         }
         assert!(
-            r.unlock_count.load(Ordering::Relaxed) > 0,
+            r.obs.unlock_count.load(Ordering::Relaxed) > 0,
             "starvation must actually have unlocked the lane"
         );
         assert!(!r.is_locked(), "a starved lane must end unlocked");

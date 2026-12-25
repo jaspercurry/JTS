@@ -31,14 +31,10 @@
 //!   single-command read and the reply write are `jasper_daemon::uds`; this
 //!   module owns only the command vocabulary and the STATUS shape.
 //!
-//! - **Shared atomic counters.** The mixer's `frames_written`,
-//!   per-input `frames_read`, `xrun_count` are already
-//!   `Arc<AtomicU64>` (see `mixer.rs`). The state server clones the
-//!   Arcs at construction; both threads see the same atomic without
-//!   locking. Reading on the state-server side is `Relaxed`-ordered
-//!   (same as the writes in the work loop) — staleness across
-//!   threads is fine; the operator viewing `/state` doesn't care
-//!   about a few-millisecond skew.
+//! - **Shared gauges.** Each part of the mixer has one `*Observability` struct of
+//!   atomics behind an `Arc`. The work loop writes it and this server reads it,
+//!   both `Relaxed` and without a lock; a few milliseconds of skew do not matter
+//!   to a STATUS reader.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
@@ -57,7 +53,8 @@ use serde_json::{json, Value};
 use crate::lane_resampler::{DecayFrozenReason, LaneResamplerObservability, LatencyMode};
 use crate::mixer::ring_output::RingObservability;
 use crate::mixer::{
-    direct_health_str_from_obs, event_stamp_ms, DirectObservability, LaneSource, Mixer,
+    direct_health_str_from_obs, event_stamp_ms, DirectObservability, LaneObservability, LaneSource,
+    Mixer,
 };
 use crate::tts::TtsMetrics;
 
@@ -82,9 +79,7 @@ pub struct StateServer {
     /// [`jasper_daemon::sched_policy_name`] as `main` sampled it before this
     /// server spawned.
     sched_policy: String,
-    /// Ring A observability. Cloned from the mixer so STATUS reads the same
-    /// atomics the work loop writes.
-    ring: RingObservability,
+    ring: Arc<RingObservability>,
     selected_input_index: Arc<AtomicI32>,
     /// Watchdog handle for the heartbeat metrics.
     heartbeat: Arc<Heartbeat>,
@@ -106,33 +101,11 @@ pub struct InputSnapshotSource {
     /// STATUS `source`. The mixer derives it from the lane-source `Option`
     /// itself (`Input::lane_source`), so it cannot disagree with the read path.
     pub source: LaneSource,
-    /// USB DIRECT observability for the STATUS `direct{}` block (C7). `Some`
-    /// only on the direct lane; `None` (and absent from STATUS) otherwise.
-    pub direct: Option<DirectObservability>,
-    pub frames_read: Arc<AtomicU64>,
-    pub xrun_count: Arc<AtomicU64>,
-    /// Monotonic-ms stamp of this lane's last xrun, [`NEVER_MS`] until the
-    /// first one. Rendered as `last_xrun_age_ms`.
-    pub last_xrun_ms: Arc<AtomicU64>,
-    /// Per-lane content level: the most recent period's RMS in dBFS ×100 (the
-    /// mixer's `Input::rms_dbfs_x100`). Serialized as `rms_dbfs`; the USB DIRECT
-    /// lane's value is the combo-mode silence gate mux reads (parity with the
-    /// solo bridge's -60 dBFS `playing`).
-    pub rms_dbfs_x100: Arc<AtomicI32>,
-    /// Cumulative frames discarded by the bounded catch-up resync on this
-    /// lane (mixer's `drain_input_excess`). 0 on DAC-locked lanes; growing
-    /// only on a free-running lane (the USB host-clock lane).
-    pub catchup_resync_frames: Arc<AtomicU64>,
-    /// Cumulative catch-up resync events (high-water crossings) on this lane.
-    pub catchup_events: Arc<AtomicU64>,
+    /// `Some` only on the USB DIRECT lane.
+    pub direct: Option<Arc<DirectObservability>>,
+    pub obs: Arc<LaneObservability>,
     /// USB capture crosses the host/DAC clock boundary; aloop lanes do not.
-    pub resampler: Option<LaneResamplerObservability>,
-    /// Per-lane MIX MUTE flag, shared with the mixer work thread. The
-    /// `MUTE`/`UNMUTE <label>` command flips it; the work loop's SUM stage skips
-    /// the lane while set (`lane_mix_contributes`), WITHOUT gating the pre-mute
-    /// `frames_read` / `rms_dbfs_x100` telemetry above. STATUS surfaces it as the
-    /// lane's `muted`. Default `false`.
-    pub muted: Arc<AtomicBool>,
+    pub resampler: Option<Arc<LaneResamplerObservability>>,
 }
 
 pub struct StateServerConfig {
@@ -166,14 +139,8 @@ impl StateServer {
                 pcm_name: inp.pcm_name.clone(),
                 source: inp.lane_source(),
                 direct: inp.direct_observability(),
-                frames_read: Arc::clone(&inp.frames_read),
-                xrun_count: Arc::clone(&inp.xrun_count),
-                last_xrun_ms: Arc::clone(&inp.last_xrun_ms),
-                rms_dbfs_x100: Arc::clone(&inp.rms_dbfs_x100),
-                catchup_resync_frames: Arc::clone(&inp.catchup_resync_frames),
-                catchup_events: Arc::clone(&inp.catchup_events),
+                obs: Arc::clone(&inp.obs),
                 resampler: inp.resampler_observability(),
-                muted: inp.muted_flag(),
             })
             .collect();
         Self {
@@ -182,7 +149,7 @@ impl StateServer {
             inputs,
             output_frames_written: Arc::clone(&mixer.frames_written),
             sched_policy,
-            ring: mixer.ring_observability.clone(),
+            ring: mixer.ring_observability(),
             selected_input_index: mixer.selected_input_index(),
             heartbeat,
             sample_rate,
@@ -280,7 +247,7 @@ impl StateServer {
     /// unchanged. Returns the STATUS snapshot on success.
     fn mute_input_json(&self, label: &str, muted: bool) -> String {
         if let Some(input) = self.inputs.iter().find(|input| input.label == label) {
-            let previous = input.muted.swap(muted, Ordering::Relaxed);
+            let previous = input.obs.muted.swap(muted, Ordering::Relaxed);
             if previous != muted {
                 info!(
                     "event=fanin.lane_mute label={} muted={}",
@@ -344,19 +311,19 @@ impl StateServer {
             // reads the key.
             "transport": "shm_ring",
             "ring": {
-                "nominal_clock": *ring.nominal_clock,
+                "nominal_clock": ring.nominal_clock,
                 "path": ring.path,
                 "slots": ring.slots,
                 "channels": ring.channels,
-                "occupancy": *ring.occupancy,
-                "published": *ring.published,
-                "full_waits": *ring.full_waits,
-                "stuck_reader_drops": *ring.stuck_reader_drops,
-                "drop_no_reader": *ring.drop_no_reader,
-                "stall_active": *ring.stall_active,
-                "last_stall_ms": *ring.last_stall_ms,
-                "clockless_paces": *ring.clockless_paces,
-                "stall_log_dropped": *ring.stall_log_dropped,
+                "occupancy": ring.occupancy,
+                "published": ring.published,
+                "full_waits": ring.full_waits,
+                "stuck_reader_drops": ring.stuck_reader_drops,
+                "drop_no_reader": ring.drop_no_reader,
+                "stall_active": ring.stall_active,
+                "last_stall_ms": ring.last_stall_ms,
+                "clockless_paces": ring.clockless_paces,
+                "stall_log_dropped": ring.stall_log_dropped,
             },
         })
     }
@@ -397,18 +364,19 @@ impl StateServer {
 
 /// One lane. `resampler` and `direct` are absent, not null, on a lane without one.
 fn input_json(input: &InputSnapshotSource, now_ms: u64) -> Value {
+    let obs = &input.obs;
     let mut lane = json!({
         "label": input.label,
         "pcm": input.pcm_name,
         "source": input.source.as_str(),
-        "muted": *input.muted,
-        "frames_read": *input.frames_read,
+        "muted": obs.muted,
+        "frames_read": obs.frames_read,
         "rms_dbfs":
-            round_to(f64::from(input.rms_dbfs_x100.load(Ordering::Relaxed)) / 100.0, 2),
-        "xrun_count": *input.xrun_count,
-        "last_xrun_age_ms": event_age_ms(now_ms, input.last_xrun_ms.load(Ordering::Relaxed)),
-        "catchup_resync_frames": *input.catchup_resync_frames,
-        "catchup_events": *input.catchup_events,
+            round_to(f64::from(obs.rms_dbfs_x100.load(Ordering::Relaxed)) / 100.0, 2),
+        "xrun_count": obs.xrun_count,
+        "last_xrun_age_ms": event_age_ms(now_ms, obs.last_xrun_ms.load(Ordering::Relaxed)),
+        "catchup_resync_frames": obs.catchup_resync_frames,
+        "catchup_events": obs.catchup_events,
     });
     if let Some(resampler) = &input.resampler {
         lane["resampler"] = resampler_json(resampler);
@@ -430,32 +398,32 @@ fn resampler_json(r: &LaneResamplerObservability) -> Value {
         // Always true: a lane without a resampler has no block. Readers key on it.
         "armed": true,
         "locked": locked,
-        "input_frames": *r.input_frames,
-        "output_frames": *r.output_frames,
-        "silence_frames": *r.silence_frames,
-        "overrun_frames": *r.overrun_frames,
+        "input_frames": r.input_frames,
+        "output_frames": r.output_frames,
+        "silence_frames": r.silence_frames,
+        "overrun_frames": r.overrun_frames,
         "ratio_ppm": round_to(ratio_milli_ppm as f64 / 1000.0, 2),
-        "clamp_count": *r.clamp_count,
-        "anti_windup_count": *r.anti_windup_count,
-        "fill_frames": *r.fill_frames,
+        "clamp_count": r.clamp_count,
+        "anti_windup_count": r.anti_windup_count,
+        "fill_frames": r.fill_frames,
         "target_fill_frames": r.target_fill_frames,
         "held_target_frames": held,
         "decay": {
             "mode": mode.map(LatencyMode::as_str),
             "effective_mode": effective_mode.map(LatencyMode::as_str),
             "enabled": r.decay_enabled,
-            "active": *r.decay_active,
-            "refilling": *r.decay_refilling,
+            "active": r.decay_active,
+            "refilling": r.decay_refilling,
             "demand_ppm": round_to(demand_milli_ppm as f64 / 1000.0, 2),
             "floor_frames": r.decay_floor_frames,
-            "learned_floor_frames": *r.learned_floor_frames,
-            "warm_resumes": *r.warm_resumes,
-            "backoffs": *r.latency_backoffs,
+            "learned_floor_frames": r.learned_floor_frames,
+            "warm_resumes": r.warm_resumes,
+            "backoffs": r.latency_backoffs,
             "frozen_reason":
                 DecayFrozenReason::code_str(r.decay_frozen_reason.load(Ordering::Relaxed)),
         },
-        "lock_count": *r.lock_count,
-        "unlock_count": *r.unlock_count,
+        "lock_count": r.lock_count,
+        "unlock_count": r.unlock_count,
     })
 }
 
@@ -463,32 +431,27 @@ fn direct_json(d: &DirectObservability) -> Value {
     let drains = &d.drain_stats;
     let count = drains.count.load(Ordering::Relaxed);
     let sum = drains.sum.load(Ordering::Relaxed);
-    let hist: Vec<u64> = drains
-        .hist
-        .iter()
-        .map(|bucket| bucket.load(Ordering::Relaxed))
-        .collect();
     json!({
         "device": d.device,
-        "present": *d.present,
-        "streaming": *d.streaming,
-        "stream_starts": *d.stream_starts,
-        "stream_stops": *d.stream_stops,
-        "notify_attempts": *d.notify_attempts,
-        "notify_failures": *d.notify_failures,
+        "present": d.present,
+        "streaming": d.streaming,
+        "stream_starts": d.stream_starts,
+        "stream_stops": d.stream_stops,
+        "notify_attempts": d.notify_attempts,
+        "notify_failures": d.notify_failures,
         "health": direct_health_str_from_obs(d),
-        "opens": *d.opens,
-        "retries": *d.retries,
-        "reopen_pending": *d.reopen_pending,
-        "reopens": *d.reopens,
-        "card_gen_reopens": *d.card_gen_reopens,
+        "opens": d.opens,
+        "retries": d.retries,
+        "reopen_pending": d.reopen_pending,
+        "reopens": d.reopens,
+        "card_gen_reopens": d.card_gen_reopens,
         "period_frames": d.period_frames,
-        "buffer_frames": *d.buffer_frames,
+        "buffer_frames": d.buffer_frames,
         "drain_avail": {
             "count": count,
             "mean": round_to(sum as f64 / count.max(1) as f64, 1),
-            "max": *drains.max,
-            "hist": hist,
+            "max": drains.max,
+            "hist": drains.hist,
         },
     })
 }
@@ -496,7 +459,7 @@ fn direct_json(d: &DirectObservability) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jasper_daemon::json::NEVER_MS;
+    use crate::mixer::DrainStats;
     use std::sync::atomic::AtomicI64;
 
     /// How long ago the fixture's one stamped lane xrun'd. Any value renders the
@@ -523,9 +486,9 @@ mod tests {
     }
 
     fn make_test_server() -> StateServer {
-        // Test-only: the direct fixture builds a DrainStats. Scoped here (not a
-        // module-level import) so a non-test build doesn't carry an unused import.
-        use crate::mixer::DrainStats;
+        let drain_stats = DrainStats::default();
+        drain_stats.record(128);
+        drain_stats.record(192);
         StateServer {
             started_at: Instant::now(),
             socket_path: PathBuf::from("/tmp/fanin-test.sock"),
@@ -533,177 +496,105 @@ mod tests {
                 InputSnapshotSource {
                     label: "spotify".to_string(),
                     pcm_name: "hw:Loopback,1,0".to_string(),
-                    // Ordinary aloop lane → source:"lane", no direct block.
                     source: LaneSource::Lane,
                     direct: None,
-                    frames_read: Arc::new(AtomicU64::new(12345)),
-                    xrun_count: Arc::new(AtomicU64::new(0)),
-                    last_xrun_ms: Arc::new(AtomicU64::new(NEVER_MS)),
-                    // Silent aloop lane fixture → the -120 floor (×100).
-                    rms_dbfs_x100: Arc::new(AtomicI32::new(-12000)),
-                    catchup_resync_frames: Arc::new(AtomicU64::new(0)),
-                    catchup_events: Arc::new(AtomicU64::new(0)),
-                    // No resampler armed on this lane (the default).
+                    obs: Arc::new(LaneObservability {
+                        frames_read: AtomicU64::new(12345),
+                        ..Default::default()
+                    }),
                     resampler: None,
-                    muted: Arc::new(AtomicBool::new(false)),
                 },
+                // A resampler whose decay is off.
                 InputSnapshotSource {
                     label: "airplay".to_string(),
                     pcm_name: "hw:Loopback,1,1".to_string(),
                     source: LaneSource::Lane,
                     direct: None,
-                    frames_read: Arc::new(AtomicU64::new(0)),
-                    xrun_count: Arc::new(AtomicU64::new(2)),
-                    last_xrun_ms: Arc::new(AtomicU64::new(
-                        event_stamp_ms().saturating_sub(FIXTURE_XRUN_AGE_MS),
-                    )),
-                    // A lane playing audible content — ~-12.34 dBFS (×100).
-                    rms_dbfs_x100: Arc::new(AtomicI32::new(-1234)),
-                    catchup_resync_frames: Arc::new(AtomicU64::new(1536)),
-                    catchup_events: Arc::new(AtomicU64::new(2)),
-                    // A lane WITH an armed resampler (fixture only — exercises
-                    // the STATUS rendering path). ratio = +120 ppm → 120000
-                    // milli-ppm stored in the u64 atomic.
-                    resampler: Some(LaneResamplerObservability {
-                        locked: Arc::new(AtomicBool::new(true)),
-                        input_frames: Arc::new(AtomicU64::new(48000)),
-                        output_frames: Arc::new(AtomicU64::new(47988)),
-                        silence_frames: Arc::new(AtomicU64::new(256)),
-                        overrun_frames: Arc::new(AtomicU64::new(0)),
-                        ratio_milli_ppm: Arc::new(AtomicU64::new(120_000)),
-                        // Rail counters (#3464): this fixture has railed 7 times
-                        // and anti-windup reset twice — exercises the nonzero
-                        // rendering path.
-                        clamp_count: Arc::new(AtomicU64::new(7)),
-                        anti_windup_count: Arc::new(AtomicU64::new(2)),
-                        lock_count: Arc::new(AtomicU64::new(1)),
-                        unlock_count: Arc::new(AtomicU64::new(0)),
-                        // Held near target (520 vs 512) — the "engaged & tracking"
-                        // shape STATUS surfaces.
-                        fill_frames: Arc::new(AtomicU64::new(520)),
-                        target_fill_frames: 512,
-                        // Decay INACTIVE on this fixture (held == ceiling); frozen
-                        // reason code 0 → "" (actively-decaying rendering).
-                        held_target_frames: Arc::new(AtomicU64::new(512)),
-                        decay_enabled: false,
-                        decay_active: Arc::new(AtomicBool::new(false)),
-                        decay_floor_frames: 0,
-                        learned_floor_frames: Arc::new(AtomicU64::new(0)),
-                        warm_resumes: Arc::new(AtomicU64::new(0)),
-                        latency_backoffs: Arc::new(AtomicU64::new(0)),
-                        decay_frozen_reason: Arc::new(AtomicU64::new(0)),
-                        decay_demand_milli_ppm: Arc::new(AtomicI64::new(0)),
-                        decay_refilling: Arc::new(AtomicBool::new(false)),
+                    obs: Arc::new(LaneObservability {
+                        xrun_count: AtomicU64::new(2),
+                        last_xrun_ms: AtomicU64::new(
+                            event_stamp_ms().saturating_sub(FIXTURE_XRUN_AGE_MS),
+                        ),
+                        rms_dbfs_x100: AtomicI32::new(-1234),
+                        catchup_resync_frames: AtomicU64::new(1536),
+                        catchup_events: AtomicU64::new(2),
+                        ..Default::default()
                     }),
-                    muted: Arc::new(AtomicBool::new(false)),
+                    resampler: Some(Arc::new(LaneResamplerObservability {
+                        locked: AtomicBool::new(true),
+                        input_frames: AtomicU64::new(48000),
+                        output_frames: AtomicU64::new(47988),
+                        silence_frames: AtomicU64::new(256),
+                        ratio_milli_ppm: AtomicU64::new(120_000),
+                        clamp_count: AtomicU64::new(7),
+                        anti_windup_count: AtomicU64::new(2),
+                        lock_count: AtomicU64::new(1),
+                        fill_frames: AtomicU64::new(520),
+                        target_fill_frames: 512,
+                        held_target_frames: AtomicU64::new(512),
+                        ..Default::default()
+                    })),
                 },
+                // A resampler in mid-descent from its ceiling to its floor.
                 InputSnapshotSource {
-                    // A USB DIRECT lane fixture (source:"direct" + a direct{}
-                    // block). Its audio comes from hw:UAC2Gadget, which is also
-                    // the device it reports: this lane has no aloop substream.
                     label: "usbsink".to_string(),
                     pcm_name: "hw:UAC2Gadget".to_string(),
                     source: LaneSource::Direct,
-                    direct: Some(DirectObservability {
+                    direct: Some(Arc::new(DirectObservability {
                         device: "hw:UAC2Gadget".to_string(),
                         period_frames: 256,
-                        buffer_frames: Arc::new(AtomicU64::new(768)),
-                        present: Arc::new(AtomicBool::new(true)),
-                        streaming: Arc::new(AtomicBool::new(true)),
-                        stream_starts: Arc::new(AtomicU64::new(2)),
-                        stream_stops: Arc::new(AtomicU64::new(1)),
-                        notify_attempts: Arc::new(AtomicU64::new(3)),
-                        notify_failures: Arc::new(AtomicU64::new(0)),
-                        opens: Arc::new(AtomicU64::new(1)),
-                        retries: Arc::new(AtomicU64::new(0)),
-                        reopen_pending: Arc::new(AtomicBool::new(false)),
-                        reopens: Arc::new(AtomicU64::new(0)),
-                        zero_avail_streak: Arc::new(AtomicU64::new(0)),
-                        frames_flowed_since_open: Arc::new(AtomicBool::new(true)),
-                        liveness_last_checked_drain: Arc::new(AtomicU64::new(0)),
-                        card_gen_reopens: Arc::new(AtomicU64::new(0)),
-                        // Two drain-entry samples (128 + 192 = 320, mean 160,
-                        // max 192) exercising buckets 2 and 3.
-                        drain_stats: {
-                            let s = DrainStats::new();
-                            s.count.store(2, Ordering::Relaxed);
-                            s.sum.store(320, Ordering::Relaxed);
-                            s.max.store(192, Ordering::Relaxed);
-                            s.hist[2].store(1, Ordering::Relaxed);
-                            s.hist[3].store(1, Ordering::Relaxed);
-                            s
-                        },
+                        buffer_frames: AtomicU64::new(768),
+                        present: AtomicBool::new(true),
+                        streaming: AtomicBool::new(true),
+                        stream_starts: AtomicU64::new(2),
+                        stream_stops: AtomicU64::new(1),
+                        notify_attempts: AtomicU64::new(3),
+                        opens: AtomicU64::new(1),
+                        frames_flowed_since_open: AtomicBool::new(true),
+                        drain_stats,
+                        ..Default::default()
+                    })),
+                    obs: Arc::new(LaneObservability {
+                        frames_read: AtomicU64::new(96000),
+                        rms_dbfs_x100: AtomicI32::new(-650),
+                        ..Default::default()
                     }),
-                    frames_read: Arc::new(AtomicU64::new(96000)),
-                    xrun_count: Arc::new(AtomicU64::new(0)),
-                    last_xrun_ms: Arc::new(AtomicU64::new(NEVER_MS)),
-                    // The direct (combo) lane emitting audible content: -6.5 dBFS
-                    // (×100), comfortably above the -60 dBFS combo gate.
-                    rms_dbfs_x100: Arc::new(AtomicI32::new(-650)),
-                    catchup_resync_frames: Arc::new(AtomicU64::new(0)),
-                    catchup_events: Arc::new(AtomicU64::new(0)),
-                    // Direct lanes always own a resampler; a minimal armed fixture.
-                    resampler: Some(LaneResamplerObservability {
-                        locked: Arc::new(AtomicBool::new(true)),
-                        input_frames: Arc::new(AtomicU64::new(96000)),
-                        output_frames: Arc::new(AtomicU64::new(95900)),
-                        silence_frames: Arc::new(AtomicU64::new(0)),
-                        overrun_frames: Arc::new(AtomicU64::new(0)),
-                        ratio_milli_ppm: Arc::new(AtomicU64::new(0)),
-                        clamp_count: Arc::new(AtomicU64::new(0)),
-                        anti_windup_count: Arc::new(AtomicU64::new(0)),
-                        lock_count: Arc::new(AtomicU64::new(1)),
-                        unlock_count: Arc::new(AtomicU64::new(0)),
-                        // ACTIVELY DECAYING fixture: the held target (1024) has
-                        // dropped below the acquisition ceiling (2560) toward the
-                        // floor (544), exercising the decay STATUS block's live
-                        // path (active:true, frozen_reason:"") with the shipped
-                        // default drain demand (~125.33 ppm) on the gauge.
-                        fill_frames: Arc::new(AtomicU64::new(1024)),
+                    resampler: Some(Arc::new(LaneResamplerObservability {
+                        locked: AtomicBool::new(true),
                         target_fill_frames: 2560,
-                        held_target_frames: Arc::new(AtomicU64::new(1024)),
+                        held_target_frames: AtomicU64::new(1024),
                         decay_enabled: true,
-                        decay_active: Arc::new(AtomicBool::new(true)),
+                        decay_active: AtomicBool::new(true),
                         decay_floor_frames: 544,
-                        learned_floor_frames: Arc::new(AtomicU64::new(544)),
-                        warm_resumes: Arc::new(AtomicU64::new(0)),
-                        latency_backoffs: Arc::new(AtomicU64::new(0)),
-                        decay_frozen_reason: Arc::new(AtomicU64::new(0)),
-                        decay_demand_milli_ppm: Arc::new(AtomicI64::new(125_330)),
-                        // Mid-descent, ring at the setpoint: NOT refilling.
-                        decay_refilling: Arc::new(AtomicBool::new(false)),
-                    }),
-                    // The USB DIRECT (combo) lane starts unmuted; the mute-path
-                    // tests flip this fixture's flag or drive it via mute_input_json.
-                    muted: Arc::new(AtomicBool::new(false)),
+                        learned_floor_frames: AtomicU64::new(544),
+                        decay_demand_milli_ppm: AtomicI64::new(125_330),
+                        ..Default::default()
+                    })),
                 },
             ],
             output_frames_written: Arc::new(AtomicU64::new(98765)),
             sched_policy: "SCHED_FIFO".to_string(),
-            ring: RingObservability {
-                nominal_clock: Arc::new(AtomicBool::new(false)),
+            ring: Arc::new(RingObservability {
                 path: "/dev/shm/jts-ring/program.ring".to_string(),
                 slots: 8,
                 channels: 2,
-                occupancy: Arc::new(AtomicU64::new(6)),
-                published: Arc::new(AtomicU64::new(12345)),
-                full_waits: Arc::new(AtomicU64::new(9)),
-                stuck_reader_drops: Arc::new(AtomicU64::new(4)),
-                drop_no_reader: Arc::new(AtomicU64::new(3)),
-                stall_active: Arc::new(AtomicBool::new(true)),
-                last_stall_ms: Arc::new(AtomicU64::new(1500)),
-                clockless_paces: Arc::new(AtomicU64::new(7)),
-                stall_log_dropped: Arc::new(AtomicU64::new(2)),
-            },
+                occupancy: AtomicU64::new(6),
+                published: AtomicU64::new(12345),
+                full_waits: AtomicU64::new(9),
+                stuck_reader_drops: AtomicU64::new(4),
+                drop_no_reader: AtomicU64::new(3),
+                stall_active: AtomicBool::new(true),
+                last_stall_ms: AtomicU64::new(1500),
+                clockless_paces: AtomicU64::new(7),
+                stall_log_dropped: AtomicU64::new(2),
+                ..Default::default()
+            }),
             selected_input_index: Arc::new(AtomicI32::new(-2)),
             heartbeat: Arc::new(Heartbeat::new("test")),
             sample_rate: 48000,
             period_frames: 256,
             input_buffer_frames: 4096,
             tts_metrics: Some(TtsMetrics::new(96_000)),
-            // The disabled host-clock fragment — the common (feature-off) shape
-            // STATUS always carries. `crate::usb_clock::initial_fragment` on a
-            // disabled config renders exactly this.
             host_clock_fragment: Arc::new(Mutex::new(crate::usb_clock::initial_fragment(
                 crate::usb_clock::build_config(false),
             ))),
@@ -922,7 +813,7 @@ mod tests {
         assert!(server
             .inputs
             .iter()
-            .all(|input| !input.muted.load(Ordering::Relaxed)));
+            .all(|input| !input.obs.muted.load(Ordering::Relaxed)));
 
         let reply = exchange(&server, b"TAP_DISARM\n");
         assert_eq!(reply["error"], "unknown command");

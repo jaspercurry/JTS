@@ -122,7 +122,7 @@ impl PeriodPacer {
 /// CamillaDSP reads it via a capture-direction ioplug.
 pub(super) struct RingOutput {
     pub(super) writer: RingWriter,
-    pub(super) counters: RingCounters,
+    pub(super) obs: Arc<RingObservability>,
     /// Wall-time floor under one period.
     pub(super) pace: PeriodPacer,
     /// Edge-detection state machine for the ring stall event (issue #1524).
@@ -168,30 +168,33 @@ pub(crate) fn ring_open_error(path: &str, error: std::io::Error) -> anyhow::Erro
     }
 }
 
-/// The live SPSC ring counters the mixer step updates each period (from the
-/// writer's [`jasper_ring::WriterMetrics`]). Cloned into
-/// [`RingObservability`] for STATUS so the endpoint reads the same atomics the
-/// work loop writes. Distinct from `WriterMetrics`, which is a value snapshot.
-#[derive(Clone)]
-pub(super) struct RingCounters {
-    pub(super) nominal_clock: Arc<AtomicBool>,
-    pub(super) published: Arc<AtomicU64>,
-    pub(super) full_waits: Arc<AtomicU64>,
+/// Ring A's gauges and geometry. The mixer thread writes the gauges (from the
+/// writer's [`jasper_ring::WriterMetrics`], a value snapshot); STATUS reads the
+/// same atomics.
+#[derive(Default)]
+pub struct RingObservability {
+    pub path: String,
+    pub slots: u32,
+    /// Read back from the header the writer attached against, not from config.
+    pub channels: u32,
+    pub nominal_clock: AtomicBool,
+    pub published: AtomicU64,
+    pub full_waits: AtomicU64,
     /// Live-but-STUCK reader drops (issue #1524) — the bounded-wait give-ups
     /// (`DroppedStuck`) plus the sticky demotions (`DroppedStuckDemoted`). Kept
     /// separate from `drop_no_reader` so a heartbeat-live wedge is
     /// distinguishable from a benign no-reader reload.
-    pub(super) stuck_reader_drops: Arc<AtomicU64>,
+    pub stuck_reader_drops: AtomicU64,
     /// Dead/absent-reader free-run drops (`DroppedNoReader`) — the normal
     /// CamillaDSP-reload transient.
-    pub(super) drop_no_reader: Arc<AtomicU64>,
-    pub(super) occupancy: Arc<AtomicU64>,
+    pub drop_no_reader: AtomicU64,
+    pub occupancy: AtomicU64,
     /// A ring stall episode (full + reader heartbeat-live + `read_seq` frozen
     /// past the grace, OR a >1 s no-reader hold) is CURRENTLY in progress.
-    pub(super) stall_active: Arc<AtomicBool>,
+    pub stall_active: AtomicBool,
     /// Duration in ms of the current (if `stall_active`) or most-recent stall
     /// episode; 0 if none has ever occurred.
-    pub(super) last_stall_ms: Arc<AtomicU64>,
+    pub last_stall_ms: AtomicU64,
     /// Periods whose ONLY pacer was [`PeriodPacer`] — neither a blocking publish
     /// nor a dropped slot spent the period's wall time.
     ///
@@ -200,55 +203,12 @@ pub(super) struct RingCounters {
     /// RATE while `full_waits` stays flat is the diagnostic: it means the pacer,
     /// not the DAC, is the metronome — the free-running-reader shape
     /// [`PeriodPacer`] exists for.
-    pub(super) clockless_paces: Arc<AtomicU64>,
+    pub clockless_paces: AtomicU64,
     /// Ring-stall and lane log events (see [`RingOutput::stall_log`]) dropped because
     /// `fanin-ring-log` was not keeping up or had exited. Every `try_send`
     /// failure counts (ADR-0254): a stall going undetected because its log
     /// line was silently lost is worse than a gauge that occasionally ticks.
-    pub(super) stall_log_dropped: Arc<AtomicU64>,
-}
-
-impl RingCounters {
-    pub(super) fn new() -> Self {
-        Self {
-            nominal_clock: Arc::new(AtomicBool::new(false)),
-            published: Arc::new(AtomicU64::new(0)),
-            full_waits: Arc::new(AtomicU64::new(0)),
-            stuck_reader_drops: Arc::new(AtomicU64::new(0)),
-            drop_no_reader: Arc::new(AtomicU64::new(0)),
-            occupancy: Arc::new(AtomicU64::new(0)),
-            stall_active: Arc::new(AtomicBool::new(false)),
-            last_stall_ms: Arc::new(AtomicU64::new(0)),
-            clockless_paces: Arc::new(AtomicU64::new(0)),
-            stall_log_dropped: Arc::new(AtomicU64::new(0)),
-        }
-    }
-}
-
-/// The shared ring counters (cloned Arcs) plus the observed wire geometry, for
-/// the STATUS endpoint's `ring` block.
-///
-/// `channels` is a plain value, not an atomic: it comes off the header the
-/// writer attached against, which is immutable for the ring file's life, so
-/// there is nothing for a later period to update.
-#[derive(Clone)]
-pub struct RingObservability {
-    pub nominal_clock: Arc<AtomicBool>,
-    pub path: String,
-    pub slots: u32,
-    /// The OBSERVED channel count from the attached header.
-    pub channels: u32,
-    pub occupancy: Arc<AtomicU64>,
-    pub published: Arc<AtomicU64>,
-    pub full_waits: Arc<AtomicU64>,
-    pub stuck_reader_drops: Arc<AtomicU64>,
-    pub drop_no_reader: Arc<AtomicU64>,
-    pub stall_active: Arc<AtomicBool>,
-    pub last_stall_ms: Arc<AtomicU64>,
-    /// See [`RingCounters::clockless_paces`].
-    pub clockless_paces: Arc<AtomicU64>,
-    /// See [`RingCounters::stall_log_dropped`].
-    pub stall_log_dropped: Arc<AtomicU64>,
+    pub stall_log_dropped: AtomicU64,
 }
 
 /// The fan-in ring-stall EVENT threshold (issue #1524): how long the
@@ -583,22 +543,18 @@ pub(super) fn write_ring_period(ring: &mut RingOutput, payload: &[u8], period_fr
     // period's value, so this is the delta. `full_waits` ticks once per publish
     // that entered the bounded back-pressure wait, and that wait is a
     // `nanosleep` — so a nonzero delta means this period already blocked.
-    let publish_blocked = m.full_waits > ring.counters.full_waits.load(Ordering::Relaxed);
-    ring.counters
+    let publish_blocked = m.full_waits > ring.obs.full_waits.load(Ordering::Relaxed);
+    ring.obs
         .published
         .store(m.published_slots, Ordering::Relaxed);
-    ring.counters
-        .full_waits
-        .store(m.full_waits, Ordering::Relaxed);
-    ring.counters
+    ring.obs.full_waits.store(m.full_waits, Ordering::Relaxed);
+    ring.obs
         .stuck_reader_drops
         .store(m.stuck_reader_drops, Ordering::Relaxed);
-    ring.counters
+    ring.obs
         .drop_no_reader
         .store(m.drop_no_reader, Ordering::Relaxed);
-    ring.counters
-        .occupancy
-        .store(m.occupancy, Ordering::Relaxed);
+    ring.obs.occupancy.store(m.occupancy, Ordering::Relaxed);
 
     // The demotion self-recovery lives in the writer; this is pure
     // observability.
@@ -620,15 +576,15 @@ pub(super) fn write_ring_period(ring: &mut RingOutput, payload: &[u8], period_fr
         // write off this SCHED_FIFO thread. `try_send` never blocks; a full
         // or disconnected channel (the writer thread wedged or exited) drops
         // the log line, not a period — `stall_log_dropped` counts it (ADR-0254).
-        let stall_log_dropped = &ring.counters.stall_log_dropped;
+        let stall_log_dropped = &ring.obs.stall_log_dropped;
         send_drop_counted(&ring.stall_log, FaninLogEvent::RingStall(event), || {
             stall_log_dropped.fetch_add(1, Ordering::Relaxed);
         });
     }
-    ring.counters
+    ring.obs
         .stall_active
         .store(ring.stall.stall_active(), Ordering::Relaxed);
-    ring.counters
+    ring.obs
         .last_stall_ms
         .store(ring.stall.last_stall_ms(), Ordering::Relaxed);
 
@@ -638,13 +594,11 @@ pub(super) fn write_ring_period(ring: &mut RingOutput, payload: &[u8], period_fr
     // has already passed. Every other period is left exactly as the pacer found
     // it: a zero sleep after back-pressure, so the DAC keeps owning the rate.
     ring.pace
-        .set_nominal(ring.counters.nominal_clock.load(Ordering::Relaxed));
+        .set_nominal(ring.obs.nominal_clock.load(Ordering::Relaxed));
     let mut sleep_ns = ring.pace.pace(now_ns);
     let clockless = !publish_blocked && !dropped_this_period;
     if clockless {
-        ring.counters
-            .clockless_paces
-            .fetch_add(1, Ordering::Relaxed);
+        ring.obs.clockless_paces.fetch_add(1, Ordering::Relaxed);
         sleep_ns = sleep_ns.max(PACE_MIN_SLEEP_NS);
     }
     if sleep_ns > 0 {
@@ -734,10 +688,10 @@ mod tests {
             "post-duck+TTS value",
         );
         // Counters reflect two published slots (a live reader, no drops).
-        assert_eq!(ring.counters.published.load(Ordering::Relaxed), 2);
-        assert_eq!(ring.counters.stuck_reader_drops.load(Ordering::Relaxed), 0);
-        assert_eq!(ring.counters.drop_no_reader.load(Ordering::Relaxed), 0);
-        assert!(!ring.counters.stall_active.load(Ordering::Relaxed));
+        assert_eq!(ring.obs.published.load(Ordering::Relaxed), 2);
+        assert_eq!(ring.obs.stuck_reader_drops.load(Ordering::Relaxed), 0);
+        assert_eq!(ring.obs.drop_no_reader.load(Ordering::Relaxed), 0);
+        assert!(!ring.obs.stall_active.load(Ordering::Relaxed));
         cleanup_ring(&path);
     }
 
@@ -896,9 +850,9 @@ mod tests {
         // counter stays zero and no stall episode is logged (reason=no_reader
         // stays sub-episode here because the reader was never live). Occupancy
         // bounded at n_slots.
-        assert!(ring.counters.drop_no_reader.load(Ordering::Relaxed) > 0);
-        assert_eq!(ring.counters.stuck_reader_drops.load(Ordering::Relaxed), 0);
-        assert!(ring.counters.occupancy.load(Ordering::Relaxed) <= 2);
+        assert!(ring.obs.drop_no_reader.load(Ordering::Relaxed) > 0);
+        assert_eq!(ring.obs.stuck_reader_drops.load(Ordering::Relaxed), 0);
+        assert!(ring.obs.occupancy.load(Ordering::Relaxed) <= 2);
         cleanup_ring(&path);
     }
 
@@ -955,7 +909,7 @@ mod tests {
         let payload = vec![0u8; total * BYTES_PER_SAMPLE];
         write_ring_period(&mut ring, &payload, period_frames);
 
-        assert_eq!(ring.counters.stall_log_dropped.load(Ordering::Relaxed), 1);
+        assert_eq!(ring.obs.stall_log_dropped.load(Ordering::Relaxed), 1);
         cleanup_ring(&path);
     }
 
@@ -1177,10 +1131,10 @@ mod tests {
         );
         // The demoted drops are attributed to stuck_reader_drops (not no-reader),
         // and the stall episode is surfaced as active.
-        assert!(ring.counters.stuck_reader_drops.load(Ordering::Relaxed) > 0);
-        assert_eq!(ring.counters.drop_no_reader.load(Ordering::Relaxed), 0);
-        assert!(ring.counters.stall_active.load(Ordering::Relaxed));
-        assert!(ring.counters.last_stall_ms.load(Ordering::Relaxed) >= 1000);
+        assert!(ring.obs.stuck_reader_drops.load(Ordering::Relaxed) > 0);
+        assert_eq!(ring.obs.drop_no_reader.load(Ordering::Relaxed), 0);
+        assert!(ring.obs.stall_active.load(Ordering::Relaxed));
+        assert!(ring.obs.last_stall_ms.load(Ordering::Relaxed) >= 1000);
         cleanup_ring(&path);
     }
 }

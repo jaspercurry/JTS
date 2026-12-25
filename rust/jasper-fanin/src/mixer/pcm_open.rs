@@ -100,14 +100,8 @@ pub(super) fn lane_input(
         pcm_name: pcm_name.to_string(),
         read_buf: vec![0i32; period_samples],
         direct_scratch: Vec::new(),
-        xrun_count: Arc::new(AtomicU64::new(0)),
-        last_xrun_ms: Arc::new(AtomicU64::new(jasper_daemon::json::NEVER_MS)),
-        frames_read: Arc::new(AtomicU64::new(0)),
-        rms_dbfs_x100: Arc::new(AtomicI32::new((RMS_DBFS_FLOOR * 100.0) as i32)),
-        catchup_resync_frames: Arc::new(AtomicU64::new(0)),
-        catchup_events: Arc::new(AtomicU64::new(0)),
+        obs: Arc::default(),
         resampler,
-        muted: Arc::new(AtomicBool::new(false)),
         direct_obs: None,
         lane_fade: LaneFade::for_lane(label, sample_rate),
         log: None,
@@ -129,7 +123,11 @@ pub(super) fn open_direct_input(
 ) -> Input {
     let device = config.usb_direct_device.clone();
     let open_period = config.usb_direct_period_frames;
-    let obs = DirectObservability::new(device.clone(), open_period);
+    let obs = Arc::new(DirectObservability {
+        device: device.clone(),
+        period_frames: open_period,
+        ..Default::default()
+    });
     // The buffer the lane ACTUALLY negotiated at open; the request is
     // `resolve_direct_buffer_frames(open_period)`, but the kernel may round
     // `set_buffer_size_near` up, so seed from the request and overwrite with the
@@ -171,7 +169,7 @@ pub(super) fn open_direct_input(
     // `main` calls `mlockall`, like every other fan-in helper thread. A spawn
     // failure leaves the lane WITHOUT self-heal rather than restoring an inline
     // `snd_pcm_open` inside the render loop's 5.33 ms period budget.
-    let direct_opener = match direct_capture::DirectOpener::spawn(Arc::clone(&obs.reopen_pending)) {
+    let direct_opener = match direct_capture::DirectOpener::spawn(Arc::clone(&obs)) {
         Ok(opener) => Some(opener),
         Err(e) => {
             warn!(

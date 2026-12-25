@@ -12,51 +12,22 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::lane_resampler::LaneResamplerObservability;
+use crate::mixer::DirectObservability;
+
 use servo::{
     ppm_to_ctl_value, Action, AlsaPitchCtl, ControlStatus, HostClock, HostClockConfig, Ladder, Obs,
     PitchCtl, TICK_INTERVAL_MS,
 };
 
 /// The cross-thread signals the `fanin-host-clock` thread reads to build its
-/// [`Obs`]. Every field is an `Arc` clone of an atomic the mixer already owns
-/// and publishes for the USB DIRECT lane — taken once in `main` before the
+/// [`Obs`]: the USB DIRECT lane's own gauges, taken once in `main` before the
 /// mixer starts. The ladder thread holds ONLY these; it never touches a
 /// `LaneResampler`, a `PCM`, or the mixer.
 #[derive(Clone)]
 pub struct HostClockSignals {
-    /// Live cursor-relative resampler fill in frames (`LaneResampler`'s
-    /// `fill_frames`), republished every render period. `host_clock`'s error
-    /// signal.
-    pub fill_frames: Arc<AtomicU64>,
-    /// Cumulative input frames pushed into the resampler.
-    pub input_frames: Arc<AtomicU64>,
-    /// Cumulative output frames emitted (real periods only — silence paths
-    /// return before the counter's `fetch_add`, verified in `render_period`).
-    pub output_frames: Arc<AtomicU64>,
-    /// Resampler lock state — the fan-in `playing` proxy.
-    pub locked: Arc<AtomicBool>,
-    /// USB DIRECT capture presence — the fan-in `host_connected` proxy.
-    pub present: Arc<AtomicBool>,
-    /// Authoritative successful-open generation for the direct capture handle.
-    /// This is the existing `DirectObservability.opens` counter, not a duplicate
-    /// lifecycle counter.
-    pub capture_generation: Arc<AtomicU64>,
-    /// Clock correction only, in signed milli-ppm stored as i64 bits.
-    pub correction_milli_ppm: Arc<AtomicU64>,
-    /// The decay's DECLARED refill window (`CushionDecay::refilling`, ADR-0214):
-    /// [`build_obs`] clears [`Obs::steady`] on it.
-    pub decay_refilling: Arc<AtomicBool>,
-    /// The lane's static acquisition ceiling (`target + full warm-up cushion`)
-    /// — the value the held target snaps back to; constant for the lane's
-    /// life. Anchor for [`build_obs`]'s descent compensation of `fill_frames`
-    /// (#3466): equal to `held_target_frames` whenever the decay is idle.
-    pub ceiling_fill_frames: u64,
-    /// The resampler's LIVE HELD target fill (single source of truth — the
-    /// resampler owns it). Equal to `target + warmup cushion` unless the
-    /// DEFAULT-OFF post-lock cushion decay has lowered it. [`build_obs`] reads
-    /// it fresh each tick as the anchor for its descent compensation of
-    /// `fill_frames`.
-    pub held_target_frames: Arc<AtomicU64>,
+    pub resampler: Arc<LaneResamplerObservability>,
+    pub direct: Arc<DirectObservability>,
     pub ladder_l0: Arc<AtomicBool>,
     pub connection_epoch: Arc<AtomicU64>,
     pub timing_failed: Arc<AtomicBool>,
@@ -93,14 +64,14 @@ pub fn build_obs(signals: &HostClockSignals) -> Obs {
         // keeping it converged for the next un-mute.
         preempted: false,
         // Direct capture present ⇒ a host is attached and captured.
-        host_connected: signals.present.load(Ordering::Relaxed),
+        host_connected: signals.direct.present.load(Ordering::Relaxed),
         // Resampler locked ⇒ real DAC-paced audio is flowing.
-        playing: signals.locked.load(Ordering::Relaxed),
+        playing: signals.resampler.locked.load(Ordering::Relaxed),
         // No declared fill ramp: locked (the cold 0→target climb is over) and not
         // mid cushion-refill (the same climb re-entered mid-session, which the
         // raw lock bool cannot show). See ADR-0214.
-        steady: signals.locked.load(Ordering::Relaxed)
-            && !signals.decay_refilling.load(Ordering::Relaxed),
+        steady: signals.resampler.locked.load(Ordering::Relaxed)
+            && !signals.resampler.decay_refilling.load(Ordering::Relaxed),
         // Cursor-relative fill (frame-granular), DESCENT-COMPENSATED into
         // ceiling terms: `fill + (ceiling − held)`. During a cushion descent
         // the raw fill follows the commanded held-target ramp down; fed raw it
@@ -114,16 +85,16 @@ pub fn build_obs(signals: &HostClockSignals) -> Obs {
         // lane's `resampler.fill_frames` reads the true descending fill — two
         // same-named fields that legitimately diverge. One-sided by construction
         // (0 whenever `held == ceiling`); the raise is carried by `steady`.
-        fill_frames: signals.fill_frames.load(Ordering::Relaxed) as f64
-            + signals.ceiling_fill_frames as f64
-            - signals.held_target_frames.load(Ordering::Relaxed) as f64,
+        fill_frames: signals.resampler.fill_frames.load(Ordering::Relaxed) as f64
+            + signals.resampler.target_fill_frames as f64
+            - signals.resampler.held_target_frames.load(Ordering::Relaxed) as f64,
         // RAW cumulative input: any correction term subtracted here injects
         // the divergence step it claims to cancel.
-        capture_frames: signals.input_frames.load(Ordering::Relaxed),
+        capture_frames: signals.resampler.input_frames.load(Ordering::Relaxed),
         // DAC-paced — the divergence anchor.
-        playback_frames: signals.output_frames.load(Ordering::Relaxed),
+        playback_frames: signals.resampler.output_frames.load(Ordering::Relaxed),
         // Buffer motion is applied separately; this is clock correction only.
-        correction_ppm: (signals.correction_milli_ppm.load(Ordering::Relaxed) as i64) as f64
+        correction_ppm: (signals.resampler.ratio_milli_ppm.load(Ordering::Relaxed) as i64) as f64
             / 1000.0,
     }
 }
@@ -404,7 +375,7 @@ pub fn run_host_clock_thread(
     // Startup neutralize: heal a crashed predecessor. The action is
     // unconditional-of-flag inside the ladder, but we only spawn this thread
     // when armed, so this only ever runs in combo-with-flag mode.
-    let capture_generation = signals.capture_generation.load(Ordering::Relaxed);
+    let capture_generation = signals.direct.opens.load(Ordering::Relaxed);
     actuator.ensure_ready(capture_generation, now_ms(&start));
     if let Some(action) = hc.startup_neutralize() {
         if actuator.status(capture_generation).ready() {
@@ -425,7 +396,7 @@ pub fn run_host_clock_thread(
                 steady: false,
                 ..build_obs(&signals)
             };
-            let generation = signals.capture_generation.load(Ordering::Relaxed);
+            let generation = signals.direct.opens.load(Ordering::Relaxed);
             for action in hc.tick_with_control(stopped, now_ms(&start), actuator.status(generation))
             {
                 actuator.apply(action, now_ms(&start));
@@ -437,7 +408,7 @@ pub fn run_host_clock_thread(
         }
         if last_tick.elapsed() >= Duration::from_millis(TICK_INTERVAL_MS) {
             let obs = build_obs(&signals);
-            let capture_generation = signals.capture_generation.load(Ordering::Relaxed);
+            let capture_generation = signals.direct.opens.load(Ordering::Relaxed);
             let tick_ms = now_ms(&start);
             actuator.ensure_ready(capture_generation, tick_ms);
             let control = actuator.status(capture_generation);
@@ -474,7 +445,7 @@ pub fn run_host_clock_thread(
     // this point: the process exits via SIGABRT, and the unit's combo-gated
     // ExecStopPost neutralizes the pitch immediately (C6).
     actuator.apply(hc.neutralize_for_exit("shutdown"), now_ms(&start));
-    hc.set_control_status(actuator.status(signals.capture_generation.load(Ordering::Relaxed)));
+    hc.set_control_status(actuator.status(signals.direct.opens.load(Ordering::Relaxed)));
     log::info!("event=fanin.host_clock_pitch_reset reason=shutdown");
     publish_fragment(&fragment, hc.status_fragment());
 
@@ -502,16 +473,12 @@ mod tests {
 
     fn signals() -> HostClockSignals {
         HostClockSignals {
-            fill_frames: Arc::new(AtomicU64::new(0)),
-            input_frames: Arc::new(AtomicU64::new(0)),
-            output_frames: Arc::new(AtomicU64::new(0)),
-            locked: Arc::new(AtomicBool::new(false)),
-            present: Arc::new(AtomicBool::new(false)),
-            capture_generation: Arc::new(AtomicU64::new(1)),
-            correction_milli_ppm: Arc::new(AtomicU64::new(0)),
-            decay_refilling: Arc::new(AtomicBool::new(false)),
-            ceiling_fill_frames: 2048,
-            held_target_frames: Arc::new(AtomicU64::new(2048)),
+            resampler: Arc::new(LaneResamplerObservability {
+                target_fill_frames: 2048,
+                held_target_frames: AtomicU64::new(2048),
+                ..Default::default()
+            }),
+            direct: Arc::default(),
             ladder_l0: Arc::new(AtomicBool::new(false)),
             connection_epoch: Arc::new(AtomicU64::new(0)),
             timing_failed: Arc::new(AtomicBool::new(false)),
@@ -546,8 +513,8 @@ mod tests {
         assert!(!obs.steady, "resampler unlocked ⇒ Obs.steady false");
         assert!(!obs.preempted, "fan-in never sees a preempt on this lane");
 
-        s.present.store(true, Ordering::Relaxed);
-        s.locked.store(true, Ordering::Relaxed);
+        s.direct.present.store(true, Ordering::Relaxed);
+        s.resampler.locked.store(true, Ordering::Relaxed);
         let obs = build_obs(&s);
         assert!(obs.host_connected, "present ⇒ host_connected");
         assert!(obs.playing, "locked ⇒ playing");
@@ -560,9 +527,9 @@ mod tests {
     #[test]
     fn a_declared_refill_window_leaves_playing_but_clears_steady() {
         let s = signals();
-        s.present.store(true, Ordering::Relaxed);
-        s.locked.store(true, Ordering::Relaxed);
-        s.decay_refilling.store(true, Ordering::Relaxed);
+        s.direct.present.store(true, Ordering::Relaxed);
+        s.resampler.locked.store(true, Ordering::Relaxed);
+        s.resampler.decay_refilling.store(true, Ordering::Relaxed);
         let obs = build_obs(&s);
         assert!(obs.playing, "audio still flows through a refill");
         assert!(
@@ -570,7 +537,7 @@ mod tests {
             "a commanded refill ramp is not the steady regime"
         );
 
-        s.decay_refilling.store(false, Ordering::Relaxed);
+        s.resampler.decay_refilling.store(false, Ordering::Relaxed);
         assert!(build_obs(&s).steady, "arrival restores the steady regime");
     }
 
@@ -579,8 +546,8 @@ mod tests {
         // The divergence the slope estimator differences must carry no
         // correction term on either side.
         let s = signals();
-        s.input_frames.store(100_000, Ordering::Relaxed);
-        s.output_frames.store(95_000, Ordering::Relaxed);
+        s.resampler.input_frames.store(100_000, Ordering::Relaxed);
+        s.resampler.output_frames.store(95_000, Ordering::Relaxed);
         let obs = build_obs(&s);
         assert_eq!(obs.capture_frames, 100_000);
         assert_eq!(obs.playback_frames, 95_000);
@@ -590,7 +557,7 @@ mod tests {
     fn obs_fill_frames_is_frame_granular_from_the_gauge() {
         // held == ceiling (decay idle) ⇒ the compensated feed IS the raw fill.
         let s = signals();
-        s.fill_frames.store(2050, Ordering::Relaxed);
+        s.resampler.fill_frames.store(2050, Ordering::Relaxed);
         assert_eq!(build_obs(&s).fill_frames, 2050.0);
     }
 
@@ -602,8 +569,10 @@ mod tests {
         // stays flat at ~ceiling through the descent and equals the raw fill
         // whenever the decay is idle (pinned by the test above).
         let s = signals();
-        s.fill_frames.store(1024, Ordering::Relaxed);
-        s.held_target_frames.store(1024, Ordering::Relaxed);
+        s.resampler.fill_frames.store(1024, Ordering::Relaxed);
+        s.resampler
+            .held_target_frames
+            .store(1024, Ordering::Relaxed);
         assert_eq!(
             build_obs(&s).fill_frames,
             2048.0,
@@ -623,10 +592,13 @@ mod tests {
         // no-decay/frozen/at-floor lane.
         let s = signals();
         // +120.5 ppm ⇒ 120_500 milli-ppm.
-        s.correction_milli_ppm.store(120_500, Ordering::Relaxed);
+        s.resampler
+            .ratio_milli_ppm
+            .store(120_500, Ordering::Relaxed);
         assert_eq!(build_obs(&s).correction_ppm, 120.5);
         // −250.0 ppm ⇒ −250_000 milli-ppm, stored as its u64 bit pattern.
-        s.correction_milli_ppm
+        s.resampler
+            .ratio_milli_ppm
             .store((-250_000i64) as u64, Ordering::Relaxed);
         assert_eq!(
             build_obs(&s).correction_ppm,
