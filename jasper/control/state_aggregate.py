@@ -9,35 +9,21 @@ import asyncio
 import contextvars
 import logging
 import math
-import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Mapping
 from dataclasses import asdict
-from typing import TYPE_CHECKING, Any, Callable, Sequence, TypeVar
+from typing import Any, Callable, Sequence, TypeVar
 
-from jasper.local_sources import librespot_state
 from ..accessories import status as accessory_status
 from ..active_speaker.audition import audition_summary
-from jasper.camilla.apply import last_dsp_apply_state
 from jasper.platform.json_fields import as_mapping
-from jasper.local_sources.music_sources import MUSIC_SOURCE_VALUES, Source
-from ..fanin.status import (
-    FANIN_INPUT_SOURCE_DIRECT,
-    fanin_usbsink_input,
-)
 from jasper.output.classify import load_state as load_output_hardware_state
-from jasper.local_sources.renderer import PROBE_ORDER
-from jasper.local_sources.source_state import spotify_playing, usbsink_direct_audible
 from ..active_speaker.setup_status import read_active_speaker_setup_status
 from jasper.platform.log_event import log_event
-from ..sound.camilla_yaml import BASE_CONFIG_PATH
-from ..sound.profile import build_sound_filters, estimate_headroom_db, load_profile
-from ..sound.settings import load_sound_settings, output_trim_db
 from ..identity.speaker_name import read_state as _read_speaker_name_state
 from ..platform import wire
 from ..platform.status_socket import FANIN_STATUS_SOCKET, OUTPUTD_STATUS_SOCKET
-from jasper.volume.volume_diagnostics import build_volume_policy_snapshot
 from jasper.volume.volume_persistence import VolumePersistence, configured_path as volume_state_path
 from jasper.volume.volume_state import VolumeState
 from . import (
@@ -52,9 +38,6 @@ from jasper.measurement_window import hold as measurement_hold
 from ..platform import park_record
 from ..platform.uds import local_status_json, mux_socket_command, voice_socket_command
 
-if TYPE_CHECKING:
-    from jasper.platform.status_types import FaninStatus
-
 logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
@@ -67,7 +50,7 @@ _CAMILLA_PROBE_TIMEOUT_SEC = 2.0
 
 # Bump when the key sets pinned in tests/test_wire_contracts.py change shape,
 # so a consumer can branch on the number instead of probing for keys.
-STATE_SCHEMA_VERSION = 7
+STATE_SCHEMA_VERSION = 8
 
 # One deadline for the whole payload: the daemon fan-out and every section
 # read spend from it. NOT a latency control — the normal path finishes well
@@ -138,18 +121,6 @@ _VOICE_STATUS_WITHHELD_KEYS = frozenset({
 })
 
 
-def _usbsink_renderer_playing(fanin_status: FaninStatus | None) -> bool:
-    """Whether the USB-sink DIRECT lane is audible: the level predicate, not
-    mux's streaming edge (see :func:`jasper.local_sources.source_state.usbsink_streaming`).
-    False when fan-in exposes no DIRECT lane.
-    """
-
-    input_state = fanin_usbsink_input(fanin_status)
-    if not input_state or input_state.get("source") != FANIN_INPUT_SOURCE_DIRECT:
-        return False
-    return bool(usbsink_direct_audible(fanin_status))
-
-
 def active_speaker_output_safety_snapshot(
     airplay_health: dict[str, Any] | None,
 ) -> dict[str, Any]:
@@ -167,78 +138,6 @@ def active_speaker_output_safety_snapshot(
         **setup,
         "safety_muted": not bool(setup.get("volume_allowed")),
     }
-
-
-def _same_config_path(left: Any, right: Any) -> bool:
-    if not left or not right:
-        return False
-    return os.path.realpath(str(left)) == os.path.realpath(str(right))
-
-
-def _sound_apply_target(last_apply: Any) -> str | None:
-    if not isinstance(last_apply, dict):
-        return None
-    for key in ("active_config_path", "candidate_config_path"):
-        value = last_apply.get(key)
-        if isinstance(value, str) and value.strip():
-            return value
-    return None
-
-
-def _sound_runtime_status(
-    sound_profile: dict[str, Any],
-    active_config_path: str | None,
-) -> dict[str, Any]:
-    """Describe whether the desired sound profile is actually loaded.
-
-    ``sound_profile["enabled"]`` is the persisted preference. The
-    runtime truth is CamillaDSP's active config path, which can differ
-    after rollback, install repair, or a manual Camilla reload. Keep the
-    distinction explicit so status surfaces do not imply EQ is active
-    when the daemon is running the flat outputd base config.
-    """
-
-    last_apply_path = _sound_apply_target(sound_profile.get("last_dsp_apply"))
-    try:
-        filter_count = int(sound_profile.get("filter_count") or 0)
-    except (TypeError, ValueError):
-        filter_count = 0
-    desired_has_filters = bool(sound_profile.get("enabled")) and filter_count > 0
-    runtime: dict[str, Any] = {
-        "active_config_path": active_config_path,
-        "last_apply_config_path": last_apply_path,
-        "matches_last_apply": None,
-        "state": "unknown",
-        "active": None,
-        "warning": None,
-    }
-    if not active_config_path:
-        return runtime
-
-    if last_apply_path:
-        runtime["matches_last_apply"] = _same_config_path(
-            active_config_path,
-            last_apply_path,
-        )
-
-    if _same_config_path(active_config_path, BASE_CONFIG_PATH):
-        runtime["state"] = "base"
-        runtime["active"] = not desired_has_filters
-    elif runtime["matches_last_apply"] is True:
-        runtime["state"] = "applied"
-        runtime["active"] = True
-    elif last_apply_path:
-        runtime["state"] = "mismatch"
-        runtime["active"] = False
-    else:
-        runtime["state"] = "custom"
-        runtime["active"] = None
-
-    if desired_has_filters and runtime["active"] is not True:
-        runtime["warning"] = (
-            "Desired sound profile is not the active CamillaDSP config."
-        )
-    return runtime
 
 
 def outputd_section(status: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
@@ -299,86 +198,10 @@ async def _soft_read(
         return None
 
 
-async def _soft_read_optional(
-    section: str, snapshot: Callable[[], _T] | None,
-) -> _T | None:
-    """A section whose reader is absent when this daemon runs no sampler."""
-    return None if snapshot is None else await _soft_read(section, snapshot)
-
-
-def _read_persisted_volume() -> tuple[int | None, float | None]:
-    """The persisted listening level and main volume, in that order."""
+def _read_listening_level() -> int | None:
+    """The persisted listening level, in percent."""
     record = VolumePersistence(volume_state_path()).load()
-    if record is None:
-        return None, None
-    return (
-        VolumeState.from_record(record).effective_percent,
-        round(record.main_volume_db, 2)
-        if math.isfinite(record.main_volume_db)
-        else None,
-    )
-
-
-def _read_sound_profile() -> dict[str, Any]:
-    profile = load_profile()
-    sound_settings = load_sound_settings()
-    return {
-        "enabled": profile.enabled,
-        "curve_id": profile.curve_id,
-        "simple_eq": profile.simple_eq.to_dict(),
-        "parametric_band_count": len(profile.parametric_bands),
-        "filter_count": len(build_sound_filters(profile)),
-        "headroom_db": estimate_headroom_db(profile),
-        "match_loudness": sound_settings.match_loudness,
-        "headroom_trim_db": sound_settings.headroom_trim_db,
-        "output_trim_db": output_trim_db(profile, sound_settings),
-        "updated_at": profile.updated_at or None,
-        "last_dsp_apply": last_dsp_apply_state(),
-    }
-
-
-def _mux_bluetooth_playing(mux_status: dict | None) -> bool:
-    """Mux's held BlueZ observation, from the STATUS already in hand, so no
-    BlueZ probe runs per request (see ADR-0233 rule 2)."""
-    sources = as_mapping(as_mapping(mux_status).get("sources"))
-    return as_mapping(sources.get(Source.BLUETOOTH.value)).get("playing") is True
-
-
-def _active_source(
-    *,
-    voice_session: bool,
-    audio_health: Mapping[str, Any] | None,
-    mux_status: dict | None,
-    playing: Mapping[Source, bool | None],
-) -> str:
-    """Pick ``/state.active_source`` — the only derivation on the wire.
-
-    A voice session leads. Then the audio-health sampler's verdict, so it and
-    ``audio_health.overall.active_source`` cannot name different sources in
-    one response; it models music lanes only and answers None for "cannot
-    confirm". Then :func:`jasper.local_sources.renderer.audible_source`'s rule: mux's
-    answer when it names a source or idle, else the first source in
-    :data:`jasper.local_sources.renderer.PROBE_ORDER` that ``playing`` reports.
-    """
-    overall = as_mapping(as_mapping(audio_health).get("overall"))
-    # The sampler keeps the last lane verbatim once its own sample goes stale
-    # and says so with status `unknown`; that must not outrank a live mux.
-    health_source = (
-        None if overall.get("status") == "unknown"
-        else overall.get("active_source")
-    )
-    mux_source = as_mapping(mux_status).get("active_source")
-
-    if voice_session:
-        return "voice"
-    if isinstance(health_source, str) and health_source:
-        return health_source
-    if mux_source in MUSIC_SOURCE_VALUES or mux_source == Source.IDLE.value:
-        return mux_source
-    return next(
-        (source.value for source in PROBE_ORDER if playing.get(source)),
-        Source.IDLE.value,
-    )
+    return None if record is None else VolumeState.from_record(record).effective_percent
 
 
 def _read_output_hardware() -> dict[str, Any] | None:
@@ -496,7 +319,6 @@ async def get_state(
     voice_socket_command: Callable[..., Any] = voice_socket_command,
     mux_socket_command: Callable[..., Any] = mux_socket_command,
     local_status_json: Callable[..., Any] = local_status_json,
-    airplay_playing_snapshot: Callable[[], bool | None] | None = None,
     audio_health_snapshot: Callable[[], dict[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
     """Build the whole GET /state payload — every key a client receives.
@@ -553,55 +375,10 @@ async def get_state(
     # One pass over every section read that depends on nothing still pending,
     # so they share the pool instead of each waiting out the one before it —
     # serial submission spends one worker and the deadline a read at a time.
-    (
-        volume_state, sound_profile, airplay_playing, audio_health,
-        output_hardware_state,
-    ) = await asyncio.gather(
-        _soft_read("volume", _read_persisted_volume, exc=(OSError, ValueError)),
-        _soft_read("sound_profile", _read_sound_profile),
-        # The AirPlay health sampler's held MPRIS PlaybackStatus, so no
-        # `busctl` runs per request (ADR-0233 rule 2). None when the sampler
-        # is absent or has no sample yet; its interval bounds freshness.
-        _soft_read_optional("airplay_playing", airplay_playing_snapshot),
-        # The sampler's normalized health contract, read into the payload
-        # rather than bolted on above it: `active_source` below comes out of
-        # THIS object, so the two cannot drift.
-        _soft_read_optional("audio_health", audio_health_snapshot),
+    listening_level, audio_health, output_hardware_state = await asyncio.gather(
+        _soft_read("volume", _read_listening_level, exc=(OSError, ValueError)),
+        _soft_read("audio_health", audio_health_snapshot or (lambda: None)),
         _soft_read("output_hardware", _read_output_hardware),
-    )
-    listening_level, persisted_main_volume_db = volume_state or (None, None)
-
-    if sound_profile is not None:
-        runtime = _sound_runtime_status(
-            sound_profile,
-            camilla.get("active_config_path"),
-        )
-        sound_profile["runtime"] = runtime
-        # Top-level aliases for consumers that need only the running truth
-        # and do not want to parse the nested runtime object.
-        sound_profile["runtime_state"] = runtime["state"]
-        sound_profile["runtime_active"] = runtime["active"]
-        sound_profile["active_config_path"] = runtime["active_config_path"]
-
-    voice_session = bool(voice_status) and voice_status.get("state") == "SESSION"
-    active_source = _active_source(
-        voice_session=voice_session,
-        audio_health=audio_health,
-        mux_status=mux,
-        playing={
-            Source.AIRPLAY: airplay_playing,
-            Source.SPOTIFY: await spotify_playing(librespot_state.configured_path()),
-            Source.BLUETOOTH: _mux_bluetooth_playing(mux),
-            Source.USBSINK: _usbsink_renderer_playing(fanin),
-        },
-    )
-
-    volume_policy = build_volume_policy_snapshot(
-        active_source=active_source,
-        listening_level=listening_level,
-        main_volume_db=camilla["main_volume_db"],
-        persisted_main_volume_db=persisted_main_volume_db,
-        mux_status=mux,
     )
 
     from jasper.voice.mic_presence import read_mic_presence  # lazy: import cost, jasper.voice.* stays off control startup
@@ -615,7 +392,7 @@ async def get_state(
             "provider": active_provider.provider,
             "provider_status": active_provider.status,
             "provider_error": active_provider.detail or None,
-            "session_active": voice_session,
+            "session_active": voice_status.get("state") == "SESSION",
             **{key: voice_status.get(key) for key in _VOICE_STATUS_DIRECT_KEYS},
             # The running daemon's view, since only what it opened can carry
             # a hold. Parked, the published files still show a registered
@@ -644,16 +421,16 @@ async def get_state(
         "audio": {
             "main_volume_db": camilla["main_volume_db"],
             "listening_level_percent": listening_level,
-            "volume_policy": volume_policy,
             "playback_rms_dbfs": camilla["playback_rms_dbfs"],
             "playback_peak_dbfs": camilla["playback_peak_dbfs"],
             "clipped_samples": camilla["clipped_samples"],
             "camilla_active_config_path": camilla["active_config_path"],
-            "sound": sound_profile,
             "speaker_audition": audition_summary(),
             "output_hardware": output_hardware_state,
         },
-        "active_source": active_source,
+        # Mux decides which source plays (ADR-0150); null when it did not
+        # answer. A voice session is `voice.session_active`.
+        "active_source": as_mapping(mux).get("active_source"),
         # Fan-in's UDS STATUS snapshot, flat and unwrapped. null only when
         # the daemon/socket is unavailable.
         "fanin": fanin,

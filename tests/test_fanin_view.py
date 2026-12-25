@@ -13,7 +13,7 @@ def _ignore_events(*_args, **_kwargs) -> None:
     pass
 
 
-def test_fanin_xrun_delta_surfaces_issue_without_recounting_baseline() -> None:
+def test_fanin_xrun_delta_is_an_event_without_recounting_baseline() -> None:
     now = [1000.0]
     statuses = [
         _fanin_status(
@@ -31,17 +31,15 @@ def test_fanin_xrun_delta_surfaces_issue_without_recounting_baseline() -> None:
     sampler = _sampler(
         fanin_probe=lambda: statuses.pop(0),
         journal_reader=lambda _unit, _since, _now: [],
-        mpris_probe=lambda: {"playing": True},
         camilla_probe=lambda: None,
         time_fn=lambda: now[0],
     )
 
-    sampler._tick()
+    sampler.sample_once(True)
     now[0] += 5.0
-    sampler._tick()
+    sampler.sample_once(True)
 
     snap = sampler.snapshot()
-    assert snap["status"] == "issue"
     assert snap["summary_5m"]["fanin_airplay_xruns"] == 1
     assert snap["current"]["fanin"]["airplay"]["frames_per_sec"] == 48000.0
     assert snap["events"][-1]["type"] == "fanin_airplay_xrun"

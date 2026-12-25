@@ -95,23 +95,15 @@ export function updateAudio(refs, snap) {
     ? "Audio monitor · sampled " + fmtEpochAgo(health.sampled_at)
     : "Audio monitor unavailable · retrying";
 
-  const healthSources = health && Array.isArray(health.sources)
-    ? health.sources : [];
   renderSection(refs, "stream", refs.stream, health && {
     current_stream: health.current_stream,
-    session_summary: health.session_summary,
     overall: health.overall,
-    signal_path: health.signal_path,
-    sources: healthSources,
   }, () => health ? currentStreamBody(health) : unavailableBody());
 
   renderSection(refs, "issues", refs.issues, health && {
-    session_summary: health.session_summary,
     stream_session: health.current_stream && health.current_stream.session,
     current_incident: health.current_incident,
     recent_incidents: health.recent_incidents,
-    issues: health.recent_incidents ? undefined : health.issues,
-    incident_window_label: health.incident_window_label,
   },
     () => health ? issuesBody(health) : h("p.audio-empty", null, "No issue history available."));
 
@@ -119,8 +111,7 @@ export function updateAudio(refs, snap) {
   refs.sourcesSection.hidden = !!health && !remainingSources.length;
   renderSection(refs, "sources", refs.sources, health && {
     current_stream: health.current_stream,
-    overall: health.overall,
-    sources: healthSources,
+    sources: health.sources,
   },
     () => health ? sourcesBody(health) : h("p.audio-empty", null, "No source health available."));
   renderSection(refs, "technical", refs.technical, health && health.technical,

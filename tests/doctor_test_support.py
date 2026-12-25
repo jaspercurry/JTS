@@ -6,6 +6,7 @@
 
 import grp
 import os
+import time
 
 from jasper.cli import doctor
 from jasper.cli.doctor import _evidence
@@ -79,7 +80,7 @@ def _seed_signal_path(code: str | None, *, warmup: bool = False) -> None:
         else {"audio_health": {
             "signal_path": {
                 "code": code, "headline": "headline", "status": "issue",
-                "silent": SIGNAL_PATH_CODES.get(code),
+                "silent": getattr(SIGNAL_PATH_CODES.get(code), "silent", None),
             },
             "technical": {"sampler": {"warmup_active": warmup}},
         }}
@@ -128,14 +129,10 @@ def _fresh_cfg(monkeypatch, **vars_) -> Config:
 
 
 def _write_identity_env(
-    tmp_path, monkeypatch, *, collision="0", drift="0", checked_at=None,
+    tmp_path, monkeypatch, *, collision="0", drift="0", checked_age_sec=0.0,
     avahi="jts3.local",
 ):
     """Lay down a reconciler-shaped identity.env and point the doctor at it."""
-    from datetime import datetime, timezone
-
-    if checked_at is None:
-        checked_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     path = tmp_path / "identity.env"
     path.write_text(
         "JASPER_IDENTITY_OS_HOSTNAME=jts3\n"
@@ -144,9 +141,14 @@ def _write_identity_env(
         "JASPER_IDENTITY_AVAHI_AVAILABLE=1\n"
         f"JASPER_IDENTITY_COLLISION={collision}\n"
         f"JASPER_IDENTITY_DRIFT={drift}\n"
-        f"JASPER_IDENTITY_CHECKED_AT={checked_at}\n"
     )
     monkeypatch.setenv("JASPER_IDENTITY_FILE", str(path))
+    stamp = tmp_path / "jasper-identity.checked"
+    if checked_age_sec is not None:
+        stamp.touch()
+        checked_at = time.time() - checked_age_sec
+        os.utime(stamp, (checked_at, checked_at))
+    monkeypatch.setenv("JASPER_IDENTITY_CHECKED_FILE", str(stamp))
     return path
 
 

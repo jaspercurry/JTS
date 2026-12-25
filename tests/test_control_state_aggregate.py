@@ -4,9 +4,6 @@
 
 from __future__ import annotations
 
-import pytest
-
-from jasper.control import state_aggregate
 from jasper.control.state_aggregate import active_speaker_output_safety_snapshot
 
 
@@ -106,13 +103,11 @@ async def test_state_publishes_wake_storage_and_turn_identity(monkeypatch, tmp_p
         )}
     monkeypatch.setattr(sa, "_camilla_status", camilla_status)
     monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(tmp_path / "vol.json"))
-    monkeypatch.setenv("JASPER_LIBRESPOT_STATE", str(tmp_path / "spot.env"))
     try:
         state = await sa.get_state(
             camilla_host="127.0.0.1", camilla_port=1234, voice_socket_path="/unused",
             voice_socket_command=voice_status, mux_socket_command=no_status,
             local_status_json=no_status,
-            airplay_playing_snapshot=lambda: None,
         )
         assert state["voice"]["wake_event_store"] == status["wake_event_store"]
         assert state["voice"]["turn_event_id"] == status["turn_event_id"]
@@ -128,27 +123,3 @@ async def test_state_discloses_speaker_audition(monkeypatch, tmp_path):
     monkeypatch.setattr(state_aggregate, "audition_summary", lambda: state)
     payload = await _state_payload(monkeypatch, tmp_path)
     assert payload["audio"]["speaker_audition"] == state
-
-
-def _fanin(**usb):
-    return {
-        "inputs": [
-            {"label": "spotify", "source": "lane", "rms_dbfs": -5.0},
-            {"label": "usbsink", "source": "direct", **usb},
-        ]
-    }
-
-
-@pytest.mark.parametrize(
-    ("fanin_status", "expected"),
-    [
-        (_fanin(rms_dbfs=-8.5), True),
-        (_fanin(rms_dbfs=-65.0), False),
-        (_fanin(), False),
-        (None, False),
-        ({"inputs": [{"label": "usbsink", "source": "lane"}]}, False),
-        ({"inputs": [{"label": "other", "source": "direct"}]}, False),
-    ],
-)
-def test_usbsink_renderer_playing(fanin_status, expected):
-    assert state_aggregate._usbsink_renderer_playing(fanin_status) is expected

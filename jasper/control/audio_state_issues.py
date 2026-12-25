@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from jasper.local_sources.music_sources import Source
-from jasper.platform.service_units import CAMILLA_SERVICE, unit_failed
+from jasper.platform.service_units import unit_failed
 from ._health_fields import mapping
 from ._health_sources import (
     SOURCE_HEALTH_UNITS,
@@ -25,51 +25,27 @@ from ._health_sources import (
     SOURCE_UNAVAILABLE_DETAIL,
 )
 from .audio_incidents import issue_row, path_row
-from .audio_signal_path import (
-    ACTIVITY_UNKNOWN_DETAIL,
-    OUTPUT_ABSENT_DETAIL,
-    OUTPUT_ABSENT_TITLE,
-    PARKED_HEADLINE,
-    PATH_UNREPORTED_DETAIL,
-    PATH_UNREPORTED_TITLE,
-    STOPPED_DSP_HEADLINE,
-    camilla_stopped_verdict,
-    park_detail,
-)
+from .audio_signal_path import park_detail, path_signal, stopped_dsp_signal
 
 # Signal-path codes whose incident row IS that path shape, so the row carries
 # the path's own sentence rather than a second copy of it: one writer per
-# household sentence. Value: the row's key and severity.
-_PATH_CODE_ROWS = {
-    "path_stalled": ("path.fanin_watchdog_stale", "issue"),
-    "output_deaf": ("path.outputd_content_deaf", "issue"),
-    "output_stalled": ("path.outputd_watchdog_stale", "issue"),
-    "output_backend_inactive": ("path.outputd_backend_inactive", "issue"),
-    "tts_queue_full": ("path.tts_queue_full", "warn"),
+# household sentence.
+_PATH_CODE_ROW_KEYS = {
+    "path_stalled": "path.fanin_watchdog_stale",
+    "output_deaf": "path.outputd_content_deaf",
+    "output_stalled": "path.outputd_watchdog_stale",
+    "output_backend_inactive": "path.outputd_backend_inactive",
+    "tts_queue_full": "path.tts_queue_full",
 }
 # ...and the codes that name the active source's input instead of the path.
 _INPUT_PATH_CODES = frozenset({"input_absent", "input_broken", "input_stalled"})
 
 
-def _sentence(signal: Mapping[str, Any]) -> tuple[str, str]:
-    """A signal's ``(headline, detail)``, as an incident row's title and detail."""
-    return str(signal.get("headline")), str(signal.get("detail"))
-
-
-def _undeclared_or(
-    undeclared_hardware: Mapping[str, Any] | None, title: str, detail: str,
-) -> tuple[str, str]:
-    """The setup hint's sentence when it fires, else ``(title, detail)``.
-
-    When the setup hint fires for an outputd-absent condition the incident row
-    must say what the headline says, or the household sees a friendly "finish
-    setup" card next to a danger badge for the identical fact (#2812). Both
-    read the one ``undeclared_hardware`` value the sampler passes in, so they
-    cannot drift apart.
-    """
-    if undeclared_hardware is not None:
-        return _sentence(undeclared_hardware)
-    return title, detail
+def _signal_row(key: str, signal: Mapping[str, Any]) -> dict[str, Any]:
+    """The shared-path row that carries ``signal``'s own sentence."""
+    # An ``unknown`` path is as much an incident as a silent one.
+    severity = "warn" if signal["status"] == "warn" else "issue"
+    return path_row(key, signal["headline"], signal["detail"], severity)
 
 
 def _park_rows(
@@ -86,15 +62,14 @@ def _park_rows(
     if park_state.get("status") != "parked":
         if coherence_park is None:
             return []
-        return [path_row("path.transport_parked", *_sentence(coherence_park))]
+        return [_signal_row("path.transport_parked", coherence_park)]
     rows: list[dict[str, Any]] = []
     for park in park_state.get("parks") or []:
         if isinstance(park, Mapping):
             park_class = str(park.get("park_class"))
-            rows.append(path_row(
+            rows.append(_signal_row(
                 f"path.transport_park.{park_class}",
-                PARKED_HEADLINE,
-                park_detail([park]),
+                path_signal("transport_unservable", park_detail([park])),
             ))
     return rows
 
@@ -108,22 +83,18 @@ def _daemon_rows(
     """The shared-path daemons that are not running or not reporting."""
     rows: list[dict[str, Any]] = []
     if not isinstance(mapping(airplay.get("current")).get("fanin"), Mapping):
-        rows.append(path_row(
-            "path.fanin_unavailable", PATH_UNREPORTED_TITLE, PATH_UNREPORTED_DETAIL,
-        ))
-    camilla_stopped = camilla_stopped_verdict(
-        mapping(service_states).get(CAMILLA_SERVICE)
-    )
-    if camilla_stopped is not None:
-        rows.append(path_row(
-            "path.camilla_stopped", STOPPED_DSP_HEADLINE, camilla_stopped[1],
-        ))
+        rows.append(
+            _signal_row("path.fanin_unavailable", path_signal("path_unreported"))
+        )
+    stopped_dsp = stopped_dsp_signal(airplay, service_states)
+    if stopped_dsp is not None:
+        rows.append(_signal_row("path.camilla_stopped", stopped_dsp))
     if outputd is None:
-        rows.append(path_row(
+        # The setup hint wins here and below, so this row and the headline say
+        # one thing for one fact (#2812).
+        rows.append(_signal_row(
             "path.outputd_unavailable",
-            *_undeclared_or(
-                undeclared_hardware, OUTPUT_ABSENT_TITLE, OUTPUT_ABSENT_DETAIL,
-            ),
+            undeclared_hardware or path_signal("output_absent"),
         ))
     return rows
 
@@ -136,23 +107,21 @@ def _signal_path_rows(
     """The row a signal-path shape IS, carrying that shape's own sentence."""
     code = signal_path.get("code")
     if code in _INPUT_PATH_CODES:
-        title, detail = _sentence(signal_path)
         return [issue_row(
             f"{active_source or 'source'}.input_unavailable",
             scope="source",
             source_id=active_source,
             impact="continuity",
             severity="issue",
-            title=title,
-            detail=detail,
+            title=signal_path["headline"],
+            detail=signal_path["detail"],
         )]
-    if code not in _PATH_CODE_ROWS:
+    key = _PATH_CODE_ROW_KEYS.get(str(code))
+    if key is None:
         return []
-    key, severity = _PATH_CODE_ROWS[code]
-    title, detail = _sentence(signal_path)
-    if code == "output_backend_inactive":
-        title, detail = _undeclared_or(undeclared_hardware, title, detail)
-    return [path_row(key, title, detail, severity)]
+    if code == "output_backend_inactive" and undeclared_hardware is not None:
+        signal_path = undeclared_hardware
+    return [_signal_row(key, signal_path)]
 
 
 def _usb_latency_row(key: str, title: str, detail: str) -> dict[str, Any]:
@@ -247,13 +216,14 @@ def state_issues(
     issues = _park_rows(coherence_park, mapping(transport_park))
     warmup = bool(airplay.get("warmup_active"))
     if activity_unknown:
+        unknown = path_signal("activity_unknown")
         issues.append(issue_row(
             "monitor.mux_status_unavailable",
             scope="monitor",
             impact="observability",
             severity="warn",
-            title="Playback activity unavailable",
-            detail=ACTIVITY_UNKNOWN_DETAIL,
+            title=unknown["headline"],
+            detail=unknown["detail"],
         ))
     if not warmup:
         issues.extend(

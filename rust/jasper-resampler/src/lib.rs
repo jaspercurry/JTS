@@ -797,13 +797,13 @@ mod tests {
     }
 
     #[test]
-    fn rms_dbfs_i32_low_level_is_below_the_combo_gate() {
+    fn rms_dbfs_i32_of_one_i16_lsb_is_near_silence() {
         let quiet: Vec<i32> = (0..512)
             .map(|i| widen_i16_to_i32(if i % 2 == 0 { 1 } else { -1 }))
             .collect();
         assert!(
             rms_dbfs_i32(&quiet) < -60.0,
-            "a ±1-LSB lane must sit under the -60 dBFS combo gate"
+            "a ±1-LSB lane must read far below full scale"
         );
     }
 

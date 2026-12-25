@@ -50,13 +50,13 @@ FANIN_STATUS_CONSUMERS: dict[str, set[str]] = {
     "jasper/control/fanin_view.py": {
         "inputs", "label", "frames_read", "xrun_count",
         "output", "frames_written", "sample_rate", "period_frames",
-        "input_buffer_frames", "selected_input",
+        "input_buffer_frames", "selected_input", "rms_dbfs",
         "watchdog", "last_progress_age_ms", "pings_skipped",
     },
     # Per-lane reads through `fanin_usbsink_input` / the live route's lane
     # lookup.
     "jasper/mux.py": {"muted"},
-    "jasper/local_sources/source_state.py": {"source", "direct", "streaming", "rms_dbfs"},
+    "jasper/local_sources/source_state.py": {"source", "direct", "streaming"},
     "jasper/usbsink/live_route.py": {
         "source", "resampler", "locked", "target_fill_frames",
         "direct", "health", "device", "period_frames", "buffer_frames",
@@ -489,7 +489,6 @@ async def test_state_aggregate_probes_both_daemon_control_sockets(
     monkeypatch.setattr(asyncio, "create_subprocess_exec", record_spawn)
     monkeypatch.setattr(asyncio, "create_subprocess_shell", record_spawn)
     monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(tmp_path / "volume.json"))
-    monkeypatch.setenv("JASPER_LIBRESPOT_STATE", str(tmp_path / "spotify.env"))
     await state_aggregate.get_state(
         camilla_host="127.0.0.1",
         camilla_port=1234,
@@ -531,6 +530,11 @@ _STATE_KEY_SETS: dict[tuple[str, ...], set[str]] = {
         "source_selection", "audio", "audio_health", "active_source",
         "resilience", "measurement", "debug",
     },
+    ("audio",): {
+        "main_volume_db", "listening_level_percent", "playback_rms_dbfs",
+        "playback_peak_dbfs", "clipped_samples", "camilla_active_config_path",
+        "speaker_audition", "output_hardware",
+    },
     ("fanin",): set(_FAKE_FANIN_STATUS),
     ("outputd",): set(_FAKE_OUTPUTD_STATUS),
     ("resilience",): {
@@ -557,7 +561,6 @@ async def _state_payload(monkeypatch, tmp_path, **overrides):
         return dict(_FAKE_OUTPUTD_STATUS)
 
     monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(tmp_path / "volume.json"))
-    monkeypatch.setenv("JASPER_LIBRESPOT_STATE", str(tmp_path / "spotify.env"))
     return await state_aggregate.get_state(**{
         "camilla_host": "127.0.0.1",
         "camilla_port": 1234,
@@ -583,7 +586,7 @@ async def test_state_payload_key_set_is_pinned(path, monkeypatch, tmp_path):
 
 async def test_state_carries_its_schema_version(monkeypatch, tmp_path):
     payload = await _state_payload(monkeypatch, tmp_path)
-    assert payload["schema_version"] == 7
+    assert payload["schema_version"] == 8
 
 
 async def test_state_opens_no_secret_compartment(monkeypatch, tmp_path):
@@ -717,15 +720,15 @@ def test_dashboard_metrics_current_keys_exist_in_sampler():
 
 
 # audio-view.js / audio-sections.js render only this normalized presentation
-# model; raw AirPlay counters stay a compatibility/technical surface.
+# model.
 DASHBOARD_AUDIO_HEALTH_KEYS = {
     "schema_version", "sampled_at", "overall", "signal_path", "latency",
-    "sources", "issues", "technical", "status", "headline", "detail",
+    "sources", "technical", "status", "headline", "detail",
     "active_source", "since", "applicable", "kind",
     "runtime", "state", "started_at", "last_seen_at", "recovered_at",
     "current_stream", "current_incident", "recent_incidents", "media",
     "processing", "output", "signal", "session", "summary", "details",
-    "id", "key", "severity", "title", "source_id", "duration_seconds",
+    "id", "key", "severity", "title", "source_id",
     "duration_label", "count", "recurrence", "impact", "observed",
     "likely_area", "evidence", "first_at", "last_at", "window_seconds",
     "interruptions", "latency_events", "sync_events", "degraded_seconds",
@@ -736,8 +739,8 @@ _HEALTH_SAMPLED_AT = 1000.0
 
 def test_dashboard_audio_health_keys_exist_in_normalized_sampler():
     """Every name the Audio view reads must survive producer → payload."""
-    from jasper.control.audio_health import compose_audio_health
     from jasper.control.audio_incidents import IssueTracker, SessionRollup, issue_row
+    from tests.audio_health_fixtures import compose_audio_health
 
     # An active USB source with one recurring, recovered incident — the one box
     # shape that reaches every optional block of the composed contract.

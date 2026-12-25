@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
-from jasper.control.audio_health import compose_audio_health
+from typing import Any
+
+from jasper.control import audio_health
 from jasper.local_sources.music_sources import MUSIC_SOURCE_SPECS
 from jasper.output.classify import OutputHardwareState
 from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
@@ -38,6 +40,26 @@ _RING = {
 }
 
 
+def compose_audio_health(
+    *,
+    airplay: dict,
+    outputd: dict | None,
+    route: dict,
+    mux_status: dict | None = None,
+    output_hardware: OutputHardwareState | None = None,
+    output_topology_snapshot: OutputTopologySnapshot | None = None,
+    **rest: Any,
+) -> dict[str, Any]:
+    """The sampler's classify-then-compose pair, from raw observations."""
+    return audio_health.compose_audio_health(
+        prelude=audio_health.health_prelude(
+            airplay, outputd, mux_status, route,
+            output_hardware, output_topology_snapshot,
+        ),
+        airplay=airplay, outputd=outputd, route=route, **rest,
+    )
+
+
 def _mux(selected: str | None = None) -> dict:
     """Mux's own STATUS shape: the canonical per-source ``playing`` truth,
     read over its control socket -- never carried on an AirPlay snapshot."""
@@ -61,8 +83,6 @@ def _airplay(
         "last_sample_at": 1000.0,
         "warmup_active": warmup,
         "suppressed_reason": "warmup" if warmup else None,
-        "status": "ok",
-        "reason": "clean",
         "current": {
             "fanin": {
                 "available": True,
@@ -101,7 +121,7 @@ def _airplay(
                     "ring": {**_RING, **(ring or {})},
                 },
             },
-            "mpris": {"playing": selected == "airplay"},
+            "playing": selected == "airplay",
             "camilla": {
                 "capture_rate": 48000,
                 "buffer_level": 32,
@@ -215,8 +235,10 @@ class _FakeAirPlay:
     def __init__(self, snapshots: list[dict]) -> None:
         self._snapshots = snapshots
         self._index = -1
+        self.playing: list[bool | None] = []
 
-    def sample_once(self) -> None:
+    def sample_once(self, playing: bool | None) -> None:
+        self.playing.append(playing)
         self._index = min(self._index + 1, len(self._snapshots) - 1)
 
     def snapshot(self) -> dict:

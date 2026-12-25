@@ -11,9 +11,8 @@ carries.
 from __future__ import annotations
 
 from jasper.control import audio_health_sampler, audio_incident_view
-from jasper.control.audio_health import compose_audio_health
 
-from .audio_health_fixtures import _airplay, _airplay_link, _mux, _outputd, _route
+from .audio_health_fixtures import compose_audio_health, _airplay, _airplay_link, _mux, _outputd, _route
 
 
 def test_current_incident_is_separate_from_five_recent_history_rows() -> None:

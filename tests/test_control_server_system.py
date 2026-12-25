@@ -28,7 +28,6 @@ from jasper.control import state_aggregate
 from jasper.control.server import _make_handler
 
 from tests._cue_spy import SpyCues
-from tests._librespot_state import write_librespot_state
 from tests._log_events import event_fields, event_records
 from tests._wake_loop import wake_loop_for_tests
 from tests.audio_health_fixtures import _compose, _outputd
@@ -514,25 +513,6 @@ def test_healthz(server_with_coordinator):
 # --- /state aggregation ---
 
 
-def test_sound_runtime_status_flags_base_config_mismatch() -> None:
-    runtime = state_aggregate._sound_runtime_status(
-        {
-            "enabled": True,
-            "filter_count": 3,
-            "last_dsp_apply": {
-                "result": "success",
-                "active_config_path": "/var/lib/camilladsp/configs/sound_current.yml",
-            },
-        },
-        "/etc/camilladsp/outputd-cutover.yml",
-    )
-
-    assert runtime["state"] == "base"
-    assert runtime["active"] is False
-    assert runtime["matches_last_apply"] is False
-    assert "not the active" in runtime["warning"]
-
-
 def test_state_returns_snapshot_with_fail_soft_sections(
     server_with_coordinator, monkeypatch, tmp_path,
 ):
@@ -543,15 +523,7 @@ def test_state_returns_snapshot_with_fail_soft_sections(
     state_path.write_text(
         '{"listening_level": 73, "main_volume_db": -13.5}',
     )
-    dsp_apply = tmp_path / "dsp_apply_state.json"
-    dsp_apply.write_text(json.dumps({
-        "source": "sound",
-        "phase": "done",
-        "result": "success",
-    }))
     monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(state_path))
-    monkeypatch.setenv("JASPER_DSP_APPLY_STATE_PATH", str(dsp_apply))
-    monkeypatch.setenv("JASPER_SOUND_PROFILE_PATH", str(tmp_path / "missing_sound.json"))
     # Provider comes from the wizard-owned SSOT file, read fresh — NOT from
     # os.environ. Write the file AND set a *different* stale env value to
     # prove the file is authoritative: jasper-control keeps a frozen
@@ -568,10 +540,6 @@ def test_state_returns_snapshot_with_fail_soft_sections(
     )
     monkeypatch.setenv("JASPER_VOICE_PROVIDER_FILE", str(provider_file))
     monkeypatch.setenv("JASPER_VOICE_PROVIDER", "gemini")  # stale env, must be ignored
-    # Point librespot state at a missing file → empty dict.
-    monkeypatch.setenv(
-        "JASPER_LIBRESPOT_STATE", str(tmp_path / "missing.env"),
-    )
 
     status, body = _get(f"{base}/state")
     assert status == 200
@@ -608,13 +576,10 @@ def test_state_returns_snapshot_with_fail_soft_sections(
     assert body["audio"]["playback_rms_dbfs"] is None
     assert body["audio"]["playback_peak_dbfs"] is None
     assert body["audio"]["clipped_samples"] is None
-    assert body["audio"]["sound"]["curve_id"] == "flat"
-    assert body["audio"]["sound"]["filter_count"] == 0
-    assert body["audio"]["sound"]["last_dsp_apply"]["result"] == "success"
-    assert body["audio"]["sound"]["runtime_state"] == "unknown"
     assert body["audio"]["camilla_active_config_path"] is None
     assert body["outputd"] is None
-    assert body["active_source"] in {"idle", "airplay"}
+    # Mux isn't reachable either, and only mux knows which source plays.
+    assert body["active_source"] is None
     assert "satellites" not in body
 
 
@@ -641,7 +606,6 @@ def test_state_wire_key_set_is_the_pinned_set(
         monkeypatch.setattr(asyncio, "create_subprocess_shell", refuse)
     base, _ = server_with_coordinator
     monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(tmp_path / "vol.json"))
-    monkeypatch.setenv("JASPER_LIBRESPOT_STATE", str(tmp_path / "spot.env"))
 
     status, body = _get(f"{base}/state")
 
@@ -657,13 +621,11 @@ async def test_state_section_read_past_the_deadline_reports_unavailable(
 
     released = threading.Event()
 
-    def wedged_sound_profile():
+    def wedged_read():
         released.wait(timeout=30)
         return {}
 
-    monkeypatch.setattr(
-        state_aggregate, "_read_sound_profile", wedged_sound_profile,
-    )
+    monkeypatch.setattr(state_aggregate, "_read_output_hardware", wedged_read)
     monkeypatch.setattr(state_aggregate, "_STATE_AGGREGATE_BUDGET_SEC", 1.0)
     started = time.monotonic()
     try:
@@ -673,74 +635,42 @@ async def test_state_section_read_past_the_deadline_reports_unavailable(
 
     assert time.monotonic() - started < 15.0
     assert set(payload) == _pinned_state_keys()
-    assert payload["audio"]["sound"] is None
-
-
-def _mux(active_source: str, **playing: bool) -> dict:
-    return {
-        "active_source": active_source,
-        "sources": {name: {"playing": on} for name, on in playing.items()},
-    }
+    assert payload["audio"]["output_hardware"] is None
 
 
 @pytest.mark.parametrize(
-    ("facts", "expected"),
+    ("mux", "expected"),
     [
-        pytest.param({"voice": True, "sampler": "ok", "mux": _mux("spotify")},
-                     "voice", id="voice_session_leads"),
-        pytest.param({"sampler": "ok", "mux": _mux("spotify")},
-                     "usbsink", id="sampler_verdict_outranks_mux"),
-        pytest.param({"sampler": "unknown", "mux": _mux("spotify")},
-                     "spotify", id="stale_sampler_defers_to_mux"),
-        pytest.param({"mux": _mux("spotify"), "airplay": True},
-                     "spotify", id="mux_source_stands"),
-        pytest.param({"mux": _mux("idle"), "spotify": True},
-                     "idle", id="mux_idle_is_idle"),
-        pytest.param({"airplay": True, "spotify": True},
-                     "airplay", id="mux_unreachable_walks_the_order"),
-        pytest.param({"mux": _mux(MEASUREMENT_FANIN_LABEL), "spotify": True},
-                     "spotify", id="lease_label_walks_the_order"),
-        pytest.param({"mux": _mux(MEASUREMENT_FANIN_LABEL, bluetooth=True), "usb": True},
-                     "bluetooth", id="lease_label_reads_mux_bluetooth"),
-        pytest.param({"usb": True}, "usbsink", id="usb_audible_alone"),
+        ({"active_source": "spotify"}, "spotify"),
+        ({"active_source": "idle"}, "idle"),
+        ({"active_source": MEASUREMENT_FANIN_LABEL}, MEASUREMENT_FANIN_LABEL),
+        (None, None),
     ],
+    ids=["source", "idle", "lease_label", "mux_unreachable"],
 )
-async def test_state_active_source_follows_the_one_source_rule(
-    monkeypatch, tmp_path, facts, expected,
+async def test_state_active_source_is_muxs_answer(
+    monkeypatch, tmp_path, mux, expected,
 ):
-    """One active_source on the wire (ADR-0233 rule 2). A voice session leads,
-    then the audio-health sampler's verdict unless its sample is stale
-    (`status: unknown`).
-    """
+    """Neither a voice session nor the health sampler names another source."""
     from tests.test_wire_contracts import _state_payload
 
-    write_librespot_state(tmp_path / "spotify.env", playing=bool(facts.get("spotify")))
-    health = (
-        {"overall": {"status": facts["sampler"], "active_source": "usbsink"}}
-        if "sampler" in facts else None
-    )
-    usb_audible = {"inputs": [{"label": "usbsink", "source": "direct", "rms_dbfs": -10.0}]}
-
     async def voice_status(*_args, **_kwargs):
-        return {"state": "SESSION"} if facts.get("voice") else None
+        return {"state": "SESSION"}
 
     async def mux_status(*_args, **_kwargs):
-        return facts.get("mux")
+        return mux
 
-    async def daemon_status(path, *_args, **_kwargs):
-        return usb_audible if facts.get("usb") and "jasper-fanin" in path else None
-
+    health = {"overall": {"status": "ok", "active_source": "usbsink"}}
     payload = await _state_payload(
         monkeypatch, tmp_path,
         voice_socket_command=voice_status,
         mux_socket_command=mux_status,
-        local_status_json=daemon_status,
-        airplay_playing_snapshot=lambda: facts.get("airplay"),
         audio_health_snapshot=lambda: health,
     )
 
     assert payload["active_source"] == expected
-    assert payload["source_selection"] == facts.get("mux")
+    assert payload["source_selection"] == mux
+    assert payload["voice"]["session_active"] is True
     assert payload["audio_health"] == health
 
 
@@ -969,9 +899,6 @@ def test_state_audio_metrics_sanitize_non_finite_values(
         '{"listening_level": 73, "main_volume_db": -13.5}',
     )
     monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(state_path))
-    monkeypatch.setenv(
-        "JASPER_LIBRESPOT_STATE", str(tmp_path / "missing.env"),
-    )
     monkeypatch.setattr(
         camilla_mod,
         "CamillaController",
@@ -1000,7 +927,6 @@ def test_state_audio_metrics_publish_every_playback_channel(
 
     base, _ = server_with_coordinator
     monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(tmp_path / "speaker_volume.json"))
-    monkeypatch.setenv("JASPER_LIBRESPOT_STATE", str(tmp_path / "missing.env"))
     monkeypatch.setattr(
         camilla_mod,
         "CamillaController",
@@ -1017,42 +943,6 @@ def test_state_audio_metrics_publish_every_playback_channel(
     assert status == 200
     assert body["audio"]["playback_rms_dbfs"] == [-108.03, -1000.0, -108.03, -1000.0]
     assert body["audio"]["playback_peak_dbfs"] == [-105.81, -1000.0, -105.81, -1000.0]
-
-
-async def test_state_audio_volume_policy_surfaces_push_guard(
-    monkeypatch, tmp_path,
-):
-    from jasper.control import server as srv_mod
-
-    spotify_state = write_librespot_state(
-        tmp_path / "spotify.env",
-        playing=True, session_active=True, uri="spotify:track:test",
-    )
-    volume_state = tmp_path / "speaker_volume.json"
-    volume_state.write_text(json.dumps({
-        "listening_level": 100,
-        "main_volume_db": -12.5,
-    }))
-    monkeypatch.setenv("JASPER_LIBRESPOT_STATE", str(spotify_state))
-    monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(volume_state))
-    body = await srv_mod._get_state(
-        camilla_host="127.0.0.1",
-        camilla_port=1234,
-        voice_socket_path="/nonexistent.sock",
-    )
-
-    policy = body["audio"]["volume_policy"]
-    assert policy["active_source"] == "spotify"
-    assert policy["source"] == "spotify"
-    assert policy["volume_mode"] == "push"
-    assert policy["carrier"] == "camilla_guard"
-    assert policy["push_guard_active"] is True
-    assert policy["guard_db"] == -12.5
-    assert set(policy) == {
-        "active_source", "source", "volume_mode", "carrier", "listening_level_percent",
-        "main_volume_db", "persisted_main_volume_db", "push_guard_active", "guard_db",
-        "last_handoff",
-    }
 
 
 def test_state_502_when_aggregator_raises(
@@ -1088,7 +978,6 @@ async def test_state_keeps_working_when_audio_health_snapshot_raises(
     )
 
     assert payload["audio_health"] is None
-    assert payload["active_source"] == "idle"
     assert "ts" in payload
 
 
@@ -1172,7 +1061,6 @@ def test_state_camilla_probe_times_out_fail_soft(
     monkeypatch.delenv("JASPER_HA_TOKEN", raising=False)
     base, _ = server_with_coordinator
     monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(tmp_path / "vol.json"))
-    monkeypatch.setenv("JASPER_LIBRESPOT_STATE", str(tmp_path / "spot.env"))
 
     with caplog.at_level("DEBUG", logger="jasper.control.state_aggregate"):
         status, body = _get(f"{base}/state")

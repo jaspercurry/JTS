@@ -37,6 +37,29 @@ _SOURCE_PRIMARY_UNITS = {
 }
 
 
+def _timing_card(
+    source_id: str | None,
+    kind: str,
+    status: str,
+    headline: str,
+    detail: str,
+    *,
+    applicable: bool,
+    route_id: Any = None,
+    runtime: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    return {
+        "applicable": applicable,
+        "source_id": source_id,
+        "kind": kind,
+        "status": status,
+        "headline": headline,
+        "detail": detail,
+        "route_id": route_id,
+        "runtime": runtime or {"mode": "standard", "raw_mode": None},
+    }
+
+
 def usb_timing(
     route: Mapping[str, Any],
     host_clock: Mapping[str, Any] | None,
@@ -68,106 +91,83 @@ def usb_timing(
             "floor_frames": latency_runtime.floor_frames,
         })
 
+    def card(
+        status: str, headline: str, detail: str, *, applicable: bool = active,
+    ) -> dict[str, Any]:
+        return _timing_card(
+            Source.USBSINK.value, "route_latency", status, headline, detail,
+            applicable=applicable, route_id=route.get("route_id"), runtime=runtime,
+        )
+
     if preset_mode is not None and latency_runtime.held_frames is not None:
         label = MODE_LABELS[preset_mode]
-        current_ms = latency_runtime.held_frames * 1000 / 48_000
-        if active and latency_runtime.phase == "fallback":
-            status = "warn"
-            headline = f"Stable fallback · {current_ms:.1f} ms input buffer"
-            detail = (
-                "Playback is protected by more buffering while JTS retries "
-                "USB timing."
+        buffer = f"{latency_runtime.held_frames * 1000 / 48_000:.1f} ms input buffer"
+        phase = latency_runtime.phase if active else None
+        if phase == "fallback":
+            return card(
+                "warn", f"Stable fallback · {buffer}",
+                "Playback is protected by more buffering while JTS retries USB timing."
                 if latency_runtime.fallback_reason == "actuator_unavailable"
-                else "Playback is protected by more buffering for this USB session."
+                else "Playback is protected by more buffering for this USB session.",
             )
-        elif active and latency_runtime.phase == "buffer_adjusting":
-            status = "warn"
-            headline = f"Recovery buffer active · {current_ms:.1f} ms input buffer"
-            detail = "Latency will fall after USB host timing stabilizes."
-        elif active and latency_runtime.phase == "buffer_held":
-            status = "warn"
-            headline = f"Extra buffer in use · {current_ms:.1f} ms input buffer"
-            detail = f"JTS keeps this buffer to prevent audio gaps. {label} remains selected."
-        elif active and latency_runtime.phase == "checking":
-            status = "idle"
-            headline = "Checking USB host timing"
-            detail = "Playback is safe while JTS checks USB timing."
-        else:
-            status = "ok"
-            headline = f"{label} latency · {current_ms:.1f} ms input buffer"
-            detail = (
-                "The larger stable USB buffer is active."
-                if preset_mode == "high"
-                else "The selected USB input buffer is active."
+        if phase == "buffer_adjusting":
+            return card(
+                "warn", f"Recovery buffer active · {buffer}",
+                "Latency will fall after USB host timing stabilizes.",
             )
-        return {
-            "applicable": active,
-            "source_id": Source.USBSINK.value,
-            "kind": "route_latency",
-            "status": status,
-            "headline": headline,
-            "detail": detail,
-            "route_id": route.get("route_id"),
-            "runtime": runtime,
-        }
+        if phase == "buffer_held":
+            return card(
+                "warn", f"Extra buffer in use · {buffer}",
+                f"JTS keeps this buffer to prevent audio gaps. {label} remains selected.",
+            )
+        if phase == "checking":
+            return card(
+                "idle", "Checking USB host timing",
+                "Playback is safe while JTS checks USB timing.",
+            )
+        return card(
+            "ok", f"{label} latency · {buffer}",
+            "The larger stable USB buffer is active."
+            if preset_mode == "high"
+            else "The selected USB input buffer is active.",
+        )
 
     if route.get("status") != "available":
-        return {
-            "applicable": active,
-            "source_id": Source.USBSINK.value,
-            "kind": "route_latency",
-            "status": "unknown",
-            "headline": "USB latency state unavailable",
-            "detail": (
-                "JTS cannot check this computer's USB audio delay; playback "
-                "health is checked separately."
-            ),
-            "route_id": route.get("route_id"),
-            "runtime": runtime,
-        }
-    if not claimed:
-        return {
-            "applicable": active,
-            "source_id": Source.USBSINK.value,
-            "kind": "route_latency",
-            "status": "idle",
-            "headline": "Standard buffered route",
-            "detail": "This route runs with standard buffering.",
-            "route_id": route.get("route_id"),
-            "runtime": runtime,
-        }
-    if active and raw_mode == "l2_fallback":
-        status = "warn"
-        headline = "Stable fallback · latency increased"
-        detail = "Playback is protected by resampling while host timing recovers."
-    elif active and raw_mode == "probing":
-        status = "idle"
-        headline = "Checking USB host timing"
-        detail = "Playback is safe while JTS checks USB timing."
-    elif active and raw_mode not in {"l0_locked", "l2_fallback"}:
-        status = "warn"
-        headline = "USB low-latency clock mode unavailable"
-        detail = (
-            "Playback continues with standard buffering; JTS is not "
-            "fine-tuning USB timing right now."
+        return card(
+            "unknown", "USB latency state unavailable",
+            "JTS cannot check this computer's USB audio delay; playback health "
+            "is checked separately.",
         )
-    else:
-        status = "ok"
-        headline = "Low latency · stable"
-        if active and raw_mode == "l0_locked":
-            detail = "USB is running with the smallest safe delay."
-        else:
-            detail = "The low-latency route is active."
-    return {
-        "applicable": active or claimed,
-        "source_id": Source.USBSINK.value,
-        "kind": "route_latency",
-        "status": status,
-        "headline": headline,
-        "detail": detail,
-        "route_id": route.get("route_id"),
-        "runtime": runtime,
-    }
+    if not claimed:
+        return card(
+            "idle", "Standard buffered route",
+            "This route runs with standard buffering.",
+        )
+    if not active:
+        return card(
+            "ok", "Low latency · stable", "The low-latency route is active.",
+            applicable=True,
+        )
+    if raw_mode == "l2_fallback":
+        return card(
+            "warn", "Stable fallback · latency increased",
+            "Playback is protected by resampling while host timing recovers.",
+        )
+    if raw_mode == "probing":
+        return card(
+            "idle", "Checking USB host timing",
+            "Playback is safe while JTS checks USB timing.",
+        )
+    if raw_mode != "l0_locked":
+        return card(
+            "warn", "USB low-latency clock mode unavailable",
+            "Playback continues with standard buffering; JTS is not fine-tuning "
+            "USB timing right now.",
+        )
+    return card(
+        "ok", "Low latency · stable",
+        "USB is running with the smallest safe delay.",
+    )
 
 
 def airplay_sync_timing(
@@ -192,29 +192,17 @@ def airplay_sync_timing(
             status = "ok"
             headline = "AirPlay sync timing clean"
             detail = "No recent sender or synchronization corrections."
-    return {
-        "applicable": active,
-        "source_id": Source.AIRPLAY.value,
-        "kind": "sync",
-        "status": status,
-        "headline": headline,
-        "detail": detail,
-        "route_id": None,
-        "runtime": {"mode": "standard", "raw_mode": None},
-    }
+    return _timing_card(
+        Source.AIRPLAY.value, "sync", status, headline, detail, applicable=active,
+    )
 
 
 def not_applicable_timing() -> dict[str, Any]:
-    return {
-        "applicable": False,
-        "source_id": None,
-        "kind": "none",
-        "status": "idle",
-        "headline": "No timing contract for this source",
-        "detail": "Timing is shown only where JTS has an honest runtime signal.",
-        "route_id": None,
-        "runtime": {"mode": "standard", "raw_mode": None},
-    }
+    return _timing_card(
+        None, "none", "idle", "No timing contract for this source",
+        "Timing is shown only where JTS has an honest runtime signal.",
+        applicable=False,
+    )
 
 
 def _source_service_summary(

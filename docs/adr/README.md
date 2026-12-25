@@ -126,7 +126,7 @@ later records' Status lines too.
 | [0147](0147-one-source-coordinator-with-three-appliers-no-lifecycle-daemon.md) | The local-source lifecycle is one coordinator with three appliers — no resident daemon, no plugin API | accepted |
 | [0149](0149-a-blocking-unit-start-client-waits-past-pid-1s-legal-maximum.md) | A blocking unit-start client waits past PID 1's legal maximum, not a generic ceiling | accepted |
 | [0150](0150-source-adapters-hint-the-mux-reconciler-decides.md) | Source adapters hint; the mux reconciler decides | accepted |
-| [0151](0151-a-new-source-is-camilla-master-until-it-proves-an-observable-volume-surface.md) | A new source is Camilla-master until it proves an observable volume surface | accepted; its Bluetooth row superseded by 0503 |
+| [0151](0151-a-new-source-is-camilla-master-until-it-proves-an-observable-volume-surface.md) | A new source is Camilla-master until it proves an observable volume surface | accepted; its Bluetooth row superseded by 0503, its `/state.audio.volume_policy` surface by 0512 |
 | [0185](0185-latency-is-monitored-and-adapted-never-certified.md) | Latency is monitored and adapted, never certified | accepted; its "Measured, on demand" bullet superseded by 0453, its validation-artifact line by 0508 |
 | [0191](0191-usb-transport-is-not-gated-on-derived-state.md) | USB transport is not gated on derived state | accepted |
 | [0205](0205-the-airplay-offset-ledger-is-four-terms-not-three.md) | The AirPlay offset ledger is four terms, not three | amended by 0266; its `jasper-pipe-probe` validation path superseded by 0500 |
@@ -240,6 +240,7 @@ later records' Status lines too.
 | [0372](0372-a-remote-mic-is-armed-only-after-its-adapter-runs.md) | A remote mic is armed only after its adapter runs | accepted |
 | [0451](0451-the-lan-is-the-trust-boundary.md) | The LAN is the trust boundary: no login, no control token; the Host / Origin / Fetch-Metadata guard and wizard CSRF stay, and a paired speaker's `/grouping/set` keeps the household credential | accepted |
 | [0488](0488-the-doctors-report-is-a-contract.md) | The doctor's report is a contract: a row has `id`, `module`, `evidence`, `remedy` and `unit`; a check whose needed row failed is `skipped` with `blocked_by`, so failing rows are root causes; the doctor reads and reports and never heals; a threshold lives in one Python `snapshot()` owner and every surface projects it; `--core` keeps every probe | accepted; extends 0233, 0270; amends 0242 |
+| [0512](0512-state-carries-no-volume-policy-block.md) | `/state` carries no volume-policy block: `audio.volume_policy` and `audio.sound` are deleted, and `active_source` is mux's own answer, `null` when mux does not answer | accepted |
 | [0515](0515-the-home-assistant-status-is-probed-inside-jasper-control.md) | The Home Assistant status is probed inside jasper-control: one daemon thread, `http.client`, one 9 s read budget, no redirect with the token, a card good for 60 s; no child Python | accepted |
 
 ### Web & UI

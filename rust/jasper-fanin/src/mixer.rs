@@ -438,9 +438,9 @@ pub struct LaneObservability {
     /// Per-lane content level: the most recent period's RMS in dBFS, ×100 and
     /// rounded into an `i32`. Overwritten EVERY period from exactly the samples
     /// this lane read; silence / gadget-absent renders the `RMS_DBFS_FLOOR`
-    /// (-120 dBFS). STATUS surfaces it as the lane's `rms_dbfs`; mux's
-    /// combo-liveness gate reads the USB DIRECT lane's value to reject a host
-    /// streaming digital silence.
+    /// (-120 dBFS). STATUS surfaces it as the lane's `rms_dbfs`: telemetry for
+    /// the audio-health card and the incident records. Mux decides on frame flow
+    /// only (ADR-0512).
     pub rms_dbfs_x100: AtomicI32,
     /// Cumulative frames DISCARDED by the bounded catch-up resync on this
     /// lane (see `drain_input_excess`). Non-zero only on a free-running
@@ -760,11 +760,6 @@ impl Mixer {
             // its true level to STATUS. `active` is the exact slice this lane
             // contributes to the sum (0 when it read nothing).
             let active = frames * (CHANNELS as usize);
-            // Read the level off whichever buffer actually holds this lane's
-            // period. The two RMS functions report the SAME dBFS for the same
-            // signal — they differ only in the full-scale normalizer — so mux's
-            // activity gate and the STATUS `rms_dbfs` keep one meaning across
-            // widths.
             let lane_rms_dbfs = jasper_resampler::rms_dbfs_i32(&input.read_buf[..active]);
             input
                 .obs
@@ -941,10 +936,10 @@ fn input_selected(selected_input: i32, input_index: usize, label: &str) -> bool 
 /// the only USB-silencing mechanism — and is applied at the SUM ONLY: the caller
 /// stores this lane's `rms_dbfs_x100` and bumps `frames_read` BEFORE consulting
 /// this gate, so a muted lane still reports its true captured level and liveness
-/// to STATUS. mux depends on that decoupling: it reads the USB DIRECT lane's
-/// pre-mute level/frames to keep seeing a muted-but-streaming host as "playing",
-/// so silencing the lane never makes mux think the host stopped (which would
-/// flap mute→release→mute).
+/// to STATUS. mux depends on that decoupling: its `direct.streaming` edge comes
+/// from the USB DIRECT lane's pre-mute frame counter, so it keeps seeing a
+/// muted-but-streaming host as "playing" and silencing the lane never makes mux
+/// think the host stopped (which would flap mute→release→mute).
 ///
 /// Takes only values (no atomics, no side effects) so the decision is
 /// exhaustively unit-testable without ALSA and can never perturb telemetry.
@@ -1299,12 +1294,6 @@ mod tests {
     // Lane gates, drain and PCM error classification. The pure mix math has
     // its tests in dsp.rs, the ALSA open helpers theirs in pcm_open.rs, and
     // the ring publish path, stall and pacing theirs in ring_output.rs.
-    //
-    // The per-lane RMS level helper (`rms_dbfs_i16` / `RMS_DBFS_FLOOR`) is now
-    // shared from jasper-resampler; its pure-math vectors live in that crate's
-    // suite. The combo-gate integration behaviour is still asserted here (and in
-    // tests/test_usbsink_playing_rms_contract.py) via the level plumbed onto the
-    // lane and the STATUS surface.
 
     // ---- Lane transport tokens -------------------------------------------
 
@@ -1348,7 +1337,7 @@ mod tests {
         // frames_read. That is the structural guarantee behind the telemetry-
         // stays-pre-mute invariant: the caller stores telemetry for EVERY lane
         // before this decision, so muting a lane silences the sum without
-        // perturbing the level/liveness mux reads. Calling it twice with the same
+        // perturbing the frame flow mux reads. Calling it twice with the same
         // inputs yields the same answer with nothing observable changed.
         assert_eq!(
             lane_mix_contributes(2, 2, "usbsink", true),

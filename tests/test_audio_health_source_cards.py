@@ -6,9 +6,8 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.control.audio_health import compose_audio_health
 
-from .audio_health_fixtures import _airplay, _compose, _mux, _outputd, _route
+from .audio_health_fixtures import compose_audio_health, _airplay, _compose, _mux, _outputd, _route
 
 
 def test_usb_l0_reports_the_live_lowest_latency_runtime() -> None:
