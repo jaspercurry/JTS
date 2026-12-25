@@ -399,7 +399,7 @@ def check_measurement_hold() -> CheckResult:
     A crashed holder recovers on ``MEASUREMENT_HOLD_TTL_SEC`` with no operator
     step; what TTLs cannot catch is a holder that is alive and renewing but
     whose session never ends (a measurement page left open, a wedged CLI) —
-    that reads as a permanently declined host slider with no visible cause.
+    that reads as a source slider that does nothing, with no visible cause.
 
     The threshold is ``session_volume_plan.MAX_WALL_CLOCK_CEILING_S``, derived
     so it cannot drift from the cap the flow itself enforces. Reads
@@ -435,9 +435,9 @@ def check_measurement_hold() -> CheckResult:
         return CheckResult(
             label, "warn",
             f"{detail}, past the {MAX_WALL_CLOCK_CEILING_S:.0f}s ceiling any "
-            "single measurement session may run. Host-slider volume changes "
-            "are being declined. Close the measurement page (or stop the CLI) "
-            "that owns it; the hold then lapses within "
+            "single measurement session may run. Volume changes from a source "
+            "wait or are declined until it ends. Close the measurement page "
+            "(or stop the CLI) that owns it; the hold then lapses within "
             f"{MEASUREMENT_HOLD_TTL_SEC:.0f}s.",
             reason=REASON_MEASUREMENT_HOLD_STUCK,
         )
