@@ -49,11 +49,9 @@ from ..graph_safety import (
     GraphView,
     bass_extension_block_valid,
     bass_management_corner_matched,
-    mains_highpass_present,
     mixer_output_proved as _mixer_output_proved,
     output_terminally_muted,
     pipeline_contains_chain,
-    sub_guard_present,
     truthy_bool as _truthy_bool,
     view_from_yaml_dict,
 )
@@ -326,32 +324,6 @@ def _rear_stage_evidence(
     )
 
 
-def _pipeline_names_for_channels(
-    payload: dict[str, Any],
-    *,
-    channels: set[int],
-) -> tuple[str, ...]:
-    pipeline = payload.get("pipeline")
-    if not isinstance(pipeline, list):
-        return ()
-    out: list[str] = []
-    for raw_step in pipeline:
-        step = raw_step if isinstance(raw_step, dict) else {}
-        if step.get("type") != "Filter":
-            continue
-        step_channels = _filter_step_channels(step)
-        if step_channels is None:
-            continue
-        # A Camilla filter step may intentionally apply one role's baseline
-        # chain to multiple outputs at once, for example both stereo woofers.
-        # For per-output evidence we only need to prove that the requested
-        # output is covered by the chain.
-        if not channels.issubset(step_channels):
-            continue
-        out.extend(str(name) for name in step.get("names", []) if name is not None)
-    return tuple(out)
-
-
 def _post_split_gain_issues(payload: dict[str, Any]) -> list[dict[str, str]]:
     """Gain filters after the active split must remain non-positive.
 
@@ -553,7 +525,7 @@ def _baseline_gain_limiter_safe(
         and gain_params.get("mute") is False
         and _filter_type(payload, limiter_name) == "Limiter"
         and clip_limit is not None
-        and clip_limit <= 0.0
+        and clip_limit <= BASELINE_LIMITER_CLIP_LIMIT_DB
     )
 
 
@@ -1146,139 +1118,45 @@ def _baseline_output_scope_issues(
 
 
 def _bass_management_issues(
-    payload: dict[str, Any], view: GraphView, *,
-    by_output: dict[int, OutputAssignment], sub_outputs: set[int], mains_low_outputs: set[int],
+    view: GraphView, *, by_output: dict[int, OutputAssignment],
+    sub_outputs: set[int], mains_low_outputs: set[int],
 ) -> list[dict[str, str]]:
-    """A sub topology DEMANDS the sub guard (the sub output is band-limited +
-    excursion-limited + gain<=0) AND the complementary mains high-pass on every
-    main's lowest driver — the two halves of one crossover. A half-present
-    crossover (sub LP without the mains HP, or a sub output missing its
-    low-pass) is fail-closed UNSAFE."""
-    issues: list[dict[str, str]] = []
-    for index in sorted(sub_outputs):
-        if not sub_guard_present(
-            view, channels={index}, lowpass_name=_sub_lowpass_name(),
-            gain_name=_sub_baseline_gain_name(), limiter_name=_sub_baseline_limiter_name(),
-            limiter_clip_ceiling_db=BASELINE_LIMITER_CLIP_LIMIT_DB,
-        ):
-            issues.append(_issue(
-                "blocker", "active_baseline_sub_guard_missing",
-                "active baseline subwoofer output is not band-limited, "
-                "excursion-limited, and non-positive-gain on DAC output "
-                f"{index + 1}",
-            ))
-    if not mains_low_outputs:
-        issues.append(_issue(
+    """The one crossover of a sub topology has both halves, at one corner.
+
+    :func:`_baseline_output_chain` proves each half on its own outputs; a sub
+    low-pass at another corner than the mains high-pass leaves the sub
+    reproducing midrange, or a mid-band hole.
+    """
+    if len(sub_outputs) != 1 or not mains_low_outputs:
+        return [_issue(
             "blocker", "active_baseline_bass_mgmt_mains_missing",
-            "saved topology has a subwoofer but no main lowest-driver "
-            "output to carry the complementary bass-management high-pass",
-        ))
-    else:
-        # The emitter folds the bass-management HP into the lowest
-        # driver's role-grouped Filter step (one step targets all of that
-        # role's outputs), so the HP is proven once against the whole
-        # lowest-driver output set — woofer for active mains, full_range
-        # for passive.
-        low_role = next(
-            (by_output[index].role for index in sorted(mains_low_outputs) if index in by_output),
-            "full_range",
-        )
-        bass_highpass_name = _bass_management_hp_name(low_role)
-        if (
-            not mains_highpass_present(
-                view, channels=mains_low_outputs, highpass_name=bass_highpass_name,
-            )
-            or not _bass_management_filter_safe(
-                payload, name=bass_highpass_name, direction="highpass",
-            )
-        ):
-            issues.append(_issue(
-                "blocker", "active_baseline_bass_mgmt_highpass_missing",
-                "active baseline main lowest-driver outputs are missing "
-                "the complementary bass-management high-pass on DAC "
-                "outputs "
-                + ", ".join(str(index + 1) for index in sorted(mains_low_outputs))
-                + f" ({low_role})",
-            ))
-        elif not bass_management_corner_matched(
-            view, lowpass_name=_sub_lowpass_name(), highpass_name=bass_highpass_name,
-        ):
-            # Both halves exist, but at DIFFERENT corners — not two halves
-            # of one crossover. A split crossover (e.g. an 80 Hz mains HP
-            # under a 1000 Hz sub LP) leaves the sub reproducing midrange or
-            # a mid-band hole. The emitter drives both from one Fc, so this
-            # only fires on a corrupted/tampered statefile — fail closed.
-            issues.append(_issue(
-                "blocker", "active_baseline_bass_mgmt_corner_split",
-                "active baseline sub low-pass and mains bass-management "
-                "high-pass are at different corners — not two halves of "
-                "one crossover (the crossover Fc has been split)",
-            ))
-    return issues
-
-
-def _baseline_driver_filter_issues(
-    payload: dict[str, Any], *, channel: int, role: str, limiter_name: str, tweeter: bool,
-) -> list[dict[str, str]]:
-    issues: list[dict[str, str]] = []
-    gain_name = _baseline_gain_name(role)
-    names = _pipeline_names_for_channels(payload, channels={channel})
-    if limiter_name not in names or gain_name not in names:
-        issues.append(_issue(
-            "blocker", "active_baseline_driver_chain_missing",
-            "active baseline graph does not wire gain and limiter "
-            f"filters for DAC output {channel + 1} ({role})",
-        ))
-    limiter_params = _filter_params(payload, limiter_name)
-    limiter_clip = finite_float(limiter_params.get("clip_limit"))
-    if (
-        _filter_type(payload, limiter_name) != "Limiter"
-        or limiter_clip is None
-        or limiter_clip > 0.0
+            "bass management needs one subwoofer output and a main "
+            "lowest-driver output to carry the complementary high-pass",
+        )]
+    low_role = by_output[min(mains_low_outputs)].role
+    if bass_management_corner_matched(
+        view, lowpass_name=_sub_lowpass_name(),
+        highpass_name=_bass_management_hp_name(low_role),
     ):
-        issues.append(_issue(
-            "blocker", "active_baseline_limiter_invalid",
-            "active baseline limiter is missing or unsafe for "
-            f"DAC output {channel + 1} ({role})",
-        ))
-    gain = finite_float(_filter_params(payload, gain_name).get("gain"))
-    if gain is None or gain > 0.0:
-        issues.append(_issue(
-            "blocker", "active_baseline_gain_positive",
-            "active baseline driver gain is missing or positive for "
-            f"DAC output {channel + 1} ({role})",
-        ))
-    if tweeter:
-        highpass_names = [
-            name for name in names
-            if _filter_type(payload, name) == "BiquadCombo"
-            and str(_filter_params(payload, name).get("type") or "")
-            == "LinkwitzRileyHighpass"
-            and (as_float(_filter_params(payload, name).get("freq")) or 0.0)
-            > 0.0
-        ]
-        if not highpass_names:
-            issues.append(_issue(
-                "blocker", "active_baseline_tweeter_highpass_missing",
-                "active baseline tweeter output is missing a "
-                f"wired high-pass filter on DAC output {channel + 1}",
-            ))
-    return issues
+        return []
+    return [_issue(
+        "blocker", "active_baseline_bass_mgmt_corner_split",
+        "active baseline sub low-pass and mains bass-management "
+        "high-pass are not two halves of one crossover: a half is missing "
+        "or their corners differ",
+    )]
 
 
 def _baseline_driver_chain_issues(
     payload: dict[str, Any], contract: OutputContract, *,
     by_output: dict[int, OutputAssignment], rear_lead: dict[int, int],
-    mains_low_outputs: set[int], tweeter_outputs: set[int], way_counts: set[int],
+    mains_low_outputs: set[int], way_counts: set[int],
 ) -> list[dict[str, str]]:
     issues: list[dict[str, str]] = []
     crossovers_by_role: dict[str, tuple[tuple[str, str], ...]] = {}
     for index in sorted(by_output):
         assignment = by_output[index]
         role = assignment.role
-        # The sub output's protection is proven by _bass_management_issues
-        # (its gain/limiter names are sub-specific, not role-derived). Its
-        # post-limiter tail still needs the same fail-closed check as a main.
         limiter_name = (
             _sub_baseline_limiter_name() if role == "subwoofer" else _baseline_limiter_name(role)
         )
@@ -1316,11 +1194,6 @@ def _baseline_driver_chain_issues(
                 ))
         issues += _post_limiter_tail_issues(payload, channel=index, limiter_name=limiter_name)
         issues += _post_split_delay_issues(payload, channel=index)
-        if role != "subwoofer":
-            issues += _baseline_driver_filter_issues(
-                payload, channel=index, role=role, limiter_name=limiter_name,
-                tweeter=index in tweeter_outputs,
-            )
     for lower_role, upper_role in _mismatched_crossover_pairs(
         payload, crossovers_by_role, way_counts,
     ):
@@ -1434,13 +1307,12 @@ def _active_graph_evidence(
     issues += _baseline_output_scope_issues(graph_indexes, known_indexes)
     if contract.subwoofer_present:
         issues += _bass_management_issues(
-            payload, view, by_output=by_output,
+            view, by_output=by_output,
             sub_outputs=sub_outputs, mains_low_outputs=mains_low_outputs,
         )
     issues += _baseline_driver_chain_issues(
         payload, contract, by_output=by_output, rear_lead=rear_lead,
-        mains_low_outputs=mains_low_outputs, tweeter_outputs=tweeter_outputs,
-        way_counts=active_way_counts,
+        mains_low_outputs=mains_low_outputs, way_counts=active_way_counts,
     )
     if not issues:
         issues.extend(_program_headroom_issues(payload))

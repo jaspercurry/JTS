@@ -1650,14 +1650,14 @@ def _dump_baseline(base: str, payload: dict) -> str:
     (("devices", "volume_limit"), None, "volume_limit_missing"),
     (("devices", "volume_limit"), 1.0, "volume_limit_positive"),
     (("pipeline",), None, "active_graph_output_routing_unproven"),
-    (("pipeline", 2, "channels", -1), None, "active_baseline_driver_chain_missing"),
+    (("pipeline", 2, "channels", -1), None, "active_output_driver_chain_unrecognized"),
     (("mixers", "split_active_1way", "mapping"), [], "active_graph_output_routing_unproven"),
     (("mixers", "split_active_1way", "mapping", 0, "sources", 0, "gain"), 1.0, "active_graph_output_routing_unproven"),
     (("mixers", "split_active_1way", "mapping", 0, "sources", 0, "mute"), True, "active_graph_output_routing_unproven"),
     (("pipeline", 1, "bypassed"), True, "active_graph_output_routing_unproven"),
     (("pipeline", 2, "bypassed"), True, "active_graph_output_routing_unproven"),
     (("filters", "as_full_range_baseline_gain", "parameters", "gain"), 1.0, "active_output_gain_positive"),
-    (("filters", "as_full_range_baseline_limiter", "parameters", "clip_limit"), 1.0, "active_baseline_limiter_invalid"),
+    (("filters", "as_full_range_baseline_limiter", "parameters", "clip_limit"), 1.0, "active_output_driver_chain_unrecognized"),
     (("filters", "active_baseline_headroom", "parameters", "gain"), 1.0, "active_baseline_headroom_invalid"),
     (("filters", "active_baseline_headroom", "parameters", "gain"), float("nan"), "active_baseline_headroom_invalid"),
     (("filters", "as_out0_commission_mute"), {"type": "Gain", "parameters": {"gain": -1, "mute": True}}, "active_graph_commission_mute_present"),
@@ -1926,7 +1926,7 @@ def test_the_flat_graphs_file_name_does_not_prove_a_split_graph() -> None:
             "names: [as_woofer_woofer_tweeter_lp, as_woofer_delay, "
             "as_woofer_baseline_gain, as_woofer_baseline_limiter]",
             "names: [as_woofer_woofer_tweeter_lp, as_woofer_delay]",
-            "active_baseline_driver_chain_missing",
+            "active_output_driver_chain_unrecognized",
             id="missing_driver_chain",
         ),
         pytest.param(
@@ -1934,7 +1934,7 @@ def test_the_flat_graphs_file_name_does_not_prove_a_split_graph() -> None:
             "    parameters: { gain: 0.0000,",
             "as_woofer_baseline_gain:\n    type: Gain\n"
             "    parameters: { gain: 3.0000,",
-            "active_baseline_gain_positive",
+            "active_output_driver_chain_unrecognized",
             id="positive_driver_gain",
         ),
         pytest.param(
@@ -1942,7 +1942,7 @@ def test_the_flat_graphs_file_name_does_not_prove_a_split_graph() -> None:
             "    parameters:\n      soft_clip: false\n      clip_limit: -1.0000",
             "as_woofer_baseline_limiter:\n    type: Limiter\n"
             "    parameters:\n      soft_clip: false\n      clip_limit: 1.0000",
-            "active_baseline_limiter_invalid",
+            "active_output_driver_chain_unrecognized",
             id="positive_limiter_clip",
         ),
         pytest.param(
@@ -1950,7 +1950,7 @@ def test_the_flat_graphs_file_name_does_not_prove_a_split_graph() -> None:
             "    parameters:\n      soft_clip: false\n      clip_limit: -1.0000",
             "as_tweeter_baseline_limiter:\n    type: Limiter\n"
             "    parameters:\n      soft_clip: false\n      clip_limit: 6.0000",
-            "active_baseline_limiter_invalid",
+            "active_output_driver_chain_unrecognized",
             id="positive_tweeter_limiter_clip",
         ),
         pytest.param(
@@ -1962,7 +1962,7 @@ def test_the_flat_graphs_file_name_does_not_prove_a_split_graph() -> None:
         pytest.param(
             "as_woofer_baseline_limiter:\n    type: Limiter",
             "as_woofer_baseline_limiter:\n    type: Gain",
-            "active_baseline_limiter_invalid",
+            "active_output_driver_chain_unrecognized",
             id="non_limiter_drive_protection",
         ),
         pytest.param(
@@ -1970,7 +1970,7 @@ def test_the_flat_graphs_file_name_does_not_prove_a_split_graph() -> None:
             "as_tweeter_baseline_gain, as_tweeter_baseline_limiter]",
             "names: [as_tweeter_delay, as_tweeter_baseline_gain, "
             "as_tweeter_baseline_limiter]",
-            "active_baseline_tweeter_highpass_missing",
+            "active_output_driver_chain_unrecognized",
             id="tweeter_without_highpass",
         ),
     ],
