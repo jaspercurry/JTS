@@ -56,7 +56,7 @@ WAIT_TIMEOUT_S = 90.0
 ARM_TIMEOUT_S = 900.0
 #: argparse reads a lone negative number as a value, but not a bearing list that starts with one.
 _BEARINGS = re.compile(r"^-\d+(\.\d+)?(,[+-]?\d+(\.\d+)?)*$")
-_RUN_FLAGS = ("program", "tune", "request", "layout", "poses", "driver", "candidates", "repeats", "mover", "level_db")
+_RUN_FLAGS = ("program", "tune", "request", *REQUEST_KEYS[1:])
 _PLAN: NextCall = ((TUNE, "plan"), "lists the runs this speaker can measure now")
 _WAIT_NOW: NextCall = ((TUNE, "wait", "--timeout", "0"), "reads where the run stands")
 _NO_RUN = ("No run is live on this speaker. A run ends when it finishes or stops, and when the speaker's "

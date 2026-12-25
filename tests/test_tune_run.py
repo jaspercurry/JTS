@@ -34,7 +34,7 @@ from jasper.active_speaker.measurement_programs import (
 from jasper.active_speaker.movers import MOVERS
 from jasper.active_speaker.preflight import PreflightReport, preflight
 from jasper.active_speaker.round_copy import round_lines
-from jasper.active_speaker.run_request import RunRequest, resolve_plan
+from jasper.active_speaker.run_request import REQUEST_KEYS, RunRequest, resolve_plan
 from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import tune, tune_run
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, LOCAL_STATE_PATHS
@@ -485,6 +485,25 @@ def test_a_request_states_the_run_its_flags_state(preflight_ready, bank_trial, m
     _, by_flags = _tune(["plan", *(flag.replace("{fp}", fingerprint) for flag in flags)], _opener(), monkeypatch, capsys)
     _, by_request = _tune(["plan", "--request", json.dumps(asked)], _opener(), monkeypatch, capsys)
     assert {**by_request, "next": None} == {**by_flags, "next": None}
+
+
+@pytest.mark.parametrize("key", REQUEST_KEYS)
+def test_the_measure_call_a_plan_names_states_every_key_of_the_run(preflight_ready, monkeypatch, capsys, key):
+    value = {"program": "room", "layout": "rear_express", "poses": "0,-45", "driver": "woofer", "side": "left",
+             "candidates": "base", "repeats": "2", "mover": "confirmed", "level_db": "-25"}[key]
+    program = {"program": value, "driver": "nearfield"}.get(key, "rear/pair")
+    flags = [] if key == "program" else [f"--{key.replace('_', '-')}", value]
+    read = Mock(side_effect=tune_run.preflight_run)
+    monkeypatch.setattr(tune_run, "preflight_run", read)
+    monkeypatch.setattr(tune_run, "near_field_drivers", lambda *_: ("woofer",))
+    code, planned = _tune(["plan", "--program", program, *flags], _opener(), monkeypatch, capsys)
+    assert code == 0
+    _sudo, _path, verb, *argv = shlex.split(_calls(planned)[0])
+    assert verb == "measure"
+    _tune(["plan", *argv], _opener(), monkeypatch, capsys)
+    typed, named = (call.args[0] for call in read.call_args_list)
+    assert getattr(typed, key) != RunRequest.__dataclass_fields__[key].default
+    assert named == typed
 
 
 @pytest.mark.parametrize("repeats", [None, 2])
