@@ -36,7 +36,6 @@ from jasper.output.usb_port_role import (
     gadget_unavailable_detail,
 )
 from jasper.route.settings import UAC2_LOW_LATENCY_EXPECTED_ATTRS
-from jasper.audio_validation.route import route_live_state_issues
 from jasper.fanin.status import (
     fanin_usbsink_input,
     fanin_usbsink_lane_is_direct,
@@ -54,6 +53,7 @@ from jasper.output.usbgadget import (
     network_wanted,
     udc_host_connected,
 )
+from jasper.usbsink.live_route import route_live_state_issues
 from jasper.usbsink.usb_mic import (
     RELAY_STATUS_FRESH_SECONDS,
     RELAY_STATUS_PATH,

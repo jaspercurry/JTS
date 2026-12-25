@@ -53,11 +53,11 @@ FANIN_STATUS_CONSUMERS: dict[str, set[str]] = {
         "input_buffer_frames", "selected_input",
         "watchdog", "last_progress_age_ms", "pings_skipped",
     },
-    # Per-lane reads through `fanin_usbsink_input` / the validation route's
-    # lane lookup.
+    # Per-lane reads through `fanin_usbsink_input` / the live route's lane
+    # lookup.
     "jasper/mux.py": {"muted"},
     "jasper/local_sources/source_state.py": {"source", "direct", "streaming", "rms_dbfs"},
-    "jasper/audio_validation/route.py": {
+    "jasper/usbsink/live_route.py": {
         "source", "resampler", "locked", "target_fill_frames",
         "direct", "health", "device", "period_frames", "buffer_frames",
     },
