@@ -302,7 +302,8 @@ ls logs/   # the latest journal is linked as *-latest.log
 Open `http://jts.local/system/`; it shows the same checks with fixes. Or run
 `sudo /opt/jasper/.venv/bin/jasper-doctor --probe` on the Pi.
 
-- **XVF firmware 6-ch** warns: the speaker hears with no echo cancel. See
+- **AEC bridge service** warns that the XVF chip does not offer 6 capture
+  channels: the speaker hears with no echo cancel. See
   [the firmware section](#xvf-firmware-switch-to-6-channel-variant-via-dfu).
 - **Voice provider not configured**: paste a key at `/assistant/voice/`.
 - **Apple USB-C dongle not detected**: plug something into its 3.5 mm jack.

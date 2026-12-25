@@ -202,6 +202,9 @@ REASON_SOURCE_OFF = "source_off"
 
 REASON_PARKED_BONDED_FOLLOWER = "parked_bonded_follower"
 
+# No usable microphone at all; the `microphone` row owns that verdict.
+REASON_MIC_ABSENT_DEFERRED = "mic_absent_deferred"
+
 
 def service_state_failure(
     label: str,
