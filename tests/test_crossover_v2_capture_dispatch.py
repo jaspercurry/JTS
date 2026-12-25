@@ -124,7 +124,6 @@ def test_check_run_host_reads_mute_once(monkeypatch, muted):
     ({"anchor": AnchorEvidence(corroborated=False)}, refusal_copy.REASON_ANCHOR_TOO_QUIET, "fix_and_retake", "speaker"),
     ({"locations": (_loc("sweep_w", clipped=True),)}, refusal_copy.REASON_CLIPPED, "retake_quieter", "speaker"),
     ({"glitch_detected": True}, refusal_copy.REASON_DRIFT_BASELINES_DISAGREE, "retake_same", "speaker"),
-    ({"frame_ledger": FrameLedger(received_frames=128, declared_frames=256)}, refusal_copy.REASON_DRIFT_BASELINES_DISAGREE, "retake_same", "speaker"),
     ({"frame_ledger": FrameLedger(received_frames=128, capture_gaps=1, capture_gap_frames=48)}, refusal_copy.REASON_CAPTURE_OVERRUN, "retake_same", "speaker"),
     ({"discontinuity_samples": -1066.7}, refusal_copy.REASON_DRIFT_BASELINES_DISAGREE, "retake_same", "speaker"),
     ({"locations": (_loc("sweep_w", residual_samples=1200.0),)}, refusal_copy.REASON_DRIFT_BASELINES_DISAGREE, "retake_same", "speaker"),
@@ -304,20 +303,20 @@ def test_clip_auto_retry_comes_from_the_registry_without_a_gain_target(phase):
     assert result.next == "retake_quieter" and result.next_gain_db is None
 
 
-@pytest.mark.parametrize("glitch_inputs,frame_loss", [
-    ((), False), (("epsilon_out_of_bound",), False), ((), True),
+@pytest.mark.parametrize("glitch_inputs,frame_loss,fault", [
+    ((), False, None), (("epsilon_out_of_bound",), False, "drift_baselines_disagree"), ((), True, "capture_overrun"),
 ])
-def test_repeat_level_is_published_but_clock_and_frame_loss_still_refuse(glitch_inputs, frame_loss):
+def test_repeat_level_is_published_but_clock_and_frame_loss_still_refuse(glitch_inputs, frame_loss, fault):
     drift = DriftEstimate(1000.0 if glitch_inputs else 30.0, 0.2, bool(glitch_inputs),
                           repeat_level_delta_db=0.533, glitch_inputs=glitch_inputs)
     analysis = _analysis(
         glitch_detected=drift.glitch_detected, drift=drift, pilot_snr_ok=not frame_loss,
-        frame_ledger=FrameLedger(received_frames=128, declared_frames=256 if frame_loss else 128),
+        frame_ledger=FrameLedger(received_frames=128, capture_gap_frames=48 if frame_loss else 0),
     )
     result = cd.assess(analysis, phase="measure")
     refused = bool(glitch_inputs) or frame_loss
     assert result.ok is not refused
-    assert result.fault == ("drift_baselines_disagree" if refused else None)
+    assert result.fault == fault
     assert result.next == ("retake_same" if refused else "accept")
     assert result.charge == ("speaker" if refused else "none")
     assert result.evidence["repeat_level_delta_db"] == analysis_json(analysis)["repeat_level_delta_db"] == 0.533
@@ -592,20 +591,17 @@ def test_a_near_field_take_is_levelled_toward_its_target(heard, prior, reading, 
         assert (verdict.ok, verdict.fault, verdict.charge) == (False, "level_off_target", "speaker")
 
 
-@pytest.mark.parametrize("ledger, fault", [
-    (FrameLedger(received_frames=128, capture_gaps=1, capture_gap_frames=48), refusal_copy.REASON_CAPTURE_OVERRUN),
-    (FrameLedger(received_frames=128, declared_frames=256), refusal_copy.REASON_DRIFT_BASELINES_DISAGREE),
-])
-def test_a_take_whose_ledger_names_lost_frames_is_never_levelled(ledger, fault):
+def test_a_take_whose_ledger_names_lost_frames_is_never_levelled():
     """A near-field take read 14 dB under its target, whose frame ledger names lost
     frames, is retaken the same with that fault and no gain (ADR-0443)."""
     program = build_measure_program({"woofer": -40.0}, (RoleBand("woofer", 0, FrequencyBand(20, 2000)),),
                                     repeat_count=1, sweep_durations={"woofer": 0.2})
-    analysis = _analysis(stimulus_levels=(LevelReading(-40.0, 66.0 - 106.0, 36.0 - 106.0),), frame_ledger=ledger)
+    analysis = _analysis(stimulus_levels=(LevelReading(-40.0, 66.0 - 106.0, 36.0 - 106.0),),
+                         frame_ledger=FrameLedger(received_frames=128, capture_gaps=1, capture_gap_frames=48))
     verdict = cd.assess(analysis, phase="measure", program=program, spl={"sens_factor_db": -12.0, "ceiling_db_spl": 85.0},
                         pose_level=SPOT_LEVEL)
     assert (verdict.ok, verdict.fault, verdict.next, verdict.charge, verdict.next_gain_db) == (
-        False, fault, "retake_same", "speaker", None)
+        False, refusal_copy.REASON_CAPTURE_OVERRUN, "retake_same", "speaker", None)
 
 
 @pytest.mark.parametrize("gains,heard,floor,stopped_at,next_,gain,shortfall", [

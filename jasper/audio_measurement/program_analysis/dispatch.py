@@ -114,11 +114,10 @@ def analyze_program_capture(
 ) -> ProgramAnalysis:
     """Analyze a program capture into a :class:`ProgramAnalysis` (design §5.6).
 
-    ``capture_report`` is the capture page's own per-take account
-    (``CaptureResult.capture_integrity``), reconciled against the frames
-    actually handed in; the resulting :class:`~.frame_ledger.FrameLedger`
-    rides every returned analysis. ``None`` leaves page-side counts
-    unreported, grading as not-evaluated rather than loss.
+    ``capture_report`` is the recorder's own per-take account; the resulting
+    :class:`~.frame_ledger.FrameLedger` rides every returned analysis.
+    ``None`` leaves its counts unreported, grading as not-evaluated rather
+    than loss.
     """
     if sample_rate != program.sample_rate_hz:
         raise ValueError(

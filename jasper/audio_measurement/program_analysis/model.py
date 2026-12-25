@@ -93,28 +93,17 @@ INTEGRITY_PASS = "pass"
 INTEGRITY_FAIL = "fail"
 INTEGRITY_NOT_EVALUATED = "not_evaluated"
 
-# Frame accounting, asked before anything about the signal (both read
-# FrameLedger; independently caused losses need both checks).
+# Lost frames, asked before anything about the signal.
 INTEGRITY_CHECK_CAPTURE_OVERRUN = LOST_AT_CAPTURE_OVERRUN
-INTEGRITY_CHECK_FRAME_LEDGER = "frame_ledger"
 # The checks a single summed sweep CAN answer.
 INTEGRITY_CHECK_SWEEP_HEARD = "summed_sweep_heard"
 INTEGRITY_CHECK_SWEEP_SCHEDULE = "summed_sweep_schedule"
 INTEGRITY_CHECK_CLIPPED_RUN = "clipped_run"
-# Repeat checks a VERIFY take records not evaluated: it plays one summed sweep.
-INTEGRITY_CHECK_REPEAT_EPSILON = "repeat_epsilon"
-INTEGRITY_CHECK_WITHIN_ROLE_DESYNC = "within_role_desync"
-INTEGRITY_CHECK_DISCONTINUITY_STEP = "discontinuity_step"
 
 # Why each unevaluated check could not run, stored on the check itself.
-_INTEGRITY_NO_REPEAT_PAIR = "verify plays one summed sweep: no repeat pair"
-_INTEGRITY_STEP_NEEDS_MORE_SWEEPS = (
-    "a step fit needs more located sweeps for two residual degrees of freedom"
-)
 _INTEGRITY_NO_SUMMED_SWEEP = "no summed sweep located in this capture"
 _INTEGRITY_NO_STIMULUS = "no stimulus segment located in this capture"
 _INTEGRITY_NO_CAPTURE_REPORT = "the recorder reported no capture-gap counters"
-_INTEGRITY_NO_FRAME_COUNT = "the capture page declared no frame count"
 _INTEGRITY_SWEEP_NOT_HEARD = (
     "the summed sweep was not confidently located, so its schedule residual "
     "is not evidence"
@@ -940,7 +929,7 @@ class ProgramAnalysis:
     # (incl. spatial-cloud positions). ``None`` on CHECK/MEASURE means "no
     # evidence", never "clean" — see :class:`CaptureIntegrity`.
     capture_integrity: CaptureIntegrity | None = None
-    # End-to-end frame accounting, set on EVERY phase by
+    # The recorder's lost-frame counters, set on EVERY phase by
     # `analyze_program_capture` (unlike `capture_integrity`, which only
     # VERIFY turns into graded checks). ``None`` only on analyses built
     # directly rather than through `analyze_program_capture`.

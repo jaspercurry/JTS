@@ -235,8 +235,6 @@ def analysis_diagnostic_summary(analysis: Any) -> dict[str, Any]:
     ledger = getattr(analysis, "frame_ledger", None)
     if ledger is not None:
         out["frames_received"] = ledger.received_frames
-        out["frames_declared"] = ledger.declared_frames
-        out["frames_encoded"] = ledger.encoded_frames
         out["frames_capture_gaps"] = ledger.capture_gaps
         out["frames_capture_gap_frames"] = ledger.capture_gap_frames
         out["frames_lost_at"] = ",".join(ledger.lost_at)

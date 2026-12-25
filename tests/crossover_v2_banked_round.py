@@ -589,7 +589,7 @@ def _seat_capture(
     freqs = np.fft.rfftfreq(len(stimulus), 1 / program.sample_rate_hz)
     signal = np.fft.irfft(spectrum * 10 ** (np.interp(freqs, SEAT_GRID_HZ, magnitude) / 20), n=len(stimulus))
     signal = np.concatenate((np.zeros(800), signal, np.zeros(5000)))
-    wav, _ = encode_wav_s32((signal * (2**31 - 1)).astype(np.int32), sample_rate_hz=program.sample_rate_hz)
+    wav = encode_wav_s32((signal * (2**31 - 1)).astype(np.int32), sample_rate_hz=program.sample_rate_hz)
     artifact = store.evidence.publish_raw_artifact(f"seat-{index}.wav", wav)
     record_artifact(store.evidence.bundle_dir, artifact.relative_path, kind="jts_measurement_capture")
     return {"wav_path": artifact.relative_path, "wav_sha256": artifact.sha256,

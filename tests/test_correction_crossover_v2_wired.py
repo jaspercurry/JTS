@@ -1102,7 +1102,7 @@ async def test_executor_retains_summed_reference_before_measure(
     caplog.set_level(logging.INFO)
     for index, phase, program in captures:
         samples = _synthesize(program, woofer_ir=impulse, tweeter_ir=impulse, noise=0)
-        wav, _ = encode_wav_s32((samples * (2**31 - 1)).astype(np.int32), sample_rate_hz=RATE)
+        wav = encode_wav_s32((samples * (2**31 - 1)).astype(np.int32), sample_rate_hz=RATE)
         record = {"take_id": f"wired-take-{index}", "index": index, "attempt": 1, "phase": phase,
                   "position_deg": position, "vertical_deg": vertical,
                   "graph_scope": scope, "graph_fingerprint": "played-graph"}

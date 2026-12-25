@@ -16,13 +16,6 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Protocol, runtime_checkable
 
-from jasper.audio_measurement.frame_ledger import (
-    REPORT_KEY_ENCODED_FRAMES,
-    REPORT_KEY_FRAMES,
-    REPORT_KEY_CAPTURE_GAPS,
-    REPORT_KEY_CAPTURE_GAP_FRAMES,
-)
-
 
 class CaptureBeginRefused(RuntimeError):
     """The conductor refused a provider's ``begin_capture`` request.
@@ -55,18 +48,6 @@ class CaptureStopped(RuntimeError):
     """The host explicitly stopped this capture."""
 
 
-#: The per-take integrity counters a provider's answer carries, spelled
-#: exactly as :mod:`jasper.audio_measurement.frame_ledger` defines them —
-#: never respelled — so a provider can iterate the contract instead of
-#: quoting strings.
-INTEGRITY_COUNTER_KEYS = (
-    REPORT_KEY_FRAMES,
-    REPORT_KEY_ENCODED_FRAMES,
-    REPORT_KEY_CAPTURE_GAPS,
-    REPORT_KEY_CAPTURE_GAP_FRAMES,
-)
-
-
 @runtime_checkable
 class CaptureAnswer(Protocol):
     """One capture, answered: the WAV plus the metadata the session consumes.
@@ -95,9 +76,7 @@ class CaptureAnswer(Protocol):
     #: ``jasper.web.correction_crossover_v2.bind_production_analyze(resolve_calibration=...)``.
     setup: Mapping[str, Any] | None
 
-    #: The source's own per-take account of the recording, carrying the
-    #: :data:`INTEGRITY_COUNTER_KEYS` counters that
-    #: ``jasper.audio_measurement.frame_ledger.reconcile_capture_frames``
-    #: reconciles against the frames the host actually decoded: the wired
-    #: source counts its own capture chain into these keys.
+    #: The source's own per-take account of the recording, carrying the loss
+    #: counters that
+    #: ``jasper.audio_measurement.frame_ledger.reconcile_capture_frames`` reads.
     capture_integrity: Mapping[str, Any] | None

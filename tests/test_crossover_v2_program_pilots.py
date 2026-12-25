@@ -40,12 +40,8 @@ from jasper.audio_measurement.program_analysis.locate import locate_global_offse
 from jasper.audio_measurement.program_analysis.model import (
     PILOT_STEP_MIN_SNR_DB,
     INTEGRITY_CHECK_CLIPPED_RUN,
-    INTEGRITY_CHECK_DISCONTINUITY_STEP,
-    INTEGRITY_CHECK_FRAME_LEDGER,
     INTEGRITY_CHECK_CAPTURE_OVERRUN,
-    INTEGRITY_CHECK_REPEAT_EPSILON,
     INTEGRITY_CHECK_SWEEP_SCHEDULE,
-    INTEGRITY_CHECK_WITHIN_ROLE_DESYNC,
     INTEGRITY_FAIL,
     INTEGRITY_NOT_EVALUATED,
     INTEGRITY_PASS,
@@ -577,7 +573,7 @@ def test_verify_courtesy_prelude_clean_capture_still_passes():
 
 
 def _unreported_ledger(received_frames: int = 1_000_000):
-    """The frame ledger of a capture whose page sent no report (issue #2094)."""
+    """The frame ledger of a capture with no recorder report (issue #2094)."""
     return reconcile_capture_frames(None, received_frames=received_frames)
 
 
@@ -596,7 +592,7 @@ def _splice(cap: np.ndarray, at: int, samples: int) -> np.ndarray:
 
 
 def test_verify_clean_capture_records_a_real_integrity_verdict():
-    """The three evaluable checks pass, and the four that CANNOT run here say
+    """The three evaluable checks pass, and the one that CANNOT run here says
     so by name instead of quietly reading as a pass."""
     prog = _verify_pilot_program()
     cap = _synthesize(prog)
@@ -606,17 +602,12 @@ def test_verify_clean_capture_records_a_real_integrity_verdict():
     integrity = res.capture_integrity
     assert integrity is not None
     assert _statuses(integrity) == {
-        # #2094: this fixture hands in raw samples, so there is no browser
-        # report to reconcile and both frame-accounting checks say so by name
-        # rather than passing on evidence nobody supplied.
+        # #2094: this fixture hands in raw samples, so there is no recorder
+        # report and the check says so rather than passing on no evidence.
         INTEGRITY_CHECK_CAPTURE_OVERRUN: INTEGRITY_NOT_EVALUATED,
-        INTEGRITY_CHECK_FRAME_LEDGER: INTEGRITY_NOT_EVALUATED,
         INTEGRITY_CHECK_SWEEP_HEARD: INTEGRITY_PASS,
         INTEGRITY_CHECK_SWEEP_SCHEDULE: INTEGRITY_PASS,
         INTEGRITY_CHECK_CLIPPED_RUN: INTEGRITY_PASS,
-        INTEGRITY_CHECK_REPEAT_EPSILON: INTEGRITY_NOT_EVALUATED,
-        INTEGRITY_CHECK_WITHIN_ROLE_DESYNC: INTEGRITY_NOT_EVALUATED,
-        INTEGRITY_CHECK_DISCONTINUITY_STEP: INTEGRITY_NOT_EVALUATED,
     }
     # Every not-evaluated check says WHY, and an evaluated one carries no
     # reason (the field is the unevaluated-only explanation, not a comment).
@@ -720,7 +711,7 @@ def test_verify_integrity_rides_the_retained_capture_sidecar():
         prog, clipped, SR, priors=MeasurementPriors(crossover_fc_hz=FC_HZ),
     ))
     assert summary["integrity_failed"] == INTEGRITY_CHECK_CLIPPED_RUN
-    assert INTEGRITY_CHECK_REPEAT_EPSILON in summary["integrity_not_evaluated"]
+    assert summary["integrity_not_evaluated"] == INTEGRITY_CHECK_CAPTURE_OVERRUN
     assert summary["integrity_clipped_segments"] == "sweep_verify"
     assert summary["integrity_locate_confidence_min"] is not None
     assert summary["integrity_schedule_residual_ms_worst"] is not None
@@ -805,7 +796,7 @@ def test_integrity_to_dict_is_json_safe_and_carries_the_reasons():
     by_name = {c["name"]: c for c in record["checks"]}
     assert by_name[INTEGRITY_CHECK_SWEEP_HEARD]["status"] == INTEGRITY_PASS
     assert "reason" not in by_name[INTEGRITY_CHECK_SWEEP_HEARD]
-    assert by_name[INTEGRITY_CHECK_REPEAT_EPSILON]["reason"]
+    assert by_name[INTEGRITY_CHECK_CAPTURE_OVERRUN]["reason"]
     assert record["clipped_segments"] == []
 
 
@@ -821,7 +812,7 @@ def test_integrity_warns_only_on_a_failure_and_names_both_lists(caplog):
         ], _unreported_ledger())
     fields = event_fields(caplog, "program_analysis.capture_integrity")
     assert fields["failed"] == INTEGRITY_CHECK_SWEEP_SCHEDULE
-    assert INTEGRITY_CHECK_REPEAT_EPSILON in fields["not_evaluated"].split(",")
+    assert fields["not_evaluated"] == INTEGRITY_CHECK_CAPTURE_OVERRUN
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger=_ANALYSIS_LOGGER):
         _verify_capture_integrity(prog, SR, [
