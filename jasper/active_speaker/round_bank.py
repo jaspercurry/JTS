@@ -208,10 +208,11 @@ def _provenance(target: Path) -> dict[str, Any] | None:
 
 
 def cut_bundle() -> Path | None:
-    """The newest session on this box whose bank was cut, for :func:`finish_round`; ``None`` when there is none."""
+    """This box's newest session, for :func:`finish_round`, when its bank was cut; else ``None``. An older
+    cut round stays as it is: banked now, it would rank as newer than the rounds measured after it."""
     root = candidate_campaign_root()
     try:
-        for info in list_bundles(sessions_dir()):
+        for info in list_bundles(sessions_dir(), limit=1):
             target = root / str(info.get("session_id"))
             if target.exists() and _provenance(target) is None:
                 return Path(info["bundle_dir"])

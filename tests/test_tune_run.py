@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import json
 import shlex
+import shutil
 import signal
 import threading
 import urllib.error
@@ -627,23 +628,29 @@ def test_wait_with_no_live_run_refuses_and_names_the_plan(monkeypatch, capsys):
     assert len(opener.requests) == 1
 
 
-@pytest.mark.parametrize("record", [None, '{"session_id": "', "whole"], ids=["missing", "truncated", "whole"])
+@pytest.mark.parametrize("record", [None, '{"session_id": "', "whole", "older"], ids=["missing", "truncated", "whole", "older"])
 def test_wait_banks_a_round_that_a_restart_cut(record, monkeypatch, capsys, tmp_path):
-    """A restarted service holds no run: the round it was cut from banking is found on disk, a whole one is left."""
+    """A restarted service holds no run: the newest round, cut from banking, is found on disk. A whole one is
+    left, and so is a cut one with a newer round after it."""
     session = round_inputs(bank_measure_round(tmp_path / "live")).session_dir
     mark_state(session, "closed")
     monkeypatch.setenv(SESSIONS_DIR_ENV, str(session.parent))
     banked, _ = round_bank.finish_round(session)
     whole = (banked.path / "provenance.json").read_text()
     (banked.path / "provenance.json").unlink()
-    if record:
+    if record == "older":
+        newer = shutil.copytree(session, session.with_name("newer"))
+        info = json.loads((newer / "info.json").read_text())
+        (newer / "info.json").write_text(json.dumps({**info, "session_id": "newer", "started_at": info["started_at"] + 60}))
+        assert round_bank.finish_round(newer)[0].path.name == "newer"
+    elif record:
         (banked.path / "provenance.json").write_text(whole if record == "whole" else record)
     (banked.path / "left-by-the-first-bank").touch()
 
     code, body = _tune(["wait", "--timeout", "0"], _opener(), monkeypatch, capsys)
 
     kept = (banked.path / "left-by-the-first-bank").exists()
-    if record == "whole":
+    if record in ("whole", "older"):
         assert (code, body["code"], kept) == (EXIT_REFUSED, "run_not_live", True)
         return
     assert (code, body["state"], body["result"], body["subject"], kept) == (
