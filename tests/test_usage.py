@@ -1016,9 +1016,16 @@ async def test_buffered_write_errors_and_shutdown_are_bounded(tmp_path, monkeypa
 async def test_buffered_start_recovers_history_without_rebilling_crash_interval(tmp_path, monkeypatch, locked):
     db = str(tmp_path / "usage.db")
     _record_cost(db, 0.25)
+    now = datetime.now(timezone.utc)
     disk = UsageStore(db)
+    disk._conn.execute(
+        "INSERT INTO connection_intervals (provider, opened_at, closed_at, rate_per_hour_usd, kind) "
+        "VALUES ('grok', ?, ?, 3.0, 'billable_activity')",
+        ((now - timedelta(hours=2)).isoformat(), (now - timedelta(hours=1)).isoformat()),
+    )
     disk.record_billable_activity_open("grok", 3600)
     disk.close()
+    history = 0.25 + 3.0
     loading, release = threading.Event(), threading.Event()
     rows_of_last = UsageStore._rows_of_last
 
@@ -1040,7 +1047,7 @@ async def test_buffered_start_recovers_history_without_rebilling_crash_interval(
         assert store.write_degraded
         release.set()
         await _wait_usage(lambda: not store.write_degraded)
-        assert store.spend_last_24h_usd() == pytest.approx(0.25 + cost)
+        assert store.spend_last_24h_usd() == pytest.approx(history + cost)
         assert store.session_count_today_utc() == 2
     finally:
         release.set()
@@ -1049,7 +1056,7 @@ async def test_buffered_start_recovers_history_without_rebilling_crash_interval(
     restarted = await VoiceUsageStore.start(db)
     try:
         await _wait_usage(lambda: not restarted.write_degraded)
-        assert restarted.spend_last_24h_usd() == pytest.approx(0.25 + cost)
+        assert restarted.spend_last_24h_usd() == pytest.approx(history + cost)
     finally:
         await restarted.aclose()
 
