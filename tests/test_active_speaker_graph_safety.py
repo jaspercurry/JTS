@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-import pytest
 import yaml
 
 from jasper.active_speaker import graph_safety as gs
@@ -108,7 +107,7 @@ def test_float_matches():
 
 def test_adapters_agree_on_the_same_graph():
     views = [
-        gs.view_from_emitted_text(EMITTED),
+        gs.view_from_yaml_dict(yaml.safe_load(EMITTED)),
         gs.view_from_camilla_dict(_dict_graph()),
         gs.view_from_camilla_dict(_dict_graph(channel_sugar=True)),
     ]
@@ -151,46 +150,13 @@ def test_camilla_dict_channel_sugar_and_list_equivalent():
     assert not gs.pipeline_contains_chain(weird, channels={1}, required_names=("x",))
 
 
-@pytest.mark.parametrize("definitions,references,valid", [
-    (False, False, True), (True, False, False),
-    (False, True, False), (True, True, False),
-])
-def test_static_proof_requires_no_unvalidated_bass_block(definitions, references, valid):
-    view = gs.view_from_camilla_dict({
-        "filters": {
-            "bass_ext_lt": {"type": "Gain", "parameters": {"gain": 0.0}},
-        } if definitions else {},
-        "pipeline": [{
-            "type": "Filter", "channels": [0, 2], "names": ["bass_ext_lt"],
-        }] if references else [],
-    })
-
-    evidence = gs.bass_extension_block_valid(view, {"authority_valid": True})
-
-    assert evidence.valid is valid
-    assert evidence.expected is False
-    assert evidence.definitions_present == (("bass_ext_lt",) if definitions else ())
-    assert evidence.reference_channels == ((0, 2) if references else ())
-    assert evidence.reason == (None if valid else "bass_extension_block_forbidden")
-
-
-@pytest.mark.parametrize("summary", [
-    {}, {"authority_valid": False}, {"authority_valid": 1},
-    {"authority_valid": True, "runtime_block_required": True},
-])
-def test_static_proof_cannot_substitute_for_bass_authority(summary):
-    view = gs.view_from_camilla_dict({"filters": {}, "pipeline": []})
-
-    assert not gs.bass_extension_block_valid(view, summary).valid
-
-
 # --------------------------------------------------------------------------- #
 # filter_param_matches + pipeline_contains_chain
 # --------------------------------------------------------------------------- #
 
 
 def test_filter_param_matches():
-    view = gs.view_from_emitted_text(EMITTED)
+    view = gs.view_from_yaml_dict(yaml.safe_load(EMITTED))
     assert gs.filter_param_matches(
         view, "as_out0_commission_mute", filter_type="Gain",
         params={"gain": MUTE_GAIN, "mute": True},
@@ -211,7 +177,7 @@ def test_filter_param_matches():
 
 
 def test_pipeline_contains_chain_requires_exact_channels():
-    view = gs.view_from_emitted_text(EMITTED)
+    view = gs.view_from_yaml_dict(yaml.safe_load(EMITTED))
     assert gs.pipeline_contains_chain(
         view, channels={1},
         required_names=("as_tweeter_protective_hp", "as_tweeter_startup_limiter"),
@@ -394,7 +360,7 @@ def test_protection_requirement_allows_only_same_role_grouped_channels():
 
 
 def test_hard_mute_requires_both_gain_and_wiring():
-    view = gs.view_from_emitted_text(EMITTED)
+    view = gs.view_from_yaml_dict(yaml.safe_load(EMITTED))
     assert gs.output_hard_muted_and_wired(
         view, 0, mute_name="as_out0_commission_mute", mute_gain_db=MUTE_GAIN
     )
@@ -425,7 +391,7 @@ def test_flat_graph_with_no_mutes_fails_closed():
     # output-mute assertion must fail closed -> a flat graph can never be
     # proven safe for a roleful (tweeter) topology.
     flat = "filters:\n  flat:\n    type: Gain\n    parameters: { gain: 0.0 }\npipeline:\n  - type: Filter\n    channels: [0, 1]\n    names: [flat]\n"
-    view = gs.view_from_emitted_text(flat)
+    view = gs.view_from_yaml_dict(yaml.safe_load(flat))
     assert view.parsed_ok
     assert not gs.output_hard_muted_and_wired(
         view, 1, mute_name="as_out1_commission_mute", mute_gain_db=MUTE_GAIN
@@ -438,22 +404,8 @@ def test_flat_graph_with_no_mutes_fails_closed():
     )
 
 
-# --------------------------------------------------------------------------- #
-# Intentional hardening vs the deleted parsers (uniform across the adapters)
-# --------------------------------------------------------------------------- #
-
-
 def test_bool_is_never_a_channel_in_any_adapter():
-    # `bool` subclasses `int`; the deleted emitted-text parser counted
-    # `true`/`false` as channels 1/0. Every adapter now excludes them — the
-    # protective direction (a wiring check can only get stricter).
-    emitted = (
-        "filters:\n  m:\n    type: Gain\n    parameters: { gain: 0.0 }\n"
-        "pipeline:\n  - type: Filter\n    channels: [true]\n    names: [m]\n"
-    )
-    assert not gs.pipeline_contains_chain(
-        gs.view_from_emitted_text(emitted), channels={1}, required_names=("m",)
-    )
+    # `bool` subclasses `int`; dropping it can only make a wiring check stricter.
     bool_channel = {"pipeline": [{"type": "Filter", "channels": [True], "names": ["m"]}]}
     assert not gs.pipeline_contains_chain(
         gs.view_from_camilla_dict(bool_channel), channels={1}, required_names=("m",)

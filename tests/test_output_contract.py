@@ -104,8 +104,8 @@ def test_roleful_topology_has_no_ring_width_despite_a_declared_active_lane():
 # in state="unused" (that IS the shipped-default shape). These pin the real
 # topology-artifact shapes: the shipped default resolves no ring until a layout
 # is saved, and a box carrying STALE subwoofer artifacts is (correctly)
-# ineligible. dac8x-roleful (jts3) and composite stay ineligible (covered above
-# via _active_topology / _subwoofer_topology / dual).
+# ineligible. dac8x-roleful (jts3) stays ineligible (covered above via
+# _active_topology / _subwoofer_topology).
 
 
 def _apple_dongle_shipped_default() -> OutputTopology:

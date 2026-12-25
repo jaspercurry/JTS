@@ -21,27 +21,11 @@ from typing import Any, Literal
 
 import yaml
 
-try:  # libyaml when the wheel carries it — this parses two full CamillaDSP
-    # configs per edit on a Pi, inside the DSP writer lock, so the pure-Python
-    # loader is the dominant cost of deciding duck-vs-quiet.
-    from yaml import CSafeLoader as _Loader
-    from yaml import CSafeDumper as _Dumper
-except ImportError:  # pragma: no cover - depends on the installed wheel
-    from yaml import SafeLoader as _Loader  # type: ignore[assignment]
-    from yaml import SafeDumper as _Dumper  # type: ignore[assignment]
+from jasper.camilla.graph_yaml import load_graph_yaml
 
 __all__ = [
     "LiveEditPlan", "does_live_edits", "plan_live_edit", "plan_live_edit_for",
-    "load_graph_yaml", "dump_graph_yaml",
 ]
-
-
-def load_graph_yaml(text: str) -> Any:
-    return yaml.load(text, Loader=_Loader)
-
-
-def dump_graph_yaml(graph: Any) -> str:
-    return str(yaml.dump(graph, Dumper=_Dumper, sort_keys=False))
 
 
 @dataclass(frozen=True)

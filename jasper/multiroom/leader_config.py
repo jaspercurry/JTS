@@ -182,7 +182,6 @@ async def restore_solo_config(*, camilla_factory=_camilla) -> str | None:
     """
     from jasper.camilla.apply import apply_dsp_config
     from jasper.sound.camilla_yaml import (
-        FLAT_GRAPH_WIDTH,
         FlatChannelPlan,
         emit_sound_config,
         extract_room_peqs_from_config,
@@ -265,9 +264,7 @@ async def restore_solo_config(*, camilla_factory=_camilla) -> str | None:
             # degrading. A MISSING one is not a failure — nothing is declared,
             # so nothing is undeclared — and yields the empty plan quietly.
             try:
-                emit(flat_graph_channel_plan(
-                    load_output_topology_strict(), width=FLAT_GRAPH_WIDTH
-                ))
+                emit(flat_graph_channel_plan(load_output_topology_strict()))
             except ValueError as exc:
                 log_event(
                     logger,

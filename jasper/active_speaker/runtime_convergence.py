@@ -161,19 +161,10 @@ def _controller(controller_factory: Callable[[], Any] | None) -> Any:
 async def _park_locked(
     topology: OutputTopology, controller: Any
 ) -> RuntimeConvergenceResult:
-    decision = parked_safe_graph_decision(topology)
-    if not decision.ok:
+    parked_yaml, proof = build_parked_muted_graph(topology)
+    decision = parked_safe_graph_decision(topology, graph=proof)
+    if parked_yaml is None or not decision.ok:
         return RuntimeConvergenceResult(decision, False, decision.reason)
-    parked_yaml, proof = build_parked_muted_graph(
-        topology,
-        config_path=decision.selected_config_path,
-    )
-    if parked_yaml is None or not proof.allowed:
-        return RuntimeConvergenceResult(
-            decision,
-            False,
-            "could not prove the parked all-muted graph",
-        )
     try:
         applied = bool(
             await controller.set_active_config_raw(parked_yaml, best_effort=True)
@@ -259,25 +250,9 @@ async def _converge_committed_topology(
     # must make the proved parked path durable through Camilla's websocket. The
     # synchronous reconciler that follows can then derive lanes from the same
     # final state that will survive a restart, rather than the pre-reset path.
-    if decision.status == PARKED_MUTED_STATUS:
-        try:
-            materialise_safe_graph_decision(decision, topology=topology)
-            applied = bool(
-                await controller.set_config_file_path(
-                    decision.selected_config_path,
-                    best_effort=True,
-                )
-            )
-        except (OSError, RuntimeError, ValueError, TypeError, AttributeError) as exc:
-            return RuntimeConvergenceResult(
-                decision, False, f"{type(exc).__name__}: {exc}"
-            )
-        return RuntimeConvergenceResult(
-            decision,
-            applied,
-            None if applied else "CamillaDSP rejected the proved parked graph path",
-        )
+    # `materialise` writes only that generated graph.
     try:
+        materialise_safe_graph_decision(decision, topology=topology)
         applied = bool(
             await controller.set_config_file_path(
                 decision.selected_config_path,
@@ -286,10 +261,9 @@ async def _converge_committed_topology(
         )
     except (OSError, RuntimeError, ValueError, TypeError, AttributeError) as exc:
         return RuntimeConvergenceResult(decision, False, f"{type(exc).__name__}: {exc}")
+    rejected = "proved parked graph path" if decision.status == PARKED_MUTED_STATUS else "selected graph"
     return RuntimeConvergenceResult(
-        decision,
-        applied,
-        None if applied else "CamillaDSP rejected the selected graph",
+        decision, applied, None if applied else f"CamillaDSP rejected the {rejected}"
     )
 
 

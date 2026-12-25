@@ -4,14 +4,12 @@
 
 """Shared CamillaDSP graph-safety primitives for active-speaker commissioning.
 
-Three adapters normalise a graph into one :class:`GraphView` — the emitted text
-(a strict shape check that doubles as the emitter-drift guard), CamillaDSP's
-own read-back dialect, and a ``yaml.safe_load``ed candidate — and the
-fail-closed predicates then run on the view, so the logic is shared while each
-source keeps its parsing semantics. Everything is pure: an unparseable graph, a
+Two adapters normalise a parsed graph into one :class:`GraphView`: a graph as
+JTS writes it, and CamillaDSP's own read-back dialect. The fail-closed
+predicates then run on the view. Everything is pure: an unparseable graph, a
 missing filter or a mismatched wiring yields ``parsed_ok=False``/``False``, so a
 caller can never read "safe" out of a graph it could not prove safe. A leaf
-(stdlib and ``jasper.platform.json_fields`` only — callers own the ``yaml.safe_load`` and
+(stdlib and ``jasper.platform.json_fields`` only: callers own the YAML load and
 pass in filter names), and the single home of the shared scalar matchers no
 verifier may re-implement.
 """
@@ -22,59 +20,6 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
 from jasper.platform.json_fields import as_float
-
-# --------------------------------------------------------------------------- #
-# Scalar / inline-collection text parsing (the emitted-config dialect).
-# --------------------------------------------------------------------------- #
-
-
-def _parse_scalar(value: str) -> Any:
-    cleaned = value.split("#", 1)[0].strip()
-    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in {"'", '"'}:
-        return cleaned[1:-1]
-    if cleaned in {"true", "false"}:
-        return cleaned == "true"
-    try:
-        if "." in cleaned:
-            return float(cleaned)
-        return int(cleaned)
-    except ValueError:
-        return cleaned
-
-
-def _parse_inline_mapping(value: str) -> dict[str, Any]:
-    value = value.strip()
-    if not (value.startswith("{") and value.endswith("}")):
-        return {}
-    out: dict[str, Any] = {}
-    for item in value[1:-1].split(","):
-        if ":" not in item:
-            continue
-        key, raw_value = item.split(":", 1)
-        out[key.strip()] = _parse_scalar(raw_value)
-    return out
-
-
-def _parse_inline_list(value: str) -> list[Any]:
-    value = value.strip()
-    if not (value.startswith("[") and value.endswith("]")):
-        return []
-    return [_parse_scalar(item) for item in value[1:-1].split(",") if item.strip()]
-
-
-def _top_level_sections(text: str) -> dict[str, list[str]]:
-    sections: dict[str, list[str]] = {}
-    current: str | None = None
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped and not line.startswith(" ") and stripped.endswith(":"):
-            current = stripped[:-1]
-            sections[current] = []
-            continue
-        if current:
-            sections[current].append(line)
-    return sections
-
 
 # --------------------------------------------------------------------------- #
 # Scalar matchers — the shared scalar vocabulary, owned HERE (the leaf).
@@ -125,17 +70,6 @@ class GraphView:
     parsed_ok: bool
     filters: dict[str, GraphFilter] = field(default_factory=dict)
     pipeline_steps: tuple[GraphPipelineStep, ...] = ()
-
-
-@dataclass(frozen=True)
-class BassExtensionBlockEvidence:
-    """Independent proof of the optional natural-at-rest bass filter block."""
-
-    valid: bool
-    expected: bool
-    definitions_present: tuple[str, ...]
-    reference_channels: tuple[int, ...]
-    reason: str | None = None
 
 
 def _filters_from_dict(payload: dict[str, Any]) -> dict[str, GraphFilter]:
@@ -201,14 +135,13 @@ def _running_step_channels(step: dict[str, Any]) -> frozenset[int]:
 
 
 def view_from_yaml_dict(config: Any) -> GraphView:
-    """Adapter for ``runtime_contract``'s candidate/unknown graph (already parsed).
+    """Adapter for a graph text JTS wrote or was handed, already parsed.
 
     Accepts ONLY the ``channels: [..]`` list form — never CamillaDSP's scalar
     ``channel: N`` sugar, which is a read-back artifact no candidate graph
     carries, so a list-only reader keeps candidate verification from accepting
-    one. Dict-taking: the caller owns the ``yaml.safe_load``, so the candidate
-    text is parsed once. Fails closed on a non-mapping; ``bool`` channels and
-    ``None`` names are dropped, which only makes a wiring check stricter.
+    one. Fails closed on a non-mapping; ``bool`` channels and ``None`` names are
+    dropped, which only makes a wiring check stricter.
     """
     if not isinstance(config, dict):
         return GraphView(parsed_ok=False)
@@ -226,92 +159,6 @@ def view_from_yaml_dict(config: Any) -> GraphView:
             )
             steps.append(GraphPipelineStep(channels, _names_tuple(step.get("names"))))
     return GraphView(True, _filters_from_dict(config), tuple(steps))
-
-
-def view_from_emitted_text(text: str) -> GraphView:
-    """Adapter for the *JTS-emitted* config text (the emitter-drift guard).
-
-    A line/indent parser that reads the inline shapes the JTS emitter writes and
-    intentionally does NOT accept CamillaDSP's re-serialised dialect — that is
-    what catches emitter drift. Always ``parsed_ok=True``: an empty or garbled
-    graph yields no filters/steps, so predicates still fail closed.
-    """
-    sections = _top_level_sections(text)
-
-    filters: dict[str, GraphFilter] = {}
-    current_name: str | None = None
-    in_parameters = False
-    pending: dict[str, dict[str, Any]] = {}
-    for line in sections.get("filters", []):
-        if not line.strip():
-            continue
-        indent = len(line) - len(line.lstrip(" "))
-        stripped = line.strip()
-        if indent == 2 and stripped.endswith(":"):
-            current_name = stripped[:-1]
-            pending[current_name] = {"type": None, "parameters": {}}
-            in_parameters = False
-            continue
-        if not current_name or ":" not in stripped:
-            continue
-        key, raw_value = stripped.split(":", 1)
-        key = key.strip()
-        if indent == 4 and key == "type":
-            pending[current_name]["type"] = str(_parse_scalar(raw_value))
-            in_parameters = False
-            continue
-        if indent == 4 and key == "parameters":
-            pending[current_name]["parameters"].update(_parse_inline_mapping(raw_value))
-            in_parameters = True
-            continue
-        if indent > 4 and in_parameters:
-            pending[current_name]["parameters"][key] = _parse_scalar(raw_value)
-    for name, spec in pending.items():
-        filters[name] = GraphFilter(type=spec["type"], params=spec["parameters"])
-
-    # _emitted_step returns None for non-Filter steps; filtering at the append
-    # sites rather than at the end keeps mypy's narrowing version-independent.
-    steps: list[GraphPipelineStep] = []
-    current: dict[str, Any] | None = None
-    for line in sections.get("pipeline", []):
-        stripped = line.strip()
-        if not stripped:
-            continue
-        if stripped.startswith("- "):
-            if current is not None:
-                step = _emitted_step(current)
-                if step is not None:
-                    steps.append(step)
-            current = {}
-            stripped = stripped[2:]
-        if current is None or ":" not in stripped:
-            continue
-        key, raw_value = stripped.split(":", 1)
-        key = key.strip()
-        raw_value = raw_value.strip()
-        if raw_value.startswith("["):
-            current[key] = _parse_inline_list(raw_value)
-        else:
-            current[key] = _parse_scalar(raw_value)
-    if current is not None:
-        step = _emitted_step(current)
-        if step is not None:
-            steps.append(step)
-
-    return GraphView(True, filters, tuple(steps))
-
-
-def _emitted_step(item: dict[str, Any]) -> GraphPipelineStep | None:
-    if item.get("type") != "Filter":
-        return None
-    # `bool` is a subclass of `int`; a `true`/`false` in a channel list is
-    # malformed, so exclude it. Excluding only makes a wiring check stricter.
-    channels = frozenset(
-        int(channel)
-        for channel in item.get("channels", [])
-        if isinstance(channel, int) and not isinstance(channel, bool)
-    )
-    return GraphPipelineStep(channels, _names_tuple(item.get("names")))
 
 
 # --------------------------------------------------------------------------- #
@@ -675,88 +522,6 @@ def tweeter_guard_present(
     return hp_ok and limiter_ok and wired
 
 
-def sub_guard_present(
-    view: GraphView,
-    *,
-    channels: set[int] | frozenset[int],
-    lowpass_name: str,
-    gain_name: str,
-    limiter_name: str,
-    limiter_clip_ceiling_db: float,
-) -> bool:
-    """True iff the local-subwoofer output is band-limited AND excursion-limited
-    AND non-positive gain — all wired to ``channels`` (LOOSE, fail-closed).
-
-    The sub-lane mirror of :func:`tweeter_guard_present`. A sub output must NEVER
-    carry a full-range / low-pass-absent feed, so all three are required: a
-    positive-``freq`` LR low-pass with ``order`` absent or ``>= 2``, a ``Gain``
-    that is present and ``<= 0`` (never a boost), and a ``Limiter`` at or
-    under ``limiter_clip_ceiling_db``, wired together in one step."""
-    lowpass = view.filters.get(lowpass_name)
-    gain = view.filters.get(gain_name)
-    limiter = view.filters.get(limiter_name)
-    lp_params = lowpass.params if lowpass else {}
-    gain_params = gain.params if gain else {}
-    limiter_params = limiter.params if limiter else {}
-    lp_freq = as_float(lp_params.get("freq"))
-    lp_order = as_float(lp_params.get("order"))
-    gain_db = as_float(gain_params.get("gain"))
-    limiter_clip = as_float(limiter_params.get("clip_limit"))
-    lp_ok = (
-        (lowpass.type if lowpass else None) == "BiquadCombo"
-        and str(lp_params.get("type") or "") == "LinkwitzRileyLowpass"
-        and lp_freq is not None
-        and lp_freq > 0.0
-        and (lp_order is None or lp_order >= 2.0)
-    )
-    gain_ok = (
-        (gain.type if gain else None) == "Gain"
-        and gain_db is not None
-        and gain_db <= 0.0
-    )
-    limiter_ok = (
-        (limiter.type if limiter else None) == "Limiter"
-        and limiter_clip is not None
-        and limiter_clip <= limiter_clip_ceiling_db
-    )
-    wired = pipeline_contains_chain(
-        view,
-        channels=channels,
-        required_names=(lowpass_name, gain_name, limiter_name),
-    )
-    return lp_ok and gain_ok and limiter_ok and wired
-
-
-def mains_highpass_present(
-    view: GraphView,
-    *,
-    channels: set[int] | frozenset[int],
-    highpass_name: str,
-) -> bool:
-    """True iff the bass-management high-pass is the complementary upper half of
-    the sub crossover — an LR4 high-pass with any positive ``freq`` wired to the
-    mains' lowest-driver ``channels`` (fail-closed).
-
-    Without it the mains still carry full bass, defeating bass management and
-    over-driving a woofer below the sub corner. That the two halves share ONE
-    corner Fc is the separate :func:`bass_management_corner_matched` proof."""
-    hp = view.filters.get(highpass_name)
-    hp_params = hp.params if hp else {}
-    hp_freq = as_float(hp_params.get("freq"))
-    hp_order = as_float(hp_params.get("order"))
-    hp_ok = (
-        (hp.type if hp else None) == "BiquadCombo"
-        and str(hp_params.get("type") or "") == "LinkwitzRileyHighpass"
-        and hp_freq is not None
-        and hp_freq > 0.0
-        and (hp_order is None or hp_order >= 2.0)
-    )
-    wired = pipeline_contains_chain(
-        view, channels=channels, required_names=(highpass_name,)
-    )
-    return hp_ok and wired
-
-
 def bass_management_corner_matched(
     view: GraphView,
     *,
@@ -780,27 +545,6 @@ def bass_management_corner_matched(
     return float_matches(lp_freq, hp_freq)
 
 
-def bass_extension_block_valid(
-    view: GraphView, profile_summary: Mapping[str, Any],
-) -> BassExtensionBlockEvidence:
-    """The static proof accepts no unvalidated bass block."""
-    definitions = tuple(sorted(name for name in view.filters if name.startswith("bass_ext")))
-    references = tuple(
-        step for step in view.pipeline_steps
-        if any(name.startswith("bass_ext") for name in step.names)
-    )
-    valid = (
-        view.parsed_ok and profile_summary.get("authority_valid") is True
-        and not profile_summary.get("runtime_block_required")
-        and not definitions and not references
-    )
-    return BassExtensionBlockEvidence(
-        valid, False, definitions,
-        tuple(sorted({channel for step in references for channel in step.channels})),
-        None if valid else "bass_extension_block_forbidden",
-    )
-
-
 # --------------------------------------------------------------------------- #
 # Pipeline reference closure — a structural check, independent of GraphView.
 #
@@ -809,7 +553,7 @@ def bass_extension_block_valid(
 # does not define (CamillaDSP rejects such a graph at LOAD time). This is a
 # deliberately narrower primitive: it does not reason about channels, filter
 # parameters, or protection — only whether every name the pipeline points at
-# exists. Dict-taking, so the caller keeps owning ``yaml.safe_load``.
+# exists.
 # --------------------------------------------------------------------------- #
 
 

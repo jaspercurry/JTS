@@ -25,7 +25,6 @@ from jasper.active_speaker.driver_safety import (
     DRIVER_RESEARCH_KIND,
     DRIVER_SAFETY_PROFILE_KIND,
     DriverSafetyProfileError,
-    _normalise_field_provenance,
     build_driver_research_context,
     compute_driver_safety_profile,
     driver_research_targets,
@@ -46,6 +45,15 @@ from jasper.active_speaker.measurement_emit import load_tuning_declaration, Meas
 from jasper.active_speaker.test_signal_plan import DEFAULT_DRIVER_SWEEP_DURATION_S, DRIVER_SWEEP_DURATIONS_S
 from jasper.output.topology import OutputTopology
 from tests.active_speaker_fixtures import mono_output_topology
+
+
+_RETIRED_CABINET_FIELDS = {
+    "radiator_count": 2, "baffle_width_mm": 210, "lf_reconstruction_capability": "refused_geometry_incomplete",
+}
+_RETIRED_ROW_FIELDS = {
+    "do_not_test_below_hz": 1200, "unknowns": ["thermal limit not published"],
+    "field_provenance": {"cabinet": {"confidence": "low", "basis": "estimated", "sources": []}},
+}
 
 
 def _operator_inputs() -> dict[str, str]:
@@ -76,11 +84,7 @@ def _manual_settings() -> dict:
                     "max_effective_peak_dbfs": -24,
                     "max_sweep_duration_s": 4,
                 },
-                "cabinet": {
-                    "enclosure_kind": "sealed",
-                    "radiator_count": 1,
-                    "baffle_width_mm": 210,
-                },
+                "cabinet": {"enclosure_kind": "sealed"},
             },
             {
                 "target_id": "mono:tweeter",
@@ -94,10 +98,7 @@ def _manual_settings() -> dict:
                     "max_effective_peak_dbfs": -65,
                     "max_sweep_duration_s": 3,
                 },
-                "cabinet": {
-                    "enclosure_kind": "sealed",
-                    "radiator_count": 1,
-                },
+                "cabinet": {"enclosure_kind": "sealed"},
             },
         ],
         "crossover_candidates": [],
@@ -111,7 +112,6 @@ def _research_result(request: dict) -> dict:
     drivers = []
     for target in request["targets"]:
         role = target["role"]
-        source = f"https://example.test/{role}"
         if role == "woofer":
             safety = {
                 "hard_excitation_band_hz": [25, 5000],
@@ -127,11 +127,7 @@ def _research_result(request: dict) -> dict:
                     "max_effective_peak_dbfs": -24,
                     "max_sweep_duration_s": 4,
                 },
-                "cabinet": {
-                    "enclosure_kind": "sealed",
-                    "radiator_count": 1,
-                    "baffle_width_mm": 210,
-                },
+                "cabinet": {"enclosure_kind": "sealed"},
             }
         else:
             safety = {
@@ -143,34 +139,15 @@ def _research_result(request: dict) -> dict:
                     "max_effective_peak_dbfs": -65,
                     "max_sweep_duration_s": 3,
                 },
-                "cabinet": {
-                    "enclosure_kind": "sealed",
-                    "radiator_count": 1,
-                },
+                "cabinet": {"enclosure_kind": "sealed"},
             }
-        safety_fields = (
-            "hard_excitation_band_hz",
-            "required_protection_filters",
-            "measurement_band_hz",
-            "level_duration_limits",
-            "cabinet",
-        )
         drivers.append(
             {
                 "target_id": target["target_id"],
                 "role": role,
                 "model": target["manufacturer_and_model"],
                 **safety,
-                "unknowns": ["thermal compression limit not published"],
-                "field_provenance": {
-                    field: {
-                        "confidence": "medium",
-                        "basis": "Conservative range from the manufacturer data.",
-                        "sources": [source],
-                    }
-                    for field in safety_fields
-                },
-                "sources": [source],
+                "sources": [f"https://example.test/{role}"],
             }
         )
     return {
@@ -281,7 +258,6 @@ def test_prompt_recommends_the_roles_protocol_sweep_ceiling(role) -> None:
     assert ceilings[role if role in DRIVER_SWEEP_DURATIONS_S else "roles"] == expected
     example = json.loads(_prompt_result_shape(prompt))["drivers"][0]
     assert example["level_duration_limits"] == {"max_sweep_duration_s": expected}
-    assert example["field_provenance"]["level_duration_limits"]["confidence"] == "low"
 
 
 def test_prompt_contains_drivers_and_build_notes_without_typed_limits() -> None:
@@ -386,12 +362,10 @@ def test_prompt_asks_only_for_fields_with_a_consumer() -> None:
         "gain_offset_db",
         # #2872: deleted; a reply that still carries it is refused (#2902).
         "horn_coverage_deg",
-        # #2603: retired, not merely unasked. It was an optional SECOND
-        # declaration of the driver's low limit; the owner
-        # (recommended_highpass_hz) is what the ask carries now, and nothing
-        # reads this key. Still accepted so older drafts load, which
-        # test_dropped_ask_fields_are_still_accepted_and_normalised pins.
-        "do_not_test_below_hz",
+        *_RETIRED_ROW_FIELDS,
+        *_RETIRED_CABINET_FIELDS,
+        # The operator declares the enclosure; a researched one is not read.
+        '"cabinet"',
     ):
         assert dropped not in prompt
     # "manufacturer_and_model" is the request-side key and stays; the standalone
@@ -411,11 +385,8 @@ def test_prompt_asks_only_for_fields_with_a_consumer() -> None:
         "hard_excitation_band_hz",
         "measurement_band_hz",
         "level_duration_limits",
-        "cabinet",
         "driver_class",
         "radiating_diameter_mm",
-        "unknowns",
-        "field_provenance",
         "notes",
         "sources",
     ):
@@ -439,40 +410,6 @@ def test_prompt_asks_only_for_fields_with_a_consumer() -> None:
         "warnings",
     ):
         assert f'"{candidate_key}"' in result_shape
-
-
-def test_prompt_scopes_provenance_to_the_five_limit_setting_keys() -> None:
-    """Per-field provenance across every field is what turned a data reply into
-    an essay. Only the keys that bound what the speaker may excite carry it."""
-
-    from jasper.active_speaker.driver_safety_prompt import _PROMPT_PROVENANCE_KEYS
-
-    topology = mono_output_topology(card_id=None)
-    prompt = build_driver_research_prompt(
-        build_driver_research_context(topology, _operator_inputs())
-    )
-
-    assert _PROMPT_PROVENANCE_KEYS == (
-        "hard_excitation_band_hz",
-        # #2603: the owner replaced the retired do_not_test_below_hz here. It
-        # is the field whose value most directly bounds what the speaker may
-        # excite, so it is exactly the kind of key this scope exists for.
-        "recommended_highpass_hz",
-        "required_protection_filters",
-        "level_duration_limits",
-        "sensitivity_db_2v83_1m",
-    )
-    scope_line = next(
-        line for line in prompt.splitlines() if line.startswith("- field_provenance")
-    )
-    assert "only these five keys" in scope_line
-    for key in _PROMPT_PROVENANCE_KEYS:
-        assert key in scope_line
-    assert "at most 2 source URLs" in scope_line
-    # The old ask demanded confidence + basis + URLs for every field assertion.
-    assert "Every field assertion needs confidence" not in prompt
-    assert "at most 3 URLs you actually consulted" in prompt
-    assert "notes: one sentence, 15 words or fewer." in prompt
 
 
 def test_passive_full_range_component_has_research_only_physical_target() -> None:
@@ -580,6 +517,24 @@ def test_dropped_ask_fields_are_still_accepted_and_normalised() -> None:
         assert driver["gain_offset_db_provenance"] == "research_estimate"
 
 
+def test_a_declaration_that_holds_retired_fields_is_read_as_if_it_did_not() -> None:
+    """Drafts on speakers and replies to older prompts hold them; the save and the load drop them."""
+    topology = mono_output_topology(card_id=None)
+    manual = _manual_settings()
+    research = _research_result(build_driver_research_context(topology, _operator_inputs()))
+    draft = build_design_draft(topology, driver_research=research, manual_settings=manual,
+                               operator_inputs=_operator_inputs(), created_at="2026-07-13T12:00:00Z")
+    old_manual, old_research = deepcopy(manual), deepcopy(research)
+    for driver in (*old_manual["drivers"], *old_research["drivers"]):
+        driver.update(_RETIRED_ROW_FIELDS)
+        driver["cabinet"].update(_RETIRED_CABINET_FIELDS)
+
+    assert build_design_draft(topology, driver_research=old_research, manual_settings=old_manual,
+                              operator_inputs=_operator_inputs(), created_at="2026-07-13T12:00:00Z") == draft
+    stored = design_draft_view({**draft, "driver_research": old_research, "manual_settings": old_manual})
+    assert stored["driver_safety_profile"] == design_draft_view(draft)["driver_safety_profile"]
+
+
 def test_pasted_reply_and_edited_visible_value_both_survive_save(tmp_path: Path) -> None:
     topology = mono_output_topology(card_id=None)
     research = _research_result(build_driver_research_context(topology, _operator_inputs()))
@@ -616,7 +571,6 @@ def test_computed_profile_uses_visible_values() -> None:
     assert not any(i["severity"] == "blocker" for i in profile["issues"])
     assert profile["authority"] == "operator_visible_values"
     assert profile["targets"][1]["hard_excitation_band_hz"] == [5000.0, 22000.0]
-    assert "thermal compression limit not published" in profile["targets"][1]["unknowns"]
 
 
 def test_missing_floor_and_duration_are_computed_issues() -> None:
@@ -666,45 +620,6 @@ def test_v2_result_rejects_invalid_shapes(patch, code):
     assert caught.value.code == code
 
 
-def test_a_typed_protection_value_the_derivation_replaced_is_disclosed() -> None:
-    """"Derived" alone hid the case that costs the operator something."""
-
-    topology = mono_output_topology(card_id=None)
-    manual = deepcopy(_manual_settings())
-    tweeter = manual["drivers"][1]
-    tweeter["recommended_highpass_hz"] = 5000.0
-    # Typed TIGHTER than the declaration on both fields.
-    tweeter["required_protection_filters"] = [
-        {"kind": "highpass", "cutoff_hz": 6500.0, "minimum_slope_db_per_octave": 48.0},
-    ]
-
-    profile = compute_driver_safety_profile(
-        topology, manual_settings=manual, driver_research=None,
-    )
-    unknowns = profile["targets"][1]["unknowns"]
-
-    assert any(
-        "the typed high-pass cutoff 6500 was replaced by the derived 5000" in note
-        for note in unknowns
-    ), unknowns
-    assert any(
-        "the typed high-pass slope 48 was replaced by the derived 24" in note
-        for note in unknowns
-    ), unknowns
-
-
-def test_an_untouched_typed_high_pass_discloses_no_replacement() -> None:
-    """The control: the disclosure is a signal, not a line on every save."""
-
-    topology = mono_output_topology(card_id=None)
-    profile = compute_driver_safety_profile(
-        topology, manual_settings=_de250_manual(), driver_research=None,
-    )
-
-    for target in profile["targets"]:
-        assert not [n for n in target["unknowns"] if "was replaced by" in n]
-
-
 def _de250_manual() -> dict:
     """``_manual_settings`` with the tweeter declaring B&C's real DE250 pair."""
 
@@ -744,28 +659,6 @@ def test_a_computed_target_carries_the_declared_pair_beside_its_projections(
     # later proves it emitted, so every already-legal graph stays legal.
     assert highpass["cutoff_hz"] == 1600.0
     assert highpass["minimum_slope_db_per_octave"] == 24.0
-
-
-def test_cabinet_reconstruction_is_explicit_and_fail_closed() -> None:
-    topology = mono_output_topology(card_id=None)
-    manual = _manual_settings()
-    manual["drivers"][0]["cabinet"] = {
-        "enclosure_kind": "vented",
-        "radiator_count": 2,
-        "lf_reconstruction_capability": "refused_multi_radiator_contract_missing",
-    }
-
-    profile = compute_driver_safety_profile(
-        topology,
-        manual_settings=manual,
-        driver_research=None,
-    )
-
-    woofer = profile["targets"][0]
-    assert woofer["cabinet"]["enclosure_kind"] == "vented"
-    assert woofer["cabinet"]["lf_reconstruction_capability"] == (
-        "refused_multi_radiator_contract_missing"
-    )
 
 
 def test_a_style_default_low_limit_stores_no_declared_pair() -> None:
@@ -1053,8 +946,6 @@ def test_declared_compression_driver_style_clears_jts3_shaped_plan() -> None:
     assert (
         undeclared_tweeter["required_protection_filters"][0]["cutoff_hz"] == 1600.0
     )
-    # ...while the class default still describes the UNDECLARED style.
-    assert undeclared_tweeter["code_owned_policy"]["min_highpass_hz"] == 5000.0
 
     declared = _topology_with_tweeter_style("compression_driver")
     profile = compute_driver_safety_profile(
@@ -1065,7 +956,6 @@ def test_declared_compression_driver_style_clears_jts3_shaped_plan() -> None:
     assert not any(i["severity"] == "blocker" for i in profile["issues"])
     tweeter_target = next(t for t in profile["targets"] if t["role"] == "tweeter")
     assert tweeter_target["driver_style"] == "compression_driver"
-    assert tweeter_target["code_owned_policy"]["min_highpass_hz"] == 2000.0
 
 
 def _issue_codes(profile: dict) -> set[str]:
@@ -1089,65 +979,6 @@ def test_driver_style_changes_computed_policy_not_measurement_identity() -> None
     assert profile["targets"][1]["driver_style"] == "compression_driver"
     recomputed = compute_driver_safety_profile(ribbon, manual_settings=_manual_settings(), driver_research=None)
     assert recomputed["targets"][1]["driver_style"] == "ribbon_tweeter"
-
-
-@pytest.mark.parametrize("drop,research_mm,capability", [
-    (lambda woofer: None, None, "sealed_single_radiator_supported"),
-    (lambda woofer: woofer.pop("radiating_diameter_mm"), 132.0, "sealed_single_radiator_supported"),
-    (lambda woofer: woofer.pop("radiating_diameter_mm"), None, "refused_geometry_incomplete"),
-    (lambda woofer: woofer["cabinet"].pop("baffle_width_mm"), None, "refused_geometry_incomplete"),
-], ids=["complete", "diameter_only_in_research", "no_driver_diameter", "no_baffle_width"])
-def test_a_sealed_cabinet_reads_its_drivers_own_diameter(drop, research_mm, capability) -> None:
-    topology = mono_output_topology(card_id=None)
-    manual = _manual_settings()
-    manual["drivers"][0]["radiating_diameter_mm"] = 132.0
-    drop(manual["drivers"][0])
-    research = None
-    if research_mm is not None:
-        research = _research_result(build_driver_research_context(topology, _operator_inputs()))
-        research["drivers"][0]["radiating_diameter_mm"] = research_mm
-        research = normalise_driver_research(research)
-
-    profile = compute_driver_safety_profile(
-        topology, manual_settings=normalise_manual_settings(manual), driver_research=research,
-    )
-
-    assert profile["targets"][0]["cabinet"]["lf_reconstruction_capability"] == capability
-
-
-def test_operator_override_drops_research_provenance_for_changed_field() -> None:
-    topology = mono_output_topology(card_id=None)
-    request = build_driver_research_context(
-        topology,
-        _operator_inputs(),
-    )
-    imported = build_design_draft(
-        topology,
-        driver_research=_research_result(request),
-        manual_settings=_manual_settings(),
-        operator_inputs=_operator_inputs(),
-    )
-    edited = _manual_settings()
-    edited["drivers"][1]["cabinet"]["baffle_width_mm"] = 150.0
-
-    profile = compute_driver_safety_profile(
-        topology,
-        manual_settings=edited,
-        driver_research=imported["driver_research"],
-    )
-    tweeter = profile["targets"][1]
-    assert tweeter["field_provenance"]["cabinet"] == {
-        "confidence": "unknown",
-        "basis": (
-            "Operator-entered visible value; no matching research assertion "
-            "is authoritative."
-        ),
-        "sources": [],
-    }
-    assert (
-        "cabinet: operator override has no matching research source"
-        in tweeter["unknowns"]
-    )
 
 
 def _role_only_rows(manual: dict) -> None:
@@ -1206,13 +1037,9 @@ def test_manual_target_binding_refuses_contradictions(mutate, topology, code: st
     assert caught.value.code == code
 
 
-def test_direct_builder_canonicalizes_manual_values_and_forged_cabinet_claim() -> None:
+def test_direct_builder_canonicalizes_manual_values() -> None:
     manual = _manual_settings()
     woofer = manual["drivers"][0]
-    woofer["cabinet"].pop("baffle_width_mm")
-    woofer["cabinet"][
-        "lf_reconstruction_capability"
-    ] = "sealed_single_radiator_supported"
     woofer["hard_excitation_band_hz"] = [25, 5000]
     woofer["required_protection_filters"][0].pop("family_or_equivalent")
 
@@ -1227,9 +1054,6 @@ def test_direct_builder_canonicalizes_manual_values_and_forged_cabinet_claim() -
     assert profile["targets"][0]["required_protection_filters"][0][
         "family_or_equivalent"
     ] == "equivalent_or_steeper"
-    assert profile["targets"][0]["cabinet"]["lf_reconstruction_capability"] == (
-        "refused_geometry_incomplete"
-    )
 
 
 def test_direct_builder_rejects_boolean_and_unknown_manual_fields() -> None:
@@ -1249,16 +1073,6 @@ def test_direct_builder_rejects_boolean_and_unknown_manual_fields() -> None:
             mono_output_topology(card_id=None), manual_settings=candidate_unknown,
             driver_research=None,
         )
-    assert caught.value.code == "unknown_driver_fields"
-
-
-def test_provenance_has_no_second_writer_for_published_versus_estimated() -> None:
-    with pytest.raises(DriverSafetyProfileError) as caught:
-        _normalise_field_provenance({
-            "level_duration_limits": {
-                "confidence": "high", "basis": "datasheet", "state": "estimated",
-            },
-        }, "driver.field_provenance")
     assert caught.value.code == "unknown_driver_fields"
 
 
@@ -1387,7 +1201,7 @@ def test_prompt_result_shape_template_is_storable_not_gate_refused(
     assert "max_effective_peak_dbfs" not in driver["level_duration_limits"]
 
 
-def test_prompt_asks_for_a_best_estimate_declared_with_a_source() -> None:
+def test_prompt_asks_for_a_best_estimate_declared_as_one() -> None:
     """The ask ranks its own answers instead of stonewalling on null."""
 
     prompt = _mono_prompt()
@@ -1403,9 +1217,8 @@ def test_prompt_asks_for_a_best_estimate_declared_with_a_source() -> None:
 
     assert "best reality-grounded engineering estimate" in prompt
     assert "from the driver's published facts and physics" in prompt
-    assert 'Tag it confidence "low"' in prompt
     assert "an estimate should look like one" in prompt
-    assert "Declare every estimate as an estimate and name one source" in prompt
+    assert "Declare every estimate as an estimate" in prompt
     assert "Use null only for a field with no engineering basis at all" in prompt
 
     # Operator authority over installation choices is NOT part of the ruling
@@ -1414,247 +1227,6 @@ def test_prompt_asks_for_a_best_estimate_declared_with_a_source() -> None:
 
     # A constraint the researcher was never told about cannot be satisfied.
     assert "Nest the bands" in prompt
-
-    # The template teaches the contract: one estimated field, tagged low.
-    provenance = _prompt_json_example(prompt)["drivers"][0]["field_provenance"]
-    confidences = {entry["confidence"] for entry in provenance.values()}
-    assert "low" in confidences, "template must show an estimated field"
-    assert "high" in confidences, "template must show a published field too"
-    assert any(
-        entry["basis"].startswith("estimated:")
-        for entry in provenance.values()
-        if entry["confidence"] == "low"
-    )
-    # Both eras of entry carry the citation -- the ask says "either way", and a
-    # template that only sourced the published field would teach otherwise.
-    assert all(entry.get("source") for entry in provenance.values()), provenance
-
-
-def test_prompt_template_provenance_is_a_subset_of_what_the_parser_accepts() -> None:
-    """ask ⊂ accept: every key the template teaches must normalise."""
-
-    from jasper.active_speaker.driver_safety import _normalise_field_provenance
-
-    provenance = _prompt_json_example(_mono_prompt())["drivers"][0][
-        "field_provenance"
-    ]
-    normalised = _normalise_field_provenance(provenance, "driver.field_provenance")
-
-    assert set(normalised) == set(provenance)
-    for key, entry in normalised.items():
-        assert entry["source"] == provenance[key]["source"]
-        assert entry["confidence"] == provenance[key]["confidence"]
-
-
-def test_provenance_source_is_additive_and_old_entries_are_byte_identical() -> None:
-    """An absent source stays absent in research provenance."""
-
-    from jasper.active_speaker.driver_safety import (
-        MAX_PROVENANCE_SOURCE_CHARS,
-        _canonical_json,
-        _normalise_field_provenance,
-    )
-
-    legacy = {
-        "do_not_test_below_hz": {
-            "confidence": "high",
-            "basis": "datasheet minimum crossover",
-            "sources": ["https://example.test/t1"],
-        }
-    }
-    normalised_legacy = _normalise_field_provenance(legacy, "driver.field_provenance")
-    assert _canonical_json(normalised_legacy) == _canonical_json(legacy)
-    assert "source" not in normalised_legacy["do_not_test_below_hz"]
-
-    sourced = {
-        "level_duration_limits": {
-            "confidence": "low",
-            "basis": "estimated: protocol default",
-            "source": "  Dayton   CX120-8 datasheet, p.2 ",
-            "sources": [],
-        }
-    }
-    entry = _normalise_field_provenance(sourced, "driver.field_provenance")[
-        "level_duration_limits"
-    ]
-    # Whitespace-collapsed like every other free string on this contract.
-    assert entry["source"] == "Dayton CX120-8 datasheet, p.2"
-
-    # Length-capped, and the cap names the field so an operator can find it.
-    at_max = {
-        "level_duration_limits": {
-            "confidence": "low",
-            "basis": "estimated",
-            "source": "x" * MAX_PROVENANCE_SOURCE_CHARS,
-        }
-    }
-    accepted = _normalise_field_provenance(at_max, "driver.field_provenance")
-    assert len(accepted["level_duration_limits"]["source"]) == MAX_PROVENANCE_SOURCE_CHARS
-
-    too_long = {
-        "level_duration_limits": {
-            "confidence": "low",
-            "basis": "estimated",
-            "source": "x" * (MAX_PROVENANCE_SOURCE_CHARS + 1),
-        }
-    }
-    with pytest.raises(DriverSafetyProfileError) as caught:
-        _normalise_field_provenance(too_long, "driver.field_provenance")
-    assert caught.value.code == "field_too_long"
-
-    # The citation slot must hold any URL the `sources` list holds. They are
-    # separate budgets, but a datasheet URL is a legal citation, so a cap that
-    # accepted a URL in the list and refused the SAME URL in `source` would
-    # reject a correct reply for a reason no researcher could have anticipated.
-    # Pinned behaviourally in both slots rather than by comparing constants,
-    # because what matters is that the promotion works, not how it is spelled.
-    long_url = "https://example.test/datasheets/" + "d" * 280
-    both_slots = {
-        "hard_excitation_band_hz": {
-            "confidence": "high",
-            "basis": "datasheet usable range",
-            "source": long_url,
-            "sources": [long_url],
-        }
-    }
-    promoted = _normalise_field_provenance(both_slots, "driver.field_provenance")[
-        "hard_excitation_band_hz"
-    ]
-    assert promoted["sources"] == [long_url]
-    assert promoted["source"] == long_url, (
-        "a URL the sources list accepts must be promotable verbatim into the "
-        "single citation slot"
-    )
-
-    # And the pre-#2233 cap is genuinely gone: 161 characters used to raise.
-    formerly_refused = {
-        "level_duration_limits": {
-            "confidence": "low",
-            "basis": "estimated",
-            "source": "y" * 161,
-        }
-    }
-    assert (
-        _normalise_field_provenance(formerly_refused, "driver.field_provenance")[
-            "level_duration_limits"
-        ]["source"]
-        == "y" * 161
-    )
-
-
-@pytest.mark.parametrize("style,expected_floor", _TWEETER_STYLE_FLOORS)
-def test_protection_policy_view_reads_policy_never_restates_it(
-    style: str,
-    expected_floor: float,
-) -> None:
-    """The page's policy echo is derived, per target, from the one owner."""
-
-    from jasper.active_speaker.driver_protection import driver_protection_profile
-    from jasper.active_speaker.driver_safety import driver_protection_policy_view
-
-    view = driver_protection_policy_view(_topology_with_tweeter_style(style))
-
-    by_target = {entry["target_id"]: entry for entry in view["targets"]}
-    assert set(by_target) == {"mono:woofer", "mono:tweeter"}
-
-    tweeter = by_target["mono:tweeter"]
-    policy = driver_protection_profile("tweeter", driver_style=style)
-    assert tweeter["role_class"] == "high_frequency"
-    assert tweeter["low_limit_hz"] == expected_floor == policy.min_highpass_hz
-    assert tweeter["low_limit_provenance"] == "style_default"
-    assert tweeter["max_auto_level_dbfs"] == policy.max_auto_level_dbfs
-
-    woofer = by_target["mono:woofer"]
-    assert woofer["role_class"] == "low_frequency"
-    assert woofer["low_limit_hz"] is None
-    assert woofer["low_limit_provenance"] is None
-
-    # The emitted per-target shape, pinned. `role` is deliberately absent --
-    # role_class answers every question the page asks, and a field with no
-    # reader is a field that drifts unnoticed. The raw `min_highpass_hz` is
-    # absent since #2874: it discriminated between HF styles, but so does the
-    # resolved trio that replaced it, and printing the class figure unlabelled
-    # beside a declared one is the ambiguity that ticket removed.
-    assert set(tweeter) == {
-        "target_id",
-        "role_class",
-        "max_auto_level_dbfs",
-        "low_limit_hz",
-        "low_limit_provenance",
-    }
-    assert "min_highpass_hz" not in tweeter
-    # `hf_measurement_abs_ceiling_dbfs` is deliberately absent: the provisional
-    # -35 dBFS constant it published was retired 2026-08-20, and the bound that
-    # replaced it (the per-driver sensitivity derivation) is not computable from
-    # a topology alone. Pinned as an exact key set so re-adding it — or
-    # restating the global test ceiling in its place — fails here.
-    assert set(view) == {"policy_version", "targets"}
-
-
-def test_the_policy_view_publishes_the_resolved_floor_with_its_provenance() -> None:
-    """#2874's confusion surface, closed on the view the draft carries."""
-
-    from jasper.active_speaker.driver_safety import driver_protection_policy_view
-
-    topology = _topology_with_tweeter_style("compression_driver")
-    manual = _manual_settings()
-    manual["drivers"][1]["recommended_highpass_hz"] = 1600.0
-
-    view = driver_protection_policy_view(topology, manual)
-    tweeter = next(
-        entry for entry in view["targets"] if entry["target_id"] == "mono:tweeter"
-    )
-
-    assert tweeter["low_limit_hz"] == 1600.0
-    assert tweeter["low_limit_provenance"] == "declared"
-    # The class figure is not republished beside it, unlabelled or otherwise.
-    assert "min_highpass_hz" not in tweeter
-    assert 2000.0 not in tweeter.values()
-
-    # Same topology, nothing declared: the class figure IS the answer, and says
-    # so rather than passing itself off as a datasheet number.
-    undeclared = driver_protection_policy_view(topology)
-    undeclared_tweeter = next(
-        entry for entry in undeclared["targets"]
-        if entry["target_id"] == "mono:tweeter"
-    )
-    assert undeclared_tweeter["low_limit_hz"] == 2000.0
-    assert undeclared_tweeter["low_limit_provenance"] == "style_default"
-
-
-def test_design_draft_restamps_the_protection_policy_on_every_topology_load(
-    tmp_path: Path,
-) -> None:
-    """The current topology and declaration determine the policy view."""
-
-    from jasper.active_speaker.driver_safety import driver_protection_policy_view
-
-    topology = _topology_with_tweeter_style("dome_tweeter")
-    path = tmp_path / "design_draft.json"
-    saved = save_design_draft(
-        topology,
-        manual_settings=_manual_settings(),
-        operator_inputs=_operator_inputs(),
-        path=path,
-    )
-    assert saved["driver_protection_policy_view"] == driver_protection_policy_view(
-        topology, saved["manual_settings"]
-    )
-
-    raw = json.loads(path.read_text())
-    assert "driver_protection_policy_view" not in raw
-    raw["driver_protection_policy_view"] = {"hf_measurement_abs_ceiling_dbfs": -99.0, "targets": []}
-    path.write_text(json.dumps(raw))
-
-    loaded = load_design_draft(path, topology=topology)
-    assert loaded["driver_protection_policy_view"] == driver_protection_policy_view(
-        topology, loaded["manual_settings"]
-    )
-
-    # The name is load-bearing: excitation_safety_plan already hashes a
-    # DIFFERENT shape under `driver_protection_policy` inside the protection-
-    # requirement fingerprint, so the draft key must not collide with it.
-    assert "driver_protection_policy" not in saved
 
 
 @pytest.mark.parametrize("style,expected_floor", _TWEETER_STYLE_FLOORS)
@@ -1753,11 +1325,7 @@ def _cx120_safety(role: str, *, tweeter_peak_dbfs: float = -65) -> dict:
                 "max_effective_peak_dbfs": -20,
                 "max_sweep_duration_s": 4,
             },
-            "cabinet": {
-                "enclosure_kind": "sealed",
-                "radiator_count": 1,
-                "baffle_width_mm": 200,
-            },
+            "cabinet": {"enclosure_kind": "sealed"},
         }
     return {
         "hard_excitation_band_hz": [4500, 20000],
@@ -1776,10 +1344,7 @@ def _cx120_safety(role: str, *, tweeter_peak_dbfs: float = -65) -> dict:
             ),
             "max_sweep_duration_s": 4,
         },
-        "cabinet": {
-            "enclosure_kind": "sealed",
-            "radiator_count": 1,
-        },
+        "cabinet": {"enclosure_kind": "sealed"},
     }
 
 
@@ -1787,8 +1352,6 @@ _CX120_MODELS = {
     "woofer": "Dayton Audio CX120-8 (woofer section)",
     "tweeter": "Dayton Audio CX120-8 (tweeter section)",
 }
-# Which fields the reply sourced from the datasheet, and which it estimated.
-_CX120_ESTIMATED = {"required_protection_filters", "level_duration_limits"}
 
 
 def _cx120_operator_inputs() -> dict[str, str]:
@@ -1846,27 +1409,6 @@ def _cx120_research(request: dict, *, estimating: bool) -> dict:
             "model": target["manufacturer_and_model"],
             "sensitivity_db_2v83_1m": _CX120_SENSITIVITY[role],
             **safety,
-            "unknowns": [],
-            "field_provenance": {
-                field: (
-                    {
-                        "confidence": "low",
-                        "basis": (
-                            "estimated: 25 mm soft dome, Fs unpublished"
-                            if field == "required_protection_filters"
-                            else "estimated: protocol default, no published limit"
-                        ),
-                        "sources": [],
-                    }
-                    if field in _CX120_ESTIMATED
-                    else {
-                        "confidence": "high",
-                        "basis": "datasheet usable range",
-                        "sources": ["https://example.test/cx120"],
-                    }
-                )
-                for field in ("hard_excitation_band_hz", *_CX120_ESTIMATED)
-            },
             "sources": ["https://example.test/cx120"],
         })
     return {
@@ -1918,18 +1460,6 @@ def test_cx120_estimating_reply_prefills_and_confirms_with_no_issues() -> None:
     assert profile["issues"] == []
     assert not any(i["severity"] == "blocker" for i in profile["issues"])
     assert profile["authority"] == "operator_visible_values"
-
-    tweeter = next(t for t in profile["targets"] if t["role"] == "tweeter")
-    woofer = next(t for t in profile["targets"] if t["role"] == "woofer")
-    # The estimate survived as an estimate: low confidence, derivation stated.
-    filter_provenance = woofer["field_provenance"]["required_protection_filters"]
-    assert filter_provenance["confidence"] == "low"
-    assert filter_provenance["basis"].startswith("estimated:")
-    # A published field is still distinguishable from an estimated one.
-    assert tweeter["field_provenance"]["hard_excitation_band_hz"]["confidence"] == "high"
-    # The code-owned policy snapshot is frozen alongside, not replaced by advice.
-    assert tweeter["code_owned_policy"]["min_highpass_hz"] == 3000.0
-    assert tweeter["code_owned_policy"]["max_auto_level_dbfs"] == -65.0
 
 
 def _cx120_profile(*, tweeter_peak_dbfs: float | None) -> dict:

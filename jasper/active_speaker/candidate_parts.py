@@ -27,7 +27,6 @@ from .crossover_v2.topology_prescription import apply_topology_pin
 from .crossover_preview import build_crossover_preview
 from .design_draft import load_design_draft
 from .commission_wiring import resolve_commission_preset
-from .graph_safety import view_from_emitted_text
 from .measured_crossover_candidate import (
     ROOM_MEDIAN_FIELD,
     MeasuredCrossoverAlignment,
@@ -78,7 +77,7 @@ def program_charge_db(candidate: MeasuredCrossoverCandidate) -> float:
     emitter refused.
     """
     try:
-        return graph_headroom_db(view_from_emitted_text(_emitted(candidate)))
+        return graph_headroom_db(_emitted(candidate))
     except ProgramHeadroomExhausted as exc:
         return exc.charge_db
 

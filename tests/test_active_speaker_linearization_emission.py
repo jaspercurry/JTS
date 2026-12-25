@@ -16,7 +16,6 @@ from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker
 from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
 from jasper.platform.biquad import SHELF_Q, PeqFilter
 from jasper.active_speaker import program_headroom
-from jasper.active_speaker.graph_safety import GraphFilter, GraphView
 from jasper.active_speaker.camilla_names import (
     blend_correction_name, driver_linearization_peak_name, driver_linearization_shelf_name,
     driver_linearization_taper_name, room_peq_name,
@@ -24,10 +23,7 @@ from jasper.active_speaker.camilla_names import (
 from jasper.active_speaker.graph.active_verifier import LINEARIZATION_HEADROOM_UNPROVEN_CODE
 from jasper.active_speaker.graph_types import GRAPH_APPROVED_ACTIVE_RUNTIME
 from jasper.platform.biquad import PEAK_EPS_DB
-from jasper.active_speaker.runtime_contract import (
-    NO_BASS_EXTENSION_PROFILE_SUMMARY,
-    classify_camilla_graph as _classify_camilla_graph,
-)
+from jasper.active_speaker.runtime_contract import classify_camilla_graph
 
 from tests.test_active_speaker_profile import _two_way_preset
 from tests.test_active_speaker_runtime_contract import _dynamic_bass_descriptor
@@ -46,11 +42,6 @@ def test_importing_camilla_yaml_does_not_load_numpy():
         check=True,
         timeout=30,
     )
-
-
-def classify_camilla_graph(*args, **kwargs):
-    kwargs.setdefault("bass_profile_summary", NO_BASS_EXTENSION_PROFILE_SUMMARY)
-    return _classify_camilla_graph(*args, **kwargs)
 
 
 def _preset(layout: str = "mono") -> ActiveSpeakerPreset:
@@ -881,13 +872,12 @@ def test_runaway_program_headroom_is_refused():
 
 
 @pytest.mark.parametrize("headroom", [
-    None, GraphFilter("Gain", {"gain": float("nan")}), GraphFilter("Biquad", {"gain": -3.0}),
+    "{}", "{type: Gain, parameters: {gain: .nan}}", "{type: Biquad, parameters: {gain: -3.0}}", "[",
 ])
 def test_an_active_graph_without_one_finite_headroom_gain_is_malformed(headroom):
     """#5909: every emitted active program graph carries one finite pre-split ``Gain``."""
-    filters = {} if headroom is None else {program_headroom.PROGRAM_HEADROOM_FILTER: headroom}
     with pytest.raises(program_headroom.ProgramHeadroomUnreadable) as refused:
-        program_headroom.graph_headroom_db(GraphView(parsed_ok=True, filters=filters))
+        program_headroom.graph_headroom_db(f"filters: {{{program_headroom.PROGRAM_HEADROOM_FILTER}: {headroom}}}")
     assert refused.value.code == "program_headroom_unreadable"
 
 

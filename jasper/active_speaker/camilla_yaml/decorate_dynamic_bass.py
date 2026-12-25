@@ -6,8 +6,6 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-import yaml
-
 from jasper.bass_extension.dynamic_graph import (
     apply_dynamic_bass_graph,
     dynamic_bass_owner_groups,
@@ -15,7 +13,6 @@ from jasper.bass_extension.dynamic_graph import (
 )
 
 from ..profile import ActiveSpeakerConfigError, ActiveSpeakerPreset, lowest_driver_role
-from .document import _reserialize_keeping_header
 from .topology import _channels_for_role
 
 
@@ -35,11 +32,3 @@ def _dynamic_bass_graph(
     if validated_base_graph(decorated, descriptor, channels, groups) != base:
         raise ActiveSpeakerConfigError("dynamic bass changed the static speaker tune")
     return decorated
-
-
-def _with_dynamic_bass(text: str, preset: ActiveSpeakerPreset, descriptor: Mapping[str, Any] | None) -> str:
-    if not descriptor:
-        return text
-    return _reserialize_keeping_header(
-        text, _dynamic_bass_graph(yaml.safe_load(text), preset, descriptor),
-    )

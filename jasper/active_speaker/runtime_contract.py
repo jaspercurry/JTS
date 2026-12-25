@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import MappingProxyType
 from typing import (
     Any,
     Collection,
@@ -16,13 +15,14 @@ from typing import (
 
 import yaml
 
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.json_fields import issue as _issue
+from jasper.sound.camilla_yaml import flat_graph_channel_plan
 from jasper.sound.flat_verifier import (
     _flat_graph_allowed,
     _flat_hard_muted_outputs,
     _flat_mono_fold_proved,
     _playback_is_program_bake_pipe,
-    _required_mono_fold_output,
 )
 
 from jasper.output.topology import OutputTopology
@@ -50,16 +50,7 @@ from .environment import (
 from .output_contract import (
     OutputContract,
     classify_output_contract,
-    flat_graph_program_dest_map,
 )
-
-# Explicit evidence for frozen in-memory tests/composition inputs that prove an
-# ordinary no-profile baseline. Production persisted hosts obtain the same shape
-# only through :func:`classify_bass_extension_graph`.
-NO_BASS_EXTENSION_PROFILE_SUMMARY: Mapping[str, Any] = MappingProxyType({
-    "authority_valid": True,
-    "runtime_block_required": False,
-})
 
 
 def _active_graph_allowed(
@@ -69,12 +60,11 @@ def _active_graph_allowed(
     *,
     config_path: str | None,
     summary: dict[str, Any],
-    bass_profile_summary: Mapping[str, Any] | None,
     rear_calibration: Mapping[str, Any] | None,
     excited_target_ids: Collection[str] = (),
 ) -> GraphSafety:
     evidence = _active_graph_evidence(
-        text, contract, summary, bass_profile_summary, rear_calibration,
+        text, contract, summary, rear_calibration,
         excited_target_ids=excited_target_ids,
     )
     allowed = evidence["safe"]
@@ -172,7 +162,7 @@ def _parked_graph_allowed(
 
     issues: list[dict[str, str]] = []
     try:
-        payload = yaml.safe_load(text)
+        payload = load_graph_yaml(text)
     except (RecursionError, UnicodeError, ValueError, yaml.YAMLError):
         payload = None
     if not isinstance(payload, dict):
@@ -278,7 +268,6 @@ def classify_camilla_graph(
     topology: OutputTopology | None = None,
     *,
     text: str | None = None,
-    bass_profile_summary: Mapping[str, Any] | None = None,
     rear_calibration: Mapping[str, Any] | None = None,
     excited_target_ids: Collection[str] = (),
 ) -> GraphSafety:
@@ -334,9 +323,7 @@ def classify_camilla_graph(
         program_bake_pipe = _playback_is_program_bake_pipe(text)
         # Same text-free split for the mute set and the mono fold: the topology
         # says whether a fold is owed, the text says whether it is there.
-        required_mono_fold = _required_mono_fold_output(
-            topology, playback_channels=summary.get("playback_channels")
-        )
+        required_mono_fold = flat_graph_channel_plan(topology).mono_fold_output
         graph = _flat_graph_allowed(
             contract,
             config_path=path_s,
@@ -344,9 +331,6 @@ def classify_camilla_graph(
             program_bake_pipe=program_bake_pipe,
             hard_muted_outputs=_flat_hard_muted_outputs(
                 text, summary.get("playback_channels")
-            ),
-            program_dest_map=flat_graph_program_dest_map(
-                topology, contract, width=summary.get("playback_channels") or 0
             ),
             required_mono_fold=required_mono_fold,
             mono_fold_proved=(
@@ -361,7 +345,6 @@ def classify_camilla_graph(
             contract,
             config_path=path_s,
             summary=summary,
-            bass_profile_summary=bass_profile_summary,
             rear_calibration=rear_calibration,
             excited_target_ids=excited_target_ids,
         )

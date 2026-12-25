@@ -35,11 +35,11 @@ from jasper.active_speaker.output_contract import (
 )
 from jasper.camilla.config_contract import playback_is_pipe
 from jasper.camilla.emit import FLAT_PROGRAM_WIDTH, mono_sum_sources
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.json_fields import issue as _issue
 from jasper.grouping.snapfifo import SNAPFIFO
 from jasper.output.topology import OutputTopology, OutputTopologyError
 from jasper.output.topology_store import load_output_topology_strict
-from jasper.sound.camilla_yaml import flat_graph_channel_plan
 
 # Callers may add display text, but must never infer policy from it.
 FlatProgramGraphBlockCode = Literal[
@@ -154,7 +154,7 @@ def _flat_hard_muted_outputs(text: str, playback_channels: Any) -> frozenset[int
     if playback_channels <= 0:
         return frozenset()
     try:
-        payload = yaml.safe_load(text)
+        payload = load_graph_yaml(text)
     except (RecursionError, UnicodeError, ValueError, yaml.YAMLError):
         return frozenset()
     if not isinstance(payload, dict):
@@ -172,27 +172,6 @@ def _flat_hard_muted_outputs(text: str, playback_channels: Any) -> frozenset[int
 # for the same reason: the name IS the byte contract of every flat config in the
 # field, so there is nothing to parameterise.
 _MASTER_GAIN_MIXER = "master_gain"
-
-
-def _required_mono_fold_output(
-    topology: OutputTopology, *, playback_channels: Any
-) -> int | None:
-    """The playback channel a flat graph on ``topology`` MUST fold onto, if any.
-
-    Delegated WHOLE to ``jasper.sound.camilla_yaml.flat_graph_channel_plan``, so
-    the checker cannot demand a fold the renderer would not emit nor accept a
-    box the renderer would have folded.
-
-    ``None`` when the graph's own width is unreadable or non-positive — a plan
-    derived at width 0 is degenerate (its mute set and the complement of the
-    assigned output are both empty, which reads as "fold").
-    """
-
-    if not isinstance(playback_channels, int) or isinstance(playback_channels, bool):
-        return None
-    if playback_channels <= 0:
-        return None
-    return flat_graph_channel_plan(topology, width=playback_channels).mono_fold_output
 
 
 def _flat_mono_fold_proved(text: str, fold_output: int) -> bool:
@@ -215,7 +194,7 @@ def _flat_mono_fold_proved(text: str, fold_output: int) -> bool:
     """
 
     try:
-        payload = yaml.safe_load(text)
+        payload = load_graph_yaml(text)
     except (RecursionError, UnicodeError, ValueError, yaml.YAMLError):
         return False
     if not isinstance(payload, dict):
@@ -240,7 +219,6 @@ def _flat_graph_allowed(
     summary: dict[str, Any],
     program_bake_pipe: bool = False,
     hard_muted_outputs: frozenset[int] = frozenset(),
-    program_dest_map: tuple[int, ...] | None = None,
     required_mono_fold: int | None = None,
     mono_fold_proved: bool = False,
 ) -> GraphSafety:
@@ -273,76 +251,43 @@ def _flat_graph_allowed(
     # `hard_muted_outputs` is proved structurally off the graph, never taken
     # from the renderer's intent.
     #
-    # How the live set is judged depends on what is known about the sink:
-    #
-    # * a RESOLVED `program_dest_map` — dest index IS physical output index, so
-    #   the exact question can be asked. This is what makes muting the WRONG
-    #   channel useless, and (since the map also resolves a composite pairing)
-    #   what catches a wide composite graph whose program landed on the child-A
-    #   pair instead of one output per child.
-    # * UNDECIDED mapping on a graph WIDER than the program — refuse. Counting
-    #   cannot speak: the surplus dests are hard muted, so a graph feeding the
-    #   wrong outputs has exactly as many live channels as the right one.
-    # * UNDECIDED mapping at the program's own width — count: more live channels
-    #   than assigned outputs means at least one lands somewhere undeclared
-    #   under ANY injective mapping. This is why a 2-wide dual-Apple stereo box
-    #   on outputs 0 and 2 is not refused.
+    # A graph WIDER than the program is refused outright: no emitter writes one.
+    # Otherwise a claim inside the graph means dest index IS physical output
+    # index, so the exact question is asked, which is what makes muting the
+    # WRONG channel useless. A claim outside the graph leaves the mapping
+    # undecided, so only the count can speak: more live channels than assigned
+    # outputs means at least one lands somewhere undeclared.
     playback_width = (
         playback_channels
         if isinstance(playback_channels, int) and not isinstance(playback_channels, bool)
         else None
     )
-    live_outputs = (
-        frozenset(range(playback_width)) - hard_muted_outputs
-        if playback_width is not None else frozenset()
-    )
     if allowed and contract.topology_configured and playback_width is not None:
-        code = "flat_full_range_graph_wider_than_topology"
-        if program_dest_map is not None:
-            undeclared = sorted(live_outputs - full_range_outputs)
-            # The RECIPROCAL of "no emission on an undeclared output": a
-            # declared output that nothing feeds. Only the program's dests (and
-            # the fold, which sums onto one of them) carry program, so a declared
-            # output outside that set gets the mixer's mute-floor feed and the
-            # speaker is silent while every mute reads correct.
-            carries_program = frozenset(program_dest_map) | (
-                frozenset() if required_mono_fold is None
-                else frozenset({required_mono_fold})
-            )
-            silent = sorted(full_range_outputs - carries_program)
-            if undeclared:
-                detail = (
-                    f"flat full-range graph emits on physical output(s) "
-                    f"{', '.join(str(index) for index in undeclared)}, which the "
-                    f"saved full-range topology does not assign"
-                )
-            elif silent:
-                code = "flat_full_range_graph_declared_output_unfed"
-                detail = (
-                    f"flat full-range graph routes no program to declared "
-                    f"physical output(s) "
-                    f"{', '.join(str(index) for index in silent)}; the program "
-                    f"reaches {', '.join(str(index) for index in sorted(carries_program))}"
-                )
-            else:
-                detail = ""
-        elif playback_width > FLAT_PROGRAM_WIDTH:
-            code = "flat_full_range_graph_mapping_undecided"
+        live_outputs = frozenset(range(playback_width)) - hard_muted_outputs
+        undeclared = live_outputs - full_range_outputs
+        detail = ""
+        if playback_width > FLAT_PROGRAM_WIDTH:
             detail = (
-                f"flat full-range graph is {playback_channels} channels wide on "
-                f"a sink whose program-to-output mapping is undecided, so no "
-                f"live channel can be traced to a declared physical output"
+                f"flat full-range graph is {playback_width} channels wide; the "
+                f"program it carries is {FLAT_PROGRAM_WIDTH}"
             )
-        else:
-            over_wide = len(live_outputs) > len(full_range_outputs)
+        elif undeclared and full_range_outputs <= frozenset(range(FLAT_PROGRAM_WIDTH)):
+            detail = (
+                f"flat full-range graph emits on physical output(s) "
+                f"{', '.join(str(index) for index in sorted(undeclared))}, "
+                f"which the saved full-range topology does not assign"
+            )
+        elif len(live_outputs) > len(full_range_outputs):
             detail = (
                 f"flat full-range graph exposes {len(live_outputs)} output "
                 f"channels, but saved full-range topology assigns only "
                 f"{len(full_range_outputs)} physical output(s)"
-            ) if over_wide else ""
+            )
         if detail:
             allowed = False
-            issues.append(_issue("blocker", code, detail))
+            issues.append(_issue(
+                "blocker", "flat_full_range_graph_wider_than_topology", detail
+            ))
     if not allowed:
         if contract.classification == CONTRACT_UNCONFIGURED:
             issues.append(_issue(

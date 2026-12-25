@@ -20,14 +20,17 @@ from __future__ import annotations
 import math
 from typing import Any, Mapping, NamedTuple
 
+import yaml
+
 from jasper.bass_extension.dynamic_graph import PREFIX as DYNAMIC_BASS_PREFIX
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.biquad import (
     EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, EVALUABLE_Q_MAX, EVALUABLE_Q_MIN,
     SHELF_BIQUAD_TYPES, SHELF_Q, SHELF_Q_EMIT_DECIMALS, headroom_charge_db,
 )
 from jasper.platform.json_fields import finite_float
 
-from .graph_safety import GraphView, view_from_emitted_text
+from .graph_safety import view_from_yaml_dict
 from .graph_transfer import GraphTransferError, complex_channel_transfer, mixer_mapping
 from .profile import ActiveSpeakerConfigError
 from .rear_calibration import rear_output_gains
@@ -49,9 +52,12 @@ class ProgramHeadroomUnreadable(ActiveSpeakerConfigError):
     code = "program_headroom_unreadable"
 
 
-def graph_headroom_db(view: GraphView) -> float:
+def graph_headroom_db(text: str) -> float:
     """The attenuation an emitted active program graph applies before the split, dB (#5909)."""
-    headroom = view.filters.get(PROGRAM_HEADROOM_FILTER)
+    try:
+        headroom = view_from_yaml_dict(load_graph_yaml(text)).filters.get(PROGRAM_HEADROOM_FILTER)
+    except yaml.YAMLError as exc:
+        raise ProgramHeadroomUnreadable(f"the graph is not YAML: {exc}") from exc
     gain = finite_float(headroom.params.get("gain")) if headroom is not None and headroom.type == "Gain" else None
     if gain is None:
         raise ProgramHeadroomUnreadable(f"the graph has no finite {PROGRAM_HEADROOM_FILTER} gain")
@@ -63,7 +69,7 @@ def written_headroom_db(text: str | None) -> float:
     writes no readable :data:`PROGRAM_HEADROOM_FILTER`, as a driver-domain graph does.
     For disclosed numbers only; a judge reads :func:`graph_headroom_db`, which refuses."""
     try:
-        return graph_headroom_db(view_from_emitted_text(text or ""))
+        return graph_headroom_db(text or "")
     except ProgramHeadroomUnreadable:
         return 0.0
 

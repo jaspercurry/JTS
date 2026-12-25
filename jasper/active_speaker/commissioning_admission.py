@@ -9,6 +9,7 @@ from typing import Any
 import yaml
 
 from jasper.audio_measurement.evidence_identity import json_fingerprint
+from jasper.camilla.graph_yaml import load_graph_yaml
 
 
 class ActiveCommissioningAdmissionError(RuntimeError):
@@ -24,7 +25,7 @@ def parse_running_graph(running_config_raw: str | None) -> dict[str, Any]:
     """
 
     try:
-        parsed = yaml.safe_load(running_config_raw or "")
+        parsed = load_graph_yaml(running_config_raw or "")
     except yaml.YAMLError as exc:
         raise ActiveCommissioningAdmissionError(
             "running CamillaDSP graph is not parseable"

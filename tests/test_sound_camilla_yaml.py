@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import pytest
 
+from jasper.camilla.emit import FLAT_PROGRAM_WIDTH
 from jasper.output.topology_store import new_topology_draft
 from jasper.platform.biquad import PeqFilter
 from jasper.sound.camilla_yaml import (
@@ -719,31 +720,26 @@ def _unconfigured_draft():
     return new_topology_draft()
 
 
-def _composite_mono_topology():
-    """A mono cabinet on a dual-Apple composite sink."""
+def _mono_past_the_graph_topology():
+    """A mono cabinet on output 5 of a wide DAC: a claim no graph channel reaches."""
     from jasper.output.topology import OutputTopology
 
     return OutputTopology.from_mapping({
         "artifact_schema_version": 1,
         "kind": "jts_output_topology",
-        "topology_id": "dual-mono",
-        "name": "Mono on a composite sink",
+        "topology_id": "far",
+        "name": "Mono on a high output",
         "status": "verified",
         "hardware": {
-            "device_id": "dual_apple_usb_c_dac_4ch",
-            "device_label": "Dual Apple",
-            "physical_output_count": 4,
-            "child_devices": [
-                {"child_id": "a", "device_id": "apple_usb_c_dongle",
-                 "device_label": "Apple A", "physical_output_indexes": [0, 1]},
-                {"child_id": "b", "device_id": "apple_usb_c_dongle",
-                 "device_label": "Apple B", "physical_output_indexes": [2, 3]},
-            ],
+            "device_id": "hifiberry_dac8x",
+            "device_label": "HiFiBerry DAC8x",
+            "physical_output_count": 8,
+            "card_id": "DAC8",
         },
         "speaker_groups": [{
             "id": "main", "label": "Main speaker", "kind": "mono",
             "mode": "full_range_passive",
-            "channels": [{"role": "full_range", "physical_output_index": 0}],
+            "channels": [{"role": "full_range", "physical_output_index": 5}],
         }],
         "routing": {"mono_group_id": "main"},
     })
@@ -769,7 +765,7 @@ def _channel_filter_names(doc, channel: int) -> list[str]:
         pytest.param(lambda: _mono_topology(1), 1, id="mono-on-output-1"),
         pytest.param(_stereo_topology, None, id="stereo"),
         pytest.param(_unconfigured_draft, None, id="unconfigured-draft"),
-        pytest.param(_composite_mono_topology, None, id="mono-on-composite-sink"),
+        pytest.param(_mono_past_the_graph_topology, None, id="mono-past-the-graph"),
     ],
 )
 def test_master_gain_folds_both_program_channels_only_onto_a_declared_mono_output(
@@ -819,8 +815,6 @@ def test_master_gain_folds_both_program_channels_only_onto_a_declared_mono_outpu
 
 def test_mono_fold_is_refused_when_it_would_leave_an_output_live():
     """The fold and the complement mute are two halves of one answer."""
-    from jasper.sound.camilla_yaml import FLAT_GRAPH_WIDTH
-
     # Fold with no mute at all: channel 1 stays live on an undeclared output.
     with pytest.raises(ValueError):
         emit_sound_config(SoundProfile(enabled=False), mono_fold_output=0)
@@ -830,82 +824,14 @@ def test_mono_fold_is_refused_when_it_would_leave_an_output_live():
         emit_sound_config(
             SoundProfile(enabled=False),
             muted_outputs=[0],
-            mono_fold_output=FLAT_GRAPH_WIDTH,
+            mono_fold_output=FLAT_PROGRAM_WIDTH,
         )
 
 
-def test_composite_sink_is_never_index_muted():
-    """A dual-Apple composite puts L on output 0 and R on output 2."""
-    from jasper.output.topology import OutputTopology
-    from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
-
-    composite = OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": "jts_output_topology",
-        "topology_id": "dual",
-        "name": "Dual Apple",
-        "status": "verified",
-        "hardware": {
-            "device_id": "dual_apple_usb_c_dac_4ch",
-            "device_label": "Dual Apple",
-            "physical_output_count": 4,
-            "child_devices": [
-                {"child_id": "a", "device_id": "apple_usb_c_dongle",
-                 "device_label": "Apple A", "physical_output_indexes": [0, 1]},
-                {"child_id": "b", "device_id": "apple_usb_c_dongle",
-                 "device_label": "Apple B", "physical_output_indexes": [2, 3]},
-            ],
-        },
-        "speaker_groups": [
-            {"id": "left", "label": "Left", "kind": "left",
-             "mode": "full_range_passive",
-             "channels": [{"role": "full_range", "physical_output_index": 0}]},
-            {"id": "right", "label": "Right", "kind": "right",
-             "mode": "full_range_passive",
-             "channels": [{"role": "full_range", "physical_output_index": 2}]},
-        ],
-        "routing": {"main_left_group_id": "left", "main_right_group_id": "right"},
-    })
-
-    assert "commission_mute" not in emit_flat_outputd_cutover_config(topology=composite)
-
-
-def test_out_of_width_assignment_is_never_index_muted():
-    """A claim on output 5 proves the graph is not addressing outputs by index."""
-    from jasper.output.topology import OutputTopology
-    from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
-
-    far = OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": "jts_output_topology",
-        "topology_id": "far",
-        "name": "Mono on a high output",
-        "status": "verified",
-        "hardware": {
-            "device_id": "hifiberry_dac8x",
-            "device_label": "HiFiBerry DAC8x",
-            "physical_output_count": 8,
-            "card_id": "DAC8",
-        },
-        "speaker_groups": [{
-            "id": "main", "label": "Main speaker", "kind": "mono",
-            "mode": "full_range_passive",
-            "channels": [{"role": "full_range", "physical_output_index": 5}],
-        }],
-        "routing": {"mono_group_id": "main"},
-    })
-
-    assert "commission_mute" not in emit_flat_outputd_cutover_config(topology=far)
-
-
 def test_emit_sound_config_rejects_muting_every_channel():
-    import pytest
-
-    from jasper.sound.camilla_yaml import FLAT_GRAPH_WIDTH
-
-    with pytest.raises(ValueError, match="wholly silent"):
+    with pytest.raises(ValueError):
         emit_sound_config(
-            SoundProfile(enabled=False), muted_outputs=range(FLAT_GRAPH_WIDTH)
+            SoundProfile(enabled=False), muted_outputs=range(FLAT_PROGRAM_WIDTH)
         )
 
 
@@ -939,307 +865,10 @@ def test_muted_outputs_leaves_the_CLAIMED_channel_byte_identical():
     )
 
 
-# --- graph WIDTH --------------------------------------------------------------
-#
-# INERT: no production caller passes anything but the default. The axis exists
-# so a wider passive sink (the dual-Apple composite's four physical outputs) can
-# be emitted by this same lane later; WHICH output each dest drives there is a
-# separate decision, so nothing here routes program past the program's channels.
-
-
-def test_every_width_this_emitter_uses_is_one_the_ring_accepts():
-    """Both halves of the graph are rings (ADR-0100), so the program's width is
-    bounded as well as the output's."""
-    from jasper.fanin.ring_header import MAX_RING_CHANNELS, MIN_RING_CHANNELS
-    from jasper.sound.camilla_yaml import FLAT_GRAPH_WIDTH, FLAT_PROGRAM_WIDTH
-
-    assert MIN_RING_CHANNELS <= FLAT_PROGRAM_WIDTH <= MAX_RING_CHANNELS
-    assert MIN_RING_CHANNELS <= FLAT_GRAPH_WIDTH <= MAX_RING_CHANNELS
-
-
-@pytest.mark.parametrize("width", [2, 3, 4, 8])
-def test_width_moves_the_outputs_and_never_the_program(width):
-    """A wide graph gains OUTPUTS; the program it carries stays stereo."""
-    import yaml as yaml_lib
-
-    from jasper.sound.camilla_yaml import FLAT_PROGRAM_WIDTH
-
-    doc = yaml_lib.safe_load(
-        emit_sound_config(SoundProfile(enabled=False), width=width)
-    )
-
-    assert doc["devices"]["volume_limit"] == 0.0
-    assert doc["devices"]["capture"]["channels"] == FLAT_PROGRAM_WIDTH
-    assert doc["devices"]["playback"]["channels"] == width
-    mixer = doc["mixers"]["master_gain"]
-    assert mixer["channels"] == {"in": FLAT_PROGRAM_WIDTH, "out": width}
-    assert [entry["dest"] for entry in mixer["mapping"]] == list(range(width))
-    # No dest may draw on a channel the program does not have — the mixer would
-    # not load, and at width 2 it never could, so only a wide graph can regress.
-    assert {
-        source["channel"]
-        for entry in mixer["mapping"]
-        for source in entry["sources"]
-    } <= set(range(FLAT_PROGRAM_WIDTH))
-    # ...and none may draw on nothing: a sourceless dest is not a spelling this
-    # repo has ever loaded. Surplus dests take the parked graph's shape instead.
-    assert all(entry["sources"] for entry in mixer["mapping"])
-
-
-@pytest.mark.parametrize("fold_output", [None, 0, 1])
-def test_a_wide_graph_carries_the_program_and_mutes_every_other_output(
-    fold_output,
-):
-    """Width 4: the program reaches its declared dests, the rest are silent."""
-    import yaml as yaml_lib
-
-    from jasper.active_speaker.camilla_names import STARTUP_MUTE_GAIN_DB
-    from jasper.active_speaker.camilla_names import output_commission_mute_name
-    from jasper.camilla.emit import MONO_SUM_GAIN_DB
-    from jasper.sound.camilla_yaml import FLAT_PROGRAM_WIDTH
-
-    width = 4
-    live = {0, 1} if fold_output is None else {fold_output}
-    muted = sorted(set(range(width)) - live)
-    doc = yaml_lib.safe_load(
-        emit_sound_config(
-            SoundProfile(enabled=False),
-            width=width,
-            muted_outputs=muted,
-            mono_fold_output=fold_output,
-        )
-    )
-
-    mapping = {
-        entry["dest"]: entry["sources"]
-        for entry in doc["mixers"]["master_gain"]["mapping"]
-    }
-    assert sorted(mapping) == list(range(width))
-    if fold_output is None:
-        for dest in live:
-            assert mapping[dest] == [{"channel": dest, "gain": 0, "inverted": False}]
-    else:
-        fold = mapping[fold_output]
-        assert [source["channel"] for source in fold] == list(
-            range(FLAT_PROGRAM_WIDTH)
-        )
-        assert [source["gain"] for source in fold] == [
-            pytest.approx(MONO_SUM_GAIN_DB, abs=1e-4)
-        ] * FLAT_PROGRAM_WIDTH
-    # A surplus dest's ONE feed sits at the hard-mute floor. Pin the VALUE, not
-    # just the channel: in the width shape that passes no explicit mutes those
-    # dests get no Filter step at all, so this gain is the emitter's only
-    # attenuation on them — at unity it would put full-scale program on an
-    # output nothing declared.
-    for dest in range(FLAT_PROGRAM_WIDTH, width):
-        assert mapping[dest] == [
-            {
-                "channel": 0,
-                "gain": pytest.approx(STARTUP_MUTE_GAIN_DB, abs=1e-4),
-                "inverted": False,
-            }
-        ]
-    for channel in muted:
-        mute_name = output_commission_mute_name(channel)
-        assert _channel_filter_names(doc, channel)[-1] == mute_name
-        assert doc["filters"][mute_name]["parameters"]["mute"] is True
-    for channel in live:
-        assert (
-            output_commission_mute_name(channel)
-            not in _channel_filter_names(doc, channel)
-        )
-    # The complement check bounds on the GRAPH's width, not the default: muting
-    # only channel 1 leaves 2 and 3 live, and a fold that lands raw program on
-    # them is refused. Bounded at the default width this would emit.
-    with pytest.raises(ValueError):
-        emit_sound_config(
-            SoundProfile(enabled=False),
-            width=width,
-            muted_outputs=[1],
-            mono_fold_output=0,
-        )
-
-
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        # Ring B is the playback half (ADR-0100): a width outside the ring's
-        # accept-set fails the ioplug open rather than degrading.
-        pytest.param({"width": 1}, id="narrower-than-the-ring-carries"),
-        pytest.param({"width": 9}, id="wider-than-the-ring-carries"),
-        pytest.param({"width": 4, "muted_outputs": [4]}, id="mute-past-the-width"),
-        # A surplus channel has no room/preference chain, so a fold onto one
-        # would land UNCORRECTED program on a declared output — and the runtime
-        # contract judges mutes, not chains, so it would allow it.
-        pytest.param(
-            {"width": 4, "muted_outputs": [0, 1, 2], "mono_fold_output": 3},
-            id="fold-past-the-program",
-        ),
-        # snapserver's pipe source is a fixed stereo wire.
-        pytest.param(
-            {
-                "width": 4,
-                "enable_rate_adjust": False,
-                "playback_pipe_path": "/run/jasper-snapserver/snapfifo",
-            },
-            id="wide-graph-on-the-stereo-pipe-wire",
-        ),
-    ],
-)
-def test_a_width_this_lane_cannot_honour_is_refused(kwargs):
-    with pytest.raises(ValueError):
-        emit_sound_config(SoundProfile(enabled=False), **kwargs)
-
-
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        pytest.param({}, id="golden"),
-        pytest.param({"muted_outputs": [1]}, id="muted"),
-        pytest.param(
-            {"muted_outputs": [1], "mono_fold_output": 0}, id="mono-folded"
-        ),
-        pytest.param(
-            {
-                "room_peqs": [PeqFilter(freq=80.0, q=4.0, gain=-3.0)],
-                "room_peqs_right": [PeqFilter(freq=120.0, q=2.0, gain=-2.0)],
-                "channel_delays_ms": (1.5, 0.5),
-                "output_trim_db": 4.0,
-            },
-            id="leader-bake",
-        ),
-    ],
-)
-def test_the_default_width_emits_the_same_bytes_as_omitting_it(kwargs):
-    """The solo-impact contract: passing the default changes nothing. The
-    fixture goldens pin the omitted side; this pins the two to each other,
-    including the mute/fold shapes the goldens do not cover."""
-    profile = SoundProfile(enabled=True, curve_id="harman")
-    from jasper.sound.camilla_yaml import FLAT_GRAPH_WIDTH
-
-    assert emit_sound_config(profile, width=FLAT_GRAPH_WIDTH, **kwargs) == (
-        emit_sound_config(profile, **kwargs)
-    )
-
-
-def test_the_flat_cutover_default_width_emits_the_same_bytes_as_omitting_it():
-    from jasper.sound.camilla_yaml import (
-        FLAT_GRAPH_WIDTH,
-        emit_flat_outputd_cutover_config,
-    )
-
-    for topology in (_mono_topology(0), _stereo_topology(), _unconfigured_draft()):
-        assert emit_flat_outputd_cutover_config(
-            topology=topology, width=FLAT_GRAPH_WIDTH
-        ) == emit_flat_outputd_cutover_config(topology=topology)
-
-
-# A real registry device with more outputs than the program has channels, so a
-# graph can legitimately be rendered wider than stereo on it.
-_WIDE_DAC = {
-    "device_id": "hifiberry_dac8x",
-    "device_label": "HiFiBerry DAC8x",
-    "card_id": "DAC8",
-    "physical_output_count": 8,
-}
-
-
-def _wide_stereo_topology():
-    """Stereo on outputs 0 and 1 of an 8-output DAC — a box whose graph can be
-    rendered wider than the program without changing which outputs it claims."""
-    from jasper.output.topology import OutputTopology
-
-    return OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": "jts_output_topology",
-        "topology_id": "wide-stereo",
-        "name": "Stereo on a wide DAC",
-        "status": "verified",
-        "hardware": dict(_WIDE_DAC),
-        "speaker_groups": [
-            {"id": "left", "label": "Left", "kind": "left",
-             "mode": "full_range_passive",
-             "channels": [{"role": "full_range", "physical_output_index": 0}]},
-            {"id": "right", "label": "Right", "kind": "right",
-             "mode": "full_range_passive",
-             "channels": [{"role": "full_range", "physical_output_index": 1}]},
-        ],
-        "routing": {"main_left_group_id": "left", "main_right_group_id": "right"},
-    })
-
-
-def _wide_mono_topology(output_index: int):
-    """One full-range output at ``output_index`` of the same 8-output DAC."""
-    from jasper.output.topology import OutputTopology
-
-    return OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": "jts_output_topology",
-        "topology_id": "wide-mono",
-        "name": "Mono on a wide DAC",
-        "status": "verified",
-        "hardware": dict(_WIDE_DAC),
-        "speaker_groups": [{
-            "id": "main", "label": "Main speaker", "kind": "mono",
-            "mode": "full_range_passive",
-            "channels": [{"role": "full_range",
-                          "physical_output_index": output_index,
-                          "identity_verified": True}],
-        }],
-        "routing": {"mono_group_id": "main"},
-    })
-
-
-@pytest.mark.parametrize("output_index", [2, 3])
-def test_the_plan_withholds_a_fold_onto_an_output_past_the_program(output_index):
-    """A mono box whose one output sits past the program's channels gets mutes
-    but NO fold.
-    """
-    from jasper.sound.camilla_yaml import (
-        emit_flat_outputd_cutover_config,
-        flat_graph_channel_plan,
-    )
-
-    width = 4
-    topology = _wide_mono_topology(output_index)
-
-    plan = flat_graph_channel_plan(topology, width=width)
-
-    assert plan.mono_fold_output is None
-    assert plan.muted_outputs == frozenset(range(width)) - {output_index}
-    # And the render that consumes the plan still completes.
-    assert emit_flat_outputd_cutover_config(topology=topology, width=width)
-
-
-def test_the_flat_cutover_threads_its_width_into_the_channel_plan():
-    """``width`` must reach :func:`flat_graph_channel_plan` — and through it the
-    SSOT's ``flat_graph_muted_outputs(topology, width=…)`` — or a wide graph
-    would mute only the stereo complement and leave the surplus outputs live on
-    a DAC the topology never assigned them to."""
-    import yaml as yaml_lib
-
-    from jasper.active_speaker.camilla_names import output_commission_mute_name
-    from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
-
-    doc = yaml_lib.safe_load(
-        emit_flat_outputd_cutover_config(topology=_wide_stereo_topology(), width=4)
-    )
-
-    assert doc["devices"]["playback"]["channels"] == 4
-    assert [_channel_filter_names(doc, index)[-1] for index in (2, 3)] == [
-        output_commission_mute_name(2),
-        output_commission_mute_name(3),
-    ]
-    for channel in (0, 1):
-        assert output_commission_mute_name(channel) not in _channel_filter_names(
-            doc, channel
-        )
-
-
 # --- the production call shape ------------------------------------------------
 #
 # deploy/install.sh calls emit_flat_outputd_cutover_config with out_path ONLY,
-# so `topology=None` -> flat_graph_channel_plan(None, ...) ->
+# so `topology=None` -> flat_graph_channel_plan(None) ->
 # load_output_topology_strict(). That is the branch a real box executes; every
 # other test here injects a topology and skips it.
 

@@ -9,9 +9,8 @@ from copy import deepcopy
 import math
 from typing import Any, Callable
 
-import yaml
-
 from jasper.camilla.emit import emit_delay_filter, emit_gain_filter, emit_mixer
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.json_fields import CodedFieldError, JsonFields, finite_float
 from jasper.output.speaker_layout import CardioidCabinet
 
@@ -283,11 +282,11 @@ def compile_rear_stage(document: Mapping[str, Any], *, front_channel: int, rear_
 
     def emit_chain(name: str, channel: int, value: Mapping[str, Any]) -> None:
         gain = rear_stage_gain_name(rear_channel, name)
-        filters.update(yaml.safe_load("\n".join(emit_gain_filter(gain, value["gain_db"], inverted=value["inverted"], mute=value["muted"]))))
+        filters.update(load_graph_yaml("\n".join(emit_gain_filter(gain, value["gain_db"], inverted=value["inverted"], mute=value["muted"]))))
         names = [gain]
         if value["delay_ms"]:
             delay_name = f"{prefix}_{name}_delay"
-            filters.update(yaml.safe_load("\n".join(emit_delay_filter(delay_name, delay_ms=value["delay_ms"]))))
+            filters.update(load_graph_yaml("\n".join(emit_delay_filter(delay_name, delay_ms=value["delay_ms"]))))
             names.append(delay_name)
         for i, item in enumerate(value["filters"]):
             filter_name = f"{prefix}_{name}_{i}"
@@ -303,7 +302,7 @@ def compile_rear_stage(document: Mapping[str, Any], *, front_channel: int, rear_
          [(i, [(i, 0.0, False)] + ([(channel_count, 0.0, False)] if i == rear_channel else []))
           for i in range(channel_count)]),
     ):
-        mixers.update(yaml.safe_load(emit_mixer(mixer_name, channels_in=width_in,
+        mixers.update(load_graph_yaml(emit_mixer(mixer_name, channels_in=width_in,
                                                 channels_out=width_out, mapping=mapping)))
     pipeline.append({"type": "Mixer", "name": split})
     for name, channel in (("bass", rear_channel), ("cancellation", channel_count)):

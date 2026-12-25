@@ -10,7 +10,6 @@ import yaml
 
 from jasper.active_speaker.program_headroom import program_peak
 from jasper.active_speaker import camilla_yaml as emit
-from jasper.active_speaker.camilla_yaml.gates import _assert_tweeter_outputs_protected
 from jasper.active_speaker import graph_safety as gs
 from jasper.active_speaker.graph_transfer import complex_channel_transfer
 from jasper.active_speaker.crossover_section import sections_by_role
@@ -486,25 +485,6 @@ def test_a_rear_named_filter_smuggled_into_a_graph_without_a_rear_output_refuses
     result = _classify(topology, _reserialized(text, payload))
     assert not result.allowed
     assert "active_output_driver_chain_unrecognized" in {i["code"] for i in result.issues}
-
-
-def test_the_undecorated_program_graph_keeps_the_emitter_drift_guard():
-    """The tweeter gate's text view REFUSES CamillaDSP's re-serialised dialect
-    — that refusal is the drift check, so only a decorated graph is read back
-    parsed."""
-    preset, _ = _rear_pair("mono")
-    text = emit.emit_active_speaker_program_config(preset, playback_device=ACTIVE_PCM, **_PROGRAM_KWARGS)
-    with pytest.raises(ActiveSpeakerConfigError):
-        _assert_tweeter_outputs_protected(
-            yaml.safe_dump(yaml.safe_load(text)), preset,
-        )
-
-
-def test_the_decorated_baseline_gate_reads_the_re_serialised_graph():
-    preset, _, text = _cardioid_baseline()
-    _assert_tweeter_outputs_protected(text, preset, decorated=True)
-    with pytest.raises(ActiveSpeakerConfigError):
-        _assert_tweeter_outputs_protected("pipeline: [", preset, decorated=True)
 
 
 @pytest.mark.parametrize("role_channels,parked,expected,rear_muted", [

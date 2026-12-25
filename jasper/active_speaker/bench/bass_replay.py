@@ -14,6 +14,7 @@ from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 from jasper.audio_measurement.snr_policy import DBFS_FLOOR
 from jasper.bass_extension.dynamic import as_dynamic_bass_descriptor
 from jasper.bass_extension.dynamic_graph import build_native_dynamic_bass_graph, dynamic_bass_owner_groups, validated_base_graph
+from jasper.camilla.graph_yaml import load_graph_yaml
 
 from ..profile import ActiveSpeakerPreset
 from .replay import replay_graph, replay_levels
@@ -23,7 +24,7 @@ def replay_bass(graph: Path, stimulus: Path, out: Path, *, main_db: float,
                 descriptor: Mapping, channels: tuple[int, ...],
                 preset: ActiveSpeakerPreset | None = None) -> dict:
     settings = as_dynamic_bass_descriptor(descriptor)
-    source = yaml.safe_load(graph.read_text())
+    source = load_graph_yaml(graph.read_text())
     groups = dynamic_bass_owner_groups(channels, (
         (output.side, output.driver_role, output.output_variant, output.index)
         for output in (preset.channel_map.outputs if preset is not None else ())

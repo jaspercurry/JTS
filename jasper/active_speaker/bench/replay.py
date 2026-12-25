@@ -12,12 +12,12 @@ import math
 import wave
 
 import numpy as np
-import yaml
 
 from jasper.audio_measurement.band_ladders import BASS_BANDS_HZ, band_ladder_name
 from jasper.audio_measurement.deconv import DEFAULT_MAX_CAPTURE_SECONDS
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 from jasper.audio_measurement.snr_policy import band_levels_dbfs
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.json_fields import sha256_file
 
 from ..graph_safety import view_from_yaml_dict
@@ -42,7 +42,7 @@ def replay_graph(graph: Path, stimulus: Path, out: Path, *, main_db: float) -> d
         capture_filename=str(stimulus.resolve()), capture_header=header,
         playback_filename=str(raw), processing_precision=DEPLOYED_PROCESSING_PRECISION)
     if any(filter_.params.get("fader") == "Aux1" for filter_ in
-           view_from_yaml_dict(yaml.safe_load(derived.yaml_text)).filters.values()):
+           view_from_yaml_dict(load_graph_yaml(derived.yaml_text)).filters.values()):
         raise ValueError("dsp_replay_fader_invalid")
     out.mkdir(parents=True, exist_ok=True)
     config.write_text(derived.yaml_text)

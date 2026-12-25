@@ -38,6 +38,7 @@ from typing import Any
 
 import yaml
 
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.output.topology import canonical_fingerprint
 
 from .profile import ActiveSpeakerConfigError
@@ -108,7 +109,7 @@ def active_layer_a_projection(config_text: str) -> dict[str, Any]:
     """
 
     try:
-        raw = yaml.safe_load(config_text)
+        raw = load_graph_yaml(config_text)
     except yaml.YAMLError as exc:
         raise ActiveSpeakerConfigError(
             "active Layer-A graph must be parseable YAML"

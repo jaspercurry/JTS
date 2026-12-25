@@ -8,9 +8,9 @@ from __future__ import annotations
 from typing import Sequence
 
 import numpy as np
-import yaml
 
 from jasper.audio_measurement.program import RoleBand
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.output.topology import OutputTopology
 from jasper.output.speaker_layout import measurement_target_id
 
@@ -29,7 +29,7 @@ def scope_gains_db(graph_text_for_scope: str, graph_text_for_candidate: str,
     if graph_text_for_scope == graph_text_for_candidate:
         return gains
     targets = active_driver_targets(topology)
-    graphs = [yaml.safe_load(text) for text in (graph_text_for_scope, graph_text_for_candidate)]
+    graphs = [load_graph_yaml(text) for text in (graph_text_for_scope, graph_text_for_candidate)]
     outputs = {target["output_index"]: target["output_index"] for target in targets}
     for role in roles:
         band = (role.band.lower_hz, role.band.upper_hz)

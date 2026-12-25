@@ -512,6 +512,8 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "cardioid_compare_unavailable": "The applied tune cannot compare the rear output.",
         "delay_graph_proof_failed": "The candidate's graph does not bind its delay to the outputs of the driver it names.",
         "tweeter_unprotected": "The candidate's graph leaves a tweeter output without its protective high-pass.",
+        "volume_limit_missing": "The candidate's graph does not state the volume ceiling.",
+        "volume_limit_positive": "The candidate's graph allows a volume above the ceiling.",
     },
     ("review_candidate", "Review the candidate graph and driver declaration."): {
         "audition_rear_muted_in_tune": "The applied tune mutes the rear output, so there is nothing to compare.",

@@ -45,7 +45,7 @@ from .runtime_contract import (
 )
 from .state_paths import baseline_profile_state_path
 
-logger = logging.getLogger("jasper.active_speaker.runtime_contract")
+logger = logging.getLogger(__name__)
 
 # The ONE flat outputd startup graph. It is a RING graph: the ring is the only
 # transport (ADR-0100), so there is no sibling to re-seed instead of.
@@ -195,6 +195,7 @@ def build_parked_muted_graph(
 def parked_safe_graph_decision(
     topology: OutputTopology,
     *,
+    graph: GraphSafety | None = None,
     config_path: str | Path | None = None,
     reason: str = "temporarily parked before changing saved speaker layout",
 ) -> SafeGraphDecision:
@@ -202,12 +203,14 @@ def parked_safe_graph_decision(
 
     This is the only temporary graph topology replacement may load before it
     writes new speaker intent.  It has a File sink and every output terminally
-    muted, so it is legal for both the old and proposed topology.
+    muted, so it is legal for both the old and proposed topology. ``graph`` is
+    the verdict of a caller that built the parked graph itself.
     """
 
     contract = classify_output_contract(topology)
-    text, graph = build_parked_muted_graph(topology, config_path=config_path)
-    if text is not None and graph.allowed:
+    if graph is None:
+        _text, graph = build_parked_muted_graph(topology, config_path=config_path)
+    if graph.allowed:
         return SafeGraphDecision(
             status=PARKED_MUTED_STATUS,
             selected_config_path=str(parked_muted_config_path(config_path)),
@@ -336,60 +339,41 @@ def safe_graph_for_current_topology(
             "applied_baseline_locator_mismatch",
             "preferred graph does not match the applied-baseline authority",
         )
-    if (
-        current_graph
-        and current_graph.allowed
-        and topology_allows_flat_dac_graph(contract)
-        # A program-bake pipe is allowed by the verifier but is NOT a selectable
-        # solo graph: its File sink feeds the snapserver FIFO, so preserving it
-        # on a solo speaker would leave the DAC silent.
-        and current_graph.classification != GRAPH_PROGRAM_BAKE_PIPE
-        # The PARKED graph is the same shape of trap: legal for ANY topology, so
-        # without this it would be "preserved" forever after a reset. The
-        # exclusion lets the selector fall through to `select_flat` once the
-        # household saves an explicit passive layout.
-        and current_graph.classification != GRAPH_PARKED_ALL_MUTED
-    ):
+
+    def decide(status: str, path: str | None, reason: str, **extra: Any) -> SafeGraphDecision:
         return SafeGraphDecision(
-            status="preserve_current",
-            selected_config_path=current_path,
-            reason="current CamillaDSP graph is legal for saved topology",
-            topology_contract=contract,
-            current_graph=current_graph,
-            preferred_graph=preferred_graph,
+            status, path, reason, contract,
+            current_graph=current_graph, preferred_graph=preferred_graph, **extra,
         )
-    if (
-        current_graph
-        and current_graph.allowed
-        and current_graph.classification == GRAPH_APPROVED_ACTIVE_RUNTIME
+
+    allows_flat = topology_allows_flat_dac_graph(contract)
+    # A program-bake pipe is allowed by the verifier but is NOT a selectable
+    # solo graph: its File sink feeds the snapserver FIFO, so preserving it
+    # on a solo speaker would leave the DAC silent. The PARKED graph is the same
+    # shape of trap: legal for ANY topology, so it would be "preserved" forever
+    # after a reset instead of falling through to `select_flat`.
+    if current_graph.allowed and (
+        current_graph.classification not in (GRAPH_PROGRAM_BAKE_PIPE, GRAPH_PARKED_ALL_MUTED)
+        if allows_flat
+        else current_graph.classification == GRAPH_APPROVED_ACTIVE_RUNTIME
     ):
-        return SafeGraphDecision(
-            status="preserve_current",
-            selected_config_path=current_path,
-            reason="current approved active-speaker runtime graph is legal for saved topology",
-            topology_contract=contract,
-            current_graph=current_graph,
-            preferred_graph=preferred_graph,
+        kind = "CamillaDSP" if allows_flat else "approved active-speaker runtime"
+        return decide(
+            "preserve_current", current_path, f"current {kind} graph is legal for saved topology"
         )
     if (
         preferred_graph
         and preferred_graph.allowed
         and preferred_graph.classification == GRAPH_APPROVED_ACTIVE_RUNTIME
     ):
-        return SafeGraphDecision(
-            status="select_active_baseline",
-            selected_config_path=preferred_path,
-            reason="saved applied active-speaker baseline is legal for saved topology",
-            topology_contract=contract,
-            current_graph=current_graph,
-            preferred_graph=preferred_graph,
+        return decide(
+            "select_active_baseline",
+            preferred_path,
+            "saved applied active-speaker baseline is legal for saved topology",
         )
 
-    if topology_allows_flat_dac_graph(contract):
-        # ONE flat graph. It used to choose between a loopback flat config and a
-        # ring sibling by the persisted coupling; under one audio transport
-        # (ADR-0100) the flat graph IS the ring graph, so there is nothing to
-        # choose and no way to re-seed a box off its transport.
+    if allows_flat:
+        # ONE flat graph: under one audio transport (ADR-0100) it IS the ring graph.
         fallback = classify_bass_extension_graph(
             topology,
             evidence_source="persisted_candidate",
@@ -398,22 +382,16 @@ def safe_graph_for_current_topology(
             applied_baseline_path=applied_path,
         )
         if fallback.allowed:
-            return SafeGraphDecision(
-                status="select_flat",
-                selected_config_path=str(flat_config_path),
-                reason="saved topology is an explicit valid passive layout",
-                topology_contract=contract,
-                current_graph=current_graph,
-                preferred_graph=preferred_graph,
+            return decide(
+                "select_flat",
+                str(flat_config_path),
+                "saved topology is an explicit valid passive layout",
                 fallback_graph=fallback,
             )
-        return SafeGraphDecision(
-            status="blocked",
-            selected_config_path=None,
-            reason="flat outputd fallback is unavailable or invalid",
-            topology_contract=contract,
-            current_graph=current_graph,
-            preferred_graph=preferred_graph,
+        return decide(
+            "blocked",
+            None,
+            "flat outputd fallback is unavailable or invalid",
             fallback_graph=fallback,
             issues=fallback.issues,
         )
@@ -430,18 +408,13 @@ def safe_graph_for_current_topology(
     # parks is a state this ladder is SUPPOSED to resolve silently and green.
     regressed = _linearization_headroom_regression(current_graph, preferred_graph)
     if regressed:
-        return SafeGraphDecision(
-            status="blocked",
-            selected_config_path=None,
-            reason=(
-                "the active-speaker graph this box boots no longer proves its "
-                "own headroom charge; parking would silence the speaker on a "
-                "green deploy. Re-emit the "
-                "baseline (`jasper-active-speaker baseline-reemit`) and re-run"
-            ),
-            topology_contract=contract,
-            current_graph=current_graph,
-            preferred_graph=preferred_graph,
+        return decide(
+            "blocked",
+            None,
+            "the active-speaker graph this box boots no longer proves its "
+            "own headroom charge; parking would silence the speaker on a "
+            "green deploy. Re-emit the "
+            "baseline (`jasper-active-speaker baseline-reemit`) and re-run",
             issues=regressed,
         )
     # LAST on purpose — every real graph above has already been considered, so a

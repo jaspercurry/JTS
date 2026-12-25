@@ -34,10 +34,10 @@ from ._common import (
 )
 from .driver_pad import normalise_pad
 from .driver_safety import (
+    DRIVER_RESEARCH_KIND,
     DRIVER_RESEARCH_RESULT_SCHEMA_VERSION,
     _reject_bool_tree,
     compute_driver_safety_profile,
-    driver_protection_policy_view,
     driver_research_targets,
     finalise_research_result,
     normalise_driver_safety_fields,
@@ -55,10 +55,10 @@ from .declaration_vocabulary import (
 
 SCHEMA_VERSION = 1
 DESIGN_DRAFT_KIND = "jts_active_speaker_design_draft"
-DRIVER_RESEARCH_KIND = "jts_active_crossover_driver_research"
 DEFAULT_DESIGN_DRAFT_PATH = Path("/var/lib/jasper/active_speaker_design_draft.json")
 DESIGN_DRAFT_PATH_ENV = "JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE"
 _DESIGN_DRAFT_WRITE_LOCK = threading.RLock()
+# Older builds saved these; a stored copy is never read back.
 _COMPUTED_DRAFT_FIELDS = frozenset({
     "driver_safety_profile", "driver_safety_profile_evaluation", "driver_protection_policy_view",
 })
@@ -87,6 +87,7 @@ _text = _fields._text
 _finite_float = _fields._finite_float
 _positive_float = _fields._positive_float
 _sequence = _fields._sequence
+_frequency_range = _fields._frequency_range
 _mapping = _fields.mapping
 _reject_unknown_keys = _fields._reject_unknown_keys
 
@@ -198,19 +199,6 @@ def _string_list(raw: Any, field_name: str, *, limit: int = _MAX_SOURCES) -> lis
     ]
 
 
-def _frequency_range(raw: Any, field_name: str) -> list[float] | None:
-    if raw is None:
-        return None
-    values = _sequence(raw, field_name, limit=2)
-    if len(values) != 2:
-        raise ActiveSpeakerDesignDraftError(f"{field_name} must contain two values")
-    low = _positive_float(values[0], f"{field_name}[0]")
-    high = _positive_float(values[1], f"{field_name}[1]")
-    if low is None or high is None or low >= high:
-        raise ActiveSpeakerDesignDraftError(f"{field_name} must be an increasing range")
-    return [low, high]
-
-
 def _driver_class(raw: Any, field_name: str) -> str | None:
     value = _text(raw, field_name, max_chars=40)
     if value is None:
@@ -263,10 +251,6 @@ def _normalise_driver_common(raw: Any, prefix: str, *, research: bool) -> dict[s
             raw.get("recommended_lowpass_hz"),
             f"{prefix}.recommended_lowpass_hz",
         ),
-        "do_not_test_below_hz": _positive_float(
-            raw.get("do_not_test_below_hz"),
-            f"{prefix}.do_not_test_below_hz",
-        ),
         "gain_offset_db": gain_offset_db,
         "gain_offset_db_provenance": (
             _gain_offset_provenance(
@@ -290,7 +274,7 @@ def _normalise_driver_common(raw: Any, prefix: str, *, research: bool) -> dict[s
     }
     if research:
         driver["sources"] = _string_list(raw.get("sources"), f"{prefix}.sources")
-    driver.update(normalise_driver_safety_fields(raw, prefix, include_research_evidence=research))
+    driver.update(normalise_driver_safety_fields(raw, prefix, research=research))
     # Pad is operator-owned input, excluded from research and safety limits.
     # compute_driver_safety_profile() folds it into each target's sensitivity;
     # level_trim.declared_driver_gains() owns the resulting trims.
@@ -746,9 +730,6 @@ def design_draft_view(
     if topology is not None:
         research = normalise_driver_research(draft.get("driver_research"))
         out["driver_safety_profile"] = compute_driver_safety_profile(
-            topology, draft.get("manual_settings"), research,
-        )
-        out["driver_protection_policy_view"] = driver_protection_policy_view(
             topology, draft.get("manual_settings"), research,
         )
     return out

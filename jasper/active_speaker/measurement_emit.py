@@ -11,6 +11,7 @@ from typing import Any, Literal, Mapping, Sequence
 
 import yaml
 
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.biquad import FilterSpec
 from jasper.output.topology_store import load_output_topology_strict
 from jasper.active_speaker._common import MeasurementGraphRefused
@@ -28,7 +29,7 @@ from jasper.active_speaker.measured_crossover_candidate import (
     prove_candidate_config,
 )
 from jasper.active_speaker.camilla_names import STARTUP_MUTE_GAIN_DB, output_rear_pending_mute_name
-from jasper.active_speaker.graph_safety import output_terminally_muted, view_from_emitted_text, view_from_yaml_dict
+from jasper.active_speaker.graph_safety import output_terminally_muted, view_from_yaml_dict
 from jasper.active_speaker.measurement import side_outputs
 from jasper.active_speaker.measurement_programs import GRAPH_LAYERS
 from jasper.active_speaker.profile import (
@@ -200,7 +201,7 @@ def compile_tuning_graph(
     if scope == "timing":
         charged = compile_tuning_graph(profile, candidate, preference_filters=preference_filters,
                                        output_trim_db=output_trim_db)
-        candidate = timing_candidate(candidate, headroom_db=graph_headroom_db(view_from_emitted_text(charged)))
+        candidate = timing_candidate(candidate, headroom_db=graph_headroom_db(charged))
         preference_filters, output_trim_db = (), 0.0
     # The shared reducer skips malformed records; refuse before it loses identity.
     if set(candidate.linearization) - set(required_driver_roles(candidate.source_preset.way_count)) or any(
@@ -232,8 +233,8 @@ def compile_tuning_graph(
     prove_candidate_config(candidate, candidate_text)
     _judge_boosts_with_todays_floors(candidate)
     if scope == "candidate_branches":
-        mixers = yaml.safe_load(candidate_text)["mixers"]
-        mixers.update(yaml.safe_load(camilla_yaml._emit_role_routed_mixer(
+        mixers = load_graph_yaml(candidate_text)["mixers"]
+        mixers.update(load_graph_yaml(camilla_yaml._emit_role_routed_mixer(
             candidate.source_preset, branches, side_outputs(profile.topology, side))))
         return _with_mixers(candidate_text, mixers)
     return candidate_text
@@ -250,7 +251,7 @@ def park_muted_outputs(text: str) -> str:
     """``text`` with no split source fed to an output that ends in its pending mute, so a
     summed take parks that output as a branch take parks a target it does not name;
     ``text`` itself when it feeds none (#6113)."""
-    graph = yaml.safe_load(text)
+    graph = load_graph_yaml(text)
     view = view_from_yaml_dict(graph)
     fed = [entry for name, mixer in (graph.get("mixers") or {}).items() if name.startswith("split_active_")
            for entry in mixer["mapping"] if entry.get("sources") and output_terminally_muted(
