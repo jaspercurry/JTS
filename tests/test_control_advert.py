@@ -8,7 +8,6 @@ import logging
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from types import SimpleNamespace
 from xml.dom import minidom
 
 import pytest
@@ -111,21 +110,18 @@ def test_advertised_name_is_never_empty(
     assert "__SPEAKER_NAME__" not in text and "__PEER_ID__" not in text
 
 
-@pytest.mark.parametrize(
-    ("read_identity", "expected"),
-    [
-        pytest.param(lambda: SimpleNamespace(peer_id="uuid-abc-123"), "uuid-abc-123", id="reads_identity"),
-        pytest.param(_boom, "", id="reader_failure_still_advertises"),
-    ],
-)
-def test_default_peer_id_reads_identity(template, tmp_path, monkeypatch, read_identity, expected):
+@pytest.mark.parametrize("stored", ["uuid-abc-123", None], ids=["stored", "no_file"])
+def test_default_peer_id_reads_identity(template, tmp_path, monkeypatch, stored):
     """Consumers address a specific speaker by peer_id; a failed read must
     not take the advert down."""
-    monkeypatch.setattr("jasper.identity.reader.read_identity", read_identity)
+    peer_id_file = tmp_path / "peer_id"
+    if stored is not None:
+        peer_id_file.write_text(stored + "\n")
+    monkeypatch.setattr("jasper.identity.reader.PEER_ID_FILE", str(peer_id_file))
     out = tmp_path / "rendered.service"
     ok = ca.render_control_advert("Kitchen", template=str(template), out=str(out))
     assert ok is True
-    assert _txt_records(out.read_text()) == ["name=Kitchen", "peer_id=" + expected]
+    assert _txt_records(out.read_text()) == ["name=Kitchen", "peer_id=" + (stored or "")]
 
 
 def test_rendered_service_block_matches_static_fallback(template, tmp_path):
