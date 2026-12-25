@@ -94,7 +94,6 @@ REASON_GOOGLE_ROUTES_INVALID_MODE = "google_routes_invalid_travel_mode"
 REASON_GOOGLE_ROUTES_CONFIGURED = "google_routes_configured"
 
 REASON_HOME_ASSISTANT_NOT_CONFIGURED = "home_assistant_not_configured"
-REASON_HOME_ASSISTANT_IMPORT_FAILED = "home_assistant_import_failed"
 REASON_HOME_ASSISTANT_PROBE_RAISED = "home_assistant_probe_raised"
 REASON_HOME_ASSISTANT_UNREACHABLE = "home_assistant_unreachable"
 REASON_HOME_ASSISTANT_CONNECTED = "home_assistant_connected"
@@ -832,7 +831,7 @@ def check_home_assistant(cfg: Config) -> CheckResult:
         pointing at the setup wizard. An integration is not the speaker.
       - Both set, GET /api/ succeeds → ok with the instance name + version.
     """
-    import asyncio as _asyncio
+    from jasper.tools.home_assistant_client import probe_status
 
     label = "Home Assistant"
     setup_url = f"http://{cfg.hostname}/assistant/ha/"
@@ -843,16 +842,9 @@ def check_home_assistant(cfg: Config) -> CheckResult:
             reason=REASON_HOME_ASSISTANT_NOT_CONFIGURED,
         )
     try:
-        from jasper.tools.home_assistant_client import probe_status
-    except ImportError as e:
-        return CheckResult(
-            label, "warn", f"home_assistant import failed: {e}",
-            reason=REASON_HOME_ASSISTANT_IMPORT_FAILED,
-        )
-    try:
-        result = _asyncio.run(probe_status(
+        result = probe_status(
             cfg.ha_url, cfg.ha_token, verify_ssl=cfg.ha_verify_ssl,
-        ))
+        )
     except Exception as e:  # noqa: BLE001
         return CheckResult(
             label, "warn",

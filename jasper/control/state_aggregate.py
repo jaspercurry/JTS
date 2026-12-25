@@ -462,12 +462,8 @@ async def _voice_status(cmd: Callable[..., Any], socket_path: str) -> dict | Non
 
 
 def ha_status(snapshot: Callable[[], dict[str, Any]]) -> dict:
-    """HA status for /system/snapshot via the child-process cache boundary.
-
-    The cache reads the wizard env-file signature fresh, so saves are
-    reflected without restarting jasper-control, while HA/httpx imports
-    stay in the short-lived probe child instead of the control daemon.
-    """
+    """HA status for /system/snapshot. The cache reads the wizard env file fresh,
+    so a save shows without restarting jasper-control."""
     try:
         return snapshot()
     except Exception:  # noqa: BLE001

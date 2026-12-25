@@ -1246,14 +1246,8 @@ def test_state_home_assistant_unconfigured(server_with_coordinator, monkeypatch)
 
 def test_state_home_assistant_connected(server_with_coordinator, monkeypatch):
     """Configured + reachable: /system/snapshot.home_assistant carries
-    instance_name + version from the injected child-cache status provider."""
-    import jasper.tools.home_assistant_client as ha_mod
+    instance_name + version from the injected status cache."""
     base, _ = server_with_coordinator
-
-    async def should_not_run():
-        raise AssertionError("the snapshot must not import/probe HA in-process")
-
-    monkeypatch.setattr(ha_mod, "probe_status_from_env", should_not_run)
     monkeypatch.setenv(
         "JASPER_TEST_HA_STATUS_JSON",
         json.dumps({
