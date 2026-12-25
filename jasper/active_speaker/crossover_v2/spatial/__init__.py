@@ -2,10 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""What a banked take records: its identity, its pose, and its curves.
-
-No ``jasper.web`` import and nothing from :mod:`..crossover_v2_flow`.
-"""
+"""What a banked take records: its identity, its pose, and its curves."""
 
 from jasper.audio_measurement.evidence_grid import (
     LATERAL_EVIDENCE_BAND_HZ as LATERAL_EVIDENCE_BAND_HZ,
