@@ -25,7 +25,7 @@ from jasper.active_speaker.candidate_bank import CandidateBankRefusal
 from jasper.active_speaker import measurement_analysis
 from jasper.active_speaker.crossover_v2 import rear_pair_round, rear_views, room_selection
 from jasper.active_speaker.crossover_v2.rear_views import REAR_SCORE_CAP_DB
-from jasper.active_speaker.crossover_v2.pose_curve import LateralPoseCurve, pose_curve_record
+from jasper.active_speaker.crossover_v2.pose_curve import pose_curve_record
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents, record_path
 from jasper.active_speaker.crossover_v2.round_captures import doc_pose_key
 from jasper.active_speaker.crossover_v2.round_inputs import latest_banked_rounds, round_inputs
@@ -55,6 +55,7 @@ from jasper.audio_measurement.seat_figures import (
     BAND_SOURCE_DECLARED_GEOMETRY, BAND_SOURCE_MEASURED_DIP, band_level_changes,
 )
 from jasper.cli import round_views
+from tests.crossover_v2_fixtures import smooth_pose_curve
 from tests.crossover_v2_banked_round import (
     SEAT_BAND_HZ, SEAT_GRID_HZ, _reopen, bank_seat_round,
 )
@@ -293,7 +294,7 @@ def _pair_curves(band_hz: Sequence[float] = SEAT_BAND_HZ, *, noise_below_hz: flo
     front = np.ones_like(SEAT_GRID_HZ, dtype=np.complex128)
     sign = -1.0 if noise_below_hz is None else np.where(SEAT_GRID_HZ < noise_below_hz, -1.0, 1.0)
     rear = sign * gain * np.exp(-2j * np.pi * SEAT_GRID_HZ * _PAIR_GAP_MS / 1000.0)
-    return [pose_curve_record(LateralPoseCurve(role=role, freqs_hz=SEAT_GRID_HZ,
+    return [pose_curve_record(smooth_pose_curve(role=role, freqs_hz=SEAT_GRID_HZ,
                                                complex_tf=transfer,
                                                band_hz=(band_hz[0], band_hz[1])))
             for role, transfer in zip(rear_views.PAIR_ROLES, (front, rear, front + rear))]

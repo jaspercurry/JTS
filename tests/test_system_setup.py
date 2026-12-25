@@ -193,13 +193,6 @@ def upstream_control():
                 "issues": [],
                 "technical": {"airplay": {"status": "ok"}},
             },
-            "audio_quality": {
-                "converter": "samplerate_medium",
-                "active_converter": "samplerate_medium",
-                "label": "Medium",
-                "summary": "Lower CPU, still clean.",
-                "options": [],
-            },
             "outputd": {
                 "backend": "alsa",
                 "content": {
@@ -234,7 +227,6 @@ def upstream_control():
         },
         "/system/restart/voice": {"ok": True, "action": "restart-voice"},
         "/system/restart/audio": {"ok": True, "action": "restart-audio"},
-        "/system/audio-quality": {"ok": True, "action": "audio-quality"},
         "/system/reboot": {"ok": True, "action": "reboot"},
         "/system/poweroff": {"ok": True, "action": "poweroff"},
     }
@@ -352,7 +344,6 @@ def test_data_json_proxies_snapshot(dashboard_server) -> None:
     assert payload["voice_provider"] == "gemini"
     assert payload["audio_health"]["overall"]["headline"] == "Audio is ready"
     assert payload["outputd"]["backend"] == "alsa"
-    assert payload["audio_quality"]["converter"] == "samplerate_medium"
     assert ("GET", "/system/snapshot") in received
 
 
@@ -379,24 +370,6 @@ def test_post_restart_audio_proxies(dashboard_server) -> None:
     status, _ = _http_post(f"{base}/restart/audio")
     assert status == 200
     assert ("POST", "/system/restart/audio") in received
-
-
-def test_post_audio_quality_proxies_json_body(dashboard_server) -> None:
-    base, received, responses = dashboard_server
-    responses["/system/audio-quality"] = {
-        "ok": True,
-        "action": "audio-quality",
-        "audio_quality": {"converter": "samplerate_best"},
-    }
-    status, body = _http_post_json(
-        f"{base}/audio-quality",
-        {"converter": "samplerate_best"},
-    )
-    assert status == 200
-    payload = json.loads(body)
-    assert payload["audio_quality"]["converter"] == "samplerate_best"
-    assert payload["received_body"] == {"converter": "samplerate_best"}
-    assert ("POST", "/system/audio-quality") in received
 
 
 def test_post_usb_latency_proxies_json_body(dashboard_server) -> None:

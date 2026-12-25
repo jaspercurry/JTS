@@ -21,16 +21,13 @@ back as a phantom user-side change.
 
 Reads are event-driven: `alsaaudio.Mixer.polldescriptors()` hands over
 the control FDs and `asyncio.add_reader` wakes the loop, so nothing runs
-between host slider moves. Discovery still shells out to `amixer` once —
-the simple-mixer API exposes neither the numids nor the DB_MINMAX TLV.
+between host slider moves.
 """
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import logging
-import re
-import subprocess
 import time
 from types import ModuleType
 from typing import Any, Optional
@@ -58,14 +55,10 @@ POST_RETRY_CEILING_SEC = 5.0
 # the bridge can act on.
 POST_RETRY_MAX_SEC = 3600.0
 
-# Mixer control names as the u_audio gadget driver exposes them.
-# These are fixed by the kernel module, not by our gadget descriptor —
-# `c_fu_vol_name` in the gadget script sets the host-visible label
-# but the ALSA mixer name stays "PCM Capture Volume".
-VOL_CONTROL_NAME = "PCM Capture Volume"
-SWITCH_CONTROL_NAME = "PCM Capture Switch"
-# ALSA's simple-mixer layer merges the two controls above into one element.
-# `alsaaudio.mixers(cardindex=...)` reports exactly ["PCM"] for this card.
+# ALSA's simple-mixer layer merges the card's "PCM Capture Volume" and "PCM
+# Capture Switch" into this one element, and the USB mic export's "PCM Playback
+# *" pair too. The names are fixed by the kernel's u_audio driver;
+# `c_fu_vol_name` in the gadget script sets only the host-visible label.
 MIXER_ELEMENT_NAME = "PCM"
 
 
@@ -77,63 +70,6 @@ def default_control_url() -> str:
     (echo-prevented) rather than set_listening_level (authoritative). See
     jasper.control.server for the handler."""
     return f"http://127.0.0.1:{CONTROL_PORT}"
-
-
-# `amixer cget` output format for the UAC2 gadget volume control. CRITICAL:
-# the kernel `u_audio` driver does NOT expose the control in dB. It exposes a
-# 0-based STEP INDEX (u_audio_volume_info: min=0, max=(vmax-vmin+res-1)/res,
-# step=1; the value is (volume-vmin)/res). It also attaches a DB_MINMAX TLV
-# giving the physical dB endpoints. So for our advertised -50..0 dB / 1 dB-step
-# range the control reports:
-#
-#     numid=1,iface=MIXER,name='PCM Capture Volume'
-#       ; type=INTEGER,access=rw---R--,values=1,min=0,max=50,step=1
-#       : values=25
-#       | dBminmax-min=-50.00dB,max=0.00dB
-#
-# - Second line: step-index spec (min/max are STEP INDICES, not dB)
-# - Third line: current step index
-# - Fourth line: the decoded DB_MINMAX TLV (physical dB endpoints)
-#
-# Switch control output:
-#     numid=2,iface=MIXER,name='PCM Capture Switch'
-#       ; type=BOOLEAN,access=rw------,values=1
-#       : values=on
-_NUMID_RE = re.compile(r"numid=(\d+),iface=MIXER,name='([^']+)'")
-# Step-index range from the `; type=...,min=..,max=..,step=..` spec line. The
-# TLV dB line uses `min=-50.00dB` (decimal + `dB`), which this integer-only,
-# comma-terminated pattern deliberately does not match.
-_RANGE_RE = re.compile(r"min=(-?\d+),max=(-?\d+)")
-# DB_MINMAX TLV: `dBminmax-min=<X>dB,max=<Y>dB` (amixer also prints
-# `dBminmaxmute-` for the MUTE variant — same min/max fields). This is the
-# kernel's ground-truth physical dB scale; preferred over reconstruction.
-_TLV_MINMAX_RE = re.compile(
-    r"dBminmax(?:mute)?-min=(-?\d+\.\d+)dB,max=(-?\d+\.\d+)dB"
-)
-# DB_SCALE fallback (`dBscale-min=<X>dB,step=<Y>dB`) in case a future kernel
-# switches TLV types; recovers min + per-step dB.
-_TLV_SCALE_RE = re.compile(
-    r"dBscale-min=(-?\d+\.\d+)dB,step=(\d+\.\d+)dB"
-)
-
-
-# Single source of truth for the advertised capture-volume dB range. WHY these
-# numbers: macOS maps its slider POSITION perceptually onto the host-advertised
-# dB range, and the kernel's wide ~-128..0 dB default compressed the whole Mac
-# slider into the top few dB (issue #1698: a low-mid slider read ~73%). We
-# advertise a narrow -50..0 dB span aligned with jasper.volume.volume_curve's -50 dB
-# floor. gadget-up (deploy/usbsink/jasper-usbgadget-up) writes these to configfs
-# in 1/256 dB units — c_volume_min/max/res = round(const*256) = -12800/0/256 —
-# and tests/test_usbsink_volume_bridge.py pins the two ends to these constants
-# so the bash literals and this Python can never drift. The bridge uses these to
-# reconstruct physical dB only when the control's DB_MINMAX TLV can't be parsed.
-USBSINK_VOLUME_DB_MIN = -50.0
-USBSINK_VOLUME_DB_MAX = 0.0
-USBSINK_VOLUME_STEP_DB = 1.0
-# configfs unit note: gadget-up converts these to the kernel's 1/256-dB
-# c_volume_* units as round(dB*256); that derivation + its contract test live
-# on the bash side (deploy/usbsink/jasper-usbgadget-up) and in
-# tests/test_usbsink_volume_bridge.py — the bridge only reads physical dB back.
 
 
 def _load_alsaaudio() -> ModuleType:
@@ -175,19 +111,11 @@ class VolumeBridge:
         self._http_timeout = http_timeout_sec
         self._alsa = alsaaudio_module
 
-        # Cached lookups, populated in _discover().
-        self._vol_numid: Optional[int] = None
-        self._switch_numid: Optional[int] = None
-        # ALSA step-index range for the volume control (min is 0 on real
-        # hardware; max is the kernel's step count). These are NOT dB.
+        # Read by _open_mixer(). The range is the kernel's STEP INDEX (0 to its
+        # step count), NOT dB; u_audio publishes dB only as the control's TLV.
         self._vol_min: int = 0
         self._vol_max: int = 0
-        # Physical dB endpoints for the two step-index bounds above, recovered
-        # from the control's DB_MINMAX TLV (preferred) or reconstructed from the
-        # advertised range (fallback). `_db_source` records which, for the log.
-        self._db_min: float = USBSINK_VOLUME_DB_MIN
-        self._db_max: float = USBSINK_VOLUME_DB_MAX
-        self._db_source: str = "reconstructed"
+        self._has_switch: bool = False
 
         # Last value we POSTed — dedupes repeated observations.
         # None until jasper-control confirms that the observation was accepted;
@@ -207,29 +135,27 @@ class VolumeBridge:
         self._last_muted: bool = False
         self._retry_task: Optional[asyncio.Task[None]] = None
 
-        # Simple-mixer handle for the card, opened after discovery.
+        # Simple-mixer handle for the card, None until _open_mixer() succeeds.
         self._mixer: Any | None = None
 
-        # Bound once `run()` clears mixer discovery (mirrors where the old
-        # httpx client was opened). None means discovery has not succeeded
-        # yet. The client carries no connection pool, so there's nothing
-        # to close on shutdown.
+        # Bound once the mixer opens. The client carries no connection pool, so
+        # there's nothing to close on shutdown.
         self._control: Optional[AsyncControlClient] = None
 
     async def run(self) -> None:
-        """Discover the gadget mixer's numids + range, then serve its
-        control-FD events forever. Cancellable from the daemon's shutdown
-        path. A mixer that breaks under us (the gadget function
-        re-enumerated) falls back into discovery rather than exiting."""
+        """Open the gadget mixer, then serve its control-FD events forever.
+        Cancellable from the daemon's shutdown path. A mixer that breaks under
+        us (the gadget function re-enumerated) is opened again rather than
+        exiting."""
         try:
             while True:
                 # Defer mixer discovery until run() — at __init__ time the
                 # gadget card may not have enumerated yet (init.service has
                 # only just returned).
                 try:
-                    self._discover()
                     self._open_mixer()
                 except VolumeBridgeUnavailable as e:
+                    self._close_mixer()
                     log_event(
                         logger,
                         "usbsink.volume_bridge_unavailable",
@@ -243,20 +169,6 @@ class VolumeBridge:
                     self._control = AsyncControlClient(
                         self._control_url, timeout=self._http_timeout,
                     )
-                log_event(
-                    logger,
-                    "usbsink.volume_bridge_started",
-                    card=self._card_name,
-                    vol_numid=self._vol_numid,
-                    switch_numid=self._switch_numid,
-                    # Step-index range AND the resolved physical dB range, so an
-                    # operator can see e.g. `range=0..50 db=-50.0..0.0
-                    # db_source=tlv` and tell whether the advertised range
-                    # actually stuck.
-                    range=f"{self._vol_min}..{self._vol_max}",
-                    db=f"{self._db_min:.1f}..{self._db_max:.1f}",
-                    db_source=self._db_source,
-                )
                 if await self._watch_mixer():
                     await asyncio.sleep(self._discovery_retry_interval)
         except asyncio.CancelledError:
@@ -271,13 +183,13 @@ class VolumeBridge:
     # ------------------------------------------------------------------
 
     def _open_mixer(self) -> None:
-        """Open the card's simple-mixer element, or raise Unavailable."""
+        """Open the card's simple-mixer element and read its range, or raise
+        Unavailable."""
         try:
             if self._alsa is None:
                 self._alsa = _load_alsaaudio()
-            indexes = dict(
-                zip(self._alsa.cards(), self._alsa.card_indexes()),
-            )
+            alsa = self._alsa
+            indexes = dict(zip(alsa.cards(), alsa.card_indexes()))
             # `cards()` returns ALSA card IDs (the `amixer -c` argument);
             # `card_name()` returns the driver's pretty name and does NOT
             # match, so it cannot be used to resolve the index.
@@ -286,13 +198,36 @@ class VolumeBridge:
                 raise VolumeBridgeUnavailable(
                     f"card {self._card_name!r} not in {sorted(indexes)}",
                 )
-            self._mixer = self._alsa.Mixer(
+            mixer = self._mixer = alsa.Mixer(
                 control=MIXER_ELEMENT_NAME, cardindex=index,
+            )
+            # The USB mic export's playback half alone also makes this element.
+            if "Capture Volume" not in mixer.volumecap():
+                raise VolumeBridgeUnavailable(
+                    f"card {self._card_name!r} exposes no capture volume — "
+                    "is the gadget descriptor missing c_volume_present=1?",
+                )
+            self._has_switch = "Capture Mute" in mixer.switchcap()
+            self._vol_min, self._vol_max = mixer.getrange(
+                pcmtype=alsa.PCM_CAPTURE, units=alsa.VOLUME_UNITS_RAW,
+            )
+            db_min, db_max = mixer.getrange(
+                pcmtype=alsa.PCM_CAPTURE, units=alsa.VOLUME_UNITS_DB,
             )
         except VolumeBridgeUnavailable:
             raise
         except Exception as e:  # noqa: BLE001
             raise VolumeBridgeUnavailable(f"mixer open failed: {e}") from e
+        log_event(
+            logger,
+            "usbsink.volume_bridge_started",
+            card=self._card_name,
+            switch=self._has_switch,
+            # `range=0..50 db=-50.0..0.0` says that the advertised range stuck.
+            # ALSA reports dB in hundredths.
+            range=f"{self._vol_min}..{self._vol_max}",
+            db=f"{db_min / 100:.1f}..{db_max / 100:.1f}",
+        )
 
     def _close_mixer(self) -> None:
         mixer, self._mixer = self._mixer, None
@@ -347,83 +282,6 @@ class VolumeBridge:
             self._close_mixer()
 
     # ------------------------------------------------------------------
-    # Discovery: find numids + range
-    # ------------------------------------------------------------------
-
-    def _discover(self) -> None:
-        # `amixer -c <card> controls` lists all controls on the card.
-        try:
-            out = subprocess.run(
-                ["amixer", "-c", self._card_name, "controls"],
-                capture_output=True, text=True, timeout=3.0,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired) as e:
-            raise VolumeBridgeUnavailable(
-                f"amixer controls failed: {e}",
-            ) from e
-        if out.returncode != 0:
-            raise VolumeBridgeUnavailable(
-                f"amixer -c {self._card_name} controls rc={out.returncode} "
-                f"stderr={out.stderr.strip()!r}",
-            )
-        for entry in _NUMID_RE.finditer(out.stdout):
-            numid = int(entry.group(1))
-            name = entry.group(2)
-            if name == VOL_CONTROL_NAME:
-                self._vol_numid = numid
-            elif name == SWITCH_CONTROL_NAME:
-                self._switch_numid = numid
-        if self._vol_numid is None:
-            raise VolumeBridgeUnavailable(
-                f"{VOL_CONTROL_NAME!r} not exposed by card {self._card_name!r} — "
-                f"is the gadget descriptor missing c_volume_present=1?",
-            )
-
-        # Parse the volume control's step-index range from a one-shot cget.
-        # On real hardware this is `min=0, max=<step-count>` (see the format
-        # comment above) — NOT dB.
-        cg = self._cget(self._vol_numid)
-        m = _RANGE_RE.search(cg)
-        if m:
-            self._vol_min = int(m.group(1))
-            self._vol_max = int(m.group(2))
-
-        # Recover the physical dB endpoints. Prefer the control's own
-        # DB_MINMAX TLV (kernel ground truth — reflects whatever range
-        # actually stuck); fall back to the advertised range constants when
-        # the TLV isn't present/parseable.
-        db_scale = self._parse_tlv_db(cg, self._vol_min, self._vol_max)
-        if db_scale is not None:
-            self._db_min, self._db_max = db_scale
-            self._db_source = "tlv"
-        else:
-            self._db_min = USBSINK_VOLUME_DB_MIN
-            self._db_max = USBSINK_VOLUME_DB_MAX
-            self._db_source = "reconstructed"
-
-    @staticmethod
-    def _parse_tlv_db(
-        cget_out: str, idx_min: int, idx_max: int,
-    ) -> Optional[tuple[float, float]]:
-        """Recover (min_db, max_db) from a decoded dB TLV line, or None.
-
-        The kernel u_audio driver attaches a DB_MINMAX TLV, which amixer
-        prints as `dBminmax-min=<X>dB,max=<Y>dB`. A DB_SCALE variant
-        (`dBscale-min=<X>dB,step=<Y>dB`) is also handled defensively; its
-        max is derived from the step-index span.
-        """
-        m = _TLV_MINMAX_RE.search(cget_out)
-        if m:
-            return float(m.group(1)), float(m.group(2))
-        m = _TLV_SCALE_RE.search(cget_out)
-        if m:
-            min_db = float(m.group(1))
-            step_db = float(m.group(2))
-            return min_db, min_db + max(0, idx_max - idx_min) * step_db
-        return None
-
-    # ------------------------------------------------------------------
     # Observation: read both controls, post if changed
     # ------------------------------------------------------------------
 
@@ -442,7 +300,7 @@ class VolumeBridge:
             return
         raw = int(values[0])
         muted = False
-        if self._switch_numid is not None:
+        if self._has_switch:
             # getrec() reports the capture switch: 0 on a muted channel, and
             # raises on an element that has none. Mute overrides to 0% —
             # better to underrepresent volume than to let a channel through
@@ -506,9 +364,8 @@ class VolumeBridge:
     def _raw_to_pct(self, raw: int) -> int:
         """THE volume curve: raw mixer STEP INDEX -> JTS 0-100 percent.
 
-        The kernel u_audio control reports a 0-based step index, not dB (see
-        the amixer-format comment above). On the live Mac/UAC2 path, macOS
-        maps its visible slider fraction to approximately the square root of
+        The kernel u_audio control reports a 0-based step index, not dB. On
+        the live Mac/UAC2 path, macOS maps its visible slider fraction to approximately the square root of
         that normalized step index. The bridge must invert that transfer:
 
             visible_fraction = normalized_step_fraction ** 2
@@ -527,9 +384,9 @@ class VolumeBridge:
         _raw_to_pct (here) ->
         listening_level -> percent_to_db.
 
-        The DB_MINMAX TLV remains load-bearing observability: it proves that
-        configfs accepted the intended physical range. It is not the Mac
-        slider's displayed percent and must not be amplitude-normalized.
+        The control's physical dB range is only logged: it proves that configfs
+        accepted the intended range. It is not the Mac slider's displayed
+        percent and must not be amplitude-normalized.
         """
         span = self._vol_max - self._vol_min
         if span <= 0:
@@ -538,14 +395,6 @@ class VolumeBridge:
         step_fraction = max(0.0, min(1.0, step_fraction))
         pct = step_fraction * step_fraction * 100.0
         return max(0, min(100, round(pct)))
-
-    def _cget(self, numid: int) -> str:
-        """Synchronous cget — used at discovery time only."""
-        proc = subprocess.run(
-            ["amixer", "-c", self._card_name, "cget", f"numid={numid}"],
-            capture_output=True, text=True, timeout=2.0, check=False,
-        )
-        return proc.stdout
 
     # ------------------------------------------------------------------
     # jasper-control POST
@@ -585,13 +434,7 @@ class VolumeBridge:
         except (TypeError, ValueError):
             payload = None
         if isinstance(payload, dict):
-            accepted = payload.get("observation_applied")
-            if accepted is None:
-                # Rolling-upgrade compatibility with an older control daemon:
-                # its response lacks the explicit acknowledgement, but an
-                # echoed canonical percent still proves the value landed.
-                accepted = payload.get("percent") == pct
-            if not bool(accepted):
+            if not payload.get("observation_applied"):
                 log_event(
                     logger,
                     "usbsink.volume_observation_deferred",
@@ -616,7 +459,7 @@ class VolumeBridge:
 
 
 class VolumeBridgeUnavailable(RuntimeError):
-    """Raised by _discover() when the gadget mixer can't be read.
-    The helper retries discovery with a bounded sleep; `jasper-doctor`'s
+    """Raised by _open_mixer() when the gadget mixer can't be read.
+    The helper retries with a bounded sleep; `jasper-doctor`'s
     usbsink card check surfaces the underlying cause when the card or
     descriptor stays broken."""

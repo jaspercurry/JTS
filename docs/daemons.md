@@ -49,7 +49,6 @@ Web pages listen on loopback only. nginx (`:80`, [`nginx-jasper.conf`](../deploy
 | [`jasper-dac-init.service`](../deploy/systemd/jasper-dac-init.service) | boot | Pin the DAC mixer controls |
 | [`jasper-doctor-json.service`](../deploy/systemd/jasper-doctor-json.service) | on demand | Write doctor JSON for the dashboard |
 | [`jasper-fanin-coupling-auto.service`](../deploy/systemd/jasper-fanin-coupling-auto.service) | boot | Converge fan-in ring coupling |
-| [`jasper-grouping-reconcile-trailing.service`](../deploy/systemd/jasper-grouping-reconcile-trailing.service) | on demand | Delayed grouping reconcile after a burst |
 | [`jasper-grouping-reconcile.service`](../deploy/systemd/jasper-grouping-reconcile.service) | boot | Reconcile multi-room grouping |
 | [`jasper-identity-reconcile.service`](../deploy/systemd/jasper-identity-reconcile.service) | boot; timer below | Snapshot the mDNS identity |
 | [`jasper-identity-reconcile.timer`](../deploy/systemd/jasper-identity-reconcile.timer) | 45 s after boot, then every 5 min | Starts the identity reconcile |

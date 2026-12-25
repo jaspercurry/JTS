@@ -4,8 +4,6 @@
 from __future__ import annotations
 
 from jasper.output import topology_store as output_topology_mod
-from jasper.active_speaker import angle_capture as ac
-from jasper.active_speaker.plan_run import prepare_plan_captures
 
 from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_state as v2state
@@ -41,21 +39,18 @@ import numpy as np
 from jasper.active_speaker.bundles import BUNDLE_SCHEMA_VERSION
 from jasper.active_speaker.crossover_v2 import journey
 from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
-from jasper.active_speaker.measurement_programs import POSE_KIND_BEARING, Pose
+from jasper.active_speaker.measurement_programs import POSE_KIND_BEARING
+from jasper.active_speaker.crossover_v2.pose_curve import LateralPoseCurve
 from jasper.active_speaker.crossover_v2.take_impulses import IMPULSES_KEY, write_take_impulses
 from jasper.active_speaker.crossover_v2.journey import (
     PHASE_CHECK,
     PHASE_MEASURE,
 )
 from jasper.active_speaker.crossover_v2_flow import CrossoverV2Session, V2FlowSeams
-from jasper.active_speaker.crossover_v2.capture_plan import (
-    build_inline_session_spec,
-)
 from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
 from jasper.web.correction_run_host import compose_plan_program
 from jasper.active_speaker.profile import ActiveSpeakerPreset
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.audio_measurement.evidence_grid import evidence_bins
 from jasper.audio_measurement.program import RoleBand
 from jasper.audio_measurement.frame_ledger import reconcile_capture_frames
 from jasper.audio_measurement.recorded_impulse import RecordedImpulse
@@ -132,6 +127,14 @@ def _loc(segment_id: str, kind: str = "sweep", *, confidence: float = 0.9,
     )
 
 
+def smooth_pose_curve(
+    role: str, freqs_hz: np.ndarray, complex_tf: np.ndarray, band_hz: tuple[float, float], **gate: Any,
+) -> LateralPoseCurve:
+    """A pose curve with no ripple inside a grid step, so its level is its sample's."""
+    level_db = 20.0 * np.log10(np.maximum(np.abs(complex_tf), 1e-12))
+    return LateralPoseCurve(role, freqs_hz, level_db, complex_tf, band_hz, **gate)
+
+
 _SUMMED_FREQS_HZ = np.linspace(100.0, 20000.0, 64)
 
 
@@ -151,7 +154,7 @@ def _driver_response(
     complex_tf = (10.0 ** (magnitude_db / 20.0)).astype(complex)
     return DriverResponse(
         role=role, freqs_hz=_SUMMED_FREQS_HZ, magnitude_db=magnitude_db,
-        complex_tf=complex_tf, ungated_tf=complex_tf[evidence_bins(_SUMMED_FREQS_HZ)],
+        complex_tf=complex_tf, ungated_tf=complex_tf,
         gating={
             "applied": True, "window_ms": window_ms,
             **({"floor_source": floor_source} if floor_source else {}),
@@ -175,7 +178,7 @@ def _linearizable_response(
     def make() -> DriverResponse:
         return DriverResponse(
             role=role, freqs_hz=_LINEARIZABLE_FREQS_HZ, magnitude_db=magnitude_db,
-            complex_tf=complex_tf, ungated_tf=complex_tf[evidence_bins(_LINEARIZABLE_FREQS_HZ)],
+            complex_tf=complex_tf, ungated_tf=complex_tf,
             gating={"applied": True, "window_ms": 8.0},
             snr=None, validity_floor_hz=validity_floor_hz,
         )
@@ -440,7 +443,6 @@ def _run_phase(conductor, index, attempt, result=None):
     from jasper.active_speaker.run_manifest import RunManifest
     from jasper.web.correction_run_host import bind_plan_analysis
 
-    conductor.authorize_begin(index, attempt)
     phase = conductor.phase_of_index(index)
     program = _phase_program(conductor, phase, conductor._measure_specs_by_index.get(index))
     manifest = RunManifest(conductor.session_id, SimpleNamespace())
@@ -911,9 +913,9 @@ _MINTED_CAPTURE_SESSION_ID = "wired-minted_by_this_stage"
 def _open_prepared(monkeypatch, prepared: Any, run=None) -> tuple[Any, dict[str, Any]]:
     captured: dict[str, Any] = {}
 
-    def _fake_mint(_device, spec):
+    def _fake_mint(_device):
         from jasper.web.correction_crossover_v2_wired import WiredOpened, WiredCaptureSession
-        return WiredOpened(WiredCaptureSession(_MINTED_CAPTURE_SESSION_ID, spec, _device))
+        return WiredOpened(WiredCaptureSession(_MINTED_CAPTURE_SESSION_ID, _device))
 
     def _fake_runner(conductor, **_kwargs):
         captured["conductor"] = conductor
@@ -974,17 +976,6 @@ class _RecordingCheckStore:
         return SimpleNamespace(fingerprint="fp-check-pin")
 
 
-_PERSISTED_TOP_LEVEL_KEYS = {
-    "candidate",
-    "evidence",
-    "failure",
-    "kind",
-    "schema_version",
-    "session_id",
-    "updated_at",
-}
-
-
 def _session_from_real_open(monkeypatch, fakes) -> Any:
     from jasper.active_speaker.crossover_v2.door import OpenMeasurementDoor
     from jasper.audio_measurement.wired_capture import WiredSplMonitor
@@ -1001,9 +992,3 @@ def _session_from_real_open(monkeypatch, fakes) -> Any:
     monkeypatch.setattr(v2host, "bind_run_door", bind)
     captured["conductor"], _state = _stage_1(monkeypatch)
     return captured
-
-
-def _inline_spec():
-    request = ac.AngleCaptureRequest((ac.AngleStop(Pose(0, 0), ac.REGIME_PER_DRIVER, purpose="speaker"),))
-    captures = prepare_plan_captures(request, roles_bands=_roles())
-    return build_inline_session_spec([(c.resolved(request).prompt, c.stop.candidate_id) for c in captures])

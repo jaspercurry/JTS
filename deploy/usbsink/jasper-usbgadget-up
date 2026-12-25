@@ -237,18 +237,13 @@ if [[ "${WANT_AUDIO}" == "1" ]]; then
     # the top few dB, so a low-mid slider read ~73% on JTS (issue #1698).
     # WHAT: min=-12800 (-50 dB = -50*256), max=0 (0 dB), res=256 (1 dB step).
     # Bind-time validity requires (max-min) % res == 0: 12800 % 256 == 0 (50
-    # steps). These are the codification of the range contract; the SINGLE
-    # source of truth is jasper/volume/volume_bridge.py's
-    # USBSINK_VOLUME_DB_{MIN,MAX}/STEP_DB constants, and a contract test in
-    # tests/test_usbsink_volume_bridge.py pins these literals to round(const*256)
-    # so bash and Python can't drift. The read side (_raw_to_pct) normalizes
-    # the ALSA step index and squares that fraction to invert macOS's observed
-    # slider transfer. The DB_MINMAX TLV is diagnostic only; converting its
-    # physical dB range to amplitude double-corrects the slider. Best-effort via
-    # write_if_present: older kernels may not expose these attrs, and a missing
-    # attr must not fail gadget bring-up (the kernel default range then
-    # applies). Keep the min at/above -60 dB so the slider bottom stays useful;
-    # final feel needs an on-Mac slider check.
+    # steps). tests/test_usbgadget_script.py pins the range to
+    # jasper.camilla.volume_floor. The read side is
+    # jasper.volume.volume_bridge._raw_to_pct. Best-effort via write_if_present:
+    # older kernels may not expose these attrs, and a missing attr must not fail
+    # gadget bring-up (the kernel default range then applies). Keep the min
+    # at/above -60 dB so the slider bottom stays useful; final feel needs an
+    # on-Mac slider check.
     write_if_present functions/uac2.usb0/c_volume_min -12800
     write_if_present functions/uac2.usb0/c_volume_max 0
     write_if_present functions/uac2.usb0/c_volume_res 256

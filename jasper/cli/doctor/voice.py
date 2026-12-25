@@ -850,13 +850,8 @@ def check_home_assistant(cfg: Config) -> CheckResult:
             reason=REASON_HOME_ASSISTANT_IMPORT_FAILED,
         )
     try:
-        # force=True bypasses probe_status's 15 s cache: the doctor is an
-        # ad-hoc diagnostic, not a polling consumer, and its operator expects
-        # fresh ground truth.
         result = _asyncio.run(probe_status(
-            cfg.ha_url, cfg.ha_token,
-            force=True,
-            verify_ssl=cfg.ha_verify_ssl,
+            cfg.ha_url, cfg.ha_token, verify_ssl=cfg.ha_verify_ssl,
         ))
     except Exception as e:  # noqa: BLE001
         return CheckResult(

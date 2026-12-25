@@ -12,13 +12,15 @@ differs. Lines logged here go to the subclass's ``_logger`` with a
 from __future__ import annotations
 
 import asyncio
-import audioop
 import json
 import logging
 import time as _time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Callable, ClassVar
 
+import numpy as np
+
+from jasper.aec.dsp_numpy import StreamResampler
 from jasper.platform.backoff import ReconnectNudge
 from jasper.platform.log_event import log_event
 from jasper.platform.secret_redaction import redact_secrets
@@ -102,30 +104,17 @@ def close_code_and_reason(exc: BaseException) -> tuple[int | None, str | None]:
     return code, getattr(exc, "message", None)
 
 
-# Wire-format constants. The OpenAI Realtime ``audio/pcm`` discriminator
-# accepts only 24 kHz (verified against ``RealtimeAudioFormats.AudioPCM``
-# in openai-python's typed API). The XVF3800 captures at 16 kHz mono;
-# we polyphase-upsample 16 → 24 inside the turn before base64-encoding.
+# The only rate the OpenAI Realtime ``audio/pcm`` format accepts; the mic is
+# captured at 16 kHz mono.
 OPENAI_AUDIO_RATE_HZ = 24000
-DAEMON_MIC_RATE_HZ = 16000
 
 
-def upsample_16k_to_24k(
-    pcm_16k: bytes, state: tuple | None,
-) -> tuple[bytes, tuple]:
-    """Polyphase upsample 16 kHz mono int16 → 24 kHz mono int16.
+def upsample_16k_to_24k(pcm_16k: bytes, resampler: StreamResampler) -> bytes:
+    """The next chunk of 16 kHz mono int16 mic audio as 24 kHz mono int16.
 
-    Uses ``audioop.ratecv``. State must persist across calls within a
-    turn so the resampler doesn't introduce phase discontinuities at
-    frame boundaries — pass the returned state back in on the next
-    call. Reset state to ``None`` at turn start.
-
-    ``audioop`` left the stdlib in Python 3.13 (PEP 594), which PiOS
-    Trixie ships; there the ``audioop-lts`` backport pyproject.toml pins
-    provides it under the same import name."""
-    return audioop.ratecv(
-        pcm_16k, 2, 1, DAEMON_MIC_RATE_HZ, OPENAI_AUDIO_RATE_HZ, state,
-    )
+    `resampler` is the turn's own ``StreamResampler(3, 2)``."""
+    pcm_24k = resampler(np.frombuffer(pcm_16k, dtype=np.int16))
+    return np.clip(np.rint(pcm_24k), -32768, 32767).astype(np.int16).tobytes()
 
 
 @dataclass(frozen=True, slots=True)

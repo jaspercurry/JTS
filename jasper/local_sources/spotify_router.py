@@ -21,7 +21,9 @@ import asyncio
 import logging
 import os
 import re
+import sys
 import time
+import types
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -234,6 +236,14 @@ def build_clients(
     Code+Secret flow will fail to refresh under PKCE — those accounts
     need to re-link via the web wizard at http://jts.local/spotify/.
     """
+    if not registry.accounts:
+        return BuildResult(clients={}, statuses=[], default_name=registry.default_name)
+
+    # spotipy imports redis only for this exception, in a cache handler JTS
+    # does not use. The real package costs each daemon about 6 MB.
+    redis_stub = types.ModuleType("redis")
+    setattr(redis_stub, "RedisError", Exception)
+    sys.modules.setdefault("redis", redis_stub)
     # spotipy is imported lazily so the module is importable in test
     # environments without the spotipy wheel installed.
     import spotipy

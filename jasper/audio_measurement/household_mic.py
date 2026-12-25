@@ -20,20 +20,9 @@ raw serial's last 4 characters, purely for the UI. The full serial is never
 persisted here (or anywhere else in the calibration registry — see
 ``jasper/audio_measurement/calibration.py``).
 
-The record reaches a measurement in two steps, and both start here:
-
-* an OPTIONAL ``DefaultSetupCalibration`` hint
-  (``jasper/active_speaker/crossover_v2/sweep_spec.py``, built by
-  ``correction_capture._default_setup_calibration_for_spec``), whose
-  ``resolvable`` flag is minted fresh at hint-build time — a second,
-  independent :func:`resolve_household_mic_calibration` call rather than an
-  inference from the hint existing — so a record whose calibration has gone
-  missing from disk still yields the other hint fields without the marker;
-* the capture's own ``setup.calibration`` REFERENCE, which the measurement
-  source mints from that hint
-  (``audio_measurement.wired_capture.setup_from_hint``) and
-  :func:`resolve_setup_calibration` materializes back into a
-  ``CalibrationRecord`` for the analysis.
+A capture carries the record as a ``setup.calibration`` reference, which
+:func:`stored_setup_reference` mints and :func:`resolve_setup_calibration`
+turns back into a ``CalibrationRecord`` for the analysis.
 """
 from __future__ import annotations
 
@@ -322,8 +311,8 @@ def resolve_household_mic_calibration(
     (``find_stored_calibration_by_content_hash`` — additive, upload-safe,
     see that function's docstring) if the ID lookup misses, e.g. a future
     ID-scheme change. Fail-soft: returns ``None`` rather than raising when
-    neither resolves, so a stale/rotated calibration on disk degrades to
-    "no prefill" instead of breaking the spec builder or the wizard render.
+    neither resolves, so a stale/rotated calibration on disk leaves a take
+    uncalibrated instead of stopping it.
     """
     calibration_root = root if root is not None else DEFAULT_CALIBRATION_DIR
     try:
@@ -448,6 +437,25 @@ def _wrong_mic(record: Any, device: Mapping[str, Any] | None) -> str | None:
     return None
 
 
+def stored_setup_reference() -> Mapping[str, Any] | None:
+    """The calibration reference a capture carries in its ``setup``.
+
+    ``None`` when the household has no microphone whose calibration resolves:
+    the take is then analyzed as uncalibrated. The identity comes from the
+    household record, never from the USB serial: a real UMIK-2 reports the
+    generic "00000".
+    """
+    found = resolved_household_mic()
+    if found is None:
+        return None
+    household, calibration = found
+    return {
+        "calibration": {
+            "mode": "stored", "calibration_id": calibration.calibration_id, "model": household.model_key,
+        }
+    }
+
+
 def resolve_setup_calibration(
     setup: Mapping[str, Any] | None,
     *,
@@ -457,11 +465,7 @@ def resolve_setup_calibration(
 ) -> Any | None:
     """Materialize a capture's ``setup.calibration`` reference as a record.
 
-    The reference is minted from this module's own record
-    (``audio_measurement.wired_capture.setup_from_hint``) and carries
-    ``{"mode": "stored", "calibration_id", "model"}``; resolution turns it
-    back into the stored ``CalibrationRecord`` the analysis applies. No
-    reference, or one declaring no calibration, answers ``None`` — the
+    No reference, or one declaring no calibration, answers ``None`` — the
     analysis then runs annotated-uncalibrated rather than blocked.
 
     ``device`` is the capture's REALIZED input device. A reference is a

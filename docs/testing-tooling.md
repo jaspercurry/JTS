@@ -23,7 +23,6 @@ restate either.
 | Pin a documented invariant with a test | [Guard & contract test patterns](#guard--contract-test-patterns) |
 | Preview what install.sh would mutate | [Install dry run](#install-dry-run) |
 | Check live Pi state (services, config, mic, renderer clock) | [Pi-side diagnostics](#pi-side-diagnostics) |
-| Diagnose one correction run with synchronized UMIK audio | [Correction capture diagnostic](#correction-capture-diagnostic) |
 | Test the assistant's *behavior* (does it call the right tool) | [Voice-eval (paid LLM tests)](#voice-eval-paid-llm-tests) |
 | Count wake-word detections on captured audio offline | [Wake-word scoring (offline)](#wake-word-scoring-offline) |
 | Pull production wake events + clips off the Pi | [Wake-event telemetry (production)](#wake-event-telemetry-production) |
@@ -31,12 +30,10 @@ restate either.
 | Diagnose a bridge / AEC issue forensically | [AEC / bridge forensics](#aec--bridge-forensics) |
 | Read the reverse `JTS Mic` emit→ALSA-write latency | [USB microphone export latency](#usb-microphone-export-latency) |
 | Hold a field incident still in CI as a committed fixture | [Committed incident replay](#committed-incident-replay) |
-| Find what a measurement change actually moved, at value level | [Reading comparator (pre/post value diff)](#reading-comparator-prepost-value-diff) |
 | Detect, probe, or move the USB turntable | [USB turntable](#usb-turntable) |
 | Pull a crossover-v2 round's evidence off the Pi | [Crossover-v2 round banking](#crossover-v2-round-banking) |
 | Run, read, prescribe or apply a speaker-tuning round | [Tuning tools](#tuning-tools) |
 | Predict a woofer pair without a room (near-field takes x a Boundary Lab cabinet solve) | [`scripts/cabinet-model/README.md`](../scripts/cabinet-model/README.md) — optional; needs Boundary Lab and a solved case from the CAD repo |
-| Sweep for roadmap-dated phrasing that may have gone stale | [`scripts/tense-grep.sh`](../scripts/tense-grep.sh) — advisory, always exits 0; `--all` sweeps the whole repo |
 
 ---
 
@@ -77,9 +74,7 @@ Every test is bounded at **300 s** (`timeout` / `timeout_method` in
   `tests/voice_eval/conftest.py` raises the paid suite to `VOICE_EVAL_TIMEOUT_S`
   (900 s).
 - For the `await <event>.wait()` shape, `tests/_async_wait.py::wait_signalled()`
-  fails in ~10 s and names the producing task's exception; the bounded-wait row
-  in [Guard & contract test patterns](#guard--contract-test-patterns) is the
-  CI-time net.
+  fails in ~10 s and names the producing task's exception.
 
 ---
 
@@ -125,14 +120,12 @@ guard style.
 |---|---|
 | Ban a literal outside its owning constant, matched by VALUE not spelling | `tests/test_audio_measurement_boundary_ssot.py`, `tests/test_correction_substream_ssot.py` — AST `ast.Constant` values, so prose mentioning the literal is never a false positive |
 | Freeze a convention's offenders and block new ones, or enforce one that lives only in a comment | `tests/test_atomic_io_conventions.py` (two-sided ratchet: a stale entry fails too, so the list only shrinks), `tests/test_shell_awk_environ_convention.py` (mutation-verified, names file:line and the replacement) |
-| Require every call site of a dangerous import to be preceded by its guard, or assert an import chain stays light | `tests/test_lazy_imports.py` (whole-tree AST discovery, a non-empty assertion so a broken scanner fails loudly, and a companion test that fails when an exclusion stops matching anything), `tests/test_web_wizard_import_chain.py` (subprocess import with the heavy module poisoned in `sys.modules`) |
+| Assert an import chain stays light | `tests/test_lazy_imports.py` (one fresh interpreter per probe), `tests/test_web_wizard_import_chain.py` (subprocess import with the heavy module poisoned in `sys.modules`) |
 | Enforce a convention across every handler of a class | `tests/test_web_wizard_event_audit.py` (every state-mutating wizard handler emits an `event=` line), `tests/test_web_wizard_conventions.py` (the CSRF chokepoint, route-check-before-guard ordering, and a shape-based ban on interpolation into generated inline `on<event>=` handlers) |
 | Keep deploy/ artifacts and install.sh wiring in lockstep | `tests/test_deploy_wiring_guards.py` — two-sided orphan coverage, wizard-env `EnvironmentFile=` precedence, udev → unit, socket↔nginx port parity |
 | Keep a registry and its call sites in set-equality | `tests/test_cue_registry_coverage.py` — cue registry ↔ `cues.play()` sites, both directions, no allowlist (AGENTS.md's no-silent-deafness rule) |
 | Pin a Rust↔Python wire shape, command vocabulary, or env-knob readership | `tests/test_wire_contracts.py` — `STATUS` keys, the mux command vocabulary, socket paths, `JASPER_OUTPUTD_*`/`JASPER_FANIN_*` read-by-Rust with a two-sided exceptions list, dashboard payload keys |
-| Stop a test flaking when the OS momentarily refuses a resource under load | **Retry the acquisition, narrowly and loudly** — `tests/test_wifi_guardian_script.py`, `tests/test_restart_broker.py`. Every instance owes a narrow classifier, bounded attempts with a final re-raise, one dedicated `UserWarning` subclass, and a way to tell the harness hiccup from a real failure wearing the same signature |
 | Stop a loaded run running *out* of file descriptors | **Close what you open, and attribute the leak before fixing it.** `loop.stop()` frees nothing — copy [`supervisor_runtime.py`](../jasper/control/supervisor_runtime.py)'s `_host_thread` (the thread that owns the loop closes it in a `finally`). Pinned by `tests/test_lint_contracts.py`, which walks the **AST** because three text-based versions were each fooled by prose about the anti-pattern. A log line naming a resource is not evidence it ran out |
-| Keep a concurrency test's coordination waits bounded | `tests/test_async_wait_contract.py` — repo-wide AST guard, two shrink-only ratchets (a bare `await <event>.wait()`, and a `wait_for(…)` bounded below the 1.0 s floor). Fix with `tests/_async_wait.py`'s `wait_signalled()`, which names the producing task's exception |
 
 ---
 
@@ -177,30 +170,6 @@ and has no rollback**; `--out` is its preview.
 
 The [sound server](../jasper/web/sound_setup.py) owns the active-speaker web
 routes. Follow the [tuning Skill](../jasper/skills/jts-tuning/SKILL.md) for measurement.
-
----
-
-## Correction capture diagnostic
-
-```sh
-python3 scripts/capture-correction-diagnostic.py --speaker http://<speaker>.local [--ssh-host <host>] …
-python3 scripts/analyze-correction-diagnostic.py <bundle>
-```
-
-Laptop-side observer for one browser/relay correction run. It starts no
-measurement and changes no gain: it records synchronized UMIK blocks,
-`/state`/crossover timelines, and (with `--ssh-host`) a bounded snapshot of the
-speaker's persisted gain/DSP files. The SSH archive runs off the capture loop
-with a 15 s timeout so a stalled Pi cannot stop mic draining. Raw room audio
-stays under the gitignored `captures/` tree (`0700` dir, `0600` files).
-
-The analyzer reports tone/sweep presence, clipping, callback errors, observed
-speaker gain, and the target-window shortfall. `--state-only` bundles stay valid
-speaker-state evidence but report that no raw mic analysis was possible. Pass
-the actual tone frequency and policy thresholds to the *capture* command when
-they differ from its defaults — they ride the manifest and the analyzer consumes
-them rather than re-guessing. Canonical evidence-gathering recipes live in
-[AGENTS.md](../AGENTS.md)'s Evidence-first default.
 
 ---
 
@@ -334,40 +303,6 @@ and the alignment pair at `..._alignment_incident_20260816/`. Copy the shape:
   source's path and sha256 ride in `_provenance` instead. Where evidence must be
   substituted, earn it with an assertion about SCALE and **name the frame a
   banked number was computed in beside it**.
-
----
-
-## Reading comparator (pre/post value diff)
-
-```sh
-PYTHONPATH=. .venv/bin/python scripts/compare-readings.py before.json after.json
-```
-
-Answers **what did this measurement change actually move?** — at value level,
-across every reading a change touches, not just the ones a test pins. A lane can
-only go red on one of the three places a reading lives: pins, a value absorbed
-inside a `pytest.approx` tolerance, and prose homes that restate the same fact.
-
-- **Producing the dumps is the caller's job, deliberately.** Which readings
-  matter is a property of the change, so a measurement PR writes a throwaway
-  dump script that drives the shipped code paths and serializes what it got. A
-  dump maps a name to a bare value or to `{"value": …, "tolerance": …,
-  "homes": [...]}`; `tolerance`/`homes` are read from the **after** dump so one
-  file owns that metadata. Home paths resolve relative to cwd.
-- **It does not replace the human-run corpus lane and it is not CI.** A
-  tolerance-absorbed move is a reported class, not a pass, printed with the
-  headroom the move left; every section prints its count even at zero, and a
-  reading present in only one dump is named rather than dropped.
-- **Prose-home hits are candidate sites for a human to judge.** Declared homes
-  are scanned for renderings of the **before** value at 0–6 decimal places, one
-  hit per line at the most specific match; a rendering that also renders the
-  after value is skipped, and renderings under three characters or with their
-  last significant digit rounded away are dropped before the scan.
-- **A home it could not scan is its own reported class** (`HOMES NOT SCANNED`),
-  because "not looked at" must not print the same as "looked at, clean".
-- **Advisory: exits 0 whatever it found**, same contract as
-  [`scripts/tense-grep.sh`](../scripts/tense-grep.sh). Exit `2` means it could
-  not do the comparison at all. Coverage: `tests/test_reading_comparator.py`.
 
 ---
 

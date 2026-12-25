@@ -114,8 +114,7 @@ class RingHeader:
     # RUNTIME, not geometry: CLOCK_MONOTONIC ns, 0 when never stamped. The
     # writer stamps its own every publish/wait tick; the reader stamps its own
     # every DAC period, filled or not. The observer uses ``time.monotonic_ns()``
-    # on the same box; see :func:`jasper.fanin.ring_header.ring_stall_verdict`.
-    # Freshness needs one sample, without a sampling window.
+    # on the same box, so freshness needs one sample, without a sampling window.
     writer_heartbeat_ns: int = 0
     reader_heartbeat_ns: int = 0
     # RUNTIME, not geometry (see the offset block above). ``write_seq`` /
@@ -188,64 +187,12 @@ def read_ring_header(path: str) -> RingHeader:
     )
 
 
-@dataclass(frozen=True)
-class RingStallVerdict:
-    """Is this ring being WRITTEN but not READ? The independent-observer alarm.
-
-    A ring-local frozen dataclass rather than the ``severity``/``code`` dict
-    shape ``jasper.output.topology`` uses: those warnings ride
-    ``evaluate_output_topology``'s ``warnings`` list, which
-    ``OutputTopology.to_dict`` embeds and three persisted fingerprints hash
-    (issue #2500). A stall is RUNTIME state that changes second to second, so
-    putting it there would make a topology's fingerprint vary with whether a
-    daemon happened to be wedged when it was read.
-
-    ``present`` is False when there is no coherent ring file to judge, or when
-    the ring exists but nothing has stamped a writer heartbeat yet (an armed but
-    idle ring). ``stalled`` is only meaningful when ``present``.
-
-    WHAT IT DETECTS. The C ioplug demotes a reader whose heartbeat has gone
-    stale and then FREE-RUNS, dropping the oldest slot per publish so the ring
-    stays bounded. Audio is being lost and nobody reports it: the ioplug's
-    ``published_slots`` / ``drop_no_reader`` / ``full_waits`` are process-local
-    ``jts_ring_writer_t`` fields printed at close, not shared-header fields, and
-    outputd — the reader — is exactly the process that is wedged, so its own
-    STATUS is the least trustworthy witness. Hence a THIRD observer blocked in
-    neither end.
-
-    WHY THE READER'S HEARTBEAT AND NOT ``read_seq``. At demotion the writer
-    advances ``read_seq`` on the absent reader's behalf, deliberately, so
-    ``occupancy = write_seq - read_seq`` stays honest and ALSA's ``avail`` does
-    not stick at 0 (``jts_ring_shm.c``, the ``atomic_store_explicit(&h->read_seq,
-    rseq + 1, …)`` guarded by ``if (!reader_is_live(…))``; the Rust writer's
-    ``free_run_drop_oldest`` does the same). A "``read_seq`` is flat" clause
-    therefore holds only inside the pre-demotion grace and goes false exactly
-    when the drops begin — an alarm that switches itself off at the onset of the
-    fault it exists to catch. ``reader_heartbeat_ns`` has no such inversion:
-    only a reader running its loop stamps it, it stays stale through and after
-    demotion, and it is the same fact ``reader_is_live`` uses to demote. Attach
-    resync (``read_seq = write_seq``) is a third way the sequence numbers lie;
-    the heartbeat is unaffected by that too.
-
-    RESIDUAL: there is no live DROP COUNT for this ring. This verdict says "the
-    reader is gone while the writer runs", the condition under which drops
-    occur, not a count of them.
-    """
-
-    present: bool
-    stalled: bool = False
-    writer_age_ns: int | None = None
-    reader_age_ns: int | None = None
-    detail: str = ""
-
-
 def _heartbeat_age_ns(stamp: int, now_ns: int) -> int | None:
     """Saturating age of one heartbeat stamp, or None when never stamped.
 
     Saturating because a heartbeat stamped AFTER the observer sampled ``now_ns``
     would make the subtraction underflow and read as enormously stale — an alarm
-    on a live ring. Shared by both judges below, so the arithmetic is one rule
-    even where the predicates around it differ.
+    on a live ring.
     """
     if stamp == 0:
         return None
@@ -270,96 +217,6 @@ def _end_is_live(pid: int, heartbeat_ns: int, now_ns: int, timeout_ns: int) -> b
     return age is not None and age < timeout_ns
 
 
-def ring_stall_verdict(
-    path: str,
-    *,
-    now_ns: int | None = None,
-    timeout_ns: int = RING_LIVENESS_TIMEOUT_NS,
-) -> RingStallVerdict:
-    """Judge one ring file: writer heartbeat FRESH while reader heartbeat STALE.
-
-    Single-sample, no sleep. Both heartbeats and ``time.monotonic_ns()`` are
-    CLOCK_MONOTONIC on the same box (``jts_ring_monotonic_ns`` in C,
-    ``monotonic_ns`` in ``jasper-ring``, ``clock_gettime(CLOCK_MONOTONIC)`` in
-    CPython), so "advancing over a window" and "fresh right now" are the same
-    predicate — and freshness needs one read where advancement would need two
-    plus a window the caller could get wrong. Ages are saturating
-    (:func:`_heartbeat_age_ns`): a future heartbeat clamps to age 0.
-
-    ``present=False`` (never an alarm) for: an absent / torn / foreign / wrong
-    version file; and a ring whose WRITER heartbeat is 0 or itself stale. That
-    last one is load-bearing: a ring nobody is writing is idle, not stalled, and
-    alarming on it would fire on every unarmed box. The alarm is specifically
-    "audio is flowing IN and not OUT".
-    """
-    header = read_ring_header(path)
-    if not header.valid:
-        return RingStallVerdict(present=False, detail="no coherent ring header")
-    if now_ns is None:
-        now_ns = time.monotonic_ns()
-
-    def _age(stamp: int) -> int | None:
-        return _heartbeat_age_ns(stamp, now_ns)
-
-    # NOTE (#2786): this judge is HEARTBEAT-ONLY on purpose. The C's own
-    # `reader_is_live` also requires a non-zero pid, so a cleanly-closed reader
-    # is dead to the writer instantly while its last heartbeat stays fresh for
-    # one liveness window — during which this verdict still reads "both ends
-    # live". :func:`ring_flow_state` applies the full pid-and-heartbeat
-    # predicate; this alarm judges four rings and the divergence costs it at
-    # most one window of late alarming on a ring whose reader left cleanly. If
-    # that ever matters, change it here for all four rings at once rather than
-    # letting the two drift; where they disagree is pinned by
-    # `test_the_two_judges_diverge_only_on_a_cleanly_closed_end`.
-    writer_age = _age(header.writer_heartbeat_ns)
-    reader_age = _age(header.reader_heartbeat_ns)
-    if writer_age is None:
-        return RingStallVerdict(
-            present=False, detail="ring has never been written (no writer heartbeat)"
-        )
-    if writer_age >= timeout_ns:
-        return RingStallVerdict(
-            present=False,
-            writer_age_ns=writer_age,
-            reader_age_ns=reader_age,
-            detail=(
-                f"writer heartbeat is itself stale ({writer_age / 1e6:.0f} ms) — "
-                "an idle or stopped ring, not a stall"
-            ),
-        )
-    # The writer is live. Now the reader half.
-    if reader_age is not None and reader_age < timeout_ns:
-        return RingStallVerdict(
-            present=True,
-            stalled=False,
-            writer_age_ns=writer_age,
-            reader_age_ns=reader_age,
-            detail=(
-                f"both ends live (writer {writer_age / 1e6:.0f} ms, reader "
-                f"{reader_age / 1e6:.0f} ms behind)"
-            ),
-        )
-    reader_desc = (
-        "never stamped a heartbeat"
-        if reader_age is None
-        else f"{reader_age / 1e6:.0f} ms behind"
-    )
-    return RingStallVerdict(
-        present=True,
-        stalled=True,
-        writer_age_ns=writer_age,
-        reader_age_ns=reader_age,
-        detail=(
-            f"the writer is live ({writer_age / 1e6:.0f} ms behind) but the "
-            f"reader {reader_desc}, past the {timeout_ns / 1e6:.0f} ms liveness "
-            "window the ioplug itself uses — it has demoted the reader and is "
-            "free-running, dropping the oldest slot per publish. Audio is being "
-            "lost. Check the reader daemon (jasper-outputd for the content "
-            "rings) and its journal"
-        ),
-    )
-
-
 # The states :func:`ring_flow_state` classifies a ring into. They are published
 # verbatim as the ``state`` of ``/state``'s grouping ``ring`` block
 # (``jasper.multiroom.state``), so the vocabulary is consumed off the box.
@@ -377,18 +234,15 @@ RING_FLOW_FLOWING = "flowing"
 class RingFlowState:
     """What is happening on one ring right now, in one word plus its evidence.
 
-    :func:`ring_stall_verdict` answers one narrow question — is this ring being
-    written but not read — for the doctor's four-ring alarm. This is the
-    OPERATOR-FACING classification over the same 128 bytes, and it differs from
-    that alarm in two deliberate ways.
+    **Both ends are judged by the writer's own rule** (:func:`_end_is_live`), so
+    a reader that closes cleanly is :data:`RING_FLOW_READER_STALLED` at once: the
+    writer starts to drop at once.
 
-    **It judges liveness by the writer's own rule.** Both ends are tested with
-    :func:`_end_is_live`, i.e. pid AND heartbeat AND window — the same
-    conjunction ``reader_is_live`` / ``writer_is_live`` apply in
-    ``c/jts-ring-ioplug/jts_ring_shm.c``. The stall alarm tests the heartbeat
-    only, which reports a cleanly-closed end as live for one window after the
-    writer has already started dropping; an operator surface cannot afford that
-    gap.
+    **The reader's heartbeat, never ``read_seq``.** At demotion the writer
+    advances ``read_seq`` on the absent reader's behalf (``jts_ring_shm.c``, and
+    the Rust writer's ``free_run_drop_oldest``), so a "``read_seq`` is flat"
+    clause goes false exactly when the drops begin. Only a reader that runs its
+    loop stamps ``reader_heartbeat_ns``.
 
     **The startup split.** A ring whose writer is live and whose reader has never
     stamped a heartbeat is the SAME instantaneous shape at second one of a cold
@@ -404,11 +258,10 @@ class RingFlowState:
     a ring that had a reader and lost it is never priming, however young.
 
     **The drop cursor.** There is no drop COUNT in the shared header (the
-    writer's ``drop_no_reader`` is a process-local ``jts_ring_writer_t`` field —
-    see :class:`RingStallVerdict`), and this module does not invent one: a
-    counter accumulated across polls would depend on who polled and how often.
-    What it publishes instead is the pair the count is derived FROM. While no
-    reader is live the writer advances ``read_seq`` itself, one slot per dropped
+    writer's ``drop_no_reader`` is a process-local ``jts_ring_writer_t`` field),
+    and this module does not invent one: a counter accumulated across polls would
+    depend on who polled and how often. What it publishes instead is the pair the
+    count is derived FROM: the writer moves ``read_seq`` one slot per dropped
     publish, so two reads of ``read_seq`` while ``state`` is
     :data:`RING_FLOW_READER_STALLED` bound the drops between them exactly, and
     ``reader_age_ns`` says how long that has been true without differencing

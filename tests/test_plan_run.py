@@ -52,7 +52,6 @@ from jasper.active_speaker.run_manifest import (
 from jasper.active_speaker.round_packet import write_round_packet
 from jasper.active_speaker.alignment_evidence import commissioning_alignment
 from jasper.active_speaker.round_copy import PLACE_MICROPHONE, coverage_lines, pose_name, round_lines
-from jasper.active_speaker.round_packet_report import _pose_token
 from jasper.active_speaker.capture_provenance import stimulus_peak_dbfs
 from jasper.active_speaker.session_volume_plan import SessionVolumeRestoreResult
 from jasper.audio_measurement.calibration import MicSensitivity
@@ -205,10 +204,10 @@ def test_a_walk_groups_configs_and_repeats_under_one_pose_grant(angles, candidat
 
 
 @pytest.mark.parametrize("read", [
-    pose_name, _pose_token, lambda pose: directivity_pose({"pose": pose}),
+    pose_name, lambda pose: directivity_pose({"pose": pose}),
     lambda pose: SetTakes("set", {}, ({"selected": True, "pose": pose},)).on_axis,
     lambda pose: commissioning_alignment([{"pose": pose, "base": True, "candidate_id": None}]),
-], ids=["round_lines", "packet_index", "directivity", "mark_takes", "alignment"])
+], ids=["round_lines", "directivity", "mark_takes", "alignment"])
 def test_each_reader_of_a_banked_pose_tells_the_azimuth_the_executor_wrote(read):
     banked = {degrees: plan_run._pose(SimpleNamespace(pose=Pose(degrees, 0))) for degrees in (0, 20)}
     assert banked[20]["azimuth_deg"] == 20
@@ -954,8 +953,7 @@ def _heard_analysis(record):
 
 def _run_levelled(request, readings, *, replace_at=None, ceiling_db=0.0, redo_at=(), chain=None,
                   room_gain_db=0.0, verdicts=None, redo_when_unmeasured=None, caps_db=None, stop_at=None):
-    """A plan whose recordings pass, admitted by the conductor as a web run's are and
-    judged on the level each take read; the microphone is re-placed at take
+    """A plan whose recordings pass, judged on the level each take read; the microphone is re-placed at take
     ``replace_at``, and the operator presses Redo during each take in
     ``redo_at``, take 0 being just after the first placement is confirmed."""
     fakes, takes, signals = FakeSeams(), count(1), plan_run.RunSignals()
@@ -970,7 +968,6 @@ def _run_levelled(request, readings, *, replace_at=None, ceiling_db=0.0, redo_at
                 signals.retake.set()
         manifest.mark_not_measured = mark_and_redo
     captures = plan_run.prepare_plan_captures(request)
-    conductor = _conductor(FlowSeams(), index_phase_map={i: c.spec.program_phase for i, c in enumerate(captures, 1)})
 
     def assessor(analysis, **kwargs):
         take = next(takes)
@@ -991,8 +988,7 @@ def _run_levelled(request, readings, *, replace_at=None, ceiling_db=0.0, redo_at
                 session, _):
             return await plan_run.run_plan(
                 request, session=session, manifest=manifest, gate=gate, aborts=_ABORTS,
-                signals=signals, analyze=_heard_analysis, captures=captures, assessor=assessor,
-                admit=lambda i, a, e, ledger: conductor.authorize_begin(i, a, e, executor_ledger=ledger))
+                signals=signals, analyze=_heard_analysis, captures=captures, assessor=assessor)
 
     result = asyncio.run(run())
     selected = [take["selected"] for take in sorted(_takes(result.to_dict()), key=lambda take: take["take_id"])]

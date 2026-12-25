@@ -429,6 +429,13 @@ def test_the_active_ring_is_the_only_accepted_endpoint():
     assert OUTPUTD_LEGAL_ENDPOINT_DEVICES == frozenset((RING_ACTIVE_PLAYBACK_DEVICE,))
 
 
+def test_a_graph_wider_than_the_dacs_lane_is_no_endpoint():
+    width, _problem, accepted = _outputd_endpoint_width(
+        _endpoint_graph(RING_ACTIVE_PLAYBACK_DEVICE, channels=6), 2
+    )
+    assert (width, accepted) == (None, None)
+
+
 @pytest.mark.parametrize(
     "device",
     [

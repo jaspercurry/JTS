@@ -13,23 +13,21 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use log::{info, warn};
+
+use crate::mixer::{DirectObservability, LaneObservability};
 
 pub const SAMPLE_INTERVAL: Duration = Duration::from_millis(50);
 const STOP_AFTER_SAMPLES: u32 = 40; // 2 s at the fixed 20 Hz cadence.
 const SOCKET_TIMEOUT: Duration = Duration::from_millis(200);
 
 pub struct SourceNotifySignals {
-    pub input_frames: Arc<AtomicU64>,
-    pub streaming: Arc<AtomicBool>,
-    pub stream_starts: Arc<AtomicU64>,
-    pub stream_stops: Arc<AtomicU64>,
-    pub notify_attempts: Arc<AtomicU64>,
-    pub notify_failures: Arc<AtomicU64>,
+    pub lane: Arc<LaneObservability>,
+    pub direct: Arc<DirectObservability>,
 }
 
 #[derive(Debug, Default)]
@@ -74,26 +72,26 @@ pub fn run(signals: SourceNotifySignals, mux_socket: &Path, shutdown: Arc<Atomic
         SAMPLE_INTERVAL.as_millis() * u128::from(STOP_AFTER_SAMPLES),
     );
     while !shutdown.load(Ordering::Relaxed) {
-        let frames = signals.input_frames.load(Ordering::Relaxed);
+        let frames = signals.lane.frames_read.load(Ordering::Relaxed);
         if let Some(streaming) = detector.observe(frames) {
-            publish_edge(&signals, streaming, mux_socket);
+            publish_edge(&signals.direct, streaming, mux_socket);
         }
         std::thread::sleep(SAMPLE_INTERVAL);
     }
     info!("event=fanin.source_notify.stopped");
 }
 
-fn publish_edge(signals: &SourceNotifySignals, streaming: bool, mux_socket: &Path) {
-    signals.streaming.store(streaming, Ordering::Relaxed);
+fn publish_edge(direct: &DirectObservability, streaming: bool, mux_socket: &Path) {
+    direct.streaming.store(streaming, Ordering::Relaxed);
     if streaming {
-        signals.stream_starts.fetch_add(1, Ordering::Relaxed);
+        direct.stream_starts.fetch_add(1, Ordering::Relaxed);
     } else {
-        signals.stream_stops.fetch_add(1, Ordering::Relaxed);
+        direct.stream_stops.fetch_add(1, Ordering::Relaxed);
     }
-    signals.notify_attempts.fetch_add(1, Ordering::Relaxed);
+    direct.notify_attempts.fetch_add(1, Ordering::Relaxed);
     let delivered = notify_mux(mux_socket);
     if !delivered {
-        signals.notify_failures.fetch_add(1, Ordering::Relaxed);
+        direct.notify_failures.fetch_add(1, Ordering::Relaxed);
         warn!(
             "event=fanin.source_notify.edge source=usbsink streaming={} delivered=false socket={}",
             streaming,
@@ -135,17 +133,6 @@ fn notify_mux(socket: &Path) -> bool {
 mod tests {
     use super::*;
     use std::os::unix::net::UnixListener;
-
-    fn test_signals() -> SourceNotifySignals {
-        SourceNotifySignals {
-            input_frames: Arc::new(AtomicU64::new(0)),
-            streaming: Arc::new(AtomicBool::new(false)),
-            stream_starts: Arc::new(AtomicU64::new(0)),
-            stream_stops: Arc::new(AtomicU64::new(0)),
-            notify_attempts: Arc::new(AtomicU64::new(0)),
-            notify_failures: Arc::new(AtomicU64::new(0)),
-        }
-    }
 
     fn unique_socket(label: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!(
@@ -211,16 +198,16 @@ mod tests {
     fn publish_edge_sends_mux_contract_and_updates_success_counters() {
         let path = unique_socket("accepted");
         let server = ack_server(&path, true);
-        let signals = test_signals();
+        let direct = DirectObservability::default();
 
-        publish_edge(&signals, true, &path);
+        publish_edge(&direct, true, &path);
 
         assert_eq!(server.join().unwrap(), "NOTIFY usbsink\n");
-        assert!(signals.streaming.load(Ordering::Relaxed));
-        assert_eq!(signals.stream_starts.load(Ordering::Relaxed), 1);
-        assert_eq!(signals.stream_stops.load(Ordering::Relaxed), 0);
-        assert_eq!(signals.notify_attempts.load(Ordering::Relaxed), 1);
-        assert_eq!(signals.notify_failures.load(Ordering::Relaxed), 0);
+        assert!(direct.streaming.load(Ordering::Relaxed));
+        assert_eq!(direct.stream_starts.load(Ordering::Relaxed), 1);
+        assert_eq!(direct.stream_stops.load(Ordering::Relaxed), 0);
+        assert_eq!(direct.notify_attempts.load(Ordering::Relaxed), 1);
+        assert_eq!(direct.notify_failures.load(Ordering::Relaxed), 0);
         let _ = std::fs::remove_file(path);
     }
 
@@ -238,13 +225,13 @@ mod tests {
     #[test]
     fn publish_edge_counts_delivery_failure_without_losing_state() {
         let path = unique_socket("missing");
-        let signals = test_signals();
+        let direct = DirectObservability::default();
 
-        publish_edge(&signals, true, &path);
+        publish_edge(&direct, true, &path);
 
-        assert!(signals.streaming.load(Ordering::Relaxed));
-        assert_eq!(signals.stream_starts.load(Ordering::Relaxed), 1);
-        assert_eq!(signals.notify_attempts.load(Ordering::Relaxed), 1);
-        assert_eq!(signals.notify_failures.load(Ordering::Relaxed), 1);
+        assert!(direct.streaming.load(Ordering::Relaxed));
+        assert_eq!(direct.stream_starts.load(Ordering::Relaxed), 1);
+        assert_eq!(direct.notify_attempts.load(Ordering::Relaxed), 1);
+        assert_eq!(direct.notify_failures.load(Ordering::Relaxed), 1);
     }
 }

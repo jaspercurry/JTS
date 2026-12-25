@@ -71,14 +71,3 @@ def test_no_wizard_hand_rolls_a_json_island():
         f"hand-rolled application/json island(s) in {offenders}; "
         "use jasper.web.chrome.json_island()"
     )
-
-
-def test_old_close_sequence_guard_idiom_is_gone():
-    offenders = []
-    for py in sorted(WEB_DIR.glob("*.py")):
-        text = py.read_text(encoding="utf-8")
-        if '.replace("</"' in text:
-            offenders.append(py.name)
-    assert not offenders, (
-        f"manual </ escape in {offenders}; use json_island() instead"
-    )

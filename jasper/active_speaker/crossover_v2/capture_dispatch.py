@@ -339,10 +339,8 @@ def _assess_recording(
         return refuse(code, next="retake_louder" if adjusted else "fix_and_retake",
                       charge="speaker" if adjusted else charge, targets=adjusted)
 
-    if analysis.frame_ledger and analysis.frame_ledger.capture_gap_frames:
-        return refuse(reasons.REASON_CAPTURE_OVERRUN, next="retake_same", charge="speaker")
     if evidence["frame_loss"]:
-        return refuse(reasons.REASON_DRIFT_BASELINES_DISAGREE, next="retake_same", charge="speaker")
+        return refuse(reasons.REASON_CAPTURE_OVERRUN, next="retake_same", charge="speaker")
     over_ambient = analysis.sweep_over_ambient_db
     if _pilots_heard(analysis) is True and over_ambient is not None and over_ambient < SWEEP_OVER_AMBIENT_MIN_DB:
         return refuse(reasons.REASON_SWEEP_MISSING, next="retake_same", charge="speaker")

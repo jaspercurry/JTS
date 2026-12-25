@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import types
-import pytest
 from dataclasses import replace
 from jasper.active_speaker.crossover_v2.alignment_prescription import alignment_to_candidate_fields
 from jasper.audio_measurement.program_analysis import ALIGNMENT_OK
@@ -15,8 +14,6 @@ from jasper.audio_measurement.program_analysis.model import (
     ALIGNMENT_DELAY_EXCEEDS_SEARCH_WINDOW,
     SegmentLocation,
 )
-from jasper.active_speaker.crossover_v2.admission import MAX_EXTRA_ATTEMPTS_PER_POSITION, SlotAttempts
-from jasper.active_speaker.crossover_v2.capture_source import CaptureBeginRefused
 from jasper.active_speaker.crossover_v2.refusal_copy import REASON_REGISTRY
 from tests.crossover_v2_fixtures import (
     FakeSeams,
@@ -25,27 +22,6 @@ from tests.crossover_v2_fixtures import (
     _conductor,
     _run_phase,
 )
-
-
-@pytest.mark.parametrize("charge,spent,refused", [
-    ("operator", 0, None), ("speaker", 0, None), ("operator", MAX_EXTRA_ATTEMPTS_PER_POSITION, "retries_spent"),
-])
-def test_executor_admission_uses_only_the_runs_pose_ledger(charge, spent, refused):
-    conductor = _conductor(FakeSeams())
-    ledger = SlotAttempts(charge=charge, by_speaker=spent)
-    conductor.authorize_begin(1, 1, executor_ledger=ledger)
-    assert ledger.admitted == 1
-    if refused:
-        with pytest.raises(CaptureBeginRefused) as refusal:
-            conductor.authorize_begin(1, 2, executor_ledger=ledger)
-        assert refusal.value.code == refused
-        assert refusal.value.user_message == REASON_REGISTRY[refused].message
-    else:
-        conductor.authorize_begin(1, 2, executor_ledger=ledger)
-    assert ledger.by_household == (1 if charge == "operator" and not refused else 0)
-    assert ledger.by_speaker == spent + (1 if charge == "speaker" and not refused else 0)
-    assert ledger.admitted == (1 if refused else 2)
-    assert conductor._slot_attempts == {}
 
 
 def test_stimulus_locate_floor_is_per_role_not_per_capture():

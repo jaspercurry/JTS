@@ -2,12 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""End-to-end frame accounting for the capture chain (issue #2094)."""
+"""The recorder's lost-frame counters, from its report to the verdict (issue #2094)."""
 from __future__ import annotations
 
 import json
 import logging
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -15,7 +14,6 @@ from scipy.signal import fftconvolve
 
 from jasper.audio_measurement.frame_ledger import (
     LOST_AT_CAPTURE_OVERRUN,
-    FrameLedger,
     reconcile_capture_frames,
 )
 from jasper.audio_measurement.program import (
@@ -30,8 +28,8 @@ from jasper.audio_measurement.program_analysis import (
 )
 from jasper.audio_measurement.program_analysis.model import (
     CAPTURE_BOUND_MARGIN_S,
-    INTEGRITY_CHECK_FRAME_LEDGER,
     INTEGRITY_CHECK_CAPTURE_OVERRUN,
+    INTEGRITY_FAIL,
     INTEGRITY_NOT_EVALUATED,
     INTEGRITY_PASS,
 )
@@ -42,10 +40,9 @@ from tests._log_events import event_fields, event_records
 SR = 48_000
 FC_HZ = 1_800.0
 GLOBAL_OFFSET = 3_000
-#: The Web Audio render quantum, and the exact size of the 2026-08-03 losses.
-RENDER_QUANTUM = 128
+#: A loss too small for the analyzer to see.
+LOST_FRAMES = 128
 _ANALYSIS_LOGGER = "jasper.audio_measurement.program_analysis"
-_REPO = Path(__file__).resolve().parents[1]
 
 
 # --------------------------------------------------------------------------- #
@@ -88,25 +85,12 @@ def _measure_program():
     )
 
 
-def _excise(cap: np.ndarray, at: int, samples: int) -> np.ndarray:
-    """Remove ``samples`` frames — the 2026-08-03 loss shape."""
-    return np.concatenate([cap[:at], cap[at + samples:]])
+def _report(**overrides) -> dict:
+    """What the recorder reports about a take, clean unless overridden."""
+    return {"capture_gaps": 0, "capture_gap_frames": 0, **overrides}
 
 
-def _page_report(frames: int, **overrides) -> dict:
-    """What the capture page posts about a take it believes was clean."""
-    report = {
-        "focus_lost": False,
-        "focus_losses": 0,
-        "frames": frames,
-        "encoded_frames": frames,
-        "blocks": frames // RENDER_QUANTUM,
-        "capture_gaps": 0,
-        "capture_gap_frames": 0,
-        "silent_blocks": 0,
-    }
-    report.update(overrides)
-    return report
+_LOSSY = _report(capture_gaps=1, capture_gap_frames=LOST_FRAMES)
 
 
 def _analyze(program, capture, report=None):
@@ -117,21 +101,12 @@ def _analyze(program, capture, report=None):
     )
 
 
-# --------------------------------------------------------------------------- #
-# the bound that makes the page counter necessary
-# --------------------------------------------------------------------------- #
-
-
-def test_the_analyzer_alone_cannot_see_one_lost_render_quantum():
-    """THE WITNESS for what #2094 fixes, and a permanent bound."""
+def test_the_analyzer_alone_cannot_see_a_small_loss():
+    """Why the recorder counts: this capture lost frames inside its sweep and grades clean."""
     prog = _verify_program()
-    sweep = prog.segment("sweep_verify")
-    lossy = _excise(
-        _synthesize(prog),
-        GLOBAL_OFFSET + sweep.start_sample + 20_000,
-        RENDER_QUANTUM,
-    )
-    res = _analyze(prog, lossy)
+    cap = _synthesize(prog)
+    at = GLOBAL_OFFSET + prog.segment("sweep_verify").start_sample + 20_000
+    res = _analyze(prog, np.delete(cap, slice(at, at + LOST_FRAMES)))
     assert res.capture_integrity is not None
     assert res.capture_integrity.failed == ()
 
@@ -141,112 +116,24 @@ def test_the_analyzer_alone_cannot_see_one_lost_render_quantum():
 # --------------------------------------------------------------------------- #
 
 
-def test_a_capture_gap_is_reported_even_though_every_count_agrees():
-    ledger = reconcile_capture_frames(
-        {"frames": 480_000, "encoded_frames": 480_000, "capture_gaps": 1, "capture_gap_frames": RENDER_QUANTUM},
-        received_frames=480_000,
-    )
-    assert ledger.balanced is True
-    assert ledger.lost_at == (LOST_AT_CAPTURE_OVERRUN,)
-    assert ledger.capture_gap_frames == RENDER_QUANTUM
-
-
-def test_each_broken_link_names_the_hop_it_lies_between():
-    lost_in_page = reconcile_capture_frames(
-        _page_report(480_000, encoded_frames=480_000 - RENDER_QUANTUM),
-        received_frames=480_000 - RENDER_QUANTUM,
-    )
-    assert lost_in_page.lost_at == ("worklet->encoder",)
-
-    lost_in_transport = reconcile_capture_frames(
-        _page_report(480_000), received_frames=480_000 - RENDER_QUANTUM,
-    )
-    assert lost_in_transport.lost_at == ("encoder->host",)
-
-    # A page that declares only what its worklet assembled still gets a
-    # comparison — spanning both hops, and named for the span it can prove.
-    worklet_only = reconcile_capture_frames(
-        {"frames": 480_000}, received_frames=480_000 - RENDER_QUANTUM,
-    )
-    assert worklet_only.lost_at == ("worklet->host",)
-
-
-def test_both_losses_are_reported_together_earliest_first():
-    ledger = reconcile_capture_frames(
-        _page_report(
-            480_000, capture_gaps=2, capture_gap_frames=256,
-            encoded_frames=480_000 - 8,
-        ),
-        received_frames=480_000 - 8,
-    )
-    assert ledger.lost_at == (LOST_AT_CAPTURE_OVERRUN, "worklet->encoder")
-    assert ledger.balanced is False
-
-
-def test_a_clean_take_names_nothing():
-    ledger = reconcile_capture_frames(_page_report(480_000), received_frames=480_000)
-    assert ledger.lost_at == ()
-    assert ledger.balanced is True
-    assert ledger.capture_gap_evaluated is True
-    assert ledger.balance_evaluated is True
-
-
-def test_an_absent_report_is_unreported_never_zero():
-    """``None`` means nobody counted, and must not read as a clean count."""
-    ledger = reconcile_capture_frames(None, received_frames=480_000)
-    assert ledger.declared_frames is None
-    assert ledger.encoded_frames is None
+@pytest.mark.parametrize("report", [
+    None, "not a dict", [1, 2, 3], {},
+    {"capture_gap_frames": "128"}, {"capture_gap_frames": 128.0}, {"capture_gap_frames": True},
+    {"capture_gap_frames": -1}, {"capture_gap_frames": None},
+])
+def test_an_absent_or_untrustworthy_count_is_unreported_never_zero(report):
+    ledger = reconcile_capture_frames(report, received_frames=480_000)
     assert ledger.capture_gap_frames is None
     assert ledger.capture_gap_evaluated is False
-    assert ledger.balance_evaluated is False
     assert ledger.lost_at == ()
 
 
-@pytest.mark.parametrize(
-    "hostile",
-    [
-        {"frames": "480000"},          # a string the page never sends
-        {"frames": 480_000.0},         # a float — not a frame count
-        {"frames": True},              # bool is an int; would count as 1
-        {"frames": -1},                # negative
-        {"frames": None},
-    ],
-)
-def test_an_untrustworthy_count_leaves_the_check_unevaluated_never_failed(hostile):
-    """The report is phone-supplied JSON the capture never parses."""
-    ledger = reconcile_capture_frames(hostile, received_frames=480_000)
-    assert ledger.declared_frames is None
-    assert ledger.lost_at == ()
-
-
-def test_a_non_mapping_report_degrades_to_unreported():
-    for junk in ("not a dict", 7, [1, 2, 3]):
-        ledger = reconcile_capture_frames(junk, received_frames=10)
-        assert ledger.balance_evaluated is False
-        assert ledger.lost_at == ()
-
-
-def test_to_dict_is_json_safe_and_carries_every_count():
-    ledger = reconcile_capture_frames(
-        _page_report(480_000, capture_gaps=1, capture_gap_frames=RENDER_QUANTUM),
-        received_frames=480_000,
-    )
-    record = json.loads(json.dumps(ledger.to_dict()))
-    assert record == {
-        "received_frames": 480_000,
-        "declared_frames": 480_000,
-        "encoded_frames": 480_000,
-        "capture_gaps": 1,
-        "capture_gap_frames": RENDER_QUANTUM,
-        "lost_at": [LOST_AT_CAPTURE_OVERRUN],
-    }
-
-
-def test_a_bare_ledger_reports_only_what_the_host_can_always_count():
-    bare = FrameLedger(received_frames=99)
-    assert bare.lost_at == ()
-    assert bare.balance_evaluated is False
-    assert bare.capture_gap_evaluated is False
+@pytest.mark.parametrize("report, lost_at", [(_report(), []), (_LOSSY, [LOST_AT_CAPTURE_OVERRUN])])
+def test_to_dict_is_json_safe_and_carries_every_count(report, lost_at):
+    ledger = reconcile_capture_frames(report, received_frames=480_000)
+    assert ledger.capture_gap_evaluated is True
+    assert json.loads(json.dumps(ledger.to_dict())) == {
+        "received_frames": 480_000, **report, "lost_at": lost_at}
 
 
 # --------------------------------------------------------------------------- #
@@ -254,113 +141,28 @@ def test_a_bare_ledger_reports_only_what_the_host_can_always_count():
 # --------------------------------------------------------------------------- #
 
 
-def test_a_reported_capture_gap_makes_the_capture_unusable():
-    """RED→GREEN. Before #2094 this exact take graded USABLE /
-    ``capture_integrity_clean``: the page had measured the lost quantum and the
-    host read nothing it said."""
+@pytest.mark.parametrize("report, status", [
+    (_LOSSY, INTEGRITY_FAIL), (_report(), INTEGRITY_PASS), (None, INTEGRITY_NOT_EVALUATED),
+])
+def test_only_a_reported_loss_refuses_a_verify_take(report, status):
     prog = _verify_program()
-    cap = _synthesize(prog)
-    res = _analyze(prog, cap, _page_report(
-        cap.size, capture_gaps=1, capture_gap_frames=RENDER_QUANTUM,
-    ))
+    res = _analyze(prog, _synthesize(prog), report)
     integrity = res.capture_integrity
     assert integrity is not None
-    assert integrity.failed == (INTEGRITY_CHECK_CAPTURE_OVERRUN,)
-    # The one-bit projection every durable position record already carries.
-    assert res.glitch_detected is True
+    # Asked before any signal question: missing frames are not a worse measurement.
+    first = integrity.checks[0]
+    assert (first.name, first.status) == (INTEGRITY_CHECK_CAPTURE_OVERRUN, status)
+    assert bool(first.reason) is (status == INTEGRITY_NOT_EVALUATED)
+    lost = status == INTEGRITY_FAIL
+    assert integrity.failed == ((INTEGRITY_CHECK_CAPTURE_OVERRUN,) if lost else ())
+    assert res.glitch_detected is lost
 
 
-def test_frames_that_never_arrived_make_the_capture_unusable():
-    """The other half: the page's count and the host's disagree."""
+def test_received_frames_is_counted_before_the_analyzer_cuts_the_capture():
     prog = _verify_program()
-    cap = _synthesize(prog)
-    res = _analyze(prog, cap, _page_report(cap.size + RENDER_QUANTUM))
-    integrity = res.capture_integrity
-    assert integrity is not None
-    assert integrity.failed == (INTEGRITY_CHECK_FRAME_LEDGER,)
-    assert res.frame_ledger.lost_at == ("encoder->host",)
-
-
-def test_a_balanced_report_passes_both_checks_and_stays_usable():
-    """The no-false-positive bar at the verdict."""
-    prog = _verify_program()
-    cap = _synthesize(prog)
-    res = _analyze(prog, cap, _page_report(cap.size))
-    integrity = res.capture_integrity
-    assert integrity is not None
-    statuses = {c.name: c.status for c in integrity.checks}
-    assert statuses[INTEGRITY_CHECK_CAPTURE_OVERRUN] == INTEGRITY_PASS
-    assert statuses[INTEGRITY_CHECK_FRAME_LEDGER] == INTEGRITY_PASS
-    assert integrity.failed == ()
-
-
-def test_a_page_that_reports_nothing_is_not_refused_for_it():
-    """A pre-#2094 bundle, and the single-capture runner, report no counts."""
-    prog = _verify_program()
-    res = _analyze(prog, _synthesize(prog), None)
-    integrity = res.capture_integrity
-    assert integrity is not None
-    statuses = {c.name: c.status for c in integrity.checks}
-    assert statuses[INTEGRITY_CHECK_CAPTURE_OVERRUN] == INTEGRITY_NOT_EVALUATED
-    assert statuses[INTEGRITY_CHECK_FRAME_LEDGER] == INTEGRITY_NOT_EVALUATED
-    reasons = {c.name: c.reason for c in integrity.checks}
-    assert reasons[INTEGRITY_CHECK_CAPTURE_OVERRUN]
-    assert reasons[INTEGRITY_CHECK_FRAME_LEDGER]
-    assert integrity.failed == ()
-
-
-def test_the_frame_checks_are_asked_before_any_signal_question():
-    """Ordering is the module's documented routing rule, and it is load-bearing:
-    a capture missing frames is not a worse measurement of the speaker, it is a
-    measurement of something that was never recorded."""
-    prog = _verify_program()
-    res = _analyze(prog, _synthesize(prog), _page_report(1))
-    names = [c.name for c in res.capture_integrity.checks]
-    assert names[:2] == [INTEGRITY_CHECK_CAPTURE_OVERRUN, INTEGRITY_CHECK_FRAME_LEDGER]
-
-
-# --------------------------------------------------------------------------- #
-# the no-false-positive bar against the chain's real transforms
-# --------------------------------------------------------------------------- #
-
-
-def test_the_analyzers_own_truncation_is_never_read_as_loss():
-    """``analyze_program_capture`` caps an over-long capture before any
-    full-rate FFT (frame_ledger's hop G)."""
-    prog = _verify_program()
-    cap = _synthesize(prog)
-    tail = np.zeros(int((CAPTURE_BOUND_MARGIN_S + 5.0) * SR))
-    long_capture = np.concatenate([cap, tail])
-    res = _analyze(prog, long_capture, _page_report(long_capture.size))
-
-    assert res.frame_ledger.received_frames == long_capture.size
-    assert res.frame_ledger.lost_at == ()
-    assert res.capture_integrity.failed == ()
-    # The cap really did fire, so this test is not passing vacuously.
+    long_capture = np.concatenate([_synthesize(prog), np.zeros(int((CAPTURE_BOUND_MARGIN_S + 5.0) * SR))])
     assert long_capture.size > prog.total_samples + CAPTURE_BOUND_MARGIN_S * SR
-
-
-def test_the_ledger_counts_frames_not_wav_bytes():
-    """The page's WAV is 16-bit mono with a 44-byte header, so bytes and frames
-    differ by a factor the ledger must never confuse. Counting the decoded
-    array is what keeps the two ends of the comparison in the same unit."""
-    prog = _verify_program()
-    cap = _synthesize(prog)
-    res = _analyze(prog, cap, _page_report(cap.size))
-    assert res.frame_ledger.received_frames == cap.size
-    wav_bytes = 44 + cap.size * 2
-    assert res.frame_ledger.received_frames != wav_bytes
-
-
-def test_a_multichannel_decode_still_compares_one_channels_frames():
-    """``decode_wav_to_mono`` keeps channel 0 of a multichannel WAV, and the
-    frame count is unchanged by that — the ledger must compare frames, never
-    interleaved samples."""
-    prog = _verify_program()
-    cap = _synthesize(prog)
-    stereo = np.stack([cap, cap], axis=1)
-    res = _analyze(prog, stereo[:, 0], _page_report(cap.size))
-    assert res.frame_ledger.lost_at == ()
+    assert _analyze(prog, long_capture, _report()).frame_ledger.received_frames == long_capture.size
 
 
 # --------------------------------------------------------------------------- #
@@ -368,30 +170,12 @@ def test_a_multichannel_decode_still_compares_one_channels_frames():
 # --------------------------------------------------------------------------- #
 
 
-def test_a_measure_capture_carries_the_ledger_too():
-    """The 2026-08-03 loss happened in MEASURE. A record that existed only on
-    VERIFY would have been absent exactly where the defect was."""
-    prog = _measure_program()
-    cap = _synthesize(prog)
-    res = analyze_program_capture(
-        prog, cap, SR, priors=MeasurementPriors(crossover_fc_hz=FC_HZ),
-        capture_report=_page_report(
-            cap.size, capture_gaps=1, capture_gap_frames=RENDER_QUANTUM,
-        ),
-    )
-    assert res.frame_ledger is not None
-    assert res.frame_ledger.lost_at == (LOST_AT_CAPTURE_OVERRUN,)
-
-
 def test_a_measure_capture_is_reported_but_not_refused_by_the_ledger():
-    """The stated boundary."""
     prog = _measure_program()
     cap = _synthesize(prog)
     res = analyze_program_capture(
         prog, cap, SR, priors=MeasurementPriors(crossover_fc_hz=FC_HZ),
-        capture_report=_page_report(
-            cap.size, capture_gaps=1, capture_gap_frames=RENDER_QUANTUM,
-        ),
+        capture_report=_LOSSY,
     )
     assert res.frame_ledger.lost_at == (LOST_AT_CAPTURE_OVERRUN,)
     assert res.capture_integrity is None
@@ -411,7 +195,7 @@ def test_every_analyzed_capture_emits_the_ledger_event(caplog):
     prog = _verify_program()
     cap = _synthesize(prog)
     with caplog.at_level(logging.INFO, logger=_ANALYSIS_LOGGER):
-        _analyze(prog, cap, _page_report(cap.size))
+        _analyze(prog, cap, _report())
     fields = event_fields(caplog, "program_analysis.frame_ledger")
     assert fields["received_frames"] == str(cap.size)
     assert fields["lost_at"] == ""
@@ -421,19 +205,17 @@ def test_a_lossy_capture_warns_and_names_where(caplog):
     prog = _verify_program()
     cap = _synthesize(prog)
     with caplog.at_level(logging.WARNING, logger=_ANALYSIS_LOGGER):
-        _analyze(prog, cap, _page_report(
-            cap.size, capture_gaps=1, capture_gap_frames=RENDER_QUANTUM,
-        ))
+        _analyze(prog, cap, _LOSSY)
     fields = event_fields(caplog, "program_analysis.frame_ledger")
     assert fields["lost_at"] == LOST_AT_CAPTURE_OVERRUN
-    assert fields["capture_gap_frames"] == str(RENDER_QUANTUM)
+    assert fields["capture_gap_frames"] == str(LOST_FRAMES)
 
 
 def test_a_clean_capture_does_not_warn(caplog):
     prog = _verify_program()
     cap = _synthesize(prog)
     with caplog.at_level(logging.WARNING, logger=_ANALYSIS_LOGGER):
-        _analyze(prog, cap, _page_report(cap.size))
+        _analyze(prog, cap, _report())
     assert not event_records(caplog, "program_analysis.frame_ledger")
 
 
@@ -442,14 +224,10 @@ def test_the_retained_sidecar_summary_carries_the_ledger_flat():
     described by. Flat, one field per fact, like every other block there."""
     prog = _verify_program()
     cap = _synthesize(prog)
-    summary = analysis_diagnostic_summary(_analyze(prog, cap, _page_report(
-        cap.size, capture_gaps=1, capture_gap_frames=RENDER_QUANTUM,
-    )))
+    summary = analysis_diagnostic_summary(_analyze(prog, cap, _LOSSY))
     assert summary["frames_received"] == cap.size
-    assert summary["frames_declared"] == cap.size
-    assert summary["frames_encoded"] == cap.size
     assert summary["frames_capture_gaps"] == 1
-    assert summary["frames_capture_gap_frames"] == RENDER_QUANTUM
+    assert summary["frames_capture_gap_frames"] == LOST_FRAMES
     assert summary["frames_lost_at"] == LOST_AT_CAPTURE_OVERRUN
 
 
@@ -458,7 +236,7 @@ def test_the_measure_sidecar_summary_carries_it_too():
     cap = _synthesize(prog)
     summary = analysis_diagnostic_summary(analyze_program_capture(
         prog, cap, SR, priors=MeasurementPriors(crossover_fc_hz=FC_HZ),
-        capture_report=_page_report(cap.size),
+        capture_report=_report(),
     ))
     assert summary["frames_received"] == cap.size
     assert summary["frames_lost_at"] == ""

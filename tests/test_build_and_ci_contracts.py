@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import tomllib
 from pathlib import Path
@@ -180,12 +181,6 @@ def test_hang_backstop_is_configured_and_uses_the_signal_method() -> None:
     assert ini["timeout"] >= 60
 
 
-def test_fast_landing_workflow_syncs_locked_group() -> None:
-    workflow = TESTS_WORKFLOW.read_text(encoding="utf-8")
-
-    assert "uv sync --locked --group fast-landing" in workflow
-
-
 def _workflow_action_refs(
     node: object, path: tuple[str, ...] = ()
 ) -> list[str]:
@@ -291,13 +286,33 @@ def test_local_action_steps_follow_a_checkout_in_the_same_job() -> None:
                 assert checked_out, f"{job_name}: {uses} runs before actions/checkout"
 
 
-def test_ci_pytest_gate_is_parallel_and_hardware_free() -> None:
-    """Keep the full Python lane fast without running paid voice-eval."""
+def test_ci_pytest_gate_is_parallel_and_hardware_free(tmp_path: Path) -> None:
+    """The shards run each hardware-free test file once and no paid voice-eval."""
 
-    workflow = TESTS_WORKFLOW.read_text(encoding="utf-8")
+    job = yaml.safe_load(TESTS_WORKFLOW.read_text(encoding="utf-8"))["jobs"]["pytest"]
+    [gate] = [step for step in job["steps"] if "test-merge" in step.get("run", "")]
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "ci-classify.py").symlink_to(ROOT / "scripts" / "ci-classify.py")
+    lane = scripts / "test-merge"
+    lane.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> ran.txt\n', encoding="utf-8")
+    lane.chmod(0o755)
+
+    count = len(job["strategy"]["matrix"]["shard"])
+    for index in range(count):
+        context = {
+            "${{ strategy.job-index }}": str(index),
+            "${{ strategy.job-total }}": str(count),
+        }
+        env = {name: context[value] for name, value in gate["env"].items()}
+        _run(["bash", "-c", gate["run"]], cwd=tmp_path, env={**os.environ, **env})
+
+    suite = (path.relative_to(ROOT) for path in (ROOT / "tests").rglob("test_*.py"))
+    assert sorted((tmp_path / "ran.txt").read_text(encoding="utf-8").split()) == sorted(
+        str(path) for path in suite if "voice_eval" not in path.parts
+    )
+
     test_merge = (ROOT / "scripts" / "test-merge").read_text(encoding="utf-8")
-
-    assert "run: scripts/test-merge" in workflow
     assert "-q --tb=short -n 4" in test_merge
 
 

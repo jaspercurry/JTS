@@ -20,11 +20,9 @@ anyhow = "1"
 
 libc = "0.2"
 log = "0.4"
+serde_json = "1"
 
 signal-hook = "0.4"
-
-[dev-dependencies]
-serde_json = "1"
 
 [[bin]]
 name = "jasper-outputd"

@@ -7,16 +7,13 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import math
 import subprocess
-import threading
-import time
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
 from ...active_speaker.setup_status import read_active_speaker_setup_status
-from jasper.platform.atomic_io import atomic_write_text, locked_update_env_file
+from jasper.platform.atomic_io import locked_update_env_file
 from jasper.platform.env_load import GROUPING_ENV_FILE
 from jasper.platform.log_event import log_event
 from ...grouping.config import (
@@ -31,264 +28,18 @@ from ...multiroom.runtime_balance import apply_local_trim as apply_live_grouping
 from ...multiroom.state import grouping_response, read_grouping_state
 from .. import grouping_supervisor
 from ...multiroom import household_credential
-from jasper.platform import restart_broker
 from ._base import ControlHandlerMixin, logger
-
-_GROUPING_RECONCILE_TRAILING_UNIT = "jasper-grouping-reconcile-trailing.service"
-_GROUPING_RECONCILE_TRAILING_DELAY_FILE = (
-    "/run/jasper-control/grouping-reconcile-trailing-delay"
-)
-_GROUPING_RECONCILE_KICK_MIN_INTERVAL_SECONDS = 60.0
-
-
-def _launch_grouping_reconciler_kick(reason: str) -> None:
-    subprocess.Popen(
-        [grouping_supervisor.RECONCILE_KICK_HELPER],
-    )
-    log_event(
-        logger,
-        "grouping.reconciler_kick",
-        reason=reason,
-    )
-
-
-def _cancel_grouping_reconciler_trailing_service() -> None:
-    try:
-        subprocess.Popen(
-            [
-                "systemctl",
-                "stop",
-                "--no-block",
-                _GROUPING_RECONCILE_TRAILING_UNIT,
-            ],
-        )
-    except OSError:
-        logger.debug("grouping reconciler trailing service cancel failed", exc_info=True)
-
-
-def _write_grouping_reconciler_trailing_delay(delay_s: float) -> None:
-    delay_seconds = max(
-        0,
-        min(
-            math.ceil(delay_s),
-            math.ceil(_GROUPING_RECONCILE_KICK_MIN_INTERVAL_SECONDS),
-        ),
-    )
-    atomic_write_text(
-        _GROUPING_RECONCILE_TRAILING_DELAY_FILE,
-        f"{delay_seconds}\n",
-        mode=0o660,
-    )
-
-
-def _arm_grouping_reconciler_trailing_service(delay_s: float) -> dict[str, Any]:
-    """Arm the packaged trailing kick; returns the broker result.
-
-    Bounded because the coalescer lock is held across this call: every worker
-    reaching /grouping/set queues behind it.
-    """
-    _write_grouping_reconciler_trailing_delay(delay_s)
-    return restart_broker.manage_units(
-        _GROUPING_RECONCILE_TRAILING_UNIT,
-        verb="restart",
-        reason="grouping trailing kick",
-        no_block=True,
-        timeout=5.0,
-    )
-
-
-class _ThreadingTrailingKickHandle:
-    def __init__(
-        self,
-        delay_s: float,
-        callback: Callable[[], None],
-        timer_factory: Callable[[float, Callable[[], None]], Any],
-    ) -> None:
-        self._timer = timer_factory(delay_s, callback)
-        self._timer.daemon = True
-        self._timer.start()
-
-    def cancel(self) -> None:
-        self._timer.cancel()
-
-
-class _SystemdServiceTrailingKickHandle:
-    def __init__(
-        self,
-        delay_s: float,
-        mark_applied: Callable[[], None],
-        timer_factory: Callable[[float, Callable[[], None]], Any],
-    ) -> None:
-        mark_timer = timer_factory(delay_s, mark_applied)
-        mark_timer.daemon = True
-        mark_timer.start()
-        self._mark_timer = mark_timer
-
-    def cancel(self) -> None:
-        self._mark_timer.cancel()
-        _cancel_grouping_reconciler_trailing_service()
-
-
-def _schedule_grouping_reconciler_trailing_kick(
-    delay_s: float,
-    run_trailing: Callable[[], None],
-    mark_applied: Callable[[], None],
-    *,
-    timer_factory: Callable[[float, Callable[[], None]], Any] = threading.Timer,
-) -> _SystemdServiceTrailingKickHandle | _ThreadingTrailingKickHandle:
-    error: str | None
-    try:
-        result = _arm_grouping_reconciler_trailing_service(delay_s)
-    except OSError as exc:
-        error = str(exc)
-    else:
-        error = (
-            None
-            if result.get("ok")
-            else str(result.get("error") or f"rc={result.get('rc')}")
-        )
-    if error is not None:
-        # The broker reports a failure without knowing whether PID 1 took the
-        # restart anyway, so stop the unit before the in-process timer owns
-        # the kick — otherwise both could fire.
-        _cancel_grouping_reconciler_trailing_service()
-        log_event(
-            logger,
-            "grouping.reconciler_trailing_schedule_fallback",
-            delay_s=f"{delay_s:.3f}",
-            scheduler="threading.Timer",
-            error=error,
-            level=logging.WARNING,
-        )
-        return _ThreadingTrailingKickHandle(delay_s, run_trailing, timer_factory)
-
-    log_event(
-        logger,
-        "grouping.reconciler_trailing_scheduled",
-        delay_s=f"{delay_s:.3f}",
-        scheduler="systemd-service",
-        unit=_GROUPING_RECONCILE_TRAILING_UNIT,
-    )
-    return _SystemdServiceTrailingKickHandle(delay_s, mark_applied, timer_factory)
-
-
-class _GroupingReconcilerKickCoalescer:
-    """Leading-edge rate limit with a trailing guarantee for /grouping/set.
-
-    The HTTP handler writes grouping.env before calling this, and the oneshot
-    reconciler re-reads grouping.env when it finally runs, so the last write
-    wins without restarting outputd for every trim/delay sweep step.
-    The packaged trailing service survives a jasper-control restart.
-    """
-
-    def __init__(
-        self,
-        *,
-        cooldown_s: float,
-        launch: Callable[[str], None],
-        clock: Callable[[], float] = time.monotonic,
-        trailing_scheduler: Callable[
-            [float, Callable[[], None], Callable[[], None]],
-            Any,
-        ] = _schedule_grouping_reconciler_trailing_kick,
-        cancel_external_trailing: Callable[
-            [], None
-        ] = _cancel_grouping_reconciler_trailing_service,
-    ) -> None:
-        self._cooldown_s = float(cooldown_s)
-        self._launch = launch
-        self._clock = clock
-        self._trailing_scheduler = trailing_scheduler
-        self._cancel_external_trailing = cancel_external_trailing
-        self._lock = threading.Lock()
-        self._last_kick_at: float | None = None
-        self._trailing_handle: Any | None = None
-
-    def kick(self) -> None:
-        """Kick now if the cooldown is clear, else arm one trailing kick."""
-        reason: str | None = None
-        launched_at: float | None = None
-        with self._lock:
-            now = self._clock()
-            elapsed = (
-                None if self._last_kick_at is None else now - self._last_kick_at
-            )
-            if elapsed is None or elapsed >= self._cooldown_s:
-                if self._trailing_handle is not None:
-                    self._trailing_handle.cancel()
-                    self._trailing_handle = None
-                else:
-                    self._cancel_external_trailing()
-                self._last_kick_at = now
-                launched_at = now
-                reason = "leading"
-            else:
-                remaining = max(0.0, self._cooldown_s - elapsed)
-                if self._trailing_handle is None:
-                    self._trailing_handle = self._trailing_scheduler(
-                        remaining,
-                        self._run_trailing,
-                        self._mark_trailing_applied,
-                    )
-                    log_event(
-                        logger,
-                        "grouping.reconciler_kick_coalesced",
-                        delay_s=f"{remaining:.3f}",
-                        cooldown_s=f"{self._cooldown_s:.3f}",
-                    )
-                else:
-                    log_event(
-                        logger,
-                        "grouping.reconciler_kick_already_pending",
-                        cooldown_s=f"{self._cooldown_s:.3f}",
-                        level=logging.DEBUG,
-                    )
-                return
-        assert reason is not None
-        try:
-            self._launch(reason)
-        except OSError:
-            with self._lock:
-                if (
-                    launched_at is not None
-                    and self._last_kick_at == launched_at
-                    and self._trailing_handle is None
-                ):
-                    self._last_kick_at = None
-            raise
-
-    def _run_trailing(self) -> None:
-        with self._lock:
-            self._trailing_handle = None
-            self._last_kick_at = self._clock()
-        try:
-            self._launch("trailing")
-        except OSError:
-            logger.exception("grouping reconciler trailing kick failed")
-
-    def _mark_trailing_applied(self) -> None:
-        with self._lock:
-            self._trailing_handle = None
-            self._last_kick_at = self._clock()
-
-
-_grouping_reconciler_kick_coalescer = _GroupingReconcilerKickCoalescer(
-    cooldown_s=_GROUPING_RECONCILE_KICK_MIN_INTERVAL_SECONDS,
-    launch=_launch_grouping_reconciler_kick,
-)
-
-
 
 def _kick_grouping_reconciler() -> None:
     """Apply a persisted grouping change through jasper-grouping-reconcile.
 
-    The reconciler is the single applier of snapcast state and outputd grouping
-    env. A fixed helper performs a blocking ``systemctl start`` so an active
-    Type=oneshot pass drains before one fresh pass launches. Rapid
-    /grouping/set bursts coalesce, and a skipped kick always arms one trailing
-    retry, so the final grouping.env write is always applied.
+    The helper joins a running pass, then queues one fresh pass, and systemd
+    merges concurrent starts, so a burst stays bounded. The helper dies with
+    jasper-control: a running pass reads grouping.env again before it ends, so
+    the last write is still applied.
     """
-    _grouping_reconciler_kick_coalescer.kick()
+    subprocess.Popen([grouping_supervisor.RECONCILE_KICK_HELPER])
+    log_event(logger, "grouping.reconciler_kick")
 
 
 def _is_trim_only_grouping_change(before: GroupingConfig, after: GroupingConfig) -> bool:
@@ -417,7 +168,7 @@ def _active_speaker_grouping_evaluation() -> tuple[dict[str, Any], dict[str, Any
     mutation guard call this one policy seam, so the advisory read can never
     drift from the target-side fail-closed decision.
     """
-    setup = read_active_speaker_setup_status()
+    setup = read_active_speaker_setup_status(include_diagnostics=False)
     if setup.get("grouping_allowed") is not True:
         detail = str(
             setup.get("detail")

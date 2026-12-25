@@ -814,7 +814,7 @@ async def test_partial_mute_write_keeps_gate_until_accepted_prefix_drains(
 ) -> None:
     """A later AUDIO failure cannot erase an earlier command's audible tail."""
     monkeypatch.setattr(tts_mod, "_OUTPUTD_MAX_AUDIO_CHUNK_BYTES", 8)
-    monkeypatch.setattr(tts_mod, "upsample_2x", lambda arr: arr)
+    monkeypatch.setattr(tts_mod, "StreamResampler", lambda up, down: lambda arr: arr)
     drain = _Hold("accepted-prefix drain")
 
     async def drain_sleep(seconds: float) -> None:
@@ -901,7 +901,7 @@ async def test_cancelled_cue_keeps_episode_and_duck_until_physical_tail(
     repeated cancellation: the duck restores only once the tail has drained,
     the episode is released exactly once after that, and a PAUSE waits for
     all of it."""
-    monkeypatch.setattr(tts_mod, "upsample_2x", lambda arr: arr)
+    monkeypatch.setattr(tts_mod, "StreamResampler", lambda up, down: lambda arr: arr)
     drain = _Hold("accepted cue tail")
     tts = _playout(drain_tail_sec=0.0)
     tts.wait_drained = drain  # type: ignore[method-assign]

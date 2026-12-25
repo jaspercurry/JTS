@@ -13,10 +13,13 @@ import pytest_asyncio
 from jasper.peering import daemon as daemon_mod
 from jasper.peering.config import PeeringConfig, PeeringMode
 from jasper.peering.rank import WakeReport
-from jasper.peering.state import PeerState
+from jasper.peering.state import TIMER_HEARTBEAT_SEND, PeerState
 from jasper.peering.transport import (
     IncomingClaim,
+    IncomingEnd,
+    IncomingHeartbeat,
     IncomingWake,
+    decode,
 )
 from tests._async_wait import wait_signalled
 from tests._socket_paths import short_unix_socket_path as _short_socket_path
@@ -90,15 +93,6 @@ async def _await_pending_epoch(d, timeout: float = 2.0) -> None:
     async def _poll() -> None:
         while d._pending_epoch is None:
             await asyncio.sleep(0)
-
-    await asyncio.wait_for(_poll(), timeout)
-
-
-async def _await_state(d, want, timeout: float = 2.0) -> None:
-    """Block until the state machine reaches `want`."""
-    async def _poll() -> None:
-        while d._sm.state is not want:
-            await asyncio.sleep(0.001)
 
     await asyncio.wait_for(_poll(), timeout)
 
@@ -333,7 +327,6 @@ async def test_solo_arbitrate_broadcasts_wake_then_claim(daemon_setup):
         "score": 0.8, "snr_db": 18.0, "rms_dbfs": -22.0, "can_serve": True,
     })
     # Both should be in transport.sent. Verify by decoding.
-    from jasper.peering.transport import decode, IncomingClaim, IncomingWake
     parsed = [decode(p) for p in transport.sent]
     assert any(isinstance(m, IncomingWake) for m in parsed)
     assert any(isinstance(m, IncomingClaim) for m in parsed)
@@ -407,7 +400,6 @@ async def test_session_started_then_ended(daemon_setup):
     await d._handle_session_started(epoch)
     # Send is spawned as a fire-and-forget task — yield to let it run.
     await asyncio.sleep(0)
-    from jasper.peering.transport import decode, IncomingHeartbeat
     parsed = [decode(p) for p in transport.sent]
     assert any(isinstance(m, IncomingHeartbeat) for m in parsed)
 
@@ -416,7 +408,6 @@ async def test_session_started_then_ended(daemon_setup):
     await d._handle_session_ended(epoch, "user_silence")
     await asyncio.sleep(0)
     parsed = [decode(p) for p in transport.sent]
-    from jasper.peering.transport import IncomingEnd
     assert any(
         isinstance(m, IncomingEnd) and m.reason == "user_silence"
         for m in parsed
@@ -456,20 +447,16 @@ async def _arm_suppressed(d, transport):
     await transport.inject(IncomingClaim(epoch="ep-bob", peer_id="bob-uuid", ts_ns=0))
 
 
-async def _arm_already_winner(d, transport):
-    """We already won a round, so a second wake arrives in WINNER."""
-    first = await d._handle_arbitrate({
-        "score": 0.9, "snr_db": 18.0, "rms_dbfs": -22.0, "can_serve": True,
-    })
-    assert first["result"] == "WIN"
-    await _await_state(d, PeerState.WINNER)
-
-
-async def _arm_active(d, transport):
-    """Voice confirmed the turn, so a second wake arrives in ACTIVE."""
-    await _arm_already_winner(d, transport)
-    await d._handle_session_started(d._pending_epoch)
-    await _await_state(d, PeerState.ACTIVE)
+async def _arm_adopted_round(d, transport):
+    """A peer heard the utterance first, so we are CANDIDATE in its round."""
+    await transport.inject(IncomingWake(
+        epoch="ep-bob",
+        report=WakeReport(
+            peer_id="bob-uuid", score=0.7, snr_db=20.0,
+            rms_dbfs=-20.0, primary=False, can_serve=True,
+        ),
+        ts_ns=0,
+    ))
 
 
 async def _claim_for_our_epoch(d, transport):
@@ -481,8 +468,7 @@ async def _claim_for_our_epoch(d, transport):
 
 @pytest.mark.parametrize(("arm", "during", "end_state", "broadcasts"), (
     (_arm_suppressed, None, PeerState.SUPPRESSED, False),
-    (_arm_already_winner, None, PeerState.WINNER, False),
-    (_arm_active, None, PeerState.ACTIVE, False),
+    (_arm_adopted_round, None, PeerState.CANDIDATE, False),
     (None, _claim_for_our_epoch, PeerState.SUPPRESSED, True),
 ))
 async def test_terminal_wake_paths_resolve_arbitrate_as_lose(
@@ -516,6 +502,41 @@ async def test_terminal_wake_paths_resolve_arbitrate_as_lose(
     assert d._sm.state is end_state
     await asyncio.sleep(0)
     assert bool(transport.sent) is broadcasts
+
+
+@pytest.mark.parametrize(("started", "ended", "end_reason"), (
+    # jasper-voice restarted, before or in the middle of the turn.
+    (False, None, "superseded"),
+    (True, None, "superseded"),
+    # Refused after the WIN.
+    (False, "refused", "refused"),
+))
+async def test_a_wake_after_a_win_that_never_closed_is_answered(
+    daemon_setup, started, ended, end_reason,
+):
+    """However voice left the last WIN, the next wake wins a new round and
+    the peers that round had suppressed are released."""
+    d, transport = daemon_setup
+    wake = {"score": 0.60, "snr_db": 18.0, "rms_dbfs": -22.0, "can_serve": True}
+    old = (await d._handle_arbitrate(wake))["epoch"]
+    if started:
+        await d._handle_session_started(old)
+    if ended is not None:
+        await d._handle_session_ended(old, ended)
+    await asyncio.sleep(0)
+
+    reply = await d._handle_arbitrate(wake)
+    await asyncio.sleep(0)
+
+    assert reply["result"] == "WIN"
+    assert reply["epoch"] not in ("", old)
+    # A round that closed by itself, not the RPC failing open.
+    assert d._sm.state is PeerState.WINNER
+    sent = [decode(p) for p in transport.sent]
+    assert [
+        (m.epoch, m.reason) for m in sent if isinstance(m, IncomingEnd)
+    ] == [(old, end_reason)]
+    assert TIMER_HEARTBEAT_SEND not in d._timers
 
 
 async def test_foreign_claim_for_another_epoch_leaves_us_arbitrating(daemon_setup):

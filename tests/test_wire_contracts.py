@@ -53,11 +53,11 @@ FANIN_STATUS_CONSUMERS: dict[str, set[str]] = {
         "input_buffer_frames", "selected_input",
         "watchdog", "last_progress_age_ms", "pings_skipped",
     },
-    # Per-lane reads through `fanin_usbsink_input` / the validation route's
-    # lane lookup.
+    # Per-lane reads through `fanin_usbsink_input` / the live route's lane
+    # lookup.
     "jasper/mux.py": {"muted"},
     "jasper/local_sources/source_state.py": {"source", "direct", "streaming", "rms_dbfs"},
-    "jasper/audio_validation/route.py": {
+    "jasper/usbsink/live_route.py": {
         "source", "resampler", "locked", "target_fill_frames",
         "direct", "health", "device", "period_frames", "buffer_frames",
     },
@@ -248,15 +248,6 @@ STATUS_PATH_CONSUMERS: dict[str, dict[str, str]] = {
     # Its fan-in half is NOT a root: `current["fanin"]` is the AirPlay
     # sampler's normalized model, not what jasper-fanin emitted.
     "jasper/control/audio_health.py": {"outputd": "outputd"},
-    "jasper/audio_validation/probes.py": {
-        "outputd_status": "outputd",
-    },
-    "jasper/audio_validation/readiness.py": {
-        "outputd_status": "outputd",
-    },
-    "jasper/audio_validation/hardware_checks.py": {
-        "outputd_status": "outputd",
-    },
     "jasper/cli/doctor/audio_runtime_fanin.py": {"evidence.fanin_status": "fanin"},
     "jasper/cli/doctor/audio_runtime_outputd.py": {
         "evidence.outputd_status": "outputd",
@@ -282,16 +273,6 @@ STATUS_PATH_CONSUMERS: dict[str, dict[str, str]] = {
     "jasper/control/state_aggregate.py::outputd_section": {"status": "outputd"},
 }
 
-#: (consumer, dotted path) -> why a read of a path no daemon emits stands.
-#: Each entry fails once it stops being read, or once the daemon starts
-#: emitting the path — remove it then.
-STATUS_PATH_EXCEPTIONS: dict[tuple[str, str], str] = {
-    # outputd emits `dac.pcm` but never `dac.card`; `_dac_details` falls
-    # through to JASPER_AUDIO_DAC_CARD, so the read is dead rather than
-    # broken. REMOVAL CONDITION: goes when the dead read goes.
-    ("jasper/audio_validation/probes.py", "dac.card"): "always-None read; env fallback owns the value",
-}
-
 
 def test_python_status_reads_match_the_rust_emitters_nesting():
     problems: list[str] = []
@@ -314,31 +295,12 @@ def test_python_status_reads_match_the_rust_emitters_nesting():
                 dotted = ".".join(path)
                 if contract_at(daemon, path) is not None:
                     continue
-                if (consumer_rel, dotted) in STATUS_PATH_EXCEPTIONS:
-                    continue
                 problems.append(
                     f"{consumer_rel} reads STATUS path {dotted!r} that "
                     f"{daemon}'s STATUS contract does not list at that depth "
                     f"— a silently null field"
                 )
     assert not problems, "\n".join(problems)
-
-
-def test_status_path_exceptions_stay_accurate():
-    for (consumer_rel, dotted), reason in STATUS_PATH_EXCEPTIONS.items():
-        roots = STATUS_PATH_CONSUMERS[consumer_rel]
-        found = _python_status_paths(consumer_rel, roots)
-        path = tuple(dotted.split("."))
-        daemons = [d for d, paths in found.items() if path in paths]
-        assert daemons, (
-            f"exception ({consumer_rel}, {dotted}) ({reason}) is no longer "
-            f"read — dead entry; remove it."
-        )
-        for daemon in daemons:
-            assert contract_at(daemon, path) is None, (
-                f"exception ({consumer_rel}, {dotted}) ({reason}) IS emitted "
-                f"now — the contract is live; remove the exception."
-            )
 
 
 def test_aec_init_reads_the_chip_ref_sample_ring_outputd_publishes():

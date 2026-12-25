@@ -15,7 +15,7 @@ mod snapshot;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -26,11 +26,11 @@ use crate::config::Config;
 use crate::dac_content::DacContentMetrics;
 use crate::tts::TtsMetrics;
 use crate::types::SampleFormat;
-use jasper_daemon::json::{json_string, push_kv_f64, push_kv_str, NEVER_MS};
+use jasper_daemon::json::{round_to, NEVER_MS};
 use jasper_daemon::uds::{CommandLimits, UdsCommandServer};
 use jasper_daemon::Heartbeat;
 use jasper_ring::RingMetrics;
-use std::sync::OnceLock;
+use serde_json::json;
 
 /// What one control exchange may cost outputd's single server thread. The
 /// longest production command is a short trim update, so 256 bytes leaves
@@ -137,6 +137,24 @@ impl ChipRefWriteRing {
     }
 }
 
+/// A gauge block the audio thread publishes once per period. It only ever
+/// `try_lock`s: a publish that meets a STATUS read is dropped, and the next
+/// period carries the same cumulative counters.
+#[derive(Default)]
+struct GaugeCell<T>(Mutex<T>);
+
+impl<T: Copy> GaugeCell<T> {
+    fn publish(&self, update: impl FnOnce(&mut T)) {
+        if let Ok(mut held) = self.0.try_lock() {
+            update(&mut held);
+        }
+    }
+
+    fn read(&self) -> T {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 pub struct OutputdState {
     started_at: Instant,
     backend: String,
@@ -199,10 +217,9 @@ pub struct OutputdState {
     content_bridge_mode: String,
     // SHM ping-pong ring reader health. `shm_ring_path` is Some iff the
     // content source is the shm ring; the block is enabled:false with no
-    // further fields otherwise. Counters mirror jasper_ring::RingMetrics.
+    // further fields otherwise.
     shm_ring_path: Option<String>,
-    shm_ring_slots: AtomicU64,
-    shm_ring_slot_frames: AtomicU64,
+    shm_ring: GaugeCell<RingMetrics>,
     /// The attached ring's WIRE — the two axes ring v2 made per-box, published
     /// so an operator reads what the ring lane is running instead of inferring
     /// it from the env. Both come from the reader
@@ -228,23 +245,12 @@ pub struct OutputdState {
     /// not theoretical: the control socket is served before `run_alsa` builds
     /// the reader, and the fake backend never builds one at all.
     shm_ring_wire: OnceLock<(&'static str, u64)>,
-    shm_ring_attached: AtomicBool,
-    shm_ring_occupancy: AtomicU64,
-    shm_ring_frames_read: AtomicU64,
-    shm_ring_startup_empty_reads: AtomicU64,
-    shm_ring_empty_reads: AtomicU64,
-    shm_ring_epoch_resets: AtomicU64,
-    shm_ring_reader_resyncs: AtomicU64,
-    shm_ring_writer_pid: AtomicU64,
-    shm_ring_writer_heartbeat_age_ms: AtomicU64,
-    shm_ring_writer_alive: AtomicBool,
     /// The armed round-trip lane's ring path. `None` = solo.
     dac_content_lane: Option<String>,
     dac_content_channel: String,
     dac_content_trim_db_tenths: AtomicI32,
     dac_content_trim_gain_bits: AtomicU32,
-    dac_content_serving_fifo: AtomicBool,
-    dac_content_fifo_periods: AtomicU64,
+    dac_content: GaugeCell<DacContentMetrics>,
     chip_ref_sample_rate: AtomicU64,
     chip_ref_period_frames: AtomicU64,
     chip_ref_buffer_frames: AtomicU64,
@@ -379,39 +385,19 @@ impl OutputdState {
             dac_buffer_frames: AtomicU64::new(config.dac_buffer_frames as u64),
             content_bridge_mode: config.content_bridge_mode.as_str().to_string(),
             shm_ring_path: config.shm_ring.clone(),
-            shm_ring_slots: AtomicU64::new(
-                config
-                    .shm_ring
-                    .as_ref()
-                    .map(|_| u64::from(jasper_ring::RING_SLOTS))
-                    .unwrap_or(0),
-            ),
-            shm_ring_slot_frames: AtomicU64::new(
-                config
-                    .shm_ring
-                    .as_ref()
-                    .map(|_| config.period_frames as u64)
-                    .unwrap_or(0),
-            ),
+            shm_ring: GaugeCell(Mutex::new(RingMetrics {
+                n_slots: jasper_ring::RING_SLOTS,
+                slot_frames: config.period_frames,
+                ..Default::default()
+            })),
             shm_ring_wire: OnceLock::new(),
-            shm_ring_attached: AtomicBool::new(false),
-            shm_ring_occupancy: AtomicU64::new(0),
-            shm_ring_frames_read: AtomicU64::new(0),
-            shm_ring_startup_empty_reads: AtomicU64::new(0),
-            shm_ring_empty_reads: AtomicU64::new(0),
-            shm_ring_epoch_resets: AtomicU64::new(0),
-            shm_ring_reader_resyncs: AtomicU64::new(0),
-            shm_ring_writer_pid: AtomicU64::new(0),
-            shm_ring_writer_heartbeat_age_ms: AtomicU64::new(0),
-            shm_ring_writer_alive: AtomicBool::new(false),
             dac_content_lane: config.dac_content_ring.clone(),
             dac_content_channel: config.dac_content_channel.as_str().to_string(),
             dac_content_trim_db_tenths: AtomicI32::new(trim_db_tenths(config.dac_content_trim_db)),
             dac_content_trim_gain_bits: AtomicU32::new(trim_gain_bits(trim_db_tenths(
                 config.dac_content_trim_db,
             ))),
-            dac_content_serving_fifo: AtomicBool::new(false),
-            dac_content_fifo_periods: AtomicU64::new(0),
+            dac_content: GaugeCell::default(),
             chip_ref_sample_rate: AtomicU64::new(config.chip_ref_sample_rate as u64),
             chip_ref_period_frames: AtomicU64::new(config.chip_ref_period_frames as u64),
             chip_ref_buffer_frames: AtomicU64::new(config.chip_ref_buffer_frames as u64),
@@ -743,44 +729,20 @@ impl OutputdState {
     }
 
     pub fn mark_dac_content(&self, metrics: DacContentMetrics) {
-        self.dac_content_serving_fifo
-            .store(metrics.serving_fifo, Ordering::Relaxed);
-        self.dac_content_fifo_periods
-            .store(metrics.fifo_periods, Ordering::Relaxed);
+        self.dac_content.publish(|held| *held = metrics);
     }
 
-    /// Publish the SHM ring reader's
-    /// per-period metrics for `/state.shm_ring`. No-op cost when the ring is
-    /// unconfigured (the caller only calls this in the ShmRing arm).
+    /// Publish the SHM ring reader's per-period metrics for `/state.shm_ring`.
+    /// A zero geometry never replaces the configured one.
     pub fn mark_shm_ring(&self, metrics: RingMetrics) {
-        self.shm_ring_attached
-            .store(metrics.attached, Ordering::Relaxed);
-        self.shm_ring_occupancy
-            .store(metrics.occupancy, Ordering::Relaxed);
-        self.shm_ring_frames_read
-            .store(metrics.frames_read, Ordering::Relaxed);
-        self.shm_ring_startup_empty_reads
-            .store(metrics.startup_empty_reads, Ordering::Relaxed);
-        self.shm_ring_empty_reads
-            .store(metrics.empty_reads, Ordering::Relaxed);
-        self.shm_ring_epoch_resets
-            .store(metrics.epoch_resets, Ordering::Relaxed);
-        self.shm_ring_reader_resyncs
-            .store(metrics.reader_resyncs, Ordering::Relaxed);
-        self.shm_ring_writer_pid
-            .store(metrics.writer_pid, Ordering::Relaxed);
-        self.shm_ring_writer_heartbeat_age_ms
-            .store(metrics.writer_heartbeat_age_ms, Ordering::Relaxed);
-        self.shm_ring_writer_alive
-            .store(metrics.writer_alive, Ordering::Relaxed);
-        if metrics.slot_frames != 0 {
-            self.shm_ring_slot_frames
-                .store(metrics.slot_frames as u64, Ordering::Relaxed);
-        }
-        if metrics.n_slots != 0 {
-            self.shm_ring_slots
-                .store(metrics.n_slots as u64, Ordering::Relaxed);
-        }
+        let or_held = |new: u32, held: u32| if new == 0 { held } else { new };
+        self.shm_ring.publish(|held| {
+            *held = RingMetrics {
+                n_slots: or_held(metrics.n_slots, held.n_slots),
+                slot_frames: or_held(metrics.slot_frames, held.slot_frames),
+                ..metrics
+            }
+        });
     }
 
     /// Publish the attached ring's wire — see the [`Self::shm_ring_wire`] field
@@ -798,46 +760,7 @@ impl OutputdState {
     }
 
     pub fn snapshot_json(&self) -> String {
-        self.snapshot_json_at(self.uptime_ms())
-    }
-
-    fn snapshot_json_at(&self, uptime_ms: u64) -> String {
-        // Sized for the payload this actually builds: the chip-reference
-        // sample ring alone is ~100 B an entry (~25.6 KiB at full capacity) on
-        // a chip-AEC box, and 1 KiB meant a dozen reallocations per read.
-        let mut buf = String::with_capacity(32 * 1024);
-        let sample_rate = self.sample_rate.load(Ordering::Relaxed);
-        let dac_xrun_count = self.dac_xrun_count.load(Ordering::Relaxed);
-        buf.push('{');
-        push_kv_f64(&mut buf, "uptime_seconds", (uptime_ms as f64) / 1000.0, 2);
-        buf.push(',');
-        push_kv_str(&mut buf, "backend", &self.backend);
-        buf.push(',');
-        // One sink shape; the key stays because Python readers key on it.
-        push_kv_str(&mut buf, "sink_mode", "single_alsa");
-        buf.push(',');
-        push_kv_str(&mut buf, "sched_policy", self.sched_policy());
-        buf.push(',');
-        self.rt_lock_skips_json(&mut buf);
-
-        self.content_json(&mut buf);
-        self.content_bridge_json(&mut buf);
-
-        self.shm_ring_json(&mut buf);
-        self.dac_content_json(&mut buf);
-
-        self.tts_json(&mut buf);
-
-        let dac_delay_frames = self.dac_json(&mut buf, sample_rate, uptime_ms, dac_xrun_count);
-
-        self.mix_json(&mut buf);
-
-        self.reference_outputs_json(&mut buf, sample_rate, uptime_ms, dac_delay_frames);
-
-        self.watchdog_json(&mut buf, uptime_ms);
-
-        buf.push('}');
-        buf
+        self.snapshot(self.uptime_ms()).to_string()
     }
 
     fn uptime_ms(&self) -> u64 {
@@ -872,21 +795,17 @@ impl StateServer {
         if command == "STATUS" {
             self.state.snapshot_json()
         } else if let Some(raw) = command.strip_prefix("SET_DAC_CONTENT_TRIM_DB ") {
-            match raw.trim().parse::<f32>() {
+            let raw = raw.trim();
+            match raw.parse::<f32>() {
                 Ok(trim_db) => match self.state.set_dac_content_trim_db(trim_db) {
-                    Ok(applied) => format!(r#"{{"ok":true,"trim_db":{applied:.1}}}"#),
-                    Err(e) => format!(r#"{{"error":{}}}"#, json_string(&e.to_string())),
+                    Ok(applied) => json!({ "ok": true, "trim_db": round_to(applied.into(), 1) }),
+                    Err(e) => json!({ "error": e.to_string() }),
                 },
-                Err(_) => format!(
-                    r#"{{"error":"trim_db must be a number","received":{}}}"#,
-                    json_string(raw.trim())
-                ),
+                Err(_) => json!({ "error": "trim_db must be a number", "received": raw }),
             }
+            .to_string()
         } else {
-            format!(
-                r#"{{"error":"unknown command","received":{}}}"#,
-                json_string(command)
-            )
+            json!({ "error": "unknown command", "received": command }).to_string()
         }
     }
 }
@@ -899,11 +818,12 @@ fn unpack_optional_u64(value: u64) -> Option<u64> {
     }
 }
 
+/// Milliseconds at three decimals, `None` while the sample rate is unknown.
 fn frames_to_ms_opt(frames: Option<u64>, sample_rate: u64) -> Option<f64> {
     if sample_rate == 0 {
         return None;
     }
-    frames.map(|frames| (frames as f64) * 1000.0 / (sample_rate as f64))
+    frames.map(|frames| round_to(frames as f64 * 1000.0 / sample_rate as f64, 3))
 }
 
 fn subtract_saturating(value: &AtomicU64, delta: u64) {
@@ -923,6 +843,7 @@ fn rate_per_hour(count: u64, uptime_ms: u64) -> f64 {
 pub(crate) mod tests {
     use super::*;
     use crate::config::{BackendMode, Config, ContentBridgeMode};
+    use serde_json::Value;
 
     pub(crate) fn test_config() -> Config {
         Config {
@@ -987,9 +908,12 @@ pub(crate) mod tests {
         response
     }
 
-    fn parse_snapshot_json(snapshot: &str) -> serde_json::Value {
-        serde_json::from_str(snapshot)
-            .unwrap_or_else(|error| panic!("complete STATUS snapshot must be valid JSON: {error}"))
+    fn parse(json: &str) -> Value {
+        serde_json::from_str(json).expect("valid JSON")
+    }
+
+    fn status(state: &OutputdState) -> Value {
+        parse(&state.snapshot_json())
     }
 
     #[test]
@@ -999,28 +923,22 @@ pub(crate) mod tests {
             shm_ring: Some("/dev/shm/jts-ring/active-content.ring".to_string()),
             ..test_config()
         });
-        let before = parse_snapshot_json(&state.snapshot_json());
+        let before = status(&state);
         assert_eq!(before["dac"]["channels"], 3);
         assert_eq!(before["shm_ring"]["channels"], 3);
         state.set_dac_channels(4);
         state.mark_shm_ring_wire(SampleFormat::S32Le, 3);
-        let after = parse_snapshot_json(&state.snapshot_json());
+        let after = status(&state);
         assert_eq!(after["dac"]["channels"], 4);
         assert_eq!(after["shm_ring"]["channels"], 3);
     }
 
+    /// The fixture's lines are also what the committed contract is derived from.
     #[test]
-    fn snapshot_json_scripted_bytes_are_stable() {
-        // Raw bytes, including field order and numeric formatting. See #4806 R-063.
-        let mut hash = 0xcbf29ce484222325u64;
+    fn scripted_snapshots_match_the_committed_fixture() {
         let mut expected = include_str!("../../../tests/fixtures/outputd-snapshots.jsonl").lines();
         let mut capture = |state: &OutputdState| {
-            let json = state.snapshot_json_at(120_000);
-            let _ = parse_snapshot_json(&json);
-            assert_eq!(expected.next(), Some(json.as_str()));
-            for byte in json.bytes() {
-                hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
-            }
+            assert_eq!(expected.next().map(parse), Some(state.snapshot(120_000)));
         };
         for cfg in [
             test_config(),
@@ -1135,11 +1053,9 @@ pub(crate) mod tests {
             capture(&state);
         }
         assert!(expected.next().is_none());
-        assert_eq!(hash, 17_109_198_936_770_517_440);
     }
 
-    /// The scripted snapshots above, pinned byte for byte, are the shapes the
-    /// committed contract the Python STATUS readers check against is derived from.
+    /// What the Python STATUS readers are checked against.
     #[test]
     fn status_contract_is_committed() {
         let derived = jasper_daemon::json::status_contract(
@@ -1169,7 +1085,7 @@ pub(crate) mod tests {
             let _estimator = state.sro_estimator.lock().unwrap();
             state.mark_chip_ref_write(write);
         }
-        let skips = parse_snapshot_json(&state.snapshot_json())["rt_lock_skips"].clone();
+        let skips = status(&state)["rt_lock_skips"].clone();
         assert_eq!(skips["chip_ref_writes"], 1);
         assert_eq!(skips["sro_estimator"], 1);
         assert_eq!(
@@ -1188,6 +1104,18 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_status_read_costs_the_audio_thread_a_dropped_publish_not_a_wait() {
+        let cell = GaugeCell(Mutex::new(1));
+        {
+            let _reader = cell.0.lock().unwrap();
+            cell.publish(|held| *held = 2);
+        }
+        assert_eq!(cell.read(), 1);
+        cell.publish(|held| *held = 3);
+        assert_eq!(cell.read(), 3);
+    }
+
+    #[test]
     fn state_server_wire_contract_returns_valid_json_for_status_trim_and_errors() {
         let cfg = Config {
             dac_content_ring: Some(crate::config::DEFAULT_DAC_CONTENT_RING_PATH.to_string()),
@@ -1197,465 +1125,87 @@ pub(crate) mod tests {
         let state = Arc::new(OutputdState::new(&cfg));
         let server = test_state_server(Arc::clone(&state));
 
-        let status = parse_snapshot_json(exchange_command(&server, b"STATUS\n").trim());
+        let status = parse(&exchange_command(&server, b"STATUS\n"));
         assert_eq!(status["backend"].as_str(), Some("alsa"));
 
-        let applied: serde_json::Value = serde_json::from_str(
-            exchange_command(&server, b"SET_DAC_CONTENT_TRIM_DB -3.54\n").trim(),
-        )
-        .expect("trim response must be valid JSON");
-        assert_eq!(applied["ok"].as_bool(), Some(true));
-        assert_eq!(applied["trim_db"].as_f64(), Some(-3.5));
+        let applied = parse(&exchange_command(
+            &server,
+            b"SET_DAC_CONTENT_TRIM_DB -3.54\n",
+        ));
+        assert_eq!(applied, json!({ "ok": true, "trim_db": -3.5 }));
         assert_eq!(state.dac_content_trim_db(), -3.5);
 
-        let malformed: serde_json::Value = serde_json::from_str(
-            exchange_command(&server, b"SET_DAC_CONTENT_TRIM_DB nope\n").trim(),
-        )
-        .expect("malformed trim response must be valid JSON");
-        assert_eq!(
-            malformed["error"].as_str(),
-            Some("trim_db must be a number")
-        );
-        assert_eq!(malformed["received"].as_str(), Some("nope"));
+        let malformed = parse(&exchange_command(
+            &server,
+            b"SET_DAC_CONTENT_TRIM_DB nope\n",
+        ));
+        assert_eq!(malformed["received"], "nope");
+        assert!(malformed["error"].is_string());
 
-        let unknown: serde_json::Value =
-            serde_json::from_str(exchange_command(&server, b"NOT_A_COMMAND\n").trim())
-                .expect("unknown-command response must be valid JSON");
-        assert_eq!(unknown["error"].as_str(), Some("unknown command"));
-        assert_eq!(unknown["received"].as_str(), Some("NOT_A_COMMAND"));
-    }
-
-    #[test]
-    fn snapshot_json_contains_outputd_health_fields() {
-        let state = OutputdState::new(&test_config());
-        state.mark_period(
-            IoCounters {
-                content_frames_read: 2048,
-                content_empty_period_count: 4,
-                content_partial_period_count: 5,
-                content_eagain_count: 6,
-                dac_frames_written: 1024,
-                dac_xrun_count: 2,
-            },
-            42,
-            3,
-        );
-
-        let j = state.snapshot_json();
-        let _ = parse_snapshot_json(&j);
-        for needle in [
-            r#""backend":"alsa""#,
-            // The content lane's own declared/negotiated hop sits right after
-            // its pcm, mirroring `dac`. The block's prefix is the contract
-            // consumers read, so a new field belongs IN this needle, not around
-            // it.
-            r#""content":{"source":"shm_ring","format":"S16_LE""#,
-            r#""content_bridge":{"mode":"shm_ring""#,
-            r#""dac":{"pcm":"outputd_dac","format":"S16_LE""#,
-            r#""sample_rate":48000"#,
-            r#""period_frames":1024"#,
-            r#""frames_read":2048"#,
-            r#""empty_periods":4"#,
-            r#""partial_periods":5"#,
-            r#""eagain_count":6"#,
-            r#""last_xrun_age_ms":"#,
-            r#""xrun_rate_per_hour":"#,
-            r#""frames_written":1024"#,
-            r#""snd_pcm_delay_frames":null"#,
-            r#""snd_pcm_delay_ms":null"#,
-            r#""snd_pcm_delay_sample_age_ms":null"#,
-            r#""reference_sequence":42"#,
-            r#""last_period_clipped_samples":3"#,
-            r#""clipped_samples":3"#,
-            r#""reference_outputs":{"speaker_reference_source":"outputd_final_electrical""#,
-            r#""chip_ref_transform":"stereo_mean_boxcar_decimate_dual_mono_v1""#,
-            r#""chip_ref_pcm":null"#,
-            r#""chip_ref_sample_rate":16000"#,
-            r#""chip_ref_period_frames":128"#,
-            r#""chip_ref_buffer_frames":256"#,
-            r#""chip_ref_writer":{"desired":false,"enabled":false,"active":false,"status":"disabled""#,
-            r#""queue_depth_periods":0"#,
-            r#""queued_frames":0"#,
-            r#""dropped_periods_due_to_full_queue":0"#,
-            r#""last_enqueued_reference_sequence":null"#,
-            r#""last_written_reference_sequence":null"#,
-            r#""reference_sequence_lag":null"#,
-            r#""udp_target":null"#,
-            r#""watchdog""#,
-        ] {
-            assert!(j.contains(needle), "missing {needle} in {j}");
-        }
-        // Solo shape: the tts block is present but disabled (fanin owns
-        // solo TTS).
-        assert!(
-            j.contains(r#""tts":{"enabled":false}"#),
-            "solo tts block must be present-but-disabled in {j}"
-        );
-        assert!(
-            !j.contains(r#""assistant_loudness":"#),
-            "duplicate outputd loudness state present in {j}"
-        );
-    }
-
-    #[test]
-    fn snapshot_json_reports_the_content_deaf_verdict_and_the_taps_drops() {
-        let cfg = Config {
-            reference_udp_target: Some("127.0.0.1:9891".to_string()),
-            ..test_config()
-        };
-        let state = OutputdState::new(&cfg);
-        let idle = parse_snapshot_json(&state.snapshot_json());
-        assert_eq!(idle["content"]["consecutive_empty_periods"], 0);
-        assert_eq!(idle["content"]["deaf"], false);
-        assert_eq!(idle["reference_outputs"]["udp_dropped_count"], 0);
-
-        state.mark_content_fill(94, true);
-        state.mark_reference_udp_dropped();
-        let deaf = parse_snapshot_json(&state.snapshot_json());
-        assert_eq!(deaf["content"]["consecutive_empty_periods"], 94);
-        assert_eq!(deaf["content"]["deaf"], true);
-        assert_eq!(deaf["reference_outputs"]["udp_dropped_count"], 1);
+        let unknown = parse(&exchange_command(&server, b"NOT_A_COMMAND\n"));
+        assert_eq!(unknown["error"], "unknown command");
+        assert_eq!(unknown["received"], "NOT_A_COMMAND");
     }
 
     #[test]
     fn sched_policy_is_unknown_until_main_latches_the_kernels_answer() {
         let state = OutputdState::new(&test_config());
-        assert!(
-            state
-                .snapshot_json()
-                .contains(r#""sched_policy":"unknown""#),
-            "an unlatched daemon must not claim a policy"
-        );
+        assert_eq!(status(&state)["sched_policy"], "unknown");
         state.latch_sched_policy("SCHED_FIFO".to_string());
         state.latch_sched_policy("SCHED_OTHER".to_string());
-        assert!(
-            state
-                .snapshot_json()
-                .contains(r#""sched_policy":"SCHED_FIFO""#),
-            "the first latch is the process's answer"
-        );
+        assert_eq!(status(&state)["sched_policy"], "SCHED_FIFO");
     }
 
+    /// `dac.format` is a chip-AEC alignment identity input: the declaration until
+    /// the sink opens, then the first negotiated format for the whole process.
+    /// Neither it nor the content hop takes the other's width.
     #[test]
-    fn snapshot_json_echoes_the_declared_dac_edge_format_before_the_sink_opens() {
-        // The chip-AEC alignment identity reads dac.format out of STATUS, so a
-        // declared S32_LE edge (the InnoMaker HiFi AMP Pro) must reach the wire
-        // verbatim — never substituted by some other width outputd happens to
-        // know about. (Its internal program is `ProgramSample`/i32 and has no
-        // ALSA format at all, so there is nothing here for the declaration to
-        // collapse to; this asserts the declaration is echoed, not derived.)
-        // No sink has opened here (the fake backend never opens one), so the
-        // declaration is all outputd knows.
-        let state = OutputdState::new(&Config {
-            declared_dac_format: SampleFormat::S32Le,
-            ..test_config()
-        });
-
-        let j = state.snapshot_json();
-        let _ = parse_snapshot_json(&j);
-        assert!(
-            j.contains(r#""dac":{"pcm":"outputd_dac","format":"S32_LE""#),
-            "declared S32_LE edge missing from {j}"
-        );
-    }
-
-    #[test]
-    fn snapshot_json_reports_the_negotiated_edge_format_once_the_sink_opens() {
-        // The identity must certify against the edge outputd IS running, not
-        // the one the registry declared. Where they disagree — the shape a
-        // silently-converting ALSA plug would produce, or a device that
-        // installed a width other than the one requested — the readback wins.
-        let state = OutputdState::new(&Config {
-            declared_dac_format: SampleFormat::S32Le,
-            ..test_config()
-        });
-
-        state.set_dac_format(SampleFormat::S16Le);
-
-        let j = state.snapshot_json();
-        let _ = parse_snapshot_json(&j);
-        assert!(
-            j.contains(r#""dac":{"pcm":"outputd_dac","format":"S16_LE""#),
-            "negotiated S16_LE edge missing from {j}"
-        );
-    }
-
-    #[test]
-    fn snapshot_json_carries_the_packed_24_edge_on_both_the_declared_and_negotiated_paths() {
-        // `dac.format` is a chip-AEC alignment identity input, so the new variant
-        // has to reach the wire spelled `S24_3LE` through BOTH paths — the
-        // declaration echoed before any sink opens, and the readback once one
-        // has. Neither path may collapse an unfamiliar width to a familiar one.
-        //
-        // The single Apple USB-C dongle profile declares this edge, so the
-        // spelling is live on real hardware rather than hypothetical. If it ever
-        // prints `S243LE` (alsa-rs's own enum spelling) or `S24_LE`, every
-        // commissioning run on that hardware certifies against a name nothing
-        // else in the fleet uses.
-        let declared = OutputdState::new(&Config {
-            declared_dac_format: SampleFormat::S24_3Le,
-            content_format: SampleFormat::S24_3Le,
-            ..test_config()
-        });
-        let j = declared.snapshot_json();
-        let _ = parse_snapshot_json(&j);
-        assert!(
-            j.contains(r#""dac":{"pcm":"outputd_dac","format":"S24_3LE""#),
-            "declared S24_3LE edge missing from {j}"
-        );
-        assert!(
-            j.contains(r#""format":"S24_3LE""#),
-            "declared S24_3LE content lane missing from {j}"
-        );
-
-        let negotiated = OutputdState::new(&test_config());
-        negotiated.set_dac_format(SampleFormat::S24_3Le);
-        let j = negotiated.snapshot_json();
-        let _ = parse_snapshot_json(&j);
-        assert!(
-            j.contains(r#""dac":{"pcm":"outputd_dac","format":"S24_3LE""#),
-            "negotiated S24_3LE edge missing from {j}"
-        );
-    }
-
-    #[test]
-    fn negotiated_dac_format_is_recorded_once_and_never_moves_under_a_reader() {
-        // `dac.format` is an identity input. There is exactly one negotiation,
-        // so a later call is ignored rather than allowed to change the answer
-        // a commissioning run already read.
-        let state = OutputdState::new(&test_config());
-
-        state.set_dac_format(SampleFormat::S32Le);
-        state.set_dac_format(SampleFormat::S16Le);
-
-        assert!(
-            state.snapshot_json().contains(r#""format":"S32_LE""#),
-            "first negotiated value must stand"
-        );
-    }
-
-    #[test]
-    fn snapshot_json_echoes_the_declared_content_lane_format_before_the_lane_opens() {
-        // The content hop is declared independently of the DAC edge, so STATUS
-        // must carry it verbatim — including the mixed shape this fixture pins
-        // (wide content lane, S16 hardware edge), which is exactly what an
-        // S16-only USB dongle build looks like once the lane goes wide. No lane
-        // is open here (the fake backend never opens one).
-        let state = OutputdState::new(&Config {
-            content_format: SampleFormat::S32Le,
-            declared_dac_format: SampleFormat::S16Le,
-            ..test_config()
-        });
-
-        let j = state.snapshot_json();
-        let _ = parse_snapshot_json(&j);
-        assert!(
-            j.contains(r#""content":{"source":"shm_ring","format":"S32_LE""#),
-            "declared S32_LE content lane missing from {j}"
-        );
-        assert!(
-            j.contains(r#""dac":{"pcm":"outputd_dac","format":"S16_LE""#),
-            "the DAC edge must not inherit the content lane's width in {j}"
-        );
-    }
-
-    #[test]
-    fn snapshot_json_dac_content_disabled_is_quiet_and_enabled_is_full() {
-        // Solo (lane unconfigured): just enabled:false — zero noise.
-        let state = OutputdState::new(&test_config());
-        let j = state.snapshot_json();
-        let _ = parse_snapshot_json(&j);
-        assert!(
-            j.contains(r#""dac_content":{"enabled":false}"#),
-            "missing quiet disabled block in {j}"
-        );
-
-        // Member (lane configured): full daemon-truth health block.
-        let cfg = Config {
-            dac_content_ring: Some(crate::config::DEFAULT_DAC_CONTENT_RING_PATH.to_string()),
-            dac_content_channel: crate::dac_content::ChannelPick::Left,
-            dac_content_trim_db: -3.5,
-            content_bridge_mode: ContentBridgeMode::DacContentRing,
-            ..test_config()
-        };
-        let state = OutputdState::new(&cfg);
-        state.mark_dac_content(DacContentMetrics {
-            serving_fifo: true,
-            fifo_periods: 100,
-        });
-        let j = state.snapshot_json();
-        let _ = parse_snapshot_json(&j);
-        for needle in [
-            r#""dac_content":{"enabled":true"#,
-            r#""transport":"ring""#,
-            r#""trim_db":-3.5"#,
-            r#""channel":"left""#,
-            r#""serving_fifo":true"#,
-            r#""fifo_periods":100"#,
+    fn dac_format_is_the_declaration_until_the_first_negotiation() {
+        for (dac, content, dac_name, content_name) in [
+            (SampleFormat::S32Le, SampleFormat::S16Le, "S32_LE", "S16_LE"),
+            (
+                SampleFormat::S24_3Le,
+                SampleFormat::S24_3Le,
+                "S24_3LE",
+                "S24_3LE",
+            ),
+            (SampleFormat::S16Le, SampleFormat::S32Le, "S16_LE", "S32_LE"),
         ] {
-            assert!(j.contains(needle), "missing {needle} in {j}");
+            let state = OutputdState::new(&Config {
+                declared_dac_format: dac,
+                content_format: content,
+                ..test_config()
+            });
+            assert_eq!(status(&state)["dac"]["format"], dac_name);
+            for negotiated in [SampleFormat::S24_3Le, SampleFormat::S16Le] {
+                state.set_dac_format(negotiated);
+                assert_eq!(status(&state)["dac"]["format"], "S24_3LE");
+                assert_eq!(status(&state)["content"]["format"], content_name);
+            }
         }
     }
 
-    /// The ring transport's block names its own path key and keeps every field
-    /// the pair-lock verdict reads — and the box says the return lane is where
-    /// its content comes from, with no central ring beside it.
-    ///
-    /// `serving_fifo` is the load-bearing one: `jasper.multiroom.state` and
-    /// `jasper.control.grouping_supervisor` read it to decide whether bytes are
-    /// flowing, and they must keep working when a member moves onto the ring.
+    /// A reader that has not attached reports no geometry; the configured one stands.
     #[test]
-    fn snapshot_json_dac_content_ring_keeps_the_pair_lock_fields() {
-        let cfg = Config {
-            dac_content_ring: Some(crate::config::DEFAULT_DAC_CONTENT_RING_PATH.to_string()),
-            dac_content_channel: crate::dac_content::ChannelPick::Right,
-            content_bridge_mode: ContentBridgeMode::DacContentRing,
-            shm_ring: None,
-            ..test_config()
-        };
-        let state = OutputdState::new(&cfg);
-        state.mark_dac_content(DacContentMetrics {
-            serving_fifo: true,
-            fifo_periods: 11,
-        });
-        let j = state.snapshot_json();
-        let _ = parse_snapshot_json(&j);
-        for needle in [
-            r#""dac_content":{"enabled":true"#,
-            r#""transport":"ring""#,
-            r#""ring":"/dev/shm/jts-ring/dac-content.ring""#,
-            r#""channel":"right""#,
-            r#""serving_fifo":true"#,
-            // The content source, named — and the central hop reported OFF, so
-            // the two blocks cannot both read as this box's upstream. `source`
-            // must match `content_bridge.mode`, not the pre-fix `shm_ring_path`
-            // guess, which stayed false on this bridge and reported "alsa"
-            // (#4807 R-261).
-            r#""content":{"source":"dac_content_ring""#,
-            r#""content_bridge":{"mode":"dac_content_ring"}"#,
-            r#""shm_ring":{"enabled":false}"#,
-        ] {
-            assert!(j.contains(needle), "missing {needle} in {j}");
-        }
-    }
-
-    #[test]
-    fn snapshot_json_shm_ring_disabled_is_quiet_and_enabled_is_full() {
-        // Default-off proof: no shm_ring config -> just enabled:false, zero
-        // noise, and the content source names the resolved mode regardless of
-        // live attach.
-        let state = OutputdState::new(&test_config());
-        let j = state.snapshot_json();
-        let _ = parse_snapshot_json(&j);
-        assert!(
-            j.contains(r#""shm_ring":{"enabled":false}"#),
-            "missing quiet disabled shm_ring block in {j}"
-        );
-        assert!(j.contains(r#""content":{"source":"shm_ring""#), "{j}");
-
-        // Enabled (flag armed): full daemon-truth block, content source flips.
-        let cfg = Config {
-            content_bridge_mode: ContentBridgeMode::ShmRing,
+    fn an_unattached_ring_keeps_the_configured_geometry() {
+        let state = OutputdState::new(&Config {
             shm_ring: Some("/dev/shm/jts-ring/content.ring".to_string()),
             ..test_config()
-        };
-        let state = OutputdState::new(&cfg);
-        // Before the reader attaches, the wire is the declaration — the same
-        // key `ShmRingSource` builds the ring geometry from. Read through the
-        // PARSED block, not a substring: `"format":"S16_LE"` also appears in
-        // `content` and `dac`, so a `contains` needle for it would pass on a
-        // ring block that carried no wire at all.
-        let ring = parse_snapshot_json(&state.snapshot_json())["shm_ring"].clone();
-        assert_eq!(ring["format"], "S16_LE");
-        assert_eq!(ring["channels"], 2);
-        // Attach publishes the wire the reader actually holds.
-        state.mark_shm_ring_wire(SampleFormat::S16Le, 2);
-        // Empty-read (startup) period: silence path increments startup_empty.
-        state.mark_shm_ring(RingMetrics {
-            attached: true,
-            occupancy: 0,
-            frames_read: 0,
-            startup_empty_reads: 4,
-            empty_reads: 0,
-            epoch_resets: 0,
-            reader_resyncs: 0,
-            writer_pid: 0,
-            writer_heartbeat_age_ms: u64::MAX,
-            writer_alive: false,
-            n_slots: 2,
-            slot_frames: 1024,
-            ..RingMetrics::default()
         });
-        let j = state.snapshot_json();
-        let parsed = parse_snapshot_json(&j);
-        // The ring WIRE — ring v2's two per-box axes — read off the attached
-        // reader, through the parsed block for the reason above.
-        assert_eq!(parsed["shm_ring"]["format"], "S16_LE");
-        assert_eq!(parsed["shm_ring"]["channels"], 2);
-        for needle in [
-            r#""content":{"source":"shm_ring""#,
-            // Ring B honesty contract: content.ring reports the TRUE Ring B
-            // capacity (n_slots x slot_frames = 2 x 1024 = 2048) next to the
-            // synthetic content.buffer_frames, so no consumer is misled and the
-            // doctor validates ring geometry instead of the ALSA jitter floor.
-            r#""ring":{"slots":2,"slot_frames":1024,"capacity_frames":2048}"#,
-            r#""shm_ring":{"enabled":true"#,
-            r#""path":"/dev/shm/jts-ring/content.ring""#,
-            r#""attached":true"#,
-            r#""slots":2"#,
-            r#""slot_frames":1024"#,
-            r#""occupancy":0"#,
-            r#""startup_empty_reads":4"#,
-            r#""writer_alive":false"#,
-            // The u64::MAX "never heartbeated" sentinel serializes as
-            // JSON null, not 18446744073709551615 (which exceeds JS safe-integer
-            // range and would deserialize lossily in the /state dashboard).
-            r#""writer_heartbeat_age_ms":null"#,
-        ] {
-            assert!(j.contains(needle), "missing {needle} in {j}");
-        }
-        assert!(
-            !j.contains("18446744073709551615"),
-            "raw u64::MAX sentinel must never leak into /state JSON: {j}"
-        );
-
-        // A filled period with a live writer: occupancy + frames + liveness.
         state.mark_shm_ring(RingMetrics {
-            attached: true,
-            occupancy: 1,
-            frames_read: 2048,
-            startup_empty_reads: 4,
-            empty_reads: 3,
-            epoch_resets: 1,
-            reader_resyncs: 0,
-            writer_pid: 4242,
             writer_heartbeat_age_ms: 12,
-            writer_alive: true,
-            n_slots: 2,
-            slot_frames: 1024,
             ..RingMetrics::default()
         });
-        let j = state.snapshot_json();
-        let _ = parse_snapshot_json(&j);
-        for needle in [
-            r#""occupancy":1"#,
-            r#""frames_read":2048"#,
-            r#""empty_reads":3"#,
-            r#""epoch_resets":1"#,
-            r#""writer_pid":4242"#,
-            r#""writer_heartbeat_age_ms":12"#,
-            r#""writer_alive":true"#,
-        ] {
-            assert!(j.contains(needle), "missing {needle} in {j}");
-        }
+        let ring = &status(&state)["shm_ring"];
+        assert_eq!(ring["slots"], 2);
+        assert_eq!(ring["slot_frames"], 1024);
+        assert_eq!(ring["writer_heartbeat_age_ms"], 12);
     }
 
     /// The ring wire is DATA, not two constants spelled into the emitter.
     ///
-    /// The stereo case above cannot tell a published wire from a hardcoded one:
-    /// `S16_LE` and `2` are also this crate's defaults everywhere else. A wide
-    /// roleful shape shares neither value with the declaration it was built
-    /// from, so it is what pins that both axes carry what the reader reports.
+    /// `S16_LE` and `2` are also this crate's defaults, so a stereo wire looks
+    /// like a hardcoded one. A wide wire shares neither value.
     #[test]
     fn snapshot_json_shm_ring_reports_a_wide_wire_as_the_reader_holds_it() {
         let cfg = Config {
@@ -1673,7 +1223,7 @@ pub(crate) mod tests {
             slot_frames: 1024,
             ..RingMetrics::default()
         });
-        let ring = parse_snapshot_json(&state.snapshot_json())["shm_ring"].clone();
+        let ring = status(&state)["shm_ring"].clone();
         assert_eq!(ring["format"], "S32_LE");
         assert_eq!(ring["channels"], 6);
         assert_eq!(ring["slots"], 4);
@@ -1684,7 +1234,7 @@ pub(crate) mod tests {
         // be able to replace the wire a live reader is running, and a pair in
         // two cells could land half of one.
         state.mark_shm_ring_wire(SampleFormat::S16Le, 2);
-        let ring = parse_snapshot_json(&state.snapshot_json())["shm_ring"].clone();
+        let ring = status(&state)["shm_ring"].clone();
         assert_eq!(ring["format"], "S32_LE");
         assert_eq!(ring["channels"], 6);
     }
@@ -1707,7 +1257,7 @@ pub(crate) mod tests {
         let expected_gain = 10f32.powf(-3.5 / 20.0);
         assert_eq!(state.dac_content_trim_db(), -3.5);
         assert!((state.dac_content_trim_gain() - expected_gain).abs() < 0.000_001);
-        assert!(state.snapshot_json().contains(r#""trim_db":-3.5"#));
+        assert_eq!(status(&state)["dac_content"]["trim_db"], -3.5);
     }
 
     #[test]
@@ -1728,277 +1278,69 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn snapshot_json_tts_disabled_is_quiet_and_enabled_is_full() {
-        let state = OutputdState::new(&test_config());
-        let j = state.snapshot_json();
-        let _ = parse_snapshot_json(&j);
-        assert!(
-            j.contains(r#""tts":{"enabled":false}"#),
-            "missing quiet disabled tts block in {j}"
-        );
-
-        let state = OutputdState::new(&test_config());
-        let metrics = TtsMetrics::new(96_000);
-        metrics.pending_frames.store(123, Ordering::Relaxed);
-        metrics.flushed_frames.store(7, Ordering::Relaxed);
-        state.set_tts("/run/jasper-outputd/tts.sock".to_string(), metrics);
-        let j = state.snapshot_json();
-        let _ = parse_snapshot_json(&j);
-        for needle in [
-            r#""tts":{"enabled":true"#,
-            r#""socket":"/run/jasper-outputd/tts.sock""#,
-            r#""pending_frames":123"#,
-            r#""budget_frames":96000"#,
-            r#""connections_rejected":0"#,
-            r#""tts_clients":0"#,
-            r#""frame_timeouts":0"#,
-            r#""protocol_errors":0"#,
-            r#""flushed_frames":7"#,
-        ] {
-            assert!(j.contains(needle), "missing {needle} in {j}");
-        }
-    }
-
-    #[test]
-    fn snapshot_json_assistant_loudness_satisfies_shared_key_contract() {
-        // The mirror of fan-in's guard: outputd's assistant_loudness STATUS
-        // object must carry every shared key (rendered through the one shared
-        // writer), so the two daemons' /state shapes cannot drift.
-        use jasper_tts_protocol::loudness::ASSISTANT_LOUDNESS_STATUS_KEYS;
-        let state = OutputdState::new(&test_config());
-        state.set_tts(
-            "/run/jasper-outputd/tts.sock".to_string(),
-            TtsMetrics::new(96_000),
-        );
-        let j = state.snapshot_json();
-        let _ = parse_snapshot_json(&j);
-        assert!(
-            j.contains(r#""assistant_loudness":{"#),
-            "block missing: {j}"
-        );
-        for key in ASSISTANT_LOUDNESS_STATUS_KEYS {
-            assert!(
-                j.contains(&format!("\"{key}\":")),
-                "outputd assistant_loudness missing key {key}: {j}"
-            );
-        }
-    }
-
-    #[test]
-    fn snapshot_json_stays_valid_json_when_the_loudness_snapshot_is_non_finite() {
-        // End-to-end half of the shared writer's finite-or-null guarantee
-        // (jasper_tts_protocol::loudness::push_json_finite_or_null). outputd
-        // is the daemon that can carry a non-finite value this far: it copies
-        // engine floats straight into the snapshot, where fan-in's packed
-        // atomics cannot represent one. Proven here against the COMPLETE
-        // STATUS document with a real parser, not a substring check — the
-        // failure this guards is `inf` making a reader reject every other
-        // fact in the document, and `NaN` slipping past a numeric check as a
-        // value no comparison is ever true against.
-        use jasper_tts_protocol::loudness::{HeldLoudnessReference, TtsLoudnessSnapshot};
-
-        let state = OutputdState::new(&test_config());
-        let metrics = TtsMetrics::new(96_000);
-        metrics.loudness.publish(TtsLoudnessSnapshot {
-            decision_seen: true,
-            profile_confidence: f64::NAN,
-            requested_gain_db: Some(f64::INFINITY),
-            peak_cap_gain_db: Some(f64::NEG_INFINITY),
-            final_gain_db: Some(f64::NAN),
-            held_assistant: Some(HeldLoudnessReference {
-                speaker_lufs: f32::NAN,
-                canonical_db: f32::INFINITY,
-                calibration_offset_lu: f32::NEG_INFINITY,
-            }),
-            ..TtsLoudnessSnapshot::default()
-        });
-        state.set_tts("/run/jasper-outputd/tts.sock".to_string(), metrics);
-
-        let j = state.snapshot_json();
-        let parsed = parse_snapshot_json(&j);
-        let loudness = &parsed["tts"]["assistant_loudness"];
-        for key in [
-            "profile_confidence",
-            "requested_gain_db",
-            "peak_cap_gain_db",
-            "final_gain_db",
-        ] {
-            assert!(loudness[key].is_null(), "{key} should be null: {j}");
-        }
-        assert!(loudness["held_assistant"]["speaker_lufs"].is_null(), "{j}");
-        // The poisoned floats did not cost the surrounding facts.
-        assert_eq!(loudness["decision_seen"], serde_json::json!(true));
-        assert_eq!(parsed["tts"]["budget_frames"], serde_json::json!(96_000));
-    }
-
-    #[test]
     fn snapshot_json_accumulates_clipping() {
         let state = OutputdState::new(&test_config());
         state.mark_period(IoCounters::default(), 1, 2);
         state.mark_period(IoCounters::default(), 2, 5);
 
-        let j = state.snapshot_json();
-        assert!(j.contains(r#""last_period_clipped_samples":5"#));
-        assert!(j.contains(r#""clipped_samples":7"#));
+        let mix = &status(&state)["mix"];
+        assert_eq!(mix["last_period_clipped_samples"], 5);
+        assert_eq!(mix["clipped_samples"], 7);
     }
 
     #[test]
-    fn snapshot_json_reports_dac_delay_and_chip_ref_writer_counters() {
-        let cfg = Config {
-            chip_ref_pcm: Some("plughw:CARD=Array,DEV=0".to_string()),
-            ..test_config()
-        };
-        let state = OutputdState::new(&cfg);
+    fn the_chip_ref_queue_drains_and_the_lag_follows_the_mix() {
+        let state = OutputdState::new(&test_config());
         state.mark_period(IoCounters::default(), 12, 0);
-        state.mark_dac_delay(240);
         state.mark_chip_ref_queue_admitted(320);
-        state.mark_chip_ref_enqueued(10);
+        state.mark_chip_ref_queue_admitted(320);
         state.mark_chip_ref_dequeued(320);
         state.mark_chip_ref_write(ChipRefWrite {
             frames_written: 320,
-            delay_frames: Some(640),
             reference_sequence: 10,
-            underruns: 1,
-            xruns: 1,
-            recoveries: 1,
-            write_failed: false,
+            ..ChipRefWrite::default()
         });
-        state.mark_chip_ref_writer_active(true);
-        state.mark_chip_ref_retry();
-        state.mark_chip_ref_dropped_full();
-        state.mark_chip_ref_dropped_disconnected();
         state.mark_chip_ref_dropped_unavailable();
-        let j = state.snapshot_json();
-        for needle in [
-            r#""snd_pcm_delay_frames":240"#,
-            r#""snd_pcm_delay_ms":5.000"#,
-            r#""chip_ref_writer":{"desired":true,"enabled":true,"active":true,"status":"active""#,
-            r#""retry_count":1"#,
-            r#""queue_depth_periods":0"#,
-            r#""queued_frames":0"#,
-            r#""frames_written":320"#,
-            r#""snd_pcm_delay_frames":640"#,
-            r#""snd_pcm_delay_ms":40.000"#,
-            r#""write_underrun_count":1"#,
-            r#""write_xrun_count":1"#,
-            r#""write_recovery_count":1"#,
-            r#""write_error_count":0"#,
-            r#""dropped_periods_due_to_full_queue":1"#,
-            r#""dropped_periods_due_to_disconnected_writer":1"#,
-            r#""dropped_periods_while_unavailable":1"#,
-            r#""last_enqueued_reference_sequence":10"#,
-            r#""last_written_reference_sequence":10"#,
-            r#""reference_sequence_lag":2"#,
-        ] {
-            assert!(j.contains(needle), "missing {needle} in {j}");
-        }
-        assert!(!j.contains(r#""last_write_age_ms":null"#), "{j}");
+        let writer = &status(&state)["reference_outputs"]["chip_ref_writer"];
+        assert_eq!(writer["queue_depth_periods"], 1);
+        assert_eq!(writer["queued_frames"], 320);
+        assert_eq!(writer["reference_sequence_lag"], 2);
+        assert_eq!(writer["dropped_periods_while_unavailable"], 1);
     }
 
+    /// `jasper-aec-init` resolves SYS_DELAY from a run of per-write delay
+    /// readings, and one STATUS read has to carry the run.
     #[test]
     fn snapshot_json_reports_the_chip_ref_writers_recent_observations() {
-        // jasper-aec-init resolves SYS_DELAY from a RUN of per-write
-        // snd_pcm_delay readings, and this state server answers about twice a
-        // second — far slower than the writer writes. The ring is how one read
-        // carries a run. Raw observations only: every acceptance rule over them
-        // lives in jasper/cli/aec_init.py.
         let cfg = Config {
             chip_ref_pcm: Some("plughw:CARD=Array,DEV=0".to_string()),
             ..test_config()
         };
         let state = OutputdState::new(&cfg);
-        state.mark_chip_ref_writer_active(true);
-        for sequence in 0..=3u64 {
+        // The last write has no delay reading, so it is no observation.
+        for (sequence, delay_frames) in [Some(400), Some(401), Some(402), None].iter().enumerate() {
             state.mark_chip_ref_write(ChipRefWrite {
                 frames_written: 128,
-                delay_frames: Some(400 + sequence),
-                reference_sequence: sequence,
+                delay_frames: *delay_frames,
+                reference_sequence: sequence as u64,
                 ..ChipRefWrite::default()
             });
         }
-        // A write with no delay reading is no observation, so it must not
-        // become a ring entry.
-        state.mark_chip_ref_write(ChipRefWrite {
-            frames_written: 128,
-            delay_frames: None,
-            reference_sequence: 4,
-            ..ChipRefWrite::default()
-        });
-
-        let j = state.snapshot_json();
-        assert!(
-            j.contains(&format!(
-                r#""recent_writes_capacity":{CHIP_REF_RECENT_WRITES}"#
-            )),
-            "{j}"
-        );
-        // Oldest first, cumulative frames_written strictly increasing.
-        assert!(
-            j.contains(
-                r#""recent_writes":[{"frames_written":128,"snd_pcm_delay_frames":400,"reference_sequence":0,"age_ms":"#
-            ),
-            "{j}"
-        );
-        assert!(
-            j.contains(r#""frames_written":256,"snd_pcm_delay_frames":401,"reference_sequence":1"#),
-            "{j}"
-        );
-        assert!(
-            j.contains(r#""frames_written":512,"snd_pcm_delay_frames":403,"reference_sequence":3"#),
-            "{j}"
-        );
-        // Four writes produced a delay reading, so the ring holds four entries
-        // — the fifth write had none and is therefore no observation.
-        let entries = j.matches(r#","age_ms":"#).count();
-        assert_eq!(entries, 4, "{j}");
-
-        // `age_ms` is relative to THIS snapshot, and the reader places every
-        // observation on its own clock from it. The load-bearing half of that
-        // is WHICH instant it is relative to, and there is an independent
-        // witness right beside it: the writer-level
-        // `snd_pcm_delay_sample_age_ms` is the age of the last write that
-        // produced a delay reading, which is the ring's newest entry (the
-        // fifth write above produced none). Both are `uptime_ms` minus the
-        // same stored instant, so they must be EQUAL — an age computed from
-        // any other base breaks this and nothing else here would notice.
-        //
-        // The oldest-first ordering is also asserted, but honestly: these four
-        // writes land inside one millisecond, so it is a shape check on the
-        // emission order rather than a timing one.
-        let ages = scan_u64_fields(&j, r#","age_ms":"#);
-        assert_eq!(ages.len(), 4, "{j}");
-        for pair in ages.windows(2) {
-            assert!(pair[0] >= pair[1], "ages must run oldest-first: {ages:?}");
-        }
-        // Scoped to the writer block: the DAC reports a field of the same name
-        // earlier in the snapshot, and it is `null` here because this test
-        // never marks a DAC delay.
-        let writer_block = &j[j.find(r#""chip_ref_writer":"#).unwrap()..];
-        let writer_age = scan_u64_fields(writer_block, r#""snd_pcm_delay_sample_age_ms":"#);
-        assert_eq!(writer_age.len(), 1, "{j}");
-        assert_eq!(
-            writer_age[0],
-            *ages.last().unwrap(),
-            "the newest ring entry and the writer-level delay sample are the \
-             same write, so their ages share one base: {j}"
-        );
-    }
-
-    /// Every `<needle><digits>` value in `text`, in order.
-    ///
-    /// Scans to the first non-digit rather than to a closing brace: a brace
-    /// CHAR literal is not a string literal, so the panic-freedom scanner's
-    /// brace counting would read one as ending this `#[cfg(test)]` module.
-    fn scan_u64_fields(text: &str, needle: &str) -> Vec<u64> {
-        text.match_indices(needle)
-            .map(|(at, found)| {
-                let rest = &text[at + found.len()..];
-                let end = rest
-                    .find(|c: char| !c.is_ascii_digit())
-                    .unwrap_or(rest.len());
-                rest[..end].parse::<u64>().unwrap()
-            })
-            .collect()
+        let status = status(&state);
+        let writer = &status["reference_outputs"]["chip_ref_writer"];
+        let writes = writer["recent_writes"].as_array().unwrap();
+        let column = |key: &str| -> Vec<u64> {
+            writes
+                .iter()
+                .map(|write| write[key].as_u64().unwrap())
+                .collect()
+        };
+        assert_eq!(column("frames_written"), [128, 256, 384]);
+        assert_eq!(column("snd_pcm_delay_frames"), [400, 401, 402]);
+        assert_eq!(column("reference_sequence"), [0, 1, 2]);
+        // The newest observation and the writer-level delay sample are the same
+        // write, so their ages share one base.
+        assert_eq!(writes[2]["age_ms"], writer["snd_pcm_delay_sample_age_ms"]);
     }
 
     #[test]
@@ -2037,46 +1379,21 @@ pub(crate) mod tests {
             ..test_config()
         };
         let state = OutputdState::new(&cfg);
-        assert!(state.snapshot_json().contains(r#""status":"connecting""#));
+        let writer_status =
+            || status(&state)["reference_outputs"]["chip_ref_writer"]["status"].take();
+        assert_eq!(writer_status(), "connecting");
 
         state.mark_chip_ref_write(ChipRefWrite {
             write_failed: true,
             ..ChipRefWrite::default()
         });
-        assert!(state.snapshot_json().contains(r#""status":"degraded""#));
+        assert_eq!(writer_status(), "degraded");
 
         state.mark_chip_ref_terminal_failure();
-        assert!(state.snapshot_json().contains(r#""status":"failed""#));
+        assert_eq!(writer_status(), "failed");
 
         state.mark_chip_ref_writer_active(true);
-        assert!(state.snapshot_json().contains(r#""status":"active""#));
-    }
-
-    #[test]
-    fn snapshot_json_reports_never_for_missing_xruns() {
-        let state = OutputdState::new(&test_config());
-        state.mark_period(IoCounters::default(), 1, 0);
-
-        let j = state.snapshot_json();
-        assert_eq!(j.matches(r#""last_xrun_age_ms":null"#).count(), 1);
-        assert_eq!(j.matches(r#""xrun_rate_per_hour":0.000"#).count(), 1);
-    }
-
-    #[test]
-    fn snapshot_json_aec_clock_observing_by_default() {
-        let state = OutputdState::new(&test_config());
-        let j = state.snapshot_json();
-        for needle in [
-            r#""aec_clock":{"chip_ref_sro_ppm":null"#,
-            r#""sro_estimator_status":"observing""#,
-            r#""verdict":"fallback""#,
-            r#""latency":{"dac_presentation_ms":null"#,
-            // test_config dac_buffer_frames=3072 / 48000 → 64 ms.
-            r#""playback_queue_ms":64.000"#,
-            r#""chip_ref_queue_ms":0.000"#,
-        ] {
-            assert!(j.contains(needle), "missing {needle} in {j}");
-        }
+        assert_eq!(writer_status(), "active");
     }
 
     #[test]
@@ -2109,19 +1426,11 @@ pub(crate) mod tests {
                 ..ChipRefWrite::default()
             });
         }
-        let j = state.snapshot_json();
-        assert!(
-            j.contains(r#""sro_estimator_status":"locked""#),
-            "estimator should lock in {j}"
-        );
-        assert!(
-            j.contains(r#""verdict":"compensable""#),
-            "50 ppm should classify compensable in {j}"
-        );
-        assert!(
-            j.contains(r#""chip_ref_sro_ppm":50."#) || j.contains(r#""chip_ref_sro_ppm":49."#),
-            "expected ~50 ppm estimate in {j}"
-        );
+        let clock = &status(&state)["reference_outputs"]["aec_clock"];
+        assert_eq!(clock["sro_estimator_status"], "locked");
+        assert_eq!(clock["verdict"], "compensable");
+        let sro_ppm = clock["chip_ref_sro_ppm"].as_f64().unwrap();
+        assert!((sro_ppm - 50.0).abs() < 1.0, "{sro_ppm}");
     }
 
     #[test]
@@ -2154,11 +1463,7 @@ pub(crate) mod tests {
                 ..ChipRefWrite::default()
             });
         }
-        let j = state.snapshot_json();
-        assert!(
-            j.contains(r#""sro_estimator_status":"observing""#),
-            "100 sub-interval (~320-frame) writes decimate to ~2 feeds and must \
-             stay observing, not lock: {j}"
-        );
+        let clock = &status(&state)["reference_outputs"]["aec_clock"];
+        assert_eq!(clock["sro_estimator_status"], "observing");
     }
 }

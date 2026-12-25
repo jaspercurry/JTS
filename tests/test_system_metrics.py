@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import subprocess
 import threading
 import time
 import urllib.request
@@ -258,7 +259,7 @@ def test_read_soc_temp_c_returns_none_on_unparseable() -> None:
 def test_read_throttled_splits_current_vs_history() -> None:
     # Bit 0 = under-voltage NOW; bit 16 = under-voltage SINCE BOOT.
     # 0x10001 → (current=1, history=1).
-    fake = type("R", (), {"stdout": "throttled=0x10001\n"})()
+    fake = subprocess.CompletedProcess([], 0, "throttled=0x10001\n")
     with patch.object(system_metrics.subprocess, "run", return_value=fake):
         now, hist = SystemSampler._read_throttled()
         assert now == 0x1
@@ -266,16 +267,28 @@ def test_read_throttled_splits_current_vs_history() -> None:
 
 
 def test_read_throttled_zero_means_healthy() -> None:
-    fake = type("R", (), {"stdout": "throttled=0x0\n"})()
+    fake = subprocess.CompletedProcess([], 0, "throttled=0x0\n")
     with patch.object(system_metrics.subprocess, "run", return_value=fake):
         assert SystemSampler._read_throttled() == (0, 0)
 
 
-def test_read_throttled_handles_missing_vcgencmd() -> None:
-    with patch.object(
-        system_metrics.subprocess, "run", side_effect=FileNotFoundError(),
-    ):
-        assert SystemSampler._read_throttled() == (0, 0)
+@pytest.mark.parametrize(
+    "script", [None, "exit 255", "echo throttled=0x0; exit 255", "true", "exec sleep 5"],
+    ids=["missing", "refused", "nonzero-exit", "no-output", "hung"],
+)
+def test_unread_throttled_bits_are_not_reported_as_healthy(
+    script, tmp_path, monkeypatch,
+) -> None:
+    if script is not None:
+        vcgencmd = tmp_path / "vcgencmd"
+        vcgencmd.write_text(f"#!/bin/sh\n{script}\n")
+        vcgencmd.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/bin:/usr/bin")
+    monkeypatch.setattr(system_metrics, "VCGENCMD_TIMEOUT_SEC", 0.2)
+    s = SystemSampler()
+    s._tick_vcgencmd()
+    current = s.snapshot()["current"]
+    assert (current["throttled_now"], current["throttled_history"]) == (None, None)
 
 
 def test_vcgencmd_tick_records_temperature_history() -> None:

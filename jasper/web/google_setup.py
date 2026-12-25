@@ -42,11 +42,11 @@ from jasper.tools.google_oauth import resolved_google_redirect_uri
 from jasper.platform.log_event import log_event
 from jasper.platform.secret_redaction import redact_secrets
 from ._common import (
-    RESTART_CLAUSE,
     WizardHandler,
     begin_request,
     csrf_field_html,
     flash_error,
+    flash_saved,
     form_guarded,
     send_html_response,
     send_see_other,
@@ -734,23 +734,18 @@ def _get_callback(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
         flash_error(handler, "Google returned error", err)
         return
     if not (code and state):
-        send_see_other(handler, "./", flash="Missing code or state from Google")
+        flash_error(handler, "Missing code or state from Google")
         return
     creds = _creds(cfg)
     if not all(creds):
-        send_see_other(
-            handler, "./",
-            flash="Credentials were cleared mid-flow. Start over.",
-        )
+        flash_error(handler, "Credentials were cleared mid-flow. Start over.")
         return
     entry = _PENDING_FLOWS.consume(state)
     if entry is None:
-        send_see_other(
-            handler, "./",
-            flash=(
-                "That authorization expired or wasn't started"
-                " from this speaker. Start over."
-            ),
+        flash_error(
+            handler,
+            "That authorization expired or wasn't started"
+            " from this speaker. Start over.",
         )
         return
     account_name, verifier = entry
@@ -762,12 +757,10 @@ def _get_callback(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
         )
         flash_error(handler, "Auth exchange failed", e)
         return
-    clause = RESTART_CLAUSE[restart_voice_daemon().outcome]
+    outcome = restart_voice_daemon().outcome
     # No account name / token in the line — personal data + secret.
     log_event(logger, "google.link", client=handler.address_string())
-    send_see_other(
-        handler, "./", flash=f"Linked {account_name} successfully.{clause}",
-    )
+    flash_saved(handler, f"Linked {account_name} successfully.", outcome)
 
 
 def _post_setup_credentials(
@@ -776,15 +769,13 @@ def _post_setup_credentials(
     client_id = form.get("client_id", "").strip()
     client_secret = form.get("client_secret", "").strip()
     if not (client_id and client_secret):
-        send_see_other(handler, "./", flash="Both Client ID and Client Secret are required.")
+        flash_error(handler, "Both Client ID and Client Secret are required.")
         return
     if not _CLIENT_ID_RE.fullmatch(client_id):
-        send_see_other(
-            handler, "./",
-            flash=(
-                "Client ID should end in .apps.googleusercontent.com"
-                " - double-check the value from Google Cloud Console."
-            ),
+        flash_error(
+            handler,
+            "Client ID should end in .apps.googleusercontent.com"
+            " - double-check the value from Google Cloud Console.",
         )
         return
     try:
@@ -795,15 +786,13 @@ def _post_setup_credentials(
         logger.exception("could not write credentials file")
         flash_error(handler, "Could not save credentials", e)
         return
-    clause = RESTART_CLAUSE[restart_voice_daemon().outcome]
+    outcome = restart_voice_daemon().outcome
     # Action + requester only — never the client_id/secret.
     log_event(logger, "google.credentials", client=handler.address_string())
-    send_see_other(
-        handler, "./",
-        flash=(
-            "Credentials saved. Now add the redirect URL to your "
-            f"OAuth client.{clause}"
-        ),
+    flash_saved(
+        handler,
+        "Credentials saved. Now add the redirect URL to your OAuth client.",
+        outcome,
     )
 
 
@@ -816,9 +805,9 @@ def _post_reset_credentials(
         logger.exception("could not delete credentials file")
         flash_error(handler, "Could not clear credentials", e)
         return
-    clause = RESTART_CLAUSE[restart_voice_daemon().outcome]
+    outcome = restart_voice_daemon().outcome
     log_event(logger, "google.reset", client=handler.address_string())
-    send_see_other(handler, "./", flash=f"Credentials cleared.{clause}")
+    flash_saved(handler, "Credentials cleared.", outcome)
 
 
 def _post_start(
@@ -826,11 +815,11 @@ def _post_start(
 ) -> None:
     creds = _creds(cfg)
     if not all(creds):
-        send_see_other(handler, "./", flash="Set up Google credentials first.")
+        flash_error(handler, "Set up Google credentials first.")
         return
     name = form.get("name", "").strip()
     if not valid_account_name(name):
-        send_see_other(handler, "./", flash="Invalid name (letters/digits/_- only)")
+        flash_error(handler, "Invalid name (letters/digits/_- only)")
         return
     registry = GoogleRegistry.load(cfg["registry_path"])
     token_path = default_token_path_for(name)
@@ -871,7 +860,7 @@ def _post_remove(
     registry = GoogleRegistry.load(cfg["registry_path"])
     removed = registry.remove(name)
     if removed is None:
-        send_see_other(handler, "./", flash="Account not found")
+        flash_error(handler, "Account not found")
         return
     try:
         delete_env_file(removed.token_path)
@@ -879,9 +868,9 @@ def _post_remove(
         flash_error(handler, f"Could not remove {name}", e)
         return
     registry.save()
-    clause = RESTART_CLAUSE[restart_voice_daemon().outcome]
+    outcome = restart_voice_daemon().outcome
     log_event(logger, "google.unlink", client=handler.address_string())
-    send_see_other(handler, "./", flash=f"Removed {name}.{clause}")
+    flash_saved(handler, f"Removed {name}.", outcome)
 
 
 def _post_default(
@@ -890,7 +879,7 @@ def _post_default(
     name = form.get("name", "")
     registry = GoogleRegistry.load(cfg["registry_path"])
     if not registry.set_default(name):
-        send_see_other(handler, "./", flash="Account not found")
+        flash_error(handler, "Account not found")
         return
     registry.save()
     # Account-identity config — symmetric with spotify.default.

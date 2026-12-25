@@ -23,7 +23,8 @@ def _take(index: int, pose: tuple[int, int], level_db: float, *, selected: bool 
     return {"take_id": f"take-{index}", "phase": "measure", "selected": selected,
             "pose": {"kind": "bearing", "azimuth_deg": pose[0], "elevation_deg": pose[1]},
             "curves": [{"role": "woofer", "window": "gated", "band_hz": [200.0, 12000.0], "freqs_hz": GRID_HZ.tolist(),
-                        "magnitude_db": [level_db] * GRID_HZ.size, "trusted_floor_hz": 300.0}]}
+                        "magnitude_db": [level_db] * GRID_HZ.size, "sample_db": [level_db] * GRID_HZ.size,
+                        "trusted_floor_hz": 300.0}]}
 
 
 @pytest.mark.parametrize("layout,refusal", [
@@ -47,7 +48,7 @@ def test_directivity_grades_each_bearing_against_the_0_0_takes(tmp_path, capsys,
     assert answer["set_id"] == "woofer"
     assert answer["parameters"] == {
         "reference_pose": {"horizontal_deg": 0, "vertical_deg": 0}, "ladder": "speaker_spec",
-        "smoothing_fraction": 0, "band_hz": [300.0, 12000.0],
+        "smoothing_fraction": 12, "band_hz": [300.0, 12000.0],
         "grid": "linearization_envelope.DEFAULT_ENVELOPE_GRID_HZ", "calibration_id": None,
     }
     assert answer["reference_take_ids"] == ["take-0", "take-1", "take-2", "take-3"]

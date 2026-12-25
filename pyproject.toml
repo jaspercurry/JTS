@@ -16,7 +16,6 @@ streambox = [
     # See docs/adr/0217-a-streambox-runs-the-assistant-only-while-a-mic-bearing-remote-is-paired.md
     "google-genai==2.25.0",
     "openai[realtime]>=3.12.0",
-    "audioop-lts>=0.2",
     "camilladsp @ https://github.com/HEnquist/pycamilladsp/archive/fdc0d163e02dd73206a493402b43c83502ad83d7.tar.gz#sha256=d9d33cab26c4cabcd85daccfbb39a3294579eed8816fbe0ca77f36fe0370f087",
     "sounddevice==0.5.6",
     "numpy>=1.26,<3",
@@ -40,8 +39,6 @@ full = [
     "matplotlib>=3.8,<4",
     "google-genai==2.25.0",
     "openai[realtime]>=3.12.0",
-    # `audioop` was removed from Python 3.13's stdlib (PEP 594).
-    "audioop-lts>=0.2",
     # pycamilladsp v4.0.0, fetched as a hash-checked archive at the
     # tag commit so Pi installs do not need git.
     "camilladsp @ https://github.com/HEnquist/pycamilladsp/archive/fdc0d163e02dd73206a493402b43c83502ad83d7.tar.gz#sha256=d9d33cab26c4cabcd85daccfbb39a3294579eed8816fbe0ca77f36fe0370f087",
@@ -120,10 +117,8 @@ dev = [
     # deliberately when tightening or regenerating the baseline.
     "mypy>=2.3.0,<2.4",
 ]
-fast-landing = [
-    # tests/test_sound_plumbing.py imports sound_setup in a clean child
-    # process to prove NumPy/SciPy stay out of cold start. The import reaches
-    # the Camilla config parser, whose only non-base dependency is PyYAML.
+ci-policy = [
+    # tests/test_ci_classifier.py reads the workflow files.
     "pyyaml==6.0.3",
 ]
 openwakeword-onnx = [
@@ -145,8 +140,6 @@ jasper-aec-commission = "jasper.cli.aec_commission:main"
 jasper-aec-bridge = "jasper.cli.aec_bridge:main"
 jasper-usbmic = "jasper.usbsink.mic_relay:main"
 jasper-xvf-firmware-update = "jasper.cli.xvf_firmware_update:main"
-jasper-audio-validate = "jasper.cli.audio_validate:main"
-jasper-audio-hw-validate = "jasper.cli.audio_hw_validate:hardware_main"
 jasper-audio-config = "jasper.cli.audio_config:main"
 jasper-usbsink-volume = "jasper.cli.usbsink_volume_main:main"
 jasper-correction-web = "jasper.web.correction_setup:main"
@@ -318,7 +311,6 @@ layers = [
   "tools",
   "transit",
   "volume",
-  "audio_validation",
   "aec",
   "accessories | usbsink",
   "route",
@@ -329,7 +321,6 @@ layers = [
   "chip_aec | peering",
   "output",
   "mics : xvf",
-  "playback_state",
   "audio_measurement : bass_extension",
   "fanin : identity : net",
   "measurement_window",
@@ -354,9 +345,9 @@ layers = [
   "ring_readiness",
   "dac_content_ring | grouping_ring",
   "aux_ring",
-  "correction_latency : fanin_env_actions : outputd_lane : ring_assets",
+  "fanin_env_actions : outputd_lane : ring_assets",
   "latency_mode : ring_wire : settings",
-  "audio_quality : runtime_overrides",
+  "runtime_overrides",
 ]
 
 [[tool.importlinter.contracts]]

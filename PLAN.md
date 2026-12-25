@@ -1,40 +1,25 @@
 # JTS roadmap
 
-JTS is a working smart speaker. This roadmap lists only active direction.
-Implementation history
-belongs in Git, issues, pull requests, and
-[decision records](docs/adr/).
+JTS is a working smart speaker. This file lists only active direction. History
+is in Git, issues, pull requests and [decision records](docs/adr/).
 
 ## Now
 
-- Complete the active tuning cutover around the production session path:
-  `open` → `measure` → `close`. Web and CLI entry points drive those calls. The
-  doors-and-banks tools analyze banked evidence, recommend the next action,
-  and record the round, as defined by
-  [ADR-0198](docs/adr/0198-the-unwired-engine-verb-half-is-deleted.md).
-- Run the full operator flow on hardware: establish the measurement level,
-  capture the position set, inspect the banked evidence, apply an accepted
-  change explicitly, and verify the result. The current procedure is in the
-  [tuning Skill](jasper/skills/jts-tuning/SKILL.md).
-- Fix only gaps shown by that run. Keep the captured bundle as evidence and
-  keep the hardware constraints and measurement semantics unchanged.
+- The first real tuning session on hardware, with the current
+  [tuning Skill](jasper/skills/jts-tuning/SKILL.md). The checks that need the
+  owner at a speaker are on
+  [#6407](https://github.com/jaspercurry/JTS/issues/6407).
+- The whole-codebase cleanup of 2026-12-25, tracked on
+  [#6674](https://github.com/jaspercurry/JTS/issues/6674).
 
 ## Next
 
-- Remove any duplicate tuning state or dead path exposed by the hardware run
-  after its active consumer has moved.
-- Keep the most recently active renderer resumable for a bounded time after it
-  pauses; the transport toggle currently loses that source and cannot resume it.
-- Continue bass-extension commissioning only after the resumed plan's limiter
-  evidence and hardware gates are satisfied. See
+- Keep the last active renderer resumable for a bounded time after a pause; the
+  transport toggle loses that source today.
+- Bass-extension commissioning, after the limiter evidence and hardware gates of
   [ADR-0257](docs/adr/0257-bass-extension-resumes-rebased-on-wired-capture-and-validated-in-room-below-the-ceiling.md).
 
 ## Later
 
-- Extend multiroom behavior when another household use case earns the added
-  hardware and operating cost.
-- Add music sources only when their memory, credential, and maintenance costs
-  fit the Raspberry Pi budget.
-
-For current architecture and engineering references, start at
-[docs/README.md](docs/README.md).
+- More multiroom behavior, when a household use earns the hardware cost.
+- More music sources, when their memory and upkeep fit the Raspberry Pi budget.

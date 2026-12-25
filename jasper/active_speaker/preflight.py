@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Any, Mapping
 
 from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNREADABLE
 from jasper.audio_measurement.program import RoleBand
-from jasper.playback_state.capture_protocol import MAX_CAPTURE_PLAN_ATTEMPTS
 from jasper.platform.json_fields import finite_float
 
 from .capture_schedule import prepare_plan_captures
@@ -18,6 +17,7 @@ from .angle_capture import (
     AngleCaptureRequest,
     REGIME_BRANCHES,
 )
+from .crossover_v2.capture_plan import MAX_CAPTURE_PLAN_ATTEMPTS
 from .crossover_v2.contracts import CrossoverV2FlowError
 from .crossover_v2.measure_spec import branch_target_ids_for
 from .crossover_v2.refusal_copy import (

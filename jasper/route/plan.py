@@ -88,10 +88,6 @@ from jasper.route.transport_coherence import (
     transport_coherence_report,
     transport_topology_for_coupling,
 )
-from jasper.route.correction_latency import (
-    CorrectionLatencyEligibility,
-    correction_latency_eligibility_for_config,
-)
 
 
 @dataclass(frozen=True)
@@ -105,7 +101,6 @@ class AudioRouteProfile:
     fanin_usb_direct_required: bool
     fanin_input_resampler_required: bool
     active: bool = True
-    blocking_reason: str = ""
     warnings: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
@@ -118,8 +113,6 @@ class AudioRouteProfile:
             "fanin_input_resampler_required": self.fanin_input_resampler_required,
             "active": self.active,
         }
-        if self.blocking_reason:
-            out["blocking_reason"] = self.blocking_reason
         if self.warnings:
             out["warnings"] = list(self.warnings)
         return out
@@ -196,7 +189,6 @@ class AudioRuntimePlan:
     route_profile: AudioRouteProfile
     route_config_hash: str
     camilla_config_hash: str
-    correction_latency_eligibility: CorrectionLatencyEligibility
     #: jasper-outputd's env as its unit layers it, so a consumer that needs the
     #: running transport's markers reads what the plan read instead of merging
     #: the two files again. Inputs, not decisions: deliberately not in
@@ -226,19 +218,7 @@ class AudioRuntimePlan:
 
     @property
     def errors(self) -> tuple[str, ...]:
-        out: list[str] = []
-        if (
-            self.route_profile.low_latency_claim
-            and not self.correction_latency_eligibility.eligible
-        ):
-            out.append(
-                "low-latency route is blocked by correction latency: "
-                f"{self.correction_latency_eligibility.blocking_reason}"
-            )
-        if self.route_profile.blocking_reason:
-            out.append(self.route_profile.blocking_reason)
-        out.extend(self.route_policy_errors)
-        return tuple(out)
+        return self.route_policy_errors
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -256,9 +236,6 @@ class AudioRuntimePlan:
                 else None
             ),
             "route_latency_identity": self.route_latency_identity(),
-            "correction_latency_eligibility": (
-                self.correction_latency_eligibility.to_dict()
-            ),
             "route_policy_errors": list(self.route_policy_errors),
             "route_policy_reason_codes": list(self.route_policy_reason_codes),
             "warnings": list(self.warnings),
@@ -266,7 +243,7 @@ class AudioRuntimePlan:
         }
 
     def route_latency_identity(self) -> dict[str, Any]:
-        """Expected identity fields for a route-latency validation artifact."""
+        """The identity this route declares, for a live comparison (ADR-0185)."""
 
         return route_latency_identity_for_plan(
             route=self.route_profile,
@@ -502,7 +479,6 @@ def route_config_hash_for_plan(
     *,
     route: AudioRouteProfile,
     settings: tuple[RuntimeSetting, ...],
-    correction_latency: CorrectionLatencyEligibility,
     camilla_config_hash: str = "",
 ) -> str:
     """Stable short fingerprint of everything this plan resolved.
@@ -518,7 +494,6 @@ def route_config_hash_for_plan(
             action.to_dict() for action in route_owned_env_actions(route)
         ],
         "settings": [setting.to_dict() for setting in settings],
-        "correction_latency": correction_latency.to_dict(),
         "camilla_config_hash": camilla_config_hash,
         "uac2_gadget_attrs": (
             dict(UAC2_LOW_LATENCY_EXPECTED_ATTRS)
@@ -803,14 +778,10 @@ def build_audio_runtime_plan(
         outputd_env=outputd_layered,
         read_saved_topology=read_saved_topology,
     )
-    correction_latency = correction_latency_eligibility_for_config(
-        correction_config_path
-    )
     camilla_config_hash = camilla_config_hash_for_path(correction_config_path)
     route_hash = route_config_hash_for_plan(
         route=route_profile,
         settings=tuple(settings),
-        correction_latency=correction_latency,
         camilla_config_hash=camilla_config_hash,
     )
     combined_plan_warnings = tuple(plan_warnings) + route_profile.warnings
@@ -829,7 +800,6 @@ def build_audio_runtime_plan(
         route_profile=route_profile,
         route_config_hash=route_hash,
         camilla_config_hash=camilla_config_hash,
-        correction_latency_eligibility=correction_latency,
         outputd_env=outputd_layered,
         route_policy_errors=tuple(m for _c, m in route_policy),
         route_policy_reason_codes=tuple(c for c, _m in route_policy),

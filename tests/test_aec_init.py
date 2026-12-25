@@ -4,15 +4,11 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import re
-import socket
 import subprocess
 import sys
-import threading
-import time
 import types
 from dataclasses import replace
 from pathlib import Path
@@ -28,11 +24,9 @@ from jasper.chip_aec.health import AlignmentHealth, alignment_health
 from jasper.aec import chip_init as aec_init
 from jasper.platform.env_load import parse_env_file
 from jasper.mics import xvf3800
+from tests._status_contract import contract_at
 from tests.systemd_unit_helpers import seconds_for
 from tests._log_events import event_fields, event_records
-from tests._socket_paths import short_socket_path_fixture as _short_sock_path_fixture
-
-_IMPORTED_FIXTURES = (_short_sock_path_fixture,)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1154,6 +1148,15 @@ FINE_CADENCE_DELAYS = (285, 284, 286, 290, 279, 288, 283, 287, 281, 285)
 COARSE_CADENCE_DELAYS = (448, 445, 448, 362, 447, 401, 448, 430, 448, 419)
 
 
+def test_the_fake_reply_has_only_keys_outputd_publishes() -> None:
+    # aec-init reads these in loops, which test_wire_contracts' path walk cannot see.
+    stream = _WriterStream(_FakeClock(), mix_period_frames=128, delays=FINE_CADENCE_DELAYS)
+    reference = stream("")["reference_outputs"]
+    contract = contract_at("outputd", ("reference_outputs",))
+    assert reference.keys() <= contract.keys()
+    assert reference["chip_ref_writer"].keys() <= contract["chip_ref_writer"].keys()
+
+
 def _install_queue_stream(monkeypatch, stream, clock: _FakeClock) -> None:
     monkeypatch.setattr(aec_init, "read_status_socket", stream)
     monkeypatch.setattr(aec_init, "require_outputd_env_loaded", lambda **_kwargs: None)
@@ -1592,7 +1595,6 @@ def test_a_writer_further_behind_than_the_pipelining_ceiling_is_rejected() -> No
     ).writes
 
 
-
 def test_the_placement_bias_is_the_reply_not_the_accept_wait(monkeypatch) -> None:
     # Two mechanisms were proposed for how late an observation gets placed.
     # (1) `now` is sampled after the read, so the whole read latency (measured
@@ -1790,104 +1792,3 @@ def test_the_load_bearing_queue_literals_are_what_the_derivations_assume() -> No
     # The sliding horizon must leave room for the minimum window several times
     # over, or an outlier ageing out would take the whole window with it.
     assert aec_init.QUEUE_WINDOW_MAX_SEC >= 4 * aec_init.QUEUE_MIN_WINDOW_SEC
-
-
-class _LiveClock:
-    """Real elapsed seconds, in the shape `_WriterStream` reads its clock."""
-
-    def __init__(self) -> None:
-        self._started = time.monotonic()
-
-    @property
-    def now(self) -> float:
-        return time.monotonic() - self._started
-
-    @now.setter
-    def now(self, value: float) -> None:
-        # `clock.now += 0.0` reads then writes the same instant, microseconds
-        # apart; 50 ms tolerates that with room to spare while still catching
-        # the smallest advance any caller would plausibly ask for.
-        assert value == pytest.approx(self.now, abs=0.05), (
-            "_LiveClock cannot be advanced: a real server spends this time "
-            "itself, so pass accept_wait=0/reply_latency=0 with it"
-        )
-
-
-class _ThrottledStatusServer:
-    """A real AF_UNIX STATUS server under a per-accept throughput ceiling."""
-
-    def __init__(self, path, stream, *, accept_interval: float = 0.5) -> None:
-        self.path = str(path)
-        self.stream = stream
-        self.accept_interval = accept_interval
-        self.served = 0
-        self._stop = threading.Event()
-        self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self._sock.bind(self.path)
-        self._sock.listen(8)
-        self._sock.setblocking(False)
-        self._thread = threading.Thread(target=self._run, daemon=True)
-
-    def __enter__(self):
-        self._thread.start()
-        return self
-
-    def __exit__(self, *_exc) -> None:
-        self._stop.set()
-        self._thread.join(timeout=5)
-        self._sock.close()
-        with contextlib.suppress(OSError):
-            os.unlink(self.path)
-
-    def _run(self) -> None:
-        while not self._stop.is_set():
-            try:
-                conn, _ = self._sock.accept()
-            except (BlockingIOError, OSError):
-                self._stop.wait(self.accept_interval)
-                continue
-            with conn, contextlib.suppress(OSError):
-                conn.settimeout(1.0)
-                conn.recv(256)
-                conn.sendall(json.dumps(self.stream(self.path)).encode() + b"\n")
-                self.served += 1
-
-
-def test_the_collector_closes_against_outputds_real_throughput(
-    short_sock_path, monkeypatch
-) -> None:
-    # jts3's numbers against jts3's socket. 232 readings at spread 86 are
-    # unreachable by polling — the blocker that killed round one — and reachable
-    # from the ring at the same two reads a second.
-    #
-    # Real wall clock here, not the fake one: the point is the socket's own
-    # pace. The writer's cadence is driven off that same clock so the readings
-    # accrue at jts3's 46.9 writes/s, and the budget is trimmed to 20 s so a
-    # wedge fails this test well before it wedges the suite.
-    monkeypatch.setattr(aec_init, "require_outputd_env_loaded", lambda **_kwargs: None)
-    # accept_wait/reply_latency are zero here because the REAL server and the
-    # REAL socket spend that time; the fake clock's versions of them exist only
-    # to model it where there is no server.
-    stream = _WriterStream(
-        _LiveClock(),
-        mix_period_frames=1024,
-        delays=COARSE_CADENCE_DELAYS,
-        lag=1,
-        accept_wait=0.0,
-        reply_latency=0.0,
-    )
-
-    started = time.monotonic()
-    with _ThrottledStatusServer(short_sock_path, stream) as server:
-        _status, queue = aec_init.collect_reference_queue(
-            REFERENCE_PCM, socket_path=short_sock_path, timeout=20.0
-        )
-    elapsed = time.monotonic() - started
-
-    assert max(queue) - min(queue) == 86
-    assert len(queue) >= alignment.required_queue_samples(86)
-    assert elapsed < 20.0
-    # The ceiling this test exists to charge: about two reads a second. Round
-    # one needed one read per reading and could never have cleared it.
-    assert server.served <= 2 * elapsed + 2
-    assert server.served < alignment.required_queue_samples(86)

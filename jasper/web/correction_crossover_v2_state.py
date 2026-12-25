@@ -6,9 +6,6 @@
 
 from __future__ import annotations
 
-from jasper.active_speaker.crossover_v2 import durable_state as v2durable
-
-
 import json
 import logging
 import threading
@@ -18,11 +15,11 @@ from pathlib import Path
 from typing import Any, Iterator, Mapping, Sequence
 
 from jasper.platform.atomic_io import advisory_file_lock, atomic_write_text
-from jasper.active_speaker.crossover_v2.durable_state import build_conductor_state
 from jasper.platform.log_event import log_event
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_V2_STATE_PATH = Path("/var/lib/jasper/active_speaker_crossover_v2_state.json")
 STATE_SCHEMA_VERSION = 1
 STATE_KIND = "jts_crossover_v2_flow_state"
 
@@ -34,9 +31,8 @@ _state_path_override: Path | None = None
 #: How long a request waits for the other web process to release the state.
 #: Sized like the DSP writer lock (``jasper.camilla.apply``).
 STATE_LOCK_TIMEOUT_S = 10.0
-#: The wait for a write past a commit point (a graph already live, a session
-#: already over), which a live holder makes in milliseconds. It stays well
-#: under the apply route's 60 s ``run_async`` budget, which it runs inside.
+#: The wait for a write past a commit point (a session already over), which a
+#: live holder makes in milliseconds.
 POST_COMMIT_STATE_LOCK_TIMEOUT_S = 20.0
 
 
@@ -52,7 +48,7 @@ class V2StateLockTimeout(TimeoutError):
 
 
 def _state_path() -> Path:
-    return _state_path_override or v2durable.DEFAULT_V2_STATE_PATH
+    return _state_path_override or DEFAULT_V2_STATE_PATH
 
 
 def set_state_path_for_tests(path: str | Path | None) -> None:
@@ -82,9 +78,7 @@ def load_v2_state() -> dict[str, Any] | None:
         or raw.get("schema_version") != STATE_SCHEMA_VERSION
     ):
         return None
-    state = dict(raw)
-    state.pop("tier", None)  # ADR-0298: old records have unknown plan coverage.
-    return state
+    return dict(raw)
 
 
 def save_v2_state(state: Mapping[str, Any], *, durable: bool = False) -> None:
@@ -158,7 +152,7 @@ def persist_execution_result(session_id: str, **result: Any) -> None:
 
 def reset_v2_journey_state() -> None:
     """Start Over forgets the run. The applied tune is the applied profile's, not this file's."""
-    # Held, so an apply's read-modify-write cannot write the old run back after the unlink.
+    # Held, so a run's read-modify-write cannot write the old run back after the unlink.
     with v2_state_locked():
         try:
             _state_path().unlink()
@@ -177,65 +171,35 @@ def baseline_apply_seams(camilla: Any) -> tuple[Any, Any]:
             lambda: camilla.get_config_file_path(best_effort=False))
 
 
-def observe_apply_success(selected_candidate: Mapping[str, Any] | None) -> None:
-    """Record the candidate a completed apply installed."""
-    state = load_v2_state() or {}
-    if selected_candidate is not None:
-        state["candidate"] = dict(selected_candidate)
-    # ``failure`` stays as found: a run's terminal code (a Stop, a capture
-    # timeout) can land while this apply is in flight, and the record needs
-    # both facts.
-    save_v2_state(state)
-
-
 def persist_conductor_state(
     conductor: Any,
     *,
     failure_code: str | None,
-    evidence: Mapping[str, Any] | None = None,
-    failure_refusals: Sequence[str] = (),
     failure_detail: str = "",
     failure_roles: Sequence[str] = (),
 ) -> None:
-    """Write the conductor's durable snapshot + host-observed failure state.
-
-    ``failure_refusals`` are the underlying admission-refusal slugs behind a
-    program failure (issue #1820). They are FORENSICS, never household copy:
-    the envelope renders ``failure["code"]`` through the reason registry and
-    ignores this key. It exists so a support read of the state file can tell
-    which of ``program_unplayable``'s several causes actually fired, which the
-    old single-code collapse erased.
-
-    The DOCUMENT — every key, every carry-forward rule, and the reason each one
-    is scoped the way it is — belongs to
-    :func:`~jasper.active_speaker.crossover_v2.durable_state.build_conductor_state`.
-    What is left here is the write: read the state being replaced, hand it over,
-    and put the answer back.
-    """
+    """Write the conductor's session and its failure; the same session keeps its ``execution``."""
     # One hold from reading the state being replaced to writing its successor:
-    # a write between them (an apply's record) would otherwise be lost.
+    # a write between them (a run's restore result) would otherwise be lost.
     with v2_state_locked():
         prior = load_v2_state() or {}
-        state = build_conductor_state(
-            conductor, prior,
-            failure_code=failure_code,
-            evidence=evidence,
-            failure_refusals=failure_refusals,
-            failure_detail=failure_detail,
-            failure_roles=failure_roles,
-        )
-        if prior.get("session_id") == state["session_id"] and prior.get("execution"):
+        state: dict[str, Any] = {
+            "session_id": conductor.session_id,
+            "failure": {
+                "code": failure_code,
+                **({"detail": failure_detail} if failure_detail else {}),
+                "at": time.time(),
+                **({"failed_roles": [str(role) for role in failure_roles]} if failure_roles else {}),
+            } if failure_code else None,
+        }
+        if prior.get("session_id") == conductor.session_id and prior.get("execution"):
             state["execution"] = prior["execution"]
         save_v2_state(state)
 
 
 def persist_terminal_failure(
-    conductor: Any, code: str, *, refusals: Sequence[str] = (), detail: str = "",
-    failed_roles: Sequence[str] = (),
+    conductor: Any, code: str, *, detail: str = "", failed_roles: Sequence[str] = (),
 ) -> None:
     """Write a session's terminal failure; a write past a commit point waits longer."""
     with v2_state_locked(timeout_s=POST_COMMIT_STATE_LOCK_TIMEOUT_S):
-        persist_conductor_state(
-            conductor, failure_code=code, failure_refusals=refusals, failure_detail=detail,
-            failure_roles=failed_roles,
-        )
+        persist_conductor_state(conductor, failure_code=code, failure_detail=detail, failure_roles=failed_roles)

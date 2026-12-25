@@ -66,7 +66,6 @@ PACKET_FILENAME = "packet.json"
 #: The ``schema`` of the ``packet.json`` this build writes. A packet of any other is stale.
 ROUND_PACKET_SCHEMA = "jts_round_packet/7"
 PICTURE_FILENAME = "frequency.png"
-INDEX_FILENAME = "index.md"
 ROOM_ARTIFACT = "room.json"
 REAR_ARTIFACT = "rear_view.json"
 #: The ``jts-tune view classify-features`` artifact

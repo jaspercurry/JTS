@@ -15,7 +15,7 @@ import secrets
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Iterator, Mapping
+from typing import Any, Awaitable, Callable, Iterator
 
 from jasper.active_speaker.crossover_v2.capture_source import (
     CaptureBeginRefused,
@@ -66,16 +66,9 @@ def resolve_v2_wired_mic(
 
 @dataclass(frozen=True)
 class WiredCaptureSession:
-    """One wired session's identity + plan — the ``pi_session`` stand-in.
-
-    Carries exactly what the shared hosting reads off a
-    ``PiCaptureSession``: the provider-minted ``session_id`` (the seam's
-    identity rule) and the validated ``spec`` whose ``capture_plan`` the walk
-    follows.
-    """
+    """One wired session: the ``session_id`` its provider mints and its microphone."""
 
     session_id: str
-    spec: Any
     device: WiredMicDevice
 
 
@@ -86,15 +79,10 @@ class WiredOpened:
     pi_session: WiredCaptureSession
 
 
-def open_wired_capture(spec: Any, *, device: WiredMicDevice) -> WiredOpened:
-    """Mint the wired session: validate the spec, mint the identity.
-
-    The session exists the moment this returns.
-    """
-    validated = spec.validate()
+def open_wired_capture(device: WiredMicDevice) -> WiredOpened:
+    """Mint the wired session's identity. The session exists the moment this returns."""
     session = WiredCaptureSession(
         session_id=f"wired-{secrets.token_urlsafe(16)}",
-        spec=validated,
         device=device,
     )
     log_event(
@@ -124,7 +112,7 @@ def _terminal_persist(terminal: BaseException, **fields: Any) -> Iterator[None]:
 def build_v2_wired_run_and_consume(
     conductor: Any, *, signals: plan_run.RunSignals, ceiling_s: float,
     door: plan_run.RunDoor, manifest: Any, request: Any, captures: Any, analyze: Any, assessor: Any,
-    position_gate: Any = None, evidence_refs: Mapping[str, Any] | None = None,
+    position_gate: Any = None,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> Callable[[Any], Awaitable[Any]]:
     async def run(pi_session: Any) -> None:
@@ -137,8 +125,12 @@ def build_v2_wired_run_and_consume(
                 raise CaptureStopped("capture stopped")
             if monotonic() > deadline:
                 raise CaptureBeginRefused("session_ceiling_expired", "The run exceeded its time limit")
-            conductor.authorize_begin(manifest.planned[index - 1].get("capture_index", index),
-                                      attempt, entry, executor_ledger=ledger)
+            index = manifest.planned[index - 1].get("capture_index", index)
+            phase = conductor.phase_of_index(index)
+            ledger.admit()
+            log_event(logger, "correction.crossover_v2_authorized", session_id=conductor.session_id,
+                      phase=phase, index=index, attempt=attempt, charge=ledger.charge,
+                      extra_used=ledger.by_household, extra_by_speaker=ledger.by_speaker)
 
         def publish_failure(exc: BaseException) -> str:
             envelope = refusal_envelope(exc)
@@ -188,7 +180,7 @@ def build_v2_wired_run_and_consume(
                 run_ended = position_gate.published().get("run") if position_gate is not None else None
                 fault = unfinished_fault(run_ended or {})
                 v2state.persist_conductor_state(
-                    conductor, failure_code=fault or None, evidence=evidence_refs,
+                    conductor, failure_code=fault or None,
                     failure_detail=result.detail if fault else "", failure_roles=result.failed_roles if fault else ())
             except BaseException as exc:  # noqa: BLE001 - publish persistence faults
                 publish_failure(exc)

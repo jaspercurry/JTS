@@ -289,6 +289,7 @@ def _summed_curve(freqs_hz: np.ndarray, magnitude_db: np.ndarray) -> dict[str, A
         "band_hz": [20.0, 20000.0],
         "freqs_hz": [float(v) for v in freqs_hz],
         "magnitude_db": [float(v) for v in magnitude_db],
+        "sample_db": [float(v) for v in magnitude_db],
         "phase_deg": [0.0] * len(freqs_hz),
         "window": "ungated",
     }

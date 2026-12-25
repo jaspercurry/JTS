@@ -385,10 +385,7 @@ def _normalise_candidate(raw: Any) -> dict[str, Any]:
             "crossover_candidate.warnings",
             limit=8,
         ),
-        # Persisted working-crossover values (Slice 0): the operator's/preview's
-        # own polarity and relative-delay intent for this driver pair. Distinct
-        # from any future MEASURED delay-walk verdict — see
-        # docs/active-crossover-information-design.md "Slice 0".
+        # The operator's polarity and delay intent, not a measured verdict.
         "lower_polarity": _polarity(
             raw.get("lower_polarity"), "crossover_candidate.lower_polarity"
         ),

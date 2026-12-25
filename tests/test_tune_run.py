@@ -5,9 +5,11 @@
 """``jts-tune plan``, ``measure`` and ``wait`` through the wizard's fake HTTP transport."""
 from __future__ import annotations
 
+import errno
 import io
 import json
 import shlex
+import shutil
 import signal
 import threading
 import urllib.error
@@ -23,10 +25,12 @@ import pytest
 from jasper.active_speaker import arm_walk as aw, candidate_bank, preflight_live, round_bank, round_packet, wizard_client as wc
 from jasper.active_speaker import commissioning_coordinator, measurement_view, plan_run, round_copy
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
+from jasper.active_speaker.bundles import SESSIONS_DIR_ENV, mark_state
 from jasper.active_speaker.candidate_bank import publish_authored_candidate
 from jasper.active_speaker.candidate_parts import candidate_from_design_draft
 from jasper.active_speaker.crossover_v2.conductor_context import resolve_conductor_context
 from jasper.active_speaker.crossover_v2.refusal_copy import REASON_REGISTRY, CrossoverV2Refused
+from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
 from jasper.active_speaker.measurement import active_driver_targets
 from jasper.active_speaker.measurement_programs import (
     RUNNABLE_PROGRAMS, available_presets, near_field_drivers, preset, programs_for_topology, run_preset,
@@ -34,10 +38,10 @@ from jasper.active_speaker.measurement_programs import (
 from jasper.active_speaker.movers import MOVERS
 from jasper.active_speaker.preflight import PreflightReport, preflight
 from jasper.active_speaker.round_copy import round_lines
-from jasper.active_speaker.run_request import RunRequest, resolve_plan
+from jasper.active_speaker.run_request import REQUEST_KEYS, RunRequest, resolve_plan
 from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import tune, tune_run
-from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, LOCAL_STATE_PATHS
+from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, LOCAL_STATE_PATHS
 from jasper.output.speaker_layout import measurement_target_id
 from jasper.web import correction_capture, correction_crossover_v2 as v2host, correction_handlers, correction_runtime
 from jasper.web import correction_crossover_backend
@@ -45,6 +49,7 @@ from jasper.web import correction_crossover_v2_evidence as v2evidence, correctio
 from jasper.web.correction_runtime import refusal_envelope
 from tests.active_speaker_fixtures import _active_topology, deny_reading, isolated_candidate_bank as isolated_candidate_bank
 from tests.active_speaker_fixtures import FRONT_AND_BEHIND_POSES, mono_output_topology, standard_design_draft
+from tests.crossover_v2_banked_round import bank_measure_round
 from tests.crossover_v2_fixtures import _RecordingCheckStore, with_rear_target
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.test_arm_walk import (
@@ -487,6 +492,25 @@ def test_a_request_states_the_run_its_flags_state(preflight_ready, bank_trial, m
     assert {**by_request, "next": None} == {**by_flags, "next": None}
 
 
+@pytest.mark.parametrize("key", REQUEST_KEYS)
+def test_the_measure_call_a_plan_names_states_every_key_of_the_run(preflight_ready, monkeypatch, capsys, key):
+    value = {"program": "room", "layout": "rear_express", "poses": "0,-45", "driver": "woofer", "side": "left",
+             "candidates": "base", "repeats": "2", "mover": "confirmed", "level_db": "-25"}[key]
+    program = {"program": value, "driver": "nearfield"}.get(key, "rear/pair")
+    flags = [] if key == "program" else [f"--{key.replace('_', '-')}", value]
+    read = Mock(side_effect=tune_run.preflight_run)
+    monkeypatch.setattr(tune_run, "preflight_run", read)
+    monkeypatch.setattr(tune_run, "near_field_drivers", lambda *_: ("woofer",))
+    code, planned = _tune(["plan", "--program", program, *flags], _opener(), monkeypatch, capsys)
+    assert code == 0
+    _sudo, _path, verb, *argv = shlex.split(_calls(planned)[0])
+    assert verb == "measure"
+    _tune(["plan", *argv], _opener(), monkeypatch, capsys)
+    typed, named = (call.args[0] for call in read.call_args_list)
+    assert getattr(typed, key) != RunRequest.__dataclass_fields__[key].default
+    assert named == typed
+
+
 @pytest.mark.parametrize("repeats", [None, 2])
 def test_a_front_and_behind_plan_counts_each_candidate_at_both_poses(monkeypatch, capsys, repeats):
     preset_row, topology = _rear_pair("mono")
@@ -603,6 +627,42 @@ def test_wait_with_no_live_run_refuses_and_names_the_plan(monkeypatch, capsys):
     code, body = _tune(["wait"], opener, monkeypatch, capsys)
     assert (code, body["code"], _calls(body)) == (EXIT_REFUSED, "run_not_live", [tune_call("plan", installed=True)])
     assert len(opener.requests) == 1
+
+
+@pytest.mark.parametrize("record", [None, '{"session_id": "', "whole", "older", "disk full"],
+                         ids=["missing", "truncated", "whole", "older", "disk-full"])
+def test_wait_banks_a_round_that_a_restart_cut(record, monkeypatch, capsys, tmp_path):
+    """A restarted service holds no run: the newest round, cut from banking, is found on disk. A whole one is
+    left, and so is a cut one with a newer round after it. A wait that fails to bank it names the wait that does."""
+    session = round_inputs(bank_measure_round(tmp_path / "live")).session_dir
+    mark_state(session, "closed")
+    monkeypatch.setenv(SESSIONS_DIR_ENV, str(session.parent))
+    banked, _ = round_bank.finish_round(session)
+    whole = (banked.path / "provenance.json").read_text()
+    (banked.path / "provenance.json").unlink()
+    if record == "older":
+        newer = shutil.copytree(session, session.with_name("newer"))
+        info = json.loads((newer / "info.json").read_text())
+        (newer / "info.json").write_text(json.dumps({**info, "session_id": "newer", "started_at": info["started_at"] + 60}))
+        assert round_bank.finish_round(newer)[0].path.name == "newer"
+    elif record:
+        (banked.path / "provenance.json").write_text(whole if record == "whole" else record)
+    (banked.path / "left-by-the-first-bank").touch()
+    if record == "disk full":
+        with monkeypatch.context() as patch:
+            patch.setattr(round_packet, "write_round_packet", Mock(side_effect=OSError(errno.ENOSPC, record)))
+            code, body = _tune(["wait", "--timeout", "0"], _opener(), monkeypatch, capsys)
+        assert (code, _calls(body)) == (EXIT_WRITE_FAILED, [tune_call("wait", "--timeout", "0", installed=True)])
+
+    code, body = _tune(["wait", "--timeout", "0"], _opener(), monkeypatch, capsys)
+
+    kept = (banked.path / "left-by-the-first-bank").exists()
+    if record in ("whole", "older"):
+        assert (code, body["code"], kept) == (EXIT_REFUSED, "run_not_live", True)
+        return
+    assert (code, body["state"], body["result"], body["subject"], kept) == (
+        EXIT_OK, "done", "complete", {"round_id": banked.path.name}, False)
+    assert json.loads((banked.path / "provenance.json").read_text())["session_id"] == session.name
 
 
 def test_a_stop_the_speaker_did_not_answer_names_the_stop_again(monkeypatch, capsys):
@@ -983,18 +1043,22 @@ def test_plan_lists_every_preset_and_prices_what_the_page_offers(monkeypatch, ca
     assert short["next"]
 
 
-@pytest.mark.parametrize("action,program", [
-    ({"id": "run_program", "program": "rear", "label": "Measure the rear", "reason_code": "never_measured"}, "rear"),
-    ({"id": None, "program": None, "label": "Tuning complete", "reason_code": "complete"}, "drivers/each"),
+@pytest.mark.parametrize("action,words", [
+    ({"id": "run_program", "program": "room", "label": "Measure the room", "reason_code": "never_measured"},
+     ("plan", "--program", "room")),
+    ({"id": "run_program", "program": "rear", "label": "Measure the rear", "reason_code": "never_measured"},
+     ("fit", "rear", "--out", "<document.json>")),
+    ({"id": None, "program": None, "label": "Tuning complete", "reason_code": "complete"},
+     ("plan", "--program", "drivers/each")),
 ])
-def test_plan_names_the_program_the_speaker_needs_next(monkeypatch, capsys, action, program):
-    """``plan`` names the program the commissioning view measures next, else the first ready preset."""
+def test_plan_names_the_step_the_speaker_needs_next(monkeypatch, capsys, action, words):
+    """``plan`` names the next step of the commissioning view's program, else the first ready preset."""
     topology = _rear_pair("mono")[1]
     monkeypatch.setattr(tune_run, "resolve_conductor_context", lambda *_args, **_kwargs: _speaker_context(topology))
     monkeypatch.setattr(tune_run, "conductor_status", lambda: {})
     monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda: {"next_action": action})
     code, body = _tune(["plan"], _opener(), monkeypatch, capsys)
-    assert code == EXIT_OK and _calls(body)[0] == tune_call("plan", "--program", program, installed=True)
+    assert code == EXIT_OK and _calls(body)[0] == tune_call(*words, installed=True)
 
 
 def test_plan_refuses_by_code_when_the_speaker_cannot_measure(monkeypatch, capsys):

@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from ._prescription_common import (
     PRESCRIPTION_MALFORMED as _PRESCRIPTION_MALFORMED,
-    RATIONALE_MAX_CHARS, Advisory, BlendPrescriptionRefused, advise, parse_peq, peq_list, refuse, read_prescriber,
+    Advisory, BlendPrescriptionRefused, advise, parse_peq, peq_list, refuse, read_prescriber,
     read_rationale,
 )
 
@@ -187,7 +187,7 @@ class BlendPrescription:
     #: or in any caller reads it.
     rationale: str = ""
     #: How many characters of the submitted rationale were dropped to fit
-    #: :data:`RATIONALE_MAX_CHARS`.
+    #: :data:`~._prescription_common.RATIONALE_MAX_CHARS`.
     rationale_dropped_chars: int = 0
     answers_packet: bool | None = None
     advisories: tuple[Advisory, ...] = ()
@@ -214,35 +214,10 @@ class BlendPrescription:
 
 
 def prescription_response_format() -> dict[str, Any]:
-    """The contract a prescriber must satisfy, as data.
-
-    One owner for the instructions a prescriber is given and the gate it is
-    judged by. A PURE CONSTANT: nothing banked, measured, or
-    household-authored reaches it, which makes prompt injection through the
-    packet structurally impossible.
+    """What the blend contract states and this gate owns: a PURE CONSTANT, see
+    :func:`~.driver_prescription.driver_prescription_response_format`.
     """
     return {
-        "artifact_schema_version": PRESCRIPTION_SCHEMA_VERSION,
-        "kind": "jts_crossover_blend_prescription_contract",
-        "required_top_level": {
-            "artifact_schema_version": PRESCRIPTION_SCHEMA_VERSION,
-            "kind": PRESCRIPTION_KIND,
-            "filters": (
-                "a list of objects, each exactly {biquad_type: 'Peaking', "
-                "freq: <Hz>, q: <number>, gain: <dB>}"
-            ),
-        },
-        "optional_top_level": {
-            PACKET_FINGERPRINT_FIELD: "evidence echo; a mismatch is disclosed as answers_packet=false",
-            "prescriber": {"model": "optional author", "operator": "optional operator"},
-            "rationale": (
-                f"free text; the first {RATIONALE_MAX_CHARS} characters are "
-                "banked and any excess is dropped, with the dropped count on "
-                "the receipt. It is stored for a human reader and is NEVER "
-                "parsed for behaviour: no argument made here can widen a "
-                "bound below."
-            ),
-        },
         "filters_are_a_total": (
             "prescribe the WHOLE correction the next round should apply, not a "
             "delta against the incumbent. The packet states the incumbent the "
@@ -251,38 +226,9 @@ def prescription_response_format() -> dict[str, Any]:
         "bounds": {
             "freq_hz": [EVALUABLE_HZ_MIN, EVALUABLE_HZ_MAX],
             "q_range": [EVALUABLE_Q_MIN, EVALUABLE_Q_MAX],
-            "biquad_type": "Peaking",
-            "max_gain_db": PRESCRIPTION_MAX_GAIN_DB,
-            "cuts_are_free": (
-                "a cut (gain <= 0) carries no depth ceiling and no composed "
-                "ceiling: any depth the arithmetic can evaluate is "
-                "admitted, and the round's own measured verify with "
-                "auto-restore is the net. Its freq and Q must sit in freq_hz "
-                "and q_range (ADR-0207) — not a policy ceiling but the range "
-                "this system's evaluator and emitter realize faithfully"
-            ),
-        },
-        "advisory_thresholds": {
-            "max_filters": BLEND_MAX_FILTERS,
-            "band_hz": "the blend contract's advisory_thresholds.band_hz",
         },
         "advisory_codes": sorted(BLEND_ADVISORY_CODES),
-        "refusal_reasons": sorted(BLEND_PRESCRIPTION_REFUSAL_REASONS),
-        "prohibited_keys": sorted(PROHIBITED_PRESCRIPTION_KEYS),
-        "execution_boundary": {
-            "model_may_propose": True,
-            "model_may_execute": False,
-            "model_may_grade_itself": False,
-            "jts_validates_and_measures": True,
-            "note": (
-                "an accepted prescription becomes an ordinary measured "
-                "candidate: the same admission, safety-envelope, headroom, "
-                "variance and verify gates every automatic round faces, and "
-                "the round's own adoption verdict decides keep or restore"
-            ),
-        },
     }
-
 
 
 def find_prohibited_keys(value: Any, *, depth: int = 0) -> list[str]:

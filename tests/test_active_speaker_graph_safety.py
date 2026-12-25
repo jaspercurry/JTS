@@ -252,7 +252,7 @@ def _tweeter_hp_view(order: int):
 
 
 def _tweeter_guard_view(order: int):
-    """``_tweeter_hp_view`` plus the soft-clip limiter ``tweeter_guard_present``
+    """``_tweeter_hp_view`` plus the limiter ``tweeter_guard_present``
     additionally requires, both wired to the one tweeter output."""
     return gs.view_from_camilla_dict(
         {
@@ -647,11 +647,8 @@ def test_tweeter_guard_rejects_bad_limiter():
     assert not _guard(  # clip_limit ABOVE the ceiling
         _tweeter_view(limiter_params={"clip_limit": -6.0, "soft_clip": True})
     )
-    assert not _guard(  # soft_clip false
-        _tweeter_view(limiter_params={"clip_limit": -12.0, "soft_clip": False})
-    )
-    assert not _guard(  # soft_clip missing
-        _tweeter_view(limiter_params={"clip_limit": -12.0})
+    assert not _guard(  # clip_limit missing
+        _tweeter_view(limiter_params={"soft_clip": False})
     )
     assert not _guard(_tweeter_view(include_limiter=False))  # filter absent entirely
 

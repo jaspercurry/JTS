@@ -86,7 +86,7 @@ def test_initial_state_error_surface_is_present_and_controls_start_disabled():
 
 
 def test_status_banner_severity_and_escaping():
-    ok = mod._index_html(csrf_token=CSRF, status_msg="Saved.").decode("utf-8")
+    ok = mod._index_html(csrf_token=CSRF, status_msg="ok:Saved.").decode("utf-8")
     assert "banner--ok" in ok
     xss = mod._index_html(
         csrf_token=CSRF, status_msg="<script>alert(1)</script>"

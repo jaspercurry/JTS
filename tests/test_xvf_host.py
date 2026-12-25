@@ -49,15 +49,6 @@ _EXPECTED_XVF_COMMANDS_BY_CALLER = {
     "jasper/cli/aec_commission.py": {
         "AEC_AECCONVERGED", "AUDIO_MGR_OP_L", "AUDIO_MGR_OP_R", "SHF_BYPASS",
     },
-    "jasper/audio_validation/hardware_checks.py": {
-        "AEC_AECCONVERGED",
-        "AEC_ASROUTONOFF",
-        "AEC_FIXEDBEAMSGATING",
-        "AEC_FIXEDBEAMSONOFF",
-        "AUDIO_MGR_SYS_DELAY",
-        "SHF_BYPASS",
-    },
-    "jasper/cli/audio_hw_validate.py": set(),
     "deploy/bin/jasper-aec-reconcile": set(),
 }
 

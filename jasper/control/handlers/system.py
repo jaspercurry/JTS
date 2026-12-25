@@ -15,14 +15,6 @@ import time
 from typing import Any, Callable, Iterable
 
 from jasper.control.service_restart import RestartOutcome, restart_voice_daemon
-from jasper.route.audio_quality import (
-    DEFAULT_CONVERTER as _default_audio_converter,
-    apply_requested_converter,
-    converter_options as _audio_converter_options,
-    normalize_converter,
-    read_active_converter as _read_active_audio_converter,
-    read_state as _read_audio_quality_state,
-)
 from jasper.platform.doctor_contract import (
     DOCTOR_RESULT_PATH,
     REASON_REFRESH_FAILED,
@@ -259,30 +251,6 @@ def _safe(label: str, read: Callable[[], Any], fallback: Any = None) -> Any:
         return fallback
 
 
-def _safe_audio_quality_state() -> dict[str, Any]:
-    try:
-        return _read_audio_quality_state()
-    except Exception as e:  # noqa: BLE001
-        logger.exception("audio quality state read failed")
-        converter = _default_audio_converter
-        options = _audio_converter_options()
-        meta = next(
-            option for option in options if option["converter"] == converter
-        )
-        try:
-            active = _read_active_audio_converter()
-        except Exception:  # noqa: BLE001
-            active = None
-        return {
-            "converter": converter,
-            "active_converter": active,
-            "label": meta["label"],
-            "summary": meta["summary"],
-            "options": options,
-            "error": str(e),
-        }
-
-
 CORE_AUDIO_RESTART_UNITS = [CAMILLA_SERVICE]
 LOCAL_SOURCE_AUDIO_REFRESH_UNITS = list(local_source_audio_refresh_units())
 
@@ -436,7 +404,6 @@ class SystemRoutes(ControlHandlerMixin):
                 ),
             ),
             "outputd": outputd_status,
-            "audio_quality": _safe_audio_quality_state(),
             "usb_latency": _safe_usb_latency_state(airplay_health),
             "voice_provider": _safe("voice provider", read_active_provider),
             "speaker_name": _safe(
@@ -547,66 +514,6 @@ class SystemRoutes(ControlHandlerMixin):
             client=self.address_string(),
         )
         self._send_json(debug_control.snapshot(), status=202)
-        return
-
-    def _post_system_audio_quality(self) -> None:
-        body = self._read_json()
-        if not isinstance(body, dict):
-            self._send_json(
-                {"error": "invalid request body: expected JSON object"},
-                status=400,
-            )
-            return
-        raw_converter = body.get("converter")
-        if not isinstance(raw_converter, str) or not raw_converter.strip():
-            self._send_json(
-                {"error": "converter is required"},
-                status=400,
-            )
-            return
-        try:
-            converter = normalize_converter(raw_converter)
-        except ValueError as e:
-            self._send_json({"error": str(e)}, status=400)
-            return
-        try:
-            state = apply_requested_converter(converter)
-        except (OSError, subprocess.SubprocessError) as e:
-            logger.exception("audio quality apply failed")
-            self._send_json(
-                {"error": f"audio quality apply failed: {e}"},
-                status=502,
-            )
-            return
-        # Refresh active renderers without resurrecting sources the
-        # household explicitly disabled in /sources/.
-        groups = _try_restart_each(
-            LOCAL_SOURCE_AUDIO_REFRESH_UNITS, reason="audio_quality",
-        )
-        if groups["failed_units"]:
-            self._send_refused(
-                error=(
-                    "Conversion quality was saved, but the music "
-                    "renderer restart could not be scheduled."
-                ),
-                code="audio_quality_restart_failed",
-                intent_saved=True,
-                action="audio-quality",
-                audio_quality=state,
-                **groups,
-            )
-            return
-        log_event(
-            logger,
-            "audio_quality.set",
-            converter=converter,
-            client=self.address_string(),
-        )
-        self._send_accepted(
-            action="audio-quality",
-            audio_quality=state,
-            **groups,
-        )
         return
 
     def _post_system_usb_latency(self) -> None:

@@ -59,7 +59,7 @@ VOICE_PROVIDER_ENV_OWNER = (
 
 # The three provider API keys (GEMINI/OPENAI/XAI) split out of the provider file into a
 # sibling secret dir narrowed to the `jasper-secrets` group {jasper-voice, jasper-web}.
-# The /voice wizard writes it; jasper-voice + jasper-web source it via EnvironmentFile.
+# The /voice wizard writes it; jasper-voice sources it via EnvironmentFile.
 # Outside the /var/lib/jasper StateDirectory on purpose — systemd's recursive
 # StateDirectory chown would otherwise force its group back to `jasper`, re-exposing the
 # keys to every jasper daemon. In this module only keys_set reads it, for presence only

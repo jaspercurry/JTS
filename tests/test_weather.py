@@ -168,38 +168,19 @@ def test_build_summary_now_today_tomorrow_blocks():
     assert s["tomorrow"]["will_rain"] is False
 
 
-def test_build_summary_hourly_starts_at_current_hour():
-    s = _build_summary(_open_meteo_response(cur_time="2024-05-15T14:30"),
-                       "Toronto", "celsius")
-    hours = s["hourly_forecast"]
-    # First entry should be the 14:00 slot of today (current local hour).
-    assert hours[0]["time"] == "2024-05-15T14:00"
-    # Should span past midnight into tomorrow.
-    assert hours[1]["time"] == "2024-05-15T15:00"
-    assert any(h["time"].startswith("2024-05-16") for h in hours)
-    # Each entry has the expected fields.
-    assert "temperature" in hours[0]
-    assert "condition" in hours[0]
-    assert "precipitation_probability" in hours[0]
+@pytest.mark.parametrize("cur_time, first_hour, last", [
+    ("2024-05-15T14:30", "14", ("2024-05-22", "13")),
+    (None, "00", ("2024-05-21", "23")),
+])
+def test_build_summary_hourly_covers_seven_days_from_the_current_hour(cur_time, first_hour, last):
+    s = _build_summary(_open_meteo_response(cur_time=cur_time), "Toronto", "celsius")
+    slots = [(date, hour) for date, hours in s["hourly_forecast"].items() for hour in hours]
+    assert (slots[0], slots[-1], len(slots)) == (("2024-05-15", first_hour), last, 168)
 
 
-def test_build_summary_hourly_caps_at_168_hours():
-    """Default 168-hour (7-day) window covers 'what time on Saturday'
-    questions from any day of the week. Open-Meteo returns up to 14
-    days of hourly data; we cap at 168."""
-    s = _build_summary(_open_meteo_response(cur_time="2024-05-15T00:00"),
-                       "Toronto", "celsius")
-    hours = s["hourly_forecast"]
-    assert len(hours) == 168
-    # Last entry should be exactly 167 hours after the start.
-    assert hours[167]["time"] == "2024-05-21T23:00"
-
-
-def test_build_summary_hourly_starts_at_zero_when_current_time_unknown():
-    s = _build_summary(_open_meteo_response(cur_time=None),
-                       "Toronto", "celsius")
-    hours = s["hourly_forecast"]
-    assert hours[0]["time"] == "2024-05-15T00:00"
+def test_build_summary_hourly_is_looked_up_by_date_and_hour():
+    s = _build_summary(_open_meteo_response(), "Toronto", "celsius")
+    assert s["hourly_forecast"]["2024-05-15"]["17"] == [11.7, "moderate rain", 70]
 
 
 def test_build_summary_fahrenheit_units():
@@ -219,7 +200,7 @@ def test_build_summary_handles_empty_response():
     assert s["now"]["condition"] == "unknown"
     assert s["today"]["will_rain"] is False
     assert s["tomorrow"]["will_rain"] is False
-    assert s["hourly_forecast"] == []
+    assert s["hourly_forecast"] == {}
     assert s["daily_next_14d"] == []
 
 

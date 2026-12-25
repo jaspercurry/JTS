@@ -48,6 +48,10 @@ from ._shared import (
 )
 
 
+# The row that says why the voice Config could not be built.
+_VOICE_CONFIG_ROW_ID = "check_voice_config"
+
+
 def _crashed_check_result(name: str, exc: BaseException) -> CheckResult:
     return CheckResult(
         name,
@@ -79,11 +83,15 @@ def _profile_skip_result(entry, *, detail: str) -> CheckResult:
     )
 
 
-def _doctor_skip_detail(entry, install_profile: str) -> str:
-    if is_streambox_install_profile(install_profile) and (
+def _omitted_on_streambox(entry) -> bool:
+    return (
         entry.module in STREAMBOX_OMITTED_DOCTOR_MODULES
-        or entry.func.__name__ in STREAMBOX_OMITTED_DOCTOR_CHECKS
-    ):
+        or entry.id in STREAMBOX_OMITTED_DOCTOR_CHECKS
+    )
+
+
+def _doctor_skip_detail(entry, install_profile: str) -> str:
+    if is_streambox_install_profile(install_profile) and _omitted_on_streambox(entry):
         return "not installed (streambox profile)"
     return ""
 
@@ -139,8 +147,14 @@ def _build_doctor_checks(
     *,
     core_only: bool = False,
     only: str | None = None,
+    config_row: CheckResult | None = None,
 ) -> list[_RunnableDoctorCheck]:
     checks: list[_RunnableDoctorCheck] = []
+    if config_row is not None:
+        checks.append(_RunnableDoctorCheck(
+            config_row.name, partial(_already_decided, config_row),
+            id=_VOICE_CONFIG_ROW_ID, module="voice",
+        ))
     gates: dict[str, tuple[GateVerdict, frozenset[str]]] = {}
     for entry in registered_checks(core_only=core_only, only=only):
         name = _registered_check_name(entry)
@@ -159,13 +173,16 @@ def _build_doctor_checks(
         verdict, runs_when_off = gates[entry.module]
         if verdict.state == "off" and entry.id not in runs_when_off:
             continue
+        needs = entry.needs
+        if entry.needs_cfg and _omitted_on_streambox(entry):
+            needs = (_VOICE_CONFIG_ROW_ID, *needs)
         checks.append(
             _RunnableDoctorCheck(
                 name,
                 partial(entry.func, cfg) if entry.needs_cfg else entry.func,
                 id=entry.id,
                 module=entry.module,
-                needs=entry.needs,
+                needs=needs,
                 is_async=entry.is_async,
                 exclusive_group=entry.exclusive_group,
                 timeout_s=entry.timeout_s,
@@ -277,6 +294,7 @@ async def run_async(
     core_only: bool = False,
     only: str | None = None,
     probe: bool = False,
+    config_row: CheckResult | None = None,
     max_concurrency: int = DOCTOR_MAX_CONCURRENCY,
     check_timeout: float = DOCTOR_CHECK_TIMEOUT_SECONDS,
 ) -> list[CheckResult]:
@@ -292,12 +310,15 @@ async def run_async(
     ``needs=`` that come before it in registry order. A ``probe=True``
     check runs only with ``probe``, ``core_only`` (whose checks are all core)
     or ``only`` (a named module runs all its rows); the count left out is
-    the run's ``probes_not_run`` memo.
+    the run's ``probes_not_run`` memo. ``config_row``, when given, is the failed
+    row for a voice Config that could not be built: ``cfg`` is then the local
+    audio surface, and that row blocks the checks a streambox omits.
     """
     evidence.reset()
     install_profile = read_install_profile()
     built = _build_doctor_checks(
         cfg, install_profile, core_only=core_only, only=only,
+        config_row=config_row,
     )
     checks = [c for c in built if probe or core_only or only or not c.probe]
     evidence.seed(PROBES_NOT_RUN, len(built) - len(checks))

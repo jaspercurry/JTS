@@ -247,7 +247,7 @@ def _judge_section(name: str, raw: Mapping[str, Any], *, base: BankedCandidate,
             protection_floors_hz=speaker["driver"]["bounds"]["boost_gain_below_protection_floor"]["floors_hz"],
         )
         assert prescription is not None
-        fields = driver.driver_prescription_to_candidate_fields(prescription, fitted=None)
+        fields = driver.driver_prescription_to_candidate_fields(prescription)
         return {**fields, "role_attenuations_db": dict(prescription.pinned_trim_db)}, prescription.to_dict()
     if name == "blend":
         prescription_blend = blend.read_blend_prescription(

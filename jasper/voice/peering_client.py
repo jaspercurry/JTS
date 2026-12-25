@@ -124,10 +124,14 @@ class PeeringClient:
         )
 
     async def session_ended(self, reason: str) -> None:
-        """Finish START before END so a slow reply cannot leave peers active."""
+        """Finish START before END so a slow reply cannot leave peers active.
+
+        Sends nothing when no round is ours: a lost wake, or a session that
+        skipped arbitration."""
         epoch = self._epoch
         self._epoch = ""
         start_notice, self._start_notice = self._start_notice, None
         if start_notice is not None:
             await start_notice
-        await self._send(f"SESSION_ENDED {epoch} {reason}")
+        if epoch:
+            await self._send(f"SESSION_ENDED {epoch} {reason}")

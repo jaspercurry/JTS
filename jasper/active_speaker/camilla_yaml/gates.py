@@ -337,8 +337,8 @@ def _assert_program_graph_proven(
     EMITTED text — the same evidence a later readback would inspect. The program
     builder cannot return a graph whose pipeline points at an undefined
     mixer/filter name, nor one whose tweeter output is not high-pass protected
-    against the declared floor AND wrapped by ``tweeter_hp_name`` + soft-clip
-    limiter in one post-mixer step. That pairing is what rejects a
+    against the declared floor AND wrapped by ``tweeter_hp_name`` + limiter
+    in one post-mixer step. That pairing is what rejects a
     pre-split per-channel high-pass, which ``output_highpass_protected`` alone
     could false-PASS on the 2-way preset (program ch1 numerically coincides with
     tweeter output 1).

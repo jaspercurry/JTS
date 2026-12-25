@@ -11,9 +11,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
-import numpy as np
-
-from .flat_spec import REFERENCE_BAND_HZ, evaluate_flat_spec
+from .flat_spec import REFERENCE_BAND_HZ, reference_level_db
 from .frequency_view import FrequencySeries, FrequencyViewError
 
 
@@ -68,18 +66,10 @@ def _valid_band(series: FrequencySeries) -> tuple[float | None, float | None]:
 
 
 def _evaluated_reference_db(series: FrequencySeries) -> float | None:
-    lo_hz, hi_hz = _valid_band(series)
     try:
-        report = evaluate_flat_spec(
-            np.asarray(series.freqs_hz, dtype=float),
-            np.asarray(series.magnitude_db, dtype=float),
-            smoothing_fraction=0,
-            trusted_floor_hz=lo_hz,
-            trusted_ceiling_hz=hi_hz,
-        )
+        return reference_level_db(series.freqs_hz, series.magnitude_db, *_valid_band(series))
     except (OverflowError, TypeError, ValueError):
         return None
-    return float(report.reference_db)
 
 
 def _anchor_rank(series: FrequencySeries) -> tuple[int, float]:

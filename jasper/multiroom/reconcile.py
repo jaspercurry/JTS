@@ -1870,6 +1870,10 @@ def main(argv: list[str] | None = None) -> int:
         rc = 1
 
     log_event(logger, "multiroom.reconcile.done", rc=rc)
+    # The kick for a change made during this pass waits in a child of
+    # jasper-control and dies with it. `repr`: a NaN field is never equal to itself.
+    if repr(config.load_config()) != repr(requested_cfg):
+        return main(argv)
     return rc
 
 

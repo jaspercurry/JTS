@@ -122,13 +122,13 @@ const run = new AsyncFunction(
   "console",
   "buildSystemPanel", "update", "buildAudioPanel", "updateAudio", "header",
   "getJSON", "startPolling",
-  "postAction", "setQuality", "setLatencyMode", "runDiagnostics",
+  "postAction", "setLatencyMode", "runDiagnostics",
   source,
 );
 await run(
   document, window, location, history, setTimeout, clearTimeout, quietConsole,
   buildSystemPanel, update, buildAudioPanel, updateAudio, header,
-  getJSON, startPolling, noop, noop, noop, noop,
+  getJSON, startPolling, noop, noop, noop,
 );
 
 assert.equal(builds.system, 1, "initial System panel is built once");

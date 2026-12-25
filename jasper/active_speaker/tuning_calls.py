@@ -14,6 +14,10 @@ BIN = "/opt/jasper/.venv/bin"
 #: The one tuning program (ADR-0460).
 TUNE = "jts-tune"
 
+#: The first step of the rear stage, and why: a pair take is optional (ADR-0479).
+FIT_REAR: tuple[tuple[str, ...], str] = (("fit", "rear", "--out", "<document.json>"),
+                                         "computes the rear stage from the declared cabinet; no microphone")
+
 
 def program_call(program: str, *words: str, installed: bool = False) -> str:
     """How a call of ``program`` is spelled; ``installed`` spells it as an SSH session runs it."""

@@ -22,7 +22,7 @@ from jasper.active_speaker.branch_chain import radiating_band_hz
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.branch_target import branch_target
 from jasper.active_speaker.crossover_v2.intervention import (
-    CloudFitTerms, compose_sigma_db, fit_branches,
+    CloudFitTerms, DriverEvidence, compose_sigma_db, fit_branches,
 )
 from jasper.active_speaker.crossover_v2.driver_prescription import _check_composed
 from jasper.active_speaker.crossover_v2.planning import analysis_json
@@ -59,11 +59,11 @@ from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import round_views, tune
 from tests.crossover_v2_banked_round import bank_executor_take, bank_measure_round
 from tests.engine_twin import FakeRecords
-from jasper.active_speaker.crossover_v2.round_inputs import INDEX_FILENAME
 from jasper.active_speaker.crossover_v2.evidence_packet import EVIDENCE_KEY
 from jasper.active_speaker.round_packet import _fits, write_round_packet
 from jasper.active_speaker.speaker_fit import (
-    _fit_vocabularies, design_clouds, fit_feature_curves, fit_take, solved_trims, speaker_fit, take_fit_terms,
+    TakeFitTerms, _fit_vocabularies, design_clouds, fit_feature_curves, fit_take, solved_trims, speaker_fit,
+    take_fit_terms, terms_at,
 )
 from jasper.active_speaker.crossover_v2.corner_admissibility import recornered_preset
 from jasper.active_speaker.crossover_v2.priors import configured_crossover_transfers
@@ -219,6 +219,26 @@ def test_a_fit_moved_to_a_corner_equals_the_fit_of_a_round_composed_there(speake
     assert moved[1]["committed_db"] == pytest.approx(measured[1]["committed_db"], abs=0.01)
 
 
+def test_a_curve_moved_to_a_corner_keeps_its_level_and_adds_the_crossovers_change():
+    """See ADR-0507: with a reflection, a curve's complex sample is not at its level."""
+    freqs = np.geomspace(500, 4000, 37)
+    sample = 1.0 + 0.8 * np.exp(-2j * np.pi * freqs * 6e-3)
+    repeat = DriverResponse(role="woofer", freqs_hz=freqs, magnitude_db=np.full(freqs.size, -3.0), complex_tf=sample,
+                            gating={}, snr=None, validity_floor_hz=None)
+    response = replace(repeat, magnitude_db=np.zeros(freqs.size), repeat_responses=(repeat,))
+    composed = ActiveSpeakerPreset.from_mapping(_two_way_preset())
+    target = recornered_preset(composed, fc_hz=3150.0, order=4)
+    terms = TakeFitTerms("take", (DriverEvidence("woofer", response, (500.0, 4000.0), "unknown"),), {}, (), {}, {})
+
+    moved = terms_at(terms, composed, target).drivers[0].response
+
+    played, measured = (configured_crossover_transfers(preset)[0]["woofer"](freqs) for preset in (target, composed))
+    change_db = 20 * np.log10(np.abs(played) / np.abs(measured))
+    assert np.ptp(change_db) > 1
+    assert moved.magnitude_db == pytest.approx(change_db)
+    assert moved.repeat_responses[0].magnitude_db == pytest.approx(change_db - 3)
+
+
 @pytest.mark.parametrize("gain_db", [-6.0, float("nan")])
 @pytest.mark.parametrize("fc_hz", [2400, 400])
 def test_speaker_fit_discloses_handover_level_shift(speaker_round, monkeypatch, fc_hz, gain_db):
@@ -259,7 +279,7 @@ def test_fit_resolves_trim_after_tweeter_cut(speaker_round, monkeypatch, cut_db)
     for curve in record["curves"]:
         response = response_from_banked_curve(curve)[0]
         level = 10 if curve["role"] == "tweeter" else 0
-        curve.update(magnitude_db=np.full_like(response.freqs_hz, level).tolist())
+        curve.update(dict.fromkeys(("magnitude_db", "sample_db"), np.full_like(response.freqs_hz, level).tolist()))
     raw_trim = {"woofer": 0, "tweeter": -10}
     original = fit_branches
 
@@ -862,12 +882,7 @@ def test_packet_keeps_saved_timing(speaker_round, held, declared, fault):
     assert pair["levels"] == levels
     assert all(t["alignment"] == levels for group in packet["sets"] for t in group["takes"])
     assert pair["take_id"] == take["take_id"]
-    lines = (root / INDEX_FILENAME).read_text().splitlines()
-    assert len([line for line in lines if line.startswith("timing:")]) == 2
-    start = next(i for i, line in enumerate(lines) if line.startswith("timing:"))
-    assert max(map(len, lines[start:next(i for i, line in enumerate(lines) if line.startswith("gate "))])) <= 160
     assert {t["fault"] for g in packet["sets"] for t in g["takes"] if not t["selected"]} == {fault}
-    assert [line for line in lines if line.startswith("retakes:")] == ([f"retakes: refused {fault}"] if fault else [])
 
 
 @pytest.mark.parametrize("refused", [False, True])
@@ -977,12 +992,6 @@ def test_banked_speaker_packet_fits_every_selected_pose_and_role(
     assert all(s["stats"]["flatness_rms_db"]["value"] is not None for s in drawn)
     assert packet["result"] == "complete"
     assert Path(packet["artifacts"]["frequency_png"]).read_bytes().startswith(b"\x89PNG")
-    index = (banked.path / INDEX_FILENAME).read_text().splitlines()
-    assert f"Fingerprint: {packet['packet_fingerprint']}" in index
-    heads = ("Measured:", "Applied:", "Result:",
-             "gate ", "series ", "fit ", "null ceiling ", "## Artifacts", "## Tools", "Fingerprint:")
-    positions = [next(i for i, line in enumerate(index) if line.startswith(head)) for head in heads]
-    assert positions == sorted(positions)
     for group in packet["sets"]:
         for take in group["takes"]:  # a deselected take's record is never read, so it states no gate
             gates = {"gate_window_ms": 7.0, "validity_floor_hz": 142.9,

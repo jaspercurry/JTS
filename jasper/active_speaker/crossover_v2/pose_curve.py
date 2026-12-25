@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Sampling and storage of measured pose curves on one shared grid."""
+"""Storage of measured pose curves on one shared grid."""
 
 from __future__ import annotations
 
@@ -11,7 +11,9 @@ from typing import Any, Mapping
 
 import numpy as np
 
-from jasper.audio_measurement.evidence_grid import evidence_bins
+from jasper.audio_measurement.evidence_grid import (
+    LATERAL_EVIDENCE_POINTS_PER_OCTAVE, evidence_bins, evidence_level_db,
+)
 
 __all__ = [
     "WINDOW_GATED", "WINDOW_UNGATED", "LateralPoseCurve", "lateral_pose_curve", "pose_curve_record",
@@ -28,10 +30,10 @@ class LateralPoseCurve:
 
     The take's ``phase_composition`` states whether this includes a complete tune.
 
-    Values are SAMPLED at the nearest native bin, never interpolated or
-    averaged: a phase interpolated across a wrap is simply wrong. The
+    ``magnitude_db`` is the level, averaged over the grid's step (ADR-0507).
+    ``complex_tf`` is SAMPLED at the nearest native bin, for complex sums. The
     frequencies actually sampled ride along. ``band_hz`` is the role's driven
-    sweep band — outside it the samples are noise and a consumer must bound
+    sweep band — outside it the values are noise and a consumer must bound
     itself with this.
 
     ``repeat_curves`` holds this driver's other located occurrences, in
@@ -41,6 +43,7 @@ class LateralPoseCurve:
 
     role: str
     freqs_hz: np.ndarray
+    magnitude_db: np.ndarray
     complex_tf: np.ndarray
     band_hz: tuple[float, float]
     #: The gate's validity floor for THIS occurrence, Hz. ``None`` is "no floor
@@ -56,17 +59,19 @@ class LateralPoseCurve:
 def lateral_pose_curve(
     response: Any, band_hz: tuple[float, float], *, ungated: bool = False,
 ) -> LateralPoseCurve:
-    """Sample one analyzed driver response onto the shared basis; ``ungated``
-    reads its ``ungated_tf``, already on that basis, a reading no gate floors."""
+    """Read one analyzed driver response on the shared basis; ``ungated``
+    reads its ``ungated_tf``, a reading no gate floors."""
     freqs = np.asarray(response.freqs_hz, dtype=np.float64)
     take = evidence_bins(freqs)
-    tf = np.asarray(response.ungated_tf if ungated else np.asarray(response.complex_tf)[take], dtype=np.complex128)
+    tf = np.asarray(response.ungated_tf if ungated else response.complex_tf, dtype=np.complex128)
+    band = (float(band_hz[0]), float(band_hz[1]))
     gating = {} if ungated else response.gating or {}
     return LateralPoseCurve(
         role=str(response.role),
         freqs_hz=freqs[take],
-        complex_tf=tf,
-        band_hz=(float(band_hz[0]), float(band_hz[1])),
+        magnitude_db=evidence_level_db(freqs, _level_db(tf), band),
+        complex_tf=tf[take],
+        band_hz=band,
         validity_floor_hz=None if ungated else response.validity_floor_hz,
         trusted_floor_hz=gating.get("f_trusted_hz"),
         gate_window_ms=gating.get("window_ms"),
@@ -85,11 +90,16 @@ def lateral_pose_curve(
 _POSE_MAGNITUDE_FLOOR = 1e-12
 
 
-def pose_curve_record(curve: LateralPoseCurve) -> dict[str, Any]:
-    """One measured curve, banked as magnitude AND phase.
+def _level_db(tf: np.ndarray) -> np.ndarray:
+    return np.asarray(20.0 * np.log10(np.maximum(np.abs(tf), _POSE_MAGNITUDE_FLOOR)))
 
-    The ONE serializer ``complex_tf`` has. The pair reconstructs the transfer
-    function exactly: ``10 ** (magnitude_db / 20) * exp(1j * radians(phase_deg))``.
+
+def pose_curve_record(curve: LateralPoseCurve) -> dict[str, Any]:
+    """One measured curve, banked as its level AND its complex sample.
+
+    The ONE serializer ``complex_tf`` has. ``sample_db`` and ``phase_deg``
+    reconstruct it exactly: ``10 ** (sample_db / 20) * exp(1j * radians(phase_deg))``.
+    ``magnitude_db`` is the level a reader of magnitude takes (ADR-0507).
 
     ``phase_deg`` is WRAPPED to (-180, 180], the value :func:`numpy.angle`
     produces — unwrapping is a derived view with a branch choice in it, left to
@@ -107,12 +117,12 @@ def pose_curve_record(curve: LateralPoseCurve) -> dict[str, Any]:
     for the whole take).
     """
     tf = np.asarray(curve.complex_tf, dtype=np.complex128)
-    magnitude = np.maximum(np.abs(tf), _POSE_MAGNITUDE_FLOOR)
     return {
         "role": curve.role,
         "band_hz": [float(curve.band_hz[0]), float(curve.band_hz[1])],
         "freqs_hz": [float(hz) for hz in curve.freqs_hz],
-        "magnitude_db": [float(db) for db in 20.0 * np.log10(magnitude)],
+        "magnitude_db": [float(db) for db in curve.magnitude_db],
+        "sample_db": [float(db) for db in _level_db(tf)],
         "phase_deg": [float(deg) for deg in np.degrees(np.angle(tf))],
         # Ruling S3 one field further (ADR-0228 entry 2): offline fit inputs —
         # repeat_curves, validity_floor_hz, trusted_floor_hz.
@@ -122,7 +132,7 @@ def pose_curve_record(curve: LateralPoseCurve) -> dict[str, Any]:
         "gate_window_ms": curve.gate_window_ms,
         "floor_source": curve.floor_source,
         "late_energy": curve.late_energy,
-        "smoothing_fractional_octave": 0,
+        "smoothing_fractional_octave": LATERAL_EVIDENCE_POINTS_PER_OCTAVE,
         "repeat_curves": [
             pose_curve_record(repeat) for repeat in curve.repeat_curves
         ],

@@ -23,13 +23,6 @@ from tests.reconcile_fixtures import fake_systemctl
 REPO = Path(__file__).resolve().parents[1]
 
 
-def _non_comment(text: str) -> str:
-    return "\n".join(
-        line for line in text.splitlines()
-        if not line.lstrip().startswith("#")
-    )
-
-
 def _env_file_text_to_map(text: str) -> dict[str, str]:
     env: dict[str, str] = {}
     for raw in text.splitlines():
@@ -64,34 +57,6 @@ def _resolve_systemd_unit_env(
                 key, _, value = assignment.partition("=")
                 env[key] = value
     return env
-
-
-def test_asoundrc_no_longer_declares_any_camilla_to_outputd_lane():
-    """Both Camilla -> outputd snd-aloop lanes are gone, active and passive.
-    See ADR-0100.
-    """
-    rc = _non_comment((REPO / "deploy" / "alsa" / "asoundrc.jasper").read_text())
-    # Positive control FIRST: every assertion below is an ABSENCE, so an empty
-    # or comment-only read would satisfy all of them vacuously. Proving the
-    # reader found the SURVIVING renderer ingress is what rules that out.
-    assert "pcm.shairport_substream" in rc
-    assert 'pcm "hw:Loopback,0,1"' in rc
-    for name in (
-        "pcm.outputd_active_content_playback",
-        "pcm.outputd_active_content_capture",
-        "ctl.outputd_active_content_capture",
-        "pcm.outputd_content_playback",
-        "pcm.outputd_content_capture",
-        "ctl.outputd_content_capture",
-    ):
-        assert name not in rc, f"{name} was re-declared in asoundrc.jasper"
-    # Nothing may claim substream 5 or 6 under any alias — the pairs stay free.
-    # Deliberately the broader of the two assertions: a re-declaration fails
-    # here whatever the PCM is named, because a slave has to spell the
-    # substream to reach it. Both halves of both pairs, since a lane needs only
-    # one end to come back.
-    for substream in ("Loopback,0,5", "Loopback,1,5", "Loopback,0,6", "Loopback,1,6"):
-        assert substream not in rc, f"{substream} was re-declared in asoundrc.jasper"
 
 
 def test_every_single_dac_profile_renders_raw_hw_with_no_plug():

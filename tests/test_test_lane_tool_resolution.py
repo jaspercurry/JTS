@@ -365,11 +365,8 @@ _ci_classifier = _load_ci_classifier()
 def test_fast_lane_routes_deploy_index_html_to_the_landing_bundle(
     tmp_path: Path,
 ) -> None:
-    """issue #1973: editing deploy/index.html must select the SAME
-    registered landing-page bundle scripts/ci-classify.py's fast-landing CI
-    lane runs -- not a hand-copied list in test-fast, so the two cannot
-    drift apart.
-    """
+    """issue #1973: editing deploy/index.html must select the landing-page
+    bundle registered in scripts/ci-classify.py."""
     landing_test_files: tuple[str, ...] = _ci_classifier.LANDING_TEST_FILES
     landing_targets: tuple[str, ...] = _ci_classifier.LANDING_PYTEST_TARGETS
     qualified_targets = tuple(target for target in landing_targets if "::" in target)

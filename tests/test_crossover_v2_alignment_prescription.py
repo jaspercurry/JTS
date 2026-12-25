@@ -28,7 +28,6 @@ from jasper.active_speaker.crossover_v2.alignment_prescription import (
     PRESCRIPTION_POLARITY_INVALID,
     AlignmentPrescription,
     AlignmentPrescriptionRefused,
-    alignment_prescription_response_format,
     alignment_to_candidate_fields,
     read_alignment_prescription,
 )
@@ -376,30 +375,6 @@ def test_the_receipt_carries_kind_and_schema_version():
     record = prescription.to_dict()
     assert record["kind"] == ALIGNMENT_PRESCRIPTION_KIND
     assert record["artifact_schema_version"] == ALIGNMENT_PRESCRIPTION_SCHEMA_VERSION
-
-
-def test_the_response_format_advertises_exactly_the_refusals_that_exist():
-    """#2773's discoverability, kept honest, mirroring
-    ``test_crossover_v2_topology_prescription.py``'s own test of the same
-    name: a prescriber reading the contract block learns the same vocabulary
-    the gate actually raises."""
-    advertised = alignment_prescription_response_format()["refusals"]
-    assert set(advertised) == set(ALIGNMENT_PRESCRIPTION_REFUSAL_REASONS)
-
-
-def test_the_old_unprefixed_names_colliding_with_blend_prescription_are_gone():
-    """This module's own members of the three-name collision with
-    :mod:`.blend_prescription` — ``PRESCRIPTION_MALFORMED`` /
-    ``PRESCRIPTION_PROVENANCE_MISSING`` / ``PRESCRIPTION_REFUSAL_REASONS``,
-    each renamed here to an ``ALIGNMENT_``-prefixed name.
-    """
-    from jasper.active_speaker.crossover_v2 import alignment_prescription as ap
-
-    assert not hasattr(ap, "PRESCRIPTION_MALFORMED")
-    assert not hasattr(ap, "PRESCRIPTION_PROVENANCE_MISSING")
-    assert not hasattr(ap, "PRESCRIPTION_REFUSAL_REASONS")
-    assert ap.ALIGNMENT_PRESCRIPTION_MALFORMED == "prescription_malformed"
-    assert "prescription_provenance_missing" not in ap.ALIGNMENT_PRESCRIPTION_REFUSAL_REASONS
 
 
 # --------------------------------------------------------------------------- #

@@ -38,7 +38,7 @@ from jasper.audio_measurement.trusted_band import TrustedBand, within_trusted
 
 from ..graph_transfer import GraphTransferError, complex_channel_transfer
 from .pose_curve import WINDOW_GATED, WINDOW_UNGATED
-from .position_cycle import curve_band, take_curve
+from .position_cycle import curve_band, curve_level, take_curve
 from .spatial import MARK_DISTANCE_M
 
 #: Where the distance step is read: above a port, below cone breakup, and
@@ -62,13 +62,13 @@ def played_path_db(config: Mapping[str, Any], freqs_hz: np.ndarray) -> np.ndarra
     return 20.0 * np.log10(np.abs(max(outputs.values(), key=lambda path: float(np.sum(np.abs(path) ** 2)))))
 
 
-def _sweeps(curve: Mapping[str, Any]) -> tuple[np.ndarray, np.ndarray]:
+def _sweeps(take: Mapping[str, Any], curve: Mapping[str, Any]) -> tuple[np.ndarray, np.ndarray]:
     """The curve's grid over its sweep's band, and one row of magnitude per
     sweep, first sweep first; outside its sweep a curve is noise."""
-    rows = [curve, *curve.get("repeat_curves", ())]
-    freqs = np.asarray(curve["freqs_hz"], dtype=float)
-    swept = (freqs >= curve["band_hz"][0]) & (freqs <= curve["band_hz"][1])
-    return freqs[swept], np.asarray([row["magnitude_db"] for row in rows], dtype=float)[:, swept]
+    rows = [curve_level(take, row) for row in (curve, *curve.get("repeat_curves", ()))]
+    freqs, _, band_hz = rows[0]
+    swept = (freqs >= band_hz[0]) & (freqs <= band_hz[1])
+    return freqs[swept], np.asarray([level for _, level, _ in rows])[:, swept]
 
 
 def _gate(curve: Mapping[str, Any]) -> dict[str, Any]:
@@ -139,7 +139,7 @@ def nearfield_view(
         window = WINDOW_UNGATED if at_driver_near_field(driver or "", stated_m) else WINDOW_GATED
         if not (take.get("selected") and driver and (curve := take_curve(take, driver, window))):
             continue
-        freqs, sweeps = _sweeps(curve)
+        freqs, sweeps = _sweeps(take, curve)
         swept = curve["band_hz"]
         # A pose at the mark banks no distance of its own.
         distance_m = MARK_DISTANCE_M if stated_m is None else float(stated_m)

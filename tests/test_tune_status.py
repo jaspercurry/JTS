@@ -43,6 +43,7 @@ from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
 from jasper.cli import round_views, tune
 from jasper.cli._refusal import EXIT_REFUSED, EXIT_UNREADABLE
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH
+from jasper.output.topology import OutputTopology
 from jasper.platform.json_fields import parse_utc_iso
 from tests import nginx_site
 from tests.active_speaker_fixtures import mono_output_topology, standard_design_draft
@@ -63,8 +64,9 @@ pytestmark = pytest.mark.usefixtures("no_real_pi_paths")
 #: cannot vanish from both sides of a comparison.
 _SHORT_KEYS = {"speaker", "stages", "tune", "base", "declared", "setup", "notes", "next"}
 _ENVELOPE = {"view", "schema", "subject", "parameters"}
-#: The call that starts each program's next round.
-NEEDS_ROUND = {program: ["plan", "--program", program] for program in ("speaker", "rear", "bass", "room")}
+#: The call each program's next step starts with: a round, or for the rear the recipe, which needs no microphone.
+STARTS = {**{program: ["plan", "--program", program] for program in ("speaker", "bass", "room")},
+          "rear": ["fit", "rear", "--out", "<document.json>"]}
 
 
 @pytest.fixture(autouse=True)
@@ -96,6 +98,14 @@ def _declare_setup(tmp_path: Path, monkeypatch, *, mic: bool, geometry: bool, se
         DeclaredGeometry(speaker_height_m=0.9, mic_height_m=0.9, distance_m=1.0).save(tmp_path / "geometry.json")
     else:
         (tmp_path / "geometry.json").unlink(missing_ok=True)
+
+
+def _rear_topology() -> OutputTopology:
+    """The mono speaker with a rear woofer."""
+    topology = mono_output_topology()
+    group, = topology.speaker_groups
+    channel = replace(group.channels[0], output_variant="rear", physical_output_index=2)
+    return replace(topology, speaker_groups=(replace(group, channels=(*group.channels, channel)),))
 
 
 def _speaker_dirs(tmp_path: Path, *, classification: dict[str, Any] | None = None, live: bool = False) -> Path:
@@ -411,7 +421,7 @@ def test_status_names_the_base_a_call_uses_and_its_source(tmp_path, monkeypatch,
     assert {key: answer["base"].get(key) for key in ("source", "id", "banked")} == {
         "source": "declared", "id": None if page else declared, "banked": [banked.fingerprint]}
     assert (answer["base"].get("person_saves_tune_at") == "http://jts3.local/sound/speaker/") is page
-    assert _local(answer["next"][0]["call"]) == NEEDS_ROUND["speaker"]
+    assert _local(answer["next"][0]["call"]) == STARTS["speaker"]
     assert ("person" in answer["next"][0]) is page
     _no_call_is_status_itself(answer)
     if page:
@@ -450,11 +460,7 @@ def test_a_flag_that_does_nothing_here_is_a_usage_refusal(capsys, argv):
     (False, (), {"speaker": 1}, ("speaker", "round_available")),
 ])
 def test_status_reports_stages_tune_and_next(tmp_path, monkeypatch, capsys, rear, layers, rounds, expected, stale):
-    topology = mono_output_topology()
-    if rear:
-        group, = topology.speaker_groups
-        channel = replace(group.channels[0], output_variant="rear", physical_output_index=2)
-        topology = replace(topology, speaker_groups=(replace(group, channels=(*group.channels, channel)),))
+    topology = _rear_topology() if rear else mono_output_topology()
     monkeypatch.setattr(tuning_status, "load_output_topology", lambda: topology)
     previous = {"tune": "f" * 64, "at": "2026-12-08T12:00:00Z", "graph": "e" * 64, "timing": {"delay_us": 22}}
     profile = {**_applied_anchor(layers=layers), **({"previous": previous} if stale else {})}
@@ -502,6 +508,8 @@ def test_status_reports_stages_tune_and_next(tmp_path, monkeypatch, capsys, rear
     # does first.
     _no_call_is_status_itself(answer)
     assert answer["next"][0]["person"]
+    if expected[1] not in ("complete", "round_available"):
+        assert STARTS[expected[0]] in [_local(one["call"]) for one in answer["next"]]
     assert packet_builder == []
     assert _tree(tmp_path) == before
 
@@ -509,11 +517,7 @@ def test_status_reports_stages_tune_and_next(tmp_path, monkeypatch, capsys, rear
 @pytest.mark.parametrize("toe_in_degrees", [0.0, 25.0])
 def test_status_discloses_a_rear_tune_fitted_to_another_cabinet_and_the_call_that_refits_it(
         tmp_path, monkeypatch, capsys, toe_in_degrees):
-    topology = mono_output_topology()
-    group, = topology.speaker_groups
-    channel = replace(group.channels[0], output_variant="rear", physical_output_index=2)
-    topology = replace(topology, speaker_groups=(replace(group, channels=(*group.channels, channel)),))
-    monkeypatch.setattr(tuning_status, "load_output_topology", lambda: topology)
+    monkeypatch.setattr(tuning_status, "load_output_topology", _rear_topology)
     cabinet = DeclaredGeometry(speaker_height_m=0.9, mic_height_m=0.9, distance_m=1.0, cabinet_width_m=0.2,
                                cabinet_height_m=0.35, cabinet_depth_m=0.22, toe_in_degrees=0.0)
     rear = rear_recipe_mod.rear_recipe(cabinet, sides=1, sample_rate=48000)
@@ -649,14 +653,30 @@ def test_with_nothing_declared_the_setup_calls_come_first_and_say_what_the_perso
     assert answer["setup"] == {"mic": None, "geometry": "none"}
     assert [_setup_words(one) for one in answer["next"][:2]] == [["setup", "mic", "models"], ["setup", "geometry", "set"]]
     assert all(one["person"] for one in answer["next"][:2])
-    assert _local(answer["next"][2]["call"]) == NEEDS_ROUND["speaker"]
+    assert _local(answer["next"][2]["call"]) == STARTS["speaker"]
+
+
+@pytest.mark.parametrize("geometry, expected", [
+    (True, [["fit", "rear", "--out"], ["setup", "mic", "models"]]),
+    (False, [["setup", "geometry", "set"], ["fit", "rear", "--out"], ["setup", "mic", "models"]]),
+])
+def test_an_empty_rear_stage_asks_for_the_cabinet_before_its_recipe_and_the_mic_after(
+        tmp_path, monkeypatch, capsys, geometry, expected):
+    """The recipe computes from the declared cabinet and refuses without it; it plays nothing."""
+    monkeypatch.setattr(tuning_status, "load_output_topology", _rear_topology)
+    _write_profile(tmp_path, monkeypatch, _applied_anchor(layers=("speaker",)))
+    _declare_setup(tmp_path, monkeypatch, mic=False, geometry=geometry)
+
+    _, answer = _tune([], capsys)
+
+    assert [_setup_words(one) for one in answer["next"]] == expected
 
 
 def test_with_both_declared_the_setup_key_is_small_and_next_is_the_run(capsys):
     _, answer = _tune([], capsys)
 
     assert answer["setup"] == {"mic": {"model": "other", "calibrated": True, "sensitivity": True}, "geometry": "declared"}
-    assert _local(answer["next"][0]["call"]) == NEEDS_ROUND["speaker"]
+    assert _local(answer["next"][0]["call"]) == STARTS["speaker"]
 
 
 def test_a_mic_whose_calibration_is_gone_is_uncalibrated_and_names_the_mic_call(tmp_path, capsys):
@@ -738,6 +758,6 @@ def test_the_room_row_names_the_bass_stage_designed_on_its_round(bass_round, bas
     speaker.layers = {"speaker": True, "bass": bass_applied}
     speaker.action, speaker.base = {"program": "room", "reason_code": "layer_not_applied"}, {}
 
-    facts = [call for call in speaker.next([]) if "facts --round r3" in call["call"]]
+    facts = [call for call in speaker.next([], []) if "facts --round r3" in call["call"]]
 
     assert len(facts) == 1 and ("bass" in facts[0]["why"]) is names_bass

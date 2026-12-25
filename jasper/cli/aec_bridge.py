@@ -401,10 +401,10 @@ class _UsbHostMicLeg:
 class _RmsWindow:
     """Accumulate one `RMS_LOG_INTERVAL_SEC` window, then publish it.
 
-    Publishing writes the `rms over` journal line and the stats snapshot's
-    RMS window. The window also counts post-gain output clipping (the
-    reference pre-clip stage keeps its own pair in `bridge_reference`) and
-    `ref_starved_frames`, the polls that found `ref_q` empty.
+    Publishing writes the stats snapshot's RMS window, and a journal line only
+    when the window clipped or starved. It counts post-gain output clipping
+    (the reference pre-clip stage keeps its own pair in `bridge_reference`)
+    and `ref_starved_frames`, the polls that found `ref_q` empty.
     """
 
     def __init__(self, *, chip_primary_leg: str) -> None:
@@ -442,36 +442,31 @@ class _RmsWindow:
         if self._frames > 0:
             mic_rms = math.sqrt(self._sum_mic_sq / self._frames)
             ref_rms = math.sqrt(self._sum_ref_sq / self._frames)
-            aec_rms = math.sqrt(self._sum_aec_sq / self._frames)
-            # Omitted, not zeroed, when the window drained no raw0
-            # frames: doctor reads a present `raw0` as the near-end
-            # level, and `raw0=0` would pin its music gate off.
             raw0_rms = (
                 math.sqrt(self._sum_raw0_sq / self._raw0_frames)
                 if self._raw0_frames else None
-            )
-            raw0_token = "" if raw0_rms is None else " raw0=%.0f" % raw0_rms
-            ref_clip_pct = ref_clip_percent()
-            out_clip_pct = (
-                100.0 * self.out_clipped_samples / self.out_total_samples
-                if self.out_total_samples else 0.0
-            )
-            logger.info(
-                "chip_aec rms over %.1fs: ref=%.0f near=%.0f "
-                "primary=%s:%.0f%s "
-                "(frames=%d ref_q=%d mic_q=%d ref_starve=%d "
-                "ref_clip=%.2f%% out_clip=%.2f%%)",
-                self._frames * FRAME_SAMPLES / SAMPLE_RATE,
-                ref_rms, mic_rms,
-                self._chip_primary_leg, aec_rms, raw0_token,
-                frames_processed, ref_q.qsize(), mic_q.qsize(),
-                self.ref_starved_frames,
-                ref_clip_pct, out_clip_pct,
             )
             _bridge_stats.record_rms_window(
                 ref=ref_rms,
                 mic=raw0_rms if raw0_rms is not None else mic_rms,
             )
+            ref_clip_pct = ref_clip_percent()
+            if self.ref_starved_frames or self.out_clipped_samples or ref_clip_pct:
+                logger.info(
+                    "chip_aec rms over %.1fs: ref=%.0f near=%.0f "
+                    "primary=%s:%.0f%s "
+                    "(frames=%d ref_q=%d mic_q=%d ref_starve=%d "
+                    "ref_clip=%.2f%% out_clip=%.2f%%)",
+                    self._frames * FRAME_SAMPLES / SAMPLE_RATE,
+                    ref_rms, mic_rms,
+                    self._chip_primary_leg,
+                    math.sqrt(self._sum_aec_sq / self._frames),
+                    "" if raw0_rms is None else " raw0=%.0f" % raw0_rms,
+                    frames_processed, ref_q.qsize(), mic_q.qsize(),
+                    self.ref_starved_frames,
+                    ref_clip_pct,
+                    100.0 * self.out_clipped_samples / max(1, self.out_total_samples),
+                )
         self._last_log = now
         self._frames = 0
         self._sum_mic_sq = self._sum_ref_sq = self._sum_aec_sq = 0.0

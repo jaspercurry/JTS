@@ -47,7 +47,7 @@ assistant needs the same route, consider `/history` then.
 Build this first Feature concretely. Extract shared store, web, scheduler,
 or provider facilities only when a second Feature needs them; do not build a
 generic Feature framework from this one case. See
-[extensibility.md](../extensibility.md#4-the-feature-contract).
+[extensibility.md](../extensibility.md).
 
 ## Shipped evidence and deferred work
 

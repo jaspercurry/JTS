@@ -27,9 +27,8 @@ from typing import Any
 
 import numpy as np
 
-from jasper.active_speaker.flat_spec import SPEC_BANDS
 from jasper.audio_measurement.analysis import smooth_fractional_octave
-from jasper.audio_measurement.band_ladders import GATE_SWEEP_REFERENCE_BAND_HZ
+from jasper.audio_measurement.band_ladders import GATE_SWEEP_REFERENCE_BAND_HZ, SPEC_BANDS
 from jasper.audio_measurement.calibration import CalibrationCurve, apply_calibration_curve
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 from jasper.audio_measurement.excess_phase import MAGNITUDE_SMOOTH_FRACTION
@@ -71,8 +70,7 @@ RESOLUTION_GREY_CYCLES = 5.0
 #: poison the cross-rung deltas. Not
 #: :data:`~jasper.audio_measurement.excess_phase.NORMALISE_BAND_HZ`, because
 #: 400-1200 Hz moves most with the rung and a reference must not drift with
-#: what it references; not
-#: :data:`~jasper.active_speaker.flat_spec.REFERENCE_BAND_HZ`, which grades.
+#: what it references.
 REFERENCE_BAND_HZ = GATE_SWEEP_REFERENCE_BAND_HZ
 #: The reference rung is the shipped window: the pipeline's own gate sits at
 #: ``search_span_bound`` (7 ms).
@@ -1000,10 +998,9 @@ def sweep_round(
 ) -> dict[str, Any]:
     """Sweep one banked round's gate and report what moved with the window.
 
-    ``at_hz`` names bins the caller cares about (the spec verdict's worst bin,
-    typically); each is read as a band's worst bin is and reported under
-    ``features``. A selected capture that fails its binding is named under
-    ``omitted``.
+    ``at_hz`` names bins the caller cares about; each is read as a band's worst
+    bin is and reported under ``features``. A selected capture that fails its
+    binding is named under ``omitted``.
 
     Raises :class:`EvidenceUnavailable` naming the missing input.
     """

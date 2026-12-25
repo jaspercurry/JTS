@@ -245,15 +245,12 @@ def test_aec_loop_skips_a_frame_with_no_primary_beam(quiet_loop, caplog):
     "raw0_supplied", [True, False],
     ids=["raw0-drained", "window-drained-no-raw0"],
 )
-def test_chip_rms_window_reports_the_raw_capture_level(
-    quiet_loop, caplog, raw0_supplied,
-):
+def test_chip_rms_window_reports_the_raw_capture_level(quiet_loop, raw0_supplied):
     """The chip beams are already cancelled, so doctor's near-end gate needs
     the uncancelled capture channel."""
     # `last_log` starts at 0.0, so the first frame closes a window: each
     # level below is the RMS of exactly one constant-amplitude frame.
     near, raw0 = 800, 2_900
-    caplog.set_level(logging.INFO, logger="jasper.aec_bridge")
 
     _run_loop(
         [_pcm(near)] * 4,
@@ -262,12 +259,28 @@ def test_chip_rms_window_reports_the_raw_capture_level(
         raw0_q=_ScriptedMicQ([_pcm(raw0)] * 4) if raw0_supplied else None,
     )
 
-    rms_lines = [m for m in caplog.messages if m.startswith("chip_aec rms")]
     window = aec_bridge._bridge_stats.snapshot()["rms"]["windows"][-1]
-
-    assert rms_lines, caplog.messages
     assert window["mic"] == (raw0 if raw0_supplied else near)
-    assert raw0_supplied == all("raw0=" in m for m in rms_lines)
+
+
+@pytest.mark.parametrize(
+    ("starved", "out_clipped", "ref_clipped", "lines"),
+    [(0, 0, 0, 0), (1, 0, 0, 1), (0, 1, 0, 1), (0, 0, 1, 1)],
+    ids=["clean", "starved", "output-clipped", "reference-clipped"],
+)
+def test_rms_window_writes_its_journal_line_only_for_a_fault(
+    monkeypatch, caplog, starved, out_clipped, ref_clipped, lines,
+):
+    caplog.set_level(logging.INFO, logger="jasper.aec_bridge")
+    monkeypatch.setattr(aec_bridge, "ref_clip_percent", lambda: float(ref_clipped))
+    window = aec_bridge._RmsWindow(chip_primary_leg="chip_aec_150")
+    window.add(_pcm(1), _pcm(1), _pcm(1), b"")
+    window.ref_starved_frames = starved
+    window.out_clipped_samples = out_clipped
+
+    window.publish_if_due(1, _ScriptedMicQ([]), _ScriptedMicQ([]))
+
+    assert len(caplog.records) == lines
 
 
 def _usb_config(monkeypatch, usb_mic_leg="primary"):

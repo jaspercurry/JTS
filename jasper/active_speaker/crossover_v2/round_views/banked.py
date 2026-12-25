@@ -10,8 +10,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 
-import numpy as np
-
 from jasper.active_speaker.crossover_v2 import position_cycle
 from jasper.active_speaker.crossover_v2.evidence_packet import (
     CrossoverEvidencePacketError,
@@ -65,10 +63,9 @@ def load_banked_round(round_dir: Path) -> BankedRound:
 def response_from_banked_curve(curve: Mapping[str, Any]) -> tuple[DriverResponse, tuple[float, float]]:
     """One banked MEASURE curve as ``(DriverResponse, driven_band_hz)``.
 
-    Both halves come back through the shipped inverse of
-    :func:`~.spatial.pose_curve_record`, so the transfer function AND the band it
-    was driven over mean here what they mean to the delay landscape and the
-    forward model. ``band_hz`` is optional on a banked curve and that parser
+    Level, transfer function and band come back through the shipped inverse of
+    :func:`~.spatial.pose_curve_record`, so they mean here what they mean to the
+    delay landscape and the forward model. ``band_hz`` is optional on a banked curve and that parser
     falls back to the grid extent, so it is never read off the mapping directly.
 
     A curve, or one of its repeats, without ``validity_floor_hz`` or
@@ -77,8 +74,8 @@ def response_from_banked_curve(curve: Mapping[str, Any]) -> tuple[DriverResponse
     handles itself. A curve it cannot read raises :class:`RoundViewsError`.
     """
     role = str(curve.get("role") or "")
-    parsed = position_cycle.parse_curve_complex(curve)
-    if parsed is None:
+    level, parsed = position_cycle.parse_curve_magnitude(curve), position_cycle.parse_curve_complex(curve)
+    if level is None or parsed is None:
         raise RoundViewsError(f"the banked {role} curve is unreadable")
     for field_name in ("validity_floor_hz", "repeat_curves"):
         if field_name not in curve:
@@ -90,7 +87,7 @@ def response_from_banked_curve(curve: Mapping[str, Any]) -> tuple[DriverResponse
     return DriverResponse(
         role=role,
         freqs_hz=freqs,
-        magnitude_db=20.0 * np.log10(np.abs(tf)),
+        magnitude_db=level[1],
         complex_tf=tf,
         gating={"f_trusted_hz": trusted} if (trusted := curve.get("trusted_floor_hz")) is not None else {},
         snr=None,

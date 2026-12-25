@@ -34,8 +34,7 @@ _ROLES = ("woofer", "tweeter")
 #:
 #: The reconstruction is checked rather than asserted: the first test below
 #: replays the DELETED rule on these terms and gets the incident's own
-#: ``-7.043`` back, and the move between the two rules comes out +3.792 dB
-#: against the owner's stated +3.79. A fixture that reproduces the known bad
+#: ``-7.043`` back. A fixture that reproduces the known bad
 #: number under the old rule is the incident's; one that only produced the
 #: good number under the new rule would prove nothing.
 #:
@@ -119,17 +118,6 @@ def test_the_incident_round_commits_the_measured_tweeter_trim():
     ) > _INCIDENT_TOLERANCE_DB
 
 
-def test_the_move_the_migration_removes_is_the_owners_stated_plus_3_79_db():
-    """Old rule minus new rule == +3.79 dB, the number the forensic named."""
-    unnormalized = {
-        role: _TRIM_BAND_AVERAGE_DB[role] + _GIVEBACK_DB[role] for role in _ROLES
-    }
-    old_shift = max(0.0, max(unnormalized.values()))
-    old_tweeter = unnormalized["tweeter"] - old_shift
-    new_tweeter, _ = _anchor()
-    assert old_tweeter - new_tweeter["tweeter"] == pytest.approx(3.79, abs=0.01)
-
-
 # --------------------------------------------------------------------------- #
 # the safety invariant the migration ran past
 # --------------------------------------------------------------------------- #
@@ -162,33 +150,3 @@ def test_the_normalize_preserves_relative_placement_exactly():
     assert hot_shift == pytest.approx(shift + 12.0)
     spread = anchored["tweeter"] - anchored["woofer"]
     assert hot["tweeter"] - hot["woofer"] == pytest.approx(spread)
-
-
-# --------------------------------------------------------------------------- #
-# what the migration deleted stays deleted
-# --------------------------------------------------------------------------- #
-
-
-@pytest.mark.parametrize(
-    "name",
-    ["LevelFrameAdmission", "LEVEL_FRAME_DISPUTED_REASON"],
-)
-def test_the_arbitration_vocabulary_is_gone(name):
-    assert not hasattr(iv, name)
-    assert name not in iv.__all__
-
-
-@pytest.mark.parametrize(
-    "name", ["SharedLevelFrame", "solve_shared_level_frame"],
-)
-def test_the_frame_solver_is_gone(name):
-    from jasper.active_speaker import linearization_fit
-
-    assert not hasattr(linearization_fit, name)
-
-
-def test_the_summed_owner_plumbing_is_gone_not_dormant():
-    """The deletion test, as a test."""
-    from jasper.audio_measurement import program_analysis
-
-    assert not hasattr(program_analysis, "summed_level_reference_db")

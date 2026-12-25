@@ -17,13 +17,12 @@ import time
 import numpy as np
 import pytest
 
+from jasper.aec.dsp_numpy import StreamResampler
 from jasper.fanin import tts_client as client_mod
 import jasper.voice.tts_playout as tts_mod
 from jasper.voice.assistant_loudness import (
-    UPSAMPLE_2X_CONTEXT,
     AssistantLoudnessProfile,
     LoudnessMeasurement,
-    upsample_2x,
 )
 from jasper.voice.tts_playout import TtsPlayout
 
@@ -217,9 +216,8 @@ async def test_chunked_upsample_matches_the_whole_signal_at_every_join():
 
     played = _played_mono(stream)
     assert played.size == 2 * source.size
-    reference = upsample_2x(source.astype(np.float64))
-    delay = 2 * UPSAMPLE_2X_CONTEXT
-    error = np.max(np.abs(played[delay:] - reference[: played.size - delay]))
+    reference = StreamResampler(2, 1)(source)
+    error = np.max(np.abs(played - reference))
     peak = np.max(np.abs(reference))
     assert 20 * np.log10(max(error, 1e-9) / peak) <= -60.0
 
@@ -241,7 +239,7 @@ async def test_a_finished_segment_starts_the_upsampler_from_silence(boundary):
 
 
 async def test_outputd_transport_sends_audio_without_pregain(monkeypatch):
-    monkeypatch.setattr(tts_mod, "upsample_2x", lambda arr: arr)
+    monkeypatch.setattr(tts_mod, "StreamResampler", lambda up, down: lambda arr: arr)
     p, stream = playout_over_fake_stream()
 
     mono = np.array([10000, -10000], dtype=np.int16)
@@ -257,7 +255,7 @@ async def test_outputd_transport_sends_audio_without_pregain(monkeypatch):
 async def test_outputd_transport_chunks_long_payloads_on_frame_boundaries(monkeypatch):
 
     monkeypatch.setattr(tts_mod, "_OUTPUTD_MAX_AUDIO_CHUNK_BYTES", 16)
-    monkeypatch.setattr(tts_mod, "upsample_2x", lambda arr: arr)
+    monkeypatch.setattr(tts_mod, "StreamResampler", lambda up, down: lambda arr: arr)
     p, stream = playout_over_fake_stream()
 
     mono = np.array([1, 2, 3, 4, 5], dtype=np.int16)
@@ -276,7 +274,7 @@ async def test_outputd_partial_write_keeps_accepted_prefix_in_drain_ledger(
             raise OSError("second AUDIO command failed")
 
     monkeypatch.setattr(tts_mod, "_OUTPUTD_MAX_AUDIO_CHUNK_BYTES", 8)
-    monkeypatch.setattr(tts_mod, "upsample_2x", lambda arr: arr)
+    monkeypatch.setattr(tts_mod, "StreamResampler", lambda up, down: lambda arr: arr)
     p, stream = playout_over_fake_stream(
         drain_tail_sec=1.0,
         on_write=fail_second_write,
@@ -370,7 +368,7 @@ async def test_unconfirmed_flush_preserves_the_drain_deadline(ack):
 
 
 async def test_outputd_transport_sends_provider_segment_identity(monkeypatch):
-    monkeypatch.setattr(tts_mod, "upsample_2x", lambda arr: arr)
+    monkeypatch.setattr(tts_mod, "StreamResampler", lambda up, down: lambda arr: arr)
     p, stream = playout_over_fake_stream()
 
     mono = np.array([1, 2], dtype=np.int16)
@@ -386,7 +384,7 @@ async def test_outputd_transport_sends_provider_segment_identity(monkeypatch):
 
 
 async def test_outputd_transport_caches_loudness_profile_between_chunks(monkeypatch):
-    monkeypatch.setattr(tts_mod, "upsample_2x", lambda arr: arr)
+    monkeypatch.setattr(tts_mod, "StreamResampler", lambda up, down: lambda arr: arr)
     profile = AssistantLoudnessProfile(
         provider="openai",
         model="gpt-realtime-2",
@@ -423,7 +421,7 @@ async def test_outputd_transport_caches_loudness_profile_between_chunks(monkeypa
 async def test_outputd_transport_pins_assistant_profile_for_one_turn(monkeypatch):
     """A mid-turn profile save (segment 1's end_segment) rewrites the
     on-disk profile once it measures segment 1's audio."""
-    monkeypatch.setattr(tts_mod, "upsample_2x", lambda arr: arr)
+    monkeypatch.setattr(tts_mod, "StreamResampler", lambda up, down: lambda arr: arr)
     profiles = [
         AssistantLoudnessProfile(
             provider="openai", model="gpt-realtime-2", voice="verse",
@@ -497,7 +495,7 @@ async def test_outputd_transport_pins_assistant_profile_for_one_turn(monkeypatch
 
 
 async def test_outputd_transport_uses_explicit_source_profile(monkeypatch):
-    monkeypatch.setattr(tts_mod, "upsample_2x", lambda arr: arr)
+    monkeypatch.setattr(tts_mod, "StreamResampler", lambda up, down: lambda arr: arr)
 
     def fail_profile_lookup(*_args, **_kwargs):
         raise AssertionError("explicit profile should skip voice profile lookup")
@@ -531,7 +529,7 @@ async def test_outputd_transport_uses_explicit_source_profile(monkeypatch):
 
 
 async def test_outputd_flush_returns_ack_and_resets_drain_deadline(monkeypatch):
-    monkeypatch.setattr(tts_mod, "upsample_2x", lambda arr: arr)
+    monkeypatch.setattr(tts_mod, "StreamResampler", lambda up, down: lambda arr: arr)
     p, stream = playout_over_fake_stream()
 
     mono = np.array([1, 2], dtype=np.int16)
@@ -970,7 +968,7 @@ async def test_cancelled_nonreading_audio_write_is_bounded_and_reconnects(
 ) -> None:
 
     monkeypatch.setattr(client_mod, "IO_TIMEOUT_SEC", 5)
-    monkeypatch.setattr(tts_mod, "upsample_2x", lambda arr: arr)
+    monkeypatch.setattr(tts_mod, "StreamResampler", lambda up, down: lambda arr: arr)
     parent, child = socket.socketpair()
     parent.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
     child.settimeout(0.5)
@@ -1115,7 +1113,7 @@ async def test_program_duck_reports_a_failure_when_there_is_no_connection():
 
 
 async def test_outputd_transport_reconnects_after_closed_socket(monkeypatch):
-    monkeypatch.setattr(tts_mod, "upsample_2x", lambda arr: arr)
+    monkeypatch.setattr(tts_mod, "StreamResampler", lambda up, down: lambda arr: arr)
     p = TtsPlayout(
         socket_path="/tmp/outputd-test.sock",
         drain_tail_sec=0.0,
@@ -1148,7 +1146,7 @@ async def test_outputd_transport_reconnects_after_closed_socket(monkeypatch):
 async def test_a_peer_closed_mid_segment_does_not_lose_the_next_chunk(monkeypatch):
     """Same item id means no setup verb is due, so nothing but AUDIO32 would
     reach the dead socket; the next chunk must go to a new stream."""
-    monkeypatch.setattr(tts_mod, "upsample_2x", lambda arr: arr)
+    monkeypatch.setattr(tts_mod, "StreamResampler", lambda up, down: lambda arr: arr)
     p = TtsPlayout(socket_path="/tmp/outputd-test.sock", drain_tail_sec=0.0)
     parent, child = socket.socketpair()
     p._stream = client_mod.TtsStream(parent)  # type: ignore[assignment]
@@ -1170,7 +1168,7 @@ async def test_a_peer_closed_mid_segment_does_not_lose_the_next_chunk(monkeypatc
 async def test_outputd_transport_reconnects_and_retries_after_broken_pipe(
     monkeypatch,
 ):
-    monkeypatch.setattr(tts_mod, "upsample_2x", lambda arr: arr)
+    monkeypatch.setattr(tts_mod, "StreamResampler", lambda up, down: lambda arr: arr)
     p = TtsPlayout(
         socket_path="/tmp/outputd-test.sock",
         drain_tail_sec=0.0,

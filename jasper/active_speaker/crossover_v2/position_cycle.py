@@ -14,7 +14,9 @@ from typing import Any, Literal, Mapping, NamedTuple, overload
 import numpy as np
 
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, EvidenceUnavailable
+from jasper.audio_measurement.gating import f_trusted_floor_hz
 from jasper.audio_measurement.trusted_band import TrustedBand, banked_band
+from jasper.platform.json_fields import finite_float
 
 from ..measurement_programs import PURPOSE_BASS, PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER
 from ..run_manifest import kept_measurements
@@ -127,6 +129,14 @@ def take_curve(
     return curve
 
 
+def gate_fields(curve: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The gate a banked curve was read through; each field is ``None`` for no curve or no gate."""
+    curve = curve or {}
+    window = finite_float(curve.get("gate_window_ms"))
+    return {**{key: curve.get(key) for key in ("gate_window_ms", "validity_floor_hz", "floor_source")},
+            "trusted_floor_hz": finite_float(f_trusted_floor_hz(window / 1000)) if window is not None else None}
+
+
 def curve_band(record: Mapping[str, Any], curve: Mapping[str, Any]) -> TrustedBand:
     """The band ``record`` banked on ``curve``, its window's own (ADR-0366
     §3). A curve banked without one refuses by that field, naming the take,
@@ -149,16 +159,17 @@ def parse_curve_magnitude(
     ``freqs_hz`` and ``magnitude_db`` as equal-length float arrays with finite
     frequencies, and ``band_hz`` as an ordered ``(lo, hi)``, falling back to
     the grid extent when the curve declares none. ``None`` when the mapping
-    cannot supply that subset. A consumer's stricter requirement layers on top.
+    cannot supply that subset, or carries no ``sample_db``: its
+    ``magnitude_db`` is then a point sample, not a level (ADR-0507). A
+    consumer's stricter requirement layers on top.
     """
     try:
-        freqs = np.asarray([float(hz) for hz in curve["freqs_hz"]], dtype=float)
-        magnitude = np.asarray(
-            [float(db) for db in curve["magnitude_db"]], dtype=float
-        )
+        freqs, magnitude, sample = (
+            np.asarray([float(value) for value in curve[field]], dtype=float)
+            for field in ("freqs_hz", "magnitude_db", "sample_db"))
     except (KeyError, TypeError, ValueError):
         return None
-    if not (freqs.size and freqs.size == magnitude.size):
+    if not (freqs.size and freqs.size == magnitude.size == sample.size):
         return None
     if not np.all(np.isfinite(freqs)):
         return None
@@ -174,6 +185,20 @@ def parse_curve_magnitude(
     if not swept[0] < swept[1]:
         return None
     return freqs, magnitude, swept
+
+
+def curve_level(
+    record: Mapping[str, Any], curve: Mapping[str, Any],
+) -> tuple[np.ndarray, np.ndarray, tuple[float, float]]:
+    """:func:`parse_curve_magnitude` of a ``curve`` that ``record`` banked. A
+    curve that states no level refuses by ``sample_db``, naming the take, role
+    and window."""
+    parsed = parse_curve_magnitude(curve)
+    if parsed is None:
+        raise EvidenceUnavailable(TAKE_CURVES_NOT_BANKED, {
+            "record": record.get("record_id"), "take_id": record.get("take_id"), "field": "sample_db",
+            "role": curve.get("role"), "window": curve.get("window")})
+    return parsed
 
 
 def measured_curve_band(
@@ -242,9 +267,8 @@ def parse_curve_complex(
 ) -> tuple[np.ndarray, np.ndarray, tuple[float, float]] | None:
     """One banked curve's complex transfer, reconstructed exactly, or ``None``.
 
-    :func:`parse_curve_magnitude` plus the phase half of ruling S3's banked
-    pair, the inverse of :func:`~.spatial.pose_curve_record`'s serialization:
-    ``10 ** (magnitude_db / 20) * exp(1j * radians(phase_deg))``. ``None`` on
+    The inverse of :func:`~.spatial.pose_curve_record`'s complex pair:
+    ``10 ** (sample_db / 20) * exp(1j * radians(phase_deg))``. ``None`` on
     everything :func:`parse_curve_magnitude` rejects, plus a curve carrying no
     ``phase_deg`` or one whose phase disagrees in length with the grid.
 
@@ -254,7 +278,7 @@ def parse_curve_complex(
     parsed = parse_curve_magnitude(curve)
     if parsed is None:
         return None
-    freqs, magnitude_db, swept = parsed
+    freqs, _, swept = parsed
     try:
         phase_deg = np.asarray(
             [float(deg) for deg in curve["phase_deg"]], dtype=float
@@ -263,6 +287,7 @@ def parse_curve_complex(
         return None
     if phase_deg.size != freqs.size:
         return None
-    tf = 10.0 ** (magnitude_db / 20.0) * np.exp(1j * np.radians(phase_deg))
+    sample_db = np.asarray(curve["sample_db"], dtype=float)
+    tf = 10.0 ** (sample_db / 20.0) * np.exp(1j * np.radians(phase_deg))
     return freqs, tf, swept
 

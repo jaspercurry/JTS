@@ -19,9 +19,6 @@ from types import ModuleType, SimpleNamespace
 import numpy as np
 import pytest
 
-from jasper.active_speaker.crossover_v2.capture_source import (
-    INTEGRITY_COUNTER_KEYS,
-)
 from jasper.active_speaker.crossover_v2.contracts import MEASURE_KIND_BASELINE
 from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
 from jasper.active_speaker.crossover_v2.program_transaction import (
@@ -35,8 +32,6 @@ from jasper.audio_measurement.admission.excitation_admission import FrequencyBan
 from jasper.audio_measurement.program import RoleBand, build_level_probe_program, build_measure_program
 from jasper.audio_measurement.ramp import SPL_CEILING_EXCEEDED
 from jasper.audio_measurement.frame_ledger import (
-    REPORT_KEY_ENCODED_FRAMES,
-    REPORT_KEY_FRAMES,
     REPORT_KEY_CAPTURE_GAPS,
     REPORT_KEY_CAPTURE_GAP_FRAMES,
     reconcile_capture_frames,
@@ -55,8 +50,6 @@ from jasper.audio_measurement.wired_capture import (
     WiredRecorder,
     WiredSplCeilingExceeded,
     WiredSplMonitor,
-    ZERO_RUN_MIN_SAMPLES,
-    ZERO_RUN_RECORD_CAP,
     build_capture_integrity_report,
     decode_wav_to_mono,
     encode_wav_s32,
@@ -64,9 +57,7 @@ from jasper.audio_measurement.wired_capture import (
     mint_wired_answer,
     require_wired_mic,
     resolve_wired_mic,
-    scan_zero_runs,
     select_capture_channel,
-    setup_from_hint,
 )
 from jasper.mics.xvf3800 import USB_VID_PID as XVF_USB_VID_PID
 from tests._log_events import event_fields
@@ -209,7 +200,7 @@ def _paced_recorder(mic, **kwargs):
     )
 
 
-def test_clean_capture_counts_exactly_and_balances():
+def test_a_clean_capture_reports_no_loss():
     frames = [(i, -i) for i in range(1, 97)]
     recording = _record([(32, frames[:32]), (32, frames[32:64]), (32, frames[64:])])
     # The reader's own accumulation is exact...
@@ -217,17 +208,10 @@ def test_clean_capture_counts_exactly_and_balances():
     assert recording.gap_count == 0
     assert recording.gap_frames == 0
     assert recording.truncated is False
-    # ...and the report built from it balances the REAL ledger.
-    _channel, mono, _rms = select_capture_channel(recording)
-    wav, encoded = encode_wav_s32(mono, sample_rate_hz=RATE)
-    report = build_capture_integrity_report(
-        recording, encoded_frames=encoded,
-        zero_run_count=0, zero_runs=[],
-    )
-    ledger = reconcile_capture_frames(report, received_frames=encoded)
-    assert ledger.balanced
-    assert ledger.capture_gap_evaluated  # reported, never "not evaluated"
+    # ...and a clean take is reported as 0 lost, never as "not evaluated".
+    ledger = reconcile_capture_frames(build_capture_integrity_report(recording), received_frames=recording.frames)
     assert ledger.capture_gap_frames == 0
+    assert ledger.lost_at == ()
 
 
 @pytest.mark.parametrize("gaps,script", [
@@ -247,13 +231,9 @@ def test_an_overrun_books_the_audio_the_stall_lost(gaps, script):
     recording = recorder.finish(tail_s=0)
     assert recording.gap_count == gaps
     assert recording.gap_frames == 36_000
-    report = build_capture_integrity_report(
-        recording, encoded_frames=recording.frames,
-        zero_run_count=0, zero_runs=[],
-    )
+    report = build_capture_integrity_report(recording)
     assert report[REPORT_KEY_CAPTURE_GAPS] == gaps
     assert report[REPORT_KEY_CAPTURE_GAP_FRAMES] == 36_000
-    # The ledger grades it exactly as a browser render gap: FAIL material.
     ledger = reconcile_capture_frames(report, received_frames=recording.frames)
     assert ledger.capture_gap_frames == 36_000
     assert "capture_overrun" in ledger.lost_at
@@ -617,10 +597,7 @@ def test_budget_stops_the_reader_and_a_truncated_take_fails_the_ladder():
     assert recording.frames == 4800
     assert recording.gap_count == 1
     assert recording.gap_frames >= 1
-    report = build_capture_integrity_report(
-        recording, encoded_frames=recording.frames,
-        zero_run_count=0, zero_runs=[],
-    )
+    report = build_capture_integrity_report(recording)
     assert report["truncated"] is True
     ledger = reconcile_capture_frames(report, received_frames=recording.frames)
     assert ledger.capture_gap_evaluated
@@ -838,51 +815,10 @@ def test_declared_channel_must_fit_the_capture(declared_channel):
         select_capture_channel(recording, declared_channel=declared_channel)
 
 
-# --------------------------------------------------------------------------- #
-# zero-run scan (the re-homed #2557 detector)
-# --------------------------------------------------------------------------- #
-
-
 def _mono(values):
     import numpy as np
 
     return np.asarray(values, dtype="<i4")
-
-
-def test_zero_run_below_threshold_is_not_counted():
-    samples = _mono([7] + [0] * (ZERO_RUN_MIN_SAMPLES - 1) + [7])
-    count, runs = scan_zero_runs(samples)
-    assert count == 0
-    assert runs == []
-
-
-def test_zero_run_at_threshold_is_counted_with_exact_offset_and_length():
-    samples = _mono([7, 7] + [0] * ZERO_RUN_MIN_SAMPLES + [7])
-    count, runs = scan_zero_runs(samples)
-    assert count == 1
-    assert runs == [{"offset": 2, "len": ZERO_RUN_MIN_SAMPLES}]
-
-
-def test_a_trailing_run_is_closed_at_the_buffer_end():
-    samples = _mono([7] + [0] * 200)
-    count, runs = scan_zero_runs(samples)
-    assert count == 1
-    assert runs == [{"offset": 1, "len": 200}]
-
-
-def test_zero_run_count_stays_exact_past_the_record_cap():
-    pieces = []
-    for _ in range(ZERO_RUN_RECORD_CAP + 3):
-        pieces.extend([1])
-        pieces.extend([0] * ZERO_RUN_MIN_SAMPLES)
-    count, runs = scan_zero_runs(_mono(pieces))
-    assert count == ZERO_RUN_RECORD_CAP + 3
-    assert len(runs) == ZERO_RUN_RECORD_CAP
-
-
-def test_all_signal_has_no_runs():
-    count, runs = scan_zero_runs(_mono([1, -1] * 1000))
-    assert count == 0 and runs == []
 
 
 # --------------------------------------------------------------------------- #
@@ -892,8 +828,7 @@ def test_all_signal_has_no_runs():
 
 def test_encode_wav_s32_is_byte_exact():
     values = [0, 1, -1, 2**31 - 1, -(2**31), 48_000]
-    wav, encoded = encode_wav_s32(_mono(values), sample_rate_hz=RATE)
-    assert encoded == len(values)
+    wav = encode_wav_s32(_mono(values), sample_rate_hz=RATE)
     with wave.open(io.BytesIO(wav), "rb") as reader:
         assert reader.getnchannels() == 1
         assert reader.getsampwidth() == 4  # 32-bit PCM — no width conversion
@@ -902,78 +837,18 @@ def test_encode_wav_s32_is_byte_exact():
     assert payload == struct.pack(f"<{len(values)}i", *values)
 
 
-def test_encoded_frames_is_counted_from_what_was_written():
-    """The independent count: encode counts ITS OWN output, so a frame lost
-    between read-accumulation and encode unbalances the ledger instead of
-    vanishing (drop one sample and the report fails the frame_ledger check).
-    """
-    values = _mono([5] * 100)
-    _wav, encoded = encode_wav_s32(values[:99], sample_rate_hz=RATE)
-    report = {
-        REPORT_KEY_FRAMES: 100,
-        REPORT_KEY_ENCODED_FRAMES: encoded,
-        REPORT_KEY_CAPTURE_GAPS: 0,
-        REPORT_KEY_CAPTURE_GAP_FRAMES: 0,
-    }
-    ledger = reconcile_capture_frames(report, received_frames=encoded)
-    assert not ledger.balanced
-    assert "worklet->encoder" in ledger.lost_at
-
-
 # --------------------------------------------------------------------------- #
 # the integrity report — the seam's wire spelling
 # --------------------------------------------------------------------------- #
 
 
-def test_report_carries_every_seam_counter_key_and_the_zero_run_keys():
-    recording = _record([(32, [(1, 1)] * 32)])
-    report = build_capture_integrity_report(
-        recording,
-        encoded_frames=recording.frames,
-        zero_run_count=2,
-        zero_runs=[{"offset": 0, "len": 128}],
-    )
-    for key in INTEGRITY_COUNTER_KEYS:
-        assert key in report, key
-        assert isinstance(report[key], int)
-    assert report["zero_run_count"] == 2
-    assert report["zero_runs"] == [{"offset": 0, "len": 128}]
-    assert report["zero_run_quantum"] == ZERO_RUN_MIN_SAMPLES
-    assert report["capture_chain"] == "alsa_s32le"
-    # Truncation is reported only when it happened (absence is the clean
-    # state, mirroring the page's convention).
-    assert "truncated" not in report
-
-
-def test_report_keeps_the_two_frame_counts_independent():
-    """``frames`` is the reader's accumulator, ``encoded_frames`` the
-    encoder's own count — the report must never derive one from the other,
-    or a frame lost between read and encode vanishes instead of unbalancing
-    the ledger."""
-    recording = _record([(32, [(1, 1)] * 32)])
-    report = build_capture_integrity_report(
-        recording, encoded_frames=recording.frames - 1,
-        zero_run_count=0, zero_runs=[],
-    )
-    assert report[REPORT_KEY_FRAMES] == recording.frames
-    assert report[REPORT_KEY_ENCODED_FRAMES] == recording.frames - 1
-    ledger = reconcile_capture_frames(
-        report, received_frames=recording.frames - 1
-    )
-    assert not ledger.balanced
-    assert "worklet->encoder" in ledger.lost_at
-
-
 def test_report_counters_are_the_recorders_own_numbers():
     recording = _record([(32, [(1, 1)] * 32), "overrun", (32, [(1, 1)] * 32)])
-    report = build_capture_integrity_report(
-        recording, encoded_frames=recording.frames,
-        zero_run_count=0, zero_runs=[],
-    )
-    assert report[REPORT_KEY_FRAMES] == recording.frames
-    assert report[REPORT_KEY_ENCODED_FRAMES] == recording.frames
-    assert report[REPORT_KEY_CAPTURE_GAPS] == recording.gap_count == 1
-    assert report[REPORT_KEY_CAPTURE_GAP_FRAMES] == recording.gap_frames
+    assert recording.gap_count == 1
+    # ``truncated`` is reported only when it happened.
+    assert build_capture_integrity_report(recording) == {
+        REPORT_KEY_CAPTURE_GAPS: 1, REPORT_KEY_CAPTURE_GAP_FRAMES: recording.gap_frames, "capture_chain": "alsa_s32le",
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -1037,37 +912,6 @@ def _umik2() -> WiredMicDevice:
     )
 
 
-@pytest.mark.parametrize(
-    "hint, expected",
-    [
-        (
-            SimpleNamespace(
-                resolvable=True, calibration_id="cal-123", model="minidsp_umik2",
-            ),
-            {
-                "calibration": {
-                    "mode": "stored",
-                    "calibration_id": "cal-123",
-                    "model": "minidsp_umik2",
-                }
-            },
-        ),
-        (SimpleNamespace(resolvable=False, calibration_id="x", model="m"), None),
-        (None, None),
-    ],
-    ids=["stored", "unresolvable", "no-record"],
-)
-def test_the_answer_carries_a_stored_calibration_reference_or_none(hint, expected):
-    """The seam's reference shape, and the two ways there is none."""
-    assert setup_from_hint(hint) == expected
-    answer = mint_wired_answer(
-        _record([(32, [(7, 3)] * 32)]),
-        device=_umik2(),
-        setup=setup_from_hint(hint),
-    )
-    assert answer.setup == expected
-
-
 def test_a_door_with_no_household_session_mints_an_uncalibrated_answer():
     """The CLI doors state no ``setup`` rather than carrying a reference they
     cannot resolve."""
@@ -1088,6 +932,4 @@ def test_mint_wired_answer_is_the_whole_answer():
     assert answer.device["card"] == "UMIK2"
     assert answer.device["model_key"] == "minidsp_umik2"
     assert answer.device["channel_selected"] == 0
-    assert answer.capture_integrity[REPORT_KEY_FRAMES] == recording.frames
-    assert answer.capture_integrity[REPORT_KEY_CAPTURE_GAPS] == 1
-    assert set(INTEGRITY_COUNTER_KEYS) <= set(answer.capture_integrity)
+    assert answer.capture_integrity == build_capture_integrity_report(recording)

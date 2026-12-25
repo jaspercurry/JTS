@@ -750,12 +750,12 @@ def test_the_remedy_converges_the_marker_it_reads():
 
 
 @pytest.mark.parametrize(
-    "profile_id,status,topology_factory,expect_normal_remedy,expect_overlay_check_named",
+    "profile_id,status,topology_factory,expected",
     [
         pytest.param(
             "hifiberry_dac8x", "ready",
             lambda: _active_topology("stereo", "active_2_way"),
-            True, False, id="recognized_and_ready",
+            {"ACTIVE_ENDPOINT_REMEDY"}, id="recognized_and_ready",
         ),
         pytest.param(
             # active_profile_id needs ready+card-selected; observed_profile_id
@@ -763,26 +763,37 @@ def test_the_remedy_converges_the_marker_it_reads():
             # remedy, never the reconciler's DRIVEN question.
             "hifiberry_dac8x", "blocked",
             lambda: _active_topology("stereo", "active_2_way"),
-            True, False, id="recognized_but_not_ready",
+            {"ACTIVE_ENDPOINT_REMEDY"}, id="recognized_but_not_ready",
+        ),
+        pytest.param(
+            "hifiberry_dac8x_studio", "ready",
+            lambda: _active_topology("stereo", "active_2_way"),
+            {"ACTIVE_ENDPOINT_REMEDY"}, id="recognized_same_family_as_the_saved_dac",
+        ),
+        pytest.param(
+            "apple_usb_c_dongle", "ready",
+            lambda: _active_topology("stereo", "active_2_way"),
+            {"SAVED_DAC_NOT_ATTACHED_REMEDY"}, id="recognized_but_not_the_saved_dac",
         ),
         pytest.param(
             "unknown", "unknown",
             lambda: _active_topology("stereo", "active_2_way"),
-            False, True, id="not_recognized_saved_dac_is_i2s",
+            {"NO_RECOGNIZED_DAC_REMEDY", "I2S_DAC_OVERLAY_CHECK_NAME"},
+            id="not_recognized_saved_dac_is_i2s",
         ),
         pytest.param(
             "unknown", "unknown",
             _apple_active_2_way_mono,
-            False, False, id="not_recognized_saved_dac_is_usb",
+            {"NO_RECOGNIZED_DAC_REMEDY"}, id="not_recognized_saved_dac_is_usb",
         ),
     ],
 )
-def test_the_active_endpoint_remedy_names_the_overlay_check_only_for_an_unrecognized_i2s_dac(
-    monkeypatch, tmp_path, profile_id, status, topology_factory,
-    expect_normal_remedy, expect_overlay_check_named,
+def test_the_active_endpoint_remedy_can_clear_the_park_on_the_attached_dac(
+    monkeypatch, tmp_path, profile_id, status, topology_factory, expected,
 ):
-    """#2575: the recorded remedy re-emits onto a ring endpoint and converges
-    it — neither step has a DAC to drive while none is RECOGNIZED."""
+    """The normal remedy re-emits onto a ring endpoint and converges it: neither
+    step can work with no recognized DAC (#2575) or on a DAC the layout was not
+    saved for (ADR-0508)."""
     from jasper.output.classify import OutputHardwareState, write_state
 
     monkeypatch.setenv(
@@ -803,12 +814,16 @@ def test_the_active_endpoint_remedy_names_the_overlay_check_only_for_an_unrecogn
         p for p in state["parks"]
         if p["park_class"] == PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED
     ]
-    remedy = park["remedy"]
-
-    assert (remedy == transport_eligibility.ACTIVE_ENDPOINT_REMEDY) is expect_normal_remedy
-    assert (
-        transport_eligibility.I2S_DAC_OVERLAY_CHECK_NAME in remedy
-    ) is expect_overlay_check_named
+    assert {
+        name
+        for name in (
+            "ACTIVE_ENDPOINT_REMEDY",
+            "SAVED_DAC_NOT_ATTACHED_REMEDY",
+            "NO_RECOGNIZED_DAC_REMEDY",
+            "I2S_DAC_OVERLAY_CHECK_NAME",
+        )
+        if getattr(transport_eligibility, name) in park["remedy"]
+    } == expected
 
 
 @pytest.mark.parametrize(

@@ -15,7 +15,6 @@ from jasper.active_speaker.branch_chain import (
     _GRID_HF_TAIL_FROM_HZ,
     _GRID_HF_TAIL_STEP_HZ,
     CROSSOVER_EDGE_ATTENUATION_DB,
-    _evaluation_grid,
     branch_chain_peak,
     branch_chain_peak_db,
     branch_headroom_db,
@@ -32,8 +31,6 @@ from jasper.active_speaker.crossover_section import CrossoverSection
 from jasper.active_speaker.camilla_yaml import BASELINE_LIMITER_CLIP_LIMIT_DB
 from jasper.active_speaker.graph_transfer import complex_channel_transfer
 from jasper.active_speaker.rear_calibration import MAX_ALLPASS_Q, compile_rear_stage, read_rear_calibration
-# PEAK_EPS_DB: the one ε the charge and the runtime re-proof share, imported rather
-# than restated so the migration corpus asserts the condition the contract applies.
 from jasper.platform.biquad import (
     EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, HEADROOM_MARGIN_DB, PEAK_EPS_DB, RESPONSE_SAMPLE_RATE_HZ,
     headroom_charge_db,
@@ -391,7 +388,7 @@ def test_overlapping_boosts_at_one_frequency_still_add():
 
 
 def test_the_margin_lands_the_loudest_bin_on_the_limiter_threshold():
-    """Why 1.0 dB and not an arbitrary number: the per-driver soft-clip
+    """Why 1.0 dB and not an arbitrary number: the per-driver
     limiters sit at -1.0 dBFS, so a fully-charged correction's loudest bin
     arrives exactly at the backstop rather than into it."""
     assert HEADROOM_MARGIN_DB == pytest.approx(-BASELINE_LIMITER_CLIP_LIMIT_DB)
@@ -509,16 +506,8 @@ def test_the_peak_accessor_names_where_the_chain_peaks():
 
 
 # --------------------------------------------------------------------------- #
-# MIGRATION: what the grid widening does to graphs already on hardware (#2758)
+# how much of a peak the grid can miss near and past the band edges
 # --------------------------------------------------------------------------- #
-#
-# A config emitted by the pre-#2758 build carries `active_baseline_headroom =
-# peak_old + HEADROOM_MARGIN_DB` in its own bytes, and the runtime contract
-# re-proves it with a RECOMPUTED peak. So the whole migration question is one
-# inequality: `peak_new - peak_old <= HEADROOM_MARGIN_DB`. Above it, a box that
-# was playing fine boots to a graph its own contract refuses.
-
-_OLD_CHAIN_GRID_HZ = np.geomspace(20.0, 20_000.0, 480)
 
 _HP_1600 = (CrossoverSection(1600.0, 4, highpass=True),)
 _ULTRASONIC_CASCADE = (
@@ -534,21 +523,10 @@ _SUBSONIC_CASCADE = (
 #: <=0.18 dB. Above ~22 kHz it still exceeds the margin (0.18 dB at 22 kHz,
 #: 1.04 dB at the fit engine's own rails near 23.5 kHz, 3.77 dB with unbounded
 #: Q -- the runtime contract bounds none), and the -1.0 dB per-driver
-#: soft-clip limiters are the backstop instead. Stated as ~22 kHz in
+#: limiters are the backstop instead. Stated as ~22 kHz in
 #: `branch_chain`'s note on what `HEADROOM_MARGIN_DB` covers on its grid, which
 #: is the owner of the number; this is the test-side name for it.
 _HEADROOM_UNDER_READ_FLOOR_HZ = 22_000.0
-
-
-def _old_gate_composed_db(filters, band_hz):
-    """What the PRE-#2758 prescription gate read for these filters: its
-    2048-point per-band sweep on the old shared span."""
-    grid = _evaluation_grid(filters, np.concatenate([
-        _OLD_CHAIN_GRID_HZ, np.geomspace(band_hz[0], band_hz[1], 2048),
-    ]))
-    return float(np.max(
-        20.0 * np.log10(np.maximum(np.abs(chain_response(filters, grid)), 1e-12))
-    ))
 
 
 def _background_only_read_db(filters) -> float:
@@ -630,73 +608,6 @@ def test_the_shared_grid_only_ever_reads_a_chain_higher():
     for filters in corpus:
         assert branch_chain_peak_db(filters) >= _background_only_read_db(filters)
 
-def test_a_graph_the_old_gate_accepted_still_proves_after_the_widening():
-    """**The migration bound, over a corpus rather than an anecdote.**
-    Near unity the tolerance is PEAK_EPS_DB (1e-3 dB), not the 1.0 dB margin: no charge is set aside there.
-    """
-    from jasper.active_speaker.crossover_v2.driver_prescription import (
-        DRIVER_MAX_FILTERS_PER_ROLE,
-    )
-
-    band = (1600.0, 20_000.0)
-    rng = np.random.default_rng(2758)
-    accepted = 0
-    worst = 0.0
-    near_unity = 0
-    near_unity_refusals = 0
-    for _ in range(1200):
-        filters = [
-            _peaking(
-                float(np.exp(rng.uniform(np.log(band[0]), np.log(band[1])))),
-                float(rng.uniform(0.5, 8.0)),
-                float(rng.uniform(
-                    -12.0, 12.0
-                )),
-            )
-            for _ in range(int(rng.integers(1, DRIVER_MAX_FILTERS_PER_ROLE + 1)))
-        ]
-        if not any(f["gain"] > 0.0 for f in filters):
-            continue
-        if _old_gate_composed_db(filters, band) > 12.0:
-            continue  # the old gate refused it, so it is not on any hardware
-        accepted += 1
-        trim_db = float(rng.uniform(-6.0, 0.0))
-        old = branch_chain_peak_db(
-            filters, sections=_HP_1600, trim_db=trim_db,
-            grid_hz=_OLD_CHAIN_GRID_HZ,
-        )
-        new = branch_chain_peak_db(filters, sections=_HP_1600, trim_db=trim_db)
-        worst = max(worst, new - old)
-        proves = new <= headroom_charge_db(old) + PEAK_EPS_DB
-        if old > PEAK_EPS_DB:
-            assert proves, (
-                f"a graph the old gate accepted peaks {new:.4f} dB against the "
-                f"{headroom_charge_db(old):.4f} dB its own bytes set aside — it "
-                "would boot to a graph its own runtime contract refuses"
-            )
-        else:
-            near_unity += 1
-            if not proves:
-                near_unity_refusals += 1
-
-    assert accepted > 150, "the corpus must actually contain admissible chains"
-    assert worst <= HEADROOM_MARGIN_DB, (
-        f"a chain moved {worst:.4f} dB, past the {HEADROOM_MARGIN_DB} dB margin"
-    )
-    # Without this the refusal bound below is vacuous rather than false: an
-    # empty at-risk class satisfies any cap on its refusals.
-    assert near_unity > 0, (
-        "the near-unity class must be exercised for its bound to mean anything"
-    )
-    # Bounded, not forbidden: a chain sitting AT unity was charged nothing, so
-    # any upward movement at all refuses it. One at this seed. Taken over
-    # `near_unity` and NOT `accepted` — only a near-unity chain can refuse, so
-    # scaling the cap with the whole corpus let it drift to 8.7 % of the class
-    # at risk when R8's filter tripled `accepted`. The floor of one keeps a
-    # small class from turning "bounded" into "forbidden", and the SF-1 path is
-    # what makes each refusal loud.
-    assert near_unity_refusals <= max(1, near_unity // 50)
-
 
 def test_the_classifier_cannot_vouch_into_the_under_read_band():
     """The tripwire for the ONE thing keeping the honest loop out of the
@@ -721,7 +632,7 @@ def test_the_classifier_cannot_vouch_into_the_under_read_band():
         "sampling residue exceeds HEADROOM_MARGIN_DB. The #2850 tail closed "
         "14-22 kHz to <=0.18 dB residue but left ~22 kHz-Nyquist open (1.04 "
         "dB at fit-engine rails, 3.77 dB with unbounded Q), where the -1.0 "
-        "dB per-driver soft-clip limiters remain the only backstop. The "
+        "dB per-driver limiters remain the only backstop. The "
         "producer-side protection that made R8's widened boost caps safe to "
         "land with that band open has just been removed -- lower "
         "TRUSTED_CEILING_HZ (or the match tolerance) back down, or close the "
@@ -758,12 +669,10 @@ def test_a_rails_legal_pair_near_nyquist_still_under_reads_past_the_margin():
         pytest.param(_SUBSONIC_CASCADE, (EVALUABLE_HZ_MIN, 60.0), id="subsonic"),
     ],
 )
-def test_the_two_cascades_are_knowingly_refused_and_recovered_by_re_emit(
+def test_a_cascade_that_peaks_outside_the_audible_band_is_charged_in_full(
     filters, sweep_hz,
 ):
-    """The documented exception to the bound above, and its remedy — pinned as
-    BEHAVIOUR rather than left as a paragraph.
-    """
+    """The charge covers the true continuous peak with margin to spare."""
     sections = _HP_1600 if sweep_hz[0] > 100.0 else (
         CrossoverSection(1600.0, 4, highpass=False),
     )
@@ -773,19 +682,8 @@ def test_the_two_cascades_are_knowingly_refused_and_recovered_by_re_emit(
         + crossover_response_db(dense, sections)
     ))
 
-    old_allowance_db = branch_headroom_db(
-        filters, sections=sections, grid_hz=_OLD_CHAIN_GRID_HZ,
-    )
-    new_peak_db = branch_chain_peak_db(filters, sections=sections)
-    new_allowance_db = branch_headroom_db(filters, sections=sections)
-
-    # 1. The old bytes no longer prove: the recomputed peak is past what they
-    #    set aside. Knowingly — that IS the under-charge #2758 closes.
-    assert new_peak_db > old_allowance_db
-    # 2. Re-emitting the same filters charges the honest number, which covers
-    #    the true continuous peak with the margin intact.
-    assert new_allowance_db > truth_db
-    assert new_allowance_db - truth_db < HEADROOM_MARGIN_DB
+    charge_db = branch_headroom_db(filters, sections=sections)
+    assert truth_db < charge_db < truth_db + HEADROOM_MARGIN_DB
 
 
 # --------------------------------------------------------------------------- #

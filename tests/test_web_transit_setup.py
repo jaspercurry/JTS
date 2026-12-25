@@ -13,12 +13,17 @@ import os
 import logging
 import stat
 import urllib.parse
+from html.parser import HTMLParser
 from unittest.mock import Mock
 
 import pytest
 
 from jasper.platform import atomic_io
 from jasper.tools.location_state import parse_home_location
+from jasper.transit import citibike
+from jasper.transit.base import Stop, TransitError
+from jasper.transit.bus import parse_bus_stops
+from jasper.transit.providers import nyc_bus
 from jasper.web import transit_page, transit_setup
 from jasper.control.service_restart import RestartOutcome
 from jasper.web._common import RESTART_CLAUSE
@@ -105,8 +110,6 @@ def test_transit_page_honors_safe_back_href():
 def test_transit_page_loads_es_module_not_inline_script():
     out = _render(NYC_STATE)
     assert '<script type="module" src="/assets/transit/js/main.js">' in out
-    # No inline <script> blocks remain anywhere on the page (the bus /
-    # citibike sync handlers + the clear-confirm moved into the module).
     assert "<script>" not in out
     assert "jtsConfirmSubmit" not in out  # legacy inline confirm gone
 
@@ -182,7 +185,7 @@ def test_with_coords_renders_citibike_ebike_toggle(stub_gbfs):
     assert 'name="citibike_ebike_only" form="save-form"' in out
     assert 'class="switch"' not in out
     # Hidden marker field always emitted (the "card was rendered" sentinel).
-    assert 'name="citibike_stations"' in out
+    assert 'name="citibike_card"' in out
 
 
 def test_ebike_only_checkbox_checked_when_set(monkeypatch):
@@ -213,23 +216,109 @@ def test_outside_coverage_shows_no_coverage_card():
     assert "NYC Subway" not in out
 
 
-def test_advanced_stop_overrides_present_with_a_home_location(stub_gbfs):
-    for state in (NYC_STATE, LONDON_STATE):
-        out = _render(state)
-        assert 'class="disclosure advanced-stops"' in out
-        assert 'name="nyc_subway_stop"' in out
+# ---- A save sends back what the page drew ---------------------------------
+
+
+class _Form(HTMLParser):
+    """The fields a browser posts when Save is pressed on the page as drawn."""
+
+    def __init__(self, page: str) -> None:
+        super().__init__()
+        self.fields: dict[str, str] = {}
+        self._select = ""
+        self.feed(page.split('id="clear-form"')[0])
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "select":
+            self._select = a["name"]
+        elif tag == "option" and "selected" in a:
+            self.fields[self._select] = a["value"]
+        elif tag == "input" and "name" in a:
+            ticks = a["type"] in ("radio", "checkbox")
+            if not ticks or "checked" in a:
+                assert a["name"] not in self.fields, "read_form keeps one value per name"
+                self.fields[a["name"]] = a.get("value", "on" if ticks else "")
+
+
+SAVED_STOPS = {
+    "JASPER_MTA_BUSTIME_KEY": "saved-key",
+    "JASPER_SUBWAY_STATION_ID": "B12",
+    "JASPER_BUS_STOPS": "200002|Far away stop,MTA_100001",
+    "JASPER_CITIBIKE_STATIONS": "far|Far dock",
+}
+NEAR_BUS_STOP = Stop(
+    "MTA_100001", "7 AV/42 ST (E)", 40.76, -73.99, 0.1, ("B70",), "E", "7 AV/42 ST",
+)
+
+
+@pytest.fixture(params=["feeds_down", "feeds_up"])
+def feeds(request, monkeypatch, stub_gbfs):
+    """Bus and Citi Bike feeds that fail, or that list only the near stop."""
+    def bus_stops(*_a, **_k):
+        if request.param == "feeds_down":
+            raise TransitError("feed is down")
+        return [NEAR_BUS_STOP]
+
+    def gbfs(*_a, **_k):
+        raise RuntimeError("feed is down")
+
+    monkeypatch.setattr(nyc_bus.PROVIDER, "find_stops_near", bus_stops)
+    monkeypatch.setattr(nyc_bus.PROVIDER, "enumerate_live_routes", lambda *_a, **_k: ())
+    if request.param == "feeds_down":
+        monkeypatch.setattr(citibike, "fetch_feed", gbfs)
+
+
+@pytest.mark.parametrize("home", [NYC_STATE, LONDON_STATE], ids=["nyc", "no_coverage"])
+def test_an_untouched_save_keeps_every_saved_pick(feeds, home):
+    form = _Form(_render({**home, **SAVED_STOPS})).fields
+    new, err = transit_setup._apply_save(form, dict(SAVED_STOPS))
+    assert err is None
+    for key in ("JASPER_SUBWAY_STATION_ID", "JASPER_CITIBIKE_STATIONS"):
+        assert new[key] == SAVED_STOPS[key]
+    stops = dict(parse_bus_stops(new["JASPER_BUS_STOPS"]))
+    assert set(stops) == {"200002", "MTA_100001"}
+    assert stops["200002"] == "Far away stop"
+
+
+@pytest.mark.parametrize("home", [NYC_STATE, LONDON_STATE], ids=["nyc", "no_coverage"])
+def test_manual_stop_ids_are_saved(feeds, home):
+    form = _Form(_render({**home, **SAVED_STOPS})).fields
+    typed = ",".join(filter(None, [form["nyc_bus_stops_manual"], "300003|Mine"]))
+    form |= {"nyc_subway_stop_manual": "R20", "nyc_bus_stops_manual": typed}
+    new, err = transit_setup._apply_save(form, dict(SAVED_STOPS))
+    assert err is None
+    assert new["JASPER_SUBWAY_STATION_ID"] == "R20"
+    assert [stop for stop, _ in parse_bus_stops(new["JASPER_BUS_STOPS"])][-1] == "300003"
+    assert len(parse_bus_stops(new["JASPER_BUS_STOPS"])) == 3
+    # The typed stops come back as checked rows, so the fields start blank.
+    again = _Form(_render({**NYC_STATE, **new})).fields
+    assert again["nyc_subway_stop"] == "R20"
+    assert again["nyc_bus_stop:300003"] == "Mine"
+    assert again["nyc_subway_stop_manual"] == again["nyc_bus_stops_manual"] == ""
+
+
+def test_unchecking_every_row_clears_the_saved_picks(feeds):
+    form = {
+        k: v for k, v in _Form(_render({**NYC_STATE, **SAVED_STOPS})).fields.items()
+        if not k.startswith((transit_page.BUS_PICK, transit_page.CITIBIKE_PICK))
+    }
+    new, _err = transit_setup._apply_save(form, dict(SAVED_STOPS))
+    assert "JASPER_BUS_STOPS" not in new
+    assert "JASPER_CITIBIKE_STATIONS" not in new
+    assert new["JASPER_SUBWAY_STATION_ID"] == "B12"
+
+
+def test_bus_picks_save_when_the_key_is_the_operators(monkeypatch):
+    monkeypatch.setenv("JASPER_MTA_BUSTIME_KEY", "operator-key")
+    form = {"nyc_bus_stop:MTA_100001": "7 Av E", "nyc_bus_stops_manual": ""}
+    new, err = transit_setup._apply_save(form, {})
+    assert err is None
+    assert new == {"JASPER_BUS_STOPS": "MTA_100001|7 Av E"}
 
 
 def test_flash_renders_canonical_banner():
-    # canonical_banner() classes by message text: "saved"/"cleared" prefix
-    # -> ok, a message containing "error"/"fail" -> danger, anything else
-    # -> info. The flash strings the wizard writes hit those buckets.
-    assert "banner--ok" in _render({}, flash="Saved. Voice daemon restarting.")
-    assert "banner--ok" in _render({}, flash="Cleared transit settings. Voice restarting.")
-    assert "banner--danger" in _render({}, flash="MTA BusTime rejected that key (probe failed).")
-    # A neutral flash -> info banner.
-    assert "banner--info" in _render({}, flash="Default travel mode must be transit, drive, walk, or bicycle.")
-    # No flash → no banner element.
+    assert "banner--danger" in _render({}, flash="danger:MTA BusTime rejected that key.")
     assert 'class="banner' not in _render({})
 
 
@@ -309,7 +398,7 @@ def test_post_clear_describes_the_restart_it_actually_got(
         c for c in h.header_values("Set-Cookie") if c.startswith("jts_flash=")
     )
     flash = urllib.parse.unquote(cookie.split("jts_flash=", 1)[1].split(";", 1)[0])
-    assert flash == "Cleared transit settings." + RESTART_CLAUSE[outcome]
+    assert flash.partition(":")[2] == "Cleared transit settings." + RESTART_CLAUSE[outcome]
 
 
 def test_post_save_writes_routes_key_to_secret_file_and_default_to_transit_env(

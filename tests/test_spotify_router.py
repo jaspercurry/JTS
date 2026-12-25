@@ -7,6 +7,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import subprocess
+import sys
 import threading
 import time
 from unittest.mock import AsyncMock, MagicMock
@@ -15,7 +17,7 @@ import pytest
 
 from jasper.local_sources.spotify_accounts import Account
 from jasper.platform.busctl import BusctlResult
-from jasper.local_sources.spotify_router import AccountClient, Router, airplay_client_name
+from jasper.local_sources.spotify_router import ACCOUNT_OK, SPOTIFY_SCOPE, AccountClient, Router, airplay_client_name
 from tests._log_events import event_records
 
 
@@ -689,6 +691,28 @@ def test_build_clients_classifies_invalid_grant_from_real_spotipy(tmp_path):
         f"expected REVOKED, got {result.statuses[0].state} "
         f"(detail={result.statuses[0].detail!r})"
     )
+
+
+def test_build_clients_builds_a_real_client_without_loading_redis(tmp_path):
+    cache_path = tmp_path / "jasper.json"
+    cache_path.write_text(json.dumps({
+        "access_token": "token", "refresh_token": "refresh",
+        "expires_at": 4_102_444_800, "scope": SPOTIFY_SCOPE,
+    }))
+    child = """
+import json, sys
+from jasper.local_sources.spotify_accounts import Account, Registry
+from jasper.local_sources.spotify_router import build_clients
+built = []
+for accounts in ([], [Account(name="jasper", cache_path=sys.argv[1])]):
+    result = build_clients(Registry(accounts=accounts), client_id="a" * 32, redirect_uri="https://x/cb")
+    built.append([[s.state for s in result.statuses], "spotipy" in sys.modules, "redis.client" in sys.modules])
+print(json.dumps(built))
+"""
+    out = subprocess.run(
+        [sys.executable, "-c", child, str(cache_path)], check=True, capture_output=True, text=True,
+    ).stdout
+    assert json.loads(out) == [[[], False, False], [[ACCOUNT_OK], True, False]]
 
 
 def test_build_clients_passes_requests_timeout_to_spotipy(tmp_path):

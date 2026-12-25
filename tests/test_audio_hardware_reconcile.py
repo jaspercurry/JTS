@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import errno
 import io
 import json
 import logging
@@ -26,7 +27,7 @@ import pytest
 
 from jasper.audio_hardware import reconcile as reconcile_module
 from jasper.audio_hardware import reconcile_env_files, reconcile_units
-from jasper.output.dac import final_edge_format_for
+from jasper.output.dac import final_edge_format_for, physical_output_count_for
 from jasper.platform.env_file import read_env_file
 from jasper.audio_hardware.output_probe import observe as _REAL_OBSERVE
 from jasper.output.usb_port_role import (
@@ -72,16 +73,6 @@ def _fake_aplay(tmp_path: Path, listing: str) -> Path:
     return _script(tmp_path, "aplay", 'cat "$JASPER_FAKE_APLAY_LISTING"\n')
 
 
-def _fake_renderer(tmp_path: Path) -> tuple[Path, Path]:
-    fake = _script(
-        tmp_path,
-        "jasper-render-asound-conf",
-        "printf 'render\\n' >> \"$JASPER_RENDER_LOG\"\n"
-        'cp "$JASPER_ASOUND_TEMPLATE" "$JASPER_ASOUND_CONF"\n',
-    )
-    return fake, tmp_path / "render.log"
-
-
 SELECTED_CONFIG_PATH = "/var/lib/camilladsp/configs/sound_current.yml"
 
 
@@ -108,7 +99,7 @@ def _reconcile_env(
     initial_env: str | None = None,
     initial_outputd_env: str | None = None,
     initial_fanin_env: str | None = None,
-    initial_template: str | None = None,
+    initial_asound: str | None = None,
     initial_boot_config: str | None = None,
     board_model: str = "Raspberry Pi 5 Model B Rev 1.0",
     active_usb_role: str = "peripheral",
@@ -117,23 +108,18 @@ def _reconcile_env(
     """Stage the fixtures one hermetic pass reads, and the env naming them."""
     fake_systemctl, systemctl_log = _fake_systemctl(tmp_path)
     fake_aplay = _fake_aplay(tmp_path, listing)
-    fake_renderer, render_log = _fake_renderer(tmp_path)
     source_template = tmp_path / "asoundrc.jasper.source"
     source_template.write_text(
         "__OUTPUTD_DAC_PCM_BLOCK__\n"
         "__OUTPUTD_DAC_CTL_BLOCK__\n"
-        "defaults.pcm.rate_converter \"__RATE_CONVERTER__\"\n",
+        "defaults.pcm.rate_converter \"samplerate_medium\"\n",
         encoding="utf-8",
-    )
-    audio_quality = tmp_path / "audio_quality.env"
-    audio_quality.write_text(
-        "JASPER_ALSA_RATE_CONVERTER=samplerate_medium\n", encoding="utf-8"
     )
     for text, name in (
         (initial_env, "jasper.env"),
         (initial_outputd_env, "outputd.env"),
         (initial_fanin_env, "fanin.env"),
-        (initial_template, "asoundrc.jasper.template"),
+        (initial_asound, "asound.conf"),
     ):
         if text is not None:
             (tmp_path / name).write_text(text, encoding="utf-8")
@@ -156,11 +142,7 @@ def _reconcile_env(
             "JASPER_OUTPUTD_ENV_FILE": str(tmp_path / "outputd.env"),
             "JASPER_FANIN_ENV_FILE": str(tmp_path / "fanin.env"),
             "JASPER_ASOUND_SOURCE_TEMPLATE": str(source_template),
-            "JASPER_ASOUND_TEMPLATE": str(tmp_path / "asoundrc.jasper.template"),
             "JASPER_ASOUND_CONF": str(tmp_path / "asound.conf"),
-            "JASPER_AUDIO_QUALITY_FILE": str(audio_quality),
-            "JASPER_RENDER_ASOUND_CONF": str(fake_renderer),
-            "JASPER_RENDER_LOG": str(render_log),
             "JASPER_SYSTEMCTL": str(fake_systemctl),
             "JASPER_SYSTEMCTL_LOG": str(systemctl_log),
             "JASPER_APLAY": str(fake_aplay),
@@ -382,7 +364,7 @@ def _assert_no_empty_alsa_card(rendered: str) -> None:
     assert not re.search(r"\bcard\s+}", rendered)
 
 
-def _assert_parked_outputd_dac_template(rendered: str) -> None:
+def _assert_parked_outputd_dac(rendered: str) -> None:
     _assert_states(rendered, "pcm.outputd_dac", "type null")
     assert "ctl.outputd_dac" not in rendered
     _assert_no_empty_alsa_card(rendered)
@@ -393,9 +375,8 @@ def _log_token(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.:,-]", "_", value)
 
 
-def _render_log(tmp_path: Path) -> str:
-    log = tmp_path / "render.log"
-    return log.read_text(encoding="utf-8") if log.exists() else ""
+def _asound_renders(result: Any) -> int:
+    return len(stderr_events(result.stderr, "audio_hardware_reconcile.asound_rendered"))
 
 
 def _assert_states(text: str, *needles: str) -> None:
@@ -414,8 +395,8 @@ def _jasper_env(tmp_path: Path) -> str:
     return (tmp_path / "jasper.env").read_text(encoding="utf-8")
 
 
-def _template(tmp_path: Path) -> str:
-    return (tmp_path / "asoundrc.jasper.template").read_text(encoding="utf-8")
+def _asound_conf(tmp_path: Path) -> str:
+    return (tmp_path / "asound.conf").read_text(encoding="utf-8")
 
 
 def _outputd_env_key_present(outputd_env: str, key: str) -> bool:
@@ -612,18 +593,15 @@ def _active_leader_graph_env(
     }
 
 
-def _apple_active_graph_env(tmp_path: Path) -> dict[str, str]:
-    env = _active_graph_env(tmp_path, channels=2)
-    topology_path = Path(env["JASPER_OUTPUT_TOPOLOGY_PATH"])
-    raw = json.loads(topology_path.read_text(encoding="utf-8"))
+def _save_two_way_layout_for(tmp_path: Path, device_id: str) -> None:
+    raw = _preset_and_topology(2)[0].to_dict()
     raw["hardware"] = {
-        "device_id": "apple_usb_c_dongle",
-        "device_label": "Apple USB-C audio adapter",
-        "physical_output_count": 2,
-        "card_id": "A",
+        "device_id": device_id,
+        "physical_output_count": physical_output_count_for(device_id),
     }
-    save_output_topology(OutputTopology.from_mapping(raw), path=topology_path)
-    return env
+    save_output_topology(
+        OutputTopology.from_mapping(raw), path=tmp_path / "output_topology.json"
+    )
 
 
 APPLE_LISTING = """
@@ -658,9 +636,9 @@ hw:CARD=sndrpimerusamp,DEV=0
 
 APPLE_ENV = "JASPER_AUDIO_DAC_ID=apple_usb_c_dongle\nJASPER_AUDIO_DAC_CARD=A\n"
 
-# An asound template already rendered for the Apple dongle's card, so a
+# An asound.conf already rendered for the Apple dongle's card, so a
 # reconcile of that same card leaves render_changed=0.
-APPLE_RENDERED_TEMPLATE = (
+APPLE_RENDERED_ASOUND = (
     "pcm.outputd_dac {\n"
     "    type hw\n"
     "    card A\n"
@@ -670,7 +648,7 @@ APPLE_RENDERED_TEMPLATE = (
     "    type hw\n"
     "    card A\n"
     "}\n"
-    "defaults.pcm.rate_converter \"__RATE_CONVERTER__\"\n"
+    "defaults.pcm.rate_converter \"samplerate_medium\"\n"
 )
 
 _APPLE_STEADY_OUTPUTD_ENV: tuple[tuple[str, str], ...] = (
@@ -1300,13 +1278,13 @@ def test_reconcile_arms_each_recognized_single_dac_role(
     assert final_edge_format_for(dac_id) == dac_format
     # The unit owns the TTS socket names; the reconciler is not a second writer.
     assert not (tmp_path / "tts.env").exists()
-    template = _template(tmp_path)
+    asound = _asound_conf(tmp_path)
     # No profile-scoped plug: every recognized single DAC renders a raw hw
     # alias, which is what outputd's format request lands on.
-    assert "type plug" not in template
-    _assert_states(template, "pcm.outputd_dac", "type hw", f"card {dac_card}")
-    _assert_no_empty_alsa_card(template)
-    assert _render_log(tmp_path) == "render\n"
+    assert "type plug" not in asound
+    _assert_states(asound, "pcm.outputd_dac", "type hw", f"card {dac_card}")
+    _assert_no_empty_alsa_card(asound)
+    assert _asound_renders(result) == 1
 
     commands = _systemctl_log(tmp_path)
     # The pin is enabled on every box — a DAC that declares no mixer controls
@@ -1360,8 +1338,8 @@ def test_reconcile_unknown_role_renders_null_outputd_dac(tmp_path: Path):
     assert result.returncode == 0, result.stderr
     env_text = _jasper_env(tmp_path)
     _assert_states(env_text, "JASPER_AUDIO_DAC_ID=unknown", "JASPER_AUDIO_DAC_CARD=A")
-    _assert_parked_outputd_dac_template(_template(tmp_path))
-    assert _render_log(tmp_path) == "render\n"
+    _assert_parked_outputd_dac(_asound_conf(tmp_path))
+    assert _asound_renders(result) == 1
     commands = _systemctl_log(tmp_path).splitlines()
     assert "stop jasper-voice.service jasper-outputd.service" in commands
     assert "reset-failed jasper-voice.service jasper-outputd.service" in commands
@@ -1384,10 +1362,10 @@ def test_reconcile_unknown_role_renders_null_outputd_dac(tmp_path: Path):
         pytest.param("JASPER_OUTPUTD_ENV_FILE", "outputd.env", 0o770, id="state-dir"),
         pytest.param("JASPER_ENV_FILE", "jasper.env", 0o755, id="etc-dir"),
         pytest.param(
-            "JASPER_ASOUND_TEMPLATE",
-            "asoundrc.jasper.template",
+            "JASPER_ASOUND_CONF",
+            "asound.conf",
             0o700,
-            id="asound-template-dir",
+            id="asound-conf-dir",
         ),
     ],
 )
@@ -1410,7 +1388,7 @@ def test_reconcile_preserves_an_existing_parent_dir_mode(
     # The reconcile actually wrote into the dir, so the mode assertion below
     # is not vacuous.
     assert (parent / filename).exists()
-    assert _render_log(tmp_path) == "render\n"
+    assert _asound_renders(result) == 1
     assert oct(parent.stat().st_mode & 0o777) == oct(mode)
 
 
@@ -1707,17 +1685,16 @@ def _signal_self(signum: int):
     return _probe
 
 
-def test_a_signal_between_render_and_publish_leaves_no_template_debris(
+def test_a_signal_between_render_and_publish_leaves_no_asound_debris(
     tmp_path: Path,
 ) -> None:
-    """/etc/jasper is not tmpfs, so a candidate leaked here survives reboots
+    """/var/lib is not tmpfs, so a candidate leaked here survives reboots
     and accumulates one file per killed pass — nothing else sweeps this prefix
     the way the outputd.env stage sweeps its own."""
-    template = tmp_path / "asoundrc.jasper.template"
     real_replace = os.replace
 
-    def _signal_at_the_template_publish(src, dst, *args: Any, **kwargs: Any):
-        if str(dst) == str(template):
+    def _signal_at_the_asound_publish(src, dst, *args: Any, **kwargs: Any):
+        if str(dst) == str(tmp_path / "asound.conf"):
             os.kill(os.getpid(), signal.SIGTERM)
             raise AssertionError("the signal did not interrupt the pass")
         return real_replace(src, dst, *args, **kwargs)
@@ -1729,13 +1706,13 @@ def test_a_signal_between_render_and_publish_leaves_no_template_debris(
         "test",
         patches={
             "jasper.audio_hardware.reconcile.os.replace": (
-                _signal_at_the_template_publish
+                _signal_at_the_asound_publish
             )
         },
     )
 
     assert result.returncode == 143, result.stderr
-    assert list(tmp_path.glob("asoundrc.jasper.template.*")) == []
+    assert list(tmp_path.glob("asound.conf.*")) == []
 
 
 @pytest.mark.parametrize(
@@ -1861,28 +1838,25 @@ def test_state_written_carries_the_classifier_blocker_codes(
 
 
 @pytest.mark.parametrize(
-    ("listing", "graph_env", "channels", "cap"),
+    ("listing", "two_way_layout_on", "channels", "cap"),
     [
         # Drive-what-we-use: the emitted width is the graph's ACTUAL driven
         # width, never the DAC's cap. The explicit ACTIVE_LANE marker fences
         # off outputd's stereo-only TTS mixer so full-range audio cannot reach
         # a bare tweeter.
-        pytest.param(INNOMAKER_LISTING, _active_graph_env, 2, 2, id="innomaker-2-of-2"),
-        pytest.param(APPLE_LISTING, _apple_active_graph_env, 2, 2, id="apple-2-of-2"),
-        pytest.param(DAC8X_AND_APPLE_LISTING, _active_graph_env, 2, 8,
-                     id="dac8x-2-of-8"),
-        pytest.param(DAC8X_AND_APPLE_LISTING, _active_graph_env, 6, 8,
-                     id="dac8x-6-of-8"),
+        pytest.param(INNOMAKER_LISTING, "innomaker_hifi_amp_pro", 2, 2,
+                     id="innomaker-2-of-2"),
+        pytest.param(APPLE_LISTING, "apple_usb_c_dongle", 2, 2, id="apple-2-of-2"),
+        pytest.param(DAC8X_AND_APPLE_LISTING, None, 2, 8, id="dac8x-2-of-8"),
+        pytest.param(DAC8X_AND_APPLE_LISTING, None, 6, 8, id="dac8x-6-of-8"),
     ],
 )
 def test_reconcile_arms_the_active_lane_at_the_graphs_own_width(
-    tmp_path: Path, listing: str, graph_env, channels: int, cap: int
+    tmp_path: Path, listing: str, two_way_layout_on: str | None, channels: int, cap: int
 ):
-    extra_env = (
-        graph_env(tmp_path)
-        if graph_env is _apple_active_graph_env
-        else graph_env(tmp_path, channels=channels)
-    )
+    extra_env = _active_graph_env(tmp_path, channels=channels)
+    if two_way_layout_on:
+        _save_two_way_layout_for(tmp_path, two_way_layout_on)
     result = _run_reconcile(
         tmp_path, listing, "--reason", "test", extra_env=extra_env
     )
@@ -1906,6 +1880,50 @@ def test_reconcile_arms_the_active_lane_at_the_graphs_own_width(
         (e["mode"], e.get("active_channels"), e.get("active_lane_cap"))
         for e in stderr_events(result.stderr, "audio_hardware_reconcile.runtime_env")
     }
+
+
+@pytest.mark.parametrize(
+    ("listing", "armed"),
+    [
+        pytest.param(DAC8X_AND_APPLE_LISTING, True, id="saved-dac"),
+        pytest.param(DAC8X_STUDIO_LISTING, True, id="same-dac-family"),
+        pytest.param(APPLE_LISTING, False, id="apple"),
+        pytest.param(INNOMAKER_LISTING, False, id="innomaker"),
+    ],
+)
+def test_an_armed_active_lane_stands_only_on_the_dac_its_layout_was_saved_for(
+    tmp_path: Path, listing: str, armed: bool
+):
+    """A crossover split on another DAC can put the woofer band on a tweeter.
+    See ADR-0508."""
+    from jasper.active_speaker.runtime_convergence import converge_boot_statefile
+
+    fixtures = {
+        "converge": converge_boot_statefile,
+        "extra_env": _active_graph_env(tmp_path, channels=2),
+    }
+    saved = _run_reconcile(tmp_path, DAC8X_AND_APPLE_LISTING, **fixtures)
+    assert saved.returncode == 0, saved.stderr
+    before = _outputd_env(tmp_path)
+
+    result = _run_reconcile(tmp_path, listing, **fixtures)
+
+    assert result.returncode == 0, result.stderr
+    assert (_outputd_env(tmp_path) == before) is armed
+    lane = read_env_file(str(tmp_path / "outputd.env"))
+    assert (
+        lane["JASPER_OUTPUTD_ACTIVE_LANE"],
+        lane["JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT"],
+        lane["JASPER_OUTPUTD_ACTIVE_CHANNELS"],
+        lane["JASPER_OUTPUTD_SHM_RING_PATH"],
+    ) == (
+        ("1", "1", "2", "/dev/shm/jts-ring/active-content.ring") if armed
+        else ("", "", "", "/dev/shm/jts-ring/content.ring")
+    )
+    assert {
+        found.get("active_graph")
+        for found in stderr_events(result.stderr, "audio_hardware_reconcile.runtime_env")
+    } == {None if armed else "saved_hardware_mismatch"}
 
 
 @pytest.mark.parametrize(
@@ -1958,7 +1976,7 @@ def test_reconcile_dac8x_width_two_graph_arms_the_active_ring(
         pytest.param(
             APPLE_LISTING, 6, True,
             "program_bake_pipe_without_active_crossover:"
-            "active_graph_width_out_of_range got=6 cap=2",
+            "active_graph_output_count_mismatch",
             id="crossover-wider-than-dac",
         ),
     ],
@@ -1970,16 +1988,15 @@ def test_reconcile_active_leader_without_a_legal_endpoint_stays_stereo(
     write_crossover_statefile: bool,
     reason: str,
 ):
-    result = _run_reconcile(
+    extra_env = _active_leader_graph_env(
         tmp_path,
-        listing,
-        "--reason",
-        "test",
-        extra_env=_active_leader_graph_env(
-            tmp_path,
-            channels=channels,
-            write_crossover_statefile=write_crossover_statefile,
-        ),
+        channels=channels,
+        write_crossover_statefile=write_crossover_statefile,
+    )
+    if listing is APPLE_LISTING:
+        _save_two_way_layout_for(tmp_path, "apple_usb_c_dongle")
+    result = _run_reconcile(
+        tmp_path, listing, "--reason", "test", extra_env=extra_env
     )
 
     assert result.returncode == 0, result.stderr
@@ -2033,10 +2050,10 @@ def test_reconcile_active_graph_does_not_render_route_aliases(tmp_path: Path):
     outputd_env = _outputd_env(tmp_path)
     assert "outputd_active_content_capture" not in outputd_env
     assert "JASPER_OUTPUTD_ACTIVE_CHANNELS=2" in outputd_env
-    template = _template(tmp_path)
-    assert "pcm.outputd_dac {\n    type hw\n    card sndrpihifiberry\n" in template
-    _assert_omits(template, "type route", "0.4 0.5")
-    _assert_no_empty_alsa_card(template)
+    asound = _asound_conf(tmp_path)
+    assert "pcm.outputd_dac {\n    type hw\n    card sndrpihifiberry\n" in asound
+    _assert_omits(asound, "type route", "0.4 0.5")
+    _assert_no_empty_alsa_card(asound)
     assert not {"audio_hardware_reconcile.output_dac_route", "audio_hardware_reconcile.route_ignored"} & set(_event_names(result.stderr))
     complete = stderr_event(result.stderr, "audio_hardware_reconcile.complete")
     assert (complete["outputd_active_mode"], complete["outputd_active_channels"]) == ("1", "2")
@@ -2049,11 +2066,11 @@ def _assert_publications_agree(tmp_path: Path) -> None:
     """After one reconcile pass, JASPER_AUDIO_DAC_ID names what the record's
     ``active_profile_id`` names — the one contract between the two."""
     from jasper.platform.env_load import parse_env_file
-    from jasper.output.classify import active_dac_profile_id, published_dac_id
+    from jasper.output.classify import active_dac_profile_id
 
     env = parse_env_file(str(tmp_path / "jasper.env"))
     recorded = active_dac_profile_id(tmp_path / "output_hardware.json")
-    assert published_dac_id(env) == (recorded or "unknown")
+    assert env["JASPER_AUDIO_DAC_ID"] == (recorded or "unknown")
 
 
 def test_reconcile_publishes_the_management_transport_verdict_as_a_marker(
@@ -2138,8 +2155,8 @@ def test_two_apple_dongles_park_like_any_two_dacs(
     assert record["apple_dac_count"] == 2
     assert record["usb_data_role"]["desired_role"] == "peripheral"
     assert record["usb_data_role"]["gadget_available"] is True
-    _assert_parked_outputd_dac_template(_template(tmp_path))
-    assert _render_log(tmp_path) == "render\n"
+    _assert_parked_outputd_dac(_asound_conf(tmp_path))
+    assert _asound_renders(result) == 1
     commands = _systemctl_log(tmp_path)
     assert "stop jasper-voice.service jasper-outputd.service" in commands
     assert stderr_event(result.stderr, "hardware.usb_role_resolved") == {
@@ -2223,7 +2240,7 @@ def test_a_second_pass_changes_nothing_and_never_resets_outputd(tmp_path: Path):
     never resets outputd's start count (ADR-0409)."""
     kwargs = dict(
         initial_env=APPLE_ENV,
-        initial_template=APPLE_RENDERED_TEMPLATE,
+        initial_asound=APPLE_RENDERED_ASOUND,
     )
     first = _run_reconcile(
         tmp_path, APPLE_LISTING, "--reason", "deploy",
@@ -2260,11 +2277,11 @@ def test_reconcile_recognized_role_restarts_outputd_after_unknown_state(
         "--reason",
         "test",
         initial_env="JASPER_AUDIO_DAC_ID=A\nJASPER_AUDIO_DAC_CARD=A\n",
-        initial_template=APPLE_RENDERED_TEMPLATE.replace("card A", "card sndrpihifiberry"),
+        initial_asound=APPLE_RENDERED_ASOUND.replace("card A", "card sndrpihifiberry"),
     )
 
     assert result.returncode == 0, result.stderr
-    assert _render_log(tmp_path) == ""
+    assert _asound_renders(result) == 0
     env_text = _jasper_env(tmp_path)
     assert "JASPER_AUDIO_DAC_ID=hifiberry_dac8x" in env_text
     assert "JASPER_AUDIO_DAC_CARD=sndrpihifiberry" in env_text
@@ -2302,11 +2319,11 @@ def test_reconcile_outputd_only_delta_restarts_outputd_alone(
         "test",
         initial_env=APPLE_ENV,
         initial_outputd_env=initial_outputd_env,
-        initial_template=APPLE_RENDERED_TEMPLATE,
+        initial_asound=APPLE_RENDERED_ASOUND,
     )
 
     assert result.returncode == 0, result.stderr
-    assert _render_log(tmp_path) == ""
+    assert _asound_renders(result) == 0
     assert moved_key in _outputd_env(tmp_path)
     commands = _systemctl_log(tmp_path)
     assert "--no-block restart jasper-outputd.service" in commands
@@ -2378,11 +2395,11 @@ def test_reconcile_dac_change_with_floor_delta_takes_full_path(tmp_path: Path):
             "JASPER_AUDIO_DAC_CARD=A\n"
             "JASPER_AUDIO_ROUTE_PROFILE=usb_low_latency_48k\n"
         ),
-        initial_template=APPLE_RENDERED_TEMPLATE,
+        initial_asound=APPLE_RENDERED_ASOUND,
     )
 
     assert result.returncode == 0, result.stderr
-    assert _render_log(tmp_path) == ""
+    assert _asound_renders(result) == 0
     assert "JASPER_AUDIO_DAC_ID=apple_usb_c_dongle" in _jasper_env(tmp_path)
     # The floor delta really was coincident with the DAC change.
     outputd_env = _outputd_env(tmp_path)
@@ -2405,11 +2422,11 @@ def test_reconcile_route_only_change_restarts_fanin_not_voice(tmp_path: Path):
         # A STALE warmup cushion, so the reconcile rewrites the route env
         # while nothing else moves.
         initial_fanin_env="JASPER_FANIN_INPUT_RESAMPLER_WARMUP_CUSHION_FRAMES=512\n",
-        initial_template=APPLE_RENDERED_TEMPLATE,
+        initial_asound=APPLE_RENDERED_ASOUND,
     )
 
     assert result.returncode == 0, result.stderr
-    assert _render_log(tmp_path) == ""
+    assert _asound_renders(result) == 0
     fanin_env = (tmp_path / "fanin.env").read_text(encoding="utf-8")
     assert "JASPER_FANIN_INPUT_RESAMPLER_WARMUP_CUSHION_FRAMES=1536" in fanin_env
     commands = _systemctl_log(tmp_path)
@@ -2502,7 +2519,7 @@ def test_the_render_lib_resolves_the_checkout_sibling_before_the_installed_copy(
         ),
     ],
 )
-def test_failed_or_empty_render_preserves_the_live_template(
+def test_failed_or_empty_render_preserves_the_live_asound_conf(
     tmp_path: Path,
     stub_body: str,
     good: str,
@@ -2514,108 +2531,68 @@ def test_failed_or_empty_render_preserves_the_live_template(
         APPLE_LISTING,
         "--reason",
         reason,
-        initial_template=good,
+        initial_asound=good,
         extra_env={"JASPER_ASOUND_RENDER_LIB": str(_stub_render_lib(tmp_path, stub_body))},
     )
 
     assert result.returncode == 0, result.stderr
-    template_path = tmp_path / "asoundrc.jasper.template"
-    assert template_path.read_text(encoding="utf-8") == good
-    assert template_path.stat().st_size > 0
+    assert _asound_conf(tmp_path) == good
     assert stderr_event(result.stderr, "audio_hardware_reconcile.asound_render_failed")["preserved_existing"] == "1"
-    assert not stderr_events(result.stderr, "audio_hardware_reconcile.asound_rendered")
-    assert _render_log(tmp_path) == ""
-    leftovers = list(template_path.parent.glob("asoundrc.jasper.template.*"))
-    assert leftovers == [], leftovers
+    assert _asound_renders(result) == 0
+    assert list(tmp_path.glob("asound.conf.*")) == []
 
 
-def test_render_success_still_writes_template(tmp_path: Path):
+def test_render_success_replaces_asound_conf_readable_by_the_renderers(tmp_path: Path):
     result = _run_reconcile(
         tmp_path,
         DAC8X_AND_APPLE_LISTING,
         "--reason",
         "render-ok",
-        initial_template="STALE PLACEHOLDER\n",
+        initial_asound="STALE PLACEHOLDER\n",
     )
 
     assert result.returncode == 0, result.stderr
-    template = _template(tmp_path)
-    _assert_states(template, "pcm.outputd_dac", "card sndrpihifiberry")
-    _assert_no_empty_alsa_card(template)
-    assert stderr_event(result.stderr, "audio_hardware_reconcile.asound_rendered")
+    asound = _asound_conf(tmp_path)
+    _assert_states(asound, "pcm.outputd_dac", "card sndrpihifiberry")
+    _assert_no_empty_alsa_card(asound)
+    assert (tmp_path / "asound.conf").stat().st_mode & 0o777 == 0o644
+    assert _asound_renders(result) == 1
     assert not stderr_events(result.stderr, "audio_hardware_reconcile.asound_render_failed")
-    assert _render_log(tmp_path) == "render\n"
-    # The live conf must carry THIS pass's template, not the one it replaced.
-    _assert_states(
-        (tmp_path / "asound.conf").read_text(encoding="utf-8"),
-        "pcm.outputd_dac",
-        "card sndrpihifiberry",
-    )
 
 
-def test_failed_asound_conf_render_fails_the_pass_without_restarting(tmp_path: Path):
-    """A nonzero jasper-render-asound-conf may not pass as a rendered asound."""
-    live_conf = tmp_path / "asound.conf"
-    live_conf.write_bytes(b"GOOD LIVE ASOUND.CONF\n")
-    good_template = "GOOD LIVE TEMPLATE\n"
-    failing = tmp_path / "failing-render-asound-conf"
-    failing.write_text(
-        "#!/usr/bin/env bash\n"
-        "printf 'render\\n' >> \"$JASPER_RENDER_LOG\"\n"
-        "exit 64\n",
-        encoding="utf-8",
-    )
-    failing.chmod(0o755)
-
-    result = _run_reconcile(
-        tmp_path,
-        DAC8X_AND_APPLE_LISTING,
-        "--reason",
-        "render-conf-fail",
-        initial_template=good_template,
-        extra_env={"JASPER_RENDER_ASOUND_CONF": str(failing)},
-    )
-
-    assert result.returncode == 78, result.stderr
-    assert _render_log(tmp_path) == "render\n"
-    assert live_conf.read_bytes() == b"GOOD LIVE ASOUND.CONF\n"
-    assert _template(tmp_path) == good_template
-    _assert_omits(
-        _systemctl_log(tmp_path),
-        "restart jasper-outputd.service",
-        "stop jasper-voice.service",
-    )
-    leftovers = list(tmp_path.glob("asoundrc.jasper.template.*"))
-    assert leftovers == [], leftovers
-
-
-def test_an_unspawnable_asound_renderer_refuses_the_same_way_a_failing_one_does(
+def test_an_asound_conf_that_cannot_be_published_fails_the_pass_without_restarting(
     tmp_path: Path,
 ) -> None:
-    """A spawn failure must still honor the changed record's mixer restart
-    and clean up the staged template."""
-    live_conf = tmp_path / "asound.conf"
-    live_conf.write_bytes(b"GOOD LIVE ASOUND.CONF\n")
+    """The changed record still earns its mixer restart, and nothing restarts
+    against an asound.conf that names the previous DAC."""
+    good = "GOOD LIVE ASOUND.CONF\n"
+    real_replace = os.replace
+
+    def _refuse_the_asound_publish(src, dst, *args: Any, **kwargs: Any):
+        if str(dst) == str(tmp_path / "asound.conf"):
+            raise OSError(errno.EROFS, os.strerror(errno.EROFS))
+        return real_replace(src, dst, *args, **kwargs)
 
     result = _run_reconcile(
         tmp_path,
         DAC8X_AND_APPLE_LISTING,
         "--reason",
         "test",
-        initial_template="GOOD LIVE TEMPLATE\n",
-        extra_env={"JASPER_RENDER_ASOUND_CONF": str(tmp_path / "not-installed")},
+        initial_asound=good,
+        patches={"jasper.audio_hardware.reconcile.os.replace": _refuse_the_asound_publish},
     )
 
     assert result.returncode == 78, result.stderr
-    assert live_conf.read_bytes() == b"GOOD LIVE ASOUND.CONF\n"
-    assert _template(tmp_path) == "GOOD LIVE TEMPLATE\n"
-    assert list(tmp_path.glob("asoundrc.jasper.template.*")) == []
-    assert (
-        "--no-block restart jasper-dac-init.service" in _systemctl_log(tmp_path)
-    ), _systemctl_log(tmp_path)
+    assert stderr_event(
+        result.stderr, "audio_hardware_reconcile.asound_render_failed"
+    )["stage"] == "asound_conf"
+    assert _asound_conf(tmp_path) == good
+    assert list(tmp_path.glob("asound.conf.*")) == []
+    commands = _systemctl_log(tmp_path)
+    assert "--no-block restart jasper-dac-init.service" in commands, commands
     _assert_omits(
-        _systemctl_log(tmp_path),
-        "--no-block restart jasper-outputd.service",
+        commands,
+        "restart jasper-outputd.service",
         "stop jasper-voice.service",
     )
 
@@ -2823,8 +2800,7 @@ def test_reconcile_refusal_preserves_env_and_leaves_every_service_running(
     assert "outputd.env.candidate" not in invalid["detail"]
     rejected = stderr_event(result.stderr, "audio_hardware_reconcile.outputd_candidate_rejected")
     assert (rejected["action"], rejected["services"]) == ("preserve_runtime_env", "unchanged")
-    assert not (tmp_path / "asoundrc.jasper.template").exists()
-    assert _render_log(tmp_path) == ""
+    assert not (tmp_path / "asound.conf").exists()
     # No unit stopped, so none can stay stopped. Matched on the systemctl VERB
     # (argv token `stop`), never a substring, so a unit name containing "stop"
     # could not make this pass vacuously.
@@ -2840,7 +2816,8 @@ def test_a_rejected_outputd_candidate_still_leaves_the_topology_unproved(
 ) -> None:
     """The unproved stamp must precede every early exit, not just convergence."""
 
-    graph_env = _apple_active_graph_env(tmp_path)
+    graph_env = _active_graph_env(tmp_path, channels=2)
+    _save_two_way_layout_for(tmp_path, "apple_usb_c_dongle")
     result = _run_reconcile(
         tmp_path,
         APPLE_LISTING,
@@ -3714,7 +3691,6 @@ def test_changed_check_skips_only_after_a_successful_pass_over_the_same_inputs(
 
     launched = tmp_path / "check-launched"
     check_stub = _stub_pass(tmp_path, "changed", body=f'touch "{launched}"', rc=99)
-    rendered_before = _render_log(tmp_path)
     issued_before = len(_systemctl_log(tmp_path).splitlines())
     check = _run_shim(
         tmp_path,
@@ -3732,7 +3708,6 @@ def test_changed_check_skips_only_after_a_successful_pass_over_the_same_inputs(
     verdict = "skipped" if expected_rc == 1 else "changed"
     assert stderr_event(check.stderr, f"audio_hardware_reconcile.{verdict}")
     # The check decides; it never reconciles.
-    assert _render_log(tmp_path) == rendered_before
     assert _systemctl_log(tmp_path).splitlines()[issued_before:] == []
     assert not stderr_events(check.stderr, "audio_hardware_reconcile.complete")
     if mode == "first-pass":

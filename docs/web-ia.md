@@ -35,7 +35,7 @@ Grep before adding a class or a helper. A second implementation is a defect.
 | Concept | Owner |
 |---|---|
 | page shell, header, banner, toggle, JSON island | `jasper/web/chrome.py` |
-| flash, 303, rejected-POST re-render (`send_rejected_form`) | `jasper/web/_common.py` |
+| flash and its tone (`flash_saved`, `flash_error`), 303, rejected-POST re-render (`send_rejected_form`) | `jasper/web/_common.py` |
 | route dispatch, 404-before-guard ordering, POST CSRF chokepoint placement (`dispatch_get`/`dispatch_post`) | `jasper/web/_common.py` |
 | wizard handler base: access log (query string dropped), GET/POST hand-over to dispatch, JSON body cap (`WizardHandler`; one subclass per page) | `jasper/web/_common.py` |
 | button, info-card, badge, segmented, field, form-actions, spinner, dialog | `deploy/assets/app.css` |

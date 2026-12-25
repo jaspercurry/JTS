@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from jasper.camilla.volume_floor import DEFAULT_VOLUME_FLOOR_DB, VOLUME_CEILING_DB
 from jasper.local_sources.markers import marker_path
 from jasper.local_sources.music_sources import Source
 
@@ -75,7 +76,6 @@ def _run(
     *,
     network: str | None = "enabled",
     audio_intent: str = FALSE,
-    audio_gate: str = TRUE,
     hardware_allowed: str = TRUE,
     udc_present: bool = True,
     configfs: Path | None = None,
@@ -90,7 +90,6 @@ def _run(
     configfs = configfs if configfs is not None else _configfs(tmp_path)
     udc = _udc_dir(tmp_path, present=udc_present)
     env = os.environ.copy()
-    audio_allowed = TRUE if audio_intent == TRUE and audio_gate == TRUE else FALSE
     if usb_mic_intent_file is None:
         usb_mic_intent_file = tmp_path / "usb_mic.env"
         tmp_path.mkdir(parents=True, exist_ok=True)
@@ -101,7 +100,7 @@ def _run(
     env.update({
         "JASPER_CONFIGFS_ROOT": str(configfs),
         "JASPER_UDC_CLASS_DIR": str(udc),
-        "JASPER_USBGADGET_AUDIO_ALLOWED_CMD": audio_allowed,
+        "JASPER_USBGADGET_AUDIO_ALLOWED_CMD": audio_intent,
         "JASPER_USBGADGET_HARDWARE_ALLOWED_CMD": hardware_allowed,
         "JASPER_USB_MIC_INTENT_FILE": str(usb_mic_intent_file),
         "JASPER_CPUINFO_FILE": str(_cpuinfo(tmp_path, cpuinfo_serial)),
@@ -147,128 +146,55 @@ def _linked(configfs: Path, fn: str) -> bool:
 # ---------- truth table via jasper-usbgadget-up -----------------------------
 
 
-def test_up_network_and_audio_composes_both(tmp_path):
-    """network=enabled + audio intent yes + gate allowed -> ncm + uac2."""
-    proc, cfg = _run(UP, tmp_path, network="enabled", audio_intent=TRUE, audio_gate=TRUE)
+@pytest.mark.parametrize(("inputs", "code", "event", "linked"), [
+    ({"audio_intent": TRUE}, 0,
+     "compose network=1 audio=1 usb_mic=0 net_intent=enabled audio_reason=enabled",
+     {"ncm.usb0", "uac2.usb0"}),
+    ({}, 0,
+     "compose network=1 audio=0 usb_mic=0 net_intent=enabled"
+     " audio_reason=intent_disabled_or_parked",
+     {"ncm.usb0"}),
+    ({"network": "disabled", "audio_intent": TRUE}, 0,
+     "compose network=0 audio=1 usb_mic=0 net_intent=disabled audio_reason=enabled",
+     {"uac2.usb0"}),
+    # The ExecCondition skips these three; a hand start must not publish an
+    # empty gadget either.
+    ({"network": "disabled"}, 0, "skip reason=no_function_wanted", None),
+    ({"hardware_allowed": FALSE}, 0, "skip reason=hardware_unavailable where=up", None),
+    ({"udc_present": False}, 1, "skip reason=no_udc", None),
+])
+def test_up_composes_exactly_the_wanted_functions(tmp_path, inputs, code, event, linked):
+    proc, cfg = _run(UP, tmp_path, **inputs)
+    assert proc.returncode == code, proc.stderr
+    assert f"event=usb_gadget.{event}" in proc.stderr
+    if linked is None:
+        assert not _gadget_dir(cfg).exists()
+    else:
+        assert "event=usb_gadget.up state=bound" in proc.stderr
+        assert {fn for fn in ("ncm.usb0", "uac2.usb0") if _linked(cfg, fn)} == linked
+
+
+@pytest.mark.parametrize(("value", "on", "warns"), [
+    ("disabled", False, False),
+    ("Disabled", False, False),
+    ("DISABLED", False, False),
+    ("enabled", True, False),
+    ("Enabled", True, False),
+    (None, True, False),
+    ("", True, False),
+    ("off", True, True),
+    ("disable", True, True),
+    (" disabled", True, True),
+    ("disabled ", True, True),
+    ("0", True, True),
+])
+def test_only_the_literal_disabled_drops_the_network(tmp_path, value, on, warns):
+    """A typo must not kill the fallback network: it warns and stays on."""
+    proc, cfg = _run(UP, tmp_path, network=value)
     assert proc.returncode == 0, proc.stderr
-    assert "event=usb_gadget.compose network=1 audio=1" in proc.stderr
-    assert "event=usb_gadget.up" in proc.stderr
-    assert _linked(cfg, "ncm.usb0")
-    assert _linked(cfg, "uac2.usb0")
-
-
-def test_up_network_only_when_audio_parked(tmp_path):
-    """network on, audio intent yes but gate DENIES (parked follower) -> ncm only."""
-    proc, cfg = _run(UP, tmp_path, network="enabled", audio_intent=TRUE, audio_gate=FALSE)
-    assert proc.returncode == 0, proc.stderr
-    assert "network=1 audio=0" in proc.stderr
-    assert "audio_reason=intent_disabled_or_parked" in proc.stderr
-    assert _linked(cfg, "ncm.usb0")
-    assert not _linked(cfg, "uac2.usb0")
-
-
-def test_up_network_only_when_audio_intent_disabled(tmp_path):
-    """network on, audio intent NO -> ncm only (the common default box)."""
-    proc, cfg = _run(UP, tmp_path, network="enabled", audio_intent=FALSE)
-    assert proc.returncode == 0, proc.stderr
-    assert "network=1 audio=0" in proc.stderr
-    assert "audio_reason=intent_disabled_or_parked" in proc.stderr
-    assert _linked(cfg, "ncm.usb0")
-    assert not _linked(cfg, "uac2.usb0")
-
-
-def test_up_audio_only_when_network_killswitched(tmp_path):
-    """JASPER_USB_NETWORK=disabled + audio yes -> uac2 only (legacy shape)."""
-    proc, cfg = _run(UP, tmp_path, network="disabled", audio_intent=TRUE, audio_gate=TRUE)
-    assert proc.returncode == 0, proc.stderr
-    assert "network=0 audio=1" in proc.stderr
-    assert not _linked(cfg, "ncm.usb0")
-    assert _linked(cfg, "uac2.usb0")
-
-
-def test_up_no_function_wanted_skips_and_tears_down(tmp_path):
-    """network disabled AND audio off -> nothing to compose; the script emits
-    skip and leaves no bound gadget (the ExecCondition normally skips the unit
-    before we even reach here, but a hand-start must not publish an empty
-    gadget)."""
-    proc, cfg = _run(UP, tmp_path, network="disabled", audio_intent=FALSE)
-    assert proc.returncode == 0, proc.stderr
-    assert "event=usb_gadget.compose network=0 audio=0" in proc.stderr
-    assert "event=usb_gadget.skip reason=no_function_wanted" in proc.stderr
-    assert not _gadget_dir(cfg).exists()
-
-
-def test_up_hardware_unavailable_tears_down_without_composing(tmp_path):
-    proc, cfg = _run(
-        UP,
-        tmp_path,
-        network="enabled",
-        hardware_allowed=FALSE,
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert "reason=hardware_unavailable" in proc.stderr
-    assert not _gadget_dir(cfg).exists()
-
-
-# ---------- kill-switch literal parsing -------------------------------------
-
-
-def test_up_killswitch_case_insensitive(tmp_path):
-    """The kill switch matches `disabled` case-insensitively."""
-    proc, cfg = _run(UP, tmp_path, network="DISABLED", audio_intent=TRUE, audio_gate=TRUE)
-    assert proc.returncode == 0, proc.stderr
-    assert "network=0 audio=1" in proc.stderr
-    assert not _linked(cfg, "ncm.usb0")
-
-
-def test_up_unset_network_defaults_enabled(tmp_path):
-    """An unset network kill switch defaults On when hardware allows it."""
-    proc, cfg = _run(UP, tmp_path, network=None, audio_intent=FALSE)
-    assert proc.returncode == 0, proc.stderr
-    assert "network=1 audio=0" in proc.stderr
-    assert _linked(cfg, "ncm.usb0")
-
-
-def test_up_unknown_network_value_warns_and_stays_enabled(tmp_path):
-    """Any value other than the exact literal `disabled` logs a warning and
-    STAYS enabled."""
-    proc, cfg = _run(UP, tmp_path, network="off", audio_intent=FALSE)
-    assert proc.returncode == 0, proc.stderr
-    assert "not 'enabled'/'disabled'; staying enabled" in proc.stderr
-    assert "network=1 audio=0" in proc.stderr
-    assert _linked(cfg, "ncm.usb0")
-
-
-def test_up_killswitch_literal_matrix(tmp_path):
-    """Pin every branch of the JASPER_USB_NETWORK literal parser in one
-    place: exact-literal `disabled` (any case) is the ONLY way to drop the
-    network function; `enabled` (any case) and empty-string are silent
-    no-warning enables (the empty case matters — a var present-but-empty in
-    an env file is a different shape than unset, and must not warn); any
-    other literal (including whitespace-decorated near-misses) warns but
-    still stays enabled, so a typo can never silently kill the fallback
-    network."""
-    cases = [
-        # (value, expect_network_on, expect_warning)
-        ("disabled", False, False),
-        ("Disabled", False, False),
-        ("DISABLED", False, False),
-        ("enabled", True, False),
-        ("Enabled", True, False),
-        ("", True, False),
-        ("disable", True, True),   # near-miss literal, not the exact word
-        (" disabled", True, True),  # leading whitespace breaks the exact match
-        ("disabled ", True, True),  # trailing whitespace likewise
-        ("0", True, True),
-    ]
-    for i, (value, expect_on, expect_warning) in enumerate(cases):
-        proc, cfg = _run(UP, tmp_path / f"case{i}", network=value, audio_intent=FALSE)
-        assert proc.returncode == 0, (value, proc.stderr)
-        assert f"network={1 if expect_on else 0} audio=0" in proc.stderr, (value, proc.stderr)
-        assert _linked(cfg, "ncm.usb0") is expect_on, (value, proc.stderr)
-        assert ("not 'enabled'/'disabled'; staying enabled" in proc.stderr) is expect_warning, (
-            value, proc.stderr,
-        )
+    assert f"network={int(on)} audio=0" in proc.stderr
+    assert _linked(cfg, "ncm.usb0") is on
+    assert ("WARN JASPER_USB_NETWORK=" in proc.stderr) is warns
 
 
 # ---------- deterministic serial-derived MACs -------------------------------
@@ -334,26 +260,13 @@ def test_up_product_string_is_speaker_name_only(tmp_path):
     assert "USB Audio" not in product
 
 
-def test_up_microphone_terminal_name_derives_from_speaker_name():
-    """The configfs fallback label follows the same canonical identity as the
-    macOS AudioStreaming label, with one explicit `` Mic`` suffix."""
-
-    text = UP.read_text(encoding="utf-8")
-    assert 'MIC_NAME="${SPEAKER_NAME} Mic"' in text
-    assert (
-        'write_if_present functions/uac2.usb0/p_it_name "${MIC_NAME}"'
-        in text
-    )
-    assert "JTS Microphone" not in text
-
-
 # ---------- uac2 attribute block is byte-identical (protection list) --------
 
 
 def test_up_uac2_attribute_block_byte_identical(tmp_path):
     """The uac2 function's attribute writes must be byte-identical to the
     pre-composite gadget (low-latency contract). Assert the exact values."""
-    proc, cfg = _run(UP, tmp_path, network="enabled", audio_intent=TRUE, audio_gate=TRUE)
+    proc, cfg = _run(UP, tmp_path, network="enabled", audio_intent=TRUE)
     assert proc.returncode == 0, proc.stderr
     fn = _gadget_dir(cfg) / "functions" / "uac2.usb0"
     assert (fn / "c_srate").read_text().strip() == "48000"
@@ -369,13 +282,36 @@ def test_up_uac2_attribute_block_byte_identical(tmp_path):
     assert (fn / "function_name").read_text().strip() == "JTS Capture Endpoint"
 
 
+def test_up_advertises_the_volume_curves_own_range(tmp_path):
+    """The host tapers its slider over the range we advertise, and the volume
+    curve maps the same slider over its own floor: the two must be one span."""
+    # The kernel makes these attributes when the function directory appears.
+    kernel = tmp_path / "kernel.sh"
+    kernel.write_text(
+        'mkdir() { command mkdir "$@" && if [[ "$*" == *functions/uac2.usb0 ]]; '
+        "then touch functions/uac2.usb0/c_volume_{min,max,res}; fi; }\n",
+        encoding="utf-8",
+    )
+    proc, cfg = _run(
+        UP, tmp_path, audio_intent=TRUE, env_extra={"BASH_ENV": str(kernel)}
+    )
+    assert proc.returncode == 0, proc.stderr
+    fn = _gadget_dir(cfg) / "functions" / "uac2.usb0"
+    # UAC2 volume unit: 1/256 dB.
+    low, high, step = (
+        int((fn / f"c_volume_{end}").read_text()) / 256 for end in ("min", "max", "res")
+    )
+    assert (low, high, step) == (DEFAULT_VOLUME_FLOOR_DB, VOLUME_CEILING_DB, 1.0)
+    # The kernel refuses to bind a range that is not a whole number of steps.
+    assert (high - low) % step == 0
+
+
 def test_up_usb_microphone_adds_only_the_reverse_uac2_direction(tmp_path):
     proc, cfg = _run(
         UP,
         tmp_path,
         network="enabled",
         audio_intent=TRUE,
-        audio_gate=TRUE,
         usb_mic=True,
     )
     assert proc.returncode == 0, proc.stderr
@@ -409,14 +345,6 @@ def test_up_binds_to_udc(tmp_path):
     assert (_gadget_dir(cfg) / "UDC").read_text().strip() == "3f980000.usb"
 
 
-def test_up_no_udc_fails_loud_via_up_script(tmp_path):
-    """gadget-up itself (reached only past the ExecCondition) treats a missing
-    UDC as a hard failure — the ExecCondition is the clean-skip layer."""
-    proc, _cfg = _run(UP, tmp_path, audio_intent=FALSE, udc_present=False)
-    assert proc.returncode == 1
-    assert "event=usb_gadget.skip reason=no_udc" in proc.stderr
-
-
 def test_up_idempotent_when_already_bound(tmp_path):
     """A second run over an already-bound descriptor is a no-op exit 0."""
     proc1, cfg = _run(UP, tmp_path, audio_intent=FALSE)
@@ -435,7 +363,7 @@ def test_up_rebuilds_a_bound_descriptor_whose_composition_drifted(tmp_path):
     assert not _linked(cfg, "uac2.usb0")
     # Same bound descriptor, but audio is now wanted.
     proc2, _ = _run(
-        UP, tmp_path, network="enabled", audio_intent=TRUE, audio_gate=TRUE,
+        UP, tmp_path, network="enabled", audio_intent=TRUE,
         configfs=cfg,
     )
     assert "already_bound" not in proc2.stderr
@@ -530,12 +458,12 @@ def _converge(
 
 def test_converge_on_matching_composition_writes_nothing_and_runs_no_job(tmp_path):
     """#3194: a deploy over a converged gadget must not re-enumerate the host."""
-    proc1, cfg = _run(UP, tmp_path, network="enabled", audio_intent=TRUE, audio_gate=TRUE)
+    proc1, cfg = _run(UP, tmp_path, network="enabled", audio_intent=TRUE)
     assert proc1.returncode == 0, proc1.stderr
     before = _tree(cfg)
 
     proc, calls = _converge(
-        tmp_path, cfg, network="enabled", audio_intent=TRUE, audio_gate=TRUE,
+        tmp_path, cfg, network="enabled", audio_intent=TRUE,
     )
 
     assert proc.returncode == 0, proc.stderr
@@ -551,7 +479,7 @@ def test_converge_on_changed_composition_rebuilds_then_refreshes_in_order(tmp_pa
     assert proc1.returncode == 0, proc1.stderr
 
     proc, calls = _converge(
-        tmp_path, cfg, network="enabled", audio_intent=TRUE, audio_gate=TRUE,
+        tmp_path, cfg, network="enabled", audio_intent=TRUE,
     )
 
     assert proc.returncode == 0, proc.stderr
@@ -577,7 +505,7 @@ def test_converge_reads_the_kill_switch_from_the_env_file_it_did_not_inherit(
     )
     # The converged box: kill switch on, audio on -> uac2 only.
     up, cfg = _run(
-        UP, tmp_path, network="disabled", audio_intent=TRUE, audio_gate=TRUE,
+        UP, tmp_path, network="disabled", audio_intent=TRUE,
     )
     assert up.returncode == 0, up.stderr
     assert not _linked(cfg, "ncm.usb0")
@@ -586,7 +514,7 @@ def test_converge_reads_the_kill_switch_from_the_env_file_it_did_not_inherit(
     proc, calls = _converge(
         tmp_path / "converge", cfg,
         network=None, env_file=env_file,
-        audio_intent=TRUE, audio_gate=TRUE,
+        audio_intent=TRUE,
     )
 
     assert proc.returncode == 0, proc.stderr
@@ -615,7 +543,7 @@ def test_env_file_kill_switch_is_read_the_way_the_python_parser_reads_it(tmp_pat
         env_file = _jasper_env(tmp_path / f"env{index}", body)
         proc, _cfg = _run(
             UP, tmp_path / f"case{index}",
-            network=None, env_file=env_file, audio_intent=TRUE, audio_gate=TRUE,
+            network=None, env_file=env_file, audio_intent=TRUE,
         )
         assert proc.returncode == 0, (body, proc.stderr)
         assert f"network={expect_network} audio=1" in proc.stderr, (
@@ -626,7 +554,7 @@ def test_env_file_kill_switch_is_read_the_way_the_python_parser_reads_it(tmp_pat
     env_file = _jasper_env(tmp_path / "envwin", "JASPER_USB_NETWORK=disabled\n")
     proc, _cfg = _run(
         UP, tmp_path / "inherited",
-        network="enabled", env_file=env_file, audio_intent=TRUE, audio_gate=TRUE,
+        network="enabled", env_file=env_file, audio_intent=TRUE,
     )
     assert proc.returncode == 0, proc.stderr
     assert "network=1 audio=1" in proc.stderr
@@ -635,7 +563,7 @@ def test_env_file_kill_switch_is_read_the_way_the_python_parser_reads_it(tmp_pat
     proc, _cfg = _run(
         UP, tmp_path / "absent",
         network=None, env_file=tmp_path / "nope.env",
-        audio_intent=TRUE, audio_gate=TRUE,
+        audio_intent=TRUE,
     )
     assert proc.returncode == 0, proc.stderr
     assert "network=1 audio=1" in proc.stderr
@@ -645,14 +573,14 @@ def test_converge_treats_the_microphone_as_part_of_the_composition(tmp_path):
     """The usb_mic field is why a /wake toggle reaches the gadget at all — and
     why re-applying the shape it already carries does not."""
     proc1, cfg = _run(
-        UP, tmp_path, network="enabled", audio_intent=TRUE, audio_gate=TRUE,
+        UP, tmp_path, network="enabled", audio_intent=TRUE,
         usb_mic=True,
     )
     assert proc1.returncode == 0, proc1.stderr
 
     same, same_calls = _converge(
         tmp_path / "same", cfg, network="enabled", audio_intent=TRUE,
-        audio_gate=TRUE, usb_mic=True,
+        usb_mic=True,
     )
     assert same.returncode == 0, same.stderr
     assert "state=unchanged" in same.stderr
@@ -660,7 +588,7 @@ def test_converge_treats_the_microphone_as_part_of_the_composition(tmp_path):
 
     off, off_calls = _converge(
         tmp_path / "off", cfg, network="enabled", audio_intent=TRUE,
-        audio_gate=TRUE, usb_mic=False,
+        usb_mic=False,
     )
     assert off.returncode == 0, off.stderr
     assert "state=rebuilding" in off.stderr
@@ -719,7 +647,7 @@ def test_converge_fails_closed_and_skips_the_refresh_when_the_rebuild_fails(tmp_
     assert proc1.returncode == 0, proc1.stderr
 
     proc, calls = _converge(
-        tmp_path, cfg, network="enabled", audio_intent=TRUE, audio_gate=TRUE,
+        tmp_path, cfg, network="enabled", audio_intent=TRUE,
         restart_rc=1,
     )
 
@@ -751,7 +679,7 @@ def test_converge_fails_closed_when_a_rebuild_leaves_nothing_bound(tmp_path):
     _up, cfg = _run(UP, tmp_path, network="enabled", audio_intent=FALSE)
 
     proc, calls = _converge(
-        tmp_path, cfg, network="enabled", audio_intent=TRUE, audio_gate=TRUE,
+        tmp_path, cfg, network="enabled", audio_intent=TRUE,
         tears_down=True,
     )
 
@@ -770,7 +698,7 @@ def test_converge_reports_the_composition_it_read_back_not_the_one_it_wanted(
     _up, cfg = _run(UP, tmp_path, network="enabled", audio_intent=FALSE)
 
     proc, _calls = _converge(
-        tmp_path, cfg, network="enabled", audio_intent=TRUE, audio_gate=TRUE,
+        tmp_path, cfg, network="enabled", audio_intent=TRUE,
     )
 
     assert proc.returncode == 0, proc.stderr
@@ -795,43 +723,20 @@ def test_converge_withdraws_the_gadget_when_hardware_is_unavailable(tmp_path):
 # ---------- jasper-usbgadget-wanted (ExecCondition) -------------------------
 
 
-def test_wanted_proceeds_when_network_on(tmp_path):
-    proc, _ = _run(WANTED, tmp_path, network="enabled", audio_intent=FALSE)
-    assert proc.returncode == 0, proc.stderr
-    assert "event=usb_gadget.wanted network=1 audio=0" in proc.stderr
-
-
-def test_wanted_proceeds_when_audio_on(tmp_path):
-    proc, _ = _run(WANTED, tmp_path, network="disabled", audio_intent=TRUE, audio_gate=TRUE)
-    assert proc.returncode == 0, proc.stderr
-    assert "network=0 audio=1" in proc.stderr
-
-
-def test_wanted_skips_when_no_function_wanted(tmp_path):
-    """network disabled AND audio off -> skip (exit 1). This is systemd's
-    'condition not met', which restores the zero-RAM contract."""
-    proc, _ = _run(WANTED, tmp_path, network="disabled", audio_intent=FALSE)
-    assert proc.returncode == 1
-    assert "event=usb_gadget.skip reason=no_function_wanted" in proc.stderr
-
-
-def test_wanted_skips_cleanly_when_no_udc(tmp_path):
-    """Fresh install pre-reboot: no UDC yet -> skip (exit 1), NOT a failure.
-    The doctor's dtoverlay check tells the user to reboot."""
-    proc, _ = _run(WANTED, tmp_path, network="enabled", audio_intent=FALSE, udc_present=False)
-    assert proc.returncode == 1
-    assert "event=usb_gadget.skip reason=no_udc" in proc.stderr
-
-
-def test_wanted_skips_when_hardware_transport_is_unavailable(tmp_path):
-    proc, _ = _run(
-        WANTED,
-        tmp_path,
-        network="enabled",
-        hardware_allowed=FALSE,
-    )
-    assert proc.returncode == 1
-    assert "reason=hardware_unavailable" in proc.stderr
+@pytest.mark.parametrize(("inputs", "code", "event"), [
+    ({}, 0, "wanted network=1 audio=0 audio_reason=intent_disabled_or_parked"),
+    ({"network": "disabled", "audio_intent": TRUE}, 0,
+     "wanted network=0 audio=1 audio_reason=enabled"),
+    # Exit 1 is systemd's "condition not met": a clean skip, not a failure.
+    ({"network": "disabled"}, 1, "skip reason=no_function_wanted where=wanted"),
+    ({"hardware_allowed": FALSE}, 1, "skip reason=hardware_unavailable where=wanted"),
+    # Fresh install before its reboot.
+    ({"udc_present": False}, 1, "skip reason=no_udc where=wanted"),
+])
+def test_wanted_proceeds_only_with_a_function_to_compose(tmp_path, inputs, code, event):
+    proc, _ = _run(WANTED, tmp_path, **inputs)
+    assert proc.returncode == code, proc.stderr
+    assert f"event=usb_gadget.{event}" in proc.stderr
 
 
 def test_usb_audio_requires_canonical_authority_plus_readiness_mirror():
@@ -1460,40 +1365,13 @@ def test_failure_path_reindexes_a_dangling_index_with_no_override_left(
     )
 
 
-def test_up_canonical_off_dominates_stale_enabled_mirror(tmp_path):
-    """Derived enablement cannot authorize UAC2 after the household turns it Off."""
-    proc, cfg = _run(
-        UP,
-        tmp_path,
-        network="enabled",
-        audio_intent=FALSE,
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert "network=1 audio=0" in proc.stderr
-    assert "audio_reason=intent_disabled_or_parked" in proc.stderr
-    assert _linked(cfg, "ncm.usb0")
-    assert not _linked(cfg, "uac2.usb0")
-
-
-def test_wanted_canonical_off_dominates_stale_enabled_mirror(tmp_path):
-    proc, _ = _run(
-        WANTED,
-        tmp_path,
-        network="enabled",
-        audio_intent=FALSE,
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert "network=1 audio=0" in proc.stderr
-    assert "audio_reason=intent_disabled_or_parked" in proc.stderr
-
-
 # ---------- jasper-usbgadget-down (teardown) --------------------------------
 
 
 def test_down_tears_down_both_functions(tmp_path):
     """Compose both functions, then down unbinds + removes BOTH function
     symlinks generically (uac2 + ncm)."""
-    up, cfg = _run(UP, tmp_path, network="enabled", audio_intent=TRUE, audio_gate=TRUE)
+    up, cfg = _run(UP, tmp_path, network="enabled", audio_intent=TRUE)
     assert up.returncode == 0
     assert _linked(cfg, "ncm.usb0") and _linked(cfg, "uac2.usb0")
     proc, _ = _run(DOWN, tmp_path, configfs=cfg)

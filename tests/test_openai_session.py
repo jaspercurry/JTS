@@ -6,9 +6,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import logging
 
+import numpy as np
 import pytest
 
 from tests._provider_fakes import (
@@ -20,6 +22,7 @@ from tests._provider_fakes import (
 )
 from openai.types.realtime import ResponseDoneEvent
 
+from jasper.aec.dsp_numpy import StreamResampler
 from jasper.tools.registry import ToolRegistry, tool
 from jasper.voice._base import ToolCall, upsample_16k_to_24k
 from jasper.voice._supervisor import (
@@ -64,6 +67,17 @@ def _make_conn(
     return conn, factory
 
 
+@contextlib.asynccontextmanager
+async def _open(registry=None, *, instructions="", **kwargs):
+    """A started connection and its first wire; always stopped."""
+    conn, factory = _make_conn(**kwargs)
+    await conn.start(registry or ToolRegistry(), instructions)
+    try:
+        yield conn, factory.conns[0]
+    finally:
+        await conn.stop()
+
+
 async def _begin_response(conn, wire):
     turn = conn._active_turn
     await turn.end_input()
@@ -87,28 +101,23 @@ def _find_event(sent: list[dict], event_type: str) -> dict | None:
 # ---------------------------------------------------------------------------
 
 
-def test_upsample_16k_to_24k_produces_correct_length():
-    """80 ms of 16 kHz mono int16 → 80 ms of 24 kHz mono int16. The
-    polyphase ratio is 3:2, so output samples = input samples * 3 / 2.
-    Checks the math, not just that the call succeeds."""
-    # 80 ms * 16000 Hz = 1280 samples * 2 bytes = 2560 bytes.
-    pcm_16k = b"\x00\x00" * 1280
-    out, state = upsample_16k_to_24k(pcm_16k, None)
-    assert len(out) > 0
-    # 80 ms * 24000 Hz = 1920 samples * 2 bytes = 3840 bytes ± 1 sample
-    # of edge effect. ratecv may emit slightly fewer on the very first
-    # call as the filter warms up; allow a small slack.
-    assert 3800 <= len(out) <= 3840
+def test_mic_upsample_keeps_a_6_khz_tone_and_adds_no_image():
+    """An image of the 6 kHz consonant band would land at 10 kHz."""
+    n = 16_000
+    tone = np.rint(8_000 * np.sin(2 * np.pi * 6_000 * np.arange(n) / 16_000)).astype(np.int16)
+    resampler = StreamResampler(3, 2)
 
+    out = b"".join(
+        upsample_16k_to_24k(tone[start:start + 1280].tobytes(), resampler)
+        for start in range(0, n, 1280)
+    )
 
-def test_upsample_state_continuity_across_chunks():
-    """State persistence is the whole point — passing None in for every
-    frame causes audible discontinuities at frame boundaries. Two
-    successive 40 ms chunks with state should yield ~80 ms total."""
-    pcm = b"\x00\x00" * 640  # 40 ms @ 16 kHz
-    out1, s1 = upsample_16k_to_24k(pcm, None)
-    out2, _ = upsample_16k_to_24k(pcm, s1)
-    assert len(out1) + len(out2) >= 3700
+    # One second of audio, so each FFT bin is 1 Hz.
+    levels = np.abs(np.fft.rfft(np.frombuffer(out, dtype=np.int16) * np.hanning(24_000)))
+    level_db = 20 * np.log10(levels[6_000] / (8_000 * 24_000 / 4))
+    image_db = 20 * np.log10(levels[10_000] / levels[6_000])
+    assert abs(level_db) < 0.5
+    assert image_db < -40
 
 
 @pytest.mark.parametrize("value", ["potato", "off"])
@@ -474,17 +483,18 @@ async def test_typed_setup_error_preserves_retry_and_cue(error_type, code, trans
     await conn.stop()
 
 
-async def test_reasoning_effort_skipped_for_non_dash2_models():
-    """``reasoning.effort`` is only meaningful on reasoning-capable
-    models (gpt-realtime-2). On gpt-realtime-mini it must be omitted —
-    the SDK rejects unknown fields. Adapter checks via "-2" substring."""
-    conn, factory = _make_conn(model="gpt-realtime-mini")
-    registry = ToolRegistry()
-    await conn.start(registry, "system")
+@pytest.mark.parametrize("model, takes_reasoning", [
+    ("gpt-realtime-2-2026-05-07", True),
+    ("gpt-realtime-2.1", True),
+    ("gpt-realtime-mini", False),
+    ("gpt-realtime-2025-08-28", False),
+])
+async def test_reasoning_effort_is_sent_only_to_reasoning_models(model, takes_reasoning):
+    conn, factory = _make_conn(model=model)
+    await conn.start(ToolRegistry(), "system")
     try:
         upd = _find_event(factory.conns[0].sent, "session.update")
-        assert upd is not None
-        assert "reasoning" not in upd["session"]
+        assert ("reasoning" in upd["session"]) is takes_reasoning
     finally:
         await conn.stop()
 
@@ -523,11 +533,7 @@ async def test_send_audio_emits_input_audio_buffer_append_with_base64_pcm():
     """Each turn.send_audio call must produce one
     ``input_audio_buffer.append`` event with base64-encoded 24 kHz PCM
     (the input arrived as 16 kHz; the adapter must upsample)."""
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-    await conn.start(registry, "")
-    try:
-        sess = factory.conns[0]
+    async with _open() as (conn, sess):
         before = len([e for e in sess.sent if e.get("type") == "input_audio_buffer.append"])
         turn = await conn.acquire_turn()
         # 80 ms of silence at 16 kHz = 2560 bytes.
@@ -542,16 +548,10 @@ async def test_send_audio_emits_input_audio_buffer_append_with_base64_pcm():
         # silent-failure heuristic, sized in mic-frame bytes.
         assert turn.bytes_sent() == 2560
         await turn.release()
-    finally:
-        await conn.stop()
 
 
 async def test_send_text_context_adds_text_item_without_response_create():
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-    await conn.start(registry, "")
-    try:
-        sess = factory.conns[0]
+    async with _open() as (conn, sess):
         turn = await conn.acquire_turn()
         baseline = len(sess.sent)
 
@@ -570,8 +570,6 @@ async def test_send_text_context_adds_text_item_without_response_create():
             },
         }]
         await turn.release()
-    finally:
-        await conn.stop()
 
 
 async def test_send_text_context_failure_marks_turn_lost(
@@ -600,11 +598,7 @@ async def test_release_without_commit_does_not_cancel_response():
     response yet, and the server reports a noisy response_cancel_not_active
     error.
     """
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-    await conn.start(registry, "")
-    try:
-        sess = factory.conns[0]
+    async with _open() as (conn, sess):
         turn = await conn.acquire_turn()
         await turn.send_audio(b"\x00\x00" * 1280)
 
@@ -613,16 +607,10 @@ async def test_release_without_commit_does_not_cancel_response():
         assert "response.cancel" not in {
             event["type"] for event in sess.sent[baseline:]
         }
-    finally:
-        await conn.stop()
 
 
 async def test_release_after_commit_cancels_unfinished_response():
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-    await conn.start(registry, "")
-    try:
-        sess = factory.conns[0]
+    async with _open() as (conn, sess):
         turn = await conn.acquire_turn()
         await turn.send_audio(b"\x00\x00" * 1280)
         await turn.end_input()
@@ -632,8 +620,6 @@ async def test_release_after_commit_cancels_unfinished_response():
         assert "response.cancel" in {
             event["type"] for event in sess.sent[baseline:]
         }
-    finally:
-        await conn.stop()
 
 
 @pytest.mark.parametrize("item, played, complete, expected", [
@@ -647,10 +633,7 @@ async def test_release_after_commit_cancels_unfinished_response():
     ("owned", "12", False, None),
 ])
 async def test_truncate_requires_owned_item_and_explicit_boundary(item, played, complete, expected):
-    conn, factory = _make_conn()
-    await conn.start(ToolRegistry(), "")
-    try:
-        sess = factory.conns[0]
+    async with _open() as (conn, sess):
         turn = await conn.acquire_turn()
         turn._received_ms_by_item["owned"] = 5000
         turn._server_turn_complete = complete
@@ -664,8 +647,6 @@ async def test_truncate_requires_owned_item_and_explicit_boundary(item, played, 
                 "type": "conversation.item.truncate", "item_id": "owned",
                 "content_index": 0, "audio_end_ms": expected,
             }
-    finally:
-        await conn.stop()
 
 
 async def test_truncate_failure_redacts_the_connections_own_key(caplog):
@@ -700,72 +681,25 @@ async def test_truncate_failure_redacts_the_connections_own_key(caplog):
         await conn.stop()
 
 
-async def test_cancel_response_noop_when_no_active_response():
-    """response.cancel errors (response_cancel_not_active) when no response
-    is generating. An uncommitted turn has no active response, so
-    cancel_response must not send anything."""
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-    await conn.start(registry, "")
-    try:
-        sess = factory.conns[0]
-        turn = await conn.acquire_turn()
-        await turn.send_audio(b"\x00\x00" * 1280)  # streamed, NOT committed
-
-        baseline = len(sess.sent)
-        await turn.cancel_response("barge_in")
-        assert "response.cancel" not in {
-            event["type"] for event in sess.sent[baseline:]
-        }, "must NOT cancel when there is no active response"
-    finally:
-        await conn.stop()
-
-
-async def test_cancel_response_sends_when_response_in_progress():
-    """After end_input commits the buffer and asks for a response, a
-    response IS in progress (server hasn't completed it), so cancel_response
-    sends response.cancel."""
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-    await conn.start(registry, "")
-    try:
-        sess = factory.conns[0]
+@pytest.mark.parametrize(("input_ended", "server_complete", "cancels"), [
+    (False, False, False),
+    (True, False, True),
+    (True, True, False),
+])
+async def test_cancel_response_is_sent_only_while_a_response_is_active(
+    input_ended, server_complete, cancels,
+):
+    """The server rejects a response.cancel when no response is generating."""
+    async with _open() as (conn, sess):
         turn = await conn.acquire_turn()
         await turn.send_audio(b"\x00\x00" * 1280)
-        await turn.end_input()  # commit + response.create → response active
-
+        if input_ended:
+            await turn.end_input()
+        turn._server_turn_complete = server_complete
         baseline = len(sess.sent)
         await turn.cancel_response("barge_in")
-        assert "response.cancel" in {
-            event["type"] for event in sess.sent[baseline:]
-        }
-    finally:
-        await conn.stop()
-
-
-async def test_cancel_response_noop_after_server_turn_complete():
-    """Once the server has completed the response, there is no longer an
-    active response to cancel — cancel_response is a no-op (idempotent
-    against a late/duplicate barge-in)."""
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-    await conn.start(registry, "")
-    try:
-        sess = factory.conns[0]
-        turn = await conn.acquire_turn()
-        await turn.send_audio(b"\x00\x00" * 1280)
-        await turn.end_input()
-        # Server says the response finished (set by response.done in
-        # production; pinned directly here to isolate the guard).
-        turn._server_turn_complete = True
-
-        baseline = len(sess.sent)
-        await turn.cancel_response("barge_in")
-        assert "response.cancel" not in {
-            event["type"] for event in sess.sent[baseline:]
-        }
-    finally:
-        await conn.stop()
+        sent = _find_event(sess.sent[baseline:], "response.cancel")
+        assert (sent is not None) is cancels
 
 
 async def test_end_input_sends_commit_and_response_create_in_order():
@@ -775,11 +709,7 @@ async def test_end_input_sends_commit_and_response_create_in_order():
 
     Also confirms idempotence: calling end_input twice doesn't double-
     send."""
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-    await conn.start(registry, "")
-    try:
-        sess = factory.conns[0]
+    async with _open() as (conn, sess):
         turn = await conn.acquire_turn()
         await turn.send_audio(b"\x00\x00" * 1280)
 
@@ -796,19 +726,13 @@ async def test_end_input_sends_commit_and_response_create_in_order():
         await turn.end_input()
         assert len(sess.sent) == before_second
         await turn.release()
-    finally:
-        await conn.stop()
 
 
 async def test_audio_delta_event_routes_to_active_turn_audio_queue():
     """Server pushes ``response.output_audio.delta`` events with base64-
     encoded PCM. Each one should appear in ``turn.audio_out_chunks()``
     with the bytes decoded."""
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-    await conn.start(registry, "")
-    try:
-        sess = factory.conns[0]
+    async with _open() as (conn, sess):
         turn = await conn.acquire_turn()
         await _begin_response(conn, sess)
         # Fake server response: one audio chunk + done.
@@ -839,8 +763,6 @@ async def test_audio_delta_event_routes_to_active_turn_audio_queue():
         assert turn.server_turn_complete() is True
         usage = turn.usage()
         assert (usage.input_tokens, usage.output_tokens) == (12, 34)
-    finally:
-        await conn.stop()
 
 
 async def test_turn_release_reports_transcript_sizes_and_never_the_text(caplog):
@@ -850,11 +772,7 @@ async def test_turn_release_reports_transcript_sizes_and_never_the_text(caplog):
     not be logged: the flight recorder dumps buffered records to journald
     around failures, so a household utterance would land there."""
     caplog.set_level(logging.INFO, logger="jasper.voice.openai_session")
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-    await conn.start(registry, "")
-    try:
-        sess = factory.conns[0]
+    async with _open() as (conn, sess):
         turn = await conn.acquire_turn()
         await _begin_response(conn, sess)
         sess.feed({
@@ -883,90 +801,31 @@ async def test_turn_release_reports_transcript_sizes_and_never_the_text(caplog):
         assert (fields["input_tokens"], fields["output_tokens"]) == ("1", "2")
         assert "turn on the kitchen lights" not in record.getMessage()
         assert "Transport error." not in record.getMessage()
-    finally:
-        await conn.stop()
 
 
-async def test_user_audio_transcript_is_exposed_on_active_turn(caplog):
-    caplog.set_level(logging.DEBUG, logger="jasper.voice.openai_session")
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-    await conn.start(registry, "")
-    try:
-        sess = factory.conns[0]
+@pytest.mark.parametrize(("completions", "expected"), [
+    (["turn on the lights"], "turn on the lights"),
+    (["Where's the next?", "Where's the next bus?", "Where's the next bus?"],
+     "Where's the next bus?"),
+    (["turn on the lights", "set them to fifty percent"],
+     "turn on the lights set them to fifty percent"),
+])
+async def test_user_transcript_joins_distinct_completions_only(completions, expected):
+    async with _open() as (conn, sess):
         turn = await conn.acquire_turn()
         await _begin_response(conn, sess)
-        sess.feed({
-            "type": "conversation.item.input_audio_transcription.completed",
-            "transcript": "turn on the kitchen lights",
-        })
-        await wait_until(
-            lambda: turn.user_transcript() == "turn on the kitchen lights",
-            timeout=2.0,
-        )
-        await turn.release()
-    finally:
-        await conn.stop()
-
-
-async def test_user_audio_transcript_dedupes_progressive_completions():
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-    await conn.start(registry, "")
-    try:
-        sess = factory.conns[0]
-        turn = await conn.acquire_turn()
-        await _begin_response(conn, sess)
-        for transcript in (
-            "Where's the next?",
-            "Where's the next bus?",
-            "Where's the next bus?",
-        ):
+        for transcript in completions:
             sess.feed({
                 "type": "conversation.item.input_audio_transcription.completed",
                 "transcript": transcript,
             })
-        await wait_until(
-            lambda: turn.user_transcript() == "Where's the next bus?",
-            timeout=2.0,
-        )
-        await turn.release()
-    finally:
-        await conn.stop()
-
-
-async def test_user_audio_transcript_preserves_distinct_completions():
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-    await conn.start(registry, "")
-    try:
-        sess = factory.conns[0]
-        turn = await conn.acquire_turn()
-        await _begin_response(conn, sess)
-        for transcript in (
-            "turn on the kitchen lights",
-            "set them to fifty percent",
-        ):
-            sess.feed({
-                "type": "conversation.item.input_audio_transcription.completed",
-                "transcript": transcript,
-            })
-        await wait_until(
-            lambda: turn.user_transcript()
-            == "turn on the kitchen lights set them to fifty percent",
-            timeout=2.0,
-        )
-        await turn.release()
-    finally:
-        await conn.stop()
+        sess.feed({"type": "response.done", "response": {}})
+        await wait_until(turn.server_turn_complete, timeout=2.0)
+        assert turn.user_transcript() == expected
 
 
 async def test_audio_chunks_include_openai_provider_item_id():
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-    await conn.start(registry, "")
-    try:
-        sess = factory.conns[0]
+    async with _open() as (conn, sess):
         turn = await conn.acquire_turn()
         await _begin_response(conn, sess)
         sess.feed({
@@ -991,8 +850,6 @@ async def test_audio_chunks_include_openai_provider_item_id():
         chunk = await asyncio.wait_for(task, timeout=1.0)
         assert chunk.pcm == b"audio_chunk_1"
         assert chunk.provider_item_id == "msg_abc123"
-    finally:
-        await conn.stop()
 
 
 async def test_response_done_pushes_sentinel_so_consumer_drains_then_exits():
@@ -1009,11 +866,7 @@ async def test_response_done_pushes_sentinel_so_consumer_drains_then_exits():
         so the watchdog defers while the consumer drains.
       * The consumer's ``audio_out_chunks()`` generator returns cleanly
         the sentinel is dequeued — no infinite hang."""
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-    await conn.start(registry, "")
-    try:
-        sess = factory.conns[0]
+    async with _open() as (conn, sess):
         turn = await conn.acquire_turn()
         await _begin_response(conn, sess)
         for payload in (b"chunk_a", b"chunk_b", b"chunk_c"):
@@ -1036,8 +889,6 @@ async def test_response_done_pushes_sentinel_so_consumer_drains_then_exits():
             chunks.append(chunk.pcm)
         assert chunks == [b"chunk_a", b"chunk_b", b"chunk_c"]
         assert turn.audio_chunks_pending() == 0
-    finally:
-        await conn.stop()
 
 
 async def test_function_call_round_trip():
@@ -1542,11 +1393,7 @@ async def test_unknown_tool_call_returns_error_payload():
     """If the model hallucinates a tool name we don't know about, we
     still must reply (otherwise the model hangs waiting for the
     function_call_output). Reply carries a JSON ``error`` field."""
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-    await conn.start(registry, "")
-    try:
-        sess = factory.conns[0]
+    async with _open() as (conn, sess):
         await conn.acquire_turn()
         await _begin_response(conn, sess)
         sess.feed({
@@ -1575,8 +1422,6 @@ async def test_unknown_tool_call_returns_error_payload():
         )
         body = json.loads(item_create["item"]["output"])
         assert "error" in body
-    finally:
-        await conn.stop()
 
 
 async def test_clean_iteration_exit_triggers_reconnect(caplog):
@@ -1783,40 +1628,19 @@ async def test_proactive_watchdog_fires_before_cap_when_idle():
         await conn.stop()
 
 
-async def test_proactive_watchdog_disabled_when_either_knob_zero():
-    """Either `session_max_sec=0` OR `proactive_buffer_sec=0` disables
-    the watchdog. Default OpenAIRealtimeConnection construction (no
-    knobs passed) must NOT spawn a task — test isolation depends on it.
-    Also covers the Grok production default (both 0)."""
-    factory = _FakeConnectFactory()
+@pytest.mark.parametrize(("session_max_sec", "proactive_buffer_sec"), [
+    (3600.0, 0.0),
+    # A buffer past the cap would fire at once on every reconnect.
+    (300.0, 500.0),
+])
+async def test_proactive_watchdog_disabled(session_max_sec, proactive_buffer_sec):
     conn = OpenAIRealtimeConnection(
         api_key="fake",
-        # Explicitly disabled — buffer is 0.
-        session_max_sec=3600.0,
-        proactive_buffer_sec=0.0,
-        connect_factory=factory,
+        session_max_sec=session_max_sec,
+        proactive_buffer_sec=proactive_buffer_sec,
+        connect_factory=_FakeConnectFactory(),
     )
-    registry = ToolRegistry()
-    await conn.start(registry, "")
-    try:
-        assert conn._proactive_watchdog_task is None
-    finally:
-        await conn.stop()
-
-
-async def test_proactive_watchdog_disabled_when_buffer_exceeds_cap():
-    """Misconfiguration (buffer ≥ cap) must NOT spawn a task that would
-    fire instantly on every reconnect — that's a worse failure than
-    just leaving the watchdog off."""
-    factory = _FakeConnectFactory()
-    conn = OpenAIRealtimeConnection(
-        api_key="fake",
-        session_max_sec=300.0,
-        proactive_buffer_sec=500.0,  # > cap
-        connect_factory=factory,
-    )
-    registry = ToolRegistry()
-    await conn.start(registry, "")
+    await conn.start(ToolRegistry(), "")
     try:
         assert conn._proactive_watchdog_task is None
     finally:
@@ -1850,11 +1674,7 @@ async def test_session_payload_maps_host_intent_to_the_openai_wire_value(
 async def test_committed_stops_send_audio():
     """Once the user audio buffer is committed, further send_audio calls
     are no-ops (the buffer is closed)."""
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-    await conn.start(registry, "")
-    try:
-        sess = factory.conns[0]
+    async with _open() as (conn, sess):
         turn = await conn.acquire_turn()
         await turn.send_audio(b"\x00\x00" * 1280)
         await turn.end_input()
@@ -1866,8 +1686,6 @@ async def test_committed_stops_send_audio():
         ]
         assert len(new_appends) == 0
         await turn.release()
-    finally:
-        await conn.stop()
 
 
 @pytest.mark.parametrize("conn_cls", [OpenAIRealtimeConnection, GrokRealtimeConnection])
@@ -2145,7 +1963,7 @@ async def test_aborted_input_is_cleared_before_the_fresh_command():
         await fresh.send_audio(command)
         await fresh.end_input()
         assert factory.conns == [wire]
-        assert committed == [upsample_16k_to_24k(command, None)[0]]
+        assert committed == [upsample_16k_to_24k(command, StreamResampler(3, 2))]
     finally:
         await conn.stop()
 

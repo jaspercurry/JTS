@@ -112,7 +112,6 @@ def test_clamp_bounds_and_spec_edge_are_the_ssots_values():
     assert room_boundary.ROOM_BOUNDARY_MAX_HZ == 500.0
 
     # flat_spec consumes the edge rather than re-declaring it.
-    assert flat_spec.SPEC_BANDS[0][0] == room_boundary.GATED_SPEC_LOWER_EDGE_HZ
     assert flat_spec.REFERENCE_BAND_HZ[0] == room_boundary.GATED_SPEC_LOWER_EDGE_HZ
 
 

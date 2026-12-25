@@ -30,14 +30,14 @@ from jasper.platform.log_event import log_event
 from jasper.platform.env_file import read_env_file
 from jasper.platform.env_load import WEATHER_ENV_PATH
 from ._common import (
-    RESTART_CLAUSE,
     WizardHandler,
     begin_request,
     csrf_field_html,
+    flash_error,
+    flash_saved,
     form_guarded,
     send_html_response,
     send_rejected_form,
-    send_see_other,
     value_for_env as _value_for,
 )
 from .chrome import (
@@ -303,13 +303,13 @@ def _make_handler(cfg: dict[str, str]) -> type[BaseHTTPRequestHandler]:
             logger.exception("could not write weather.env")
             send_rejected_form(handler, page, flash=f"Could not save: {e}")
             return
-        clause = RESTART_CLAUSE[restart_voice_daemon().outcome]
+        outcome = restart_voice_daemon().outcome
         # No coords in the log — they're the household's home location.
         log_event(logger, "weather.save", client=handler.address_string())
         location = "./"
         if back != DEFAULT_BACK_HREF:
             location += "?" + urllib.parse.urlencode({"return_to": back})
-        send_see_other(handler, location, flash=f"Saved.{clause}")
+        flash_saved(handler, "Saved.", outcome, location=location)
 
     @form_guarded
     def _post_clear(
@@ -333,14 +333,11 @@ def _make_handler(cfg: dict[str, str]) -> type[BaseHTTPRequestHandler]:
             )
         except OSError as e:
             logger.exception("could not clear weather.env")
-            send_see_other(handler, "./", flash=f"Could not save: {e}")
+            flash_error(handler, "Could not save", e)
             return
-        clause = RESTART_CLAUSE[restart_voice_daemon().outcome]
+        outcome = restart_voice_daemon().outcome
         log_event(logger, "weather.clear", client=handler.address_string())
-        send_see_other(
-            handler, "./",
-            flash=f"Cleared weather default.{clause}",
-        )
+        flash_saved(handler, "Cleared weather default.", outcome)
 
     _GET_ROUTES = {"/": _get_index}
     _POST_ROUTES = {"/save": _post_save, "/clear": _post_clear}

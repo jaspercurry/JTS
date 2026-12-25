@@ -145,7 +145,6 @@ def test_conductor_threads_geometry_and_result_to_analyze():
     fakes = FakeSeams()
     c = _conductor(fakes)  # driver_spacing_m=0.15
     result = _capture()
-    c.authorize_begin(1, 1)
     _run_phase(c, 1, 1, result)
     assert len(fakes.analyzed) == 1
     phase, _prog_phase, seen_result, _priors, geometry = fakes.analyzed[0]

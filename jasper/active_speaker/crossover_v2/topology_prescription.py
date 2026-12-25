@@ -398,11 +398,6 @@ def candidate_topology(candidate: Any) -> dict[str, Any] | None:
 def topology_prescription_response_format() -> dict[str, Any]:
     """What a prescriber writes in a document's ``topology`` section to pin a corner."""
     return {
-        "severity": (
-            "a refused section refuses the whole document; it is never "
-            "clamped to a legal corner and never partially applied"
-        ),
-        "authority": TOPOLOGY_AUTHORITY_OPERATOR_PINNED,
         "fields": {
             "kind": (
                 f"required, must be exactly {TOPOLOGY_PRESCRIPTION_KIND!r}"
@@ -425,12 +420,5 @@ def topology_prescription_response_format() -> dict[str, Any]:
             ),
             "basis_note": "optional human line beside the artifacts",
         },
-        "refusals": sorted(TOPOLOGY_PRESCRIPTION_REFUSAL_REASONS),
         "advisory_codes": sorted(TOPOLOGY_ADVISORY_CODES),
-        "not_accepted": {
-            "polarity": (
-                "pinned in the document's alignment section, which owns the "
-                "field; sending it here is refused as an unknown field"
-            ),
-        },
     }

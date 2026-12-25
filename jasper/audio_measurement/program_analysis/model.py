@@ -56,7 +56,7 @@ class ConfiguredPathConditioningError(ValueError):
 
 
 # Max disagreement between drift baselines, samples-equivalent (§5.6.3):
-# measured `_subsample_separation` floor over a 28-capture corpus is
+# measured floor of `drift._separations` over a 28-capture corpus is
 # 0.04-0.30 samples; a +4-sample insertion rejects, +2 passes.
 GLITCH_RESIDUAL_SAMPLES = 1.5
 MAX_DRIFT_PPM = 500.0
@@ -93,28 +93,17 @@ INTEGRITY_PASS = "pass"
 INTEGRITY_FAIL = "fail"
 INTEGRITY_NOT_EVALUATED = "not_evaluated"
 
-# Frame accounting, asked before anything about the signal (both read
-# FrameLedger; independently caused losses need both checks).
+# Lost frames, asked before anything about the signal.
 INTEGRITY_CHECK_CAPTURE_OVERRUN = LOST_AT_CAPTURE_OVERRUN
-INTEGRITY_CHECK_FRAME_LEDGER = "frame_ledger"
 # The checks a single summed sweep CAN answer.
 INTEGRITY_CHECK_SWEEP_HEARD = "summed_sweep_heard"
 INTEGRITY_CHECK_SWEEP_SCHEDULE = "summed_sweep_schedule"
 INTEGRITY_CHECK_CLIPPED_RUN = "clipped_run"
-# Repeat checks a VERIFY take records not evaluated: it plays one summed sweep.
-INTEGRITY_CHECK_REPEAT_EPSILON = "repeat_epsilon"
-INTEGRITY_CHECK_WITHIN_ROLE_DESYNC = "within_role_desync"
-INTEGRITY_CHECK_DISCONTINUITY_STEP = "discontinuity_step"
 
 # Why each unevaluated check could not run, stored on the check itself.
-_INTEGRITY_NO_REPEAT_PAIR = "verify plays one summed sweep: no repeat pair"
-_INTEGRITY_STEP_NEEDS_MORE_SWEEPS = (
-    "a step fit needs more located sweeps for two residual degrees of freedom"
-)
 _INTEGRITY_NO_SUMMED_SWEEP = "no summed sweep located in this capture"
 _INTEGRITY_NO_STIMULUS = "no stimulus segment located in this capture"
 _INTEGRITY_NO_CAPTURE_REPORT = "the recorder reported no capture-gap counters"
-_INTEGRITY_NO_FRAME_COUNT = "the capture page declared no frame count"
 _INTEGRITY_SWEEP_NOT_HEARD = (
     "the summed sweep was not confidently located, so its schedule residual "
     "is not evidence"
@@ -177,6 +166,10 @@ DRIVER_SNR_ALIGNMENT_KEY = "alignment"
 # magnitude / alignment (mirrors deconv defaults).
 IR_PRE_MS = 5.0
 IR_POST_MS = 60.0
+
+#: Points of every program-analysis FFT, so MEASURE and VERIFY share one grid. The longest window
+#: transformed is 505 ms, 24,240 samples at 48 kHz; more points only pad it with zeros.
+ANALYSIS_NFFT = 1 << 16
 
 # Gain solve: land the MEASURE capture peak in [-12, -9] dBFS with >=6 dB
 # guard. A CEILING rather than a target — see `_solve_role_gain`.
@@ -312,13 +305,9 @@ VERIFY_TRACKING_SMOOTHING_FRACTION = 6
 # full-band — see `_analyze_verify`.
 VERIFY_NOTCH_EXCLUSION_DB = 12.0
 
-# Three flatness claims, fixed ownership: "is the speaker flat?" is
-# jasper.active_speaker.flat_spec's cloud gauge; "did THIS crossover track
-# its prediction?" is `verify_tracking` below; "did THIS crossover hand off
-# as designed?" is `verify_absolute` below. The cloud gauge cannot own the
-# last two: it is assembled after the VERIFY verdict, some paths have no
-# post-apply cloud at all, and its spatial mean/self-reference answer a
-# different question.
+# Two claims, fixed ownership: "did THIS crossover track its prediction?" is
+# `verify_tracking` below; "did THIS crossover hand off as designed?" is
+# `verify_absolute` below. Neither says the speaker is flat.
 
 
 @dataclass(frozen=True)
@@ -612,9 +601,8 @@ class DriverResponse:
     repeat_index: int | None = None
     late_energy: Mapping[str, float] | None = None
     impulse: RecordedImpulse | None = None
-    #: The same arrival read ungated, at the banked grid's bins of ``freqs_hz``
-    #: (:func:`~jasper.audio_measurement.evidence_grid.evidence_bins`), for a
-    #: response on the gate path (ADR-0383 §2); ``None`` for an exempt one.
+    #: The same arrival read ungated, on ``freqs_hz``, for a response on the
+    #: gate path (ADR-0383 §2); ``None`` for an exempt one.
     ungated_tf: np.ndarray | None = None
 
     @property
@@ -937,7 +925,7 @@ class ProgramAnalysis:
     # (incl. spatial-cloud positions). ``None`` on CHECK/MEASURE means "no
     # evidence", never "clean" — see :class:`CaptureIntegrity`.
     capture_integrity: CaptureIntegrity | None = None
-    # End-to-end frame accounting, set on EVERY phase by
+    # The recorder's lost-frame counters, set on EVERY phase by
     # `analyze_program_capture` (unlike `capture_integrity`, which only
     # VERIFY turns into graded checks). ``None`` only on analyses built
     # directly rather than through `analyze_program_capture`.

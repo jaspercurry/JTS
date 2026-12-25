@@ -16,6 +16,8 @@ Type=simple
 ExecStart=/usr/local/sbin/jasper-usb-hcd-recover
 Restart=always
 RestartSec=5
+# The script's TERM trap exits 143, so a normal stop is not a failure.
+SuccessExitStatus=143
 Nice=10
 # Holds the per-boot re-bind counters. Preserved across a restart of this unit
 # (the cap must survive one) and gone at the next boot, which is its scope.

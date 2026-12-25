@@ -594,25 +594,11 @@ def active_dac_profile_id(path: str | Path | None = None) -> str | None:
     the same driven decision republished by the same pass for consumers that
     can only read env (jasper-outputd's ExecCondition, the bash AEC
     reconciler); it persists across a reboot while this ``/run`` record does
-    not, so it can name a DAC that is no longer fitted — read it through
-    :func:`published_dac_id` only when the question is what that publication
-    says.
+    not, so it can name a DAC that is no longer fitted.
     """
 
     state = load_state(path)
     return None if state is None else state.active_profile_id
-
-
-def published_dac_id(env: Mapping[str, str]) -> str:
-    """The DAC identity the reconciler published to ``env`` (``unknown`` if none).
-
-    Reads an env SNAPSHOT — a parsed ``jasper.env`` — never the live record;
-    see :func:`active_dac_profile_id` for the difference. For the AEC gate
-    family this is the right question: the bash AEC reconciler derives the gate
-    from this key and records the gate beside it in the same file.
-    """
-
-    return normalize_output_device_id(env.get("JASPER_AUDIO_DAC_ID"))
 
 
 def current_usb_data_role(

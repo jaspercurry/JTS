@@ -9,17 +9,15 @@ every view, or with a round the views that read it."""
 import argparse
 from types import SimpleNamespace
 import json
-import shlex
 from pathlib import Path
 
 import pytest
 
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
-from jasper.active_speaker.crossover_v2.round_inputs import INDEX_FILENAME
 from jasper.active_speaker.measurement_programs import PURPOSES, available_presets, preset
 from jasper.active_speaker.round_catalog import round_calls
 from jasper.active_speaker.round_view_artifacts import CATALOG, PROG, READS, READS_LAPTOP, bookkeeping_views
-from jasper.active_speaker.tuning_calls import TUNE, tune_call
+from jasper.active_speaker.tuning_calls import TUNE
 from jasper.cli import round_views, tune
 from tests.crossover_v2_banked_round import bank_seat_round, located_calls
 from tests.run_manifest_fixture import write_manifest
@@ -96,37 +94,36 @@ def test_the_list_names_every_view_a_programs_rounds_can_use_within_its_bound(pr
     assert answer["views"] == {name: CATALOG[f"{PROG} {name}"].question for name in answer["views"]}
 
 
-def test_a_rounds_index_and_its_view_list_name_what_reads_it_from_one_function(tmp_path, capsys):
-    """The index names the list call, then each call the round alone fills; the list
-    names the views among them, and those that also need another round."""
-    root = bank_seat_round(tmp_path / "rounds 'quoted' $(x)")
+def test_a_rounds_calls_and_its_view_list_name_what_reads_it_from_one_function(tmp_path, capsys):
+    """The list names the views among the calls the round alone fills, and those that also need another round."""
+    root = bank_seat_round(tmp_path)
     write_manifest(root, program="room")
     packet_of(root)
 
-    index = (root / INDEX_FILENAME).read_text().splitlines()
-    first, *calls = [shlex.split(line[3:-1]) for line in index[index.index("## Tools"):] if line.startswith("- `")]
-    assert first == shlex.split(tune_call("view", "--round", str(root)))
-    answer = _listed(capsys, *first[2:])
+    calls = [call["argv"] for call in located_calls(root) if not call["needs"]]
+    answer = _listed(capsys, "--round", str(root))
     assert (answer["subject"], answer["parameters"]["program"]) == ({"round_id": root.name}, None)
-    assert {argv[2] for argv in calls if argv[:2] == first[:2]} | {"repeat", "compare"} == {
+    assert {argv[2] for argv in calls if argv[1] == "view"} | {"repeat", "compare"} == {
         name.split()[0] for name in answer["views"]}
 
     view, = (call["out"] for call in located_calls(root) if call["tool"] == f"{PROG} frequency")
     banked = view.read_bytes()
     assert tune.main(["view", "frequency", "--round", str(root)]) == round_views.EXIT_OK
     assert "out" not in json.loads(capsys.readouterr().out) and view.read_bytes() == banked
-    grade = next(argv for argv in calls if argv[:3] == [*first[:2], "room-grade"])
+    grade = next(argv for argv in calls if argv[1:3] == ["view", "room-grade"])
     assert tune.main(grade[1:]) == round_views.EXIT_OK
     capsys.readouterr()
-    assert _listed(capsys, *first[2:], "--program", "speaker")["views"] == {}
+    assert _listed(capsys, "--round", str(root), "--program", "speaker")["views"] == {}
 
 
 def _one_set(preset: str, role: str) -> dict:
-    """A one-set round of ``preset`` whose set measured ``role``: one kept take in front and one behind."""
+    """A one-set round of ``preset`` whose set measured ``role``: one kept take in front, one behind, and one
+    at the seat that holds no response."""
+    curve = {"role": role, "window": "gated" if role != "summed" else "ungated"}
     return {"preset": preset, "sets": [{"set_id": "s", "capture_basis": {"role": role},
             "takes": [{"take_id": kind, "selected": True, "pose": {"kind": kind, "azimuth_deg": 0, "elevation_deg": 0},
-                       "curves": [{"role": role, "window": "gated" if role != "summed" else "ungated"}]}
-                      for kind in ("bearing", "behind")]}]}
+                       "curves": curves}
+                      for kind, curves in (("bearing", [curve]), ("behind", [curve]), ("seat", []))]}]}
 
 
 @pytest.mark.parametrize("preset,role", [("speaker/mark", "woofer"), ("speaker/mark", "summed"), ("room/seat", "summed")])
@@ -140,5 +137,7 @@ def test_a_one_set_rounds_calls_parse_name_their_set_and_file_apart(preset, role
         assert ("--set" in call["argv"]) == ("<set-id>" in row.argv)
         if "<set-id>" in row.argv and row.bookkeeping:
             assert call["artifact"] == row.artifact
-    artifacts = [call["artifact"] for call in ready if call["take_id"] and call["artifact"]]
+    by_take = [call for call in ready if call["take_id"]]
+    assert {call["take_id"] for call in by_take} == {"bearing", "behind"}
+    artifacts = [call["artifact"] for call in by_take if call["artifact"]]
     assert artifacts and len(set(artifacts)) == len(artifacts)

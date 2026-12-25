@@ -3,8 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The daemon skeleton `jasper-fanin` and `jasper-outputd` share: the
-//! hand-built JSON emitter their observability payloads are written with
-//! ([`json`]), the journal logger ([`init_logging`]), the progress-gated
+//! STATUS helpers ([`json`]), the journal logger ([`init_logging`]), the progress-gated
 //! watchdog ([`Heartbeat`]), the local control socket
 //! they answer on ([`uds`]), the systemd notify seam, the config-class park
 //! contract, and how a helper thread is spawned. Audio-free and ALSA-free.

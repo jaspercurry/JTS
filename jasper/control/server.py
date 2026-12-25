@@ -112,7 +112,6 @@ _POST_ROUTES: dict[str, tuple[str, Capability | None]] = {
     "/aec/firmware/update": ("_post_aec_firmware_update", Capability.WAKE_DETECTION),
     "/aec/commission": ("_post_aec_commission", Capability.WAKE_DETECTION),
     "/debug": ("_post_debug", None),
-    "/system/audio-quality": ("_post_system_audio_quality", None),
     "/system/usb-latency": ("_post_system_usb_latency", None),
     "/measurement/hold": ("_post_measurement_hold", None),
     "/measurement/release": ("_post_measurement_release", None),
@@ -549,7 +548,7 @@ class _ControlHandler(
     def _guard_household_credential(self) -> bool:
         """On a paired speaker, /grouping/set needs the household credential.
 
-        Every caller of /grouping/set (the bond fan-out, sync apply and the
+        Every caller of /grouping/set (the /rooms fan-outs and the
         autonomous re-group) reads the household secret from disk and sends
         it as X-JTS-Household. An unpaired speaker has no secret and accepts
         (the first bond distributes the secret over this route). Every other
@@ -805,7 +804,7 @@ def _start_companion_services() -> Any:
     # plane recovers without manual intervention.
     shairport_supervisor.start_supervisor()
     # Userspace-liveness supervisor for the case where PID 1 still pats the
-    # kernel watchdog but userspace is dead. Probes the sshd banner and
+    # kernel watchdog but userspace is dead. Probes a process start and
     # /proc/loadavg; clean `systemctl reboot` after 3 consecutive failures,
     # rate-limited to 1 reboot per 24 hours.
     system_supervisor.start_supervisor()

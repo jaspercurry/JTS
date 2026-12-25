@@ -112,7 +112,6 @@ Read further:
 jasper/            Product Python: daemons, wizards, CLIs, tool packs
   mux.py              Renderer arbitration (latest-source-wins)
   local_sources/      Music-source lifecycle: registry, renderer and session state
-  playback_state/     The capture-plan contract shared by commissioning and the wired capture driver
   volume/             Speaker volume: percent-to-dB curve, persisted level, reconcile, handoff
   camilla/            CamillaDSP client, config apply and emit, fader owner, volume floor and ceiling
   measurement_window/ The measurement window, the control hold and the voice lease
@@ -127,7 +126,6 @@ jasper/            Product Python: daemons, wizards, CLIs, tool packs
   net/                HTTP guardrails, mDNS/Avahi, Wi-Fi repair
   aec/                Input-path reconciler and the chip-AEC bridge
   chip_aec/           Chip-AEC alignment, policy, health and commission records
-  audio_validation/   Live chip-AEC and hardware validation checks, probes, artifacts
   route/              Audio runtime plan, route policy, ring readiness, latency mode, Snapcast rings
   fanin/              Python helpers for jasper-fanin: coupling, ring config, route health
   output/             DAC registry, HAT EEPROM, output topology, speaker layout

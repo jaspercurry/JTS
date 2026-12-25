@@ -3,10 +3,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // sections.js — data → view builders, one per dashboard card. Each takes a
-// slice of the /system/snapshot and returns DOM (or, for the in-place audio
-// toggle, mutates its refs). Pure: no fetching, no polling — views.js owns
-// orchestration. Memory, memory-pressure and disk tones come judged in the
-// snapshot; the other tones use the named helpers in format.js.
+// slice of the /system/snapshot and returns DOM (or, for the in-place USB
+// latency control, mutates its refs). Pure: no fetching, no polling —
+// views.js owns orchestration. Memory, memory-pressure and disk tones come
+// judged in the snapshot; the other tones use the named helpers in format.js.
 
 import { h } from "/assets/shared/js/dom.js";
 import { sparkline, cpuBars } from "./charts.js";
@@ -15,23 +15,6 @@ import {
   memoryPressureInfo, loadPressureInfo, cpuUsageInfo, temperatureDisplay,
 } from "./format.js";
 import { statCard, defList, badge } from "./components.js";
-
-export const AUDIO_OPTIONS = [
-  {
-    converter: "samplerate_medium", label: "Medium",
-    body: "Lower CPU; expected to sound the same for normal listening.",
-  },
-  {
-    converter: "samplerate_best", label: "Best",
-    body: "Highest ultrasonic-band fidelity; higher CPU and hardware-sensitive.",
-  },
-];
-
-export function audioQualityLabel(converter) {
-  if (converter === "samplerate_best") return "Best";
-  if (converter === "samplerate_medium") return "Medium";
-  return converter || "—";
-}
 
 // Placeholder shown in a metrics-dependent section before the first sample.
 export function waitingNote(spanGrid) {
@@ -267,22 +250,6 @@ export function haBody(ha) {
   return out;
 }
 
-// ---- audio conversion (in-place update of the persistent buttons) --------
-
-export function updateAudioQuality(aq, q) {
-  const requested = q && q.converter;
-  const active = q && q.active_converter;
-  aq.requested.textContent = audioQualityLabel(requested);
-  aq.active.textContent = active ? audioQualityLabel(active) : "unknown";
-  if (q && q.error) aq.status.textContent = "State warning: " + q.error;
-  else if (q && q.summary) aq.status.textContent = q.summary;
-  // (else leave whatever transient "Applying…/Failed" text the action set.)
-  aq.buttons.forEach((b) => {
-    b.el.setAttribute("aria-pressed", b.converter === requested ? "true" : "false");
-    if (!b.el.dataset.applying) b.el.disabled = false;
-  });
-}
-
 // ---- USB latency (in-place update of the persistent buttons) ------------
 
 function usbLatencyLabel(mode) {
@@ -325,12 +292,12 @@ export function updateUsbLatency(refs, state) {
 // ---- network -------------------------------------------------------------
 
 export function networkList(cur) {
-  const tn = cur.throttled_now || 0, th = cur.throttled_history || 0;
+  const tn = cur.throttled_now, th = cur.throttled_history;
   return defList([
     ["Total RX since boot", fmtBytes(cur.net_rx_bytes)],
     ["Total TX since boot", fmtBytes(cur.net_tx_bytes)],
-    ["Throttle bits", (tn || th)
-      ? "0x" + (tn || 0).toString(16) + " (since-boot 0x" + (th || 0).toString(16) + ")"
+    ["Throttle bits", tn == null ? "not read"
+      : (tn || th) ? "0x" + tn.toString(16) + " (since-boot 0x" + th.toString(16) + ")"
       : "0x0 (healthy)"],
   ]);
 }

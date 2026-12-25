@@ -274,9 +274,7 @@ class Held(NamedTuple):
 
 
 #: The persisted key naming WHICH MICROPHONE measured the round this entry
-#: came from. A named constant because a second writer emits it too
-#: (``driver_prescription_to_candidate_fields``) and a spelling drift would
-#: silently drop the tier its readers grade against rather than fail (#2649).
+#: came from.
 MIC_TIER_FIELD = "mic_tier"
 
 
@@ -291,10 +289,7 @@ class LinearizationFit:
     Measured on the REALIZED cascade (:func:`complex_correction_response`, the exact
     RBJ biquads CamillaDSP emits), never the internal Lorentzian.
 
-    FIT DIAGNOSTICS, per-driver — not the flat-linearization spec claim,
-    which is graded on the spatially-combined cloud by
-    :func:`jasper.active_speaker.flat_spec.evaluate_flat_spec`. The two
-    answer different questions on different curves and may disagree.
+    FIT DIAGNOSTICS, per-driver: no claim that the whole speaker is flat.
     """
 
     role: str

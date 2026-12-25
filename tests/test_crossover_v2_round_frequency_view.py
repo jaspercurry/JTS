@@ -877,15 +877,17 @@ def test_a_take_is_read_from_its_record_never_its_recording(summed_capture_bundl
         assert json.loads(capsys.readouterr().out)["code"] == TAKE_CURVES_NOT_BANKED
 
 
-def test_a_take_banked_before_its_bass_reading_refuses_the_bass_view_by_that_field(
-    summed_capture_bundle, monkeypatch, capsys,
+@pytest.mark.parametrize("field", ["analysis.bass", "sample_db"])
+def test_a_take_banked_before_a_field_the_bass_view_reads_refuses_it_by_that_field(
+    summed_capture_bundle, monkeypatch, capsys, field,
 ):
     bundle, _, _, bank = summed_capture_bundle
     banked_blocks = analysis_blocks
 
     def before_the_field(analysis, program, bands):
         blocks = banked_blocks(analysis, program, bands)
-        del blocks["analysis"]["bass"]
+        for block in [blocks["analysis"]] if field == "analysis.bass" else blocks["curves"]:
+            del block[field.rpartition(".")[2]]
         return blocks
 
     monkeypatch.setattr(sys.modules[__name__], "analysis_blocks", before_the_field)
@@ -893,7 +895,7 @@ def test_a_take_banked_before_its_bass_reading_refuses_the_bass_view_by_that_fie
     write_manifest(bundle, program="bass")
     assert tune.main(["view", "bass", "--round", str(bundle)]) == EXIT_REFUSED
     answer = json.loads(capsys.readouterr().out)
-    assert (answer["code"], answer["evidence"]["field"]) == (TAKE_CURVES_NOT_BANKED, "analysis.bass")
+    assert (answer["code"], answer["evidence"]["field"]) == (TAKE_CURVES_NOT_BANKED, field)
 
 
 def test_a_selected_take_whose_analysis_failed_refuses_the_bass_view_by_name(summed_capture_bundle, tmp_path, capsys):

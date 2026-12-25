@@ -92,7 +92,7 @@ def test_commissioning_config_preserves_production_safety():
     for role in ("woofer", "tweeter"):
         limiter = parsed["filters"][f"as_{role}_startup_limiter"]["parameters"]
         assert limiter["clip_limit"] == -12.0
-        assert limiter["soft_clip"] is True
+        assert limiter["soft_clip"] is False
 
 
 def test_applied_response_mode_uses_crossover_hp_not_bringup_hp():

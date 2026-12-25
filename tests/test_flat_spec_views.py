@@ -11,57 +11,14 @@ import math
 import numpy as np
 import pytest
 
-from jasper.active_speaker.flat_spec import BandResult, FlatSpecReport
-from jasper.active_speaker.flat_spec_views import (
-    PositionCurve,
-    directivity_table,
-)
+from jasper.active_speaker.flat_spec_views import DirectivityTable, PositionCurve, directivity_table
 
 ONAX = "onax"
 OFFAX = "offax"
 
-# The arm-run's own graded geometry: (f_lo, f_hi, graded_lo, n_bins).
-CORPUS_BANDS = (
-    (250.0, 2000.0, 357.14285714285717, 1121),
-    (2000.0, 8000.0, 2000.0, 4096),
-    (8000.0, 16000.0, 8000.0, 5462),
-)
-TRUSTED_FLOOR_HZ = 357.14285714285717
-
-
-def _report(
-    rms_per_band: tuple[float | None, ...],
-    *,
-    excluded: int = 0,
-    intervals: tuple[tuple[float, float], ...] = (),
-) -> FlatSpecReport:
-    """A report carrying the corpus geometry and the given per-band RMS values."""
-    bands = tuple(
-        BandResult(
-            f_lo_hz=f_lo,
-            f_hi_hz=f_hi,
-            tolerance_db=2.0,
-            max_deviation_db=None if rms is None else rms,
-            max_deviation_hz=None if rms is None else (f_lo + f_hi) / 2.0,
-            rms_deviation_db=rms,
-            n_bins=n_bins,
-            n_excluded=excluded,
-            evaluable=rms is not None,
-            within_target=None if rms is None else True,
-            graded_lo_hz=graded_lo,
-        )
-        for (f_lo, f_hi, graded_lo, n_bins), rms in zip(CORPUS_BANDS, rms_per_band, strict=True)
-    )
-    return FlatSpecReport(
-        reference_db=-24.0,
-        bands=bands,
-        overall_within_target=False,
-        excluded_intervals=intervals,
-        best_effort_above_hz=16000.0,
-        smoothing_fraction=3,
-        trusted_floor_hz=TRUSTED_FLOOR_HZ,
-        reference_band_hz=(TRUSTED_FLOOR_HZ, 8000.0),
-    )
+#: The arm-run's own trusted floor, and each spec band's edges on it.
+FLOOR_HZ = 357.14285714285717
+BANDS_HZ = ((FLOOR_HZ, 2000.0), (2000.0, 8000.0), (8000.0, 16000.0))
 
 
 def _log_grid(n: int = 89, lo_hz: float = 142.8571) -> np.ndarray:
@@ -71,6 +28,10 @@ def _log_grid(n: int = 89, lo_hz: float = 142.8571) -> np.ndarray:
 
 def _flat_curve(grid: np.ndarray, level_db: float = -24.0) -> np.ndarray:
     return np.full(len(grid), level_db, dtype=float)
+
+
+def _table(*positions: PositionCurve, floor_hz: float = FLOOR_HZ) -> DirectivityTable:
+    return directivity_table(positions, reference_role=ONAX, trusted_floor_hz=floor_hz)
 
 
 def _hand_power_mean_db(values_db: np.ndarray) -> float:
@@ -94,7 +55,6 @@ def _position(
         role=role,
         freqs_hz=grid,
         magnitude_db=curve,
-        smoothing_fraction=6,
         degrees=degrees,
         take_id=f"{position_id}_a01",
     )
@@ -128,7 +88,7 @@ def test_directivity_without_a_reference_role_keeps_every_row_and_says_why() -> 
         _position("p_off_a", OFFAX, grid, _flat_curve(grid)),
         _position("p_off_b", OFFAX, grid, _flat_curve(grid)),
     )
-    table = directivity_table(_report((0.7, 0.5, 0.9)), positions, reference_role=ONAX)
+    table = _table(*positions)
     assert table.evaluable is False
     assert table.not_evaluated_reason != ""
     # Nothing is dropped: a consumer counting rows sees what it handed in.
@@ -144,24 +104,12 @@ def test_a_position_off_the_shared_grid_is_reported_not_resampled() -> None:
         _position("p_on", ONAX, grid, _flat_curve(grid)),
         _position("p_off", OFFAX, other, _flat_curve(other)),
     )
-    table = directivity_table(_report((0.7, 0.5, 0.9)), positions, reference_role=ONAX)
+    table = _table(*positions)
     assert table.evaluable is True
     stray = next(row for row in table.rows if row.position_id == "p_off")
     assert stray.evaluable is False
     assert "grid" in stray.not_evaluated_reason
     assert stray.normalized_db == ()
-
-
-def test_the_directivity_table_publishes_no_verdict() -> None:
-    """The session has exactly one verdict and one producer of it (#1868)."""
-    grid = _log_grid()
-    report = _report((0.7, 0.5, 0.9))
-    blob = json.dumps(
-        directivity_table(report, _cloud(grid, 1.0), reference_role=ONAX).to_dict(),
-    )
-    assert '"within_target"' not in blob
-    assert '"overall_within_target"' not in blob
-    assert '"tolerance_db"' not in blob
 
 
 # --------------------------------------------------------------------------
@@ -171,16 +119,15 @@ def test_the_directivity_table_publishes_no_verdict() -> None:
 
 def test_the_directivity_table_says_whether_its_angles_are_complete() -> None:
     grid = _log_grid()
-    report = _report((0.7, 0.5, 0.9))
-    full = directivity_table(report, _cloud(grid, 1.0, with_angles=True), reference_role=ONAX)
-    none = directivity_table(report, _cloud(grid, 1.0, with_angles=False), reference_role=ONAX)
+    full = _table(*_cloud(grid, 1.0, with_angles=True))
+    none = _table(*_cloud(grid, 1.0, with_angles=False))
     assert full.angles_recorded is True
     assert none.angles_recorded is False
     # A partial join is not "recorded": one missing angle makes the table
     # role-labelled, so a consumer cannot read a `None` as 0 degrees.
     mixed = list(_cloud(grid, 1.0, with_angles=True))
     mixed[2] = _position("p_off_a", OFFAX, grid, mixed[2].magnitude_db, degrees=None)
-    partial = directivity_table(report, tuple(mixed), reference_role=ONAX)
+    partial = _table(*mixed)
     assert partial.angles_recorded is False
     # The numbers are unaffected by the missing label.
     assert [row.level_offset_db for row in partial.rows] == [
@@ -200,7 +147,7 @@ def test_a_lone_reference_position_normalises_to_exactly_zero() -> None:
         _position("p_on", ONAX, grid, _flat_curve(grid)),
         _position("p_off", OFFAX, grid, _flat_curve(grid) - 3.0),
     )
-    table = directivity_table(_report((0.7, 0.5, 0.9)), positions, reference_role=ONAX)
+    table = _table(*positions)
     reference_row = next(row for row in table.rows if row.position_id == "p_on")
     assert reference_row.in_reference is True
     assert max(abs(v) for v in reference_row.normalized_db) == pytest.approx(0.0, abs=1e-12)
@@ -225,16 +172,15 @@ def test_the_directivity_split_adds_back_up() -> None:
         _position("p_on", ONAX, grid, _flat_curve(grid)),
         _position("p_off", OFFAX, grid, tilted),
     )
-    report = _report((0.7, 0.5, 0.9))
-    table = directivity_table(report, positions, reference_role=ONAX)
+    table = _table(*positions)
     off_row = next(row for row in table.rows if row.position_id == "p_off")
     normalized = np.asarray(off_row.normalized_db)
     freqs = np.asarray(table.freqs_hz)
-    for band, source in zip(off_row.bands, report.bands, strict=True):
+    for band, (graded_lo, hi) in zip(off_row.bands, BANDS_HZ, strict=True):
         assert band.evaluable is True
         assert band.level_offset_db is not None and band.shape_rms_db is not None
-        graded_lo = source.graded_lo_hz or source.f_lo_hz
-        inside = (freqs >= graded_lo) & (freqs < source.f_hi_hz)
+        assert (band.graded_lo_hz, band.f_hi_hz) == (graded_lo, hi)
+        inside = (freqs >= graded_lo) & (freqs < hi)
         shape = normalized[inside] - band.level_offset_db
         assert band.shape_rms_db == pytest.approx(
             float(np.sqrt(np.mean(shape ** 2))), rel=1e-12,
@@ -253,7 +199,7 @@ def test_the_reference_is_a_power_mean_across_positions_not_a_db_average() -> No
         _position("p_quiet", ONAX, grid, _flat_curve(grid, -30.0)),
         _position("p_loud", ONAX, grid, _flat_curve(grid, -20.0)),
     )
-    table = directivity_table(_report((0.7, 0.5, 0.9)), positions, reference_role=ONAX)
+    table = _table(*positions)
     expected = _hand_power_mean_db(np.array([-30.0, -20.0]))
     assert expected == pytest.approx(-22.5963731, abs=1e-6)
     assert min(table.reference_db) == pytest.approx(expected, abs=1e-9)
@@ -277,16 +223,15 @@ def test_the_level_offset_is_a_power_mean_across_frequency_not_a_db_average() ->
     """
     grid = _log_grid()
     swinging = np.where(np.arange(len(grid)) % 2 == 0, -40.0, -20.0)
-    report = _report((0.7, 0.5, 0.9))
     positions = (
         _position("p_on", ONAX, grid, _flat_curve(grid, -30.0)),
         _position("p_swing", OFFAX, grid, swinging),
     )
-    table = directivity_table(report, positions, reference_role=ONAX)
+    table = _table(*positions)
     row = next(r for r in table.rows if r.position_id == "p_swing")
 
-    ref_lo, ref_hi = report.reference_band_hz
-    in_band = (grid >= ref_lo) & (grid < ref_hi)
+    # The low-mid band is the reference band, so one split pins the row's offset and that band's.
+    in_band = (grid >= FLOOR_HZ) & (grid < 2000.0)
     expected = _hand_power_mean_db(swinging[in_band]) - _hand_power_mean_db(
         np.full(int(in_band.sum()), -30.0),
     )
@@ -295,37 +240,28 @@ def test_the_level_offset_is_a_power_mean_across_frequency_not_a_db_average() ->
     assert abs(float(np.mean(swinging[in_band])) - (-30.0)) < 1.0
     assert row.level_offset_db is not None and row.level_offset_db > 5.0
 
-    # The same helper drives every per-band offset, so pin one of those too.
-    band = row.bands[0]
-    source = report.bands[0]
-    graded_lo = source.graded_lo_hz or source.f_lo_hz
-    inside = (grid >= graded_lo) & (grid < source.f_hi_hz)
-    band_expected = _hand_power_mean_db(swinging[inside]) - _hand_power_mean_db(
-        np.full(int(inside.sum()), -30.0),
-    )
-    assert band.level_offset_db == pytest.approx(band_expected, abs=1e-9)
-    assert band.level_offset_db is not None and band.level_offset_db > 5.0
+    assert row.bands[0].level_offset_db == pytest.approx(expected, abs=1e-9)
 
 
-def test_the_reports_exclusion_intervals_are_applied_to_every_member_curve() -> None:
-    """The table grades over the same region of spectrum as the pooled report."""
+def test_a_band_the_curves_do_not_reach_is_named_and_not_measured() -> None:
     grid = _log_grid()
-    bumped = _flat_curve(grid)
-    bumped[(grid >= 1000.0) & (grid < 2000.0)] += 8.0
-    positions = (_position("p_on", ONAX, grid, bumped),)
-    table_masked = directivity_table(
-        _report((0.7, 0.5, 0.9), intervals=((1000.0, 2000.0),)), positions, reference_role=ONAX,
-    )
-    table_unmasked = directivity_table(_report((0.7, 0.5, 0.9)), positions, reference_role=ONAX)
-    assert table_masked.rows[0].bands[0].n_bins < table_unmasked.rows[0].bands[0].n_bins
+    grid = grid[grid < 5000.0]
+    row, = _table(_position("p_on", ONAX, grid, _flat_curve(grid))).rows
+    assert [band.evaluable for band in row.bands] == [True, True, False]
+    top = row.bands[2]
+    assert (top.n_bins, top.level_offset_db, top.shape_rms_db) == (0, None, None) and top.not_evaluated_reason
+
+
+def test_curves_that_miss_the_reference_band_are_refused() -> None:
+    grid = _log_grid()
+    with pytest.raises(ValueError):
+        _table(_position("p_on", ONAX, grid, _flat_curve(grid)), floor_hz=2000.0)
 
 
 def test_the_table_is_json_serialisable() -> None:
     """A prescriber consumes `to_dict()`; it must contain no numpy."""
     grid = _log_grid()
-    table = directivity_table(
-        _report((0.7, 0.5, 0.9)), _cloud(grid, 1.0, with_angles=True), reference_role=ONAX,
-    )
+    table = _table(*_cloud(grid, 1.0, with_angles=True))
     blob = json.dumps(table.to_dict())
     restored = json.loads(blob)
     assert len(restored["freqs_hz"]) == len(grid)

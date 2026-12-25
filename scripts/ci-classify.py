@@ -6,10 +6,9 @@
 
 """Choose the fail-closed GitHub Actions lane for a JTS change.
 
-Two narrow lanes exist; every other diff runs the complete CI farm.  Each
-narrow lane needs a *subject* file present, so a companion-test-only diff
-cannot select one on its own, and the lanes' allowlists are disjoint, so a
-diff carrying both lanes' subjects is mixed and takes ``full``.
+The one narrow lane is ``docs``; every other diff runs the complete CI farm.
+The narrow lane needs a *subject* file present, so a companion-test-only diff
+cannot select it on its own.
 """
 
 from __future__ import annotations
@@ -18,6 +17,7 @@ import argparse
 import html
 import os
 import subprocess
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-LANDING_PAGE = "deploy/index.html"
+# The tests of deploy/index.html, for scripts/test-fast.
 LANDING_TEST_FILES = (
     "tests/test_landing_page_html.py",
     "tests/test_web_design_system.py",
@@ -36,14 +36,12 @@ LANDING_PYTEST_TARGETS = (
     "tests/test_install_helpers.py"
     "::test_landing_page_app_css_version_uses_resolved_build_sha",
 )
-FAST_LANDING_PATHS = frozenset((LANDING_PAGE, *LANDING_TEST_FILES))
 RUST_PATHS = frozenset((
     "deploy/install.sh",
     "deploy/systemd/jasper-fanin.service",
     "deploy/systemd/jasper-outputd.service",
     ".github/workflows/tests.yml",
     "scripts/check-rust.sh",
-    "scripts/rust-ci-needed",
 ))
 
 ROUTING_POLICY_PYTEST_TARGETS = ("tests/test_ci_classifier.py",)
@@ -99,22 +97,10 @@ def is_docs_lane_path(path: str) -> bool:
     return is_docs_subject(path) or path in DOCS_COMPANION_TEST_FILES
 
 
-# Disjoint by construction: no path is both a landing-lane path and a docs
-# subject, so a diff carrying subjects from both lanes hits the other lane's
-# path in `disallowed` and takes `full` whichever entry is tried first.
-NARROW_LANES: tuple[tuple[str, Callable[[str], bool], Callable[[str], bool]], ...] = (
-    (
-        "fast-landing",
-        lambda path: path == LANDING_PAGE,
-        lambda path: path in FAST_LANDING_PATHS,
-    ),
-    ("docs", is_docs_subject, is_docs_lane_path),
-)
-
 TARGET_REGISTRIES = {
     "landing-pytest-targets": (
         LANDING_PYTEST_TARGETS,
-        "registered fast-landing pytest targets",
+        "landing-page pytest targets",
     ),
     "docs-pytest-targets": (
         DOCS_TEST_FILES,
@@ -125,6 +111,23 @@ TARGET_REGISTRIES = {
         "CI-routing policy pytest targets",
     ),
 }
+
+
+def pytest_shard(index: int, count: int) -> tuple[str, ...]:
+    """Every ``count``-th file of the hardware-free suite, from ``index``."""
+
+    names = sorted(path.name for path in (ROOT / "tests").glob("test_*.py"))
+    return tuple(f"tests/{name}" for name in names[index::count])
+
+
+def _print_pytest_targets(targets: Sequence[str]) -> int:
+    # Pytest collects a file named on its command line even inside
+    # `norecursedirs`, the setting that keeps the paid suite out.
+    if not targets or any("voice_eval" in Path(item).parts for item in targets):
+        print("pytest targets are empty or name a paid test", file=sys.stderr)
+        return 1
+    print("\n".join(targets))
+    return 0
 
 
 class ChangedFileError(RuntimeError):
@@ -244,27 +247,24 @@ def classify(event_name: str, changes: Sequence[Change]) -> Decision:
             rust,
         )
 
-    for lane, is_subject, is_lane_path in NARROW_LANES:
-        subjects = sorted(path for path in paths if is_subject(path))
-        if not subjects:
-            continue
-        disallowed = sorted(path for path in paths if not is_lane_path(path))
-        if disallowed:
-            return Decision(
-                "full",
-                f"path outside the {lane} allowlist: " + ", ".join(disallowed),
-                frozen,
-                rust,
-            )
+    subjects = [path for path in paths if is_docs_subject(path)]
+    if not subjects:
+        return Decision("full", "no docs subject in the pull-request diff", frozen, rust)
+    disallowed = sorted(path for path in paths if not is_docs_lane_path(path))
+    if disallowed:
         return Decision(
-            lane,
-            f"{len(subjects)} {lane} subject(s) plus "
-            f"{len(paths) - len(subjects)} registered companion path(s)",
+            "full",
+            "path outside the docs allowlist: " + ", ".join(disallowed),
             frozen,
             rust,
         )
-
-    return Decision("full", "no narrow lane subject in the pull-request diff", frozen, rust)
+    return Decision(
+        "docs",
+        f"{len(subjects)} docs subject(s) plus "
+        f"{len(paths) - len(subjects)} registered companion path(s)",
+        frozen,
+        rust,
+    )
 
 
 def decision_from_git(
@@ -328,6 +328,13 @@ def _parser() -> argparse.ArgumentParser:
         parser.add_argument(
             f"--{flag}", action="store_true", help=f"print the {label} and exit"
         )
+    parser.add_argument(
+        "--pytest-shard",
+        nargs=2,
+        type=int,
+        metavar=("INDEX", "COUNT"),
+        help="print one zero-based shard of the hardware-free test files and exit",
+    )
     return parser
 
 
@@ -335,8 +342,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     for flag, (targets, _) in TARGET_REGISTRIES.items():
         if getattr(args, flag.replace("-", "_")):
-            print("\n".join(targets))
-            return 0
+            return _print_pytest_targets(targets)
+    if args.pytest_shard:
+        return _print_pytest_targets(pytest_shard(*args.pytest_shard))
 
     decision = decision_from_git(args.event, args.base, args.head)
     print(f"lane={decision.lane}")

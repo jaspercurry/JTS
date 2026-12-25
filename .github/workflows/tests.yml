@@ -26,7 +26,7 @@ jobs:
         with:
           # The classifier uses the PR merge-base diff. A shallow fetch can
           # omit that base on a stale branch; comparison failure is safe but
-          # would unnecessarily send a landing-only PR through the full farm.
+          # would unnecessarily send a docs-only PR through the full farm.
           fetch-depth: 0
 
       - name: Select fail-closed CI lane
@@ -35,40 +35,6 @@ jobs:
           GITHUB_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           GITHUB_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 scripts/ci-classify.py
-
-  fast-landing:
-    name: fast-landing
-    needs: classify
-    if: ${{ needs.classify.outputs.lane == 'fast-landing' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    env:
-      JASPER_VOICE_PROVIDER: gemini
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-
-      - uses: ./.github/actions/setup-python-uv
-
-      - name: Install the locked base + landing test toolchain
-        # The landing contracts import only the JTS base package and stdlib
-        # modules, so the full voice/audio extras and PortAudio apt install
-        # would add latency without exercising another contract.
-        run: uv sync --locked --group fast-landing
-
-      - name: Cheap syntax and policy validation
-        run: |
-          python3 -m py_compile scripts/ci-classify.py
-          .venv/bin/ruff check .
-
-      - name: Complete registered landing contract bundle
-        run: |
-          set -euo pipefail
-          mapfile -t landing_tests < <(
-            python3 scripts/ci-classify.py --landing-pytest-targets
-          )
-          (( ${#landing_tests[@]} > 0 ))
-          printf 'landing contract: %s\n' "${landing_tests[@]}"
-          .venv/bin/pytest -q --tb=short "${landing_tests[@]}"
 
   docs:
     name: docs
@@ -214,7 +180,7 @@ jobs:
       - uses: ./.github/actions/setup-python-uv
 
       - name: Install the locked policy test toolchain
-        run: uv sync --locked --group fast-landing
+        run: uv sync --locked --group ci-policy
 
       - name: Gate pytest on CI-routing policy
         run: |
@@ -234,12 +200,17 @@ jobs:
           .venv/bin/pytest -q --tb=short "${routing_policy_tests[@]}"
 
   pytest:
-    name: pytest
+    name: pytest (${{ matrix.shard }})
     needs: [classify, python-policy]
     if: ${{ needs.classify.outputs.lane == 'full' }}
     runs-on: ubuntu-latest
-    # About twice the 13-15 minute full run (#5288).
-    timeout-minutes: 30
+    # About twice a slow shard.
+    timeout-minutes: 15
+    strategy:
+      # One run reports the failures of every shard.
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     # Default provider for tests that load jasper.voice.config (the config
     # loader hard-fails without this set). Individual tests can override.
     env:
@@ -254,10 +225,17 @@ jobs:
       - name: Lint (ruff)
         # Runs before the suite for fast feedback on undefined names /
         # dead imports.
+        if: strategy.job-index == 0
         run: .venv/bin/ruff check .
 
       - name: Test (hardware-free)
-        run: scripts/test-merge
+        env:
+          SHARD: ${{ strategy.job-index }}
+          SHARDS: ${{ strategy.job-total }}
+        run: |
+          set -euo pipefail
+          targets="$(python3 scripts/ci-classify.py --pytest-shard "$SHARD" "$SHARDS")"
+          xargs scripts/test-merge <<< "$targets"
 
   js:
     needs: classify
@@ -345,7 +323,6 @@ jobs:
     name: ci
     needs:
       - classify
-      - fast-landing
       - docs
       - shell
       - python-policy
@@ -357,88 +334,36 @@ jobs:
     timeout-minutes: 5
     env:
       LANE: ${{ needs.classify.outputs.lane }}
-      CLASSIFY_RESULT: ${{ needs.classify.result }}
-      FAST_LANDING_RESULT: ${{ needs['fast-landing'].result }}
-      DOCS_RESULT: ${{ needs.docs.result }}
-      SHELL_RESULT: ${{ needs.shell.result }}
-      PYTHON_POLICY_RESULT: ${{ needs['python-policy'].result }}
-      PYTEST_RESULT: ${{ needs.pytest.result }}
-      JS_RESULT: ${{ needs.js.result }}
-      RUST_RESULT: ${{ needs.rust.result }}
+      RESULTS: |-
+        classify ${{ needs.classify.result }}
+        docs ${{ needs.docs.result }}
+        shell ${{ needs.shell.result }}
+        python-policy ${{ needs.python-policy.result }}
+        pytest ${{ needs.pytest.result }}
+        js ${{ needs.js.result }}
+        rust ${{ needs.rust.result }}
     steps:
       - name: Require the selected CI work
         run: |
           set -euo pipefail
-          if [[ "${CLASSIFY_RESULT}" != "success" ]]; then
-            echo "classifier did not succeed: ${CLASSIFY_RESULT}" >&2
-            exit 1
-          fi
-
           case "${LANE}" in
-            fast-landing)
-              if [[ "${FAST_LANDING_RESULT}" != "success" ]]; then
-                echo "fast-landing lane selected work did not succeed: ${FAST_LANDING_RESULT}" >&2
-                exit 1
-              fi
-              for result in \
-                "${DOCS_RESULT}" \
-                "${SHELL_RESULT}" \
-                "${PYTHON_POLICY_RESULT}" \
-                "${PYTEST_RESULT}" \
-                "${JS_RESULT}" \
-                "${RUST_RESULT}"
-              do
-                if [[ "${result}" != "skipped" ]]; then
-                  echo "fast-landing lane saw an unexpected full-job result: ${result}" >&2
-                  exit 1
-                fi
-              done
-              ;;
-            docs)
-              if [[ "${DOCS_RESULT}" != "success" ]]; then
-                echo "docs lane selected work did not succeed: ${DOCS_RESULT}" >&2
-                exit 1
-              fi
-              for result in \
-                "${FAST_LANDING_RESULT}" \
-                "${SHELL_RESULT}" \
-                "${PYTHON_POLICY_RESULT}" \
-                "${PYTEST_RESULT}" \
-                "${JS_RESULT}" \
-                "${RUST_RESULT}"
-              do
-                if [[ "${result}" != "skipped" ]]; then
-                  echo "docs lane saw an unexpected full-job result: ${result}" >&2
-                  exit 1
-                fi
-              done
-              ;;
-            full)
-              if [[ "${FAST_LANDING_RESULT}" != "skipped" ]]; then
-                echo "full lane unexpectedly ran fast-landing: ${FAST_LANDING_RESULT}" >&2
-                exit 1
-              fi
-              if [[ "${DOCS_RESULT}" != "skipped" ]]; then
-                echo "full lane unexpectedly ran docs: ${DOCS_RESULT}" >&2
-                exit 1
-              fi
-              for result in \
-                "${SHELL_RESULT}" \
-                "${PYTHON_POLICY_RESULT}" \
-                "${PYTEST_RESULT}" \
-                "${JS_RESULT}" \
-                "${RUST_RESULT}"
-              do
-                if [[ "${result}" != "success" ]]; then
-                  echo "full lane selected work did not succeed: ${result}" >&2
-                  exit 1
-                fi
-              done
-              ;;
+            docs) selected="classify docs" ;;
+            full) selected="classify shell python-policy pytest js rust" ;;
             *)
               echo "Unexpected CI lane: ${LANE:-<empty>}" >&2
               exit 1
               ;;
           esac
+
+          while read -r job result; do
+            expected=skipped
+            if [[ " ${selected} " == *" ${job} "* ]]; then
+              expected=success
+            fi
+            if [[ "${result}" != "${expected}" ]]; then
+              echo "${LANE} lane: ${job} is '${result}', expected ${expected}" >&2
+              exit 1
+            fi
+          done <<< "${RESULTS}"
 
           echo "selected lane ${LANE} completed successfully"

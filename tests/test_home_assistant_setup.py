@@ -550,7 +550,7 @@ def test_disconnect_describes_the_restart_it_actually_got(
     status, _, loc = _post(f"{base_url}/disconnect", {})
     assert status == 303
     flash = urllib.parse.unquote((loc or "").split("#", 1)[-1])
-    assert flash == "Disconnected." + RESTART_CLAUSE[outcome]
+    assert flash.partition(":")[2] == "Disconnected." + RESTART_CLAUSE[outcome]
 
 
 def test_reset_clears_url_keeps_recent_urls(wizard_server):

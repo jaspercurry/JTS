@@ -285,7 +285,7 @@ def test_the_v2_dispatch_threads_the_idle_hold_into_the_capture_runner(
             request_stop=lambda reason: None,
             position_gate=None,
             request_complete=None,
-            request_retake=None, join_spec=None, session_id="test", staged={},
+            request_retake=None, entries=(), session_id="test", staged={},
         )
 
     def _fake_run_capture(kind, *, idle_hold):
@@ -338,7 +338,7 @@ def test_the_v2_dispatch_carries_its_routes_stage_into_the_capture_kind(
             request_stop=lambda reason: None,
             position_gate=None,
             request_complete=None,
-            request_retake=None, join_spec=None, session_id="test", staged={},
+            request_retake=None, entries=(), session_id="test", staged={},
         )
 
     def _fake_run_capture(kind, *, idle_hold):
@@ -389,7 +389,7 @@ def test_capture_recovers_stranded_volume_before_preparing(monkeypatch, recovery
             request_complete=None,
             request_retake=None,
             session_id="test",
-            join_spec=None,
+            entries=(),
             staged={},
         )
 
@@ -899,90 +899,6 @@ def test_a_setup_reference_without_an_id_is_refused(tmp_path, monkeypatch):
         v2evidence.resolve_setup_calibration(
             {"calibration": {"mode": "stored", "model": "minidsp_umik2"}}, None,
         )
-
-def test_default_setup_calibration_for_spec_present_and_absent(tmp_path, monkeypatch):
-    cal_root = tmp_path / "cal"
-    household_path = tmp_path / "household_mic.json"
-    monkeypatch.setenv("JASPER_CORRECTION_CALIBRATION_DIR", str(cal_root))
-    monkeypatch.setenv("JASPER_CORRECTION_HOUSEHOLD_MIC_PATH", str(household_path))
-
-    assert correction_capture._default_setup_calibration_for_spec() is None
-
-    from jasper.audio_measurement.calibration import store_calibration
-    from jasper.audio_measurement.household_mic import (
-        household_mic_from_calibration,
-        write_household_mic,
-    )
-
-    record = store_calibration(
-        sign_convention="correction",
-        text="20 -1\n100 0\n1000 1\n",
-        provider="minidsp",
-        model="minidsp_umik2",
-        label="miniDSP UMIK-2",
-        source="https://vendor.example/cal.txt",
-        serial="000-0001",
-        root=cal_root,
-    )
-    write_household_mic(
-        household_mic_from_calibration(record, serial="000-0001"),
-        path=household_path,
-    )
-
-    hint = correction_capture._default_setup_calibration_for_spec()
-    assert hint is not None
-    assert hint.mode == "serial"
-    assert hint.model == "minidsp_umik2"
-    assert hint.serial_display == "0001"
-    assert hint.calibration_id == record.calibration_id
-    assert hint.resolvable is True
-
-def test_default_setup_calibration_for_spec_resolvable_is_a_fresh_check(
-    tmp_path, monkeypatch,
-):
-    cal_root = tmp_path / "cal"
-    household_path = tmp_path / "household_mic.json"
-    monkeypatch.setenv("JASPER_CORRECTION_CALIBRATION_DIR", str(cal_root))
-    monkeypatch.setenv("JASPER_CORRECTION_HOUSEHOLD_MIC_PATH", str(household_path))
-
-    from jasper.audio_measurement.calibration import store_calibration
-    from jasper.audio_measurement import household_mic
-    from jasper.audio_measurement.household_mic import (
-        household_mic_from_calibration,
-        resolve_household_mic_calibration,
-        write_household_mic,
-    )
-
-    record = store_calibration(
-        sign_convention="correction",
-        text="20 -1\n100 0\n1000 1\n",
-        provider="minidsp",
-        model="minidsp_umik2",
-        label="miniDSP UMIK-2",
-        source="https://vendor.example/cal.txt",
-        serial="000-0001",
-        root=cal_root,
-    )
-    write_household_mic(
-        household_mic_from_calibration(record, serial="000-0001"),
-        path=household_path,
-    )
-
-    calls = []
-
-    def flaky_resolve(household, *, root=None):
-        calls.append(household)
-        if len(calls) == 1:
-            return resolve_household_mic_calibration(household, root=root)
-        return None
-
-    monkeypatch.setattr(household_mic, "resolve_household_mic_calibration", flaky_resolve)
-
-    hint = correction_capture._default_setup_calibration_for_spec()
-    assert hint is not None  # the hint itself still ships
-    assert hint.calibration_id == record.calibration_id
-    assert hint.resolvable is False  # but the one-tap confirm is not offered
-    assert len(calls) == 2
 
 def test_e2e_correction_posts_require_csrf():
     server, base = _start_server()

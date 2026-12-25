@@ -25,6 +25,7 @@ from jasper.audio_measurement.calibration import configured_calibration_root
 from jasper.audio_measurement.household_mic import (
     household_mic_path,
     resolve_setup_calibration as resolve_household_setup_calibration,
+    stored_setup_reference,
 )
 from jasper.platform.log_event import log_event
 
@@ -71,26 +72,14 @@ def resolve_setup_calibration(setup: Any, device: Any) -> Any:
     )
 
 
-def default_setup_calibration_for_v2() -> Any | None:
-    """The v2 session's OPTIONAL household-mic prefill hint (W6.12).
+def household_setup_reference() -> Mapping[str, Any] | None:
+    """The ``setup`` a capture carries, from the household's remembered microphone.
 
-    Every v2 capture logged ``crossover_v2_uncalibrated_capture`` even when
-    the household had a resolvable stored mic (a UMIK-2 by serial, ingested
-    through ``jts-tune setup mic``). Root cause:
-    ``resolve_setup_calibration`` is only as good as the reference the capture
-    carries in ``setup.calibration``, and a v2 session has no
-    calibration-picker screen of its own (design: CHECK's own pilot pairs
-    solve gain), so nothing carried the household's remembered mic into it.
-
-    Reuses ``correction_capture._default_setup_calibration_for_spec`` — the ONE
-    household-mic-hint resolver. The measurement source mints the capture's
-    own reference from it through ``wired_capture.setup_from_hint``.
-    Fail-soft: any resolution miss yields no hint, never blocks session open.
+    A v2 session has no screen that picks a calibration, so this is the only
+    way a take is calibrated. Fail-soft: a miss leaves the take uncalibrated.
     """
-    from .correction_capture import _default_setup_calibration_for_spec
-
     try:
-        return _default_setup_calibration_for_spec()
+        return stored_setup_reference()
     except (OSError, RuntimeError, ValueError):
         log_event(
             logger,

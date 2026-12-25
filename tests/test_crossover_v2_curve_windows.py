@@ -40,7 +40,8 @@ FLOOR_HZ = {"gated": 300.0, "ungated": 450.0}
 
 def _curve(role: str, window: str) -> dict:
     return {"role": role, "window": window, "band_hz": [100.0, 10000.0], "freqs_hz": [100.0, 1000.0, 10000.0],
-            "magnitude_db": [LEVEL_DB[window]] * 3, "phase_deg": [0.0] * 3, "trusted_floor_hz": FLOOR_HZ[window],
+            "magnitude_db": [LEVEL_DB[window]] * 3, "sample_db": [LEVEL_DB[window]] * 3, "phase_deg": [0.0] * 3,
+            "trusted_floor_hz": FLOOR_HZ[window],
             "validity_floor_hz": None, "gate_window_ms": 5.0 if window == "gated" else None, "repeat_curves": []}
 
 

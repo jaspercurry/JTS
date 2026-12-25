@@ -39,7 +39,6 @@ from jasper.audio_measurement.program import (
     PROGRAM_PHASE_VERIFY,
     STIMULUS_KINDS,
     is_level_probe,
-    segment_emitted_band_hz,
 )
 from jasper.platform.log_event import log_event
 from .check import (
@@ -84,7 +83,6 @@ from .response import (
     driver_response,
     _gate_floor_hz,
     half_period_us,
-    n_fft_for,
     polarity_label,
     polarity_sign_of,
     predicted_branch_sum,
@@ -116,11 +114,10 @@ def analyze_program_capture(
 ) -> ProgramAnalysis:
     """Analyze a program capture into a :class:`ProgramAnalysis` (design §5.6).
 
-    ``capture_report`` is the capture page's own per-take account
-    (``CaptureResult.capture_integrity``), reconciled against the frames
-    actually handed in; the resulting :class:`~.frame_ledger.FrameLedger`
-    rides every returned analysis. ``None`` leaves page-side counts
-    unreported, grading as not-evaluated rather than loss.
+    ``capture_report`` is the recorder's own per-take account; the resulting
+    :class:`~.frame_ledger.FrameLedger` rides every returned analysis.
+    ``None`` leaves its counts unreported, grading as not-evaluated rather
+    than loss.
     """
     if sample_rate != program.sample_rate_hz:
         raise ValueError(
@@ -226,10 +223,11 @@ def _stimulus_levels(
         segment = program.segment(loc.segment_id)
         by_gain.setdefault(segment.gain_db, []).append(_raw_sweep_segment(capture, segment, loc.located_start))
     floor = _pilot_ambient_samples(program, capture, global_offset)
-    band_hz = segment_emitted_band_hz(program.segment(sweeps[0].segment_id))
+    first = program.segment(sweeps[0].segment_id)
+    assert first.f1_hz is not None and first.f2_hz is not None
     return tuple(reading for gain_db, stimuli in sorted(by_gain.items())
                  if (reading := stimulus_level(stimuli, floor, gain_db=gain_db, sample_rate=sample_rate,
-                                               band_hz=band_hz)) is not None)
+                                               band_hz=(first.f1_hz, first.f2_hz))) is not None)
 
 
 def _analyze_check(
@@ -352,7 +350,6 @@ def _repeat_driver_responses(
     calibration: "CalibrationCurve | None",
     ambient_report: Mapping[str, Any] | None,
     fc_hz: float | None,
-    n_fft: int,
     impulses: Mapping[str, RecordedImpulse],
     alignment_band_hz: tuple[float, float] | None = None,
     geometry: MeasurementGeometry = MeasurementGeometry(),
@@ -365,9 +362,7 @@ def _repeat_driver_responses(
         resp = driver_response(
             role, full_ir, sample_rate,
             calibration=calibration, ambient_report=ambient_report,
-            fc_hz=fc_hz, n_fft=n_fft,
-            radiated_band_hz=_radiated_band_hz(seg),
-            alignment_band_hz=alignment_band_hz,
+            fc_hz=fc_hz, radiated_band_hz=_radiated_band_hz(seg), alignment_band_hz=alignment_band_hz,
             capture_segment=_raw_sweep_segment(
                 capture, seg, global_offset + seg.start_sample,
             ),
@@ -420,7 +415,6 @@ def _analyze_measure(
         ), pre)
     woofer_full_ir = sweep_irs[seg_w.segment_id][0]
     tweeter_full_ir = sweep_irs[seg_t.segment_id][0] if seg_t is not None else None
-    n_fft = n_fft_for(*[ir for ir in (woofer_full_ir, tweeter_full_ir) if ir is not None])
 
     branches = [(seg_w, woofer_full_ir)]
     if seg_t is not None and tweeter_full_ir is not None:
@@ -430,9 +424,7 @@ def _analyze_measure(
             driver_response(
                 seg.role, full_ir, sample_rate,
                 calibration=calibration, ambient_report=priors.ambient_report,
-                fc_hz=fc_hz, n_fft=n_fft,
-                radiated_band_hz=_radiated_band_hz(seg),
-                alignment_band_hz=alignment_band_hz,
+                fc_hz=fc_hz, radiated_band_hz=_radiated_band_hz(seg), alignment_band_hz=alignment_band_hz,
                 capture_segment=_raw_sweep_segment(
                     capture, seg, global_offset + seg.start_sample,
                 ),
@@ -444,9 +436,7 @@ def _analyze_measure(
                 occurrences_by_role.get(seg.role, ()),
                 role=seg.role,
                 calibration=calibration, ambient_report=priors.ambient_report,
-                fc_hz=fc_hz, n_fft=n_fft, impulses=impulses,
-                alignment_band_hz=alignment_band_hz,
-                geometry=geometry,
+                fc_hz=fc_hz, impulses=impulses, alignment_band_hz=alignment_band_hz, geometry=geometry,
             ),
         )
         for seg, full_ir in branches
@@ -472,7 +462,7 @@ def _analyze_measure(
             if resp.role in alignment_roles
             and driver_alignment_snr_verdict(resp) == ALIGNMENT_SNR_REFUSAL_VERDICT}))
         candidate, predicted_sum = _build_candidate(
-            woofer_full_ir, tweeter_full_ir, sample_rate, n_fft, fc_hz,
+            woofer_full_ir, tweeter_full_ir, sample_rate, fc_hz,
             seg_w.role, seg_t.role, alignment, calibration,
             tweeter_sweep_lo_hz=seg_t.f1_hz, woofer_sweep_hi_hz=seg_w.f2_hz,
             woofer_sweep_lo_hz=seg_w.f1_hz, tweeter_sweep_hi_hz=seg_t.f2_hz,
@@ -522,7 +512,7 @@ def _analyze_measure(
 
 
 def _build_candidate(
-    woofer_full_ir, tweeter_full_ir, sample_rate, n_fft, fc_hz,
+    woofer_full_ir, tweeter_full_ir, sample_rate, fc_hz,
     woofer_role, tweeter_role, alignment, calibration,
     *,
     tweeter_sweep_lo_hz: float | None = None,
@@ -537,9 +527,9 @@ def _build_candidate(
     geometry: MeasurementGeometry | None = None,
 ) -> tuple[CrossoverCandidate, tuple[np.ndarray, np.ndarray]]:
     bounce_s = geometry.declared_first_bounce_s if geometry is not None else None
-    freqs, W, gate_w = _aligned_branch_tf(woofer_full_ir, sample_rate, n_fft, calibration=calibration,
+    freqs, W, gate_w = _aligned_branch_tf(woofer_full_ir, sample_rate, calibration=calibration,
                                           declared_first_bounce_s=bounce_s)
-    _f2, T, gate_t = _aligned_branch_tf(tweeter_full_ir, sample_rate, n_fft, calibration=calibration,
+    _f2, T, gate_t = _aligned_branch_tf(tweeter_full_ir, sample_rate, calibration=calibration,
                                         declared_first_bounce_s=bounce_s)
     lo, hi = overlap_band_hz(
         fc_hz, tweeter_sweep_lo_hz=tweeter_sweep_lo_hz, woofer_sweep_hi_hz=woofer_sweep_hi_hz,
@@ -798,10 +788,9 @@ def _analyze_verify(
         capture,
         seg, global_offset + seg.start_sample, sample_rate
     )
-    n_fft = n_fft_for(full_ir)
     summed = driver_response(
         "summed", full_ir, sample_rate,
-        calibration=calibration, ambient_report=None, fc_hz=fc_hz, n_fft=n_fft,
+        calibration=calibration, ambient_report=None, fc_hz=fc_hz,
         radiated_band_hz=_radiated_band_hz(seg),
         geometry=geometry,
     )
@@ -809,12 +798,8 @@ def _analyze_verify(
         summed, late_energy=impulse_late_energy(full_ir, sample_rate_hz=sample_rate),
         impulse=recorded_impulse(full_ir, pre, seg, sample_rate),
     )
-    # The tracking comparator below is deliberately NOT re-based onto the
-    # spatial cloud's shared spec curve: "did apply do what the model
-    # predicted" is a single-position claim (both sides share that
-    # geometry), while "is the speaker flat" is graded on the cloud.
-    # Feeding the cloud's spatial average in here would read spatial
-    # variation as a false tracking failure.
+    # Tracking is a single-position claim: both sides share that geometry. A
+    # spatial average here would read spatial variation as a tracking failure.
     ripple = None
     reverse_null_depth = None
     tracking = None

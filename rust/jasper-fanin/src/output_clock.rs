@@ -10,6 +10,8 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use crate::mixer::ring_output::RingObservability;
+
 const ARGS_PATH: &str = "/run/jasper-grouping/snapcast-args.env";
 
 fn source_is_nominal(text: &str) -> bool {
@@ -29,14 +31,15 @@ fn read_nominal_source() -> bool {
 }
 
 pub fn spawn(
-    nominal: Arc<AtomicBool>,
+    ring: Arc<RingObservability>,
     shutdown: Arc<AtomicBool>,
 ) -> std::io::Result<JoinHandle<()>> {
-    nominal.store(read_nominal_source(), Ordering::Relaxed);
+    ring.nominal_clock
+        .store(read_nominal_source(), Ordering::Relaxed);
     jasper_daemon::spawn_helper("fanin-output-clock".into(), move || {
         while !shutdown.load(Ordering::Relaxed) {
             let next = read_nominal_source();
-            if nominal.swap(next, Ordering::Relaxed) != next {
+            if ring.nominal_clock.swap(next, Ordering::Relaxed) != next {
                 log::info!("event=fanin.output_clock.changed nominal={next}");
             }
             std::thread::sleep(Duration::from_millis(250));

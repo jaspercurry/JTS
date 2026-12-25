@@ -156,6 +156,12 @@ def test_setting_only_verifier_is_clobbered_by_spotipy():
 # ---------------------------------------------------------------------
 
 
+def _creds(tmp_path):
+    path = tmp_path / "creds.env"
+    path.write_text("SPOTIFY_CLIENT_ID=abc123\n")
+    return str(path)
+
+
 def test_probe_all_health_caches_within_ttl(tmp_path):
     """Two consecutive renders within the TTL must not re-run
     build_clients — that would hit Spotify's token endpoint per render."""
@@ -169,8 +175,7 @@ def test_probe_all_health_caches_within_ttl(tmp_path):
         return fake_result
 
     cfg = {
-        "client_id": "abc123",
-        "mode": "bounce",
+        "creds_path": _creds(tmp_path),
         "registry_path": str(tmp_path / "registry.json"),
         "bounce_redirect_uri": "https://example.com/cb",
         "manual_redirect_uri": "http://127.0.0.1/cb",
@@ -197,7 +202,7 @@ def test_probe_all_health_no_client_id_returns_empty_without_calling_build():
 
     with patch.object(ss, "build_clients", side_effect=fake_build):
         result = ss._probe_all_health({
-            "client_id": "", "mode": "bounce",
+            "creds_path": "/tmp/no.env",
             "registry_path": "/tmp/x", "bounce_redirect_uri": "",
             "manual_redirect_uri": "",
         })
@@ -275,8 +280,7 @@ def test_probe_all_health_invalidate_drops_cache(tmp_path):
         return MagicMock(clients={}, statuses=[])
 
     cfg = {
-        "client_id": "abc123",
-        "mode": "bounce",
+        "creds_path": _creds(tmp_path),
         "registry_path": str(tmp_path / "registry.json"),
         "bounce_redirect_uri": "https://example.com/cb",
         "manual_redirect_uri": "http://127.0.0.1/cb",
@@ -305,8 +309,7 @@ def test_probe_all_health_caches_failure_as_empty_buildresult(tmp_path):
         raise RuntimeError("network blip")
 
     cfg = {
-        "client_id": "abc123",
-        "mode": "bounce",
+        "creds_path": _creds(tmp_path),
         "registry_path": str(tmp_path / "registry.json"),
         "bounce_redirect_uri": "https://example.com/cb",
         "manual_redirect_uri": "http://127.0.0.1/cb",

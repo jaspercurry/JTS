@@ -5,8 +5,7 @@
 """Cross-position band statistics and analysis-grid helpers.
 
 :class:`BandSpread` states how far a cloud's positions disagree per octave band;
-:func:`decimate_curve_to_analysis_grid` block-averages a too-fine grid in linear power;
-:func:`merged_true_intervals` turns a per-bin mask into frequency intervals.
+:func:`decimate_curve_to_analysis_grid` block-averages a too-fine grid in linear power.
 
 Pure computation: no I/O, no logging, no globals, no randomness, no product policy.
 """
@@ -87,26 +86,6 @@ def decimate_curve_to_analysis_grid(
         grid, np.asarray(magnitude_db, dtype=float).reshape(1, -1), max_bins=max_bins,
     )
     return coarse_grid, coarse_stacked[0]
-
-
-def merged_true_intervals(
-    freqs_hz: np.ndarray, mask: np.ndarray
-) -> tuple[tuple[float, float], ...]:
-    """Contiguous ``True`` runs of ``mask`` as merged ``(f_lo, f_hi)`` intervals. The single
-    owner of this rule; :mod:`jasper.active_speaker.flat_spec` imports it rather than keeping
-    its own copy. Adjacency is by **array index**, valid only when ``freqs_hz`` is ascending
-    (enforced upstream, not re-checked here). No gap-bridging.
-    """
-    flagged = np.flatnonzero(mask)
-    if flagged.size == 0:
-        return ()
-    breaks = np.flatnonzero(np.diff(flagged) > 1)
-    starts = np.concatenate(([flagged[0]], flagged[breaks + 1]))
-    ends = np.concatenate((flagged[breaks], [flagged[-1]]))
-    return tuple(
-        (float(freqs_hz[s]), float(freqs_hz[e]))
-        for s, e in zip(starts, ends, strict=True)
-    )
 
 
 def octave_bands_hz(

@@ -167,7 +167,8 @@ def _recornered(response: DriverResponse, measured: Any, played: Any) -> DriverR
     """``response`` and its repeats with ``played``'s crossover in place of the ``measured`` preset's (ADR-0474)."""
     freqs = response.freqs_hz
     tf = recomposed(response.complex_tf, response.role, tune_crossover(freqs, measured), tune_crossover(freqs, played))
-    return replace(response, complex_tf=tf, magnitude_db=20.0 * np.log10(np.abs(tf)), repeat_responses=tuple(
+    change_db = 20.0 * np.log10(np.abs(tf) / np.abs(response.complex_tf))
+    return replace(response, complex_tf=tf, magnitude_db=response.magnitude_db + change_db, repeat_responses=tuple(
         _recornered(repeat, measured, played) for repeat in response.repeat_responses))
 
 
