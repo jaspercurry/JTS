@@ -108,6 +108,7 @@ later records' Status lines too.
 | [0399](0399-the-passive-stereo-prefix-charges-the-room-chains-netted-peak.md) | The passive stereo prefix charges the room chain's netted peak: `room_headroom` is `headroom_charge_db` of the louder room chain's peak, read numpy-free by the one Peaking-cascade function the room-off rise also reads, and the charge rule moves to `jasper/platform/biquad.py` | accepted |
 | [0452](0452-the-path-door-refuses-a-graph-file-it-cannot-read.md) | The path door refuses a graph file it cannot read: `set_config_file_path` and `dsp_apply`'s apply gate refuse a graph file they cannot read or decode with `VolumeLimitViolation` code `volume_limit_missing`, because CamillaDSP runs as root and could load a file the door never checked | accepted |
 | [0455](0455-jasper-mux-owns-music-volume-convergence.md) | jasper-mux owns music-volume convergence: mux runs the one volume observer and the boot restore, and hands Camilla the idle level when a push-mode winner stops; the voice-side observer, its transition path and the voice-session gate go; a `held` measurement hold stops the reconciler in both directions, an `unreadable` one stops only a raise | accepted |
+| [0503](0503-bluetooth-volume-is-applied-by-the-one-master-fader.md) | Bluetooth volume is applied by the one master fader: `bluealsa-aplay --volume=none`, the phone's volume comes from bluealsa's `PCM1` signal, and a phone raises the level only when its volume moves up during a connection | accepted |
 
 ### Local sources & renderers
 
@@ -121,7 +122,7 @@ later records' Status lines too.
 | [0147](0147-one-source-coordinator-with-three-appliers-no-lifecycle-daemon.md) | The local-source lifecycle is one coordinator with three appliers — no resident daemon, no plugin API | accepted |
 | [0149](0149-a-blocking-unit-start-client-waits-past-pid-1s-legal-maximum.md) | A blocking unit-start client waits past PID 1's legal maximum, not a generic ceiling | accepted |
 | [0150](0150-source-adapters-hint-the-mux-reconciler-decides.md) | Source adapters hint; the mux reconciler decides | accepted |
-| [0151](0151-a-new-source-is-camilla-master-until-it-proves-an-observable-volume-surface.md) | A new source is Camilla-master until it proves an observable volume surface | accepted |
+| [0151](0151-a-new-source-is-camilla-master-until-it-proves-an-observable-volume-surface.md) | A new source is Camilla-master until it proves an observable volume surface | accepted; its Bluetooth row superseded by 0503 |
 | [0185](0185-latency-is-monitored-and-adapted-never-certified.md) | Latency is monitored and adapted, never certified | accepted; its "Measured, on demand" bullet superseded by 0453 |
 | [0191](0191-usb-transport-is-not-gated-on-derived-state.md) | USB transport is not gated on derived state | accepted |
 | [0205](0205-the-airplay-offset-ledger-is-four-terms-not-three.md) | The AirPlay offset ledger is four terms, not three | amended by 0266; its `jasper-pipe-probe` validation path superseded by 0500 |
