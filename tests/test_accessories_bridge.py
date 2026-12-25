@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import signal
 import sys
 import types
@@ -49,133 +50,60 @@ def _recording_poster(calls: List[str]):
     return post
 
 
-def _make_counter(post) -> tuple[_TapCounter, List[str]]:
+def _tap_counter(calls, **mapped):
     action = TapAction(
-        on_single=KeyAction("POST", "/transport/toggle", {}),
-        on_double=KeyAction("POST", "/transport/next", {}),
-        on_triple=KeyAction("POST", "/transport/previous", {}),
+        **{f"on_{count}": KeyAction("POST", path, {}) for count, path in mapped.items()},
         window_ms=WINDOW_MS,
     )
-    tc = _TapCounter(
-        post=post,
-        action=action,
-        device_name="fake",
-        key_name="KEY_FAKE",
-    )
-    return tc, []
+    return _TapCounter(_recording_poster(calls), action, "fake", "KEY_FAKE")
 
 
-async def test_single_tap_commits_toggle_after_window():
+_TOGGLE, _NEXT, _PREVIOUS = "/transport/toggle", "/transport/next", "/transport/previous"
+
+
+@pytest.mark.parametrize(
+    ("bursts", "expected"),
+    [
+        ([1], [_TOGGLE]),
+        ([2], [_NEXT]),
+        # Taps spaced past the window are separate gestures.
+        ([1, 1], [_TOGGLE, _TOGGLE]),
+        ([2, 1], [_NEXT, _TOGGLE]),
+    ],
+)
+async def test_a_tap_burst_commits_its_own_action_after_the_window(bursts, expected):
     calls: List[str] = []
-    tc, _ = _make_counter(_recording_poster(calls))
-    tc.hit()
-    # Before window expires: nothing has fired.
-    await asyncio.sleep(WINDOW_SEC / 2)
-    assert calls == []
-    # After window: toggle.
-    await asyncio.sleep(WINDOW_SEC)
-    assert calls == ["/transport/toggle"]
+    tc = _tap_counter(calls, single=_TOGGLE, double=_NEXT, triple=_PREVIOUS)
+    for taps in bursts:
+        before = list(calls)
+        for _ in range(taps):
+            tc.hit()
+            await asyncio.sleep(WINDOW_SEC / 4)
+        assert calls == before
+        await asyncio.sleep(WINDOW_SEC * 2)
+    assert calls == expected
 
 
-async def test_double_tap_commits_next_after_window():
+async def test_a_third_tap_commits_at_once_and_a_fourth_starts_again():
     calls: List[str] = []
-    tc, _ = _make_counter(_recording_poster(calls))
-    tc.hit()
-    await asyncio.sleep(WINDOW_SEC / 4)
-    tc.hit()
-    # Still no fire — the second tap reset the timer, not committed yet.
-    assert calls == []
-    await asyncio.sleep(WINDOW_SEC * 2)
-    assert calls == ["/transport/next"]
-
-
-async def test_triple_tap_commits_previous_immediately():
-    """The third tap shouldn't wait another window — we know it's a
-    triple at the moment it arrives because there's no quadruple-tap
-    semantic. This is the whole point of "fire on count=3"."""
-    calls: List[str] = []
-    tc, _ = _make_counter(_recording_poster(calls))
-    tc.hit()
-    await asyncio.sleep(WINDOW_SEC / 4)
-    tc.hit()
-    await asyncio.sleep(WINDOW_SEC / 4)
-    tc.hit()
-    # One event loop tick for the immediate task to run.
+    tc = _tap_counter(calls, single=_TOGGLE, double=_NEXT, triple=_PREVIOUS)
+    for _ in range(3):
+        tc.hit()
     await asyncio.sleep(0)
     await asyncio.sleep(0)
-    # Previous should fire immediately, not after the window.
-    assert calls == ["/transport/previous"]
-    # And no spurious additional fire when the window would have expired.
-    await asyncio.sleep(WINDOW_SEC * 2)
-    assert calls == ["/transport/previous"]
-
-
-async def test_slow_double_tap_fires_two_toggles():
-    """If the user double-taps but spaces them past the window, each
-    tap commits independently as a play/pause toggle. Acceptable —
-    the alternative is making the window arbitrarily long."""
-    calls: List[str] = []
-    tc, _ = _make_counter(_recording_poster(calls))
+    assert calls == [_PREVIOUS]
     tc.hit()
     await asyncio.sleep(WINDOW_SEC * 2)
-    tc.hit()
-    await asyncio.sleep(WINDOW_SEC * 2)
-    assert calls == ["/transport/toggle", "/transport/toggle"]
-
-
-async def test_sequential_independent_sequences():
-    """After a sequence commits, a fresh tap starts a new sequence
-    from count=1. The counter must reset fully between gestures."""
-    calls: List[str] = []
-    tc, _ = _make_counter(_recording_poster(calls))
-    # Double-tap.
-    tc.hit()
-    await asyncio.sleep(WINDOW_SEC / 4)
-    tc.hit()
-    await asyncio.sleep(WINDOW_SEC * 2)
-    # Single tap.
-    tc.hit()
-    await asyncio.sleep(WINDOW_SEC * 2)
-    assert calls == ["/transport/next", "/transport/toggle"]
-
-
-async def test_quadruple_fires_previous_then_starts_new_sequence():
-    """Four rapid taps: the first three fire previous immediately
-    (count=3 is unambiguous), the fourth starts a new sequence at
-    count=1 and commits toggle after the window."""
-    calls: List[str] = []
-    tc, _ = _make_counter(_recording_poster(calls))
-    tc.hit()
-    await asyncio.sleep(WINDOW_SEC / 4)
-    tc.hit()
-    await asyncio.sleep(WINDOW_SEC / 4)
-    tc.hit()
-    # Yield so the immediate-fire task runs.
-    await asyncio.sleep(0)
-    await asyncio.sleep(0)
-    assert calls == ["/transport/previous"]
-    # Fourth tap, tightly after.
-    tc.hit()
-    await asyncio.sleep(WINDOW_SEC * 2)
-    assert calls == ["/transport/previous", "/transport/toggle"]
+    assert calls == [_PREVIOUS, _TOGGLE]
 
 
 async def test_unmapped_tap_count_is_silent():
-    """If a TapAction has no on_double, double-tap should silently
-    no-op rather than fall through to single or triple."""
     calls: List[str] = []
-    action = TapAction(
-        on_single=KeyAction("POST", "/foo", {}),
-        on_double=None,
-        on_triple=KeyAction("POST", "/baz", {}),
-        window_ms=WINDOW_MS,
-    )
-    tc = _TapCounter(_recording_poster(calls), action, "fake", "KEY_FAKE")
+    tc = _tap_counter(calls, single="/foo", triple="/baz")
     tc.hit()
-    await asyncio.sleep(WINDOW_SEC / 4)
     tc.hit()
     await asyncio.sleep(WINDOW_SEC * 2)
-    assert calls == []  # no on_double mapping → silent drop
+    assert calls == []
 
 
 async def test_http_error_does_not_break_subsequent_taps():
@@ -361,352 +289,113 @@ def _profile(
     )
 
 
-async def test_read_device_hold_action_posts_on_press_and_release(monkeypatch):
-    calls: List[tuple[str, str, Optional[dict]]] = []
+_HOLD = HoldAction(
+    on_press=KeyAction("POST", "/session/start", {}),
+    on_release=KeyAction("POST", "/session/end", {}),
+)
+_VOLUME = KeyAction("POST", "/volume/adjust", {"delta_percent": 2}, coalesce=True)
+_START, _END = ("POST", "/session/start", None), ("POST", "/session/end", None)
+_OK = ControlResponse(200, b"")
+_BUSY = ControlResponse(409, b'{"result":"BUSY"}')
+_VOICE_DOWN = ControlResponse(503, b'{"error":"x","reason":"voice_daemon_unreachable"}')
+_CAP = ControlResponse(503, b'{"result":"CAP"}')
 
-    class _Event:
-        def __init__(self, value: int):
-            self.type = 1
-            self.code = 217
-            self.value = value
 
+async def _play_key(monkeypatch, action, script, reply) -> None:
+    """Run one key through the real reader: ints are event values, floats are
+    waits, an exception ends the read loop."""
     class _FakeDev:
-        def __init__(self, path):
-            self.info = types.SimpleNamespace(
-                bustype=5, vendor=0x2717, product=0x32B9,
-            )
-            self.name = "WiiM Remote 2"
+        name = "WiiM Remote 2"
+        info = types.SimpleNamespace(bustype=5, vendor=0x2717, product=0x32B9)
+
+        def __init__(self, _path):
+            pass
 
         async def async_read_loop(self):
-            # Press, autorepeat, release. HoldAction should ignore repeat.
-            for value in (1, 2, 0):
-                yield _Event(value)
+            for step in script:
+                if isinstance(step, Exception):
+                    raise step
+                if isinstance(step, float):
+                    await asyncio.sleep(step)
+                    continue
+                yield types.SimpleNamespace(type=1, code=217, value=step)
                 await asyncio.sleep(0)
 
         def close(self):
             pass
 
     _install_fake_evdev(monkeypatch, input_device=_FakeDev)
-
-    device = _profile(
-        keymap={
-            217: HoldAction(
-                on_press=KeyAction("POST", "/session/start", {}),
-                on_release=KeyAction("POST", "/session/end", {}),
-            )
-        },
-    )
-
-    async def post(method: str, path: str, body: Optional[dict]) -> ControlResponse:
-        calls.append((method, path, body))
-        return ControlResponse(200, b"")
-
-    await _read_device("/dev/input/event9", device, post)
+    await _read_device("/dev/input/event9", _profile(keymap={217: action}), reply)
     await asyncio.sleep(0)
-    assert calls == [
-        ("POST", "/session/start", None),
-        ("POST", "/session/end", None),
-    ]
 
 
-async def test_read_device_hold_action_preserves_press_release_order(monkeypatch):
-    calls: List[tuple[str, str, Optional[dict]]] = []
-    start_posted = asyncio.Event()
-    release_start_post = asyncio.Event()
+@pytest.mark.parametrize(
+    ("script", "replies", "expected"),
+    [
+        ([1, 2, 0], [], [_START, _END]),
+        ([1, OSError("unplugged while held")], [], [_START, _END]),
+        ([1, 0.03, 0], [_BUSY], [_START, _START, _END]),
+        ([1, 0.03, 0], [_VOICE_DOWN], [_START, _START, _END]),
+        # A start that never landed is not ended.
+        ([1, 0], [_BUSY], [_START]),
+        # A refusal that a retry cannot fix is asked once.
+        ([1, 0.03, 0], [_CAP] * 9, [_START]),
+    ],
+    ids=["autorepeat", "disconnect", "busy", "voice_restarting", "never_landed", "spend_cap"],
+)
+async def test_a_held_key_starts_and_ends_one_session(monkeypatch, script, replies, expected):
+    monkeypatch.setattr(bridge_mod, "HOLD_START_RETRY_SEC", 0.01)
+    calls: list[tuple] = []
 
-    class _Event:
-        def __init__(self, value: int):
-            self.type = 1
-            self.code = 217
-            self.value = value
+    async def post(*call) -> ControlResponse:
+        calls.append(call)
+        return replies[len(calls) - 1] if len(calls) <= len(replies) else _OK
 
-    class _FakeDev:
-        def __init__(self, path):
-            self.info = types.SimpleNamespace(
-                bustype=5, vendor=0x2717, product=0x32B9,
-            )
-            self.name = "WiiM Remote 2"
+    await _play_key(monkeypatch, _HOLD, script, post)
+    assert calls == expected
 
-        async def async_read_loop(self):
-            for value in (1, 0):
-                yield _Event(value)
-                await asyncio.sleep(0)
 
-        def close(self):
-            pass
+async def test_a_release_waits_for_its_slow_start(monkeypatch):
+    calls: list[tuple] = []
+    started, finish = asyncio.Event(), asyncio.Event()
 
-    _install_fake_evdev(monkeypatch, input_device=_FakeDev)
+    async def post(*call) -> ControlResponse:
+        calls.append(call)
+        if call == _START:
+            started.set()
+            await finish.wait()
+        return _OK
 
-    device = _profile(
-        keymap={
-            217: HoldAction(
-                on_press=KeyAction("POST", "/session/start", {}),
-                on_release=KeyAction("POST", "/session/end", {}),
-            )
-        },
-    )
-
-    async def post(method: str, path: str, body: Optional[dict]) -> ControlResponse:
-        calls.append((method, path, body))
-        if path == "/session/start":
-            start_posted.set()
-            await release_start_post.wait()
-        return ControlResponse(200, b"")
-
-    task = asyncio.create_task(_read_device("/dev/input/event9", device, post))
-    await asyncio.wait_for(start_posted.wait(), timeout=1.0)
+    task = asyncio.create_task(_play_key(monkeypatch, _HOLD, [1, 0], post))
+    await asyncio.wait_for(started.wait(), timeout=1.0)
     await asyncio.sleep(0)
-    assert calls == [("POST", "/session/start", None)]
-    release_start_post.set()
+    assert calls == [_START]
+    finish.set()
     await task
-    assert calls == [
-        ("POST", "/session/start", None),
-        ("POST", "/session/end", None),
-    ]
+    assert calls == [_START, _END]
 
 
-async def test_read_device_hold_action_releases_on_disconnect(monkeypatch):
-    calls: List[tuple[str, str, Optional[dict]]] = []
-
-    class _Event:
-        type = 1
-        code = 217
-        value = 1
-
-    class _FakeDev:
-        def __init__(self, path):
-            self.info = types.SimpleNamespace(
-                bustype=5, vendor=0x2717, product=0x32B9,
-            )
-            self.name = "WiiM Remote 2"
-
-        async def async_read_loop(self):
-            yield _Event()
-            raise OSError("simulated: remote disconnected while held")
-
-        def close(self):
-            pass
-
-    _install_fake_evdev(monkeypatch, input_device=_FakeDev)
-
-    device = _profile(
-        keymap={
-            217: HoldAction(
-                on_press=KeyAction("POST", "/session/start", {}),
-                on_release=KeyAction("POST", "/session/end", {}),
-            )
-        },
-    )
-
-    async def post(method: str, path: str, body: Optional[dict]) -> ControlResponse:
-        calls.append((method, path, body))
-        return ControlResponse(200, b"")
-
-    await _read_device("/dev/input/event9", device, post)
-    assert calls == [
-        ("POST", "/session/start", None),
-        ("POST", "/session/end", None),
-    ]
-
-
-async def test_read_device_ignores_kernel_autorepeat_during_host_repeat(
-    monkeypatch,
-):
-    """Host-side repeat owns held coalesced keys after the press edge."""
-    monkeypatch.setattr(bridge_mod, "COALESCE_WINDOW_SEC", 0.01)
-    calls: List[tuple[str, str, Optional[dict]]] = []
-
-    class _Event:
-        def __init__(self, value: int):
-            self.type = 1
-            self.code = 115
-            self.value = value
-
-    class _FakeDev:
-        def __init__(self, path):
-            self.info = types.SimpleNamespace(
-                bustype=5, vendor=0x2717, product=0x32B9,
-            )
-            self.name = "WiiM Remote 2"
-
-        async def async_read_loop(self):
-            # Press, two kernel autorepeats, release.
-            for value in (1, 2, 2, 0):
-                yield _Event(value)
-                await asyncio.sleep(0)
-
-        def close(self):
-            pass
-
-    _install_fake_evdev(monkeypatch, input_device=_FakeDev)
-
-    device = _profile(
-        keymap={
-            115: KeyAction(
-                "POST", "/volume/adjust", {"delta_percent": 2}, coalesce=True,
-            )
-        },
-    )
-
-    async def post(method: str, path: str, body: Optional[dict]) -> ControlResponse:
-        calls.append((method, path, body))
-        return ControlResponse(200, b"")
-
-    await _read_device("/dev/input/event9", device, post)
-    await asyncio.sleep(0.03)
-    assert calls == [
-        ("POST", "/volume/adjust", {"delta_percent": 2}),
-    ]
-
-
-async def test_read_device_repeats_coalesced_volume_while_held(monkeypatch):
-    """A held volume key should keep moving even when the remote emits no
-    kernel autorepeat events."""
+@pytest.mark.parametrize(
+    ("script", "least", "most"),
+    # The bridge repeats a held key itself, so kernel autorepeat adds nothing.
+    [([1, 2, 2, 0], 2, 2), ([1, 0.04, 0], 6, math.inf)],
+)
+async def test_a_held_volume_key_repeats_from_the_bridge(monkeypatch, script, least, most):
     monkeypatch.setattr(bridge_mod, "COALESCE_WINDOW_SEC", 0.005)
     monkeypatch.setattr(bridge_mod, "HOLD_REPEAT_INITIAL_DELAY_SEC", 0.01)
     monkeypatch.setattr(bridge_mod, "HOLD_REPEAT_INTERVAL_SEC", 0.01)
-    calls: List[tuple[str, str, Optional[dict]]] = []
+    calls: list[tuple] = []
 
-    class _Event:
-        def __init__(self, value: int):
-            self.type = 1
-            self.code = 115
-            self.value = value
+    async def post(*call) -> ControlResponse:
+        calls.append(call)
+        return _OK
 
-    class _FakeDev:
-        def __init__(self, path):
-            self.info = types.SimpleNamespace(
-                bustype=5, vendor=0x2717, product=0x32B9,
-            )
-            self.name = "WiiM Remote 2"
-
-        async def async_read_loop(self):
-            yield _Event(1)
-            await asyncio.sleep(0.04)
-            yield _Event(0)
-
-        def close(self):
-            pass
-
-    _install_fake_evdev(monkeypatch, input_device=_FakeDev)
-
-    device = _profile(
-        keymap={
-            115: KeyAction(
-                "POST", "/volume/adjust", {"delta_percent": 2}, coalesce=True,
-            )
-        },
-    )
-
-    async def post(method: str, path: str, body: Optional[dict]) -> ControlResponse:
-        calls.append((method, path, body))
-        return ControlResponse(200, b"")
-
-    await _read_device("/dev/input/event9", device, post)
+    await _play_key(monkeypatch, _VOLUME, script, post)
     await asyncio.sleep(0.03)
-    deltas = [call[2]["delta_percent"] for call in calls if call[2]]
-    assert sum(deltas) >= 6
+    assert {(method, path) for method, path, _body in calls} == {("POST", "/volume/adjust")}
+    deltas = [body["delta_percent"] for _method, _path, body in calls]
     assert all(delta > 0 for delta in deltas)
-
-
-async def test_read_device_hold_action_retries_busy_start_until_held_ready(
-    monkeypatch,
-):
-    monkeypatch.setattr(bridge_mod, "HOLD_START_RETRY_SEC", 0.01)
-    calls: List[tuple[str, str, Optional[dict]]] = []
-
-    class _Event:
-        def __init__(self, value: int):
-            self.type = 1
-            self.code = 217
-            self.value = value
-
-    class _FakeDev:
-        def __init__(self, path):
-            self.info = types.SimpleNamespace(
-                bustype=5, vendor=0x2717, product=0x32B9,
-            )
-            self.name = "WiiM Remote 2"
-
-        async def async_read_loop(self):
-            yield _Event(1)
-            await asyncio.sleep(0.03)
-            yield _Event(0)
-
-        def close(self):
-            pass
-
-    _install_fake_evdev(monkeypatch, input_device=_FakeDev)
-
-    device = _profile(
-        keymap={
-            217: HoldAction(
-                on_press=KeyAction("POST", "/session/start", {}),
-                on_release=KeyAction("POST", "/session/end", {}),
-            )
-        },
-    )
-
-    async def post(method: str, path: str, body: Optional[dict]) -> ControlResponse:
-        calls.append((method, path, body))
-        if path == "/session/start" and len(calls) == 1:
-            return ControlResponse(409, b'{"result":"BUSY"}')
-        return ControlResponse(200, b'{"result":"OK"}')
-
-    await _read_device("/dev/input/event9", device, post)
-
-    assert calls == [
-        ("POST", "/session/start", None),
-        ("POST", "/session/start", None),
-        ("POST", "/session/end", None),
-    ]
-
-
-async def test_read_device_hold_action_skips_release_when_start_never_lands(
-    monkeypatch,
-):
-    monkeypatch.setattr(bridge_mod, "HOLD_START_RETRY_SEC", 0.01)
-    calls: List[tuple[str, str, Optional[dict]]] = []
-
-    class _Event:
-        def __init__(self, value: int):
-            self.type = 1
-            self.code = 217
-            self.value = value
-
-    class _FakeDev:
-        def __init__(self, path):
-            self.info = types.SimpleNamespace(
-                bustype=5, vendor=0x2717, product=0x32B9,
-            )
-            self.name = "WiiM Remote 2"
-
-        async def async_read_loop(self):
-            yield _Event(1)
-            await asyncio.sleep(0)
-            yield _Event(0)
-
-        def close(self):
-            pass
-
-    _install_fake_evdev(monkeypatch, input_device=_FakeDev)
-
-    device = _profile(
-        keymap={
-            217: HoldAction(
-                on_press=KeyAction("POST", "/session/start", {}),
-                on_release=KeyAction("POST", "/session/end", {}),
-            )
-        },
-    )
-
-    async def post(method: str, path: str, body: Optional[dict]) -> ControlResponse:
-        calls.append((method, path, body))
-        return ControlResponse(409, b'{"result":"BUSY"}')
-
-    await _read_device("/dev/input/event9", device, post)
-
-    assert calls == [("POST", "/session/start", None)]
+    assert least <= sum(deltas) <= most
 
 
 def test_is_retryable_hold_start_matrix():
@@ -734,119 +423,6 @@ def test_is_retryable_hold_start_matrix():
     assert not bridge_mod._is_retryable_hold_start(
         end, ControlResponse(503, unreachable_body),
     )
-
-
-async def test_read_device_hold_action_retries_voice_unreachable_start_until_ready(
-    monkeypatch,
-):
-    """A press landing in the ~2s gap after a jasper-voice restart -- before
-    its control socket exists -- gets 503 {"reason":
-    "voice_daemon_unreachable"} back from jasper-control (its own bounded
-    connect retry, jasper.platform.uds._connect_voice_socket, not having
-    closed the gap yet)."""
-    monkeypatch.setattr(bridge_mod, "HOLD_START_RETRY_SEC", 0.01)
-    calls: List[tuple[str, str, Optional[dict]]] = []
-
-    class _Event:
-        def __init__(self, value: int):
-            self.type = 1
-            self.code = 217
-            self.value = value
-
-    class _FakeDev:
-        def __init__(self, path):
-            self.info = types.SimpleNamespace(
-                bustype=5, vendor=0x2717, product=0x32B9,
-            )
-            self.name = "WiiM Remote 2"
-
-        async def async_read_loop(self):
-            yield _Event(1)
-            await asyncio.sleep(0.03)
-            yield _Event(0)
-
-        def close(self):
-            pass
-
-    _install_fake_evdev(monkeypatch, input_device=_FakeDev)
-
-    device = _profile(
-        keymap={
-            217: HoldAction(
-                on_press=KeyAction("POST", "/session/start", {}),
-                on_release=KeyAction("POST", "/session/end", {}),
-            )
-        },
-    )
-
-    async def post(method: str, path: str, body: Optional[dict]) -> ControlResponse:
-        calls.append((method, path, body))
-        if path == "/session/start" and len(calls) == 1:
-            return ControlResponse(
-                503,
-                b'{"error":"voice_daemon not running (socket not found)",'
-                b'"reason":"voice_daemon_unreachable"}',
-            )
-        return ControlResponse(200, b'{"result":"OK"}')
-
-    await _read_device("/dev/input/event9", device, post)
-
-    assert calls == [
-        ("POST", "/session/start", None),
-        ("POST", "/session/start", None),
-        ("POST", "/session/end", None),
-    ]
-
-
-async def test_read_device_hold_action_does_not_retry_other_503_reasons(
-    monkeypatch,
-):
-    """A genuine refusal (spend CAP, muted, paused, measuring) is also a
-    503, but carries no voice_daemon_unreachable reason -- retrying it
-    every HOLD_START_RETRY_SEC would just hammer a refusal a fast retry
-    cannot fix."""
-    monkeypatch.setattr(bridge_mod, "HOLD_START_RETRY_SEC", 0.01)
-    calls: List[tuple[str, str, Optional[dict]]] = []
-
-    class _Event:
-        def __init__(self, value: int):
-            self.type = 1
-            self.code = 217
-            self.value = value
-
-    class _FakeDev:
-        def __init__(self, path):
-            self.info = types.SimpleNamespace(
-                bustype=5, vendor=0x2717, product=0x32B9,
-            )
-            self.name = "WiiM Remote 2"
-
-        async def async_read_loop(self):
-            yield _Event(1)
-            await asyncio.sleep(0)
-            yield _Event(0)
-
-        def close(self):
-            pass
-
-    _install_fake_evdev(monkeypatch, input_device=_FakeDev)
-
-    device = _profile(
-        keymap={
-            217: HoldAction(
-                on_press=KeyAction("POST", "/session/start", {}),
-                on_release=KeyAction("POST", "/session/end", {}),
-            )
-        },
-    )
-
-    async def post(method: str, path: str, body: Optional[dict]) -> ControlResponse:
-        calls.append((method, path, body))
-        return ControlResponse(503, b'{"result":"CAP"}')
-
-    await _read_device("/dev/input/event9", device, post)
-
-    assert calls == [("POST", "/session/start", None)]
 
 
 async def test_hold_retry_rechecks_pressed_after_retry_timer(monkeypatch):
