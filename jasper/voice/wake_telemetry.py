@@ -65,8 +65,6 @@ class WakeTelemetry:
                 event_id=event_id,
                 trigger_kind="fire_aec_on",
                 peak_score_aec_on=score,
-                peak_score_aec_off=None,
-                peak_offset_ms_on=0,
                 mic_rms_dbfs_on=mic_rms_dbfs,
                 threshold=firing_threshold,
                 wake_model=self._wake_model,
@@ -103,11 +101,9 @@ class WakeTelemetry:
                 (CAPTURE_PRE_SEC + CAPTURE_POST_SEC)
                 * MicCapture.OUTPUT_RATE / MicCapture.OUTPUT_FRAME_SAMPLES
             )
-            await store.attach_audio(
-                event_id=event_id,
-                audio_on=snapshot(n_frames),
-                audio_off=None,
-            )
+            pcm = snapshot(n_frames)
+            if pcm is not None:
+                await store.attach_audio(event_id, pcm)
         except Exception as e:  # noqa: BLE001
             logger.warning(
                 "wake_events: attach_audio failed for %s: %s", event_id, e,

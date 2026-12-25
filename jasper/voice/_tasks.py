@@ -2,13 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Task ownership and cancellation-safe cleanup for jasper-voice."""
+"""Task ownership and cleanup phases for jasper-voice."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Coroutine, Iterable
+from collections.abc import Callable, Iterable
 from inspect import isawaitable
 
 from jasper.platform.log_event import log_event
@@ -48,34 +48,6 @@ async def run_cleanup_phases(
             # cleanup: re-raise the first only after every phase has run.
             first_base_error = error
     return first_base_error
-
-
-async def await_cleanup_owned(
-    operation: Coroutine,
-    *,
-    task_name: str,
-) -> None:
-    """Defer repeated caller cancellation until one cleanup completes."""
-    cleanup = asyncio.create_task(operation, name=task_name)
-    deferred_cancel = False
-    current = asyncio.current_task()
-    while not cleanup.done():
-        try:
-            await asyncio.wait({cleanup})
-        except asyncio.CancelledError:
-            if current is None or current.cancelling() == 0:
-                break
-            deferred_cancel = True
-            current.uncancel()
-    if cleanup.cancelled():
-        raise asyncio.CancelledError
-    error = cleanup.exception()
-    if error is not None:
-        if deferred_cancel:
-            raise asyncio.CancelledError from None
-        raise error
-    if deferred_cancel:
-        raise asyncio.CancelledError
 
 
 def track_task(

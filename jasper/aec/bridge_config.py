@@ -84,9 +84,7 @@ class BridgeConfig:
             # Product wiring, not an operator knob: the relay owns the paired
             # listener constant and accessories are regression-guarded from it.
             out_port_usb_host_mic=USB_HOST_MIC_UDP_PORT,
-            emit_usb_host_mic=usb_mic_enabled(
-                os.environ.get("JASPER_USB_MIC_INTENT_PATH", USB_MIC_INTENT_PATH)
-            ),
+            emit_usb_host_mic=usb_mic_enabled(USB_MIC_INTENT_PATH),
             usb_mic_leg=(
                 os.environ.get(USB_MIC_LEG_KEY, USB_MIC_PRIMARY_LEG).strip()
                 or USB_MIC_PRIMARY_LEG

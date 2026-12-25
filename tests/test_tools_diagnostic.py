@@ -18,6 +18,7 @@ import pytest
 
 from jasper.tools.diagnostic import make_diagnostic_tools
 from jasper.voice.wake_events import WakeEventStore
+from tests._wake_events import read_event
 
 
 @pytest.fixture
@@ -79,11 +80,10 @@ async def _seed_events(store: WakeEventStore, ids_and_ts: list[tuple[str, str]])
             event_id=event_id,
             trigger_kind="fire_aec_on",
             peak_score_aec_on=0.85,
-            peak_score_aec_off=0.10,
             threshold=0.5,
             wake_model="jarvis_v2.onnx",
         )
-        await store.get_event(event_id)
+        await read_event(store, event_id)
         with closing(sqlite3.connect(store._db_path, isolation_level=None)) as conn:
             conn.execute("UPDATE wake_events SET ts_utc = ? WHERE event_id = ?", (ts, event_id))
 
@@ -177,6 +177,6 @@ async def test_flag_tool_passes_reason_through_to_store(
     ])
     fn = _get_tool(make_diagnostic_tools(store))
     await fn(reason="you fired on the TV again")
-    row = await store.get_event("evt-prior")
+    row = await read_event(store, "evt-prior")
     assert row["label"] == "voice_flagged"
     assert "you fired on the TV again" in row["label_notes"]

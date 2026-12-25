@@ -23,6 +23,7 @@ from typing import Any
 from jasper.voice.assistant_loudness import AssistantLoudnessProfile, measure_pcm_24k_mono
 from jasper.platform.json_fields import age_seconds
 from jasper.platform.log_event import log_event
+from jasper.platform.owned_task import await_cleanup_owned
 from .generator import (
     CHIME_MODEL,
     backend_model,
@@ -92,29 +93,7 @@ async def wait_tts_drained_owned(tts: Any) -> None:
     then receives cancellation.
     """
 
-    async def _wait() -> None:
-        await tts.wait_drained()
-
-    drain = asyncio.create_task(_wait(), name="tts-physical-drain")
-    deferred_cancel = False
-    current = asyncio.current_task()
-    while not drain.done():
-        try:
-            await asyncio.wait({drain})
-        except asyncio.CancelledError:
-            if current is None or current.cancelling() == 0:
-                break
-            deferred_cancel = True
-            current.uncancel()
-    if drain.cancelled():
-        raise asyncio.CancelledError
-    error = drain.exception()
-    if error is not None:
-        if deferred_cancel:
-            raise asyncio.CancelledError from None
-        raise error
-    if deferred_cancel:
-        raise asyncio.CancelledError
+    await await_cleanup_owned(tts.wait_drained(), task_name="tts-physical-drain")
 
 
 def _profile_token(value: str, fallback: str) -> str:

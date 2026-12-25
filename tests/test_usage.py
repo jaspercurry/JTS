@@ -18,7 +18,6 @@ from unittest.mock import AsyncMock
 import pytest
 
 from jasper.voice.usage import (
-    AggregateUsageReader,
     BillableActivityMeter,
     USAGE_RETENTION_DAYS,
     _CONNECTION_INTERVALS_TABLE_DDL,
@@ -27,11 +26,9 @@ from jasper.voice.usage import (
     Pricing,
     SpendCap,
     UsageStore,
-    household_usage_reader,
     load_default_pricing,
     load_pricing_overrides,
     pricing_for_model,
-    tuning_usage_db_path,
 )
 
 
@@ -333,11 +330,9 @@ def test_old_sessions_excluded_from_24h_window(tmp_path: Path):
 
 def test_spend_window_query_uses_started_at_index(tmp_path: Path):
     """The 24h spend window range-scans the started_at index instead of
-    running strftime() over every row, on the path production reads through
-    (the buffered writer's periodic disk snapshot)."""
+    running strftime() over every row."""
     db = tmp_path / "usage.db"
     store = UsageStore(str(db))
-    store._snapshot([])  # creates the TEMP VIEW the buffered writer reads through
     plan = store._conn.execute(
         "EXPLAIN QUERY PLAN SELECT COALESCE(SUM(cost_usd), 0) FROM sessions "
         "WHERE started_at >= ?", ("2020-01-01",),
@@ -673,20 +668,6 @@ def test_billable_activity_meter_records_start_then_end(tmp_path: Path):
     assert closed is not None
 
 
-def test_dangling_interval_closed_at_meter_start(tmp_path: Path):
-    """A crash leaves an interval open. The next meter construction
-    closes it conservatively (zero duration) so a stale open row can't
-    bill phantom activity up to 'now'."""
-    db = tmp_path / "usage.db"
-    store = UsageStore(str(db))
-    opened = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
-    _insert_interval(db, "grok", opened, None, 3.0)
-    # Before cleanup the open interval would bill ~2h = ~$6.
-    assert store.spend_last_24h_usd() > 5.0
-    BillableActivityMeter(store, "grok", 3.0)  # runs dangling cleanup
-    assert store.spend_last_24h_usd() < 1e-6
-
-
 def test_legacy_connection_uptime_rows_are_tagged_and_ignored(tmp_path: Path):
     """Rows written by the old idle-WebSocket meter must not keep the cap
     tripped after upgrade. The migration preserves them for forensics but
@@ -888,11 +869,6 @@ def test_read_only_open_performs_no_writes(tmp_path: Path):
     assert not os.path.exists(str(db) + "-wal")
     assert db.read_bytes() == before
 
-# ---------------------------------------------------------------------------
-# Household aggregation seam — AggregateUsageReader + household_usage_reader
-# ---------------------------------------------------------------------------
-
-
 def _record_cost(db_path: str, cost_usd: float, *, provider: str = "openai") -> None:
     store = UsageStore(db_path)
     sid = store.open_session(provider=provider)
@@ -902,86 +878,6 @@ def _record_cost(db_path: str, cost_usd: float, *, provider: str = "openai") -> 
         (datetime.now(timezone.utc).isoformat(), cost_usd, sid),
     )
     store.close()
-
-
-def test_tuning_db_is_sibling_of_usage_db():
-    assert tuning_usage_db_path("/var/lib/jasper/usage.db") == (
-        "/var/lib/jasper/usage-tuning.db"
-    )
-
-
-def test_aggregate_sums_across_two_dbs(tmp_path: Path):
-    a = tmp_path / "usage.db"
-    b = tmp_path / "usage-tuning.db"
-    _record_cost(str(a), 0.30)
-    _record_cost(str(b), 0.12)
-    reader = household_usage_reader(str(a))  # members: [a, sibling b]
-    assert reader.spend_last_24h_usd() == pytest.approx(0.42)
-    assert reader.spend_month_to_date_usd() == pytest.approx(0.42)
-    assert reader.session_count_today_utc() == 2
-
-
-def test_aggregate_missing_second_member_counts_zero(tmp_path: Path):
-    a = tmp_path / "usage.db"
-    _record_cost(str(a), 0.30)
-    # The tuning sibling does not exist yet.
-    reader = household_usage_reader(str(a))
-    assert reader.spend_last_24h_usd() == pytest.approx(0.30)
-    assert reader.session_count_today_utc() == 1
-
-
-def test_aggregate_picks_up_member_created_after_first_read(tmp_path: Path):
-    """The lazy-reopen pin: a long-lived voice daemon reads its aggregate for
-    weeks; a tuning DB created LATER must be summed on the next read, with no
-    restart and no cached failed-open."""
-    a = tmp_path / "usage.db"
-    b = tmp_path / "usage-tuning.db"
-    _record_cost(str(a), 0.30)
-    reader = household_usage_reader(str(a))
-    assert reader.spend_last_24h_usd() == pytest.approx(0.30)  # b absent
-    # Now the tuning surface creates + writes its ledger.
-    _record_cost(str(b), 0.12)
-    assert reader.spend_last_24h_usd() == pytest.approx(0.42)  # picked up
-
-
-def test_aggregate_with_live_main_store_reflects_unwritten_reopen(tmp_path: Path):
-    """When a live writer store is passed as main_store, its recorded spend is
-    visible through the reader's own connection (not a stale read-only reopen),
-    plus the tuning sibling path."""
-    a = tmp_path / "usage.db"
-    b = tmp_path / "usage-tuning.db"
-    main = UsageStore(str(a), pricing=pricing_for_model("gpt-realtime-2"))
-    cost = main.close_session(main.open_session(provider="openai"), 10_000, 2_000)
-    _record_cost(str(b), 0.05)
-    reader = household_usage_reader(str(a), main_store=main)
-    assert reader.spend_last_24h_usd() == pytest.approx(cost + 0.05)
-
-
-def test_aggregate_multiplier_applies_once_through_spend_cap(tmp_path: Path):
-    """SpendCap over the aggregate pads the summed spend exactly once."""
-    a = tmp_path / "usage.db"
-    b = tmp_path / "usage-tuning.db"
-    _record_cost(str(a), 0.40)
-    _record_cost(str(b), 0.40)  # household = 0.80
-    reader = household_usage_reader(str(a))
-    # 0.80 * 1.25 = 1.00 padded; cap 0.99 -> blocked, cap 1.01 -> allowed.
-    assert SpendCap(reader, cap_usd=0.99, safety_multiplier=1.25).allowed() is False
-    assert SpendCap(reader, cap_usd=1.01, safety_multiplier=1.25).allowed() is True
-
-
-def test_aggregate_unreadable_member_counts_zero_not_raise(tmp_path: Path, caplog):
-    """A corrupt/unopenable member contributes zero (fail-open), logged at
-    DEBUG — never raising, never WARN spam."""
-    a = tmp_path / "usage.db"
-    b = tmp_path / "usage-tuning.db"
-    _record_cost(str(a), 0.30)
-    b.write_bytes(b"not a sqlite database at all")  # exists but unreadable
-    reader = household_usage_reader(str(a))
-    with caplog.at_level("WARNING"):
-        total = reader.spend_last_24h_usd()
-    assert total == pytest.approx(0.30)  # only the good member counted
-    # Nothing at WARNING or above — the noise stays at DEBUG.
-    assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
 
 
 def test_background_usage_without_modality_details_would_be_zero_dollars(
@@ -1003,10 +899,9 @@ def test_read_only_ctor_closes_connection_on_corrupt_file(
     tmp_path: Path, monkeypatch,
 ):
     """Exception safety in UsageStore.__init__: sqlite3.connect is lazy, so a
-    corrupt member file only raises on the first post-connect probe — the
-    half-built store's connection must be CLOSED before the raise, not left
-    for a GC pass to reclaim (review-proven +1 FD per aggregate read with gc
-    disabled, on the voice daemon's wake-fire cap check)."""
+    corrupt file only raises on the first post-connect probe — the half-built
+    store's connection must be CLOSED before the raise, not left for a GC pass
+    to reclaim."""
     db = tmp_path / "corrupt.db"
     db.write_bytes(b"not a sqlite database at all")
 
@@ -1026,11 +921,6 @@ def test_read_only_ctor_closes_connection_on_corrupt_file(
     # deterministic "was closed" probe.
     with pytest.raises(sqlite3.ProgrammingError, match="[Cc]losed"):
         created[0].execute("SELECT 1")
-
-    # And the aggregate stays fail-open over the same corrupt member: zero
-    # contribution, no raise (its per-read open now cannot leak the FD).
-    reader = AggregateUsageReader(paths=[str(db)])
-    assert reader.spend_last_24h_usd() == 0.0
 
 
 async def _wait_usage(predicate):
@@ -1093,38 +983,6 @@ async def test_buffered_usage_keeps_receipt_time_cost_and_attribution(tmp_path, 
         reader.close()
 
 
-async def test_buffered_queue_reserves_closes_and_discloses_loss(tmp_path, monkeypatch, caplog):
-    monkeypatch.setattr(VoiceUsageStore, "_MAX_PENDING", 2)
-    db = str(tmp_path / "usage.db")
-    store = await VoiceUsageStore.start(db)
-    lock = sqlite3.connect(db, isolation_level=None)
-    try:
-        lock.execute("BEGIN IMMEDIATE")
-        accepted = store.open_session("openai")
-        meter = BillableActivityMeter(store, "grok", 3600)
-        meter.mark_started()
-        await asyncio.sleep(0.01)
-        for _ in range(4):
-            store.close_session(store.open_session("overflow"), 1000, 2000)
-        meter.mark_ended()
-        cost = store.close_session(accepted, 1000, 2000)
-        assert len(store._pending) == 2
-        assert store.write_degraded
-        assert store.spend_last_24h_usd() >= cost
-        await _wait_usage(lambda: bool(event_records(caplog, "usage.queue_overflow")))
-        assert event_fields(caplog, "usage.queue_overflow")["lost"] == "4"
-    finally:
-        lock.close()
-        await store.aclose()
-    assert store.write_degraded  # Saving other rows cannot repair the missing history.
-    with sqlite3.connect(db) as conn:
-        assert conn.execute("SELECT id, cost_usd FROM sessions").fetchall() == [(accepted, cost)]
-        opened, closed = conn.execute(
-            "SELECT opened_at, closed_at FROM connection_intervals",
-        ).fetchone()
-        assert datetime.fromisoformat(closed) > datetime.fromisoformat(opened)
-
-
 @pytest.mark.parametrize("recover", [False, True])
 async def test_buffered_write_errors_and_shutdown_are_bounded(tmp_path, monkeypatch, caplog, recover):
     monkeypatch.setattr(VoiceUsageStore, "_DRAIN_SECONDS", 0.1)
@@ -1154,75 +1012,53 @@ async def test_buffered_write_errors_and_shutdown_are_bounded(tmp_path, monkeypa
     assert rows == ([(sid, cost)] if recover else [])
 
 
-async def test_buffered_household_refresh_is_read_only_and_keeps_last_good_spend(tmp_path, monkeypatch):
-    monkeypatch.setattr(VoiceUsageStore, "_REFRESH_SECONDS", 0.05)
-    db = str(tmp_path / "usage.db")
-    store = await VoiceUsageStore.start(db)
-    household = store
-    tuning = str(tmp_path / "usage-tuning.db")
-    try:
-        assert not Path(tuning).exists()
-        _record_cost(tuning, 0.4)
-        await _wait_usage(lambda: household.spend_last_24h_usd() >= 0.4)
-        cap = SpendCap(household, 0.45)
-        assert cap.allowed()
-        own_cost = store.close_session(store.open_session(), 10000, 10000)
-        assert not cap.allowed()
-        contents = Path(tuning).read_bytes()
-        with sqlite3.connect(tuning, isolation_level=None) as lock:
-            lock.execute("BEGIN EXCLUSIVE")
-            await _wait_usage(lambda: store.write_degraded)
-            start = time.monotonic()
-            assert household.spend_last_24h_usd() == pytest.approx(0.4 + own_cost)
-            assert time.monotonic() - start < 0.05
-            lock.rollback()
-        await _wait_usage(lambda: not store.write_degraded)
-        assert Path(tuning).read_bytes() == contents
-        _record_cost(tuning, 0.2)
-        await _wait_usage(lambda: household.spend_last_24h_usd() >= 0.6 + own_cost - 1e-9)
-        assert household.session_count_today_utc() == 3
-    finally:
-        await store.aclose()
-
-
-async def test_buffered_start_recovers_history_without_rebilling_crash_interval(tmp_path, monkeypatch):
+@pytest.mark.parametrize("locked", [False, True])
+async def test_buffered_start_recovers_history_without_rebilling_crash_interval(tmp_path, monkeypatch, locked):
     db = str(tmp_path / "usage.db")
     _record_cost(db, 0.25)
+    now = datetime.now(timezone.utc)
     disk = UsageStore(db)
+    disk._conn.execute(
+        "INSERT INTO connection_intervals (provider, opened_at, closed_at, rate_per_hour_usd, kind) "
+        "VALUES ('grok', ?, ?, 3.0, 'billable_activity')",
+        ((now - timedelta(hours=2)).isoformat(), (now - timedelta(hours=1)).isoformat()),
+    )
     disk.record_billable_activity_open("grok", 3600)
     disk.close()
+    history = 0.25 + 3.0
+    loading, release = threading.Event(), threading.Event()
+    rows_of_last = UsageStore._rows_of_last
+
+    def delayed_load(writer, days):
+        loading.set()
+        assert release.wait(2)
+        return rows_of_last(writer, days)
+
+    monkeypatch.setattr(UsageStore, "_rows_of_last", delayed_load)
     lock = sqlite3.connect(db, isolation_level=None)
-    lock.execute("BEGIN IMMEDIATE")
+    if locked:
+        lock.execute("BEGIN IMMEDIATE")
     store = await VoiceUsageStore.start(db)
-    refreshing, release = threading.Event(), threading.Event()
-    snapshot = UsageStore._snapshot
-
-    def delayed_snapshot(writer, excluded):
-        closed_at = writer._conn.execute(
-            "SELECT closed_at FROM connection_intervals"
-        ).fetchone()[0]
-        if closed_at is not None:
-            refreshing.set()
-            assert release.wait(2)
-        return snapshot(writer, excluded)
-
-    monkeypatch.setattr(UsageStore, "_snapshot", delayed_snapshot)
     try:
-        BillableActivityMeter(store, "grok", 3600)
         assert store.write_degraded
-        sid = store.open_session("openai")
-        cost = store.close_session(sid, 1000, 1000)
+        cost = store.close_session(store.open_session("openai"), 1000, 1000)
         lock.close()
-        await _wait_usage(refreshing.is_set)
+        await _wait_usage(loading.is_set)
         assert store.write_degraded
         release.set()
         await _wait_usage(lambda: not store.write_degraded)
-        assert store.spend_last_24h_usd() == pytest.approx(0.25 + cost)
+        assert store.spend_last_24h_usd() == pytest.approx(history + cost)
         assert store.session_count_today_utc() == 2
     finally:
         release.set()
         lock.close()
         await store.aclose()
+    restarted = await VoiceUsageStore.start(db)
+    try:
+        await _wait_usage(lambda: not restarted.write_degraded)
+        assert restarted.spend_last_24h_usd() == pytest.approx(history + cost)
+    finally:
+        await restarted.aclose()
 
 
 async def test_usage_lock_does_not_delay_live_turn_acquisition(tmp_path):
@@ -1274,49 +1110,7 @@ async def test_buffered_start_cancellation_stops_its_worker(tmp_path, monkeypatc
         instances[0]._conn.execute("SELECT 1")
 
 
-async def test_buffered_history_and_concurrent_writer_refresh_are_bounded(tmp_path, monkeypatch):
-    monkeypatch.setattr(VoiceUsageStore, "_REFRESH_SECONDS", 0.02)
-    db = str(tmp_path / "usage.db")
-    seed = UsageStore(db)
-    now = datetime.now(timezone.utc)
-    with sqlite3.connect(db) as conn:
-        conn.executemany(
-            "INSERT INTO sessions (started_at, cost_usd) VALUES (?, ?)",
-            [(now.isoformat(), 0.001)] * 1000,
-        )
-    seed.close()
-    first = await VoiceUsageStore.start(db)
-    second = await VoiceUsageStore.start(db)
-    try:
-        await _wait_usage(lambda: first.spend_last_24h_usd() == pytest.approx(1))
-        assert first.session_count_today_utc() == 1000
-        ids = [s.open_session("concurrent") for s in (first, second)]
-        assert len(set(ids)) == 2
-        costs = [s.close_session(sid, 1000, 1000) for s, sid in zip((first, second), ids)]
-        expected = 1 + sum(costs)
-        for s in (first, second):
-            # Spend is unchanged by the retire (the memory row leaves as the
-            # durable one enters), so only an empty ledger orders the count.
-            await _wait_usage(
-                lambda: not s._pending
-                and abs(s.spend_last_24h_usd() - expected) < 1e-9,
-            )
-            assert s.spend_month_to_date_usd() == pytest.approx(expected)
-            assert s.session_count_today_utc() == 1002
-            assert s._conn.execute("SELECT count(*) FROM sessions").fetchone() == (0,)
-    finally:
-        await first.aclose()
-        await second.aclose()
-    restarted = await VoiceUsageStore.start(db)
-    try:
-        await _wait_usage(lambda: restarted.spend_last_24h_usd() == pytest.approx(expected))
-        with sqlite3.connect(db) as conn:
-            assert {r[0] for r in conn.execute("SELECT id FROM sessions WHERE provider = 'concurrent'")} == set(ids)
-    finally:
-        await restarted.aclose()
-
-
-async def test_buffered_snapshots_follow_day_month_and_rolling_windows(tmp_path, monkeypatch):
+async def test_buffered_reads_follow_day_month_and_rolling_windows(tmp_path, monkeypatch):
     class Clock(datetime):
         current = datetime(2026, 9, 30, 23, 59, 59, tzinfo=timezone.utc)
 
@@ -1325,7 +1119,6 @@ async def test_buffered_snapshots_follow_day_month_and_rolling_windows(tmp_path,
             return cls.current
 
     monkeypatch.setattr("jasper.voice.usage.datetime", Clock)
-    monkeypatch.setattr(VoiceUsageStore, "_REFRESH_SECONDS", 0.02)
     db = str(tmp_path / "usage.db")
     UsageStore(db).close()
     with sqlite3.connect(db) as conn:
@@ -1337,63 +1130,16 @@ async def test_buffered_snapshots_follow_day_month_and_rolling_windows(tmp_path,
         )
     store = await VoiceUsageStore.start(db)
     try:
+        await _wait_usage(lambda: not store.write_degraded)
         assert store.spend_last_24h_usd() == pytest.approx(0.5)
         assert store.spend_month_to_date_usd() == pytest.approx(0.9)
         assert store.session_count_today_utc() == 2
         Clock.current = datetime(2026, 10, 1, 0, 0, 1, tzinfo=timezone.utc)
-        await _wait_usage(lambda: abs(store.spend_last_24h_usd() - 0.3) < 1e-9)
+        assert store.spend_last_24h_usd() == pytest.approx(0.3)
         assert store.spend_month_to_date_usd() == 0
         assert store.session_count_today_utc() == 0
     finally:
         await store.aclose()
-
-
-async def test_unreadable_companion_cannot_fill_the_voice_queue(tmp_path, monkeypatch, caplog):
-    monkeypatch.setattr(VoiceUsageStore, "_MAX_PENDING", 2)
-    db = str(tmp_path / "usage.db")
-    (tmp_path / "usage-tuning.db").write_bytes(b"not sqlite")
-    store = await VoiceUsageStore.start(db)
-    total = 0.0
-    try:
-        for _ in range(6):
-            sid = store.open_session("openai")
-            assert sid != UNRECORDED_SESSION
-            total += store.close_session(sid, 1000, 1000)
-            await _wait_usage(lambda: not store._pending)
-        assert store.write_degraded
-        assert store.spend_last_24h_usd() == pytest.approx(total)
-        assert store.session_count_today_utc() == 6
-        assert store._lost == 0
-    finally:
-        await store.aclose()
-    assert not event_records(caplog, "usage.drain_incomplete")
-    with sqlite3.connect(db) as conn:
-        assert conn.execute("SELECT sum(cost_usd) FROM sessions").fetchone()[0] == pytest.approx(total)
-
-
-async def test_starting_another_writer_preserves_live_billable_interval(tmp_path, monkeypatch):
-    monkeypatch.setattr(VoiceUsageStore, "_REFRESH_SECONDS", 0.02)
-    db = str(tmp_path / "usage.db")
-    first = await VoiceUsageStore.start(db)
-    meter = BillableActivityMeter(first, "grok", 3600)
-    meter.mark_started()
-    try:
-        await _wait_usage(lambda: not first._dirty and not first._cleanup_requested)
-        await asyncio.sleep(0.05)
-        second = await VoiceUsageStore.start(db)
-        try:
-            with sqlite3.connect(db) as conn:
-                assert conn.execute("SELECT closed_at FROM connection_intervals").fetchone() == (None,)
-            # start() can return before the first snapshot, e.g. on a busy lock (disclosed as write_degraded).
-            await _wait_usage(lambda: second.spend_last_24h_usd() >= 0.05)
-            meter.mark_ended()
-            total = first.spend_last_24h_usd()
-            await _wait_usage(lambda: abs(second.spend_last_24h_usd() - total) < 1e-9)
-        finally:
-            await second.aclose()
-    finally:
-        meter.mark_ended()
-        await first.aclose()
 
 
 @pytest.mark.parametrize("seconds", [0.0, 12.5])

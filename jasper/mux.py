@@ -65,9 +65,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-FANIN_CONTROL_SOCKET = os.environ.get(
-    "JASPER_FANIN_CONTROL_SOCKET", FANIN_STATUS_SOCKET,
-)
 # USB preempt is a MUTE/UNMUTE of THIS fan-in lane — the only USB-silencing
 # primitive, since fan-in DIRECT-captures the gadget as its sole live ingress
 # owner. Derived from the map fan-in SELECT uses, so the two never drift.
@@ -500,7 +497,7 @@ class Mux:
 
     async def _fanin_status_best_effort(self) -> FaninStatus | None:
         return cast("FaninStatus | None", await local_status_json(
-            FANIN_CONTROL_SOCKET, timeout=1.0, max_bytes=65_536,
+            FANIN_STATUS_SOCKET, timeout=1.0, max_bytes=65_536,
         ))
 
     async def _tick(
@@ -1321,7 +1318,7 @@ class Mux:
         """
         try:
             result = await fanin_command(
-                command, socket_path=FANIN_CONTROL_SOCKET,
+                command, socket_path=FANIN_STATUS_SOCKET,
             )
         except Exception as e:  # noqa: BLE001
             if not self._fanin_gate_failures:
@@ -1347,7 +1344,7 @@ class Mux:
         volume. Lane-general, like SELECT."""
         return await fanin_command(
             wire.fanin_lane_mute(label, muted=muted),
-            socket_path=FANIN_CONTROL_SOCKET,
+            socket_path=FANIN_STATUS_SOCKET,
         )
 
     async def _fanin_none_best_effort(self, *, reason: str) -> None:

@@ -49,6 +49,9 @@ logger = logging.getLogger(__name__)
 
 # Bound a provider that opens the socket but never accepts session.update.
 SESSION_SETUP_TIMEOUT_SEC = 15.0
+# OpenAI closes a session at 60 min. The watchdog reconnects this long before.
+SESSION_MAX_SEC = 3600.0
+PROACTIVE_BUFFER_SEC = 300.0
 
 # Default reasoning effort for ``gpt-realtime-2``. Smart-speaker queries
 # are short and concrete; we don't need ``medium`` / ``high`` reasoning
@@ -384,8 +387,8 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
             reasoning_effort=cfg.openai_reasoning_effort,
             noise_reduction=speech_policy.noise_reduction,
             context_reset_sec=float(cfg.openai_context_reset_sec),
-            session_max_sec=float(cfg.openai_session_max_sec),
-            proactive_buffer_sec=float(cfg.openai_proactive_buffer_sec),
+            session_max_sec=SESSION_MAX_SEC,
+            proactive_buffer_sec=PROACTIVE_BUFFER_SEC,
         )
 
     def __init__(
@@ -398,11 +401,7 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
         noise_reduction: str | None = None,
         # Proactive pre-cap reconnect — see `_watchdog_delay_sec`.
         # Both default to 0 (disabled) so tests and bare-construction don't
-        # spawn surprise tasks. Production wires production values from
-        # Config (3600 / 300 → fires at 55 min uptime). Cap and buffer
-        # are independent so OpenAI raising the cap to e.g. 7200 s only
-        # requires changing the cap value; buffer (intent: "5 min before
-        # whatever the cap is") stays correct.
+        # spawn surprise tasks.
         session_max_sec: float = 0.0,
         proactive_buffer_sec: float = 0.0,
         # Test seam: replace the SDK's connect call. The factory must be

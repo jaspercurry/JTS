@@ -131,26 +131,10 @@ def _make_speaker_server(target: object) -> ThreadingHTTPServer:
     )
 
 
-def _make_system_server(target: object) -> ThreadingHTTPServer:
-    return system_setup.make_server(
-        target,
-        control_base=os.environ.get(
-            "JASPER_CONTROL_BASE",
-            system_setup.DEFAULT_CONTROL_BASE,
-        ),
-    )
-
-
 def _make_wake_server(target: object) -> ThreadingHTTPServer:
     from . import wake_setup  # lazy: only a wake-detection tier builds it
 
-    return wake_setup.make_server(
-        target,
-        control_base=os.environ.get(
-            "JASPER_CONTROL_BASE",
-            wake_setup.DEFAULT_CONTROL_BASE,
-        ),
-    )
+    return wake_setup.make_server(target)
 
 
 # `requires` is the tier gate: WAKE_DETECTION for the always-on wake/mic/AEC
@@ -171,7 +155,7 @@ WIZARD_SPECS: tuple[WizardSpec, ...] = (
     ),
     WizardSpec("/rooms", 8785, rooms_setup.make_server, requires=None),
     WizardSpec("/tools", 8786, tools_setup.make_server, requires=None),
-    WizardSpec("/system", 8772, _make_system_server, requires=None),
+    WizardSpec("/system", 8772, system_setup.make_server, requires=None),
     WizardSpec("/chat", 8787, chat_setup.make_server, requires=None),
     WizardSpec(
         "/bluetooth", 8769, bluetooth_setup.make_server, requires=None,

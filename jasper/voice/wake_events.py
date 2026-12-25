@@ -26,7 +26,7 @@ from jasper.platform.log_event import log_event
 logger = logging.getLogger("jasper.wake_events")
 
 
-# Mic capture emits 16 kHz mono int16. Five six-second legs retain 960 KB.
+# Mic capture emits 16 kHz mono int16. One six-second clip retains 192 KB.
 SAMPLE_RATE_HZ = 16000
 SAMPLE_WIDTH_BYTES = 2
 CHANNELS = 1
@@ -41,8 +41,11 @@ DEFAULT_MAX_AUDIO_BYTES = 128 * 1024 * 1024  # 128 MiB
 
 ROLLED_OFF_SENTINEL = "rolled_off"
 AUDIOLESS_ROW_RETENTION_DAYS = 365
-_AUDIO_LEGS = ("on", "off", "dtln", "chip-aec-150", "chip-aec-210")
-_AUDIO_PATH_COLUMNS = tuple(f"audio_{leg.replace('-', '_')}_path" for leg in _AUDIO_LEGS)
+# Only the first is written; rows of earlier releases can hold the others.
+_AUDIO_PATH_COLUMNS = (
+    "audio_on_path", "audio_off_path", "audio_dtln_path",
+    "audio_chip_aec_150_path", "audio_chip_aec_210_path",
+)
 
 
 _STAGE_TO_COLUMN: dict[str, str] = {
@@ -353,30 +356,16 @@ class WakeEventStore:
         event_id: str,
         trigger_kind: str,
         peak_score_aec_on: float | None,
-        peak_score_aec_off: float | None,
-        peak_offset_ms_on: int | None = None,
-        peak_offset_ms_off: int | None = None,
         threshold: float,
         wake_model: str,
         music_active: bool = False,
-        music_renderer: str | None = None,
         music_volume_db: float | None = None,
         condition_class: str | None = None,
         voice_provider: str | None = None,
         bridge_config: dict[str, Any] | None = None,
         mic_muted: bool | None = None,
         mic_rms_dbfs_on: float | None = None,
-        mic_rms_dbfs_off: float | None = None,
-        peak_score_dtln_aec: float | None = None,
-        peak_offset_ms_dtln: int | None = None,
-        mic_rms_dbfs_dtln: float | None = None,
         fired_legs: str | None = None,
-        peak_score_chip_aec_150: float | None = None,
-        peak_score_chip_aec_210: float | None = None,
-        peak_offset_ms_chip_aec_150: int | None = None,
-        peak_offset_ms_chip_aec_210: int | None = None,
-        mic_rms_dbfs_chip_aec_150: float | None = None,
-        mic_rms_dbfs_chip_aec_210: float | None = None,
     ) -> bool:
         bridge_config_json = (
             json.dumps(bridge_config, sort_keys=True)
@@ -386,71 +375,37 @@ class WakeEventStore:
             """
             INSERT INTO wake_events (
               event_id, ts_utc, trigger_kind,
-              peak_score_aec_on, peak_score_aec_off,
-              peak_offset_ms_on, peak_offset_ms_off,
-              threshold, outcome,
-              wake_model,
-              music_active, music_renderer, music_volume_db,
-              condition_class,
+              peak_score_aec_on, peak_offset_ms_on,
+              threshold, outcome, wake_model,
+              music_active, music_volume_db, condition_class,
               voice_provider, bridge_config_json,
-              mic_muted, mic_rms_dbfs_on, mic_rms_dbfs_off,
-              peak_score_dtln_aec, peak_offset_ms_dtln,
-              mic_rms_dbfs_dtln, fired_legs,
-              peak_score_chip_aec_150, peak_score_chip_aec_210,
-              peak_offset_ms_chip_aec_150, peak_offset_ms_chip_aec_210,
-              mic_rms_dbfs_chip_aec_150, mic_rms_dbfs_chip_aec_210
+              mic_muted, mic_rms_dbfs_on, fired_legs
             ) VALUES (
-              ?, ?, ?, ?, ?, ?, ?, ?, 'in_progress', ?,
-              ?, ?, ?, ?, ?, ?, ?, ?, ?,
-              ?, ?, ?, ?,
-              ?, ?, ?, ?, ?, ?
+              ?, ?, ?, ?, 0, ?, 'in_progress', ?, ?, ?, ?, ?, ?, ?, ?, ?
             )
             """,
             (
                 event_id, _now_iso(), trigger_kind,
-                peak_score_aec_on, peak_score_aec_off,
-                peak_offset_ms_on, peak_offset_ms_off,
-                threshold,
-                wake_model,
-                1 if music_active else 0,
-                music_renderer, music_volume_db,
-                condition_class,
+                peak_score_aec_on,
+                threshold, wake_model,
+                1 if music_active else 0, music_volume_db, condition_class,
                 voice_provider, bridge_config_json,
                 None if mic_muted is None else (1 if mic_muted else 0),
-                mic_rms_dbfs_on, mic_rms_dbfs_off,
-                peak_score_dtln_aec, peak_offset_ms_dtln,
-                mic_rms_dbfs_dtln, fired_legs,
-                peak_score_chip_aec_150, peak_score_chip_aec_210,
-                peak_offset_ms_chip_aec_150, peak_offset_ms_chip_aec_210,
-                mic_rms_dbfs_chip_aec_150, mic_rms_dbfs_chip_aec_210,
+                mic_rms_dbfs_on, fired_legs,
             ),
         ) is not None
 
-    async def attach_audio(
-        self,
-        *,
-        event_id: str,
-        audio_on: bytes | None,
-        audio_off: bytes | None,
-        audio_dtln: bytes | None = None,
-        audio_chip_aec_150: bytes | None = None,
-        audio_chip_aec_210: bytes | None = None,
-    ) -> bool:
-        audio = (audio_on, audio_off, audio_dtln, audio_chip_aec_150, audio_chip_aec_210)
-        files = tuple(
-            (f"{event_id}.aec-{leg}.wav", bytes(pcm)) if pcm is not None else (None, None)
-            for leg, pcm in zip(_AUDIO_LEGS, audio, strict=True)
-        )
-        return self._enqueue(self._attach_audio, event_id, files) is not None
+    async def attach_audio(self, event_id: str, pcm: bytes) -> bool:
+        return self._enqueue(self._attach_audio, event_id, bytes(pcm)) is not None
 
-    def _attach_audio(self, event_id: str, files: tuple) -> None:
-        written_bytes = self._write_wavs_blocking(files)
+    def _attach_audio(self, event_id: str, pcm: bytes) -> None:
+        path = self._base_dir / f"{event_id}.aec-on.wav"
+        _write_wav(path, pcm)
         if self._audio_bytes_estimate is not None:
-            self._audio_bytes_estimate += written_bytes
+            self._audio_bytes_estimate += path.stat().st_size
         self._execute(
-            f"UPDATE wake_events SET {', '.join(f'{c} = ?' for c in _AUDIO_PATH_COLUMNS)}"
-            " WHERE event_id = ?",
-            (*[name for name, _ in files], event_id),
+            "UPDATE wake_events SET audio_on_path = ? WHERE event_id = ?",
+            (path.name, event_id),
         )
         self._retention_sweep()
 
@@ -499,7 +454,6 @@ class WakeEventStore:
         event_id: str,
         outcome: str,
         outcome_detail: str | None = None,
-        tool_name: str | None = None,
     ) -> bool:
         if outcome not in _VALID_OUTCOMES:
             raise ValueError(
@@ -509,10 +463,10 @@ class WakeEventStore:
         return self._enqueue(self._execute,
             """
             UPDATE wake_events
-            SET outcome = ?, outcome_detail = ?, tool_name = COALESCE(?, tool_name)
+            SET outcome = ?, outcome_detail = ?
             WHERE event_id = ?
             """,
-            (outcome, outcome_detail, tool_name, event_id),
+            (outcome, outcome_detail, event_id),
         ) is not None
 
     async def update_session_vad(
@@ -522,7 +476,6 @@ class WakeEventStore:
         max_silero_aec: float | None = None,
         silero_aec_armed_at_ms: int | None = None,
         endpointer: str | None = None,
-        transcript_nonempty: bool | None = None,
         music_playing_at_turn: bool | None = None,
         music_db_at_turn: float | None = None,
     ) -> bool:
@@ -532,7 +485,6 @@ class WakeEventStore:
                 max_silero_aec = COALESCE(?, max_silero_aec),
                 silero_aec_armed_at_ms = COALESCE(?, silero_aec_armed_at_ms),
                 endpointer = COALESCE(?, endpointer),
-                transcript_nonempty = COALESCE(?, transcript_nonempty),
                 music_playing_at_turn = COALESCE(?, music_playing_at_turn),
                 music_db_at_turn = COALESCE(?, music_db_at_turn)
             WHERE event_id = ?
@@ -540,7 +492,6 @@ class WakeEventStore:
             (
                 max_silero_aec, silero_aec_armed_at_ms,
                 endpointer,
-                int(transcript_nonempty) if transcript_nonempty is not None else None,
                 int(music_playing_at_turn) if music_playing_at_turn is not None else None,
                 music_db_at_turn,
                 event_id,
@@ -576,29 +527,6 @@ class WakeEventStore:
         finally:
             if self._conn.in_transaction:  # type: ignore[union-attr]
                 self._conn.execute("ROLLBACK")  # type: ignore[union-attr]
-
-    async def get_event(self, event_id: str) -> dict[str, Any] | None:
-        """Read after all previously accepted work; cancellation leaves it ordered."""
-        return await self._result(self._get_event, event_id)
-
-    def _get_event(self, event_id: str) -> dict[str, Any] | None:
-        cur = self._conn.execute(  # type: ignore[union-attr]
-            "SELECT * FROM wake_events WHERE event_id = ?", (event_id,),
-        )
-        row = cur.fetchone()
-        return dict(zip((d[0] for d in cur.description), row)) if row else None
-
-    def _write_wavs_blocking(
-        self, to_write: tuple,
-    ) -> int:
-        written = 0
-        for filename, pcm in to_write:
-            if filename is None:
-                continue
-            path = self._base_dir / filename
-            _write_wav(path, pcm)
-            written += path.stat().st_size
-        return written
 
     def _retention_sweep(self) -> None:
         if (

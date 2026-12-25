@@ -383,7 +383,7 @@ async def test_fanin_control_command_vocabulary_matches_mux(monkeypatch, tmp_pat
         return {}
 
     monkeypatch.setattr(mux_module, "fanin_command", record)
-    monkeypatch.setattr(mux_module, "FANIN_CONTROL_SOCKET", override)
+    monkeypatch.setattr(mux_module, "FANIN_STATUS_SOCKET", override)
     m = mux_module.Mux(librespot_state_path=str(tmp_path / "librespot.state.env"))
 
     await m._fanin_select(mux_module.Source.AIRPLAY, reason="test")

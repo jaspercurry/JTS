@@ -19,16 +19,19 @@ import re
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
 from .registry import tool
 from .untrusted import fence_untrusted
 from .google_errors import api_error, no_account_error, no_credentials_error
 
 if TYPE_CHECKING:
-    from jasper.tools.google_creds import GoogleClients
+    from jasper.tools.google_creds import GoogleClients, GoogleGet
 
 logger = logging.getLogger(__name__)
 
+
+_MAILBOX_URL = "https://gmail.googleapis.com/gmail/v1/users/me"
 
 # Cap on per-call list size and per-message body length. The model
 # condenses anyway; sending more just costs tokens and TTFA.
@@ -207,38 +210,15 @@ def _thread_message(m: dict) -> tuple[str, dict[str, Any]]:
     }
 
 
-# ----------------------------------------------------------------------
-# Sync API wrappers — invoked through asyncio.to_thread so the voice
-# loop's event loop isn't blocked on networking.
-# ----------------------------------------------------------------------
-
-
-def _list_unread_sync(service, *, max_results: int) -> list[dict]:
-    resp = service.users().messages().list(
-        userId="me", q=_UNREAD_QUERY, maxResults=max_results,
-    ).execute()
-    return list(resp.get("messages") or [])
-
-
-def _get_message_metadata_sync(service, msg_id: str) -> dict:
-    return service.users().messages().get(
-        userId="me", id=msg_id, format="metadata",
-        metadataHeaders=["From", "Subject", "Date"],
-    ).execute()
-
-
-def _get_thread_sync(service, thread_id: str) -> dict:
-    return service.users().threads().get(
-        userId="me", id=thread_id, format="full",
-    ).execute()
-
-
-async def _fetch_metadata(service, stub: dict) -> dict | None:
+async def _fetch_metadata(get: "GoogleGet", stub: dict) -> dict | None:
     msg_id = stub.get("id") or ""
     if not msg_id:
         return None
     try:
-        return await asyncio.to_thread(_get_message_metadata_sync, service, msg_id)
+        return await get(
+            f"{_MAILBOX_URL}/messages/{quote(msg_id, safe='')}",
+            format="metadata", metadataHeaders=["From", "Subject", "Date"],
+        )
     except Exception as e:  # noqa: BLE001
         logger.info("gmail metadata fetch failed for %s: %s", msg_id, e)
         return None
@@ -289,19 +269,21 @@ def _unread_summary_tool(clients: "GoogleClients", setup_url: str, monitor):
             n = 1
         elif n > _MAX_UNREAD:
             n = _MAX_UNREAD
-        service = await asyncio.to_thread(clients.build_gmail, canonical)
-        if service is None:
-            return no_credentials_error(canonical, setup_url)
         try:
-            stub_list = await asyncio.to_thread(_list_unread_sync, service, max_results=n)
+            async with clients.session(canonical) as get:
+                if get is None:
+                    return no_credentials_error(canonical, setup_url)
+                listing = await get(
+                    f"{_MAILBOX_URL}/messages", q=_UNREAD_QUERY, maxResults=n,
+                )
+                # Fetch metadata for each id concurrently — Google's per-call
+                # latency is 100-300 ms, so 5 sequential = up to 1.5 s, while
+                # parallel keeps it close to a single call.
+                msgs = await asyncio.gather(*(
+                    _fetch_metadata(get, s) for s in listing.get("messages") or []
+                ))
         except Exception as e:  # noqa: BLE001
             return api_error("gmail", canonical, e)
-        if not stub_list:
-            return {"ok": True, "account": canonical, "count": 0, "messages": []}
-        # Fetch metadata for each id concurrently — Google's per-call
-        # latency is 100-300 ms, so 5 sequential = up to 1.5 s, while
-        # parallel keeps it close to a single call.
-        msgs = await asyncio.gather(*(_fetch_metadata(service, s) for s in stub_list))
         out = [_summary_entry(m) for m in msgs if m is not None]
         if out and monitor is not None:
             # Untrusted sender/subject/snippet text just entered the model's
@@ -346,11 +328,13 @@ def _read_thread_tool(clients: "GoogleClients", setup_url: str, monitor):
             return no_account_error(clients, account, setup_url)
         if not thread_id or not isinstance(thread_id, str):
             return {"ok": False, "error": "thread_id is required."}
-        service = await asyncio.to_thread(clients.build_gmail, canonical)
-        if service is None:
-            return no_credentials_error(canonical, setup_url)
         try:
-            thread = await asyncio.to_thread(_get_thread_sync, service, thread_id)
+            async with clients.session(canonical) as get:
+                if get is None:
+                    return no_credentials_error(canonical, setup_url)
+                thread = await get(
+                    f"{_MAILBOX_URL}/threads/{quote(thread_id, safe='')}", format="full",
+                )
         except Exception as e:  # noqa: BLE001
             return api_error("gmail", canonical, e)
         messages = (thread.get("messages") or [])[:_MAX_THREAD_MESSAGES]

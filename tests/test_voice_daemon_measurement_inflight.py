@@ -609,6 +609,31 @@ async def test_repeated_cancellation_waits_for_local_pause_rollback() -> None:
     await gate.end(episode)
 
 
+async def test_failed_rollback_is_reported_when_its_caller_is_cancelled(caplog) -> None:
+    restore = _Hold("failing restore")
+
+    class _BrokenGate(_SpyGate):
+        async def resume_admission(self) -> bool:
+            await restore()
+            raise OSError
+
+    gate = _BrokenGate(hold_drain=True)
+    assert await gate.begin_if_idle("admin") is not None
+    wl = wake_loop_for_tests(output_gate=gate)
+    pause = asyncio.create_task(wl.measurement_hold.pause_response())
+    await wait_signalled(gate.drain_entered, "measurement drain", producer=pause)
+
+    pause.cancel()
+    await wait_signalled(restore.started, "measurement rollback", producer=pause)
+    pause.cancel()
+    await settle(5)
+    restore.release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await pause
+
+    assert event_fields(caplog, "measurement.rollback_failed")["exc_type"] == "OSError"
+
+
 async def test_resume_reopens_admission_before_stuck_meter_recovers() -> None:
     """Admission reopens before the mic ungates and before meter IPC, so a
     stuck outputd socket cannot leave a wake heard but its chirp refused

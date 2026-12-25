@@ -9,11 +9,10 @@ counts use an all-audio estimate. Time billing covers active voice turns,
 excluding warm idle connections. Rates are snapshotted at receipt; SpendCap
 alone applies the configured headroom multiplier.
 
-Each surface owns its disk ledger. Status processes must open them read-only:
-creating a voice ledger or journal as root can prevent the daemon's writes.
-``household_usage_reader`` owns the member list. ``usage_writer.VoiceUsageStore`` keeps
-live calls in memory and persists through one bounded worker; ordinary stores
-serve disk readers.
+Status processes must open the ledger read-only: creating a voice ledger or
+journal as root can prevent the daemon's writes. ``usage_writer.VoiceUsageStore``
+reads from memory and saves through one thread; ordinary stores serve disk
+readers.
 """
 from __future__ import annotations
 
@@ -24,7 +23,6 @@ import sqlite3
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Protocol
 
 from jasper.platform.log_event import log_event
 
@@ -36,12 +34,6 @@ DEFAULT_USAGE_DB = "/var/lib/jasper/usage.db"
 
 # Sessions older than this are pruned on each writable store open. Units: days.
 USAGE_RETENTION_DAYS = 365
-
-
-def tuning_usage_db_path(usage_db_path: str) -> str:
-    """The tuning-spend ledger beside the voice ledger; every surface reads it, none writes it."""
-    parent = Path(usage_db_path).parent
-    return str(parent / "usage-tuning.db")
 
 
 # Reserved outside both disk AUTOINCREMENT IDs and buffered session IDs.
@@ -355,19 +347,10 @@ _USAGE_COLUMNS = {
     "sessions": "id, started_at, ended_at, input_tokens, output_tokens, cost_usd, provider",
     "connection_intervals": "id, provider, opened_at, closed_at, rate_per_hour_usd, kind",
 }
-USAGE_READS = (
-    "spend_last_24h_usd", "spend_month_to_date_usd", "session_count_today_utc",
-)
 
 
-@dataclass(frozen=True)
-class UsageRow:
-    key: tuple[str, int]
-    values: tuple
-
-    @property
-    def closed(self) -> bool:
-        return self.values[2 if self.key[0] == "sessions" else 3] is not None
+def _days_ago(days: int) -> str:
+    return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
 
 
 @dataclass
@@ -407,7 +390,7 @@ class UsageStore:
                 self._conn.execute(_SESSIONS_STARTED_AT_INDEX_DDL)
                 self._conn.execute(_CONNECTION_INTERVALS_OPENED_AT_INDEX_DDL)
                 self._ensure_connection_interval_kind_column()
-                self._prune_expired_rows()
+                self._prune_rows(USAGE_RETENTION_DAYS)
             self._connection_intervals_have_kind = (
                 self._connection_interval_kind_column_exists()
             )
@@ -612,12 +595,8 @@ class UsageStore:
             f"ADD COLUMN kind TEXT NOT NULL DEFAULT '{_LEGACY_CONNECTION_UPTIME_KIND}'"
         )
 
-    def _prune_expired_rows(self) -> None:
-        """Drop sessions and connection_intervals past USAGE_RETENTION_DAYS.
-        Runs once per writable store open."""
-        cutoff = (
-            datetime.now(timezone.utc) - timedelta(days=USAGE_RETENTION_DAYS)
-        ).isoformat()
+    def _prune_rows(self, days: int) -> None:
+        cutoff = _days_ago(days)
         self._conn.execute("DELETE FROM sessions WHERE started_at < ?", (cutoff,))
         self._conn.execute(
             "DELETE FROM connection_intervals WHERE opened_at < ?", (cutoff,),
@@ -667,10 +646,10 @@ class UsageStore:
         """Conservatively close intervals a crash left open (no clean
         teardown ran): set closed_at = opened_at (zero duration) so a
         stale open row can't bill phantom activity up to 'now' on the next
-        read. Run once at daemon start (BillableActivityMeter), never
-        from the read-only dashboard path."""
+        read. Run once at daemon start (usage_writer), never from the
+        read-only dashboard path."""
         self._conn.execute(
-            "UPDATE main.connection_intervals SET closed_at = opened_at "
+            "UPDATE connection_intervals SET closed_at = opened_at "
             "WHERE closed_at IS NULL AND kind = ?",
             (_BILLABLE_ACTIVITY_KIND,),
         )
@@ -747,161 +726,39 @@ class UsageStore:
         row = cur.fetchone()
         return int(row[0]) if row else 0
 
-
-    def _row(self, table: str, row_id: int) -> UsageRow | None:
-        values = self._conn.execute(
+    def _row(self, table: str, row_id: int) -> tuple | None:
+        return self._conn.execute(
             f"SELECT {_USAGE_COLUMNS[table]} FROM {table} WHERE id = ?", (row_id,),
         ).fetchone()
-        return UsageRow((table, row_id), values) if values is not None else None
 
-    def _discard_rows(self, keys: list[tuple[str, int]]) -> None:
-        for table, row_id in keys:
-            self._conn.execute(f"DELETE FROM {table} WHERE id = ?", (row_id,))
-
-    def _save_row(self, row: UsageRow) -> None:
-        table = row.key[0]
+    def _save_rows(self, table: str, rows: list[tuple]) -> None:
         columns = _USAGE_COLUMNS[table].split(", ")
-        self._conn.execute(
-            f"INSERT INTO main.{table} ({','.join(columns)}) "
+        self._conn.executemany(
+            f"INSERT INTO {table} ({','.join(columns)}) "
             f"VALUES ({','.join('?' for _ in columns)}) "
             "ON CONFLICT(id) DO UPDATE SET "
-            + ",".join(f"{c}=excluded.{c}" for c in columns[1:]), row.values,
+            + ",".join(f"{c}=excluded.{c}" for c in columns[1:]), rows,
         )
+
+    def _rows_of_last(self, days: int) -> dict[str, list[tuple]]:
+        """Every row of the period that the spend reads can count, by table."""
+        cutoff = _days_ago(days)
+        return {
+            "sessions": self._conn.execute(
+                f"SELECT {_USAGE_COLUMNS['sessions']} FROM sessions "
+                "WHERE started_at >= ?", (cutoff,),
+            ).fetchall(),
+            "connection_intervals": self._conn.execute(
+                f"SELECT {_USAGE_COLUMNS['connection_intervals']} "
+                "FROM connection_intervals WHERE opened_at >= ? AND kind = ?",
+                (cutoff, _BILLABLE_ACTIVITY_KIND),
+            ).fetchall(),
+        }
 
     def _open_activity_ids(self) -> list[int]:
         return [row[0] for row in self._conn.execute(
             "SELECT id FROM connection_intervals WHERE closed_at IS NULL",
         )]
-
-    def _snapshot(self, excluded: list[tuple[str, int]]) -> dict[str, float | int]:
-        # TEMP views keep the existing spend queries as the sole window/cost
-        # owner. Writes use main explicitly; filters never alter the ledger.
-        self._conn.execute(
-            "CREATE TEMP TABLE IF NOT EXISTS usage_pending (ledger TEXT, id INTEGER)",
-        )
-        for table in _USAGE_COLUMNS:
-            self._conn.execute(
-                f"CREATE TEMP VIEW IF NOT EXISTS {table} AS SELECT * FROM main.{table} "
-                "WHERE id NOT IN (SELECT id FROM usage_pending "
-                f"WHERE ledger = '{table}')",
-            )
-        self._conn.execute("DELETE FROM usage_pending")
-        self._conn.executemany("INSERT INTO usage_pending VALUES (?, ?)", excluded)
-        self._conn.execute("BEGIN")
-        try:
-            return {name: getattr(self, name)() for name in USAGE_READS}
-        finally:
-            self._conn.execute("ROLLBACK")
-
-
-class AggregateUsageReader:
-    """Sums the reader trio across every per-surface ledger file.
-
-    Implements exactly the three methods the display / cap surfaces call —
-    ``spend_last_24h_usd`` / ``spend_month_to_date_usd`` /
-    ``session_count_today_utc`` — so it duck-types as a ``UsageStore`` wherever
-    those are read (and behind ``SpendCap``, which only calls
-    ``spend_last_24h_usd``). It never writes.
-
-    Members are a mix of already-open stores (the voice daemon passes its own
-    live writer, so its just-recorded spend is visible without a re-open) and
-    paths (opened read-only on each read). A missing or unopenable
-    path-member contributes zero — logged at DEBUG, never WARN — because the
-    voice daemon runs for weeks and MUST pick up a tuning DB that
-    ``jasper-correction-web`` creates later without a restart. A failed open is
-    never cached: the next read retries, so the member appears the moment it
-    exists. This matches the module's fail-open direction (an unreadable ledger
-    reads as zero spend, never blocks)."""
-
-    def __init__(
-        self,
-        *,
-        stores: "list[UsageStore | AggregateUsageReader] | None" = None,
-        paths: list[str] | None = None,
-        timeout: float = 5.0,
-    ) -> None:
-        self._stores = list(stores or [])
-        self._paths = list(paths or [])
-        self._timeout = timeout
-        self.read_degraded = False
-
-    def _read_all(self, method_name: str) -> "list[float | int]":
-        values: list[float | int] = []
-        self.read_degraded = False
-        for store in self._stores:
-            try:
-                values.append(getattr(store, method_name)())
-            except sqlite3.Error as e:
-                self.read_degraded = True
-                logger.debug(
-                    "usage aggregate: open store %s failed (%s: %s); "
-                    "counting zero",
-                    method_name, type(e).__name__, e,
-                )
-        for path in self._paths:
-            if not os.path.exists(path):
-                # The common steady state before a surface has ever spent —
-                # DEBUG, not WARN, so weeks of uptime don't spam the journal.
-                logger.debug(
-                    "usage aggregate: member %s absent; counting zero", path,
-                )
-                continue
-            try:
-                # read_only never creates the file and never writes, so a
-                # reader cannot re-own another surface's DB. Open fresh per
-                # read and close immediately — never cache a handle (or a
-                # failed open).
-                store = UsageStore(path, read_only=True, timeout=self._timeout)
-                try:
-                    values.append(getattr(store, method_name)())
-                finally:
-                    store.close()
-            except sqlite3.Error as e:
-                self.read_degraded = True
-                logger.debug(
-                    "usage aggregate: member %s unreadable (%s: %s); "
-                    "counting zero", path, type(e).__name__, e,
-                )
-        return values
-
-    def spend_last_24h_usd(self) -> float:
-        return float(sum(self._read_all("spend_last_24h_usd")))
-
-    def spend_month_to_date_usd(self) -> float:
-        return float(sum(self._read_all("spend_month_to_date_usd")))
-
-    def session_count_today_utc(self) -> int:
-        return int(sum(self._read_all("session_count_today_utc")))
-
-
-def household_usage_reader(
-    usage_db_path: str, *, main_store: "UsageStore | AggregateUsageReader | None" = None,
-    timeout: float = 5.0,
-) -> AggregateUsageReader:
-    """THE definition of "household spend": the voice usage DB + the tuning
-    sibling, summed at read time.
-
-    This is the single place the member list lives. Every cap and display
-    surface builds its reader here, so "household spend" has exactly one
-    definition and changing the member set is a one-function edit.
-
-    ``main_store`` lets the voice daemon pass its OWN open writer instance so
-    the reader sees spend it just recorded (its live connection) rather than a
-    stale read-only reopen; the tuning sibling is always a path (this process
-    only reads it). Callers without a live writer
-    (the /voice card, doctor) pass both as paths."""
-    tuning_db = tuning_usage_db_path(usage_db_path)
-    if main_store is not None:
-        return AggregateUsageReader(stores=[main_store], paths=[tuning_db], timeout=timeout)
-    return AggregateUsageReader(paths=[usage_db_path, tuning_db], timeout=timeout)
-
-
-class SpendReader(Protocol):
-    """The one method SpendCap reads from its store. Both ``UsageStore`` and
-    ``AggregateUsageReader`` satisfy it structurally, so the breaker takes a
-    single live DB or the household aggregate interchangeably."""
-
-    def spend_last_24h_usd(self) -> float: ...
 
 
 class SpendCap:
@@ -928,7 +785,7 @@ class SpendCap:
 
     def __init__(
         self,
-        store: SpendReader,
+        store: UsageStore,
         cap_usd: float,
         safety_multiplier: float = 1.0,
     ) -> None:
@@ -998,13 +855,6 @@ class BillableActivityMeter:
         self._store = store
         self._provider = provider
         self._rate = float(rate_per_hour_usd)
-        # A prior process that crashed without a clean teardown leaves an
-        # interval open; close it conservatively now so it can't bill
-        # phantom activity against this run.
-        try:
-            store.close_dangling_intervals()
-        except Exception as e:  # noqa: BLE001
-            logger.warning("activity meter: dangling cleanup failed: %s", e)
 
     def mark_started(self) -> None:
         try:

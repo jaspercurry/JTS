@@ -26,7 +26,6 @@ NMCLI="${JASPER_NMCLI:-nmcli}"
 JOURNALCTL="${JASPER_JOURNALCTL:-journalctl}"
 GUARDIAN="${JASPER_WIFI_GUARDIAN:-/usr/local/sbin/jasper-wifi-guardian}"
 IFACE="${JASPER_WIFI_SCAN_REPAIR_IFACE:-wlan0}"
-SCAN_LOG_SINCE="${JASPER_WIFI_SCAN_REPAIR_LOG_SINCE:-10 min ago}"
 PYTHON="${JASPER_WIFI_SCAN_REPAIR_PYTHON:-/opt/jasper/.venv/bin/python}"
 INSTALL_MARKER="${JASPER_INSTALL_IN_PROGRESS_MARKER:-/run/jasper-install/in_progress}"
 REASON="manual"
@@ -102,7 +101,7 @@ active_wifi_profile() {
 # so the only cost of being conservative is a missed repair on an exotic
 # suppression variant — the guardian still runs either way.
 recent_scan_suppression() {
-    "$JOURNALCTL" -k --since "$SCAN_LOG_SINCE" --no-pager --output=cat \
+    "$JOURNALCTL" -k --since "10 min ago" --no-pager --output=cat \
         2>/dev/null \
         | grep -qiE 'brcmf_cfg80211_scan: Scanning suppressed|Scanning suppressed: status \(4\)'
 }

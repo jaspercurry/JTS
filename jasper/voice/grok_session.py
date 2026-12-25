@@ -40,8 +40,6 @@ class GrokRealtimeConnection(OpenAIRealtimeConnection):
             model=cfg.grok_model,
             voice=cfg.grok_voice,
             context_reset_sec=float(cfg.grok_context_reset_sec),
-            session_max_sec=float(cfg.grok_session_max_sec),
-            proactive_buffer_sec=float(cfg.grok_proactive_buffer_sec),
         )
 
     def __init__(
@@ -52,8 +50,7 @@ class GrokRealtimeConnection(OpenAIRealtimeConnection):
         context_reset_sec: float = 0.0,
         # xAI doesn't publish a hard session cap analogous to OpenAI's
         # 60-min one, so the proactive watchdog defaults to disabled.
-        # Pass both knobs through from Config to enable if a cap is
-        # observed empirically.
+        # Pass both from ``from_config`` if a cap is observed.
         session_max_sec: float = 0.0,
         proactive_buffer_sec: float = 0.0,
         connect_factory=None,

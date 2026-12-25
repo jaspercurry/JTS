@@ -22,9 +22,9 @@ import numpy as np
 from jasper.aec.dsp_numpy import StreamResampler
 from jasper.platform.backoff import reconnect_delay
 from jasper.platform.log_event import log_event
+from jasper.platform.owned_task import await_cleanup_owned
 from ._base import SESSION_CLOSE_TIMEOUT_SEC, BaseLiveConnection, BaseLiveTurn, ToolCall, upsample_16k_to_24k
 from ._supervisor import http_status, is_transient
-from ._tasks import await_cleanup_owned
 from .openai_session import log_server_error
 from .session import AudioOutChunk, ConnectionState, TurnCapture, TurnUsage
 

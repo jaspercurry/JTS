@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from jasper.measurement_window.hold import read_measurement_hold
 from jasper.platform.log_event import log_event
+from jasper.platform.owned_task import await_cleanup_owned
 
 if TYPE_CHECKING:
     from jasper.voice.assistant_output import AssistantOutput
@@ -528,17 +529,12 @@ class MeasurementHold:
                 deadline_monotonic=deadline_monotonic,
                 resume_meter=resume_meter,
             )
-        except BaseException as error:  # noqa: BLE001 - one cleanup boundary
-            # The setup exception stays authoritative. Local restore runs
-            # before either remote observer, so a broken best-effort cleanup
-            # cannot keep household output admission closed.
-            log_event(
-                logger,
-                "measurement.rollback_failed",
-                exc_type=type(error).__name__,
-                err=str(error),
-                level=logging.ERROR,
-            )
+        except BaseException:  # noqa: BLE001 - one cleanup boundary
+            # Logged by _restore_owned. The setup exception stays
+            # authoritative. Local restore runs before either remote observer,
+            # so a broken best-effort cleanup cannot keep household output
+            # admission closed.
+            pass
         return deferred_cancel
 
     async def _restore_owned(
@@ -550,32 +546,31 @@ class MeasurementHold:
     ) -> bool:
         """Finish restore despite repeated cancellation; report it afterward."""
 
-        restore = asyncio.create_task(
-            self._restore_state(
-                trigger=trigger,
-                deadline_monotonic=deadline_monotonic,
-                resume_meter=resume_meter,
-            ),
-            name=f"measurement-restore-{trigger}",
-        )
-        deferred_cancel = False
-        current = asyncio.current_task()
-        while not restore.done():
+        async def restore() -> None:
             try:
-                await asyncio.wait({restore})
-            except asyncio.CancelledError:
-                if current is None or current.cancelling() == 0:
-                    break
-                deferred_cancel = True
-                current.uncancel()
-        if restore.cancelled():
-            raise asyncio.CancelledError
-        error = restore.exception()
-        if error is not None:
-            if deferred_cancel:
-                raise asyncio.CancelledError from None
-            raise error
-        return deferred_cancel
+                await self._restore_state(
+                    trigger=trigger,
+                    deadline_monotonic=deadline_monotonic,
+                    resume_meter=resume_meter,
+                )
+            except BaseException as error:  # noqa: BLE001 - a cancelled caller never sees it
+                log_event(
+                    logger,
+                    "measurement.rollback_failed",
+                    trigger=trigger,
+                    exc_type=type(error).__name__,
+                    err=str(error),
+                    level=logging.ERROR,
+                )
+                raise
+
+        try:
+            await await_cleanup_owned(
+                restore(), task_name=f"measurement-restore-{trigger}",
+            )
+        except asyncio.CancelledError:
+            return True
+        return False
 
     async def resume(self) -> str:
         """Close a measurement window.

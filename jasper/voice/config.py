@@ -299,21 +299,6 @@ def _parse_session_env() -> dict[str, Any]:
         grok_context_reset_sec=_env_int(
             "JASPER_GROK_CONTEXT_RESET_SEC", 0,
         ),
-        # OpenAI has a 60-min cap; the buffer lets in-flight speech finish.
-        # See openai_session._watchdog_delay_sec.
-        openai_session_max_sec=_env_int(
-            "JASPER_OPENAI_SESSION_MAX_SEC", 3600,
-        ),
-        openai_proactive_buffer_sec=_env_int(
-            "JASPER_OPENAI_PROACTIVE_BUFFER_SEC", 300,
-        ),
-        # Grok publishes no hard cap; enable both knobs only if one is observed.
-        grok_session_max_sec=_env_int(
-            "JASPER_GROK_SESSION_MAX_SEC", 0,
-        ),
-        grok_proactive_buffer_sec=_env_int(
-            "JASPER_GROK_PROACTIVE_BUFFER_SEC", 0,
-        ),
     )
 
 
@@ -361,7 +346,7 @@ def _parse_google_env(hostname: str) -> dict[str, Any]:
     )
 
 
-def _parse_local_services_env(hostname: str, timers: ModuleType) -> dict[str, Any]:
+def _parse_local_services_env(hostname: str) -> dict[str, Any]:
     return dict(
         # Cues use this hostname when directing users to a wake-blocking failure.
         management_url=_env(
@@ -369,9 +354,6 @@ def _parse_local_services_env(hostname: str, timers: ModuleType) -> dict[str, An
         ),
         sounds_dir=_env(
             "JASPER_SOUNDS_DIR", SOUNDS_DIR,
-        ),
-        timer_db_path=_env(
-            "JASPER_TIMER_DB", timers.DEFAULT_DB_PATH,
         ),
     )
 
@@ -398,10 +380,7 @@ def _parse_control_env(
 ) -> dict[str, Any]:
     return dict(
         # Restore at WakeLoop init so a restart cannot silently unmute.
-        mic_mute_state_path=_env(
-            "JASPER_MIC_MUTE_STATE_PATH",
-            mic_mute_persistence.DEFAULT_PATH,
-        ),
+        mic_mute_state_path=mic_mute_persistence.DEFAULT_PATH,
         # Systemd creates /run/jasper as RuntimeDirectory with mode 0750.
         voice_control_socket=_env(
             "JASPER_VOICE_CONTROL_SOCKET", VOICE_CONTROL_SOCKET_PATH,
@@ -433,10 +412,6 @@ def _validate(cfg: "Config") -> "Config":
         ("JASPER_OPENAI_CONTEXT_RESET_SEC", cfg.openai_context_reset_sec),
         ("JASPER_GEMINI_CONTEXT_RESET_SEC", cfg.gemini_context_reset_sec),
         ("JASPER_GROK_CONTEXT_RESET_SEC", cfg.grok_context_reset_sec),
-        ("JASPER_OPENAI_SESSION_MAX_SEC", cfg.openai_session_max_sec),
-        ("JASPER_OPENAI_PROACTIVE_BUFFER_SEC", cfg.openai_proactive_buffer_sec),
-        ("JASPER_GROK_SESSION_MAX_SEC", cfg.grok_session_max_sec),
-        ("JASPER_GROK_PROACTIVE_BUFFER_SEC", cfg.grok_proactive_buffer_sec),
     ]:
         if value < 0:
             raise VoiceConfigError(f"{name} must be >= 0 (0 = disabled)")
@@ -526,22 +501,6 @@ class Config:
     openai_context_reset_sec: int
     gemini_context_reset_sec: int
     grok_context_reset_sec: int
-
-    # Proactive pre-cap reconnect for OpenAI Realtime / Grok. OpenAI
-    # enforces a 60-min session cap with no resumption handle and no
-    # pre-cap warning event; without proactive action, every cap hit
-    # costs the user a ~3 s `cant_connect` cue on the next wake. The
-    # watchdog tears down voluntarily at `(session_max_sec -
-    # proactive_buffer_sec)` so the reconnect lands in an idle window.
-    # Two values, not one, so OpenAI raising the cap only requires
-    # bumping `session_max_sec` — the safety buffer ("how much margin
-    # we want") stays correct. Set either to 0 to
-    # disable. Gemini handles this server-side via GoAway + resumption
-    # handle, so no equivalent knob is needed there.
-    openai_session_max_sec: int
-    openai_proactive_buffer_sec: int
-    grok_session_max_sec: int
-    grok_proactive_buffer_sec: int
 
     daily_spend_cap_usd: float
     # Multiplier applied to the rolling 24h spend before comparing to the
@@ -636,12 +595,6 @@ class Config:
     peering_enabled: bool
     peering_uds_socket: str
 
-    # Timer persistence — SQLite DB tracking active kitchen timers
-    # so a daemon restart doesn't lose the user's pending fire times.
-    # Sits in the same /var/lib/jasper StateDirectory as everything
-    # else under jasper-voice's systemd unit.
-    timer_db_path: str
-
     # Gemini one-shot TTS model used by the cue subsystem when the
     # active voice provider is `gemini` (or a fallback path picks
     # Gemini). Defaults to 3.1 Flash TTS Preview; `gemini-2.5-flash-preview-tts`
@@ -654,7 +607,6 @@ class Config:
     @classmethod
     def from_env(cls) -> "Config":
         from jasper.mics import mute_persistence  # lazy: keep config imports light
-        from jasper.tools import timers  # lazy: keep config imports light
         from ..peering import config as peering_config  # lazy: keep config imports light
 
         # No default — the user MUST pick a provider via the wizard at
@@ -703,7 +655,7 @@ class Config:
             ),
             **_parse_spotify_env(hostname),
             **_parse_google_env(hostname),
-            **_parse_local_services_env(hostname, timers),
+            **_parse_local_services_env(hostname),
             gemini_tts_model=_env(
                 "JASPER_GEMINI_TTS_MODEL", "gemini-3.1-flash-tts-preview",
             ),

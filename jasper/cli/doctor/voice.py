@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 from ...transit.bus import parse_bus_stops
 from ...voice.config import Config
@@ -84,7 +85,6 @@ REASON_PRICING_MODEL_PRICED = "pricing_active_model_priced"
 REASON_PRICING_UNREADABLE = "pricing_unreadable"
 
 REASON_GOOGLE_TOKENS_NOT_CONFIGURED = "google_tokens_not_configured"
-REASON_GOOGLE_TOKENS_IMPORT_FAILED = "google_tokens_import_failed"
 REASON_GOOGLE_TOKENS_NO_ACCOUNTS = "google_tokens_no_accounts_linked"
 REASON_GOOGLE_TOKENS_REFRESH_FAILED = "google_tokens_refresh_failed"
 
@@ -553,42 +553,31 @@ def check_tool_packs() -> CheckResult:
 def check_spend_cap(cfg: Config) -> CheckResult:
     """Gated statically — see ``_registry.STREAMBOX_OMITTED_DOCTOR_CHECKS``."""
     try:
-        from jasper.voice.usage import (
-            SpendCap,
-            household_usage_reader,
-            tuning_usage_db_path,
-        )
+        from jasper.voice.usage import SpendCap, UsageStore
         if cfg.daily_spend_cap_usd <= 0:
             return CheckResult(
                 "daily spend cap", "ok",
                 "disabled (JASPER_DAILY_SPEND_CAP_USD=0)",
                 reason=REASON_SPEND_CAP_DISABLED,
             )
-        # The doctor runs as root: opening a usage DB read-write here would
-        # create or re-own it and lock the owning daemon out of its own DB.
-        # household_usage_reader opens every member read_only.
-        tuning_db = tuning_usage_db_path(cfg.usage_db)
-        # Nothing writes the sibling tuning ledger; the note says whether one
-        # exists on disk and is still folded into the household total.
-        ledger_note = (
-            "includes tuning ledger"
-            if os.path.exists(tuning_db)
-            else "tuning ledger absent"
-        )
-        if not os.path.exists(cfg.usage_db) and not os.path.exists(tuning_db):
+        if not os.path.exists(cfg.usage_db):
             return CheckResult(
                 "daily spend cap", "ok",
                 f"no usage recorded yet; $0.00 of "
-                f"${cfg.daily_spend_cap_usd:.2f} used ({ledger_note})",
+                f"${cfg.daily_spend_cap_usd:.2f} used",
                 reason=REASON_SPEND_CAP_NO_USAGE,
             )
-        cap = SpendCap(
-            household_usage_reader(cfg.usage_db),
-            cfg.daily_spend_cap_usd,
-            cfg.daily_spend_cap_safety_multiplier,
-        )
-        remaining = cap.remaining_usd()
-        if not cap.allowed():
+        # The doctor runs as root: a read-write open could re-own the ledger
+        # and lock the voice daemon out of it.
+        with closing(UsageStore(cfg.usage_db, read_only=True)) as store:
+            cap = SpendCap(
+                store,
+                cfg.daily_spend_cap_usd,
+                cfg.daily_spend_cap_safety_multiplier,
+            )
+            remaining = cap.remaining_usd()
+            allowed = cap.allowed()
+        if not allowed:
             return CheckResult(
                 "daily spend cap", "warn",
                 f"24h spend reached cap (${cfg.daily_spend_cap_usd:.2f}). "
@@ -597,8 +586,7 @@ def check_spend_cap(cfg: Config) -> CheckResult:
             )
         return CheckResult(
             "daily spend cap", "ok",
-            f"${remaining:.4f} remaining of ${cfg.daily_spend_cap_usd:.2f} "
-            f"({ledger_note})",
+            f"${remaining:.4f} remaining of ${cfg.daily_spend_cap_usd:.2f}",
             reason=REASON_SPEND_CAP_OK,
         )
     except Exception as e:  # noqa: BLE001
@@ -733,14 +721,7 @@ def check_google_tokens(cfg: Config) -> CheckResult:
             f"to enable Calendar + Gmail tools",
             reason=REASON_GOOGLE_TOKENS_NOT_CONFIGURED,
         )
-    try:
-        from jasper.tools.google_creds import GoogleRegistry, valid_access_token
-    except ImportError as e:
-        return CheckResult(
-            label, "warn",
-            f"google-auth import failed: {e}. Re-run install.sh.",
-            reason=REASON_GOOGLE_TOKENS_IMPORT_FAILED,
-        )
+    from jasper.tools.google_creds import GoogleRegistry, valid_access_token
     registry = GoogleRegistry.load(cfg.google_accounts_path)
     if not registry.accounts:
         return CheckResult(

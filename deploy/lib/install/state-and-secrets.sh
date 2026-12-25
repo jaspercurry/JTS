@@ -52,14 +52,14 @@ ensure_state_dir() {
 # install restarts the daemons that read the tree; UMask=0007 keeps new files
 # correct. It carries the same repair for the wizard units that later dropped
 # from root to jasper-web: state their root incarnation created has to become
-# readable — and, where a writer modifies it in place, owned — by the new uid.
+# readable by the new uid.
 #
 # Deliberately an ALLOWLIST, not a recursive chmod: a blanket `chmod -R g+w`
 # would also widen single-writer files that live in STATE_DIR to
 # group-readable. Only the known group-shared, multi-writer state is touched.
 # Fresh installs no-op (the files don't exist until a daemon first creates them).
 heal_shared_state_modes() {
-    local group_line jasper_gid base sidecar web_uid
+    local group_line jasper_gid base sidecar
     group_line="$(getent group jasper 2>/dev/null || true)"
     [[ -n "${group_line}" ]] || return 0
     jasper_gid="$(printf '%s\n' "${group_line}" | awk -F: 'NR == 1 { print $3 }')"
@@ -67,10 +67,6 @@ heal_shared_state_modes() {
         echo "  ERROR: could not resolve numeric jasper group id for shared-state heal" >&2
         return 1
     fi
-    # Owner for the `w:` specs below (-1 = leave the uid alone).
-    web_uid="$(getent passwd jasper-web 2>/dev/null \
-        | awk -F: '$1 == "jasper-web" { print $3; exit }')"
-    [[ "${web_uid}" =~ ^[0-9]+$ ]] || web_uid="-1"
 
     # Pass the complete allowlist through one descriptor-based helper. These
     # paths live below a group-writable directory, so a root deploy must never
@@ -81,9 +77,7 @@ heal_shared_state_modes() {
     #
     # Spec kinds: `f` regular file, `d` directory — both re-group only, because
     # every writer publishes them through jasper.platform.atomic_io (tempfile + replace),
-    # which needs write on the DIRECTORY rather than on the old inode. `w` is
-    # the exception: a file its writer modifies IN PLACE, so the OWNER has to
-    # move with the writer as well.
+    # which needs write on the DIRECTORY rather than on the old inode.
     local -a heal_specs=()
     for base in \
         "${STATE_DIR}/usage.db" \
@@ -124,26 +118,13 @@ heal_shared_state_modes() {
         "d:2770:${STATE_DIR}/active_speaker_sweeps"
         "d:2770:${STATE_DIR}/active_speaker_stimuli"
     )
-    # The tuning spend ledger is SQLite and is still summed into household
-    # spend (jasper.voice.usage.household_usage_reader); a root-owned file left by
-    # the pre-drop jasper-correction-web must stay readable by group `jasper`
-    # or the aggregate silently drops it. Nothing writes it any more; heal
-    # the mode, expect no growth.
-    for sidecar in \
-        "${STATE_DIR}/usage-tuning.db" \
-        "${STATE_DIR}/usage-tuning.db-wal" \
-        "${STATE_DIR}/usage-tuning.db-shm" \
-        "${STATE_DIR}/usage-tuning.db-journal"; do
-        heal_specs+=("w:0644:${sidecar}")
-    done
-    /usr/bin/python3 - "${jasper_gid}" "${web_uid}" "${heal_specs[@]}" <<'PY'
+    /usr/bin/python3 - "${jasper_gid}" "${heal_specs[@]}" <<'PY'
 import os
 import stat
 import sys
 
 gid = int(sys.argv[1])
-web_uid = int(sys.argv[2])
-for spec in sys.argv[3:]:
+for spec in sys.argv[2:]:
     kind, mode_text, path = spec.split(":", 2)
     flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
     if kind == "d":
@@ -173,7 +154,7 @@ for spec in sys.argv[3:]:
             raise SystemExit(
                 f"ERROR: refusing hardlinked shared-state path {path}"
             )
-        os.fchown(fd, web_uid if kind == "w" else -1, gid)
+        os.fchown(fd, -1, gid)
         os.fchmod(fd, int(mode_text, 8))
     finally:
         os.close(fd)

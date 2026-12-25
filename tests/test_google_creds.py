@@ -6,11 +6,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import stat
-import threading
 from pathlib import Path
 
+import httpx
 import pytest
 
 from jasper.tools import google_creds as gc
@@ -25,7 +26,9 @@ from jasper.tools.google_creds import (
     save_token,
     valid_access_token,
 )
+from jasper.tools.registry import DEFAULT_TOOL_TIMEOUT_SEC
 from tests._google_client_fakes import make_google_clients
+from tests._log_events import event_fields, leaked_lines
 
 
 # --- helpers ------------------------------------------------------
@@ -175,61 +178,112 @@ def test_save_token_atomic_replace_on_existing_file(tmp_path):
 # --- credential loading -------------------------------------------
 
 
-def test_load_credentials_missing_token_path_returns_none():
-    a = GoogleAccount(name="jasper", token_path="")
-    assert load_credentials(a, client_id="x", client_secret="y") is None
+async def _refresh(account, reply) -> str | None:
+    async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as http:
+        return await load_credentials(
+            account, client_id="cid", client_secret="CLIENT-SECRET", http=http,
+        )
 
 
-def test_load_credentials_missing_file_returns_none(tmp_path):
-    a = GoogleAccount(
-        name="jasper", token_path=str(tmp_path / "missing.json"),
+def _linked_account(tmp_path) -> GoogleAccount:
+    path = tmp_path / "tok.json"
+    save_token(str(path), refresh_token="REFRESH-TOKEN")
+    return GoogleAccount(name="jasper", token_path=str(path))
+
+
+@pytest.mark.parametrize("content", [
+    None,
+    "{not valid json",
+    json.dumps({"token_uri": gc.GOOGLE_TOKEN_URI, "scopes": []}),
+])
+async def test_load_credentials_without_a_usable_token_file_asks_google_nothing(
+    tmp_path, content,
+):
+    path = tmp_path / "tok.json"
+    if content is not None:
+        path.write_text(content)
+    account = GoogleAccount(name="jasper", token_path=str(path))
+    assert await _refresh(account, lambda request: pytest.fail("no request expected")) is None
+
+
+async def test_load_credentials_trades_the_refresh_token_for_an_access_token(tmp_path):
+    requests = []
+
+    def reply(request):
+        requests.append(request)
+        return httpx.Response(200, json={"access_token": "ACCESS-TOKEN", "expires_in": 3599})
+
+    assert await _refresh(_linked_account(tmp_path), reply) == "ACCESS-TOKEN"
+    [request] = requests
+    assert (request.method, str(request.url)) == ("POST", gc.GOOGLE_TOKEN_URI)
+    assert dict(httpx.QueryParams(request.content.decode())) == {
+        "grant_type": "refresh_token",
+        "client_id": "cid",
+        "client_secret": "CLIENT-SECRET",
+        "refresh_token": "REFRESH-TOKEN",
+        "scope": " ".join(gc.GOOGLE_SCOPES),
+    }
+
+
+@pytest.mark.parametrize("status, error, logged", [
+    (400, "invalid_grant", "invalid_grant"),
+    (401, "REFRESH-TOKEN", "other"),
+    (403, {"code": 403, "message": "REFRESH-TOKEN"}, "other"),
+])
+async def test_a_refused_refresh_logs_the_code_and_no_secret(
+    tmp_path, caplog, status, error, logged,
+):
+    def reply(request):
+        return httpx.Response(status, json={
+            "error": error, "error_description": request.content.decode(),
+        })
+
+    with caplog.at_level(logging.DEBUG):
+        assert await _refresh(_linked_account(tmp_path), reply) is None
+
+    fields = event_fields(caplog, "google_creds.refresh_failed")
+    assert (fields["status"], fields["error"]) == (str(status), logged)
+    for secret in ("CLIENT-SECRET", "REFRESH-TOKEN"):
+        assert not leaked_lines(caplog, secret)
+
+
+def _unreachable(request):
+    raise httpx.ConnectTimeout("slow")
+
+
+def _broken(request):
+    return httpx.Response(503, json={
+        "error": "internal_failure", "error_description": "REFRESH-TOKEN",
+    })
+
+
+@pytest.mark.parametrize("reply", [_unreachable, _broken])
+async def test_an_unreachable_google_is_not_a_reason_to_link_again(
+    tmp_path, caplog, reply,
+):
+    clients = GoogleClients(
+        registry=GoogleRegistry(), client_id="cid", client_secret="CLIENT-SECRET",
+        transport=httpx.MockTransport(reply),
     )
-    assert load_credentials(a, client_id="x", client_secret="y") is None
+    clients.registry.add_or_update(_linked_account(tmp_path), make_default=True)
+
+    with caplog.at_level(logging.DEBUG):
+        out = await make_calendar_tools(clients, "http://jts.local/assistant/google/")[0]()
+
+    assert out["ok"] is False
+    assert "setup_url" not in out
+    for secret in ("CLIENT-SECRET", "REFRESH-TOKEN"):
+        assert not leaked_lines(caplog, secret)
 
 
-def test_load_credentials_malformed_json_returns_none(tmp_path):
-    path = tmp_path / "tok.json"
-    path.write_text("{not valid json")
-    a = GoogleAccount(name="jasper", token_path=str(path))
-    assert load_credentials(a, client_id="x", client_secret="y") is None
-
-
-def test_load_credentials_missing_refresh_token_returns_none(tmp_path):
-    """Token file shape is right but refresh_token field is missing —
-    silent disable rather than crash. Matches the 'no token = no
-    tools' contract."""
-    path = tmp_path / "tok.json"
-    path.write_text(json.dumps({
-        "token_uri": "https://oauth2.googleapis.com/token",
-        "scopes": [],
-    }))
-    a = GoogleAccount(name="jasper", token_path=str(path))
-    assert load_credentials(a, client_id="x", client_secret="y") is None
-
-
-def test_load_credentials_returns_credentials_when_valid(tmp_path, monkeypatch):
-    """OK path: token file present + parseable + has refresh_token →
-    returns a Credentials object."""
-    path = tmp_path / "tok.json"
-    save_token(str(path), refresh_token="1//0gREAL")
-    a = GoogleAccount(name="jasper", token_path=str(path))
-
-    # Make Credentials.refresh a no-op AND mark .valid True so
-    # load_credentials returns without trying to hit Google.
-    from google.oauth2.credentials import Credentials
-    monkeypatch.setattr(Credentials, "refresh", lambda self, request: None)
-    monkeypatch.setattr(Credentials, "valid", True)
-
-    creds = load_credentials(a, client_id="cid", client_secret="csec")
-    assert creds is not None
-    assert creds.refresh_token == "1//0gREAL"
-    assert creds.client_id == "cid"
-    assert creds.client_secret == "csec"
-
-
-def test_valid_access_token_returns_none_when_no_token():
-    a = GoogleAccount(name="jasper", token_path="/nonexistent.json")
-    assert valid_access_token(a, client_id="x", client_secret="y") is None
+def test_valid_access_token_is_none_when_google_cannot_be_reached(tmp_path, monkeypatch):
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: client(
+        transport=httpx.MockTransport(_unreachable), **kwargs,
+    ))
+    assert valid_access_token(
+        _linked_account(tmp_path), client_id="cid", client_secret="CLIENT-SECRET",
+    ) is None
 
 
 # --- GoogleClients accessor ---------------------------------------
@@ -273,68 +327,26 @@ def test_default_account_name_empty_registry_returns_none():
     assert clients.default_account_name() is None
 
 
-def test_build_calendar_passes_creds_to_factory(monkeypatch):
-    """The injected service_factory receives the creds returned from
-    credentials(); tests use this to skip the real google-auth refresh
-    while still verifying the wiring."""
-    r = GoogleRegistry()
-    r.add_or_update(GoogleAccount(name="jasper"), make_default=True)
-    sentinel_creds = object()
-    seen = {}
-
-    def fake_factory(api_name, version, creds):
-        seen["call"] = (api_name, version, creds)
-        return ("fake", api_name, version)
-
-    monkeypatch.setattr(gc, "load_credentials", lambda *a, **kw: sentinel_creds)
-    clients = GoogleClients(
-        registry=r, client_id="x", client_secret="y",
-        service_factory=fake_factory,
-    )
-    out = clients.build_calendar("jasper")
-    assert out == ("fake", "calendar", "v3")
-    assert seen["call"] == ("calendar", "v3", sentinel_creds)
-
-
-def test_build_calendar_returns_none_when_credentials_fail(monkeypatch):
-    r = GoogleRegistry()
-    r.add_or_update(GoogleAccount(name="jasper"), make_default=True)
-    monkeypatch.setattr(gc, "load_credentials", lambda *a, **kw: None)
-    clients = GoogleClients(
-        registry=r, client_id="x", client_secret="y",
-        service_factory=lambda *a: pytest.fail("should not be called"),
-    )
-    assert clients.build_calendar("jasper") is None
-
-
-def test_build_gmail_returns_none_for_unknown_account(monkeypatch):
-    r = GoogleRegistry()
-    r.add_or_update(GoogleAccount(name="jasper"), make_default=True)
-    clients = GoogleClients(
-        registry=r, client_id="x", client_secret="y",
-        service_factory=lambda *a: pytest.fail("should not be called"),
-    )
-    # No load_credentials patch needed — registry.get returns None
-    # before we get to credentials().
-    assert clients.build_gmail("frank") is None
-
-
 @pytest.mark.parametrize("make_tools, index, args", [
     (make_gmail_tools, 0, ()),
     (make_gmail_tools, 1, ("thread-1",)),
     (make_calendar_tools, 0, ()),
     (make_calendar_tools, 1, ()),
 ])
-async def test_tools_keep_the_event_loop_running_while_google_refreshes(
+async def test_a_stalled_google_ends_the_tool_call_in_bounded_time(
     monkeypatch, make_tools, index, args,
 ):
-    clients = make_google_clients(monkeypatch)
-    loop_ran = threading.Event()
-    ran_during_build = []
-    clients.service_factory = lambda *_: ran_during_build.append(loop_ran.wait(timeout=1.0))
-    asyncio.get_running_loop().call_soon(loop_ran.set)
+    async def stalled(request):
+        await asyncio.Event().wait()
 
-    out = await make_tools(clients)[index](*args)
+    monkeypatch.setattr(gc, "_TIMEOUT_SEC", 0.02)
+    clients = make_google_clients(monkeypatch, google=stalled)
+
+    async with asyncio.timeout(2):
+        out = await make_tools(clients)[index](*args)
 
     assert out["ok"] is False
-    assert ran_during_build == [True]
+
+
+def test_the_call_bound_ends_before_the_tool_slot_is_lost():
+    assert gc._TIMEOUT_SEC < DEFAULT_TOOL_TIMEOUT_SEC

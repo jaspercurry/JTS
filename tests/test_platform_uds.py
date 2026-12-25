@@ -275,7 +275,7 @@ async def test_status_consumers_reassemble_fragmented_json(
     short_sock_path, tmp_path, monkeypatch, consumer, payload_kind,
 ):
     monkeypatch.setattr(grouping_supervisor, "OUTPUTD_STATUS_SOCKET", short_sock_path)
-    monkeypatch.setattr(mux, "FANIN_CONTROL_SOCKET", short_sock_path)
+    monkeypatch.setattr(mux, "FANIN_STATUS_SOCKET", short_sock_path)
     calls = {
         "state": lambda: uds.local_status_json(short_sock_path),
         "grouping": grouping_supervisor.GroupingSupervisor().outputd_status,
