@@ -622,137 +622,6 @@ def build_ha_client(cfg) -> HAClient | None:
     )
 
 
-# ---- probe_status: cached one-shot probe ----------------------------------
-#
-# Cached because /system/snapshot polls every 5 s while the dashboard is
-# open and an unreachable HA blocks each poll for up to _health_timeout
-# (5 s), which makes the page unusable when HA is down. The cache is
-# module-global and process-local: only jasper-control calls
-# probe_status, and it is a single process.
-
-# Cache for probe_status. Aligned to how often HA reachability actually
-# changes in a household (reboots, network blips): 15 s is plenty fresh
-# for a dashboard polled every 5 s, and limits a dead HA to one probe
-# per 15 s rather than one per 5.
-PROBE_CACHE_TTL_SEC = 15.0
-
-# (deadline_monotonic, url, token, verify_ssl, result_dict). None = no
-# cached value. verify_ssl is in the key because toggling the wizard's
-# self-signed checkbox can change reachability without changing url or
-# token — without it in the key, a "broken with strict TLS" cache entry
-# would shadow a "working with relaxed TLS" probe for up to 15 s after
-# the user fixes the config.
-_probe_cache: tuple[float, str, str, bool, dict[str, Any]] | None = None
-
-# Last (configured, connected) tuple — used to log state transitions.
-# Module-global so a single jasper-control process sees the same
-# transition history across /state and /system/snapshot calls.
-_last_state: tuple[bool, bool] | None = None
-
-
-def _reset_cache_for_tests() -> None:
-    """Wipe module state. Tests should call this between scenarios so
-    cached responses don't leak across them."""
-    global _probe_cache, _last_state
-    _probe_cache = None
-    _last_state = None
-
-
-async def probe_status(
-    url: str, token: str, *, force: bool = False, verify_ssl: bool = True,
-) -> dict[str, Any]:
-    """One-shot reachability + version probe of an HA instance.
-
-    Used by jasper-control's /state aggregator, the /system/ dashboard
-    card, and jasper-doctor — none of which need the full HAClient
-    lifecycle (no conversation_id, no per-call structured logging).
-    Returns a dict the caller ships directly as JSON.
-
-    Results are cached process-globally for PROBE_CACHE_TTL_SEC seconds
-    keyed by (url, token). Pass `force=True` to bypass the cache when
-    fresh ground truth matters (jasper-doctor does this).
-
-    Logs `event=ha.unreachable` and `event=ha.reachable` on state
-    transitions — one log line per change, not per call.
-
-    Result shape:
-      {
-        "configured":   bool,           # url AND token both present
-        "connected":    bool,           # GET /api/ returned 200 + sigil
-        "url":          str,            # what we probed (normalized)
-        "instance_name": str | None,    # from /api/config.location_name
-        "version":      str | None,     # from /api/config.version
-        "error":        str | None,     # short human-readable detail
-      }
-    """
-    global _probe_cache, _last_state
-
-    now = time.monotonic()
-    if not force and _probe_cache is not None:
-        deadline, cached_url, cached_token, cached_verify, cached_result = _probe_cache
-        if (
-            now < deadline
-            and cached_url == url
-            and cached_token == token
-            and cached_verify == verify_ssl
-        ):
-            return cached_result
-
-    result = await _probe_uncached(url, token, verify_ssl=verify_ssl)
-
-    if not force:
-        _probe_cache = (now + PROBE_CACHE_TTL_SEC, url, token, verify_ssl, result)
-
-    # Emit one log line per (configured, connected) state transition.
-    # Avoids per-poll noise — the dashboard polls every 5 s, doctor runs
-    # ad-hoc; we only want to know "when did HA go down" / "when did
-    # it come back". Logged after the cache write so reads during a
-    # transition still see the new result.
-    new_state = (bool(result.get("configured")), bool(result.get("connected")))
-    if _last_state is None:
-        # First-ever probe: log the initial state for forensics, but only
-        # when configured (no point logging "unconfigured, untouched").
-        if new_state[0]:
-            if new_state[1]:
-                log_event(
-                    logger,
-                    "ha.reachable",
-                    url=result.get("url") or url,
-                    instance=result.get("instance_name") or "?",
-                    version=result.get("version") or "?",
-                )
-            else:
-                log_event(
-                    logger,
-                    "ha.unreachable",
-                    url=result.get("url") or url,
-                    error=result.get("error") or "unknown",
-                    level=logging.WARNING,
-                )
-    elif new_state != _last_state:
-        if new_state[0] and new_state[1]:
-            log_event(
-                logger,
-                "ha.reachable",
-                url=result.get("url") or url,
-                instance=result.get("instance_name") or "?",
-                version=result.get("version") or "?",
-            )
-        elif new_state[0] and not new_state[1]:
-            log_event(
-                logger,
-                "ha.unreachable",
-                url=result.get("url") or url,
-                error=result.get("error") or "unknown",
-                level=logging.WARNING,
-            )
-        elif not new_state[0]:
-            log_event(logger, "ha.unconfigured")
-    _last_state = new_state
-
-    return result
-
-
 def read_ha_env_file(path: str = HA_ENV_FILE) -> dict[str, str]:
     """Parse the wizard-written env file into a dict. Returns {} if the
     file is missing or unreadable.
@@ -777,27 +646,19 @@ def verify_ssl_from_state(state: Mapping[str, str]) -> bool:
 
 
 async def probe_status_from_env(
-    *, env_file_path: str = HA_ENV_FILE, force: bool = False,
+    *, env_file_path: str = HA_ENV_FILE,
 ) -> dict[str, Any]:
     """Probe HA reachability using the URL/token/verify_ssl values from
     the wizard-written env file directly (not `os.environ`).
 
     Used by jasper-control's `/state` aggregator and `/system/snapshot`
-    section. Critical that this reads the file fresh on each call —
-    jasper-control's `os.environ` is a snapshot from process start, so
-    it wouldn't reflect a wizard save until jasper-control restarts.
-    The wizard only restarts jasper-voice (the consumer that owns the
-    HAClient), not jasper-control. Reading the file every call is the
-    cheap fix.
-
-    Cache TTL still applies (jasper-control polls every 5 s, cache
-    holds for 15 s) so this stays sub-millisecond on the hot path.
+    section. `os.environ` is a snapshot from jasper-control's start, and the
+    wizard restarts only jasper-voice, so a save would not show there.
     """
     state = read_ha_env_file(env_file_path)
     return await probe_status(
         state.get(ENV_URL, "").strip(),
         state.get(ENV_TOKEN, "").strip(),
-        force=force,
         verify_ssl=verify_ssl_from_state(state),
     )
 
@@ -830,11 +691,21 @@ def failed_status(error: str) -> dict[str, Any]:
     }
 
 
-async def _probe_uncached(
+async def probe_status(
     url: str, token: str, *, verify_ssl: bool = True,
 ) -> dict[str, Any]:
-    """The real probe. Separate from probe_status() so the cache wrapper
-    stays thin and the inner logic stays testable in isolation."""
+    """One-shot reachability + version probe of an HA instance.
+
+    Result shape:
+      {
+        "configured":   bool,           # url AND token both present
+        "connected":    bool,           # GET /api/ returned 200 + sigil
+        "url":          str,            # what we probed (normalized)
+        "instance_name": str | None,    # from /api/config.location_name
+        "version":      str | None,     # from /api/config.version
+        "error":        str | None,     # short human-readable detail
+      }
+    """
     unconfigured = unconfigured_status(url, token)
     if unconfigured is not None:
         return unconfigured
