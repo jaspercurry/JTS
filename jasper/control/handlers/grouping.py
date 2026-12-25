@@ -417,7 +417,7 @@ def _active_speaker_grouping_evaluation() -> tuple[dict[str, Any], dict[str, Any
     mutation guard call this one policy seam, so the advisory read can never
     drift from the target-side fail-closed decision.
     """
-    setup = read_active_speaker_setup_status()
+    setup = read_active_speaker_setup_status(include_diagnostics=False)
     if setup.get("grouping_allowed") is not True:
         detail = str(
             setup.get("detail")
