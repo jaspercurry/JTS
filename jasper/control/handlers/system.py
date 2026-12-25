@@ -333,15 +333,6 @@ class SystemRoutes(ControlHandlerMixin):
                         camilla_host=self._camilla_host,
                         camilla_port=self._camilla_port,
                         voice_socket_path=self._voice_socket_path,
-                        # shairport's MPRIS PlaybackStatus from the health
-                        # sampler that already holds it, so `/state` runs no
-                        # `busctl` of its own (ADR-0233 rules 1 and 2).
-                        airplay_playing_snapshot=(
-                            None if self._audio_health_sampler is None
-                            else self._audio_health_sampler.airplay_playing
-                        ),
-                        # The same sampler's normalized health contract, and
-                        # the payload's `active_source`.
                         audio_health_snapshot=(
                             None if self._audio_health_sampler is None
                             else self._audio_health_sampler.snapshot

@@ -1302,9 +1302,8 @@ mod tests {
     //
     // The per-lane RMS level helper (`rms_dbfs_i16` / `RMS_DBFS_FLOOR`) is now
     // shared from jasper-resampler; its pure-math vectors live in that crate's
-    // suite. The combo-gate integration behaviour is still asserted here (and in
-    // tests/test_usbsink_playing_rms_contract.py) via the level plumbed onto the
-    // lane and the STATUS surface.
+    // suite. The combo-gate integration behaviour is still asserted here via the
+    // level plumbed onto the lane and the STATUS surface.
 
     // ---- Lane transport tokens -------------------------------------------
 

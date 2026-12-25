@@ -176,11 +176,9 @@ async def _get_state(
     camilla_host: str,
     camilla_port: int,
     voice_socket_path: str,
-    airplay_playing_snapshot: Callable[[], bool | None] | None = None,
     audio_health_snapshot: Callable[[], dict[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
     return await _state_aggregate.get_state(
-        airplay_playing_snapshot=airplay_playing_snapshot,
         audio_health_snapshot=audio_health_snapshot,
         camilla_host=camilla_host,
         camilla_port=camilla_port,
@@ -379,7 +377,6 @@ class _ControlHandler(
         camilla_host: str,
         camilla_port: int,
         voice_socket_path: str,
-        airplay_playing_snapshot: Any = None,
         audio_health_snapshot: Any = None,
     ) -> Any:
         # A bare-name call, not `self._x` or a captured closure: this
@@ -391,7 +388,6 @@ class _ControlHandler(
             camilla_host=camilla_host,
             camilla_port=camilla_port,
             voice_socket_path=voice_socket_path,
-            airplay_playing_snapshot=airplay_playing_snapshot,
             audio_health_snapshot=audio_health_snapshot,
         )
 
