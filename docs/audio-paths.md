@@ -167,11 +167,11 @@ Ownership is deliberately split:
   mux keeps answering its **last committed** name instead. That is what lets a
   reader treat a plain `idle` as *true* idle: the volume coordinator maps it to
   `Source.IDLE` and takes the attenuating Camilla-master carrier rather than
-  resolving a carrier against a lane mux is about to leave. Two names `/state`
-  will not report are `idle` itself and the fan-in test lane's label (a
-  measurement holding the lease); both fall through to the raw probes. Every reader is fail-soft: an
-  unreachable mux, an unparseable reply or a missing field is `None`, never an
-  error. `active_renderers()` stays the raw per-renderer view.
+  resolving a carrier against a lane mux is about to leave.
+  `/state.active_source` is this field verbatim, `idle` and the test lane's
+  label included, and `null` when mux does not answer (ADR-0512). Every reader
+  is fail-soft: an unreachable mux, an unparseable reply or a missing field is
+  `None`, never an error. `active_renderers()` stays the raw per-renderer view.
 - One source can be silenced through mux from outside: `PREEMPT airplay`.
   Deliberately AirPlay-only — its escalation is bounded by two 2 s `busctl`
   calls a socket client can wait out, while Spotify's tier-2 `try-restart` is an
