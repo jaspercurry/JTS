@@ -23,9 +23,3 @@ def test_openwakeword_onnx_group_covers_ci_helper_deps() -> None:
         "tqdm",
         "scikit-learn>=1,<2",
     ]
-
-
-def test_fast_landing_dependency_group_is_minimal() -> None:
-    """The narrow landing lane needs YAML, not the full audio/voice extras."""
-
-    assert _pyproject()["dependency-groups"]["fast-landing"] == ["pyyaml==6.0.3"]

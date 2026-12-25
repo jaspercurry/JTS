@@ -966,6 +966,9 @@ streambox = [
 ]
 
 [package.dev-dependencies]
+ci-policy = [
+    { name = "pyyaml" },
+]
 dev = [
     { name = "import-linter" },
     { name = "mypy" },
@@ -974,9 +977,6 @@ dev = [
     { name = "pytest-timeout" },
     { name = "pytest-xdist" },
     { name = "ruff" },
-]
-fast-landing = [
-    { name = "pyyaml" },
 ]
 openwakeword-onnx = [
     { name = "requests" },
@@ -1035,6 +1035,7 @@ requires-dist = [
 provides-extras = ["plots", "streambox", "full"]
 
 [package.metadata.requires-dev]
+ci-policy = [{ name = "pyyaml", specifier = "==6.0.3" }]
 dev = [
     { name = "import-linter", specifier = ">=2.15,<2.16" },
     { name = "mypy", specifier = ">=2.3.0,<2.4" },
@@ -1044,7 +1045,6 @@ dev = [
     { name = "pytest-xdist", specifier = ">=3.8" },
     { name = "ruff", specifier = ">=0.16.1" },
 ]
-fast-landing = [{ name = "pyyaml", specifier = "==6.0.3" }]
 openwakeword-onnx = [
     { name = "requests" },
     { name = "scikit-learn", specifier = ">=1,<2" },

@@ -120,10 +120,8 @@ dev = [
     # deliberately when tightening or regenerating the baseline.
     "mypy>=2.3.0,<2.4",
 ]
-fast-landing = [
-    # tests/test_sound_plumbing.py imports sound_setup in a clean child
-    # process to prove NumPy/SciPy stay out of cold start. The import reaches
-    # the Camilla config parser, whose only non-base dependency is PyYAML.
+ci-policy = [
+    # tests/test_ci_classifier.py reads the workflow files.
     "pyyaml==6.0.3",
 ]
 openwakeword-onnx = [

@@ -9,6 +9,7 @@ import functools
 import html
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -42,7 +43,6 @@ def _changes(*paths: str, status: str = "M") -> tuple:
 
 # ---------------------------------------------------------------- lane policy
 
-_PAGE = "deploy/index.html"
 _DOC = "docs/HANDOFF-aec.md"
 _POLICY_TEST = "tests/test_ci_classifier.py"
 # Markdown shipped inside the package tree is product, not prose (#2981), so
@@ -53,10 +53,6 @@ _PACKAGE_MD = "jasper/mics/README.md"
 @pytest.mark.parametrize(
     ("expected_lane", "event_name", "paths"),
     [
-        # fast-landing: the page, alone or with registered companions only.
-        ("fast-landing", "pull_request", (_PAGE,)),
-        ("fast-landing", "pull_request", (_PAGE, "tests/test_landing_page_html.py")),
-        ("fast-landing", "pull_request", (_PAGE, *ci_classifier.LANDING_TEST_FILES)),
         # docs: a prose subject, alone or with registered companions only.
         ("docs", "pull_request", (_DOC,)),
         ("docs", "pull_request", ("docs/bass-extension-waves/protocol.md",)),
@@ -69,16 +65,11 @@ _PACKAGE_MD = "jasper/mics/README.md"
             "pull_request",
             ("README.md", *sorted(ci_classifier.DOCS_COMPANION_TEST_FILES)),
         ),
-        # full: no subject, mixed subjects, or any unregistered companion.
+        # full: no subject, or any unregistered companion.
         ("full", "pull_request", ()),
         ("full", "pull_request", ("mystery/new-surface.txt",)),
-        ("full", "pull_request", ("tests/test_landing_page_html.py",)),
-        ("full", "pull_request", (_PAGE, "README.md")),
-        ("full", "pull_request", (_PAGE, "jasper/control/server.py")),
-        ("full", "pull_request", (_PAGE, "mystery/new-surface.txt")),
-        ("full", "pull_request", (_PAGE, "pyproject.toml")),
-        ("full", "pull_request", (_PAGE, ".github/workflows/tests.yml")),
-        ("full", "pull_request", (_PAGE, "scripts/ci-classify.py")),
+        ("full", "pull_request", ("tests/test_docs_linkcheck.py",)),
+        ("full", "pull_request", (_DOC, "mystery/new-surface.txt")),
         ("full", "pull_request", (_DOC, "jasper/control/server.py")),
         ("full", "pull_request", (_DOC, "pyproject.toml")),
         ("full", "pull_request", (_DOC, ".github/workflows/tests.yml")),
@@ -111,7 +102,6 @@ def test_lane_decision_table(
         ("pull_request", (), False),
         ("pull_request", ("docs/noop.md",), False),
         ("pull_request", ("jasper/mux.py",), False),
-        ("pull_request", (_PAGE,), False),
         ("pull_request", ("rust/jasper-outputd/src/main.rs",), True),
         ("pull_request", ("c/jts-ring-ioplug/pcm_jts_ring.c",), True),
         ("pull_request", ("deploy/install.sh",), True),
@@ -119,7 +109,6 @@ def test_lane_decision_table(
         ("pull_request", ("deploy/systemd/jasper-outputd.service",), True),
         ("pull_request", (".github/workflows/tests.yml",), True),
         ("pull_request", ("scripts/check-rust.sh",), True),
-        ("pull_request", ("scripts/rust-ci-needed",), True),
         ("pull_request", ("rusty/main.rs", "c/jts-ring-ioplug-other/a.c"), False),
         ("pull_request", ("deploy/install.sh.bak", "scripts/check-rust.sh.bak"), False),
         ("pull_request", (_DOC, "rust/Cargo.toml"), True),
@@ -172,20 +161,18 @@ def test_rust_output_uses_the_classifier_comparison(
 @pytest.mark.parametrize(
     ("status", "paths", "expected_lane"),
     [
-        ("D", ("deploy/index.html",), "full"),
         # A docs-only delete/rename is still docs-lane-safe (#4036).
         ("D", ("docs/HANDOFF-aec.md",), "docs"),
         ("D", ("README.md",), "docs"),
-        ("T", ("deploy/index.html",), "full"),
-        ("U", ("deploy/index.html",), "full"),
+        ("T", ("README.md",), "full"),
+        ("U", ("README.md",), "full"),
         ("X", ("README.md",), "full"),
-        ("R100", ("deploy/old-index.html", "deploy/index.html"), "full"),
         ("R100", ("docs/HANDOFF-old.md", "docs/HANDOFF-new.md"), "docs"),
         # A rename whose content also changed (similarity < 100%) is gated
         # the same as a pure rename.
         ("R087", ("docs/HANDOFF-old.md", "docs/HANDOFF-changed.md"), "docs"),
         ("R100", (_DOC, "jasper/control/server.py"), "full"),
-        ("C100", ("deploy/source.html", "deploy/index.html"), "full"),
+        ("C100", ("docs/source.md", "docs/copy.md"), "full"),
     ],
 )
 def test_change_status_gates_narrow_lane_eligibility(
@@ -440,7 +427,7 @@ def test_the_prose_registries_still_name_things_that_exist() -> None:
 def test_cli_target_flags_print_their_registry(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """scripts/test-fast and the workflow consume these three flags verbatim."""
+    """scripts/test-fast and the workflow consume these flags verbatim."""
 
     for flag, targets in (
         ("--landing-pytest-targets", ci_classifier.LANDING_PYTEST_TARGETS),
@@ -452,6 +439,19 @@ def test_cli_target_flags_print_their_registry(
     ):
         assert ci_classifier.main([flag]) == 0
         assert capsys.readouterr().out.splitlines() == list(targets)
+
+
+def test_a_paid_test_never_reaches_a_pytest_command_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(
+        ci_classifier,
+        "pytest_shard",
+        lambda index, count: ("tests/test_a.py", "tests/voice_eval/regression/test_b.py"),
+    )
+
+    assert ci_classifier.main(["--pytest-shard", "0", "1"]) != 0
+    assert capsys.readouterr().out == ""
 
 
 # ------------------------------------------------------------------- workflow
@@ -483,7 +483,7 @@ def test_workflow_keeps_one_fail_closed_required_aggregate() -> None:
     assert triggers["pull_request"] is None
     assert triggers["push"] == {"branches": ["main"]}
 
-    for flag in ci_classifier.TARGET_REGISTRIES:
+    for flag in ("docs-pytest-targets", "routing-policy-pytest-targets"):
         assert f"python3 scripts/ci-classify.py --{flag}" in workflow
 
     # Branch protection requires the check named `ci`, and it must be able to
@@ -492,7 +492,6 @@ def test_workflow_keeps_one_fail_closed_required_aggregate() -> None:
     assert jobs["ci"]["if"] == "${{ always() }}"
     assert jobs["ci"]["needs"] == [
         "classify",
-        "fast-landing",
         "docs",
         "shell",
         "python-policy",
@@ -500,7 +499,7 @@ def test_workflow_keeps_one_fail_closed_required_aggregate() -> None:
         "js",
         "rust",
     ]
-    for job in ("fast-landing", "docs", "shell", "python-policy", "js", "rust"):
+    for job in ("docs", "shell", "python-policy", "js", "rust"):
         assert jobs[job]["needs"] == "classify", job
         assert "needs.classify.outputs.lane ==" in jobs[job]["if"], job
     assert jobs["pytest"]["needs"] == ["classify", "python-policy"]
@@ -558,35 +557,17 @@ def test_every_workflow_cancels_superseded_pull_request_runs() -> None:
 
 # The aggregate's own result table: the one required check must fail closed on
 # a failure, a cancellation, or an unexpectedly skipped or started job.
-_SKIPPED_FULL_FARM = {
-    "SHELL_RESULT": "skipped",
-    "PYTHON_POLICY_RESULT": "skipped",
-    "PYTEST_RESULT": "skipped",
-    "JS_RESULT": "skipped",
-    "RUST_RESULT": "skipped",
-}
+_FULL_FARM = ("shell", "python-policy", "pytest", "js", "rust")
 _AGGREGATE_SHAPES = {
     "full": {
-        "CLASSIFY_RESULT": "success",
-        "FAST_LANDING_RESULT": "skipped",
-        "DOCS_RESULT": "skipped",
-        "SHELL_RESULT": "success",
-        "PYTHON_POLICY_RESULT": "success",
-        "PYTEST_RESULT": "success",
-        "JS_RESULT": "success",
-        "RUST_RESULT": "success",
-    },
-    "fast-landing": {
-        "CLASSIFY_RESULT": "success",
-        "FAST_LANDING_RESULT": "success",
-        "DOCS_RESULT": "skipped",
-        **_SKIPPED_FULL_FARM,
+        "classify": "success",
+        "docs": "skipped",
+        **dict.fromkeys(_FULL_FARM, "success"),
     },
     "docs": {
-        "CLASSIFY_RESULT": "success",
-        "FAST_LANDING_RESULT": "skipped",
-        "DOCS_RESULT": "success",
-        **_SKIPPED_FULL_FARM,
+        "classify": "success",
+        "docs": "success",
+        **dict.fromkeys(_FULL_FARM, "skipped"),
     },
 }
 _JOB_RESULTS = frozenset({
@@ -601,41 +582,32 @@ _JOB_RESULTS = frozenset({
 })
 
 
-def _aggregate_script() -> str:
-    parsed = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
-    [script] = [
-        step["run"] for step in parsed["jobs"]["ci"]["steps"] if "run" in step
-    ]
-    return script
-
-
-def _run_aggregate(lane: str, **overrides: str) -> int:
-    env = {
-        **os.environ,
-        **_AGGREGATE_SHAPES.get(lane, _AGGREGATE_SHAPES["full"]),
-        "LANE": lane,
-        **overrides,
-    }
+def _run_aggregate(lane: str, results: dict[str, str]) -> int:
+    ci = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))["jobs"]["ci"]
+    [script] = [step["run"] for step in ci["steps"] if "run" in step]
+    rendered = re.sub(
+        r"\$\{\{ needs\.([\w-]+)\.result \}\}",
+        lambda match: results[match[1]],
+        ci["env"]["RESULTS"],
+    )
     return subprocess.run(
-        ["bash", "-c", _aggregate_script()],
-        cwd=ROOT,
-        env=env,
+        ["bash", "-c", script],
+        env={**os.environ, "LANE": lane, "RESULTS": rendered},
         check=False,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     ).returncode
 
 
 @pytest.mark.parametrize("lane", sorted(_AGGREGATE_SHAPES))
 def test_ci_aggregate_accepts_only_its_lane_complete_result_shape(lane: str) -> None:
-    assert _run_aggregate(lane) == 0
+    shape = _AGGREGATE_SHAPES[lane]
+    assert _run_aggregate(lane, shape) == 0
 
-    for name, expected in _AGGREGATE_SHAPES[lane].items():
+    for job, expected in shape.items():
         for mutated in _JOB_RESULTS - {expected}:
-            assert _run_aggregate(lane, **{name: mutated}) != 0, (lane, name, mutated)
+            assert _run_aggregate(lane, {**shape, job: mutated}) != 0, (job, mutated)
 
 
 @pytest.mark.parametrize("lane", ["", "unexpected"])
 def test_ci_aggregate_rejects_an_unknown_lane(lane: str) -> None:
-    assert _run_aggregate(lane) != 0
+    assert _run_aggregate(lane, _AGGREGATE_SHAPES["full"]) != 0

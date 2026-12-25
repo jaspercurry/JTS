@@ -116,29 +116,23 @@ Two operational notes:
 
 - **The required check is named `ci`.** It is an always-reported,
   fail-closed aggregate over the lane selected by
-  `scripts/ci-classify.py`. There are two narrow lanes, and each needs a
-  *subject* file present so a companion-test-only diff can never select one:
+  `scripts/ci-classify.py`. The one narrow lane is `docs`: at least one prose
+  document (`docs/**.md`, a root operational doc, or
+  `.github/PULL_REQUEST_TEMPLATE.md`) must be present, and every companion
+  path must be another such document or one of the registered tests that read
+  documentation, so a companion-test-only diff can never select it. It runs
+  the documentation contract bundle, the changed-Markdown link check, and
+  `ruff`. Note this is a *stricter* gate than the full farm for a prose
+  change: `docs-links.yml` already fails on a broken internal link, but it is
+  not a required check (branch protection requires only `ci`), so without this
+  lane a docs PR could merge over a red link check.
 
-  - `fast-landing` — `deploy/index.html` must be present and every companion
-    path must be one of the registered tests that directly reads it. Runs the
-    complete landing contract bundle.
-  - `docs` — at least one prose document (`docs/**.md`, a root operational
-    doc, or `.github/PULL_REQUEST_TEMPLATE.md`) must be
-    present and every companion path must be another such document or one of
-    the registered tests that read documentation. Runs the documentation
-    contract bundle, the changed-Markdown
-    link check, and `ruff`. Note this is a *stricter* gate than the full farm
-    for a prose change: `docs-links.yml` already fails on a broken internal
-    link, but it is not a required check (branch protection requires only
-    `ci`), so before this lane a docs PR could merge over a red link check.
-
-  A rename or delete still takes a narrow lane when its old path (and new
-  path, for a rename) already qualify for that lane on their own; any other
+  A rename or delete still takes the `docs` lane when its old path (and new
+  path, for a rename) already qualify on their own; any other
   status change, or a path that does not qualify, falls back to full.
   Everything else — including mixed/unknown files, dependencies, CI
   infrastructure, comparison failures, and every `main` push — selects the
-  full existing farm. A diff carrying both the landing page and a document
-  is mixed, and selects the full farm. The visible
+  full existing farm. The visible
   `pytest` and `rust` jobs remain useful internal checks but are not
   separately required by branch protection.
 
@@ -150,13 +144,13 @@ Two operational notes:
   to it and must be added by hand with a note saying why.
 - **Emergency override.** If CI is wedged or GitHub Actions is down and a
   fix genuinely cannot wait, do not leave `main` unprotected. If the
-  aggregate itself is broken, first restore the `pytest`, `python policy`
+  aggregate itself is broken, first restore the `pytest (N)`, `python policy`
   and `rust` contexts, then diagnose. The rollback API shape is:
 
   ```sh
   gh api -X PUT repos/<owner>/<repo>/branches/main/protection \
     -H "Accept: application/vnd.github+json" --input - <<'JSON'
-  {"required_status_checks":{"strict":false,"contexts":["pytest","python policy","rust"]},
+  {"required_status_checks":{"strict":false,"contexts":["pytest (0)","pytest (1)","pytest (2)","python policy","rust"]},
    "enforce_admins":true,"required_pull_request_reviews":null,
    "restrictions":null,"allow_force_pushes":false,"allow_deletions":false,
    "required_conversation_resolution":true}
@@ -174,12 +168,13 @@ Two operational notes:
   gate (pyproject.toml config) as steps before pytest, then the
   hardware-free suite in parallel (paid `tests/voice_eval` is never collected
   by default).
-  Full CI's `pytest` job runs this lane on Python 3.13 only — the
-  deployed interpreter (PiOS Trixie ships python3.13).
+  Full CI's `pytest` job runs this lane in three shards, each with a third
+  of the test files, on Python 3.13 only — the deployed interpreter
+  (PiOS Trixie ships python3.13).
 - **Python static checks** (`ruff check .` and `mypy`) — `ruff check .`
-  runs once in the `pytest` job before the test suite (also
+  runs once, in the first `pytest` shard before its tests (also
   covered locally by `scripts/test-fast` and `pre-commit`). `mypy` runs
-  once, inside `scripts/test-merge`, so the same lenient, baselined gate
+  inside `scripts/test-merge`, so the same lenient, baselined gate
   applies identically in CI and locally — no separate CI-only mypy step.
   mypy starts permissive and baselined so existing type debt does not
   block day-one adoption, but new unbaselined errors fail the job.

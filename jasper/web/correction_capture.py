@@ -165,7 +165,7 @@ def _begin_capture_slot(
 ) -> bool:
     """Atomically claim the single capture slot. Returns False if one is
     already in flight (so a double-tap can't spawn two sessions + a file
-    race for one position — mirrors /autolevel's "already in progress" guard).
+    race for one position).
     The slot is released by `_set_capture_slot(None)` on a failed open, or by the
     background runner setting `complete`/`failed`."""
     with _session_lock:

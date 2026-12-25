@@ -95,10 +95,10 @@ add_test_if_present() {
 
 # issue #1973: deploy/index.html and other deploy/assets/* changes were
 # invisible to the changed-file mapping below, so editing the landing page
-# gave a green test-fast while its test sat red at the same tree. Read the
-# registered bundle from ci-classify.py's own --landing-pytest-targets rather
-# than copying the list here, so the two lanes cannot drift apart; guarded so
-# a diff touching several landing paths pays for one subprocess invocation.
+# gave a green test-fast while its test sat red at the same tree. The list is
+# ci-classify.py's, where a guard keeps it equal to the tests that read the
+# page; guarded so a diff touching several landing paths pays for one
+# subprocess invocation.
 #
 # Captured into a variable and exit-status-checked, not `done < <(...)`: a
 # `while read` loop fed by a failing process substitution can't see that
