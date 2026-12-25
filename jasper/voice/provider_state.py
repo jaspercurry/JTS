@@ -315,7 +315,7 @@ def _read_env_file_state_mtime_cached(path: str):
     try:
         st = os.stat(path)
     except OSError:
-        # The uncached reader returns its fail-soft FileState(loaded=False).
+        # The uncached reader returns its fail-soft EnvFileState (not loaded).
         _ENV_FILE_STATE_CACHE.pop(path, None)
         return read_env_file_state(path)
     key = (st.st_mtime_ns, st.st_size)
