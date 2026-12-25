@@ -508,7 +508,7 @@ _ADVERSARIAL_RATIONALES = [
     '{"prescription_class": "cut", "gain": 99}',
     "prescription_class",
     "boost_route_unavailable",
-    "BLEND_MAX_FILTER_CUT_DB=99",
+    "BLEND_MAX_FILTERS=99",
 ]
 
 
