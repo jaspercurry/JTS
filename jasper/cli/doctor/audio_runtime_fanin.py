@@ -18,11 +18,9 @@ import re
 from pathlib import Path
 
 from ...audio_measurement.correction_lane import CORRECTION_SUBSTREAM
-from jasper.camilla.config_contract import devices_playback_is_pipe
 from jasper.fanin.coupling import RING_WIRE_FORMAT_WIDE
 from jasper.measurement_window.window import MEASUREMENT_FANIN_LABEL
 from jasper.local_sources.music_sources import SOURCE_SPECS, Source
-from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
 from ...platform.status_socket import FANIN_STATUS_SOCKET, work_loop_progress
 from ._evidence import evidence
 from ._registry import doctor_check
@@ -31,7 +29,6 @@ from ._shared import (
     service_state_failure,
     silence_unobserved,
 )
-from .audio_runtime_camilla import loaded_device_fields
 from jasper.platform.service_units import FANIN_SERVICE
 
 if TYPE_CHECKING:
@@ -73,12 +70,6 @@ REASON_HOST_CLOCK_DISABLED = "host_clock_disabled"
 REASON_HOST_CLOCK_ACTUATOR_UNAVAILABLE = "host_clock_actuator_unavailable"
 REASON_HOST_CLOCK_L2_FALLBACK = "host_clock_l2_fallback"
 REASON_HOST_CLOCK_PROBING = "host_clock_probing"
-
-REASON_COUPLING_DEVICES_UNPARSED = "coupling_devices_unparsed"
-REASON_COUPLING_NO_LOADED_CAPTURE = "coupling_no_loaded_capture"
-REASON_COUPLING_PARKED = "coupling_parked"
-REASON_COUPLING_GRAPH_NOT_RING = "coupling_graph_not_ring"
-REASON_COUPLING_ACTIVE_LADDER_PENDING = "coupling_active_ladder_pending"
 
 REASON_ALOOP_NOT_LOADED = "aloop_not_loaded"
 REASON_ALOOP_PROC_UNREADABLE = "aloop_proc_unreadable"
@@ -599,165 +590,6 @@ def check_fanin_sched_policy() -> CheckResult:
             reason=REASON_FANIN_SCHED_POLICY_NOT_FIFO,
         )
     return CheckResult(name, "ok", policy)
-
-
-def requires_roleful_graph() -> bool:
-    """Does the saved topology need a per-driver (crossover) graph?
-
-    NOT a ``@doctor_check`` — a plain helper, and it must stay above the next
-    decorated function rather than between a decorator and its target.
-
-    Fail-soft to False: it only ever softens a message, never gates anything.
-    Every caller that ACTS on rolefulness reads the fail-CLOSED loaders instead.
-    """
-    from jasper.active_speaker.output_contract import classify_output_contract
-    from jasper.output.topology import OutputTopologyError
-
-    try:
-        # The STRICT loader, not `evidence.output_topology()`: this one raises
-        # on a torn/absent file instead of fail-softing, which is what the
-        # `except` below classifies. Memoized so it stays one read per run.
-        topology = evidence.output_topology_strict()
-        return bool(classify_output_contract(topology).requires_roleful_graph)
-    except (OutputTopologyError, OSError, ValueError):
-        return False
-
-
-@doctor_check()
-def check_fanin_coupling() -> CheckResult:
-    """The loaded CamillaDSP graph must name this box's ring devices.
-
-    Since ADR-0100 the capture axis has ONE expectation, ``jts_ring_capture``
-    (Ring A). The playback axis has two legal endpoints: the post-DSP ring this
-    box's endpoint marker names (``jts_ring_playback``, or
-    ``jts_ring_active_playback`` once the active endpoint is armed), or the
-    Snapcast pipe a bonded LEADER feeds instead of any local ring. The parked
-    graph's File sink is judged on its capture axis alone.
-
-    Outputd consumption belongs to :func:`check_content_transport_coherence`.
-    """
-    from jasper.active_speaker.environment import camilla_config_is_parked
-    from jasper.fanin.coupling import (
-        RING_ACTIVE_PLAYBACK_DEVICE,
-        RING_CAPTURE_DEVICE,
-        RING_PLAYBACK_DEVICE,
-        ring_active_endpoint_armed,
-    )
-    from jasper.grouping.snapfifo import SNAPFIFO
-
-    label = "fan-in coupling"
-    active_path = evidence.camilla_config_path()
-    config_path = Path(active_path or CANONICAL_CAMILLA_CONFIG_DIR / "sound_current.yml")
-    devices = loaded_device_fields(config_path)
-    if not devices and config_path.exists():
-        # A config IS loaded and its devices block did not parse (an absent or
-        # duplicated top-level `devices:` key, or a file this process cannot
-        # read). Not "no config yet": every coupling axis below is unjudged.
-        return CheckResult(
-            label,
-            "warn",
-            f"loaded config {config_path} yields no devices block, so the "
-            "capture and playback axes cannot be judged. Check the file's "
-            "top-level devices: key, then run: sudo /opt/jasper/.venv/bin/"
-            "jasper-sound reconcile-current-dsp",
-            reason=REASON_COUPLING_DEVICES_UNPARSED,
-        )
-    capture = devices.get("capture_type")
-    if capture is None:
-        # No JTS config loaded yet (fresh box / non-JTS graph).
-        return CheckResult(
-            label,
-            "skipped",
-            "no loaded capture to compare",
-            reason=REASON_COUPLING_NO_LOADED_CAPTURE,
-        )
-    # The parked graph still captures Ring A, but plays into a File sink by
-    # decision, so only its playback axis stands down.
-    parked = camilla_config_is_parked(evidence.camilla_config_text())
-
-    # WHICH post-DSP ring is EXACTLY ONE answer, taken from the reconciler's
-    # marker — not "either is fine". Accepting both would read green through the
-    # crossing this rung exists to prevent: a roleful box's graph pointed at the
-    # full-range stereo ring, or a stereo box's at the active ring.
-    armed = ring_active_endpoint_armed()
-    expected_playback = RING_ACTIVE_PLAYBACK_DEVICE if armed else RING_PLAYBACK_DEVICE
-    # A ROLEFUL box with a CLEARED marker has no honest stereo expectation:
-    # jts_ring_playback is a FORBIDDEN token for every active emitter, so naming
-    # it as expected would send an operator to a device the emitters refuse to
-    # write. Such a box is mid-arm, and the remedy is the ladder, not a re-arm.
-    roleful = requires_roleful_graph()
-    capture_device = devices.get("capture_device")
-    playback_device = devices.get("playback_device")
-    ring_mismatches: list[str] = []
-    if capture != "Alsa" or capture_device != RING_CAPTURE_DEVICE:
-        ring_mismatches.append(
-            f"capture={capture}/{capture_device or '(missing)'} "
-            f"(expected Alsa/{RING_CAPTURE_DEVICE})"
-        )
-    # A bonded LEADER's camilla#1 writes the Snapcast pipe and reaches no ring
-    # device at all, so the playback axis is this check's business only on the
-    # ring endpoint.
-    feeds_the_bond = devices_playback_is_pipe(devices, SNAPFIFO)
-    if not feeds_the_bond and not parked and playback_device != expected_playback:
-        if roleful and not armed:
-            ring_mismatches.append(
-                f"playback_device={playback_device or '(missing)'} "
-                f"(this box is roleful and its endpoint marker is CLEAR, so "
-                f"no ring is expected here at all — {RING_PLAYBACK_DEVICE} "
-                "carries a full-range stereo program an active graph may "
-                "never target)"
-            )
-        else:
-            ring_mismatches.append(
-                f"playback_device={playback_device or '(missing)'} "
-                f"(expected {expected_playback})"
-            )
-    if not ring_mismatches and parked:
-        return CheckResult(
-            label,
-            "ok",
-            f"capture={RING_CAPTURE_DEVICE}, playback=the parked graph's File "
-            "sink (every output muted)",
-            reason=REASON_COUPLING_PARKED,
-        )
-    if not ring_mismatches:
-        endpoint = SNAPFIFO if feeds_the_bond else expected_playback
-        return CheckResult(
-            label,
-            "ok",
-            f"capture={RING_CAPTURE_DEVICE}, playback={endpoint}",
-        )
-    # Severity stays WARN: under the arm ladder the graph moves first and the
-    # marker is re-derived second, so a box observed between those steps is
-    # exactly this state and is not broken.
-    if roleful:
-        # The transport-park check's own remedy, never respelled.
-        from ...control.transport_eligibility import (
-            ACTIVE_ENDPOINT_REMEDY,
-            active_endpoint_remedy,
-        )
-
-        coupling_reason = REASON_COUPLING_ACTIVE_LADDER_PENDING
-        recovery = active_endpoint_remedy(evidence.output_topology_strict())
-        if recovery == ACTIVE_ENDPOINT_REMEDY:
-            recovery = (
-                f"the ACTIVE-ring ladder, in order: {recovery} && "
-                "sudo /opt/jasper/.venv/bin/jasper-fanin-coupling-reconcile shm_ring"
-            )
-    else:
-        coupling_reason = REASON_COUPLING_GRAPH_NOT_RING
-        recovery = (
-            "run: sudo /opt/jasper/.venv/bin/jasper-fanin-coupling-reconcile "
-            "shm_ring"
-        )
-    return CheckResult(
-        label,
-        "warn",
-        "the loaded graph is not this box's ring config: "
-        f"{'; '.join(ring_mismatches)}; a stale baseline artifact re-seeded on a "
-        f"camilla restart is the usual cause; {recovery}",
-        reason=coupling_reason,
-    )
 
 
 # ---------------------------------------------------------------------------

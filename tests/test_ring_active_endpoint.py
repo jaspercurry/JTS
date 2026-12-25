@@ -998,33 +998,6 @@ def test_a_fourth_ring_block_must_render_or_fail_loud(monkeypatch, tmp_path):
         ring_conf.render_ring_conf_wire(wire, conf_d=str(conf))
 
 
-def test_the_ring_doctor_checks_are_still_registered():
-    """The checks this rung edits must remain REGISTERED doctor checks."""
-    from jasper.cli.doctor import (
-        audio_runtime_fanin,
-        audio_runtime_ring,
-    )
-    from jasper.cli.doctor._registry import registered_checks
-
-    # Importing the module is what runs its @doctor_check decorators; naming the
-    # functions below is also what makes that import USED, so this needs no lint
-    # suppression (the repo's suppression ceiling is a real gate, not a
-    # formality — and it counts the marker's TEXT, so even quoting one here
-    # would spend a slot).
-    expected = (
-        audio_runtime_fanin.check_fanin_coupling,
-        audio_runtime_ring.check_ring_conf_floor_render,
-        audio_runtime_ring.check_ring_platform_assets,
-    )
-    registered = {entry.func.__name__ for entry in registered_checks()}
-    for func in expected:
-        assert func.__name__ in registered, (
-            f"{func.__name__} is no longer a registered doctor check"
-        )
-    # ...and the private helper must NOT have been swept in.
-    assert audio_runtime_fanin.requires_roleful_graph.__name__ not in registered
-
-
 def test_the_matching_floor_ok_still_names_the_roleful_reason(monkeypatch, tmp_path):
     """jts3's ACTUAL post-R7a case: the floor MATCHES and the box still cannot ring."""
     from jasper.output.dac import latency_floor_for
@@ -1049,89 +1022,6 @@ def test_the_matching_floor_ok_still_names_the_roleful_reason(monkeypatch, tmp_p
     passive = audio_runtime_ring.check_ring_conf_floor_render()
     assert passive.status == "ok"
     assert passive.reason == audio_runtime_ring.REASON_RING_FLOOR_RENDERED
-
-
-def test_the_coupling_warn_names_the_recovery_ladder_and_never_the_forbidden_ring(
-    monkeypatch,
-):
-    """Safety N1: a roleful box with a CLEARED marker must not be told to expect
-    the stereo ring — its emitters refuse that device by name — and the warn must
-    name the command that finishes the arm.
-    """
-    from jasper.cli.doctor import audio_runtime_fanin
-    from jasper.cli.doctor._evidence import evidence
-    from jasper.fanin.coupling import OUTPUTD_CONTENT_BRIDGE_SHM_RING
-
-    monkeypatch.setattr(audio_runtime_fanin, "requires_roleful_graph", lambda: True)
-    monkeypatch.setattr(
-        "jasper.platform.env_file.read_value",
-        lambda text, key: OUTPUTD_CONTENT_BRIDGE_SHM_RING,
-    )
-    monkeypatch.setattr(
-        "jasper.fanin.coupling.ring_active_endpoint_armed", lambda env=None: False
-    )
-    evidence.seed("camilla_config", ("/tmp/statefile.yml", "/tmp/loaded.yml"))
-    evidence.seed("camilla_devices:/tmp/loaded.yml", {
-        "capture_type": "Alsa",
-        "capture_device": RING_CAPTURE_DEVICE,
-        "playback_device": RING_ACTIVE_PLAYBACK_DEVICE,
-    })
-    result = audio_runtime_fanin.check_fanin_coupling()
-    assert result.status == "warn"
-    # A roleful box with a CLEARED marker gets the forward-ladder reason, never
-    # the plain "graph not the ring" one that would send an operator at the
-    # forbidden stereo ring.
-    assert result.reason == audio_runtime_fanin.REASON_COUPLING_ACTIVE_LADDER_PENDING
-
-    # A PASSIVE box keeps the plain expectation and the plain remedy — the
-    # honest phrasing is scoped to the case where the stereo ring is forbidden.
-    monkeypatch.setattr(audio_runtime_fanin, "requires_roleful_graph", lambda: False)
-    passive = audio_runtime_fanin.check_fanin_coupling()
-    assert passive.status == "warn"
-    assert passive.reason == audio_runtime_fanin.REASON_COUPLING_GRAPH_NOT_RING
-
-
-def test_the_coupling_warn_on_an_armed_box_names_the_forward_ladder_not_a_rollback(
-    monkeypatch,
-):
-    """An ARMED roleful box on the RETIRED endpoint is sent forward, never back.
-    See ADR-0100.
-    """
-    from jasper.cli.doctor import audio_runtime_fanin
-    from jasper.cli.doctor._evidence import evidence
-    from jasper.fanin.coupling import OUTPUTD_CONTENT_BRIDGE_SHM_RING
-
-    monkeypatch.setattr(audio_runtime_fanin, "requires_roleful_graph", lambda: True)
-    monkeypatch.setattr(
-        "jasper.platform.env_file.read_value",
-        lambda text, key: OUTPUTD_CONTENT_BRIDGE_SHM_RING,
-    )
-    monkeypatch.setattr(
-        "jasper.fanin.coupling.ring_active_endpoint_armed", lambda env=None: True
-    )
-    evidence.seed("camilla_config", ("/tmp/statefile.yml", "/tmp/loaded.yml"))
-    evidence.seed("camilla_devices:/tmp/loaded.yml", {
-        "capture_type": "Alsa",
-        "capture_device": RING_CAPTURE_DEVICE,
-        "playback_device": ACTIVE_OUTPUTD_PLAYBACK_DEVICE,
-    })
-    result = audio_runtime_fanin.check_fanin_coupling()
-    assert result.status == "warn"
-    # Roleful -> the forward ladder reason, whether the marker is armed or
-    # cleared (the armed/cleared wording difference below is prose the
-    # reason vocabulary does not distinguish; AGENTS.md/ADR-0233 rule 3 pins
-    # status+reason here, not that text).
-    assert result.reason == audio_runtime_fanin.REASON_COUPLING_ACTIVE_LADDER_PENDING
-
-    # The CLEARED-marker case (the sibling test above) still reads differently
-    # in its message, but the same reason — asserted here so both remain on
-    # the forward ladder rather than collapsing into the plain graph-drift one.
-    monkeypatch.setattr(
-        "jasper.fanin.coupling.ring_active_endpoint_armed", lambda env=None: False
-    )
-    cleared = audio_runtime_fanin.check_fanin_coupling()
-    assert cleared.status == "warn"
-    assert cleared.reason == audio_runtime_fanin.REASON_COUPLING_ACTIVE_LADDER_PENDING
 
 
 def _emitter_required_kwargs(emit):

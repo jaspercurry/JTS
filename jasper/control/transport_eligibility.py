@@ -52,8 +52,9 @@ BRIDGE_BESIDE_MARKER_REMEDY = (
 #: operator to re-run the doctor and find the identical park still there —
 #: the dead-remedy defect this campaign is removing, one level in.
 #:
-#: The doctor's fan-in coupling check reads :func:`active_endpoint_remedy` and
-#: adds its own third step to this ladder, so the two surfaces cannot drift.
+#: The doctor's content transport coherence check reads
+#: :func:`active_endpoint_remedy` and adds its own third step to this ladder, so
+#: the two surfaces cannot drift.
 ACTIVE_ENDPOINT_REMEDY = (
     "sudo /opt/jasper/.venv/bin/jasper-active-speaker baseline-reemit "
     "--endpoint ring && sudo systemctl start jasper-audio-hardware-reconcile"

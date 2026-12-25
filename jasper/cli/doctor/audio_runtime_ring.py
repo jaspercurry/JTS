@@ -26,8 +26,7 @@ from jasper.output.classify import active_dac_profile_id
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import CheckResult, PROBE_FRAMES, run
-from .audio_runtime_camilla import evidence_statefile
-from .audio_runtime_fanin import requires_roleful_graph
+from .audio_runtime_camilla import evidence_statefile, loaded_device_fields
 from .audio_runtime_outputd import outputd_reconciled_env
 from jasper.platform.service_units import FANIN_SERVICE
 
@@ -54,6 +53,8 @@ REASON_SPLIT_PARKED = "split_parked"
 REASON_SPLIT_MARKER_CONTRADICTED = "split_marker_contradicted"
 REASON_SPLIT_RING_UNCONSUMED = "split_ring_unconsumed"
 REASON_SPLIT_RING_UNFED = "split_ring_unfed"
+REASON_SPLIT_ENDS_DISAGREE = "split_ends_disagree"
+REASON_SPLIT_GRAPH_UNREADABLE = "split_graph_unreadable"
 
 REASON_RING_PATH_NOT_CENTRAL_RING = "ring_path_not_central_ring"
 REASON_RING_PATH_LAGS_MARKER = "ring_path_lags_marker"
@@ -220,68 +221,116 @@ def _transport_park_snapshot() -> dict[str, Any]:
     return evidence.get("transport_park", transport_eligibility.snapshot)
 
 
-def _crossed_transport_pair(label: str, reason: str, stranded: str) -> CheckResult:
-    """A crossed rung: a `warn` while a pass in flight explains it, the silence
-    `fail` once none is.
+def requires_roleful_graph() -> bool:
+    """Does the saved topology need a per-driver (crossover) graph?
 
-    The ladder's OWN in-flight signal, not a clock: the reconcile entry lock is
-    held for the whole pass, so a held lock is the pass itself saying it is
-    between rungs.
+    Fail-soft to False: it only ever picks a remedy, never gates anything.
+    Every caller that ACTS on rolefulness reads the fail-CLOSED loaders instead.
     """
-    from jasper.route.coupling import reconcile_in_progress
+    from jasper.active_speaker.output_contract import classify_output_contract
+    from jasper.output.topology import OutputTopologyError
 
-    remedy = (
-        "Converge the pair: sudo /opt/jasper/.venv/bin/"
-        "jasper-fanin-coupling-reconcile shm_ring."
+    try:
+        # The STRICT loader, not `evidence.output_topology()`: this one raises
+        # on a torn/absent file instead of fail-softing, which is what the
+        # `except` below classifies. Memoized so it stays one read per run.
+        topology = evidence.output_topology_strict()
+        return bool(classify_output_contract(topology).requires_roleful_graph)
+    except (OutputTopologyError, OSError, ValueError):
+        return False
+
+
+def _transport_remedy() -> str:
+    """What reconnects the post-DSP hop, or why no reconcile can.
+
+    A roleful box is never pointed at the stereo ring: it carries a full-range
+    program, and every active emitter refuses that device.
+    """
+    from jasper.active_speaker.playback_route import (
+        ActiveLaneCapabilityGap,
+        UnrecognizedDacProfile,
+        active_lane_capability_gap,
     )
-    if reconcile_in_progress() is True:
-        return CheckResult(
-            label,
-            "warn",
-            f"{stranded} — a reconcile pass holds the coupling entry lock right "
-            f"now, so an arm ladder still in flight explains it. {remedy}",
-            reason=REASON_RECONCILE_IN_FLIGHT,
+    from jasper.control.transport_eligibility import (
+        ACTIVE_ENDPOINT_REMEDY,
+        active_endpoint_remedy,
+    )
+
+    topology = evidence.output_topology()
+    gap = active_lane_capability_gap(topology)
+    if isinstance(gap, ActiveLaneCapabilityGap):
+        return (
+            f"{gap.device_label} does not support the active speaker lane, so "
+            "this cannot be reconciled: choose \"Normal speaker\" on this "
+            "speaker's /sound/speaker/ page (a normal speaker gets full-range audio to "
+            "every output — only safe when the speaker has its own "
+            "crossover), or attach an active-capable DAC."
         )
-    return CheckResult(
-        label,
-        "fail",
-        f"CROSSED TRANSPORT PAIR: {stranded} — this speaker is SILENT while "
-        f"every daemon looks healthy. {remedy}",
-        reason=reason,
+    if isinstance(gap, UnrecognizedDacProfile):
+        return (
+            f"DAC profile {gap.device_id!r} is not recognized, so whether it "
+            "supports the active speaker lane is unknown: "
+            "jasper-audio-hardware-reconcile may not help here until a profile "
+            "for this DAC exists."
+        )
+    remedy = "sudo systemctl start jasper-audio-hardware-reconcile"
+    if requires_roleful_graph():
+        remedy = active_endpoint_remedy(topology)
+        if remedy != ACTIVE_ENDPOINT_REMEDY:
+            return f"Remedy: {remedy}"
+    return (
+        f"Run: {remedy} && sudo /opt/jasper/.venv/bin/"
+        "jasper-fanin-coupling-reconcile shm_ring"
+    )
+
+
+def _program_capture_error(*, bonded: bool) -> str:
+    """What the main CamillaDSP graph reads instead of the program, or ``""``.
+
+    Read off the PRIMARY graph alone: :func:`transport_coherence_report` sees
+    the graph that feeds outputd, which on a bonded leader is another one, and
+    on a parked box is none.
+    """
+    from jasper.fanin.coupling import RING_CAPTURE_DEVICE
+    from jasper.route.grouping_ring import GROUPING_RING_PCM
+
+    devices = loaded_device_fields(evidence.camilla_config_path())
+    kind, device = devices.get("capture_type"), devices.get("capture_device")
+    if kind is None or (
+        kind == "Alsa"
+        and (device == RING_CAPTURE_DEVICE or (bonded and device == GROUPING_RING_PCM))
+    ):
+        return ""
+    return (
+        f"Camilla capture={kind}/{device or '(missing)'}; "
+        f"expected Alsa/{RING_CAPTURE_DEVICE}"
     )
 
 
 @doctor_check(core=True)
 def check_content_transport_coherence() -> CheckResult:
-    """The post-DSP hop's three ends must agree: graph, bridge, and ring path.
+    """The one verdict on fan-in -> CamillaDSP -> outputd, from PERSISTED state.
 
-    * the loaded CamillaDSP graph writes a post-DSP ring while
-      ``JASPER_OUTPUTD_CONTENT_BRIDGE`` is not ``shm_ring``: nobody consumes
-      the ring;
-    * the bridge is ``shm_ring`` while the graph writes somewhere else: outputd
-      waits on a ring CamillaDSP is not filling;
-    * both name the central ring while ``JASPER_OUTPUTD_SHM_RING_PATH`` lags
-      the endpoint marker. outputd enforces a biconditional — the active ring
-      file may be read only by an armed active endpoint and vice versa — and
-      bails at startup with ``RestartPreventExitStatus=78``, so that rung reads
-      PERSISTED evidence: ``check_outputd_service`` returns the systemd failure
-      first and never reaches the contradiction.
+    :func:`~jasper.route.transport_coherence.transport_coherence_report` judges
+    the loaded graph against outputd's env. This row adds what that report
+    leaves to its callers:
 
-    TWO TERMS, NOT THREE, on the first two rungs: a ``writer_alive:false``
-    conjunct would make them never fire. outputd publishes that reader-reported
-    metric only inside its ``shm_ring`` block, which exists iff the bridge is
-    ``shm_ring`` (``rust/jasper-outputd/src/state.rs``) — absent exactly when
-    it would be needed.
+    * its notes. The arm ladder must proceed through that state; a box resting
+      in it is silent;
+    * a graph that names no playback device while outputd waits on the ring;
+    * the program capture of a graph the report does not see
+      (:func:`_program_capture_error`);
+    * ``JASPER_OUTPUTD_SHM_RING_PATH`` lagging the endpoint marker. outputd
+      refuses that pair at startup and ``RestartPreventExitStatus=78`` keeps it
+      down.
 
-    Out of scope: a box with NEITHER end on the ring (coherent; see
-    :func:`check_ring_transport_park` and :func:`check_fanin_coupling`), and an
-    armed bonded member, which plays the bond off the return ring.
-
-    The ladder moves these keys one rung at a time, so a run taken inside one
-    legitimately reads crossed; :func:`_crossed_transport_pair` tells that
-    window from a wedge by the reconcile entry lock.
+    The ladder moves the graph and the env one rung at a time, so a run taken
+    inside one legitimately reads crossed. The reconcile entry lock is held for
+    the whole pass and tells that window from a wedge.
     """
+    from jasper.route.coupling import reconcile_in_progress
     from jasper.route.observe import output_endpoint_evidence_from_statefiles
+    from jasper.route.transport_coherence import transport_coherence_report
     from jasper.platform.paths import crossover_statefile
     from jasper.fanin.coupling import (
         OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
@@ -290,7 +339,7 @@ def check_content_transport_coherence() -> CheckResult:
         RING_PLAYBACK_DEVICE,
         dac_content_marker_contradicted,
         dac_content_ring_served,
-        outputd_bridge_is_ring,
+        outputd_content_is_central_ring,
         outputd_ring_path_for,
         resolve_outputd_ring_path,
         ring_active_endpoint_armed,
@@ -300,14 +349,6 @@ def check_content_transport_coherence() -> CheckResult:
     # LAYERED, because a bonded box's grouping env carries the marker and the
     # unit reads that file last — the stand-downs have to see what outputd sees.
     outputd_env = outputd_reconciled_env()
-    if dac_content_ring_served(outputd_env):
-        return CheckResult(
-            label,
-            "skipped",
-            "bonded member on the dac-content return ring; its content source "
-            "is the bond, not this box's post-DSP ring",
-            reason=REASON_SPLIT_BONDED_RETURN_RING,
-        )
     if dac_content_marker_contradicted(outputd_env):
         return CheckResult(
             label,
@@ -316,69 +357,15 @@ def check_content_transport_coherence() -> CheckResult:
             "transport-park check",
             reason=REASON_SPLIT_MARKER_CONTRADICTED,
         )
-    # `(unset, = the ring)` rather than a bare `(unset)`: an undeclared bridge IS
-    # the ring (config.rs), so a reader who saw only "unset" beside a ring graph
-    # would think the pair disagreed when it agrees.
-    bridge = (
-        str(outputd_env.get(OUTPUTD_CONTENT_BRIDGE_ENV_VAR) or "").strip()
-        or "(unset, = the ring)"
-    )
-    # The bridge key alone: the marker stand-downs above already returned, so
-    # `outputd_content_is_central_ring` has the same answer from here down.
-    outputd_on_ring = outputd_bridge_is_ring(
-        outputd_env.get(OUTPUTD_CONTENT_BRIDGE_ENV_VAR)
-    )
-
-    # BOTH STATEFILES, first-recognized-endpoint-wins: an active leader keeps a
-    # program-bake graph in the primary statefile and its real output endpoint in
-    # camilla#2's, so a box whose primary names no registered endpoint while
-    # camilla#2 names the ACTIVE ring must still be judged. The primary path
-    # comes from the run's one statefile read so an operator's
-    # `JASPER_CAMILLA_STATEFILE` override keeps working.
-    endpoint_evidence = output_endpoint_evidence_from_statefiles(
-        evidence_statefile(), crossover_statefile()
-    )
-    # A parked graph feeds no ring by decision, so only the graph-independent
-    # ring-path check below still applies to it.
-    parked = endpoint_evidence.parked
-    playback_device = (endpoint_evidence.devices or {}).get("playback_device")
-    graph_on_ring = playback_device in (
-        RING_PLAYBACK_DEVICE,
-        RING_ACTIVE_PLAYBACK_DEVICE,
-    )
-    pair = (
-        f"{OUTPUTD_CONTENT_BRIDGE_ENV_VAR}={bridge}, loaded graph playback="
-        f"{playback_device or '(none)'}"
-    )
-    if not parked and graph_on_ring != outputd_on_ring:
-        if graph_on_ring:
-            return _crossed_transport_pair(
-                label,
-                REASON_SPLIT_RING_UNCONSUMED,
-                f"the loaded graph writes {playback_device} but "
-                f"{OUTPUTD_CONTENT_BRIDGE_ENV_VAR}={bridge}, which names no "
-                "transport outputd can serve — it parks instead of reading, and "
-                "nothing consumes the ring",
-            )
-        return _crossed_transport_pair(
-            label,
-            REASON_SPLIT_RING_UNFED,
-            f"{OUTPUTD_CONTENT_BRIDGE_ENV_VAR}={bridge} but the loaded graph "
-            f"writes {playback_device or '(none)'}, so outputd waits on a ring "
-            "CamillaDSP is not filling",
-        )
-    if not outputd_on_ring:
-        return CheckResult(
-            label, "ok", f"{pair}; no central ring path to read",
-            reason=REASON_RING_PATH_NOT_CENTRAL_RING,
-        )
+    bond_served = dac_content_ring_served(outputd_env)
+    outputd_on_ring = outputd_content_is_central_ring(outputd_env)
     # The SUBJECT stays outputd.env's own keys, read from the per-run memo
     # rather than a second read (ADR-0233 rule 4). The marker and the path move
     # in one write, so no pass in flight explains a crossed pair.
     own_outputd_env = evidence.outputd_env() or {}
     carried = resolve_outputd_ring_path(own_outputd_env.get(OUTPUTD_RING_PATH_ENV_VAR))
     derived = outputd_ring_path_for(ring_active_endpoint_armed(own_outputd_env))
-    if carried != derived:
+    if outputd_on_ring and carried != derived:
         return CheckResult(
             label,
             "fail",
@@ -388,7 +375,108 @@ def check_content_transport_coherence() -> CheckResult:
             "systemctl start jasper-audio-hardware-reconcile.",
             reason=REASON_RING_PATH_LAGS_MARKER,
         )
-    if parked:
+
+    # BOTH STATEFILES, first-recognized-endpoint-wins: an active leader keeps a
+    # program-bake graph in the primary statefile and its real output endpoint in
+    # camilla#2's. The primary path comes from the run's one statefile read so an
+    # operator's `JASPER_CAMILLA_STATEFILE` override keeps working.
+    endpoint = output_endpoint_evidence_from_statefiles(
+        evidence_statefile(), crossover_statefile()
+    )
+    primary = evidence.camilla_config_path()
+    if (
+        primary
+        and not loaded_device_fields(primary)
+        and not (endpoint.endpoint_recognized or endpoint.parked)
+    ):
+        return CheckResult(
+            label,
+            "skipped",
+            f"{primary} yields no devices block to judge; see the CamillaDSP "
+            "volume_limit check",
+            reason=REASON_SPLIT_GRAPH_UNREADABLE,
+        )
+    playback_device = (endpoint.devices or {}).get("playback_device")
+    graph_on_ring = playback_device in (
+        RING_PLAYBACK_DEVICE,
+        RING_ACTIVE_PLAYBACK_DEVICE,
+    )
+    bonded = evidence.grouping_config().enabled
+    report = transport_coherence_report(
+        outputd_env=outputd_env,
+        camilla_devices=endpoint.devices,
+        read_saved_topology=evidence.saved_topology_for_wire,
+        allow_grouping_capture=bonded,
+    )
+    findings = "; ".join([*report.errors, *report.notes])
+    # A parked graph feeds no ring by decision.
+    if outputd_on_ring and not playback_device and not endpoint.parked:
+        findings = "outputd waits on a ring CamillaDSP is not filling"
+    elif (
+        findings
+        and outputd_on_ring
+        and requires_roleful_graph()
+        and not ring_active_endpoint_armed(outputd_env)
+    ):
+        # The report's text expects the stereo ring here.
+        findings = "outputd's active-ring endpoint marker is not armed"
+    findings = findings or _program_capture_error(bonded=bonded)
+    # `(unset, = the ring)` rather than a bare `(unset)`: an undeclared bridge IS
+    # the ring (config.rs), so a reader who saw only "unset" beside a ring graph
+    # would think the pair disagreed when it agrees.
+    bridge = (
+        str(outputd_env.get(OUTPUTD_CONTENT_BRIDGE_ENV_VAR) or "").strip()
+        or "(unset, = the ring)"
+    )
+    pair = (
+        f"{OUTPUTD_CONTENT_BRIDGE_ENV_VAR}={bridge}, loaded graph playback="
+        f"{playback_device or '(none)'}"
+    )
+    if findings:
+        stranded = f"{pair}: {findings}"
+        if reconcile_in_progress() is True:
+            return CheckResult(
+                label,
+                "warn",
+                f"{stranded} — a reconcile pass holds the coupling entry lock right "
+                "now, so an arm ladder still in flight explains it. "
+                + _transport_remedy(),
+                reason=REASON_RECONCILE_IN_FLIGHT,
+            )
+        if endpoint.parked:
+            return CheckResult(
+                label,
+                "warn",
+                f"{stranded} — the parked graph mutes every output, so no sound is "
+                f"lost yet. {_transport_remedy()}",
+                reason=REASON_SPLIT_ENDS_DISAGREE,
+            )
+        reason = REASON_SPLIT_ENDS_DISAGREE
+        if not bond_served and graph_on_ring != outputd_on_ring:
+            reason = (
+                REASON_SPLIT_RING_UNCONSUMED if graph_on_ring else REASON_SPLIT_RING_UNFED
+            )
+        return CheckResult(
+            label,
+            "fail",
+            f"CROSSED TRANSPORT PAIR: {stranded} — this speaker is SILENT while "
+            f"every daemon looks healthy. {_transport_remedy()}",
+            reason=reason,
+        )
+    if bond_served:
+        return CheckResult(
+            label,
+            "skipped",
+            "bonded member on the dac-content return ring; its content source "
+            "is the bond, not this box's post-DSP ring",
+            reason=REASON_SPLIT_BONDED_RETURN_RING,
+        )
+    if not outputd_on_ring:
+        return CheckResult(
+            label, "ok", f"{pair}; no central ring path to read",
+            reason=REASON_RING_PATH_NOT_CENTRAL_RING,
+        )
+    if endpoint.parked:
         return CheckResult(
             label,
             "ok",
@@ -422,8 +510,8 @@ def check_ring_platform_assets() -> CheckResult:
     :func:`_jts_ring_probeable_pcms` decides and answers nothing on a box
     carrying audio.
 
-    The "is the ring coherent + alive" verdict belongs to `check_fanin_coupling`
-    and `check_ring_geometry_coherence`.
+    The "is the ring coherent + alive" verdict belongs to
+    `check_content_transport_coherence` and `check_ring_geometry_coherence`.
     """
     label = "ring platform"
     # Module-level constants (tests monkeypatch them) so the presence snapshot
@@ -454,7 +542,8 @@ def check_ring_platform_assets() -> CheckResult:
             label,
             "ok",
             f"{present_detail} (open-probe skipped — fan-in is running or a ring "
-            "file is in use; see the 'fan-in coupling' and 'ring geometry' checks)",
+            "file is in use; see the 'content transport coherence' and 'ring "
+            "geometry' checks)",
             reason=REASON_RING_OPEN_PROBE_SKIPPED,
         )
     failures = []
@@ -1047,7 +1136,7 @@ def check_ring_conf_floor_render() -> CheckResult:
     )
 
 
-@doctor_check()
+@doctor_check(needs=("check_content_transport_coherence",))
 def check_ring_transport_park() -> CheckResult:
     """No topology this box declares is one the ring cannot serve (ADR-0178).
 

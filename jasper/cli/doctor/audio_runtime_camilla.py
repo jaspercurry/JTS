@@ -216,14 +216,10 @@ def loaded_device_fields(config_path: Path | str | None) -> dict[str, Any]:
 
     The loaded graph's fields must all come from the SAME revision of the file:
     reading them one at a time re-opened it per field and could answer from two
-    revisions. ``config_path`` is a parameter rather than always
-    :meth:`Evidence.camilla_config_path` because ``check_fanin_coupling`` falls
-    back to the shipped config path when the statefile names nothing.
+    revisions.
     """
     if not config_path:
         return {}
-    # Normalized, so the two callers' spellings of one path share one memo
-    # entry and one read.
     path = str(Path(config_path))
 
     def read() -> dict[str, Any]:
@@ -514,11 +510,18 @@ def check_camilla_ring_chunk_fits() -> CheckResult:
 
 @doctor_check()
 def check_audio_runtime_plan() -> CheckResult:
-    """Explainable SSOT check for audio latency/coupling knobs."""
+    """Explainable SSOT check for audio latency/coupling knobs.
 
-    from jasper.route.plan import build_audio_runtime_plan_from_system
+    The plan's transport contradictions are left out:
+    ``check_content_transport_coherence`` reports them.
+    """
 
-    plan = build_audio_runtime_plan_from_system()
+    from jasper.route.plan import (
+        ROUTE_POLICY_TRANSPORT_INCOHERENT,
+        build_audio_runtime_plan_from_system,
+    )
+
+    plan = evidence.get("audio_runtime_plan", build_audio_runtime_plan_from_system)
     # Policy vs observation: see AudioRuntimePlan.camilla_emitted. Reported, not
     # judged — the `camilla ring chunk` check owns the over-capacity failure.
     emitted = plan.camilla_emitted
@@ -536,11 +539,18 @@ def check_audio_runtime_plan() -> CheckResult:
         + f"outputd_dac_buffer={plan.setting('JASPER_OUTPUTD_DAC_BUFFER_FRAMES').value}, "
         f"fanin={plan.setting('JASPER_FANIN_INPUT_BUFFER_FRAMES').value}"
     )
-    if plan.errors:
+    errors = [
+        message
+        for code, message in zip(
+            plan.route_policy_reason_codes, plan.route_policy_errors, strict=True
+        )
+        if code != ROUTE_POLICY_TRANSPORT_INCOHERENT
+    ]
+    if errors:
         return CheckResult(
             "audio runtime plan",
             "fail",
-            summary + "; " + "; ".join(plan.errors),
+            summary + "; " + "; ".join(errors),
             reason=REASON_AUDIO_PLAN_ERRORS,
         )
     if plan.warnings:
