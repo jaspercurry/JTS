@@ -47,7 +47,7 @@ install_renderers() {
             autoreconf -fi
             ./configure --with-systemd-startup
             run_contained_build "nqptp" -- \
-                make -j"$(build_sandbox_jobs "${BUILD_SANDBOX_KB_PER_JOB_C}")"
+                make -j"$(build_sandbox_jobs)"
             make install
         )
         stamp_pinned_binary /usr/local/bin/nqptp "${NQPTP_SHA256}"
@@ -84,7 +84,7 @@ install_renderers() {
                 --with-metadata --with-dbus-interface \
                 --with-mpris-interface
             run_contained_build "shairport-sync" -- \
-                make -j"$(build_sandbox_jobs "${BUILD_SANDBOX_KB_PER_JOB_C}")"
+                make -j"$(build_sandbox_jobs)"
         )
         # Remove and not purge: that keeps /etc/shairport-sync.conf.
         systemctl stop shairport-sync 2>/dev/null || true

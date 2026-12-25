@@ -640,7 +640,7 @@ _record_parked_unit() {
 }
 
 park_low_memory_build_units() {
-    build_swap_required || return 0
+    low_memory_host || return 0
     _build_sandbox_log "low_memory_build_park" \
         "stopping runtime units before constrained install/build steps"
     JASPER_UNIT_PARK_RECORD=()

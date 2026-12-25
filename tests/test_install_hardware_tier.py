@@ -37,9 +37,9 @@ def _detect(
     if mem_kb is not None:
         meminfo = tmp_path / "meminfo"
         meminfo.write_text(f"MemTotal:       {mem_kb} kB\n")
-        env += f" JASPER_HW_MEMINFO_FILE={shlex.quote(str(meminfo))}"
+        env += f" JASPER_MEMINFO_FILE={shlex.quote(str(meminfo))}"
     else:
-        env += f" JASPER_HW_MEMINFO_FILE={shlex.quote(str(tmp_path / 'missing'))}"
+        env += f" JASPER_MEMINFO_FILE={shlex.quote(str(tmp_path / 'missing'))}"
     r = _run_install_helper(f"{env} detect_hardware_tier")
     assert r.returncode == 0, r.stderr
     line = r.stdout.strip()
@@ -88,7 +88,7 @@ def test_garbage_meminfo_value_is_unknown(tmp_path):
     meminfo = tmp_path / "meminfo"
     meminfo.write_text("MemTotal:       not-a-number kB\n")
     r = _run_install_helper(
-        f"JASPER_HW_ARCH=aarch64 JASPER_HW_MEMINFO_FILE={shlex.quote(str(meminfo))} "
+        f"JASPER_HW_ARCH=aarch64 JASPER_MEMINFO_FILE={shlex.quote(str(meminfo))} "
         "detect_hardware_tier"
     )
     assert r.returncode == 0, r.stderr
@@ -121,7 +121,7 @@ def _run_preflight(arch: str, *, allow: bool, tmp_path: Path) -> subprocess.Comp
     env = (
         f"JASPER_HW_ARCH={shlex.quote(arch)} "
         f"JASPER_HW_NPROC=4 "
-        f"JASPER_HW_MEMINFO_FILE={shlex.quote(str(meminfo))}"
+        f"JASPER_MEMINFO_FILE={shlex.quote(str(meminfo))}"
     )
     if allow:
         env += " JASPER_ALLOW_UNSUPPORTED_ARCH=1"

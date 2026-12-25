@@ -1161,7 +1161,7 @@ def test_an_installed_file_is_old_or_new_after_a_kill_before_the_rename(tmp_path
 
 _RUST_DAEMON_SITE = """
 FANIN_BIN="$ROOT/opt/jasper/bin/jasper-fanin"
-JASPER_RUST_LOW_MEMORY_BUILD=0
+low_memory_host() { return 1; }
 chown() { :; }
 stage_rust_crate() { :; }
 run_contained_build() {
@@ -2169,26 +2169,7 @@ def test_landing_page_app_css_version_uses_resolved_build_sha():
 
 # build-sandbox.sh — unified RAM-aware + cgroup-contained build policy
 # ----------------------------------------------------------------------
-# See ADR-0163. These tests pin the two levers that generalize the
-# point-fix: RAM-aware `-j` (_ram_bounded_jobs) and cgroup containment
-# (run_contained_build), and the inverse-of-audio-daemon policy that
-# makes a build the OOM victim instead of a daemon.
-
-_BUILD_SANDBOX_LIB = _INSTALL_LIB_DIR / "build-sandbox.sh"
-
-
-def _ram_bounded_jobs(memtotal_kb: int, ncpu: int, kb_per_job: int) -> int:
-    """Invoke the generalized `_ram_bounded_jobs` helper."""
-    result = run_bash(
-        ["-c",
-         f"source {_INSTALL_SH} >/dev/null && "
-         f"_ram_bounded_jobs {memtotal_kb} {ncpu} {kb_per_job}"],
-        timeout=5,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(f"helper failed (rc={result.returncode}): {result.stderr}")
-    return int(result.stdout.strip())
-
+# See ADR-0163.
 
 def _build_sandbox_props(
     tmp_path: Path,
@@ -2201,7 +2182,7 @@ def _build_sandbox_props(
     meminfo = tmp_path / "meminfo"
     meminfo.write_text(f"MemTotal:       {memtotal_kb} kB\n", encoding="utf-8")
     env = os.environ.copy()
-    env["JASPER_BUILD_MEMINFO_FILE"] = str(meminfo)
+    env["JASPER_MEMINFO_FILE"] = str(meminfo)
     if extra_env:
         env.update(extra_env)
     result = run_bash(
@@ -2227,21 +2208,58 @@ def _run_contained_build(
     )
 
 
-# --- _ram_bounded_jobs: generalized RAM-aware parallelism --------------
+@pytest.mark.parametrize(
+    ("memtotal_kb", "low", "jobs", "memory_high", "tier"),
+    [
+        (425984, True, 1, 362086, "low"),
+        (1014768, True, 2, 862552, "low"),
+        (2031616, False, 4, 1726873, "constrained"),
+        (None, False, 1, None, "unknown"),
+    ],
+)
+def test_one_memtotal_decides_the_whole_build_policy(
+    tmp_path, memtotal_kb, low, jobs, memory_high, tier
+):
+    meminfo = tmp_path / "meminfo"
+    if memtotal_kb is not None:
+        meminfo.write_text(f"MemTotal:       {memtotal_kb} kB\n", encoding="utf-8")
 
-def test_ram_bounded_jobs_c_budget_is_gentler_than_old_j4_on_1gb():
-    """C autotools budget (0.4 GB/job): a 1 GB Pi builds shairport at -j2,
-    not the old hardcoded -j4 that helped drive the OOM. A ~400 MB
-    Zero-class box drops to -j1."""
-    assert _ram_bounded_jobs(_PI5_1GB_MEMTOTAL_KB, 4, 400_000) == 2
-    assert _ram_bounded_jobs(409_600, 4, 400_000) == 1
-    assert _ram_bounded_jobs(_PI5_4GB_MEMTOTAL_KB, 4, 400_000) == 4  # nproc cap
+    result = _run_contained_build(
+        'low_memory_host && echo "low"; echo "jobs $(build_sandbox_jobs)"; '
+        "build_sandbox_props demo; rust_cargo_build_env; detect_hardware_tier",
+        extra_env={
+            "JASPER_MEMINFO_FILE": str(meminfo),
+            "JASPER_BUILD_NPROC": "4",
+        },
+    )
+
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert ("low" in lines) is low
+    assert f"jobs {jobs}" in lines
+    high = [line for line in lines if line.startswith("--property=MemoryHigh=")]
+    assert high == ([f"--property=MemoryHigh={memory_high}K"] if memory_high else [])
+    assert [line for line in lines if line.startswith("CARGO_")] == (
+        [
+            "CARGO_BUILD_JOBS=1",
+            "CARGO_PROFILE_RELEASE_LTO=false",
+            "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16",
+            "CARGO_PROFILE_RELEASE_OPT_LEVEL=2",
+        ]
+        if low
+        else []
+    )
+    assert f"tier={tier}" in lines[-1].split()
 
 
-def test_ram_bounded_jobs_clamps_to_nproc_and_floors_to_one():
-    assert _ram_bounded_jobs(_PI5_16GB_MEMTOTAL_KB, 2, 1_500_000) == 2
-    assert _ram_bounded_jobs(0, 4, 400_000) == 1
-    assert _ram_bounded_jobs(1024, 4, 1_500_000) == 1
+def test_build_sandbox_jobs_never_exceeds_the_cpu_count(tmp_path):
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text("MemTotal:       16264848 kB\n", encoding="utf-8")
+    result = _run_contained_build(
+        "build_sandbox_jobs",
+        extra_env={"JASPER_MEMINFO_FILE": str(meminfo), "JASPER_BUILD_NPROC": "2"},
+    )
+    assert result.stdout.split() == ["2"]
 
 
 # --- build_sandbox_props: the inverse-of-audio-daemon policy -----------
@@ -2278,21 +2296,6 @@ def test_build_sandbox_oom_prefix_uses_choom_kill_me_first():
     r = _run_contained_build("build_sandbox_oom_prefix")
     assert r.returncode == 0, r.stderr
     assert r.stdout.split() == ["choom", "-n", "900", "--"]
-    r2 = _run_contained_build(
-        "build_sandbox_oom_prefix",
-        extra_env={"JASPER_BUILD_SANDBOX_OOM_SCORE_ADJ": "750"},
-    )
-    assert r2.stdout.split() == ["choom", "-n", "750", "--"]
-
-
-def test_build_sandbox_props_soft_memory_high_leaves_headroom(tmp_path):
-    """MemoryHigh is a soft throttle at ~85% MemTotal (not a kill), so the
-    build leans on swap rather than dying and ~15% stays for PID1/sshd."""
-    props = _build_sandbox_props(tmp_path, memtotal_kb=1_000_000)
-    m = re.search(r"--property=MemoryHigh=(\d+)K", props)
-    assert m, props
-    high_kb = int(m.group(1))
-    assert 840_000 <= high_kb <= 860_000
 
 
 def test_build_sandbox_props_hard_caps_are_opt_in(tmp_path):
@@ -2309,45 +2312,6 @@ def test_build_sandbox_props_hard_caps_are_opt_in(tmp_path):
     })
     assert "--property=MemoryMax=700M" in opted
     assert "--property=RuntimeMaxSec=45min" in opted
-
-
-def test_build_sandbox_props_without_meminfo_still_protects(tmp_path):
-    """If MemTotal is unreadable, MemoryHigh is omitted but the cgroup-
-    controller-independent scope properties (CPU/IO weight + accounting) are
-    always present. (The OOM bias rides choom, not a property — see
-    test_build_sandbox_oom_prefix_uses_choom_kill_me_first.)"""
-    env = os.environ.copy()
-    env["JASPER_BUILD_MEMINFO_FILE"] = str(tmp_path / "does-not-exist")
-    result = run_bash(
-        ["-c",
-         f"source {shlex.quote(str(_INSTALL_SH))} >/dev/null && build_sandbox_props x"],
-        timeout=5, env=env,
-    )
-    assert result.returncode == 0, result.stderr
-    assert "--property=CPUWeight=20" in result.stdout
-    assert "--property=IOWeight=20" in result.stdout
-    assert "OOMScoreAdjust" not in result.stdout
-    assert "MemoryHigh" not in result.stdout
-    assert "MemorySwapMax" not in result.stdout
-
-
-def test_build_swap_auto_follows_low_memory_threshold(tmp_path):
-    low = tmp_path / "low-meminfo"
-    low.write_text("MemTotal:       1014768 kB\n", encoding="utf-8")
-    standard = tmp_path / "standard-meminfo"
-    standard.write_text("MemTotal:       2031616 kB\n", encoding="utf-8")
-
-    low_result = _run_contained_build(
-        "build_swap_required",
-        extra_env={"JASPER_BUILD_MEMINFO_FILE": str(low)},
-    )
-    standard_result = _run_contained_build(
-        "build_swap_required",
-        extra_env={"JASPER_BUILD_MEMINFO_FILE": str(standard)},
-    )
-
-    assert low_result.returncode == 0
-    assert standard_result.returncode == 1
 
 
 def test_build_swap_setup_and_cleanup_use_high_priority_swap(tmp_path):
@@ -2380,23 +2344,21 @@ def test_build_swap_setup_and_cleanup_use_high_priority_swap(tmp_path):
     fallocate.chmod(0o755)
 
     result = _run_contained_build(
-        "setup_build_swap_if_needed && "
+        "BUILD_SWAP_SIZE_MB=1; setup_build_swap_if_needed && "
         "[[ -f ${JASPER_BUILD_SWAP_PATH} ]] && "
         "cleanup_build_swap && "
         "[[ ! -e ${JASPER_BUILD_SWAP_PATH} ]]",
         extra_env={
             "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
-            "JASPER_BUILD_MEMINFO_FILE": str(meminfo),
+            "JASPER_MEMINFO_FILE": str(meminfo),
             "JASPER_BUILD_SWAP_PATH": str(swap_path),
-            "JASPER_BUILD_SWAP_SIZE_MB": "1",
-            "JASPER_BUILD_SWAP_PRIORITY": "201",
         },
     )
 
     assert result.returncode == 0, result.stderr + result.stdout
     calls = log.read_text(encoding="utf-8")
     assert f"mkswap {swap_path}" in calls
-    assert f"swapon -p 201 {swap_path}" in calls
+    assert f"swapon -p 200 {swap_path}" in calls
     assert f"swapoff {swap_path}" in calls
 
 
@@ -2471,51 +2433,6 @@ def test_build_sandbox_propagates_failure_without_double_run():
     assert r.stdout.count("once") == 1
 
 
-def test_build_sandbox_budget_constants_are_named_once():
-    """The RAM/job budget is the policy — named once in the lib, like
-    RUST_LOW_MEMORY_BUILD_THRESHOLD_KB, not bare literals scattered across
-    call sites."""
-    lib = _BUILD_SANDBOX_LIB.read_text(encoding="utf-8")
-    assert "BUILD_SANDBOX_KB_PER_JOB_C=400000" in lib
-
-
-def test_build_sandbox_lib_parses():
-    result = run_bash(
-        ["-n", str(_BUILD_SANDBOX_LIB)],
-        timeout=5,
-    )
-    assert result.returncode == 0, result.stderr
-
-
-def _build_sandbox_jobs(kb_per_job_expr: str, memtotal_kb: int, ncpu: int,
-                        tmp_path: Path) -> int:
-    """Invoke the build_sandbox_jobs wrapper with MemTotal + nproc injected
-    (mirrors rust-daemons.sh's JASPER_RUST_MEMINFO_FILE test pattern)."""
-    meminfo = tmp_path / "meminfo"
-    meminfo.write_text(f"MemTotal:       {memtotal_kb} kB\n", encoding="utf-8")
-    env = os.environ.copy()
-    env["JASPER_BUILD_MEMINFO_FILE"] = str(meminfo)
-    env["JASPER_BUILD_NPROC"] = str(ncpu)
-    result = run_bash(
-        ["-c",
-         f"source {shlex.quote(str(_INSTALL_SH))} >/dev/null && "
-         f"build_sandbox_jobs {kb_per_job_expr}"],
-        timeout=5, env=env,
-    )
-    assert result.returncode == 0, result.stderr
-    return int(result.stdout.strip())
-
-
-def test_build_sandbox_jobs_reads_injected_meminfo_and_nproc(tmp_path):
-    """The wrapper resolves the host's MemTotal/nproc and applies the named
-    budget — the path the renderer makes actually call."""
-    # C budget on a 1 GB Pi, 4 cores -> 2 jobs; 1 core clamps to 1.
-    assert _build_sandbox_jobs(
-        '"${BUILD_SANDBOX_KB_PER_JOB_C}"', 1_014_768, 4, tmp_path) == 2
-    assert _build_sandbox_jobs(
-        '"${BUILD_SANDBOX_KB_PER_JOB_C}"', 1_014_768, 1, tmp_path) == 1
-
-
 def test_run_contained_build_invokes_systemd_run_scope_with_policy(tmp_path):
     """Force containment with a stub systemd-run on PATH and assert the
     invocation contract: --scope, the inverse-policy properties, the --
@@ -2535,7 +2452,7 @@ def test_run_contained_build_invokes_systemd_run_scope_with_policy(tmp_path):
     env = os.environ.copy()
     env["PATH"] = f"{bindir}:{env['PATH']}"
     env["JASPER_BUILD_SANDBOX"] = "1"  # force on; the stub satisfies command -v
-    env["JASPER_BUILD_MEMINFO_FILE"] = str(meminfo)
+    env["JASPER_MEMINFO_FILE"] = str(meminfo)
     result = run_bash(
         ["-c",
          f"source {shlex.quote(str(_INSTALL_SH))} >/dev/null && "
@@ -2678,7 +2595,7 @@ source "${REPO_DIR}/deploy/lib/install/build-sandbox.sh"
 source "${REPO_DIR}/deploy/lib/install/systemd-units.sh"
 FANIN_COUPLING_ENTRY_LOCK="${JTS_FAKE_SYSTEMCTL_STATE}/coupling.lock"
 FANIN_COUPLING_FENCE_DROPIN="${JTS_FAKE_SYSTEMCTL_STATE}/run/coupling-fence.conf"
-build_swap_required() { return 0; }
+low_memory_host() { return 0; }
 mark_trap() { printf 'SENTINEL\\n' >>"${JTS_FAKE_SYSTEMCTL_STATE}/calls"; }
 trap install_exit_cleanup EXIT
 park_low_memory_build_units

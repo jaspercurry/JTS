@@ -809,18 +809,8 @@ fi
 # it: its only reader is this script's own post-install restart policy below,
 # and install.sh restarts the always-on daemons either way.
 for key in \
-    JASPER_BUILD_SANDBOX \
-    JASPER_BUILD_SANDBOX_OOM_SCORE_ADJ \
-    JASPER_BUILD_SANDBOX_MEMORY_HIGH \
     JASPER_BUILD_SANDBOX_MEMORY_MAX \
-    JASPER_BUILD_SANDBOX_CPU_WEIGHT \
-    JASPER_BUILD_SANDBOX_IO_WEIGHT \
     JASPER_BUILD_SANDBOX_RUNTIME_MAX \
-    JASPER_BUILD_SWAP \
-    JASPER_BUILD_SWAP_PATH \
-    JASPER_BUILD_SWAP_SIZE_MB \
-    JASPER_BUILD_SWAP_PRIORITY \
-    JASPER_RUST_LOW_MEMORY_BUILD \
     SKIP_RESTART
 do
     if [[ -n "${!key:-}" ]]; then

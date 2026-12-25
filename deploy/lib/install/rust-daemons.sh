@@ -4,58 +4,15 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Rust daemon build/install helpers for deploy/install.sh.
-#
-# Functions assume install.sh globals (REPO_DIR, BUILD_USER,
-# RUST_LOW_MEMORY_BUILD_THRESHOLD_KB from build-sandbox.sh) and set -euo pipefail from the sourcing shell.
+# Build and install of the Rust daemons, for deploy/install.sh.
 
 FANIN_BIN="/opt/jasper/bin/jasper-fanin"
 OUTPUTD_BIN="/opt/jasper/bin/jasper-outputd"
 
-rust_build_memtotal_kb() {
-    local meminfo="${JASPER_RUST_MEMINFO_FILE:-/proc/meminfo}"
-    awk '/^MemTotal:/ { print $2; exit }' "${meminfo}" 2>/dev/null || true
-}
-
-rust_low_memory_build_enabled() {
-    local setting="${JASPER_RUST_LOW_MEMORY_BUILD:-auto}"
-    case "${setting}" in
-        1|true|TRUE|yes|YES|on|ON)
-            return 0
-            ;;
-        0|false|FALSE|no|NO|off|OFF)
-            return 1
-            ;;
-        ""|auto|AUTO)
-            ;;
-        *)
-            echo "  WARN: invalid JASPER_RUST_LOW_MEMORY_BUILD=${setting}; using auto" >&2
-            ;;
-    esac
-
-    local mem_kb
-    mem_kb="$(rust_build_memtotal_kb)"
-    case "${mem_kb}" in
-        ""|*[!0-9]*)
-            return 1
-            ;;
-    esac
-    [[ "${mem_kb}" -lt "${RUST_LOW_MEMORY_BUILD_THRESHOLD_KB}" ]]
-}
-
+# Fat LTO does not fit in 1 GB. opt-level stays at 2 or more: unoptimised,
+# jasper-fanin takes 24% of a Zero 2 W core for five idle lanes.
 rust_cargo_build_env() {
-    if ! rust_low_memory_build_enabled; then
-        return 0
-    fi
-
-    # 1 GB and Zero-class boxes have enough CPU for the runtime daemons, but not
-    # enough RAM to reliably compile the normal release profile with fat LTO.
-    # Keep 2 GB+ full speakers on the normal release profile and relax Cargo
-    # only on constrained hosts.
-    #
-    # opt-level stays >= 2: unoptimised, jasper-fanin burns ~24% of a Zero 2 W
-    # core summing five idle lanes at 187 periods/s, where an optimised
-    # CamillaDSP doing strictly more DSP work idles at ~11% on the same box.
+    low_memory_host || return 0
     printf '%s\n' \
         "CARGO_BUILD_JOBS=1" \
         "CARGO_PROFILE_RELEASE_LTO=false" \
@@ -63,12 +20,11 @@ rust_cargo_build_env() {
         "CARGO_PROFILE_RELEASE_OPT_LEVEL=2"
 }
 
-# Format 2 moves the daemon caches into one workspace. Bump when staging
-# changes require Cargo's fingerprints to be discarded.
+# Bump it when a staging change must throw Cargo's fingerprints away.
 RUST_BUILD_CACHE_FORMAT=2
 
-# Cargo freshness uses mtimes. Changed content must receive a current mtime;
-# unchanged content keeps its old mtime to avoid needless rebuilds.
+# Cargo compares mtimes: changed content gets a new one (no rsync -t), and
+# unchanged content keeps its own.
 stage_rust_crate() {
     local from="$1"
     local to="$2"
@@ -118,14 +74,9 @@ build_install_rust_daemon() {
         cargo_env+=("${cargo_arg}")
     done < <(rust_cargo_build_env)
     if [[ "${#cargo_env[@]}" -gt 0 ]]; then
-        echo "  ${name}: low-memory Rust build profile active ($(rust_build_memtotal_kb) kB RAM; ${cargo_env[*]})"
+        echo "  ${name}: low-memory Rust build profile active ($(host_memtotal_kb) kB RAM; ${cargo_env[*]})"
     fi
 
-    # Contain the sudo -> build user -> cargo -> rustc subtree: cargo manages its
-    # own -j (CARGO_BUILD_JOBS via the low-memory profile above), but the
-    # LTO link step can still spike RAM; the scope makes an OOM kill this
-    # build, never a live daemon. cargo_env stays inside the command so
-    # the user-drop + profile env are unaffected by the scope.
     run_contained_build "${name}" -- \
         sudo -u "${BUILD_USER}" -H env ${cargo_env[@]+"${cargo_env[@]}"} bash -c "cd '${cache_dir}' && cargo build --package '${name}' --release --locked --quiet" \
         || { echo "  ${name} build failed; see cargo output above"; return 1; }

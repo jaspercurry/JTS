@@ -325,10 +325,10 @@ def _run_tail(
     if degraded:
         shims += f"{degraded}() {{ return 1; }}\n"
     if low_memory:
-        # build_swap_required lives in build-sandbox.sh, which the stub loop
+        # low_memory_host lives in build-sandbox.sh, which the stub loop
         # must not have seen; force the constrained-build park on.
         shims += (
-            "build_swap_required() { return 0; }\npark_low_memory_build_units\n"
+            "low_memory_host() { return 0; }\npark_low_memory_build_units\n"
         )
     result = subprocess.run(
         [

@@ -91,7 +91,7 @@ remove_stale_jts_ring_data_files() {{
     echo ring-remove >> "{calls}"
     return {1 if cleanup_fails else 0}
 }}
-build_swap_required() {{ return 0; }}
+low_memory_host() {{ return 0; }}
 install_run_bounded() {{ return 0; }}
 require_outputd_ready() {{ return 0; }}
 ensure_outputd_camilla_statefile() {{ return 0; }}

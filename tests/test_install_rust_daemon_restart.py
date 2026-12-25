@@ -44,7 +44,8 @@ FANIN_BIN={shlex.quote(str(tmp_path / 'installed/jasper-fanin'))}
 OUTPUTD_BIN={shlex.quote(str(tmp_path / 'installed/jasper-outputd'))}
 export CARGO_TEST_LOG={shlex.quote(str(tmp_path / 'cargo.log'))}
 export CARGO_TEST_FAILURE={shlex.quote(failure)}
-JASPER_RUST_LOW_MEMORY_BUILD=1
+low_memory_host() {{ return 0; }}
+host_memtotal_kb() {{ echo 1; }}
 chown() {{ :; }}
 sudo() {{ [[ "$1 $2 $3" == '-u test-build-user -H' ]]; shift 3; "$@"; }}
 install() {{ shift 6; command install -m 0755 "$@"; }}
