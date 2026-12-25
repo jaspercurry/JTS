@@ -92,16 +92,15 @@ def _number(lo: float | None = None, hi: float | None = None, *, exclusive_lo: b
             **({"maximum": hi} if hi is not None else {})}
 
 
-def _document(format_: dict[str, Any], properties: dict[str, Any]) -> dict[str, Any]:
-    required = format_["required_top_level"]
+def _document(kind: str, version: int, required: str, properties: dict[str, Any]) -> dict[str, Any]:
+    """A filter section's schema; ``required`` is the one field it must hold beside its envelope."""
     return _object({
-        "kind": {"const": required["kind"]},
-        "artifact_schema_version": {"const": required["artifact_schema_version"]},
-        "prescriber": _object({name: {"type": "string"}
-                               for name in format_["optional_top_level"]["prescriber"]}, []),
+        "kind": {"const": kind},
+        "artifact_schema_version": {"const": version},
+        "prescriber": _object({name: {"type": "string"} for name in ("model", "operator")}, []),
         "rationale": {"type": "string"},
         **properties,
-    }, list(required))
+    }, ["artifact_schema_version", "kind", required])
 
 
 def _filter(*, driver_role: bool = False, room_filter: bool = False,
@@ -281,7 +280,7 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
         "driver": {
             "filters_are_a_total": driver_format["filters_are_a_total"],
             **({"status": "available"} if passbands else unavailable(driver.PASSBAND_UNAVAILABLE)),
-            "schema": _document(driver_format, {
+            "schema": _document(driver.DRIVER_PRESCRIPTION_KIND, driver.DRIVER_PRESCRIPTION_SCHEMA_VERSION, "filters", {
                 blend.PACKET_FINGERPRINT_FIELD: {"type": "string"},
                 "filters": {"type": "array", "items": _filter(driver_role=True)},
                 "pinned_trim_db": {"type": "object", "additionalProperties":
@@ -293,7 +292,7 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
                 "boost_floor_hz": {role: floors.get(role) for role in sorted(passbands)},
                 "passband_scope": driver_format["bounds"]["freq_must_be_inside"],
                 "chain_scope": driver_format["filters_are_a_total"],
-                "trim_pin_scope": driver_format["optional_top_level"]["pinned_trim_db"],
+                "trim_pin_scope": driver_format["pinned_trim_db"],
                 "empty_section": "null or {}: no driver filters; every trim stays the base's",
                 "freq_hz": driver_format["bounds"]["freq_hz"],
                 "q_range": driver_format["bounds"]["q_range"],
@@ -312,14 +311,13 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
             },
             "refusal_codes": sorted(driver.DRIVER_PRESCRIPTION_REFUSAL_REASONS),
             ADVISORY_CODES_KEY: driver_format["advisory_codes"],
-            ADVISORY_THRESHOLDS_KEY: {key: value for key, value in driver_format["advisory_thresholds"].items()
-                                      if not isinstance(value, str)},
+            ADVISORY_THRESHOLDS_KEY: driver_format["advisory_thresholds"],
             "prohibited_keys": sorted(blend.PROHIBITED_PRESCRIPTION_KEYS),
         },
         "blend": {
             "filters_are_a_total": blend_format["filters_are_a_total"],
             **blend_status,
-            "schema": _document(blend_format, {
+            "schema": _document(blend.PRESCRIPTION_KIND, blend.PRESCRIPTION_SCHEMA_VERSION, "filters", {
                 blend.PACKET_FINGERPRINT_FIELD: {"type": "string"},
                 "filters": {"type": "array", "items": _filter(max_gain_db=blend.PRESCRIPTION_MAX_GAIN_DB)},
             }),
@@ -379,7 +377,7 @@ def _room(raw: Mapping[str, Any], ceiling: Mapping[str, Any], preset: ActiveSpea
     filters = {"type": "array", "items": _filter(room_filter=True)}
     result: dict[str, Any] = {
         "filters_are_a_total": format_["filters_are_a_total"],
-        "schema": _document(format_, {
+        "schema": _document(room.ROOM_PRESCRIPTION_KIND, room.ROOM_PRESCRIPTION_SCHEMA_VERSION, "sides", {
             ROOM_MEDIAN_FIELD: {"type": "string"},
             "sides": (_object({side: filters for side in sides}, sides) if sides else
                       {"type": "object", "additionalProperties": filters}),
@@ -387,9 +385,8 @@ def _room(raw: Mapping[str, Any], ceiling: Mapping[str, Any], preset: ActiveSpea
         "refusal_codes": sorted(room.ROOM_PRESCRIPTION_REFUSAL_REASONS),
         ADVISORY_CODES_KEY: format_["advisory_codes"],
         "prohibited_keys": sorted(blend.PROHIBITED_PRESCRIPTION_KEYS),
-        "bounds": dict(format_["bounds"]),
-        ADVISORY_THRESHOLDS_KEY: {key: value for key, value in format_["advisory_thresholds"].items()
-                                  if not isinstance(value, str)},
+        "bounds": format_["bounds"],
+        ADVISORY_THRESHOLDS_KEY: format_["advisory_thresholds"],
     }
     result["bounds"].update(ceiling_hz=None, ceiling_source=None, freqs_hz=None,
                             spatial_support=None, sides=sides)

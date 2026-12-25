@@ -364,10 +364,6 @@ def alignment_to_candidate_fields(
 def alignment_prescription_response_format() -> dict[str, Any]:
     """What a prescriber writes in a document's ``alignment`` section to pin the inter-driver delay."""
     return {
-        "severity": (
-            "a refused section refuses the whole document; it is never "
-            "clamped to the nearest legal delay and never partially applied"
-        ),
         "fields": {
             "kind": f"required, must be exactly {ALIGNMENT_PRESCRIPTION_KIND!r}",
             "artifact_schema_version": (
@@ -394,8 +390,5 @@ def alignment_prescription_response_format() -> dict[str, Any]:
                 "solve; absent leaves it to the objective"
             ),
         },
-        "bound": f"abs(delay_us) at most {MAX_DSP_DELAY_US:g} us, the DSP delay's reach",
-        "disclosures": "residual_us, lobe_us and out_of_lobe compare the optional basis at this round's corner",
-        "refusals": sorted(ALIGNMENT_PRESCRIPTION_REFUSAL_REASONS),
         "advisory_codes": sorted(ALIGNMENT_ADVISORY_CODES),
     }

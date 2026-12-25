@@ -16,7 +16,7 @@ the receipt (ADR-0461, ADR-0472).
 from __future__ import annotations
 
 from ._prescription_common import (
-    RATIONALE_MAX_CHARS, SECTION_PRESCRIPTION_MAX_BYTES, Advisory, advise, parse_peq, peq_list, refuse, read_prescriber, read_rationale,
+    SECTION_PRESCRIPTION_MAX_BYTES, Advisory, advise, parse_peq, peq_list, refuse, read_prescriber, read_rationale,
 )
 
 import math
@@ -52,7 +52,6 @@ from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
 
 from .blend_prescription import (
     PACKET_FINGERPRINT_FIELD,
-    PROHIBITED_PRESCRIPTION_KEYS,
     find_prohibited_keys,
 )
 #: The role-keyed bands a proposal is checked against.
@@ -204,7 +203,7 @@ class DriverPrescription:
     #: mapping so the record stays hashable and ordered.
     passbands_hz: tuple[tuple[str, float, float], ...]
     #: How many characters of the submitted rationale were dropped to fit
-    #: :data:`RATIONALE_MAX_CHARS`.
+    #: :data:`~._prescription_common.RATIONALE_MAX_CHARS`.
     rationale_dropped_chars: int = 0
     #: How many cuts sit outside their role's declared band — see
     #: :func:`_cuts_outside_passband`.
@@ -850,66 +849,22 @@ def driver_prescription_to_candidate_fields(prescription: DriverPrescription | N
 
 
 def driver_prescription_response_format() -> dict[str, Any]:
-    """The contract a per-driver prescriber must satisfy, as data.
+    """What the driver contract states and this gate owns.
 
-    One owner for the instructions a prescriber is given and the gate it is
-    judged by, so the two cannot describe different shapes. It is a PURE
-    CONSTANT — nothing banked, measured, or household-authored reaches it,
-    which is what makes prompt injection through the packet structurally
-    impossible. That is also why the per-role BANDS and the banked VERDICTS are
-    not here: those are evidence and live in the packet's evidence blocks.
+    A PURE CONSTANT: nothing banked, measured or household-authored reaches
+    it, which makes prompt injection through the packet structurally
+    impossible.
     """
     return {
-        "artifact_schema_version": DRIVER_PRESCRIPTION_SCHEMA_VERSION,
-        "kind": "jts_crossover_driver_prescription_contract",
-        "what_this_class_is_for": (
-            "one DRIVER's own full-band shape, corrected in that driver's own "
-            "branch. Use it for a defect that belongs to one driver — a "
-            "breakup mode, a cone or diaphragm resonance, a horn artefact — "
-            "anywhere inside that driver's declared band, including well "
-            "outside the crossover window. The blend class is the other "
-            "instrument and it is for genuinely system-level shaping inside "
-            "the crossover region; a shared filter is the wrong tool for a "
-            "one-driver problem and charges both branches for it"
+        "pinned_trim_db": (
+            "{<role>: <dB, between "
+            f"{DRIVER_TRIM_MIN_DB} and 0>}} — set that driver's LEVEL. "
+            "Only for a role whose chain you replace or clear; filters: [] "
+            "clears every role's chain and admits trim pins. A trim changes "
+            "only by your pin: without one the role keeps the base's trim. "
+            "A trim you name is CARRIED, and it is never a measurement of "
+            "this round"
         ),
-        "required_top_level": {
-            "artifact_schema_version": DRIVER_PRESCRIPTION_SCHEMA_VERSION,
-            "kind": DRIVER_PRESCRIPTION_KIND,
-            "filters": (
-                "0 or more objects, each {role: <driver role>, biquad_type: "
-                "<one of the biquad_types below>, freq: <Hz>, gain: <dB, "
-                "negative to cut or positive to boost>}, plus q: <number> on a "
-                "Peaking. A shelf takes no q: it is emitted at one fixed "
-                "Butterworth steepness, so any q you send is replaced by it"
-            ),
-        },
-        "optional_top_level": {
-            PACKET_FINGERPRINT_FIELD: "evidence echo; a mismatch is disclosed as answers_packet=false",
-            "prescriber": {"model": "optional author", "operator": "optional operator"},
-            "pinned_trim_db": (
-                "{<role>: <dB, between "
-                f"{DRIVER_TRIM_MIN_DB} and 0>}} — set that driver's LEVEL. "
-                "Only for a role whose chain you replace or clear; filters: [] "
-                "clears every role's chain and admits trim pins. A trim changes "
-                "only by your pin: without one the role keeps the base's trim. "
-                "A trim you name is CARRIED, and it is never a measurement of "
-                "this round"
-            ),
-            DECLARED_TILT_FIELD: (
-                "the voicing tilt you are DECLARING: dB/octave, negative for "
-                "a downward in-room tilt, magnitude at most "
-                f"{DECLARED_TILT_BOUND_DB_PER_OCTAVE:g}. Declare one whenever "
-                "you apply one — undeclared it reads as a defect next round"
-            ),
-            "rationale": (
-                f"free text. The first {RATIONALE_MAX_CHARS} characters are "
-                "banked and anything past them is dropped — a long rationale is "
-                "truncated and disclosed as prescription."
-                "rationale_dropped_chars, never refused. It is stored for a "
-                "human reader and is NEVER parsed for behaviour: no argument "
-                "made here can widen a bound below."
-            ),
-        },
         "filters_are_a_total": (
             "for every role you name, prescribe the WHOLE per-driver "
             "correction that branch should carry, not a delta. A role you do "
@@ -925,23 +880,11 @@ def driver_prescription_response_format() -> dict[str, Any]:
         "bounds": {
             "freq_hz": [EVALUABLE_HZ_MIN, EVALUABLE_HZ_MAX],
             "q_range": [EVALUABLE_Q_MIN, EVALUABLE_Q_MAX],
-            # The EMITTER's set, so the contract a prescriber reads and the
-            # graph it will be built into name the same filters.
-            "biquad_types": sorted(LINEARIZATION_BIQUAD_TYPES),
             "where_a_shelf_may_sit": (
                 "leading a role's chain, or — a Highshelf only — ending it "
                 "after a Lowshelf lead. Anywhere else the emitter cannot name "
                 "the filter and the document is refused. Peaking sits anywhere"
             ),
-            "cuts_are_free": (
-                "a cut (gain <= 0) carries no depth ceiling and no composed "
-                "ceiling: it only removes level and cannot clip at any "
-                "depth, and the round's own measured verify with "
-                "auto-restore is the net. Its Q must sit in q_range "
-                "(ADR-0207) — not a policy ceiling but the range this "
-                "system's evaluator and emitter realize faithfully"
-            ),
-            "boost_headroom": "Per-role bounds.boost_headroom in the speaker contract",
             "freq_must_be_inside": (
                 "a BOOST centred below its role's boost_floor_hz (a declared "
                 "protective high-pass) is refused; outside its passbands_hz "
@@ -962,74 +905,10 @@ def driver_prescription_response_format() -> dict[str, Any]:
                 "cuts do not count in that sum: a cut cannot make room for a "
                 "boost below the protection floor"
             ),
-            "composed_cap_is_evaluated": (
-                "the composed cap is checked per role on the evaluated biquad "
-                "cascade over that role's whole band, not on a sum of gains: "
-                "two filters whose skirts overlap deliver more than either "
-                "alone"
-            ),
-            "match_a_cut_to_its_feature": (
-                "the packet's classification block reports each feature's own "
-                "measured Q in feature_classification.verdicts[]. A filter "
-                "wider than its target spends most of its action on the "
-                "skirts, which the 2026-08-19 round measured as damage there"
-            ),
         },
         "advisory_thresholds": {
             "max_filters_per_role": DRIVER_MAX_FILTERS_PER_ROLE,
             "q_max_boost": DRIVER_MAX_BOOST_Q,
-            "boost_above_passband": "the upper edge of the named role's own band",
-            "boost_below_passband": "the lower edge of the named role's own band",
         },
-        "advisories": (
-            "a choice past an advisory threshold is accepted; the section "
-            "receipt lists it under advisories as {code, section, at, value, "
-            "limit, unit}"
-        ),
         "advisory_codes": sorted(DRIVER_ADVISORY_CODES),
-        "boosts": {
-            "note": (
-                "a positive gain is admitted, and it costs the household "
-                "maximum SPL rather than safety: the graph attenuates the "
-                "program before the split by what the worst branch puts above "
-                "unity, so a boosted graph is never LOUDER at any frequency "
-                "than an unboosted one at full scale — it reaches full scale "
-                "at a lower volume setting. Boost only where the evidence says "
-                "the driver has a real dip, and only as deep as the dip"
-            ),
-            "a_boost_owes_nothing_a_cut_does_not": (
-                "both signs use the same shape checks. What differs is the "
-                "COST: a boost spends maximum SPL, up to the speaker contract's "
-                "boost_headroom_rule — which is also why a boost is the one "
-                "sign advised past a WIDTH (q_max_boost) and bounded by its "
-                "role's declared protection floor. "
-                "Boost no deeper than the dip the verdict measured (its "
-                "depth_db is in the packet) — nothing refuses a deeper one, "
-                "and nothing makes it work either"
-            ),
-            "spend_is_a_step_function": (
-                "a branch that stays at or under unity is charged NOTHING. The "
-                "first admissible boost in a band the branch already runs at "
-                "full output costs about 1.5 dB of maximum SPL (its own "
-                "magnitude plus a 1 dB margin), and each further dB costs about "
-                "1 dB. A boost buried in that branch's own crossover stopband "
-                "reaches nothing and is charged nothing"
-            ),
-            "refusals": sorted({FILTER_OUTSIDE_PASSBAND, PASSBAND_UNAVAILABLE, GAIN_BELOW_PROTECTION_FLOOR}),
-        },
-        "refusal_reasons": sorted(DRIVER_PRESCRIPTION_REFUSAL_REASONS),
-        "prohibited_keys": sorted(PROHIBITED_PRESCRIPTION_KEYS),
-        "execution_boundary": {
-            "model_may_propose": True,
-            "model_may_execute": False,
-            "model_may_grade_itself": False,
-            "jts_validates_and_measures": True,
-            "note": (
-                "An admitted prescription is an unmeasured candidate until "
-                "captured. Driver protection, headroom and capture integrity "
-                "still apply. Prediction quality informs the experiment and "
-                "does not veto it. The measured adoption result records keep "
-                "or restore; either result can inform another experiment."
-            ),
-        },
     }

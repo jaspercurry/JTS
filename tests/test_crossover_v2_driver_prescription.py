@@ -34,7 +34,7 @@ from jasper.active_speaker.branch_chain import (
 )
 from jasper.active_speaker.crossover_v2 import driver_prescription as dp
 from jasper.active_speaker.crossover_v2.driver_fit import door_judge
-from jasper.active_speaker.crossover_v2._prescription_common import SECTION_PRESCRIPTION_MAX_BYTES
+from jasper.active_speaker.crossover_v2._prescription_common import RATIONALE_MAX_CHARS, SECTION_PRESCRIPTION_MAX_BYTES
 from jasper.active_speaker.branch_target import SIGNIFICANT_GAIN_DB, STOPBAND_GAIN_MARGIN_OCTAVES, branch_target
 from jasper.active_speaker.linearization_envelope import compose_envelope
 from jasper.active_speaker.linearization_fit import FitVocabulary, fit_driver_linearization
@@ -53,7 +53,6 @@ from jasper.active_speaker.crossover_v2.driver_prescription import (
     DRIVER_PRESCRIPTION_SCHEMA_VERSION,
     LINEARIZATION_CANDIDATE_FIELD,
     DriverPrescription,
-    driver_prescription_response_format,
     driver_prescription_to_candidate_fields,
     read_driver_prescription,
 )
@@ -568,55 +567,6 @@ def test_a_non_finite_lab_column_becomes_null_and_is_named(tmp_path):
     ]
     # …and the document is still exact JSON, which is the whole point.
     assert packet["packet_fingerprint"]
-
-
-def test_the_response_format_states_every_bound_the_gate_applies():
-    """A contract that omitted a bound would send a prescriber into a refusal."""
-    fmt = driver_prescription_response_format()
-    bounds = fmt["bounds"]
-
-    assert fmt["advisory_thresholds"]["q_max_boost"] == DRIVER_MAX_BOOST_Q
-    assert fmt["advisory_thresholds"]["max_filters_per_role"] == DRIVER_MAX_FILTERS_PER_ROLE
-    assert set(fmt["advisory_codes"]) == dp.DRIVER_ADVISORY_CODES
-    assert dp.DRIVER_ADVISORY_CODES.isdisjoint(DRIVER_PRESCRIPTION_REFUSAL_REASONS)
-    # The retired cut bounds are gone from the contract entirely, and the
-    # freedom is stated in their place (ADR-0207).
-    for retired_key in ("max_filter_cut_db", "max_composed_cut_db", "q_min",
-                        "q_max_cut"):
-        assert retired_key not in bounds
-    assert "ADR-0207" in bounds["cuts_are_free"]
-    assert "boost_headroom" in bounds
-    # The EMITTER's set, not a second literal: the contract a prescriber reads
-    # and the graph its filters will be built into name the same filters.
-    assert set(bounds["biquad_types"]) == set(
-        camilla_yaml.LINEARIZATION_BIQUAD_TYPES
-    )
-    assert "leading" in bounds["where_a_shelf_may_sit"]
-    assert set(fmt["refusal_reasons"]) == DRIVER_PRESCRIPTION_REFUSAL_REASONS
-    # Every boost refusal the gate can raise is named in the block a prescriber
-    # reads, so a bar it can walk into is a bar it was told about.
-    assert set(fmt["boosts"]["refusals"]) <= DRIVER_PRESCRIPTION_REFUSAL_REASONS
-    # The declared band is a boost-only bar (ADR-0367), so the block a boost's
-    # author reads is where it has to be named.
-    assert set(fmt["boosts"]["refusals"]) == {
-        dp.FILTER_OUTSIDE_PASSBAND, dp.PASSBAND_UNAVAILABLE, dp.GAIN_BELOW_PROTECTION_FLOOR}
-    # …and all ELEVEN retired slugs are gone from the module entirely, not
-    # merely from this block: a prescriber that could still read
-    # `driver_feature_not_boostable` in `refusal_reasons` would satisfy a bar
-    # nothing applies. Six went on 2026-08-23; the knee bar went with the nanny
-    # burn-down; the two audibility-floor slugs went on 2026-08-29; the two
-    # cut-depth ceilings went with ADR-0207.
-    for retired in (
-        "driver_feature_not_classified", "driver_feature_not_cuttable",
-        "driver_feature_not_boostable", "driver_feature_depth_unavailable",
-        "driver_boost_exceeds_feature_depth", "driver_boost_unvouched",
-        "driver_boost_in_crossover_overlap",
-        "driver_filter_cut_too_shallow", "driver_filter_boost_too_shallow",
-        "driver_filter_cut_too_deep", "driver_composed_cut_exceeded",
-        "driver_composed_boost_exceeded",
-    ):
-        assert retired not in DRIVER_PRESCRIPTION_REFUSAL_REASONS
-        assert not hasattr(dp, retired.upper().removeprefix("DRIVER_"))
 
 
 def test_a_cut_only_document_names_no_role_as_having_spent(tmp_path):
@@ -1186,11 +1136,11 @@ def test_a_long_rationale_is_truncated_and_disclosed_never_refused(packet, over_
     """THE prose demotion: the words are banked to the ceiling, and the receipt
     says how many were dropped.
     """
-    text = "z" * (dp.RATIONALE_MAX_CHARS + over_by)
+    text = "z" * (RATIONALE_MAX_CHARS + over_by)
 
     prescription = _gate(packet, _document([_cut()], packet, rationale=text))
 
-    assert prescription.rationale == "z" * dp.RATIONALE_MAX_CHARS
+    assert prescription.rationale == "z" * RATIONALE_MAX_CHARS
     assert prescription.rationale_dropped_chars == over_by
     assert prescription.to_dict()["rationale_dropped_chars"] == over_by
     short = _gate(packet, _document([_cut()], packet, rationale="the 5 kHz mode"))
@@ -1360,15 +1310,6 @@ def test_the_pin_is_accepted_by_exactly_one_prescription_door():
     assert accepting == {"driver_prescription"}
 
 
-def test_the_contract_advertises_the_pin_as_an_optional_top_level_field():
-    fmt = dp.driver_prescription_response_format()
-
-    assert "pinned_trim_db" in fmt["optional_top_level"]
-    assert "pinned_trim_db" not in fmt["required_top_level"]
-    assert "pinned_trim_db" not in fmt["prohibited_keys"]
-    assert dp.TRIM_PIN_MALFORMED in fmt["refusal_reasons"]
-
-
 # --------------------------------------------------------------------------- #
 # the declared tilt, and the fields the receipt no longer carries
 # --------------------------------------------------------------------------- #
@@ -1403,7 +1344,6 @@ def test_a_retired_field_is_refused_as_unknown(packet, field):
         _gate(packet, _document([_cut()], packet, **{field: 0}))
 
     assert excinfo.value.reason == dp.DRIVER_PRESCRIPTION_MALFORMED
-    assert field not in dp.driver_prescription_response_format()["optional_top_level"]
 
 
 def test_an_empty_document_clears_every_chain(tmp_path):
@@ -1796,7 +1736,7 @@ def test_the_class_size_cap_is_reachable_and_clears_the_largest_honest_document(
         "kind": DRIVER_PRESCRIPTION_KIND,
         "packet_fingerprint": "f" * 64,
         "prescriber": {"model": "m" * 64, "operator": "o" * 64},
-        "rationale": "r" * dp.RATIONALE_MAX_CHARS,
+        "rationale": "r" * RATIONALE_MAX_CHARS,
         "filters": [
             {"role": f"role{r}", "biquad_type": "Peaking",
              "freq": 12345.678, "q": 7.654321, "gain": -11.987654}

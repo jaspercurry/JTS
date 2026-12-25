@@ -72,8 +72,6 @@ from .blend_prescription import (
     FILTER_Q_OUT_OF_RANGE,
     PRESCRIPTION_PROHIBITED_FIELD,
     PRESCRIPTION_SCHEMA_UNSUPPORTED,
-    PROHIBITED_PRESCRIPTION_KEYS,
-    RATIONALE_MAX_CHARS,
     BlendPrescriptionRefused,
     find_prohibited_keys,
     # Renamed only to stay distinct from this module's own identifiers.
@@ -378,33 +376,10 @@ class RoomPrescription:
 
 
 def room_prescription_response_format() -> dict[str, Any]:
-    """The contract a room prescriber must satisfy, as data.
-
-    One owner for the instructions and the gate. A PURE CONSTANT: nothing
-    measured or household-authored reaches it.
+    """What the room contract states and this gate owns: a PURE CONSTANT, see
+    :func:`~.driver_prescription.driver_prescription_response_format`.
     """
     return {
-        "artifact_schema_version": ROOM_PRESCRIPTION_SCHEMA_VERSION,
-        "kind": "jts_room_prescription_contract",
-        "required_top_level": {
-            "artifact_schema_version": ROOM_PRESCRIPTION_SCHEMA_VERSION,
-            "kind": ROOM_PRESCRIPTION_KIND,
-            "sides": (
-                "one entry per side this speaker declares, keyed by exactly "
-                "those side names (a mono layout declares one side, named "
-                "`mono`), each a list of {freq: <Hz>, q: <number>, gain: <dB>}"
-            ),
-        },
-        "optional_top_level": {
-            ROOM_MEDIAN_FIELD: "evidence echo; a mismatch is disclosed as answers_median=false",
-            "prescriber": {"model": "optional author", "operator": "optional operator"},
-            "rationale": (
-                f"free text; the first {RATIONALE_MAX_CHARS} characters are "
-                "banked and the excess is dropped with its count disclosed. "
-                "It is NEVER parsed for behaviour: no argument made here can "
-                "widen a bound below"
-            ),
-        },
         "filters_are_a_total": (
             "prescribe the WHOLE room set the next round should apply, not a "
             "delta against the incumbent"
@@ -414,7 +389,6 @@ def room_prescription_response_format() -> dict[str, Any]:
             "q_range": [EVALUABLE_Q_MIN, EVALUABLE_Q_MAX],
         },
         "advisory_thresholds": {
-            "band_hz": "the median's coverage_hz",
             "q_range": [ROOM_PEQ_Q_MIN, ROOM_PEQ_Q_MAX],
             "max_filters_per_side": ROOM_MAX_FILTERS_PER_SIDE,
             "max_filter_boost_db": ROOM_MAX_FILTER_BOOST_DB,
@@ -422,28 +396,8 @@ def room_prescription_response_format() -> dict[str, Any]:
             "composed_tolerance_db": ROOM_COMPOSED_TOLERANCE_DB,
             "boost_admission": {reason: {"field": name, "limit": limit, "unit": unit}
                                 for reason, (name, limit, unit) in BOOST_ADMISSION_BARS.items()},
-            "cut_depth_is_disclosed": (
-                "a cut past the depth that bin's cross-position spread "
-                "supports is admitted, and its filter's receipt carries "
-                "cut_beyond_spread_db; that floor and the boost cap both "
-                "scale to zero over the third of an octave below the "
-                "ceiling, and the COMPOSED cascade is read against them"
-            ),
         },
-        "advisories": (
-            "a choice past an advisory threshold is accepted; the section "
-            "receipt lists it under advisories as {code, section, at, value, "
-            "limit, unit}, and every boost's admission finding is in admissions"
-        ),
         "advisory_codes": sorted(ROOM_ADVISORY_CODES),
-        "refusal_reasons": sorted(ROOM_PRESCRIPTION_REFUSAL_REASONS),
-        "prohibited_keys": sorted(PROHIBITED_PRESCRIPTION_KEYS),
-        "execution_boundary": {
-            "model_may_propose": True,
-            "model_may_execute": False,
-            "model_may_grade_itself": False,
-            "jts_validates_and_measures": True,
-        },
     }
 
 
