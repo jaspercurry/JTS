@@ -25,7 +25,7 @@ from ._shared import (
     service_state_failure,
     systemctl_unavailable_result,
 )
-from .audio_runtime_fanin import ASOUND_CONF_PATH, asound_pcm_block
+from .audio_runtime_fanin import ASOUND_CONF_PATH, asound_pcm_block, requires_roleful_graph
 from jasper.platform.service_units import OUTPUTD_SERVICE
 
 if TYPE_CHECKING:
@@ -253,17 +253,22 @@ def _outputd_buffer_health(
 def _transport_route_remedy() -> str:
     """Return the remedy that actually clears a post-DSP route disconnect.
 
-    Three branches, because naming the reconciler is only right for one of them:
-    a roleful layout on a DAC with no active outputd lane can never be
-    reconciled, and a DAC with no registered profile is neither proven futile nor
-    proven reconcilable.
+    Four branches, because naming the reconciler is only right for one of them:
+    a roleful layout on a DAC with no active outputd lane, or on a DAC it was
+    not saved for (ADR-0508), can never be reconciled, and a DAC with no
+    registered profile is neither proven futile nor proven reconcilable.
     """
     from jasper.active_speaker.playback_route import (
         ActiveLaneCapabilityGap,
         UnrecognizedDacProfile,
         active_lane_capability_gap,
     )
-    gap = active_lane_capability_gap(evidence.output_topology())
+    from jasper.control.transport_eligibility import (
+        SAVED_DAC_NOT_ATTACHED_REMEDY,
+        active_endpoint_remedy,
+    )
+    topology = evidence.output_topology()
+    gap = active_lane_capability_gap(topology)
     if isinstance(gap, ActiveLaneCapabilityGap):
         return (
             f". {gap.device_label} does not support the active speaker lane, so "
@@ -279,6 +284,12 @@ def _transport_route_remedy() -> str:
             "jasper-audio-hardware-reconcile may not help here until a profile "
             "for this DAC exists."
         )
+    # A normal layout on another DAC has no lane held off: a reconcile clears it.
+    if (
+        requires_roleful_graph()
+        and active_endpoint_remedy(topology) == SAVED_DAC_NOT_ATTACHED_REMEDY
+    ):
+        return f". Remedy: {SAVED_DAC_NOT_ATTACHED_REMEDY}"
     return (
         ". Run jasper-audio-hardware-reconcile to restore the paired "
         "CamillaDSP playback/outputd capture lane, then re-run "

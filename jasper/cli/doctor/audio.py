@@ -518,7 +518,7 @@ def check_active_speaker_output_hardware_match() -> CheckResult:
 
     suffix = (
         "active speaker actions are blocked; reconnect the saved hardware "
-        "or reconfigure the speaker layout"
+        "or reset the speaker setup"
         if contract.requires_roleful_graph
         else "saved topology differs from currently attached hardware"
     )
