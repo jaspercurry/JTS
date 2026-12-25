@@ -79,6 +79,22 @@ def test_sampler_uses_mux_status_as_current_source_truth() -> None:
     assert sampler.snapshot()["current_stream"]["source_id"] == "usbsink"
 
 
+def test_the_airplay_collector_gets_muxs_activity_for_the_same_tick() -> None:
+    mux = [_mux("airplay"), _mux("spotify"), None]
+    airplay = _FakeAirPlay([_airplay(selected="airplay")])
+    sampler = AudioHealthSampler(
+        airplay_sampler=airplay,
+        outputd_probe=_outputd,
+        mux_probe=lambda: mux.pop(0),
+        route_probe=_route,
+    )
+
+    for _ in range(3):
+        sampler._tick()
+
+    assert airplay.playing == [True, False, None]
+
+
 def test_mux_outage_is_unknown_and_preserves_the_observed_session() -> None:
     now = [1000.0]
     snapshots = [

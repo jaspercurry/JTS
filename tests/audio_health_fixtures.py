@@ -99,7 +99,7 @@ def _airplay(
                     "ring": {**_RING, **(ring or {})},
                 },
             },
-            "mpris": {"playing": selected == "airplay"},
+            "playing": selected == "airplay",
             "camilla": {
                 "capture_rate": 48000,
                 "buffer_level": 32,
@@ -213,8 +213,10 @@ class _FakeAirPlay:
     def __init__(self, snapshots: list[dict]) -> None:
         self._snapshots = snapshots
         self._index = -1
+        self.playing: list[bool | None] = []
 
-    def sample_once(self) -> None:
+    def sample_once(self, playing: bool | None) -> None:
+        self.playing.append(playing)
         self._index = min(self._index + 1, len(self._snapshots) - 1)
 
     def snapshot(self) -> dict:

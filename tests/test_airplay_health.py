@@ -137,7 +137,6 @@ def test_deploy_maintenance_suppresses_events_and_advances_journal_cursor(
     sampler = AirPlayHealthSampler(
         fanin_view=FaninView(probe=lambda: statuses.pop(0)),
         journal_reader=journal,
-        mpris_probe=lambda: {"playing": False},
         camilla=CamillaHealth(probe=lambda: None, time_fn=lambda: now[0]),
         maintenance_suppress_path=str(marker),
         warmup_sec=0.0,
@@ -145,9 +144,9 @@ def test_deploy_maintenance_suppresses_events_and_advances_journal_cursor(
         time_fn=lambda: now[0],
     )
 
-    sampler._tick()
+    sampler.sample_once(False)
     now[0] += 5.0
-    sampler._tick()
+    sampler.sample_once(False)
 
     snap = sampler.snapshot()
     assert snap["suppressed_reason"] == "maintenance"
@@ -158,7 +157,7 @@ def test_deploy_maintenance_suppresses_events_and_advances_journal_cursor(
 
     marker.write_text("1000\n", encoding="utf-8")
     now[0] = 1035.0
-    sampler._tick()
+    sampler.sample_once(False)
 
     snap = sampler.snapshot()
     assert snap["suppressed_reason"] is None
@@ -187,7 +186,6 @@ def test_journal_scan_widens_after_no_airplay_session_for_5_minutes() -> None:
     sampler = AirPlayHealthSampler(
         fanin_view=FaninView(probe=lambda: _fanin_status()),
         journal_reader=journal,
-        mpris_probe=lambda: {"playing": False},
         camilla=CamillaHealth(probe=lambda: None, time_fn=lambda: now[0]),
         maintenance_suppress_path=None,
         warmup_sec=0.0,
@@ -195,22 +193,22 @@ def test_journal_scan_widens_after_no_airplay_session_for_5_minutes() -> None:
         time_fn=lambda: now[0],
     )
 
-    sampler._tick()  # t=1000, idle_for=0: default 30 s cadence, both scan.
+    sampler.sample_once(False)  # t=1000, idle_for=0: default 30 s cadence, both scan.
     assert len(shairport_calls) == 1
     assert len(camilla_calls) == 1
 
     now[0] += 305.0  # t=1305, idle_for=305 >= the 300 s threshold: widened.
-    sampler._tick()  # shairport: 305 >= 120 s widened -> scans.
+    sampler.sample_once(False)  # shairport: 305 >= 120 s widened -> scans.
     assert len(shairport_calls) == 2
     assert len(camilla_calls) == 2  # camilla: unaffected, still base cadence.
 
     now[0] += 100.0  # t=1405, only 100 s since shairport's last scan.
-    sampler._tick()  # shairport: 100 < 120 s widened -> no scan.
+    sampler.sample_once(False)  # shairport: 100 < 120 s widened -> no scan.
     assert len(shairport_calls) == 2
     assert len(camilla_calls) == 3  # camilla: 100 >= 30 s base -> scans.
 
     now[0] += 30.0  # t=1435, 130 s since shairport's last scan.
-    sampler._tick()  # shairport: 130 >= 120 s widened -> scans.
+    sampler.sample_once(False)  # shairport: 130 >= 120 s widened -> scans.
     assert len(shairport_calls) == 3
     assert len(camilla_calls) == 4  # camilla: 30 >= 30 s base -> scans.
 
@@ -221,7 +219,6 @@ def test_journal_scan_returns_to_default_cadence_once_a_session_starts() -> None
     widened."""
     now = [1000.0]
     shairport_calls: list[float] = []
-    mpris = {"playing": False}
 
     def journal(units, since, until) -> list[tuple[str, str]]:
         if "shairport-sync" in units:
@@ -231,7 +228,6 @@ def test_journal_scan_returns_to_default_cadence_once_a_session_starts() -> None
     sampler = AirPlayHealthSampler(
         fanin_view=FaninView(probe=lambda: _fanin_status()),
         journal_reader=journal,
-        mpris_probe=lambda: dict(mpris),
         camilla=CamillaHealth(probe=lambda: None, time_fn=lambda: now[0]),
         maintenance_suppress_path=None,
         warmup_sec=0.0,
@@ -239,18 +235,17 @@ def test_journal_scan_returns_to_default_cadence_once_a_session_starts() -> None
         time_fn=lambda: now[0],
     )
 
-    sampler._tick()  # t=1000, scans.
+    sampler.sample_once(False)  # t=1000, scans.
     now[0] += 305.0  # t=1305, idle -> widened cadence.
-    sampler._tick()  # 305 >= 120 -> scans.
+    sampler.sample_once(False)  # 305 >= 120 -> scans.
     assert len(shairport_calls) == 2
 
-    mpris["playing"] = True
-    now[0] += 30.0  # t=1335: the MPRIS resample (30 s interval) sees the
-    sampler._tick()  # session start; idle_for resets to 0, still 30 >= 30.
+    now[0] += 30.0  # t=1335: idle_for resets to 0, still 30 >= 30.
+    sampler.sample_once(True)
     assert len(shairport_calls) == 3
 
     now[0] += 35.0  # t=1370, 35 s since the last scan.
-    sampler._tick()  # 35 >= the DEFAULT 30 s (not still 120 s) -> scans.
+    sampler.sample_once(True)  # 35 >= the DEFAULT 30 s (not still 120 s) -> scans.
     assert len(shairport_calls) == 4
 
 
@@ -259,12 +254,11 @@ def test_snapshot_returns_independent_nested_copies() -> None:
     sampler = _sampler(
         fanin_probe=lambda: _fanin_status(),
         journal_reader=lambda _unit, _since, _now: [],
-        mpris_probe=lambda: {"playing": False},
         camilla_probe=lambda: None,
         time_fn=lambda: now[0],
     )
 
-    sampler._tick()
+    sampler.sample_once(False)
     snap = sampler.snapshot()
     snap["current"]["fanin"]["airplay"]["xrun_count"] = 999
     snap["events"].append({"type": "mutated"})
@@ -335,7 +329,6 @@ def test_boot_warmup_suppresses_transient_audio_path_events() -> None:
         journal_reader=lambda _u, _s, _n: [
             ("shairport-sync", "recovering from a previous underrun"),
         ],
-        mpris_probe=lambda: {"playing": False},
         camilla=CamillaHealth(probe=lambda: None, time_fn=lambda: now[0]),
         maintenance_suppress_path=None,
         warmup_sec=120.0,
@@ -343,9 +336,9 @@ def test_boot_warmup_suppresses_transient_audio_path_events() -> None:
         time_fn=lambda: now[0],
     )
 
-    sampler._tick()            # t=1000, within warmup (started_at=1000)
+    sampler.sample_once(False)            # t=1000, within warmup (started_at=1000)
     now[0] += 5.0
-    sampler._tick()            # t=1005, still within warmup
+    sampler.sample_once(False)            # t=1005, still within warmup
 
     snap = sampler.snapshot()
     assert snap["warmup_active"] is True
@@ -356,7 +349,7 @@ def test_boot_warmup_suppresses_transient_audio_path_events() -> None:
 
     # Past the warmup window a genuine recovery event surfaces again.
     now[0] = 1000.0 + 121.0
-    sampler._tick()
+    sampler.sample_once(False)
 
     snap = sampler.snapshot()
     assert snap["warmup_active"] is False
@@ -366,7 +359,6 @@ def test_boot_warmup_suppresses_transient_audio_path_events() -> None:
 
 def test_airplay_connect_grace_suppresses_session_establish() -> None:
     now = [5000.0]
-    mpris = {"playing": False}
     journal: dict[str, list[str]] = {"shairport-sync": [], "jasper-camilla": []}
     calls = []
 
@@ -380,18 +372,16 @@ def test_airplay_connect_grace_suppresses_session_establish() -> None:
             airplay_frames=int(now[0] * 48000),
             airplay_xruns=int(now[0] >= 5036.0) + int(now[0] >= 5076.0),
         ),
-        mpris_probe=lambda: dict(mpris),
         connect_grace_sec=45.0,
     )
-    sampler._tick()
+    sampler.sample_once(False)
     assert sampler.snapshot()["suppressed_reason"] is None
 
-    mpris["playing"] = True
     journal["shairport-sync"] = ["rtp.c sync: Large negative sync error"]
     journal["jasper-camilla"] = _material_short_read_lines(100)
     for offset, count in ((31.0, 100), (36.0, 100), (61.0, 200)):
         now[0] = 5000.0 + offset
-        sampler._tick()
+        sampler.sample_once(True)
         snap = sampler.snapshot()
         assert snap["suppressed_reason"] == "airplay_connect"
         assert snap["summary_5m"]["shairport_sync_errors"] == 0
@@ -406,11 +396,19 @@ def test_airplay_connect_grace_suppresses_session_establish() -> None:
     ]
 
     now[0] += 46.0
-    sampler._tick()
+    sampler.sample_once(True)
     snap = sampler.snapshot()
     assert snap["suppressed_reason"] is None
     assert snap["summary_5m"]["shairport_sync_errors"] == 1
     assert snap["summary_5m"]["fanin_airplay_xruns"] == 1
+
+    # Mux not answering for a while is not a new session.
+    for playing in (None, True):
+        now[0] += 5.0
+        sampler.sample_once(playing)
+        snap = sampler.snapshot()
+        assert snap["suppressed_reason"] is None
+        assert snap["current"]["playing"] is playing
 
 
 def _material_short_read_lines(count: int, frames: int = 970) -> list[str]:
@@ -424,7 +422,6 @@ def _material_short_read_lines(count: int, frames: int = 970) -> list[str]:
 def _playing_sampler(now, *, reader, **kw) -> AirPlayHealthSampler:
     cam = {"rate_adjust": 1.0002, "capture_rate": 48125, "buffer_level": 2040}
     kw.setdefault("fanin_probe", lambda: _fanin_status(airplay_frames=240000))
-    kw.setdefault("mpris_probe", lambda: {"playing": True})
     kw.setdefault("camilla_probe", lambda: dict(cam))
     kw.setdefault("time_fn", lambda: now[0])
     return _sampler(journal_reader=reader, **kw)
@@ -515,9 +512,9 @@ def test_link_probe_counter_deltas_become_per_second_rates() -> None:
         time_fn=lambda: now[0],
     )
 
-    sampler._tick()
+    sampler.sample_once(False)
     now[0] += 5.0
-    sampler._tick()
+    sampler.sample_once(False)
 
     link = sampler.snapshot()["current"]["link"]
     assert link["rx_bytes_per_sec"] == 1000.0
@@ -543,13 +540,13 @@ def test_link_baseline_resets_when_the_source_leaves_airplay() -> None:
         time_fn=lambda: now[0],
     )
 
-    sampler._tick()
+    sampler.sample_once(False)
     now[0] += 5.0
-    sampler._tick()
+    sampler.sample_once(False)
     assert (
         sampler.snapshot()["current"]["link"]["rx_bytes_per_sec_baseline"] == 1000.0
     )
 
     now[0] += 5.0
-    sampler._tick()
+    sampler.sample_once(False)
     assert sampler.snapshot()["current"]["link"]["rx_bytes_per_sec_baseline"] is None

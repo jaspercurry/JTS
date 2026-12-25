@@ -150,7 +150,7 @@ def fanin_selected_source(airplay: Mapping[str, Any]) -> str | None:
     return normalized if normalized in SOURCE_LABELS else None
 
 
-def _source_playing(
+def source_playing(
     mux_status: Mapping[str, Any] | None,
     source_id: str | None,
 ) -> bool | None:
@@ -167,7 +167,7 @@ def resolve_active_source(
     mux_status: Mapping[str, Any] | None,
 ) -> str | None:
     selected = fanin_selected_source(airplay)
-    return selected if _source_playing(mux_status, selected) is True else None
+    return selected if source_playing(mux_status, selected) is True else None
 
 
 def activity_truth_unknown(
@@ -181,7 +181,7 @@ def activity_truth_unknown(
     ):
         return True
     selected = fanin_selected_source(airplay)
-    return selected is not None and _source_playing(mux_status, selected) is None
+    return selected is not None and source_playing(mux_status, selected) is None
 
 
 ACTIVITY_UNKNOWN_DETAIL = "JTS cannot tell which source is playing right now."

@@ -15,8 +15,8 @@ from .audio_health_fixtures import _airplay, _mux, _outputd, _route
 # --- mux activity truth -----------------------------------------------------
 #
 # Mux owns the canonical per-source `playing` predicate; these pin that the
-# composer defers to it rather than inferring activity from frame counters or
-# MPRIS, and fails closed rather than guessing when mux itself is unreachable.
+# composer defers to it rather than inferring activity from frame counters,
+# and fails closed rather than guessing when mux itself is unreachable.
 
 def test_selected_route_without_frame_progress_is_not_claimed_as_playback() -> None:
     airplay = _airplay(selected="spotify")
@@ -92,9 +92,6 @@ def test_missing_mux_status_fails_closed_instead_of_guessing_playback() -> None:
 
 def test_free_running_airplay_requires_mux_canonical_playing_truth() -> None:
     idle = _airplay(selected="airplay")
-    # A phantom sender can leave MPRIS playing while mux's metadata gate
-    # correctly decides that no audible AirPlay session exists.
-    idle["current"]["mpris"]["playing"] = True
     idle_mux = _mux("airplay")
     idle_mux["sources"]["airplay"]["playing"] = False
     active = _airplay(selected="airplay")

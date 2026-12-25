@@ -44,6 +44,7 @@ from .audio_route_claim import read_route_claim
 from .audio_signal_path import (
     fanin_selected_source,
     parked_signal,
+    source_playing,
     undeclared_hardware_signal,
 )
 from .audio_state_issues import state_issues
@@ -242,7 +243,8 @@ class AudioHealthSampler:
         return snapshot
 
     def airplay_snapshot(self) -> dict[str, Any]:
-        """Compatibility surface for the existing ``airplay_health`` payload."""
+        """The AirPlay collector's own snapshot: the live fan-in and CamillaDSP
+        readings that ``/system/snapshot`` projects."""
         return self._airplay.snapshot()
 
     def outputd_snapshot(self) -> OutputdStatus | None:
@@ -273,13 +275,6 @@ class AudioHealthSampler:
 
     def _tick(self) -> None:
         now = self._time()
-        self._airplay.sample_once()
-        airplay = self._airplay.snapshot()
-        try:
-            outputd = self._outputd_probe()
-        except MONITOR_ERRORS:
-            logger.debug("audio health outputd probe failed", exc_info=True)
-            outputd = None
         try:
             mux_status = self._mux_probe()
         except (OSError, TimeoutError) as exc:
@@ -294,6 +289,13 @@ class AudioHealthSampler:
         except MONITOR_ERRORS:
             logger.debug("audio health mux STATUS probe failed", exc_info=True)
             mux_status = None
+        self._airplay.sample_once(source_playing(mux_status, Source.AIRPLAY.value))
+        airplay = self._airplay.snapshot()
+        try:
+            outputd = self._outputd_probe()
+        except MONITOR_ERRORS:
+            logger.debug("audio health outputd probe failed", exc_info=True)
+            outputd = None
         try:
             output_hardware = self._output_hardware_probe()
         except MONITOR_ERRORS:

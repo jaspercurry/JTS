@@ -302,7 +302,7 @@ def _technical(
             "route_config_hash": route_state.get("route_config_hash"),
         },
         "airplay": {
-            "mpris": copy.deepcopy(current.get("mpris")),
+            "playing": current.get("playing"),
             "camilla": copy.deepcopy(current.get("camilla")),
             "summary_5m": copy.deepcopy(ap.get("summary_5m")),
             "summary_30m": copy.deepcopy(ap.get("summary_30m")),
