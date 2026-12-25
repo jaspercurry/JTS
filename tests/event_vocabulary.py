@@ -49,7 +49,6 @@ PREFIX_OWNERS: dict[str, tuple[str, ...]] = {
     "tts_fanin": ("fanin", "voice"),
     "usage": ("voice",),
     "usb_mic": ("aec", "cli", "control", "usbsink"),
-    "usbsink": ("jasper", "volume"),
     "voice": ("voice", "web"),
     "volume": ("camilla", "control", "tools", "volume"),
     "wake": ("voice",),
