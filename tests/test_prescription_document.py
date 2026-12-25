@@ -461,6 +461,8 @@ def bass_round(round_bank, bass_packet):
 @pytest.mark.parametrize("section, payload, code", [
     ("room", room_document(filters=[{"freq": NULL_HZ, "q": 0, "gain": 1}]), "filter_malformed"),
     ("room", room_document(filters=[{"freq": 100.0, "q": 1, "gain": -1}] * 1000), "room_prescription_too_large"),
+    ("driver", driver_document([{"role": "tweeter", "biquad_type": "Peaking", "freq": 4000.0, "q": 2.0, "gain": -2.0}] * 1000,
+                               {"packet_fingerprint": ""}), "driver_prescription_too_large"),
     ("topology", {}, "composition_topology_required"),
     ("blend", {"kind": "unknown"}, "prescription_kind_unknown"),
 ])

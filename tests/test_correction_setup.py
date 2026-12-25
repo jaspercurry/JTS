@@ -485,7 +485,7 @@ def test_status_outside_a_live_capture_reads_the_timing_fresh(monkeypatch, tmp_p
 
 def test_a_status_poll_names_the_applied_tune_and_compiles_no_graph(monkeypatch, tmp_path):
     """The open page asks every 5 s (#6674)."""
-    from jasper.active_speaker import bundles, measurement_emit
+    from jasper.active_speaker import bundles, measurement_emit, setup_status
     from jasper.active_speaker.design_draft import load_design_draft
     from jasper.web import correction_crossover_flow as flow
     from tests.apply_fixtures import prepare_candidate
@@ -496,6 +496,7 @@ def test_a_status_poll_names_the_applied_tune_and_compiles_no_graph(monkeypatch,
     applied = prepare_candidate(_run6_measured_candidate(preset), topology, tmp_path / "applied.yml",
                                 design_draft=load_design_draft(topology=topology))
     (tmp_path / "baseline_profile.json").write_text(json.dumps({**applied, "status": "applied"}))
+    monkeypatch.setattr(setup_status, "active_config_path_from_statefile", lambda: str(tmp_path / "applied.yml"))
     compiled = []
     monkeypatch.setattr(measurement_emit, "compile_tuning_graph", lambda *_args, **_kwargs: compiled.append(1) or "")
 
