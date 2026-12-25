@@ -8,11 +8,13 @@ from __future__ import annotations
 import html
 import logging
 import os
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 
 from jasper.tools import google_routes
 from jasper.tools import location_state
 from ..transit import citibike
+from ..transit._mta_stations import stations_by_id
 from ..transit.base import Stop, TransitError, TransitProvider
 from ..transit.registry import covering
 from ..transit.bus import parse_bus_stops
@@ -41,6 +43,11 @@ MAX_NEAREST_STOP_MILES = 5.0
 
 Coords = tuple[float, float]
 
+# A picked row posts `<prefix><id>=<label>`, one name per row, because
+# `read_form` keeps a single value per name.
+BUS_PICK = "nyc_bus_stop:"
+CITIBIKE_PICK = "citibike_station:"
+
 
 def _bus_key_source(state: dict[str, str]) -> str:
     """Return where the bus key lives: 'state' / 'env' / 'none'.
@@ -50,9 +57,7 @@ def _bus_key_source(state: dict[str, str]) -> str:
     'env'   = visible in os.environ from a unit EnvironmentFile.
     'none'  = not set anywhere.
 
-    Used to drive the locked / soft-unlocked / unlocked card states.
-    Save decisions read `JASPER_MTA_BUSTIME_KEY` directly off state
-    (state-only) — this function is for rendering only."""
+    Drives the locked / soft-unlocked / unlocked card states."""
     if state.get("JASPER_MTA_BUSTIME_KEY", "").strip():
         return "state"
     if os.environ.get("JASPER_MTA_BUSTIME_KEY", "").strip():
@@ -144,36 +149,40 @@ def _home_section_html(home: location_state.SavedLocation | None) -> str:
 </div>"""
 
 
-def _stop_picker_rows_html(
-    *,
-    radio_name: str,
-    stops: list[Stop],
-    active_id: str,
+def _pick_row_html(
+    kind: str, field: str, value: str,
+    *, name: str, metas: Iterable[str], checked: bool, nested: bool = False,
 ) -> str:
-    rows: list[str] = []
-    for s in stops:
-        is_active = s.stop_id == active_id
-        cls = "stop-row active" if is_active else "stop-row"
-        radio = (
-            f'<input type="radio" name="{radio_name}" '
-            f'value="{html.escape(s.stop_id)}" form="save-form"'
-            + (" checked" if is_active else "")
-            + ">"
-        )
-        rows.append(f"""
+    """One tappable radio or checkbox row of the save form. `metas` is markup."""
+    cls = "stop-row" + " stop-row--nested" * nested + " active" * checked
+    return f"""
 <label class="{cls}">
-  {radio}
-  <span class="name">{html.escape(s.display_name)}</span>
-  <span class="meta">{s.distance_mi:.2f}&nbsp;mi</span>
-</label>""")
-    return "\n".join(rows)
+  <input type="{kind}" name="{html.escape(field)}" value="{html.escape(value)}" form="save-form"{" checked" * checked}>
+  <span class="name">{html.escape(name)}</span>
+  {"".join(f'<span class="meta">{meta}</span>' for meta in metas)}
+</label>"""
+
+
+def _saved_rows_html(prefix: str, picks: Iterable[tuple[str, str]]) -> str:
+    """Checked rows for the saved picks no fetched row stands for: a pick
+    without a row is a pick the next save drops."""
+    return "".join(
+        _pick_row_html(
+            "checkbox", prefix + pick_id, label,
+            name=label or pick_id, metas=("saved",), checked=True,
+        )
+        for pick_id, label in picks
+    )
 
 
 def _subway_card_html(
     provider: TransitProvider, state: dict[str, str], coords: Coords,
 ) -> str:
     stops = provider.find_stops_near(*coords, count=5)
-    if not stops or stops[0].distance_mi > MAX_NEAREST_STOP_MILES:
+    if stops and stops[0].distance_mi > MAX_NEAREST_STOP_MILES:
+        stops = []
+    active_stop = _value_for(state, "JASPER_SUBWAY_STATION_ID")
+    if not (stops or active_stop):
         return f"""
 <section class="info-card provider-card">
   <div class="provider-card__head">
@@ -183,7 +192,6 @@ def _subway_card_html(
   <p class="provider-card__blurb">Nearest station is more than {MAX_NEAREST_STOP_MILES:.0f}&nbsp;mi away.</p>
 </section>"""
 
-    active_stop = _value_for(state, "JASPER_SUBWAY_STATION_ID")
     # Default-direction is unset in env when the user picked "both"
     # (or hasn't configured yet). Render "both" selected for that
     # case so a submit-without-touch round-trips to the same empty
@@ -194,11 +202,19 @@ def _subway_card_html(
         active_dir = "both"
 
     badge = _badge_html(bool(active_stop))
-    rows_html = _stop_picker_rows_html(
-        radio_name="nyc_subway_stop",
-        stops=stops,
-        active_id=active_stop,
+    rows_html = "".join(
+        _pick_row_html(
+            "radio", "nyc_subway_stop", s.stop_id, name=s.display_name,
+            metas=(f"{s.distance_mi:.2f}&nbsp;mi",), checked=s.stop_id == active_stop,
+        )
+        for s in stops
     )
+    if active_stop and active_stop not in {s.stop_id for s in stops}:
+        station = stations_by_id().get(active_stop)
+        rows_html += _pick_row_html(
+            "radio", "nyc_subway_stop", active_stop,
+            name=station.name if station else active_stop, metas=("saved",), checked=True,
+        )
     dir_options = [
         ("uptown", "Uptown (Manhattan-bound at most stations)"),
         ("downtown", "Downtown (Coney/Brooklyn-bound at most stations)"),
@@ -294,17 +310,17 @@ def _bus_card_html(
                     stop_id, credentials=credentials,
                 )
             except Exception as e:  # noqa: BLE001
-                logger.info("SIRI probe failed for %s: %s", stop_id, e)
+                logger.info("SIRI probe failed: %s", redact_secrets(repr(e)))
                 return stop_id, ()
         with ThreadPoolExecutor(max_workers=len(stops)) as pool:
             for sid, routes in pool.map(_probe, [s.stop_id for s in stops]):
                 siri_routes_by_stop[sid] = routes
 
-    # Parse saved picks. JASPER_BUS_STOPS = "id|label,id|label"; the
-    # wizard's hidden field carries the same format on POST. Build a
-    # set of bare ids (no MTA_ prefix) for radio-state comparison.
-    saved_picks = parse_bus_stops(_value_for(state, "JASPER_BUS_STOPS"))
-    saved_ids_norm = {sid.removeprefix("MTA_") for sid, _ in saved_picks}
+    # Keyed by bare id: a saved stop may lack the MTA_ prefix a fetched one has.
+    saved_picks = {
+        sid.removeprefix("MTA_"): (sid, label)
+        for sid, label in parse_bus_stops(_value_for(state, "JASPER_BUS_STOPS"))
+    }
 
     badge = _badge_html(bool(saved_picks))
 
@@ -322,21 +338,13 @@ def _bus_card_html(
             '~1&nbsp;km of your coordinates.</div>'
         )
 
-    # Soft-unlock banner: only render when the key is from os.environ
-    # (operator-set externally) rather than the wizard's own file.
-    # Saving in the wizard from this state writes the key into
-    # transit.env for the first time; from then on the source flips to
-    # 'state' and this banner disappears.
     external_notice_html = ""
     if key_source == "env":
         external_notice_html = (
             '<div class="banner banner--info" role="status">'
             'Detected an MTA BusTime API key in '
             f'<code>{html.escape(BASE_ENV_PATH)}</code> (set outside the wizard). '
-            'The daemon is using it already. Saving any change here will '
-            'persist your picks (and the key) into '
-            f'<code>{html.escape(TRANSIT_ENV_PATH)}</code>, where the wizard '
-            'owns it from then on.</div>'
+            'The daemon is using it already; a key you save here replaces it.</div>'
         )
 
     # Masked-key readout — same shape as voice_setup.py shows for OAuth
@@ -390,58 +398,30 @@ def _bus_card_html(
 
             direction_rows: list[str] = []
             for s in group:
-                bare = s.stop_id.removeprefix("MTA_")
-                is_active = bare in saved_ids_norm
-                cls = (
-                    "stop-row stop-row--nested active"
-                    if is_active else "stop-row stop-row--nested"
-                )
                 # Per-stop routes (SIRI ∪ OBA). When SIRI returned
                 # nothing for this stop, fall through to whatever
                 # OBA said (better than blank for off-peak stops).
                 live = siri_routes_by_stop.get(s.stop_id, ())
                 routes_here = live or s.lines
-                routes_label = (
-                    f' <span class="meta">{html.escape("/".join(routes_here))}</span>'
-                    if routes_here else ""
-                )
                 dir_label = s.direction_hint or "—"
-                # Each checkbox carries the stop_id + label as a
-                # data-* attribute so the JS sync handler below can
-                # rebuild the hidden `nyc_bus_stops` field's joined
-                # value on every change.
-                label_for_pipe = f"{name} {dir_label}".strip()
-                checkbox = (
-                    f'<input type="checkbox" class="bus-stop-pick" '
-                    f'data-stop-id="{html.escape(s.stop_id)}" '
-                    f'data-stop-label="{html.escape(label_for_pipe)}"'
-                    + (" checked" if is_active else "")
-                    + ">"
-                )
-                direction_rows.append(f"""
-<label class="{cls}">
-  {checkbox}
-  <span class="name">{html.escape(dir_label)}</span>
-  {routes_label}
-  <span class="meta">{s.distance_mi:.2f}&nbsp;mi</span>
-</label>""")
+                metas = [f"{s.distance_mi:.2f}&nbsp;mi"]
+                if routes_here:
+                    metas.insert(0, html.escape("/".join(routes_here)))
+                direction_rows.append(_pick_row_html(
+                    "checkbox", BUS_PICK + s.stop_id, f"{name} {dir_label}",
+                    name=dir_label, metas=metas, nested=True,
+                    checked=s.stop_id.removeprefix("MTA_") in saved_picks,
+                ))
             cluster_html.append(
                 heading + "\n" + "\n".join(direction_rows),
             )
         rows_html = "\n".join(cluster_html)
 
-    # Serialise saved picks into the same id|label,id|label format the
-    # form ships back. This is the initial value of the hidden input;
-    # the JS sync handler updates it on every checkbox change.
-    initial_picks_value = ",".join(
-        f"{sid}|{label}" if label else sid
-        for sid, label in saved_picks
+    fetched = {s.stop_id.removeprefix("MTA_") for s in stops}
+    rows_html += _saved_rows_html(
+        BUS_PICK, [pick for bare, pick in saved_picks.items() if bare not in fetched],
     )
 
-    # The hidden field round-trips the multi-select; the page's ES module
-    # (deploy/assets/transit/js/main.js, syncPicker for .bus-stop-pick) keeps
-    # it in lockstep with the checkboxes. Format matches `parse_bus_stops`:
-    # "id|label,id|label".
     return f"""
 <section class="info-card provider-card">
   <div class="provider-card__head">
@@ -452,10 +432,6 @@ def _bus_card_html(
   {external_notice_html}
   {error_html}
   {rows_html}
-
-  <input type="hidden" name="nyc_bus_stops" id="nyc-bus-stops-hidden"
-         form="save-form"
-         value="{html.escape(initial_picks_value)}">
 
   <details class="replace-key">
     <summary>Replace API key</summary>
@@ -538,45 +514,23 @@ def _citibike_card_html(
   </label>
 </div>"""
 
-    rows_html_parts: list[str] = []
-    for s in stops:
-        is_active = s.stop_id in saved_ids
-        cls = "stop-row active" if is_active else "stop-row"
-        # The provider packs the live snapshot ("4 classic, 3 e-bikes,
-        # 25 docks") into `lines` as a single string. Render verbatim
-        # in the meta column.
-        snapshot = " / ".join(s.lines) if s.lines else ""
-        checkbox = (
-            f'<input type="checkbox" class="citibike-pick" '
-            f'data-station-id="{html.escape(s.stop_id)}" '
-            f'data-station-label="{html.escape(s.display_name)}"'
-            + (" checked" if is_active else "")
-            + ">"
+    # The provider packs the live snapshot ("4 classic, 3 e-bikes, 25 docks")
+    # into `lines` as a single string.
+    rows_html = "".join(
+        _pick_row_html(
+            "checkbox", CITIBIKE_PICK + s.stop_id, s.display_name, name=s.display_name,
+            metas=(" · ".join([f"{s.distance_mi:.2f}&nbsp;mi", *map(html.escape, s.lines)]),),
+            checked=s.stop_id in saved_ids,
         )
-        meta_parts = [f"{s.distance_mi:.2f}&nbsp;mi"]
-        if snapshot:
-            meta_parts.append(html.escape(snapshot))
-        meta_html = (
-            '<span class="meta">' + " · ".join(meta_parts) + "</span>"
-        )
-        rows_html_parts.append(f"""
-<label class="{cls}">
-  {checkbox}
-  <span class="name">{html.escape(s.display_name)}</span>
-  {meta_html}
-</label>""")
-    rows_html = "\n".join(rows_html_parts)
-
-    initial_picks_value = ",".join(
-        f"{sid}|{label}" for sid, label in saved_picks
+        for s in stops
+    )
+    fetched = {s.stop_id for s in stops}
+    rows_html += _saved_rows_html(
+        CITIBIKE_PICK, [pick for pick in saved_picks if pick[0] not in fetched],
     )
 
-    # Hidden field doubles as the "card was rendered" marker for
-    # _apply_save — if it's missing from the POST, the card wasn't
-    # shown (out-of-coverage user) and citibike state must not be
-    # mutated. Always emit it, even when the picker is empty. The page's
-    # ES module (syncPicker for .citibike-pick) keeps it in lockstep with
-    # the checkboxes; format matches `parse_saved_stations`: "id|label,...".
+    # citibike_card tells _apply_save the card was drawn. Out of coverage it
+    # is not, and an absent station then means "leave alone", not "unchecked".
     return f"""
 <section class="info-card provider-card">
   <div class="provider-card__head">
@@ -592,9 +546,7 @@ def _citibike_card_html(
   <p class="eyebrow stations-heading">Stations near you</p>
   {rows_html}
 
-  <input type="hidden" name="citibike_stations" id="citibike-stations-hidden"
-         form="save-form"
-         value="{html.escape(initial_picks_value)}">
+  <input type="hidden" name="citibike_card" value="1" form="save-form">
 </section>"""
 
 
@@ -699,30 +651,34 @@ def _no_coverage_html() -> str:
 </section>"""
 
 
-def _advanced_section_html(state: dict[str, str]) -> str:
-    """Manual stop IDs. Sits behind a `<details>` so the median user
-    never sees it; power users + recovery from a bad save use it."""
-    sub_stop = _value_for(state, "JASPER_SUBWAY_STATION_ID")
-    bus_stops_raw = _value_for(state, "JASPER_BUS_STOPS")
+def _advanced_section_html(state: dict[str, str], covered: frozenset[str] = frozenset()) -> str:
+    """Manual stop IDs, behind a `<details>`.
+
+    Each saved stop is in the form once: as a row of its provider's card, or,
+    where no picker is drawn, prefilled here.
+    """
+    bus_picker = "nyc_bus" in covered and _bus_key_source(state) != "none"
+    sub_stop = "" if "nyc_subway" in covered else _value_for(state, "JASPER_SUBWAY_STATION_ID")
+    bus_stops_raw = "" if bus_picker else _value_for(state, "JASPER_BUS_STOPS")
     return f"""
 <details class="disclosure advanced-stops">
   <summary>Advanced — enter stop IDs manually</summary>
   <div class="disclosure__body">
-    <p class="form-hint">Override the picked stops directly. Useful if your stop didn't show up in the nearest list.</p>
+    <p class="form-hint">Useful if your stop didn't show up in the nearest list.</p>
     <div class="field">
       <label for="adv_sub_stop">Subway station ID</label>
-      <input id="adv_sub_stop" name="nyc_subway_stop" type="text"
+      <input id="adv_sub_stop" name="nyc_subway_stop_manual" type="text"
              form="save-form"
              placeholder="B12"
              value="{html.escape(sub_stop)}">
-      <p class="form-hint">GTFS Stop ID (e.g. <code>B12</code> for 9 Av on the D). Look up at
+      <p class="form-hint">Replaces the picked station. GTFS Stop ID (e.g. <code>B12</code> for 9 Av on the D). Look up at
         <a href="https://data.ny.gov/Transportation/MTA-Subway-Stations/39hk-dx4f" target="_blank" rel="noopener">data.ny.gov</a>.
       </p>
     </div>
 
     <div class="field">
-      <label for="adv_bus_stops">Bus stops</label>
-      <input id="adv_bus_stops" name="nyc_bus_stops" type="text"
+      <label for="adv_bus_stops">{"Add bus stops" if bus_picker else "Bus stops"}</label>
+      <input id="adv_bus_stops" name="nyc_bus_stops_manual" type="text"
              form="save-form"
              placeholder="MTA_100001|7 Av/42 St eastbound,MTA_100002|7 Av/42 St westbound"
              value="{html.escape(bus_stops_raw)}">
@@ -824,7 +780,7 @@ def index_html(
 
 {save_form}
 
-{_advanced_section_html(state)}
+{_advanced_section_html(state, frozenset(p.id for p in providers_covering))}
 
 <form method="post" action="clear" id="clear-form" class="clear-form"
       data-confirm="Clear all saved transit settings? Subway and bus tools will stop responding until reconfigured."

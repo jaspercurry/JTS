@@ -2,53 +2,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// main.js — /assistant/transit/ wizard behaviour.
-//
-// The page is server-rendered: the save / clear forms POST and the
-// server re-renders. This module only adds the small client-side glue the
-// forms need — it never fetches or renders state itself:
-//
-//   1. Multi-select sync. The bus-stop and Citi Bike pickers are checkbox
-//      grids, but they round-trip through one urlencoded hidden field each
-//      ("id|label,id|label" — the format parse_bus_stops / parse_saved_stations
-//      read server-side). We keep that hidden field in lockstep with the
-//      checkboxes on every change.
-//   2. Clear confirm. The Clear form carries data-confirm, wired by the
-//      shared confirm-forms.js module (never window.confirm, which the
-//      browser can suppress).
-//
-// All wiring is addEventListener on escaped data-* attributes; no inline
-// handlers, no untrusted strings interpolated into JS.
+// main.js — /assistant/transit/: the Clear form's data-confirm guard. The page
+// is server-rendered and its forms post natively.
 
 import { wireConfirmForms } from "/assets/shared/js/confirm-forms.js";
-
-// ---- 1. Multi-select checkbox → hidden field sync -------------------------
-
-// Keep `hiddenId`'s value as the comma-joined "id|label" list of the checked
-// rows in `pickClass`. `idKey` / `labelKey` are the camelCased data-attribute
-// names (dataset keys) carrying each row's id and label. Pipes/commas in a
-// label are squashed to spaces so they can't corrupt the delimiter format.
-function syncPicker(pickClass, hiddenId, idKey, labelKey) {
-  const hidden = document.getElementById(hiddenId);
-  if (!hidden) return;
-  const checkboxes = document.querySelectorAll("." + pickClass);
-  const sync = () => {
-    const parts = [];
-    checkboxes.forEach((cb) => {
-      if (!cb.checked) return;
-      const id = cb.dataset[idKey] || "";
-      const label = (cb.dataset[labelKey] || "").replace(/[|,]/g, " ");
-      parts.push(label ? id + "|" + label : id);
-    });
-    hidden.value = parts.join(",");
-  };
-  checkboxes.forEach((cb) => cb.addEventListener("change", sync));
-  sync(); // reconcile once on load
-}
-
-syncPicker("bus-stop-pick", "nyc-bus-stops-hidden", "stopId", "stopLabel");
-syncPicker("citibike-pick", "citibike-stations-hidden", "stationId", "stationLabel");
-
-// ---- 2. Clear-config confirm via the shared data-confirm guard -----------
 
 wireConfirmForms();
