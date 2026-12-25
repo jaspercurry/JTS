@@ -22,12 +22,9 @@ from jasper.platform.log_event import log_event
 logger = logging.getLogger(__name__)
 
 
-# Where install.sh drops the template. Lives outside /etc/avahi/services
-# so Avahi doesn't try to parse it as-is (the placeholder isn't a valid
-# XML value). Owned by root, mode 0644. Mirrors the peering template dir.
+# Outside /etc/avahi/services, so Avahi doesn't try to parse the template.
 CONTROL_AVAHI_TEMPLATE = "/etc/jasper/avahi-templates/jasper-control.service"
 
-# Where the rendered file goes for Avahi to pick up.
 CONTROL_AVAHI_SERVICE = "/etc/avahi/services/jasper-control.service"
 
 
@@ -38,19 +35,15 @@ def render_control_advert(
     template: str = CONTROL_AVAHI_TEMPLATE,
     out: str = CONTROL_AVAHI_SERVICE,
 ) -> bool:
-    """Render the always-on `_jasper-control._tcp` advert with the
-    speaker's friendly name + stable peer identity and atomic-write it
-    into /etc/avahi/services/.
+    """Render the always-on `_jasper-control._tcp` advert and atomic-write it into
+    /etc/avahi/services/.
 
-    ``name`` defaults to the speaker name; a blank one falls back to the
-    hostname, so the advert is never name-less. ``peer_id`` defaults to the
-    speaker's stable identity ("" when its file cannot be read), so a consumer
-    can address one speaker across renames, IP churn and Avahi collision
-    renames.
+    A blank ``name`` falls back to the hostname, so the advert is never name-less.
+    ``peer_id`` ("" when its file cannot be read) lets a consumer address one speaker across
+    renames, IP churn and Avahi collision renames.
 
-    True when the file was written or was already up to date, False on any
-    handled failure (missing or unreadable template, stray placeholder, write
-    failure). Never raises.
+    True when the file was written or was already up to date, False on any handled failure.
+    Never raises.
     """
     identity = read_identity()
     resolved = (identity.name if name is None else name).strip() or identity.hostname

@@ -4,12 +4,10 @@
 
 """One shape for every hosted OAuth bounce redirect.
 
-Neither Spotify nor Google accepts an mDNS ``.local`` name or a bare LAN IP
-as a redirect host — only a public TLD or ``localhost`` — which is all a Pi
-on a household network has. So each provider registers a static GitHub Pages
-page whose ``?host=`` names the speaker to bounce back to. Both then match
-the registered URI byte-for-byte, so the override-and-fallback rule lives
-here once; each provider's leaf owns only its callback base and env var.
+Neither Spotify nor Google accepts an mDNS ``.local`` name or a bare LAN IP as a redirect
+host, only a public TLD or ``localhost``. So each provider registers a static GitHub Pages
+page whose ``?host=`` names the speaker to bounce back to. Both match the registered URI
+byte-for-byte.
 """
 from __future__ import annotations
 
