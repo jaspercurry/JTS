@@ -77,7 +77,6 @@ build_install_rust_daemon() {
         mkdir -p "${cache_dir}"
         chown "${BUILD_USER}:${BUILD_USER}" "${cache_dir}"
         rust_build_cache_reset_if_stale_format "${cache_dir}" "${name}"
-        rm -f "${built_bin}.jts-key"
         stage_rust_crate "${REPO_DIR}/rust" "${cache_dir}"
         chown -R "${BUILD_USER}:${BUILD_USER}" "${cache_dir}"
         if [[ "${#cargo_env[@]}" -gt 0 ]]; then

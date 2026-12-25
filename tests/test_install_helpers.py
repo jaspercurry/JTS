@@ -1202,7 +1202,7 @@ CAMILLA_CONF="$ROOT/etc/camilladsp"
 CAMILLA_VERSION=v0 CAMILLA_TARBALL=c.tar.gz CAMILLA_URL=unused CAMILLA_SHA256=0
 ensure_state_dir() { :; }
 curl() { : > "${@: -2:1}"; }
-sha256sum() { cat > /dev/null; }
+sha256sum() { if [[ "$*" == "-c -" ]]; then cat > /dev/null; else command sha256sum; fi; }
 tar() { printf 'new\\n' > "${@: -2:1}/camilladsp"; }
 install_camilladsp
 """
@@ -1307,14 +1307,13 @@ def test_a_changed_pin_replaces_an_installed_binary(tmp_path, stamp, reports, fe
     (tmp_path / "etc/camilladsp").mkdir(parents=True)
     camilla.write_text(f"#!/bin/sh\necho CamillaDSP {reports}\n", encoding="utf-8")
     camilla.chmod(0o755)
-    if stamp is not None:
-        Path(f"{camilla}.jts-key").write_text(f"{stamp}\n", encoding="utf-8")
+    stamped = f"stamp_artifact {shlex.quote(str(camilla))} {stamp}\n" if stamp else ""
     fetched = tmp_path / "fetched"
     script = (
         f"set -euo pipefail\nROOT={shlex.quote(str(tmp_path))}\nREPO_DIR={shlex.quote(str(REPO_ROOT))}\n"
         f"SYSTEMD_DIR=\"$ROOT/systemd\"\nsource {shlex.quote(str(_SYSTEMD_UNITS_LIB))}\n"
         f"source {shlex.quote(str(_BUILD_SANDBOX_LIB))}\n"
-        f"source {shlex.quote(str(_INSTALL_LIB_DIR / 'dsp-runtime.sh'))}\ninstall() {{ :; }}\n"
+        f"source {shlex.quote(str(_INSTALL_LIB_DIR / 'dsp-runtime.sh'))}\ninstall() {{ :; }}\n{stamped}"
         + _CAMILLA_SITE.replace("curl() {", f"curl() {{ : > {shlex.quote(str(fetched))};")
     )
 
@@ -1323,7 +1322,7 @@ def test_a_changed_pin_replaces_an_installed_binary(tmp_path, stamp, reports, fe
     assert result.returncode == 0, result.stderr
     assert fetched.exists() is fetches
     assert (camilla.read_text(encoding="utf-8") == "new\n") is fetches
-    assert Path(f"{camilla}.jts-key").read_text(encoding="utf-8").split() == ["0"]
+    assert Path(f"{camilla}.jts-key").read_text(encoding="utf-8").split()[0] == "0"
 
 
 def test_outputd_readiness_restart_clears_prior_attempts_or_refuses(tmp_path):
@@ -2391,14 +2390,32 @@ def test_a_low_memory_host_parks_its_audio_once(tmp_path, memtotal_kb, calls):
 
 
 @pytest.mark.parametrize(
-    ("source", "step", "work"),
+    ("source", "artifact", "step", "did"),
     [
-        ("rust/src", "build_install_rust_daemon jasper-fanin $ROOT/cache", "build"),
-        ("c/jts-ring-ioplug/src", "build_install_jts_ring_ioplug $ROOT/cache", "build"),
-        ("deploy/.requirements-full.txt", "install_staged_dependencies full", None),
+        (
+            "rust/src",
+            "cache/target/release/jasper-fanin",
+            "build_install_rust_daemon jasper-fanin $ROOT/cache",
+            ["park", "build"],
+        ),
+        (
+            "c/jts-ring-ioplug/src",
+            "cache/libasound_module_pcm_jts_ring.so",
+            "build_install_jts_ring_ioplug $ROOT/cache",
+            ["park", "build"],
+        ),
+        (
+            "deploy/.requirements-full.txt",
+            "opt/.venv/pyvenv.cfg",
+            "install_staged_dependencies full",
+            ["park"],
+        ),
     ],
 )
-def test_an_unchanged_source_neither_builds_nor_parks(tmp_path, source, step, work):
+def test_only_an_unchanged_source_and_artifact_skip_the_build_and_the_park(
+    tmp_path, source, artifact, step, did
+):
+    """`replaced`: an installer from before the stamps built into the same path."""
     inputs = tmp_path / "repo" / source
     inputs.parent.mkdir(parents=True)
     inputs.write_text("one\n", encoding="utf-8")
@@ -2410,15 +2427,15 @@ def test_an_unchanged_source_neither_builds_nor_parks(tmp_path, source, step, wo
     script = f"""
 ROOT={shlex.quote(str(tmp_path))}; REPO_DIR=$ROOT/repo; INSTALL_DIR=$ROOT/opt
 JTS_RING_IOPLUG_PROVENANCE=$ROOT/record; JTS_RING_ALSA_PLUGIN_DIR=$ROOT; FANIN_BIN=$ROOT/bin/fanin
-artifact=$ROOT/cache/$JTS_RING_IOPLUG_SO
-[[ {source} != rust/* ]] || artifact=$ROOT/cache/target/release/jasper-fanin
+artifact=$ROOT/{artifact}
 chown() {{ :; }}; install_file_atomic() {{ :; }}; record_ring_ioplug_provenance() {{ :; }}
 park_units_before_build() {{ echo "event park"; }}
 run_contained_build() {{
     echo "event build"; mkdir -p "${{artifact%/*}}"; : >"$artifact"; chmod 0755 "$artifact"
 }}
-for pass in first unchanged changed; do
+for pass in first unchanged changed replaced; do
     [[ $pass != changed ]] || echo two >"$REPO_DIR/{source}"
+    [[ $pass != replaced ]] || echo other >"$artifact"
     echo "event $pass"; {step}
 done
 """
@@ -2431,8 +2448,7 @@ done
         for line in result.stdout.splitlines()
         if line.startswith("event ")
     ]
-    did = ["park", work] if work else ["park"]
-    assert events == ["first", *did, "unchanged", "changed", *did]
+    assert events == ["first", *did, "unchanged", "changed", *did, "replaced", *did]
 
 
 def _systemd_run_stub(tmp_path: Path, rc: int) -> tuple[dict[str, str], Path]:

@@ -40,14 +40,18 @@ build_sandbox_jobs() {
     printf '%s\n' "${jobs}"
 }
 
-# `<artifact>.jts-key` names the inputs that an installed or cached artifact was
-# made from.
+# `<artifact>.jts-key` names the inputs of an installed or cached artifact, and its
+# bytes: an installer that knows no stamps can replace the artifact alone.
+_artifact_stamp() {
+    printf '%s %s\n' "$2" "$(sha256sum <"$1" | cut -d' ' -f1)"
+}
+
 artifact_is_current() {
-    [[ -e "$1" && "$(cat "$1.jts-key" 2>/dev/null)" == "$2" ]]
+    [[ -e "$1" && "$(cat "$1.jts-key" 2>/dev/null)" == "$(_artifact_stamp "$@")" ]]
 }
 
 stamp_artifact() {
-    printf '%s\n' "$2" >"$1.jts-key"
+    _artifact_stamp "$@" >"$1.jts-key"
 }
 
 # The key of a source build: each file under `$1`, and the other arguments (the
