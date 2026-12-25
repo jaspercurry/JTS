@@ -1,35 +1,14 @@
 """The crossover geometry Sound DECLARES, and the change one candidate asks for.
 
-``/sound``'s design draft spells a crossover as ``frequency_hz`` /
-``filter_type`` / ``slope_db_per_octave``; a measured candidate's
-:class:`~jasper.active_speaker.profile.CrossoverRegion` spells the same fact as
-``fc_hz`` / ``target_type`` / ``order``. This is the one place the two are
-compared, and the one place their difference becomes an instruction. The change
-is derived from the candidate, never from an advisory selection record, so the
-declaration and the emitted graph cannot disagree. Nothing here writes:
-``sound_setup`` owns the single durable writer.
+``/sound``'s design draft spells a crossover as ``frequency_hz`` / ``filter_type`` / ``slope_db_per_octave``; a
+measured candidate's :class:`~jasper.active_speaker.profile.CrossoverRegion` spells the same fact as ``fc_hz`` /
+``target_type`` / ``order``. This is the one place the two are compared.
 
-**Why the comparison has to exist at all.**
-``measurement_emit.require_candidate_speaker_identity`` compares
-``ActiveSpeakerPreset.speaker_identity()``: the candidate's ``source_preset``
-must name the same physical speaker — crossover regions included — as the
-preset recompiled *now* from the saved declaration. So a candidate measured at
-a crossover the declaration does not carry can only be applied by making the
-declaration carry it FIRST. That is what :class:`CrossoverDeclarationChange`
-describes, and what
-``jasper.web.sound_design_draft.apply_measured_crossover_geometry`` writes.
-
-**Why it is derived from the candidate rather than read off a selection
-record.** The candidate is the artifact that will be applied; a persisted
-recommendation is a claim *about* it. Deriving the change from the candidate
-means the declaration and the emitted graph cannot disagree by construction,
-and it leaves exactly one answer to "what crossover is this apply asking for".
-An advisory record — the retired corner selector's recommendation was one, and
-whatever supersedes it will be another — stays what it is: evidence a screen
-may render, and not a gate it was never able to keep honest.
-
-**Nothing here writes.** This module derives and refuses; ``sound_setup`` owns
-the single durable writer.
+``measurement_emit.require_candidate_speaker_identity`` compares the candidate's ``source_preset``, crossover regions
+included, with the preset recompiled *now* from the saved declaration. So a candidate measured at a crossover the
+declaration does not carry can be applied only after the declaration carries it. The change is derived from the
+candidate, never from a recommendation about it, so the declaration and the emitted graph cannot disagree. Nothing
+here writes: ``jasper.web.sound_design_draft.apply_measured_crossover_geometry`` does.
 """
 
 from __future__ import annotations
@@ -66,33 +45,22 @@ __all__ = [
     "preset_crossover_geometry",
 ]
 
-#: Frequencies this close are the same declared corner. Named once so the
-#: derivation, the writer's compare-and-swap and the tests share one number.
+#: Frequencies this close are the same declared corner.
 FC_SAME_HZ_TOL = 0.05
 
-#: Slopes this close are the same declared slope. Tighter than the frequency
-#: tolerance on purpose: ``declaration_vocabulary._slope_to_lr_order`` compiles
-#: exactly 12 / 24 / 48 dB/octave and refuses anything 0.01 away, so a looser
-#: tolerance here could call two slopes the same that compile to different
-#: orders.
+#: Slopes this close are the same declared slope. Tighter than the frequency tolerance on purpose:
+#: ``declaration_vocabulary._slope_to_lr_order`` compiles exactly 12 / 24 / 48 dB/octave and refuses anything 0.01
+#: away, so a looser tolerance could call two slopes the same that compile to different orders.
 SLOPE_SAME_DB_TOL = 0.005
 
-#: The role whose declared protection floor bounds a crossover corner, spelled
-#: as its sibling, ``camilla_yaml``'s emit gate, spells it.
+#: The role whose declared protection floor bounds a crossover corner.
 _PROTECTED_ROLE = "tweeter"
 
-#: ``reason=`` slug of the apply path's below-floor refusal. Machine-readable
-#: half of a hearing-safety refusal: the operator sentence may be reworded,
-#: this may not.
 CROSSOVER_BELOW_DECLARED_FLOOR = "crossover_below_declared_protection_floor"
 
 
 class CrossoverBelowDeclaredFloor(ValueError):
-    """A crossover corner sits below the protected driver's declared floor.
-
-    Carries :attr:`reason` (the stable slug) beside the household sentence, and
-    one blocker issue whose ``evidence`` holds the corner and the floor.
-    """
+    """A crossover corner sits below the protected driver's declared floor; the blocker's ``evidence`` holds both."""
 
     def __init__(self, message: str, evidence: Mapping[str, Any]) -> None:
         super().__init__(message)
@@ -102,12 +70,8 @@ class CrossoverBelowDeclaredFloor(ValueError):
 
 @dataclass(frozen=True)
 class CrossoverGeometry:
-    """One crossover, in the declaration's own vocabulary.
-
-    ``filter_type`` and ``slope_db_per_octave`` are the *declared* spellings
-    (``"Linkwitz-Riley"``, ``24.0``), never the preset's compiled ones
-    (``"LinkwitzRiley"``, ``order=4``): this value is written back into
-    ``/sound``.
+    """One crossover in the *declared* spellings (``"Linkwitz-Riley"``, ``24.0``), never the preset's compiled ones
+    (``"LinkwitzRiley"``, ``order=4``): this value is written back into ``/sound``.
     """
 
     fc_hz: float
@@ -115,14 +79,11 @@ class CrossoverGeometry:
     slope_db_per_octave: float
 
     def same_filter_as(self, other: "CrossoverGeometry") -> bool:
-        """Whether both name the same filter, asked of the module that compiles
-        it — a household's ``"LR"`` is not a crossover change."""
+        """Asked of the module that compiles it: a household's ``"LR"`` is not a crossover change."""
 
         return same_declared_filter_type(self.filter_type, other.filter_type)
 
     def matches(self, other: "CrossoverGeometry") -> bool:
-        """Whether both describe the same declared crossover."""
-
         return (
             math.isclose(self.fc_hz, other.fc_hz, abs_tol=FC_SAME_HZ_TOL)
             and self.same_filter_as(other)
@@ -136,10 +97,8 @@ class CrossoverGeometry:
 
 @dataclass(frozen=True)
 class CrossoverDeclarationChange:
-    """What one candidate asks ``/sound`` to declare, and what it declares now.
-
-    ``configured`` is read from the live draft and is what the writer's
-    compare-and-swap checks; ``selected`` is read off the candidate's preset.
+    """``configured`` is read from the live draft, and the writer compares it before it writes; ``selected`` is read
+    off the candidate's preset.
     """
 
     between_roles: tuple[str, str]
@@ -155,12 +114,8 @@ def _finite_positive(value: Any) -> float | None:
 def preset_crossover_geometry(
     preset: Any,
 ) -> tuple[tuple[str, str], CrossoverGeometry] | None:
-    """The single crossover a preset declares, in the declaration's vocabulary.
-
-    ``None`` for anything that is not exactly one region compiled from exactly
-    one declared filter: no regions, two or more (a three-way declares two
-    entries and this seam writes one), or a region no declared spelling
-    compiles to. Each is a real refusal — the alternative is guessing.
+    """The single crossover a preset declares, in the declaration's vocabulary. ``None`` for anything but exactly one
+    region compiled from one declared filter: a three-way declares two entries and this seam writes one.
     """
 
     regions = tuple(getattr(preset, "crossover_regions", None) or ())
@@ -182,11 +137,7 @@ def preset_crossover_geometry(
 def matching_declared_candidate_index(
     candidates: Sequence[Any], between_roles: tuple[str, str]
 ) -> int | None:
-    """Index of the ONE declared crossover entry for ``between_roles``.
-
-    ``None`` when it is missing or ambiguous. One matcher, shared with the
-    writer in ``sound_setup``, so the entry read is the entry written.
-    """
+    """Index of the ONE declared crossover entry for ``between_roles``; ``None`` when it is missing or ambiguous."""
 
     matches = [
         index
@@ -200,12 +151,8 @@ def matching_declared_candidate_index(
 def declared_crossover_geometry(
     design_draft: Any, between_roles: tuple[str, str]
 ) -> CrossoverGeometry | None:
-    """What ``/sound`` declares for ``between_roles`` right now, or ``None``.
-
-    ``None`` when the draft has no manual settings, no unambiguous entry for
-    these roles, or an entry omitting any of the three fields. ``design_draft``
-    drops empty fields on save, so an entry with no declared slope must be left
-    alone rather than completed with a number nobody declared.
+    """What ``/sound`` declares for ``between_roles`` right now. ``None`` too for an entry omitting any of the three
+    fields: ``design_draft`` drops empty fields on save, and a slope nobody declared must not be made up.
     """
 
     manual = design_draft.get("manual_settings") if isinstance(design_draft, Mapping) else None
@@ -230,12 +177,8 @@ def declared_crossover_geometry(
 def declaration_change_for_candidate(
     *, source_preset: Any, design_draft: Any
 ) -> CrossoverDeclarationChange | None:
-    """The declaration change this candidate needs, or ``None`` for none.
-
-    ``None`` means this apply writes nothing to ``/sound``: the candidate was
-    measured at exactly the declared crossover, or the two cannot be reconciled
-    at all (:func:`preset_crossover_geometry` and
-    :func:`declared_crossover_geometry` each say why).
+    """The declaration change this candidate needs. ``None`` writes nothing to ``/sound``: the candidate was measured
+    at the declared crossover, or the two cannot be reconciled.
     """
 
     resolved = preset_crossover_geometry(source_preset)
@@ -251,14 +194,9 @@ def declaration_change_for_candidate(
 
 
 def assert_crossover_honours_declared_floor(preset: Any) -> None:
-    """Refuse a preset whose crossover is below the protected driver's floor.
-
-    The apply path's BOUNDARY re-check, on the same condition the emit gate
-    refuses, through the shared rule
-    ``driver_protection.protection_highpass_floor_satisfied``: *at* the floor is
-    legal, below it is refused, an undeclared floor is honoured unchanged, and a
-    declared floor with no readable corner is refused.
-
+    """Refuse a preset whose crossover is below the protected driver's floor: the apply path's BOUNDARY re-check, on
+    the emit gate's own condition (``driver_protection.protection_highpass_floor_satisfied``). *At* the floor is
+    legal, an undeclared floor is honoured unchanged, and a declared floor with no readable corner is refused.
     """
 
     floor_hz = declared_protection_floor_hz(preset, _PROTECTED_ROLE)
@@ -267,8 +205,7 @@ def assert_crossover_honours_declared_floor(preset: Any) -> None:
         highpass_hz=crossover_hz, floor_hz=floor_hz
     ):
         return
-    # Unreachable with floor_hz None: the shared predicate honours an absent
-    # floor, so a refusal here always has a real declared number to name.
+    # Unreachable with floor_hz None: the shared predicate honours an absent floor.
     assert floor_hz is not None
     floor = format_protection_hz(floor_hz)
     if crossover_hz is None:

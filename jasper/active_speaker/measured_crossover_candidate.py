@@ -4,10 +4,8 @@
 
 """Measured crossover candidates and their graph proof.
 
-Delay and polarity use the preset's CrossoverRegion fields. Baseline graphs
-apply polarity through the per-driver Gain filter; the split mixer must stay
-a no-op inverter so the two stages cannot cancel the intended inversion.
-Absent alignment preserves the source preset's existing delay and polarity.
+Polarity rides the per-driver Gain filter; the split mixer must stay a no-op inverter, so the two stages cannot cancel
+the intended inversion. Absent alignment preserves the source preset's delay and polarity.
 """
 
 from __future__ import annotations
@@ -72,7 +70,7 @@ CANDIDATE_KIND = "jts_measured_crossover_candidate_v2"
 
 _POLARITY_VALUES = frozenset({POLARITY_KEEP, POLARITY_INVERT})
 
-# The optional fields: to_dict writes each one, empty or not, and from_mapping requires each one.
+# to_dict writes each optional field, empty or not, and from_mapping requires each one.
 _OPTIONAL_FIELD_TYPES = {field.name: field.type for row in PROGRAM_DOCUMENT_ORDER for field in row.candidate_fields}
 
 _ROOM_CORRECTION_KEYS = frozenset({
@@ -108,8 +106,6 @@ def linearization_filters_by_role(
 
 
 class MeasuredCrossoverCandidateError(ValueError):
-    """A measured crossover candidate value is malformed or unsafe."""
-
     def __init__(self, code: str, detail: str | None = None) -> None:
         super().__init__(detail or code)
         self.code = code
@@ -121,7 +117,7 @@ def _refuse(code: str, detail: str) -> NoReturn:
 
 
 def _region_for_role(preset: ActiveSpeakerPreset, role: str) -> CrossoverRegion:
-    """The single crossover region owning ``role`` (fail-closed if ambiguous)."""
+    """The one crossover region that owns ``role``; more than one refuses."""
 
     matches = [
         region
@@ -139,11 +135,7 @@ def _region_for_role(preset: ActiveSpeakerPreset, role: str) -> CrossoverRegion:
 def _validated_rear_calibration(
     raw: Mapping[str, Any], preset: ActiveSpeakerPreset
 ) -> dict[str, Any]:
-    """The speaker's rear calibration document (ADR-0480), or a typed refusal.
-
-    One document drives every side's cabinet (ADR-0481). A document in any other
-    shape refuses as ``rear_calibration_invalid``.
-    """
+    """One document drives every side's cabinet (ADR-0480, ADR-0481)."""
     if not _rear_stage_channels(preset):
         _refuse(
             REAR_TOPOLOGY_UNSUPPORTED,
@@ -159,11 +151,8 @@ def _validated_rear_calibration(
 def _validated_room_correction(
     raw: Mapping[str, Any], *, layout_sides: tuple[str, ...]
 ) -> Mapping[str, Any]:
-    """The room PEQ set ``raw`` claims, refused whole if its shape is wrong.
-
-    Empty is the ordinary case. The room prescription door composes the set and
-    reports its taste thresholds against the measured median; this checks only
-    shape and the record's own sums at the persistence boundary (`See ADR-0461`).
+    """The room PEQ set ``raw`` claims, refused whole if its shape or its own sums are wrong. The room prescription
+    door reports its taste thresholds (`See ADR-0461`).
     """
 
     if not raw:
@@ -266,15 +255,12 @@ def _validated_room_correction(
 
 @dataclass(frozen=True)
 class MeasuredCrossoverAlignment:
-    """Optional measured delay/polarity refinement for one crossover region.
+    """Optional measured delay/polarity refinement for one crossover region; the three fields travel together or not
+    at all.
 
-    All three fields travel together or not at all — never a partial claim.
-
-    Sign convention: ``delay_us`` is a non-negative magnitude and ``delay_role``
-    names the branch that receives the DSP ``Delay`` filter. ``polarity``
-    always describes the region's *upper* driver relative to its lower
-    (reference) driver: ``"keep"`` leaves the persisted polarity, ``"invert"``
-    flips it.
+    ``delay_us`` is a non-negative magnitude and ``delay_role`` names the branch that receives the DSP ``Delay``
+    filter. ``polarity`` always describes the region's *upper* driver relative to its lower one: ``"keep"`` leaves the
+    persisted polarity, ``"invert"`` flips it.
     """
 
     delay_us: float | None = None
@@ -329,40 +315,26 @@ _NO_ALIGNMENT = MeasuredCrossoverAlignment()
 
 @dataclass(frozen=True)
 class MeasuredCrossoverCandidate:
-    """A v2 measured-crossover proposal: required trims + optional alignment.
+    """A measured-crossover proposal: required trims and optional layers. An optional field joins the fingerprint only
+    when it is not empty.
 
-    ``linearization`` entries come in two shapes: a FITTED role
-    (``linearization_fit.LinearizationFit.to_dict``) and a COMPOSED role
-    (``filters`` only: ``candidate_parts.compose_candidate`` keeps nothing
-    else), so every reader must treat a fit-quality key as OPTIONAL rather than
-    a shape guarantee. Only the compact fit result is persisted, never the
-    underlying ``EnvelopeCurve``.
+    ``linearization`` entries come in two shapes: a FITTED role (``linearization_fit.LinearizationFit.to_dict``) and a
+    COMPOSED role (``filters`` only, from ``candidate_parts.compose_candidate``), so a reader must treat a fit-quality
+    key as OPTIONAL.
 
-    ``exclusion_evidence`` is ``{"trusted_floor_hz"}``: the floor below which
-    the speaker sections' gated woofer evidence is not trusted, so where the
-    room layer stops (ADR-0256 rule 1, ADR-0424). ``compose_candidate`` is its
-    only writer.
+    ``exclusion_evidence`` is ``{"trusted_floor_hz"}``: the floor below which the speaker sections' gated woofer
+    evidence is not trusted, so where the room layer stops (ADR-0256 rule 1, ADR-0424).
 
-    ``blend_correction`` is a flat ``[{biquad_type, freq, q, gain}, ...]`` list
-    emitted pre-split on the stereo bus because it describes the SUM, not a
-    driver. It is also the round's INCUMBENT record: the next round reads it off
-    the applied candidate to know what its summed measurement rode through.
+    ``blend_correction`` is a flat ``[{biquad_type, freq, q, gain}, ...]`` list emitted pre-split on the stereo bus,
+    because it describes the SUM and not a driver.
 
-    ``room_correction`` is the modal-band PEQ set: ``{"sides": {side: [{freq,
-    q, gain}, ...]}, "ceiling_hz", "ceiling_source", "basis", "boost_db_total",
-    "level_cost_db"}``, where ``basis`` is the round and ``room.json`` median-section
-    digest the set was prescribed from. The room prescription door is its only
-    writer; :func:`_validated_room_correction` re-checks it here against the
-    room layer's limits.
+    ``room_correction`` is the modal-band PEQ set ``{"sides": {side: [{freq, q, gain}, ...]}, "ceiling_hz",
+    "ceiling_source", "basis", "boost_db_total", "level_cost_db"}``; ``basis`` names the round and the ``room.json``
+    median digest it was prescribed from.
 
-    ``rear_calibration`` is the speaker's one ``jts_rear_calibration`` document
-    (ADR-0480, ADR-0481). Present, the baseline emitter compiles it into the
-    cardioid stage of every side and the rear woofers play; absent, the rear
-    outputs stay terminally muted. ``_validated_rear_calibration`` re-checks it here.
-
-    Every optional field above is frozen through the same exact-JSON-data walk,
-    participates in the fingerprint when non-empty, and is omitted from the
-    fingerprinted core when empty.
+    ``rear_calibration`` is the speaker's one ``jts_rear_calibration`` document (ADR-0480, ADR-0481). Present, the
+    baseline emitter compiles it into every side's cardioid stage and the rear woofers play; absent, the rear outputs
+    stay terminally muted.
     """
 
     program_id: str
@@ -424,8 +396,6 @@ class MeasuredCrossoverCandidate:
                     "delay_role_unknown",
                     "delay_role must be one of the preset's declared driver roles",
                 )
-            # Fail closed at construction, not at first apply, when the role
-            # does not identify exactly one crossover region.
             _region_for_role(self.source_preset, self.alignment.delay_role)
         try:
             frozen_analysis = DspPredecessor({"analysis": self.analysis}).state[
@@ -434,8 +404,6 @@ class MeasuredCrossoverCandidate:
         except NullWalkError as exc:
             _refuse("analysis_invalid", f"analysis must be exact JSON data: {exc}")
         object.__setattr__(self, "analysis", frozen_analysis)
-        # The mapping-shaped optional fields: one exact-JSON-data walk each,
-        # refusing as ``<name>_invalid``.
         for name in (k for k, kind in _OPTIONAL_FIELD_TYPES.items() if kind is dict):
             value = getattr(self, name)
             if not isinstance(value, Mapping):
@@ -464,10 +432,7 @@ class MeasuredCrossoverCandidate:
                 self.rear_calibration, self.source_preset,
             )
             object.__setattr__(self, "rear_calibration", document)
-        # A list, not a mapping, so the shape check differs from its neighbours
-        # above; the exact-JSON-data walk and the freeze are the same.
-        # Cuts-only is enforced at the emitter boundary
-        # (``camilla_yaml.filters._validated_blend_correction``), not re-checked here.
+        # Cuts-only is enforced at the emitter boundary (``camilla_yaml.filters._validated_blend_correction``).
         if (
             not isinstance(self.blend_correction, Sequence)
             or isinstance(self.blend_correction, (str, bytes, Mapping))
@@ -514,24 +479,17 @@ class MeasuredCrossoverCandidate:
         return core
 
     def to_dict(self) -> dict[str, Any]:
-        """Persist the fingerprinted core with explicit empty optional fields."""
         payload = self._core()
         for key, empty in _OPTIONAL_FIELD_TYPES.items():
             payload.setdefault(key, empty())
         return {**payload, "fingerprint": self.fingerprint}
 
     def driver_corrections(self) -> dict[str, dict[str, float | bool]]:
-        """The compiler-ready ``{role: {gain_db, delay_ms, inverted}}`` mapping."""
-
         return driver_corrections(self)
 
     @classmethod
     def from_mapping(cls, raw: Any) -> "MeasuredCrossoverCandidate":
-        """Strictly reopen one persisted candidate without re-deriving evidence.
-
-        Every field ``to_dict`` writes is required; the reopened candidate must
-        reproduce the persisted fingerprint.
-        """
+        """Reopen one persisted candidate, which must reproduce its persisted fingerprint."""
 
         required = {
             "schema_version",
@@ -605,10 +563,7 @@ def room_peqs_from_correction(
     room_correction: Mapping[str, Any],
     preset: ActiveSpeakerPreset,
 ) -> tuple[PeqFilter, ...]:
-    """Decode an accepted room correction into the emitter's one PEQ list.
-
-    Every side carries the same list (ADR-0467), so the first side's is it.
-    """
+    """Every side carries the same list (ADR-0467), so the first side's is it."""
 
     if not room_correction:
         return ()
@@ -630,8 +585,6 @@ def room_peqs_from_correction(
 def candidate_room_peqs(
     candidate: MeasuredCrossoverCandidate,
 ) -> tuple[PeqFilter, ...]:
-    """The room PEQs that play on every side; ``()`` when absent (ADR-0467)."""
-
     return room_peqs_from_correction(
         candidate.room_correction,
         candidate.source_preset,
@@ -647,22 +600,15 @@ def candidate_on_declaration(
 
 
 def quantized_delay_ms(delay_us: float) -> float:
-    """The one µs to ms quantizer of a ``Delay`` filter: the emitter's own ``fmt``.
-
-    The candidate's preset and its graph proof share it. A second recipe such as
-    ``round(µs/1000, 6)`` disagrees on about 0.4% of the range and refuses a
-    good graph.
+    """The one µs to ms quantizer of a ``Delay`` filter, shared by the candidate's preset and its graph proof. A
+    second recipe such as ``round(µs/1000, 6)`` disagrees on about 0.4% of the range and refuses a good graph.
     """
     return float(fmt(delay_us / 1000.0))
 
 
 def effective_preset(candidate: MeasuredCrossoverCandidate) -> ActiveSpeakerPreset:
-    """The preset with the candidate's alignment written into its region fields.
-
-    Absent alignment returns ``candidate.source_preset`` unchanged. Present
-    alignment writes ``delay_ms``/``delay_target_driver`` onto the region
-    ``delay_role`` identifies, and flips that region's ``upper_polarity`` only
-    when ``polarity == "invert"``.
+    """The preset with the candidate's alignment written into its region fields. ``upper_polarity`` flips only when
+    ``polarity == "invert"``.
     """
 
     alignment = candidate.alignment
@@ -698,8 +644,6 @@ def effective_preset(candidate: MeasuredCrossoverCandidate) -> ActiveSpeakerPres
 def driver_corrections(
     candidate: MeasuredCrossoverCandidate,
 ) -> dict[str, dict[str, float | bool]]:
-    """The exact compiler-ready refinement this candidate proposes."""
-
     preset = effective_preset(candidate)
     polarity = role_polarity(preset)
     roles = required_driver_roles(preset.way_count)
@@ -720,10 +664,8 @@ def compile_candidate_config(
     playback_device: str,
     **emit_kwargs: Any,
 ) -> str:
-    """Compile the candidate's baseline YAML — the one Layer-A emission path.
-
-    Delay and inversion come from ``corrections`` only; the split mixer never
-    inverts.
+    """Compile the candidate's baseline YAML. Delay and inversion come from ``corrections`` only; the split mixer
+    never inverts.
     """
 
     preset = effective_preset(candidate)
@@ -742,14 +684,9 @@ def compile_candidate_config(
 
 
 def prove_candidate_config(candidate: MeasuredCrossoverCandidate, yaml_text: str) -> None:
-    """Re-prove a compiled candidate graph before it is ever applied.
-
-    Fail-closed, no I/O: raises :class:`MeasuredCrossoverCandidateError` on the
-    first failing proof. Each is an independent second check at the candidate
-    boundary: the graph keeps its volume ceiling, every tweeter output keeps its
-    protective high-pass, and an aligned candidate binds exactly one ``Delay``
-    filter for ``delay_role``, on that role's channels, at the requested
-    ``delay_us``.
+    """Re-prove a compiled candidate graph before it is applied: a second check, independent of the emitter, that the
+    graph keeps its volume ceiling, that every tweeter output keeps its protective high-pass, and that an aligned
+    candidate binds exactly one ``Delay`` filter for ``delay_role``, on that role's channels, at ``delay_us``.
     """
 
     try:
