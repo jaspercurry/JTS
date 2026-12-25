@@ -51,7 +51,7 @@ CacheDirectory=librespot
 CacheDirectoryMode=0700
 # Volume curve: --volume-ctrl log is linear in dB, and --volume-range 50 is the
 # household curve's default floor of -50 dB (jasper/volume/volume_curve.py), so
-# one percent is one gain for Spotify and for the other sources.
+# one percent is about one gain for Spotify, AirPlay and USB.
 #
 # Format: S24_3 + tpdf dither = 24-bit packed output with triangular-
 # distribution dither, ~141 dB SNR, well below any DAC noise floor.
