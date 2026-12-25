@@ -17,6 +17,7 @@ from jasper.tools import google_creds
 from jasper.cli.doctor import _shared, privsep
 from jasper.cli.doctor import secret_compartments as sc
 from jasper.cli.doctor.secret_compartments import COMPARTMENTS
+from tests.install_surface import create_service_users
 from tests.systemd_unit_helpers import value_for, values_for
 
 
@@ -351,27 +352,9 @@ def test_compartments_cover_exactly_the_two_phase4_groups():
     assert {c.group for c in COMPARTMENTS} == _EXPECTED_COMPARTMENT_GROUPS
 
 
-def _groupadd_names(script_text: str) -> set[str]:
-    """Every group name a ``groupadd`` invocation creates in a shell script,
-    parsed by structure (the command + its flags) rather than matched as a
-    literal substring, so the check survives a flag reorder."""
-    names: set[str] = set()
-    for line in script_text.splitlines():
-        tokens = line.strip().split()
-        if not tokens or tokens[0] != "groupadd":
-            continue
-        args = [t for t in tokens[1:] if not t.startswith("-")]
-        names.update(args)
-    return names
-
-
 def test_compartment_groups_are_created_by_install():
-    sh = (ROOT / "deploy/lib/install/service-users.sh").read_text()
-    created = _groupadd_names(sh)
-    missing = _EXPECTED_COMPARTMENT_GROUPS - created
-    assert not missing, (
-        f"service-users.sh must create the compartment group(s) {sorted(missing)}"
-    )
+    _, created, _ = create_service_users()
+    assert _EXPECTED_COMPARTMENT_GROUPS <= created
 
 
 def test_members_mirror_the_units_supplementary_groups():

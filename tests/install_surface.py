@@ -5,6 +5,7 @@
 """Helpers for assertions over deploy/install.sh plus sourced install libs."""
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 
@@ -38,3 +39,50 @@ getent() {
 }
 chgrp() { :; }
 """
+
+
+#: In-memory account tools over `$GROUPS_ON_IMAGE`: a name that no group has
+#: fails as the real tools do (exit 6).
+_ACCOUNT_TOOLS = r"""
+_groups=" ${GROUPS_ON_IMAGE} "; _users=" "
+_known() { local g; for g in ${1//,/ }; do [[ "$_groups" == *" $g "* ]] || return 6; done; }
+getent() { case "$1" in group) _known "$2" ;; passwd) [[ "$_users" == *" $2 "* ]] ;; esac; }
+groupadd() { _groups+="${!#} "; echo "CALL groupadd ${!#}"; }
+useradd() {
+    local user="${!#}" primary="${!#}" arg previous=
+    for arg in "$@"; do
+        [[ "$previous" != -g ]] || primary="$arg"
+        previous="$arg"
+    done
+    [[ "$primary" == "$user" ]] || _known "$primary" || return
+    _users+="${user} "
+    echo "CALL useradd ${user} ${primary}"
+}
+usermod() { _known "$2" || return; echo "CALL usermod $3 $2"; }
+"""
+
+
+def create_service_users(
+    *, absent: str = "",
+) -> tuple[int, set[str], dict[str, tuple[str, set[str]]]]:
+    """Run the installer's account step on an image without the group `absent`.
+
+    Returns its exit status, the groups it made and user -> (primary group,
+    supplementary groups)."""
+    on_image = {"audio", "bluetooth", "input", "systemd-journal", "video"} - {absent}
+    result = subprocess.run(
+        ["bash", "-c", f'set -euo pipefail\n{_ACCOUNT_TOOLS}\n'
+         f'source "{INSTALL_LIB_DIR}/service-users.sh"\ncreate_jasper_service_users'],
+        env={"PATH": "/usr/bin:/bin", "GROUPS_ON_IMAGE": " ".join(sorted(on_image))},
+        capture_output=True, text=True, timeout=20,
+    )
+    made: set[str] = set()
+    users: dict[str, tuple[str, set[str]]] = {}
+    for call in (line.split()[1:] for line in result.stdout.splitlines() if line.startswith("CALL ")):
+        if call[0] == "groupadd":
+            made.add(call[1])
+        elif call[0] == "useradd":
+            users[call[1]] = (call[2], set())
+        else:
+            users[call[1]][1].update(call[2].split(","))
+    return result.returncode, made, users
