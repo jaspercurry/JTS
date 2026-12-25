@@ -56,8 +56,6 @@ SUPPORTED_PROTECTION_KINDS = {"highpass", "lowpass"}
 
 
 class DriverSafetyProfileError(CodedFieldError):
-    """Raised when research or safety-profile input is malformed."""
-
     #: A refused manual row's own values, which a save from /sound/speaker/ would drop (#2902).
     declared: dict[str, Any] | None = None
 
@@ -87,8 +85,6 @@ def _driver_research_channels(
 
 
 def driver_research_targets(topology: OutputTopology) -> list[dict[str, Any]]:
-    """Describe researchable drivers using the measurement target contract."""
-
     return [
         physical_driver_target(topology, group, channel)
         for group, channel in _driver_research_channels(topology)
@@ -127,10 +123,8 @@ def _normalise_protection_filters(value: Any, field_name: str) -> list[dict[str,
             f"{prefix}.minimum_slope_db_per_octave",
         )
         if cutoff is None or slope is None:
-            # "Required but unpublished" has no encoding here and deliberately
-            # gets none: under the best-estimate contract the honest answer is a
-            # declared engineering estimate an operator can see and correct, not
-            # a marker that leaves the driver unprotected-but-declared.
+            # "Required but unpublished" gets no encoding: the honest answer is a declared estimate an operator can
+            # see and correct, not a marker that leaves the driver unprotected-but-declared.
             raise DriverSafetyProfileError(
                 f"{prefix} requires cutoff_hz and minimum_slope_db_per_octave; "
                 "a required filter whose numbers are unpublished takes a "
@@ -218,14 +212,11 @@ def normalise_driver_safety_fields(
     *,
     research: bool,
 ) -> dict[str, Any]:
-    """Normalize the safety fields shared by research and visible settings."""
-
     if not isinstance(value, Mapping):
         raise DriverSafetyProfileError(f"{field_name} must be an object")
     out: dict[str, Any] = {}
-    # The OWNER of this driver's low limit is parsed here, with the safety
-    # fields rather than the advisory display ones: one parse site across the
-    # design draft, the research result and the profile's manual settings.
+    # The OWNER of this driver's low limit is parsed here, with the safety fields: one parse site for the design
+    # draft, the research result and the profile's manual settings.
     low_limit_hz = _positive_float(
         value.get("recommended_highpass_hz"),
         f"{field_name}.recommended_highpass_hz",
@@ -302,7 +293,7 @@ def build_driver_research_context(
     operator_inputs: Mapping[str, Any],
     manual_settings: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Describe installed hardware, excluding prior tuning and protection limits."""
+    """The installed hardware, without prior tuning or protection limits."""
 
     channels = _driver_research_channels(topology)
     role_counts: dict[str, int] = {}
@@ -376,34 +367,21 @@ def validate_research_result_binding(
         )
 
 
-# --- One implausible low limit, two authors, two answers ---------------------
+# Declared values are the only refusing authority; class tables may prefill, disclose and serve as fallback, never
+# refuse a declaration (ADR-0227 §1). So an implausible low limit is split by AUTHOR: a RESEARCH REPLY outside the
+# band is REFUSED at intake, because an LLM misreading a datasheet is not an operator's choice; an OPERATOR-TYPED
+# value lands a warning and SAVES.
 #
-# Declared values are the only refusing authority; class tables may prefill,
-# disclose and serve as fallback, never refuse a declaration (ADR-0227 §1).
-# The plausibility band is anchored on the class table, so it is split by
-# AUTHOR:
-#
-#   * a RESEARCH REPLY outside the band is REFUSED at intake, below — an LLM
-#     misreading a datasheet is not an operator's choice, and refusing at the
-#     paste keeps the bad number from becoming a declaration;
-#   * an OPERATOR-TYPED value outside it lands a loud warning that SAVES
-#     (``_target_low_limit_warnings``).
-#
-# What protects the driver at a low declared figure lives elsewhere: the derived
-# protective high-pass proved in the emitted graph, the absolute corner floor,
-# the declared-floor gates, and the excitation level ceilings.
+# What protects the driver at a low declared figure: the derived protective high-pass proved in the emitted graph, the
+# absolute corner floor, the declared-floor gates, and the excitation level ceilings.
 
 
-#: How much of a ``driver_style`` one diagnosis sentence may quote verbatim. The
-#: style is FREE-FORM up to 80 characters while the longest style this build
-#: registers is 23 (``horn_compression_driver``), so one more than that
-#: ellipsizes only a value no table here describes.
+#: How much of a ``driver_style`` a diagnosis may quote: the style is FREE-FORM up to 80 characters, and the longest
+#: one a table here describes is 23.
 _DIAGNOSIS_STYLE_MAX_CHARS = 24
 
 
 def _ellipsised(text: str, max_chars: int) -> str:
-    """``text`` shortened to ``max_chars``, marked so a reader sees it was cut."""
-
     if len(text) <= max_chars:
         return text
     if max_chars <= 3:
@@ -417,13 +395,8 @@ def _low_limit_implausibility_diagnosis(
     driver_style: Any,
     frequency_hz: float,
 ) -> str | None:
-    """One sentence naming WHY a declared low limit is not believable, or None.
-
-    Shared by both arms of the split above, so they cannot describe the same
-    number differently. Diagnosis only — each arm appends its own action. The
-    interpolated style is ellipsized (:data:`_DIAGNOSIS_STYLE_MAX_CHARS`)
-    because it is operator free text, and the warning arm's message has a schema
-    cap an 80-character style would blow.
+    """One sentence naming WHY a declared low limit is not believable, or ``None``. Both authors' arms ask it, so they
+    cannot judge one number differently.
     """
 
     band = driver_low_limit_plausibility_band_hz(role, driver_style=driver_style)
@@ -431,18 +404,13 @@ def _low_limit_implausibility_diagnosis(
         frequency_hz, role=role, driver_style=driver_style
     ):
         return None
-    # The class anchor, recovered from the band rather than re-read from the
-    # profile: the band IS that anchor divided and multiplied by the factor, so
-    # this cannot quote a number the band edges disagree with.
+    # The band IS the class anchor divided and multiplied by the factor, so this recovers the anchor.
     anchor_hz = band[0] * LOW_LIMIT_PLAUSIBILITY_FACTOR
     style = _ellipsised(
         str(driver_style or "").strip() or "undeclared",
         _DIAGNOSIS_STYLE_MAX_CHARS,
     )
     direction = "below" if float(frequency_hz) < band[0] else "above"
-    # "(class default N Hz)" rather than a clause: the band already IS that
-    # default divided and multiplied by the factor, and the characters saved are
-    # the headroom the warning arm needs under its message cap.
     return (
         f"declared {float(frequency_hz):g} Hz is more than "
         f"{LOW_LIMIT_PLAUSIBILITY_FACTOR:g}x {direction} the {style} class "
@@ -454,11 +422,7 @@ def validate_research_low_limit_plausibility(
     result: Mapping[str, Any],
     expected_request: Mapping[str, Any],
 ) -> None:
-    """Refuse a research reply whose declared low limit is not believable.
-
-    The REFUSING arm of the author split above, and the only one: this reads the
-    pasted packet, never a saved declaration.
-    """
+    """The REFUSING arm of the author split above: it reads the pasted packet, never a saved declaration."""
 
     styles = {
         str(target.get("target_id") or ""): target.get("driver_style")
@@ -500,8 +464,6 @@ def finalise_research_result(
     result: Mapping[str, Any],
     expected_request: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Validate the reply against the current drivers."""
-
     validate_research_result_binding(result, expected_request)
     validate_research_low_limit_plausibility(result, expected_request)
     return dict(result)
@@ -535,8 +497,6 @@ def validate_manual_target_bindings(
     topology: OutputTopology,
     manual_settings: Mapping[str, Any] | None,
 ) -> None:
-    """Refuse a driver row that does not name exactly one current physical target."""
-
     if not isinstance(manual_settings, Mapping):
         return
     targets = driver_research_targets(topology)
@@ -586,8 +546,6 @@ def _normalise_profile_manual_settings(
     topology: OutputTopology,
     manual_settings: Mapping[str, Any] | None,
 ) -> dict[str, Any] | None:
-    """Canonicalize direct safety-builder input before deriving authority."""
-
     if manual_settings is None:
         return None
     if not isinstance(manual_settings, Mapping):
@@ -665,10 +623,9 @@ def _target_issues(target: Mapping[str, Any]) -> list[str]:
         if not isinstance(measurement, list):
             reasons.append(f"{role}:measurement_band_missing")
         limits = target.get("level_duration_limits")
-        # ``max_effective_peak_dbfs`` is deliberately NOT required: most makers
-        # publish no level limit, and its ABSENCE is how a target says so —
-        # ``resolve_driver_excitation_ceilings`` reads that as the delegation the
-        # sensitivity derivation answers.
+        # ``max_effective_peak_dbfs`` is deliberately NOT required: most makers publish no level limit, and
+        # ``resolve_driver_excitation_ceilings`` reads its ABSENCE as the delegation the sensitivity derivation
+        # answers.
         if not isinstance(limits, Mapping):
             reasons.append(f"{role}:level_duration_limits_missing")
         elif limits.get("max_sweep_duration_s") is None:
@@ -693,16 +650,11 @@ def _target_issues(target: Mapping[str, Any]) -> list[str]:
             cutoff = float(item["cutoff_hz"])
             if not hard[0] <= cutoff <= hard[1]:
                 reasons.append(f"{role}:{item.get('kind')}_cutoff_outside_hard_band")
-    # No class-table veto here: a saved declaration is operator-authored, so an
-    # implausible low limit is a loud warning (``_target_low_limit_warnings``)
-    # and the refusing arm is the research-reply intake,
-    # ``validate_research_low_limit_plausibility``.
+    # No class-table refusal here: a saved declaration is operator-authored (``_target_low_limit_warnings``).
     return reasons
 
 
 def _target_low_limit_warnings(target: Mapping[str, Any]) -> list[dict[str, str]]:
-    """Disclose an implausible declared low limit."""
-
     role = str(target.get("role") or "")
     style = target.get("driver_style")
     low_limit = resolve_driver_low_limit(target, role=role, driver_style=style)
@@ -737,7 +689,6 @@ def compute_driver_safety_profile(
     manual_settings: Mapping[str, Any] | None,
     driver_research: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
-    """Compute limits and issues from the current declaration."""
     manual_settings = _normalise_profile_manual_settings(topology, manual_settings)
     manual_by_target = drivers_by_target(resolve_design_inputs(topology, manual_settings, driver_research))
     physical_targets = active_driver_targets(topology)
@@ -772,17 +723,9 @@ def compute_driver_safety_profile(
             "physical_output_index": physical.get("output_index"),
             "model": visible.get("model"),
             "manufacturer": visible.get("manufacturer"),
-            # The low limit's OWNER travels with its projections, so a reader
-            # can tell the manufacturer's declaration from what this build
-            # derived FROM it — the derived slope is
-            # ``max(published, PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE)`` and no
-            # reader could unmix the two otherwise.
-            #
-            # DECLARED provenance only: a style-default limit resolves too, and
-            # returning it would promote a code figure into a field meaning
-            # "the manufacturer published this". The pair travels together — a
-            # slope needs a frequency to condition, and a target holding one
-            # half would disagree with itself.
+            # The declared pair travels beside its projections, because the derived slope is ``max(published,
+            # PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE)`` and no reader could unmix the two. DECLARED provenance only: a
+            # style-default limit resolves too, and must not read as "the manufacturer published this".
             "recommended_highpass_hz": (
                 declared_limit.frequency_hz if declared_limit is not None else None
             ),
@@ -836,14 +779,12 @@ def driver_floor_issues(profile: Mapping[str, Any]) -> list[dict[str, Any]]:
 def driver_passbands_from_safety_profile(
     profile: Any,
 ) -> dict[str, tuple[float, float]]:
-    """Each role's own declared band, from the confirmed driver-safety profile.
+    """Each role's own declared band: ``measurement_band_hz`` narrowed by the declared protective high-pass and
+    low-pass, then clamped at Nyquist.
 
-    ``measurement_band_hz`` (the driver's published response range) narrowed by
-    the declared protective high-pass and low-pass, then clamped at Nyquist.
-    An undeclared protection edge is not invented (the published lower edge
-    stands). One chain drives every target of a role, so the role's band is the
-    band all its targets share (ADR-0462). A role with a target that has no
-    readable band, or whose shared edges cross, is OMITTED rather than guessed.
+    An undeclared protection edge is not invented. One chain drives every target of a role, so the role's band is the
+    band all its targets share (ADR-0462). A role with a target that has no readable band, or whose shared edges
+    cross, is OMITTED rather than guessed.
     """
     targets = profile.get("targets") if isinstance(profile, Mapping) else None
     if not isinstance(targets, Sequence) or isinstance(targets, (str, bytes)):
@@ -870,9 +811,7 @@ def driver_passbands_from_safety_profile(
         ceiling = declared_protection_lowpass_ceiling_hz(target)
         if ceiling is not None and ceiling < hi:
             hi = ceiling
-        # A declared band is a datasheet fact and the evaluator's is arithmetic: a
-        # supertweeter published to 40 kHz is honest, but a bound past Nyquist is
-        # aliased. The edge is clamped, never dropped, and the packet publishes it.
+        # A supertweeter published to 40 kHz is honest, but a bound past Nyquist is aliased.
         hi = min(hi, RESPONSE_NYQUIST_HZ)
         if role in out:
             shared = out[role]

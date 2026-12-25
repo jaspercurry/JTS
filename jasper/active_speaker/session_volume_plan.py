@@ -2,43 +2,17 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Session-scoped fixed measurement volume for the crossover session.
+"""One fixed measurement volume for a whole crossover session: read the household volume on open, set the measurement
+volume, restore it exactly once on close or abandon. Level differences between drivers live in the program's per-segment
+digital gains.
 
-The v2 crossover measurement flow replaces the per-step ramp/lock machinery
-with ONE fixed measurement volume
-held for the whole session: snapshot the household volume on open, set the
-fixed measurement volume, restore it exactly once on close/abandon. Per-driver level differences live in
-the program's per-segment digital gains, not in re-leveling the speaker.
+* The durable intent is written BEFORE the first volume mutation, and every set is confirmed by an independent readback.
+* A hard wall-clock ceiling bounds how long a walked-away user's speaker stays at measurement volume. It counts from the
+  durable ``opened_at``, never from a process restart.
+* The volume is proved again before EACH stimulus (:meth:`SessionVolumePlan.hold_measurement_volume`, #2925): a writer
+  that releases to the household level moves the fader under the session (ADR-0004 constraint 2).
 
-This module owns that plan. It reuses the fail-closed latch pattern the
-pre-v2 per-step leveler established — durable intent written BEFORE the
-first volume mutation, set-and-confirm through an independent readback (the
-shared :func:`jasper.camilla.volume_latch.set_and_confirm_volume`),
-and restore-exactly-once — but adds the lifecycle a *session* needs that a
-per-step lease does not:
-
-* a durable ``opened_at`` timestamp and a hard wall-clock ceiling (default
-  1800 s ≈ 2× the session TTL), so a walked-away user cannot pin the speaker at
-  measurement volume indefinitely;
-* abandon as a defined event set — explicit close and the wall-clock
-  ceiling — each draining the same restore-once path;
-* self-owned stale-active handling via the timestamp. The pre-v2 per-step
-  lease only ever turned a hydrated ``active`` state into ``unresolved`` on
-  the NEXT process start (nothing drained it within the same process); this
-  plan must NOT rely on a restart to flip states, so a hydrated ``active``
-  state past the ceiling force-drains restore here, and falls back to the
-  emergency floor + latched ``unresolved`` (the volume_recovery path) when
-  readback cannot confirm;
-* a PER-STIMULUS re-proof of the volume it opened
-  (:meth:`SessionVolumePlan.hold_measurement_volume`, #2925). "Held for the
-  whole session" is the intent; whether the fader actually stayed there is a
-  separate fact: a writer that releases to the household level rather than
-  the declared one moves the fader under the session (ADR-0004 constraint 2).
-  A per-step lease never needed this because it re-set the volume every step.
-  The re-proof stays as the tripwire that would catch the next such writer.
-
-A run's fader is the one its probe finds (ADR-0403 §4). Composition and
-admission consume that same fader.
+A run's fader is the one its probe finds (ADR-0403 §4).
 """
 
 from __future__ import annotations
@@ -66,16 +40,11 @@ logger = logging.getLogger(__name__)
 SCHEMA_VERSION = 1
 STATE_KIND = "jts_crossover_session_volume"
 
-# The wall-clock ceiling on an open session's held measurement volume. ~2x the
-# session TTL: long enough that no legitimate CHECK->MEASURE->apply->VERIFY run is
-# cut short, short enough that a walked-away user's speaker returns to household
-# volume within a bounded window even if no close fires.
+# Long enough that no legitimate run is cut short, short enough to bound a walked-away user's speaker at measurement
+# volume.
 DEFAULT_WALL_CLOCK_CEILING_S = 1800.0
 
-# The hard cap on ANY ceiling, however a caller scales it
-# (:meth:`SessionVolumePlan.set_wall_clock_ceiling_s`). A longer measurement may
-# widen the walked-away window; nothing may remove the bound. One hour is the
-# outer edge of a plausible guided measurement.
+# The cap on ANY ceiling a caller sets: the outer edge of a plausible guided measurement.
 MAX_WALL_CLOCK_CEILING_S = 3600.0
 
 _DEFAULT_STATE_PATH = Path(
@@ -88,45 +57,28 @@ class SessionVolumePlanError(RuntimeError):
 
 
 class SessionVolumeOpenResult(str, Enum):
-    """Outcome of opening a fixed measurement-volume session."""
-
     OPENED = "opened"
-    # The measurement volume could not be confirmed; the plan drained to the
-    # emergency floor and latched unresolved (volume_recovery path).
+    # Not confirmed at the measurement volume; the plan drained to the emergency floor.
     EMERGENCY_ATTENUATED = "emergency_attenuated"
-    # Neither the measurement volume nor the emergency floor could be confirmed.
     FAILED = "failed"
 
 
 class SessionVolumeRestoreResult(str, Enum):
-    """Outcome of draining the one durable restore intent."""
-
     EXACT_RESTORED = "exact_restored"
     EMERGENCY_ATTENUATED = "emergency_attenuated"
     ALREADY_RESOLVED = "already_resolved"
-    #: The household level is RECORDED and a higher-ranked claim holds the
-    #: fader. Nothing failed: the level lands when that claim releases, so the
-    #: drain stops here rather than searching, and nothing is latched. Not a
-    #: success either — the intent is still open, because the session that
-    #: outranks this drain is still running.
+    #: See :class:`RestoreOutcome`. Nothing is latched, and the intent stays open.
     DEFERRED = "deferred"
     FAILED = "failed"
 
 
 class RestoreOutcome(str, Enum):
-    """What a :class:`VolumeDoor`'s restore verb actually achieved.
+    """What a :class:`VolumeDoor`'s restore achieved."""
 
-    Three answers because an owner-backed door can RECORD a household level a
-    higher-ranked claim keeps off the fader; reading that as a failed write is
-    what walks the ladder to its emergency rung over a perfectly good level.
-    """
-
-    #: The fader carries this level now.
     LANDED = "landed"
-    #: Recorded, not written, because a higher-ranked LEVEL claim holds the
-    #: fader. The owner lands it when that claim releases.
+    #: RECORDED, not written: a higher-ranked claim holds the fader, and the owner lands the level when that claim
+    #: releases. Reading this as a failed write would walk the drain to its emergency rung over a good level.
     DEFERRED = "deferred"
-    #: Not in effect and not deferred — the write did not confirm.
     FAILED = "failed"
 
 
@@ -136,32 +88,20 @@ def live_measurement_session(
     now: float | None = None,
     action: str = "staging a walk",
 ) -> str | None:
-    """The reason an operator door may not act right now, or ``None``.
+    """Why an operator door may not act right now, or ``None``. ``action`` closes both refusal sentences.
 
-    ``action`` names what the caller was about to do and closes both refusal
-    sentences. Two facts, each asked of its own owner: whether a measurement is
-    LIVE (jasper-control's self-expiring hold, so a crossover-web session
-    refuses too) and whether a previous one left the volume UNRESOLVED (this
-    plan's durable statefile, which outlives every process). When
-    jasper-control cannot be reached, liveness falls back to the statefile
-    (``needs_recovery`` minus ``stale_active``).
-
-    A **stale** active state — one past its own wall-clock ceiling — is NOT a
-    live session and does not refuse: that is the crashed-session shape the
-    flow's own open path force-drains.
-
-    ``None`` when the coast is clear, including when there is no state file.
+    Two facts, each from its own owner: whether a measurement is LIVE (jasper-control's self-expiring hold) and whether
+    a previous one left the volume UNRESOLVED (this plan's statefile, which outlives every process). A **stale** active
+    state is a crashed session, which the flow's own open path drains, so it does not refuse.
     """
-    # The path is EXPLICIT: a ``SessionVolumePlan()`` with no ``state_path``
-    # reads no file at all and would answer "idle" for every speaker. Resolved
-    # as a module global at CALL time, so a repointed path is seen here.
+    # The path is EXPLICIT: a ``SessionVolumePlan()`` with no ``state_path`` reads no file and would answer "idle" for
+    # every speaker. Read from the module at CALL time, so a repointed path is seen here.
     plan = SessionVolumePlan(
         state_path=(
             DEFAULT_SESSION_VOLUME_STATE_PATH if state_path is None else state_path
         )
     )
-    # Unresolved first: a pure file read, mutually exclusive with the active
-    # state, and the more actionable of the two sentences.
+    # Unresolved first: the more actionable of the two sentences.
     if plan.unresolved_volume_safety is not None:
         return (
             "a previous measurement left the speaker's measurement volume "
@@ -181,18 +121,13 @@ def _a_measurement_is_live(
     plan: "SessionVolumePlan",
     now: float | None,
 ) -> bool:
-    """Is a measurement holding the speaker right now?
-
-    jasper-control's hold is the authority; the durable statefile is the
-    fallback when it cannot be reached. See :func:`live_measurement_session`
-    for why the two facts are split that way.
+    """Whether a measurement holds the speaker now: jasper-control's hold, else the statefile when it cannot be
+    reached.
     """
     hold = read_measurement_hold()
     if hold is not None:
         return bool(hold.get("active"))
-    # ``needs_recovery`` minus the unresolved arm (answered above) is "durably
-    # active and not opened by this process"; ``stale_active`` drops the crashed
-    # shape the flow force-drains.
+    # Durably active and not opened by this process; the caller answered the unresolved case.
     return plan.needs_recovery and not plan.stale_active(now)
 
 
@@ -253,8 +188,7 @@ def _load_state(path: Path | None) -> _State | None:
         or float(ceiling) <= 0.0
     ):
         ceiling = DEFAULT_WALL_CLOCK_CEILING_S
-    # Hydrate the raw status as-is: do NOT flip active -> unresolved on load.
-    # The ceiling, checked from opened_at, is what retires a stale session.
+    # Hydrate the raw status: the ceiling, counted from opened_at, retires a stale session, not this load.
     return _State(
         status=str(status),
         reason=(None if raw.get("reason") is None else str(raw.get("reason"))),
@@ -268,25 +202,15 @@ def _load_state(path: Path | None) -> _State | None:
 
 
 class VolumeDoor(Protocol):
-    """How this plan reaches the fader — the ONE injected door, three questions.
+    """How this plan reaches the fader.
 
-    Opening ESTABLISHES a measurement level nothing may be admitted against
-    until it is confirmed; draining RESTORES the snapshotted household level.
-    Naming them apart lets a binding take a ranked claim to open and only
-    declare the household level to drain, without the plan learning how.
-
-    **Both verbs answer the fader's question**: *is the fader confirmed at this
-    level?* — not *did a write go out*. Anything softer would let
-    :meth:`SessionVolumePlan._drain_restore` clear a resolved marker over a
-    speaker still sitting at measurement level.
+    Both verbs answer *is the fader confirmed at this level?*, not *did a write go out*: anything softer would let
+    :meth:`SessionVolumePlan._drain_restore` clear its intent over a speaker still at measurement level.
     """
 
     async def read_household_level_db(self) -> float | None:
-        """The level to come back to, or ``None`` when it cannot be read.
-
-        Taken once, at open, before the first mutation. ``None`` is an ordinary
-        answer and the plan falls through to the emergency floor rather than
-        inventing a level.
+        """The level to come back to, read once at open before the first mutation. ``None`` when it cannot be read: the
+        drain then uses the emergency floor rather than an invented level.
         """
         raise NotImplementedError
 
@@ -295,19 +219,12 @@ class VolumeDoor(Protocol):
         raise NotImplementedError
 
     async def restore_household_level_db(self, level_db: float) -> RestoreOutcome:
-        """Put the fader back on a household level. Landed, deferred, failed?
-
-        ``DEFERRED`` is NOT a failure: the level is recorded and lands when the
-        higher-ranked claim releases, so the ladder stops rather than searching.
-        """
         raise NotImplementedError
 
 
 class SessionVolumePlan:
-    """Owner of one session-scoped fixed measurement volume + its restore latch.
-
-    Owns no CamillaDSP: every method that mutates volume takes one
-    :class:`VolumeDoor`. A plan built with no ``state_path`` is in-memory only.
+    """Owner of one session's fixed measurement volume and its restore latch. With no ``state_path`` it is in-memory
+    only.
     """
 
     def __init__(
@@ -324,20 +241,13 @@ class SessionVolumePlan:
         self._clock = clock
         self._restore_lock = asyncio.Lock()
         self._state = _load_state(self._state_path)
-        # True only when THIS instance opened the active volume. A crash-hydrated
-        # ``active`` state leaves this False: the durable status is NOT flipped
-        # (the ceiling governs staleness), but the volume is not ready until it
-        # is recovered and reopened.
+        # True only when THIS instance opened the active volume. A crash-hydrated ``active`` state keeps its durable
+        # status, but is not ready until it is recovered and reopened.
         self._opened_this_process = False
 
     def set_wall_clock_ceiling_s(self, ceiling_s: float) -> None:
-        """Re-arm the ceiling the NEXT :meth:`open` will stamp into state.
-
-        The ceiling belongs to the measurement about to run, not to the process.
-        ``stale_active`` and the force-drain read the ceiling the OPEN session
-        recorded, so an already-open or hydrated session keeps its own.
-        Fail-closed: a non-finite or non-positive value is refused, and the
-        value is capped at :data:`MAX_WALL_CLOCK_CEILING_S`.
+        """Set the ceiling the NEXT :meth:`open` stamps into state, at most :data:`MAX_WALL_CLOCK_CEILING_S`. An open or
+        hydrated session keeps the one it recorded.
         """
         value = float(ceiling_s)
         if not math.isfinite(value) or value <= 0.0:
@@ -346,11 +256,9 @@ class SessionVolumePlan:
             )
         self._wall_clock_ceiling_s = min(value, MAX_WALL_CLOCK_CEILING_S)
 
-    # --- read surfaces -------------------------------------------------------
 
     @property
     def wall_clock_ceiling_s(self) -> float:
-        """The ceiling the next :meth:`open` will stamp into durable state."""
         return self._wall_clock_ceiling_s
 
     @property
@@ -371,14 +279,10 @@ class SessionVolumePlan:
 
     @property
     def needs_recovery(self) -> bool:
-        """True when the durable state must be drained before a new session.
+        """Whether the durable state must be drained before a new session.
 
-        A latched ``unresolved`` state, OR a durably ``active`` state this
-        process did not open. **A recovery screen must key on THIS property**,
-        not ``unresolved_volume_safety`` alone: a crash-hydrated active state
-        inside its ceiling surfaces no unresolved payload, so a screen keyed on
-        ``unresolved`` would show nothing while the speaker sits at measurement
-        volume with no owner. Drain via :meth:`recover_unresolved`.
+        **A recovery screen must key on THIS property**, not on ``unresolved_volume_safety``: a crash-hydrated active
+        state inside its ceiling has no unresolved payload, and the speaker sits at measurement volume with no owner.
         """
         state = self._state
         if state is None:
@@ -388,7 +292,6 @@ class SessionVolumePlan:
         return not self._opened_this_process
 
     def stale_active(self, now: float | None = None) -> bool:
-        """True iff an ``active`` session has outlived the wall-clock ceiling."""
         state = self._state
         if state is None or state.status != "active":
             return False
@@ -396,11 +299,7 @@ class SessionVolumePlan:
         return (current - state.opened_at) > state.wall_clock_ceiling_s
 
     def assert_ready(self, now: float | None = None) -> None:
-        """Require an open, confirmed, non-stale measurement volume.
-
-        The assertion ``play_program`` acquires. A missing, stale, or unresolved
-        state all block; drain through :meth:`recover_unresolved` first.
-        """
+        """Raise unless an open, confirmed, non-stale measurement volume of this process is in force."""
         state = self._state
         if state is None:
             raise SessionVolumePlanError(
@@ -422,7 +321,6 @@ class SessionVolumePlan:
                 "ceiling; drain it before playing a program"
             )
 
-    # --- durable state I/O ---------------------------------------------------
 
     def _persist(self, payload: Mapping[str, Any]) -> None:
         if self._state_path is None:
@@ -469,8 +367,7 @@ class SessionVolumePlan:
         try:
             self._persist_state(state)
         except OSError:
-            # A prior active intent stays on disk, so a restart still hydrates
-            # fail-closed.
+            # A prior active intent stays on disk, so a restart still hydrates fail-closed.
             log_event(
                 logger,
                 "correction.session_volume_persist_failed",
@@ -481,17 +378,10 @@ class SessionVolumePlan:
     def _clear_resolved(self) -> None:
         """Drop the in-memory intent FIRST, then record that on disk.
 
-        The order is load-bearing (hearing, AGENTS.md #1). Persisting first left
-        a drain that had CONFIRMED its volume on the hardware and then met an
-        OSError writing the marker still ``active`` with the declared volume
-        intact, so :meth:`assert_ready` passed over a speaker sitting at the
-        emergency floor — measured at −60.0 → −12.5, **+47.5 dB**. Clearing
-        first means the next reader sees a plan that owns nothing.
-
-        The persist is then guarded as :meth:`_mark_unresolved` guards its own,
-        for the mirror-image reason: a surviving intent makes a restart offer
-        recovery for a volume already restored, and that re-drain targets the
-        household snapshot, never the measurement one.
+        The order is load-bearing (hearing). With the persist first, an OSError after a CONFIRMED drain left the plan
+        ``active``, :meth:`assert_ready` passed, and a speaker at the emergency floor went back to the declared volume:
+        measured -60.0 to -12.5, **+47.5 dB**. An intent that survives on disk only makes a restart drain again, toward
+        the household snapshot and never the measurement volume.
         """
         self._state = None
         self._opened_this_process = False
@@ -505,20 +395,15 @@ class SessionVolumePlan:
                 reason="session_volume_resolved_marker_unwritten",
             )
 
-    # --- lifecycle -----------------------------------------------------------
 
     async def open(
         self,
         measurement_volume_db: float,
         door: VolumeDoor,
     ) -> SessionVolumeOpenResult:
-        """Snapshot the household volume, then set the fixed measurement volume.
+        """Read the household volume, then set the fixed measurement volume.
 
-        Writes the durable ``active`` intent BEFORE the first volume mutation, so
-        a crash or lost setter response hydrates as a recoverable state. On
-        confirm failure the plan drains to the exact original (else the emergency
-        floor) and latches unresolved. Refuses to open over an unresolved or
-        stale-active state.
+        When the volume cannot be confirmed the plan drains at once. Refuses over any state still held.
         """
         volume = _finite_nonpositive(measurement_volume_db)
         if volume is None:
@@ -544,7 +429,7 @@ class SessionVolumePlan:
             measurement_volume_db=volume,
             original_main_volume_db=original,
         )
-        # Write BEFORE the first mutation.
+        # Before the first mutation, so a crash or a lost setter response hydrates as a recoverable state.
         self._persist_state(state)
         self._state = state
         if await door.establish_measurement_level_db(volume):
@@ -559,7 +444,7 @@ class SessionVolumePlan:
                 wall_clock_ceiling_s=f"{self._wall_clock_ceiling_s:.0f}",
             )
             return SessionVolumeOpenResult.OPENED
-        # Setter could not be confirmed: the live volume is unknown — drain it.
+        # The live volume is unknown.
         drained = await self._drain_restore(
             door, reason="measurement_volume_set_unconfirmed",
         )
@@ -573,24 +458,13 @@ class SessionVolumePlan:
         *,
         context: str = "",
     ) -> float | None:
-        """Re-prove this session's measurement volume for ONE stimulus.
+        """Prove this session's measurement volume for ONE stimulus. It reads and never writes.
 
-        Setting a volume once is not the same as it staying set, so a capture
-        path asks HERE, per stimulus, rather than trusting :meth:`open`. It
-        reads and never writes — a second writer per stimulus is exactly what
-        this replaced.
+        Returns the proven fader reading, or ``None`` when this plan owns no volume to hold: whether a program may play
+        is :meth:`assert_ready`'s question. Raises :class:`~jasper.active_speaker.fader_hold.MeasurementFaderDrift` when
+        the fader is not at the declared level.
 
-        Returns the proven fader reading, or ``None`` when this plan owns no
-        volume to hold (nothing open, unresolved, crash-hydrated, or past its
-        ceiling), which leaves the fader alone rather than refusing — that is
-        :meth:`assert_ready`'s question, already answered by ``play_program``.
-        Raises :class:`~jasper.active_speaker.fader_hold.MeasurementFaderDrift`
-        when the fader cannot be proven at the declared level.
-
-        **Under the restore lock**, which is why this lives on the plan rather
-        than at the capture seam: ``_mark_unresolved`` copies
-        ``measurement_volume_db`` forward, so an unserialized hold could raise
-        the fader on a speaker just left at the emergency floor.
+        **Under the restore lock**, so a hold does not judge the fader while a drain moves it.
         """
         async with self._restore_lock:
             volume = self._owned_volume_db_now()
@@ -601,21 +475,15 @@ class SessionVolumePlan:
             )
 
     def _owned_volume_db_now(self) -> float | None:
-        """The volume this plan OWNS as of this instant, or ``None``.
+        """The volume this plan may command NOW, or ``None``. The caller holds ``_restore_lock`` across the read.
 
-        The one guarded answer to "may this session command a volume right
-        now?". Reading ``measurement_volume_db`` directly instead is the
-        +47.5 dB hazard :meth:`_clear_resolved` documents.
-
-        Synchronous throughout, so on one event loop it cannot observe a
-        half-applied drain; its caller holds ``_restore_lock`` across the read.
+        Reading ``measurement_volume_db`` directly instead is the +47.5 dB hazard of :meth:`_clear_resolved`.
         """
         try:
             self.assert_ready()
         except SessionVolumePlanError:
             return None
         state = self._state
-        # Unreachable via assert_ready; fail closed anyway.
         return None if state is None else state.measurement_volume_db
 
     async def _drain_restore(
@@ -624,21 +492,11 @@ class SessionVolumePlan:
         *,
         reason: str,
     ) -> SessionVolumeRestoreResult:
-        """Resolve the one durable intent through confirmed readback (restore-once).
+        """Resolve the one durable intent: the exact original if it confirms, else the emergency floor, else latch
+        ``unresolved``. Close, the wall-clock ceiling and recovery all come here.
 
-        Every abandon event funnels here: explicit close and the wall-clock
-        ceiling. A stale-active session is force-drained here
-        (the ceiling is enforced by the timestamp, never by a process restart).
-        Restores the exact original if confirmable, else the emergency floor;
-        latches unresolved only when neither confirms.
-
-        **A DEFERRED rung stops the walk** — see :class:`RestoreOutcome`.
-        Searching past it would leave the emergency floor standing as the
-        owner's declared household level.
-
-        Disclosed and accepted: when every rung genuinely fails to confirm, the
-        emergency rung's declaration is the last one made, so the floor stands.
-        The state is latched ``unresolved`` and recovery is offered.
+        When no rung confirms, the emergency rung's declaration is the last one made, so the floor stands as the
+        household level. That is accepted: recovery is offered.
         """
         async with self._restore_lock:
             state = self._state
@@ -652,10 +510,7 @@ class SessionVolumePlan:
             for recovery, target in candidates:
                 outcome = await door.restore_household_level_db(target)
                 if outcome is RestoreOutcome.DEFERRED:
-                    # STOP. Not a rung that failed — a level RECORDED behind a
-                    # higher-ranked claim. Walking on would leave the emergency
-                    # floor standing as the owner's answer. Nothing is latched:
-                    # the session that outranks this drain is still running.
+                    # STOP: walking on would declare the emergency floor as the owner's household level.
                     log_event(
                         logger,
                         "correction.session_volume_restore_deferred",
@@ -696,7 +551,6 @@ class SessionVolumePlan:
         *,
         reason: str = "session_closed",
     ) -> SessionVolumeRestoreResult:
-        """Restore the household volume exactly once and resolve (idempotent)."""
         return await self._drain_restore(door, reason=reason)
 
     async def enforce_ceiling(
@@ -704,12 +558,7 @@ class SessionVolumePlan:
         door: VolumeDoor,
         now: float | None = None,
     ) -> SessionVolumeRestoreResult | None:
-        """Force-drain an active session that has outlived the wall-clock ceiling.
-
-        Enforced both live (the flow may call this) and on hydration (a hydrated
-        active state past the ceiling is force-drained here). Returns ``None``
-        when nothing is stale.
-        """
+        """Drain an active session that has outlived its ceiling; ``None`` when nothing is stale."""
         if not self.stale_active(now):
             return None
         return await self._drain_restore(
@@ -720,10 +569,7 @@ class SessionVolumePlan:
         self,
         door: VolumeDoor,
     ) -> SessionVolumeRestoreResult:
-        """The volume_recovery path: drain a latched unresolved OR stale-active state.
-
-        A stale-active state drains too — the plan owns that via the timestamp.
-        """
+        """Drain a latched ``unresolved`` state or an ``active`` one that nobody drains (the volume_recovery path)."""
         return await self._drain_restore(door, reason="volume_recovery")
 
 
