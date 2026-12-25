@@ -23,7 +23,8 @@ from jasper.active_speaker.level_trim import declared_driver_gains
 from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER, program_entries, programs_for_topology
 from jasper.active_speaker.output_contract import topology_rear_cabinets
 from jasper.audio_measurement.evidence_reasons import is_available
-from jasper.output.topology_store import load_output_topology
+from jasper.output.topology import OutputTopologyError
+from jasper.output.topology_store import load_output_topology, load_output_topology_strict
 from jasper.active_speaker.layout import build_speaker_layout, layout_choices
 from jasper.platform.json_fields import CodedFieldError, issue
 
@@ -55,7 +56,7 @@ DRIVER_STYLES = (
     ("amt_tweeter", "AMT tweeter"), ("ribbon_tweeter", "Ribbon tweeter"),
     ("planar_tweeter", "Planar tweeter"), ("supertweeter", "Supertweeter"),
 )
-#: Every field of the declared rig, in its stored units: each form that saves some of them posts them all.
+#: Every field of the declared rig, in its stored units.
 GEOMETRY_FIELDS = {
     "speaker_height_m": "Speaker height (m)",
     "mic_height_m": "Microphone height (m)",
@@ -102,7 +103,7 @@ def _geometry_view(topology) -> dict[str, Any]:
     from jasper.active_speaker.rear_recipe import DECLARED_INPUTS  # lazy: numpy; sound_setup imports numpy-free
     from jasper.audio_measurement import measurement_geometry as rig  # lazy: numpy; sound_setup imports numpy-free
 
-    view: dict[str, Any] = {"fields": GEOMETRY_FIELDS,
+    view: dict[str, Any] = {"fields": GEOMETRY_FIELDS, "placement_fields": list(rig.PLACEMENT_FIELDS),
                             "cabinet_fields": list(DECLARED_INPUTS) if topology_rear_cabinets(topology) else []}
     declared, error = rig.read_declared_geometry(rig.DEFAULT_PATH)
     if error is not None:
@@ -130,6 +131,16 @@ def _cardioid_view(topology, profile: Mapping[str, Any] | None) -> dict[str, Any
         "declared": {"on": is_available(declared),
                      "missing": [GEOMETRY_FIELDS[name] for name in (declared.get("detail") or {}).get("missing", ())]},
     }
+
+
+def _layout_issues() -> list[dict[str, Any]]:
+    """Why a speaker opens with no layout, when its stored one cannot be read."""
+    try:
+        load_output_topology_strict()
+    except OutputTopologyError:
+        return [issue("blocker", "output_topology_unreadable",
+                      "The saved speaker layout could not be read. Choose the speaker type and the outputs again.")]
+    return []
 
 
 def _run_refusals(topology) -> list[dict[str, Any]]:
@@ -227,8 +238,9 @@ def load_setup_view() -> SpeakerSetupView:
         "applied": {**applied, "layers": layers}, "next_action": {"id": action[0], "label": action[1]},
         "programs": _programs(topology, layers),
         "geometry": _geometry_view(topology), "cardioid": _cardioid_view(topology, profile),
-        "issues": refused or [*(coordinator["review"]["issues"] if stage == "apply" else ()),
-                              *(_run_refusals(topology) if stage in ("apply", "tune") else ())],
+        "issues": _layout_issues() if stage == "layout" else refused or [
+            *(coordinator["review"]["issues"] if stage == "apply" else ()),
+            *(_run_refusals(topology) if stage in ("apply", "tune") else ())],
     }
 
 
@@ -295,7 +307,9 @@ def update_setup(path: str, raw: Mapping[str, Any], *, camilla_factory) -> dict[
     elif path == "/setup/geometry":
         from jasper.audio_measurement import measurement_geometry as rig  # lazy: numpy; sound_setup imports numpy-free
 
-        rig.DeclaredGeometry.from_dict(raw).save(rig.DEFAULT_PATH)
+        # A form posts the fields a person changed, a cleared one as null; `jts-tune` can store others meanwhile.
+        stored = _geometry_view(load_output_topology())["values"]
+        rig.DeclaredGeometry.from_dict({**stored, **raw}).save(rig.DEFAULT_PATH)
     elif path == "/setup/apply":
         from jasper.active_speaker.candidate_parts import candidate_from_design_draft  # lazy: graph compilation
 

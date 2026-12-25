@@ -96,6 +96,7 @@ function layoutCard() {
   const choices = layout.choices;
   const editor = h('textarea', { className: 'speaker-textarea', rows: 12, value: JSON.stringify(layout.topology, null, 2), 'aria-label': 'Custom output layout' });
   return section('1. Speaker layout', view.stage === 'layout',
+    view.stage === 'layout' && issueLines(),
     field('Speaker type', choices.crossover, value => changeLayout('crossover', value), { options: [
       { value: 'passive', label: 'Normal speaker — a finished speaker, passive or powered. JTS sends it the whole signal.' },
       { value: 'active', label: 'Active speaker — JTS is the crossover. One amplifier channel for each driver.' }] }),
@@ -168,6 +169,11 @@ function geometryFields(keys) {
   return keys.map(key => field(view.geometry.fields[key], geometry[key], value => edit(geometry, key, value), { type: 'number' }));
 }
 
+// The fields a person changed; the server keeps the others, which an assistant can store while the page is open.
+function geometryEdits(keys) {
+  return Object.fromEntries(keys.filter(key => geometry[key] !== view.geometry.values[key]).map(key => [key, geometry[key] ?? null]));
+}
+
 const cabinetCard = () => h('fieldset', {}, h('legend', {}, 'Cabinet'),
   view.geometry.issue && h('p.form-hint', {}, view.geometry.issue.message),
   h('p.form-hint', {}, 'JTS computes the cardioid from the outside sizes. No microphone is necessary. Type metres: 220 mm is 0.22. ' + TOE_IN),
@@ -178,16 +184,17 @@ const issueLines = () => view.issues.map(issue => h('p.form-hint', {}, issue.mes
 const detailsIssues = () => ['details', 'tune'].includes(view.stage);
 
 function detailsCard() {
-  const cardioid = view.geometry.cabinet_fields.length > 0;
+  const cabinet = view.geometry.cabinet_fields;
   const card = section('2. Driver details', view.stage === 'details' || (detailsIssues() && view.issues.length > 0),
     detailsIssues() && issueLines(),
     view.draft.targets.map(driverCard),
     field('Distance between woofer and tweeter centres (mm)', manual.driver_spacing_mm,
       value => edit(manual, 'driver_spacing_mm', value), { type: 'number' }),
-    cardioid && cabinetCard(),
+    cabinet.length > 0 && cabinetCard(),
     field('Build notes (optional)', inputs.notes, value => { inputs.notes = value; }),
     button('Save details', () => run(async () => {
-      if (cardioid) await postJSON('./setup/geometry', geometry);
+      const sizes = geometryEdits(cabinet);
+      if (Object.keys(sizes).length) await postJSON('./setup/geometry', sizes);
       return postJSON('./setup/details', { operator_inputs: inputs, manual_settings: manual, driver_styles: driverStyles });
     }, 'Details saved.'), true));
   card.id = 'driver-safety-issues';
@@ -230,15 +237,17 @@ function researchForm() {
 
 function cardioidLine() {
   const { applied, declared } = view.cardioid;
+  const typeSizes = `type ${declared.missing.join(', ') || 'the cabinet sizes again'} in “2. Driver details” and press “Save details”.`;
   if (view.stage === 'tune' && applied.on) {
     return 'The cardioid is ON.' +
       (applied.source === 'geometry' ? ' JTS computed it from the cabinet sizes. It is not measured.' : '') +
       (applied.source === 'measured' ? ' It uses a measurement of this cabinet.' : '') +
-      (applied.stale ? ' The cabinet sizes changed after that. “Save to speaker” computes it again.' : '');
+      (!declared.on ? ` “Save to speaker” would turn it off now. To keep it on, first ${typeSizes}` :
+        applied.stale ? ' The cabinet sizes changed after that. “Save to speaker” computes it again.' : '');
   }
   return 'The cardioid is OFF. The rear woofer is muted. ' + (declared.on
     ? '“Save to speaker” turns it on. JTS computes it from the cabinet sizes. It is not measured.'
-    : `To turn it on, type ${declared.missing.join(', ') || 'the cabinet sizes again'} in “2. Driver details”. Then use “Save to speaker”.`);
+    : `To turn it on, ${typeSizes} Then use “Save to speaker”.`);
 }
 
 function baseSummary() {
@@ -286,12 +295,15 @@ async function saveToSpeaker() {
 }
 
 function placementForm() {
-  const { fields, cabinet_fields: cabinet, values, issue } = view.geometry;
-  return h('details', { open: Boolean(issue) || !Object.keys(values).length }, h('summary', {}, 'Speaker and microphone placement'),
+  const { fields, cabinet_fields: cabinet, placement_fields: placement, values, issue } = view.geometry;
+  const keys = Object.keys(fields).filter(key => !cabinet.includes(key));
+  const missing = placement.filter(key => !(key in values)).map(key => fields[key]);
+  return h('details', { open: Boolean(issue) || missing.length > 0 }, h('summary', {}, 'Speaker and microphone placement'),
     h('fieldset', {}, issue && h('p.form-hint', {}, issue.message),
+      missing.length > 0 && h('p.form-hint', {}, `Not set: ${missing.join(', ')}. A measurement uses them to separate the speaker’s sound from the first room echo. Without them it uses a fixed time.`),
       h('p.form-hint', {}, 'Heights are from the floor to the speaker centre and to the microphone.' + (cabinet.length ? '' : ` ${TOE_IN}`)),
-      geometryFields(Object.keys(fields).filter(key => !cabinet.includes(key))),
-      button('Save placement', () => run(() => postJSON('./setup/geometry', geometry), 'Placement saved.'))));
+      geometryFields(keys),
+      button('Save placement', () => run(() => postJSON('./setup/geometry', geometryEdits(keys)), 'Placement saved.'))));
 }
 
 function tuningCard() {

@@ -1930,7 +1930,7 @@ def test_reset_after_a_normal_save_clears_the_layout(monkeypatch):
 
 @pytest.mark.parametrize("path", ["/setup/save-layout", "/setup/reset"])
 def test_a_layout_file_that_cannot_be_read_is_replaced_from_the_page(monkeypatch, tmp_path: Path, path):
-    """Audio always stops first: nothing says what the old layout plays."""
+    """The page says why no layout shows. Audio always stops first: nothing says what the old layout plays."""
     from jasper.web import correction_crossover_v2_state as v2state
 
     layout = _passive_left_topology_payload()
@@ -1946,8 +1946,11 @@ def test_a_layout_file_that_cannot_be_read_is_replaced_from_the_page(monkeypatch
     _stub_reconcile(monkeypatch, {"ok": True})
 
     with sound_server(tmp_path) as base:
+        opened = sound_speaker_setup.load_setup_view()
         answer = json.loads(json_post_with_csrf(base, path, {"output_topology": layout}).read())
 
+    assert (opened["stage"], [row["code"] for row in opened["issues"]]) == ("layout", ["output_topology_unreadable"])
+    assert answer["setup"]["issues"] == []
     assert replaced == [None]
     groups = load_output_topology_strict().speaker_groups
     assert len(groups) == (len(layout["speaker_groups"]) if path == "/setup/save-layout" else 0)
@@ -4613,6 +4616,7 @@ _CABINET = {'cabinet_width_m': 0.2, 'cabinet_height_m': 0.35, 'cabinet_depth_m':
 ], ids=['sizes', 'one_size_missing', 'no_file', 'unreadable'])
 def test_save_to_speaker_plays_the_computed_cardioid_or_keeps_the_rear_muted(tmp_path, monkeypatch, stored, rear_on, missing):
     """Save is never refused for the cabinet, and the page says what plays (ADR-0509)."""
+    from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state
     from tests.active_speaker_fixtures import standard_design_draft
     from tests.test_correction_crossover_v2_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
 
@@ -4641,6 +4645,9 @@ def test_save_to_speaker_plays_the_computed_cardioid_or_keeps_the_rear_muted(tmp
     if rear_on:
         measurement_geometry.DeclaredGeometry(**{**_CABINET, 'cabinet_depth_m': 0.3}).save(tmp_path / 'geometry.json')
         assert sound_speaker_setup.load_setup_view()['cardioid']['applied']['stale']
+        muted = load_applied_baseline_profile_state()
+        muted['recomposition_snapshot']['rear_calibration']['rear_muted'] = True
+        assert not sound_speaker_setup._cardioid_view(topology, muted)['applied']['on']
 
 
 @pytest.mark.parametrize('layout,cabinet', [
@@ -4658,11 +4665,16 @@ def test_setup_placement_declares_the_rig_through_its_one_writer(tmp_path, monke
     assert retired['issue']['code'] == measurement_geometry.DECLARED_GEOMETRY_UNREADABLE
     assert retired['values'] == {'speaker_height_m': 0.95, 'mic_height_m': 1.2, 'distance_m': 1.0}
     assert set(retired['fields']) == {field.name for field in dataclass_fields(measurement_geometry.DeclaredGeometry)}
-    rig = {**retired['values'], 'ceiling_height_m': 2.4, 'side_wall_m': 0.8,
-           'cabinet_back_wall_m': 0.2, 'cabinet_depth_m': 0.33, 'cabinet_width_m': 0.2, 'cabinet_height_m': 0.35,
-           'toe_in_degrees': 10.0}
+    typed = {'ceiling_height_m': 2.4, 'side_wall_m': 0.8,
+             'cabinet_back_wall_m': 0.2, 'cabinet_depth_m': 0.33, 'cabinet_width_m': 0.2, 'cabinet_height_m': 0.35,
+             'toe_in_degrees': 10.0}
+    rig = {**retired['values'], **typed}
     with sound_server(tmp_path) as base:
-        saved = json.loads(json_post_with_csrf(base, '/setup/geometry', rig).read())
-        json_post_with_csrf(base, '/setup/geometry', {**rig, 'cabinet_depth_m': 0}, expect_status=400)
-    assert saved['setup']['geometry'] == {'fields': sound_speaker_setup.GEOMETRY_FIELDS, 'cabinet_fields': cabinet, 'values': rig}
-    assert measurement_geometry.load_declared_geometry(path).to_dict() == rig
+        saved = json.loads(json_post_with_csrf(base, '/setup/geometry', typed).read())
+        json_post_with_csrf(base, '/setup/geometry', {'cabinet_depth_m': 0}, expect_status=400)
+        assert measurement_geometry.load_declared_geometry(path).to_dict() == rig
+        json_post_with_csrf(base, '/setup/geometry', {'side_wall_m': None})
+    assert saved['setup']['geometry'] == {
+        'fields': sound_speaker_setup.GEOMETRY_FIELDS, 'cabinet_fields': cabinet,
+        'placement_fields': ['speaker_height_m', 'mic_height_m', 'distance_m'], 'values': rig}
+    assert measurement_geometry.load_declared_geometry(path).to_dict() == {k: v for k, v in rig.items() if k != 'side_wall_m'}
