@@ -935,17 +935,6 @@ def test_program_and_journey_phase_values_stay_identical():
     assert program.PROGRAM_PHASE_VERIFY == journey.PHASE_VERIFY
 
 
-def test_an_ungated_program_keeps_its_stimulus_id():
-    """The gate fields are omitted from an ungated segment's dict, so every
-    program composed before they existed hashes to the same ``stimulus_id``."""
-    program = build_measure_program(
-        {"woofer": -6.0, "tweeter": -46.0}, _roles(), downstream_gain_db=-10.0,
-    )
-    for segment in program.stimulus_segments():
-        assert not segment.is_gated
-        assert "gate_start_sample" not in segment.to_dict()
-
-
 @pytest.mark.parametrize("kwargs,expected", [
     ({"fc_hz": -1.0}, "SUMMED_REFUSE_FC_INVALID"),
     ({"limits": {"woofer": 6.0}}, "SUMMED_REFUSE_LIMITS_INCOMPLETE"),

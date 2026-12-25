@@ -39,7 +39,6 @@ from jasper.audio_measurement.program import (
     PROGRAM_PHASE_VERIFY,
     STIMULUS_KINDS,
     is_level_probe,
-    segment_emitted_band_hz,
 )
 from jasper.platform.log_event import log_event
 from .check import (
@@ -225,10 +224,11 @@ def _stimulus_levels(
         segment = program.segment(loc.segment_id)
         by_gain.setdefault(segment.gain_db, []).append(_raw_sweep_segment(capture, segment, loc.located_start))
     floor = _pilot_ambient_samples(program, capture, global_offset)
-    band_hz = segment_emitted_band_hz(program.segment(sweeps[0].segment_id))
+    first = program.segment(sweeps[0].segment_id)
+    assert first.f1_hz is not None and first.f2_hz is not None
     return tuple(reading for gain_db, stimuli in sorted(by_gain.items())
                  if (reading := stimulus_level(stimuli, floor, gain_db=gain_db, sample_rate=sample_rate,
-                                               band_hz=band_hz)) is not None)
+                                               band_hz=(first.f1_hz, first.f2_hz))) is not None)
 
 
 def _analyze_check(

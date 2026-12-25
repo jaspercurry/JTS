@@ -62,7 +62,6 @@ from jasper.active_speaker.program_headroom import charge_db, graph_headroom_db
 from jasper.active_speaker.program_playback import ProgramPlaybackRefused
 from jasper.active_speaker.profile import ActiveSpeakerPreset
 from jasper.active_speaker.program_admission import (
-    _gate_leak_refusals,
     ProgramAdmissionError,
     ProgramAdmissionRefusal,
     readmit_program_from_wav,
@@ -2005,24 +2004,3 @@ async def test_take_composer_uses_installed_scope_gain_and_all_programs_remain_a
                 played.program, tmp_path / paths[-1], graph_yaml=graphs[scope],
                 graph_evidence=measurement_graph_evidence(scope=scope, candidate=candidate), **kwargs)
         assert admission.allowed, admission.refusals
-
-
-def test_the_bytes_leg_is_vacuous_for_the_wizard_summed_program():
-    program = build_verify_program(2000.0, gain_db=-20.0, downstream_gain_db=-10.0)
-    assert all(not s.is_gated for s in program.stimulus_segments())
-    assert _gate_leak_refusals(program, render_program_pcm(program)) == []
-
-
-def test_the_bytes_leg_is_vacuous_for_per_driver_programs():
-    topology, profile, targets = _profile_and_targets()
-    sv = SESSION_VOLUME_DB
-    program = build_measure_program(
-        {"woofer": -6.0, "tweeter": -46.0},
-        [RoleBand("woofer", 0, FrequencyBand(500.0, 1600.0)),
-         RoleBand("tweeter", 1, FrequencyBand(1600.0, 10_000.0))],
-        downstream_gain_db=sv,
-    )
-    assert all(not s.is_gated for s in program.stimulus_segments())
-    assert _gate_leak_refusals(program, render_program_pcm(program)) == []
-    assert _admit(program, topology=topology, safety_profile=profile,
-                  role_targets=targets, session_volume_db=sv).allowed
