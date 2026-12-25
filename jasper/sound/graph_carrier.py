@@ -27,7 +27,6 @@ from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
 from jasper.route.plan import apply_capture_precedence
 from jasper.route.settings import EmitSoundConfigKwargs
 from jasper.sound.camilla_yaml import (
-    FLAT_GRAPH_WIDTH,
     FlatChannelPlan,
     emit_sound_config,
     extract_room_peqs_from_config,
@@ -121,7 +120,7 @@ class _StereoHostCarrier:
 
         self._eq_block = flat_program_graph_block() if guard_flat_topology else None
         self.can_host_eq = self._eq_block is None
-        # Width match (issue #2179): a stereo-host graph carries FLAT_GRAPH_WIDTH
+        # Width match (issue #2179): a stereo-host graph carries two
         # channels, but the saved topology may claim fewer physical outputs. The
         # unclaimed ones must be hard muted or this re-emit lands full-range
         # program on an output the household never declared — and, on the deploy
@@ -133,9 +132,7 @@ class _StereoHostCarrier:
         # topology rules of its own. Without the fold half, saving preference EQ
         # on a mono box would silently un-fold the graph the cutover seeded.
         self._flat_channel_plan = (
-            flat_graph_channel_plan(width=FLAT_GRAPH_WIDTH)
-            if guard_flat_topology
-            else FlatChannelPlan()
+            flat_graph_channel_plan() if guard_flat_topology else FlatChannelPlan()
         )
 
     def destination(self, result: ReemitResult, config_dir: str | Path, *, audition: bool = False) -> Path:

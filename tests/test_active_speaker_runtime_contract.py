@@ -1579,24 +1579,20 @@ def test_a_hard_mute_never_makes_a_flat_graph_legal_for_a_roleful_topology() -> 
         }
 
 
-def test_flat_graph_muted_outputs_declines_where_index_mapping_is_unproven() -> None:
-    """The renderer's muted set is index-wise, so it is withheld wherever
-    Camilla channel i is not physical output i, or the claim sits outside the
-    graph's width."""
-    from jasper.active_speaker.output_contract import flat_graph_muted_outputs
+@pytest.mark.parametrize(("topology", "width"), [
+    pytest.param(_full_range_mono_on(4), 2, id="claim-past-the-graph"),
+    pytest.param(_full_range_stereo(), 4, id="graph-past-the-program"),
+])
+def test_a_flat_graph_that_does_not_fit_the_layout_is_refused(topology, width) -> None:
+    document = yaml.safe_load(_flat_yaml())
+    document["devices"]["playback"]["channels"] = width
+    graph = classify_camilla_graph(topology=topology, text=yaml.safe_dump(document))
 
-    assert flat_graph_muted_outputs(_full_range_mono_on(0), width=2) == frozenset({1})
-    assert flat_graph_muted_outputs(_full_range_mono_on(1), width=2) == frozenset({0})
-    # Stereo and roleful topologies have no index mute here. An unconfigured
-    # draft also has no renderer mute, but the runtime selector refuses its
-    # flat artifact and parks audio.
-    assert flat_graph_muted_outputs(_full_range_stereo(), width=2) == frozenset()
-    assert flat_graph_muted_outputs(_topology([]), width=2) == frozenset()
-    assert flat_graph_muted_outputs(
-        _active_topology("mono", "active_2_way"), width=2
-    ) == frozenset()
-    # A claim outside the width proves the graph is not addressing by index.
-    assert flat_graph_muted_outputs(_full_range_mono_on(4), width=2) == frozenset()
+    assert graph.allowed is False
+    assert graph.details["mono_fold_output"] is None
+    assert "flat_full_range_graph_wider_than_topology" in {
+        issue["code"] for issue in graph.issues
+    }
 
 
 @pytest.mark.parametrize(("layout", "way", "classification", "tweeters"), [

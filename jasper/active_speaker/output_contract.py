@@ -279,20 +279,6 @@ def active_topology_requires_roleful_graph(topology: OutputTopology) -> bool:
     return classify_output_contract(topology).requires_roleful_graph
 
 
-def topology_sink_is_composite(topology: OutputTopology) -> bool:
-    """True iff the saved topology's output sink spans MULTIPLE child DACs.
-
-    Keyed on ``len(hardware.child_devices) >= 2`` — a PLURALITY of child DACs,
-    each its own USB clock domain. A SINGLE child is the opposite: one coherent
-    stereo sink on one clock, and the shipped-default dongle and hifiberry paths
-    both populate ``child_devices=(card,)`` for stable serial identity, so that
-    entry must NOT read as composite (a bare truthiness check here once
-    misclassified every shipped-default box).
-    """
-
-    return len(topology.hardware.child_devices) >= 2
-
-
 # The channel count Ring B carries for a ring-eligible topology. The rings move
 # a full-range STEREO program: everything upstream of CamillaDSP is stereo
 # (``mixer.rs``'s ``CHANNELS: u32 = 2``, "Not configurable"), and on a
@@ -317,27 +303,12 @@ def ring_channels_for_topology(topology: OutputTopology) -> int | None:
     outputd opens the DAC at stereo), because the fold lives in the GRAPH,
     downstream of them all.
 
-    Everything else has no Ring B:
-
-    - roleful / protected / subwoofer topologies. Their POST-crossover
-      per-driver program rides the ACTIVE ring — its own PCM, file and width,
-      answered by :func:`active_ring_channels_for_topology`. "No Ring B", not
-      "a wider Ring B";
-    - composite sinks, for WIDTH and program rather than transport: Ring B
-      carries the full-range stereo program and a composite drives four outputs
-      across two child DACs. A ROLEFUL composite's post-crossover program rides
-      the ACTIVE ring; a PASSIVE stereo composite resolves neither ring and
-      parks (``PARK_PASSIVE_STEREO_COMPOSITE``). Keyed on
-      ``len(child_devices) >= 2`` — see :func:`topology_sink_is_composite` for
-      why a single child must not disqualify the ring.
+    Everything else has no Ring B. The POST-crossover per-driver program of a
+    roleful / protected / subwoofer topology rides the ACTIVE ring — its own
+    PCM, file and width, answered by :func:`active_ring_channels_for_topology`.
     """
     contract = classify_output_contract(topology)
     if contract.requires_roleful_graph:
-        return None
-    # Composite (dual-Apple, kind="composite") is excluded even when nominally
-    # stereo: a MULTI-child sink spans >1 USB clock domain and is not the single
-    # coherent L/R sink the ring drives.
-    if topology_sink_is_composite(topology):
         return None
     # A declared passive full-range layout is the Ring-B shape, mono or stereo:
     # both drive one coherent sink with the same 2-channel program (see the
@@ -366,14 +337,6 @@ def active_ring_channels_for_topology(topology: OutputTopology) -> int | None:
 
     Returns the COMMISSIONED active width — the roleful outputs the saved
     topology actually assigns — never the DAC profile's declared capability.
-
-    A COMPOSITE roleful sink is ANSWERED here, not refused: the ring is the
-    CamillaDSP → outputd hop and the composite split lives downstream of it,
-    inside outputd. The duplicate / contiguity / accept-set guards below run
-    unchanged, and on a saved dual-Apple ``active_2_way`` they see flat
-    contiguous indices ``0..3`` and answer 4 — ``physical_output_index`` and
-    ``child_devices[].physical_output_indexes`` are ONE flat index space, not
-    child-relative.
 
     ``None`` — no active ring — for any topology that does not require a roleful
     graph, and for a roleful topology whose assignments do not resolve to a
@@ -455,55 +418,8 @@ def flat_full_range_outputs(contract: OutputContract) -> frozenset[int]:
     )
 
 
-def flat_graph_program_dest_map(
-    topology: OutputTopology,
-    contract: OutputContract,
-    *,
-    width: int,
-) -> tuple[int, ...] | None:
-    """Which playback channel each program channel drives, or ``None``.
-
-    The ONE answer to "where does the flat graph put the program": the renderer
-    builds its mixer, per-dest chains and mutes from it, and the checker asks it
-    whether a live channel reached an undeclared output.
-
-    Playback-channel index and physical-output index are ONE space — a
-    composite's children own a contiguous pair each and outputd deinterleaves in
-    that order — so an entry is both a dest and an output. Two shapes resolve:
-    **indexed** (not a composite, every claimed output inside ``width``: program
-    channel *i* drives output *i*) and **composite-paired** (a multi-child sink
-    whose children declare exactly ONE ``full_range`` output each: program
-    channel *i* drives child *i*'s output, which is why a dual-Apple stereo box
-    sits on outputs 0 and 2 and the identity answer is wrong for it).
-
-    ``None`` is UNDECIDED and both callers fail closed on it.
-    """
-
-    if width < FLAT_PROGRAM_WIDTH:
-        return None
-    claimed = flat_full_range_outputs(contract)
-    if not claimed or not claimed <= frozenset(range(width)):
-        return None
-    if not topology_sink_is_composite(topology):
-        return tuple(range(FLAT_PROGRAM_WIDTH))
-    children = topology.hardware.child_devices
-    if len(children) != FLAT_PROGRAM_WIDTH:
-        return None
-    dests: list[int] = []
-    for child in children:
-        owned = sorted(claimed.intersection(child.physical_output_indexes))
-        if len(owned) != 1:
-            return None
-        dests.append(owned[0])
-    return tuple(dests)
-
-
-def flat_graph_muted_outputs(
-    topology: OutputTopology,
-    *,
-    width: int,
-) -> frozenset[int]:
-    """Playback channels a ``width``-wide flat graph must hard-mute.
+def flat_graph_muted_outputs(contract: OutputContract) -> frozenset[int]:
+    """Playback channels a flat graph must hard-mute.
 
     Every channel the saved topology does not claim as ``full_range`` would
     otherwise send full-range program to an output the household never declared.
@@ -511,22 +427,16 @@ def flat_graph_muted_outputs(
     :func:`_flat_graph_allowed` then re-proves it structurally off the emitted
     YAML rather than trusting the emitter.
 
-    Withheld — EMPTY, mute nothing — unless
-    :func:`flat_graph_program_dest_map` resolves where the program lands, since
-    muting by an unestablished mapping would silence a working speaker, and for
-    three cases where silencing would only disguise a louder failure:
-    an **unconfigured** topology (runtime selection parks the speaker instead),
-    a **roleful/protected** topology (the flat graph is illegal there whatever
-    is muted, and refusing it is :func:`_flat_graph_allowed`'s job), and **every
-    channel unclaimed** (muting all of them ships a silently silent speaker;
-    the unmuted graph lets the checker refuse it with a reason).
+    Withheld — EMPTY, mute nothing — where silencing would only disguise a
+    louder failure: **nothing claimed** (runtime selection parks an unconfigured
+    speaker), a **roleful/protected** topology (the flat graph is illegal there
+    whatever is muted, and refusing it is :func:`_flat_graph_allowed`'s job), and
+    a **claim outside the graph** (a mono box on output 3 of a wide DAC: no
+    channel here reaches it, and the unmuted graph lets the checker refuse).
     """
 
-    if width <= 0:
+    program = frozenset(range(FLAT_PROGRAM_WIDTH))
+    claimed = flat_full_range_outputs(contract)
+    if contract.requires_roleful_graph or not claimed or not claimed <= program:
         return frozenset()
-    contract = classify_output_contract(topology)
-    if not contract.topology_configured or contract.requires_roleful_graph:
-        return frozenset()
-    if flat_graph_program_dest_map(topology, contract, width=width) is None:
-        return frozenset()
-    return frozenset(range(width)) - flat_full_range_outputs(contract)
+    return program - claimed

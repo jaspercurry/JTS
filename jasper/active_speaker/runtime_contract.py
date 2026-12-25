@@ -17,12 +17,12 @@ import yaml
 
 from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.json_fields import issue as _issue
+from jasper.sound.camilla_yaml import flat_graph_channel_plan
 from jasper.sound.flat_verifier import (
     _flat_graph_allowed,
     _flat_hard_muted_outputs,
     _flat_mono_fold_proved,
     _playback_is_program_bake_pipe,
-    _required_mono_fold_output,
 )
 
 from jasper.output.topology import OutputTopology
@@ -50,7 +50,6 @@ from .environment import (
 from .output_contract import (
     OutputContract,
     classify_output_contract,
-    flat_graph_program_dest_map,
 )
 
 
@@ -324,9 +323,7 @@ def classify_camilla_graph(
         program_bake_pipe = _playback_is_program_bake_pipe(text)
         # Same text-free split for the mute set and the mono fold: the topology
         # says whether a fold is owed, the text says whether it is there.
-        required_mono_fold = _required_mono_fold_output(
-            topology, playback_channels=summary.get("playback_channels")
-        )
+        required_mono_fold = flat_graph_channel_plan(topology).mono_fold_output
         graph = _flat_graph_allowed(
             contract,
             config_path=path_s,
@@ -334,9 +331,6 @@ def classify_camilla_graph(
             program_bake_pipe=program_bake_pipe,
             hard_muted_outputs=_flat_hard_muted_outputs(
                 text, summary.get("playback_channels")
-            ),
-            program_dest_map=flat_graph_program_dest_map(
-                topology, contract, width=summary.get("playback_channels") or 0
             ),
             required_mono_fold=required_mono_fold,
             mono_fold_proved=(
