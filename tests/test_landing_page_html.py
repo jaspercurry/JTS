@@ -471,6 +471,54 @@ def test_volume_slider_lock_state_machine(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_volume_slider_asks_slowly_at_rest_and_follows_a_moving_level(tmp_path: Path) -> None:
+    """At rest the open page asks once in 2 s; a level another control moves
+    shows within that time and is then followed on every 500 ms tick."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is required for the landing-page pointer harness")
+
+    slider = _volume_slider_script(_landing_js()) + "\ninitVolume();\n"
+    harness = textwrap.dedent(
+        f"""
+        const vm = require('node:vm');
+        {_volume_slider_dom_harness()}
+        let clock = 0;
+        let level = 50;
+        let poll = null;
+        const asked = [];
+        const shown = () => elements['vol-percent'].textContent;
+        async function run(ms) {{
+          for (const end = clock + ms; clock < end;) {{ clock += 500; await poll(); }}
+        }}
+        (async () => {{
+          vm.runInNewContext({json.dumps(slider)}, {{
+            document: {{ visibilityState: 'visible', getElementById: (id) => elements[id] }},
+            fetch: async () => {{
+              asked.push(clock);
+              return {{ ok: true, json: async () => ({{ percent: level }}) }};
+            }},
+            startPolling(fn) {{ poll = fn; }},
+            Date: {{ now: () => clock }},
+          }}, {{ timeout: 1000 }});
+          await run(20000);
+          assertEqual(asked.filter((at) => at > 10000).length, 5, 'asks in 10 s at rest');
+          level = 60;
+          await run(2000);
+          for (let step = 0; step < 6; step += 1) {{
+            assertEqual(shown(), level + '%', 'the moving level is shown');
+            level += 1;
+            await run(500);
+          }}
+        }})().catch((err) => {{ console.error(err.stack); process.exit(1); }});
+        """
+    )
+    script_path = tmp_path / "volume_slider_poll_rate_test.cjs"
+    script_path.write_text(harness, encoding="utf-8")
+    result = subprocess.run([node, str(script_path)], capture_output=True, text=True, timeout=5, check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_landing_page_data_requires_match_capability_map() -> None:
     # Every data-requires="X" gate on the landing page and hubs must have a
     # key X in the capability map (system_capabilities_for_profile) —

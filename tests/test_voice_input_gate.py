@@ -95,9 +95,8 @@ def test_voice_service_parks_on_mic_unavailable_exit() -> None:
 
 
 def test_marker_path_agreement() -> None:
-    """The marker path is duplicated in three places (unit literal, bash
-    default, Python default). A mismatch silently disables the gate, so
-    pin it."""
+    """The unit's literal and the Python default each hold the marker path. A
+    mismatch silently disables the gate."""
     unit_text = _unit_text()
     unit_paths = [
         line.strip()[len("ConditionPathExists=!"):]

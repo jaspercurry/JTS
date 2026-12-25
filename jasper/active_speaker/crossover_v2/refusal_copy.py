@@ -42,7 +42,7 @@ TEMPLATE_VOLUME_RECOVERY = "volume_recovery"
 # renders each through its template copy).
 REASON_AGC_BEHAVIORAL_FAIL = "agc_behavioral_fail"
 # The same pilot mismatch ``REASON_AGC_BEHAVIORAL_FAIL`` names, caused by a
-# loud ambient burst rather than the phone's AGC; ``capture_dispatch.assess``
+# loud ambient burst rather than the input chain; ``capture_dispatch.assess``
 # tells them apart on the CHECK gain solve's ``gain_plan.snr_floor_ok``.
 REASON_NOISY_ROOM_LINEARITY = "noisy_room_linearity"
 # CHECK needs a level solve even when pilot SNR and linearity are unknown.
@@ -143,12 +143,11 @@ REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS = "walk_layout_unsupporte
 
 # Any OTHER host-side fault the session runner's catch-all cleanup arm caught.
 # The seams raise open-endedly, so an enumerated except list would let failures
-# escape with the volume active and the phone frozen. Terminal.
+# escape with the volume active. Terminal.
 REASON_INTERNAL_ERROR = "internal_error"
 # The apply transaction came back blocked or raised.
 REASON_APPLY_FAILED = "apply_failed"
-# A deliberate phone Stop (CaptureAborted, abort_reason == "stopped") is not a
-# transport death; see jasper.web.correction_crossover_v2.
+# The person stopped the run.
 REASON_USER_STOPPED = "user_stopped"
 REASON_ARM_HOST_STUCK = "arm_host_stuck"
 REASON_RETRIES_SPENT = "retries_spent"
@@ -777,7 +776,7 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
         # produce that, so the copy names the observation, not a cause.
         RetryableReasonCopy(
             "The two test tones didn't come back at the levels JTS played them.",
-            "Re-allow the microphone, then try again.",
+            LOCATE_RETRY_ACTION,
         ),
         capture_quality=True,
     ),

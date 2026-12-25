@@ -22,7 +22,7 @@ later records' Status lines too.
 | [0101](0101-proven-once-disclose-on-change.md) | Proven once, disclose on change — validity-proof gates stop parking working systems | amended by 0185, 0450 |
 | [0199](0199-the-handoff-doc-corpus-is-deleted.md) | The HANDOFF doc corpus is deleted | accepted; its historical/research exclusion superseded by 0457 |
 | [0226](0226-constrained-hardware-doctrine-push-dont-pull-no-spawns-one-interpreter.md) | Constrained-hardware doctrine — push don't pull, no spawns, one interpreter | accepted |
-| [0227](0227-owner-rulings-the-prose-pass-surfaced.md) | Owner rulings the tuning prose pass surfaced with no ADR home | §9 amended by 0382; §§7–8 superseded by 0418; §10's site by 0426, its slope figure by 0446; §11 by 0504 |
+| [0227](0227-owner-rulings-the-prose-pass-surfaced.md) | Owner rulings the tuning prose pass surfaced with no ADR home | §6's site, the VERIFY tracking comparison, is deleted; §9 amended by 0382; §§7–8 superseded by 0418; §10's site by 0426, its slope figure by 0446; §11 by 0504 |
 | [0228](0228-rulings-carried-out-of-refactor-tuning-on-its-retirement.md) | Rulings carried out of REFACTOR-TUNING-2026-08 on its retirement | amended by 0230, 0369, 0507; §7's `measure_spec.py` citation superseded by 0380 |
 | [0231](0231-four-rulings-that-lived-only-in-code-comments.md) | Four rulings that lived only in code comments are recorded here, and one boundary note | §5 superseded by 0259 |
 | [0284](0284-audits-are-frozen-reports-and-issues-are-the-ledger.md) | Audits are frozen reports; issues are the ledger | accepted |
@@ -119,7 +119,6 @@ later records' Status lines too.
 | ADR | Decision | Status |
 |---|---|---|
 | [0107](0107-usb-gadget-audio-has-one-capture-pipeline.md) | USB gadget audio has one capture pipeline, and no hidden fallback | amended by 0281 |
-| [0108](0108-a-latency-claim-is-earned-by-a-measured-artifact.md) | A low-latency route claim is earned by a measured artifact, never by configuration | amended by 0185 |
 | [0109](0109-the-combo-host-clock-servo-observes-resampler-correction.md) | The combo host-clock servo observes resampler correction, not gadget fill | amended by 0250, 0314, 0516 |
 | [0118](0118-the-airplay-latency-offset-is-derived-never-hand-set.md) | The AirPlay backend latency offset is derived from the live chain, never hand-set | accepted |
 | [0119](0119-dlna-is-the-phone-casting-surface.md) | DLNA/UPnP is the phone-casting surface; Google Cast is closed | accepted |
@@ -501,6 +500,7 @@ later records' Status lines too.
 |---|---|---|
 | [0006](0006-staged-walk-refuses-the-open.md) | A staged request the session cannot honour refuses the open — it never degrades to a different session | superseded by 0297 |
 | [0018](0018-bass-extension-stays-parked.md) | `jasper/bass_extension/` stays PARKED — neither wired up nor deleted | superseded by 0257 |
+| [0108](0108-a-latency-claim-is-earned-by-a-measured-artifact.md) | A low-latency route claim is earned by a measured artifact, never by configuration | superseded by 0185 |
 | [0126](0126-a-subwoofer-crossover-executes-on-the-receiver.md) | A subwoofer's crossover executes on the receiver, on the one shared stereo stream | superseded by 0236 |
 | [0141](0141-outputd-parks-out-of-band-rather-than-riding-its-restart-limit-to-a-reboot.md) | outputd parks out-of-band rather than riding its restart limit to a reboot | superseded by 0269 |
 | [0148](0148-every-source-unit-re-reads-canonical-intent-at-its-own-start-boundary.md) | Every source-owned unit re-reads canonical intent at its own start boundary; derived enablement is never household preference | superseded by 0221 |

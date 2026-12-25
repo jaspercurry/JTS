@@ -130,7 +130,8 @@ def _normalize_url(raw: str) -> str:
     'http://homeassistant.local:8123', 'http://homeassistant.local:8123/',
     'http://homeassistant.local:8123/api', '192.168.1.42:8123', etc.
     Return a normalized base URL with scheme + host + port, no trailing
-    slash, no /api suffix. Empty input returns ''.
+    slash, no /api suffix. Empty input, or a scheme other than http and
+    https, returns ''.
 
     Default scheme is http (LAN-typical stock HA install). Default port
     8123 (HA's default) is appended ONLY when no port is present AND
@@ -140,15 +141,15 @@ def _normalize_url(raw: str) -> str:
     s = (raw or "").strip()
     if not s:
         return ""
-    if not s.startswith(("http://", "https://")):
+    if "://" not in s:
         s = "http://" + s
     try:
         parsed = urllib.parse.urlparse(s)
     except ValueError:  # an unbalanced IPv6 bracket
         return ""
-    netloc = parsed.netloc or parsed.path  # urlparse oddities on "host:8123"
-    if not netloc:
+    if parsed.scheme not in ("http", "https"):
         return ""
+    netloc = parsed.netloc
     # Reject obvious garbage: netloc must start with an alphanumeric or
     # an IPv6 bracket. "://not-a-url" parses through to a netloc that
     # looks like ":" which isn't a real host.
@@ -1033,8 +1034,8 @@ def _post_save(
     if not normalized_url:
         flash_error(
             handler,
-            "Couldn't parse that URL. Try "
-            "'http://homeassistant.local:8123' or "
+            "That address can't be Home Assistant. Use one that starts with "
+            "http:// or https://, such as 'http://homeassistant.local:8123' or "
             "'http://192.168.1.42:8123'.",
         )
         return

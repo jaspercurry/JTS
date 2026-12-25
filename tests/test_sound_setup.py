@@ -3041,6 +3041,12 @@ def test_volume_floor_reference_tone_uses_low_mid_high_sequence(
             expected,
             abs=3.0,
         )
+        steady = slice(sample_rate // 10, segment_n - sample_rate // 10)
+        exact = (
+            32767.0 * 10 ** (volume_floor_tone.VOLUME_FLOOR_TONE_SOURCE_DBFS / 20.0)
+            * np.sin(2 * np.pi * expected * np.arange(segment_n) / sample_rate)
+        )
+        assert np.max(np.abs(segment[steady] - exact[steady])) <= 0.5 + 1e-6
 
 
 async def test_volume_floor_stop_stops_runner_before_slow_update_restore(floor_tone):

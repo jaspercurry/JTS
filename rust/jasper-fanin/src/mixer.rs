@@ -803,7 +803,7 @@ fn build_lane_resampler(label: &str, config: &Config) -> Option<LaneResampler> {
             info!(
                 "event=fanin.resampler.armed lane={} target_frames={} held_target_frames={} \
                  warmup_cushion_frames={} max_adjust_ppm={} ring_frames={} {} \
-                 (DLL-steered to DAC clock; catch-up drain bypassed on this lane)",
+                 (DLL-steered to DAC clock)",
                 label,
                 target,
                 held_target,
@@ -817,7 +817,7 @@ fn build_lane_resampler(label: &str, config: &Config) -> Option<LaneResampler> {
         Err(e) => {
             warn!(
                 "event=fanin.resampler.noop reason=construction_failed lane={} detail={} — \
-                 falling back to catch-up drain on this lane",
+                 this lane renders silence",
                 label, e,
             );
             None

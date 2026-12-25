@@ -4,7 +4,7 @@
 
 import { h } from "/assets/shared/js/dom.js";
 import { collapsible } from "./components.js";
-import { getJSON, jsonHeaders } from "/assets/shared/js/http.js";
+import { getJSON, postJSON } from "/assets/shared/js/http.js";
 import { jtsConfirm } from "/assets/shared/js/dialog.js";
 
 export function buildDebugCard() {
@@ -49,24 +49,13 @@ export function buildDebugCard() {
     cb.disabled = true;
     status.textContent = "Applying…";
     try {
-      const r = await fetch("/debug", {
-        method: "POST", headers: jsonHeaders(),
-        body: JSON.stringify({ subsystem: s.id, enabled: on }),
-      });
-      const data = await r.json();
-      if (!r.ok && data.intent_saved === true) {
-        console.error("system: debug toggle failed", data.error);
-        status.textContent = "Saved; restart refused: " + data.error;
-        cb.disabled = false;
-        return;
-      }
-      if (!r.ok) throw new Error(data.error || "HTTP " + r.status);
-      status.textContent = "";
-      render(data);  // POST returns the fresh snapshot; rebuilds the rows
+      // POST returns the fresh snapshot; rebuilds the rows
+      render(await postJSON("/debug", { subsystem: s.id, enabled: on }));
     } catch (e) {
       console.error("system: debug toggle failed", e);
-      status.textContent = "Failed: " + e.message;
-      cb.checked = !on;       // revert the optimistic flip
+      const saved = e.body && e.body.intent_saved === true;
+      status.textContent = (saved ? "Saved; restart refused: " : "Failed: ") + e.message;
+      if (!saved) cb.checked = !on;       // revert the optimistic flip
       cb.disabled = false;
     }
   }

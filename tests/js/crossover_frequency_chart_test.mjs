@@ -38,9 +38,6 @@ function recordingContext() {
     rect(x, y, width, height) { path.push({ x, y, width, height }); },
     clip() {},
     fill() { fills.push(...path.map((rect) => ({ style: fillStyle, alpha, ...rect }))); },
-    fillRect(x, y, width, height) {
-      fills.push({ style: fillStyle, alpha, x, y, width, height });
-    },
     fillText(text, x, y) { labels.push({ text, x, y }); },
     measureText(text) { return { width: text.length * 6 }; },
     setLineDash(value) { dash = value.slice(); },
@@ -80,12 +77,6 @@ function drawGeneric(payload, width = 640) {
   return { drew, ctx };
 }
 
-const SPEC_BANDS = [
-  { f_lo_hz: 250, f_hi_hz: 500, within_target: false, max_deviation_db: -9.04, tolerance_db: 3 },
-  { f_lo_hz: 500, f_hi_hz: 2000, within_target: true, max_deviation_db: 1.1, tolerance_db: 3 },
-];
-const graded = { domainRangeHz: [250, 2000], corridorBands: SPEC_BANDS };
-
 const curve = (deviation, untrusted = []) => ({
   freqs_hz: [300, 700, 1000],
   display: { deviation_db: [deviation, deviation, deviation], untrusted_intervals_hz: untrusted },
@@ -103,7 +94,7 @@ for (const width of [240, 320, 640]) {
 }
 
 {
-  const { drew, ctx } = drawGeneric({ series: [solid(curve(1.3)), dashed(curve(0.1))], ...graded });
+  const { drew, ctx } = drawGeneric({ series: [solid(curve(1.3)), dashed(curve(0.1))] });
   check(drew, "two prepared curves draw");
   const dashedStroke = ctx.strokes.find((s) => s.style === "DASHED");
   const solidStroke = ctx.strokes.find((s) => s.style === "SOLID");
@@ -112,16 +103,11 @@ for (const width of [240, 320, 640]) {
   check(!drawGeneric({ series: [dashed(curve(null))] }).drew, "a curve with no reference supplies no drawable points");
   const missing = drawGeneric({ series: [solid(curve(1)), dashed(curve(null))] });
   check(missing.drew && !missing.ctx.strokes.some((s) => s.style === "DASHED"), "a curve with no reference leaves the others visible");
-  check(drawGeneric({ series: [dashed(curve(-10))], ...graded }).ctx.strokes.some((s) => s.style === "DASHED"), "a curve outside the tolerance corridor stays visible");
+  check(drawGeneric({ series: [dashed(curve(-10))] }).ctx.strokes.some((s) => s.style === "DASHED"), "a curve far from the reference stays visible");
 }
 
 {
-  const base = { freqs_hz: [300, 700], display: { deviation_db: [0, 1] } };
-  const extreme = { freqs_hz: [300, 700, 19900], display: { deviation_db: [0, 1, -73] } };
   const path = (result) => result.ctx.strokes.find((s) => s.style === "SOLID").path;
-  const clean = drawGeneric({ series: [solid(base)], ...graded });
-  const wide = drawGeneric({ series: [solid(extreme)], ...graded });
-  check(path(clean)[0].y === path(wide)[0].y, "points outside the domain range do not change its scaling");
   const gap = drawGeneric({ series: [solid({ freqs_hz: [300, 700, 1000], display: { deviation_db: [1, null, 2] } })] });
   check(path(gap).map((p) => p.op).join() === "move,move", "invalid bins break the line instead of joining across missing data");
 }
@@ -149,12 +135,10 @@ for (const width of [240, 320, 640]) {
   const before = drawGeneric({
     series: [visible, hidden],
     frequencyRangeHz: [20, 20000],
-    domainRangeHz: [250, 2000],
   });
   const after = drawGeneric({
     series: [visible, { ...hidden, draw: true }],
     frequencyRangeHz: [20, 20000],
-    domainRangeHz: [250, 2000],
   });
   const beforePath = before.ctx.strokes.find((stroke) => stroke.style === "VISIBLE").path;
   const afterPath = after.ctx.strokes.find((stroke) => stroke.style === "VISIBLE").path;

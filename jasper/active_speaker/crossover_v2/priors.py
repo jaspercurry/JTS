@@ -110,7 +110,7 @@ def measure_priors(
     no delay".
 
     ``applied_alignment`` reaches MEASURE alone, the only phase that commits an
-    alignment; handing it to VERIFY or a cloud pose puts the speaker's current
+    alignment; handing it to a cloud pose puts the speaker's current
     answer inside a comparison meant to be independent of it.
     ``ambient_report`` is CHECK's measured room floor, ``None`` only where CHECK
     produced none, leaving the SNR verdict honestly absent.
@@ -149,7 +149,7 @@ def lateral_priors(*, fc_hz: float | None, ambient_report: Any) -> MeasurementPr
     §4.2's ``S_c = sign_c * M * C_c / P`` is per candidate, so baking ``C`` in
     would make the retained evidence answer for one corner alone.
     ``_compose_configured_path_ir`` returns its input untouched iff ALL THREE
-    maps are ``None`` and raises if only some are. No ``predicted_sum`` and no
+    maps are ``None`` and raises if only some are. No
     alignment bounds: §4.4 holds the anchor solution FIXED at the sides, so
     nothing here may read as a per-pose trim/delay/polarity solve.
     """

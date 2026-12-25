@@ -226,7 +226,6 @@ def _measure_analysis(
     predicted_ripple_db=0.8, sweep_locations=None, pilot_snr_ok=None,
     mic_calibrated=None,
 ) -> ProgramAnalysis:
-    freqs = np.linspace(100.0, 20000.0, 64)
     locations = (
         sweep_locations if sweep_locations is not None else (
             _loc("sweep_w", confidence=locate_confidence, clipped=clipped),
@@ -253,7 +252,6 @@ def _measure_analysis(
         ),
         linearity_ok=linearity,
         pilot_snr_ok=pilot_snr_ok,
-        predicted_sum=(freqs, np.zeros(64)),
         glitch_detected=glitch,
         mic_calibrated=mic_calibrated,
     )
@@ -271,12 +269,10 @@ _INTEGRITY_FROM_LOCATIONS = object()
 
 
 def _verify_analysis(
-    program, *, max_db=0.9, gate_ms=8.5, linearity=True, locate_confidence=0.9,
+    program, *, gate_ms=8.5, linearity=True, locate_confidence=0.9,
     pilot_hi_dbfs=None, summed_db=None,
     pilot_snr_ok=None, floor_source=None, residual_samples=0.0,
-    n_graded_bins=120,
     integrity=_INTEGRITY_FROM_LOCATIONS,
-    verify_absolute=None,
 ) -> ProgramAnalysis:
     locations = (
         _loc(
@@ -298,14 +294,6 @@ def _verify_analysis(
         summed_response=_driver_response(
             "summed", gate_ms, summed_db=summed_db, floor_source=floor_source,
         ),
-        summed_ripple_db=1.1,
-        verify_tracking={
-            "rms_db": 0.4,
-            "max_db": max_db,
-            "max_db_notch_excluded": max_db,
-            "frame": {"n_bins": n_graded_bins},
-        },
-        verify_absolute=verify_absolute,
         linearity_ok=linearity,
         pilot_snr_ok=pilot_snr_ok,
         pilots=(
@@ -609,7 +597,6 @@ def _way1_measure_analysis(program) -> ProgramAnalysis:
         candidate=None,
         measure_pair_not_evaluated=MEASURE_PAIR_SINGLE_DRIVER,
         linearity_ok=True,
-        predicted_sum=(solo.freqs_hz, solo.magnitude_db),
         glitch_detected=False,
     )
 

@@ -42,7 +42,7 @@ from jasper.platform.log_event import log_event
 if TYPE_CHECKING:
     from jasper.voice.model_downloads import StageAsset
 
-logger = logging.getLogger("jasper.wake_models")
+logger = logging.getLogger("jasper.voice.wake_models")
 
 
 # The jasper-voice unit sources this AFTER /etc/jasper/jasper.env, so
@@ -50,7 +50,7 @@ logger = logging.getLogger("jasper.wake_models")
 WAKE_MODEL_FILE = WAKE_MODEL_ENV_PATH
 #: Also the header of jasper-control's sensitivity-slider write
 #: (JASPER_WAKE_THRESHOLD), which the /assistant/wake/ page drives too.
-WAKE_MODEL_ENV_OWNER = "jasper.wake_models; change it at /assistant/wake/ or with jasper-settings"
+WAKE_MODEL_ENV_OWNER = "jasper.voice.wake_models; change it at /assistant/wake/ or with jasper-settings"
 
 # Under /var/lib so the files survive a reinstall, which rewrites /opt/jasper.
 WAKE_MODELS_DIR = "/var/lib/jasper/wake"

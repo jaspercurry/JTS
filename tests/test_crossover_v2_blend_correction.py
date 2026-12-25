@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Decision 10's blend-region correction: its region, the emitter's clamps and
-the persisted-incumbent reader.
+"""Decision 10's blend-region correction: the emitter's clamps and the
+persisted-incumbent reader.
 """
 
 from __future__ import annotations
@@ -14,50 +14,8 @@ import pytest
 from jasper.active_speaker.baseline_profile import profile_blend_correction
 from jasper.active_speaker.camilla_yaml import emit_active_speaker_baseline_config
 from jasper.active_speaker.profile import ActiveSpeakerConfigError
-from jasper.audio_measurement.comparison_bands import (
-    crossover_region_band_hz,
-    overlap_band_hz,
-)
 
 from tests.crossover_v2_fixtures import _preset
-
-#: The band every series-1 round on jts3 actually graded, and the corner it was
-#: graded at. Real numbers rather than round ones, so a fixture cannot quietly
-#: become easier than the rig.
-SERIES1_BAND_HZ = (824.35, 3297.4)
-SERIES1_FC_HZ = 1648.7
-#: The tweeter's MEASURE sweep floor on that rig — the edge ``overlap_band_hz``
-#: would clamp the region's lower bound UP to, and the reason it is the wrong
-#: owner for a summed claim.
-SERIES1_TWEETER_SWEEP_LO_HZ = 1600.0
-#: Where the series-1 dip sat, in every round after the first.
-SERIES1_DIP_HZ = 1938.0
-
-
-# --------------------------------------------------------------------------- #
-# 1-2. the region's owner
-# --------------------------------------------------------------------------- #
-
-
-def test_the_region_is_the_summed_bands_owner_not_the_per_branch_ones():
-    """#2600 §0: the blend region comes from ``crossover_region_band_hz``."""
-
-    summed = crossover_region_band_hz(
-        SERIES1_FC_HZ, validity_floor_hz=100.0, radiated_band_hz=(100.0, 20000.0),
-    )
-    per_branch = overlap_band_hz(
-        SERIES1_FC_HZ,
-        tweeter_sweep_lo_hz=SERIES1_TWEETER_SWEEP_LO_HZ,
-        woofer_sweep_hi_hz=6000.0,
-    )
-    assert summed is not None
-    assert summed[0] == pytest.approx(SERIES1_BAND_HZ[0], abs=0.1)
-    assert per_branch[0] == pytest.approx(SERIES1_TWEETER_SWEEP_LO_HZ, abs=0.1)
-    # Both contain the dip; only one contains the octave below it.
-    assert summed[0] < SERIES1_DIP_HZ < summed[1]
-    assert per_branch[0] < SERIES1_DIP_HZ < per_branch[1]
-    assert summed[0] < per_branch[0], "the summed band must reach lower"
-
 
 # --------------------------------------------------------------------------- #
 # 6-10. the clamps

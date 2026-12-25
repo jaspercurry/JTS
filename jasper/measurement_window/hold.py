@@ -185,18 +185,14 @@ class MeasurementHold:
         )
         return state
 
-    def owner(self) -> str | None:
-        """The incumbent's name, or ``None`` when nothing is held."""
-        with self._lock:
-            return self._live_owner_locked()
-
     def _live_owner_locked(self) -> str | None:
         """Caller holds the lock."""
         self._expire_locked(self._clock())
         return self._owner
 
     def held(self) -> bool:
-        return self.owner() is not None
+        with self._lock:
+            return self._live_owner_locked() is not None
 
     def record_declined_observation(self) -> tuple[str, bool] | None:
         """Count one declined source-observed volume write against this hold.
@@ -259,10 +255,6 @@ def release(owner: str) -> dict[str, Any]:
 
 def held() -> bool:
     return _hold.held()
-
-
-def owner() -> str | None:
-    return _hold.owner()
 
 
 def record_declined_observation() -> tuple[str, bool] | None:
