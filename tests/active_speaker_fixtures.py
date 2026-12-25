@@ -409,7 +409,6 @@ def standard_driver_research(*, tweeter_gain_db: float = -18.5) -> dict:
             # importers passes 2733 tests with nothing churning — so moving it
             # today would buy nothing. Change it freely when you need the room.
             "recommended_highpass_hz": 2500,
-            "do_not_test_below_hz": 1200,
             "gain_offset_db": tweeter_gain_db,
             "sources": ["https://example.test/tweeter"],
         },
