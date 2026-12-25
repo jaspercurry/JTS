@@ -30,7 +30,6 @@ from jasper.platform.json_fields import CodedFieldError, JsonFields
 
 SCHEMA_VERSION = 1
 ACTIVE_PRESET_KIND = "jts_active_speaker_preset"
-ACTIVE_BASELINE_KIND = "jts_speaker_baseline_profile"
 
 #: WHICH AXIS the level fact was matched on.
 #:
@@ -59,15 +58,10 @@ SIDES_BY_LAYOUT: dict[str, tuple[str, ...]] = {
 SUPPORTED_CROSSOVER_TYPES = {"LinkwitzRiley"}
 SUPPORTED_LR_ORDERS = {2, 4, 8}
 SUPPORTED_POLARITY = {"non-inverted", "inverted"}
-BASELINE_STATUSES = {
-    "draft",
-    "channel_safety_verified",
-    "measurement_in_progress",
-    "commissioned",
-    "rejected",
-}
+
+
 class ActiveSpeakerConfigError(CodedFieldError):
-    """Raised when an active-speaker preset or baseline is unsafe/invalid."""
+    """Raised when an active-speaker preset is unsafe/invalid."""
 
 
 def declared_role_delays(preset: ActiveSpeakerPreset) -> dict[str, float]:
@@ -246,7 +240,7 @@ class OutputChannel:
 
 @dataclass(frozen=True)
 class ActiveChannelMap:
-    """Expected active output topology for a preset or baseline."""
+    """Expected active output topology for a preset."""
 
     layout: str
     outputs: tuple[OutputChannel, ...]
@@ -602,10 +596,6 @@ class ActiveSpeakerPreset:
     notes: str | None = None
     local_subwoofer: LocalSubwoofer | None = None
 
-    @property
-    def has_local_subwoofer(self) -> bool:
-        return self.local_subwoofer is not None
-
     def speaker_identity(self) -> tuple[Any, ...]:
         """Physical driver assignment; tuning and live caps vary (ADR-0303)."""
         drivers = {role: (spec.manufacturer, spec.model) for role, spec in self.drivers.items()}
@@ -715,131 +705,3 @@ class ActiveSpeakerPreset:
         if self.local_subwoofer is not None:
             out["local_subwoofer"] = self.local_subwoofer.to_dict()
         return out
-
-
-@dataclass(frozen=True)
-class BaselineVerification:
-    """Acceptance evidence for a speaker baseline profile."""
-
-    all_paths_protected: bool = False
-    per_driver_measurements_captured: bool = False
-    crossover_nulls_captured: bool = False
-    gated_sum_captured: bool = False
-
-    @classmethod
-    def from_mapping(cls, raw: Any) -> "BaselineVerification":
-        if raw is None:
-            raw = {}
-        if not isinstance(raw, dict):
-            raise ActiveSpeakerConfigError("verification must be an object")
-        return cls(
-            all_paths_protected=_bool(
-                raw.get("all_paths_protected", False), "all_paths_protected"
-            ),
-            per_driver_measurements_captured=_bool(
-                raw.get("per_driver_measurements_captured", False),
-                "per_driver_measurements_captured",
-            ),
-            crossover_nulls_captured=_bool(
-                raw.get("crossover_nulls_captured", False),
-                "crossover_nulls_captured",
-            ),
-            gated_sum_captured=_bool(
-                raw.get("gated_sum_captured", False), "gated_sum_captured"
-            ),
-        )
-
-    def commissioned_ready(self) -> bool:
-        return all((
-            self.all_paths_protected,
-            self.per_driver_measurements_captured,
-            self.crossover_nulls_captured,
-            self.gated_sum_captured,
-        ))
-
-    def to_dict(self) -> dict[str, bool]:
-        return {
-            "all_paths_protected": self.all_paths_protected,
-            "per_driver_measurements_captured": self.per_driver_measurements_captured,
-            "crossover_nulls_captured": self.crossover_nulls_captured,
-            "gated_sum_captured": self.gated_sum_captured,
-        }
-
-
-@dataclass(frozen=True)
-class SpeakerBaselineProfile:
-    """Versioned speaker baseline state, distinct from room/preference EQ."""
-
-    baseline_id: str
-    preset_id: str
-    name: str
-    way_count: int
-    channel_map: ActiveChannelMap
-    status: str = "draft"
-    verification: BaselineVerification = field(default_factory=BaselineVerification)
-
-    @classmethod
-    def from_preset(
-        cls,
-        preset: ActiveSpeakerPreset,
-        *,
-        baseline_id: str,
-        status: str = "draft",
-        verification: BaselineVerification | None = None,
-    ) -> "SpeakerBaselineProfile":
-        profile = cls(
-            baseline_id=_require_id(baseline_id, "baseline_id"),
-            preset_id=preset.preset_id,
-            name=preset.name,
-            way_count=preset.way_count,
-            channel_map=preset.channel_map,
-            status=status,
-            verification=verification or BaselineVerification(),
-        )
-        profile.validate()
-        return profile
-
-    @classmethod
-    def from_mapping(cls, raw: Any) -> "SpeakerBaselineProfile":
-        if not isinstance(raw, dict):
-            raise ActiveSpeakerConfigError("baseline must be an object")
-        if raw.get("artifact_schema_version") not in {SCHEMA_VERSION, OUTPUT_VARIANT_SCHEMA_VERSION}:
-            raise ActiveSpeakerConfigError("unsupported baseline schema version")
-        if raw.get("kind") != ACTIVE_BASELINE_KIND:
-            raise ActiveSpeakerConfigError("unsupported baseline kind")
-        profile = cls(
-            baseline_id=_require_id(raw.get("baseline_id"), "baseline_id"),
-            preset_id=_require_id(raw.get("preset_id"), "preset_id"),
-            name=_require_text(raw.get("name"), "name"),
-            way_count=_integer(raw.get("way_count"), "way_count"),
-            channel_map=ActiveChannelMap.from_mapping(raw.get("channel_map")),
-            status=str(raw.get("status") or "draft"),
-            verification=BaselineVerification.from_mapping(raw.get("verification")),
-        )
-        profile.validate()
-        if raw["artifact_schema_version"] < profile.channel_map.schema_version:
-            raise ActiveSpeakerConfigError("rear output variants require schema version 2")
-        return profile
-
-    def validate(self) -> None:
-        required_driver_roles(self.way_count)
-        self.channel_map.validate_for_way(self.way_count)
-        if self.status not in BASELINE_STATUSES:
-            raise ActiveSpeakerConfigError("invalid baseline status")
-        if self.status == "commissioned" and not self.verification.commissioned_ready():
-            raise ActiveSpeakerConfigError(
-                "commissioned baseline requires channel, path, driver, null, and sum evidence"
-            )
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "artifact_schema_version": self.channel_map.schema_version,
-            "kind": ACTIVE_BASELINE_KIND,
-            "baseline_id": self.baseline_id,
-            "preset_id": self.preset_id,
-            "name": self.name,
-            "way_count": self.way_count,
-            "channel_map": self.channel_map.to_dict(),
-            "status": self.status,
-            "verification": self.verification.to_dict(),
-        }

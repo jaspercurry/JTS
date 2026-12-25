@@ -13,8 +13,6 @@ from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker
 from jasper.active_speaker.profile import (
     ActiveSpeakerConfigError,
     ActiveSpeakerPreset,
-    BaselineVerification,
-    SpeakerBaselineProfile,
 )
 
 
@@ -308,64 +306,6 @@ def test_safety_envelope_rejects_malformed_section():
 
     with pytest.raises(ActiveSpeakerConfigError, match="safety must be an object"):
         ActiveSpeakerPreset.from_mapping(raw)
-
-
-def test_baseline_verification_rejects_malformed_section():
-    preset = ActiveSpeakerPreset.from_mapping(_two_way_preset())
-    raw = SpeakerBaselineProfile.from_preset(
-        preset,
-        baseline_id="baseline-test",
-    ).to_dict()
-    raw["verification"] = "done"
-
-    with pytest.raises(ActiveSpeakerConfigError, match="verification must be an object"):
-        SpeakerBaselineProfile.from_mapping(raw)
-
-
-def test_baseline_profile_requires_versioned_artifact_metadata():
-    preset = ActiveSpeakerPreset.from_mapping(_two_way_preset())
-    raw = SpeakerBaselineProfile.from_preset(
-        preset,
-        baseline_id="baseline-test",
-    ).to_dict()
-    del raw["artifact_schema_version"]
-
-    with pytest.raises(ActiveSpeakerConfigError, match="schema version"):
-        SpeakerBaselineProfile.from_mapping(raw)
-
-    raw = SpeakerBaselineProfile.from_preset(
-        preset,
-        baseline_id="baseline-test",
-    ).to_dict()
-    del raw["kind"]
-
-    with pytest.raises(ActiveSpeakerConfigError, match="baseline kind"):
-        SpeakerBaselineProfile.from_mapping(raw)
-
-
-def test_commissioned_baseline_requires_measurement_evidence():
-    preset = ActiveSpeakerPreset.from_mapping(_two_way_preset())
-
-    with pytest.raises(ActiveSpeakerConfigError, match="commissioned baseline"):
-        SpeakerBaselineProfile.from_preset(
-            preset,
-            baseline_id="baseline-test",
-            status="commissioned",
-        )
-
-    baseline = SpeakerBaselineProfile.from_preset(
-        preset,
-        baseline_id="baseline-test",
-        status="commissioned",
-        verification=BaselineVerification(
-            all_paths_protected=True,
-            per_driver_measurements_captured=True,
-            crossover_nulls_captured=True,
-            gated_sum_captured=True,
-        ),
-    )
-    assert baseline.status == "commissioned"
-    assert SpeakerBaselineProfile.from_mapping(baseline.to_dict()) == baseline
 
 
 @pytest.mark.parametrize(
