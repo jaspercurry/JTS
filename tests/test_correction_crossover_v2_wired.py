@@ -1068,9 +1068,8 @@ async def test_executor_retains_summed_reference_before_measure(
                                          {role: np.ones_like for role in ("woofer", "tweeter")}, (1200, 5000))
     build_reference = Mock(return_value=reference)
     monkeypatch.setattr(summed_alignment, "session_reference", build_reference)
-    production = v2evidence.bind_production_analyze(resolve_calibration=None)
-    conductor._seams = replace(conductor._seams, analyze=production,
-        summed_alignment_reference=lambda b, p: summed_alignment.session_reference(Path("bundle"), b, p))
+    conductor.analyze = v2evidence.bind_production_analyze(resolve_calibration=None)
+    conductor._read_reference = lambda b, p: summed_alignment.session_reference(Path("bundle"), b, p)
     saved, analyses = [], []
 
     async def bank(record):
@@ -1123,7 +1122,7 @@ def test_executor_anchors_the_first_readable_summed_repeat(responses):
     for index, readable in enumerate(responses):
         analysis = _verify_analysis(program)
         analysis = analysis if readable else replace(analysis, summed_response=None)
-        conductor._seams = replace(conductor._seams, analyze=lambda *a, **kw: analysis)
+        conductor.analyze = lambda *a, **kw: analysis
         record = {"take_id": f"sum-{index}", "index": 1, "phase": "timing", "graph_scope": "timing",
                   "position_deg": 0, "vertical_deg": 0, "graph_fingerprint": "played", "program": program.to_dict()}
         enriched = records.enrich(None, record)

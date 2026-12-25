@@ -129,7 +129,7 @@ def _wired_conductor(**kwargs):
     return flow.CrossoverV2Session(
         session_id=SESSION, source_preset=PRESET, roles_bands=_roles(),
         fc_hz=FC_HZ, driver_caps_dbfs=CAPS, session_volume_db=SESSION_VOLUME_DB,
-        seams=FakeSeams().seams(), index_phase_map={1: "measure"}, driver_spacing_m=0.15,
+        analyze=FakeSeams().analyze, index_phase_map={1: "measure"}, driver_spacing_m=0.15,
         measurement_protection_sections_by_role=PROTECTION, **kwargs,
     )
 
@@ -317,7 +317,7 @@ def test_session_summed_alignment_uses_raw_capture_and_played_chain(
     raw = SimpleNamespace(freqs_hz=hz, magnitude_db=np.zeros(hz.size), validity_floor_hz=1000)
     monkeypatch.setattr(summed_alignment, "analyze_program_capture", lambda *a, **k: SimpleNamespace(summed_response=raw))
     conductor = _wired_conductor(timing_prior="sum")
-    conductor._seams = replace(conductor._seams, summed_alignment_reference=lambda b, p: summed_alignment.session_reference(tmp_path, b, preset))
+    conductor._read_reference = lambda b, p: summed_alignment.session_reference(tmp_path, b, preset)
     reference = conductor.measure_priors().summed_alignment
     assert (reference is not None) is (position_deg == 0 and shape in ("valid", "cardioid"))
     assert events == ([] if reason is None else [{"code": "summed_reference_unreadable", "reason": reason}] * repeats)
@@ -347,7 +347,7 @@ def test_two_measure_attempts_share_reference_until_the_timing_prior_changes(ava
     conductor = _conductor(fakes)
     reference = object() if available else None
     seam = Mock(return_value=reference)
-    conductor._seams = replace(conductor._seams, summed_alignment_reference=seam)
+    conductor._read_reference = seam
     _run_phase(conductor, 1, 1)
     _run_phase(conductor, 2, 1)
     _run_phase(conductor, 2, 2)

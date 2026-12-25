@@ -713,7 +713,7 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
                      _conductor(FakeSeams(), index_phase_map={1: PHASE_LATERAL},
                                 lateral_prompts=(angle_capture.resolve_request(request)[0].prompt,)))
         refs: dict[str, Any] = {}
-        conductor._seams = replace(conductor._seams, analyze=bind_production_analyze(meta=refs))
+        conductor.analyze = bind_production_analyze(meta=refs)
         seams = TwinSeams(play=FakePlay(wav_path=answer.wav_path))
 
         def assessor(*_args, **_kwargs):

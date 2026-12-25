@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import (
     Any,
     Callable,
@@ -37,10 +37,7 @@ from jasper.active_speaker.crossover_v2.journey import (
 from jasper.active_speaker.crossover_v2.measure_spec import (
     MeasureSpec,
 )
-from jasper.active_speaker.crossover_v2.refusal_copy import (
-    PhaseVerdict,
-    TakeVerdict,
-)
+from jasper.active_speaker.crossover_v2.refusal_copy import TakeVerdict
 from jasper.active_speaker.crossover_v2.summed_alignment import _unreadable
 from jasper.audio_measurement.program import (
     ExcitationProgram,
@@ -81,14 +78,6 @@ class AnalyzeCapture(Protocol):
     ) -> ProgramAnalysis: ...
 
 
-@dataclass(frozen=True)
-class V2FlowSeams:
-    """The session's injected I/O boundary (all side effects)."""
-
-    analyze: AnalyzeCapture
-    summed_alignment_reference: Callable[[Any, Any], Any] | None = None
-
-
 class CrossoverV2Session:
     def __init__(
         self,
@@ -99,12 +88,13 @@ class CrossoverV2Session:
         fc_hz: float | None,
         driver_caps_dbfs: Mapping[str, float],
         session_volume_db: float,
-        seams: V2FlowSeams,
+        analyze: AnalyzeCapture,
         index_phase_map: Mapping[int, str],
         driver_sweep_duration_limits_s: Mapping[str, float] | None = None,
         target_bands: Mapping[str, Any] | None = None,
         driver_spacing_m: float | None = 0.0,
         timing_prior: str | None = None,
+        read_reference: Callable[[str, Any], Any] | None = None,
         measurement_protection_sections_by_role: Mapping[str, Sequence[CrossoverSection]],
         lateral_prompts: Sequence[CloudPositionPrompt] = (),
         measure_specs_by_index: Mapping[int, MeasureSpec] | None = None,
@@ -124,7 +114,8 @@ class CrossoverV2Session:
         # nominal duration.
         self._sweep_duration_limits_s = dict(driver_sweep_duration_limits_s or {})
         self._session_volume_db = float(session_volume_db)
-        self._seams = seams
+        self.analyze = analyze
+        self._read_reference = read_reference
         self._measurement_protection_sections_by_role = {
             str(role): tuple(sections)
             for role, sections in measurement_protection_sections_by_role.items()
@@ -198,20 +189,15 @@ class CrossoverV2Session:
     def measure_gain_ceiling_db(self) -> Mapping[str, float]:
         return self._measure_gain_ceiling_db
 
-    @property
-    def analyze(self) -> AnalyzeCapture:
-        return self._seams.analyze
-
     def summed_alignment_reference(self) -> Any:
         take_id = self._timing_prior
         cached = getattr(self, "_summed_alignment_reference_cache", None)
         if cached is None or cached[0] != take_id:
-            seam = self._seams.summed_alignment_reference
             reference = (
                 _unreadable("no_timing_prior")
                 if take_id is None
-                else seam(take_id, self.source_preset)
-                if seam
+                else self._read_reference(take_id, self.source_preset)
+                if self._read_reference
                 else None
             )
             cached = self._summed_alignment_reference_cache = (take_id, reference)
@@ -298,12 +284,12 @@ class CrossoverV2Session:
             vertical_deg=vertical,
         )
 
-    def check_verdict(self, analysis: ProgramAnalysis) -> PhaseVerdict:
+    def check_verdict(self, analysis: ProgramAnalysis) -> TakeVerdict:
         gain_plan = analysis.gain_plan
-        verdict = PhaseVerdict.from_take(
-            _dispatch.assess(analysis, phase=PHASE_CHECK, program=self._check_program)
-        )
-        if not verdict.accepted:
+        verdict = _dispatch.assess(analysis, phase=PHASE_CHECK, program=self._check_program)
+        # A take whose fault stops the run can still be readable (a channel-map mismatch): it is not accepted.
+        verdict = replace(verdict, ok=verdict.ok and verdict.fault is None and verdict.next == "accept")
+        if not verdict.ok:
             return verdict
         assert gain_plan is not None
         self._gain_plan_db = dict(gain_plan.gain_db)
@@ -319,11 +305,9 @@ class CrossoverV2Session:
         self._check_ambient_report = (
             dict(analysis.ambient_report) if analysis.ambient_report else None
         )
-        return replace(verdict, payload={"measurement_phase": PHASE_CHECK})
+        return verdict
 
-    def rearm_measure_after_transient(
-        self, verdict: PhaseVerdict | TakeVerdict
-    ) -> None:
+    def rearm_measure_after_transient(self, verdict: TakeVerdict) -> None:
         if self._gain_plan_db is not None:
             self._gain_plan_db.update(
                 {

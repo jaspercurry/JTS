@@ -46,8 +46,9 @@ from jasper.active_speaker.crossover_v2.journey import (
     PHASE_CHECK,
     PHASE_MEASURE,
 )
-from jasper.active_speaker.crossover_v2_flow import CrossoverV2Session, V2FlowSeams
+from jasper.active_speaker.crossover_v2_flow import CrossoverV2Session
 from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
+from jasper.web import correction_run_host
 from jasper.web.correction_run_host import compose_plan_program
 from jasper.active_speaker.profile import ActiveSpeakerPreset
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
@@ -324,15 +325,12 @@ class FakeSeams:
     verify: Any = _verify_analysis
     analyzed: list = field(default_factory=list)
 
-    def seams(self) -> V2FlowSeams:
-        def analyze(program, result, priors, geometry, *, phase=None):
-            self.analyzed.append((phase, program.phase, result, priors, geometry))
-            factory = {
-                "check": self.check, "measure": self.measure, "verify": self.verify,
-            }[program.phase]
-            return factory(program)
-
-        return V2FlowSeams(analyze=analyze)
+    def analyze(self, program, result, priors, geometry, *, phase=None):
+        self.analyzed.append((phase, program.phase, result, priors, geometry))
+        factory = {
+            "check": self.check, "measure": self.measure, "verify": self.verify,
+        }[program.phase]
+        return factory(program)
 
 
 def _fixture_applied_profile(
@@ -376,7 +374,6 @@ def _conductor(
     gain_plan_db: Mapping[str, float] | None = None,
     **kwargs,
 ) -> CrossoverV2Session:
-    seams = kwargs.pop("seams", fakes.seams())
     source_preset = kwargs.pop("source_preset", _preset())
     kwargs.setdefault("measurement_protection_sections_by_role", empty_protection(source_preset))
     supplied_prior = "timing_prior" in kwargs
@@ -389,7 +386,7 @@ def _conductor(
         fc_hz=fc_hz,
         driver_caps_dbfs=CAPS if driver_caps_dbfs is None else driver_caps_dbfs,
         session_volume_db=SESSION_VOLUME_DB,
-        seams=seams,
+        analyze=fakes.analyze,
         driver_spacing_m=driver_spacing_m,
         index_phase_map=index_phase_map,
         **kwargs,
@@ -982,7 +979,7 @@ def _session_from_real_open(monkeypatch, fakes) -> Any:
 
     captured = {}
     real_bind = v2host.bind_run_door
-    monkeypatch.setattr(v2host, "bind_v2_engine_seams", lambda **kwargs: fakes.seams())
+    monkeypatch.setattr(correction_run_host, "bind_engine_seams", lambda **kwargs: fakes.seams())
     def bind(**kwargs):
         binding, analyze, assessor = real_bind(**kwargs)
         monitor = WiredSplMonitor(binding.sensitivity, binding.ceiling_db_spl, 0)
