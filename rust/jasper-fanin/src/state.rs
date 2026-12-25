@@ -323,7 +323,6 @@ impl StateServer {
                 "stall_active": ring.stall_active,
                 "last_stall_ms": ring.last_stall_ms,
                 "clockless_paces": ring.clockless_paces,
-                "stall_log_dropped": ring.stall_log_dropped,
             },
         })
     }
@@ -355,7 +354,6 @@ impl StateServer {
             "starved_long_frames": metrics.starved_long_frames(),
             "boundary_gap_runs": metrics.boundary_gap_runs(),
             "boundary_gap_frames": metrics.boundary_gap_frames(),
-            "log_dropped": metrics.log_dropped(),
             "program_duck_active": metrics.program_duck_active(),
             "assistant_loudness": render_assistant_loudness(&metrics.loudness.read()),
         })
@@ -587,7 +585,6 @@ mod tests {
                 stall_active: AtomicBool::new(true),
                 last_stall_ms: AtomicU64::new(1500),
                 clockless_paces: AtomicU64::new(7),
-                stall_log_dropped: AtomicU64::new(2),
                 ..Default::default()
             }),
             selected_input_index: Arc::new(AtomicI32::new(-2)),
@@ -760,7 +757,6 @@ mod tests {
                     "stall_active": true,
                     "last_stall_ms": 1500,
                     "clockless_paces": 7,
-                    "stall_log_dropped": 2,
                 },
             })
         );
@@ -784,7 +780,6 @@ mod tests {
         repeat(7, &|| metrics.mark_starved_run(20));
         repeat(8, &|| metrics.mark_starved_long_run(1000));
         repeat(9, &|| metrics.mark_boundary_gap(50));
-        repeat(10, &|| metrics.mark_log_dropped());
         // One client over the ceiling is refused.
         let clients: Vec<_> = (0..=TTS_MAX_CLIENTS)
             .map(|_| counters.slots().try_acquire())
@@ -818,7 +813,6 @@ mod tests {
                 "starved_long_frames": 8000,
                 "boundary_gap_runs": 9,
                 "boundary_gap_frames": 450,
-                "log_dropped": 10,
                 "program_duck_active": true,
                 "assistant_loudness": null,
             })

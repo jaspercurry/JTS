@@ -131,7 +131,8 @@ later records' Status lines too.
 | [0250](0250-the-host-clock-dll-block-is-deleted-not-ticked.md) | The host-clock `dll` block is deleted, not ticked | accepted |
 | [0314](0314-the-host-clock-has-one-correction-observable.md) | The host clock has one correction observable | accepted |
 | [0516](0516-the-usb-clock-servo-has-one-clamped-accumulator.md) | The USB clock servo has one clamped accumulator: the commanded bias is the integrator, held to ±1000 ppm on each step, and the ladder state `l1_warn` is deleted | accepted |
-| [0254](0254-runtime-buffers-are-bounded-and-drop-and-count.md) | Runtime buffers are bounded and drop-and-count | amended by 0266 |
+| [0254](0254-runtime-buffers-are-bounded-and-drop-and-count.md) | Runtime buffers are bounded and drop-and-count | amended by 0266, 0517 |
+| [0517](0517-audio-threads-log-to-a-non-blocking-stderr.md) | Audio threads log to a non-blocking stderr: a line that would wait for journald is lost and counted, an error line waits, and fan-in's log thread and typed events are deleted | accepted |
 | [0266](0266-fan-in-publishes-only-evidence-that-has-a-reader.md) | Fan-in publishes only evidence that has a reader | accepted |
 | [0275](0275-usb-buffer-motion-is-separate-from-clock-correction.md) | USB buffer motion is separate from clock correction | amended by 0276 |
 | [0276](0276-usb-buffer-acquisition-overlaps-the-timing-check.md) | USB buffer acquisition overlaps the timing check | accepted |

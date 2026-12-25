@@ -89,7 +89,6 @@ class FaninRing(TypedDict):
     published: float
     slots: float
     stall_active: bool
-    stall_log_dropped: float
     stuck_reader_drops: float
 
 

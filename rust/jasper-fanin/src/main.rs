@@ -21,7 +21,6 @@
 
 mod config;
 mod lane_resampler;
-mod log_writer;
 mod mixer;
 mod output_clock;
 mod playout;
@@ -177,10 +176,6 @@ fn run() -> Result<()> {
         assistant_loudness: AssistantLoudnessConfig::default(),
         assistant_reference,
         assistant_reference_tx,
-        // `Mixer::new` overrides this with the real
-        // `fanin-ring-log` sender (issue #4787) — main.rs never
-        // sees that channel, which does not exist until then.
-        log_tx: None,
     };
 
     let mut mixer = Mixer::new(&config, tts_input).context("opening ALSA PCMs")?;
@@ -358,22 +353,15 @@ fn run() -> Result<()> {
     // wait out the systemd watchdog instead of restarting promptly.
     shutdown.store(true, std::sync::atomic::Ordering::Relaxed);
 
-    // Take the ring-stall-log writer's handle before dropping the mixer: it
-    // lives on the `Mixer`, and once taken the mixer is free to drop.
-    let ring_stall_log_writer = mixer.take_ring_stall_log_writer();
-    // Drop the mixer (and its ring-stall-log sender) so the writer thread's
-    // recv loop terminates. Then join the helper threads with a
-    // best-effort timeout — if one hangs, systemd's TimeoutStopSec=5s will
-    // SIGKILL us anyway.
+    // Dropping the mixer ends the assistant-reference writer's loop. Then join
+    // the helper threads; if one hangs, systemd's TimeoutStopSec=5s will SIGKILL
+    // us anyway.
     drop(mixer);
     if let Some(handle) = assistant_reference_writer {
         let _ = handle.join();
     }
     let _ = state_thread.join();
     let _ = output_clock_thread.join();
-    if let Some(handle) = ring_stall_log_writer {
-        let _ = handle.join();
-    }
     if let Some(handle) = source_notify_thread {
         let _ = handle.join();
     }

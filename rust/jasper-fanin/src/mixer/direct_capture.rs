@@ -377,18 +377,30 @@ fn retire_direct_capture(pcm: PCM, loss: DirectLoss, input: &mut Input) -> Direc
         obs.present.store(false, Ordering::Relaxed);
         obs.zero_avail_streak.store(0, Ordering::Relaxed);
         obs.frames_flowed_since_open.store(false, Ordering::Relaxed);
-        input.log(match loss {
-            DirectLoss::DeviceLost => LaneEvent::DirectAbsent {
-                retry_periods: DIRECT_REOPEN_RETRY_PERIODS,
-            },
-            DirectLoss::Zombie => LaneEvent::DirectZombieReopen {
-                reopens: obs.reopens.fetch_add(1, Ordering::Relaxed) + 1,
-                zero_avail_periods: DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS,
-            },
-            DirectLoss::CardGeneration => LaneEvent::DirectCardGenerationReopen {
-                card_gen_reopens: obs.card_gen_reopens.fetch_add(1, Ordering::Relaxed) + 1,
-            },
-        });
+        match loss {
+            DirectLoss::DeviceLost => warn!(
+                "event=fanin.usb_direct.absent device={} reason=runtime_loss \
+                 (will retry ~every {} periods)",
+                obs.device, DIRECT_REOPEN_RETRY_PERIODS,
+            ),
+            DirectLoss::Zombie => {
+                let reopens = obs.reopens.fetch_add(1, Ordering::Relaxed) + 1;
+                warn!(
+                    "event=fanin.usb_direct.reopen device={} reason=zombie_handle reopens={} \
+                     (avail=0 for ~{} periods after frames flowed; gadget rebuilt underneath)",
+                    obs.device, reopens, DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS,
+                );
+            }
+            DirectLoss::CardGeneration => {
+                let card_gen_reopens = obs.card_gen_reopens.fetch_add(1, Ordering::Relaxed) + 1;
+                warn!(
+                    "event=fanin.usb_direct.reopen device={} reason=card_generation \
+                     card_gen_reopens={} (the open handle is dead while avail_update still \
+                     returns 0; gadget rebuilt with no frames flowed)",
+                    obs.device, card_gen_reopens,
+                );
+            }
+        }
     }
     hand_retired_handle_to_opener(input, Some(pcm));
     DirectCapture::Absent {
@@ -694,11 +706,14 @@ fn adopt_open_outcome(outcome: DirectOpenOutcome, input: &mut Input) -> DirectCa
                 obs.buffer_frames
                     .store(negotiated_buffer as u64, Ordering::Relaxed);
                 let opens = obs.opens.fetch_add(1, Ordering::Relaxed) + 1;
-                input.log(LaneEvent::DirectReopened {
-                    buffer_frames: negotiated_buffer,
+                info!(
+                    "event=fanin.usb_direct.present device={} buffer_frames={} opens={} \
+                     retries={} (reopened)",
+                    obs.device,
+                    negotiated_buffer,
                     opens,
-                    retries: obs.retries.load(Ordering::Relaxed),
-                });
+                    obs.retries.load(Ordering::Relaxed),
+                );
             }
             DirectCapture::Present(pcm)
         }

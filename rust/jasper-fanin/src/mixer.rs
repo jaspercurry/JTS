@@ -43,9 +43,6 @@ use crate::config::{
     TTS_DUCK_ATTACK_MS, TTS_DUCK_RELEASE_MS, USB_DIRECT_LANE,
 };
 use crate::lane_resampler::{LaneResampler, LaneResamplerObservability};
-use crate::log_writer::{
-    run_ring_stall_log_writer, FaninLogEvent, LaneEvent, LaneLog, FANIN_LOG_CHANNEL_CAPACITY,
-};
 use crate::tts::{TtsInput, TtsMixer};
 
 pub use direct_capture::DirectObservability;
@@ -113,7 +110,7 @@ const CATCHUP_LOG_EVERY: u64 = 64;
 
 /// An xrun after this much quiet on its lane logs at once; inside a storm only
 /// every [`CATCHUP_LOG_EVERY`]-th does, carrying the count it stood for, so a
-/// storm cannot crowd ring-stall and TTS lines out of the shared log channel.
+/// storm cannot flood the journal.
 const XRUN_LOG_QUIET_MS: u64 = 1_000;
 
 /// Whether this lane's xrun logs: the first after a quiet window, then every
@@ -383,12 +380,6 @@ pub struct Mixer {
     program_duck_attack_step: f32,
     /// Per-frame linear-gain increment while releasing UP toward 1.0.
     program_duck_release_step: f32,
-    /// The `fanin-ring-log` thread's handle, taken by `main` and joined at
-    /// shutdown — after `drop(mixer)` drops `RingOutput::stall_log` and ends
-    /// the writer's `for event in receiver` loop — so a stall line fired late
-    /// in the mixer's life is flushed before the process exits. `None` after
-    /// `take_ring_stall_log_writer`.
-    ring_stall_log_writer: Option<std::thread::JoinHandle<()>>,
     host_clock_ladder_l0: Arc<AtomicBool>,
     usb_connection_epoch: Arc<AtomicU64>,
     host_clock_timing_failed: Arc<AtomicBool>,
@@ -527,9 +518,6 @@ pub struct Input {
     /// Silence is tracked before the selection gate and both windows are applied
     /// after it; inert on [`MEASUREMENT_LANE`].
     lane_fade: LaneFade,
-    /// This lane's sender into `fanin-ring-log`; `Mixer::new` sets it. The
-    /// mixer thread never writes a log line itself (ADR-0254).
-    log: Option<LaneLog>,
     /// Xruns not logged since this lane's last xrun line ([`xrun_log_due`]).
     xrun_log_suppressed: AtomicU64,
 }
@@ -541,21 +529,6 @@ impl Mixer {
     /// [`planned_lane_source`]).
     pub fn new(config: &Config, tts: TtsInput) -> Result<Self> {
         let period_samples = (config.period_frames as usize) * (CHANNELS as usize);
-
-        // Ring-stall events are edge-triggered and rare, but when they DO fire
-        // it is because CamillaDSP is wedged — precisely when the mixer thread
-        // can least afford to allocate a String and write synchronously to
-        // journald's socket under CPUSchedulingPolicy=fifo. Hand the raw
-        // event to a dedicated thread instead. Lane edges and the TTS mixer
-        // thread share this SAME channel/thread (issue #4787).
-        let (stall_log_tx, stall_log_rx) =
-            std::sync::mpsc::sync_channel::<FaninLogEvent>(FANIN_LOG_CHANNEL_CAPACITY);
-        let direct_device = config.usb_direct_device.clone();
-        let ring_stall_log_writer =
-            jasper_daemon::spawn_helper("fanin-ring-log".into(), move || {
-                run_ring_stall_log_writer(stall_log_rx, direct_device)
-            })
-            .context("spawning fanin-ring-log thread")?;
 
         let mut inputs = Vec::with_capacity(INPUT_LANES.len());
         for (label, pcm_name) in INPUT_LANES {
@@ -630,20 +603,11 @@ impl Mixer {
             channels: attached.channels,
             ..Default::default()
         });
-        for ((label, _), input) in INPUT_LANES.into_iter().zip(&mut inputs) {
-            input.log = Some(LaneLog {
-                label,
-                tx: stall_log_tx.clone(),
-                ring: Arc::clone(&obs),
-            });
-        }
-        let tts_log_tx = stall_log_tx.clone();
         let output = RingOutput {
             writer,
             obs,
             pace: PeriodPacer::new(period_ns),
             stall: RingStallTracker::new(),
-            stall_log: stall_log_tx,
         };
 
         if config.usb_direct_enabled {
@@ -661,17 +625,10 @@ impl Mixer {
             frames_written: Arc::new(AtomicU64::new(0)),
             selected_input_index: Arc::new(AtomicI32::new(-2)),
             period_frames: config.period_frames,
-            // Production always wires a real `log_tx` here, overriding whatever
-            // the caller's `TtsInput` set — `main.rs` cannot see this channel
-            // before `Mixer::new` creates it.
-            tts: TtsMixer::new(TtsInput {
-                log_tx: Some(tts_log_tx),
-                ..tts
-            }),
+            tts: TtsMixer::new(tts),
             program_duck_current: 1.0,
             program_duck_attack_step: duck_step_per_frame(TTS_DUCK_ATTACK_MS, config.sample_rate),
             program_duck_release_step: duck_step_per_frame(TTS_DUCK_RELEASE_MS, config.sample_rate),
-            ring_stall_log_writer: Some(ring_stall_log_writer),
             // Init to the inert state (not-l0, 0 ppm) so decay never leaves the
             // ceiling until the servo thread actually reports `l0_locked`.
             host_clock_ladder_l0: Arc::new(AtomicBool::new(false)),
@@ -724,13 +681,6 @@ impl Mixer {
 
     pub fn ring_observability(&self) -> Arc<RingObservability> {
         Arc::clone(&self.output.obs)
-    }
-
-    /// Take the `fanin-ring-log` thread's handle so `main` can join it at
-    /// shutdown, after dropping the `Mixer` (which drops `stall_log` and ends
-    /// the writer's loop). Returns `None` if already taken.
-    pub fn take_ring_stall_log_writer(&mut self) -> Option<std::thread::JoinHandle<()>> {
-        self.ring_stall_log_writer.take()
     }
 
     /// Shared selected-input index for the STATUS/control endpoint.
@@ -830,19 +780,15 @@ impl Mixer {
                 .lane_fade
                 .observe(&input.read_buf[..active], self.period_frames);
             if woke {
-                input.log(LaneEvent::WakeRamp);
+                info!("event=fanin.lane_wake_ramp label={}", input.label);
             }
             // Advance the post-lock cushion decay one render period on this
             // lane's resampler. AFTER the render, so the tick sees this period's
             // fresh lock state, and independent of the selection gate below: the
             // held target is a property of the lane's clock reconciliation, not
             // of which source is passed to the sum.
-            if let Some(event) = input
-                .resampler
-                .as_mut()
-                .and_then(|r| r.tick_decay(decay_l0))
-            {
-                input.log(LaneEvent::DecayRefill(event));
+            if let Some(r) = input.resampler.as_mut() {
+                r.tick_decay(decay_l0);
             }
             // Selection AND mute gate, applied at the SUM only: the per-lane
             // telemetry above is already accounted, so a de-selected OR muted
@@ -936,19 +882,15 @@ impl Input {
             return;
         }
         let suppressed = self.xrun_log_suppressed.swap(0, Ordering::Relaxed);
-        self.log(match op {
-            None => LaneEvent::Xrun { count, suppressed },
-            Some(op) => LaneEvent::DirectXrun {
-                count,
-                op,
-                suppressed,
-            },
-        });
-    }
-
-    fn log(&self, event: LaneEvent) {
-        if let Some(log) = &self.log {
-            log.send(event);
+        let label = &self.label;
+        match op {
+            None => warn!(
+                "event=fanin.xrun source=input label={label} count={count} suppressed={suppressed}"
+            ),
+            Some(op) => warn!(
+                "event=fanin.xrun source=input label={label} count={count} op={op} \
+                 suppressed={suppressed} (usb_direct lane)"
+            ),
         }
     }
 
@@ -1249,13 +1191,17 @@ fn drain_input_excess(input: &mut Input, period_frames: usize) {
         .fetch_add(discarded_frames, Ordering::Relaxed);
     let events = input.obs.catchup_events.fetch_add(1, Ordering::Relaxed) + 1;
     if events == 1 || events % CATCHUP_LOG_EVERY == 0 {
-        input.log(LaneEvent::Catchup {
+        warn!(
+            "event=fanin.input.catchup label={} discarded_frames={} avail_frames={} \
+             target_frames={} events={} total_resync_frames={} \
+             (free-running lane drop-resync; not drop-free)",
+            input.label,
             discarded_frames,
-            avail_frames: avail,
-            target_frames: period_frames * (CATCHUP_TARGET_PERIODS as usize),
+            avail,
+            period_frames * (CATCHUP_TARGET_PERIODS as usize),
             events,
-            total_resync_frames: input.obs.catchup_resync_frames.load(Ordering::Relaxed),
-        });
+            input.obs.catchup_resync_frames.load(Ordering::Relaxed),
+        );
     }
 }
 
@@ -1954,18 +1900,12 @@ mod tests {
         let path = dir.join("program.ring").to_string_lossy().into_owned();
         let writer = RingWriter::create_or_attach(&path, ring_geometry(n_slots)).unwrap();
         let obs = Arc::new(RingObservability::default());
-        // No test spawns `run_ring_stall_log_writer`; a stall-event test that
-        // needs to observe delivery swaps this sender for its own (see
-        // `ring_stall_cleared_event_ships_over_the_off_thread_channel`).
-        let (stall_log, _stall_log_rx) =
-            std::sync::mpsc::sync_channel::<FaninLogEvent>(FANIN_LOG_CHANNEL_CAPACITY);
         let ring = RingOutput {
             writer,
             obs,
             // One 256-frame period at 48k, in ns.
             pace: PeriodPacer::new(256 * 1_000_000_000 / 48_000),
             stall: RingStallTracker::new(),
-            stall_log,
         };
         (ring, path)
     }
@@ -2011,7 +1951,6 @@ mod tests {
             assistant_loudness: AssistantLoudnessConfig::default(),
             assistant_reference: None,
             assistant_reference_tx: None,
-            log_tx: None,
         });
         for command in [
             TtsCommand::ProgramDuckOn,
@@ -2069,9 +2008,6 @@ mod tests {
             program_duck_current: duck_gain,
             program_duck_attack_step: duck_step_per_frame(20, 48_000),
             program_duck_release_step: duck_step_per_frame(200, 48_000),
-            // No `run_ring_stall_log_writer` thread in this hand-built test
-            // fixture: `tmp_ring_output`'s `stall_log` sender has no reader.
-            ring_stall_log_writer: None,
             host_clock_ladder_l0: Arc::new(AtomicBool::new(false)),
             usb_connection_epoch: Arc::new(AtomicU64::new(0)),
             host_clock_timing_failed: Arc::new(AtomicBool::new(false)),

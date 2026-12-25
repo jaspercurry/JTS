@@ -49,6 +49,8 @@
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
 
+use log::info;
+
 use jasper_resampler::{clamp_i32, AudioRing, RateController, SincTable, RADIUS_FRAMES};
 
 pub use decay::{
@@ -679,10 +681,10 @@ impl LaneResampler {
         self.publish_decay_gauges();
     }
 
-    /// Advance the cushion decay one period; returns the refill edge to log.
-    pub fn tick_decay(&mut self, dll_l0_locked: bool) -> Option<RefillEdge> {
+    /// Advance the cushion decay one period, logging a refill edge.
+    pub fn tick_decay(&mut self, dll_l0_locked: bool) {
         if self.reopening {
-            return None;
+            return;
         }
         let was_refilling = self.decay.refilling();
         self.decay.tick(DecaySignals {
@@ -696,26 +698,27 @@ impl LaneResampler {
                 ),
         });
         self.publish_decay_gauges();
-        self.note_refill_edge(was_refilling)
+        self.note_refill_edge(was_refilling);
     }
 
-    fn note_refill_edge(&mut self, was_refilling: bool) -> Option<RefillEdge> {
+    fn note_refill_edge(&mut self, was_refilling: bool) {
         match (was_refilling, self.decay.refilling()) {
             (false, true) => {
                 self.refill_window_periods = 0;
-                Some(RefillEdge::Enter {
-                    deficit_frames: (self.ceiling_fill_frames() as u64)
+                info!(
+                    "event=fanin.decay_refill state=enter reason=not_l0 deficit_frames={}",
+                    (self.ceiling_fill_frames() as u64)
                         .saturating_sub(self.obs.fill_frames.load(Ordering::Relaxed)),
-                })
+                );
             }
-            (true, false) => Some(RefillEdge::Leave {
-                periods: self.refill_window_periods,
-            }),
+            (true, false) => info!(
+                "event=fanin.decay_refill state=leave periods={}",
+                self.refill_window_periods
+            ),
             (true, true) => {
                 self.refill_window_periods = self.refill_window_periods.saturating_add(1);
-                None
             }
-            (false, false) => None,
+            (false, false) => {}
         }
     }
 
@@ -739,13 +742,6 @@ impl LaneResampler {
     fn publish_fill(&self, frames: u64) {
         self.obs.fill_frames.store(frames, Ordering::Relaxed);
     }
-}
-
-/// A cushion-refill window edge, logged by `fanin-ring-log`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RefillEdge {
-    Enter { deficit_frames: u64 },
-    Leave { periods: u64 },
 }
 
 #[path = "decay.rs"]
