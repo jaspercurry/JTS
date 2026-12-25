@@ -1195,6 +1195,7 @@ install_alsa
 
 
 _CAMILLA_SITE = """
+source "$REPO_DIR/deploy/lib/install/deps.sh"
 CAMILLA_DIR="$ROOT/opt/camilladsp"
 CAMILLA_CONF="$ROOT/etc/camilladsp"
 CAMILLA_VERSION=v0 CAMILLA_TARBALL=c.tar.gz CAMILLA_URL=unused CAMILLA_SHA256=0
@@ -1286,6 +1287,40 @@ def test_an_audio_path_file_is_old_or_new_and_lands_at_its_mode(
 
     assert target.read_text(encoding="utf-8") != "old generation\n"
     assert target.stat().st_mode & 0o777 == mode
+
+
+@pytest.mark.parametrize(
+    ("stamp", "reports", "fetches"),
+    [
+        ("0", "v1", False),
+        ("9", "v0", True),
+        # A speaker from before the stamps keeps a binary of the right version.
+        (None, "v0", False),
+        (None, "v1", True),
+    ],
+)
+def test_a_changed_pin_replaces_an_installed_binary(tmp_path, stamp, reports, fetches):
+    camilla = tmp_path / "opt/camilladsp/camilladsp"
+    camilla.parent.mkdir(parents=True)
+    (tmp_path / "etc/camilladsp").mkdir(parents=True)
+    camilla.write_text(f"#!/bin/sh\necho CamillaDSP {reports}\n", encoding="utf-8")
+    camilla.chmod(0o755)
+    if stamp is not None:
+        Path(f"{camilla}.jts-pin").write_text(f"{stamp}\n", encoding="utf-8")
+    fetched = tmp_path / "fetched"
+    script = (
+        f"set -euo pipefail\nROOT={shlex.quote(str(tmp_path))}\nREPO_DIR={shlex.quote(str(REPO_ROOT))}\n"
+        f"SYSTEMD_DIR=\"$ROOT/systemd\"\nsource {shlex.quote(str(_SYSTEMD_UNITS_LIB))}\n"
+        f"source {shlex.quote(str(_INSTALL_LIB_DIR / 'dsp-runtime.sh'))}\ninstall() {{ :; }}\n"
+        + _CAMILLA_SITE.replace("curl() {", f"curl() {{ : > {shlex.quote(str(fetched))};")
+    )
+
+    result = run_bash(["-c", script], timeout=30)
+
+    assert result.returncode == 0, result.stderr
+    assert fetched.exists() is fetches
+    assert (camilla.read_text(encoding="utf-8") == "new\n") is fetches
+    assert Path(f"{camilla}.jts-pin").read_text(encoding="utf-8").split() == ["0"]
 
 
 def test_outputd_readiness_restart_clears_prior_attempts_or_refuses(tmp_path):

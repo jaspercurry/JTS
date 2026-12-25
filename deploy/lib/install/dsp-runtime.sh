@@ -4,11 +4,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# CamillaDSP and jasper-outputd runtime install steps for deploy/install.sh.
+# CamillaDSP and the outputd runtime graph, for deploy/install.sh.
 
 _restart_outputd_for_readiness() {
-    # Clear earlier transient attempts before spending this install's one
-    # readiness restart. A failed reset must not risk the reboot ladder (#5267).
+    # An uncleared start counter can reach StartLimitAction=reboot (#5267).
     if ! systemctl reset-failed jasper-outputd.service 2>/dev/null; then
         echo "  ERROR: could not clear jasper-outputd's start-rate state; refusing the readiness restart" >&2
         return 1
@@ -56,8 +55,6 @@ while time.monotonic() < deadline:
             raise RuntimeError(
                 f"dac.pcm={data.get('dac', {}).get('pcm')!r}, expected {expected_dac!r}"
             )
-        # No content-PCM expectation: under the ring outputd opens none, and
-        # jasper-doctor's check_outputd_service owns the ring-side rule.
         sys.exit(0)
     except Exception as e:
         last_error = e
@@ -69,26 +66,13 @@ PY
 
 install_camilladsp() {
     install -d -m 0755 "${CAMILLA_DIR}" "${CAMILLA_CONF}"
-    # State + emitted-correction-config dirs. outputd uses
-    # outputd-statefile.yml so corrections survive Pi restarts.
     install -d -m 0755 /var/lib/camilladsp
-    # configs/ is written atomically (temp file in-dir + rename) by the non-root
-    # jasper-web user for active-speaker and
-    # room-correction configs, so it must be group-writable from its FIRST
-    # creation — not only after the later widen step below. A deploy that stops
-    # between here and that widen (or a future reorder) must not leave it
-    # root-only, or the non-root write fails with PermissionError.
-    # check_camilla_configs_writable pins this at runtime.
+    # jasper-web and the correction web write here as group `jasper`, so the mode
+    # is right from the first creation.
     install -d -m 2775 -g jasper /var/lib/camilladsp/configs
     ensure_state_dir
-    # Shared correction/test artifacts are written by the correction web flow and
-    # by jasper-web's /sound/ measurement arms. Keep the tree group-writable for
-    # the dropped service users instead of root-only.
-    #
-    # The active_speaker* paths below are the same capture/sweep trees
-    # /sound/ and the measurement daemon share; this list must stay in sync with
-    # heal_shared_state_modes's allowlist (state-and-secrets.sh), which re-heals
-    # the same six paths on every deploy for boxes that pre-date this line.
+    # The active_speaker* paths must equal the allowlist of
+    # heal_shared_state_modes (state-and-secrets.sh).
     install -d -m 2770 -g jasper \
         /var/lib/jasper/correction \
         /var/lib/jasper/correction/calibration_mics \
@@ -100,46 +84,31 @@ install_camilladsp() {
         /var/lib/jasper/active_speaker_sweeps \
         /var/lib/jasper/active_speaker_stimuli
 
-    if [[ ! -x "${CAMILLA_DIR}/camilladsp" ]]; then
+    if ! pinned_binary_current "${CAMILLA_DIR}/camilladsp" "${CAMILLA_SHA256}" \
+            "${CAMILLA_VERSION#v}" --version; then
         local tmpdir
         tmpdir="$(mktemp -d)"
         echo "Fetching CamillaDSP ${CAMILLA_VERSION}..."
-        # Bounded retries + transfer cap: same rationale as
-        # fetch_verified_source_archive (multi-MB fetch on flaky WiFi).
         curl -fsSL --retry 3 --retry-connrefused --max-time 300 \
             -o "${tmpdir}/${CAMILLA_TARBALL}" "${CAMILLA_URL}"
         echo "${CAMILLA_SHA256}  ${tmpdir}/${CAMILLA_TARBALL}" | sha256sum -c -
         tar -xzf "${tmpdir}/${CAMILLA_TARBALL}" -C "${tmpdir}" camilladsp
         install_file_atomic -m 0755 "${tmpdir}/camilladsp" "${CAMILLA_DIR}/camilladsp"
+        stamp_pinned_binary "${CAMILLA_DIR}/camilladsp" "${CAMILLA_SHA256}"
         rm -rf "${tmpdir}"
         echo "Installed CamillaDSP to ${CAMILLA_DIR}/camilladsp"
     fi
 
-    # The flat outputd startup graph is copied here as a fallback/template,
-    # then regenerated after the Python package is installed and the current
-    # output hardware state has been observed so the active DAC's latency
-    # floor reaches fresh first boot. install_alsa() handles the dongle name
-    # in /etc/asound.conf.
+    # A template: render_outputd_cutover_config writes the real one when the
+    # Python package and the output hardware state are there.
     install -m 0644 \
         "${REPO_DIR}/deploy/camilladsp/outputd-cutover.yml" \
         "${CAMILLA_CONF}/outputd-cutover.yml"
-
-    # The outputd topology uses a separate Camilla statefile instead of
-    # overwriting /var/lib/camilladsp/statefile.yml. Do not repair that
-    # statefile here: the safe target depends on the saved output topology.
-    # This flat graph maps full-range stereo directly to DAC outputs. It is
-    # selectable only for an explicit passive mono/stereo layout; unconfigured,
-    # incomplete, and any topology with a tweeter/protected role park instead.
-    # After the Python package is installed,
-    # ensure_outputd_camilla_statefile asks jasper.active_speaker's runtime
-    # contract which graph is legal and fails closed if no protected graph
-    # exists.
 }
 
 run_captured_command() {
-    # run_captured_command <output-variable> <command...>
-    # Capture combined stdout/stderr, always replay it, and preserve the
-    # command's success/failure for install steps that need the output again.
+    # <output-variable> <command...>: print the combined output, keep it in the
+    # variable and return the command's status.
     local output_variable="$1"
     shift
     local command_output
@@ -153,10 +122,8 @@ run_captured_command() {
 }
 
 ensure_output_hardware_state() {
-    # The CamillaDSP latency floor resolver reads the same output-hardware
-    # state file the reconciler owns. A fresh install must write it before the
-    # flat startup graph is generated or the generator falls back to the
-    # conservative global 1024/2048 default.
+    # Before the startup graph: without this file its generator uses the global
+    # 1024/2048 default.
     local output
     echo "  Writing output hardware state before Camilla statefile seed"
     if ! run_captured_command output env \
@@ -167,39 +134,21 @@ ensure_output_hardware_state() {
     fi
 }
 
-_render_outputd_cutover_configs() {
-    # `jasper-sound render-flat-cutover` wraps
-    # jasper.sound.camilla_yaml.render_flat_cutover_configs — the ONE writer of
-    # this file. The root reconciler (jasper-audio-hardware-reconcile) and
-    # jasper-output-topology-reset call the same command, so the graph a box
-    # boots cannot depend on which writer ran last. An inline heredoc here is
-    # exactly how a second spelling gets born.
-    /opt/jasper/.venv/bin/jasper-sound render-flat-cutover
-}
-
 render_outputd_cutover_config() {
-    # Design call for #27: generate the seeded flat startup config through the
-    # production outputd graph, not a bypass or a hand-edited static YAML. The
-    # active-speaker runtime contract below still decides whether flat is legal
-    # for the saved topology.
-    #
-    # The active DAC profile's Camilla floor is deliberately NOT applied to this
-    # graph: both its halves are the SHM ring, and the ioplug pins the ring's
-    # period bytes min==max, so a profile floor would fail the open rather than
-    # raise it. The floor still reaches every emit whose playback is an ordinary
-    # ALSA device.
+    # The reconciler and jasper-output-topology-reset call this same command, so
+    # one writer owns the graph that a box boots.
     local output
     echo "  Rendering outputd flat startup config (ring geometry)"
-    if ! run_captured_command output _render_outputd_cutover_configs; then
+    if ! run_captured_command output \
+        /opt/jasper/.venv/bin/jasper-sound render-flat-cutover; then
         return 1
     fi
 }
 
 ensure_outputd_camilla_statefile() {
-    # Runtime graph selection belongs to jasper.active_speaker, not install.sh.
-    # This flat graph maps full-range stereo directly to DAC outputs. It is
-    # selectable only for an explicit passive mono/stereo layout; unconfigured,
-    # incomplete, and any topology with a tweeter/protected role park instead.
+    # The flat graph sends full range to the DAC. The active-speaker contract
+    # picks it only for a declared passive mono or stereo layout; anything else
+    # parks.
     local output
     echo "  Checking outputd Camilla statefile against active-speaker runtime contract"
     if ! run_captured_command output install_run_bounded 60 -- \
@@ -218,10 +167,8 @@ ensure_outputd_camilla_statefile() {
 }
 
 reconcile_sound_dsp_state() {
-    # Generated CamillaDSP YAML is a cache of saved JTS sound intent. After a
-    # deploy changes DSP render semantics, refresh only JTS-owned/re-renderable
-    # graphs through the normal sound apply transaction. Fail open: the safety
-    # statefile guard above has already ensured the current graph is legal.
+    # The generated graph is a cache of the saved sound intent. Fails open: the
+    # statefile step already made the current graph legal.
     local output
     if [[ ! -x /opt/jasper/.venv/bin/jasper-sound ]]; then
         echo "  WARN: jasper-sound CLI missing; skipping sound DSP reconcile"
@@ -246,32 +193,9 @@ reconcile_sound_dsp_state() {
 }
 
 ensure_crossover_camilla_statefile() {
-    # Seed camilla#2's OWN statefile (crossover-statefile.yml) so the
-    # endpoint-crossover instance (jasper-camilla-crossover.service)
-    # has a config to load on first start (the unit has no positional
-    # config — same CamillaDSP-v4 statefile-clobber reason as camilla#1).
-    #
-    # Reuses the SAME active-speaker runtime contract as
-    # ensure_outputd_camilla_statefile (jasper-active-speaker
-    # runtime-safe-graph), which on a roleful/protected topology — the ONLY
-    # topology where camilla#2 is meaningful — selects the DRIVER-DOMAIN
-    # (Layer-A-intact) baseline and NEVER the flat fallback (the contract's
-    # `select_flat` branch is gated by `topology_allows_flat_dac_graph`; see
-    # jasper/active_speaker/output_contract.py). So an active box gets a
-    # tweeter-safe driver-domain seed.
-    #
-    # PARKED DEFAULT (issue #2135): a roleful box with no approved active
-    # graph seeds the PARKED graph here instead — a File sink to /dev/null
-    # with every output hard muted. That seed is benign: camilla#2 is INERT
-    # until the grouping reconciler arms it, and `seed_crossover_statefile`
-    # (jasper/multiroom/active_leader_config.py, called from the reconciler's
-    # active-leader bake arm) repoints this statefile at the re-proven
-    # driver-domain config immediately before enabling the unit. If camilla#2
-    # ever DID start on the parked pointer it would emit silence, where the
-    # flat pointer would send full range to a tweeter.
-    #
-    # We never restart the unit (it is not enabled), so there is no
-    # JASPER_RESTART_* knob here — only the seed write.
+    # The same contract as above, so a box with a tweeter gets a driver-domain or
+    # a parked (silent) graph and never the flat one. Nothing starts camilla#2
+    # here: the grouping reconciler repoints this file before it does.
     local output
     echo "  Seeding camilla#2 crossover statefile via active-speaker runtime contract"
     if ! run_captured_command output install_run_bounded 60 -- \

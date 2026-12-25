@@ -7,12 +7,7 @@
 # Package and pinned source-archive dependencies for deploy/install.sh.
 
 fetch_verified_source_archive() {
-    # Fetch-to-temp-then-swap: download, hash-check, and extract into a
-    # staging dir first, and replace ${dest_dir} only once all of that
-    # succeeded, so a transient network failure under `set -e` never leaves
-    # the prior source tree destroyed. Bounded retries absorb flaky Pi WiFi;
-    # --max-time caps a stalled transfer (these archives are a few MB) so the
-    # install can't hang forever.
+    # Replace ${dest_dir} only after a good download, hash and extract.
     local url="$1"
     local expected_sha="$2"
     local dest_dir="$3"
@@ -36,18 +31,25 @@ fetch_verified_source_archive() {
     rm -rf "${tmpdir}"
 }
 
+# Is binary `$1` the one from the pinned archive with sha256 `$2`? The stamp
+# beside it says so. A binary with no stamp is adopted when it reports version
+# `$3` to the flag `$4`.
+pinned_binary_current() {
+    [[ -x "$1" ]] || return 1
+    if [[ ! -e "$1.jts-pin" ]]; then
+        [[ "$("$1" "$4" 2>&1 || true)" == *"$3"* ]] || return 1
+        stamp_pinned_binary "$1" "$2"
+    fi
+    [[ "$(<"$1.jts-pin")" == "$2" ]]
+}
+
+stamp_pinned_binary() {
+    printf '%s\n' "$2" >"$1.jts-pin"
+}
+
 _install_renderer_native_deps() {
-    # Source-build deps for shairport-sync (AirPlay 2) + nqptp, plus
-    # the bluez-alsa userspace and the JTS Bluetooth agent. All of these
-    # are absent on a stock Trixie Lite image and are shared by full speakers
-    # and streamboxes.
-    #
-    # `avahi-daemon` is the mDNS *publisher* — Pi OS Lite ships
-    # `libnss-mdns` (resolution only) by default but does NOT install
-    # the daemon, so without this line `<hostname>.local` from another
-    # device fails to find us, `_jasper-control._tcp` isn't advertised
-    # for speaker discovery, and `avahi-utils` tools have no daemon to talk to.
-    # `avahi-utils` provides avahi-browse / avahi-publish for diagnostics.
+    # Raspberry Pi OS Lite has mDNS resolution only: avahi-daemon publishes
+    # <hostname>.local and the _jasper-control._tcp service.
     apt-get install -y --no-install-recommends \
         autoconf automake libtool pkg-config \
         libpopt-dev libconfig-dev libavahi-client-dev \
@@ -69,18 +71,10 @@ install_deps() {
         nginx-light \
         dnsmasq-base \
         rustc cargo
-    # dnsmasq-base is the DHCP server BINARY only — NOT the full `dnsmasq`
-    # package, which would enable a global dnsmasq.service. The scoped,
-    # device-activated jasper-usbnet-dhcp.service runs it against usb0 for the
-    # hardware-gated USB management network.
-    # rustc + cargo are required to build the Rust audio daemons (rust/jasper-fanin/,
-    # rust/jasper-outputd/). Trixie ships rustc 1.85; the effective floor is 1.82
-    # (jasper-daemon, jasper-tts-protocol).
-    # libasound2-plugins is REQUIRED for the rate_converter line in
-    # deploy/alsa/asoundrc.jasper. Without it ALSA silently falls back
-    # to the linear resampler which loses ~12 dB of 4-8 kHz content
-    # during 44.1→48 conversion, which sabotages AEC speech-band
-    # performance.
+    # dnsmasq-base and not dnsmasq, which would enable a global dnsmasq.service.
+    # Without libasound2-plugins the rate_converter line of
+    # deploy/alsa/asoundrc.jasper silently falls back to a linear resampler:
+    # 12 dB less at 4-8 kHz, which hurts the AEC.
 
     _install_renderer_native_deps
 }

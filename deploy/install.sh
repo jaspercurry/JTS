@@ -78,17 +78,15 @@ CAMILLA_SHA256="d9a17092923ebfe5d20a770c6b6a7eb2268f9700f999bf604b9db09f518aca5a
 CAMILLA_URL="https://github.com/HEnquist/camilladsp/releases/download/${CAMILLA_VERSION}/${CAMILLA_TARBALL}"
 
 # Versions for source builds (debian backend only).
-# raspotify ships librespot (rust) 0.8.0 as an arm64 .deb. We use
-# this instead of go-librespot because rust librespot supports
-# `--volume-ctrl log` for a perceptually linear volume slider —
-# go-librespot has a hardcoded cubic curve that concentrates
-# dynamic range at the top of the slider (unusable on real
-# speakers).
+# Not go-librespot: its fixed cubic volume curve puts the range at the top of
+# the slider, and librespot has `--volume-ctrl log`.
 RASPOTIFY_VERSION="0.48.1"
-RASPOTIFY_URL="https://github.com/dtcooper/raspotify/releases/download/${RASPOTIFY_VERSION}/raspotify_${RASPOTIFY_VERSION}.librespot.v0.8.0-ea81314_arm64.deb"
+LIBRESPOT_VERSION="0.8.0"
+RASPOTIFY_URL="https://github.com/dtcooper/raspotify/releases/download/${RASPOTIFY_VERSION}/raspotify_${RASPOTIFY_VERSION}.librespot.v${LIBRESPOT_VERSION}-ea81314_arm64.deb"
 RASPOTIFY_SHA256="dc1bc4d209378ef1f8348fd7aa6d1a7865fa83abc30c08990d171012d038a717"
 SHAIRPORT_SYNC_VERSION="5.2.3"
 SHAIRPORT_SYNC_COMMIT="7b1bee65b2b0f8fee2e34684db4e20a53cd6c13a"
+NQPTP_VERSION="1.2.8"
 NQPTP_COMMIT="c925f27c1fd12e4033ac477e5a405969b0b0260b"
 # Upstream provenance (auto-generated archive, not fetched by install.sh):
 # https://github.com/mikebrady/nqptp/archive/${NQPTP_COMMIT}.tar.gz

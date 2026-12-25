@@ -4,56 +4,36 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Renderer install steps for deploy/install.sh: librespot (raspotify
-# .deb), nqptp + shairport-sync (AirPlay 2) source builds, bluez
-# config, the hardware-aware USB data role, and the AirPlay WiFi power-save
-# tweak.
-#
-# Extracted verbatim from install.sh (the installer remains the only
-# caller; it sources this file REPO_DIR-relative from the rsync
-# checkout). Functions assume install.sh's globals (REPO_DIR, the
-# RASPOTIFY_*/NQPTP_*/SHAIRPORT_SYNC_* pins), its
-# fetch_verified_source_archive helper, and `set -euo pipefail` from
-# the sourcing shell.
+# librespot, nqptp, shairport-sync, bluez and the boot and Wi-Fi settings of a
+# headless speaker, for deploy/install.sh.
 
-# Source-build / fetch librespot, nqptp, shairport-sync (AirPlay 2).
-# Run only on debian backend. Each is idempotent — checks for the
-# installed binary and skips the install if present.
 install_renderers() {
-    # Must precede the AirPlay + BlueZ renders below.  This is the first shared
-    # full/streambox seam, so both profiles get one hostname-derived fresh seed
-    # without duplicating speaker-name ownership in their Python install paths.
+    # Before the AirPlay and BlueZ configs, which take the name from it.
     seed_speaker_name_env
 
-    # ---- librespot (rust, via raspotify .deb) ----
-    # We use the raspotify .deb because (a) it ships librespot 0.8.0
-    # arm64 binaries; (b) the librespot project itself doesn't ship
-    # binaries; (c) building from cargo on a Pi takes 20+ minutes.
-    # raspotify's own systemd unit + config are disabled — we run
-    # our own /etc/systemd/system/librespot.service with the flags
-    # we want (--volume-ctrl log being the headline).
-    if [[ ! -x /usr/bin/librespot ]]; then
+    # The librespot project ships no binaries, and a cargo build takes 20+ minutes
+    # on a Pi. JTS runs its own unit, not the raspotify one.
+    if ! pinned_binary_current /usr/bin/librespot "${RASPOTIFY_SHA256}" \
+            "${LIBRESPOT_VERSION}" --version; then
         echo "Installing librespot via raspotify ${RASPOTIFY_VERSION}..."
         local tmpdir
         tmpdir="$(mktemp -d)"
-        # Bounded retries + transfer cap: same rationale as
-        # fetch_verified_source_archive (multi-MB fetch on flaky WiFi).
         curl -fsSL --retry 3 --retry-connrefused --max-time 300 \
             -o "${tmpdir}/raspotify.deb" "${RASPOTIFY_URL}"
         echo "${RASPOTIFY_SHA256}  ${tmpdir}/raspotify.deb" | sha256sum -c -
-        DEBIAN_FRONTEND=noninteractive apt install -y "${tmpdir}/raspotify.deb"
+        # A rolled-back pin is a downgrade.
+        DEBIAN_FRONTEND=noninteractive apt install -y --allow-downgrades "${tmpdir}/raspotify.deb"
+        stamp_pinned_binary /usr/bin/librespot "${RASPOTIFY_SHA256}"
         rm -rf "${tmpdir}"
-        # Disable raspotify's default service; we run our own unit.
         systemctl disable --now raspotify.service 2>/dev/null || true
         echo "  Installed /usr/bin/librespot ($(librespot --version 2>&1 | head -1 || echo unknown))"
     fi
-    # The --onevent hook script that writes /run/librespot/state.env
     install -m 0755 \
         "${REPO_DIR}/deploy/bin/jasper-librespot-event" \
         /usr/local/bin/jasper-librespot-event
 
-    # ---- nqptp ----
-    if [[ ! -x /usr/local/bin/nqptp ]]; then
+    if ! pinned_binary_current /usr/local/bin/nqptp "${NQPTP_SHA256}" \
+            "${NQPTP_VERSION}" -V; then
         echo "Building nqptp from source..."
         local tmpdir
         tmpdir="$(mktemp -d)"
@@ -66,42 +46,27 @@ install_renderers() {
             cd "${tmpdir}/nqptp" || exit 1
             autoreconf -fi
             ./configure --with-systemd-startup
-            # RAM-bounded + cgroup-contained C build (BUILD_SANDBOX_KB_PER_JOB_C
-            # budget) so an OOM kills only the build, not a live daemon.
             run_contained_build "nqptp" -- \
                 make -j"$(build_sandbox_jobs "${BUILD_SANDBOX_KB_PER_JOB_C}")"
             make install
         )
+        stamp_pinned_binary /usr/local/bin/nqptp "${NQPTP_SHA256}"
         rm -rf "${tmpdir}"
         echo "  Installed /usr/local/bin/nqptp"
     fi
 
-    # ---- shairport-sync (AirPlay 2) ----
-    # Trixie's apt package ships AirPlay 1 only. Source-build with
-    # --with-airplay-2 for AP2. The version output (`shairport-sync -V`)
-    # should contain "AirPlay2" if the build worked; we pattern-match
-    # to detect a stale apt install and rebuild.
+    # Debian's package is AirPlay 1 only. `-V` prints "<version>-AirPlay2-smi10-...".
     local need_build=0
     if [[ ! -x /usr/local/bin/shairport-sync ]]; then
         need_build=1
     elif [[ "$(/usr/local/bin/shairport-sync -V 2>&1 | head -1)" != "${SHAIRPORT_SYNC_VERSION}-"* ]]; then
-        # `-V` prints "<version>-<feature>-<feature>..." (e.g.
-        # "5.2.3-AirPlay2-smi10-OpenSSL-..."), so the installed version is the
-        # text before the first "-". Without this gate the AirPlay2 feature
-        # probe below passes on any AP2 build and a pin bump is a silent no-op
-        # on every Pi that already has one.
         need_build=1
     elif ! /usr/local/bin/shairport-sync -V 2>&1 | grep -q "AirPlay2"; then
         need_build=1
     fi
     if [[ "$need_build" == "1" ]]; then
         echo "Building shairport-sync ${SHAIRPORT_SYNC_VERSION} with AirPlay 2..."
-        # Fetch + build FIRST, touch the live install only after the
-        # build succeeded. The previous order stopped shairport-sync and
-        # apt-removed the old binary before the download/compile — under
-        # `set -e` a fetch or build failure stranded the Pi with no
-        # AirPlay at all. Now a failure leaves whatever was previously
-        # installed (apt AP1 build or older source build) still serving.
+        # The old binary serves until the new one is built.
         local tmpdir
         tmpdir="$(mktemp -d)"
         fetch_verified_source_archive \
@@ -112,45 +77,28 @@ install_renderers() {
         (
             cd "${tmpdir}/sps" || exit 1
             autoreconf -fi
-            # No systemd flag: upstream renamed --with-systemd to
-            # --with-systemd-startup in 5.0, and that flag only makes
-            # `make install` drop upstream's own unit file (configure.ac
-            # gates the whole systemd block on it and defines nothing for
-            # the binary). JTS installs deploy/systemd/shairport-sync.service
-            # itself, and requesting the flag would pull in `systemd-dev`
-            # just to resolve systemdsystemunitdir.
             ./configure --sysconfdir=/etc \
                 --with-alsa --with-soxr --with-avahi \
                 --with-ssl=openssl \
                 --with-airplay-2 \
                 --with-metadata --with-dbus-interface \
                 --with-mpris-interface
-            # RAM-bounded + cgroup-contained C build (BUILD_SANDBOX_KB_PER_JOB_C
-            # budget) so an OOM kills only the build, not a live daemon.
             run_contained_build "shairport-sync" -- \
                 make -j"$(build_sandbox_jobs "${BUILD_SANDBOX_KB_PER_JOB_C}")"
         )
-        # Build succeeded — now remove the apt-installed AP1 build if
-        # present. Keep /etc/shairport-sync.conf — apt remove preserves
-        # it; apt purge doesn't, so we use remove.
+        # Remove and not purge: that keeps /etc/shairport-sync.conf.
         systemctl stop shairport-sync 2>/dev/null || true
         apt-get remove -y shairport-sync 2>/dev/null || true
         (
             cd "${tmpdir}/sps" || exit 1
-            # `make install` may fail at the systemd step due to an
-            # `install` flag mismatch on Trixie — the binary lands fine
-            # at /usr/local/bin/shairport-sync. We deploy our own unit
-            # file below regardless, so an install-systemd failure
-            # is OK.
+            # Its unit-file step can fail on Trixie after the binary is in place.
             make install || true
         )
         rm -rf "${tmpdir}"
         echo "  Installed /usr/local/bin/shairport-sync"
     fi
 
-    # shairport-sync needs a dedicated user (the configure-time default
-    # is shairport-sync:shairport-sync); apt's package would have
-    # created it but we may not have apt-installed first.
+    # Only the Debian package makes this user.
     if ! getent group shairport-sync >/dev/null 2>&1; then
         groupadd -r shairport-sync
     fi
@@ -158,61 +106,35 @@ install_renderers() {
         useradd -r -M -s /usr/sbin/nologin -g shairport-sync -G audio shairport-sync
     fi
 
-    # shairport-sync config is templated: deploy/shairport-sync.conf.template
-    # has placeholders substituted by /usr/local/sbin/jasper-apply-airplay-mode:
-    #   - __AIRPLAY_NAME__ from /var/lib/jasper/speaker_name.env
-    #   - __AUDIO_BACKEND_LATENCY_OFFSET_SECONDS__ from the active CamillaDSP
-    #     samplerate/chunksize/target_level.
-    # shairport-sync.service's ExecStartPre re-renders on every active-only
-    # try-restart, so a renamed speaker or a retuned graph lands on the next
-    # restart. A household Off source stays stopped.
+    # The unit's ExecStartPre renders the template again on every start.
     install -m 0644 \
         "${REPO_DIR}/deploy/shairport-sync.conf.template" \
         /etc/shairport-sync.conf.template
     install -m 0755 \
         "${REPO_DIR}/deploy/bin/jasper-apply-airplay-mode" \
         /usr/local/sbin/jasper-apply-airplay-mode
-    # The run_this_when_volume_is_set hook the template points at: AirPlay's
-    # inbound volume path into jasper-control (ADR-0206).
+    # The template's volume hook (ADR-0206).
     install -m 0755 \
         "${REPO_DIR}/deploy/bin/jasper-airplay-volume" \
         /usr/local/sbin/jasper-airplay-volume
     # Seed the first-start config with the repo script and its matching lib.
     bash "${REPO_DIR}/deploy/bin/jasper-apply-airplay-mode"
 
-    # bluez-alsa-utils was apt-installed in install_deps.
-    # Configure /etc/bluetooth/main.conf for speaker-mode (Just Works
-    # pairing, audio-class device).
     bash "${REPO_DIR}/deploy/configure-bluez.sh"
 }
 
 reconcile_headless_boot_config() {
-    # A JTS speaker is headless: no desktop compositor, no HDMI audio. The
-    # OS image sizes its GPU reservations for a desktop, which costs a
-    # Zero 2 W (415 MB usable) 64 MB of gpu_mem plus 256 MB of vc4-kms-v3d
-    # CMA. cma-64 is the smallest size that overlay documents and still
-    # carries the KMS console; snd_bcm2835 (dtparam=audio) drives a card
-    # that never enumerates on any JTS box. A Pi 5 already runs 64 MB of
-    # CMA and ignores gpu_mem, so these directives change nothing there.
-    # config.txt is read by the firmware at boot: a reboot is required.
+    # The desktop defaults reserve 64 MB of gpu_mem and 256 MB of CMA, which a
+    # 415 MB Zero 2 W cannot spare. cma-64 is the smallest size that vc4-kms-v3d
+    # documents. A Pi 5 ignores gpu_mem and has 64 MB of CMA already.
     local cfg="${JTS_BOOT_CONFIG_FILE:-/boot/firmware/config.txt}"
     if [[ ! -f "$cfg" ]]; then
         echo "  $cfg not present; skipping headless boot reconciliation."
         return 0
     fi
-    # The owned block goes at the head of the file, not the tail: the tail
-    # is where reconcile_usb_data_role re-renders its own block every run,
-    # and two owners appending there leapfrog instead of converging.
-    # gpu_mem and dtparam=audio are owned outright — strip the image's
-    # copies wherever they sit so no conditional-filter section can leave a
-    # stale value in force. The display overlay must keep its single line,
-    # so shrink CMA by rewriting it; a vc4-kms-v3d line carrying parameters
-    # JTS does not own is left alone. sed -i is not portable to the BSD sed
-    # the tests run under.
-    #
-    # This trim is a comfort optimisation (frees RAM the desktop stack never
-    # uses), so every failure path below leaves config.txt as packaged
-    # instead of failing the deploy over it.
+    # The block goes first: reconcile_usb_data_role keeps its own block last. An
+    # overlay line with other parameters stays as it is. No `sed -i`: BSD sed
+    # differs. Every failure leaves the file as packaged.
     local tmp mode
     if ! tmp="$(mktemp "${cfg}.jts.XXXXXX" 2>/dev/null)"; then
         echo "  WARN: could not stage a $cfg rewrite; boot config left as packaged."
@@ -245,10 +167,7 @@ EOF
         rm -f "$tmp"
         return 0
     fi
-    # Replace by rename so a failed write can never leave the boot config
-    # truncated, keeping the mode the firmware partition already grants.
-    # That partition is journal-less vfat and the operator's next step is a
-    # reboot, so flush the rename before returning.
+    # The firmware partition is vfat with no journal, and a reboot comes next.
     mode="$(stat -c '%a' "$cfg" 2>/dev/null || stat -f '%Lp' "$cfg" 2>/dev/null || true)"
     if ! { chmod "${mode:-644}" "$tmp" && mv -f "$tmp" "$cfg"; }; then
         rm -f "$tmp"
@@ -260,21 +179,14 @@ EOF
 }
 
 reconcile_usb_data_role() {
-    # The Pi Zero's one OTG data port cannot be host (USB output DAC) and
-    # peripheral (USB input/management gadget) at the same time. Resolve that
-    # role from the board model plus a configured, registered I2S DAC overlay;
-    # never from the temporary presence/absence of a USB device. Pi 4/5 boards
-    # retain peripheral mode because their separate USB-A host ports can carry
-    # the output DAC. The Python resolver owns the sentinel-delimited config
-    # block and emits desired/active/reboot observability.
+    # A Zero's one OTG port is host (USB DAC) or peripheral (USB input). The
+    # Python resolver decides from the board and the configured I2S DAC overlay,
+    # never from what is plugged in now.
     local cfg="${JTS_BOOT_CONFIG_FILE:-/boot/firmware/config.txt}"
     if [[ ! -f "$cfg" ]]; then
         echo "  $cfg not present; skipping USB data-role reconciliation."
         return 0
     fi
-    # usb_max_current_enable is a power fix, not a data-role selector. Keep it
-    # independent so Pi 5 splitter-powered products retain the verified boot
-    # behavior even as the role policy evolves.
     if grep -qE '^[[:space:]]*usb_max_current_enable=1' "$cfg"; then
         echo "  usb_max_current_enable already present in $cfg."
     else
@@ -291,12 +203,10 @@ EOF
         echo "  usb_max_current_enable=1 added to $cfg (reboot required to apply)."
     fi
 
-    # Keep the owned data-role block last so the role parser sees one final,
-    # deterministic [all] decision and a second install is byte-identical.
+    # Last in the file, so that the parser sees one final [all] decision.
     local python="${JASPER_SYSTEM_PYTHON:-python3}"
-    # Never fatal under `set -e`: a non-durable publish (74) already wrote the
-    # file, and a refused overlay collision exits 0 with its own stderr event.
-    # The reconcile service re-runs this on every boot either way.
+    # Not fatal: exit 74 already wrote the file, and the boot service runs this
+    # again.
     PYTHONPATH="${REPO_DIR}" "$python" -m jasper.cli.usb_port_role \
         --reconcile-boot \
         --model-file "${JASPER_PI_MODEL_FILE:-/proc/device-tree/model}" \
@@ -306,19 +216,9 @@ EOF
 }
 
 tune_wifi_for_airplay() {
-    # Disable WiFi power-save and make NetworkManager keep retrying on the
-    # active wlan0 connection.
-    # Pi's brcmfmac driver defaults to power-save ON, which causes
-    # micro-stalls in WiFi RX during radio sleeps. AirPlay 2 streams
-    # over unicast UDP and has no application-level retransmit; even
-    # a few-ms WiFi stall correlates with shairport-sync sync errors
-    # and underruns. nmcli value 2 = disable. `connection.autoconnect-retries
-    # 0` means retry forever; the default `-1` delegates to NM's global retry
-    # budget, which can be exhausted by a long router/ISP flap. `ipv6.method
-    # link-local` preserves fast mDNS `.local` resolution for iOS/macOS without
-    # enabling routed IPv6; profiles set to `ignore` make clients wait on IPv6
-    # mDNS before falling back to IPv4. All settings persist in the
-    # NetworkManager keyfile, so a future reinstall is a no-op.
+    # powersave 2 = off: radio sleeps stall AirPlay 2's UDP, which has no
+    # retransmit. autoconnect-retries 0 = for ever. ipv6 link-local keeps fast
+    # .local resolution on iOS and macOS.
     if ! command -v nmcli >/dev/null 2>&1; then
         echo "  nmcli not present; skipping WiFi power-save tweak."
         return 0
@@ -336,9 +236,7 @@ tune_wifi_for_airplay() {
         802-11-wireless.powersave 2 \
         ipv6.method link-local \
         2>/dev/null || true
-    # Apply without dropping the connection. If the driver doesn't
-    # accept a live reapply (some brcmfmac variants), the change
-    # still takes effect on the next reconnect/reboot.
+    # Some brcmfmac variants refuse this; the change then waits for a reconnect.
     nmcli dev reapply wlan0 2>/dev/null || true
     echo "  WiFi power-save disabled, autoconnect retries set to forever, and link-local IPv6 enabled on connection '$wlan_conn'."
 }
