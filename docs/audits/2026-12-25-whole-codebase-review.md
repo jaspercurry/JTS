@@ -50,7 +50,7 @@ for that session.
 
 ## Decisions for the owner
 
-The owner said yes to the first four on 2026-12-25
+The owner said yes to the first five on 2026-12-25
 ([ADR-0508](../adr/0508-the-owner-rulings-of-2026-12-25.md)). The others are open.
 
 | ID | Question | Pick |
@@ -59,6 +59,7 @@ The owner said yes to the first four on 2026-12-25
 | CTRL-02 | Delete the audio-validation ladder, two operator commands that no gate reads (about 2,900 lines)? | yes |
 | DOCS-03 | Delete `scripts/compare-readings.py` and `scripts/tense-grep.sh`, which only their tests call? | yes |
 | SOUND-08 | Delete the Medium/Best conversion switch, which has no audible effect? | yes |
+| DEPLOY-04 | Delete the laptop correction recorder (two scripts and their test) and `scripts/airplay-reset.sh`? | yes |
 | AUDIOPY-05 | Fold the hand-typed USB latency route into Low/Medium/High? The household speaker uses that route (saved settings of 2026-09-29), so its latency must be measured before and after. | keep until that speaker can be measured |
 | AUDIOPY-03 | Delete the lab override store and its command? The lab speaker has no stored override; the household speaker must be read first. | yes, after that read |
 | SOUND-05 | Take Spotify off push volume, so that one stage sets the volume for all sources? It needs a trial with a phone. | trial first |
