@@ -138,8 +138,8 @@ class ProgramPlaybackTransaction:
     """``PlaybackTransaction`` over ``play_program``, one stimulus per call.
 
     ``session_volume_plan`` is the plan ``play_program`` asserts against. It is
-    NOT this transaction's to open or close — the session's volume claim owns
-    the level (ADR-0231 §4).
+    NOT this transaction's to open or close — the level window's claim owns
+    the level (ADR-0510).
 
     ``capture`` plays every stimulus under its SPL stop (non-negotiable 1).
     """

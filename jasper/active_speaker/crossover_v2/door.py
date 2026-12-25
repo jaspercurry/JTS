@@ -198,8 +198,8 @@ async def _give_back(
 def _measurement_claim() -> tuple[Any, Any]:
     """The process's owner and this session's ONE claim at ``SESSION_MEASUREMENT``.
 
-    Minted once and injected into both things that hold it — the plan's door and
-    the engine's volume seam — because they are one claim, not two.
+    Minted once and given to the plan's door, which takes it, and to the session,
+    which only proves it.
     """
 
     owner = volume_owner()

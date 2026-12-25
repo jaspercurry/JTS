@@ -106,8 +106,9 @@ class OwnerVolumeDoor:
     """``SessionVolumePlan``'s door onto the owner: the plan stops writing.
 
     Implements :class:`~jasper.active_speaker.session_volume_plan.VolumeDoor`.
-    Restore ordering is load-bearing: the session releases first, the plan
-    declares its durable snapshot second, and the snapshot wins by being last.
+    Restore ordering is load-bearing: the level window releases the claim
+    first, the plan declares its durable snapshot second, and the snapshot wins by
+    being last.
     """
 
     def __init__(

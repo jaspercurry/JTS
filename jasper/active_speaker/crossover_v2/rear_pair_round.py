@@ -18,7 +18,7 @@ from .round_inputs import _read_json_mapping, read_run_manifest, round_inputs
 from .take_impulses import IMPULSES_KEY
 
 
-# Pair at index 29 of 232 rounds: 128 gives margin at ~8 s cold (2.46 s/40 on Pi 5).
+# The pair was at index 29 of 232 rounds: 128 gives margin.
 _ROUND_LIMIT = 128
 
 
