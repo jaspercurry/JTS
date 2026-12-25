@@ -30,29 +30,22 @@ from jasper.output.topology_store import load_output_topology_strict
 
 logger = logging.getLogger(__name__)
 
-# The bonded / restore configs live in CANONICAL_CAMILLA_CONFIG_DIR, with
-# names registered in the sound module's _JTS_GENERATED_RE — so a /sound
-# apply while bonded recognises them as JTS-generated, preserves
-# their room PEQs, and regenerates THROUGH the member policy instead of
-# refusing (or worse, silently rewriting a "custom" config).
+# Both names are registered in the sound module's _JTS_GENERATED_RE, so a /sound apply
+# while bonded recognises them as JTS-generated, preserves their room PEQs, and
+# regenerates THROUGH the member policy instead of refusing.
 BONDED_CONFIG_PATH = str(CANONICAL_CAMILLA_CONFIG_DIR / "grouping_leader.yml")
 SOLO_RESTORE_PATH = str(CANONICAL_CAMILLA_CONFIG_DIR / "grouping_solo_restore.yml")
 
-# Persistent prior-config stash (NOT /run: a bond survives reboots, and
-# the unwind may happen many boots after the bond formed). Cleared only
-# on successful restore. Carries a config PATH, never a secret.
+# Persistent prior-config stash. NOT /run: the unwind may happen many boots after the
+# bond formed. A config PATH, never a secret.
 PRIOR_STASH = "/var/lib/jasper/grouping-prior-camilla.txt"
 
 REGEN_SOURCE = "grouping-reconcile"
 
 
 def _is_pipe_config(path: str) -> bool:
-    """True when the config AT ``path`` is pipe-shaped (writes the
-    snapserver FIFO). Used by BOTH stash guards: never *write* a
-    pipe-shaped path into the stash, never *restore* one from it.
-    Unreadable resolves to False — the write guard then skips stashing
-    (defensive) and the read guard's separate ``exists()`` check already
-    rejects missing files."""
+    """True when the config AT ``path`` writes the snapserver FIFO: such a path is never
+    stashed and never restored. Unreadable resolves to False."""
     return devices_playback_is_pipe(read_camilla_devices_config(path) or {}, SNAPFIFO)
 
 
@@ -61,24 +54,17 @@ def restore_action(
 ) -> str:
     """The unwind-ladder decision. PURE.
 
-    ``stash_usable`` means the stashed path exists AND its content is a
-    genuinely SOLO config (``not _is_pipe_config``). The content check is
-    load-bearing: a /sound save WHILE BONDED regenerates that wizard's own
-    config file (sound_current.yml) PIPE-shaped — the feature that keeps a
-    bonded save from un-bonding camilla — so a path that was solo when
-    stashed can be pipe-shaped by unwind time (or a later bonded reconcile
-    can stash the wizard file itself). Restoring a pipe config after
-    disband would point camilla at a FIFO whose creator (snapserver) is
-    stopped and whose directory is reaped — a restart-flapping core audio
-    unit. NEVER restore a pipe-shaped stash; fall through to re-emit.
+    ``stash_usable`` means the stashed path exists AND is a genuinely SOLO config. The
+    content check is load-bearing: a /sound save WHILE BONDED regenerates that wizard's own
+    config file (sound_current.yml) PIPE-shaped, so a path that was solo when stashed can be
+    pipe-shaped by unwind time. Restoring it would point camilla at a FIFO whose creator
+    (snapserver) is stopped: a restart-flapping core audio unit.
 
     Returns one of:
-      - ``"none"``     — nothing to restore (the common solo reconcile;
-                         CamillaDSP is already on a solo config and no
-                         stash is pending). MUST be a no-op upstream.
+      - ``"none"``     — nothing to restore; MUST be a no-op upstream.
       - ``"stash"``    — apply the stashed prior config (verified solo).
-      - ``"re_emit"``  — stash missing/gone/pipe-shaped: re-emit a solo
-                         config from the saved profile and apply that.
+      - ``"re_emit"``  — stash missing/gone/pipe-shaped: re-emit a solo config from the
+                         saved profile and apply that.
     """
     if not stash and not bonded_active:
         return "none"
@@ -87,18 +73,14 @@ def restore_action(
     return "re_emit"
 
 
-# ---------- the two apply flows ----------
-
 async def apply_bonded_leader_config(
     cfg: GroupingConfig, *, camilla_factory=role_stash.camilla,
 ) -> str:
-    """Regenerate + apply the bonded-leader pipe config. Returns the
-    applied path; raises on failure (caller logs and continues).
+    """Regenerate + apply the bonded-leader pipe config. Returns the applied path; raises on
+    failure.
 
-    Reuses the /sound prepare shape: saved profile + settings, room PEQs
-    preserved from the active config (custom configs refused, same as
-    /sound), the member policy supplying the pipe sink, and the validated
-    ``apply_dsp_config`` engine driving CamillaDSP's glitch-free config swap.
+    Room PEQs are preserved from the active config, custom configs are refused (same as
+    /sound), and the member policy supplies the pipe sink.
     """
     from jasper.camilla.apply import apply_dsp_config
     from jasper.sound.camilla_yaml import BASE_CONFIG_PATH
@@ -112,13 +94,9 @@ async def apply_bonded_leader_config(
     def _prepare() -> dict[str, int]:
         profile = load_profile()
         settings = load_sound_settings()
-        # Same graph-carrier dispatch as /sound, so the three apply paths
-        # cannot drift: preserve a JTS-generated config's room PEQs, refuse a
-        # roleful/custom config (fail closed — never silently rewrite it into
-        # the pipe), and treat a missing/flat current as the base (no PEQs).
-        # The leader is the one caller that overrides the carrier's default
-        # disk read of the member policy, injecting its already-resolved cfg
-        # kwargs (the pipe sink).
+        # Same graph-carrier dispatch as /sound: preserve a JTS-generated config's room
+        # PEQs, refuse a roleful/custom config rather than silently rewrite it into the
+        # pipe, and treat a missing/flat current as the base.
         carrier = carrier_for_loaded_config(
             current or str(BASE_CONFIG_PATH), config_dir=CANONICAL_CAMILLA_CONFIG_DIR
         )
@@ -140,13 +118,8 @@ async def apply_bonded_leader_config(
             best_effort=True,
         ),
     )
-    # Stash the prior path for the unwind — but ONLY a genuinely SOLO
-    # config: never the bonded path itself, and never a pipe-shaped
-    # wizard config (a /sound save while bonded regenerates
-    # sound_current.yml PIPE-shaped; stashing it would make disband
-    # "restore" a config that writes a FIFO nobody creates — see
-    # restore_action). A pipe-shaped current leaves any existing stash
-    # alone: it may still name the true pre-bond solo config.
+    # Stash ONLY a genuinely SOLO config, see restore_action. A pipe-shaped current leaves
+    # any existing stash alone: it may still name the true pre-bond solo config.
     if (
         current
         and current != BONDED_CONFIG_PATH
@@ -166,8 +139,8 @@ async def apply_bonded_leader_config(
 async def restore_solo_config(*, camilla_factory=role_stash.camilla) -> str | None:
     """Unwind CamillaDSP to a solo config per the restore ladder.
 
-    Returns the applied path, or None when there was nothing to do.
-    Raises on a failed apply (stash kept — the next reconcile retries).
+    Returns the applied path, or None when there was nothing to do. Raises on a failed apply
+    (stash kept; the next reconcile retries).
     """
     from jasper.camilla.apply import apply_dsp_config
     from jasper.sound.camilla_yaml import (
@@ -196,7 +169,7 @@ async def restore_solo_config(*, camilla_factory=role_stash.camilla) -> str | No
     if action == "stash" and stash:
         candidate = stash
         prepare = None
-    else:  # re_emit — stash missing or its file is gone
+    else:  # re_emit
         candidate = SOLO_RESTORE_PATH
 
         def prepare() -> dict[str, int]:
@@ -208,21 +181,15 @@ async def restore_solo_config(*, camilla_factory=role_stash.camilla) -> str | No
                 and is_jts_generated_config(current, config_dir=CANONICAL_CAMILLA_CONFIG_DIR)
                 else []
             )
-            # Deliberately NOT routed through the graph carrier (unlike the
-            # /sound apply paths and apply_bonded_leader_config): un-bonding
-            # must always succeed, so this stays lenient and never refuses — a
-            # carrier refusal here would strand the speaker on the bonded pipe
-            # config. It is safe to stay lenient because an active speaker
-            # cannot form a bond in the first place (apply_bonded_leader_config
-            # refuses an active `current` via the carrier), so `current` here
-            # is never a roleful graph. Deliberately the SOLO defaults — no
-            # member kwargs: this IS the un-bonding.
+            # Deliberately NOT routed through the graph carrier: un-bonding must always
+            # succeed, and a carrier refusal here would strand the speaker on the bonded
+            # pipe config. Safe because the reconciler takes this path only on a box that
+            # is not an active speaker, so `current` is never a roleful graph. No member
+            # kwargs: this IS the un-bonding.
             #
-            # The channel plan IS one of those solo defaults (#2179): lenient
-            # is not blind. Un-bonding hands the box its own DAC back, so the
-            # outputs the topology declines must be muted and a mono cabinet's
-            # one output must carry the folded program, exactly as every other
-            # flat writer emits them.
+            # Lenient is not blind (#2179): the box gets its own DAC back, so the outputs
+            # the topology declines must be muted and a mono cabinet's one output must
+            # carry the folded program.
             def emit(plan: FlatChannelPlan) -> None:
                 emit_sound_config(
                     profile,
@@ -234,24 +201,13 @@ async def restore_solo_config(*, camilla_factory=role_stash.camilla) -> str | No
                     mono_fold_output=plan.mono_fold_output,
                 )
 
-            # Best effort: the never-refuse constraint above, spelled as code.
-            # The plan adds two ways to raise and NEITHER may strand the
-            # speaker on the bonded pipe config, so the fallback is the empty
-            # plan — byte-identical to passing neither argument (the emitter's
-            # solo-impact contract), i.e. this path's pre-plan call verbatim.
+            # The plan adds two ways to raise, both a ValueError: an unreadable topology
+            # (OutputTopologyError) and an inconsistent plan. NEITHER may strand the speaker
+            # on the pipe config, so the fallback is the empty plan. A write failure is
+            # deliberately NOT caught: the fallback writes the same file.
             #
-            # `ValueError` is exactly the width of those two:
-            # `load_output_topology_strict` normalises every unreadable or
-            # malformed topology into `OutputTopologyError` (a ValueError), and
-            # `emit_sound_config` refuses an inconsistent plan at its API
-            # boundary with a plain one. A write failure is deliberately NOT
-            # caught — the fallback writes the same file, so an un-bond cannot
-            # survive one either way.
-            #
-            # The topology is loaded HERE rather than left to the plan's own
-            # soft failure so a CORRUPT one is disclosed instead of silently
-            # degrading. A MISSING one is not a failure — nothing is declared,
-            # so nothing is undeclared — and yields the empty plan quietly.
+            # Loaded strictly HERE so a CORRUPT topology is disclosed instead of silently
+            # degrading. A MISSING one yields the empty plan quietly.
             try:
                 emit(flat_graph_channel_plan(load_output_topology_strict()))
             except ValueError as exc:
@@ -285,30 +241,16 @@ async def restore_solo_config(*, camilla_factory=role_stash.camilla) -> str | No
     return candidate
 
 
-# ---------- producer liveness (for runtime health + the doctor) ----------
-
 def active_leader_pipe_path() -> str:
-    """``SNAPFIFO`` when the ACTIVE CamillaDSP config writes the
-    snapserver pipe, else ``""``. The producer-liveness signal for
-    runtime health (the grouping control-plane route + jasper-doctor):
-    daemon-adjacent truth — CamillaDSP's own statefile names the loaded
-    config, and that config's own devices block says whether it writes the
-    pipe — never a mirror of env intent. Total: any read failure resolves to
-    ``""`` (degraded — fail visible)."""
-    # The statefile's one reader, in active_speaker.environment. Lazy
-    # like every other import in this module, and free for every daemon that
-    # reaches this function: jasper-control's own audio-health sampler
-    # (audio_health.py) already imports that module; jasper-web builds every
-    # role-eligible wizard at startup, and `/sound` pulls it under the same
-    # role set that gates `/sound/pair/`; the doctor's correction and grouping
-    # modules import it outright.
+    """``SNAPFIFO`` when the ACTIVE CamillaDSP config writes the snapserver pipe, else
+    ``""``. The producer-liveness signal for runtime health, never a mirror of env intent:
+    CamillaDSP's own statefile names the loaded config. Any read failure resolves to
+    ``""`` (degraded, fail visible)."""
     from jasper.active_speaker.environment import read_camilla_statefile_config_path
 
     devices = read_camilla_devices_config(read_camilla_statefile_config_path()) or {}
     return SNAPFIFO if devices_playback_is_pipe(devices, SNAPFIFO) else ""
 
-
-# ---------- sync wrappers for the oneshot reconciler ----------
 
 def apply_bonded_leader_config_sync(cfg: GroupingConfig) -> str:
     return asyncio.run(apply_bonded_leader_config(cfg))

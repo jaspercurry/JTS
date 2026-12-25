@@ -20,11 +20,9 @@ import secrets
 from jasper.platform.atomic_io import atomic_write_text
 
 # Read as a module attribute at call time so tests can monkeypatch it.
-# Mode 0640 group jasper (NOT 0600): jasper-web mints this file and
-# jasper-control adopts, clears and verifies it, so each must read what the
-# other wrote; the group comes from the writer's primary group and the setgid
-# state dir (no chown here). Writes replace the file via a tempfile in the
-# group-writable state dir, so group-read on the file suffices.
+# Mode 0640 group jasper (NOT 0600): jasper-web mints this file and jasper-control
+# adopts, clears and verifies it, so each must read what the other wrote. The group
+# comes from the setgid state dir (no chown here).
 SECRET_FILE = os.environ.get(
     "JASPER_HOUSEHOLD_SECRET_FILE", "/var/lib/jasper/household_secret"
 )
@@ -79,8 +77,7 @@ def clear() -> None:
 def verify(provided: str | None) -> bool:
     """True iff *provided* may pass the ``/grouping/set`` gate.
 
-    Fail-safe open when no secret is stored (see the module note); the exposure
-    until re-bond is accepted because the LAN is the trust boundary (ADR-0451).
+    Open when no secret is stored (see the module note, ADR-0451).
     """
     stored = current()
     if not stored:

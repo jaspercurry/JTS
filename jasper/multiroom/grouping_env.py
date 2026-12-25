@@ -2,12 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The lane arming rule, the per-service env derived from a ``GroupingConfig``,
-and the box-state probes that feed both.
+"""The lane arming rule, the per-service env derived from a ``GroupingConfig``, and the
+box-state probes that feed both.
 
 The rule and the derivation are pure; the probes do I/O and are fail-soft.
-``jasper.multiroom.reconcile`` is the single writer of these env files; this
-module never writes.
+``jasper.multiroom.reconcile`` is the single writer of these env files.
 """
 from __future__ import annotations
 
@@ -34,8 +33,8 @@ VOICE_TTS_SOCKET_ENV = _tts_routing.VOICE_TTS_SOCKET_ENV
 TTS_MIX_STAGE_ENV = _tts_routing.TTS_MIX_STAGE_ENV
 TTS_MIX_STAGE_POST_DSP = _tts_routing.TTS_MIX_STAGE_POST_DSP
 
-#: Why a bonded member is not on the dac-content return ring. Stable tokens:
-#: they reach the doctor through the follower STATUS file.
+#: Why a bonded member is not on the dac-content return ring. Stable tokens for the
+#: doctor.
 LANE_REFUSED_ACTIVE_ENDPOINT = "active_endpoint"
 LANE_REFUSED_FLAT_OUTPUT_DENIED = "flat_output_not_allowed"
 
@@ -45,7 +44,6 @@ class LaneDecision:
     """Whether this box arms the dac-content return lane, and why not."""
 
     armed: bool
-    #: One of the ``LANE_REFUSED_*`` tokens, or ``""`` when armed.
     reason: str = ""
 
 
@@ -55,20 +53,13 @@ def member_lane_decision(
     active_endpoint: bool = False,
     flat_output_allowed: bool = False,
 ) -> LaneDecision:
-    """THE arming rule for the dumb-member round-trip lane. PURE.
+    """THE arming rule for the dumb-member round-trip lane, shared with the doctor's
+    channel-pick check. PURE.
 
-    Three conditions, spelled once and consumed by everything that needs the
-    answer — the env writer below, the reconciler, and the doctor's
-    channel-pick check:
-
-    - an ``is_active_member``-shaped config (enabled, no error);
-    - not an ACTIVE endpoint: CamillaDSP owns that box's channel-pick and split
-      (Layer A), so outputd runs its normal active sink and no lane;
-    - a saved topology that permits a flat final-output graph, from the
-      canonical output runtime contract.
-
-    A disabled or invalid config is not refused — it is not a member at all —
-    so it returns the same unarmed decision with no reason token.
+    An ACTIVE endpoint is refused because its CamillaDSP owns the channel-pick and split
+    (Layer A). Every other member needs a saved topology that permits a flat final-output
+    graph. A disabled or invalid config is not a member at all, so it is unarmed with no
+    reason token.
     """
     if not (cfg.enabled and cfg.error is None):
         return LaneDecision(armed=False)
@@ -87,26 +78,15 @@ def outputd_grouping_env(
 ) -> dict[str, str]:
     """The outputd round-trip lane env derived from a GroupingConfig. PURE.
 
-    Whether the lane arms is :func:`member_lane_decision`'s answer, never a
-    second rule; what the lane IS is
-    :mod:`jasper.route.dac_content_ring`'s module docstring.
+    Only keys with a value: outputd reads each of these keys' blank as unset, and a solo
+    box gets no file at all.
 
-    Only keys with a value: outputd reads each of these keys' blank as unset,
-    so a key this layer has nothing to say about is omitted, and a solo box
-    gets no file at all.
-
-    ``active_endpoint`` (the ACTIVE follower, plus the active leader's own
-    drivers) DISABLES the ``dac_content`` ChannelPick on this box: CamillaDSP
-    owns both the channel-pick and the ``2->N`` split (Layer A), so outputd just
-    runs its normal active sink fed by camilla.
-
-    Active-mode TTS stays upstream of the crossover in fan-in: the outputd TTS
-    mixer is stereo-only and post-crossover, and on an active lane a 2-way
-    speaker is also "2 channels", so arming that socket would send full-range
-    assistant audio to the tweeter. Active endpoints therefore clear the outputd
-    TTS socket along with the lane — and so does every other box whose DAC
-    outputs the graph owns, which is why the route reads ``flat_output_allowed``
-    from the same decision the lane does (#2380).
+    Active-mode TTS stays upstream of the crossover in fan-in: the outputd TTS mixer is
+    stereo-only and post-crossover, and on an active lane a 2-way speaker is also "2
+    channels", so arming that socket would send full-range assistant audio to the tweeter.
+    Active endpoints therefore clear the outputd TTS socket along with the lane, and so
+    does every other box whose DAC outputs the graph owns, which is why the route reads
+    ``flat_output_allowed`` too (#2380).
     """
     if not (cfg.enabled and cfg.error is None):
         return {}
@@ -122,13 +102,11 @@ def outputd_grouping_env(
         flat_output_allowed=flat_output_allowed,
     ).armed:
         env.update({
-            # The BARE marker outputd's env_switch reads (never a path — outputd
-            # derives the ring file from its own DEFAULT_DAC_CONTENT_RING_PATH,
-            # so the two ends have no second spelling to disagree on).
+            # A bare marker, never a path: outputd derives the ring file from its own
+            # DEFAULT_DAC_CONTENT_RING_PATH.
             DAC_CONTENT_LANE_ENV: "1",
             OUTPUTD_DAC_CONTENT_CHANNEL_ENV: cfg.channel or "stereo",
-            # Pair-balance trim (validated <= 0 by load_config; outputd
-            # re-validates fail-closed).
+            # Validated <= 0 by load_config; outputd re-validates fail-closed.
             OUTPUTD_DAC_CONTENT_TRIM_ENV: f"{cfg.trim_db:.1f}",
         })
     return {key: value for key, value in env.items() if value}
@@ -142,16 +120,12 @@ def voice_grouping_env(
 ) -> dict[str, str]:
     """jasper-voice's grouping-derived env. PURE.
 
-    The route matrix owns the policy. Passive members point voice's TTS
-    playout socket at outputd so each member's OWN replies mix at its OWN final
-    output and the leader's TTS stays out of the SHARED stream. Active
-    endpoints fail closed to fan-in or park, with outputd TTS unarmed. Solo also
-    returns an EMPTY dict — the key is omitted, never present-but-empty (a
-    set-empty value would be read as a real, invalid socket path).
+    Passive members point voice's TTS socket at outputd so each member's OWN replies mix at
+    its OWN final output and the leader's TTS stays out of the SHARED stream. Solo returns
+    an EMPTY dict: voice would read a set-empty value as a real, invalid socket path.
 
-    Takes the SAME two route facts as :func:`outputd_grouping_env`: the two
-    files are one route, and a caller that answered them differently would aim
-    voice at a socket outputd does not serve.
+    Takes the SAME route facts as :func:`outputd_grouping_env`: answered differently, voice
+    would aim at a socket outputd does not serve.
     """
     route = expected_grouping_tts_route(
         cfg,
@@ -168,9 +142,7 @@ def voice_grouping_env(
             }
         )
         if route.voice_parked:
-            # Parked routes stop voice (and the AEC stack) through the flag
-            # jasper-aec-reconcile gates on; the route matrix owns any socket
-            # override separately.
+            # jasper-aec-reconcile gates voice and the AEC stack on this flag.
             env[VOICE_PARK_ENV] = "1"
         return env
     return {}
@@ -179,19 +151,13 @@ def voice_grouping_env(
 def airplay_grouping_env(cfg: GroupingConfig) -> dict[str, str]:
     """shairport's bonded-leader AirPlay latency-offset delta. PURE.
 
-    Only an ACTIVE bonded LEADER both receives AirPlay AND plays its own channel
-    through the Snapcast round-trip, so only a leader's shairport must fold the
-    Snapcast playout buffer into its backend latency offset to keep the leader's
-    OWN output landing on the AirPlay anchor (lip-sync). Everyone else — solo,
-    follower (shairport parked), invalid — gets an EMPTY dict, which clears the
-    file to the byte-identical solo offset.
+    Only an ACTIVE bonded LEADER both receives AirPlay AND plays its own channel through the
+    Snapcast round-trip, so only its shairport must fold the Snapcast playout buffer into
+    the backend latency offset to keep lip-sync. Everyone else gets an EMPTY dict.
 
-    The value is the Snapcast buffer in SECONDS — the dominant new delay the
-    bonded leader's own output gains over solo, and deliberately a first-order
-    estimate: the solo offset's Ring A / CamillaDSP / Ring B / outputd terms
-    still apply in the bonded path, and the residual (CamillaDSP pipe-sink fill,
-    the member content FIFO) is second-order and acoustically calibrated
-    alongside snapclient --latency. jasper-apply-airplay-mode ADDS this to the
+    The value is the Snapcast buffer in SECONDS, deliberately a first-order estimate: the
+    residual (CamillaDSP pipe-sink fill, the member content ring) is second-order and is
+    acoustically calibrated with snapclient --latency. jasper-apply-airplay-mode ADDS it to the
     solo-derived offset.
     """
     if config.is_active_leader(cfg):
@@ -199,15 +165,12 @@ def airplay_grouping_env(cfg: GroupingConfig) -> dict[str, str]:
     return {}
 
 
-# ---------- box-state read probes (I/O, fail-soft — NOT pure) ----------
-
-
 def output_topology_state() -> tuple[bool | None, bool]:
-    """Return ACTIVE classification and permission for direct flat output.
+    """Return ACTIVE classification and permission for direct flat output, from one topology
+    read.
 
-    ``None`` preserves load/parse uncertainty for hardware-sensitive callers;
-    they must not guess passive because that could bypass crossover protection.
-    Both answers come from the same topology read.
+    ``None`` preserves load/parse uncertainty for hardware-sensitive callers: guessing
+    passive could bypass crossover protection.
     """
     try:
         from jasper.active_speaker.playback_route import (
@@ -238,15 +201,12 @@ def output_topology_state() -> tuple[bool | None, bool]:
 
 
 def is_active_speaker_box() -> bool:
-    """True when this speaker's saved output topology declares active 2-/3-way
-    main groups. Splits the ACTIVE-follower path (CamillaDSP runs Layer A in the
-    bonded path) from the DUMB-follower path (outputd ChannelPick).
+    """True when this speaker's saved output topology declares active 2-/3-way main groups:
+    the ACTIVE-follower path rather than the DUMB one (outputd ChannelPick).
 
-    TOTAL + fail-soft: any load/parse failure resolves to ``False`` (treat as
-    passive → the safe dumb-follower path). Commissioning READINESS is NOT
-    checked here — a box that declares active groups but is not yet commissioned
-    still takes the active path, where the follower apply fail-closes rather than
-    silently degrading to a full-range dumb follower. Boolean consumers fail-soft
-    unknown to ``False``; the reconciler reads :func:`output_topology_state`
-    directly and blocks graph transitions on unknown."""
+    Any load/parse failure resolves to ``False``; the reconciler reads
+    :func:`output_topology_state` and blocks graph transitions on unknown. Commissioning
+    READINESS is NOT checked here: an uncommissioned active box still takes the active path,
+    where the follower apply fail-closes rather than degrading to a full-range dumb
+    follower."""
     return output_topology_state()[0] is True

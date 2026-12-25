@@ -80,72 +80,49 @@ logger = logging.getLogger(__name__)
 VOICE_TTS_SOCKET_ENV = _tts_routing.VOICE_TTS_SOCKET_ENV
 
 
-# The AirPlay receiver. A FOLLOWER parks it; a LEADER keeps it running and gets
-# its backend latency offset re-derived on bond/unbond (a bonded leader folds in
-# the Snapcast round-trip buffer — see airplay_grouping_env).
+# A follower parks the AirPlay receiver; a leader keeps it running with its
+# backend latency offset re-derived (see airplay_grouping_env).
 SHAIRPORT_UNIT = SHAIRPORT_SYNC_SERVICE
 # Short manager requests (probes, reset-failed) return promptly. Blocking
-# starts/restarts may wait for a normal service job, but must remain finite when
-# this module is run directly during install or repair, outside the grouping
-# oneshot's outer systemd timeout.
+# starts/restarts wait for a normal service job but stay finite when this module
+# is run directly, outside the grouping oneshot's own systemd timeout.
 _SYSTEMCTL_CONTROL_TIMEOUT_SEC = 5.0
 _SYSTEMCTL_BLOCKING_TIMEOUT_SEC = 60.0
-# A role handoff never RESTARTS the source owner: it may be between ordered USB
-# fan-in/gadget steps. A blocking ``systemctl start`` against a running
-# activation is only a barrier (it joins and waits), bounded just beyond the
-# target unit's own TimeoutStartSec.
+# A blocking ``systemctl start`` against a running activation only joins it and
+# waits; bounded just beyond the target unit's own TimeoutStartSec.
 _SOURCE_RECONCILE_START_TIMEOUT_SEC = SOURCE_RECONCILE_SYSTEMD_TIMEOUT_SECONDS + 5.0
 
-# ---------- the leader's music producer ----------
+# The leader's CamillaDSP feeds the snapserver pipe post-correction and
+# post-master_gain, so the stream inherits the volume and its safety ceiling.
+# Producer liveness is read from the ACTIVE CamillaDSP config, never from env
+# intent.
 #
-# The leader's CamillaDSP feeds the snapserver pipe (post-correction,
-# post-master_gain — the stream inherits the volume + safety ceiling), applied by
-# this reconciler via jasper.multiroom.leader_config. Producer liveness for
-# runtime health reads the ACTIVE CamillaDSP config (camilla's own statefile
-# names it, and the doctor's `leader pipe` check scans it), never a Python mirror
-# of env intent.
-
-# ---------- the member round-trip content lane ----------
-#
-# The dumb member's round-trip rides the dac-content SHM ring: snapclient writes
-# DAC_CONTENT_RING_PCM through its `alsa` player and outputd reads that ring as
-# its sole content source. The transport's identity — PCM name, ring file, wire,
-# slot geometry — is owned by jasper.route.dac_content_ring. Still never
-# snd-aloop (snapclient's snd_pcm_delay would lie) and never the raw DAC,
-# which outputd owns.
+# A dumb member's content lane is jasper.route.dac_content_ring: never snd-aloop
+# (snapclient's snd_pcm_delay would lie) and never the raw DAC, which outputd owns.
 
 OUTPUTD_UNIT = OUTPUTD_SERVICE
 CAMILLA_UNIT = CAMILLA_SERVICE
 
-# jasper-aec-reconcile is the SINGLE owner of jasper-voice + jasper-aec-bridge
-# unit state. Role changes therefore KICK it rather than touching those units
-# here: it reads the derived park flag below and restarts-or-parks voice per
-# role + provider + mic, one writer total.
+# jasper-aec-reconcile is the SINGLE owner of jasper-voice + jasper-aec-bridge unit
+# state, so a role change KICKS it: it reads the derived park flag below and
+# restarts or parks voice per role + provider + mic.
 AEC_RECONCILE_UNIT = AEC_RECONCILE_SERVICE
 AUDIO_HARDWARE_RECONCILE = "/usr/local/sbin/jasper-audio-hardware-reconcile"
 
-# camilla#2 — the endpoint-crossover CamillaDSP instance (:1235), armed ONLY on
-# an ACTIVE LEADER. Reconciler-gated: `enable --now` on bond (after the statefile
-# is re-seeded with the re-proven driver-domain graph) and `disable --now` on
-# unbond. It carries NO StartLimitAction=reboot, so a failed arm fails closed to
-# silence through the crossover — never reboots the household speaker (unlike the
-# always-on camilla#1).
+# camilla#2, the endpoint-crossover CamillaDSP instance (:1235), armed ONLY on an
+# ACTIVE LEADER: `enable --now` on bond, after its statefile is re-seeded with the
+# re-proven driver-domain graph, and `disable --now` on unbond. A failed arm fails
+# closed to silence.
 CROSSOVER_UNIT = "jasper-camilla-crossover.service"
 
-# The exclusive active-content PCM camilla#1 owns in solo-active mode and
-# camilla#2 owns after the active-leader handoff. It is the ACTIVE ring
-# (`jts_ring_active_playback` -> `/dev/shm/jts-ring/active-content.ring`), and
-# the release signal is the ring's own writer lock: the C ioplug's writer holds
-# an exclusive `flock` on `<ring>.writer.lock` for the life of its mapping, so a
-# NON-BLOCKING exclusive `flock` that SUCCEEDS proves no writer owns the ring.
-# The kernel drops an `flock` on process exit INCLUDING SIGKILL, so there is no
-# frozen-state window, and it is the SAME primitive camilla#2 contends on when it
-# attaches.
+# The exclusive active-content PCM: camilla#1 owns it in solo-active mode, camilla#2
+# after the active-leader handoff. The release signal is the ring's writer lock: the
+# C ioplug's writer holds an exclusive `flock` on `<ring>.writer.lock` for the life
+# of its mapping, and the kernel drops an `flock` on process exit INCLUDING SIGKILL,
+# so there is no frozen-state window.
 #
-# ORDERING CONSEQUENCE: a box whose ring platform never armed has no
-# `active-content.ring.writer.lock` at all, so this probe answers `unknown` and
-# the arm fails closed to solo-active with the lock path in the log line. Arming
-# without proof is the EBUSY reboot loop this exists to prevent.
+# A box whose ring platform never armed has no such lock file, so the probe answers
+# `unknown` and the arm fails closed to solo-active.
 ACTIVE_CONTENT_WRITER_LOCK_PATH = ring_writer_lock_path(RING_ACTIVE_CONTENT_FILE)
 ACTIVE_CONTENT_RELEASE_TIMEOUT_SEC = 0.8
 ACTIVE_CONTENT_RELEASE_POLL_SEC = 0.05
@@ -153,8 +130,6 @@ ACTIVE_CONTENT_RELEASE_POLL_SEC = 0.05
 
 @dataclass(frozen=True)
 class _PcmHandleProbeResult:
-    """One bounded active-content PCM release probe result."""
-
     state: str  # "released" | "busy" | "unknown"
     reason: str
     detail: str = ""
@@ -179,11 +154,9 @@ class _PcmHandleProbeResult:
 class RoleDecision:
     """The pre-apply role/permission decision for one reconcile pass.
 
-    ``cfg`` starts as the request and is never mutated in place; a refused
-    bond calls :meth:`with_fallback` to get a *new* decision with every role
-    flag reset and ``cfg`` forced to ``replace(cfg, enabled=False)`` — the
-    fail-safe-to-solo shape. ``requested_cfg`` never changes; the fallback reads
-    its park reason from it, not from the now-disabled ``cfg``.
+    Never mutated: a refused bond calls :meth:`with_fallback` for a new decision
+    with every role flag reset and ``cfg.enabled`` False. ``requested_cfg`` never
+    changes; the fallback reads its park reason from it.
     """
 
     cfg: GroupingConfig
@@ -202,7 +175,7 @@ class RoleDecision:
 
     @property
     def local_sources_allowed(self) -> bool:
-        """The one shared local-sources permission predicate."""
+        """The one permission predicate for local sources."""
         return (
             not config.local_sources_parked(self.cfg)
             and not self.refused_follower_fallback
@@ -237,9 +210,9 @@ def decide_role(
 ) -> RoleDecision:
     """Derive the initial role decision from one wizard-owned request. PURE.
 
-    ``transitioning_from_parked_role`` is frozen here from the status file's
-    LAST-published fact: it must never be re-derived after this reconcile
-    writes its own status, or a retried transition would forget it is one.
+    ``transitioning_from_parked_role`` is frozen here from the LAST-published
+    status: re-derived after this reconcile writes its own status, a retried
+    transition would forget it is one.
     """
     cfg = requested_cfg
     transitioning_from_parked_role = (
@@ -270,21 +243,16 @@ def decide_role(
     )
 
 
-# ============================================================
-# I/O entrypoint. Everything above is pure; everything below does real
-# systemctl calls. Keep that boundary crisp.
-# ============================================================
+# Everything above is pure; everything below does real I/O and systemctl calls.
 
 
 def _systemctl_unit_state(query: str, unit: str) -> bool | None:
     """Tri-state truth for one ``systemctl is-*`` query.
 
     A missing systemctl binary returns ``None`` silently; other spawn failures
-    return ``None`` with one warning. Completed commands are classified by their
-    explicit state TEXT, not return code alone, so a manager/D-Bus error cannot
-    masquerade as disabled or inactive. Classification itself lives in
-    jasper.platform.systemd_probe (shared with jasper.local_sources.source_intent); this wrapper
-    keeps only the observability this caller wants on an unresolved probe.
+    return ``None`` with one warning. A completed command is classified by its state
+    TEXT, not its return code, so a manager/D-Bus error cannot pass for disabled or
+    inactive.
     """
     result = unit_state(query, unit, timeout=_SYSTEMCTL_CONTROL_TIMEOUT_SEC)
     verdict = unit_query(result)
@@ -318,10 +286,10 @@ def _systemctl_unit_state(query: str, unit: str) -> bool | None:
 def _unit_is_active(unit: str) -> bool:
     """``systemctl is-active`` truth. Only explicit ``active`` is true.
 
-    Inactive, failed, absent, transitional, or unknown reads as not-active — the
-    safe direction for the active-leader bake gate: a bake against a reader-less
-    or missing snapserver pipe must NOT proceed, because it cannot release the
-    DAC and arming camilla#2 would then fight camilla#1 for it."""
+    Transitional or unknown reads as not-active, the safe direction for the
+    active-leader bake gate: a bake against a reader-less snapserver pipe cannot
+    release the active-content ring, and arming camilla#2 would then fight camilla#1
+    for it."""
     return _systemctl_unit_state("is-active", unit) is True
 
 
@@ -331,38 +299,26 @@ def _probe_active_content_pcm_once(
 ) -> _PcmHandleProbeResult:
     """Try to take the ACTIVE ring's writer lock once, non-blocking.
 
-    The C ioplug's writer holds ``flock(LOCK_EX)`` on ``<ring>.writer.lock`` for
-    the life of its mapping (``acquire_writer_lock``,
-    ``c/jts-ring-ioplug/jts_ring_shm.c``), so:
+      - the lock is FREE      -> ``released``: no writer owns the ACTIVE ring.
+      - ``EWOULDBLOCK``       -> ``busy``: a live writer still owns it.
+      - anything else         -> ``unknown``: the caller fails closed.
 
-      - the lock is FREE      -> ``released`` — no writer owns the ACTIVE ring.
-      - ``EWOULDBLOCK``       -> ``busy``     — a live writer still owns it.
-      - anything else         -> ``unknown``  — the caller fails closed.
-
-    Three properties this probe must keep:
-
-    1. **Never ``O_CREAT``.** A wrong-mode creation by an out-of-unit first
-       creator locks the renderer out permanently (the sticky directory bit stops
-       it deleting the file), which is why the ioplug ``fchmod``-heals the mode.
-       An absent lock file means no writer has ever attached this ring ->
-       ``unknown``.
-    2. **Release immediately.** The probe is a BARRIER, not a lock handoff: it
-       drops the lock before returning so it can never be the thing camilla#2
+    1. **Never ``O_CREAT``.** A wrong-mode creation by an out-of-unit first creator
+       locks the renderer out permanently (the sticky directory bit stops it
+       deleting the file). An absent lock file means no writer has ever attached
+       this ring.
+    2. **Release immediately**, so the probe can never be the thing camilla#2
        contends with.
     3. **The TOCTOU is accepted.** camilla#1 could reattach between a successful
-       probe and camilla#2's own attach; the authority is camilla#2's attach,
-       which takes this same lock and gets ``-EBUSY`` if it lost the race.
-       Fail-closed either way, so no handoff protocol is needed.
+       probe and camilla#2's attach; that attach takes this same lock and gets
+       ``-EBUSY`` if it lost the race.
 
-    ``O_RDONLY`` is deliberate: ``flock`` needs no write access, and the smaller
-    request is the one more likely to succeed against a lock file created by a
-    peer under a different uid.
+    ``O_RDONLY`` because ``flock`` needs no write access, and the smaller request is
+    likelier to succeed against a lock file created under a different uid.
 
-    ``lock_path=None`` resolves :data:`ACTIVE_CONTENT_WRITER_LOCK_PATH` at CALL
-    time, never as a bound default (the rule :mod:`jasper.route.ring_assets` states on
-    ``ring_ioplug_so_path``): a def-time binding would make a caller that
-    repoints the module constant silently probe the original path while every log
-    line still names the constant.
+    ``lock_path=None`` resolves :data:`ACTIVE_CONTENT_WRITER_LOCK_PATH` at CALL time:
+    bound as a default, a caller that repoints the constant would silently probe the
+    original path.
     """
     lock_path = ACTIVE_CONTENT_WRITER_LOCK_PATH if lock_path is None else lock_path
     try:
@@ -393,9 +349,8 @@ def _probe_active_content_pcm_once(
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as e:
-            # EWOULDBLOCK/EAGAIN — a live writer holds the ring. The ONE busy
-            # answer; every other failure is unknown, because "could not ask"
-            # must not be reported as "someone is holding it".
+            # The ONE busy answer: "could not ask" must not be reported as "someone
+            # is holding it".
             return _PcmHandleProbeResult(
                 "busy",
                 "writer_lock_held",
@@ -409,7 +364,6 @@ def _probe_active_content_pcm_once(
                 detail=str(e),
                 lock_path=lock_path,
             )
-        # Barrier, not handoff: drop it before the caller acts on the answer.
         fcntl.flock(fd, fcntl.LOCK_UN)
         return _PcmHandleProbeResult(
             "released",
@@ -430,13 +384,9 @@ def _wait_for_active_content_pcm_release(
 ) -> _PcmHandleProbeResult:
     """Poll until camilla#1 has positively released the active-content PCM.
 
-    Returns `busy` while a live writer still holds the ring's writer lock (and on
-    timeout), and `unknown` when the lock cannot be asked at all — absent,
-    unopenable, or an unexpected errno. The caller arms camilla#2 ONLY on a
-    positive `released`; both `busy` and `unknown` fail closed to solo-active.
-
-    ``lock_path=None`` resolves the module constant at CALL time, for the same
-    reason the single-shot probe does.
+    Returns `busy` when a live writer still holds the lock at the timeout, and
+    `unknown` when the lock cannot be asked at all. The caller arms camilla#2 ONLY on
+    `released`; both others fail closed to solo-active.
     """
     lock_path = ACTIVE_CONTENT_WRITER_LOCK_PATH if lock_path is None else lock_path
     deadline = monotonic() + max(timeout_sec, 0.0)
@@ -468,25 +418,19 @@ def _wait_for_active_content_pcm_release(
 
 
 def _unit_absent_stderr(stderr: str) -> bool:
-    """True when a systemctl failure means THE UNIT DOES NOT EXIST.
-
-    A streambox box never installs some full-speaker units (e.g. the
-    voice/AEC stack), so stop/park intents against absent units must be
-    clean no-ops."""
+    """True when a systemctl failure means THE UNIT DOES NOT EXIST: a streambox
+    never installs some full-speaker units (e.g. voice/AEC), so stopping one must be
+    a clean no-op."""
     lowered = (stderr or "").lower()
     return "not loaded" in lowered or "not found" in lowered
 
 
 def _unit_active(unit: str) -> bool | None:
-    """Return whether `unit`'s live ``ActiveState`` counts as active: running,
-    starting, reloading or stopping.
-
-    ``None`` on a probe failure or an unrecognized state; callers treat that
-    as unproven and take the safe branch.
+    """Whether `unit`'s live ``ActiveState`` counts as active: running, starting,
+    reloading or stopping. ``None`` on a probe failure or an unrecognized state.
     """
     result = unit_state("is-active", unit, timeout=_SYSTEMCTL_CONTROL_TIMEOUT_SEC)
     word = result.word or ""
-    # A unit still stopping is not settled, so it counts as active here.
     if state_is_live(word, activating_is_live=True) or word == "deactivating":
         return True
     return unit_query(result)
@@ -495,11 +439,8 @@ def _unit_active(unit: str) -> bool | None:
 def _plan_changes_units(intents: tuple[UnitIntent, ...]) -> bool:
     """Whether applying `intents` would flip any unit's live ``ActiveState``.
 
-    Probed BEFORE the plan runs, so an already-active unit getting `start` (or
-    an already-inactive unit getting `stop`) does not count as a change. A
-    probe failure counts as a change — the caller uses this to decide whether
-    the post-role source barrier can be skipped, and an unproven state must
-    not license skipping it.
+    Probed BEFORE the plan runs. A probe failure counts as a change: an unproven
+    state must not license skipping the post-role source barrier.
     """
     for it in intents:
         state = _unit_active(it.unit)
@@ -511,9 +452,9 @@ def _plan_changes_units(intents: tuple[UnitIntent, ...]) -> bool:
 def _apply(plan_: ReconcilePlan) -> int:
     """Apply a plan via systemctl. Returns a process exit code.
 
-    A failure on one intent is logged and surfaced in the exit code but does not
-    abort the rest of the plan — a half-applied bond is worse than a best-effort
-    one. Units that do not exist on this install tier are clean no-ops.
+    A failure on one intent does not abort the rest of the plan: a half-applied bond
+    is worse than a best-effort one. Units that do not exist on this install tier
+    are clean no-ops.
     """
     rc = 0
     for it in plan_.intents:
@@ -582,15 +523,12 @@ def _write_derived_env(
 ) -> tuple[bool, bool]:
     """Write a reconciler-owned derived environment file iff it changed.
 
-    Returns ``(changed, ok)``. Compare-before-write keeps the common no-change
-    reconcile from restarting its consumer; the caller refreshes the consumer
-    only on ``changed and ok``, because ``EnvironmentFile=`` is read at unit
-    start and a content change without a restart would silently not apply.
-    For the outputd consumer ``changed`` compares the non-blank assignments
-    only: outputd reads each grouping key's blank as unset, so tidying blank
-    lines away restarts nothing. For every other consumer any rewrite is a
-    change: voice reads a set-empty socket as a real, invalid path. No keys
-    means no file. Fail-soft; carries no secrets (mode 0644)."""
+    Returns ``(changed, ok)``. The caller restarts the consumer only on ``changed and
+    ok``, because ``EnvironmentFile=`` is read at unit start.
+    For the outputd consumer ``changed`` compares the non-blank assignments only:
+    outputd reads each grouping key's blank as unset. For every other consumer any
+    rewrite is a change: voice reads a set-empty socket as a real, invalid path. No
+    keys means no file. Fail-soft; carries no secrets (mode 0644)."""
     body = "".join(f"{k}={v}\n" for k, v in keys.items())
     old, _ = read_env_file_text(path)
     if old == body or (old is None and not body):
@@ -621,18 +559,13 @@ def _write_derived_env(
 def _reset_failed_unit(unit: str) -> None:
     """Reset failed state before a DELIBERATE reconciler start or restart.
 
-    The reconciler's restarts are control-plane CONFIG-APPLIES, not crash
-    recovery. A rapid burst of /grouping/set updates legitimately re-derives the
-    lane env many times in seconds, and each apply spends a slot of the target
-    unit's StartLimitBurst; once that burst is exhausted inside
-    StartLimitIntervalSec, systemd escalates to StartLimitAction=reboot (outputd
-    / voice) or Camilla's recovery budget, turning deliberate churn into recovery
-    escalation. reset-failed clears any prior failed / start-limit parking so a
-    config-apply restart never consumes the crash-recovery budget. Genuine crash
-    loops still escalate: a daemon's own Restart= path does NOT call this.
+    A rapid burst of /grouping/set updates re-applies the lane env many times in
+    seconds, and each restart spends a slot of the target's StartLimitBurst; a spent
+    burst parks the unit, or reboots the box for outputd (StartLimitAction=reboot).
+    Genuine crash loops still escalate: a daemon's own Restart= path does NOT call
+    this.
 
-    Fail-soft and BEST-EFFORT: a reset-failed failure must never block the
-    start/restart it precedes."""
+    BEST-EFFORT: a failure here must never block the start it precedes."""
     try:
         run_systemctl(
             ["reset-failed", unit], timeout=_SYSTEMCTL_CONTROL_TIMEOUT_SEC,
@@ -653,21 +586,17 @@ def _restart_unit(
     no_block: bool = False,
     active_only: bool = False,
 ) -> bool:
-    """Restart a unit so it re-reads its grouping env. Fail-soft (the caller
-    reflects a failure in the exit code; the doctor's drift checks surface a lane
-    left unwired).
+    """Restart a unit so it re-reads its grouping env. Fail-soft: the caller
+    reflects a failure in the exit code.
 
-    Routes through :func:`restart_broker.reset_then_manage`, which runs
-    reset-failed FIRST so a config-apply restart does not inherit the target's
-    accumulated crash-reboot budget, and enforces the broker's unit/verb
-    allowlist. Never raises: an unreachable broker falls back to a direct
-    ``systemctl`` here because this reconciler runs as root (see the module
-    docstring on :mod:`jasper.platform.restart_broker`).
+    :func:`restart_broker.reset_then_manage` runs reset-failed FIRST (see
+    :func:`_reset_failed_unit`) and enforces the broker's unit/verb allowlist. An
+    unreachable broker falls back to a direct ``systemctl``, because this reconciler
+    runs as root.
 
-    `no_block` is for cross-owner kicks whose target owns its own downstream
-    startup graph (grouping -> AEC -> voice). Ordered, same-owner restarts stay
-    blocking so the reconciler still fails loudly when an apply step it owns does
-    not land.
+    `no_block` is for cross-owner kicks whose target owns its own downstream startup
+    graph (grouping -> AEC -> voice). Same-owner restarts stay blocking so the
+    reconciler fails loudly when an apply step it owns does not land.
     """
     verb = "try-restart" if active_only else "restart"
     resp = restart_broker.reset_then_manage(
@@ -704,12 +633,7 @@ def _restart_unit(
 
 def _source_reconciler_activation_busy() -> bool | None:
     """Return whether the source owner has an activation that can absorb a start.
-
-    Reads the ``is-active`` state word via :func:`_unit_active`, never its exit
-    code, which is non-zero for an ``activating`` oneshot and a stopped one
-    alike. Unknown / probe failure returns ``None``; the caller handles it in
-    the safe direction.
-    """
+    ``None`` when unknown; the caller handles that in the safe direction."""
 
     state = _unit_active(SOURCE_INTENT_RECONCILE_UNIT)
     if state is None:
@@ -725,19 +649,15 @@ def _source_reconciler_activation_busy() -> bool | None:
 def _converge_sources_after_role(*, grouping_active: bool, units_changed: bool) -> bool:
     """Run a fresh source pass after grouping's role plan and await it.
 
-    A bare no-block start can join an activation that read the PREVIOUS role. So:
-    probe after the role apply; if an activation is busy (or its state cannot be
-    trusted), synchronously join it as a bounded barrier, then start a new pass.
-    If it is inactive, any activation racing the final start began after the
-    probe and therefore already sees the new role. ``start`` throughout — never
-    ``restart`` — so an ordered source transition is not interrupted. The final
-    call is blocking: grouping reports success only after source park/restore
-    reaches its terminal result.
+    A bare start can join an activation that read the PREVIOUS role. So: probe after
+    the role apply; if an activation is busy (or its state cannot be trusted), join
+    it as a bounded barrier, then start a new pass. If it is inactive, any activation
+    racing the final start already sees the new role. ``start`` throughout, never
+    ``restart``, which would interrupt an ordered source transition.
 
-    ``source-intent-reconcile.service`` in turn ``Wants=``/``After=``
-    ``audio-hardware-reconcile.service`` (a ~30 s pass on a Pi Zero 2 W), so this
-    barrier is skipped when grouping is off/solo AND the role plan touched no
-    unit — nothing changed for source-intent to react to.
+    ``jasper-source-intent-reconcile.service`` pulls in
+    ``jasper-audio-hardware-reconcile.service`` (a ~30 s pass on a Pi Zero 2 W), so
+    the barrier is skipped when grouping is off AND the role plan touched no unit.
     """
     if not grouping_active and not units_changed:
         log_event(
@@ -801,10 +721,8 @@ def _converge_sources_after_role(*, grouping_active: bool, units_changed: bool) 
 def _ensure_unit_active(unit: str, *, reason: str) -> bool:
     """Start a required unit after clearing a stale start-limit state.
 
-    Active-leader self-healing can intentionally stop camilla#2 to release the
-    active-content lane. If camilla#1 previously hit StartLimit while camilla#2
-    held that lane, a plain ``systemctl start`` remains parked until
-    ``reset-failed`` runs.
+    If camilla#1 hit its start limit while camilla#2 held the active-content lane, a
+    plain ``systemctl start`` stays parked until ``reset-failed`` runs.
     """
     if _unit_is_active(unit):
         return True
@@ -856,10 +774,8 @@ def _ensure_unit_active(unit: str, *, reason: str) -> bool:
 def _run_audio_hardware_reconcile(*, reason: str) -> bool:
     """Run the audio-hardware reconciler after an active-leader graph change.
 
-    That reconciler is the single writer of /var/lib/jasper/outputd.env. Outputd
-    must switch from the passive stereo lane to the active-content lane BEFORE
-    camilla#2 is armed, or camilla#2 can fight an existing opener for the
-    exclusive active-content playback PCM.
+    It is the single writer of /var/lib/jasper/outputd.env. Outputd must switch from
+    the passive stereo lane to the active-content lane BEFORE camilla#2 is armed.
     """
     try:
         subprocess.run(
@@ -890,10 +806,8 @@ def _run_audio_hardware_reconcile(*, reason: str) -> bool:
 
 
 def _systemctl_crossover_unit(*verb: str, action: str) -> bool:
-    """Run ``systemctl <verb...>`` against camilla#2 for the active-leader
-    arm/teardown. Fail-soft (the doctor's active-leader crossover-unit check
-    surfaces a unit left un-armed). camilla#2 carries NO
-    StartLimitAction=reboot, so a failed arm fails closed to silence."""
+    """Run ``systemctl <verb...>`` against camilla#2. Fail-soft: a failed arm fails
+    closed to silence."""
     try:
         run_systemctl(
             [*verb, CROSSOVER_UNIT], timeout=_SYSTEMCTL_BLOCKING_TIMEOUT_SEC,
@@ -922,15 +836,14 @@ def _systemctl_crossover_unit(*verb: str, action: str) -> bool:
 def _arm_crossover_unit() -> bool:
     """``systemctl enable --now`` camilla#2 for an active leader. Idempotent.
 
-    The crossover statefile MUST be re-seeded with the re-proven driver-domain
-    graph BEFORE this (the caller orders it) so a cold start never loads a flat
-    statefile — full-range to a tweeter."""
+    The crossover statefile MUST be re-seeded with the re-proven driver-domain graph
+    BEFORE this, so a cold start never loads a flat statefile: full-range to a
+    tweeter."""
     return _systemctl_crossover_unit("enable", "--now", action="armed")
 
 
 def _disable_crossover_unit() -> bool:
-    """``systemctl disable --now`` camilla#2 on unbond. Idempotent (disabling a
-    not-armed unit is a no-op)."""
+    """``systemctl disable --now`` camilla#2 on unbond. Idempotent."""
     return _systemctl_crossover_unit("disable", "--now", action="disabled")
 
 
@@ -946,22 +859,18 @@ def _write_follower_status(
 ) -> bool:
     """Publish the effective-role authorization fact and UI status.
 
-    Rewritten every reconcile so the surface is fresh truth; read by
-    jasper.multiroom.state rather than os.environ, because jasper-control is not
-    restarted on a bond. I/O failures are contained and returned as ``False``:
-    safety-sensitive callers must abort before granting local sources, while
-    status-only refresh paths may continue with the previous fail-safe fact.
+    A file, not env, because jasper-control is not restarted on a bond. I/O failures
+    return ``False``: safety-sensitive callers must abort before granting local
+    sources, while status-only callers may continue on the previous fact.
 
-    ``active_follower`` = this box runs its local Layer-A crossover on the bonded
-    stream as a FOLLOWER; ``active_leader`` = it runs that crossover (camilla#2)
-    as the bond LEADER and also bakes the wire on camilla#1; ``blocked_reason``
-    (non-empty) = an active-endpoint transition was REFUSED and either fell back
-    to solo active or preserved the existing graph because ownership could not be
-    changed safely (invariant 5 fail-closed).
+    ``active_follower`` / ``active_leader``: this box runs its Layer-A crossover on
+    the bonded stream in that role. ``blocked_reason`` (non-empty): an active-endpoint
+    transition was REFUSED, and the box fell back to solo active or kept its graph
+    because ownership could not be changed safely.
 
-    Every payload carries the current Linux boot ID. An attempted grant without a
-    valid boot ID is rewritten as a deny and returns ``False``: a persistent
-    grant must never survive into a later boot as fresh truth.
+    Every payload carries the current Linux boot ID. A grant without one is
+    rewritten as a deny and returns ``False``: a persistent grant must never survive
+    into a later boot as fresh truth.
     """
     read_boot_id = boot_id_reader or read_current_boot_id
     try:
@@ -976,10 +885,7 @@ def _write_follower_status(
         )
     grant_fresh = not (local_sources_allowed is True and not boot_id)
     if not grant_fresh:
-        # A persistent grant without a current boot identity could be trusted
-        # after reboot: publish an explicit deny and fail the caller's grant so
-        # grouping retries rather than reporting a source-unpark transition that
-        # never became authoritative.
+        # Fail the caller's grant too, so grouping retries.
         local_sources_allowed = False
         log_event(
             logger,
@@ -1019,11 +925,9 @@ def _restart_outputd() -> bool:
 
 
 def _write_args_file(keys: dict[str, str], *, path: str = ARGS_FILE) -> bool:
-    """Atomically write the derived snapcast args to ``path``. Fail-soft.
+    """Atomically write the derived snapcast args, one ``KEY=value`` line per key.
 
-    One ``KEY=value`` line per key, order preserved. Returns True on success,
-    False on any failure; NEVER raises — a lost args write must not crash the
-    reconcile path. Carries no secrets, so mode 0644 (matches grouping.env).
+    False on any failure, never raises. Carries no secrets, so mode 0644.
     """
     body = "".join(f"{k}={v}\n" for k, v in keys.items())
     try:
@@ -1043,49 +947,38 @@ def _write_args_file(keys: dict[str, str], *, path: str = ARGS_FILE) -> bool:
 def main(argv: list[str] | None = None) -> int:
     """systemd ExecStart entrypoint for jasper-grouping-reconcile.service.
 
-    Loads the wizard-owned config fresh, computes the pure plan, persists the
-    derived env files, and applies the plan via systemctl. Returns a process exit
-    code.
-
-    `--reason` is a free-text trigger source echoed into the structured log for
-    correlation. Unknown args are ignored so a future caller adding a flag cannot
-    crash the reconcile path.
+    Unknown args are ignored so a future caller adding a flag cannot crash the
+    reconcile path.
 
     ORDER (load-bearing):
 
-      1. Derived files (snapcast args + outputd lane env) + the member FIFO —
-         before any unit work, so everything a started unit reads is fresh
-         (``EnvironmentFile=`` is read at unit start).
-      2. CamillaDSP solo RESTORE when this speaker is not an active leader —
-         BEFORE units stop, so the pipe's writer leaves before its reader.
+      1. Derived files before any unit work: ``EnvironmentFile=`` is read at unit
+         start.
+      2. CamillaDSP solo RESTORE on a box with no bonded graph to apply, BEFORE units
+         stop, so the pipe's writer leaves before its reader.
       3. outputd restart, only when the lane env CHANGED.
       4. The unit plan (stops before starts).
-      5. CamillaDSP bonded APPLY when this speaker is an active leader — LAST,
-         after snapserver started, so the pipe's reader exists before
-         CamillaDSP's File sink opens it for write (a FIFO write-open blocks
-         until a reader exists).
+      5. CamillaDSP bonded APPLY LAST, after snapserver started: a FIFO write-open
+         blocks until a reader exists.
 
-    Camilla apply/restore failures are caught and logged
-    (event=multiroom.reconcile.camilla_failed): the reconcile still manages
-    units, the doctor's `leader pipe` / runtime-health surfaces carry the
-    unapplied state, and the exit code flips so the oneshot unit shows failed.
+    A failed Camilla apply or restore flips the exit code and the reconcile still
+    manages units.
     """
     parser = argparse.ArgumentParser(prog="jasper.multiroom.reconcile")
     parser.add_argument("--reason", default="manual")
     args, _unknown = parser.parse_known_args(argv)
 
     configure_logging()
-    # Step 5 below swaps the live CamillaDSP graph, so its swap duck needs a
-    # canonical target to release to.
+    # The CamillaDSP graph swap below ducks, and needs a canonical target to release
+    # to.
     from jasper.volume.volume_process import install_env_canonical_target_provider  # lazy: import cost — only main()'s CLI oneshot needs this; callers that import this module for its pure plan()/probe functions never reach main()
 
     install_env_canonical_target_provider()
 
     requested_cfg = config.load_config()
     prior_role_status = read_effective_role_status(FOLLOWER_STATUS_FILE)
-    # An ACTIVE (multi-driver) follower relocates Layer A onto its own CamillaDSP
-    # in the bonded path; a DUMB (single-DAC) follower uses outputd's dac_content
-    # ChannelPick. The saved topology decides which path this reconcile takes.
+    # An ACTIVE (multi-driver) follower runs Layer A on its own CamillaDSP; a DUMB
+    # (single-DAC) follower uses outputd's dac_content ChannelPick.
     active_box_state, flat_output_allowed = output_topology_state()
     role = decide_role(
         requested_cfg,
@@ -1133,9 +1026,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         if cleared and env_ok:
             _restart_outputd()
-        # The PAIR, from the same two facts: an unreadable topology denies the
-        # flat DAC output, which unarms outputd's TTS socket, and voice must not
-        # be left aimed at a socket nobody serves.
+        # An unreadable topology denies the flat DAC output, which unarms outputd's
+        # TTS socket, and voice must not be left aimed at a socket nobody serves.
         voice_cleared, voice_ok = _write_derived_env(
             voice_grouping_env(role.cfg, flat_output_allowed=False),
             path=VOICE_GROUPING_ENV_FILE,
@@ -1145,13 +1037,9 @@ def main(argv: list[str] | None = None) -> int:
             _restart_unit(AEC_RECONCILE_UNIT, no_block=True)
         return 1
 
-    # Grouping prerequisite: install.sh ships the snapcast units but never the
-    # binaries — that is the grouping opt-in's job (jasper.multiroom.provision).
-    # Runs BEFORE the active-endpoint gate so the active-leader precheck's
-    # snapcast check sees a fresh install. TOTAL + fail-soft: a failed install is
-    # surfaced via /grouping's `provision` field + the doctor and flips rc, but
-    # never raises — the snap units simply fail to start, the box stays
-    # solo-safe, and the next reconcile retries.
+    # Installs the snapcast binaries when they are missing. BEFORE the
+    # active-endpoint gate, whose precheck needs them. A failed install flips rc but
+    # never raises: the snap units fail to start and the next reconcile retries.
     if role.active:
         from .provision import ensure_snapcast_installed  # lazy: import cost — only the active role branch of main() needs this
 
@@ -1171,14 +1059,11 @@ def main(argv: list[str] | None = None) -> int:
                 result="installed",
             )
 
-    # Active-ENDPOINT readiness GATE (fail-safe to SOLO). Build + re-prove the
-    # driver-domain graph BEFORE tearing down the solo path — for a follower its
-    # one CamillaDSP, for an active leader BOTH camilla#2's driver-domain graph
-    # AND camilla#1's program bake. If it cannot be made safe (bad channel, not
-    # commissioned, graph fails re-proof), do NOT bond: fall back to solo active
-    # so the box keeps playing its own content instead of half-parking silent.
-    # This is invariant 5's "refuses to bond" — the unsafe graph never reaches
-    # the DACs. The actual CamillaDSP applies happen later, after snapcast is up.
+    # Fail-safe to SOLO: build + re-prove the driver-domain graph BEFORE tearing down
+    # the solo path (for an active leader, camilla#1's program bake too). If it
+    # cannot be made safe, do NOT bond: the box keeps playing its own content instead
+    # of half-parking silent. The CamillaDSP applies happen later, after snapcast is
+    # up.
     if role.active_endpoint:
         try:
             if role.active_speaker_leader:
@@ -1195,7 +1080,7 @@ def main(argv: list[str] | None = None) -> int:
                 "reason",
                 "active_endpoint_precheck_error",
             )
-            # Distinct event per role; both literals stay greppable.
+            # Both literals stay greppable.
             blocked_event = (
                 "multiroom.reconcile.active_leader_blocked"
                 if role.active_speaker_leader
@@ -1208,18 +1093,16 @@ def main(argv: list[str] | None = None) -> int:
                 error=e,
                 level=logging.ERROR,
             )
-            # Fail-safe to solo for the rest of this reconcile: treat exactly
-            # like an invalid bond. Reset EVERY role flag — including
-            # active_leader, which gates the step-6 stream-binding pin — so a
-            # refused bond never partially behaves like a leader/endpoint.
+            # Every role flag is reset, including active_leader, which gates the
+            # step-6 stream-binding pin: a refused bond must never partially behave
+            # like a leader.
             role = role.with_fallback()
             rc = 1
 
-    # A solo-active box needs positive ownership proof BEFORE any role-derived
-    # file or unit mutation. Enabled intent alone is insufficient: a partial
-    # `disable --now` can leave camilla#2 active. If either probe is unknown,
-    # even applying the ordinary solo unit plan could remove SNAPFIFO's reader
-    # and indirectly restart camilla#1 onto a DAC camilla#2 may still own.
+    # A solo-active box needs positive ownership proof BEFORE any role-derived file
+    # or unit mutation: a partial `disable --now` can leave camilla#2 active. If
+    # either probe is unknown, even the ordinary solo unit plan could remove
+    # SNAPFIFO's reader and restart camilla#1 onto a ring camilla#2 still owns.
     prior_crossover_owned = False
 
     def block_active_restore(reason: str) -> int:
@@ -1265,9 +1148,8 @@ def main(argv: list[str] | None = None) -> int:
                     "crossover_inactive_state_unproven",
                 )
 
-    # Endpoint status for the grouping snapshot: active-follower /
-    # active-leader mode, or the fail-closed block reason if the bond was refused
-    # and this reconcile fell back to solo active.
+    # Endpoint status for the grouping snapshot, or the block reason if the bond was
+    # refused and this reconcile fell back to solo active.
     status_block_reason = endpoint_block_reason
     if role.transitioning_from_parked_role and not status_block_reason:
         status_block_reason = "role_transition_in_progress"
@@ -1300,8 +1182,8 @@ def main(argv: list[str] | None = None) -> int:
         set=",".join(set_keys) or "(none)",
     )
 
-    # Paths passed explicitly (module globals read at CALL time); a def-time
-    # default would pin the production path.
+    # Module globals read at CALL time; a def-time default would pin the production
+    # path.
     outputd_env = outputd_grouping_env(
         role.cfg,
         active_endpoint=role.active_endpoint,
@@ -1323,23 +1205,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     if not env_ok:
         rc = 1
-    # NO ring file to create on either bonded path: both the grouping ring and
-    # the dac-content ring are ioplug rings whose C writer creates the file at
-    # open, and the install leaves them alone on purpose
+    # No ring file to create here: both bonded rings are ioplug rings whose C writer
+    # creates the file at open, and the install leaves them alone on purpose
     # (deploy/lib/install/ring-platform.sh).
 
-    # 2. CamillaDSP solo RESTORE — unwind a prior bond before units tear down.
-    #    A box that will APPLY a bonded config below skips restore. An ACTIVE box
-    #    restores its ACTIVE baseline, Layer A intact — NEVER a passive graph,
-    #    which would be full-range to a tweeter.
+    # 2. CamillaDSP solo RESTORE. An ACTIVE box restores its ACTIVE baseline, Layer A
+    #    intact, NEVER a passive graph, which would be full-range to a tweeter.
     solo_restore_ok = True
     if role.active_leader or role.active_follower:
         pass
     elif role.box_is_active and prior_crossover_owned:
-        # Unbond of an ACTIVE LEADER: camilla#2 (the crossover unit) is enabled
-        # or active only after an active leader armed it. The pre-mutation gate
-        # above has already disabled it and positively proved it inactive, so
-        # camilla#1 can now reclaim the DAC via the leader stash.
+        # Unbond of an ACTIVE LEADER. The gate above has already disabled camilla#2
+        # and proved it inactive, so camilla#1 can take the active ring back.
         try:
             from .active_leader_config import restore_active_leader_solo_sync  # lazy: import cost — only this role branch of main() needs it
 
@@ -1407,12 +1284,10 @@ def main(argv: list[str] | None = None) -> int:
             rc = 1
 
     # 3. outputd picks up the lane env only at unit start. For an active leader,
-    # defer that restart until camilla#1's program-bake graph is live and
-    # camilla#2's statefile is seeded with the re-proven endpoint graph: the
-    # audio-hardware reconciler needs that graph pair as evidence to switch
-    # outputd to the active-content lane before camilla#2 is armed. Restarting
-    # here would read the grouping TTS env but still use the solo baseline,
-    # re-opening the passive lane camilla#2 needs.
+    # defer that restart until camilla#1's bake is live and camilla#2's statefile is
+    # seeded: the audio-hardware reconciler needs that graph pair as evidence to
+    # switch outputd to the active-content lane. A restart here would still use the
+    # solo baseline and re-open the passive lane.
     defer_outputd_restart = role.active_speaker_leader
     outputd_restart_ok = True
     if env_changed and env_ok and not defer_outputd_restart:
@@ -1420,12 +1295,9 @@ def main(argv: list[str] | None = None) -> int:
         if not outputd_restart_ok:
             rc = 1
 
-    # 3b. Voice's grouping-derived env (TTS socket flip + park flag): written +
-    # kick-on-change only — a voice restart costs ~10-15 s and must happen only
-    # on a real bond/unbond, never on the routine no-change reconcile. The kick
-    # goes to jasper-aec-reconcile, NOT jasper-voice directly: that script is the
-    # single owner of the voice/bridge units and decides restart-vs-park from
-    # this flag plus its own provider + mic gates.
+    # 3b. Voice's grouping-derived env (TTS socket flip + park flag). A voice restart
+    # costs ~10-15 s and must happen only on a real bond/unbond. The kick goes to
+    # jasper-aec-reconcile, the single owner of the voice/bridge units.
     voice_env = voice_grouping_env(
         role.cfg,
         active_endpoint=role.active_endpoint,
@@ -1460,10 +1332,9 @@ def main(argv: list[str] | None = None) -> int:
     ):
         rc = 1
 
-    # 3c. shairport's bonded-leader AirPlay offset delta: written +
-    # restart-on-change. The re-derivation itself happens in shairport's
-    # ExecStartPre (jasper-apply-airplay-mode reads this file), so the restart in
-    # step 4b is what applies it.
+    # 3c. shairport's bonded-leader AirPlay offset delta. jasper-apply-airplay-mode
+    # reads this file in shairport's ExecStartPre, so the restart in step 4b applies
+    # it.
     airplay_env = airplay_grouping_env(role.cfg)
     airplay_changed, airplay_ok = _write_derived_env(
         airplay_env,
@@ -1481,24 +1352,19 @@ def main(argv: list[str] | None = None) -> int:
     if not airplay_ok:
         rc = 1
 
-    # 4. The unit plan (stops before starts). Probed before it runs — see
-    # _plan_changes_units — so the post-role source barrier below knows
-    # whether this pass actually moved a unit.
+    # 4. The unit plan (stops before starts). Probed before it runs, see
+    # _plan_changes_units.
     units_changed = _plan_changes_units(role.plan.intents)
     apply_rc = _apply(role.plan)
     rc = max(rc, apply_rc)
 
-    # 4b. Re-derive shairport's backend latency offset on a bond/unbond that
-    # changed it: a restart runs the ExecStartPre that reads
-    # grouping-airplay.env. Skip a bonded FOLLOWER — the plan PARKED its
-    # shairport and restarting would un-park it; a follower receives no AirPlay
-    # anyway. One restart, only on a real offset change.
+    # 4b. Apply a changed AirPlay offset. Skip a bonded FOLLOWER: the plan parked its
+    # shairport, and a restart would un-park it.
     is_bonded_follower = config.local_sources_parked(role.cfg)
     airplay_refresh_ok = True
     if airplay_changed and airplay_ok and not is_bonded_follower:
-        # AirPlay may be household-Off. A plain restart ignores unit enablement
-        # and would resurrect it after a leader bond/unbond; refresh only a
-        # receiver that is already active.
+        # AirPlay may be household-Off, and a plain restart ignores unit enablement
+        # and would resurrect it.
         airplay_refresh_ok = _restart_unit(SHAIRPORT_UNIT, active_only=True)
         if not airplay_refresh_ok:
             rc = 1
@@ -1526,14 +1392,11 @@ def main(argv: list[str] | None = None) -> int:
             )
             rc = 1
     elif role.active_speaker_leader:
-        # WIRE-UP GUARD — the single top-of-path precondition. The two-instance
-        # setup is viable ONLY if the wire is up: camilla#1's bake writes a
-        # File/FIFO sink that needs snapserver as its reader, and ONLY a
-        # successful bake moves camilla#1 off the DAC so camilla#2 can take it.
-        # If snapserver did not start, bail here and STAY SOLO-ACTIVE (camilla#1
-        # keeps the DAC on its safe solo baseline, camilla#2 un-armed) —
-        # otherwise the two instances fight for the DAC and camilla#1 exhausts
-        # its recovery budget.
+        # The two-instance setup is viable ONLY if the wire is up: camilla#1's bake
+        # writes a FIFO that needs snapserver as its reader, and ONLY a successful
+        # bake moves camilla#1 off the active ring so camilla#2 can take it.
+        # Otherwise the two instances fight for it and camilla#1 exhausts its start
+        # limit, so STAY SOLO-ACTIVE.
         if not _unit_is_active(SNAPSERVER_UNIT):
             log_event(
                 logger,
@@ -1549,14 +1412,11 @@ def main(argv: list[str] | None = None) -> int:
                 rc = 1
             rc = 1
         else:
-            # Wire is up. camilla#1 bakes to the now-readable pipe; THEN the
-            # camilla#2 statefile is RE-SEEDED with the re-proven driver-domain
-            # graph before audio-hardware reconcile sizes outputd's active lane.
-            # Only if that bake and outputd env handoff succeed, and camilla#1 has
-            # provably released the DAC, is camilla#2 armed onto it — the
-            # never-flat guarantee. camilla#2 is disabled before the bake and
-            # later started from that statefile, so trim-only rewrites are picked
-            # up by process start rather than by an idempotent systemd no-op.
+            # camilla#1 bakes to the pipe; THEN the camilla#2 statefile is RE-SEEDED
+            # with the re-proven driver-domain graph, before the audio-hardware
+            # reconcile sizes outputd's active lane. camilla#2 is disabled before the
+            # bake, so a trim-only rewrite is picked up by process start rather than
+            # lost to an idempotent systemd no-op.
             bake_ok = False
             if not _disable_crossover_unit():
                 rc = 1
@@ -1594,12 +1454,11 @@ def main(argv: list[str] | None = None) -> int:
                         level=logging.ERROR,
                     )
                     rc = 1
-            # Arm camilla#2 ONLY when the bake provably moved camilla#1 off the
-            # active-content PCM, outputd re-converged to the active lane, and
-            # the exclusive handle positively released. A successful CamillaDSP
-            # config reload is not enough: the transport can lag the actual
-            # close, and arming into that window races EBUSY against camilla#1's
-            # recovery-budget unit.
+            # Arm camilla#2 ONLY when the bake moved camilla#1 off the active-content
+            # PCM, outputd re-converged to the active lane, and the exclusive handle
+            # positively released. A successful CamillaDSP config reload is not
+            # enough: the transport can lag the actual close, and arming into that
+            # window races EBUSY against camilla#1's start limit.
             if bake_ok:
                 if _unit_is_active(CROSSOVER_UNIT):
                     log_event(
@@ -1625,11 +1484,9 @@ def main(argv: list[str] | None = None) -> int:
                         level=logging.WARNING if probe.unknown else logging.INFO,
                     )
                     if not probe.released:
-                        # `busy` and `unknown` both fail closed to solo-active:
-                        # arming without positive proof is the EBUSY reboot loop
-                        # this barrier exists to prevent. See
+                        # `busy` and `unknown` both fail closed to solo-active. See
                         # ACTIVE_CONTENT_WRITER_LOCK_PATH for which boxes reach
-                        # `unknown` and why blocking is the honest answer there.
+                        # `unknown`.
                         endpoint_block_reason = (
                             "active_content_pcm_busy"
                             if probe.busy
@@ -1706,12 +1563,10 @@ def main(argv: list[str] | None = None) -> int:
                 rc = 1
 
     if role.active_leader and not active_leader_arm_blocked:
-        # 6. The stream-binding pin (ANY leader hosts the stream; runs after the
-        # camilla apply so snapserver has had its longest warm-up): re-bind every
-        # PERSISTED snapcast group to our stream, because a stale server.json
-        # binding silently mutes the whole bond behind green health. The ensure
-        # retries internally; an unreachable snapserver flips the exit code (a
-        # bond whose bindings cannot be verified is a degraded bond).
+        # 6. Re-bind every PERSISTED snapcast group to our stream, because a stale
+        # server.json binding silently mutes the whole bond behind green health. Last,
+        # so snapserver has had its longest warm-up; an unreachable snapserver flips
+        # the exit code.
         from .snapcast_rpc import ensure_groups_on_stream  # lazy: import cost — only main()'s bonded-leader stream-binding step needs it
 
         report = ensure_groups_on_stream(SNAP_STREAM_ID)
@@ -1727,12 +1582,10 @@ def main(argv: list[str] | None = None) -> int:
         if not report["reachable"] or report["failed"]:
             rc = 1
 
-    # 5b. Active FOLLOWER CamillaDSP swap LAST (snapclient is up → the grouping
-    #     ring has its writer, so CamillaDSP locks immediately). The graph was
-    #     built + re-proven by the readiness gate above, so no capture content
-    #     (stream / silence / garbage) can produce a full-range driver feed. A
-    #     swap failure here keeps CamillaDSP on its prior safe solo-active graph;
-    #     the next reconcile retries.
+    # 5b. Active FOLLOWER CamillaDSP swap LAST (snapclient is up → the grouping ring
+    #     has its writer, so CamillaDSP locks immediately). The readiness gate above
+    #     proved the graph, so no capture content can produce a full-range driver
+    #     feed. A failed swap keeps CamillaDSP on its prior safe solo-active graph.
     if role.active_follower:
         try:
             from .follower_config import apply_prebuilt_follower_config_sync  # lazy: import cost — only the active-follower branch of main() needs it
@@ -1754,12 +1607,10 @@ def main(argv: list[str] | None = None) -> int:
             )
             rc = 1
 
-    # A requested follower may have been refused and safely resolved to solo.
-    # Publish that effective permission only AFTER every load-bearing solo
-    # transition has succeeded: until this point the earlier status explicitly
-    # denies local sources, so a concurrent systemd start cannot enter while the
-    # old follower graph is still live. Any failed restore/file/unit step leaves
-    # the fail-safe deny in place for the next reconcile to repair.
+    # Grant local sources only AFTER every load-bearing solo transition has
+    # succeeded: until this point the earlier status denies them, so a concurrent
+    # systemd start cannot enter while the old follower graph is still live. Any
+    # failed step leaves the deny in place for the next reconcile to repair.
     source_grant_pending = (
         role.refused_follower_fallback or role.transitioning_from_parked_role
     )
@@ -1777,11 +1628,9 @@ def main(argv: list[str] | None = None) -> int:
                 apply_rc == 0,
             )
         )
-        # A refused follower intentionally returns nonzero for the rejected bond
-        # even after its safe solo fallback landed. An ordinary
-        # follower->solo/leader transition has no such expected error: every
-        # later role-specific step must also have succeeded before sources can be
-        # granted.
+        # A refused follower returns nonzero for the rejected bond even after its safe
+        # solo fallback landed. An ordinary follower->solo/leader transition has no
+        # such expected error.
         if role.transitioning_from_parked_role and not role.refused_follower_fallback:
             transition_landed = transition_landed and rc == 0
         if transition_landed:
@@ -1825,9 +1674,8 @@ def main(argv: list[str] | None = None) -> int:
                 level=logging.ERROR,
             )
 
-    # 7. Hand the completed role to the one source owner. It reads grouping
-    # permission fresh and performs follower park or solo/leader restore for all
-    # sources, including USB's arm -> advertise -> start sequence.
+    # 7. Hand the completed role to the one source owner, which reads grouping
+    # permission fresh.
     if not _converge_sources_after_role(
         grouping_active=role.active,
         units_changed=units_changed,

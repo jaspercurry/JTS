@@ -24,12 +24,10 @@ from jasper.route.grouping_ring import GROUPING_RING_FILE, GROUPING_RING_PCM
 if TYPE_CHECKING:
     from jasper.platform.status_types import OutputdStatus
 
-# `.reconcile_plan` is imported inside the two bonded-only branches below,
-# never here: every box imports this module, but only a bonded one needs the
-# reconciler's plan / producer predicate.
+# `.reconcile_plan` is imported inside the bonded-only branches below, never here: every
+# box imports this module, but only a bonded one needs the plan.
 
-# How long to wait on the `systemctl is-active` probe before giving up
-# and reporting "unknown". Bounded so a wedged systemd can't stall a page.
+# Seconds. Bounded so a wedged systemd can't stall a page.
 _PROBE_TIMEOUT_SEC = 5
 
 # What /sound/pair/ says for a blocked_reason of the grouping reconciler. The
@@ -78,12 +76,8 @@ _BLOCKED_DETAIL = {
 
 
 def read_unit_active_states(units: list[str]) -> dict[str, str]:
-    """``systemctl is-active <units…>`` → ``{unit: state}``, fail-soft.
-
-    Any error resolves every unit to ``"unknown"`` rather than raising; the
-    pure :func:`derive_grouping_runtime` consumes this through an injected
-    reader in tests.
-    """
+    """``systemctl is-active <units…>`` → ``{unit: state}``; any error resolves every unit
+    to ``"unknown"``."""
     return unit_states(units, timeout=_PROBE_TIMEOUT_SEC)
 
 
@@ -97,38 +91,31 @@ def derive_grouping_runtime(
     want_stream: str = "",
     local_outputd_status: OutputdStatus | None = None,
 ) -> dict[str, Any]:
-    """Combine the declared config with actual unit states into a runtime
-    health verdict. PURE and total — no I/O, no clock.
+    """Combine the declared config with actual unit states into a runtime health verdict.
+    PURE and total.
 
     ``unit_states`` maps a unit name to its ``systemctl is-active`` word.
-    "What should be running" is taken from
-    :func:`jasper.multiroom.reconcile_plan.plan`, so this never re-derives the
-    leader/follower→units mapping — there is one definition of it.
 
-    ``leader_tap_path`` is the LEADER's live music-producer feed path ("" =
-    "no producer is feeding the snapfifo"). Production injects
-    :func:`jasper.multiroom.leader_config.active_leader_pipe_path` — the
-    ACTIVE CamillaDSP config scanned for the pipe sink, never an env-intent
-    mirror. Ignored for every other role.
+    ``leader_tap_path`` (LEADER only) is the live music-producer feed path from
+    :func:`jasper.multiroom.leader_config.active_leader_pipe_path`; "" = no producer is
+    feeding the snapfifo.
 
     ``stream_clients`` (LEADER only): the snapserver client-binding rows from
-    :func:`jasper.multiroom.snapcast_rpc.read_stream_clients`. Snapcast
-    PERSISTS its group→stream binding, so a bond can be mute with every unit
-    green and the pipe wired. ``None`` = not probed; the literal string
-    ``"unreachable"`` = snapserver RPC down; a list → a CONNECTED client bound
-    to a stream other than ``want_stream``, a CONNECTED client muted or at
-    volume 0 (snapclient's software mixer then plays zeros), and
-    ``self_name``'s own client absent are each a silent bond.
+    :func:`jasper.multiroom.snapcast_rpc.read_stream_clients`. Snapcast PERSISTS its
+    group→stream binding, so a bond can be mute with every unit green and the pipe wired.
+    ``None`` = not probed; the literal string ``"unreachable"`` = snapserver RPC down; a list
+    → a CONNECTED client bound to a stream other than ``want_stream``, a CONNECTED client
+    muted or at volume 0 (snapclient's software mixer then plays zeros), and ``self_name``'s
+    own client absent are each a silent bond.
 
-    ``local_outputd_status`` is outputd's STATUS. Its bonded lane is off on an
-    active endpoint, where CamillaDSP owns the DAC path, so only an ENABLED
-    lane can be starved. ``None`` = not read.
+    ``local_outputd_status`` is outputd's STATUS. Its bonded lane is off on an active
+    endpoint, where CamillaDSP owns the DAC path, so only an ENABLED lane can be starved.
+    ``None`` = not read.
 
-    ``health`` is ``off`` (solo), ``invalid`` (``cfg.error``; the reconciler
-    refuses to start the bond), ``degraded`` (any fault above, or a unit the
-    plan wants that is not ``active``) or ``ok``. Snapcast's RPC exposes no
-    follower buffer fill, drift or time lock, so ``ok`` is not proof of sync.
-    ``units`` reports ``{expected, actual}`` per unit.
+    ``health`` is ``off`` (solo), ``invalid`` (``cfg.error``; the reconciler refuses to start
+    the bond), ``degraded`` (any fault above, or a unit the plan wants that is not
+    ``active``) or ``ok``. Snapcast's RPC exposes no follower buffer fill, drift or time
+    lock, so ``ok`` is not proof of sync.
     """
     if not cfg.enabled:
         return {"health": "off", "detail": "grouping off (solo)", "units": {}}
@@ -159,11 +146,8 @@ def derive_grouping_runtime(
             )
         return {"health": "degraded", "detail": detail, "units": units}
 
-    # Snap units are up. For a leader, the stream source must ALSO be live:
-    # if the role needs a producer (``desired_snapfifo_path``) but nothing
-    # is feeding the FIFO (``leader_tap_path`` empty), snapserver streams an
-    # empty FIFO and followers get silence while every unit reads "active".
-    # Surface that as degraded rather than a green-looking-but-dry bond.
+    # With nothing feeding the FIFO, snapserver streams silence while every unit reads
+    # "active".
     if cfg.role == "leader" and desired_snapfifo_path(cfg) and not leader_tap_path:
         return {
             "health": "degraded",
@@ -176,9 +160,7 @@ def derive_grouping_runtime(
             "units": units,
         }
 
-    # Stream-binding + client-audibility truth (leader only; see the
-    # stream_clients docstring). Unit states + the pipe config cannot
-    # see these.
+    # Unit states and the pipe config cannot see the client bindings.
     if cfg.role == "leader" and stream_clients is not None:
         if stream_clients == "unreachable":
             return {
@@ -245,11 +227,10 @@ def derive_grouping_runtime(
 
 
 def _read_grouping_ring_state() -> RingFlowState:
-    """Production reader for the ``ring`` block: the grouping ring's own header.
+    """The grouping ring's own header.
 
-    One read-only 128-byte read of a tmpfs file — no mmap, no ALSA open, no
-    lock — so polling it cannot perturb a live bond. Named rather than inlined
-    so the injectable parameter and the default it replaces have one shape.
+    One read-only 128-byte read of a tmpfs file, with no mmap, ALSA open or lock, so polling
+    it cannot perturb a live bond.
     """
     return ring_flow_state(GROUPING_RING_FILE)
 
@@ -260,24 +241,16 @@ def _ring_age_ms(age_ns: int | None) -> int | None:
 
 
 def _grouping_ring_signal(flow: RingFlowState) -> dict[str, Any]:
-    """Project one :class:`~jasper.fanin.ring_header.RingFlowState` into the ``ring``
-    block. PURE.
+    """Project one :class:`~jasper.fanin.ring_header.RingFlowState` into the ``ring`` block.
+    PURE.
 
-    The ingress transport's own health, which no unit state can see: every
-    snapcast unit reads ``active`` while the bonded endpoint's CamillaDSP has
-    stopped draining the ring, and since the pacing governor landed that failure
-    is quiet — the writer is held to roughly nominal instead of storming, so the
-    journal's drop volume no longer announces it.
+    No unit state can see this: every snapcast unit reads ``active`` while the bonded
+    endpoint's CamillaDSP has stopped draining the ring, and the pacing governor holds the
+    writer to roughly nominal, so the journal does not announce it either.
 
-    ``state`` is the whole answer for an operator; the rest is the evidence
-    behind it. ``read_seq`` is the one that repays a second look: while ``state``
-    is ``reader_stalled`` nothing live is draining, so the WRITER is advancing
-    that cursor itself — one slot per dropped publish — and two polls bound the
-    drops between them. ``reader_age_ms`` already says how long the stall has
-    run, so the common question needs no differencing at all.
-
-    Ages are milliseconds (the unit the doctor's sibling alarm reports in);
-    ``None`` means that end has never stamped a heartbeat.
+    While ``state`` is ``reader_stalled`` nothing live is draining, so the WRITER advances
+    ``read_seq`` itself, one slot per dropped publish: two polls bound the drops between
+    them. Ages are milliseconds; ``None`` means that end has never stamped a heartbeat.
     """
     return {
         "pcm": GROUPING_RING_PCM,
@@ -294,9 +267,8 @@ def _grouping_ring_signal(flow: RingFlowState) -> dict[str, Any]:
 
 
 def self_client_name() -> str:
-    """This speaker's snapcast client name (snapclient reports the bare
-    hostname). Total: any failure resolves to "" (the own-client check
-    is then skipped rather than wrong)."""
+    """This speaker's snapcast client name: snapclient reports the bare hostname. "" on
+    failure, which skips the own-client check."""
     try:
         import socket
 
@@ -314,46 +286,17 @@ def read_grouping_state(
     endpoint_status_reader: Callable[[], dict[str, Any]] | None = None,
     ring_state_reader: Callable[[], RingFlowState] | None = None,
 ) -> dict[str, Any]:
-    """Read the grouping config fresh from the SSOT file and return a
-    JSON-able snapshot dict for the pages.
+    """Read the grouping config fresh and return a JSON-able snapshot dict for the pages.
 
-    Re-reads ``path`` on every call (the fresh-read contract — never
-    ``os.environ``). Total: never raises. A missing / unreadable /
-    malformed file resolves to the disabled snapshot
-    (``enabled=False``, ``error=None``); an enabled-but-invalid file
-    keeps ``enabled=True`` with a populated ``error`` (fail-LOUD).
+    Never raises, and never reads ``os.environ``. A missing / unreadable / malformed file
+    resolves to the disabled snapshot; an enabled-but-invalid file keeps ``enabled=True``
+    with a populated ``error``.
 
-    Base keys: ``enabled``, ``role``, ``channel``, ``bond_id``,
-    ``leader_addr``, ``buffer_ms``, ``codec``, ``error`` — the
-    GroupingConfig fields, in declaration order.
-
-    When grouping is ENABLED, a ``runtime`` block is added with the live
-    snap-unit health (see :func:`derive_grouping_runtime`). On a solo
-    speaker (grouping off) there is NO ``runtime`` key and NO
-    ``systemctl`` probe — the snapshot is byte-for-byte what it was
-    before this surface existed, preserving the zero-cost-when-N=1
-    contract. The units are only probed for a valid bond (an INVALID
-    bond's plan starts nothing, so there is nothing to probe).
-
-    For a VALID LEADER, ``leader_tap_path`` is injected into the pure
-    derive. Production reads it from
-    :func:`jasper.multiroom.leader_config.active_leader_pipe_path` —
-    the ACTIVE CamillaDSP config scanned for the pipe sink
-    (daemon-adjacent truth: camilla's own statefile names the config),
-    never an env-intent mirror. A leader whose active config does not
-    write the pipe shows ``degraded`` instead of a healthy-looking-but-silent
-    bond.
-
-    Also when ENABLED, a ``ring`` block reports the grouping-ingress
-    transport's own health (see :func:`_grouping_ring_signal`) — the layer
-    below the units, where a bonded endpoint can have every unit ``active``
-    and still be dropping audio because its CamillaDSP stopped draining the
-    ring. Gated the same way, so a solo snapshot gains no key and reads no
-    file.
-
-    ``unit_state_reader``, ``tap_path_reader`` and ``ring_state_reader`` are
-    injectable for tests; production uses :func:`read_unit_active_states`,
-    :func:`active_leader_pipe_path` and :func:`_read_grouping_ring_state`.
+    When grouping is ENABLED, ``runtime`` carries the live health (see
+    :func:`derive_grouping_runtime`) and ``ring`` the grouping-ingress transport's own health
+    (see :func:`_grouping_ring_signal`). A solo snapshot has neither key and pays no
+    ``systemctl`` probe or file read. An INVALID bond's plan starts nothing, so its units
+    are not probed.
     """
     cfg = config.load_config(path)
     snapshot: dict[str, Any] = {
@@ -369,9 +312,8 @@ def read_grouping_state(
         "right_delay_ms": cfg.right_delay_ms,
         "peer_addr": cfg.peer_addr,
         "peer_name": cfg.peer_name,
-        # The bond roster (leader only): every follower the leader recorded
-        # at bond time, so the UI + _unbond can disable ALL members (not just
-        # the L/R sibling). [] on followers and solo.
+        # Leader only: every follower recorded at bond time, so unbond can disable ALL
+        # members.
         "roster": [
             {"addr": m.addr, "name": m.name, "channel": m.channel}
             for m in cfg.roster
@@ -392,15 +334,11 @@ def read_grouping_state(
                     from .leader_config import active_leader_pipe_path
                     tap_path_reader = active_leader_pipe_path
                 tap = tap_path_reader()
-                # Client-binding truth: probe snapserver's registry fresh; RPC
-                # failure maps to the explicit "unreachable" verdict
-                # (never silently skipped — an unverifiable bond is a
-                # degraded bond).
+                # An RPC failure maps to the explicit "unreachable" verdict: an
+                # unverifiable bond is a degraded bond.
                 if stream_clients_reader is None:
-                    # The CACHED probe: open pages poll (~7 s) and a hung
-                    # snapserver costs the RPC timeout per probe — the TTL
-                    # cache bounds that to one real probe per window. The
-                    # doctor deliberately uses the FRESH variant.
+                    # The CACHED probe: open pages poll, and a hung snapserver costs the
+                    # RPC timeout per probe. The doctor uses the FRESH variant.
                     from .snapcast_rpc import read_stream_clients_cached
                     stream_clients_reader = read_stream_clients_cached
                 stream_clients = stream_clients_reader()
@@ -413,17 +351,13 @@ def read_grouping_state(
             want_stream=SNAP_STREAM_ID,
         )
 
-        # Only when this box runs its local Layer-A crossover on the bonded
-        # stream (as a follower, or as the active leader while camilla#1 bakes
-        # the wire), or when an active-endpoint bond was REFUSED and the box
-        # fell back to solo. Read fresh, never os.environ.
+        # Only on an active endpoint, or when an active-endpoint bond was REFUSED and the
+        # box fell back to solo.
         endpoint = (endpoint_status_reader or read_effective_role_status)()
         endpoint_follower = endpoint.get("active_follower")
         endpoint_leader = endpoint.get("active_leader")
         if endpoint_follower or endpoint_leader or endpoint.get("blocked_reason"):
             snapshot["endpoint"] = {
-                # Both follower + active leader run a local Layer-A crossover;
-                # ``role`` discriminates. "blocked" = bond refused (fail-closed).
                 "mode": (
                     "active_crossover"
                     if endpoint_follower or endpoint_leader
@@ -444,23 +378,16 @@ def read_grouping_state(
                 blocked, _BLOCKED_DEFAULT
             )
 
-        # Snapcast provisioning progress (the grouping opt-in install): surfaced
-        # so the /sound/pair/ wizard can show "Installing Snapcast…" while the
-        # reconciler apt-installs the binaries on first enable. Read fresh from
-        # the reconciler-written status file (never os.environ). Gated on
-        # cfg.enabled so a solo snapshot stays byte-identical, and only present
-        # once the reconciler has written a status (installing/installed/failed).
+        # The first-enable apt install, so the wizard can show "Installing Snapcast…".
+        # Present only once the reconciler has written a status.
         from .provision import read_provision_status
 
         provision = read_provision_status()
         if provision.get("state"):
             snapshot["provision"] = provision
 
-        # Grouping-ingress ring health (issue #2786). Gated on cfg.enabled like
-        # every block above, so a solo snapshot stays byte-for-byte what it was.
-        # Total by construction — ring_flow_state resolves every failure to a
-        # state — but wrapped anyway so this block can never be the thing that
-        # nulls the whole grouping section.
+        # Grouping-ingress ring health (#2786). Wrapped so this block can never null the
+        # whole grouping section.
         try:
             snapshot["ring"] = _grouping_ring_signal(
                 (ring_state_reader or _read_grouping_ring_state)()
@@ -470,21 +397,12 @@ def read_grouping_state(
     return snapshot
 
 
-# ----------------------------------------------------------------------
-# GET /grouping wire contract — ONE home for the envelope shape.
-#
-# jasper-control's GET /grouping handler (the PRODUCER) and the /unbond
-# fan-out (the CONSUMER, jasper.multiroom.peers.get_member_grouping) are in
-# different daemons and exchange JSON over HTTP. Both sides go through the
-# builder and paired parsers below, so the two daemons cannot drift.
-# ----------------------------------------------------------------------
+# The GET /grouping wire contract. jasper-control's handler PRODUCES it and
+# jasper.multiroom.peers CONSUMES it in another daemon; both go through the builder and
+# parsers below, so the two cannot drift.
 
-# The two keys in the GET /grouping body. The declared/runtime grouping
-# snapshot stays nested (rather than bare) so a fail-soft read returns
-# {"grouping": null} unambiguously. ``readiness`` is the small pre-mutation
-# verdict consumed by the bond preflight; keeping it on this existing
-# grouping-domain read avoids making a tiny safety decision fetch the
-# catch-all /state aggregate.
+# The snapshot stays nested so a fail-soft read returns {"grouping": null} unambiguously.
+# ``readiness`` is the small pre-mutation verdict consumed by the bond preflight.
 GROUPING_RESPONSE_KEY = "grouping"
 GROUPING_READINESS_KEY = "readiness"
 
@@ -494,12 +412,8 @@ def grouping_response(
     *,
     readiness: dict | None,
 ) -> dict:
-    """Build the GET /grouping wire body.
-
-    ``grouping`` is the current grouping snapshot (or None on a fail-soft
-    read); ``readiness`` is the member-local preflight verdict (or None when
-    that verdict could not be derived). The PRODUCER side of the contract —
-    used by jasper-control's handler. Inverse of the two parsers below.
+    """Build the GET /grouping wire body. ``grouping`` is None on a fail-soft read,
+    ``readiness`` when that verdict could not be derived.
     """
     return {
         GROUPING_RESPONSE_KEY: grouping,
@@ -508,11 +422,8 @@ def grouping_response(
 
 
 def parse_grouping_response(body: object) -> dict | None:
-    """Extract the inner grouping snapshot from a GET /grouping body, or None
-    when it's absent / null / not a dict (treat as "unknown", so it can never
-    spuriously match a bond_id). The CONSUMER side of the contract — used by
-    the /unbond discovery. Inverse of :func:`grouping_response`; total,
-    never raises."""
+    """Extract the inner grouping snapshot from a GET /grouping body. None when it is absent
+    or not a dict: "unknown", so it can never spuriously match a bond_id."""
     if not isinstance(body, dict):
         return None
     inner = body.get(GROUPING_RESPONSE_KEY)
@@ -522,10 +433,8 @@ def parse_grouping_response(body: object) -> dict | None:
 def parse_grouping_readiness(body: object) -> dict | None:
     """Extract a valid grouping-readiness verdict from GET /grouping.
 
-    Missing, null, or malformed readiness is unknown (None), which makes the
-    bond preflight fail closed. Extra keys are preserved so the wire contract
-    can grow additively while every consumer still agrees on the required
-    ``allowed`` boolean and human-readable ``detail`` string.
+    Missing, null or malformed readiness is None, which makes the bond preflight fail
+    closed. Extra keys are preserved so the wire contract can grow additively.
     """
     if not isinstance(body, dict):
         return None
