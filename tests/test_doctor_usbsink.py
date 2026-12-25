@@ -749,6 +749,18 @@ def test_composition_gadget_dir_with_no_functions_is_still_drift(
     assert r.reason == usbsink.REASON_COMPOSITION_MISMATCH
 
 
+def test_composition_does_not_judge_a_marker_nobody_could_read(monkeypatch, tmp_path):
+    _patch_composition_env(
+        monkeypatch, tmp_path, udc_present=True, network_env="enabled",
+        usbsink_enabled=True, ncm=True, uac2=True,
+    )
+    monkeypatch.setattr(
+        _evidence, "read_unit_states", _make_unit_states_fake(unavailable=True),
+    )
+
+    assert usbsink.check_usbgadget_composition().status == "ok"
+
+
 def test_composition_unreadable_udc_dir_degrades_to_the_no_udc_skip(
     monkeypatch, tmp_path
 ):

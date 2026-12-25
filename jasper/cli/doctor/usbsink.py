@@ -288,7 +288,8 @@ def check_usbgadget_composition() -> CheckResult:
     usb_role = _usb_data_role()
     ncm_present = _ncm_present()
     uac2_present = _uac2_present()
-    marker_active = bool(evidence.unit_active(USBSINK_UNIT))
+    # None when systemctl gave no answer; then the marker is not judged.
+    marker_active = evidence.unit_active(USBSINK_UNIT)
     if not usb_role.management_transport_available:
         if _gadget_dir_present() or marker_active:
             return CheckResult(
@@ -339,7 +340,7 @@ def check_usbgadget_composition() -> CheckResult:
     intent = f"network={want_network} audio={audio.wanted} ({audio.reason})"
     observed = (
         f"ncm.usb0={ncm_present} uac2.usb0={uac2_present} "
-        f"{USBSINK_UNIT}={'active' if marker_active else 'inactive'}"
+        f"marker_active={marker_active}"
     )
     if uac2_present:
         # Consumer state is DISCLOSED here, never a gate (ADR-0191). A composed
@@ -362,7 +363,7 @@ def check_usbgadget_composition() -> CheckResult:
             "audio wanted but uac2.usb0 missing" if audio.wanted
             else "audio not wanted but computers still see uac2.usb0"
         )
-    if marker_active != uac2_present:
+    if marker_active is not None and marker_active != uac2_present:
         mismatches.append(
             f"{USBSINK_UNIT} active with no uac2.usb0" if marker_active
             else f"uac2.usb0 composed but {USBSINK_UNIT} did not pass its card gate"
