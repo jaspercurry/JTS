@@ -6,9 +6,8 @@ from __future__ import annotations
 
 from typing import Mapping, Sequence
 
-import yaml
-
 from jasper.camilla.emit import emit_linkwitz_riley
+from jasper.camilla.graph_yaml import load_graph_yaml
 
 from ..camilla_names import (
     baseline_protection_name,
@@ -38,7 +37,7 @@ def _add_baseline_protection(
         return filter_yaml, pipeline_yaml
     if set(sections_by_role) != set(required_driver_roles(preset.way_count)):
         raise ActiveSpeakerConfigError("baseline protection must cover every driver role")
-    graph = yaml.safe_load(f"filters:\n{filter_yaml}\npipeline:\n{pipeline_yaml}")
+    graph = load_graph_yaml(f"filters:\n{filter_yaml}\npipeline:\n{pipeline_yaml}")
     for role, sections in sections_by_role.items():
         channels = set(_channels_for_role(preset, role))
         added = 0
@@ -63,7 +62,7 @@ def _add_baseline_protection(
             definition = "\n".join(emit_linkwitz_riley(
                 name, highpass=section.highpass, freq_hz=cutoff, order=order,
             ))
-            graph["filters"].update(yaml.safe_load(definition))
+            graph["filters"].update(load_graph_yaml(definition))
             filter_yaml += "\n" + definition
             for step in graph["pipeline"]:
                 if step["type"] == "Filter" and set(step["channels"]) == channels:

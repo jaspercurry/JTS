@@ -31,9 +31,9 @@ from jasper.audio_measurement.program import (
     PROGRAM_SAMPLE_RATE_HZ,
     ExcitationProgram,
 )
-import yaml
 
 from jasper.audio_measurement.branch_program import is_branch_program
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.json_fields import require_sha256_hex
 from jasper.platform.log_event import log_event
 from jasper.bass_extension.dynamic import DynamicBassDescriptor, dynamic_bass_gain_reserve_db
@@ -509,7 +509,7 @@ def readmit_program_from_wav(
 
 def _routed_outputs(graph_yaml: str) -> set[int]:
     """The outputs a graph's split mixer feeds a source; none for a graph that does not parse."""
-    return {entry["dest"] for entry in _split_entries(yaml.safe_load(graph_yaml or "{}") or {}) if entry.get("sources")}
+    return {entry["dest"] for entry in _split_entries(load_graph_yaml(graph_yaml or "{}") or {}) if entry.get("sources")}
 
 
 def _split_entries(payload: Mapping[str, Any]) -> list[Any]:
@@ -648,7 +648,7 @@ def readmit_summed_program_from_wav(
                   stimulus_id=program.stimulus_id, classification=graph.classification,
                   issues=graph.issues)
         return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.GRAPH_NOT_PROVEN)
-    payload = yaml.safe_load(graph_yaml)
+    payload = load_graph_yaml(graph_yaml)
     view = view_from_yaml_dict(payload)
     pcm = _read_program_pcm(program, wav)
     if pcm is None:

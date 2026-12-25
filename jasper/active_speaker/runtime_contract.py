@@ -16,6 +16,7 @@ from typing import (
 
 import yaml
 
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.json_fields import issue as _issue
 from jasper.sound.flat_verifier import (
     _flat_graph_allowed,
@@ -172,7 +173,7 @@ def _parked_graph_allowed(
 
     issues: list[dict[str, str]] = []
     try:
-        payload = yaml.safe_load(text)
+        payload = load_graph_yaml(text)
     except (RecursionError, UnicodeError, ValueError, yaml.YAMLError):
         payload = None
     if not isinstance(payload, dict):

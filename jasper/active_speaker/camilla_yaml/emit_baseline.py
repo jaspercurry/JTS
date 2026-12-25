@@ -7,14 +7,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Collection, Mapping, Sequence
 
-import yaml as yaml_lib
-
 from jasper.camilla.config_contract import (
     DEFAULT_CAPTURE_DEVICE,
     DEFAULT_CAPTURE_FORMAT,
     DEFAULT_SAMPLE_RATE,
     resolve_enable_rate_adjust,
 )
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.biquad import SHELF_Q, SHELF_Q_EMIT_DECIMALS, FilterSpec, PeqFilter
 from jasper.camilla.emit import emit_devices_block
 from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT
@@ -230,7 +229,7 @@ pipeline:
         # independent helper calls references nothing undefined.
         if safe_rear_calibration:
             # Read ONCE, decorated in place, dumped once below.
-            graph = yaml_lib.safe_load(yaml)
+            graph = load_graph_yaml(yaml)
             if bass_extension:
                 graph = _dynamic_bass_graph(graph, preset, bass_extension)
             graph = _rear_calibration_graph(graph, preset, safe_rear_calibration)
@@ -249,7 +248,7 @@ pipeline:
     # The charge is measured on the graph this call emits, its headroom gain held
     # at 0 dB; only that gain's value differs between the two emits (ADR-0385).
     yaml = _emit(0.0)
-    charge = charge_db(yaml_lib.safe_load(yaml), output_trim_db=output_trim_db)
+    charge = charge_db(load_graph_yaml(yaml), output_trim_db=output_trim_db)
     if charge > MAX_PROGRAM_HEADROOM_DB:
         raise ProgramHeadroomExhausted(charge)
     if charge:

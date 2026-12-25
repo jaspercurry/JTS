@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, cast
 
 import numpy as np
-import yaml
 
 from jasper.active_speaker.graph_transfer import GraphTransferError, complex_channel_transfer, filter_transfer, mixer_mapping
 from jasper.active_speaker.camilla_names import driver_baseline_gain_name, driver_delay_name
@@ -25,6 +24,7 @@ from jasper.audio_measurement.program_analysis import analyze_program_capture
 from jasper.audio_measurement.program_analysis.model import SummedAlignmentReference
 from jasper.audio_measurement.wired_capture import decode_wav_to_mono
 from jasper.camilla.emit import emit_delay_filter
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.log_event import log_event
 from jasper.output.speaker_layout import measurement_target_id
 
@@ -142,4 +142,4 @@ def _capture_reference(bundle_dir: Path, row: Measurement, preset: Any) -> Summe
 
 def played_delay(freqs_hz: np.ndarray, delay_ms: float) -> np.ndarray:
     """The transfer of a driver delay as the speaker plays it: the emitted ``Delay`` filter, whole samples."""
-    return filter_transfer(("delay",), yaml.safe_load("\n".join(emit_delay_filter("delay", delay_ms=delay_ms))), freqs_hz)
+    return filter_transfer(("delay",), load_graph_yaml("\n".join(emit_delay_filter("delay", delay_ms=delay_ms))), freqs_hz)

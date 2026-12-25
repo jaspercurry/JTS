@@ -13,6 +13,7 @@ import yaml
 
 from jasper.camilla.config_contract import DRIVER_DOMAIN_PAIR_TRIM_FILTER as _DRIVER_DOMAIN_PAIR_TRIM
 from jasper.camilla.emit import mono_sum_sources
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.biquad import PEAK_EPS_DB
 from jasper.platform.json_fields import as_float, finite_float, issue as _issue
 from jasper.platform.log_event import log_event
@@ -1343,9 +1344,9 @@ def _active_graph_evidence(
     # callers branch on (which the shared view collapses to parsed_ok=False) and
     # backs the baseline path's raw-dict accessors; the normalised view is built
     # from that SAME dict via view_from_yaml_dict (list-only, like the candidate
-    # dialect), so the text is never yaml.safe_load-ed twice.
+    # dialect), so the text is parsed once.
     try:
-        payload = yaml.safe_load(text)
+        payload = load_graph_yaml(text)
     except yaml.YAMLError as exc:
         return {"issues": [_issue(
             "blocker", "camilla_yaml_unparseable",

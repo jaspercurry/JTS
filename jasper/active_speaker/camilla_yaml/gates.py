@@ -9,6 +9,7 @@ from typing import Any, Collection, Mapping
 
 import yaml
 
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.log_event import log_event
 from jasper.output.speaker_layout import measurement_target_id
 
@@ -129,7 +130,7 @@ def _assert_tweeter_outputs_protected(
     # calibration stage) has re-serialised is read back parsed.
     if decorated:
         try:
-            view = view_from_yaml_dict(yaml.safe_load(yaml_text))
+            view = view_from_yaml_dict(load_graph_yaml(yaml_text))
         except yaml.YAMLError as exc:
             raise ActiveSpeakerConfigError(
                 f"decorated active-speaker config did not parse as YAML: {exc}"
@@ -291,7 +292,7 @@ def _assert_pipeline_references_closed(
     the first one.
     """
     try:
-        payload = yaml.safe_load(yaml_text)
+        payload = load_graph_yaml(yaml_text)
     except yaml.YAMLError as e:
         raise ActiveSpeakerConfigError(
             f"emitted active-speaker config did not parse as YAML: {e}"

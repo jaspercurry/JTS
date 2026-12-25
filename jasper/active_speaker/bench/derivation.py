@@ -20,6 +20,7 @@ import yaml
 from jasper.active_speaker.camilla_names import driver_baseline_limiter_name
 from jasper.active_speaker.graph_safety import view_from_emitted_text
 from jasper.active_speaker.program_headroom import written_headroom_db
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.json_fields import require_finite
 
 ALLOWED_FILTER_TYPES: frozenset[str] = frozenset(
@@ -108,7 +109,7 @@ def _parse(text: str) -> dict[str, Any]:
     if type(text) is not str or not text.strip():
         raise EmitDerivationError("emitted config text is empty")
     try:
-        parsed = yaml.safe_load(text)
+        parsed = load_graph_yaml(text)
     except yaml.YAMLError as exc:
         raise EmitDerivationError(f"emitted config text did not parse: {exc}") from exc
     if not isinstance(parsed, dict):

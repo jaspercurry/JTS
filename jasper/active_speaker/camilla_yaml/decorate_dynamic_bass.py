@@ -6,13 +6,12 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-import yaml
-
 from jasper.bass_extension.dynamic_graph import (
     apply_dynamic_bass_graph,
     dynamic_bass_owner_groups,
     validated_base_graph,
 )
+from jasper.camilla.graph_yaml import load_graph_yaml
 
 from ..profile import ActiveSpeakerConfigError, ActiveSpeakerPreset, lowest_driver_role
 from .document import _reserialize_keeping_header
@@ -41,5 +40,5 @@ def _with_dynamic_bass(text: str, preset: ActiveSpeakerPreset, descriptor: Mappi
     if not descriptor:
         return text
     return _reserialize_keeping_header(
-        text, _dynamic_bass_graph(yaml.safe_load(text), preset, descriptor),
+        text, _dynamic_bass_graph(load_graph_yaml(text), preset, descriptor),
     )

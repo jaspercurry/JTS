@@ -346,7 +346,7 @@ layers = [
   "apply : latency : volume_owner",
   "config_contract : stereo_prefix : volume_latch",
   "emit",
-  "volume_floor",
+  "graph_yaml : volume_floor",
 ]
 
 [[tool.importlinter.contracts]]

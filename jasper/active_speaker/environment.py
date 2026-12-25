@@ -27,6 +27,7 @@ from jasper.camilla.config_contract import (
 )
 from jasper.audio_measurement.evidence_reasons import unavailable
 from jasper.camilla.apply import CamillaConfigValidationResult, validate_camilla_config
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.json_fields import issue as _issue
 from jasper.platform.paths import camilla_statefile
 
@@ -250,7 +251,7 @@ def _active_split_summary(text: str) -> dict[str, Any]:
             mixer_output_channels = int(out.group("out"))
         else:
             try:
-                payload = yaml.safe_load(text)
+                payload = load_graph_yaml(text)
             except yaml.YAMLError:
                 payload = None
             mixers = payload.get("mixers") if isinstance(payload, dict) else None

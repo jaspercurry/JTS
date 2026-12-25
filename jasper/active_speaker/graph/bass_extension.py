@@ -17,6 +17,7 @@ import yaml
 from jasper.audio_measurement.evidence_identity import NormalizedActiveRawIdentity
 from jasper.bass_extension.dynamic import validate_dynamic_bass_descriptor
 from jasper.bass_extension.dynamic_graph import dynamic_bass_owner_groups, validated_base_graph
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.output.topology import OutputTopology
 
 from ..camilla_yaml import _reserialize_keeping_header
@@ -50,7 +51,7 @@ def _json_mapping(raw: bytes | None) -> dict[str, Any] | None:
 
 def _normalized_graph_fingerprint(text: str) -> str | None:
     try:
-        parsed = yaml.safe_load(text)
+        parsed = load_graph_yaml(text)
         if not isinstance(parsed, dict) or not parsed:
             return None
         return NormalizedActiveRawIdentity(parsed).active_raw_fingerprint
@@ -86,7 +87,7 @@ def _classify_bass_extension_snapshot(
             source = str(classify_camilla_config_text(graph_text).get("source") or "")
             if source in (ACTIVE_BASELINE_SOURCE, ACTIVE_DRIVER_DOMAIN_SOURCE):
                 graph_text = _reserialize_keeping_header(graph_text, validated_base_graph(
-                    yaml.safe_load(graph_text), descriptor, channels,
+                    load_graph_yaml(graph_text), descriptor, channels,
                     owner_groups=dynamic_bass_owner_groups(channels, (
                         (item.speaker_group_id, item.role, item.output_variant, item.physical_output_index)
                         for item in contract.assignments

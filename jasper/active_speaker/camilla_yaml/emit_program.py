@@ -18,6 +18,7 @@ from jasper.camilla.config_contract import (
     resolve_enable_rate_adjust,
 )
 from jasper.camilla.emit import emit_devices_block
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT
 from jasper.platform.log_event import log_event
 
@@ -61,7 +62,7 @@ def protected_neutral_program_origin(
 ) -> bool | None:
     """Classify this emitter's namespace: exact, partial, or unrelated."""
     try:
-        config = yaml.safe_load(raw) if isinstance(raw, str) else raw
+        config = load_graph_yaml(raw) if isinstance(raw, str) else raw
     except yaml.YAMLError:
         return False if "program_protection_" in str(raw) else None
     if not isinstance(config, Mapping):

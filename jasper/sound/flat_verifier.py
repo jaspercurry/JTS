@@ -35,6 +35,7 @@ from jasper.active_speaker.output_contract import (
 )
 from jasper.camilla.config_contract import playback_is_pipe
 from jasper.camilla.emit import FLAT_PROGRAM_WIDTH, mono_sum_sources
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.json_fields import issue as _issue
 from jasper.grouping.snapfifo import SNAPFIFO
 from jasper.output.topology import OutputTopology, OutputTopologyError
@@ -154,7 +155,7 @@ def _flat_hard_muted_outputs(text: str, playback_channels: Any) -> frozenset[int
     if playback_channels <= 0:
         return frozenset()
     try:
-        payload = yaml.safe_load(text)
+        payload = load_graph_yaml(text)
     except (RecursionError, UnicodeError, ValueError, yaml.YAMLError):
         return frozenset()
     if not isinstance(payload, dict):
@@ -215,7 +216,7 @@ def _flat_mono_fold_proved(text: str, fold_output: int) -> bool:
     """
 
     try:
-        payload = yaml.safe_load(text)
+        payload = load_graph_yaml(text)
     except (RecursionError, UnicodeError, ValueError, yaml.YAMLError):
         return False
     if not isinstance(payload, dict):

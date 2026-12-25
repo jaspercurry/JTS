@@ -38,6 +38,7 @@ from jasper.audio_measurement.room_boundary import (
 )
 from jasper.bass_extension.dynamic import validate_dynamic_bass_descriptor
 from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
 from jasper.platform.biquad import (
     EVALUABLE_HZ_MAX,
@@ -746,10 +747,8 @@ def prove_candidate_config(candidate: MeasuredCrossoverCandidate, yaml_text: str
     ``delay_role``, on that role's channels, at the requested ``delay_us``.
     """
 
-    import yaml as _yaml
-
     preset = effective_preset(candidate)
-    parsed = _yaml.safe_load(yaml_text)
+    parsed = load_graph_yaml(yaml_text)
     view = view_from_yaml_dict(parsed)
     tweeter_channels = {
         output.index
