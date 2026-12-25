@@ -9,6 +9,7 @@ from __future__ import annotations
 from jasper.output import topology_store as topology_mod
 import dataclasses
 import fcntl
+import json
 import os
 
 import pytest
@@ -18,7 +19,7 @@ from jasper.route.ring_assets import (
     RING_WRITER_LOCK_SUFFIX,
     ring_writer_lock_path,
 )
-from jasper.grouping.config import GroupingConfig, local_sources_parked
+from jasper.grouping.config import local_sources_parked
 from tests._bonded_member import bonded_grouping_env
 from tests._log_events import event_field_maps, event_fields, event_records
 from tests.multiroom_reconcile_fixtures import (
@@ -34,17 +35,18 @@ from jasper.platform import systemd_probe
 from jasper.platform.env_load import AIRPLAY_BONDED_EXTRA_DELAY_ENV
 from jasper.fanin.coupling import dac_content_lane_marker_armed
 from jasper.multiroom import grouping_env as grouping_env_mod
+from jasper.multiroom import active_leader_config as alc_mod
+from jasper.multiroom import follower_config as fc_mod
+from jasper.multiroom import leader_config as leader_config_mod
+from jasper.multiroom import provision as provision_mod
 from jasper.multiroom import reconcile as reconcile_mod
+from jasper.multiroom import snapcast_rpc as snapcast_rpc_mod
 from jasper.route.dac_content_ring import DAC_CONTENT_RING_PCM
 from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV
-from jasper.multiroom.grouping_env import (
-    LANE_REFUSED_ACTIVE_ENDPOINT,
-    LANE_REFUSED_FLAT_OUTPUT_DENIED,
-    airplay_grouping_env,
-)
+from jasper.multiroom.grouping_env import airplay_grouping_env
 from jasper.route.grouping_ring import GROUPING_RING_PCM
 from jasper.multiroom.reconcile import (
-    RoleDecision,
+    VOICE_PARK_ENV,
     _write_args_file,
     decide_role,
     main,
@@ -65,363 +67,390 @@ from jasper.output.topology import OutputTopologyError
 from jasper.output.topology_store import save_output_topology
 
 
-def _desired(plan_: ReconcilePlan, unit: str) -> str:
-    """Pull the single desired state for a unit out of a plan."""
-    matches = [i.desired for i in plan_.intents if i.unit == unit]
-    assert len(matches) == 1, f"expected exactly one intent for {unit}, got {matches}"
-    return matches[0]
-
-
-# ---------- airplay_grouping_env(): bonded-leader-only offset delta ----------
-
-
-def test_airplay_grouping_env_leader_adds_snapcast_buffer():
-    # An active bonded leader folds its Snapcast playout buffer (400 ms
-    # default) into shairport's backend latency offset.
-    assert airplay_grouping_env(_leader()) == {
-        AIRPLAY_BONDED_EXTRA_DELAY_ENV: "0.400000"
-    }
-
-
-def test_airplay_grouping_env_leader_tracks_buffer_ms():
-    assert airplay_grouping_env(_leader(buffer_ms=250)) == {
-        AIRPLAY_BONDED_EXTRA_DELAY_ENV: "0.250000"
-    }
-
-
-def test_airplay_grouping_env_follower_is_empty():
-    # A follower parks shairport (no AirPlay receiver), so no offset delta.
-    assert airplay_grouping_env(_follower()) == {}
-
-
-def test_airplay_grouping_env_solo_is_empty():
-    # INVARIANT: a solo speaker gets NO bonded term — the empty dict clears
-    # grouping-airplay.env to the byte-identical solo offset.
-    assert airplay_grouping_env(_disabled()) == {}
-
-
-def test_airplay_grouping_env_invalid_is_empty():
-    # A fail-LOUD invalid config is not an active member -> no offset delta.
-    assert airplay_grouping_env(_invalid()) == {}
-
-
-# ---------- plan(): disabled => stop both ----------
-
-
-def test_plan_disabled_stops_both():
-    p = plan(_disabled())
-    assert _desired(p, SNAPSERVER_UNIT) == "stop"
-    assert _desired(p, SNAPCLIENT_UNIT) == "stop"
-    assert "solo" in p.summary
-
-
-def test_plan_disabled_owns_only_snap_units():
-    """Source restore is delegated to the canonical source coordinator."""
-    p = plan(_disabled())
-    by_unit = {i.unit: i.desired for i in p.intents}
-    assert by_unit == {SNAPSERVER_UNIT: "stop", SNAPCLIENT_UNIT: "stop"}
-
-
-# ---------- plan(): enabled + error => stop both (never start a broken bond) ----------
-
-
-def test_plan_enabled_but_invalid_stops_both():
-    p = plan(_invalid())
-    assert _desired(p, SNAPSERVER_UNIT) == "stop"
-    assert _desired(p, SNAPCLIENT_UNIT) == "stop"
-
-
-def test_plan_invalid_summary_surfaces_error_and_not_starting():
-    p = plan(_invalid())
-    assert "INVALID" in p.summary
-    assert "BOND_ID" in p.summary
-    assert "not starting" in p.summary
-
-
-def test_plan_invalid_starts_nothing():
-    """Fail-safe: a broken bond stops both snap units; sources have one owner."""
-    p = plan(_invalid())
-    assert {(i.unit, i.desired) for i in p.intents} == {
-        (SNAPSERVER_UNIT, "stop"),
-        (SNAPCLIENT_UNIT, "stop"),
-    }
-
-
-# ---------- plan(): leader => start server + start client ----------
-
-
-def test_plan_leader_starts_server_and_client():
-    p = plan(_leader())
-    assert _desired(p, SNAPSERVER_UNIT) == "start"
-    assert _desired(p, SNAPCLIENT_UNIT) == "start"
-
-
-def test_plan_leader_summary_mentions_bond_and_channel():
-    p = plan(_leader(channel="left", bond_id="living-room"))
-    assert "living-room" in p.summary
-    assert "left" in p.summary
-
-
-# ---------- plan(): follower => stop server + start client ----------
-
-
-def test_plan_follower_stops_server_starts_client():
-    p = plan(_follower())
-    assert _desired(p, SNAPSERVER_UNIT) == "stop"
-    assert _desired(p, SNAPCLIENT_UNIT) == "start"
-
-
-def test_plan_follower_summary_mentions_leader_addr():
-    p = plan(_follower(leader_addr="10.0.0.7"))
-    assert "10.0.0.7" in p.summary
-
-
-# ---------- plan(): stops-before-starts ordering ----------
-
-
-def test_plan_intents_ordered_stops_before_starts_leader():
-    """Leader has no stops, but the ordering invariant must still hold
-    (no start precedes a stop) — trivially true here."""
-    p = plan(_leader())
-    desireds = [i.desired for i in p.intents]
-    assert _stops_before_starts(desireds)
-
-
-def test_plan_intents_ordered_stops_before_starts_follower():
-    """Follower has one stop (server) and one start (client) — the stop
-    must come first so a role flip tears down before bringing up."""
-    p = plan(_follower())
-    desireds = [i.desired for i in p.intents]
-    assert _stops_before_starts(desireds)
-    # Be explicit: the first intent is the server stop.
-    assert p.intents[0].unit == SNAPSERVER_UNIT
-    assert p.intents[0].desired == "stop"
-
-
-def test_plan_intents_ordered_stops_before_starts_disabled():
-    p = plan(_disabled())
-    assert _stops_before_starts([i.desired for i in p.intents])
-
-
-def test_plan_intents_ordered_stops_before_starts_invalid():
-    p = plan(_invalid())
-    assert _stops_before_starts([i.desired for i in p.intents])
-
-
-def _stops_before_starts(desireds: list[str]) -> bool:
-    """True iff no "start" appears before a "stop" in the sequence."""
-    seen_start = False
-    for d in desireds:
-        if d == "start":
-            seen_start = True
-        elif d == "stop" and seen_start:
-            return False
-    return True
-
-
-# ---------- plan(): returned types ----------
-
-
-def test_plan_returns_reconcileplan_of_unitintents():
-    p = plan(_leader())
-    assert isinstance(p, ReconcilePlan)
-    assert all(isinstance(i, UnitIntent) for i in p.intents)
-    assert isinstance(p.summary, str) and p.summary
-
-
-# ---------- snapserver_argv(): codec + buffer_ms flow into argv ----------
-
-
-def test_snapserver_argv_includes_codec():
-    argv = snapserver_argv(_leader(codec="opus"))
-    joined = " ".join(argv)
-    assert "codec=opus" in joined
-
-
-def test_snapserver_argv_passes_buffer_as_stream_buffer_flag():
-    # buffer_ms is the GLOBAL --stream.buffer (snapcast's end-to-end
-    # playout buffer), NOT a pipe:// source-URL param. snapcast silently
-    # ignores an unknown &buffer_ms= query key, so the old URL form was
-    # inert and the bond ran snapcast's 1000 ms default.
-    argv = snapserver_argv(_leader(buffer_ms=750))
-    assert "--stream.buffer" in argv
-    assert argv[argv.index("--stream.buffer") + 1] == "750"
-    # Regression guard: the inert source-URL param must never come back.
-    assert "buffer_ms=" not in " ".join(argv)
-
-
-def test_snapserver_argv_reads_the_fifo_source():
-    argv = snapserver_argv(_leader())
-    joined = " ".join(argv)
-    assert SNAPFIFO in joined
-    assert "pipe://" in joined
-
-
-def test_snapserver_argv_starts_with_snapserver():
-    argv = snapserver_argv(_leader())
-    assert argv[0] == "snapserver"
-
-
-def test_snapserver_argv_codec_passthrough_all_codecs():
-    for codec in ("pcm", "flac", "opus"):
-        argv = snapserver_argv(_leader(codec=codec))
-        assert f"codec={codec}" in " ".join(argv)
-
-
-# ---------- snapclient_argv(): host + buffer targeting ----------
-
-
-def test_snapclient_argv_leader_targets_loopback():
-    """The leader runs its own server, so its client targets 127.0.0.1."""
-    argv = snapclient_argv(_leader())
-    assert "127.0.0.1" in argv
-
-
-def test_snapclient_argv_follower_targets_leader_addr():
-    argv = snapclient_argv(_follower(leader_addr="192.168.1.50"))
-    assert "192.168.1.50" in argv
-    # And NOT the loopback.
-    assert "127.0.0.1" not in argv
-
-
-def test_snapclient_argv_latency_from_buffer_ms():
-    argv = snapclient_argv(_follower(buffer_ms=600))
-    assert argv[argv.index("--latency") + 1] == "0"
-
-
-def test_snapclient_argv_latency_from_client_latency_ms():
-    cfg = _follower(buffer_ms=600)
-    cfg = GroupingConfig(**{**cfg.__dict__, "client_latency_ms": 17})
-    argv = snapclient_argv(cfg)
-    assert argv[argv.index("--latency") + 1] == "17"
-
-
-def test_snapclient_argv_starts_with_snapclient():
-    argv = snapclient_argv(_leader())
-    assert argv[0] == "snapclient"
-
-
-def test_snapclient_argv_host_flag_present():
-    argv = snapclient_argv(_follower(leader_addr="10.0.0.7"))
-    assert "--host" in argv
-    # The value immediately follows the flag.
-    assert argv[argv.index("--host") + 1] == "10.0.0.7"
-
-
-def test_snapclient_argv_follower_passes_stable_mdns_host_verbatim():
-    """A stable mDNS .local handle (what the bond wizard mints, surviving the
-    leader's DHCP-IP churn) is passed verbatim to --host — snapclient resolves
-    it at connect time. The handle is NOT rewritten to an IP here."""
-    argv = snapclient_argv(_follower(leader_addr="jts3.local"))
-    assert "--host" in argv
-    assert argv[argv.index("--host") + 1] == "jts3.local"
-
-
-# ---------- snapclient_argv(): the player device ----------------------------
-#
-# `player_alsa_device` is the only player form. Both bonded shapes name an SHM
-# ring PCM here and differ only in WHICH one (see assemble_args); unset is the
-# bare command.
-
-
-def test_snapclient_argv_bare_when_no_player_device():
-    """`player_alsa_device` unset (the default) leaves the command
-    BYTE-FOR-BYTE bare — no player is named at all, so a caller that passes
-    nothing cannot half-wire one."""
-    cfg = _follower(leader_addr="jts3.local")
-    assert snapclient_argv(cfg) == [
-        "snapclient",
-        "--host",
-        "jts3.local",
-        "--latency",
-        "0",
-    ]
-    assert snapclient_argv(cfg, player_alsa_device=None) == snapclient_argv(cfg)
-    assert "--player" not in snapclient_argv(cfg)
-
-
-def test_snapclient_argv_names_the_device_through_the_alsa_player():
-    """A named device is written through snapclient's `alsa` player
-    (--soundcard <dev> --player alsa) — the one player form there is."""
-    dev = GROUPING_RING_PCM
-    argv = snapclient_argv(_follower(), player_alsa_device=dev)
-    assert argv[argv.index("--soundcard") + 1] == dev
-    assert argv[argv.index("--player") + 1] == "alsa"
-
-
-# ---------- assemble_args(): pure derivation of the two env keys ----------
-#
-# These mirror the snap*_argv tests but assert on the env-key VALUES the
-# units read (argv[0] stripped, space-joined), still without any I/O.
-
+# ---------- one row per bond shape: everything the pure planners derive ----------
 
 SERVER_KEY = "JASPER_SNAPSERVER_ARGS"
 CLIENT_KEY = "JASPER_SNAPCLIENT_ARGS"
+SOLO_ARGS = f"{SERVER_KEY}=\n{CLIENT_KEY}=\n"
 
 
-def test_assemble_args_returns_both_keys_always():
-    for cfg in (_disabled(), _invalid(), _leader(), _follower()):
-        d = assemble_args(cfg)
-        assert set(d) == {SERVER_KEY, CLIENT_KEY}
-
-
-def test_assemble_args_leader_sets_both_keys():
-    d = assemble_args(_leader())
-    assert d[SERVER_KEY]  # non-empty
-    assert d[CLIENT_KEY]  # non-empty
-
-
-def test_assemble_args_leader_strips_binary_name_from_server():
-    """The persisted value is argv AFTER argv[0] — the binary is already
-    in the unit's ExecStart, so it must not be duplicated."""
-    d = assemble_args(_leader())
-    # snapserver_argv[0] == "snapserver"; the joined value must NOT start
-    # with the binary token.
-    assert not d[SERVER_KEY].split()[0] == "snapserver"
-    assert d[SERVER_KEY] == " ".join(snapserver_argv(_leader())[1:])
-
-
-def test_assemble_args_leader_strips_binary_name_from_client():
-    d = assemble_args(_leader())
-    assert not d[CLIENT_KEY].split()[0] == "snapclient"
-    # A DUMB member's client (the default, active_endpoint=False) is the
-    # dac-content RETURN ring form. NOT "always": an active-speaker endpoint
-    # names the grouping ring instead — pinned by
-    # test_assemble_args_client_names_one_ring_per_shape below.
-    assert d[CLIENT_KEY] == " ".join(
-        snapclient_argv(_leader(), player_alsa_device=DAC_CONTENT_RING_PCM)[1:]
+def _server(codec="flac", buffer_ms=400) -> str:
+    return (
+        f"--stream.source pipe://{SNAPFIFO}?name=jts&mode=create"
+        f"&sampleformat=48000:16:2&codec={codec} --stream.buffer {buffer_ms}"
     )
 
 
-def test_assemble_args_leader_server_carries_the_fifo_source():
-    d = assemble_args(_leader())
-    assert SNAPFIFO in d[SERVER_KEY]
-    assert "pipe://" in d[SERVER_KEY]
-
-
-def test_assemble_args_follower_server_empty_client_set():
-    d = assemble_args(_follower(leader_addr="192.168.1.50"))
-    assert d[SERVER_KEY] == ""  # a follower runs no server
-    assert d[CLIENT_KEY]  # but does run a client
-    assert "--host 192.168.1.50" in d[CLIENT_KEY]
+def _client(host, ring, latency=0) -> str:
+    return f"--host {host} --latency {latency} --soundcard {ring} --player alsa"
 
 
 @pytest.mark.parametrize(
-    ("active_endpoint", "ring", "other_ring"),
+    ("cfg", "units", "summary", "server", "host", "latency", "fifo", "airplay"),
     [
-        (False, DAC_CONTENT_RING_PCM, GROUPING_RING_PCM),
-        (True, GROUPING_RING_PCM, DAC_CONTENT_RING_PCM),
+        pytest.param(
+            _disabled(), ("stop", "stop"), ("solo",), "", None, 0, "", {}, id="solo"),
+        pytest.param(
+            _invalid(), ("stop", "stop"), ("INVALID", "BOND_ID"), "", None, 0, "", {},
+            id="invalid"),
+        pytest.param(
+            _leader(), ("start", "start"), ("living-room", "left"), _server(),
+            "127.0.0.1", 0, SNAPFIFO, {AIRPLAY_BONDED_EXTRA_DELAY_ENV: "0.400000"},
+            id="leader"),
+        pytest.param(
+            _leader(codec="opus", buffer_ms=750), ("start", "start"), (),
+            _server("opus", 750), "127.0.0.1", 0, SNAPFIFO,
+            {AIRPLAY_BONDED_EXTRA_DELAY_ENV: "0.750000"}, id="leader-opus-750ms"),
+        # A stable mDNS handle reaches --host verbatim: snapclient resolves it.
+        pytest.param(
+            dataclasses.replace(_follower(leader_addr="jts3.local"), client_latency_ms=17),
+            ("stop", "start"), ("jts3.local",), "", "jts3.local", 17, "", {},
+            id="follower"),
     ],
 )
-def test_assemble_args_client_names_one_ring_per_shape(
-    active_endpoint, ring, other_ring,
+def test_each_bond_shape_derives_one_plan_and_one_argument_set(
+    cfg, units, summary, server, host, latency, fifo, airplay,
 ):
-    """ONE snapclient shape, two rings — which one is the whole decision."""
-    d = assemble_args(_follower(), active_endpoint=active_endpoint)
-    assert d[SERVER_KEY] == ""  # a follower runs no server
-    assert f"--soundcard {ring} --player alsa" in d[CLIENT_KEY]
-    assert other_ring not in d[CLIENT_KEY]
-    assert "alsa:device=default" not in d[CLIENT_KEY]
+    p = plan(cfg)
+    assert [(i.unit, i.desired) for i in p.intents] == list(
+        zip((SNAPSERVER_UNIT, SNAPCLIENT_UNIT), units, strict=True))
+    assert all(word in p.summary for word in summary)
+    for active, ring in ((False, DAC_CONTENT_RING_PCM), (True, GROUPING_RING_PCM)):
+        assert assemble_args(cfg, active_endpoint=active) == {
+            SERVER_KEY: server,
+            CLIENT_KEY: _client(host, ring, latency) if host else "",
+        }
+    assert desired_snapfifo_path(cfg) == fifo
+    assert airplay_grouping_env(cfg) == airplay
+
+
+def test_a_client_with_no_player_device_names_no_player():
+    assert snapclient_argv(_follower(leader_addr="a.local")) == [
+        "snapclient", "--host", "a.local", "--latency", "0"]
+    assert snapserver_argv(_leader())[0] == "snapserver"
+
+
+def test_the_args_file_is_published_whole_or_not_at_all(tmp_path, monkeypatch):
+    target = tmp_path / "jasper-grouping" / "snapcast-args.env"
+    keys = {SERVER_KEY: "--stream.source pipe://x", CLIENT_KEY: ""}
+    assert _write_args_file(keys, path=str(target)) is True
+    assert target.read_text() == f"{SERVER_KEY}=--stream.source pipe://x\n{CLIENT_KEY}=\n"
+    assert target.stat().st_mode & 0o777 == 0o644
+
+    def full_disk(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(reconcile_mod.atomic_io.os, "replace", full_disk)
+    assert _write_args_file({SERVER_KEY: "", CLIENT_KEY: ""}, path=str(target)) is False
+    assert [p.name for p in target.parent.iterdir()] == ["snapcast-args.env"]
+    assert target.read_text().startswith(f"{SERVER_KEY}=--stream.source")
+
+
+# ---------- main(): one row per role and fault, whole pass compared ----------
+
+SOURCES = "start-owner:jasper-source-intent-reconcile.service"
+AEC_KICK = "restart:jasper-aec-reconcile.service:no_block"
+AIRPLAY_KICK = "try-restart:shairport-sync.service"
+OUTPUTD_ENV, VOICE_ENV, AIRPLAY_ENV = (
+    "grouping-outputd.env", "grouping-voice.env", "grouping-airplay.env")
+PASSIVE, ACTIVE, UNREADABLE = (False, True), (True, False), (None, False)
+
+
+def _raise(exc):
+    def boom(*_a, **_k):
+        raise exc
+    return boom
+
+
+def _note(order, entry, result=None):
+    return lambda *_a, **_k: order.append(entry) or result
+
+
+@dataclasses.dataclass
+class _Box:
+    """The seams one fault row may move, over one recorded pass."""
+
+    mp: pytest.MonkeyPatch
+    order: list[str]
+
+    def set(self, owner, name, value):
+        self.mp.setattr(owner, name, value)
+
+    def units(self, *answers):
+        states = iter(zip(("is-enabled", "is-active", "is-active"), answers, strict=False))
+
+        def answer(query, unit):
+            asked, state = next(states)
+            assert (query, unit) == (asked, reconcile_mod.CROSSOVER_UNIT)
+            return state
+
+        self.set(reconcile_mod, "_systemctl_unit_state", answer)
+
+    def released(self, state, reason):
+        self.set(
+            reconcile_mod, "_wait_for_active_content_pcm_release",
+            _note(self.order, "probe", reconcile_mod._PcmHandleProbeResult(state, reason)))
+
+
+def _pass(monkeypatch, tmp_path, cfg, box=PASSIVE, fault=None):
+    """One main() pass: exit code, ordered effects, files, status record."""
+    _target, order = _patch_main_io(monkeypatch, tmp_path, cfg)
+    monkeypatch.setattr(reconcile_mod, "output_topology_state", lambda: box)
+    monkeypatch.setattr(
+        provision_mod, "ensure_snapcast_installed",
+        _note(order, "provision", {"state": "installed", "detail": ""}))
+    if box != PASSIVE:
+        _patch_active_leader(monkeypatch, order)
+        monkeypatch.setattr(
+            fc_mod, "precheck_active_follower_sync", _note(order, "precheck", "f.yml"))
+        monkeypatch.setattr(
+            fc_mod, "apply_prebuilt_follower_config_sync", _note(order, "follower_swap", "f.yml"))
+        monkeypatch.setattr(
+            fc_mod, "restore_active_follower_solo_sync", _note(order, "follower_restore"))
+        monkeypatch.setattr(
+            alc_mod, "restore_active_leader_solo_sync", _note(order, "leader_restore", "l.yml"))
+    if fault is not None:
+        fault(_Box(monkeypatch, order))
+    rc = main(["--reason", "test"])
+    files = {p.name: p.read_text() for p in tmp_path.glob("*.env")}
+    status = json.loads((tmp_path / "grouping-follower-status.json").read_text())
+    return rc, order, files, status
+
+
+def _refuse(owner, name, error):
+    return lambda b: b.set(owner, name, _raise(error))
+
+
+def _answer(name, value):
+    return lambda b: b.set(reconcile_mod, name, lambda *_a, **_k: value)
+
+
+def _both(*faults):
+    return lambda b: [fault(b) for fault in faults]
+
+
+LEADER_FIRST = [
+    "provision", "write", "outputd_restart", AEC_KICK, "apply", AIRPLAY_KICK,
+    "camilla_bonded", "stream_binding", SOURCES]
+FOLLOWER_FIRST = [
+    "provision", "write", "camilla_restore_check", "outputd_restart", AEC_KICK, "apply",
+    SOURCES]
+SOLO_FIRST = ["write", "camilla_restore_check", "apply", SOURCES]
+
+
+@pytest.mark.parametrize(
+    ("cfg", "fault", "rc", "order"),
+    [
+        pytest.param(_leader(), None, 0, LEADER_FIRST, id="leader"),
+        pytest.param(_follower(), None, 0, FOLLOWER_FIRST, id="follower"),
+        pytest.param(_disabled(), None, 0, SOLO_FIRST, id="solo"),
+        pytest.param(_invalid(), None, 0, SOLO_FIRST, id="invalid"),
+        pytest.param(
+            _leader(), _both(
+                _answer("_write_args_file", False),
+                lambda b: b.set(reconcile_mod, "_apply", _note(b.order, "apply", 0))),
+            0, [e for e in LEADER_FIRST if e != "write"], id="args-write-fails"),
+        pytest.param(
+            _leader(), lambda b: b.set(
+                snapcast_rpc_mod, "ensure_groups_on_stream",
+                lambda *a, **k: {"reachable": False, "groups": 0, "fixed": 0, "failed": 0}),
+            1, [e for e in LEADER_FIRST if e != "stream_binding"], id="snapserver-unreachable"),
+        pytest.param(
+            _leader(), lambda b: b.set(
+                leader_config_mod, "apply_bonded_leader_config_sync", _raise(RuntimeError("x"))),
+            1, [e for e in LEADER_FIRST if e != "camilla_bonded"], id="camilla-unavailable"),
+        pytest.param(
+            _follower(), lambda b: b.set(
+                provision_mod, "ensure_snapcast_installed",
+                lambda **k: {"state": "failed", "detail": "no network"}),
+            1, FOLLOWER_FIRST[1:], id="snapcast-install-fails"),
+        pytest.param(
+            _disabled(), lambda b: b.set(reconcile_mod, "read_current_boot_id", lambda: ""),
+            1, [], id="no-boot-id"),
+    ],
+)
+def test_a_passive_box_pass(tmp_path, monkeypatch, cfg, fault, rc, order):
+    """The order is load-bearing: files, outputd, units, then CamillaDSP, whose
+    File sink needs snapserver as its reader. `apply` itself asserts that the
+    args file exists."""
+    got = _pass(monkeypatch, tmp_path, cfg, fault=fault)
+    assert got[:2] == (rc, order)
+    if not order:
+        assert got[2] == {}
+        return
+    files, status = got[2], got[3]
+    bonded = cfg.enabled and cfg.error is None
+    if "write" in order:
+        assert files["snapcast-args.env"] == "".join(
+            f"{k}={v}\n" for k, v in assemble_args(cfg).items())
+    assert set(files) - {"snapcast-args.env"} == (
+        {OUTPUTD_ENV, VOICE_ENV, AIRPLAY_ENV} if cfg.role == "leader" and bonded
+        else {OUTPUTD_ENV, VOICE_ENV} if bonded else set())
+    if bonded:
+        assert f"{DAC_CONTENT_LANE_ENV}=1\n" in files[OUTPUTD_ENV]
+        assert f"JASPER_OUTPUTD_DAC_CONTENT_CHANNEL={cfg.channel}" in files[OUTPUTD_ENV]
+        assert (f"{VOICE_PARK_ENV}=1" in files[VOICE_ENV]) is (cfg.role == "follower")
+    if AIRPLAY_ENV in files:
+        assert f"{AIRPLAY_BONDED_EXTRA_DELAY_ENV}=0.400000" in files[AIRPLAY_ENV]
+    assert status["active_leader"] is status["active_follower"] is False
+    assert not status["blocked_reason"]
+    assert status["local_sources_allowed"] is (cfg.role != "follower")
+
+
+def test_a_leaders_next_passes_touch_only_what_changed(tmp_path, monkeypatch):
+    _pass(monkeypatch, tmp_path, _leader())
+    assert _pass(monkeypatch, tmp_path, _leader())[1] == [
+        "provision", "write", "apply", "camilla_bonded", "stream_binding", SOURCES]
+    rc, order, files, _status = _pass(monkeypatch, tmp_path, _disabled())
+    assert (rc, order, files) == (
+        0,
+        ["write", "camilla_restore_check", "outputd_restart", AEC_KICK, "apply",
+         AIRPLAY_KICK, SOURCES],
+        {"snapcast-args.env": SOLO_ARGS})
+
+
+ARM = [
+    "provision", "precheck", "write", "apply", AIRPLAY_KICK, "disable_camilla2",
+    "ensure:jasper-camilla.service:active-leader-bake", "bake", "seed",
+    "audio_hardware:grouping-active-leader-bake", "probe", "arm_camilla2",
+    "stream_binding", SOURCES]
+SOLO_FALLBACK = ["provision", "write", "follower_restore", "apply", SOURCES]
+LEADER_UNBOND = ["disable_camilla2", "write", "leader_restore", "apply", SOURCES]
+
+
+def _arm(until, *then):
+    """The arm sequence up to and including ``until``, then ``then``."""
+    return [*ARM[: ARM.index(until) + 1], *then]
+
+
+UNPROVABLE = _refuse(
+    fc_mod, "precheck_active_follower_sync",
+    fc_mod.ActiveFollowerError("graph_unprovable", "nope"))
+
+
+# One row: id, config, topology state, fault, exit code, ordered effects,
+# (active_leader, active_follower, blocked_reason, local_sources_allowed).
+@pytest.mark.parametrize(("cfg", "box", "fault", "rc", "order", "status"), [
+    pytest.param(*row[1:], id=row[0]) for row in (
+        ("leader", _leader(), ACTIVE, None, 0, ARM, (True, False, "", True)),
+        # An armed camilla#2 legitimately holds the ring's writer lock.
+        ("leader-already-armed", _leader(), ACTIVE, _answer("_unit_is_active", True), 0,
+         _arm("audio_hardware:grouping-active-leader-bake", "stream_binding", SOURCES),
+         (True, False, "", True)),
+        ("leader-unprovable", _leader(), ACTIVE, _refuse(
+            alc_mod, "precheck_active_leader_sync",
+            alc_mod.ActiveLeaderError("crossover_graph_unprovable", "nope")), 1,
+         SOLO_FALLBACK, (False, False, "crossover_graph_unprovable", True)),
+        # JTS5 incident: camilla#1 stays on the DAC, so camilla#2 never arms.
+        ("bake-fails", _leader(), ACTIVE, _refuse(
+            alc_mod, "apply_active_leader_bake_sync", RuntimeError("x")), 1,
+         _arm("ensure:jasper-camilla.service:active-leader-bake", "stream_binding", SOURCES),
+         (True, False, "", True)),
+        ("hardware-reconcile-fails", _leader(), ACTIVE,
+         _answer("_run_audio_hardware_reconcile", False), 1,
+         _arm("seed", "stream_binding", SOURCES), (True, False, "", True)),
+        ("camilla1-cannot-start", _leader(), ACTIVE, _answer("_ensure_unit_active", False), 1,
+         _arm("disable_camilla2", "stream_binding", SOURCES), (True, False, "", True)),
+        # JTS5 incident: no snapserver means the bake's File sink has no reader.
+        ("snapserver-down", _leader(), ACTIVE, _answer("_unit_is_active", False), 1,
+         _arm("disable_camilla2", "stream_binding", SOURCES), (True, False, "", True)),
+        # jts3 EBUSY incident: a baked camilla#1 may still hold the ACTIVE ring.
+        ("ring-held", _leader(), ACTIVE, lambda b: b.released("busy", "timeout"), 1,
+         _arm("probe", "leader_restore", SOURCES), (False, False, "active_content_pcm_busy", True)),
+        ("ring-unknown", _leader(), ACTIVE, lambda b: b.released("unknown", "x"), 1,
+         _arm("probe", "leader_restore", SOURCES),
+         (False, False, "active_content_pcm_unverified", True)),
+        ("follower", _follower(), ACTIVE, None, 0,
+         ["provision", "precheck", "write", AEC_KICK, "apply", "follower_swap", SOURCES],
+         (False, True, "", False)),
+        ("follower-unprovable", _follower(), ACTIVE, UNPROVABLE, 1, SOLO_FALLBACK,
+         (False, False, "graph_unprovable", True)),
+        ("follower-restore-fails", _follower(), ACTIVE, _both(UNPROVABLE, _refuse(
+            fc_mod, "restore_active_follower_solo_sync", RuntimeError("x"))), 1,
+         [e for e in SOLO_FALLBACK if e != "follower_restore"],
+         (False, False, "graph_unprovable", False)),
+        ("follower-crossover-unknown", _follower(), ACTIVE,
+         _both(UNPROVABLE, _answer("_systemctl_unit_state", None)), 1, ["provision"],
+         (False, False, "crossover_ownership_state_unknown", False)),
+        ("solo-was-leader", _disabled(), ACTIVE, lambda b: b.units(True, True, False), 0,
+         LEADER_UNBOND, (False, False, "", True)),
+        ("solo-crossover-left-running", _disabled(), ACTIVE,
+         lambda b: b.units(False, True, False), 0, LEADER_UNBOND, (False, False, "", True)),
+        ("solo-never-leader", _disabled(), ACTIVE, None, 0, SOLO_FALLBACK[1:],
+         (False, False, "", True)),
+        ("solo-topology-unreadable", _disabled(), UNREADABLE, None, 1, [],
+         (False, False, "active_speaker_topology_unknown", True)),
+        ("solo-crossover-unknown", _disabled(), ACTIVE,
+         _answer("_systemctl_unit_state", None), 1, [],
+         (False, False, "crossover_ownership_state_unknown", True)),
+        ("solo-teardown-fails", _disabled(), ACTIVE, _both(
+            lambda b: b.units(True, True), _answer("_disable_crossover_unit", False)), 1, [],
+         (False, False, "crossover_teardown_failed", True)),
+        ("solo-still-active", _disabled(), ACTIVE, lambda b: b.units(True, True, True), 1,
+         ["disable_camilla2"], (False, False, "crossover_inactive_state_unproven", True)),
+    )
+])
+def test_an_active_box_pass(
+    tmp_path, monkeypatch, caplog, cfg, box, fault, rc, order, status,
+):
+    """The gate runs before the units; the CamillaDSP swap runs after them; an
+    unproven state leaves the running graph alone."""
+    got = _pass(monkeypatch, tmp_path, cfg, box, fault)
+    record = got[3]
+    assert got[:2] == (rc, order)
+    assert status == tuple(record[k] for k in (
+        "active_leader", "active_follower", "blocked_reason", "local_sources_allowed"))
+    bonded = status[0] or status[1] or "probe" in order
+    if "write" in order:
+        assert got[2]["snapcast-args.env"] == (
+            "".join(f"{k}={v}\n" for k, v in assemble_args(cfg, active_endpoint=True).items())
+            if bonded else SOLO_ARGS)
+    else:
+        assert got[2] == {}
+        if status[2] != "crossover_teardown_failed":
+            fields = event_fields(caplog, "multiroom.reconcile.active_restore_blocked")
+            assert (fields["reason"], fields["action"]) == (status[2], "preserve_runtime_graph")
+
+
+def test_a_grant_that_cannot_be_written_leaves_the_prior_deny(tmp_path, monkeypatch):
+    real_write = reconcile_mod._write_follower_status
+
+    def refuse_grant(**kwargs):
+        return kwargs.get("local_sources_allowed") is not True and real_write(**kwargs)
+
+    rc, _order, _files, status = _pass(
+        monkeypatch, tmp_path, _follower(), ACTIVE,
+        _both(UNPROVABLE, lambda b: b.set(reconcile_mod, "_write_follower_status", refuse_grant)))
+    assert (rc, status["local_sources_allowed"]) == (1, False)
+
+
+# ---------- decide_role: the pre-apply role/permission decision table ----------
+
+ROLE_FLAGS = (
+    "active", "active_leader", "passive_leader", "active_speaker_leader", "active_follower",
+    "active_endpoint", "box_is_active", "transitioning_from_parked_role",
+    "refused_follower_fallback", "local_sources_allowed")
+
+
+@pytest.mark.parametrize(("cfg", "box", "prior", "true_flags"), [
+    pytest.param(_disabled(), PASSIVE, {}, {"local_sources_allowed"}, id="solo"),
+    pytest.param(_leader(), PASSIVE, {}, {
+        "active", "active_leader", "passive_leader", "local_sources_allowed"}, id="passive-leader"),
+    pytest.param(_leader(), ACTIVE, {}, {
+        "active", "active_leader", "active_speaker_leader", "active_endpoint", "box_is_active",
+        "local_sources_allowed"}, id="active-leader"),
+    pytest.param(_follower(), PASSIVE, {}, {"active"}, id="dumb-follower"),
+    pytest.param(_follower(), ACTIVE, {}, {
+        "active", "active_follower", "active_endpoint", "box_is_active"}, id="active-follower"),
+    pytest.param(_leader(), PASSIVE, {"local_sources_allowed": False}, {
+        "active", "active_leader", "passive_leader", "transitioning_from_parked_role"},
+        id="leaving-a-parked-role"),
+])
+def test_decide_role_decision_table(cfg, box, prior, true_flags):
+    d = decide_role(cfg, active_box_state=box[0], flat_output_allowed=box[1], prior_status=prior)
+    assert {flag: getattr(d, flag) for flag in ROLE_FLAGS} == {
+        flag: flag in true_flags for flag in ROLE_FLAGS}
+    assert (d.cfg, d.requested_cfg, d.flat_output_allowed, d.plan) == (cfg, cfg, box[1], plan(cfg))
 
 
 def test_outputd_grouping_env_active_endpoint_clears_dac_content():
@@ -525,7 +554,7 @@ def _topology_active_2way():
 def test_outputd_direct_dac_paths_follow_one_topology_predicate(
     monkeypatch, tmp_path, build_topology, direct_dac_paths_allowed,
 ):
-    """#2380: outputd's OWN paths to the DAC — the post-graph TTS mixer and the
+    """outputd's OWN paths to the DAC — the post-graph TTS mixer and the
     dac-content ChannelPick lane — arm on ONE answer.
     See ADR-0112.
     """
@@ -552,264 +581,6 @@ def test_outputd_direct_dac_paths_follow_one_topology_predicate(
     assert (OUTPUTD_TTS_SOCKET_ENV in outputd) is direct_dac_paths_allowed
     assert (DAC_CONTENT_LANE_ENV in outputd) is direct_dac_paths_allowed
     assert (VOICE_TTS_SOCKET_ENV in voice) is direct_dac_paths_allowed
-
-
-def test_assemble_args_disabled_clears_both():
-    d = assemble_args(_disabled())
-    assert d[SERVER_KEY] == ""
-    assert d[CLIENT_KEY] == ""
-
-
-def test_assemble_args_invalid_clears_both():
-    """Fail-safe: an enabled-but-broken bond derives empty args so a
-    started unit can never pick up stale values."""
-    d = assemble_args(_invalid())
-    assert d[SERVER_KEY] == ""
-    assert d[CLIENT_KEY] == ""
-
-
-def test_assemble_args_codec_and_buffer_flow_into_server():
-    d = assemble_args(_leader(codec="opus", buffer_ms=750))
-    assert "codec=opus" in d[SERVER_KEY]
-    assert "--stream.buffer 750" in d[SERVER_KEY]
-    # The inert source-URL param must not be re-introduced.
-    assert "buffer_ms=" not in d[SERVER_KEY]
-
-
-# ---------- _write_args_file(): atomic, mode 0644, fail-soft ----------
-
-
-def test_write_args_file_round_trips_keys(tmp_path):
-    target = tmp_path / "snapcast-args.env"
-    keys = {
-        SERVER_KEY: "--stream.source pipe://x",
-        CLIENT_KEY: "--host 127.0.0.1 --latency 0",
-    }
-    assert _write_args_file(keys, path=str(target)) is True
-    text = target.read_text()
-    assert f"{SERVER_KEY}=--stream.source pipe://x\n" in text
-    assert f"{CLIENT_KEY}=--host 127.0.0.1 --latency 0\n" in text
-
-
-def test_write_args_file_empty_values_writes_bare_keys(tmp_path):
-    """The disabled/invalid case: both keys present but empty — clears
-    any stale args rather than leaving the prior value live."""
-    target = tmp_path / "snapcast-args.env"
-    assert _write_args_file({SERVER_KEY: "", CLIENT_KEY: ""}, path=str(target)) is True
-    assert target.read_text() == f"{SERVER_KEY}=\n{CLIENT_KEY}=\n"
-
-
-def test_write_args_file_mode_is_0644(tmp_path):
-    target = tmp_path / "snapcast-args.env"
-    _write_args_file({SERVER_KEY: "x", CLIENT_KEY: "y"}, path=str(target))
-    assert (os.stat(target).st_mode & 0o777) == 0o644
-
-
-def test_write_args_file_makedirs_parent(tmp_path):
-    """The reconciler os.makedirs the dir (it is NOT a unit
-    RuntimeDirectory) — a missing parent must be created, not error."""
-    sub = tmp_path / "jasper-grouping"
-    target = sub / "snapcast-args.env"
-    assert not sub.exists()
-    assert _write_args_file({SERVER_KEY: "x", CLIENT_KEY: ""}, path=str(target)) is True
-    assert sub.is_dir()
-    assert target.exists()
-
-
-def test_write_args_file_is_fail_soft(monkeypatch):
-    """A write failure (e.g. makedirs raising) returns False and NEVER
-    raises — a lost args write must not crash the reconcile."""
-
-    def _boom(*a, **k):
-        raise OSError("disk full")
-
-    # The atomic tempfile+rename mechanics now live in jasper.platform.atomic_io;
-    # inject the failure there (makedirs is the first I/O it does).
-    monkeypatch.setattr(reconcile_mod.atomic_io.os, "makedirs", _boom)
-    # Must not raise; must report failure.
-    assert _write_args_file({SERVER_KEY: "x", CLIENT_KEY: "y"}) is False
-
-
-def test_write_args_file_no_partial_file_on_inner_failure(tmp_path, monkeypatch):
-    """If the write/rename fails after mkstemp, the temp file is cleaned
-    up and no target file is published."""
-    target = tmp_path / "snapcast-args.env"
-
-    def _boom(*a, **k):
-        raise OSError("rename failed")
-
-    # The rename now happens inside jasper.platform.atomic_io; boom it there.
-    monkeypatch.setattr(reconcile_mod.atomic_io.os, "replace", _boom)
-    assert (
-        _write_args_file({SERVER_KEY: "x", CLIENT_KEY: "y"}, path=str(target)) is False
-    )
-    assert not target.exists()
-    # No leftover temp files in the dir.
-    assert list(tmp_path.glob(".snapcast-args.*")) == []
-
-
-# ---------- decide_role: the pre-apply role/permission decision table ----------
-
-
-@pytest.mark.parametrize(
-    (
-        "cfg",
-        "active_box_state",
-        "flat_output_allowed",
-        "prior_status",
-        "expected",
-    ),
-    [
-        pytest.param(
-            _disabled(),
-            False,
-            True,
-            {},
-            {
-                "active": False,
-                "active_leader": False,
-                "passive_leader": False,
-                "active_speaker_leader": False,
-                "active_follower": False,
-                "active_endpoint": False,
-                "box_is_active": False,
-                "transitioning_from_parked_role": False,
-                "refused_follower_fallback": False,
-                "local_sources_allowed": True,
-            },
-            id="solo",
-        ),
-        pytest.param(
-            _leader(),
-            False,
-            True,
-            {},
-            {
-                "active": True,
-                "active_leader": True,
-                "passive_leader": True,
-                "active_speaker_leader": False,
-                "active_follower": False,
-                "active_endpoint": False,
-                "box_is_active": False,
-                "transitioning_from_parked_role": False,
-                "refused_follower_fallback": False,
-                "local_sources_allowed": True,
-            },
-            id="passive_leader",
-        ),
-        pytest.param(
-            _leader(),
-            True,
-            False,
-            {},
-            {
-                "active": True,
-                "active_leader": True,
-                "passive_leader": False,
-                "active_speaker_leader": True,
-                "active_follower": False,
-                "active_endpoint": True,
-                "box_is_active": True,
-                "transitioning_from_parked_role": False,
-                "refused_follower_fallback": False,
-                "local_sources_allowed": True,
-            },
-            id="active_leader",
-        ),
-        pytest.param(
-            _follower(),
-            False,
-            True,
-            {},
-            {
-                "active": True,
-                "active_leader": False,
-                "passive_leader": False,
-                "active_speaker_leader": False,
-                "active_follower": False,
-                "active_endpoint": False,
-                "box_is_active": False,
-                "transitioning_from_parked_role": False,
-                "refused_follower_fallback": False,
-                "local_sources_allowed": False,
-            },
-            id="dumb_follower_box_not_active",
-        ),
-        pytest.param(
-            _follower(),
-            True,
-            False,
-            {},
-            {
-                "active": True,
-                "active_leader": False,
-                "passive_leader": False,
-                "active_speaker_leader": False,
-                "active_follower": True,
-                "active_endpoint": True,
-                "box_is_active": True,
-                "transitioning_from_parked_role": False,
-                "refused_follower_fallback": False,
-                "local_sources_allowed": False,
-            },
-            id="active_follower",
-        ),
-        pytest.param(
-            _leader(),
-            False,
-            True,
-            {"local_sources_allowed": False},
-            {
-                "active": True,
-                "active_leader": True,
-                "passive_leader": True,
-                "active_speaker_leader": False,
-                "active_follower": False,
-                "active_endpoint": False,
-                "box_is_active": False,
-                "transitioning_from_parked_role": True,
-                "refused_follower_fallback": False,
-                "local_sources_allowed": False,
-            },
-            id="transitioning_from_parked",
-        ),
-    ],
-)
-def test_decide_role_decision_table(
-    cfg,
-    active_box_state,
-    flat_output_allowed,
-    prior_status,
-    expected,
-):
-    """One decision table for the pure pre-apply role derivation."""
-    d = decide_role(
-        cfg,
-        active_box_state=active_box_state,
-        flat_output_allowed=flat_output_allowed,
-        prior_status=prior_status,
-    )
-
-    assert isinstance(d, RoleDecision)
-    actual = {
-        "active": d.active,
-        "active_leader": d.active_leader,
-        "passive_leader": d.passive_leader,
-        "active_speaker_leader": d.active_speaker_leader,
-        "active_follower": d.active_follower,
-        "active_endpoint": d.active_endpoint,
-        "box_is_active": d.box_is_active,
-        "transitioning_from_parked_role": d.transitioning_from_parked_role,
-        "refused_follower_fallback": d.refused_follower_fallback,
-        "local_sources_allowed": d.local_sources_allowed,
-    }
-    assert actual == expected
-    assert d.cfg is cfg
-    assert d.requested_cfg is cfg
-    assert d.flat_output_allowed == flat_output_allowed
-    assert d.plan == plan(cfg)
-
 
 
 def test_with_fallback_resets_roles_and_keeps_the_requested_facts():
@@ -840,35 +611,10 @@ def test_with_fallback_resets_roles_and_keeps_the_requested_facts():
     assert fb2.refused_follower_fallback is True
 
 
-def test_main_leader_writes_both_keys_then_applies(tmp_path, monkeypatch):
-    target, order = _patch_main_io(monkeypatch, tmp_path, _leader())
-    rc = main([])
-    assert rc == 0
-    # Args persisted before units start (the full order is pinned by
-    # test_main_leader_order_env_restart_units_then_camilla).
-    assert order.index("write") < order.index("apply")
-    text = target.read_text()
-    assert text.startswith(f"{SERVER_KEY}=")
-    assert SNAPFIFO in text  # server reads the fifo
-    assert f"\n{CLIENT_KEY}=--host 127.0.0.1" in text  # leader client → loopback
-
-
-def test_main_follower_writes_client_only(tmp_path, monkeypatch):
-    target, order = _patch_main_io(
-        monkeypatch, tmp_path, _follower(leader_addr="192.168.1.50")
-    )
-    rc = main([])
-    assert rc == 0
-    text = target.read_text()
-    assert f"{SERVER_KEY}=\n" in text  # follower: server empty
-    assert f"{CLIENT_KEY}=--host 192.168.1.50" in text
-
-
 def test_follower_aborts_if_fail_safe_source_deny_cannot_be_published(
     tmp_path,
     monkeypatch,
 ):
-    import json
 
     from jasper.grouping.effective_role import grouping_request_fingerprint
 
@@ -902,32 +648,12 @@ def test_follower_aborts_if_fail_safe_source_deny_cannot_be_published(
     assert json.loads(status_path.read_text())["local_sources_allowed"] is True
 
 
-def test_main_disabled_writes_empty_args(tmp_path, monkeypatch):
-    target, _order = _patch_main_io(monkeypatch, tmp_path, _disabled())
-    rc = main([])
-    assert rc == 0
-    assert target.read_text() == f"{SERVER_KEY}=\n{CLIENT_KEY}=\n"
-
-
-def test_main_solo_fails_before_role_mutation_when_boot_id_cannot_bind_grant(
-    tmp_path,
-    monkeypatch,
-):
-    _target, order = _patch_main_io(monkeypatch, tmp_path, _disabled())
-    monkeypatch.setattr(reconcile_mod, "read_current_boot_id", lambda: "")
-
-    assert main([]) == 1
-    assert "apply" not in order
-    assert not any(item.startswith("start-owner:") for item in order)
-
-
 @pytest.mark.parametrize("prior_active_follower", [True, False])
 def test_follower_to_solo_keeps_sources_denied_until_role_lands(
     tmp_path,
     monkeypatch,
     prior_active_follower,
 ):
-    import json
 
     from jasper.grouping.effective_role import grouping_request_fingerprint
 
@@ -988,7 +714,6 @@ def test_failed_follower_to_solo_transition_stays_parked_across_retry(
     monkeypatch,
     prior_active_follower,
 ):
-    import json
 
     from jasper.grouping.effective_role import grouping_request_fingerprint
 
@@ -1056,137 +781,6 @@ def test_failed_follower_to_solo_transition_stays_parked_across_retry(
     assert "source-after-retry-grant" in order
 
 
-def test_main_invalid_writes_empty_args(tmp_path, monkeypatch):
-    target, _order = _patch_main_io(monkeypatch, tmp_path, _invalid())
-    rc = main([])
-    assert rc == 0
-    assert target.read_text() == f"{SERVER_KEY}=\n{CLIENT_KEY}=\n"
-
-
-def test_main_survives_args_write_failure(tmp_path, monkeypatch):
-    """A failed args write is fail-soft: main() still applies the plan,
-    never crashes."""
-    _target, _order = _patch_main_io(monkeypatch, tmp_path, _leader())
-    monkeypatch.setattr(reconcile_mod, "_write_args_file", lambda *a, **k: False)
-
-    applied = []
-    monkeypatch.setattr(
-        reconcile_mod, "_apply", lambda plan_: applied.append(True) or 0
-    )
-    main([])
-    assert applied == [True]  # plan still applied despite the write failure
-
-
-def test_main_leader_order_env_restart_units_then_camilla(tmp_path, monkeypatch):
-    """The load-bearing ORDER: derived files → outputd restart (env
-    changed on first run) → unit plan → camilla bonded apply LAST (the
-    pipe's reader, snapserver, must exist before CamillaDSP's File sink
-    opens it for write)."""
-    _target, order = _patch_main_io(monkeypatch, tmp_path, _leader())
-    rc = main([])
-    assert rc == 0
-    # The voice-env change kicks jasper-aec-reconcile, NOT jasper-voice:
-    # that script is the single owner of the voice/bridge units and
-    # decides restart-vs-park from the derived flag + provider + mic.
-    assert order == [
-        "write",
-        "outputd_restart",
-        "restart:jasper-aec-reconcile.service:no_block",
-        "apply",
-        "try-restart:shairport-sync.service",
-        "camilla_bonded",
-        "stream_binding",
-        "start-owner:jasper-source-intent-reconcile.service",
-    ]
-
-
-def test_main_leader_second_run_skips_outputd_restart(tmp_path, monkeypatch):
-    """Compare-before-write: an unchanged outputd lane env must NOT
-    restart outputd on the next reconcile (no churn on no-change runs)."""
-    _target, order = _patch_main_io(monkeypatch, tmp_path, _leader())
-    assert main([]) == 0
-    order.clear()
-    assert main([]) == 0
-    # no outputd/voice restart on the unchanged second run
-    assert order == [
-        "write",
-        "apply",
-        "camilla_bonded",
-        "stream_binding",
-        "start-owner:jasper-source-intent-reconcile.service",
-    ]
-
-
-def test_main_nonleader_runs_solo_restore_not_bonded_apply(tmp_path, monkeypatch):
-    """A follower / solo reconcile goes through the restore path (a no-op
-    when already solo) and never the bonded apply."""
-    for cfg in (_follower(leader_addr="192.168.1.50"), _disabled()):
-        _target, order = _patch_main_io(monkeypatch, tmp_path, cfg)
-        assert main([]) == 0
-        assert "camilla_bonded" not in order
-        assert "camilla_restore_check" in order
-
-
-@pytest.mark.parametrize("cfg", [_follower(), _disabled(), _leader()])
-def test_role_apply_hands_all_sources_to_canonical_owner(
-    cfg,
-    tmp_path,
-    monkeypatch,
-):
-    """Follower park and solo/leader restore use the one source owner."""
-
-    _target, order = _patch_main_io(monkeypatch, tmp_path, cfg)
-    assert main([]) == 0
-    apply_idx = order.index("apply")
-    source_idx = order.index("start-owner:jasper-source-intent-reconcile.service")
-    assert apply_idx < source_idx
-    assert not any("accessory-reconcile" in entry for entry in order)
-    assert not any("fanin-coupling" in entry for entry in order)
-
-
-def test_main_writes_outputd_env_for_member_and_clears_for_solo(tmp_path, monkeypatch):
-    """The outputd lane env carries the ring MARKER + channel while bonded and
-    is gone after disband (disable-clears-stale)."""
-    _target, _order = _patch_main_io(monkeypatch, tmp_path, _leader())
-    assert main([]) == 0
-    env = (tmp_path / "grouping-outputd.env").read_text()
-    assert f"{DAC_CONTENT_LANE_ENV}=1\n" in env
-    assert "JASPER_OUTPUTD_DAC_CONTENT_CHANNEL=left" in env
-
-    _target, order = _patch_main_io(monkeypatch, tmp_path, _disabled())
-    assert main([]) == 0
-    assert not (tmp_path / "grouping-outputd.env").exists()
-    assert "outputd_restart" in order  # env changed bonded→cleared ⇒ restart
-
-
-def test_main_leader_writes_airplay_offset_and_refreshes_active_shairport(
-    tmp_path,
-    monkeypatch,
-):
-    """A bonded leader folds the Snapcast buffer into its AirPlay offset
-    (grouping-airplay.env) and restarts shairport — AFTER the unit plan —
-    so ExecStartPre re-derives the offset."""
-    _target, order = _patch_main_io(monkeypatch, tmp_path, _leader())
-    assert main([]) == 0
-    env = (tmp_path / "grouping-airplay.env").read_text()
-    assert "JASPER_AIRPLAY_BONDED_EXTRA_DELAY_SEC=0.400000" in env
-    assert "try-restart:shairport-sync.service" in order
-    assert order.index("apply") < order.index("try-restart:shairport-sync.service")
-
-
-def test_main_solo_writes_no_airplay_offset_and_skips_shairport_restart(
-    tmp_path, monkeypatch
-):
-    """INVARIANT: a solo speaker that was never bonded writes NO bonded key
-    and never restarts shairport — its AirPlay offset stays byte-identical."""
-    _target, order = _patch_main_io(monkeypatch, tmp_path, _disabled())
-    assert main([]) == 0
-    assert "try-restart:shairport-sync.service" not in order
-    p = tmp_path / "grouping-airplay.env"
-    # Empty body on a fresh file is not written at all (no spurious churn).
-    assert not p.exists() or "BONDED_EXTRA_DELAY" not in p.read_text()
-
-
 @pytest.mark.parametrize(
     ("consumer", "changed"), [("outputd", False), ("voice", True)]
 )
@@ -1204,128 +798,7 @@ def test_dropping_a_blank_key_is_a_change_only_where_blank_is_not_unset(
     assert not path.exists()
 
 
-def test_main_unbond_refreshes_only_active_shairport_to_restore_solo_offset(
-    tmp_path,
-    monkeypatch,
-):
-    """bonded leader -> solo: the airplay offset env clears and shairport is
-    restarted so its offset reverts to the solo value (restore-on-unbond — a
-    stranded bonded offset would make solo audio play early)."""
-    _patch_main_io(monkeypatch, tmp_path, _leader())
-    assert main([]) == 0  # bond writes the delta
-    _target, order = _patch_main_io(monkeypatch, tmp_path, _disabled())
-    assert main([]) == 0  # unbond clears it
-    assert "try-restart:shairport-sync.service" in order
-    assert not (tmp_path / "grouping-airplay.env").exists()
-
-
-def test_main_follower_does_not_restart_shairport(tmp_path, monkeypatch):
-    """A bonded FOLLOWER's shairport is PARKED by the plan; the airplay-offset
-    path must never restart (un-park) it."""
-    _target, order = _patch_main_io(
-        monkeypatch, tmp_path, _follower(leader_addr="192.168.1.50")
-    )
-    assert main([]) == 0
-    assert "try-restart:shairport-sync.service" not in order
-
-
-def test_main_nonleader_skips_stream_binding(tmp_path, monkeypatch):
-    """The binding pin is leader-only (the follower has no snapserver)."""
-    for cfg in (_follower(leader_addr="192.168.1.50"), _disabled()):
-        _target, order = _patch_main_io(monkeypatch, tmp_path, cfg)
-        assert main([]) == 0
-        assert "stream_binding" not in order
-
-
-def test_main_unreachable_snapserver_flips_rc(tmp_path, monkeypatch):
-    """A bond whose bindings cannot be verified is a degraded bond: the
-    oneshot exits nonzero (units keep running; health shows it)."""
-    import jasper.multiroom.snapcast_rpc as snapcast_rpc_mod
-
-    _target, order = _patch_main_io(monkeypatch, tmp_path, _leader())
-    monkeypatch.setattr(
-        snapcast_rpc_mod,
-        "ensure_groups_on_stream",
-        lambda want, **kw: {"reachable": False, "groups": 0, "fixed": 0, "failed": 0},
-    )
-    assert main([]) == 1
-    assert "apply" in order  # units still managed
-
-
-def test_main_camilla_failure_is_fail_soft_but_flips_rc(tmp_path, monkeypatch):
-    """A camilla apply failure never aborts unit management — but the
-    oneshot exits nonzero so the failure is visible on the unit."""
-    import jasper.multiroom.leader_config as leader_config_mod
-
-    _target, order = _patch_main_io(monkeypatch, tmp_path, _leader())
-
-    def _boom(cfg_):
-        raise RuntimeError("camilla unavailable")
-
-    monkeypatch.setattr(
-        leader_config_mod,
-        "apply_bonded_leader_config_sync",
-        _boom,
-    )
-    rc = main([])
-    assert rc == 1
-    assert "apply" in order  # units still managed
-
-
-# ---------- the leader's music-producer predicate ----------
-# (The outputd-as-producer tap machinery — env write/read, change-gate,
-# try-restart, SNAPFIFO_PRODUCER_WIRED — was REMOVED 2026-06-11 with the
-# canonical design. desired_snapfifo_path survives as the pure "this role
-# needs a producer" predicate driving the runtime-health derive.)
-
-
-def test_desired_snapfifo_path_leader_needs_producer():
-    assert desired_snapfifo_path(_leader()) == SNAPFIFO
-
-
-def test_desired_snapfifo_path_follower_does_not():
-    assert desired_snapfifo_path(_follower()) == ""
-
-
-def test_desired_snapfifo_path_disabled_does_not():
-    assert desired_snapfifo_path(_disabled()) == ""
-
-
-def test_desired_snapfifo_path_invalid_leader_does_not():
-    # enabled + role=leader BUT carrying an error => a broken bond never
-    # claims to need (or get) a producer.
-    assert desired_snapfifo_path(_invalid()) == ""
-
-
-def test_main_fresh_solo_first_reconcile_never_touches_voice(
-    monkeypatch,
-    tmp_path,
-):
-    """The first-write-empty rule, pinned: a FRESH solo speaker's first
-    reconcile must neither create an empty grouping-voice.env nor restart
-    jasper-voice (a ~10-15 s outage on every first boot otherwise)."""
-    _target, order = _patch_main_io(monkeypatch, tmp_path, _disabled())
-    rc = reconcile_mod.main(["--reason", "test"])
-    assert rc == 0
-    assert not (tmp_path / "grouping-voice.env").exists()
-    assert "restart:jasper-aec-reconcile.service:no_block" not in order
-    assert "restart:jasper-voice.service" not in order
-
-
 # ---------- dumb-follower profile: park + restore + absent-unit no-ops ----
-
-
-def test_plan_follower_owns_only_snap_units():
-    """Source parking is delegated after the grouping data plane lands."""
-    p = plan(_follower())
-    by_unit = {i.unit: i.desired for i in p.intents}
-    assert by_unit == {SNAPSERVER_UNIT: "stop", SNAPCLIENT_UNIT: "start"}
-
-
-def test_plan_leader_owns_only_snap_units():
-    p = plan(_leader())
-    by_unit = {i.unit: i.desired for i in p.intents}
-    assert by_unit == {SNAPSERVER_UNIT: "start", SNAPCLIENT_UNIT: "start"}
 
 
 @pytest.mark.parametrize(
@@ -1413,7 +886,6 @@ def _apply_with_fake_systemctl(monkeypatch, intents, *, enabled=(), absent=()):
     calls is the list of argv lists systemctl saw."""
     import subprocess as sp
     from jasper.multiroom.reconcile import _apply
-    from jasper.multiroom.reconcile_plan import ReconcilePlan
 
     calls: list[list[str]] = []
 
@@ -1443,7 +915,6 @@ def test_apply_absent_unit_is_a_clean_noop(monkeypatch):
     """A streambox box never installs some full-speaker units — stop
     intents against absent units must not flip the exit code (absent
     units are no-ops)."""
-    from jasper.multiroom.reconcile_plan import UnitIntent
 
     rc, calls = _apply_with_fake_systemctl(
         monkeypatch,
@@ -1461,7 +932,6 @@ def test_apply_real_failure_still_flips_rc(monkeypatch):
     """Absent-unit tolerance must not swallow REAL failures."""
     import subprocess as sp
     from jasper.multiroom.reconcile import _apply
-    from jasper.multiroom.reconcile_plan import ReconcilePlan, UnitIntent
 
     def fake_run(argv, **kw):
         return sp.CompletedProcess(argv, 1, stderr="Job failed. See logs.")
@@ -1477,7 +947,6 @@ def test_apply_timeout_is_bounded_and_does_not_skip_later_intents(monkeypatch):
     """A wedged local unit job fails this intent without hanging direct CLI."""
     import subprocess as sp
     from jasper.multiroom.reconcile import _apply
-    from jasper.multiroom.reconcile_plan import ReconcilePlan, UnitIntent
 
     calls: list[tuple[list[str], float]] = []
 
@@ -1510,34 +979,11 @@ def test_apply_timeout_is_bounded_and_does_not_skip_later_intents(monkeypatch):
     ]
 
 
-def test_main_follower_voice_env_kicks_aec_reconcile_with_park_flag(
-    tmp_path,
-    monkeypatch,
-):
-    """Bond-form on a follower: grouping-voice.env carries the validated
-    park flag and the change is applied via ONE kick of
-    jasper-aec-reconcile (the voice/bridge unit owner) — never a direct
-    jasper-voice restart from this reconciler."""
-    from jasper.multiroom.reconcile import VOICE_PARK_ENV
-
-    _target, order = _patch_main_io(
-        monkeypatch,
-        tmp_path,
-        _follower(leader_addr="192.168.1.50"),
-    )
-    assert main([]) == 0
-    text = (tmp_path / "grouping-voice.env").read_text()
-    assert f"{VOICE_PARK_ENV}=1" in text
-    assert "restart:jasper-aec-reconcile.service:no_block" in order
-    assert "restart:jasper-voice.service" not in order
-
-
-# ---------- active-follower endpoint status writer (Slice 3) ----------
+# ---------- active-follower endpoint status writer ----------
 
 
 def test_write_follower_status_round_trips(tmp_path):
     """The reconciler writes a fresh JSON status the /state reader consumes."""
-    import json
 
     from jasper.multiroom.reconcile import _write_follower_status
 
@@ -1556,7 +1002,7 @@ def test_write_follower_status_round_trips(tmp_path):
         "blocked_reason": "",
         "boot_id": boot_id,
     }
-    # An active LEADER runs camilla#2 as the bond leader (Slice 5).
+    # An active LEADER runs camilla#2 as the bond leader.
     _write_follower_status(
         active_follower=False,
         active_leader=True,
@@ -1586,7 +1032,6 @@ def test_write_follower_status_round_trips(tmp_path):
 
 
 def test_write_follower_status_refuses_unbound_persistent_grant(tmp_path):
-    import json
 
     p = str(tmp_path / "grouping-follower-status.json")
     assert (
@@ -1602,125 +1047,6 @@ def test_write_follower_status_refuses_unbound_persistent_grant(tmp_path):
     status = json.loads(open(p).read())
     assert status["boot_id"] == ""
     assert status["local_sources_allowed"] is False
-
-
-# ---------- main(): ACTIVE follower flow (Slice 3) ----------
-
-
-def test_main_active_follower_prechecks_early_then_swaps_camilla_after_units(
-    tmp_path,
-    monkeypatch,
-):
-    """An active follower: the readiness GATE runs BEFORE the units (fail-safe),
-    snapclient writes the grouping ring (not the FIFO), and the CamillaDSP swap
-    runs AFTER the unit plan (so the ring has its writer)."""
-    import jasper.multiroom.follower_config as fc_mod
-
-    target, order = _patch_main_io(monkeypatch, tmp_path, _follower())
-    monkeypatch.setattr(reconcile_mod, "output_topology_state", lambda: (True, False))
-    monkeypatch.setattr(
-        fc_mod,
-        "precheck_active_follower_sync",
-        lambda cfg_: order.append("precheck") or "grouping_follower.yml",
-    )
-    monkeypatch.setattr(
-        fc_mod,
-        "apply_prebuilt_follower_config_sync",
-        lambda: order.append("camilla_active_follower") or "grouping_follower.yml",
-    )
-
-    rc = main(["--reason", "test"])
-
-    assert rc == 0
-    # Gate before units; camilla swap after the unit plan.
-    assert order.index("precheck") < order.index("apply")
-    assert order.index("apply") < order.index("camilla_active_follower")
-    # snapclient targets the grouping ring, not the dumb member's return ring.
-    body = target.read_text()
-    assert GROUPING_RING_PCM in body
-    assert DAC_CONTENT_RING_PCM not in body
-    # endpoint status persisted as active_crossover.
-    status = tmp_path / "grouping-follower-status.json"
-    assert '"active_follower": true' in status.read_text()
-
-
-def test_main_active_follower_precheck_failure_falls_back_to_solo(
-    tmp_path,
-    monkeypatch,
-):
-    """If the readiness gate fails (can't make the driver-domain graph safe),
-    the box does NOT bond — it fails safe to SOLO: no CamillaDSP follower swap,
-    snapclient cleared, the active-solo restore runs, and the block reason is
-    surfaced for /state (invariant 5 fail-closed + self-recovery)."""
-    import jasper.multiroom.follower_config as fc_mod
-
-    target, order = _patch_main_io(monkeypatch, tmp_path, _follower())
-    monkeypatch.setattr(reconcile_mod, "output_topology_state", lambda: (True, False))
-
-    def _boom(cfg_):
-        raise fc_mod.ActiveFollowerError("graph_unprovable", "nope")
-
-    monkeypatch.setattr(fc_mod, "precheck_active_follower_sync", _boom)
-    monkeypatch.setattr(
-        fc_mod,
-        "apply_prebuilt_follower_config_sync",
-        lambda: order.append("camilla_active_follower"),
-    )
-    monkeypatch.setattr(
-        fc_mod,
-        "restore_active_follower_solo_sync",
-        lambda: order.append("active_solo_restore") or None,
-    )
-
-    rc = main(["--reason", "test"])
-
-    assert rc == 1  # surfaced as failed
-    assert "camilla_active_follower" not in order  # never bonded the unsafe graph
-    assert "active_solo_restore" in order  # fell back to solo active
-    # snapclient args cleared (fail-safe to solo => no client).
-    assert "JASPER_SNAPCLIENT_ARGS=\n" in target.read_text()
-    # block reason surfaced for the dashboard.
-    status = (tmp_path / "grouping-follower-status.json").read_text()
-    assert '"blocked_reason": "graph_unprovable"' in status
-    assert '"active_follower": false' in status
-    assert '"local_sources_allowed": true' in status
-
-
-def test_refused_follower_restore_failure_keeps_sources_parked(
-    tmp_path,
-    monkeypatch,
-):
-    import json
-
-    import jasper.multiroom.follower_config as fc_mod
-
-    _patch_main_io(monkeypatch, tmp_path, _follower())
-    monkeypatch.setattr(reconcile_mod, "output_topology_state", lambda: (True, False))
-
-    def fail_precheck(_cfg):
-        raise fc_mod.ActiveFollowerError("graph_unprovable", "nope")
-
-    def fail_restore():
-        raise RuntimeError("restore failed")
-
-    monkeypatch.setattr(fc_mod, "precheck_active_follower_sync", fail_precheck)
-    monkeypatch.setattr(fc_mod, "restore_active_follower_solo_sync", fail_restore)
-
-    assert main(["--reason", "test"]) == 1
-    status = json.loads((tmp_path / "grouping-follower-status.json").read_text())
-    assert status["blocked_reason"] == "graph_unprovable"
-    assert status["local_sources_allowed"] is False
-
-
-# ---------- main(): ACTIVE leader flow (Slice 5 — two CamillaDSP) ----------
-
-
-# --- the ACTIVE-ring writer-lock release barrier (audio-graph consolidation
-# --- #2285, P9-C). These exercise the REAL primitive against REAL files: the
-# --- probe is a non-blocking flock, so a second open file description in this
-# --- same process is a faithful stand-in for a live writer (flock(2): "If a
-# --- process uses open(2) to obtain more than one file descriptor for the same
-# --- file, these file descriptors are treated independently by flock()").
 
 
 #: The real bounded wait, captured before any test monkeypatches the module
@@ -1846,589 +1172,6 @@ def test_active_content_writer_lock_path_is_derived_not_spelled():
     )
 
 
-def test_main_active_leader_bakes_arms_camilla2_and_reseeds(tmp_path, monkeypatch):
-    """An active leader: the readiness GATE runs BEFORE the units (fail-safe);
-    after the units, camilla#1 bakes the wire, the crossover statefile is
-    RE-SEEDED, then camilla#2 is armed (enable --now). snapclient writes the
-    grouping ring (its own receiver), the leader hosts the stream, and the
-    endpoint status persists active_leader=true."""
-    target, order = _patch_main_io(monkeypatch, tmp_path, _leader())
-    monkeypatch.setattr(reconcile_mod, "output_topology_state", lambda: (True, False))
-    _patch_active_leader(monkeypatch, order)
-
-    rc = main(["--reason", "test"])
-
-    assert rc == 0
-    # Gate before units; bake + re-seed + output-hardware reconverge + arm AFTER
-    # the unit plan. Seed precedes both audio-hardware reconcile and the arm:
-    # outputd recovery needs the camilla#2 endpoint graph, and a cold camilla#2
-    # start must load that re-proven graph.
-    assert order.index("precheck") < order.index("apply")
-    assert order.index("apply") < order.index("disable_camilla2")
-    assert order.index("disable_camilla2") < order.index(
-        "ensure:jasper-camilla.service:active-leader-bake"
-    )
-    assert order.index(
-        "ensure:jasper-camilla.service:active-leader-bake"
-    ) < order.index("bake")
-    assert order.index("bake") < order.index("seed")
-    assert order.index("seed") < order.index(
-        "audio_hardware:grouping-active-leader-bake"
-    )
-    assert (
-        order.index("audio_hardware:grouping-active-leader-bake")
-        < order.index("probe")
-        < order.index("arm_camilla2")
-    )
-    # The active leader defers outputd restart to the audio-hardware reconciler,
-    # because it must inspect the freshly loaded roleful graph before choosing
-    # the active-content lane.
-    assert "outputd_restart" not in order
-    assert "stream_binding" in order  # the leader hosts the stream
-    # snapclient targets the grouping ring (the leader is its own receiver),
-    # not the dumb member's return ring; the leader still runs snapserver.
-    body = target.read_text()
-    assert GROUPING_RING_PCM in body
-    assert DAC_CONTENT_RING_PCM not in body
-    assert f"{SERVER_KEY}=" in body and SNAPFIFO in body
-    # endpoint status persisted as an active LEADER.
-    status = (tmp_path / "grouping-follower-status.json").read_text()
-    assert '"active_leader": true' in status
-
-
-def test_main_active_leader_already_armed_skips_release_probe(
-    tmp_path,
-    monkeypatch,
-):
-    """Idempotency: once camilla#2 is active it legitimately holds the ACTIVE
-    ring's writer lock."""
-    target, order = _patch_main_io(monkeypatch, tmp_path, _leader())
-    monkeypatch.setattr(reconcile_mod, "output_topology_state", lambda: (True, False))
-    _patch_active_leader(monkeypatch, order)
-    monkeypatch.setattr(
-        reconcile_mod,
-        "_unit_is_active",
-        lambda unit: (
-            unit
-            in {
-                reconcile_mod.SNAPSERVER_UNIT,
-                reconcile_mod.CROSSOVER_UNIT,
-            }
-        ),
-    )
-
-    rc = main(["--reason", "test"])
-
-    assert rc == 0
-    assert "probe" not in order
-    assert "arm_camilla2" not in order
-    assert "stream_binding" in order
-    assert GROUPING_RING_PCM in target.read_text()
-
-
-def test_main_active_leader_precheck_failure_falls_back_to_solo(tmp_path, monkeypatch):
-    """If the readiness gate fails (camilla#1 bake OR camilla#2 driver-domain graph
-    can't be made safe), the box does NOT bond — it fails safe to SOLO: no bake,
-    no camilla#2 arm, snapclient cleared, and the block reason is surfaced for
-    /state (invariant 5 fail-closed + self-recovery)."""
-    import jasper.multiroom.active_leader_config as alc_mod
-    import jasper.multiroom.follower_config as fc_mod
-
-    target, order = _patch_main_io(monkeypatch, tmp_path, _leader())
-    monkeypatch.setattr(reconcile_mod, "output_topology_state", lambda: (True, False))
-    _patch_active_leader(monkeypatch, order)
-
-    def _boom(cfg_):
-        raise alc_mod.ActiveLeaderError("crossover_graph_unprovable", "nope")
-
-    monkeypatch.setattr(alc_mod, "precheck_active_leader_sync", _boom)
-    # On a refused FIRST bond camilla#2 was never armed, so the fail-safe restore
-    # takes the (untouched) solo-active follower path — stub it for hermeticity.
-    monkeypatch.setattr(
-        fc_mod,
-        "restore_active_follower_solo_sync",
-        lambda: order.append("active_solo_restore") or None,
-    )
-
-    rc = main(["--reason", "test"])
-
-    assert rc == 1
-    assert "bake" not in order  # never baked the wire
-    assert "arm_camilla2" not in order  # never armed an unprovable crossover
-    assert "stream_binding" not in order  # never became a leader
-    assert "active_solo_restore" in order  # fell back to solo active
-    # snapclient args cleared (fail-safe to solo => no client).
-    assert "JASPER_SNAPCLIENT_ARGS=\n" in target.read_text()
-    status = (tmp_path / "grouping-follower-status.json").read_text()
-    assert '"blocked_reason": "crossover_graph_unprovable"' in status
-    assert '"active_leader": false' in status
-
-
-def test_main_active_leader_unbond_disables_camilla2_and_restores(
-    tmp_path, monkeypatch
-):
-    """Unbond of an active leader (camilla#2 enabled is the discriminator): tear
-    camilla#2 down + restore camilla#1 via the leader stash. The untouched
-    active-follower restore path is NOT taken."""
-    import jasper.multiroom.active_leader_config as alc_mod
-    import jasper.multiroom.follower_config as fc_mod
-
-    target, order = _patch_main_io(monkeypatch, tmp_path, _disabled())
-    monkeypatch.setattr(reconcile_mod, "output_topology_state", lambda: (True, False))
-    _patch_active_leader(monkeypatch, order)
-    # camilla#2 enabled => this box WAS an active leader.
-    monkeypatch.setattr(
-        reconcile_mod,
-        "_systemctl_unit_state",
-        lambda query, unit: (
-            query == "is-enabled" and unit == reconcile_mod.CROSSOVER_UNIT
-        ),
-    )
-    monkeypatch.setattr(
-        alc_mod,
-        "restore_active_leader_solo_sync",
-        lambda: order.append("leader_restore") or "active_speaker_baseline.yml",
-    )
-    monkeypatch.setattr(
-        fc_mod,
-        "restore_active_follower_solo_sync",
-        lambda: order.append("follower_restore") or None,
-    )
-
-    rc = main(["--reason", "test"])
-
-    assert rc == 0
-    assert "disable_camilla2" in order  # camilla#2 torn down
-    assert "leader_restore" in order  # camilla#1 restored via the leader path
-    assert "follower_restore" not in order  # the follower path is not taken
-    # solo: snapcast cleared (no server, no client).
-    assert target.read_text() == f"{SERVER_KEY}=\n{CLIENT_KEY}=\n"
-
-
-def test_main_disabled_but_active_crossover_uses_leader_teardown(
-    tmp_path,
-    monkeypatch,
-):
-    """Runtime ownership wins when a partial prior disable cleared intent."""
-    import jasper.multiroom.active_leader_config as alc_mod
-    import jasper.multiroom.follower_config as fc_mod
-
-    target, order = _patch_main_io(monkeypatch, tmp_path, _disabled())
-    monkeypatch.setattr(reconcile_mod, "output_topology_state", lambda: (True, False))
-    _patch_active_leader(monkeypatch, order)
-    states = iter((False, True, False))  # disabled, active, inactive after stop
-    monkeypatch.setattr(
-        reconcile_mod,
-        "_systemctl_unit_state",
-        lambda _query, _unit: next(states),
-    )
-    monkeypatch.setattr(
-        alc_mod,
-        "restore_active_leader_solo_sync",
-        lambda: order.append("leader_restore") or "leader.yml",
-    )
-    monkeypatch.setattr(
-        fc_mod,
-        "restore_active_follower_solo_sync",
-        lambda: order.append("follower_restore") or "follower.yml",
-    )
-
-    assert main(["--reason", "test"]) == 0
-
-    assert "disable_camilla2" in order
-    assert "leader_restore" in order
-    assert "follower_restore" not in order
-    assert target.read_text() == f"{SERVER_KEY}=\n{CLIENT_KEY}=\n"
-
-
-def test_main_passive_leader_unchanged_never_arms_camilla2(tmp_path, monkeypatch):
-    """Solo-impact regression: a PASSIVE leader (box not active) keeps the
-    single-camilla pipe bake (apply_bonded_leader_config) and NEVER arms camilla#2
-    — the split did not change the passive-leader path."""
-    target, order = _patch_main_io(monkeypatch, tmp_path, _leader())
-    # is_active_speaker_box stays False (the _patch_main_io default).
-    _patch_active_leader(monkeypatch, order)
-
-    rc = main(["--reason", "test"])
-
-    assert rc == 0
-    assert "camilla_bonded" in order  # the unchanged passive-leader apply
-    assert "bake" not in order  # NOT the active-leader bake
-    assert "arm_camilla2" not in order  # camilla#2 never armed on a passive box
-    assert "stream_binding" in order  # still a leader hosting the stream
-    status = (tmp_path / "grouping-follower-status.json").read_text()
-    assert '"active_leader": false' in status
-
-
-def test_main_solo_active_box_takes_follower_path_not_leader_teardown(
-    tmp_path,
-    monkeypatch,
-):
-    """Solo-impact regression: a solo/active box whose camilla#2 is NOT enabled
-    (never an active leader) takes the untouched active-follower restore path and
-    never disables camilla#2 — the unit-enabled discriminator keeps the follower
-    path byte-identical."""
-    import jasper.multiroom.follower_config as fc_mod
-
-    target, order = _patch_main_io(monkeypatch, tmp_path, _disabled())
-    monkeypatch.setattr(reconcile_mod, "output_topology_state", lambda: (True, False))
-    _patch_active_leader(monkeypatch, order)
-    monkeypatch.setattr(
-        reconcile_mod,
-        "_systemctl_unit_state",
-        lambda _query, _unit: False,
-    )
-    monkeypatch.setattr(
-        fc_mod,
-        "restore_active_follower_solo_sync",
-        lambda: order.append("follower_restore") or None,
-    )
-
-    rc = main(["--reason", "test"])
-
-    assert rc == 0
-    assert "follower_restore" in order  # the untouched follower path
-    assert "disable_camilla2" not in order  # camilla#2 never touched
-    assert "leader_restore" not in order
-
-
-def test_main_unknown_topology_preserves_graph_before_any_mutation(
-    tmp_path,
-    monkeypatch,
-    caplog,
-):
-    """A corrupt active/passive classifier can never authorize restoration."""
-    import jasper.multiroom.active_leader_config as alc_mod
-    import jasper.multiroom.follower_config as fc_mod
-    import jasper.multiroom.leader_config as leader_mod
-
-    _target, order = _patch_main_io(monkeypatch, tmp_path, _disabled())
-    monkeypatch.setattr(
-        reconcile_mod,
-        "output_topology_state",
-        lambda: (None, False),
-    )
-    _patch_active_leader(monkeypatch, order)
-    monkeypatch.setattr(
-        alc_mod,
-        "restore_active_leader_solo_sync",
-        lambda: order.append("leader_restore") or "leader.yml",
-    )
-    monkeypatch.setattr(
-        fc_mod,
-        "restore_active_follower_solo_sync",
-        lambda: order.append("follower_restore") or "follower.yml",
-    )
-    monkeypatch.setattr(
-        leader_mod,
-        "restore_solo_config_sync",
-        lambda: order.append("passive_restore") or "flat.yml",
-    )
-
-    with caplog.at_level("ERROR", logger=reconcile_mod.logger.name):
-        rc = main(["--reason", "test"])
-
-    assert rc == 1
-    assert "apply" not in order
-    assert "leader_restore" not in order
-    assert "follower_restore" not in order
-    assert "passive_restore" not in order
-    fields = event_fields(caplog, "multiroom.reconcile.active_restore_blocked")
-    assert fields["reason"] == "active_speaker_topology_unknown"
-    assert fields["action"] == "preserve_runtime_graph"
-    status = (tmp_path / "grouping-follower-status.json").read_text()
-    assert '"blocked_reason": "active_speaker_topology_unknown"' in status
-
-
-def test_main_solo_active_box_blocks_restore_when_crossover_state_unknown(
-    tmp_path,
-    monkeypatch,
-    caplog,
-):
-    """Unknown camilla#2 ownership must never guess a solo restore path."""
-    import jasper.multiroom.active_leader_config as alc_mod
-    import jasper.multiroom.follower_config as fc_mod
-
-    _target, order = _patch_main_io(monkeypatch, tmp_path, _disabled())
-    monkeypatch.setattr(reconcile_mod, "output_topology_state", lambda: (True, False))
-    _patch_active_leader(monkeypatch, order)
-    monkeypatch.setattr(
-        reconcile_mod,
-        "_systemctl_unit_state",
-        lambda _query, _unit: None,
-    )
-    monkeypatch.setattr(
-        alc_mod,
-        "restore_active_leader_solo_sync",
-        lambda: order.append("leader_restore") or "leader.yml",
-    )
-    monkeypatch.setattr(
-        fc_mod,
-        "restore_active_follower_solo_sync",
-        lambda: order.append("follower_restore") or "follower.yml",
-    )
-
-    with caplog.at_level("ERROR", logger=reconcile_mod.logger.name):
-        rc = main(["--reason", "test"])
-
-    assert rc == 1
-    assert "disable_camilla2" not in order
-    assert "leader_restore" not in order
-    assert "follower_restore" not in order
-    assert "write" not in order
-    assert "outputd_restart" not in order
-    assert "apply" not in order
-    fields = event_fields(caplog, "multiroom.reconcile.active_restore_blocked")
-    assert fields["reason"] == "crossover_ownership_state_unknown"
-    assert fields["action"] == "preserve_runtime_graph"
-    status = (tmp_path / "grouping-follower-status.json").read_text()
-    assert '"blocked_reason": "crossover_ownership_state_unknown"' in status
-
-
-def test_main_crossover_teardown_failure_preserves_runtime_graph(
-    tmp_path,
-    monkeypatch,
-):
-    """Camilla#1 cannot reclaim the DAC when camilla#2 failed to stop."""
-    import jasper.multiroom.active_leader_config as alc_mod
-    import jasper.multiroom.follower_config as fc_mod
-
-    _target, order = _patch_main_io(monkeypatch, tmp_path, _disabled())
-    monkeypatch.setattr(reconcile_mod, "output_topology_state", lambda: (True, False))
-    _patch_active_leader(monkeypatch, order)
-    states = iter((True, True))
-    monkeypatch.setattr(
-        reconcile_mod,
-        "_systemctl_unit_state",
-        lambda _query, _unit: next(states),
-    )
-    monkeypatch.setattr(
-        reconcile_mod,
-        "_disable_crossover_unit",
-        lambda: order.append("disable_failed") or False,
-    )
-    monkeypatch.setattr(
-        alc_mod,
-        "restore_active_leader_solo_sync",
-        lambda: order.append("leader_restore") or "leader.yml",
-    )
-    monkeypatch.setattr(
-        fc_mod,
-        "restore_active_follower_solo_sync",
-        lambda: order.append("follower_restore") or "follower.yml",
-    )
-
-    assert main(["--reason", "test"]) == 1
-
-    assert "disable_failed" in order
-    assert "leader_restore" not in order
-    assert "follower_restore" not in order
-    assert "write" not in order
-    assert "apply" not in order
-    status = (tmp_path / "grouping-follower-status.json").read_text()
-    assert '"blocked_reason": "crossover_teardown_failed"' in status
-
-
-def test_main_crossover_must_report_inactive_after_teardown(
-    tmp_path,
-    monkeypatch,
-):
-    """A successful disable command is insufficient without inactive proof."""
-    import jasper.multiroom.active_leader_config as alc_mod
-
-    _target, order = _patch_main_io(monkeypatch, tmp_path, _disabled())
-    monkeypatch.setattr(reconcile_mod, "output_topology_state", lambda: (True, False))
-    _patch_active_leader(monkeypatch, order)
-    states = iter((True, True, True))  # still active after successful disable
-    monkeypatch.setattr(
-        reconcile_mod,
-        "_systemctl_unit_state",
-        lambda _query, _unit: next(states),
-    )
-    monkeypatch.setattr(
-        alc_mod,
-        "restore_active_leader_solo_sync",
-        lambda: order.append("leader_restore") or "leader.yml",
-    )
-
-    assert main(["--reason", "test"]) == 1
-
-    assert "disable_camilla2" in order
-    assert "leader_restore" not in order
-    assert "write" not in order
-    assert "apply" not in order
-    status = (tmp_path / "grouping-follower-status.json").read_text()
-    assert '"blocked_reason": "crossover_inactive_state_unproven"' in status
-
-
-def test_main_active_leader_skips_arm_when_bake_fails(tmp_path, monkeypatch):
-    """JTS5 incident regression (2026-06-23): if the camilla#1 bake FAILS, it
-    stays on its solo-active DAC baseline — so camilla#2 must NOT be armed."""
-    import jasper.multiroom.active_leader_config as alc_mod
-
-    target, order = _patch_main_io(monkeypatch, tmp_path, _leader())
-    monkeypatch.setattr(reconcile_mod, "output_topology_state", lambda: (True, False))
-    _patch_active_leader(monkeypatch, order)
-
-    def _boom():
-        order.append("bake_attempt")
-        raise RuntimeError("camilla#1 unreachable")
-
-    monkeypatch.setattr(alc_mod, "apply_active_leader_bake_sync", _boom)
-
-    rc = main(["--reason", "test"])
-
-    assert rc == 1
-    assert "bake_attempt" in order  # the bake was attempted...
-    assert "arm_camilla2" not in order  # ...but camilla#2 was NOT armed (no DAC fight)
-
-
-def test_main_active_leader_skips_arm_when_audio_hardware_reconcile_fails(
-    tmp_path,
-    monkeypatch,
-):
-    """After the bake and inert camilla#2 statefile seed, outputd must
-    re-converge to the active-content lane before camilla#2 can safely own the
-    grouping ring. If that handoff fails, leave camilla#2 unarmed."""
-    target, order = _patch_main_io(monkeypatch, tmp_path, _leader())
-    monkeypatch.setattr(reconcile_mod, "output_topology_state", lambda: (True, False))
-    _patch_active_leader(monkeypatch, order)
-    monkeypatch.setattr(
-        reconcile_mod,
-        "_run_audio_hardware_reconcile",
-        lambda *, reason: order.append("audio_hardware_failed") or False,
-    )
-
-    rc = main(["--reason", "test"])
-
-    assert rc == 1
-    assert "bake" in order
-    assert "seed" in order
-    assert "audio_hardware_failed" in order
-    assert "probe" not in order
-    assert "arm_camilla2" not in order
-
-
-def test_main_active_leader_skips_bake_when_camilla1_cannot_restart(
-    tmp_path,
-    monkeypatch,
-):
-    """If a prior failed active-leader attempt left camilla#2 holding the active
-    lane, reconcile first releases camilla#2 and reset-starts camilla#1. If
-    camilla#1 still cannot come back, do not bake or re-arm camilla#2."""
-    target, order = _patch_main_io(monkeypatch, tmp_path, _leader())
-    monkeypatch.setattr(reconcile_mod, "output_topology_state", lambda: (True, False))
-    _patch_active_leader(monkeypatch, order)
-    monkeypatch.setattr(
-        reconcile_mod,
-        "_ensure_unit_active",
-        lambda unit, *, reason: order.append("camilla1_start_failed") or False,
-    )
-
-    rc = main(["--reason", "test"])
-
-    assert rc == 1
-    assert "disable_camilla2" in order
-    assert "camilla1_start_failed" in order
-    assert "bake" not in order
-    assert "arm_camilla2" not in order
-
-
-def test_main_active_leader_skips_arm_and_restores_when_pcm_busy(
-    tmp_path,
-    monkeypatch,
-):
-    """jts3 EBUSY regression (2026-06-24): a successful camilla#1 bake is not
-    proof that camilla#1 has let go of the ACTIVE ring."""
-    import jasper.multiroom.active_leader_config as alc_mod
-
-    target, order = _patch_main_io(monkeypatch, tmp_path, _leader())
-    monkeypatch.setattr(reconcile_mod, "output_topology_state", lambda: (True, False))
-    _patch_active_leader(monkeypatch, order)
-    monkeypatch.setattr(
-        reconcile_mod,
-        "_wait_for_active_content_pcm_release",
-        lambda: (
-            order.append("probe_busy")
-            or reconcile_mod._PcmHandleProbeResult(
-                "busy",
-                "timeout",
-                detail="writer_lock_held: [Errno 35] Resource temporarily unavailable",
-                attempts=17,
-                timeout_sec=0.8,
-            )
-        ),
-    )
-    monkeypatch.setattr(
-        alc_mod,
-        "restore_active_leader_solo_sync",
-        lambda: order.append("leader_restore") or "active_speaker_baseline.yml",
-    )
-
-    rc = main(["--reason", "test"])
-
-    assert rc == 1
-    assert order.index("seed") < order.index("probe_busy")
-    assert "arm_camilla2" not in order
-    assert "leader_restore" in order
-    assert "stream_binding" not in order
-    # The first part of reconcile still writes the active endpoint snapclient
-    # args; fail-closed here is the late camilla handoff, not a permanent unbond.
-    body = target.read_text()
-    assert GROUPING_RING_PCM in body
-    status = (tmp_path / "grouping-follower-status.json").read_text()
-    assert '"blocked_reason": "active_content_pcm_busy"' in status
-    assert '"active_leader": false' in status
-
-
-def test_main_active_leader_fails_closed_when_writer_lock_absent(
-    tmp_path,
-    monkeypatch,
-):
-    """Hardening (P1 review #3): `unknown` is NOT positive proof of release, so
-    the reconciler fails CLOSED — restores solo-active and leaves camilla#2
-    un-armed, exactly like the busy path — rather than arming into a possible
-    DAC fight."""
-    import jasper.multiroom.active_leader_config as alc_mod
-
-    target, order = _patch_main_io(monkeypatch, tmp_path, _leader())
-    monkeypatch.setattr(reconcile_mod, "output_topology_state", lambda: (True, False))
-    _patch_active_leader(monkeypatch, order)
-    monkeypatch.setattr(
-        reconcile_mod,
-        "_wait_for_active_content_pcm_release",
-        lambda: (
-            order.append("probe_missing")
-            or reconcile_mod._PcmHandleProbeResult(
-                "unknown",
-                "writer_lock_absent",
-                detail="[Errno 2] No such file or directory",
-                attempts=1,
-                timeout_sec=0.8,
-            )
-        ),
-    )
-    monkeypatch.setattr(
-        alc_mod,
-        "restore_active_leader_solo_sync",
-        lambda: order.append("leader_restore") or "active_speaker_baseline.yml",
-    )
-
-    rc = main(["--reason", "test"])
-
-    assert rc == 1
-    assert order.index("seed") < order.index("probe_missing")
-    assert "arm_camilla2" not in order
-    assert "leader_restore" in order
-    assert "stream_binding" not in order
-    status = (tmp_path / "grouping-follower-status.json").read_text()
-    assert '"blocked_reason": "active_content_pcm_unverified"' in status
-    assert '"active_leader": false' in status
-    # Still wrote the active endpoint snapclient args — fail-closed here is the
-    # late camilla handoff, not a permanent unbond.
-    assert GROUPING_RING_PCM in target.read_text()
-
-
 def test_main_active_leader_fails_closed_through_the_real_writer_lock_probe(
     tmp_path,
     monkeypatch,
@@ -2436,7 +1179,6 @@ def test_main_active_leader_fails_closed_through_the_real_writer_lock_probe(
     """End-to-end with the REAL probe, no probe mock: the caller must actually
     consult ACTIVE_CONTENT_WRITER_LOCK_PATH. A busy lock (a live writer still
     owns the ACTIVE ring) blocks the arm and restores solo-active."""
-    import jasper.multiroom.active_leader_config as alc_mod
 
     lock = tmp_path / "active-content.ring.writer.lock"
     lock.write_bytes(b"")
@@ -2474,85 +1216,6 @@ def test_main_active_leader_fails_closed_through_the_real_writer_lock_probe(
     status = (tmp_path / "grouping-follower-status.json").read_text()
     assert '"blocked_reason": "active_content_pcm_busy"' in status
     assert target.read_text()
-
-
-def test_main_active_leader_skips_bake_and_arm_when_snapserver_down(
-    tmp_path,
-    monkeypatch,
-):
-    """JTS5 incident regression: snapserver not active (no Snapcast installed, or
-    it failed to start) means camilla#1's File-sink bake has no FIFO reader — so
-    neither the bake NOR the camilla#2 arm runs. camilla#1 keeps the DAC on its
-    solo baseline; no two-instance conflict, no reboot."""
-    target, order = _patch_main_io(monkeypatch, tmp_path, _leader())
-    monkeypatch.setattr(reconcile_mod, "output_topology_state", lambda: (True, False))
-    _patch_active_leader(monkeypatch, order)
-    # snapserver never came up (the bake gate must refuse).
-    monkeypatch.setattr(reconcile_mod, "_unit_is_active", lambda unit: False)
-
-    rc = main(["--reason", "test"])
-
-    assert rc == 1
-    assert "disable_camilla2" in order
-    assert "bake" not in order  # never baked onto a reader-less pipe
-    assert "arm_camilla2" not in order  # never armed camilla#2 (no DAC fight)
-
-
-# ---------- main(): snapcast provisioning (the grouping opt-in install) ----------
-
-
-def test_main_provisions_snapcast_when_active_before_units(tmp_path, monkeypatch):
-    """A valid enabled bond runs the snapcast opt-in install — BEFORE the units
-    come up, so the binaries exist before the snap units start."""
-    import jasper.multiroom.provision as provision_mod
-
-    target, order = _patch_main_io(monkeypatch, tmp_path, _follower())
-    monkeypatch.setattr(
-        provision_mod,
-        "ensure_snapcast_installed",
-        lambda **kw: order.append("provision") or {"state": "installed", "detail": ""},
-    )
-
-    rc = main(["--reason", "test"])
-
-    assert rc == 0
-    assert order.index("provision") < order.index("apply")
-
-
-def test_main_provision_failure_flips_rc_without_crashing(tmp_path, monkeypatch):
-    """A failed snapcast install is surfaced (rc=1) but never crashes the
-    reconcile — the unit plan still runs (fail-soft; the snap units just fail to
-    start and the box stays solo-safe)."""
-    import jasper.multiroom.provision as provision_mod
-
-    target, order = _patch_main_io(monkeypatch, tmp_path, _follower())
-    monkeypatch.setattr(
-        provision_mod,
-        "ensure_snapcast_installed",
-        lambda **kw: {"state": "failed", "detail": "no network"},
-    )
-
-    rc = main(["--reason", "test"])
-
-    assert rc == 1
-    assert "apply" in order  # the unit plan still ran
-
-
-def test_main_solo_does_not_provision(tmp_path, monkeypatch):
-    """A solo (disabled) box never touches apt — provisioning is gated on a valid
-    enabled bond, so a solo speaker carries zero snapcast footprint."""
-    import jasper.multiroom.provision as provision_mod
-
-    target, order = _patch_main_io(monkeypatch, tmp_path, _disabled())
-    monkeypatch.setattr(
-        provision_mod,
-        "ensure_snapcast_installed",
-        lambda **kw: order.append("provision") or {"state": "present", "detail": ""},
-    )
-
-    main(["--reason", "test"])
-
-    assert "provision" not in order
 
 
 def test_crossover_teardown_contains_spawn_oserror(monkeypatch, caplog):
@@ -2889,24 +1552,8 @@ def test_ensure_unit_active_contains_bounded_start_timeout(monkeypatch, caplog):
     )
 
 
-# --- the coupling no longer refuses a bond, and the gate that still can ------
-#
-# The coupling refusal's subject was outputd's dac_content lane, and the cutover
-# armed that lane onto the dac-content RING, which strands no second content
-# source — so that gate now fires for nobody and the tests below pin it.
-# `_patch_main_io` stubs `output_topology_state` to (False, True), a PASSIVE
-# box with a saved flat-capable layout: the DUMB member that carries the lane,
-# i.e. the shape that used to be refused.
-#
-# The refusal that CAN still fire on a dumb member is the fourth arming gate —
-# an outputd period the return ring's slot cannot carry — and the fail-safe
-# fallback machinery is otherwise exercised through the ACTIVE follower's
-# readiness gate (`_refuse_follower_bond`).
-
-
 def _refuse_follower_bond(monkeypatch):
     """Make main() take a LIVE fail-safe refusal on a follower."""
-    import jasper.multiroom.follower_config as fc_mod
 
     monkeypatch.setattr(reconcile_mod, "output_topology_state", lambda: (True, False))
 
@@ -2950,75 +1597,10 @@ def test_the_merged_env_outputd_starts_with_never_pairs_marker_and_bridge(
     assert dac_content_marker_contradicted(merged) is False
 
 
-def test_ring_armed_active_endpoint_may_bond(tmp_path, monkeypatch):
-    """B1's subject, from the other direction: an ACTIVE-speaker box whose
-    dac_content lane the writer clears is NOT refused by the ring gate.
-    """
-    _patch_main_io(monkeypatch, tmp_path, _leader())
-    # ACTIVE box: roleful topology, so no flat DAC graph is permitted and the
-    # dac_content lane is cleared by outputd_grouping_env.
-    monkeypatch.setattr(reconcile_mod, "output_topology_state", lambda: (True, False))
-
-    main([])
-
-    import json
-
-    status = json.loads((tmp_path / "grouping-follower-status.json").read_text())
-    assert status.get("blocked_reason") not in (
-        LANE_REFUSED_ACTIVE_ENDPOINT,
-        LANE_REFUSED_FLAT_OUTPUT_DENIED,
-    ), status
-
-
-def test_a_dumb_member_bonds(tmp_path, monkeypatch):
-    """THE CUTOVER: the fan-in transport no longer gates a DUMB member's bond."""
-    import json
-
-    target, order = _patch_main_io(monkeypatch, tmp_path, _leader())
-
-    assert main([]) == 0
-    assert "camilla_bonded" in order
-    # Bonded args, not the disabled (solo) shape — and onto the return ring.
-    assert f"--soundcard {DAC_CONTENT_RING_PCM} --player alsa" in target.read_text()
-    status = json.loads((tmp_path / "grouping-follower-status.json").read_text())
-    assert not status.get("blocked_reason")
-
-
-def test_refused_follower_status_allows_sources_after_solo_fallback(
-    tmp_path,
-    monkeypatch,
-):
-    """A refused follower is not left mute: the status main() persists un-parks
-    local sources, and the guard that reads it agrees."""
-    from jasper.grouping.effective_role import (
-        effective_local_sources_park_reason,
-        read_effective_role_status,
-    )
-
-    requested = _follower(leader_addr="192.168.1.50")
-    _patch_main_io(monkeypatch, tmp_path, requested)
-    _refuse_follower_bond(monkeypatch)
-
-    assert main([]) == 1
-    status_path = tmp_path / "grouping-follower-status.json"
-    status = read_effective_role_status(str(status_path))
-    assert status["blocked_reason"] == "graph_unprovable"
-    assert status["local_sources_allowed"] is True
-    assert (
-        effective_local_sources_park_reason(
-            requested,
-            status=status,
-            boot_id_reader=lambda: status["boot_id"],
-        )
-        is None
-    )
-
-
 def test_refused_follower_stays_parked_until_solo_unit_plan_succeeds(
     tmp_path,
     monkeypatch,
 ):
-    import json
 
     requested = _follower(leader_addr="192.168.1.50")
     _patch_main_io(monkeypatch, tmp_path, requested)
@@ -3035,56 +1617,3 @@ def test_refused_follower_stays_parked_until_solo_unit_plan_succeeds(
     assert main([]) == 1
     final = json.loads(status_path.read_text())
     assert final["local_sources_allowed"] is False
-
-
-def test_refused_follower_grant_write_failure_keeps_prior_deny(
-    tmp_path,
-    monkeypatch,
-):
-    import json
-
-    requested = _follower(leader_addr="192.168.1.50")
-    _patch_main_io(monkeypatch, tmp_path, requested)
-    _refuse_follower_bond(monkeypatch)
-    real_write = reconcile_mod._write_follower_status
-
-    def fail_only_grant(**kwargs):
-        if kwargs.get("local_sources_allowed") is True:
-            return False
-        return real_write(**kwargs)
-
-    monkeypatch.setattr(
-        reconcile_mod,
-        "_write_follower_status",
-        fail_only_grant,
-    )
-
-    assert main([]) == 1
-    final = json.loads((tmp_path / "grouping-follower-status.json").read_text())
-    assert final["local_sources_allowed"] is False
-
-
-def test_refused_follower_with_unknown_crossover_state_keeps_sources_denied(
-    tmp_path,
-    monkeypatch,
-):
-    """A requested follower refused by the active-endpoint precheck falls back
-    to solo-active; if crossover ownership then cannot be proven, sources
-    stay denied rather than granted with no restore run."""
-    import json
-
-    requested = _follower(leader_addr="192.168.1.50")
-    _patch_main_io(monkeypatch, tmp_path, requested)
-    _refuse_follower_bond(monkeypatch)
-    monkeypatch.setattr(
-        reconcile_mod,
-        "_systemctl_unit_state",
-        lambda _query, _unit: None,
-    )
-
-    assert main([]) == 1
-
-    status = json.loads((tmp_path / "grouping-follower-status.json").read_text())
-    assert status["local_sources_allowed"] is False
-    assert status["blocked_reason"] == "crossover_ownership_state_unknown"
-    assert status["active_follower"] is False
