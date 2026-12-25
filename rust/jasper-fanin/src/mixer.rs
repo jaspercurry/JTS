@@ -182,15 +182,6 @@ fn drain_avail_bucket(avail: i64) -> usize {
     }
 }
 
-/// Emit the rate-limited drain-stats INFO line every this many drains. Gated by
-/// the drain counter itself (no wall clock) so the cadence costs nothing on the
-/// hot path. `2^15` ≈ one line per ~3 min at the default 256-frame render period
-/// (5.33 ms/cycle) — deliberately coarse: one drain is recorded every render
-/// cycle the gadget PCM is open, INCLUDING while the host is attached but idle,
-/// so a tighter cadence would spam the persistent journal 24/7 on a
-/// direct-enabled box.
-const DRAIN_STATS_LOG_EVERY: u64 = 1 << 15;
-
 /// Length of the direct drain's i32 chunk-read scratch.
 ///
 /// The drain reads the gadget in chunks of at most [`DIRECT_PERIOD_FRAMES`]
@@ -308,8 +299,8 @@ pub(crate) fn direct_health_str_from_obs(d: &DirectObservability) -> &'static st
 
 /// Cadence for the HANDLE-LIVENESS probe, in render PERIODS between one
 /// `snd_pcm_status(2)` ioctl on the open capture handle. The probe is a real
-/// syscall (unlike the mmap-served `avail_update`), so it rides the drain-stats
-/// housekeeping cadence rather than the per-period hot path.
+/// syscall (unlike the mmap-served `avail_update`), so it does not run on every
+/// period.
 const DIRECT_LIVENESS_PROBE_EVERY_PERIODS: u64 =
     periods_for_ms(DIRECT_LIVENESS_PROBE_MS, PERIOD_FRAMES, SAMPLE_RATE);
 
@@ -1446,9 +1437,9 @@ mod tests {
     fn drain_stats_record_accumulates() {
         let stats = DrainStats::default();
         // Record three samples across three buckets.
-        assert_eq!(stats.record(64), 1); // bucket 1
-        assert_eq!(stats.record(186), 2); // bucket 2
-        assert_eq!(stats.record(320), 3); // bucket 5
+        stats.record(64); // bucket 1
+        stats.record(186); // bucket 2
+        stats.record(320); // bucket 5
         assert_eq!(stats.count.load(Ordering::Relaxed), 3);
         assert_eq!(stats.sum.load(Ordering::Relaxed), 64 + 186 + 320);
         assert_eq!(stats.max.load(Ordering::Relaxed), 320);

@@ -127,16 +127,13 @@ pub struct DrainStats {
 impl DrainStats {
     /// Record one drain-entry avail sample (frames). Lock-free, allocation-free,
     /// syscall-free — safe to call every render cycle on the hot path. Negative
-    /// avail (never seen at a real `Ok` reading) is clamped to 0. Returns the
-    /// post-increment count so the caller can rate-limit its INFO log off it
-    /// without a second load.
-    pub(crate) fn record(&self, avail: i64) -> u64 {
+    /// avail (never seen at a real `Ok` reading) is clamped to 0.
+    pub(crate) fn record(&self, avail: i64) {
         let a = avail.max(0) as u64;
-        let count = self.count.fetch_add(1, Ordering::Relaxed) + 1;
+        self.count.fetch_add(1, Ordering::Relaxed);
         self.sum.fetch_add(a, Ordering::Relaxed);
         self.max.fetch_max(a, Ordering::Relaxed);
         self.hist[drain_avail_bucket(avail)].fetch_add(1, Ordering::Relaxed);
-        count
     }
 }
 
@@ -515,11 +512,11 @@ fn drain_direct_capture(
         };
         if !drain_entry_recorded {
             drain_entry_recorded = true;
-            record_drain_entry(input, avail);
             // Track the zero-avail streak on the drain-ENTRY sample only (once
             // per drain call, like the dwell stats); see
             // `frames_flowed_since_open` and `zero_avail_streak` for the gate.
             if let Some(obs) = &input.direct_obs {
+                obs.drain_stats.record(avail);
                 if avail == 0 {
                     let streak = obs.zero_avail_streak.fetch_add(1, Ordering::Relaxed) + 1;
                     let flowed = obs.frames_flowed_since_open.load(Ordering::Relaxed);
@@ -601,30 +598,6 @@ fn drain_direct_capture(
         }
     }
     DirectDrainOutcome::Ok
-}
-
-/// Record one drain-ENTRY avail sample into the lane's since-boot drain stats
-/// and, every [`DRAIN_STATS_LOG_EVERY`] drains, hand a summary to
-/// `fanin-ring-log`. A `None` `direct_obs` (never true on a direct lane) is a
-/// silent no-op.
-fn record_drain_entry(input: &Input, avail: i64) {
-    let Some(obs) = &input.direct_obs else {
-        return;
-    };
-    let stats = &obs.drain_stats;
-    let count = stats.record(avail);
-    // The counter itself is the rate limiter: log only on the exact multiple so
-    // there is no separate "last logged" state and the cadence is O(1).
-    if count % DRAIN_STATS_LOG_EVERY == 0 {
-        let sum = stats.sum.load(Ordering::Relaxed);
-        let max = stats.max.load(Ordering::Relaxed);
-        input.log(LaneEvent::DirectDrainStats {
-            drains: count,
-            mean_avail: (sum as f64) / (count as f64),
-            max_avail: max,
-            hist: std::array::from_fn(|i| stats.hist[i].load(Ordering::Relaxed)),
-        });
-    }
 }
 
 /// Recover a direct-capture xrun (EPIPE/ESTRPIPE): count it, `try_recover` the

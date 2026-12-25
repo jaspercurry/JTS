@@ -107,12 +107,6 @@ pub(crate) enum LaneEvent {
         opens: u64,
         retries: u64,
     },
-    DirectDrainStats {
-        drains: u64,
-        mean_avail: f64,
-        max_avail: u64,
-        hist: [u64; 6],
-    },
     DecayRefill(RefillEdge),
 }
 
@@ -230,16 +224,6 @@ fn log_lane_event(label: &str, device: &str, event: LaneEvent) {
         } => info!(
             "event=fanin.usb_direct.present device={} buffer_frames={} opens={} retries={} (reopened)",
             device, buffer_frames, opens, retries,
-        ),
-        LaneEvent::DirectDrainStats {
-            drains,
-            mean_avail,
-            max_avail,
-            hist,
-        } => info!(
-            "event=fanin.direct.drain_stats device={} drains={} mean_avail={:.1} max_avail={} \
-             hist=[{},{},{},{},{},{}] (frames; buckets [0,64,128,192,256,320,+))",
-            device, drains, mean_avail, max_avail, hist[0], hist[1], hist[2], hist[3], hist[4], hist[5],
         ),
         LaneEvent::DecayRefill(RefillEdge::Enter { deficit_frames }) => info!(
             "event=fanin.decay_refill state=enter reason=not_l0 deficit_frames={}",
