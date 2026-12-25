@@ -419,7 +419,6 @@ class MeasurementPriors:
 
 @dataclass(frozen=True)
 class SegmentLocation:
-
     segment_id: str
     kind: str
     role: str | None
@@ -765,7 +764,6 @@ class AnchorEvidence:
 
 @dataclass(frozen=True)
 class ProgramAnalysis:
-
     phase: str
     stimulus_id: str
     locations: tuple[SegmentLocation, ...]

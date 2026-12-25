@@ -39,7 +39,6 @@ def branch_gap_null_depth_ceiling_db(gap_db: float) -> float:
     return float(-20.0 * np.log10(residual))
 
 
-
 @dataclass(frozen=True)
 class _Candidate:
     f_hz: float

@@ -335,7 +335,7 @@ def _wrong_mic(record: Any, device: Mapping[str, Any] | None) -> str | None:
         return None
     token = _label_token(label)
     if any(_label_token(alias) in token for alias in model_label_aliases(model_key)):
-            return None
+        return None
     for other_key, spec in SUPPORTED_MODELS.items():
         if other_key == model_key:
             continue

@@ -106,9 +106,6 @@ def _idx_to_ms(idx: int, sample_rate: float) -> float:
     return 1000.0 * idx / sample_rate
 
 
-
-
-
 def _fragment(
     *,
     direct_peak_ms: float,
@@ -206,7 +203,6 @@ def search_bound_ms(declared_first_bounce_s: float | None) -> float:
     """Where the gate window ends after the direct peak: the declared room's first bounce
     at the capture's distance, or :data:`SEARCH_T_MAX_MS` with no room declared."""
     return SEARCH_T_MAX_MS if declared_first_bounce_s is None else 1000.0 * float(declared_first_bounce_s)
-
 
 
 def gate_impulse_response(

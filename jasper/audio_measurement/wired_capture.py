@@ -492,6 +492,7 @@ class WiredRecorder:
             self._first_chunk.set()
 
     def _judge(self, unjudged: list[bytes]) -> None:
+        """Hand the unjudged periods to the SPL stop; raise its error if one went over."""
         periods = unjudged[:]
         unjudged.clear()
         if self.spl_monitor is not None and periods:

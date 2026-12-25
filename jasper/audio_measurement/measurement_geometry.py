@@ -49,7 +49,6 @@ _NULL_FLOOR_MAGNITUDE = 10.0 ** (BOUNDARY_PRIOR_NULL_FLOOR_DB / 20.0)
 
 
 class GeometryFieldError(ValueError):
-
     def __init__(self, field: str, message: str, *, declared: Mapping[str, float] | None = None) -> None:
         super().__init__(message)
         self.field = field

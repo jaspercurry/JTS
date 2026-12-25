@@ -571,6 +571,7 @@ def mesm_gap_samples(
 def courtesy_tone_gain_db(
     reference_gain_db: float, *, margin_db: float = COURTESY_TONE_MARGIN_DB,
 ) -> float:
+    """Clamped so the tone never exceeds ``reference_gain_db`` and is never positive."""
     return min(reference_gain_db - margin_db, reference_gain_db, 0.0)
 
 
@@ -783,9 +784,9 @@ def build_measure_program(
 
     ``gain_plan`` maps role to digital gain (dBFS, non-positive).
     ``sweep_duration_limits_s`` maps role to the longest ONE sweep its safety
-    limits allow; a nominal duration can round up past it, so this fits
-    :func:`~jasper.audio_measurement.sweep.phase_closing_duration_s` instead, at
-    ~0.024 dB SNR cost.
+    limits allow; a nominal duration can round up past it (150-4000 Hz asked for
+    4.0 s realizes 4.00577 s), so this fits the longest phase-closing sweep at or
+    below it instead, at ~0.024 dB SNR cost.
 
     ``sweep_band_hz`` bounds every sweep and pilot inside each role's own
     band. ``gap_s`` replaces the MESM inter-sweep rule (:func:`mesm_gap_samples`)
@@ -1146,7 +1147,6 @@ def is_level_probe(program: ExcitationProgram) -> bool:
 
 
 class SummedSweepUnavailable(ValueError):
-
     def __init__(self, reason: str, message: str) -> None:
         super().__init__(message)
         self.reason = reason
