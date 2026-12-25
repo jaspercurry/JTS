@@ -62,7 +62,7 @@ def _volume_floor_tone_wav_path() -> Path:
         f"volume_floor_reference_{freq_key}Hz_"
         f"{int(VOLUME_FLOOR_TONE_CHUNK_DURATION_S * 1000)}ms_"
         f"{int(abs(VOLUME_FLOOR_TONE_SOURCE_DBFS) * 10)}dbm_"
-        f"{VOLUME_FLOOR_TONE_SAMPLE_RATE}Hz.wav"
+        f"{VOLUME_FLOOR_TONE_SAMPLE_RATE}Hz_rounded.wav"
     )
     if wav_path.exists():
         return wav_path
@@ -91,7 +91,7 @@ def _volume_floor_tone_wav_path() -> Path:
             if samples_written >= total_n:
                 break
     out = np.concatenate(parts)[:total_n]
-    int16 = (np.clip(out, -1.0, 1.0) * 32767.0).astype(np.int16)
+    int16 = np.rint(np.clip(out, -1.0, 1.0) * 32767.0).astype(np.int16)
     tmp_path = wav_path.with_name(f".{wav_path.name}.{uuid.uuid4().hex}.tmp")
     try:
         wavfile.write(str(tmp_path), sample_rate, int16)
