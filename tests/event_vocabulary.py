@@ -55,7 +55,7 @@ PREFIX_OWNERS: dict[str, tuple[str, ...]] = {
     "usbsink": ("jasper", "volume"),
     "voice": ("voice", "web"),
     "volume": ("camilla", "control", "tools", "volume"),
-    "wake": ("voice", "web"),
+    "wake": ("voice",),
     "weather": ("tools", "web"),
     "wifi": ("net", "web"),
 }

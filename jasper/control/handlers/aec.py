@@ -28,14 +28,9 @@ from ._base import ControlHandlerMixin, logger
 
 _USB_MIC_APPLY_UNIT = "jasper-usbmic-apply.service"
 _maintenance_logger = logging.getLogger(aec_endpoints.__name__)
-# These kicks and the AEC-bridge restart answer a
-# POST jasper-web proxies with a `proxy_post` timeout
-# (wake_setup._AEC_BROKER_KICK_PROXY_TIMEOUT_SEC, 15 s) sized to clear two
-# broker legs at this bound plus the broker's client socket margin
-# (source_intent_units._CLIENT_SOCKET_MARGIN_SEC, 5 s each) -- 2 * (2 + 5) = 14 s.
-# A `--no-block` systemctl call itself returns in ms regardless of this
-# bound; keep it small so raising the proxy timeout does not have to chase a
-# larger one here.
+# A `--no-block` systemctl call returns in ms, so this bounds only a stuck
+# broker. A kick can spend it twice (reset-failed, then the verb), each time plus
+# source_intent_units._CLIENT_SOCKET_MARGIN_SEC: 14 s, inside nginx's 60 s.
 _ONESHOT_KICK_TIMEOUT_SEC = 2.0
 
 
@@ -293,8 +288,6 @@ class AecRoutes(ControlHandlerMixin):
                 verb="restart",
                 reason="usb_mic_leg",
                 no_block=True,
-                # jasper-web's /aec/usb-mic-leg proxy_post budgets for two
-                # legs at this bound (wake_setup._AEC_BROKER_KICK_PROXY_TIMEOUT_SEC).
                 timeout=_ONESHOT_KICK_TIMEOUT_SEC,
                 reset_timeout=_ONESHOT_KICK_TIMEOUT_SEC,
             )
@@ -376,9 +369,8 @@ class AecRoutes(ControlHandlerMixin):
     def _post_aec_commission(self) -> None:
         # One-tap chip-AEC re-commissioning: start the root oneshot that runs
         # the audible measurement (minutes; stops voice/AEC while it runs).
-        # Button-initiated only — nothing else starts this unit. Token-gated
-        # like the other high-impact /aec mutations. The lock makes
-        # check-then-start atomic across worker threads.
+        # Button-initiated only — nothing else starts this unit. The lock
+        # makes check-then-start atomic across worker threads.
         with _aec_commission_start_lock:
             if _aec_commission_running():
                 self._send_json(

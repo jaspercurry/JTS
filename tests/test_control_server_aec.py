@@ -36,6 +36,24 @@ def test_json_array_body_is_treated_as_empty_body(server_with_coordinator):
     assert "error" in body
 
 
+@pytest.mark.parametrize(("route", "payload"), [
+    ("/aec/usb-mic", {"enabled": "yes"}),
+    ("/aec/usb-mic-leg", {"leg": " "}),
+    ("/aec/threshold", {"threshold": "loud"}),
+    ("/aec/threshold", {"threshold": 2.0}),
+])
+def test_an_invalid_wake_page_value_is_refused_before_any_restart(
+    monkeypatch, server_with_coordinator, route, payload,
+):
+    base, _ = server_with_coordinator
+    calls = _record_broker(monkeypatch)
+
+    status, body = _post(f"{base}{route}", payload)
+
+    assert (status, calls) == (400, [])
+    assert body["error"]
+
+
 def test_aec_threshold_persists_and_restarts_voice(
     monkeypatch, tmp_path, server_with_coordinator,
 ):

@@ -33,10 +33,10 @@ a hand-rolled hook; several compose with `first_match(...)`.
 
 `post_guard = "header"` runs `guard_mutating_request` ahead of any body read,
 and those POST bodies wear `@json_body`. `post_guard = "per-body"` lets each body declare
-`@form_guarded` (token in the form body), `@header_guarded` (token in the
-header) or `@read_guarded` (read-only probe: no token, cross-site navigations
-refused). A GET that changes state is a table entry wrapped in
-`read_guarded(...)`, which composes the permissive read guard to the strict one.
+`@form_guarded` (token in the form body) or `@read_guarded` (read-only probe:
+no token, cross-site navigations refused). A GET that changes state is a table
+entry wrapped in `read_guarded(...)`, which composes the permissive read guard
+to the strict one.
 
 Every `<form method="post">` includes `{csrf_field_html(csrf_token)}`. Every
 page that uses fetch() for state changes includes
@@ -80,7 +80,6 @@ from ..control.service_restart import (
     RestartOutcome,
     bonded_follower_active,
 )
-from ..platform import control_client as control
 from ..identity.identity_state import management_read_allowed, mutating_request_allowed
 from jasper.platform.log_event import log_event
 from ..grouping import config as grouping_config, effective_role
@@ -676,9 +675,6 @@ def reject_csrf(handler: BaseHTTPRequestHandler) -> None:
     handler.wfile.write(body)
 
 
-# Each wrapper below stamps `csrf_mode` on the callable it returns, so a
-# route table declares per route which axis guards it. tests/
-# test_web_wizard_conventions.py pins each mode's behaviour off that marker.
 def form_guarded(
     fn: Callable[[BaseHTTPRequestHandler, dict[str, str]], None],
 ) -> Callable[[BaseHTTPRequestHandler], None]:
@@ -693,31 +689,13 @@ def form_guarded(
             reject_csrf(handler)
             return
         fn(handler, form)
-    setattr(route, "csrf_mode", "form")
-    return route
-
-
-def header_guarded(
-    fn: Callable[[BaseHTTPRequestHandler], None],
-) -> Callable[[BaseHTTPRequestHandler], None]:
-    """`form_guarded`'s sibling for a route whose CSRF token rides in the
-    X-CSRF-Token header: the guard runs before any body read, so a rejected
-    POST leaves the request body unconsumed. Wizards whose POST guard varies
-    per route declare it here rather than in their dispatcher."""
-    @functools.wraps(fn)
-    def route(handler: BaseHTTPRequestHandler) -> None:
-        if not guard_mutating_request(handler):
-            reject_csrf(handler)
-            return
-        fn(handler)
-    setattr(route, "csrf_mode", "header")
     return route
 
 
 def read_guarded(
     fn: Callable[[BaseHTTPRequestHandler], None],
 ) -> Callable[[BaseHTTPRequestHandler], None]:
-    """The siblings' third axis, for a POST that only reads: no CSRF token,
+    """`form_guarded`'s sibling for a POST that only reads: no CSRF token,
     but the read guard runs with cross-site top-level navigations refused,
     so a cross-site auto-submitting form cannot reach the body. The
     permissive default exists for links and OAuth redirect-follows into a
@@ -727,7 +705,6 @@ def read_guarded(
         if not guard_read_request(handler, allow_cross_site_navigation=False):
             return
         fn(handler)
-    setattr(route, "csrf_mode", "read")
     return route
 
 
@@ -758,9 +735,8 @@ def resolve_samples(samples: RouteTable) -> Callable[[Resolver], Resolver]:
     """Name one concrete path per prefix family a `resolve=` hook answers.
 
     `@resolve_samples({"/pair/AA:BB:CC:DD:EE:FF/stream": _get_pair_stream})`
-    stamps the mapping on the hook the way `csrf_mode` rides on a guard
-    wrapper: dispatch ignores it, and the generic route pins read it so a
-    `/pair/<addr>/stream` family is covered
+    stamps the mapping on the hook: dispatch ignores it, and the generic
+    route pins read it so a `/pair/<addr>/stream` family is covered
     by the same 403 / 404 / malformed-body pins an exact table key gets.
     """
     def mark(hook: Resolver) -> Resolver:
@@ -826,7 +802,7 @@ def dispatch_post(
     """Route a wizard POST. Unknown paths 404 before any guard, never
     revealing CSRF state. `guard="header"` runs the mutating chokepoint
     here, ahead of any body read; `guard="per-body"` guards nothing — each
-    route body wears `@form_guarded` / `@header_guarded` / `@read_guarded`.
+    route body wears `@form_guarded` / `@read_guarded`.
 
     `run=` is the guarded-call hook for a dispatcher that owns a policy no
     route body can (sound_setup blocks content DSP on a bonded
@@ -1052,68 +1028,10 @@ def api_key_token_is_valid(value: str) -> bool:
     return bool(_API_KEY_TOKEN_RE.fullmatch(value))
 
 
-# ---------------------------------------------------------------------------
-# jasper-control HTTP proxy helpers.
-# ---------------------------------------------------------------------------
-#
-# Several wizards (today: /system, /wake) forward a handful of read +
-# write endpoints to the jasper-control daemon on 127.0.0.1:8780. These
-# are thin wrappers over jasper.platform.control_client (the one owner of the base
-# URL / transport / error model); they keep the `(status, body)` tuple +
-# unreachable-to-502 contract the wizard callers depend on.
-
-DEFAULT_CONTROL_BASE = control.DEFAULT_BASE_URL
-
-
-def proxy_get(
-    path: str,
-    *,
-    control_base: str = DEFAULT_CONTROL_BASE,
-    timeout: float = 30.0,
-) -> tuple[int, bytes]:
-    """Proxy a GET to jasper-control. Returns `(status, body)`. On
-    transport failure, returns `(502, {"error": "..."} JSON)` so the
-    caller can write it straight through to its own JSON client without
-    branching on transport errors vs HTTP errors. A non-2xx upstream
-    status is forwarded verbatim as `(status, body)`."""
-    try:
-        r = control.get(path, base_url=control_base, timeout=timeout)
-        return r.status, r.body
-    except control.ControlError as e:
-        return 502, json.dumps(
-            {"error": f"jasper-control unreachable: {e}"},
-        ).encode()
-
-
-def proxy_post(
-    path: str,
-    *,
-    control_base: str = DEFAULT_CONTROL_BASE,
-    timeout: float = 5.0,
-    body: bytes | None = None,
-) -> tuple[int, bytes]:
-    """Proxy a POST to jasper-control. `body` defaults to empty (for
-    parameterless action endpoints); pass JSON bytes for endpoints that
-    take parameters. Same `(status, body)` contract as `proxy_get`."""
-    try:
-        r = control.post(
-            path, data=(body or b""), base_url=control_base, timeout=timeout,
-        )
-        return r.status, r.body
-    except control.ControlError as e:
-        return 502, json.dumps(
-            {"error": f"jasper-control unreachable: {e}"},
-        ).encode()
-
-
 def send_proxy_json(
     handler: BaseHTTPRequestHandler, body: bytes, *, status: int = 200,
 ) -> None:
-    """Write a proxied JSON body back to the client. Sends the right
-    Content-Type / Content-Length / Cache-Control headers so the
-    browser-side fetch() sees a well-formed JSON response even when
-    the upstream is down (and we're forwarding a 502 from proxy_get
-    / proxy_post)."""
+    """Write an already encoded JSON body with its headers."""
     handler.send_response(status)
     handler.send_header("Content-Type", "application/json")
     handler.send_header("Content-Length", str(len(body)))

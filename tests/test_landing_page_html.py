@@ -15,9 +15,13 @@ from pathlib import Path
 
 import pytest
 
-from jasper.control.server import _GET_ROUTES
+from jasper.control.server import _GET_ROUTES, _POST_ROUTES
 from jasper.identity.install_profile import system_capabilities_for_profile
 from jasper.net.wifi import CONNECT_NEW_TIMEOUT_CEILING
+from jasper.platform.source_intent_units import (
+    USB_COUPLING_UNIT,
+    unit_action_timeout_sec,
+)
 from jasper.web.landing import render_landing
 from jasper.web.nav import hub_paths, render_hub
 
@@ -599,6 +603,7 @@ def test_both_nginx_profiles_have_canonical_sound_route_parity() -> None:
 # Removal condition and the rest of the rule: ADR-0253 §7, ADR-0268.
 _CONF_LOCATION_DIFF_ALLOWLIST = {
     frozenset({80}): frozenset({
+        "/aec",
         "/assistant/wake/",
         "/mic",
     }),
@@ -676,7 +681,7 @@ def test_assistant_pages_proxy_at_their_hub_path(conf_path: Path) -> None:
     )
 
 
-# Public path -> the jasper-control route that answers it. An open page polls
+# Public path -> the jasper-control route that answers it. A page polls or posts
 # these, so none may pass through a socket-activated wizard and hold it awake.
 _CONTROL_READS = {
     "/volume": "/volume",
@@ -685,13 +690,37 @@ _CONTROL_READS = {
     "/system/data.json": "/system/snapshot",
     "/system/diagnostics.json": "/system/diagnostics",
 }
+_CONTROL_POSTS = {
+    path: path for path in _POST_ROUTES if path.startswith("/system/")
+}
+_CONTROL_WAKE_READS = {"/aec": "/aec", "/mic": "/mic"}
+_CONTROL_WAKE_POSTS = {
+    path: path for path in _POST_ROUTES if path.startswith("/aec/")
+}
 
 
-@pytest.mark.parametrize("profile", nginx_site.PROFILE_CONFS)
-def test_the_polled_reads_go_straight_to_jasper_control(profile: str) -> None:
-    for path, route in _CONTROL_READS.items():
-        assert route in _GET_ROUTES
+@pytest.mark.parametrize(("profile", "reads", "posts"), [
+    ("full", _CONTROL_READS | _CONTROL_WAKE_READS, _CONTROL_POSTS | _CONTROL_WAKE_POSTS),
+    ("streambox", _CONTROL_READS, _CONTROL_POSTS),
+])
+def test_what_an_open_page_calls_goes_straight_to_jasper_control(
+    profile, reads, posts,
+) -> None:
+    assert set(reads.values()) <= set(_GET_ROUTES)
+    for path, route in (reads | posts).items():
         assert nginx_site.upstream(profile, path) == f"127.0.0.1:8780{route}"
+
+
+def test_nginx_waits_for_the_usb_latency_verdict() -> None:
+    [(_, locations)] = nginx_site.servers(nginx_site.conf_text("full"))
+    wait = re.search(
+        r"proxy_read_timeout (\d+)s;", locations[("=", "/system/usb-latency")],
+    )
+    # jasper-control waits this long for the unit's start; the margin covers the
+    # broker socket.
+    assert wait and int(wait.group(1)) >= (
+        unit_action_timeout_sec(USB_COUPLING_UNIT, "start") + 20
+    )
 
 
 @pytest.mark.parametrize(

@@ -71,7 +71,7 @@ PEER_RESPONSE_MAX_BYTES = 64 * 1024
 # legitimately large and they move: on a Pi 5 /system/snapshot
 # measured 53,407 B and then 62,850 B minutes later — 96% of the peer cap — with
 # /state at 46,858 B and /system/diagnostics at 32,557 B. The peer cap would
-# fail the local dashboard on the next block that grows, so the local read
+# fail the doctor on the next block that grows, so the local read
 # gets its own number with room to move.
 LOCAL_RESPONSE_MAX_BYTES = 1024 * 1024
 
@@ -156,10 +156,9 @@ def _request(
     passes :data:`PEER_RESPONSE_MAX_BYTES`.
 
     ``body`` is a dict serialized to JSON; ``data`` is a pre-encoded JSON
-    body sent verbatim (the byte-forwarding path the web wizards' proxy
-    uses). Pass at most one. ``headers`` adds extra request headers (the
-    household credential on a peer ``/grouping/set``). It never overrides
-    ``Content-Type``.
+    body sent verbatim (a pair follower forwards its caller's bytes). Pass at
+    most one. ``headers`` adds extra request headers (the household credential
+    on a peer ``/grouping/set``). It never overrides ``Content-Type``.
     """
     parts = urlsplit(base_url)
     conn = http.client.HTTPConnection(
@@ -245,14 +244,13 @@ def post(
     path: str,
     body: dict | None = None,
     *,
-    data: bytes | None = None,
     base_url: str = DEFAULT_BASE_URL,
     timeout: float = DEFAULT_TIMEOUT,
     headers: dict[str, str] | None = None,
     max_bytes: int = LOCAL_RESPONSE_MAX_BYTES,
 ) -> ControlResponse:
     return _request(
-        "POST", path, base_url=base_url, body=body, data=data,
+        "POST", path, base_url=base_url, body=body,
         timeout=timeout, headers=headers, max_bytes=max_bytes,
     )
 
