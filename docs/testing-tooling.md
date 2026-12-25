@@ -30,12 +30,10 @@ restate either.
 | Diagnose a bridge / AEC issue forensically | [AEC / bridge forensics](#aec--bridge-forensics) |
 | Read the reverse `JTS Mic` emit→ALSA-write latency | [USB microphone export latency](#usb-microphone-export-latency) |
 | Hold a field incident still in CI as a committed fixture | [Committed incident replay](#committed-incident-replay) |
-| Find what a measurement change actually moved, at value level | [Reading comparator (pre/post value diff)](#reading-comparator-prepost-value-diff) |
 | Detect, probe, or move the USB turntable | [USB turntable](#usb-turntable) |
 | Pull a crossover-v2 round's evidence off the Pi | [Crossover-v2 round banking](#crossover-v2-round-banking) |
 | Run, read, prescribe or apply a speaker-tuning round | [Tuning tools](#tuning-tools) |
 | Predict a woofer pair without a room (near-field takes x a Boundary Lab cabinet solve) | [`scripts/cabinet-model/README.md`](../scripts/cabinet-model/README.md) — optional; needs Boundary Lab and a solved case from the CAD repo |
-| Sweep for roadmap-dated phrasing that may have gone stale | [`scripts/tense-grep.sh`](../scripts/tense-grep.sh) — advisory, always exits 0; `--all` sweeps the whole repo |
 
 ---
 
@@ -309,40 +307,6 @@ and the alignment pair at `..._alignment_incident_20260816/`. Copy the shape:
   source's path and sha256 ride in `_provenance` instead. Where evidence must be
   substituted, earn it with an assertion about SCALE and **name the frame a
   banked number was computed in beside it**.
-
----
-
-## Reading comparator (pre/post value diff)
-
-```sh
-PYTHONPATH=. .venv/bin/python scripts/compare-readings.py before.json after.json
-```
-
-Answers **what did this measurement change actually move?** — at value level,
-across every reading a change touches, not just the ones a test pins. A lane can
-only go red on one of the three places a reading lives: pins, a value absorbed
-inside a `pytest.approx` tolerance, and prose homes that restate the same fact.
-
-- **Producing the dumps is the caller's job, deliberately.** Which readings
-  matter is a property of the change, so a measurement PR writes a throwaway
-  dump script that drives the shipped code paths and serializes what it got. A
-  dump maps a name to a bare value or to `{"value": …, "tolerance": …,
-  "homes": [...]}`; `tolerance`/`homes` are read from the **after** dump so one
-  file owns that metadata. Home paths resolve relative to cwd.
-- **It does not replace the human-run corpus lane and it is not CI.** A
-  tolerance-absorbed move is a reported class, not a pass, printed with the
-  headroom the move left; every section prints its count even at zero, and a
-  reading present in only one dump is named rather than dropped.
-- **Prose-home hits are candidate sites for a human to judge.** Declared homes
-  are scanned for renderings of the **before** value at 0–6 decimal places, one
-  hit per line at the most specific match; a rendering that also renders the
-  after value is skipped, and renderings under three characters or with their
-  last significant digit rounded away are dropped before the scan.
-- **A home it could not scan is its own reported class** (`HOMES NOT SCANNED`),
-  because "not looked at" must not print the same as "looked at, clean".
-- **Advisory: exits 0 whatever it found**, same contract as
-  [`scripts/tense-grep.sh`](../scripts/tense-grep.sh). Exit `2` means it could
-  not do the comparison at all. Coverage: `tests/test_reading_comparator.py`.
 
 ---
 
