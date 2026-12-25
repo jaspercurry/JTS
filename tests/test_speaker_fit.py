@@ -259,7 +259,7 @@ def test_fit_resolves_trim_after_tweeter_cut(speaker_round, monkeypatch, cut_db)
     for curve in record["curves"]:
         response = response_from_banked_curve(curve)[0]
         level = 10 if curve["role"] == "tweeter" else 0
-        curve.update(magnitude_db=np.full_like(response.freqs_hz, level).tolist())
+        curve.update(dict.fromkeys(("magnitude_db", "sample_db"), np.full_like(response.freqs_hz, level).tolist()))
     raw_trim = {"woofer": 0, "tweeter": -10}
     original = fit_branches
 

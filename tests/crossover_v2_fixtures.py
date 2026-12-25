@@ -42,6 +42,7 @@ from jasper.active_speaker.bundles import BUNDLE_SCHEMA_VERSION
 from jasper.active_speaker.crossover_v2 import journey
 from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
 from jasper.active_speaker.measurement_programs import POSE_KIND_BEARING, Pose
+from jasper.active_speaker.crossover_v2.pose_curve import LateralPoseCurve
 from jasper.active_speaker.crossover_v2.take_impulses import IMPULSES_KEY, write_take_impulses
 from jasper.active_speaker.crossover_v2.journey import (
     PHASE_CHECK,
@@ -55,7 +56,6 @@ from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
 from jasper.web.correction_run_host import compose_plan_program
 from jasper.active_speaker.profile import ActiveSpeakerPreset
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.audio_measurement.evidence_grid import evidence_bins
 from jasper.audio_measurement.program import RoleBand
 from jasper.audio_measurement.frame_ledger import reconcile_capture_frames
 from jasper.audio_measurement.recorded_impulse import RecordedImpulse
@@ -132,6 +132,14 @@ def _loc(segment_id: str, kind: str = "sweep", *, confidence: float = 0.9,
     )
 
 
+def smooth_pose_curve(
+    role: str, freqs_hz: np.ndarray, complex_tf: np.ndarray, band_hz: tuple[float, float], **gate: Any,
+) -> LateralPoseCurve:
+    """A pose curve with no ripple inside a grid step, so its level is its sample's."""
+    level_db = 20.0 * np.log10(np.maximum(np.abs(complex_tf), 1e-12))
+    return LateralPoseCurve(role, freqs_hz, level_db, complex_tf, band_hz, **gate)
+
+
 _SUMMED_FREQS_HZ = np.linspace(100.0, 20000.0, 64)
 
 
@@ -151,7 +159,7 @@ def _driver_response(
     complex_tf = (10.0 ** (magnitude_db / 20.0)).astype(complex)
     return DriverResponse(
         role=role, freqs_hz=_SUMMED_FREQS_HZ, magnitude_db=magnitude_db,
-        complex_tf=complex_tf, ungated_tf=complex_tf[evidence_bins(_SUMMED_FREQS_HZ)],
+        complex_tf=complex_tf, ungated_tf=complex_tf,
         gating={
             "applied": True, "window_ms": window_ms,
             **({"floor_source": floor_source} if floor_source else {}),
@@ -175,7 +183,7 @@ def _linearizable_response(
     def make() -> DriverResponse:
         return DriverResponse(
             role=role, freqs_hz=_LINEARIZABLE_FREQS_HZ, magnitude_db=magnitude_db,
-            complex_tf=complex_tf, ungated_tf=complex_tf[evidence_bins(_LINEARIZABLE_FREQS_HZ)],
+            complex_tf=complex_tf, ungated_tf=complex_tf,
             gating={"applied": True, "window_ms": 8.0},
             snr=None, validity_floor_hz=validity_floor_hz,
         )

@@ -75,7 +75,7 @@ def _bass_take(take_id: str, magnitude_db: list[float], noisy_below_hz: float = 
     """An on-axis take that banked this summed curve, trusted everywhere, and its
     bass reading, whose bands under ``noisy_below_hz`` miss the SNR floor."""
     curve = {"role": "summed", "window": "ungated", "freqs_hz": FREQS.tolist(), "band_hz": [20.0, 20000.0],
-             "magnitude_db": magnitude_db, "trusted_band": asdict(TrustedBand())}
+             "magnitude_db": magnitude_db, "sample_db": magnitude_db, "trusted_band": asdict(TrustedBand())}
     bands = [{"band_hz": [lo, hi], "estimated_snr_db": DRIVER.snr_warn_db + (-10.0 if hi <= noisy_below_hz else 20.0)}
              for lo, hi in BASS_BANDS_HZ]
     return {"take_id": take_id, "selected": True, "curves": [curve], "diagnostic": {},

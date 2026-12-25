@@ -14,7 +14,7 @@ from jasper.active_speaker.rear_calibration import read_rear_calibration, rear_o
 from jasper.audio_measurement import rear_evidence, seat_figures as figures
 from jasper.audio_measurement.analysis import band_levels_from_magnitude, smooth_fractional_octave
 from jasper.audio_measurement.band_ladders import LATE_ENERGY_BAND_HZ, LEVEL_BANDS_HZ
-from jasper.audio_measurement.evidence_grid import evidence_bins
+from jasper.audio_measurement.evidence_grid import evidence_bins, evidence_level_db
 from jasper.audio_measurement.evidence_reasons import REASON_COVERAGE_SHORT, REASON_GAP_NOT_CONFIDENT, EvidenceUnavailable
 
 from .rear_views import PairTake, front_on_axis, pair_takes, rear_document
@@ -68,13 +68,13 @@ def _position(takes: list[PairTake], row: Mapping[str, Any],
     if band is not None:
         low, high = max(band[0], coverage[0]), min(band[1], coverage[1])
         band = [low, high] if low < high else None
-    bins = evidence_bins(grid)
-    freqs = grid[bins]
+    freqs = grid[evidence_bins(grid)]
     # See ADR-0325 and ADR-0480: the reference carries this document's direct all-pass.
     muted = [take.front * direct for take in takes]
     predicted = [reference + take.rear * rear for take, reference in zip(takes, muted)]
-    muted_db, predicted_db = (np.mean([rear_evidence.magnitude_db(tf[bins]) for tf in repeats], axis=0)
-                              for repeats in (muted, predicted))
+    muted_db, predicted_db = (np.mean([
+        evidence_level_db(grid, rear_evidence.magnitude_db(tf), take.coverage_hz) for tf in repeats], axis=0)
+        for repeats in (muted, predicted))
     reference = figures.reference_curve_db(freqs, muted_db)
     symptoms = {name: figures.position_figures(
         freqs, curve, reference_db=reference, band_hz=band, coverage_hz=coverage,

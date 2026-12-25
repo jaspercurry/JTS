@@ -80,6 +80,7 @@ def _banked(role: str, tf: np.ndarray, freqs: np.ndarray, band=BAND) -> dict:
         "band_hz": [float(band[0]), float(band[1])],
         "freqs_hz": [float(hz) for hz in freqs],
         "magnitude_db": [float(db) for db in 20.0 * np.log10(np.abs(tf))],
+        "sample_db": [float(db) for db in 20.0 * np.log10(np.abs(tf))],
         "phase_deg": [float(deg) for deg in np.degrees(np.angle(tf))],
     }
 
@@ -220,11 +221,11 @@ def test_the_shared_complex_parse_inverts_the_banked_serialization() -> None:
     [
         pytest.param({"role": "w"}, id="missing_arrays"),
         pytest.param(
-            {"role": "w", "freqs_hz": [1.0, 2.0], "magnitude_db": [0.0, 0.0]},
+            {"role": "w", "freqs_hz": [1.0, 2.0], "magnitude_db": [0.0, 0.0], "sample_db": [0.0, 0.0]},
             id="no_phase",
         ),
         pytest.param(
-            {"role": "w", "freqs_hz": [1.0, 2.0], "magnitude_db": [0.0, 0.0],
+            {"role": "w", "freqs_hz": [1.0, 2.0], "magnitude_db": [0.0, 0.0], "sample_db": [0.0, 0.0],
              "phase_deg": [0.0]},
             id="ragged_phase",
         ),

@@ -114,14 +114,10 @@ def _complex_tf(
     sample_rate: int,
     *,
     calibration: "CalibrationCurve | None",
-    bins: np.ndarray | None = None,
 ):
-    """Complex TF of an IR on the :data:`ANALYSIS_NFFT` grid, with the mic cal folded in (real);
-    only at ``bins`` of that grid when given, sampled before the cal."""
+    """Complex TF of an IR on the :data:`ANALYSIS_NFFT` grid, with the mic cal folded in (real)."""
     freqs = np.fft.rfftfreq(ANALYSIS_NFFT, d=1.0 / sample_rate)
     H = np.fft.rfft(ir, n=ANALYSIS_NFFT)
-    if bins is not None:
-        freqs, H = freqs[bins], H[bins]
     if calibration is not None:
         correction_db = calibration_mod.apply_calibration_curve(
             freqs, np.zeros_like(freqs), calibration

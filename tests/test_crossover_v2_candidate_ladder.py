@@ -15,10 +15,6 @@ import pytest
 from jasper.active_speaker.crossover_v2.candidate_ladder import REFUSE_NO_LADDER, candidate_ladder
 from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
 from jasper.active_speaker.crossover_v2.round_captures import REFUSE_CAPTURE_UNREADABLE, doc_pose_key
-from jasper.active_speaker.frequency_view import (
-    FREQUENCY_VIEW_FILENAME, FrequencyRun, FrequencySeries, build_frequency_view,
-)
-from jasper.active_speaker.measurement_document import frequency_run_from_documents
 from jasper.active_speaker.measurement_programs import run_preset
 from jasper.audio_measurement.evidence_reasons import REASON_NO_COMPARISON, EvidenceUnavailable
 
@@ -43,17 +39,15 @@ def _gated_curve(freqs_hz: np.ndarray, magnitude_db: np.ndarray) -> dict:
     return {**_summed_curve(freqs_hz, magnitude_db), "window": "gated", "gate_window_ms": 5.0}
 
 
-@pytest.mark.parametrize("source", ["records", "frequency"])
 @pytest.mark.parametrize("layout", ["seat", "bearing"])
-def test_candidate_rows_keep_each_declared_pose(tmp_path, layout, source):
+def test_candidate_rows_keep_each_declared_pose(tmp_path, layout):
     """Three seats at one bearing are three poses, keyed as the rear views key
-    them, whichever reader supplies the curves; the view is the one the bank
-    builds from the records, so no take is compared against another seat."""
+    them, so no take is compared against another seat."""
     round_dir = tmp_path / "r1"
     session_dir = round_dir / "bundle" / "sess1"
     poses = run_preset("room", "seat_express" if layout == "seat" else "room_quick").poses
     grid = np.array([500.0, 1000.0, 4000.0])
-    records, expected = [], {}
+    expected = {}
     for index, pose in enumerate(poses):
         metadata = {
             "position_deg": pose.azimuth_deg, "vertical_deg": pose.elevation_deg,
@@ -75,10 +69,6 @@ def test_candidate_rows_keep_each_declared_pose(tmp_path, layout, source):
             )
             path, = session_dir.glob(f"evidence/v1/artifacts/crossover_v2/*/positions/{take_id}.json")
             path.write_text(json.dumps({**json.loads(path.read_text()), **metadata, "take_id": take_id}))
-            records.append(json.loads(path.read_text()))
-    if source == "frequency":
-        view = build_frequency_view(frequency_run_from_documents(run_id="speaker", documents=records))
-        (round_dir / FREQUENCY_VIEW_FILENAME).write_text(json.dumps(view))
 
     document = json.loads(json.dumps(_ladder(round_dir), allow_nan=False))
 
@@ -163,33 +153,23 @@ def test_every_take_no_table_compares_is_listed_under_why(tmp_path):
     ]
 
 
-@pytest.mark.parametrize("stamp", [{"phase": "lateral"}, {}], ids=["room_view", "speaker_view"])
 @pytest.mark.parametrize("gate,headline", [
     pytest.param({"gate_window_ms": 5.0, "trusted_floor_hz": 357.0}, (2.0, 1000.0, [357.0, 19700.0]),
                  id="gated_from_its_trusted_floor"),
     pytest.param({"gate_window_ms": None, "trusted_floor_hz": None}, (None, None, None), id="gate_failed"),
 ])
-def test_the_headline_is_the_widest_gap_the_gate_trusts(tmp_path, gate, headline, stamp):
+def test_the_headline_is_the_widest_gap_the_gate_trusts(tmp_path, gate, headline):
     """A seat take is banked ungated and through the reference gate."""
     round_dir = tmp_path / "r1"
     session_dir = round_dir / "bundle" / "sess1"
     full = np.array([22.0, 200.0, 295.0, 1000.0, 4000.0, 19700.0])
-    series = []
     for index, (candidate, edge_db, low_db, gap_db) in enumerate((("cfg-a", 0.0, 0.0, 0.0),
                                                                   ("cfg-b", 54.0, 9.0, 2.0))):
-        take_id = f"lateral_{index:02d}_a01"
-        _bank_lateral_pose(session_dir, take_id=take_id, position_deg=0, candidate_id=candidate, curves=[])
-        for window, freqs, magnitude, fields in (
-            ("ungated", full, [edge_db, 0.0, 0.0, 0.0, 0.0, 0.0], {"gate_window_ms": None}),
-            ("gated", full[1:], [0.0, low_db, gap_db, 0.0, 0.0], gate),
-        ):
-            series.append(FrequencySeries(
-                f"{take_id}:{window}", candidate, "measurement", tuple(freqs), tuple(magnitude),
-                details={"role": "summed", **stamp, "take_id": take_id,
-                         "candidate_id": candidate, "window": window, **fields},
-            ))
-    view = build_frequency_view(FrequencyRun("room", "room", tuple(series)))
-    (round_dir / FREQUENCY_VIEW_FILENAME).write_text(json.dumps(view))
+        _bank_lateral_pose(
+            session_dir, take_id=f"lateral_{index:02d}_a01", position_deg=0, candidate_id=candidate, curves=[
+                {**_summed_curve(full, [edge_db, 0.0, 0.0, 0.0, 0.0, 0.0]), "gate_window_ms": None},
+                {**_summed_curve(full[1:], [0.0, low_db, gap_db, 0.0, 0.0]), "window": "gated", **gate},
+            ])
 
     document = _ladder(round_dir)
 
@@ -200,28 +180,6 @@ def test_the_headline_is_the_widest_gap_the_gate_trusts(tmp_path, gate, headline
     roles = {role["window"]: role for role in document["tables"][0]["roles"]}
     assert (roles["gated"]["trusted"], roles["ungated"]["trusted"]) == (gate["gate_window_ms"] is not None, False)
     assert roles["ungated"]["deltas"][0]["max_abs_db"] == pytest.approx(54.0)
-
-
-@pytest.mark.parametrize("fields", [
-    {}, {"phase": "lateral", "position": None}, {"phase": "lateral"},
-    {"phase": "lateral", "position": {"azimuth_deg": 7}}, None,
-], ids=["no-lateral-series", "null-position", "missing-position", "missing-take-id", "not-a-view"])
-def test_in_record_ladder_survives_a_view_without_pose_takes(tmp_path, fields):
-    round_dir = tmp_path / "r1"
-    grid = np.array([500.0, 1000.0, 4000.0])
-    for index, candidate in enumerate(("cfg-a", "cfg-b")):
-        _bank_lateral_pose(
-            round_dir / "bundle" / "sess1", take_id=f"lateral_{index:02d}_a01",
-            position_deg=7, candidate_id=candidate,
-            curves=[_summed_curve(grid, np.array([0.0, 0.0, 2.0 * index]))],
-        )
-    expected = _ladder(round_dir)
-    average = FrequencySeries("average", "Average", "measurement", tuple(grid), (0.0,) * 3,
-                              details={"phase_deg": [0.0] * 3, **(fields or {})})
-    view = build_frequency_view(FrequencyRun("speaker", "speaker", (average,)))
-    (round_dir / FREQUENCY_VIEW_FILENAME).write_text(json.dumps(view if fields is not None else {"schema": "other"}))
-    assert _ladder(round_dir) == expected
-    assert expected["tables"][0]["played"] == ["cfg-a", "cfg-b"]
 
 
 def test_explicit_base_graph_remains_in_the_candidate_comparison(tmp_path):

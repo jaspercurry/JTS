@@ -6,10 +6,9 @@
 
 from __future__ import annotations
 
-import json
 from itertools import combinations
 from pathlib import Path
-from typing import Any, Iterator, Mapping, NamedTuple, Sequence
+from typing import Any, Mapping, NamedTuple
 
 import numpy as np
 
@@ -20,10 +19,8 @@ from jasper.platform.json_fields import finite_float
 from .journey import PHASE_LATERAL
 from .pose_curve import WINDOW_GATED, WINDOW_UNGATED
 from .position_cycle import measured_curve_band, take_curves
-from .record_index import Measurement
 from .round_captures import REFUSE_CAPTURE_UNREADABLE, doc_pose_key, document_capture_id
 from .round_inputs import RoundInputs
-from ..frequency_view import FREQUENCY_VIEW_FILENAME, frequency_run_from_view
 from ..measurement_programs import PURPOSES
 from ..run_manifest import kept_measurements
 
@@ -53,16 +50,6 @@ _Roles = dict[tuple[str, str], dict[str, _Curve]]
 _Poses = dict[str, tuple[Mapping[str, Any], _Roles]]
 
 
-class _Take(NamedTuple):
-    """One lateral take: its own record, and the curves read for it."""
-
-    take_id: str
-    row: Measurement
-    record: Mapping[str, Any]
-    take_path: str
-    curves: Sequence[Mapping[str, Any]] | None
-
-
 class _Read(NamedTuple):
     """The retained curves, and the takes that gave none, by why."""
 
@@ -72,55 +59,29 @@ class _Read(NamedTuple):
     unattributed: list[str]
 
 
-def _lateral_takes(session_dir: Path, frequency_path: Path) -> Iterator[_Take]:
-    """Every lateral take the round kept, of any purpose, by its own record,
-    with the banked view's curves when the view holds any, else the record's
-    curves through both windows, as the view draws them.
-    A take the view lacks reads as having no curve. A view curve is matched by
-    its take id alone: the speaker program's view carries no ``phase``
-    (round_packet.write_round_packet)."""
-    records = {
-        document_capture_id(record) or Path(row.path).stem: (row, record)
-        for row, record in kept_measurements(session_dir, phases=(PHASE_LATERAL,), purposes=PURPOSES)
-    }
-    if frequency_path.is_file():
-        run = frequency_run_from_view(json.loads(frequency_path.read_text()))
-        viewed: dict[str, list[Mapping[str, Any]]] = {}
-        for curve in run.series if run else ():
-            take_id = str(curve.details.get("take_id") or "")
-            if take_id in records:
-                viewed.setdefault(take_id, []).append(curve.to_dict())
-        if viewed:
-            for take_id, (row, record) in records.items():
-                yield _Take(take_id, row, record, f"{frequency_path}#{take_id}", viewed.get(take_id))
-            return
-    for take_id, (row, record) in records.items():
-        yield _Take(take_id, row, record, row.path,
-                    [curve for window in (WINDOW_GATED, WINDOW_UNGATED) for curve in take_curves(record, window) or ()])
-
-
-def _read_poses(session_dir: Path, frequency_path: Path) -> _Read:
-    """Latest retained curve per pose, role, window and named candidate.
+def _read_poses(session_dir: Path) -> _Read:
+    """Latest retained curve per pose, role, window and named candidate, from
+    every lateral take the round kept, of any purpose.
 
     A take's pose is keyed from its own record by :func:`doc_pose_key`, the
     rear views' key, so seats at one bearing stay apart.
     """
     read = _Read({}, [], [], [])
-    for take in _lateral_takes(session_dir, frequency_path):
-        row = take.row
+    for row, record in kept_measurements(session_dir, phases=(PHASE_LATERAL,), purposes=PURPOSES):
+        take_id = document_capture_id(record) or Path(row.path).stem
         if row.position_deg is None:
-            read.unreadable.append(take.take_id)
+            read.unreadable.append(take_id)
             continue
-        _, by_role = read.poses.setdefault(doc_pose_key(take.record), ({
+        _, by_role = read.poses.setdefault(doc_pose_key(record), ({
             "position_deg": row.position_deg, "vertical_deg": row.vertical_deg,
             "pose_kind": row.pose_kind, "seat_offset_m": row.seat_offset_m,
             "mark_distance_m": row.mark_distance_m,
         }, {}))
         if not row.candidate_id:
-            read.unattributed.append(take.take_id)
+            read.unattributed.append(take_id)
             continue
         usable = False
-        for curve in take.curves or ():
+        for curve in (curve for window in (WINDOW_GATED, WINDOW_UNGATED) for curve in take_curves(record, window) or ()):
             role = str(curve.get("role") or "")
             measured = measured_curve_band(curve)
             if not role or measured is None:
@@ -133,7 +94,7 @@ def _read_poses(session_dir: Path, frequency_path: Path) -> _Read:
             usable = True
             freqs_hz, magnitude_db = freqs_hz[finite], magnitude_db[finite]
             by_role.setdefault((role, str(curve.get("window") or "")), {})[row.candidate_id] = _Curve(
-                take.take_id, take.take_path, freqs_hz, magnitude_db,
+                take_id, row.path, freqs_hz, magnitude_db,
                 # The band the take can speak for, above its trusted floor,
                 # clamped to the bins actually banked. What the intersection
                 # below spans is then covered by every curve's own bins, so
@@ -144,7 +105,7 @@ def _read_poses(session_dir: Path, frequency_path: Path) -> _Read:
                  min(band_hz[1], float(freqs_hz.max()))),
                 finite_float(curve.get("gate_window_ms")) is not None,
             )
-        (read.usable if usable else read.unreadable).append(take.take_id)
+        (read.usable if usable else read.unreadable).append(take_id)
     return read
 
 
@@ -319,7 +280,7 @@ def candidate_ladder(round_dir: Path, inputs: RoundInputs) -> dict[str, Any]:
     carrying the counts that tell a round which walked no ladder apart from one
     whose takes named no config.
     """
-    read = _read_poses(inputs.session_dir, round_dir / FREQUENCY_VIEW_FILENAME)
+    read = _read_poses(inputs.session_dir)
     tables = _tables(read.poses)
     if not tables:
         raise EvidenceUnavailable(REFUSE_NO_LADDER, {

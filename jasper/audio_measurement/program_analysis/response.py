@@ -13,7 +13,6 @@ import numpy as np
 
 from jasper.audio_measurement import deconv, gating, snr_policy
 from jasper.audio_measurement.alignment import _bandlimit
-from jasper.audio_measurement.evidence_grid import evidence_bins
 from jasper.audio_measurement.excitation import DECONV_PRE_GUARD_S
 from jasper.audio_measurement.comparison_bands import (
     branch_snr_band_hz,
@@ -295,8 +294,7 @@ def driver_response(
     and no validity floor claimed (a seat take, ADR-0260; a near-field one,
     ADR-0360). Otherwise the gate ends at ``geometry.declared_first_bounce_s``
     (:func:`gating.search_bound_ms`), and the response also
-    carries that arrival read ungated, on the banked grid, as ``ungated_tf``
-    (ADR-0383 §2). The SNR verdict grades the gated response only.
+    carries that arrival read ungated as ``ungated_tf`` (ADR-0383 §2). The SNR verdict grades the gated response only.
 
     ``radiated_band_hz`` is the band this capture's excitation actually drove —
     the caller's segment sweep bounds. :func:`_driver_snr_block` scopes the
@@ -340,14 +338,11 @@ def driver_response(
         H = H * shift
     ungated_tf = None
     if exempt is None:
-        # Only the banked grid's bins are kept: a full spectrum per response
-        # costs a Pi tens of MB per take (ADR-0226).
-        bins = evidence_bins(freqs)
-        ungated_tf = _complex_tf(arrival(1000 * DEFAULT_VERIFY_TAIL_S)[1], sample_rate,
-                                 calibration=calibration, bins=bins)[1]
+        ungated_tf = _complex_tf(
+            arrival(1000 * DEFAULT_VERIFY_TAIL_S)[1], sample_rate, calibration=calibration)[1]
         if shift is not None:
             # Both windows open at the same sample, so one shift re-times both.
-            ungated_tf = ungated_tf * shift[bins]
+            ungated_tf = ungated_tf * shift
     mag_db = 20.0 * np.log10(np.maximum(np.abs(H), 1e-12))
 
     snr_block = _driver_snr_block(

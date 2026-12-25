@@ -33,7 +33,9 @@ from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
 from jasper.active_speaker.crossover_v2.refusal_copy import TakeVerdict
 from jasper.web.correction_crossover_v2_evidence import bind_production_analyze
 from jasper.web.correction_run_host import bind_plan_analysis
-from tests.crossover_v2_fixtures import FakeSeams, _check_analysis, _conductor, _measure_analysis, _verify_analysis
+from tests.crossover_v2_fixtures import (
+    FakeSeams, _check_analysis, _conductor, _measure_analysis, _verify_analysis, smooth_pose_curve,
+)
 from tests.engine_twin import FakePlay, FakeSeams as TwinSeams, open_session
 from jasper.audio_measurement.program import ExcitationProgram, build_verify_program, render_program_pcm
 from jasper.audio_measurement.wired_capture import encode_wav_s32
@@ -136,7 +138,7 @@ def _pose_curves(mode: str) -> tuple[spatial.LateralPoseCurve, ...]:
         )
     )
     return tuple(
-        spatial.LateralPoseCurve(
+        smooth_pose_curve(
             role=role, freqs_hz=SOLO_GRID_HZ, complex_tf=tf, band_hz=SOLO_BAND_HZ, gate_window_ms=_SOLO_GATE_MS,
         )
         for role, tf in branches
@@ -155,7 +157,7 @@ def _tilted(
     if not db_per_octave:
         return curves
     return tuple(
-        spatial.LateralPoseCurve(
+        smooth_pose_curve(
             role=curve.role, freqs_hz=curve.freqs_hz,
             complex_tf=curve.complex_tf * 10.0 ** (
                 db_per_octave
@@ -565,7 +567,7 @@ def bank_verify_round(
             phase=PHASE_VERIFY, index=1, attempt=1,
             curves=[
                 spatial.pose_curve_record(
-                    spatial.LateralPoseCurve(
+                    smooth_pose_curve(
                         role="summed", freqs_hz=VERIFY_GRID_HZ,
                         complex_tf=10.0 ** (measured / 20.0),
                         band_hz=SOLO_BAND_HZ,
@@ -627,7 +629,7 @@ def bank_seat_round(
                     prompt=stop.prompt.text, role=stop.prompt.role,
                     offset_cm=0.0, at_mark=False,
                     curves=(
-                        spatial.LateralPoseCurve(
+                        smooth_pose_curve(
                             role="summed", freqs_hz=SEAT_GRID_HZ,
                             complex_tf=10.0 ** (magnitude / 20.0),
                             band_hz=SEAT_BAND_HZ,

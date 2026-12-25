@@ -8,8 +8,6 @@ from dataclasses import replace
 
 import numpy as np
 
-from jasper.audio_measurement.evidence_grid import evidence_bins
-
 from .check import _pilot_verdicts
 from .drift import estimate_drift
 from .model import MeasurementGeometry, ProgramAnalysis
@@ -37,8 +35,7 @@ def analyze_branches(program, capture, sample_rate, global_offset, locations, ca
         unshift = np.exp(2j * np.pi * response.freqs_hz * shift / sample_rate)
         response = replace(
             response, complex_tf=response.complex_tf * unshift,
-            ungated_tf=None if response.ungated_tf is None
-            else response.ungated_tf * unshift[evidence_bins(response.freqs_hz)],
+            ungated_tf=None if response.ungated_tf is None else response.ungated_tf * unshift,
             impulse=recorded_impulse(ir, pre, seg, sample_rate, clock_shift_samples=shift))
         responses.append(response)
         records.append({

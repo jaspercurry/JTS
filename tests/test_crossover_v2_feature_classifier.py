@@ -1041,6 +1041,7 @@ def test_the_cli_reads_banked_lateral_poses_into_persistence(tmp_path, capsys):
                 "band_hz": list(banked_curve.band_hz),
                 "freqs_hz": [float(v) for v in banked_curve.freqs_hz],
                 "magnitude_db": [float(v) for v in banked_curve.magnitude_db],
+                "sample_db": [float(v) for v in banked_curve.magnitude_db],
                 "phase_deg": [0.0] * banked_curve.freqs_hz.size,
             }],
         )

@@ -50,6 +50,7 @@ def _curve(
         "band_hz": [float(freqs[0]), float(freqs[-1])],
         "freqs_hz": [float(hz) for hz in freqs],
         "magnitude_db": [float(db) for db in 20.0 * np.log10(np.abs(tf))],
+        "sample_db": [float(db) for db in 20.0 * np.log10(np.abs(tf))],
         "phase_deg": [float(deg) for deg in np.degrees(np.angle(tf))],
     }
 
@@ -146,7 +147,7 @@ def test_a_level_mismatch_between_branches_still_locates_the_optimum():
     [
         pytest.param({"role": "woofer"}, id="missing_arrays"),
         pytest.param(
-            {"role": "w", "freqs_hz": [1.0, 2.0], "magnitude_db": [0.0],
+            {"role": "w", "freqs_hz": [1.0, 2.0], "magnitude_db": [0.0], "sample_db": [0.0],
              "phase_deg": [0.0, 0.0]},
             id="ragged_arrays",
         ),
@@ -271,6 +272,7 @@ def _constant_phase_curve(
         "band_hz": [float(grid[0]), float(grid[-1])],
         "freqs_hz": [float(hz) for hz in grid],
         "magnitude_db": [0.0 for _ in grid],
+        "sample_db": [0.0 for _ in grid],
         "phase_deg": [float(phase_deg) for _ in grid],
     }
 

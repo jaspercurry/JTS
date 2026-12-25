@@ -206,12 +206,12 @@ def test_prediction_uses_the_pair_spectra_for_bands_and_own_peak_energy(tmp_path
             role="summed", freqs_hz=take.freqs_hz, complex_tf=predicted,
             validity_floor_hz=None, gating=None, late_energy=None, repeat_responses=()), take.coverage_hz)
         display_db = smooth_fractional_octave(
-            sampled.freqs_hz, magnitude_db(sampled.complex_tf), fraction=figures.FIGURE_FRACTION)
+            sampled.freqs_hz, sampled.magnitude_db, fraction=figures.FIGURE_FRACTION)
         reference = lateral_pose_curve(SimpleNamespace(
             role="woofer", freqs_hz=take.freqs_hz, complex_tf=take.front * front,
             validity_floor_hz=None, gating=None, late_energy=None, repeat_responses=()), take.coverage_hz)
         change = display_db - smooth_fractional_octave(
-            reference.freqs_hz, magnitude_db(reference.complex_tf), fraction=figures.FIGURE_FRACTION)
+            reference.freqs_hz, reference.magnitude_db, fraction=figures.FIGURE_FRACTION)
         display = (sampled.freqs_hz >= row["coverage_hz"][0]) & (sampled.freqs_hz <= min(row["coverage_hz"][1], 5000.0))
         assert row["curve"]["freqs_hz"] == [round(float(hz), 3) for hz in sampled.freqs_hz[display]]
         assert row["curve"]["change_db"] == pytest.approx(change[display], abs=0.0005)
@@ -359,12 +359,12 @@ def test_repeats_use_mean_magnitudes_and_median_per_take_energy(tmp_path, capsys
         role="summed", freqs_hz=take.freqs_hz, complex_tf=take.front * front + take.rear * rear,
         validity_floor_hz=None, gating=None, late_energy=None, repeat_responses=()), take.coverage_hz) for take in takes]
     freqs = curves[0].freqs_hz
-    mean_db = np.mean([magnitude_db(curve.complex_tf) for curve in curves], axis=0)
+    mean_db = np.mean([curve.magnitude_db for curve in curves], axis=0)
     sampled_front = lateral_pose_curve(SimpleNamespace(
         role="woofer", freqs_hz=original.freqs_hz, complex_tf=original.front * front,
         validity_floor_hz=None, gating=None, late_energy=None, repeat_responses=()), original.coverage_hz)
     expected = figures.position_figures(
-        freqs, mean_db, reference_db=figures.reference_curve_db(freqs, magnitude_db(sampled_front.complex_tf)),
+        freqs, mean_db, reference_db=figures.reference_curve_db(freqs, sampled_front.magnitude_db),
         band_hz=row["figures_band_hz"], coverage_hz=row["coverage_hz"])
     assert row["figures"]["predicted"]["ripple_db"] == pytest.approx(expected["ripple_db"], abs=0.0005)
     levels = band_levels_from_magnitude(freqs, smooth_fractional_octave(
@@ -453,7 +453,7 @@ def test_compare_trim_is_a_plain_float(compare_evidence, monkeypatch):
 
 @pytest.mark.parametrize("seed,delta,trim,louder", [
     pytest.param(False, 2.1056, 2.11, "on", id="stage_within_unity"),
-    pytest.param(True, -0.8288, 0.83, "off", id="stage_over_unity"),
+    pytest.param(True, -0.8273, 0.83, "off", id="stage_over_unity"),
 ])
 def test_compare_trim_is_the_previewed_change_alone(compare_evidence, seed, delta, trim, louder):
     """The switch keeps the applied headroom in both states (ADR-0329), so the
