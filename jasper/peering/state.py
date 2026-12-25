@@ -276,7 +276,7 @@ class PeeringStateMachine:
 
         # Voice asks only while it listens for a wake, so in WINNER or
         # ACTIVE the session we won is over and its end never reached us
-        # (refused after the WIN, or voice restarted). Standing down here
+        # (voice restarted, or its notice failed). Standing down here
         # would leave the speaker deaf with no cue.
         ended: list[Action] = []
         if self._state in (PeerState.WINNER, PeerState.ACTIVE):
@@ -451,7 +451,7 @@ class PeeringStateMachine:
         return []
 
     def _on_voice_ended(self, ev: VoiceSessionEnded) -> list[Action]:
-        # WINNER too: a turn that fails to open ends without a start.
+        # WINNER too: a wake that opens no turn ends without a start.
         if (
             self._state in (PeerState.WINNER, PeerState.ACTIVE)
             and self._epoch is not None

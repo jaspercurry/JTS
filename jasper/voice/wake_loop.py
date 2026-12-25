@@ -876,6 +876,10 @@ class WakeLoop:
                 self._wake_legs.refractory_until,
                 asyncio.get_event_loop().time() + WAKE_REFRACTORY_SEC,
             )
+            # A won round stays open in peering until voice ends it, and while
+            # it is open this speaker ignores its siblings' wakes.
+            if self._turns.state is not State.SESSION:
+                await self._peering.session_ended("refused")
 
     def _wake_late_cancelled(self, phase: str) -> bool:
         """Whether a user-deliberate "stop listening" gate fired since wake.

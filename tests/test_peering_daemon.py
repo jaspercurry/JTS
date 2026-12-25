@@ -447,6 +447,18 @@ async def _arm_suppressed(d, transport):
     await transport.inject(IncomingClaim(epoch="ep-bob", peer_id="bob-uuid", ts_ns=0))
 
 
+async def _arm_adopted_round(d, transport):
+    """A peer heard the utterance first, so we are CANDIDATE in its round."""
+    await transport.inject(IncomingWake(
+        epoch="ep-bob",
+        report=WakeReport(
+            peer_id="bob-uuid", score=0.7, snr_db=20.0,
+            rms_dbfs=-20.0, primary=False, can_serve=True,
+        ),
+        ts_ns=0,
+    ))
+
+
 async def _claim_for_our_epoch(d, transport):
     await _await_pending_epoch(d)
     await transport.inject(
@@ -456,6 +468,7 @@ async def _claim_for_our_epoch(d, transport):
 
 @pytest.mark.parametrize(("arm", "during", "end_state", "broadcasts"), (
     (_arm_suppressed, None, PeerState.SUPPRESSED, False),
+    (_arm_adopted_round, None, PeerState.CANDIDATE, False),
     (None, _claim_for_our_epoch, PeerState.SUPPRESSED, True),
 ))
 async def test_terminal_wake_paths_resolve_arbitrate_as_lose(
@@ -492,11 +505,11 @@ async def test_terminal_wake_paths_resolve_arbitrate_as_lose(
 
 
 @pytest.mark.parametrize(("started", "ended", "end_reason"), (
-    # Spend cap, paused connection or late mute: voice says nothing more.
+    # jasper-voice restarted, before or in the middle of the turn.
     (False, None, "superseded"),
-    (False, "acquire_error", "acquire_error"),
-    # jasper-voice restarted in the middle of the turn.
     (True, None, "superseded"),
+    # Refused after the WIN.
+    (False, "refused", "refused"),
 ))
 async def test_a_wake_after_a_win_that_never_closed_is_answered(
     daemon_setup, started, ended, end_reason,
