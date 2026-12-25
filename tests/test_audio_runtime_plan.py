@@ -27,7 +27,7 @@ from jasper.route.observe import output_endpoint_evidence_from_statefiles, valid
 from jasper.route.plan import (
     apply_capture_precedence,
     build_audio_runtime_plan,
-    outputd_latency_floor_actions,
+    outputd_latency_floor,
     resolve_audio_route_profile,
     route_owned_env_actions,
 )
@@ -92,8 +92,8 @@ def test_plan_reports_the_emitted_geometry_the_config_declares(tmp_path):
     )
 
 
-def test_outputd_latency_floor_actions_set_profile_floor_when_no_operator_env():
-    actions = outputd_latency_floor_actions(
+def test_outputd_latency_floor_set_profile_floor_when_no_operator_env():
+    _, actions = outputd_latency_floor(
         profile_id=APPLE_USB_C_DONGLE_ID,
         base_env={},
         outputd_env={},
@@ -191,8 +191,8 @@ def test_audio_runtime_plan_import_does_not_load_runtime_contract():
     assert result.stdout.strip() == "[]"
 
 
-def test_outputd_latency_floor_actions_unset_when_operator_env_owns_key():
-    actions = outputd_latency_floor_actions(
+def test_outputd_latency_floor_unset_when_operator_env_owns_key():
+    _, actions = outputd_latency_floor(
         profile_id=APPLE_USB_C_DONGLE_ID,
         base_env={OUTPUTD_DAC_BUFFER_KEY: "512"},
         outputd_env={OUTPUTD_DAC_BUFFER_KEY: "256"},
@@ -202,10 +202,10 @@ def test_outputd_latency_floor_actions_unset_when_operator_env_owns_key():
     assert by_key[OUTPUTD_DAC_BUFFER_KEY].action == "unset"
 
 
-def test_outputd_latency_floor_actions_unset_for_an_unrecognized_dac():
+def test_outputd_latency_floor_unset_for_an_unrecognized_dac():
     # No recognized profile drops every generated floor key so the packaged
     # defaults apply.
-    actions = outputd_latency_floor_actions(
+    _, actions = outputd_latency_floor(
         profile_id="unknown",
         base_env={},
         outputd_env={
@@ -217,10 +217,10 @@ def test_outputd_latency_floor_actions_unset_for_an_unrecognized_dac():
     assert {action.action for action in actions} == {"unset"}
 
 
-def test_outputd_latency_floor_actions_set_the_dac8x_soak_floor():
+def test_outputd_latency_floor_set_the_dac8x_soak_floor():
     # The R7a hardware-validated floor reaches outputd.env through the same
     # writer-side policy the Apple dongle uses: dac_buffer 256.
-    actions = outputd_latency_floor_actions(
+    _, actions = outputd_latency_floor(
         profile_id=HIFIBERRY_DAC8X_ID,
         base_env={},
         outputd_env={},
@@ -231,8 +231,8 @@ def test_outputd_latency_floor_actions_set_the_dac8x_soak_floor():
     assert by_key[OUTPUTD_DAC_BUFFER_KEY].value == "256"
 
 
-def test_outputd_latency_floor_actions_use_lab_override():
-    actions = outputd_latency_floor_actions(
+def test_outputd_latency_floor_use_lab_override():
+    _, actions = outputd_latency_floor(
         profile_id=APPLE_USB_C_DONGLE_ID,
         base_env={"JASPER_CAMILLA_CHUNKSIZE": "512"},
         outputd_env={},
