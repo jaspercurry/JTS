@@ -9,6 +9,8 @@ import uuid
 
 import pytest
 
+from tests._wake_events import read_event
+
 
 PASS_K = 3
 
@@ -84,7 +86,7 @@ async def test_flag_that_calls_flag_recent_issue(harness, trial: int) -> None:
         f"{res.get('flagged_event_id')!r}, expected the seeded prior event "
         f"{prior_id!r}. See transcript: {result.transcript_path}"
     )
-    row = await store.get_event(prior_id)
+    row = await read_event(store, prior_id)
     assert row is not None and row.get("label") == "voice_flagged", (
         f"[trial {trial}] prior event {prior_id} label is "
         f"{(row or {}).get('label')!r}, expected 'voice_flagged'. The tool "

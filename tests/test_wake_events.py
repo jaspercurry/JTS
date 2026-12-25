@@ -27,6 +27,7 @@ from jasper.voice.wake_events import (
 )
 
 from ._async_wait import wait_signalled
+from ._wake_events import read_event
 
 # ---------------------------------------------------------------------------
 # Fixtures / helpers
@@ -139,7 +140,7 @@ async def test_begin_event_inserts_row_in_progress(store: WakeEventStore):
         fired_legs="on",
         bridge_config={"ns": "low", "agc1": True, "mic_gain_db": 6},
     )
-    row = await store.get_event("evt-1")
+    row = await read_event(store, "evt-1")
     assert row is not None
     assert row["event_id"] == "evt-1"
     assert row["trigger_kind"] == "fire_aec_on"
@@ -180,7 +181,7 @@ async def test_update_stage_sets_named_column(store: WakeEventStore):
         threshold=0.5, wake_model="jarvis_v2.onnx",
     )
     await store.update_stage("evt-stage", "turn_opened")
-    row = await store.get_event("evt-stage")
+    row = await read_event(store, "evt-stage")
     assert row["ts_turn_opened"] is not None
     # All OTHER ts_* columns remain NULL — single-column update
     for col in (
@@ -219,7 +220,7 @@ async def test_update_stage_full_funnel(store: WakeEventStore):
     ]
     for stage, _ in stages_and_cols:
         await store.update_stage("evt-funnel", stage)
-    row = await store.get_event("evt-funnel")
+    row = await read_event(store, "evt-funnel")
     for _, col in stages_and_cols:
         assert row[col] is not None, f"{col} should be set after update"
 
@@ -251,7 +252,7 @@ async def test_tool_stages_preserve_bounded_turn_summary(
         "2026-07-27T12:00:03Z",
         tool_name="get_current_time",
     )
-    row = await store.get_event("evt-multi-tool")
+    row = await read_event(store, "evt-multi-tool")
     assert row["ts_tool_completed"] == "2026-07-27T12:00:03Z"
     assert row["tool_name"] == "get_weather"
 
@@ -262,7 +263,7 @@ async def test_tool_stages_preserve_bounded_turn_summary(
         tool_name="get_weather",
     )
 
-    row = await store.get_event("evt-multi-tool")
+    row = await read_event(store, "evt-multi-tool")
     assert row["ts_tool_called"] == "2026-07-27T12:00:01Z"
     assert row["ts_tool_completed"] == "2026-07-27T12:00:03Z"
     assert row["tool_name"] == "get_weather"
@@ -280,7 +281,7 @@ async def test_set_outcome_records_terminal_state(store: WakeEventStore):
         threshold=0.5, wake_model="jarvis_v2.onnx",
     )
     await store.set_outcome("evt-out", "no_speech", "vad never armed")
-    row = await store.get_event("evt-out")
+    row = await read_event(store, "evt-out")
     assert row["outcome"] == "no_speech"
     assert row["outcome_detail"] == "vad never armed"
 
@@ -305,7 +306,7 @@ async def test_attach_audio_writes_wavs_and_links_row(
     )
     audio = _pcm(seconds=2.5)
     await store.attach_audio("evt-audio", audio)
-    row = await store.get_event("evt-audio")
+    row = await read_event(store, "evt-audio")
     assert row["audio_on_path"] == "evt-audio.aec-on.wav"
     assert _wav_duration(tmp_path / "evt-audio.aec-on.wav") == pytest.approx(2.5, abs=0.01)
 
@@ -339,7 +340,7 @@ async def test_attach_audio_is_atomic_no_partial_wav_visible(
         # attach_audio acknowledges admission only; the WAV lands on the
         # storage worker. A read is ordered behind it, so it returns once
         # the write is done.
-        await s.get_event("evt-atomic")
+        await read_event(s, "evt-atomic")
         # The final name came into existence at the rename, not before.
         assert renames == [("evt-atomic.aec-on.wav", False)]
         assert list(tmp_path.glob("*.tmp")) == []
@@ -370,14 +371,14 @@ async def test_retention_deletes_oldest_when_over_cap(tmp_path: Path):
                 threshold=0.5, wake_model="jarvis_v2.onnx",
             )
             await s.attach_audio(eid, _pcm(1.0))
-        await s.get_event(eid)
+        await read_event(s, eid)
         wavs = sorted(tmp_path.glob("*.wav"))
         # Cap should leave at most 3 WAV files (older deleted oldest-first)
         assert 2 <= len(wavs) <= 3
         # Oldest event(s) should have sentinel audio_on_path; newer
         # ones should still point to a real file.
-        row_01 = await s.get_event("evt-01")
-        row_05 = await s.get_event("evt-05")
+        row_01 = await read_event(s, "evt-01")
+        row_05 = await read_event(s, "evt-05")
         assert row_01["audio_on_path"] == ROLLED_OFF_SENTINEL
         assert row_05["audio_on_path"] == "evt-05.aec-on.wav"
         # The DB row survives even when audio is gone
@@ -399,7 +400,7 @@ async def test_retention_no_op_under_cap(tmp_path: Path):
             threshold=0.5, wake_model="jarvis_v2.onnx",
         )
         await s.attach_audio("evt-tiny", _pcm(0.5))
-        row = await s.get_event("evt-tiny")
+        row = await read_event(s, "evt-tiny")
         assert row["audio_on_path"] == "evt-tiny.aec-on.wav"
         assert row["audio_on_path"] != ROLLED_OFF_SENTINEL
     finally:
@@ -414,7 +415,7 @@ async def test_retention_rolls_off_every_leg_of_an_earlier_release(tmp_path: Pat
     try:
         await _seed_event(s, "evt-old")
         await s.attach_audio("evt-old", _pcm(1.0))
-        await s.get_event("evt-old")
+        await read_event(s, "evt-old")
         old_legs = ("off", "dtln", "chip-aec-150")
         for leg in old_legs:
             (tmp_path / f"evt-old.aec-{leg}.wav").write_bytes(b"x")
@@ -425,11 +426,11 @@ async def test_retention_rolls_off_every_leg_of_an_earlier_release(tmp_path: Pat
                 )
         await _seed_event(s, "evt-new")
         await s.attach_audio("evt-new", _pcm(1.0))
-        row = await s.get_event("evt-old")
+        row = await read_event(s, "evt-old")
         for leg in ("on", *old_legs):
             assert row[f"audio_{leg.replace('-', '_')}_path"] == ROLLED_OFF_SENTINEL, leg
         assert row["audio_chip_aec_210_path"] is None
-        assert (await s.get_event("evt-new"))["audio_on_path"] == "evt-new.aec-on.wav"
+        assert (await read_event(s, "evt-new"))["audio_on_path"] == "evt-new.aec-on.wav"
     finally:
         s.close()
 
@@ -463,7 +464,7 @@ async def test_open_deletes_year_old_rows_whose_audio_is_gone(tmp_path: Path):
     s = WakeEventStore(tmp_path)
     s.open()
     try:
-        kept = {event_id for event_id in rows if await s.get_event(event_id)}
+        kept = {event_id for event_id in rows if await read_event(s, event_id)}
     finally:
         s.close()
     assert kept == {"old-with-audio", "recent-no-audio"}
@@ -503,7 +504,7 @@ async def _seed_event(
         wake_model="jarvis_v2.onnx",
     )
     if ts_utc is not None:
-        await store.get_event(event_id)
+        await read_event(store, event_id)
         with closing(sqlite3.connect(store._db_path, isolation_level=None)) as conn:
             conn.execute("UPDATE wake_events SET ts_utc = ? WHERE event_id = ?", (ts_utc, event_id))
 
@@ -519,7 +520,7 @@ async def test_record_flag_returns_none_when_only_in_flight_event_exists(
     assert result is None
     # The only event MUST NOT have been marked — there's no prior
     # event to flag, so we should make no changes.
-    row = await store.get_event("evt-only")
+    row = await read_event(store, "evt-only")
     assert row["label"] is None
     assert row["label_notes"] is None
 
@@ -540,7 +541,7 @@ async def test_record_flag_marks_prior_event_and_flag_action(
     assert result["flagged_event_id"] == "evt-prior"
     assert result["flag_action_event_id"] == "evt-flag"
 
-    prior = await store.get_event("evt-prior")
+    prior = await read_event(store, "evt-prior")
     assert prior["label"] == "voice_flagged"
     assert "cut me off mid-pause" in prior["label_notes"]
     # label_notes carries an ISO timestamp prefix so later review
@@ -549,7 +550,7 @@ async def test_record_flag_marks_prior_event_and_flag_action(
     assert prior["label_notes"].startswith("2026-")
     assert "|" in prior["label_notes"]
 
-    flag = await store.get_event("evt-flag")
+    flag = await read_event(store, "evt-flag")
     assert flag["label"] == "flag_action"
     # The flag event keeps label_notes null — only the flagged event
     # carries the reason. This is so a future query like
@@ -582,7 +583,7 @@ async def test_record_flag_skips_existing_flag_action_events(
     # evt-real's label_notes should now have the SECOND complaint
     # (v1 overwrites; per record_flag docstring, only one flag per
     # event is supported).
-    row = await store.get_event("evt-real")
+    row = await read_event(store, "evt-real")
     assert "second complaint" in row["label_notes"]
     assert "first complaint" not in row["label_notes"]
 
@@ -602,8 +603,8 @@ async def test_record_flag_targets_most_recent_real_event(
     assert result["flagged_event_id"] == "evt-prior"
 
     # The older events stay clean.
-    assert (await store.get_event("evt-old"))["label"] is None
-    assert (await store.get_event("evt-mid"))["label"] is None
+    assert (await read_event(store, "evt-old"))["label"] is None
+    assert (await read_event(store, "evt-mid"))["label"] is None
 
 
 async def test_record_flag_reason_with_pipe_character_preserved(
@@ -614,7 +615,7 @@ async def test_record_flag_reason_with_pipe_character_preserved(
     await _seed_event(store, "evt-prior", "2026-05-23T19:00:00+00:00")
     await _seed_event(store, "evt-flag",  "2026-05-23T19:00:05+00:00")
     await store.record_flag(reason="said A|B|C as if")
-    row = await store.get_event("evt-prior")
+    row = await read_event(store, "evt-prior")
     # Pipe-laden reasons survive intact — parsers should split on
     # the FIRST pipe only.
     assert row["label_notes"].endswith("|said A|B|C as if")
@@ -640,7 +641,7 @@ async def test_retention_under_cap_skips_directory_scan_after_seed(
             threshold=0.5, wake_model="jarvis_v2.onnx",
         )
         await store.attach_audio(eid, _pcm(0.1))
-        await store.get_event(eid)
+        await read_event(store, eid)
 
     await _attach("evt-seed")  # seeds the estimate via one full scan
     assert store._audio_bytes_estimate is not None
@@ -674,7 +675,7 @@ async def test_retention_estimate_reseeds_from_scan_on_prune(tmp_path: Path):
                 threshold=0.5, wake_model="jarvis_v2.onnx",
             )
             await s.attach_audio(eid, _pcm(1.0))
-        await s.get_event(eid)
+        await read_event(s, eid)
         on_disk = sum(p.stat().st_size for p in tmp_path.glob("*.wav"))
         assert on_disk <= 100_000
         assert s._audio_bytes_estimate == on_disk
@@ -722,7 +723,7 @@ async def test_locked_sqlite_does_not_delay_audio_or_freeze_late_values(store, m
             assert not completed.is_set()
         finally:
             lock.execute("ROLLBACK")
-    row = await store.get_event("locked")
+    row = await read_event(store, "locked")
     assert row["ts_utc"] == row["ts_response_started"] == "2026-09-08T12:00:00.001+00:00"
     assert json.loads(row["bridge_config_json"]) == {"levels": [1]}
 
@@ -790,7 +791,7 @@ async def test_store_errors_are_visible_and_flag_writes_are_atomic(store, monkey
         event_id="current", trigger_kind="fire_aec_on", peak_score_aec_on=0.9,
         threshold=0.5, wake_model="test",
     )
-    await store.get_event("current")
+    await read_event(store, "current")
     assert store.status()["write_errors"] == 1
     assert store.status()["last_error"] == "IntegrityError"
     # A failed second flag write must roll back the first label write.
@@ -802,27 +803,26 @@ async def test_store_errors_are_visible_and_flag_writes_are_atomic(store, monkey
     monkeypatch.setattr(store, "_execute", fail_second)
     with pytest.raises(OSError):
         await store.record_flag("failure")
-    assert (await store.get_event("prior"))["label"] is None
-    assert (await store.get_event("current"))["label"] is None
+    assert (await read_event(store, "prior"))["label"] is None
+    assert (await read_event(store, "current"))["label"] is None
     monkeypatch.setattr(store, "_execute", execute)
     assert (await store.record_flag("success"))["flagged_event_id"] == "prior"
 
 
-@pytest.mark.parametrize("operation", ["get_event", "record_flag"])
-async def test_cancelled_result_does_not_stop_ordered_storage_work(store, monkeypatch, operation):
+async def test_cancelled_result_does_not_stop_ordered_storage_work(store, monkeypatch):
     import threading
 
     await _seed_event(store, "prior")
     await _seed_event(store, "current")
     started, release = asyncio.Event(), threading.Event()
     loop = asyncio.get_running_loop()
-    real = getattr(store, "_" + operation)
+    real = store._record_flag
     def held(arg):
         loop.call_soon_threadsafe(started.set)
         assert release.wait(5)
         return real(arg)
-    monkeypatch.setattr(store, "_" + operation, held)
-    pending = asyncio.create_task(getattr(store, operation)("current"))
+    monkeypatch.setattr(store, "_record_flag", held)
+    pending = asyncio.create_task(store.record_flag("current"))
     try:
         await wait_signalled(started, "ordered operation started", producer=pending)
         pending.cancel()
@@ -833,8 +833,7 @@ async def test_cancelled_result_does_not_stop_ordered_storage_work(store, monkey
         release.set()
         await store.aclose()
     assert store.status()["write_errors"] == 0
-    if operation == "record_flag":
-        with closing(sqlite3.connect(store._db_path)) as reader:
-            assert reader.execute("SELECT label FROM wake_events ORDER BY rowid").fetchall() == [
-                ("voice_flagged",), ("flag_action",),
-            ]
+    with closing(sqlite3.connect(store._db_path)) as reader:
+        assert reader.execute("SELECT label FROM wake_events ORDER BY rowid").fetchall() == [
+            ("voice_flagged",), ("flag_action",),
+        ]

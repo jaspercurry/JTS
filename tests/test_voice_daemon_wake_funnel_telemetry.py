@@ -12,6 +12,7 @@ import asyncio
 from jasper.tools.registry import ToolRegistry, dispatch_tool
 from jasper.voice.wake_events import WakeEventStore
 from tests._async_wait import wait_signalled
+from tests._wake_events import read_event
 from tests._wake_loop import wake_loop_for_tests
 
 
@@ -46,7 +47,7 @@ async def test_shared_dispatch_observer_populates_active_wake_event(tmp_path):
             "temperature": 72,
         }
 
-        row = await store.get_event("evt-funnel")
+        row = await read_event(store, "evt-funnel")
         assert row["ts_response_started"] is not None
         assert row["ts_tool_called"] is not None
         assert row["ts_tool_completed"] is not None
@@ -108,14 +109,14 @@ async def test_queued_tools_preserve_first_call_and_completion_milestones(
         release_first.set()
         assert await first_task == {"first": True}
 
-        row = await store.get_event("evt-concurrent")
+        row = await read_event(store, "evt-concurrent")
         assert row["tool_name"] == "slow_first"
         first_completion = row["ts_tool_completed"]
         assert first_completion is not None
 
         release_second.set()
         assert await second_task == {"second": True}
-        row = await store.get_event("evt-concurrent")
+        row = await read_event(store, "evt-concurrent")
         assert row["tool_name"] == "slow_first"
         assert row["ts_tool_completed"] == first_completion
     finally:
@@ -164,10 +165,10 @@ async def test_actual_fire_ids_and_delayed_observers_stay_with_their_turn(tmp_pa
             assert wl._turn_timeline.deltas_ms().keys() == {"total_ms"}
             assert wl.session_status()["wake_event_store"]["pending_work"] > 0
             lock.execute("ROLLBACK")
-        assert (await store.get_event(first))["outcome"] == "completed"
-        assert (await store.get_event(second))["ts_response_started"] is None
+        assert (await read_event(store, first))["outcome"] == "completed"
+        assert (await read_event(store, second))["ts_response_started"] is None
         await wl._turn_timeline.observer("first_response", event_stage="response_started")()
-        assert (await store.get_event(second))["ts_response_started"] is not None
+        assert (await read_event(store, second))["ts_response_started"] is not None
         wl._turn_timeline.emit("complete")
         assert wl.session_status()["last_turn_ms"]["event_id"] == second
     finally:
@@ -199,7 +200,7 @@ async def test_tool_completion_from_old_event_cannot_stamp_new_event(tmp_path):
         wl._wake_telemetry._current_event_id = "B"
         release.set()
         assert await task == {"ok": True}
-        old, new = await store.get_event("A"), await store.get_event("B")
+        old, new = await read_event(store, "A"), await read_event(store, "B")
         assert old["ts_tool_called"] is not None
         assert old["ts_tool_completed"] is new["ts_tool_called"] is new["ts_tool_completed"] is None
     finally:
@@ -235,7 +236,7 @@ async def test_wake_admission_and_arbitration_continue_with_sqlite_locked(tmp_pa
             assert event_id is not None
             lock.execute("ROLLBACK")
         await wl._cancel_fire_and_forget_tasks()
-        assert (await store.get_event(event_id))["outcome"] == "peer_lost"
+        assert (await read_event(store, event_id))["outcome"] == "peer_lost"
     finally:
         await wl._cancel_fire_and_forget_tasks()
         await store.aclose()

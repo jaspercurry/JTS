@@ -528,17 +528,6 @@ class WakeEventStore:
             if self._conn.in_transaction:  # type: ignore[union-attr]
                 self._conn.execute("ROLLBACK")  # type: ignore[union-attr]
 
-    async def get_event(self, event_id: str) -> dict[str, Any] | None:
-        """Read after all previously accepted work; cancellation leaves it ordered."""
-        return await self._result(self._get_event, event_id)
-
-    def _get_event(self, event_id: str) -> dict[str, Any] | None:
-        cur = self._conn.execute(  # type: ignore[union-attr]
-            "SELECT * FROM wake_events WHERE event_id = ?", (event_id,),
-        )
-        row = cur.fetchone()
-        return dict(zip((d[0] for d in cur.description), row)) if row else None
-
     def _retention_sweep(self) -> None:
         if (
             self._audio_bytes_estimate is not None
