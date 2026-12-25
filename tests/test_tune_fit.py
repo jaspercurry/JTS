@@ -154,10 +154,11 @@ def test_the_default_fit_writes_a_document_check_accepts_with_no_advisory(capsys
     curves, (low, high) = detail["curves"], preview["summary"]["band_hz"]
     inside = [value for hz, value in zip(curves["freqs_hz"], curves["sides"]["mono"]["after_db"]) if low <= hz <= high]
     assert preview["extremes"]["mono"]["largest_residual"]["db"] == round(max(inside, key=abs), 2)
-    words = shlex.split(answer["next"][0]["call"])
-    assert words[:2] == ["sudo", f"{BIN}/{TUNE}"]
-    parsed = tune.build_parser(resolve_rounds=False).parse_args(words[2:])
-    assert (parsed.verb, parsed.document, parsed.root) == ("check", str(out), str(root))
+    calls = [shlex.split(one["call"]) for one in answer["next"][:2]]
+    assert [words[:2] for words in calls] == [["sudo", f"{BIN}/{TUNE}"]] * 2
+    parsed = [tune.build_parser(resolve_rounds=False).parse_args(words[2:]) for words in calls]
+    assert [(one.verb, one.document, one.root) for one in parsed] == [
+        (verb, str(out), str(root)) for verb in ("check", "save")]
 
 
 def test_a_brief_past_the_thresholds_is_fitted_and_carries_the_doors_advisories(capsys, tmp_path):
@@ -416,6 +417,7 @@ def test_fit_rear_writes_the_cabinets_recipe_that_check_accepts(capsys, tmp_path
     section = json.loads(out.read_text())["sections"]["rear_calibration"]
     assert section == fitted["rear_calibration"]
     read_rear_calibration(section, sample_rate=section["sample_rate_hz"])
+    assert [shlex.split(one["call"])[2:] for one in fitted["next"]] == [["check", str(out)], ["save", str(out)]]
     code, verdict = _run(capsys, "check", str(out))
     assert (code, verdict["sections"]["rear_calibration"]["status"]) == (0, "accepted")
 
@@ -483,7 +485,5 @@ def test_fit_rear_refuses_by_code(capsys, tmp_path, monkeypatch, geometry, topol
     assert (code, refused["code"]) == expected[:2]
     assert refused.get("evidence", {}).items() >= expected[2].items()
     if expected[1] == REAR_RECIPE_GEOMETRY_UNDECLARED:
-        # set replaces the whole file: the call keeps each declared value and asks for the missing one.
-        words = shlex.split(refused["next"][0]["call"])
-        assert words[words.index("--cabinet-width-mm") + 1] == "<mm>"
-        assert words[words.index("--cabinet-depth-mm") + 1] == "220"
+        # set keeps every stored field, so the call asks for the missing one alone.
+        assert shlex.split(refused["next"][0]["call"])[-3:] == ["set", "--cabinet-width-mm", "<mm>"]

@@ -42,7 +42,8 @@ const state = stage => ({
   base_preview: {crossovers: [{between_roles: ['woofer', 'tweeter'], proposed_frequency_hz: 2500}], trims: [{role: 'tweeter', gain_db: -23, source: 'Estimated'}]},
   applied: {config_path: '/var/lib/camilladsp/private-config.yml', candidate_fingerprint: 'opaque-identity'},
   programs: [{id: 'speaker', title: 'Driver linearization', description: 'Fit the drivers.'}, {id: 'room', title: 'Room', description: 'Fit the room.'}],
-  geometry: {fields: {speaker_height_m: 'Speaker height (m)', cabinet_back_wall_m: 'Cabinet back to wall (m)'}, values: {speaker_height_m: 1}},
+  geometry: {fields: {speaker_height_m: 'Speaker height (m)', cabinet_back_wall_m: 'Cabinet back to wall (m)', cabinet_depth_m: 'Cabinet depth (m)'},
+    cabinet_fields: [], placement_fields: ['speaker_height_m'], values: {speaker_height_m: 1}},
 });
 function setup(initial = state('research'), handler = async () => ({setup: state('apply')}), clipboard = {ok: true}, confirm = async () => true) {
   const root = make('view-body'), status = make('status'), requests = [], copies = [];
@@ -105,17 +106,80 @@ for (const [source, values, drivers, shown] of [
   assert.deepEqual(row.children.map(text), ['Usable range', shown]);
 });
 
-test('a cardioid speaker saves its placement on its own', async () => {
+const off = {on: false, source: null, stale: false}, on = {on: true, source: 'geometry', stale: false};
+for (const [name, stage, applied, declared, shows, hides] of [
+  ['a save turns it on', 'apply', off, {on: true, missing: []}, [/is OFF/, /turns it on/, /not measured/], [/is ON/]],
+  ['a size is missing', 'apply', off, {on: false, missing: ['Cabinet depth (m)']}, [/is OFF/, /type Cabinet depth \(m\).*press “Save details”/], [/is ON/, /turns it on/]],
+  ['the sizes cannot be read', 'apply', off, {on: false, missing: []}, [/is OFF/, /sizes again/], [/is ON/]],
+  ['it plays the computed one', 'tune', on, {on: true, missing: []}, [/is ON/, /not measured/], [/is OFF/, /changed/]],
+  ['it plays the one of an older size', 'tune', {...on, stale: true}, {on: true, missing: []}, [/is ON/, /changed/], [/is OFF/]],
+  ['it plays, and a size was cleared', 'tune', {...on, stale: true}, {on: false, missing: ['Cabinet depth (m)']},
+    [/is ON/, /turn it off/, /type Cabinet depth \(m\)/], [/is OFF/, /computes it again/]],
+  ['it plays the measured one', 'tune', {...on, source: 'measured'}, {on: true, missing: []}, [/is ON/], [/not measured/]],
+  ['the applied tune mutes it', 'tune', off, {on: true, missing: []}, [/is OFF/, /turns it on/], [/is ON/]],
+]) test(`the page says if the cardioid plays: ${name}`, async () => {
+  const ui = setup({...state(stage), cardioid: {applied, declared}});
+  await flush();
+  const page = visible(ui.root);
+  shows.forEach(words => assert.match(page, words));
+  hides.forEach(words => assert.doesNotMatch(page, words));
+});
+
+test('the driver spacing has one number field, and a blank clears it', async () => {
+  const saved = manual_settings => { const next = state('details'); next.draft.manual_settings = manual_settings; return next; };
+  const ui = setup(state('details'), async (path, body) => ({setup: saved(body.manual_settings)}));
+  await flush();
+  for (const [typed, stored] of [['150', 150], ['', undefined]]) {
+    const card = nodes(ui.root).find(n => n.id === 'driver-safety-issues');
+    const [input] = nodes(nodes(card).find(n => n.tag === 'label' && text(n).startsWith('Distance between')))
+      .filter(n => n.tag === 'input');
+    input.on.input({target: {value: typed}});
+    await ui.button('Save details').click();
+    assert.equal(ui.requests.at(-1).body.manual_settings.driver_spacing_mm, stored);
+  }
+});
+
+test('a cardioid speaker types its cabinet once, with its drivers, and each form posts only the fields it changed', async () => {
   const initial = state('tune');
-  initial.layout.choices = {...initial.layout.choices, channels: 3, cardioid: true};
+  initial.geometry.cabinet_fields = ['cabinet_depth_m'];
   const ui = setup(initial, async () => ({setup: initial}));
   await flush();
-  const type = (label, value) => nodes(ui.root).find(n => n.tag === 'label' && text(n) === label)
-    .children.find(n => n.tag === 'input').on.input({target: {value}});
+  const inputs = label => nodes(ui.root).filter(n => n.tag === 'label' && text(n) === label)
+    .flatMap(n => n.children.filter(child => child.tag === 'input'));
+  const type = (label, value) => { const [input, ...more] = inputs(label); assert.equal(more.length, 0); input.on.input({target: {value}}); };
+  const card = nodes(ui.root).find(n => n.id === 'driver-safety-issues');
+  assert.ok(nodes(card).includes(inputs('Cabinet depth (m)')[0]));
+  await ui.button('Save details').click();
+  assert.deepEqual(ui.requests.splice(0).map(request => request.path), ['./setup/details']);
+  type('Cabinet depth (m)', '0.22');
+  await ui.button('Save details').click();
+  assert.deepEqual(ui.requests.map(request => request.path), ['./setup/geometry', './setup/details']);
+  assert.deepEqual(ui.requests[0].body, {cabinet_depth_m: 0.22});
+  type('Speaker height (m)', '');
   type('Cabinet back to wall (m)', '0.2');
   await ui.button('Save placement').click();
-  assert.deepEqual(ui.requests.map(request => request.path), ['./setup/geometry']);
-  assert.deepEqual(ui.requests[0].body, {speaker_height_m: 1, cabinet_back_wall_m: 0.2});
+  assert.deepEqual(ui.requests[2], {path: './setup/geometry', body: {speaker_height_m: null, cabinet_back_wall_m: 0.2}});
+});
+
+for (const [values, open] of [[{}, true], [{cabinet_depth_m: 0.22}, true], [{speaker_height_m: 1}, false]]) test(
+  `the placement form with ${JSON.stringify(values)} ${open ? 'opens and names what is missing' : 'stays closed'}`, async () => {
+    const initial = state('tune');
+    initial.geometry.values = values;
+    const ui = setup(initial);
+    await flush();
+    const form = nodes(ui.root).find(n => n.tag === 'details' && n.children.some(child => text(child) === 'Speaker and microphone placement'));
+    assert.equal(form.open, open);
+    assert.equal(nodes(form).some(n => n.className === 'form-hint' && text(n).includes('Speaker height (m)')), open);
+  });
+
+test('a layout that cannot be read shows its issue in the open layout card', async () => {
+  const initial = state('layout');
+  initial.draft.targets = [];
+  initial.issues = [{severity: 'blocker', code: 'output_topology_unreadable', message: 'Choose the outputs again.'}];
+  const ui = setup(initial);
+  await flush();
+  assert.equal(nodes(ui.root).filter(n => n.tag === 'p' && text(n) === initial.issues[0].message).length, 1);
+  assert.ok(visible(ui.root).includes(initial.issues[0].message));
 });
 
 for (const [stage, issue] of [

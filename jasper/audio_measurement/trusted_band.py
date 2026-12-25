@@ -64,9 +64,10 @@ def trusted_band(
     low = high = None
     high_source = None
     if gated:
-        if room is None:
+        bounce_s = None if room is None else room.first_bounce_s(distance_m)
+        if bounce_s is None:
             undeclared.append(ROOM_UNDECLARED)
-        low = f_trusted_floor_hz(search_bound_ms(None if room is None else room.first_bounce_s(distance_m)) / 1000.0)
+        low = f_trusted_floor_hz(search_bound_ms(bounce_s) / 1000.0)
     if distance_m is not None:
         sizes = [size for size in diameters_mm if size is not None]
         if not sizes or len(sizes) < len(diameters_mm):

@@ -867,13 +867,18 @@ def test_the_repeat_spread_comes_from_the_repeated_pose(tmp_path, banked_candida
                for row in entry["candidates"])
 
 
+@pytest.mark.parametrize("applied", [True, False])
 def test_a_batch_without_repeats_or_a_muted_candidate_falls_back_and_says_so(
-    tmp_path, banked_candidates,
+    tmp_path, banked_candidates, applied,
 ):
+    """With nothing applied the base is the declared tune, whose computed rear stage the bank holds (ADR-0509)."""
     root = rear_round(tmp_path, candidates=(BASE_CANDIDATE, _VARIANT), repeats=1)
+    if not applied:
+        (root / "applied-profile.json").unlink()
 
     entry, = packet_of(root)[0]["rear"]
 
+    assert entry["stage"]["handover_hz"] == pytest.approx(_HANDOVER_HZ)
     assert entry["comparison"]["reference"] == {"candidate_id": BASE_CANDIDATE,
                                                 "kind": "incumbent", "set_id": BASE_CANDIDATE}
     assert entry["comparison"]["repeat_spread"]["reason"] == REASON_NO_REPEATS

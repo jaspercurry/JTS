@@ -645,8 +645,13 @@ def _setup_words(entry: dict[str, Any]) -> list[str]:
     return words[:3]
 
 
-def test_with_nothing_declared_the_setup_calls_come_first_and_say_what_the_person_gives(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("cabinet", [None, DeclaredGeometry(cabinet_depth_m=0.22)])
+def test_with_no_microphone_facts_the_setup_calls_come_first_and_say_what_the_person_gives(
+        tmp_path, monkeypatch, capsys, cabinet):
+    """The page declares the cabinet alone: a run still needs the heights and the distance."""
     _declare_setup(tmp_path, monkeypatch, mic=False, geometry=False)
+    if cabinet:
+        cabinet.save(tmp_path / "geometry.json")
 
     _, answer = _tune([], capsys)
 

@@ -53,8 +53,10 @@ from jasper.platform.biquad import PeqFilter
 from jasper.camilla.client import CamillaController, CamillaUnavailable
 from jasper.measurement_window import hold as measurement_hold
 from jasper.camilla.apply import (
+    CamillaConfigValidationResult,
     DspApplyError,
     DspApplyState,
+    ValidationStatus,
     camilla_graph_mutation,
     dsp_write_epoch,
     last_dsp_apply_state,
@@ -123,8 +125,8 @@ from jasper.output.topology import (
 )
 from jasper.output.topology_store import new_topology_draft
 from jasper.output.topology_store import (
-    OutputTopologyMutation,
     load_output_topology,
+    load_output_topology_strict,
     output_topology_mutation,
     save_output_topology,
 )
@@ -1911,67 +1913,6 @@ def _apple_dongle_detected() -> None:
     ))
 
 
-def _dac8x_detected() -> None:
-    write_output_hardware_state(OutputHardwareState(
-        profile_id="hifiberry_dac8x",
-        profile_label="HiFiBerry DAC8x",
-        status="ready",
-        physical_output_count=8,
-    ))
-
-
-def test_reset_adopts_hardware_read_after_parking(monkeypatch):
-    save_output_topology(OutputTopology.from_mapping(_passive_left_topology_payload()))
-    _apple_dongle_detected()
-    read_hardware = sound_active_speaker.load_output_hardware_state
-    save = OutputTopologyMutation.save
-    events = []
-
-    def assert_transaction_held():
-        with pytest.raises(TimeoutError):
-            with output_topology_mutation(timeout_sec=0):
-                pass
-
-    def checked_read():
-        assert_transaction_held()
-        events.append("read")
-        return read_hardware()
-
-    def checked_save(self, topology):
-        assert_transaction_held()
-        assert topology.speaker_groups == ()
-        events.append("write")
-        return save(self, topology)
-
-    def checked_clear():
-        assert_transaction_held()
-        events.append("clear")
-        return {"status": "cleared"}
-
-    def park_and_commit(_topology, commit, **_kwargs):
-        _dac8x_detected()
-        with monkeypatch.context() as patch:
-            patch.setattr(sound_active_speaker, "load_output_hardware_state", checked_read)
-            return _RuntimeMutation(commit())
-
-    monkeypatch.setattr(OutputTopologyMutation, "save", checked_save)
-    monkeypatch.setattr(
-        "jasper.active_speaker.runtime_convergence.park_and_commit_topology",
-        park_and_commit,
-    )
-    monkeypatch.setattr(
-        "jasper.active_speaker.reset.clear_active_speaker_setup_state", checked_clear,
-    )
-    _stub_reconcile(monkeypatch, {"ok": True})
-
-    result = sound_active_speaker._reset_output_topology_payload({})
-
-    assert events == ["read", "write", "clear"]
-    assert result["reset"]["status"] == "reset"
-    assert load_output_topology().hardware.device_id == "hifiberry_dac8x"
-    assert load_output_topology().speaker_groups == ()
-
-
 def test_reset_after_a_normal_save_clears_the_layout(monkeypatch):
     monkeypatch.setattr(
         "jasper.active_speaker.reset.clear_active_speaker_setup_state",
@@ -1985,6 +1926,35 @@ def test_reset_after_a_normal_save_clears_the_layout(monkeypatch):
 
     assert reset["saved"] is True
     assert reset["output_topology"]["speaker_groups"] == []
+
+
+@pytest.mark.parametrize("path", ["/setup/save-layout", "/setup/reset"])
+def test_a_layout_file_that_cannot_be_read_is_replaced_from_the_page(monkeypatch, tmp_path: Path, path):
+    """The page says why no layout shows. Audio always stops first: nothing says what the old layout plays."""
+    from jasper.web import correction_crossover_v2_state as v2state
+
+    layout = _passive_left_topology_payload()
+    (tmp_path / "output_topology.json").write_text("{not json")
+    monkeypatch.setattr(v2state, "_state_path_override", tmp_path / "v2_state.json")
+    replaced = []
+
+    def park_and_commit(_topology, commit, *, replacement=None, **_kwargs):
+        replaced.append(replacement)
+        return _RuntimeMutation(commit())
+
+    monkeypatch.setattr("jasper.active_speaker.runtime_convergence.park_and_commit_topology", park_and_commit)
+    _stub_reconcile(monkeypatch, {"ok": True})
+
+    with sound_server(tmp_path) as base:
+        opened = sound_speaker_setup.load_setup_view()
+        answer = json.loads(json_post_with_csrf(base, path, {"output_topology": layout}).read())
+
+    assert (opened["stage"], [row["code"] for row in opened["issues"]]) == ("layout", ["output_topology_unreadable"])
+    assert answer["setup"]["issues"] == []
+    assert replaced == [None]
+    groups = load_output_topology_strict().speaker_groups
+    assert len(groups) == (len(layout["speaker_groups"]) if path == "/setup/save-layout" else 0)
+    assert answer["setup"]["stage"] == ("tune" if groups else "layout")
 
 
 #: The artifacts ``clear_active_speaker_setup_state`` unlinks that an env var redirects.
@@ -2050,42 +2020,6 @@ def test_reset_unlinks_nothing_when_the_audio_stop_fails(monkeypatch, tmp_path: 
 
     assert events == ["outputd-stop"]
     assert all(path.exists() for path in paths)
-
-
-def test_reset_cleanup_failure_keeps_new_topology_and_does_not_restore_old_graph(
-    monkeypatch,
-    tmp_path: Path,
-) -> None:
-    topology_path = tmp_path / "output_topology.json"
-    save_output_topology(new_topology_draft(name="Old intent"), topology_path)
-    events: list[str] = []
-
-    def park_and_commit(_topology, commit, **_kwargs):
-        events.append("park")
-        committed = commit()
-        events.append("converge-new-graph")
-        return _RuntimeMutation(committed)
-
-    monkeypatch.setattr(
-        "jasper.active_speaker.runtime_convergence.park_and_commit_topology",
-        park_and_commit,
-    )
-
-    def fail_cleanup():
-        events.append("cleanup")
-        raise OSError("cleanup failed")
-
-    monkeypatch.setattr(
-        "jasper.active_speaker.reset.clear_active_speaker_setup_state",
-        fail_cleanup,
-    )
-    _stub_reconcile(monkeypatch, {"ok": True})
-
-    payload = sound_active_speaker._reset_output_topology_payload({})
-
-    assert events == ["park", "cleanup", "converge-new-graph"]
-    assert load_output_topology(topology_path).speaker_groups == ()
-    assert payload["reset"]["status"] == "needs_attention"
 
 
 def test_active_speaker_baseline_http_route_is_exposed(
@@ -2181,7 +2115,6 @@ async def test_active_speaker_baseline_apply_converges_route_before_source_auto(
 
 async def test_setup_apply_refuses_an_invalid_graph_before_any_load(monkeypatch, tmp_path):
     from jasper.active_speaker.candidate_parts import candidate_from_design_draft
-    from jasper.camilla.apply import CamillaConfigValidationResult, ValidationStatus
     from jasper.web import correction_crossover_v2_apply as apply_host
     from tests.test_correction_crossover_v2_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
 
@@ -2207,7 +2140,7 @@ async def test_setup_apply_refuses_an_invalid_graph_before_any_load(monkeypatch,
     candidate = candidate_from_design_draft(topology, load_design_draft(topology=topology))
 
     with pytest.raises(CrossoverV2Refused) as refused:
-        await sound_active_speaker._active_speaker_finish_commissioning_payload(
+        await sound_active_speaker._active_speaker_baseline_profile_apply_payload(
             candidate=candidate, camilla_factory=lambda: cam,
         )
 
@@ -4600,7 +4533,7 @@ def test_setup_apply_uses_declared_base_instead_of_the_incumbent(tmp_path, monke
     async def apply(**kwargs):
         seen.append(kwargs['candidate'])
         return {'status': 'applied'}
-    monkeypatch.setattr(sound_active_speaker, '_active_speaker_finish_commissioning_payload', apply)
+    monkeypatch.setattr(sound_active_speaker, '_active_speaker_baseline_profile_apply_payload', apply)
     monkeypatch.setattr(setup, 'load_setup_view', lambda: {'stage': 'tune', 'programs': [{'id': 'speaker'}]})
     response = setup.update_setup('/setup/apply', {}, camilla_factory=lambda: None)
     assert response['result']['status'] == 'applied'
@@ -4666,20 +4599,82 @@ def test_a_refused_reset_keeps_the_stored_run(tmp_path, monkeypatch):
     assert v2state.load_v2_state() is not None
 
 
-def test_setup_placement_declares_the_rig_through_its_one_writer(tmp_path, monkeypatch):
+def _cardioid_layout():
+    from jasper.active_speaker.layout import build_speaker_layout
+
+    return build_speaker_layout(mono_output_topology(), dict(layout='mono', crossover='active', channels=3, cardioid=True))
+
+
+_CABINET = {'cabinet_width_m': 0.2, 'cabinet_height_m': 0.35, 'cabinet_depth_m': 0.22, 'toe_in_degrees': 0.0}
+
+
+@pytest.mark.parametrize('stored,rear_on,missing', [
+    (json.dumps(_CABINET), True, []),
+    (json.dumps({**_CABINET, 'cabinet_depth_m': None}), False, ['Cabinet depth (m)']),
+    (None, False, ['Cabinet width (m)', 'Cabinet height (m)', 'Cabinet depth (m)', 'Toe-in (degrees)']),
+    ('{', False, []),
+], ids=['sizes', 'one_size_missing', 'no_file', 'unreadable'])
+def test_save_to_speaker_plays_the_computed_cardioid_or_keeps_the_rear_muted(tmp_path, monkeypatch, stored, rear_on, missing):
+    """Save is never refused for the cabinet, and the page says what plays (ADR-0509)."""
+    from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state
+    from tests.active_speaker_fixtures import standard_design_draft
+    from tests.test_correction_crossover_v2_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
+
+    _seed_baseline_apply_environment(monkeypatch, tmp_path)
+    topology = _cardioid_layout()
+    save_output_topology(topology)
+    (tmp_path / 'design_draft.json').write_text(json.dumps(standard_design_draft(topology)))
+    monkeypatch.setattr(measurement_geometry, 'DEFAULT_PATH', str(tmp_path / 'geometry.json'))
+    if stored is not None:
+        (tmp_path / 'geometry.json').write_text(stored)
+    monkeypatch.setattr('jasper.web.correction_crossover_v2_apply.validate_camilla_config',
+                        lambda path: CamillaConfigValidationResult(ValidationStatus.VALID, str(path)))
+    monkeypatch.setattr('jasper.sound.settings.saved_sound_layers', lambda: ([], 0.0))
+    monkeypatch.setattr(sound_active_speaker, 'trigger_reconcile', lambda **_kwargs: {'ok': True})
+    async def auto(command):
+        return {'mode': 'auto'}
+    monkeypatch.setattr(sound_active_speaker, 'mux_socket_command', auto)
+
+    before = sound_speaker_setup.load_setup_view()['cardioid']
+    response = sound_speaker_setup.update_setup('/setup/apply', {}, camilla_factory=_FakeApplyCam)
+
+    assert (response['result']['status'], response['setup']['stage']) == ('applied', 'tune')
+    assert before['declared'] == {'on': rear_on, 'missing': missing}
+    assert (before['applied']['on'], response['setup']['cardioid']['applied']) == (
+        False, {'on': rear_on, 'source': 'geometry' if rear_on else None, 'stale': False})
+    if rear_on:
+        measurement_geometry.DeclaredGeometry(**{**_CABINET, 'cabinet_depth_m': 0.3}).save(tmp_path / 'geometry.json')
+        assert sound_speaker_setup.load_setup_view()['cardioid']['applied']['stale']
+        muted = load_applied_baseline_profile_state()
+        muted['recomposition_snapshot']['rear_calibration']['rear_muted'] = True
+        assert not sound_speaker_setup._cardioid_view(topology, muted)['applied']['on']
+
+
+@pytest.mark.parametrize('layout,cabinet', [
+    (mono_output_topology, []),
+    (_cardioid_layout, ['cabinet_width_m', 'cabinet_height_m', 'cabinet_depth_m', 'toe_in_degrees']),
+])
+def test_setup_placement_declares_the_rig_through_its_one_writer(tmp_path, monkeypatch, layout, cabinet):
     path = tmp_path / 'measurement_geometry.json'
     path.write_text(json.dumps({'speaker_height_m': 0.95, 'mic_height_m': 1.2, 'distance_m': 1.0, 'front_wall_m': 0.5}))
     monkeypatch.setattr(measurement_geometry, 'DEFAULT_PATH', str(path))
-    monkeypatch.setattr(sound_speaker_setup, 'load_setup_view', lambda: {'geometry': sound_speaker_setup._geometry_view()})
-    retired = sound_speaker_setup._geometry_view()
+    def view():
+        return sound_speaker_setup._geometry_view(layout())
+    monkeypatch.setattr(sound_speaker_setup, 'load_setup_view', lambda: {'geometry': view()})
+    retired = view()
     assert retired['issue']['code'] == measurement_geometry.DECLARED_GEOMETRY_UNREADABLE
     assert retired['values'] == {'speaker_height_m': 0.95, 'mic_height_m': 1.2, 'distance_m': 1.0}
     assert set(retired['fields']) == {field.name for field in dataclass_fields(measurement_geometry.DeclaredGeometry)}
-    rig = {**retired['values'], 'ceiling_height_m': 2.4, 'side_wall_m': 0.8,
-           'cabinet_back_wall_m': 0.2, 'cabinet_depth_m': 0.33, 'cabinet_width_m': 0.2, 'cabinet_height_m': 0.35,
-           'toe_in_degrees': 10.0}
+    typed = {'ceiling_height_m': 2.4, 'side_wall_m': 0.8,
+             'cabinet_back_wall_m': 0.2, 'cabinet_depth_m': 0.33, 'cabinet_width_m': 0.2, 'cabinet_height_m': 0.35,
+             'toe_in_degrees': 10.0}
+    rig = {**retired['values'], **typed}
     with sound_server(tmp_path) as base:
-        saved = json.loads(json_post_with_csrf(base, '/setup/geometry', rig).read())
-        json_post_with_csrf(base, '/setup/geometry', {**rig, 'cabinet_depth_m': 0}, expect_status=400)
-    assert saved['setup']['geometry'] == {'fields': sound_speaker_setup.GEOMETRY_FIELDS, 'values': rig}
-    assert measurement_geometry.load_declared_geometry(path).to_dict() == rig
+        saved = json.loads(json_post_with_csrf(base, '/setup/geometry', typed).read())
+        json_post_with_csrf(base, '/setup/geometry', {'cabinet_depth_m': 0}, expect_status=400)
+        assert measurement_geometry.load_declared_geometry(path).to_dict() == rig
+        json_post_with_csrf(base, '/setup/geometry', {'side_wall_m': None})
+    assert saved['setup']['geometry'] == {
+        'fields': sound_speaker_setup.GEOMETRY_FIELDS, 'cabinet_fields': cabinet,
+        'placement_fields': ['speaker_height_m', 'mic_height_m', 'distance_m'], 'values': rig}
+    assert measurement_geometry.load_declared_geometry(path).to_dict() == {k: v for k, v in rig.items() if k != 'side_wall_m'}

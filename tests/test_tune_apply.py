@@ -24,6 +24,7 @@ from jasper.active_speaker.baseline_profile import REASON_NO_PREVIOUS_TUNE, base
 from jasper.active_speaker.candidate_bank import publish_authored_candidate
 from jasper.active_speaker.candidate_parts import candidate_from_design_draft
 from jasper.active_speaker.crossover_declaration import CROSSOVER_BELOW_DECLARED_FLOOR
+from jasper.active_speaker.crossover_envelope_v2 import build_crossover_envelope_v2
 from jasper.active_speaker.crossover_v2.prescription_document import judge_prescription_document
 from jasper.active_speaker.crossover_v2.refusal_copy import REASON_SAVED_TUNE_UNAVAILABLE, CrossoverV2Refused
 from jasper.active_speaker.design_draft import load_design_draft
@@ -33,7 +34,7 @@ from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.cli import tune, tune_apply
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, STATUS_BY_CODE
 from jasper.platform.id_prefix import ID_AMBIGUOUS
-from jasper.web import correction_crossover_v2_apply as v2apply
+from jasper.web import correction_crossover_backend, correction_crossover_v2_apply as v2apply
 from jasper.web.correction_runtime import refusal_envelope
 from tests.active_speaker_fixtures import isolated_candidate_bank as isolated_candidate_bank  # noqa: F401
 from tests.test_active_speaker_measured_crossover_candidate import _candidate, _room_correction
@@ -310,6 +311,18 @@ def test_undo_restores_the_previous_tune_on_its_own_timing(two_tunes):
     assert third["source"]["measured_candidate_fingerprint"] == a
     assert third["timing"] == first["timing"]
     assert third["recomposition_snapshot"] == first["recomposition_snapshot"]
+
+
+def test_the_measurement_page_puts_back_the_tune_its_undo_names(two_tunes):
+    a, b = (banked.fingerprint for banked in two_tunes)
+    cam = _FakeApplyCam()
+    _apply(cam, a)
+    _apply(cam, b)
+    for comes_back in (a, b):
+        [undo] = build_crossover_envelope_v2(correction_crossover_backend.status_payload())["alternate_actions"]
+        assert comes_back[:12] in undo["label"]
+        v2apply.handle_v2_apply(undo["body"], asyncio.run, lambda: cam)
+        assert baseline_profile.load_baseline_profile_state()["source"]["measured_candidate_fingerprint"] == comes_back
 
 
 def test_previous_moves_no_record_fingerprint_and_survives_a_failed_apply(two_tunes, monkeypatch):

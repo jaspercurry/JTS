@@ -16,7 +16,7 @@ from jasper.active_speaker.crossover_envelope_v2 import (
 )
 from jasper.active_speaker.measurement_programs import PROGRAM_ROWS, preset
 from jasper.active_speaker.timing_status import timing_status_lines
-from jasper.active_speaker.wizard_client import SESSION_PATH
+from jasper.active_speaker.wizard_client import APPLY_PATH, SESSION_PATH
 from jasper.audio_measurement.timing_verification import timing_verification
 from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH
 from jasper.active_speaker.crossover_v2.refusal_copy import (
@@ -140,7 +140,7 @@ def test_legacy_env_still_serves_v2_envelope(monkeypatch):
 
 
 @pytest.mark.parametrize("capture, verdict", [
-    (None, NOT_APPLICABLE_IDLE), ({"status": "complete"}, NOT_APPLICABLE_IDLE),
+    (None, NOT_APPLICABLE_IDLE), ({"status": "complete"}, RUN_ENDED), ({"status": "stopped"}, NOT_APPLICABLE_IDLE),
     ({"status": "awaiting_join"}, NOT_APPLICABLE_LIVE), (LIVE, NOT_APPLICABLE_LIVE)])
 def test_inactive_speaker_gets_not_applicable(capture, verdict):
     """A normal speaker's room or bass run holds on this page: the page names the run and passes the
@@ -152,6 +152,24 @@ def test_inactive_speaker_gets_not_applicable(capture, verdict):
     # rather than a link into a subsystem that does not apply to it.
     assert env["next_action"] is None
     assert env["alternate_actions"] == []
+
+
+@pytest.mark.parametrize("active", [False, True])
+@pytest.mark.parametrize("capture, v2, previous, offered", [
+    (None, {}, "ab" * 32, True),
+    (None, {"failure": {"code": REASON_LOCATE_FAILED}}, "ab" * 32, True),
+    ({"status": "complete", "run": {"status": "complete"}}, {}, "ab" * 32, True),
+    ({"status": "failed", "run": {"fault": "clipped"}}, {}, "ab" * 32, True),
+    (LIVE, {}, "ab" * 32, False),
+    ({**LIVE, "run": {"fault": "agc_behavioral_fail"}}, {}, "ab" * 32, False),
+    (None, {}, None, False),
+])
+def test_undo_is_offered_between_runs_when_a_tune_was_applied_before(active, capture, v2, previous, offered):
+    status = {**_status(capture, **v2), "active": active,
+              "previous_tune": previous and {"tune": previous, "at": "2026-12-01T08:30:00Z"}}
+    actions = build_crossover_envelope_v2(status)["alternate_actions"]
+    assert [(a["id"], a["endpoint"], a["body"]) for a in actions] == (
+        [("undo", APPLY_PATH, {"undo": True})] if offered else [])
 
 
 @pytest.mark.parametrize("active", [False, True])
@@ -335,7 +353,7 @@ def test_retaking_a_failure_requires_a_live_run(capture_status, expected_action)
 ])
 def test_finished_run_uses_the_registry_action_and_reset(terminal, fault):
     env = build_crossover_envelope_v2(_status({"status": terminal, "run": {"status": terminal, "fault": fault}}))
-    reset = {"id": "reset", "label": "Start over",
+    reset = {"id": "reset", "label": "New measurement" if terminal == "complete" else "Start over",
              "endpoint": "/sound/speaker/crossover/reset", "body": {}}
     spec = REASON_REGISTRY.get(fault)
     action = dict(spec.own_action) if spec and spec.own_action else None

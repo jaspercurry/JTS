@@ -70,3 +70,7 @@ def evidence_code(exc: Exception) -> str:
 def unavailable(reason: str, detail: Any = None) -> dict[str, Any]:
     """A gap inside a document; a present value reads ``{"status": "available"}`` (#5928)."""
     return {"status": "unavailable", "reason": reason, **({} if detail is None else {"detail": detail})}
+
+
+def is_available(document: Mapping[str, Any]) -> bool:
+    return document.get("status", "available") == "available"

@@ -4,6 +4,7 @@
 
 """Relocate the accepted speaker graph onto the grouping input."""
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -39,8 +40,11 @@ def build_grouped_profile(
     }
     try:
         declaration = load_tuning_declaration(topology)
+        # Each later proof of this graph reads its rear stage from the applied record alone, so a pair with no
+        # applied tune keeps the rear muted (ADR-0509).
         candidate = (candidate_from_applied_profile(topology, applied) if applied is not None
-                     else candidate_from_design_draft(topology, design_draft.load_design_draft(topology=topology)))
+                     else replace(candidate_from_design_draft(topology, design_draft.load_design_draft(topology=topology)),
+                                  rear_calibration={}))
         text = compile_tuning_graph(declaration, candidate=candidate)
     except ActiveSpeakerConfigError:
         raise

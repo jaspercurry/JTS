@@ -21,13 +21,12 @@ MILLIMETRES = ("mm", 0.001)
 
 
 def add_unit_pair(
-    parser: argparse.ArgumentParser, name: str, *,
-    required: bool, label: str, metric: tuple[str, float] = METRES,
+    parser: argparse.ArgumentParser, name: str, *, label: str, metric: tuple[str, float] = METRES,
 ) -> None:
     """Add ``--<name>-in`` and ``--<name>-<suffix>``, never both."""
     suffix, _ = metric
     metavar, word = _UNIT_WORDS[suffix]
-    group = parser.add_mutually_exclusive_group(required=required)
+    group = parser.add_mutually_exclusive_group()
     group.add_argument(f"--{name}-in", type=float, default=None,
                        metavar="INCHES", help=f"{label}, in inches")
     group.add_argument(f"--{name}-{suffix}", type=float, default=None,

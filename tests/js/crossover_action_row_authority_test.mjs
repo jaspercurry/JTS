@@ -273,6 +273,10 @@ for (const enabled of [false, true]) {
   check(actionRowChildren()[0].disabled === !enabled, "server controls action availability");
 }
 
+// Undo alone is an offer, not the next step.
+render({alternate_actions: [{id: "undo", label: "Undo", endpoint: "/apply", body: {undo: true}}]});
+check(!String(actionRowChildren()[0].className).includes("btn--primary"), "an alternate alone is not primary");
+
 for (const screen of ["awaiting_plan", "finished"]) {
   const action = screen === "finished"
     ? {id: "reset", label: "Reset", endpoint: "/test/server-reset", body: {run: "one"}}

@@ -36,6 +36,7 @@ const baseEnvelope = {
 };
 
 let postRejection = null;
+let postAnswer = { ...baseEnvelope };
 const { elements, render, runAction, setStatus } = await crossoverMainModule({
   ids,
   documentOptions: {
@@ -48,7 +49,7 @@ const { elements, render, runAction, setStatus } = await crossoverMainModule({
     getJSON: async () => ({ ...baseEnvelope }),
     postJSON: async () => {
       if (postRejection) throw postRejection;
-      return { ...baseEnvelope };
+      return postAnswer;
     },
   },
   exportNames: ["render", "runAction", "setStatus"],
@@ -141,4 +142,14 @@ assert.equal(
 );
 assert.equal(statusText(), "Working…");
 
-console.log(JSON.stringify({ ok: true, passed: 11 }));
+// --- 5: an apply that did not load, or that left a job open, says so --------
+const NOT_LOADED = "The speaker did not load the graph.";
+postRejection = Object.assign(new Error("HTTP 409"), { status: 409, body: { status: "apply_failed", issue: { message: NOT_LOADED } } });
+await runAction(START_SESSION, element("btn"));
+assert.deepEqual([statusText(), statusEl.dataset.tone], [NOT_LOADED, "bad"]);
+postRejection = null;
+postAnswer = { status: "needs_attention", issues: [{ message: NOT_LOADED }] };
+await runAction(START_SESSION, element("btn"));
+assert.deepEqual([statusText(), statusEl.dataset.tone], [NOT_LOADED, "bad"]);
+
+console.log(JSON.stringify({ ok: true, passed: 13 }));
