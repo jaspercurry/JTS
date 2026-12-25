@@ -574,12 +574,14 @@ run_install_detached() {
     install_rc=1
     INSTALL_OUTCOME=unknown
     # The unit stays loaded so its status survives it; a live one refuses.
+    # A SIGKILL or an OOM kill skips install.sh's EXIT trap, and its marker
+    # left behind would hold every recovery path until a reboot.
     remote_body body \
         'case "$(systemctl show -p SubState --value -- "$1" 2>/dev/null)" in running|start|start-pre|start-post|reload) exit 3 ;; esac' \
         'systemctl stop -- "$1" >/dev/null 2>&1 || true; systemctl reset-failed -- "$1" >/dev/null 2>&1 || true' \
         'h=$(getent passwd "$3" | cut -d: -f6); [ -n "$h" ] || exit 4; l="$h/.jts-install.log"' \
         'install -m 0600 -o "$3" /dev/null "$l"' \
-        "exec systemd-run --quiet --unit=\"\$1\" -p RuntimeMaxSec=${INSTALL_POLL_CEILING_SEC} -p RemainAfterExit=yes -p StandardOutput=append:\"\$l\" /bin/sh -c \"\$2\""
+        "exec systemd-run --quiet --unit=\"\$1\" -p RuntimeMaxSec=${INSTALL_POLL_CEILING_SEC} -p RemainAfterExit=yes -p StandardOutput=append:\"\$l\" -p ExecStopPost=\"/bin/rm -f /run/jasper-install/in_progress\" /bin/sh -c \"\$2\""
     run_remote_sudo "$(remote_sh jts-install-launch "$body" "$INSTALL_UNIT" \
         "${install_env} bash $(shell_quote "${REMOTE_REPO_DIR}/deploy/install.sh")" "$PI_USER")" \
         || launch_rc=$?
