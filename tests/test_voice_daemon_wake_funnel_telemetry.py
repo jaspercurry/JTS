@@ -23,7 +23,6 @@ async def test_shared_dispatch_observer_populates_active_wake_event(tmp_path):
             event_id="evt-funnel",
             trigger_kind="fire_aec_on",
             peak_score_aec_on=0.9,
-            peak_score_aec_off=None,
             threshold=0.5,
             wake_model="jarvis_v2.onnx",
         )
@@ -69,7 +68,6 @@ async def test_queued_tools_preserve_first_call_and_completion_milestones(
             event_id="evt-concurrent",
             trigger_kind="fire_aec_on",
             peak_score_aec_on=0.9,
-            peak_score_aec_off=None,
             threshold=0.5,
             wake_model="jarvis_v2.onnx",
         )
@@ -185,7 +183,7 @@ async def test_tool_completion_from_old_event_cannot_stamp_new_event(tmp_path):
         for event_id in ("A", "B"):
             await store.begin_event(
                 event_id=event_id, trigger_kind="fire_aec_on", peak_score_aec_on=0.9,
-                peak_score_aec_off=None, threshold=0.5, wake_model="test",
+                threshold=0.5, wake_model="test",
             )
         wl = wake_loop_for_tests(wake_event_store=store, current_event_id="A")
         async def slow() -> dict:

@@ -128,15 +128,15 @@ async def test_begin_event_inserts_row_in_progress(store: WakeEventStore):
         event_id="evt-1",
         trigger_kind="fire_aec_on",
         peak_score_aec_on=0.85,
-        peak_score_aec_off=0.32,
-        peak_offset_ms_on=4120,
-        peak_offset_ms_off=4080,
         threshold=0.5,
         wake_model="jarvis_v2.onnx",
         music_active=True,
-        music_renderer="spotify",
         music_volume_db=-12.0,
+        condition_class="music",
         voice_provider="openai",
+        mic_muted=False,
+        mic_rms_dbfs_on=-18.5,
+        fired_legs="on",
         bridge_config={"ns": "low", "agc1": True, "mic_gain_db": 6},
     )
     row = await store.get_event("evt-1")
@@ -144,14 +144,14 @@ async def test_begin_event_inserts_row_in_progress(store: WakeEventStore):
     assert row["event_id"] == "evt-1"
     assert row["trigger_kind"] == "fire_aec_on"
     assert row["peak_score_aec_on"] == pytest.approx(0.85)
-    assert row["peak_score_aec_off"] == pytest.approx(0.32)
-    assert row["peak_offset_ms_on"] == 4120
-    assert row["peak_offset_ms_off"] == 4080
     assert row["threshold"] == pytest.approx(0.5)
     assert row["wake_model"] == "jarvis_v2.onnx"
     assert row["music_active"] == 1
-    assert row["music_renderer"] == "spotify"
     assert row["music_volume_db"] == pytest.approx(-12.0)
+    assert row["condition_class"] == "music"
+    assert row["mic_muted"] == 0
+    assert row["mic_rms_dbfs_on"] == pytest.approx(-18.5)
+    assert row["fired_legs"] == "on"
     assert row["voice_provider"] == "openai"
     assert row["outcome"] == "in_progress"
     # All ts_* funnel columns start NULL — no stages reached yet.
@@ -168,55 +168,6 @@ async def test_begin_event_inserts_row_in_progress(store: WakeEventStore):
     }
 
 
-async def test_begin_event_records_condition_class(store: WakeEventStore):
-    """Phase 1.1a: the runtime acoustic-condition label round-trips through
-    begin_event into wake_events — the source estimator-vs-corpus validation
-    reads."""
-    await store.begin_event(
-        event_id="evt-cond",
-        trigger_kind="fire_aec_on",
-        peak_score_aec_on=0.9,
-        peak_score_aec_off=None,
-        threshold=0.5,
-        wake_model="jarvis_v2.onnx",
-        condition_class="music",
-    )
-    row = await store.get_event("evt-cond")
-    assert row is not None
-    assert row["condition_class"] == "music"
-
-
-async def test_begin_event_condition_class_defaults_null(store: WakeEventStore):
-    """Optional + behavior-preserving: callers that don't pass it (every
-    caller until the estimator lands in 1.1b) write NULL, not an error."""
-    await store.begin_event(
-        event_id="evt-nocond",
-        trigger_kind="fire_aec_on",
-        peak_score_aec_on=0.9,
-        peak_score_aec_off=None,
-        threshold=0.5,
-        wake_model="jarvis_v2.onnx",
-    )
-    row = await store.get_event("evt-nocond")
-    assert row is not None
-    assert row["condition_class"] is None
-
-
-async def test_begin_event_allows_null_off_score(store: WakeEventStore):
-    """Single-stream callers (no AEC OFF leg) pass None for the
-    secondary scores; the row stores NULL cleanly."""
-    await store.begin_event(
-        event_id="evt-single",
-        trigger_kind="fire_aec_on",
-        peak_score_aec_on=0.9,
-        peak_score_aec_off=None,
-        threshold=0.5,
-        wake_model="jarvis_v2.onnx",
-    )
-    row = await store.get_event("evt-single")
-    assert row["peak_score_aec_off"] is None
-
-
 # ---------------------------------------------------------------------------
 # update_stage
 # ---------------------------------------------------------------------------
@@ -225,7 +176,7 @@ async def test_begin_event_allows_null_off_score(store: WakeEventStore):
 async def test_update_stage_sets_named_column(store: WakeEventStore):
     await store.begin_event(
         event_id="evt-stage", trigger_kind="fire_aec_on",
-        peak_score_aec_on=0.9, peak_score_aec_off=None,
+        peak_score_aec_on=0.9,
         threshold=0.5, wake_model="jarvis_v2.onnx",
     )
     await store.update_stage("evt-stage", "turn_opened")
@@ -252,7 +203,7 @@ async def test_update_stage_full_funnel(store: WakeEventStore):
     matching ts_* column and the UPDATE succeeds."""
     await store.begin_event(
         event_id="evt-funnel", trigger_kind="fire_aec_on",
-        peak_score_aec_on=0.9, peak_score_aec_off=None,
+        peak_score_aec_on=0.9,
         threshold=0.5, wake_model="jarvis_v2.onnx",
     )
     stages_and_cols = [
@@ -279,7 +230,7 @@ async def test_tool_stages_preserve_bounded_turn_summary(
     """The bounded schema keeps first-call identity and first completion."""
     await store.begin_event(
         event_id="evt-multi-tool", trigger_kind="fire_aec_on",
-        peak_score_aec_on=0.9, peak_score_aec_off=None,
+        peak_score_aec_on=0.9,
         threshold=0.5, wake_model="jarvis_v2.onnx",
     )
     await store.update_stage(
@@ -325,33 +276,13 @@ async def test_tool_stages_preserve_bounded_turn_summary(
 async def test_set_outcome_records_terminal_state(store: WakeEventStore):
     await store.begin_event(
         event_id="evt-out", trigger_kind="fire_aec_on",
-        peak_score_aec_on=0.9, peak_score_aec_off=None,
+        peak_score_aec_on=0.9,
         threshold=0.5, wake_model="jarvis_v2.onnx",
     )
     await store.set_outcome("evt-out", "no_speech", "vad never armed")
     row = await store.get_event("evt-out")
     assert row["outcome"] == "no_speech"
     assert row["outcome_detail"] == "vad never armed"
-
-
-async def test_set_outcome_records_tool_name(store: WakeEventStore):
-    """`tool_name` is set on outcomes describing a tool call;
-    set_outcome should preserve a previously-set tool_name when
-    later writes don't pass one (the COALESCE pattern)."""
-    await store.begin_event(
-        event_id="evt-tool", trigger_kind="fire_aec_on",
-        peak_score_aec_on=0.9, peak_score_aec_off=None,
-        threshold=0.5, wake_model="jarvis_v2.onnx",
-    )
-    await store.set_outcome(
-        "evt-tool", "tool_failed", "timeout", tool_name="spotify_play",
-    )
-    row = await store.get_event("evt-tool")
-    assert row["tool_name"] == "spotify_play"
-    # A later outcome update without tool_name doesn't wipe it
-    await store.set_outcome("evt-tool", "tool_failed", "second take")
-    row = await store.get_event("evt-tool")
-    assert row["tool_name"] == "spotify_play"
 
 
 async def test_set_outcome_unknown_raises(store: WakeEventStore):
@@ -369,83 +300,14 @@ async def test_attach_audio_writes_wavs_and_links_row(
 ):
     await store.begin_event(
         event_id="evt-audio", trigger_kind="fire_aec_on",
-        peak_score_aec_on=0.9, peak_score_aec_off=None,
+        peak_score_aec_on=0.9,
         threshold=0.5, wake_model="jarvis_v2.onnx",
     )
     audio = _pcm(seconds=2.5)
-    await store.attach_audio(
-        event_id="evt-audio",
-        audio_on=audio,
-        audio_off=audio,
-    )
+    await store.attach_audio("evt-audio", audio)
     row = await store.get_event("evt-audio")
     assert row["audio_on_path"] == "evt-audio.aec-on.wav"
-    assert row["audio_off_path"] == "evt-audio.aec-off.wav"
-    # Files exist with the right duration / sample rate
-    on_path = tmp_path / "evt-audio.aec-on.wav"
-    off_path = tmp_path / "evt-audio.aec-off.wav"
-    assert on_path.exists() and off_path.exists()
-    assert _wav_duration(on_path) == pytest.approx(2.5, abs=0.01)
-    assert _wav_duration(off_path) == pytest.approx(2.5, abs=0.01)
-
-
-async def test_attach_audio_handles_missing_off_leg(
-    store: WakeEventStore, tmp_path: Path,
-):
-    """Single-stream operation (no AEC OFF mic): audio_off=None
-    means the row's audio_off_path stays NULL and no WAV is written."""
-    await store.begin_event(
-        event_id="evt-on-only", trigger_kind="fire_aec_on",
-        peak_score_aec_on=0.9, peak_score_aec_off=None,
-        threshold=0.5, wake_model="jarvis_v2.onnx",
-    )
-    await store.attach_audio(
-        event_id="evt-on-only",
-        audio_on=_pcm(1.0),
-        audio_off=None,
-    )
-    row = await store.get_event("evt-on-only")
-    assert row["audio_on_path"] == "evt-on-only.aec-on.wav"
-    assert row["audio_off_path"] is None
-    assert (tmp_path / "evt-on-only.aec-on.wav").exists()
-    assert not (tmp_path / "evt-on-only.aec-off.wav").exists()
-
-
-async def test_attach_audio_writes_chip_aec_beam_wavs(
-    store: WakeEventStore, tmp_path: Path,
-):
-    """Chip-AEC fusion review needs actual per-beam audio, not just
-    score columns. The historical primary `audio_on_path` remains
-    independent from the explicit chip beam paths."""
-    await store.begin_event(
-        event_id="evt-chip-audio", trigger_kind="fire_chip_aec_150",
-        peak_score_aec_on=0.1, peak_score_aec_off=None,
-        peak_score_chip_aec_150=0.9,
-        peak_score_chip_aec_210=0.4,
-        threshold=0.5, wake_model="jarvis_v2.onnx",
-        fired_legs="chip_aec_150",
-    )
-    await store.attach_audio(
-        event_id="evt-chip-audio",
-        audio_on=_pcm(0.5),
-        audio_off=None,
-        audio_chip_aec_150=_pcm(0.75),
-        audio_chip_aec_210=_pcm(1.0),
-    )
-    row = await store.get_event("evt-chip-audio")
-    assert row["audio_on_path"] == "evt-chip-audio.aec-on.wav"
-    assert row["audio_chip_aec_150_path"] == (
-        "evt-chip-audio.aec-chip-aec-150.wav"
-    )
-    assert row["audio_chip_aec_210_path"] == (
-        "evt-chip-audio.aec-chip-aec-210.wav"
-    )
-    assert _wav_duration(
-        tmp_path / "evt-chip-audio.aec-chip-aec-150.wav"
-    ) == pytest.approx(0.75, abs=0.01)
-    assert _wav_duration(
-        tmp_path / "evt-chip-audio.aec-chip-aec-210.wav"
-    ) == pytest.approx(1.0, abs=0.01)
+    assert _wav_duration(tmp_path / "evt-audio.aec-on.wav") == pytest.approx(2.5, abs=0.01)
 
 
 async def test_attach_audio_is_atomic_no_partial_wav_visible(
@@ -470,14 +332,10 @@ async def test_attach_audio_is_atomic_no_partial_wav_visible(
     try:
         await s.begin_event(
             event_id="evt-atomic", trigger_kind="fire_aec_on",
-            peak_score_aec_on=0.9, peak_score_aec_off=None,
+            peak_score_aec_on=0.9,
             threshold=0.5, wake_model="jarvis_v2.onnx",
         )
-        await s.attach_audio(
-            event_id="evt-atomic",
-            audio_on=_pcm(1.0),
-            audio_off=None,
-        )
+        await s.attach_audio("evt-atomic", _pcm(1.0))
         # attach_audio acknowledges admission only; the WAV lands on the
         # storage worker. A read is ordered behind it, so it returns once
         # the write is done.
@@ -508,12 +366,10 @@ async def test_retention_deletes_oldest_when_over_cap(tmp_path: Path):
             eid = f"evt-{i:02d}"
             await s.begin_event(
                 event_id=eid, trigger_kind="fire_aec_on",
-                peak_score_aec_on=0.9, peak_score_aec_off=None,
+                peak_score_aec_on=0.9,
                 threshold=0.5, wake_model="jarvis_v2.onnx",
             )
-            await s.attach_audio(
-                event_id=eid, audio_on=_pcm(1.0), audio_off=None,
-            )
+            await s.attach_audio(eid, _pcm(1.0))
         await s.get_event(eid)
         wavs = sorted(tmp_path.glob("*.wav"))
         # Cap should leave at most 3 WAV files (older deleted oldest-first)
@@ -539,12 +395,10 @@ async def test_retention_no_op_under_cap(tmp_path: Path):
     try:
         await s.begin_event(
             event_id="evt-tiny", trigger_kind="fire_aec_on",
-            peak_score_aec_on=0.9, peak_score_aec_off=None,
+            peak_score_aec_on=0.9,
             threshold=0.5, wake_model="jarvis_v2.onnx",
         )
-        await s.attach_audio(
-            event_id="evt-tiny", audio_on=_pcm(0.5), audio_off=None,
-        )
+        await s.attach_audio("evt-tiny", _pcm(0.5))
         row = await s.get_event("evt-tiny")
         assert row["audio_on_path"] == "evt-tiny.aec-on.wav"
         assert row["audio_on_path"] != ROLLED_OFF_SENTINEL
@@ -552,159 +406,30 @@ async def test_retention_no_op_under_cap(tmp_path: Path):
         s.close()
 
 
-async def test_begin_event_populates_new_debug_columns(store: WakeEventStore):
-    """The added-after-v1 columns (mic_muted, per-leg mic RMS) are
-    populated on INSERT when the caller provides them."""
-    await store.begin_event(
-        event_id="evt-debug", trigger_kind="fire_aec_on",
-        peak_score_aec_on=0.9, peak_score_aec_off=0.1,
-        threshold=0.5, wake_model="jarvis_v2.onnx",
-        mic_muted=False,
-        mic_rms_dbfs_on=-18.5,
-        mic_rms_dbfs_off=-22.0,
-    )
-    row = await store.get_event("evt-debug")
-    assert row["mic_muted"] == 0
-    assert row["mic_rms_dbfs_on"] == pytest.approx(-18.5)
-    assert row["mic_rms_dbfs_off"] == pytest.approx(-22.0)
-
-
-async def test_begin_event_null_debug_columns_when_omitted(store: WakeEventStore):
-    """Single-stream / minimal callers can omit the new columns;
-    they store NULL cleanly without raising."""
-    await store.begin_event(
-        event_id="evt-minimal", trigger_kind="fire_aec_on",
-        peak_score_aec_on=0.9, peak_score_aec_off=None,
-        threshold=0.5, wake_model="jarvis_v2.onnx",
-    )
-    row = await store.get_event("evt-minimal")
-    assert row["mic_muted"] is None
-    assert row["mic_rms_dbfs_on"] is None
-    assert row["mic_rms_dbfs_off"] is None
-
-
-async def test_begin_event_chip_aec_columns_default_null(store: WakeEventStore):
-    """Every non-chip install (the default) omits the chip kwargs; the six
-    columns store NULL cleanly — byte-identical telemetry to pre-promotion."""
-    await store.begin_event(
-        event_id="evt-nochip", trigger_kind="fire_aec_on",
-        peak_score_aec_on=0.9, peak_score_aec_off=None,
-        threshold=0.5, wake_model="jarvis_v2.onnx",
-    )
-    row = await store.get_event("evt-nochip")
-    assert row is not None
-    for col in (
-        "peak_score_chip_aec_150", "peak_score_chip_aec_210",
-        "peak_offset_ms_chip_aec_150", "peak_offset_ms_chip_aec_210",
-        "mic_rms_dbfs_chip_aec_150", "mic_rms_dbfs_chip_aec_210",
-    ):
-        assert row[col] is None, col
-
-
-async def test_retention_only_writes_sentinel_for_legs_that_had_audio(
-    tmp_path: Path,
-):
-    """Rolled-off-sentinel applies only to audio_*_path columns that
-    were non-NULL pre-retention. NULL columns stay NULL (the row
-    never had audio for that leg in the first place)."""
+async def test_retention_rolls_off_every_leg_of_an_earlier_release(tmp_path: Path):
+    """Rows and WAVs of the multi-leg releases are still on disk: each path
+    that named a file gets the sentinel, and a NULL one stays NULL."""
     s = WakeEventStore(tmp_path, max_audio_bytes=50_000)
     s.open()
     try:
-        # Two events, both single-leg (audio_off_path=NULL).
-        for i in (1, 2):
-            eid = f"evt-{i}"
-            await s.begin_event(
-                event_id=eid, trigger_kind="fire_aec_on",
-                peak_score_aec_on=0.9, peak_score_aec_off=None,
-                threshold=0.5, wake_model="jarvis_v2.onnx",
-            )
-            await s.attach_audio(
-                event_id=eid, audio_on=_pcm(1.0), audio_off=None,
-            )
-        # The first event's WAV got pruned to make room for the
-        # second. The DB row for evt-1 now has the ON-leg sentinel
-        # but the OFF leg stays NULL (never had audio).
-        row = await s.get_event("evt-1")
-        assert row["audio_on_path"] == ROLLED_OFF_SENTINEL
-        assert row["audio_off_path"] is None
-    finally:
-        s.close()
-
-
-async def test_retention_marks_dtln_path_as_rolled_off(tmp_path: Path):
-    """Triple-stream regression — `_mark_audio_rolled_off` originally
-    only updated audio_on_path + audio_off_path."""
-    s = WakeEventStore(tmp_path, max_audio_bytes=100_000)
-    s.open()
-    try:
-        # Two triple-stream events at 1 s each (3 WAVs × ~32 KB
-        # = ~96 KB per event). After event 2 attaches, total is
-        # ~192 KB > 100 KB cap → event 1's WAVs are deleted to
-        # make room.
-        for i in (1, 2):
-            eid = f"evt-{i}"
-            await s.begin_event(
-                event_id=eid, trigger_kind="fire_dtln",
-                peak_score_aec_on=0.0, peak_score_aec_off=0.0,
-                peak_score_dtln_aec=0.9,
-                threshold=0.5, wake_model="jarvis_v2.onnx",
-                fired_legs="dtln",
-            )
-            await s.attach_audio(
-                event_id=eid,
-                audio_on=_pcm(1.0),
-                audio_off=_pcm(1.0),
-                audio_dtln=_pcm(1.0),
-            )
-        # First event's audio was pruned. ALL three audio path
-        # columns should now be the sentinel — not just on / off.
-        row = await s.get_event("evt-1")
-        assert row["audio_on_path"] == ROLLED_OFF_SENTINEL
-        assert row["audio_off_path"] == ROLLED_OFF_SENTINEL
-        assert row["audio_dtln_path"] == ROLLED_OFF_SENTINEL, (
-            "audio_dtln_path still points at the deleted file; the "
-            "sentinel update missed the third leg. Check "
-            "_mark_audio_rolled_off in jasper/voice/wake_events.py."
-        )
-        # Second event keeps its real paths
-        row2 = await s.get_event("evt-2")
-        assert row2["audio_dtln_path"] == "evt-2.aec-dtln.wav"
-    finally:
-        s.close()
-
-
-async def test_retention_marks_chip_aec_paths_as_rolled_off(tmp_path: Path):
-    """Chip-AEC path columns participate in the same retention semantics
-    as on/off/dtln: when their WAVs are deleted, the DB path becomes the
-    rolled-off sentinel instead of pointing at a missing file."""
-    s = WakeEventStore(tmp_path, max_audio_bytes=100_000)
-    s.open()
-    try:
-        for i in (1, 2):
-            eid = f"evt-chip-{i}"
-            await s.begin_event(
-                event_id=eid, trigger_kind="fire_chip_aec_150",
-                peak_score_aec_on=0.0, peak_score_aec_off=None,
-                peak_score_chip_aec_150=0.9,
-                peak_score_chip_aec_210=0.3,
-                threshold=0.5, wake_model="jarvis_v2.onnx",
-                fired_legs="chip_aec_150",
-            )
-            await s.attach_audio(
-                event_id=eid,
-                audio_on=_pcm(1.0),
-                audio_off=None,
-                audio_chip_aec_150=_pcm(1.0),
-                audio_chip_aec_210=_pcm(1.0),
-            )
-        row = await s.get_event("evt-chip-1")
-        assert row["audio_on_path"] == ROLLED_OFF_SENTINEL
-        assert row["audio_chip_aec_150_path"] == ROLLED_OFF_SENTINEL
-        assert row["audio_chip_aec_210_path"] == ROLLED_OFF_SENTINEL
-        row2 = await s.get_event("evt-chip-2")
-        assert row2["audio_chip_aec_150_path"] == (
-            "evt-chip-2.aec-chip-aec-150.wav"
-        )
+        await _seed_event(s, "evt-old")
+        await s.attach_audio("evt-old", _pcm(1.0))
+        await s.get_event("evt-old")
+        old_legs = ("off", "dtln", "chip-aec-150")
+        for leg in old_legs:
+            (tmp_path / f"evt-old.aec-{leg}.wav").write_bytes(b"x")
+        with closing(sqlite3.connect(s._db_path, isolation_level=None)) as conn:
+            for leg in old_legs:
+                conn.execute(
+                    f"UPDATE wake_events SET audio_{leg.replace('-', '_')}_path = 'a.wav'",
+                )
+        await _seed_event(s, "evt-new")
+        await s.attach_audio("evt-new", _pcm(1.0))
+        row = await s.get_event("evt-old")
+        for leg in ("on", *old_legs):
+            assert row[f"audio_{leg.replace('-', '_')}_path"] == ROLLED_OFF_SENTINEL, leg
+        assert row["audio_chip_aec_210_path"] is None
+        assert (await s.get_event("evt-new"))["audio_on_path"] == "evt-new.aec-on.wav"
     finally:
         s.close()
 
@@ -774,7 +499,6 @@ async def _seed_event(
         event_id=event_id,
         trigger_kind="fire_aec_on",
         peak_score_aec_on=0.85,
-        peak_score_aec_off=0.10,
         threshold=0.5,
         wake_model="jarvis_v2.onnx",
     )
@@ -912,10 +636,10 @@ async def test_retention_under_cap_skips_directory_scan_after_seed(
     async def _attach(eid: str) -> None:
         await store.begin_event(
             event_id=eid, trigger_kind="fire_aec_on",
-            peak_score_aec_on=0.9, peak_score_aec_off=None,
+            peak_score_aec_on=0.9,
             threshold=0.5, wake_model="jarvis_v2.onnx",
         )
-        await store.attach_audio(event_id=eid, audio_on=_pcm(0.1), audio_off=None)
+        await store.attach_audio(eid, _pcm(0.1))
         await store.get_event(eid)
 
     await _attach("evt-seed")  # seeds the estimate via one full scan
@@ -946,10 +670,10 @@ async def test_retention_estimate_reseeds_from_scan_on_prune(tmp_path: Path):
             eid = f"evt-{i:02d}"
             await s.begin_event(
                 event_id=eid, trigger_kind="fire_aec_on",
-                peak_score_aec_on=0.9, peak_score_aec_off=None,
+                peak_score_aec_on=0.9,
                 threshold=0.5, wake_model="jarvis_v2.onnx",
             )
-            await s.attach_audio(event_id=eid, audio_on=_pcm(1.0), audio_off=None)
+            await s.attach_audio(eid, _pcm(1.0))
         await s.get_event(eid)
         on_disk = sum(p.stat().st_size for p in tmp_path.glob("*.wav"))
         assert on_disk <= 100_000
@@ -986,7 +710,7 @@ async def test_locked_sqlite_does_not_delay_audio_or_freeze_late_values(store, m
         try:
             assert await store.begin_event(
                 event_id="locked", trigger_kind="fire_aec_on", peak_score_aec_on=0.9,
-                peak_score_aec_off=None, threshold=0.5, wake_model="test", bridge_config=config,
+                threshold=0.5, wake_model="test", bridge_config=config,
             )
             await wait_signalled(write_started, "SQLite write started")
             config["levels"].append(2)
@@ -1010,17 +734,17 @@ async def test_pressure_is_bounded_and_shutdown_finishes_owned_work(store, monke
     entered = asyncio.Event()
     release = threading.Event()
     loop = asyncio.get_running_loop()
-    write_wavs = store._write_wavs_blocking
+    write_wav = wake_events._write_wav
 
-    def held_wavs(files):
+    def held_wav(path, pcm):
         loop.call_soon_threadsafe(entered.set)
         assert release.wait(5)
-        return write_wavs(files)
+        write_wav(path, pcm)
 
-    monkeypatch.setattr(store, "_write_wavs_blocking", held_wavs)
+    monkeypatch.setattr(wake_events, "_write_wav", held_wav)
     await _seed_event(store, "bounded")
     pcm = bytearray(_pcm(6))
-    assert await store.attach_audio(event_id="bounded", audio_on=pcm, audio_off=None)
+    assert await store.attach_audio("bounded", pcm)
     await wait_signalled(entered, "WAV write held")
     pcm[:] = b"\x01" * len(pcm)
     accepted = 0
@@ -1028,10 +752,7 @@ async def test_pressure_is_bounded_and_shutdown_finishes_owned_work(store, monke
     try:
         for i in range(100):
             if limit == "bytes":
-                accepted += await store.attach_audio(
-                    event_id="bounded", audio_on=_pcm(6), audio_off=_pcm(6),
-                    audio_dtln=_pcm(6), audio_chip_aec_150=_pcm(6), audio_chip_aec_210=_pcm(6),
-                )
+                accepted += await store.attach_audio("bounded", _pcm(6))
             else:
                 accepted += await store.update_stage("bounded", "turn_opened", ts=str(i))
         status = store.status()
@@ -1067,7 +788,7 @@ async def test_store_errors_are_visible_and_flag_writes_are_atomic(store, monkey
     await _seed_event(store, "current")
     await store.begin_event(
         event_id="current", trigger_kind="fire_aec_on", peak_score_aec_on=0.9,
-        peak_score_aec_off=None, threshold=0.5, wake_model="test",
+        threshold=0.5, wake_model="test",
     )
     await store.get_event("current")
     assert store.status()["write_errors"] == 1

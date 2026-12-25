@@ -79,7 +79,6 @@ async def _seed_events(store: WakeEventStore, ids_and_ts: list[tuple[str, str]])
             event_id=event_id,
             trigger_kind="fire_aec_on",
             peak_score_aec_on=0.85,
-            peak_score_aec_off=0.10,
             threshold=0.5,
             wake_model="jarvis_v2.onnx",
         )

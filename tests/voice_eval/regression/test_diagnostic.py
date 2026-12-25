@@ -22,7 +22,6 @@ async def _seed_flaggable_events(store) -> str:
     common = dict(
         trigger_kind="fire",
         peak_score_aec_on=0.9,
-        peak_score_aec_off=None,
         threshold=0.3,
         wake_model="jarvis_v2",
     )
