@@ -23,7 +23,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
 
-from jasper.camilla import topology_gate_state as camilla_topology_gate_state
 from jasper.platform import restart_broker
 from jasper.platform.atomic_io import flock_held
 from jasper.platform.env_file import read_value
@@ -34,15 +33,12 @@ from jasper.fanin import (coupling as fanin_coupling, )
 from jasper.route import (
     ring_assets, )
 from jasper.fanin import (ring_conf, )
-from jasper.platform import (
-    service_units, source_intent_units,
-)
+from jasper.platform import source_intent_units
 
 from jasper.platform.env_load import FANIN_ENV_PATH
 from jasper.route.ring_readiness import read_snapshot
 from jasper.platform.service_units import (
     AUDIO_HARDWARE_RECONCILE_UNIT,
-    CAMILLA_SERVICE,
     FANIN_SERVICE,
     OUTPUTD_SERVICE,
 )
@@ -51,7 +47,6 @@ logger = logging.getLogger(__name__)
 
 FANIN_UNIT = FANIN_SERVICE
 OUTPUTD_UNIT = OUTPUTD_SERVICE
-CAMILLA_UNIT = CAMILLA_SERVICE
 
 # Cross-invocation serialization of the reconcile ENTRY verbs.
 # NOT under /run/jasper — that is jasper-voice's RuntimeDirectory, reaped on
@@ -96,7 +91,7 @@ class CouplingResult:
 # owners it starts have no crash budget to protect and are START_ONLY_UNITS in
 # the broker, which would deny ``reset-failed`` anyway.
 _START_BUDGET_VERBS = frozenset({"start", "restart", "try-restart"})
-_CRASH_BUDGET_UNITS = frozenset({FANIN_UNIT, OUTPUTD_UNIT, CAMILLA_UNIT})
+_CRASH_BUDGET_UNITS = frozenset({FANIN_UNIT, OUTPUTD_UNIT})
 
 
 def _restart_unit(
@@ -128,34 +123,7 @@ def _restart_unit(
     )
     if not resp.get("ok"):
         return False, str(resp.get("error") or f"rc={resp.get('rc')}")
-    if unit == CAMILLA_UNIT and verb in _START_BUDGET_VERBS and not no_block:
-        return _camilla_up_or_gate_refusal()
     return True, ""
-
-
-def _camilla_up_or_gate_refusal() -> tuple[bool, str]:
-    """A jasper-camilla start that returned 0 is not proof CamillaDSP is up.
-
-    The unit declares an ``ExecCondition=`` (ADR-0283). A condition that refuses
-    SKIPS the unit and the start job still SUCCEEDS, so the broker answers ok
-    while the speaker stays silent. Read the unit back and, when it is not
-    active, name the gate's own record instead of reporting a start that worked.
-
-    Unknown is not failure: no systemctl answer, or a manager that does not know
-    this unit at all, leaves the ok verdict alone — the same fail-soft rule
-    :func:`jasper.platform.service_units.read_unit_states` sets.
-    """
-    records = service_units.read_unit_states((CAMILLA_UNIT,))
-    record = records.get(CAMILLA_UNIT) if records else None
-    if not service_units.unit_loaded(record) or service_units.unit_active(record):
-        return True, ""
-    state = camilla_topology_gate_state.snapshot()
-    if not state.get("refused"):
-        return False, "camilla_inactive_after_start"
-    return False, (
-        "camilla_topology_gate_refused"
-        f" unproved={state.get('unproved')} proved={state.get('proved')}"
-    )
 
 
 def _restart_fanin(reason: str) -> tuple[bool, str]:
@@ -163,50 +131,16 @@ def _restart_fanin(reason: str) -> tuple[bool, str]:
 
     RESIDUAL, stated: fan-in's legal restart is its manager-default 90 s start
     plus a 5 s stop, so this 8 s bound is legally short and a genuinely slow
-    restart is misreported. Measured restarts are 0.4-1.0 s. A truncation here
-    can leave fan-in activating, which is why
-    :data:`source_intent_units._CAMILLA_START_TIMEOUT_SEC` budgets it as a dependency.
+    restart is misreported. Measured restarts are 0.4-1.0 s.
     """
     return _restart_unit(FANIN_UNIT, reason=reason, timeout=8.0)
-
-
-def _stop_camilla(reason: str) -> tuple[bool, str]:
-    """Stop jasper-camilla through the broker. (ok, detail).
-
-    See :func:`_restart_fanin_coordinated` for the restart quality policy.
-
-    The 8 s bound is deliberately NOT the start bound's derivation: a stop pulls
-    none of the start's dependencies, so the critical-path term that dominates
-    :data:`source_intent_units._CAMILLA_START_TIMEOUT_SEC` cannot apply. What is
-    left is camilla's own stop, measured at 23-30 ms.
-
-    RESIDUAL, stated: camilla's legal stop ceiling is the manager default (90 s),
-    so a stop that genuinely took longer than 8 s is misreported here.
-    """
-    return _restart_unit(CAMILLA_UNIT, verb="stop", reason=reason, timeout=8.0)
-
-
-def _start_camilla(reason: str) -> tuple[bool, str]:
-    """Start jasper-camilla through the broker after fan-in is back up. (ok, detail).
-
-    Fan-in's ring/pipe writer must be re-attached before CamillaDSP re-opens its capture,
-    so this runs AFTER the ``Type=notify`` fan-in restart has returned.
-
-    Bounded by :data:`source_intent_units._CAMILLA_START_TIMEOUT_SEC`, which
-    carries the re-queued hardware-reconciler oneshot camilla ``Wants=``.
-    """
-    return _restart_unit(
-        CAMILLA_UNIT, verb="start", reason=reason,
-        timeout=source_intent_units._CAMILLA_START_TIMEOUT_SEC,
-    )
 
 
 def _restart_outputd(reason: str) -> tuple[bool, str]:
     """Restart jasper-outputd through the broker. (ok, detail).
 
     Same residual as :func:`_restart_fanin`: legally 95 s, bounded at 8 s
-    against measured 0.4-1.0 s restarts, and budgeted as a camilla start
-    dependency for the same reason.
+    against measured 0.4-1.0 s restarts.
     """
     return _restart_unit(OUTPUTD_UNIT, reason=reason, timeout=8.0)
 
@@ -295,104 +229,6 @@ def _reconcile_camilla(
             return True, CAMILLA_PARKED_DETAIL
         return False, f"{refusal}: the statefile names {intended or '(nothing)'}, not the parked graph"
     return False, str(payload.get("reason") or status or "unknown")
-
-
-@dataclass(frozen=True)
-class _CoordinatedFaninRestart:
-    """Outcome of a CamillaDSP-coordinated fan-in restart.
-
-    ``fanin_restarted`` is whether fan-in actually restarted;
-    ``camilla_stopped`` / ``camilla_started`` record the pause/resume outcomes.
-    ``ok`` is True only when every step the chosen path needed succeeded.
-    """
-
-    ok: bool
-    fanin_restarted: bool
-    camilla_stopped: bool
-    camilla_started: bool
-    detail: str = ""
-
-
-def _restart_fanin_coordinated(
-    do_restart: DaemonOp,
-    do_stop_camilla: DaemonOp,
-    do_start_camilla: DaemonOp,
-    *,
-    reason: str,
-    phase: str,
-) -> _CoordinatedFaninRestart:
-    """Pause CamillaDSP around a deliberate fan-in restart.
-
-    The ring reader paces starvation itself (c/jts-ring-ioplug/).
-    Coordination is a quality policy; its audible benefit is not yet measured.
-    The blocking Type=notify restart waits for fan-in's ring writer and READY=1.
-    CamillaDSP is started again even if stopping it or restarting fan-in fails.
-    """
-    stop_ok, stop_detail = do_stop_camilla()
-    if not stop_ok:
-        # Camilla could not be paused -> it may still be on the ring, so do NOT
-        # restart fan-in. Ensure camilla is running and abort.
-        start_ok, start_detail = do_start_camilla()
-        log_event(
-            logger,
-            "fanin.coupling_reconcile",
-            result="camilla_pause_failed",
-            reason=reason,
-            phase=phase,
-            detail=stop_detail or None,
-            camilla_started=start_ok,
-            level=logging.WARNING,
-        )
-        return _CoordinatedFaninRestart(
-            ok=False,
-            fanin_restarted=False,
-            camilla_stopped=False,
-            camilla_started=start_ok,
-            detail=(
-                f"camilla pause failed ({stop_detail}); aborted fan-in restart to "
-                "keep the coordinated restart quality policy"
-                + ("" if start_ok else f"; camilla start-back failed ({start_detail})")
-            ),
-        )
-
-    log_event(
-        logger,
-        "fanin.coupling_reconcile",
-        result="camilla_paused_for_fanin_restart",
-        reason=reason,
-        phase=phase,
-    )
-    fan_ok, fan_detail = do_restart()
-    # ALWAYS resume camilla, even if the fan-in restart failed. jasper-recover
-    # backstops a resume that never happens (ADR-0501).
-    start_ok, start_detail = do_start_camilla()
-    log_event(
-        logger,
-        "fanin.coupling_reconcile",
-        result="camilla_resumed_after_fanin_restart"
-        if start_ok
-        else "camilla_resume_failed",
-        reason=reason,
-        phase=phase,
-        fanin_restarted=fan_ok,
-        detail=start_detail or None,
-        level=logging.INFO if start_ok else logging.WARNING,
-    )
-    detail = "; ".join(
-        d
-        for d in (
-            "" if fan_ok else f"fan-in restart failed ({fan_detail})",
-            "" if start_ok else f"camilla resume failed ({start_detail})",
-        )
-        if d
-    )
-    return _CoordinatedFaninRestart(
-        ok=fan_ok and start_ok,
-        fanin_restarted=fan_ok,
-        camilla_stopped=True,
-        camilla_started=start_ok,
-        detail=detail,
-    )
 
 
 def reconcile_coupling(
@@ -530,8 +366,6 @@ def reconcile_auto(
     usb_intent_enabled: bool | None = None,
     restart_fanin: "DaemonOp | None" = None,
     restart_outputd: "DaemonOp | None" = None,
-    stop_camilla: "DaemonOp | None" = None,
-    start_camilla: "DaemonOp | None" = None,
     reconcile_camilla: "DaemonOp | None" = None,
 ) -> AutoResult:
     """The unattended pass: USB combo from household intent, then the ring.
@@ -544,8 +378,9 @@ def reconcile_auto(
        feature keys and preset floor into fanin.env (explicit values, never
        unset, defeating jasper.env precedence). Idempotent.
     2. Delegate the ring convergence to :func:`reconcile_coupling`. A combo-only
-       change that took the no-bounce path issues one extra
-       CamillaDSP-coordinated fan-in restart for the quality policy above.
+       change that took the no-bounce path issues one extra fan-in restart.
+       CamillaDSP stays up: its ring reader paces a missing writer itself
+       (``c/jts-ring-ioplug/``).
 
     If canonical USB intent is malformed or unreadable, the pass narrows itself
     to the safety action: resolve effective USB intent False, run the same
@@ -595,32 +430,22 @@ def reconcile_auto(
 
     # If the fan-in combo changed but the ring convergence did NOT restart fan-in
     # (a combo-only change on an already-coherent box takes the no-bounce path),
-    # the new combo is not live until fan-in restarts. Issue one —
-    # See _restart_fanin_coordinated for the restart quality policy.
+    # the new combo is not live until fan-in restarts.
     restarted_for_combo = False
     if combo_changed and not coupling_result.restarted_fanin:
         do_restart = restart_fanin or (lambda: _restart_fanin(reason=reason))
-        do_stop_camilla = stop_camilla or (lambda: _stop_camilla(reason=reason))
-        do_start_camilla = start_camilla or (lambda: _start_camilla(reason=reason))
-        coord = _restart_fanin_coordinated(
-            do_restart,
-            do_stop_camilla,
-            do_start_camilla,
-            reason=reason,
-            phase="auto_usb_combo",
-        )
-        restarted_for_combo = coord.fanin_restarted
+        restarted_for_combo, restart_detail = do_restart()
         log_event(
             logger,
             "fanin.coupling_reconcile",
             result="auto_usb_combo_fanin_restarted"
-            if coord.ok
+            if restarted_for_combo
             else "auto_usb_combo_fanin_restart_failed",
             reason=reason,
-            detail=coord.detail or None,
-            level=logging.INFO if coord.ok else logging.WARNING,
+            detail=restart_detail or None,
+            level=logging.INFO if restarted_for_combo else logging.WARNING,
         )
-        if not coord.ok:
+        if not restarted_for_combo:
             return AutoResult(
                 ok=False,
                 gadget_present=gadget,
@@ -630,13 +455,12 @@ def reconcile_auto(
                 usb_combo_changed=combo_changed,
                 reason="USB combo fan-in restart failed",
                 coupling_result=coupling_result,
-                restarted_fanin_for_combo=restarted_for_combo,
                 detail="; ".join(
                     part
                     for part in (
                         usb_intent_failure,
                         usb_latency_failure,
-                        coord.detail,
+                        f"fan-in restart failed ({restart_detail})",
                     )
                     if part
                 ),

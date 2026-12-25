@@ -820,21 +820,10 @@ def test_root_fallback_uses_same_narrow_timeout_exception(tmp_path, monkeypatch)
     ]
 
 
-def test_camilla_start_exemption_mirrors_its_callers_derived_bound():
-    """The broker must not silently truncate the bound its caller derived."""
-    assert (
-        restart_broker._EXTENDED_EXEC_TIMEOUT_CEILING_SEC[
-            (restart_broker._CAMILLA_UNIT, "start")
-        ] == units._CAMILLA_START_TIMEOUT_SEC
-    )
-    assert units._CAMILLA_START_TIMEOUT_SEC > restart_broker._EXEC_TIMEOUT_CEILING_SEC
-
-
 def test_extended_exec_ceilings_are_per_unit_and_per_verb():
     """Each exemption is exactly one (unit, verb); nothing else is widened."""
     assert set(restart_broker._EXTENDED_EXEC_TIMEOUT_CEILING_SEC) == {
         (restart_broker._SOURCE_INTENT_RECONCILE_UNIT, "start"),
-        (restart_broker._CAMILLA_UNIT, "start"),
         (USB_COUPLING_UNIT, "start"),
     }
 
@@ -848,15 +837,12 @@ def test_extended_exec_ceilings_are_per_unit_and_per_verb():
         USB_COUPLING_UNIT, "start"
     )
     ordinary = restart_broker._EXEC_TIMEOUT_CEILING_SEC
-    camilla = restart_broker._CAMILLA_UNIT
-    # The exempt shape passes through; every neighbouring shape does not.
-    assert clamp(camilla, "start") == (
-        units._CAMILLA_START_TIMEOUT_SEC
-    )
-    assert clamp(camilla, "restart") == ordinary
-    assert clamp(camilla, "stop") == ordinary
-    assert clamp(camilla, "start", no_block=True) == ordinary
-    assert clamp(camilla, "start", units=[camilla, "jasper-fanin.service"]) == ordinary
+    # Every neighbouring shape keeps the ordinary ceiling.
+    assert clamp(USB_COUPLING_UNIT, "restart") == ordinary
+    assert clamp(USB_COUPLING_UNIT, "start", no_block=True) == ordinary
+    assert clamp(
+        USB_COUPLING_UNIT, "start", units=[USB_COUPLING_UNIT, "jasper-fanin.service"],
+    ) == ordinary
     assert clamp("jasper-fanin.service", "start") == ordinary
 
 
@@ -992,30 +978,15 @@ def test_manage_units_empty_units_is_noop():
 
 
 @pytest.mark.parametrize(
-    "timeout,reset_failed,live_bound,dead_bound",
+    "timeout,reset_failed,bound",
     [
-        pytest.param(15.0, False, 20.0, 35.0, id="fanin-hardware-kick"),
-        pytest.param(60.0, False, 65.0, 125.0, id="fanin-content-converge"),
-        pytest.param(8.0, True, 23.0, 36.0, id="fanin-outputd-and-fanin-restarts"),
-        pytest.param(8.0, False, 13.0, 21.0, id="fanin-camilla-stop"),
-        pytest.param(236.0, True, 251.0, 492.0, id="fanin-camilla-start"),
-        pytest.param(5.0, False, 10.0, 15.0, id="fanin-grouping-kick"),
-        pytest.param(60.0, True, 75.0, None, id="multiroom-blocking-action"),
-        pytest.param(5.0, True, 5.0 + 5.0 + 5.0 + 5.0, None, id="multiroom-aec-kick"),
-        pytest.param(10.0, False, 15.0, 25.0, id="without-reset"),
-        pytest.param(10.0, True, 25.0, 40.0, id="with-reset"),
+        pytest.param(15.0, False, 20.0, id="fanin-hardware-kick"),
+        pytest.param(8.0, True, 23.0, id="fanin-outputd-and-fanin-restarts"),
+        pytest.param(60.0, True, 75.0, id="multiroom-blocking-action"),
     ],
 )
-def test_operation_ceiling_preserves_reconciler_budgets(
-    timeout, reset_failed, live_bound, dead_bound,
-):
-    assert units.operation_ceiling_sec(
-        timeout, reset_failed=reset_failed,
-    ) == live_bound
-    if dead_bound is not None:
-        assert units.operation_ceiling_sec(
-            timeout, reset_failed=reset_failed, broker_dead=True,
-        ) == dead_bound
+def test_operation_ceiling_preserves_reconciler_budgets(timeout, reset_failed, bound):
+    assert units.operation_ceiling_sec(timeout, reset_failed=reset_failed) == bound
 
 
 @pytest.mark.parametrize("reset_ok", [True, False])

@@ -189,13 +189,11 @@ _DEFAULT_EXEC_TIMEOUT_SEC = 30.0
 # server; a client-supplied number alone never grants a longer broker thread.
 _EXEC_TIMEOUT_CEILING_SEC = 120.0
 _SOURCE_INTENT_RECONCILE_UNIT = SOURCE_INTENT_RECONCILE_UNIT
-_CAMILLA_UNIT = CAMILLA_SERVICE
 # Blocking single-unit requests whose target can legally outrun the ordinary
 # ceiling, keyed per (unit, verb) so the 120 s backstop still governs every other
 # request — including every other verb against these same units.
 _EXTENDED_EXEC_TIMEOUT_CEILING_SEC: dict[tuple[str, str], float] = {
     (_SOURCE_INTENT_RECONCILE_UNIT, "start"): _SOURCE_INTENT_EXEC_TIMEOUT_CEILING_SEC,
-    (_CAMILLA_UNIT, "start"): source_intent_units._CAMILLA_START_TIMEOUT_SEC,
     (USB_COUPLING_UNIT, "start"): unit_action_timeout_sec(USB_COUPLING_UNIT, "start"),
 }
 _MAX_REQUEST_BYTES = 4096
