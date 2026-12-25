@@ -23,7 +23,6 @@ ROOT = Path(__file__).resolve().parents[1]
 FRAGMENT = ROOT / "deploy" / "lib" / "install" / "systemd-units.sh"
 BUILD_SANDBOX = ROOT / "deploy" / "lib" / "install" / "build-sandbox.sh"
 _REAL_INSTALL = shutil.which("install") or "/usr/bin/install"
-_REAL_SYNC = shutil.which("sync") or "/bin/sync"
 _REAL_CP = shutil.which("cp") or "/bin/cp"
 _REAL_MV = shutil.which("mv") or "/bin/mv"
 
@@ -908,7 +907,8 @@ def _rooted_fragment(tmp_path: Path) -> Path:
 
 # PATH stubs for the steps of one file write (`cp` takes the backup): `install` logs each copy;
 # each stub runs the real tool inside the temp root and fails once when
-# JTS_STUB_STEP names it and its target names JTS_STUB_FAIL_NAME.
+# JTS_STUB_STEP names it and its target names JTS_STUB_FAIL_NAME. Not the real
+# `sync`: on macOS it takes no file and flushes every disk.
 _STUB_FAULT = """\
 fault() {
   [[ -n "${JTS_STUB_STEP:-}" && "$1" == "$JTS_STUB_STEP" ]] || return 1
@@ -934,7 +934,7 @@ def _stage_rollback_harness(tmp_path: Path, stage: str, shims: str = "", tail: s
             f'case "$dst" in {root}/*) exec {shlex.quote(_REAL_INSTALL)} "$@" ;; esac\n'
             "exit 0\n"
         ),
-        "sync": f'fault sync "${{!#}}" && exit 1\nexec {shlex.quote(_REAL_SYNC)} "$@"\n',
+        "sync": 'fault sync "${!#}" && exit 1\nexit 0\n',
         "cp": f'fault cp "${{!#}}" && exit 1\nexec {shlex.quote(_REAL_CP)} "$@"\n',
         "mv": (
             f'case "${{!#}}" in {root}/*) ;; *) echo "REFUSED ${{!#}}" >> {root}/rm.log; exit 1 ;; esac\n'
