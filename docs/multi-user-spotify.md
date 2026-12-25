@@ -99,9 +99,18 @@ No API repairs a revoked token. The user must link the account again.
 **What you see:**
 
 - `/spotify/` shows a red "⚠ signed out" badge on the account. Its card is
-  open and has a **Re-link *name*** button.
-- A voice command answers *"spotify signed *name* out. tell the user to re-link
-  at http://jts.local/spotify."* It names every revoked account.
+  open and has a **Re-link *name*** button. This is the reliable sign, but it
+  can come up to an hour late: the speaker learns of a revoked token only when
+  it renews the hourly access token.
+- A voice command does not always name the sign-out:
+  - If no account worked when the daemon last built its clients, the answer is
+    *"spotify signed *name* out. tell the user to re-link at
+    http://jts.local/spotify."* It names every revoked account.
+  - If another account worked, the command uses that account and does not
+    mention the sign-out.
+  - If the token was revoked after that and the command picks that account,
+    "play X" says that Spotify Connect isn't linked to your account, and "next
+    song" says *"transport failed: … invalid_grant …"*.
 - `journalctl -u jasper-voice` has
   `event=spotify.startup_empty statuses="[('jasper', 'revoked')]" setup_url=...`
   when no account worked at daemon start.
