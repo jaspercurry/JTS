@@ -178,8 +178,8 @@ def restart_route_runtime_if_needed(run: Pass) -> None:
 
 def kick_fanin_coupling_auto(run: Pass, dac_changed: int, render_moved: int) -> None:
     """Ask the coupling reconciler to converge: it owns the ring files that a
-    DAC swap to another width leaves stale. One direction only; that pass does
-    not start this one.
+    DAC swap to another width leaves stale. That pass can start this one too:
+    jasper.control.fanin_converge does so after it re-emits the graph at the ring.
 
     --no-block: the coupling pass can run for minutes, and this unit's
     TimeoutStartSec is 50 s.

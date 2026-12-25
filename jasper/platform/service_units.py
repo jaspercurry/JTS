@@ -167,11 +167,12 @@ def unit_activating(record: Mapping[str, Any] | None) -> bool:
 
 def unit_not_running(record: Mapping[str, Any] | None) -> str | None:
     """Stable code for a ``read_unit_states`` record that is not doing its job, or
-    ``None`` when it is active. Checked in this order:
+    ``None``. Checked in this order:
 
     * ``"missing"``: no record, or ``load_state == "not-found"``.
     * ``"not_enabled"``: ``unit_file_state`` known and neither ``enabled`` nor
       ``enabled-runtime``.
+    * ``None``: active.
     * ``"starting"``: ``activating``/``reloading``.
     * ``"inactive"``: anything else (a clean stop, ``failed``, a park).
 

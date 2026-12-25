@@ -6,9 +6,9 @@
 
 Security: SO_PEERCRED uid check, 0660 socket, a closed verb map, and a unit
 allowlist the polkit grant is tested against. No enable/disable verb, because
-manage-unit-files cannot be unit-scoped. Not brokered: read-only probes and root
-oneshots. The root fallback re-checks the same allowlists. Wire: one
-newline-delimited JSON request and response.
+manage-unit-files cannot be unit-scoped. Not brokered: read-only probes. The root
+fallback re-checks the same allowlists. Wire: one newline-delimited JSON request
+and response.
 """
 from __future__ import annotations
 

@@ -53,7 +53,7 @@ TOOL_STATE_ENV_PATH = "/var/lib/jasper/tool_state.env"
 TRANSIT_ENV_PATH = "/var/lib/jasper/transit.env"
 USB_MIC_ENV_FILE = "/var/lib/jasper/usb_mic.env"
 #: Separate from ``jasper.env`` so jasper-web can write it without /etc being RW
-#: (systemd ``ProtectSystem=full``).
+#: (systemd ``ProtectSystem=strict``).
 SPOTIFY_CREDENTIALS_ENV_PATH = "/var/lib/jasper-intsecrets/spotify_credentials.env"
 #: The TTS socket key is OMITTED, never written empty: an empty value is
 #: read as a real, invalid path.
@@ -86,7 +86,7 @@ ENV_FILES = (
     HOME_ASSISTANT_ENV_PATH,
     TOOL_STATE_ENV_PATH,
     CONVERSATION_HISTORY_ENV_PATH,
-    # Persistent files sourced by OTHER units:
+    # The rest; jasper-voice loads some of these too:
     FANIN_ENV_PATH,
     GROUPING_ENV_FILE,
     OUTPUTD_GROUPING_ENV_FILE,

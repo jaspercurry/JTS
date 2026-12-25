@@ -252,9 +252,9 @@ class VolumeBridge:
     async def _observe(self) -> None:
         mixer = self._mixer
         assert mixer is not None and self._alsa is not None
-            # With the USB mic export on, "PCM" also has a playback half, and an
-            # unqualified getvolume() defaults to PCM_PLAYBACK: it returns the
-            # kernel's playback default (80/100), not this capture control.
+        # With the USB mic export on, "PCM" also has a playback half, and an
+        # unqualified getvolume() defaults to PCM_PLAYBACK: it returns the
+        # kernel's playback default (80/100), not this capture control.
         values = mixer.getvolume(
             units=self._alsa.VOLUME_UNITS_RAW, pcmtype=self._alsa.PCM_CAPTURE,
         )
