@@ -134,7 +134,7 @@ def test_redirect_uri_page_renders_copy_row_without_inline_js():
     ).decode()
     assert_canonical_page(out)
     # Copy button drives the clipboard via data-* + delegated handler.
-    assert 'data-copy-target="redirect-uri"' in out
+    assert 'data-copy="redirect-uri"' in out
     assert "onclick=" not in out
     # The redirect URI itself is escaped into the readonly input.
     assert "https://example.test/cb?host=jts.local" in out

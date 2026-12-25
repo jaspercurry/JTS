@@ -241,7 +241,7 @@ def _pricing_refresh_html(
           <textarea id="pricing-prompt" class="prompt-box" readonly rows="6">{prompt}</textarea>
           <div class="form-actions">
             <button type="button" class="btn btn--default"
-                    id="copy-prompt" data-copy-target="pricing-prompt">Copy prompt</button>
+                    id="copy-prompt" data-copy="pricing-prompt">Copy prompt</button>
           </div>
         </div>
           <form method="post" action="pricing-import">

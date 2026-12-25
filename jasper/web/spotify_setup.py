@@ -86,7 +86,7 @@ from .chrome import canonical_banner, canonical_header, canonical_page, return_t
 # Page-specific stylesheet served static from /assets/. Shared primitives
 # (.page, .info-card, .deflist, .badge, .field/.form-actions/.form-hint,
 # .banner, .btn--*, .section__title, .eyebrow) come from /assets/app.css;
-# only the bounce/manual mode picker, the copy row, the per-account cards +
+# only the bounce/manual mode picker, the per-account cards +
 # token-health badges, the inline playlist editor, and the manual-mode
 # pre-warn callout live in spotify.css.
 SPOTIFY_PAGE_CSS_HREF = "/assets/spotify/spotify.css"
@@ -283,7 +283,7 @@ def _redirect_uri_section_html(redirect_uri: str, client_id: str, mode: str) -> 
   <input id="redirect-uri" type="text" readonly value="{redirect_safe}"
          data-select-on-click>
   <button type="button" class="btn btn--default"
-          data-copy-target="redirect-uri">Copy</button>
+          data-copy="redirect-uri">Copy</button>
 </div>
 <p class="form-hint">{mode_note}</p>
 

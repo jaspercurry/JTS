@@ -61,7 +61,7 @@ logger = logging.getLogger(__name__)
 # carries the shared tokens/primitives (.page, .info-card, .deflist,
 # .badge, .field, .form-actions, .form-hint, .btn--*); google.css adds
 # only what's unique to this wizard (the account list, the multi-step
-# setup walkthrough, callouts, and the copy-row widget).
+# setup walkthrough, and callouts).
 _PAGE_CSS_HREF = "/assets/google/google.css"
 
 

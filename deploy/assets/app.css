@@ -791,6 +791,21 @@ svg { display: block; }
   border-radius: var(--radius-sm);
   background: var(--foreground-005);
 }
+/* A numbered how-to list: <ol class="steps">. */
+ol.steps { padding-left: 1.3em; margin: 8px 0; }
+ol.steps > li { margin-bottom: 8px; line-height: 1.5; }
+/* A read-only value beside its data-copy button (shared/js/copy.js). */
+.copy-row { display: flex; gap: 8px; align-items: stretch; flex-wrap: wrap; }
+.copy-row input {
+  flex: 1 1 14em; min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--foreground);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+}
 /* One line of live status text: <p class="status-line" role="status"
    aria-live="polite">…</p>. --boot is the full-page "module hasn't rendered
    yet" placeholder a client-rendered page shows until its ES module graph

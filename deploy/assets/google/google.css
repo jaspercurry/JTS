@@ -2,14 +2,13 @@
  *
  * App.css owns the shared design layer (tokens, .page, .info-card,
  * .deflist, .badge, .field, .form-actions, .form-hint, .btn--*, .eyebrow,
- * .section__title, .disclosure). This file adds only what is unique to this
+ * .section__title, .disclosure, .copy-row, .steps). This file adds only what is unique to this
  * wizard:
  *   - the linked-account list (state 3)
  *   - the multi-step setup walkthrough (state 1)
  *   - the callout box for in-step gotchas
  *   - the <h3> sub-headers inside the disclosure panels (Connection
  *     details, etc.)
- *   - the copy-to-clipboard row widget
  * All colours read the canonical oklch tokens so the page re-skins with the
  * rest of the design system; status tones use the --status-* knobs.
  */
@@ -207,34 +206,6 @@ li.setup-step.done button.mark-done {
   text-transform: uppercase;
   letter-spacing: 0.06em;
   font-weight: 600;
-}
-
-/* ---- copy-to-clipboard row widget --------------------------------------- */
-.copy-row {
-  display: flex;
-  gap: 0.4em;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.copy-row input[type="text"] {
-  flex: 1;
-  min-width: 14em;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.9em;
-  padding: 0.5em 0.7em;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--card);
-  color: var(--foreground);
-}
-
-/* The redirect-URL re-reference steps (numbered list inside disclosures). */
-ol.steps {
-  padding-left: 1.4em;
-  margin: 0.6em 0;
-}
-ol.steps li {
-  margin-bottom: 0.35em;
 }
 
 /* Step 4's redirect-URI widget (copy row when interactive, plain text when
