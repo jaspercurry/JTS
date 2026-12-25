@@ -5,11 +5,10 @@
 """Wired measurement-mic capture: the Pi records its own excitation (#2662).
 
 The ONE wired capture kernel: parameterized ALSA capture from a Pi-attached measurement-class
-microphone, with the frame accounting and dropout scanning that make a wired take gradeable by
-the same ladder as browser capture takes, and :func:`mint_wired_answer` — the single place a
-recording becomes the capture seam's answer (audio + device identity + calibration reference +
-integrity counters). Every wired take mints here: the wizard's plan walk, the engine's play
-seam. The kernel is a LEAF on purpose — the bass bench and the
+microphone, with the frame accounting that makes a take gradeable, and
+:func:`mint_wired_answer` — the single place a recording becomes the capture seam's answer (audio
++ device identity + calibration reference + integrity counters). Every wired take mints here: the
+wizard's plan walk, the engine's play seam. The kernel is a LEAF on purpose — the bass bench and the
 CLI doors reach it without importing :mod:`jasper.active_speaker`, and the emitter already
 imports ``bass_extension``, so a reverse edge would close a cycle. No web/session knowledge
 lives here: host policy (the household calibration reference) arrives already resolved, as the
@@ -30,23 +29,13 @@ stream started minus the audio it delivered. A read's return time is no anchor: 
 starved of the GIL returns late with audio captured long before (#5632). Drift over one capture
 is milliseconds; any real overrun loses at least the ring.
 
-**Frame accounting mirrors the browser's, into the same wire keys** (the seam contract,
-:mod:`jasper.active_speaker.crossover_v2.capture_source`): ``frames`` (ALSA-accumulated,
-counted in the read loop), ``encoded_frames`` (counted INDEPENDENTLY at encode time so a
-dropped frame unbalances the ledger instead of vanishing), ``capture_gaps`` (EXACT discontinuity
-count: overruns and zero-length reads), and ``capture_gap_frames`` (an ESTIMATE sized as above,
-floored at 1/event; its error can't change a verdict since the ledger fails on ANY nonzero
-value).
-
-**The zero-run scan is the browser's dropout detector, re-homed** (#2557: a capture-FIFO
-dropout writes an unbroken run of >=128 exact digital zeros into a live room's noise floor,
-13/13 glitch events vs 0/3 clean controls). :func:`scan_zero_runs` mirrors the page's
-``scanZeroFillRuns`` with the same threshold and wire keys, minus a ``phase`` field (no render
-grid on this chain) and scanning the SOURCE format (S32) before any width conversion.
+**Frame accounting.** The report's counters (:mod:`jasper.audio_measurement.frame_ledger`) are
+``capture_gaps`` (EXACT discontinuity count: overruns and zero-length reads) and
+``capture_gap_frames`` (an ESTIMATE sized as above, floored at 1/event; its error can't change a
+verdict since the ledger fails on ANY nonzero value).
 
 **Format is preserved end-to-end** — the UMIK-2 descriptor is S32_LE only; the pipeline pins
-the RATE, not the width, so a phone's 16-bit WAV and this module's 32-bit WAV both decode
-correctly through :func:`decode_wav_to_mono`.
+the RATE, not the width.
 
 **Bounds.** ``hw:`` ALSA capture devices are exclusive-open, so a second recorder fails loudly
 (EBUSY). ``max_capture_s`` bounds memory; hitting it is GRADED, not merely disclosed — it books
@@ -67,8 +56,6 @@ from typing import Any, Callable, Mapping, Protocol, Sequence
 
 from jasper.audio_measurement.ramp import SPL_CEILING_EXCEEDED
 from jasper.audio_measurement.frame_ledger import (
-    REPORT_KEY_ENCODED_FRAMES,
-    REPORT_KEY_FRAMES,
     REPORT_KEY_CAPTURE_GAPS,
     REPORT_KEY_CAPTURE_GAP_FRAMES,
 )
@@ -82,8 +69,6 @@ __all__ = [
     "WIRED_CAPTURE_CHAIN",
     "WIRED_POST_ROLL_S",
     "WIRED_PRE_PLAY_ALLOWANCE_S",
-    "ZERO_RUN_MIN_SAMPLES",
-    "ZERO_RUN_RECORD_CAP",
     "WiredCaptureAnswer",
     "WiredCaptureError",
     "WiredCaptureGainUnverified",
@@ -100,20 +85,11 @@ __all__ = [
     "mint_wired_answer",
     "require_wired_mic",
     "resolve_wired_mic",
-    "scan_zero_runs",
     "select_capture_channel",
 ]
 
-#: Disclosure tag: WHICH capture chain produced these counters. The phone's report carries no
-#: such tag (absence means the browser chain); a wired report names itself.
+#: Disclosure tag: WHICH capture chain produced these counters.
 WIRED_CAPTURE_CHAIN = "alsa_s32le"
-
-#: Same 128 the browser scan uses (one Web Audio render quantum, the #2557 signature) — no
-#: render grid on the ALSA side, so this is the detector class's run-length threshold.
-ZERO_RUN_MIN_SAMPLES = 128
-
-#: Mirrors the page's ``ZERO_RUN_RECORD_CAP``. ``zero_run_count`` stays exact past the cap.
-ZERO_RUN_RECORD_CAP = 8
 
 # S32_LE interleaved: 4 bytes per sample per channel.
 BYTES_PER_SAMPLE = 4
@@ -698,37 +674,10 @@ def select_capture_channel(
     return best, np.ascontiguousarray(frames[:, best]), tuple(rms_dbfs)
 
 
-def scan_zero_runs(mono_int32: Any) -> tuple[int, list[dict[str, int]]]:
-    """Count runs of >=``ZERO_RUN_MIN_SAMPLES`` exact digital zeros — no epsilon, since a
-    tolerance band would match quiet passages and manufacture false positives (#2557). Returns
-    ``(count, runs)``, ``runs`` capped at :data:`ZERO_RUN_RECORD_CAP`; ``count`` stays exact."""
-    import numpy as np
-
-    samples = np.asarray(mono_int32)
-    if samples.size == 0:
-        return 0, []
-    zero = samples == 0
-    # Run boundaries via diff of the padded mask: +1 marks a start, -1 one-past-its-end.
-    edges = np.diff(np.concatenate(([0], zero.view(np.int8), [0])))
-    starts = np.flatnonzero(edges == 1)
-    ends = np.flatnonzero(edges == -1)
-    count = 0
-    runs: list[dict[str, int]] = []
-    for start, end in zip(starts, ends):
-        length = int(end - start)
-        if length < ZERO_RUN_MIN_SAMPLES:
-            continue
-        count += 1
-        if len(runs) < ZERO_RUN_RECORD_CAP:
-            runs.append({"offset": int(start), "len": length})
-    return count, runs
-
-
 def decode_wav_to_mono(wav_bytes: bytes) -> tuple[Any, int]:
     """Decode a capture WAV to ``(float64 mono samples, sample_rate_hz)``. :func:`encode_wav_s32`'s
     inverse; width is read from the container, never assumed, so a phone's 16-bit file and this
-    module's 32-bit file both decode correctly. Channel 0 of a multichannel file — an
-    interleaved read would inflate the count the frame ledger checks."""
+    module's 32-bit file both decode correctly. Channel 0 of a multichannel file."""
     import io
 
     import numpy as np
@@ -745,43 +694,29 @@ def decode_wav_to_mono(wav_bytes: bytes) -> tuple[Any, int]:
     return samples, int(rate)
 
 
-def encode_wav_s32(mono_int32: Any, *, sample_rate_hz: int) -> tuple[bytes, int]:
-    """Returns ``(wav_bytes, encoded_frames)`` with ``encoded_frames`` counted from the array
-    actually written — the independent count the ledger compares against ``frames``."""
+def encode_wav_s32(mono_int32: Any, *, sample_rate_hz: int) -> bytes:
     import io
     import wave
 
     import numpy as np
 
     samples = np.ascontiguousarray(np.asarray(mono_int32, dtype="<i4"))
-    encoded_frames = int(samples.shape[0])
     buf = io.BytesIO()
     with wave.open(buf, "wb") as writer:
         writer.setnchannels(1)
         writer.setsampwidth(BYTES_PER_SAMPLE)
         writer.setframerate(int(sample_rate_hz))
         writer.writeframes(samples.tobytes())
-    return buf.getvalue(), encoded_frames
+    return buf.getvalue()
 
 
-def build_capture_integrity_report(
-    recording: WiredRecording,
-    *,
-    encoded_frames: int,
-    zero_run_count: int,
-    zero_runs: list[dict[str, int]],
-) -> dict[str, Any]:
-    """The four counters spelled through the frame ledger's own constants, plus the zero-run
-    disclosure keys and chain tag. ``truncated`` is reported only when true (absent means
-    nothing to disclose, never "checked and clean")."""
+def build_capture_integrity_report(recording: WiredRecording) -> dict[str, Any]:
+    """The loss counters spelled through the frame ledger's own constants, plus the chain tag.
+    ``truncated`` is reported only when true (absent means nothing to disclose, never "checked
+    and clean")."""
     report: dict[str, Any] = {
-        REPORT_KEY_FRAMES: int(recording.frames),
-        REPORT_KEY_ENCODED_FRAMES: int(encoded_frames),
         REPORT_KEY_CAPTURE_GAPS: int(recording.gap_count),
         REPORT_KEY_CAPTURE_GAP_FRAMES: int(recording.gap_frames),
-        "zero_run_count": int(zero_run_count),
-        "zero_runs": list(zero_runs),
-        "zero_run_quantum": ZERO_RUN_MIN_SAMPLES,
         "capture_chain": WIRED_CAPTURE_CHAIN,
     }
     if recording.truncated:
@@ -824,8 +759,8 @@ def mint_wired_answer(
 ) -> WiredCaptureAnswer:
     """One recording as the seam's full answer — the ONE minter.
 
-    Channel selection, the zero-run scan, the 32-bit encode, the integrity
-    report in the frame ledger's wire spelling, and the device identity. Every
+    Channel selection, the 32-bit encode, the integrity report in the frame
+    ledger's wire spelling, and the device identity. Every
     wired take mints here, because the analyzer grades whichever path delivered it.
 
     ``setup`` is the calibration reference ALREADY resolved by the caller
@@ -839,16 +774,8 @@ def mint_wired_answer(
     channel, mono, rms_dbfs = select_capture_channel(
         recording, declared_channel=declared_channel,
     )
-    zero_count, zero_runs = scan_zero_runs(mono)
-    wav, encoded_frames = encode_wav_s32(
-        mono, sample_rate_hz=recording.sample_rate_hz
-    )
-    report = build_capture_integrity_report(
-        recording,
-        encoded_frames=encoded_frames,
-        zero_run_count=zero_count,
-        zero_runs=zero_runs,
-    )
+    wav = encode_wav_s32(mono, sample_rate_hz=recording.sample_rate_hz)
+    report = build_capture_integrity_report(recording)
     device_meta = {
         "label": f"{device.model_label} ({device.card_id})",
         "wired": True,

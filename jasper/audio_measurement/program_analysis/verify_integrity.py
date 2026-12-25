@@ -19,22 +19,15 @@ from jasper.platform.log_event import log_event
 from .model import (
     CaptureIntegrity,
     INTEGRITY_CHECK_CLIPPED_RUN,
-    INTEGRITY_CHECK_DISCONTINUITY_STEP,
-    INTEGRITY_CHECK_FRAME_LEDGER,
     INTEGRITY_CHECK_CAPTURE_OVERRUN,
-    INTEGRITY_CHECK_REPEAT_EPSILON,
     INTEGRITY_CHECK_SWEEP_HEARD,
     INTEGRITY_CHECK_SWEEP_SCHEDULE,
-    INTEGRITY_CHECK_WITHIN_ROLE_DESYNC,
     INTEGRITY_FAIL,
-    _INTEGRITY_NO_FRAME_COUNT,
     _INTEGRITY_NO_CAPTURE_REPORT,
-    _INTEGRITY_NO_REPEAT_PAIR,
     _INTEGRITY_NO_STIMULUS,
     _INTEGRITY_NO_SUMMED_SWEEP,
     INTEGRITY_NOT_EVALUATED,
     INTEGRITY_PASS,
-    _INTEGRITY_STEP_NEEDS_MORE_SWEEPS,
     _INTEGRITY_SWEEP_NOT_HEARD,
     IntegrityCheck,
     logger,
@@ -44,30 +37,11 @@ from .model import (
 )
 
 
-def _frame_accounting_checks(ledger: FrameLedger) -> list[IntegrityCheck]:
-    """Check microphone loss and frame transfer; absent counters stay unevaluated."""
-    checks: list[IntegrityCheck] = []
+def _capture_overrun_check(ledger: FrameLedger) -> IntegrityCheck:
     if not ledger.capture_gap_evaluated:
-        checks.append(IntegrityCheck(
-            INTEGRITY_CHECK_CAPTURE_OVERRUN, INTEGRITY_NOT_EVALUATED,
-            _INTEGRITY_NO_CAPTURE_REPORT,
-        ))
-    else:
-        checks.append(IntegrityCheck(
-            INTEGRITY_CHECK_CAPTURE_OVERRUN,
-            INTEGRITY_FAIL if ledger.capture_gap_frames else INTEGRITY_PASS,
-        ))
-    if not ledger.balance_evaluated:
-        checks.append(IntegrityCheck(
-            INTEGRITY_CHECK_FRAME_LEDGER, INTEGRITY_NOT_EVALUATED,
-            _INTEGRITY_NO_FRAME_COUNT,
-        ))
-    else:
-        checks.append(IntegrityCheck(
-            INTEGRITY_CHECK_FRAME_LEDGER,
-            INTEGRITY_PASS if ledger.balanced else INTEGRITY_FAIL,
-        ))
-    return checks
+        return IntegrityCheck(INTEGRITY_CHECK_CAPTURE_OVERRUN, INTEGRITY_NOT_EVALUATED, _INTEGRITY_NO_CAPTURE_REPORT)
+    return IntegrityCheck(INTEGRITY_CHECK_CAPTURE_OVERRUN,
+                          INTEGRITY_FAIL if ledger.capture_gap_frames else INTEGRITY_PASS)
 
 
 def _log_frame_ledger(program: ExcitationProgram, ledger: FrameLedger) -> None:
@@ -85,8 +59,6 @@ def _log_frame_ledger(program: ExcitationProgram, ledger: FrameLedger) -> None:
         phase=program.phase,
         stimulus_id=program.stimulus_id,
         received_frames=ledger.received_frames,
-        declared_frames=ledger.declared_frames,
-        encoded_frames=ledger.encoded_frames,
         capture_gaps=ledger.capture_gaps,
         capture_gap_frames=ledger.capture_gap_frames,
         lost_at=",".join(lost),
@@ -99,11 +71,7 @@ def _verify_capture_integrity(
     locations: Sequence[SegmentLocation],
     frame_ledger: FrameLedger,
 ) -> CaptureIntegrity:
-    """Check frame accounting, located sweeps and clipping.
-
-    A VERIFY take plays one summed sweep, so it answers no repeat question:
-    its repeat checks are recorded not evaluated.
-    """
+    """Check lost frames, located sweeps and clipping."""
     sweeps = [loc for loc in locations if loc.kind == KIND_SUMMED_SWEEP]
     stimuli = [loc for loc in locations if loc.kind in STIMULUS_KINDS]
     clipped_segments = tuple(loc.segment_id for loc in stimuli if loc.clipped)
@@ -115,7 +83,7 @@ def _verify_capture_integrity(
         worst = max(sweeps, key=lambda loc: abs(loc.residual_samples))
         residual_ms_worst = float(worst.residual_samples) / sample_rate * 1000.0
 
-    checks: list[IntegrityCheck] = _frame_accounting_checks(frame_ledger)
+    checks = [_capture_overrun_check(frame_ledger)]
     if confidence_min is None or residual_ms_worst is None:
         checks.append(IntegrityCheck(
             INTEGRITY_CHECK_SWEEP_HEARD, INTEGRITY_NOT_EVALUATED,
@@ -151,11 +119,6 @@ def _verify_capture_integrity(
             INTEGRITY_CHECK_CLIPPED_RUN,
             INTEGRITY_FAIL if clipped_segments else INTEGRITY_PASS,
         ))
-    checks.extend(IntegrityCheck(name, INTEGRITY_NOT_EVALUATED, unavailable) for name, unavailable in (
-        (INTEGRITY_CHECK_REPEAT_EPSILON, _INTEGRITY_NO_REPEAT_PAIR),
-        (INTEGRITY_CHECK_WITHIN_ROLE_DESYNC, _INTEGRITY_NO_REPEAT_PAIR),
-        (INTEGRITY_CHECK_DISCONTINUITY_STEP, _INTEGRITY_STEP_NEEDS_MORE_SWEEPS),
-    ))
 
     integrity = CaptureIntegrity(
         checks=tuple(checks),

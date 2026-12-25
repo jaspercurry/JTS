@@ -20,6 +20,7 @@ from jasper.active_speaker.flat_spec_views import PositionCurve, directivity_tab
 from jasper.active_speaker.linearization_envelope import DEFAULT_ENVELOPE_GRID_HZ
 from jasper.active_speaker.measurement_programs import POSE_KIND_BEARING
 from jasper.audio_measurement.band_ladders import SPEC_BAND_EDGES_HZ, band_ladder_name
+from jasper.audio_measurement.evidence_grid import LATERAL_EVIDENCE_POINTS_PER_OCTAVE
 from jasper.audio_measurement.evidence_reasons import REASON_NO_REFERENCE_TAKE, REASON_TOO_FEW_POSITIONS
 
 from ..round_frequency_view import position_label
@@ -39,8 +40,6 @@ def _label(pose: Mapping[str, Any]) -> str:
 
 
 REFERENCE_POSE = {"horizontal_deg": 0, "vertical_deg": 0}
-#: Banked curves are compared unsmoothed.
-SMOOTHING_FRACTION = 0
 REFERENCE_LABEL = _label(REFERENCE_POSE)
 
 
@@ -71,14 +70,14 @@ def set_directivity(selected: SetTakes) -> dict[str, Any]:
     positions = tuple(
         PositionCurve(
             position_id=take["take_id"], role=_label(pose), freqs_hz=grid,
-            magnitude_db=np.interp(grid, freqs, magnitude), smoothing_fraction=SMOOTHING_FRACTION,
+            magnitude_db=np.interp(grid, freqs, magnitude), smoothing_fraction=LATERAL_EVIDENCE_POINTS_PER_OCTAVE,
             degrees=pose["horizontal_deg"], take_id=take["take_id"],
         )
         for take, pose, (freqs, magnitude, _) in measured
     )
     # The report supplies the frame only (bands, clamps); the table computes
     # its own power-mean reference from every 0°/0° take.
-    report = evaluate_flat_spec(grid, positions[0].magnitude_db, smoothing_fraction=SMOOTHING_FRACTION,
+    report = evaluate_flat_spec(grid, positions[0].magnitude_db, smoothing_fraction=LATERAL_EVIDENCE_POINTS_PER_OCTAVE,
                                 trusted_floor_hz=lo, trusted_ceiling_hz=hi)
     table = directivity_table(report, positions, reference_role=REFERENCE_LABEL)
     return {
@@ -86,7 +85,7 @@ def set_directivity(selected: SetTakes) -> dict[str, Any]:
         "role": selected.capture_basis.get("role"),
         "parameters": {
             "reference_pose": REFERENCE_POSE, "ladder": band_ladder_name(SPEC_BAND_EDGES_HZ),
-            "smoothing_fraction": SMOOTHING_FRACTION, "band_hz": [lo, hi],
+            "smoothing_fraction": LATERAL_EVIDENCE_POINTS_PER_OCTAVE, "band_hz": [lo, hi],
             "grid": "linearization_envelope.DEFAULT_ENVELOPE_GRID_HZ",
         },
         "reference_take_ids": reference,

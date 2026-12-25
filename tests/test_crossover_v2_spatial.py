@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import replace
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from jasper.audio_measurement.gating import FLOOR_SEARCH_BOUND
@@ -19,7 +20,7 @@ from jasper.active_speaker.crossover_v2.contracts import (
 )
 from jasper.active_speaker.crossover_v2.journey import PHASE_VERIFY
 from jasper.active_speaker.crossover_v2.position_cycle import (
-    POSITION_EVIDENCE_KIND,
+    POSITION_EVIDENCE_KIND, parse_curve_complex, parse_curve_magnitude,
 )
 from jasper.active_speaker.measurement_programs import POSE_KIND_BEARING, POSE_KIND_SEAT, gate_exemption
 from jasper.audio_measurement import program
@@ -28,6 +29,7 @@ from jasper.audio_measurement.program_analysis import (
     MeasurementGeometry, MeasurementPriors, analyze_program_capture,
 )
 from tests.test_audio_measurement_program_analysis import FC_HZ, SR, _band_impulse, _synthesize
+from tests.crossover_v2_fixtures import smooth_pose_curve
 from tests.crossover_v2_banked_round import (
     LateralPose,
     TakeClaim,
@@ -257,14 +259,12 @@ def test_a_take_carries_the_path_of_the_capture_it_was_reduced_from(builder):
 
 def test_a_banked_pose_curve_reconstructs_the_complex_transfer_function():
     """Ruling S3's whole point, as arithmetic: PHASE survives the bank."""
-    import numpy as np
-
     freqs = np.array([100.0, 1000.0, 5000.0, 12000.0])
     tf = np.array([0.5, 2.0, 0.25, 1.0]) * np.exp(
         1j * np.array([0.3, 3.0, -2.9, 4.2])
     )
     record = pose_curve.pose_curve_record(
-        pose_curve.LateralPoseCurve(
+        smooth_pose_curve(
             role="woofer", freqs_hz=freqs, complex_tf=tf, band_hz=(80.0, 14000.0),
         )
     )
@@ -273,18 +273,38 @@ def test_a_banked_pose_curve_reconstructs_the_complex_transfer_function():
     assert record["band_hz"] == [80.0, 14000.0]
     assert record["freqs_hz"] == [100.0, 1000.0, 5000.0, 12000.0]
 
-    rebuilt = 10.0 ** (np.asarray(record["magnitude_db"]) / 20.0) * np.exp(
+    rebuilt = 10.0 ** (np.asarray(record["sample_db"]) / 20.0) * np.exp(
         1j * np.radians(np.asarray(record["phase_deg"]))
     )
     assert np.allclose(rebuilt, tf)
 
 
+def test_a_banked_curve_states_a_level_beside_its_complex_sample():
+    """See ADR-0507. A reflection 6 ms late puts a dip every 167 Hz, so one bin is not the level."""
+    freqs = np.fft.rfftfreq(65_536, 1 / 48_000)
+    band = (500.0, 4000.0)
+    driven = (freqs >= band[0]) & (freqs <= band[1])
+    tf = (1.0 + 0.8 * np.exp(-2j * np.pi * freqs * 6e-3)) * np.where(driven, 1.0, 1e-3)
+    response = SimpleNamespace(role="summed", freqs_hz=freqs, complex_tf=tf, ungated_tf=2.0 * tf, gating=None,
+                               validity_floor_hz=None, late_energy=None, repeat_responses=())
+    for ungated, spectrum in ((False, tf), (True, 2.0 * tf)):
+        record = pose_curve.pose_curve_record(
+            pose_curve.lateral_pose_curve(response, band, ungated=ungated))
+        assert record["smoothing_fractional_octave"] == 12
+        grid, level_db, _ = parse_curve_magnitude(record)
+        inside = (grid >= band[0]) & (grid <= band[1])
+        power = [np.mean(np.abs(spectrum[driven & (np.abs(np.log2(np.maximum(freqs, 1) / hz)) <= 1 / 24)]) ** 2)
+                 for hz in grid[inside]]
+        assert level_db[inside] == pytest.approx(10 * np.log10(power), abs=1e-6)
+        assert np.allclose(parse_curve_complex(record)[1], spectrum[np.searchsorted(freqs, grid)])
+        point_sample = {key: value for key, value in record.items() if key != "sample_db"}
+        assert parse_curve_magnitude(point_sample) is parse_curve_complex(point_sample) is None
+
+
 def test_a_banked_pose_curve_floors_a_deep_null_instead_of_banking_minus_infinity():
     """A bin that cancelled to exactly zero is not JSON as ``-inf``."""
-    import numpy as np
-
     record = pose_curve.pose_curve_record(
-        pose_curve.LateralPoseCurve(
+        smooth_pose_curve(
             role="tweeter",
             freqs_hz=np.array([1000.0]),
             complex_tf=np.array([0.0 + 0.0j]),
@@ -292,16 +312,14 @@ def test_a_banked_pose_curve_floors_a_deep_null_instead_of_banking_minus_infinit
         )
     )
 
-    assert np.isfinite(record["magnitude_db"]).all()
+    assert np.isfinite(record["sample_db"]).all()
 
 
 def test_the_pose_record_banks_one_curve_per_driver_it_measured():
     """The pose's OWN curves ride its record — not a re-derivation, and not a
     count the walk bookkeeping supplied separately."""
-    import numpy as np
-
-    def _curve(role: str) -> pose_curve.LateralPoseCurve:
-        return pose_curve.LateralPoseCurve(
+    def _curve(role: str):
+        return smooth_pose_curve(
             role=role, freqs_hz=np.array([1000.0]),
             complex_tf=np.array([1.0 + 0.0j]), band_hz=(80.0, 20000.0),
         )
@@ -378,8 +396,6 @@ def _sweep_segment(kind: str, role: str | None, f1_hz: float, f2_hz: float):
 
 
 def _response(role: str, freqs, tf):
-    import numpy as np
-
     from jasper.audio_measurement.program_analysis import DriverResponse
 
     return DriverResponse(
@@ -392,8 +408,6 @@ def _response(role: str, freqs, tf):
 
 def _analysis_of_shape(shape: str):
     """One analysis of each shape ``program_analysis`` produces, plus its program."""
-    import numpy as np
-
     freqs = np.geomspace(20.0, 20000.0, 512)
     tf = (0.3 + np.linspace(0.0, 2.0, 512)) * np.exp(
         1j * np.linspace(-9.0, 9.0, 512)
@@ -433,8 +447,6 @@ def test_every_shape_of_analysis_banks_its_complex_response(
     shape, expected_roles,
 ):
     """Bank the response and gate metadata without interpolating samples."""
-    import numpy as np
-
     analysis, prog, sources, bands = _analysis_of_shape(shape)
     for source in sources.values():
         source.gating.update(window_ms=7.0, floor_source=FLOOR_SEARCH_BOUND)
@@ -447,7 +459,7 @@ def test_every_shape_of_analysis_banks_its_complex_response(
         assert record["gate_window_ms"] == 7.0
         assert record["floor_source"] == FLOOR_SEARCH_BOUND
         assert record["late_energy"] == source.late_energy
-        rebuilt = 10.0 ** (np.asarray(record["magnitude_db"]) / 20.0) * np.exp(
+        rebuilt = 10.0 ** (np.asarray(record["sample_db"]) / 20.0) * np.exp(
             1j * np.radians(np.asarray(record["phase_deg"]))
         )
         at = {float(hz): i for i, hz in enumerate(source.freqs_hz)}
@@ -463,7 +475,6 @@ def test_a_summed_speaker_take_banks_both_windows(kind, windows):
     """A summed take at a bearing, which the gate windows, banks its gated
     curve, then that arrival read ungated: exactly the curve a seat take of
     the same capture banks, which banks that one alone (ADR-0383 §2, ADR-0400)."""
-    import numpy as np
     from scipy.signal import fftconvolve
 
     prog = program.build_verify_program(1600.0, sweep_band_hz=(20, 20000), sweep_s=1.5)
@@ -489,8 +500,6 @@ def test_a_measure_take_whose_repeat_dropped_out_banks_the_windows_it_read():
     """A woofer repeat lost to a dropout gives its gate no window. The take
     still banks each response's own curve, then each response's ungated
     reading, every occurrence it read included (ADR-0383 §2)."""
-    import numpy as np
-
     roles = [program.RoleBand("woofer", 0, FrequencyBand(150.0, 6000.0)),
              program.RoleBand("tweeter", 1, FrequencyBand(1300.0, 20000.0))]
     prog = program.build_measure_program({"woofer": -11.0, "tweeter": -13.0}, roles,
@@ -514,8 +523,6 @@ def test_an_analysis_that_measured_no_response_banks_an_empty_list():
     function at all, so there is nothing to bank and the record says so rather
     than claiming a clean curve.
     """
-    import numpy as np
-
     check = SimpleNamespace(driver_responses=(), summed_response=None)
     unbanded = SimpleNamespace(
         driver_responses=(

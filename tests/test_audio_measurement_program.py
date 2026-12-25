@@ -386,6 +386,26 @@ def test_write_program_wav_is_interleaved_s16(tmp_path):
     assert data.shape == (prog.total_samples, prog.channels)
 
 
+@pytest.mark.parametrize("seed", range(12))
+def test_the_program_file_holds_the_declared_peak_and_no_error_that_follows_the_sweep(tmp_path, seed):
+    """Admission refuses a crest over the declared peak; an error that follows the signal is distortion
+    in the stimulus, which every harmonic reading then blames on the driver."""
+    from scipy.io import wavfile
+
+    rng = np.random.default_rng(seed)
+    gains = {role: float(rng.uniform(-60.0, 0.0)) for role in ("woofer", "tweeter")}
+    prog = build_measure_program(gains, _roles(), sweep_durations={"woofer": 0.6, "tweeter": 0.5})
+    path = tmp_path / "measure.wav"
+    write_program_wav(path, prog)
+    data = wavfile.read(str(path))[1].astype(np.float64)
+    exact = render_program_pcm(prog).astype(np.float64) * 32767.0
+    for channel, role in enumerate(gains):
+        assert np.abs(data[:, channel]).max() <= 32767.0 * 10.0 ** (gains[role] / 20.0)
+        played = exact[:, channel] != 0.0
+        follows = (data[played, channel] - exact[played, channel]) * np.sign(exact[played, channel])
+        assert abs(float(follows.mean())) < 0.05  # LSB; truncation reads -0.5
+
+
 def test_program_manifest_json_round_trip():
     prog = build_check_program(_roles(), ambient_s=1.0, pilot_duration_s=0.5)
     blob = json.dumps(prog.to_dict())
@@ -913,17 +933,6 @@ def test_program_and_journey_phase_values_stay_identical():
     assert program.PROGRAM_PHASE_CHECK == journey.PHASE_CHECK
     assert program.PROGRAM_PHASE_MEASURE == journey.PHASE_MEASURE
     assert program.PROGRAM_PHASE_VERIFY == journey.PHASE_VERIFY
-
-
-def test_an_ungated_program_keeps_its_stimulus_id():
-    """The gate fields are omitted from an ungated segment's dict, so every
-    program composed before they existed hashes to the same ``stimulus_id``."""
-    program = build_measure_program(
-        {"woofer": -6.0, "tweeter": -46.0}, _roles(), downstream_gain_db=-10.0,
-    )
-    for segment in program.stimulus_segments():
-        assert not segment.is_gated
-        assert "gate_start_sample" not in segment.to_dict()
 
 
 @pytest.mark.parametrize("kwargs,expected", [

@@ -168,9 +168,7 @@ class ProgramSegment:
 
     A silence segment carries ``role``/``channel``/``f*_hz`` as ``None``.
     ``effective_peak_dbfs`` is ``gain_db + downstream_gain_db``, the
-    admission input. The gate fields silence part of the sweep without
-    changing the parent waveform (:func:`segment_emitted_band_hz` gives the
-    actual emitted band); default is "no gate", omitted by :meth:`to_dict`.
+    admission input.
     """
 
     segment_id: str
@@ -183,9 +181,6 @@ class ProgramSegment:
     f2_hz: float | None
     gain_db: float
     effective_peak_dbfs: float
-    gate_start_sample: int = 0
-    gate_end_sample: int | None = None
-    gate_fade_samples: int = 0
 
     def __post_init__(self) -> None:
         if self.kind not in (KNOWN_AUDIBLE_KINDS | {KIND_SILENCE}):
@@ -199,31 +194,9 @@ class ProgramSegment:
             raise ValueError("a stimulus segment must carry f1_hz and f2_hz")
         if is_stimulus and self.channel is None:
             raise ValueError("a stimulus segment must carry a channel")
-        gate_end = (
-            self.n_samples if self.gate_end_sample is None else self.gate_end_sample
-        )
-        if type(self.gate_start_sample) is not int or self.gate_start_sample < 0:
-            raise ValueError("gate_start_sample must be a non-negative integer")
-        if type(gate_end) is not int or gate_end > self.n_samples:
-            raise ValueError("gate_end_sample must not exceed n_samples")
-        if gate_end <= self.gate_start_sample:
-            raise ValueError("a gate must leave at least one sample audible")
-        if type(self.gate_fade_samples) is not int or self.gate_fade_samples < 0:
-            raise ValueError("gate_fade_samples must be a non-negative integer")
-        if 2 * self.gate_fade_samples > gate_end - self.gate_start_sample:
-            raise ValueError("the gate's fades do not fit inside its open window")
-
-    @property
-    def is_gated(self) -> bool:
-        """Does this segment silence part of its own sweep?"""
-        return (
-            self.gate_start_sample != 0
-            or self.gate_end_sample is not None
-            or self.gate_fade_samples != 0
-        )
 
     def to_dict(self) -> dict[str, Any]:
-        payload = {
+        return {
             "segment_id": self.segment_id,
             "kind": self.kind,
             "role": self.role,
@@ -235,11 +208,6 @@ class ProgramSegment:
             "gain_db": self.gain_db,
             "effective_peak_dbfs": self.effective_peak_dbfs,
         }
-        if self.is_gated:
-            payload["gate_start_sample"] = self.gate_start_sample
-            payload["gate_end_sample"] = self.gate_end_sample
-            payload["gate_fade_samples"] = self.gate_fade_samples
-        return payload
 
     @classmethod
     def from_dict(cls, value: Mapping[str, Any]) -> "ProgramSegment":
@@ -247,12 +215,7 @@ class ProgramSegment:
             "segment_id", "kind", "role", "channel", "start_sample",
             "n_samples", "f1_hz", "f2_hz", "gain_db", "effective_peak_dbfs",
         }
-        gate_keys = {"gate_start_sample", "gate_end_sample", "gate_fade_samples"}
-        if not isinstance(value, Mapping):
-            raise ValueError("program segment schema is invalid")
-        # Gate keys travel as a SET or not at all — partial keys can't reconstruct a gate.
-        present = set(value)
-        if present != required and present != required | gate_keys:
+        if not isinstance(value, Mapping) or set(value) != required:
             raise ValueError("program segment schema is invalid")
         channel = value["channel"]
         return cls(
@@ -266,12 +229,6 @@ class ProgramSegment:
             f2_hz=None if value["f2_hz"] is None else float(value["f2_hz"]),
             gain_db=float(value["gain_db"]),
             effective_peak_dbfs=float(value["effective_peak_dbfs"]),
-            gate_start_sample=int(value.get("gate_start_sample", 0)),
-            gate_end_sample=(
-                None if value.get("gate_end_sample") is None
-                else int(value["gate_end_sample"])
-            ),
-            gate_fade_samples=int(value.get("gate_fade_samples", 0)),
         )
 
 
@@ -1304,59 +1261,7 @@ def segment_stimulus(segment: ProgramSegment):
             f"segment {segment.segment_id!r} stimulus reconstruction produced "
             f"{meta.n_samples} samples, schedule says {segment.n_samples}"
         )
-    out = np.asarray(sweep, dtype=np.float32)
-    if not segment.is_gated:
-        return out
-    # The gate silences samples; the parent waveform survives sample-for-sample.
-    out = out.copy()
-    start = segment.gate_start_sample
-    end = (
-        segment.n_samples if segment.gate_end_sample is None
-        else segment.gate_end_sample
-    )
-    out[:start] = 0.0
-    out[end:] = 0.0
-    fade = segment.gate_fade_samples
-    if fade:
-        # Raised cosine, applied only where the gate cuts, to preserve sample-identity.
-        ramp = 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, fade, endpoint=False)))
-        if start > 0:
-            out[start:start + fade] *= ramp.astype(np.float32)
-        if segment.gate_end_sample is not None:
-            out[end - fade:end] *= ramp[::-1].astype(np.float32)
-    return out
-
-
-def segment_sweep_frequency_at(segment: ProgramSegment, sample: int) -> float:
-    """The parent sweep's instantaneous frequency at one sample offset:
-    the exponential sweep law ``f(t) = f1 * (f2/f1)**(t/T)`` inverted onto
-    sample indices."""
-    if segment.f1_hz is None or segment.f2_hz is None:
-        raise ValueError("only a stimulus segment sweeps")
-    if segment.n_samples <= 0:
-        raise ValueError("a segment spans no samples")
-    frac = min(max(sample / segment.n_samples, 0.0), 1.0)
-    return float(segment.f1_hz) * (
-        float(segment.f2_hz) / float(segment.f1_hz)
-    ) ** frac
-
-
-def segment_emitted_band_hz(segment: ProgramSegment) -> tuple[float, float]:
-    """The SAFETY band: every frequency a gated segment puts on its driver,
-    INCLUDING both fade ramps (attenuated, not silent). What admission
-    judges a driver's permitted band against.
-    """
-    if not segment.is_gated:
-        assert segment.f1_hz is not None and segment.f2_hz is not None
-        return float(segment.f1_hz), float(segment.f2_hz)
-    end = (
-        segment.n_samples if segment.gate_end_sample is None
-        else segment.gate_end_sample
-    )
-    return (
-        segment_sweep_frequency_at(segment, segment.gate_start_sample),
-        segment_sweep_frequency_at(segment, end),
-    )
+    return np.asarray(sweep, dtype=np.float32)
 
 
 def render_program_pcm(program: ExcitationProgram):
@@ -1382,10 +1287,13 @@ def write_program_wav(path: str | Path, program: ExcitationProgram) -> None:
     import numpy as np
     from scipy.io import wavfile
 
-    pcm = render_program_pcm(program)
-    clipped = np.clip(pcm, -1.0, 1.0)
-    int16 = (clipped * 32767.0).astype(np.int16)
-    wavfile.write(str(path), program.sample_rate_hz, int16)
+    scaled = np.clip(render_program_pcm(program), -1.0, 1.0).astype(np.float64)
+    scaled *= 32767.0
+    # Truncation follows the signal, a third harmonic at -57 dB for a -46 dBFS sweep. Plain
+    # rounding lifts a crest half a step over the declared peak, which admission refuses.
+    crest = np.floor(np.abs(scaled).max(axis=0))
+    np.clip(np.rint(scaled, out=scaled), -crest, crest, out=scaled)
+    wavfile.write(str(path), program.sample_rate_hz, scaled.astype(np.int16))
 
 
 def segment_sweep_meta(segment: ProgramSegment) -> SweepMeta:

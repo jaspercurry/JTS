@@ -2,12 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""End-to-end frame accounting for a measurement capture chain (#2094): reconciles the counters
-a capture source reports against the frames the host decoded. No thresholds — any nonzero
-discrepancy is a fail, since one missing quantum is a phase discontinuity that corrupts the
-whole deconvolution regardless of what fraction of frames it is (#1765). The received count is
-taken before ``deconv.cap_capture_length`` truncates. Arithmetic and vocabulary only, no
-logging: ``program_analysis.verify_integrity._verify_capture_integrity`` owns the pass/fail vocabulary.
+"""The frames a measurement capture lost, as its recorder counted them (#2094, ADR-0506). No
+thresholds: any nonzero loss is a fail, since one missing period is a phase discontinuity that
+corrupts the whole deconvolution regardless of what fraction of frames it is (#1765).
 """
 
 from __future__ import annotations
@@ -19,25 +16,16 @@ from typing import Any
 __all__ = [
     "FrameLedger",
     "LOST_AT_CAPTURE_OVERRUN",
-    "REPORT_KEY_ENCODED_FRAMES",
-    "REPORT_KEY_FRAMES",
     "REPORT_KEY_CAPTURE_GAPS",
     "REPORT_KEY_CAPTURE_GAP_FRAMES",
     "reconcile_capture_frames",
 ]
 
-#: Keys read from ``CaptureResult.capture_integrity`` (cross-release wire contract); other keys
-#: it may send (``blocks``, ``silent_blocks``, the zero-run keys) are unreconciled here (#2557).
-REPORT_KEY_FRAMES = "frames"
-REPORT_KEY_ENCODED_FRAMES = "encoded_frames"
+#: The keys read from a capture's ``capture_integrity`` report.
 REPORT_KEY_CAPTURE_GAPS = "capture_gaps"
 REPORT_KEY_CAPTURE_GAP_FRAMES = "capture_gap_frames"
 
 LOST_AT_CAPTURE_OVERRUN = "capture_overrun"
-
-_STAGE_WORKLET = "worklet"
-_STAGE_ENCODER = "encoder"
-_STAGE_HOST = "host"
 
 
 def _count(value: Any) -> int | None:
@@ -49,13 +37,11 @@ def _count(value: Any) -> int | None:
 
 @dataclass(frozen=True)
 class FrameLedger:
-    """Every frame count the capture chain can state. ``None`` means "not reported", never zero,
-    matching :class:`~.program_analysis.model.CaptureIntegrity`'s convention."""
+    """``None`` means "not reported", never zero, matching
+    :class:`~.program_analysis.model.CaptureIntegrity`'s convention."""
 
     #: Taken BEFORE ``cap_capture_length`` truncates.
     received_frames: int
-    declared_frames: int | None = None
-    encoded_frames: int | None = None
     capture_gaps: int | None = None
     capture_gap_frames: int | None = None
 
@@ -64,39 +50,13 @@ class FrameLedger:
         return self.capture_gap_frames is not None
 
     @property
-    def balance_evaluated(self) -> bool:
-        return self.declared_frames is not None or self.encoded_frames is not None
-
-    @property
     def lost_at(self) -> tuple[str, ...]:
-        """Places this capture is short, earliest first; empty when clean."""
-        found: list[str] = []
-        if self.capture_gap_frames:
-            found.append(LOST_AT_CAPTURE_OVERRUN)
-        stages = [
-            (name, count)
-            for name, count in (
-                (_STAGE_WORKLET, self.declared_frames),
-                (_STAGE_ENCODER, self.encoded_frames),
-                (_STAGE_HOST, self.received_frames),
-            )
-            if count is not None
-        ]
-        for (left_name, left), (right_name, right) in zip(stages, stages[1:]):
-            if left != right:
-                found.append(f"{left_name}->{right_name}")
-        return tuple(found)
-
-    @property
-    def balanced(self) -> bool:
-        """Frame transfer balance, independent of microphone overruns."""
-        return not any(name != LOST_AT_CAPTURE_OVERRUN for name in self.lost_at)
+        """Where this capture is short; empty when clean."""
+        return (LOST_AT_CAPTURE_OVERRUN,) if self.capture_gap_frames else ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "received_frames": self.received_frames,
-            "declared_frames": self.declared_frames,
-            "encoded_frames": self.encoded_frames,
             "capture_gaps": self.capture_gaps,
             "capture_gap_frames": self.capture_gap_frames,
             "lost_at": list(self.lost_at),
@@ -108,14 +68,12 @@ def reconcile_capture_frames(
     *,
     received_frames: int,
 ) -> FrameLedger:
-    """Pure and total: an unreadable or hostile ``report`` degrades to "nothing reported" rather
-    than a fabricated discrepancy."""
+    """Pure and total: an unreadable ``report`` degrades to "nothing reported" rather than a
+    fabricated loss."""
     if not isinstance(report, Mapping):
         report = {}
     return FrameLedger(
         received_frames=max(0, int(received_frames)),
-        declared_frames=_count(report.get(REPORT_KEY_FRAMES)),
-        encoded_frames=_count(report.get(REPORT_KEY_ENCODED_FRAMES)),
         capture_gaps=_count(report.get(REPORT_KEY_CAPTURE_GAPS)),
         capture_gap_frames=_count(report.get(REPORT_KEY_CAPTURE_GAP_FRAMES)),
     )

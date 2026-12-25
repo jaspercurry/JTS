@@ -21,7 +21,7 @@ from jasper.active_speaker.crossover_section import CrossoverSection
 from jasper.active_speaker.crossover_v2.corner_rank import (
     BankedPair, corner_ladder, model_error_db, sum_flatness,
 )
-from jasper.active_speaker.crossover_v2.pose_curve import WINDOW_UNGATED, LateralPoseCurve, pose_curve_record
+from jasper.active_speaker.crossover_v2.pose_curve import WINDOW_UNGATED, pose_curve_record
 from jasper.active_speaker.crossover_v2.position_cycle import parse_curve_complex
 from jasper.active_speaker.crossover_v2.prescription_document import DOCUMENT_KIND
 from jasper.active_speaker.crossover_v2.summed_alignment import reference_from_graph
@@ -36,7 +36,7 @@ from jasper.cli import tune
 from jasper.cli.tune_fit import round_preset
 from jasper.cli.tune_document import _document_base
 from tests.active_speaker_fixtures import mono_output_topology
-from tests.crossover_v2_fixtures import _preset
+from tests.crossover_v2_fixtures import _preset, smooth_pose_curve
 from tests.test_speaker_fit import composed_curves
 from tests.test_tune_walk import _first_speaker_round, _speaker
 
@@ -66,7 +66,7 @@ def _lr(freqs: np.ndarray, fc_hz: float, order: int, highpass: bool) -> np.ndarr
 
 def _curve(role: str, tf: np.ndarray, band: tuple[float, float]) -> dict[str, Any]:
     """One ungated curve record through the record's one serializer."""
-    return {**pose_curve_record(LateralPoseCurve(role, GRID, tf, band)), "window": WINDOW_UNGATED,
+    return {**pose_curve_record(smooth_pose_curve(role, GRID, tf, band)), "window": WINDOW_UNGATED,
             "validity_floor_hz": None, "repeat_curves": []}
 
 

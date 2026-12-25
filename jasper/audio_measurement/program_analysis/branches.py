@@ -8,12 +8,10 @@ from dataclasses import replace
 
 import numpy as np
 
-from jasper.audio_measurement.evidence_grid import evidence_bins
-
 from .check import _pilot_verdicts
 from .drift import estimate_drift
 from .model import MeasurementGeometry, ProgramAnalysis
-from .response import deconvolve_window, driver_response, n_fft_for, _radiated_band_hz, recorded_impulse
+from .response import deconvolve_window, driver_response, _radiated_band_hz, recorded_impulse
 
 
 def analyze_branches(program, capture, sample_rate, global_offset, locations, calibration, priors,
@@ -23,7 +21,6 @@ def analyze_branches(program, capture, sample_rate, global_offset, locations, ca
     segments = [program.segment(name) for name in ("sweep_w", "sweep_t", "sweep_verify")]
     impulses = [deconvolve_window(capture, seg, global_offset + seg.start_sample,
                                   sample_rate, epsilon=epsilon) for seg in segments]
-    n_fft = n_fft_for(*(ir for ir, _ in impulses))
     responses = []
     records = []
     for seg, (ir, pre) in zip(segments, impulses):
@@ -32,16 +29,13 @@ def analyze_branches(program, capture, sample_rate, global_offset, locations, ca
         shift = epsilon * seg.start_sample
         response = driver_response(
             role, ir, sample_rate, calibration=calibration, ambient_report=None,
-            fc_hz=priors.crossover_fc_hz, n_fft=n_fft,
-            radiated_band_hz=band, preserve_timing=True,
-            geometry=geometry,
+            fc_hz=priors.crossover_fc_hz, radiated_band_hz=band, preserve_timing=True, geometry=geometry,
         )
         # Remove accumulated clock drift, retaining physical branch delay.
         unshift = np.exp(2j * np.pi * response.freqs_hz * shift / sample_rate)
         response = replace(
             response, complex_tf=response.complex_tf * unshift,
-            ungated_tf=None if response.ungated_tf is None
-            else response.ungated_tf * unshift[evidence_bins(response.freqs_hz)],
+            ungated_tf=None if response.ungated_tf is None else response.ungated_tf * unshift,
             impulse=recorded_impulse(ir, pre, seg, sample_rate, clock_shift_samples=shift))
         responses.append(response)
         records.append({

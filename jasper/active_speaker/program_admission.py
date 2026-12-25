@@ -30,8 +30,6 @@ from jasper.audio_measurement.program import (
     KIND_SUMMED_SWEEP,
     PROGRAM_SAMPLE_RATE_HZ,
     ExcitationProgram,
-    ProgramSegment,
-    segment_emitted_band_hz,
 )
 import yaml
 
@@ -88,7 +86,6 @@ class ProgramAdmissionRefusal(str, Enum):
     OUT_OF_SEGMENT_ENERGY = "program_out_of_segment_energy"
     MANIFEST_PEAK_MISMATCH = "program_manifest_peak_mismatch"
     RENDER_SHAPE_MISMATCH = "program_render_shape_mismatch"
-    GATE_NOT_APPLIED = "program_gate_not_applied"
     GRAPH_NOT_PROVEN = "program_graph_not_proven"
 
 
@@ -230,66 +227,6 @@ def _driver_segment_peak_dbfs(
     return 20.0 * math.log10(amplitude) + volume
 
 
-def _gate_leak_ratio_ceiling(segment: ProgramSegment) -> float:
-    """Largest out-of-gate RMS the gate's OWN SHAPE can account for, as a
-    fraction of the segment's amplitude.
-
-    Derived, not chosen: the quietest sound the gate may make anywhere is the
-    first non-zero sample of its raised-cosine ramp, ``0.5*(1 - cos(pi/fade))``,
-    so energy at or above that outside the window cannot be the gate's doing.
-
-    A RATIO, because these programs are composed at the most restrictive driver
-    cap — tens of dB down — so an ungated parent sweep leaking at full segment
-    amplitude still passes a fixed -60 dBFS residual floor. Against the segment's
-    own amplitude an unapplied gate reads about -3 dB versus a bound near -93 dB.
-
-    ``fade == 0`` has no ramp to excuse anything, so only the sample format's
-    own quantization step is allowed.
-    """
-    fade = segment.gate_fade_samples
-    if fade <= 0:
-        return 2.0 ** -31
-    return 0.5 * (1.0 - math.cos(math.pi / float(fade)))
-
-
-def _gate_leak_refusals(program: ExcitationProgram, pcm) -> list[str]:
-    """Verify the RENDERED BYTES obey every gate their metadata claims.
-
-    The second, independent leg of the gate contract. The first
-    (:func:`segment_emitted_band_hz`) reads the SCHEDULE, so a renderer that
-    silently stopped applying gates would leave the narrow claim intact while
-    the full parent sweep reached the driver. Metadata cannot verify itself, so
-    this measures the samples. Vacuous by construction for an ungated segment.
-    """
-    import numpy as np
-
-    refusals: list[str] = []
-    for segment in program.stimulus_segments():
-        if not segment.is_gated or segment.channel is None:
-            continue
-        amplitude = 10.0 ** (float(segment.gain_db) / 20.0)
-        if not amplitude > 0.0:
-            continue
-        start = segment.start_sample
-        stop = start + segment.n_samples
-        if stop > pcm.shape[0]:
-            continue  # RENDER_SHAPE_MISMATCH already speaks for this program
-        window = np.asarray(pcm[start:stop, segment.channel], dtype=np.float32)
-        gate_end = (
-            segment.n_samples if segment.gate_end_sample is None
-            else segment.gate_end_sample
-        )
-        outside = np.concatenate(
-            (window[: segment.gate_start_sample], window[gate_end:])
-        )
-        if outside.size == 0:
-            continue
-        rms = float(np.sqrt(np.mean(np.square(outside), dtype=np.float64)))
-        if rms > amplitude * _gate_leak_ratio_ceiling(segment):
-            refusals.append(segment.segment_id)
-    return refusals
-
-
 def _out_of_segment_mask(program: ExcitationProgram, channel: int, length: int) -> Any:
     """True where a channel is expected to be silent.
 
@@ -401,6 +338,8 @@ def _evaluate_program(
     # --- per-segment prepared plans -----------------------------------------
     for segment in program.stimulus_segments():
         role = segment.role or ""
+        assert segment.f1_hz is not None and segment.f2_hz is not None
+        band_hz = (float(segment.f1_hz), float(segment.f2_hz))
         target_fingerprint = role_targets.get(role)
         if not target_fingerprint:
             refusals.append(ProgramAdmissionRefusal.TARGET_NOT_MAPPED)
@@ -409,18 +348,13 @@ def _evaluate_program(
                     segment_id=segment.segment_id,
                     role=role,
                     channel=int(segment.channel or 0),
-                    band=segment_emitted_band_hz(segment),
+                    band=band_hz,
                     effective_peak_dbfs=float(segment.effective_peak_dbfs),
                     execution_allowed=False,
                     refusals=(ProgramAdmissionRefusal.TARGET_NOT_MAPPED.value,),
                 )
             )
             continue
-        # The band this segment ACTUALLY emits, gate included. `f1_hz`/`f2_hz` are
-        # the PARENT sweep's, which a gated channel keeps so the branches stay
-        # sample-identical where both play; judging a gated segment by them refuses
-        # a driver for frequencies the gate silences, and vice versa.
-        band_hz = segment_emitted_band_hz(segment)
         duration_s = segment.n_samples / PROGRAM_SAMPLE_RATE_HZ
         peak = _driver_segment_peak_dbfs(band_hz, segment.gain_db, duration_s, session_volume_db)
         require_sha256_hex(target_fingerprint, field="target_fingerprint", error=ExcitationSafetyPlanError)
@@ -439,7 +373,7 @@ def _evaluate_program(
                     segment_id=segment.segment_id,
                     role=role,
                     channel=int(segment.channel or 0),
-                    band=segment_emitted_band_hz(segment),
+                    band=band_hz,
                     effective_peak_dbfs=float(segment.effective_peak_dbfs),
                     execution_allowed=False,
                     refusals=(reason.value,),
@@ -462,20 +396,6 @@ def _evaluate_program(
     if pcm.ndim != 2 or pcm.shape[1] != program.channels:
         refusals.append(ProgramAdmissionRefusal.RENDER_SHAPE_MISMATCH)
     else:
-        # The gate contract's SECOND leg, under the metadata one rather than
-        # instead of it: the rendered samples must agree with the schedule's
-        # narrow band claim judged above.
-        leaked = _gate_leak_refusals(program, pcm)
-        if leaked:
-            log_event(
-                logger,
-                "active_speaker.program_admission",
-                level=logging.ERROR,
-                action="gate_not_applied",
-                stimulus_id=program.stimulus_id,
-                segments=",".join(leaked),
-            )
-            refusals.append(ProgramAdmissionRefusal.GATE_NOT_APPLIED)
         for channel in sorted(channel_roles):
             role = channel_roles[channel]
             target_fingerprint = role_targets.get(role)
@@ -807,7 +727,8 @@ def readmit_summed_program_from_wav(
         for segment in program.stimulus_segments():
             if branches and segment.channel != branch_channel:
                 continue
-            low, high = segment_emitted_band_hz(segment)
+            assert segment.f1_hz is not None and segment.f2_hz is not None
+            low, high = float(segment.f1_hz), float(segment.f2_hz)
             low_ok = low >= MIN_DRIVER_TEST_FREQUENCY_HZ and (low >= band.lower_hz or any(
                 requirement["kind"] == "highpass"
                 and requirement["cutoff_hz"] >= band.lower_hz

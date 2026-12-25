@@ -160,7 +160,7 @@ def model_error_db(pair: BankedPair, measured_fc_hz: float, anchor_delay_us: flo
     and polarity over the crossover composed into the curves), is from that take's measured sum over the overlap
     band: the timing fit's score (ADR-0464)."""
     freqs = pair.freqs_hz
-    score = summed_fit_comparator(freqs, pair.woofer * played.response_by_role["woofer"](freqs),
+    score = summed_fit_comparator(pair.woofer * played.response_by_role["woofer"](freqs),
                                   pair.tweeter * played.response_by_role["tweeter"](freqs), played,
                                   _overlap(pair, measured_fc_hz), anchor_delay_us)
     return float(score(1, 0.0))

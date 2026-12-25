@@ -83,7 +83,7 @@ def _curve(
     if parsed is None:
         raise DelayLandscapeError(
             f"{field_name} does not parse as a banked complex curve "
-            "(freqs_hz/magnitude_db/phase_deg/band_hz)"
+            "(freqs_hz/magnitude_db/sample_db/phase_deg/band_hz)"
         )
     freqs, tf, band = parsed
     floor = raw.get("validity_floor_hz")

@@ -26,7 +26,7 @@ from jasper.audio_measurement.sweep_levels import snr_trusted, sweep_band_levels
 from jasper.platform.log_event import log_event
 
 from .crossover_v2.pose_curve import WINDOW_UNGATED
-from .crossover_v2.position_cycle import take_curve
+from .crossover_v2.position_cycle import curve_level, take_curve
 from .crossover_v2.record_index import measurement_documents, record_path
 from .measurement_analysis import BankedMeasurement, analyzed_measurements
 from .round_view_artifacts import ARTIFACT_BY_VIEW
@@ -147,7 +147,7 @@ def bass_take(take: BankedMeasurement) -> dict[str, Any]:
                 "clearance_s": silence - required,
             }
     curve = take_curve(document, "summed", WINDOW_UNGATED, required=True)
-    frequencies = np.asarray(curve["freqs_hz"], dtype=float)
+    frequencies, level, _ = curve_level(document, curve)
     bass = (frequencies >= BASS_BAND_HZ[0]) & (frequencies <= BASS_BAND_HZ[1])
     frequencies = frequencies[bass]
     return {
@@ -160,7 +160,7 @@ def bass_take(take: BankedMeasurement) -> dict[str, Any]:
         "frequency_curve": curve,
         "diagnostics": diagnostics, "quiet_samples": reading["quiet_samples"], "ladder": "bass", "bands": bands,
         "freqs_hz": _finite(frequencies),
-        "fundamental_db": _finite(np.asarray(curve["magnitude_db"], dtype=float)[bass]),
+        "fundamental_db": _finite(level[bass]),
         "fundamental_qualified": qualified_bins(frequencies, bands).tolist(), "harmonics": orders,
         "distortion": distortion,
     }

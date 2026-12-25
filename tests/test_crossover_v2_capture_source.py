@@ -12,11 +12,7 @@ import wave
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-from jasper.active_speaker.crossover_v2.capture_source import (
-    INTEGRITY_COUNTER_KEYS,
-    CaptureAnswer,
-)
-from jasper.audio_measurement.frame_ledger import reconcile_capture_frames
+from jasper.active_speaker.crossover_v2.capture_source import CaptureAnswer
 from jasper.web.correction_crossover_v2_wired import WiredCaptureAnswer
 
 
@@ -73,7 +69,7 @@ def test_a_contract_only_answer_satisfies_the_production_analyze_seam(
         resolved.append((setup, device))
         return None
 
-    report = {key: 7 for key in INTEGRITY_COUNTER_KEYS}
+    report = {"capture_gaps": 7, "capture_gap_frames": 7}
     answer = _WiredShapedAnswer(
         wav=_mono_wav_bytes(),
         device={"label": "UMIK-2"},
@@ -97,23 +93,3 @@ def test_a_contract_only_answer_satisfies_the_production_analyze_seam(
     assert resolved == [(answer.setup, answer.device)]
     assert seen["rate"] == 48000
     assert seen["capture_report"] is report
-
-
-def test_the_integrity_counter_keys_are_the_ledgers_real_read_set():
-    """The contract's tuple is what ``reconcile_capture_frames`` actually reads."""
-    report = {
-        key: index + 1 for index, key in enumerate(INTEGRITY_COUNTER_KEYS)
-    }
-    ledger = reconcile_capture_frames(report, received_frames=4)
-    assert ledger.declared_frames == 1
-    assert ledger.encoded_frames == 2
-    assert ledger.capture_gaps == 3
-    assert ledger.capture_gap_frames == 4
-
-    unrelated = reconcile_capture_frames(
-        {"blocks": 9, "silent_blocks": 1}, received_frames=4
-    )
-    assert unrelated.declared_frames is None
-    assert unrelated.encoded_frames is None
-    assert unrelated.capture_gaps is None
-    assert unrelated.capture_gap_frames is None

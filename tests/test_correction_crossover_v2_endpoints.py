@@ -514,8 +514,7 @@ def test_production_analyze_threads_the_pages_frame_report(monkeypatch):
     monkeypatch.setattr(pa_mod, "analyze_program_capture", spy)
     monkeypatch.setattr(v2evidence, "bass_evidence", lambda *_args: None)
 
-    report = {"frames": 4, "encoded_frames": 4, "capture_gaps": 0,
-              "capture_gap_frames": 0}
+    report = {"capture_gaps": 0, "capture_gap_frames": 0}
     analyze = v2evidence.bind_production_analyze(
         resolve_calibration=lambda setup, device: None, meta={},
     )
