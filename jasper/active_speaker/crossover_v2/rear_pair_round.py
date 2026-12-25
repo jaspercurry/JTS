@@ -15,6 +15,7 @@ from .rear_views import front_on_axis, pair_diagnostic
 from .room_selection import purpose_take_records
 from .round_captures import doc_pose_key
 from .round_inputs import _read_json_mapping, round_inputs
+from .take_impulses import IMPULSES_KEY
 
 
 # Pair at index 29 of 232 rounds: 128 gives margin at ~8 s cold (2.46 s/40 on Pi 5).
@@ -25,7 +26,7 @@ _ROUND_LIMIT = 128
 def _front_pair_round(directory: Path) -> bool:
     return any(
         front_on_axis(doc_pose_key(record), row.pose_kind)
-        and pair_diagnostic(record) is not None
+        and pair_diagnostic(record) is not None and record.get(IMPULSES_KEY)
         for row, record in purpose_take_records(round_inputs(directory).session_dir, purpose=PURPOSE_REAR)
     )
 

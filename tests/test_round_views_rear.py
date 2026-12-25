@@ -29,7 +29,6 @@ from jasper.active_speaker.crossover_v2.pose_curve import pose_curve_record
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents, record_path
 from jasper.active_speaker.crossover_v2.round_captures import doc_pose_key
 from jasper.active_speaker.crossover_v2.round_inputs import latest_banked_rounds, round_inputs
-from jasper.active_speaker.crossover_v2.take_impulses import write_take_impulses
 from jasper.active_speaker.measurement_programs import POSE_KIND_BEHIND
 from jasper.active_speaker.round_bank import _bookkeeping, bank_round
 from jasper.active_speaker.bundles import mark_state
@@ -50,12 +49,11 @@ from jasper.audio_measurement.evidence_reasons import (
     REASON_POLARITY_SNR_SHORT, REASON_TOO_FEW_POSITIONS, REASON_UNREADABLE, TAKE_CURVES_NOT_BANKED,
 )
 from jasper.audio_measurement.rear_evidence import POLARITY_INVERTED, POLARITY_SAME, POLARITY_UNCLEAR
-from jasper.audio_measurement.recorded_impulse import RecordedImpulse
 from jasper.audio_measurement.seat_figures import (
     BAND_SOURCE_DECLARED_GEOMETRY, BAND_SOURCE_MEASURED_DIP, band_level_changes,
 )
 from jasper.cli import round_views
-from tests.crossover_v2_fixtures import smooth_pose_curve
+from tests.crossover_v2_fixtures import kept_impulses, smooth_pose_curve
 from tests.crossover_v2_banked_round import (
     SEAT_BAND_HZ, SEAT_GRID_HZ, _reopen, bank_seat_round,
 )
@@ -278,13 +276,9 @@ def _pulse(arrival_s: float, *, gain: float = 1.0, inverted: bool = False) -> li
 
 
 def _kept_impulse(root: Path, take_id: str, arrivals: Sequence[tuple[float, float]]) -> dict:
-    """The block a take keeps its summed impulse under (ADR-0354), one pulse per
-    ``(seconds, dB)`` arrival, written by the product's own writer."""
+    """The block a take keeps its summed impulse under, one pulse per ``(seconds, dB)`` arrival."""
     samples = np.sum([_pulse(at_s, gain=10.0 ** (level_db / 20.0)) for at_s, level_db in arrivals], axis=0)
-    impulse = RecordedImpulse(samples, _SAMPLE_RATE_HZ, 0, "sweep_verify")
-    summed = SimpleNamespace(role="summed", repeat_index=0, impulse=impulse, repeat_responses=())
-    return write_take_impulses(round_inputs(root).session_dir, take_id,
-                               SimpleNamespace(driver_responses=(), summed_response=summed), recording=None)
+    return kept_impulses(round_inputs(root).session_dir, take_id, {"summed": samples})
 
 
 def _pair_curves(band_hz: Sequence[float] = SEAT_BAND_HZ, *, noise_below_hz: float | None = None) -> list[dict]:
@@ -309,30 +303,49 @@ def _branch_program(summed: Mapping[str, Any]) -> dict:
         ExcitationProgram.from_dict(dict(summed)), {front: 0, rear: 1}).to_dict()
 
 
-def _branch_diagnostic(gap_ms: float = _PAIR_GAP_MS) -> dict:
+def pair_solos(gap_ms: float = _PAIR_GAP_MS) -> dict[str, np.ndarray]:
     front = np.asarray(_pulse(_FRONT_ARRIVAL_S))
     rear = np.asarray(_pulse(_FRONT_ARRIVAL_S + gap_ms / 1000.0,
                              gain=10.0 ** (_PAIR_LEVEL_GAP_DB / 20.0), inverted=True))
-    return {"sample_rate_hz": _SAMPLE_RATE_HZ, "responses": [
-        {"role": role, "clock_shift_samples": 0.0, "band_hz": list(SEAT_BAND_HZ),
-         "pre_guard_samples": round(_FRONT_ARRIVAL_S * _SAMPLE_RATE_HZ), "impulse": impulse.tolist()}
-        for role, impulse in zip(rear_views.PAIR_ROLES, (front, rear, front + rear))
-    ]}
+    return dict(zip(rear_views.PAIR_ROLES, (front, rear, front + rear)))
 
 
-def test_pair_takes_clamp_the_window_and_skip_incomplete_solos():
-    diagnostic = _branch_diagnostic()
-    diagnostic["responses"] = diagnostic["responses"][:2]
-    diagnostic["responses"][0]["pre_guard_samples"] = 0
-    take, = rear_views.pair_takes([{"branch_diagnostic": diagnostic, "pose_kind": "bearing"}])
+def pair_take_blocks(
+    session: Path, take_id: str, solos: Mapping[str, Any], *,
+    origin_index: int = round(_FRONT_ARRIVAL_S * _SAMPLE_RATE_HZ), clock_shifts: Mapping[str, float] = {},
+) -> dict:
+    """What a branch take banks of its impulses: the kept arrays and the diagnostic that times them."""
+    return {"take_id": take_id, "pose_kind": "bearing",
+            "impulses": kept_impulses(session, take_id, solos, origin_index=origin_index, clock_shifts=clock_shifts),
+            "branch_diagnostic": {"sample_rate_hz": _SAMPLE_RATE_HZ, "responses": [
+                {"role": role, "clock_shift_samples": clock_shifts.get(role, 0.0), "band_hz": list(SEAT_BAND_HZ),
+                 "pre_guard_samples": origin_index} for role in solos]}}
+
+
+def test_pair_takes_clamp_the_window_and_skip_incomplete_solos(tmp_path):
+    record = pair_take_blocks(tmp_path, "t", pair_solos(), origin_index=0)
+    take, = rear_views.pair_takes(tmp_path, [record])
     assert all(len(impulse) == _PULSE_SAMPLES for impulse in take.impulses.values())
+    # A kept impulse runs 0.5 s past its sweep's start; a pair reads the first 0.1 s of it.
+    long = {role: np.pad(solo, (0, _SAMPLE_RATE_HZ)) for role, solo in pair_solos().items()}
+    take, = rear_views.pair_takes(tmp_path, [pair_take_blocks(tmp_path, "long", long, origin_index=0)])
+    assert all(len(impulse) == round(0.1 * _SAMPLE_RATE_HZ) for impulse in take.impulses.values())
+    diagnostic = record["branch_diagnostic"]
     for rate in (None, 0, -1, float("nan"), float("inf"), "48000"):
-        assert rear_views.pair_takes([{"branch_diagnostic": {**diagnostic, "sample_rate_hz": rate}}]) == []
-    for key in ("role", "pre_guard_samples", "impulse"):
+        assert rear_views.pair_takes(tmp_path, [{**record, "branch_diagnostic": {**diagnostic, "sample_rate_hz": rate}}]) == []
+    for key in ("role", "pre_guard_samples"):
         missing = {**diagnostic, "responses": [
             {field: value for field, value in response.items() if field != key}
             for response in diagnostic["responses"]]}
-        assert rear_views.pair_takes([{"branch_diagnostic": missing}]) == []
+        assert rear_views.pair_takes(tmp_path, [{**record, "branch_diagnostic": missing}]) == []
+
+
+def test_a_pair_take_whose_impulses_were_not_written_refuses_by_field(tmp_path):
+    record = {**pair_take_blocks(tmp_path, "t", pair_solos()), "impulses": None}
+    with pytest.raises(EvidenceUnavailable) as caught:
+        rear_views.pair_takes(tmp_path, [record])
+    assert caught.value.reason == TAKE_CURVES_NOT_BANKED
+    assert (caught.value.detail["take_id"], caught.value.detail["field"]) == ("t", "impulses")
 
 
 def _band_snr(snr_db: Callable[[float], float]) -> dict:
@@ -351,6 +364,7 @@ def pair_round(tmp_path: Path, *, repeats: int = 2, missing: Sequence[int] = (),
     each take banking both woofers alone, their sum and the branch diagnostic.
     """
     root = bank_seat_round(tmp_path / "pair")
+    session = round_inputs(root).session_dir
     source, store = _round_source(root)
     branch_program = _branch_program(source["program"])
     snr = {} if snr_db is None else {"analysis": {"bass": _band_snr(snr_db)}}
@@ -366,21 +380,20 @@ def pair_round(tmp_path: Path, *, repeats: int = 2, missing: Sequence[int] = (),
                         "program": branch_program,
                         "candidate_id": _PARENT, "cleared_layers": ["rear_calibration"],
                         "level_db": -30.0, "seat_offset_m": None,
-                        **({"regime": "branches",
-                            "branch_diagnostic": _branch_diagnostic(gap_ms)} if diagnostic else {}),
+                        **({"regime": "branches", **pair_take_blocks(session, take_id, pair_solos(gap_ms))}
+                           if diagnostic else {}),
                         **snr, "curves": curves})
     if behind_gap_ms is not None:
         take_id = f"{_PARENT}-behind-1"
         records.append({**source, "take_id": take_id, "position_id": take_id,
-                        "pose_kind": POSE_KIND_BEHIND, "position_deg": 0, "vertical_deg": 0,
+                        "position_deg": 0, "vertical_deg": 0,
                         "mark_distance_m": 0.1, "measurement_purpose": "rear",
                         "gating_applied": False, "graph_scope": "candidate_branches",
                         "program": branch_program,
                         "candidate_id": _PARENT, "cleared_layers": ["rear_calibration"],
                         "level_db": -30.0, "seat_offset_m": None,
-                        **({"regime": "branches",
-                            "branch_diagnostic": _branch_diagnostic(behind_gap_ms)}
-                           if diagnostic else {}),
+                        **({"regime": "branches", **pair_take_blocks(session, take_id, pair_solos(behind_gap_ms))}
+                           if diagnostic else {}), "pose_kind": POSE_KIND_BEHIND,
                         **snr, "curves": _pair_curves(swept_hz, noise_below_hz=noise_below_hz)})
     banked = _banked(store, records)
     groups = []
@@ -479,7 +492,7 @@ def test_front_pair_round_uses_records_without_spectra(tmp_path, monkeypatch, ca
         elif case == "split_roles":
             record["branch_diagnostic"]["responses"] = [record["branch_diagnostic"]["responses"][index % 2]]
         elif case == "missing_impulse":
-            record["branch_diagnostic"]["responses"][0].pop("impulse")
+            record["impulses"] = None
         elif case == "invalid_rate":
             record["branch_diagnostic"]["sample_rate_hz"] = 0
         (session / record_path(row)).write_text(json.dumps(record))
