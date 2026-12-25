@@ -573,7 +573,7 @@ async def test_shared_composer_mints_each_take_and_proves_graph_inside_play_lock
             else build_verify_program(2000, sweep_s=0.2)
         ),
         store=Store(), capture_session_id="same-pose", cam_factory=Cam,
-        config_dir=str(tmp_path), topology=None, safety_profile={}, role_targets={},
+        topology=None, safety_profile={}, role_targets={},
         before_play=before_play, graph_yaml=lambda: graph,
         level_reference_yaml=graph, roles=(),
         graph_evidence_for_spec=lambda spec: {"bass_extension": {"low_boost_db": 4.0}, "rear_calibration": {"rear_muted": False}},
@@ -614,7 +614,7 @@ async def test_scope_evaluator_failure_is_a_typed_unplayed_take(tmp_path, fault)
     compose = bind_program_composer(
         program_for_spec=lambda *_: pytest.fail("invalid graph composed a program"),
         store=SimpleNamespace(bundle_dir=tmp_path), capture_session_id="refused",
-        cam_factory=lambda: None, config_dir=str(tmp_path), topology=_profile_and_targets()[0],
+        cam_factory=lambda: None, topology=_profile_and_targets()[0],
         safety_profile={}, role_targets={}, graph_yaml=lambda: yaml.safe_dump(config),
         level_reference_yaml=reference, roles=_roles())
     outcome = await ProgramPlaybackTransaction(compose=compose, session_volume_plan=_Plan(), capture=_Capture()).run(

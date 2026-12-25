@@ -237,7 +237,7 @@ async def test_compare_trim_cannot_become_durable_headroom_proof(tmp_path, monke
     applied_db, compare_db = (yaml.safe_load(text)["filters"]["active_baseline_headroom"]["parameters"]["gain"]
                               for text in (applied, compare))
     assert applied_db - compare_db == pytest.approx(MAX_COMPARE_TRIM_DB)
-    cam = _controller(_FakeClient(), tmp_path)
+    cam = _controller(_FakeClient())
     for text in (applied, compare):
         assert cam._admit_graph(text, source="test", best_effort=False)
     authority = _persisted_boundary(tmp_path, topology=topology, graph_text=applied)

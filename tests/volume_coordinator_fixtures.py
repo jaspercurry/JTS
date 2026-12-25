@@ -245,9 +245,8 @@ class _MinimalCamillaClient:
         self.reload_count += 1
 
 
-def _real_controller(client: _MinimalCamillaClient, tmp_path):
+def _real_controller(client: _MinimalCamillaClient):
     cam = CamillaController("127.0.0.1", 1234)
-    cam._graph_mutation_lock_path = tmp_path / ".dsp_apply.lock"
 
     async def call(fn):
         return fn(client)
@@ -259,7 +258,7 @@ def _real_controller(client: _MinimalCamillaClient, tmp_path):
 def _owned_coord(tmp_path, db: float):
     """Coordinator over a REAL CamillaController and volume owner."""
     client = _MinimalCamillaClient(db=db)
-    cam = _real_controller(client, tmp_path)
+    cam = _real_controller(client)
     coord = VolumeCoordinator(
         camilla=cam,
         persistence=VolumePersistence(str(tmp_path / "speaker_volume.json")),

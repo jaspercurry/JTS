@@ -57,7 +57,7 @@ from jasper.camilla.apply import (
     DspApplyError,
     DspApplyState,
     ValidationStatus,
-    camilla_graph_mutation,
+    dsp_writer_lock,
     dsp_write_epoch,
     last_dsp_apply_state,
     record_dsp_apply_state,
@@ -371,8 +371,6 @@ class FakeVolumeFloorToneRunner:
 
 @pytest.fixture
 def floor_tone(tmp_path: Path, monkeypatch) -> volume_floor_tone.VolumeFloorToneSession:
-    """A session holding the lock `_real_controller(..., tmp_path)` probes:
-    dsp_apply's writer lock resolves to one inside a temp dir under pytest."""
     monkeypatch.setenv("JASPER_SOUND_SETTINGS_PATH", str(tmp_path / "settings.json"))
     monkeypatch.setenv("JASPER_VOLUME_FLOOR_TONE_DIR", str(tmp_path / "tones"))
     FakeVolumeFloorToneRunner.instances.clear()
@@ -395,11 +393,9 @@ async def _stop(session, camilla, reason: str = "stop") -> dict:
     return await session.stop(camilla_factory=lambda: camilla, reason=reason)
 
 
-def _writer_lock_held(tmp_path: Path) -> Callable[[], bool | None]:
+def _writer_lock_held() -> Callable[[], bool | None]:
     """The reconciler's own probe of that lock (ADR-0213)."""
-    return _real_controller(
-        _MinimalCamillaClient(db=0.0), tmp_path,
-    ).graph_mutation_in_progress
+    return _real_controller(_MinimalCamillaClient(db=0.0)).graph_mutation_in_progress
 
 
 class _WitnessCamilla(_FakeCamilla):
@@ -442,7 +438,7 @@ def _household_fader(
     tmp_path: Path, monkeypatch,
 ) -> tuple[_MinimalCamillaClient, CamillaController, measurement_hold.MeasurementHold]:
     """A camilla-master fader at the persisted 70%, behind a real controller
-    probing tmp_path's writer lock, with a real jasper-control hold served
+    on the DSP writer lock, with a real jasper-control hold served
     where `read_measurement_hold` asks for it."""
     monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(tmp_path / "volume.json"))
     monkeypatch.setattr(
@@ -456,7 +452,7 @@ def _household_fader(
         70, mark_user_change=True,
     )
     client = _MinimalCamillaClient(db=percent_to_db(70))
-    return client, _real_controller(client, tmp_path), hold
+    return client, _real_controller(client), hold
 
 
 _SOUND_MODULE = (
@@ -3088,13 +3084,13 @@ async def test_volume_floor_stop_stops_runner_before_slow_update_restore(floor_t
 
 @pytest.mark.parametrize("ending", ["stop", "max_duration"])
 async def test_floor_tone_moves_the_fader_only_under_the_dsp_writer_lock(
-    floor_tone, tmp_path: Path, ending: str,
+    floor_tone, ending: str,
 ):
     """Every audition write lands under the lock every reconciler probes, and
     the lock goes once the fader is back: on the page's (pagehide) stop, and on
     the runner's 10-minute limit, which ends a tone whose page vanished
     (ADR-0368)."""
-    held = _writer_lock_held(tmp_path)
+    held = _writer_lock_held()
     fake = _owned(_WitnessCamilla(held))
 
     await _play(floor_tone, fake)
@@ -3132,7 +3128,7 @@ async def test_a_floor_tone_that_cannot_start_leaves_fader_and_lock_as_found(
     won, or a dead lock thread refuses before the fader moves; whatever else a
     start raises lets the lock go, only after the restore funnel once the fader
     moved."""
-    held = _writer_lock_held(tmp_path)
+    held = _writer_lock_held()
     fake = _owned(_WitnessCamilla(held, breaks={
         "camilla_unreadable": "read",
         "camilla_unavailable": "unmute",
@@ -3152,9 +3148,7 @@ async def test_a_floor_tone_that_cannot_start_leaves_fader_and_lock_as_found(
                 broken.setattr(
                     volume_floor_tone, "DEFAULT_DSP_WRITER_LOCK_TIMEOUT_S", 0.05,
                 )
-                await writer.enter_async_context(camilla_graph_mutation(
-                    source="test.swap", lock_path=tmp_path / ".dsp_apply.lock",
-                ))
+                await writer.enter_async_context(dsp_writer_lock(source="test.swap"))
             start = asyncio.create_task(floor_tone.start_or_update(
                 {"volume_floor_db": -24.0},
                 camilla_factory=(
@@ -3189,16 +3183,14 @@ async def test_a_floor_tone_that_cannot_start_leaves_fader_and_lock_as_found(
 
 @pytest.mark.parametrize("interruption", ["cancel", "stop"])
 async def test_a_floor_tone_interrupted_while_it_waits_never_plays(
-    floor_tone, tmp_path: Path, interruption: str,
+    floor_tone, interruption: str,
 ):
     """A start cancelled, or answered by a stop, while it waits for the lock
     never moves the fader, and lets go of the lock its thread wins after."""
-    held = _writer_lock_held(tmp_path)
+    held = _writer_lock_held()
     fake = _owned(_WitnessCamilla(held))
 
-    async with camilla_graph_mutation(
-        source="test.swap", lock_path=tmp_path / ".dsp_apply.lock",
-    ):
+    async with dsp_writer_lock(source="test.swap"):
         start = asyncio.create_task(_play(floor_tone, fake))
         await asyncio.sleep(0.1)
         if interruption == "cancel":
@@ -3221,13 +3213,13 @@ async def test_a_floor_tone_interrupted_while_it_waits_never_plays(
 
 @pytest.mark.parametrize("runner_stop", ["returns", "raises"])
 async def test_a_stop_between_publishing_and_starting_the_runner_still_restores(
-    floor_tone, tmp_path: Path, runner_stop: str,
+    floor_tone, runner_stop: str,
 ):
     """A page's stop that lands after the session published its runner and
     before the runner started — the real one, whose thread cannot be joined
     yet — restores the fader and releases the lock whatever the runner's stop
     does, and the next audition plays."""
-    held = _writer_lock_held(tmp_path)
+    held = _writer_lock_held()
     fake = _owned(_WitnessCamilla(held))
     stop_called = threading.Event()
     stoppers: list[threading.Thread] = []
@@ -3279,7 +3271,7 @@ async def test_no_reconciler_corrects_the_floor_tone_up_but_each_repairs_it_afte
     household_db = client.db
     _owned(web)
     voice = VolumeCoordinator(
-        camilla=_real_controller(client, tmp_path),
+        camilla=_real_controller(client),
         persistence=VolumePersistence(configured_path()),
         backend=_FakeBackend(selected="idle"),
     )
@@ -4236,7 +4228,7 @@ async def test_live_draft_retires_compare_record(tmp_path, monkeypatch):
     assert sound_active_speaker._cardioid_compare_payload()["state"] == "off"
     client = _FakeClient()
     client.parse_yaml = lambda text: text
-    cam = _controller(client, tmp_path)
+    cam = _controller(client)
     async def anchor(**kwargs):
         return str(current)
     monkeypatch.setattr(cam, "get_config_file_path", anchor)

@@ -443,7 +443,7 @@ async def _live_draft_profile(
         )
         return _live_payload(status="unavailable", current_epoch=current_epoch)
 
-    async with dsp_writer_lock(config_path, source="sound_live_draft"):
+    async with dsp_writer_lock(source="sound_live_draft"):
         current_epoch = dsp_write_epoch()
         if expected_dsp_write_epoch != current_epoch:
             log_event(

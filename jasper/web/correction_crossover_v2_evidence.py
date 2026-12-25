@@ -274,7 +274,6 @@ def bind_production_play(
     safety_profile: Mapping[str, Any],
     role_targets: Mapping[str, str],
     protection_sections_by_role: Mapping[str, Sequence[Any]],
-    config_dir: str | None = None,
     provenance: CaptureProvenanceRecorder | None = None,
     program_for_spec: Callable[[Any, Any], Any],
     roles: Sequence[Any],
@@ -283,15 +282,13 @@ def bind_production_play(
     from jasper.active_speaker.crossover_v2.composition import bind_program_composer
     from jasper.active_speaker.crossover_v2.door import bind_measurement_graph
     from jasper.active_speaker.measurement_emit import MeasurementGraphProfile, measurement_graph_evidence
-    from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
 
-    resolved_config_dir = config_dir or str(CANONICAL_CAMILLA_CONFIG_DIR)
     session_graph = bind_measurement_graph(
         MeasurementGraphProfile(
             preset=preset, topology=topology, role_channels=role_channels,
             playback_device=playback_device,
             protection_sections_by_role=protection_sections_by_role,
-        ), camilla_factory=camilla_factory, config_dir=resolved_config_dir,
+        ), camilla_factory=camilla_factory,
     )
 
     async def _before_play(spec: Any, program: Any, artifact: Any, phase: str) -> None:
@@ -308,7 +305,7 @@ def bind_production_play(
     compose = bind_program_composer(
         program_for_spec=program_for_spec, store=evidence_store,
         capture_session_id=capture_session_id, cam_factory=camilla_factory,
-        config_dir=resolved_config_dir, topology=topology,
+        topology=topology,
         safety_profile=safety_profile, role_targets=role_targets,
         before_play=_before_play, graph_yaml=session_graph.installed_graph_yaml,
         level_reference_yaml=session_graph.level_reference_yaml,

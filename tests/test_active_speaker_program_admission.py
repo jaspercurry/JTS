@@ -1777,7 +1777,7 @@ def _production_composer(tmp_path, fader, fresh, graph, reference):
     compose = bind_program_composer(
         program_for_spec=lambda spec, level: compose_plan_program(host, spec, level),
         store=SimpleNamespace(bundle_dir=tmp_path, identify_artifact=paths.append),
-        capture_session_id="fresh", cam_factory=lambda: None, config_dir=str(tmp_path), topology=topology,
+        capture_session_id="fresh", cam_factory=lambda: None, topology=topology,
         safety_profile=safety, role_targets=context.role_targets, graph_yaml=lambda: graph,
         level_reference_yaml=reference, roles=context.roles_bands,
         graph_evidence_for_spec=lambda spec: measurement_graph_evidence(
@@ -1800,7 +1800,7 @@ async def test_a_fresh_cardioid_base_admits_every_take_with_its_muted_rear_parke
     topology, safety, context, profile, candidate = _fresh_cardioid(monkeypatch)
     shape, excited = FRESH_CARDIOID_TAKES[take]
     spec = _fresh_take(shape, candidate.fingerprint)
-    door = bind_measurement_graph(profile, camilla_factory=lambda: None, config_dir=tmp_path, candidate=candidate)
+    door = bind_measurement_graph(profile, camilla_factory=lambda: None, candidate=candidate)
     door.select_scope(spec.graph_scope, spec.candidate_id, branch_channels_for(spec), spec.cleared_layers)
     fader = probe_fader_db(context.driver_caps_dbfs)
 
@@ -1861,7 +1861,7 @@ async def test_each_branch_alone_plays_under_the_ceiling_admission_holds_its_tak
     candidate = replace(candidate, **layers)
     spec = replace(_fresh_take(FRESH_CARDIOID_TAKES[take][0], candidate.fingerprint), branch_levels_dbfs=levels,
                    level_dbfs=sum_dbfs)
-    door = bind_measurement_graph(profile, camilla_factory=lambda: None, config_dir=tmp_path, candidate=candidate)
+    door = bind_measurement_graph(profile, camilla_factory=lambda: None, candidate=candidate)
     door.select_scope(spec.graph_scope, spec.candidate_id, branch_channels_for(spec), spec.cleared_layers)
     compose, _paths = _production_composer(tmp_path, fader, (topology, safety, context, candidate),
                                            door.graph_yaml(), door.level_reference_yaml)
@@ -1997,7 +1997,7 @@ async def test_take_composer_uses_installed_scope_gain_and_all_programs_remain_a
         compose = bind_program_composer(
             program_for_spec=lambda spec, level: programs(spec, stimulus_dbfs=level),
             store=store, capture_session_id="level", cam_factory=lambda: None,
-            config_dir=str(tmp_path), topology=topology, safety_profile=safety, role_targets=targets,
+            topology=topology, safety_profile=safety, role_targets=targets,
             graph_yaml=lambda: graphs[scope], level_reference_yaml=graphs["candidate"], roles=excitation.roles)
         played = await compose(spec=spec, level_db=fader)
         reference = programs(replace(spec, scope_gains_db={}))

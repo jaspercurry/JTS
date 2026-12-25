@@ -136,7 +136,6 @@ def audition_box(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     anchor.write_text(full_text, encoding="utf-8")
     state = tmp_path / "audition.json"
     monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_AUDITION_STATE", str(state))
-    # Keeps the writer lock inside the tmpdir (dsp_apply._production_or_pytest_lock_path).
     monkeypatch.setenv(
         "JASPER_ACTIVE_SPEAKER_BASELINE_CONFIG_PATH",
         str(tmp_path / "active_speaker_baseline.yml"),

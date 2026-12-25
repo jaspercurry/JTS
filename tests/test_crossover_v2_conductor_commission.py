@@ -70,7 +70,6 @@ def test_bind_program_playback_seams_is_the_play_transaction_and_confirms_strict
     seams = bind_program_playback_seams(
         cam,
         artifact=object(),
-        config_dir=str(tmp_path),
         program=_dummy_program(),
         wav_path=str(tmp_path / "program.wav"),
         topology=object(),

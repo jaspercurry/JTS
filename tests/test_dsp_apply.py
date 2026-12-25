@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import os
 import subprocess
 import stat
@@ -16,7 +15,6 @@ import pytest
 import jasper.camilla.apply as dsp_apply_module
 
 from jasper.camilla.apply import (
-    CANONICAL_DSP_WRITER_LOCK_PATH,
     CamillaConfigValidationResult,
     DSP_PROOF_ANCHOR_MISSING,
     DSP_PROOF_CANDIDATE_CHANGED,
@@ -28,8 +26,6 @@ from jasper.camilla.apply import (
     apply_dsp_config,
     same_config_file,
     _DSP_LOCK_OWNERSHIP,
-    _default_apply_lock_path,
-    dsp_apply_lock_path,
     dsp_write_epoch,
     dsp_write_epoch_from_state,
     dsp_writer_lock,
@@ -92,32 +88,25 @@ def test_dsp_write_epoch_tracks_latest_apply_state(tmp_path: Path):
     )
 
     assert dsp_write_epoch(state_path=state_path) == "op-123"
-    assert dsp_apply_lock_path(tmp_path) == tmp_path / ".dsp_apply.lock"
 
 
-async def test_dsp_writer_lock_file_is_group_writable_under_restrictive_umask(
-    tmp_path: Path,
-):
+async def test_dsp_writer_lock_file_is_group_writable_under_restrictive_umask():
     old_umask = os.umask(0o077)
     try:
-        async with dsp_writer_lock(tmp_path, source="test_lock_mode"):
+        async with dsp_writer_lock(source="test_lock_mode"):
             pass
     finally:
         os.umask(old_umask)
 
-    mode = stat.S_IMODE((tmp_path / ".dsp_apply.lock").stat().st_mode)
+    mode = stat.S_IMODE(dsp_apply_module.CANONICAL_DSP_WRITER_LOCK_PATH.stat().st_mode)
     assert mode == 0o660
 
 
-async def test_dsp_writer_lock_times_out_without_stealing_ownership(
-    tmp_path: Path,
-    caplog,
-):
+async def test_dsp_writer_lock_times_out_without_stealing_ownership(caplog):
     caplog.set_level("INFO")
-    async with dsp_writer_lock(tmp_path, source="holder"):
+    async with dsp_writer_lock(source="holder"):
         async def contend():
             async with dsp_writer_lock(
-                tmp_path,
                 timeout_s=0.05,
                 source="contender",
             ):
@@ -136,12 +125,12 @@ async def test_dsp_writer_lock_times_out_without_stealing_ownership(
     )
 
 
-async def test_cancelled_dsp_writer_waiter_cannot_acquire_late(tmp_path: Path):
+async def test_cancelled_dsp_writer_waiter_cannot_acquire_late():
     holder_entered = asyncio.Event()
     release_holder = asyncio.Event()
 
     async def hold() -> None:
-        async with dsp_writer_lock(tmp_path, source="holder"):
+        async with dsp_writer_lock(source="holder"):
             holder_entered.set()
             await release_holder.wait()
 
@@ -150,7 +139,6 @@ async def test_cancelled_dsp_writer_waiter_cannot_acquire_late(tmp_path: Path):
 
     async def wait_then_mark() -> None:
         async with dsp_writer_lock(
-            tmp_path,
             timeout_s=1.0,
             source="cancelled_waiter",
         ):
@@ -165,7 +153,6 @@ async def test_cancelled_dsp_writer_waiter_cannot_acquire_late(tmp_path: Path):
     release_holder.set()
     await holder
     async with dsp_writer_lock(
-        tmp_path,
         timeout_s=0.1,
         source="successor",
     ):
@@ -173,7 +160,6 @@ async def test_cancelled_dsp_writer_waiter_cannot_acquire_late(tmp_path: Path):
 
 
 async def test_dsp_writer_lock_reports_a_refused_acquire_as_its_own_timeout(
-    tmp_path: Path,
     monkeypatch,
 ):
     """A helper ``TimeoutError`` reaches the caller as the typed DSP one."""
@@ -193,23 +179,19 @@ async def test_dsp_writer_lock_reports_a_refused_acquire_as_its_own_timeout(
 
     with pytest.raises(DspWriterLockTimeout):
         async with dsp_writer_lock(
-            tmp_path,
             timeout_s=0.01,
             source="late_waiter",
         ):
             pytest.fail("a refused acquire was admitted")
 
 
-async def test_cancelling_contended_owner_is_not_logged_as_wait_cancellation(
-    tmp_path: Path,
-    caplog,
-):
+async def test_cancelling_contended_owner_is_not_logged_as_wait_cancellation(caplog):
     caplog.set_level("INFO")
     release_holder = asyncio.Event()
     holder_entered = asyncio.Event()
 
     async def hold() -> None:
-        async with dsp_writer_lock(tmp_path, source="holder"):
+        async with dsp_writer_lock(source="holder"):
             holder_entered.set()
             await release_holder.wait()
 
@@ -219,7 +201,6 @@ async def test_cancelling_contended_owner_is_not_logged_as_wait_cancellation(
 
     async def own_then_wait() -> None:
         async with dsp_writer_lock(
-            tmp_path,
             timeout_s=0.5,
             source="contended_owner",
         ):
@@ -250,14 +231,12 @@ async def test_cancelling_contended_owner_is_not_logged_as_wait_cancellation(
     )
 
 
-async def test_dsp_writer_lock_acquires_after_contention_before_deadline(
-    tmp_path: Path,
-):
+async def test_dsp_writer_lock_acquires_after_contention_before_deadline():
     release_holder = asyncio.Event()
     holder_entered = asyncio.Event()
 
     async def hold() -> None:
-        async with dsp_writer_lock(tmp_path, source="holder"):
+        async with dsp_writer_lock(source="holder"):
             holder_entered.set()
             await release_holder.wait()
 
@@ -267,7 +246,6 @@ async def test_dsp_writer_lock_acquires_after_contention_before_deadline(
 
     async def contend() -> None:
         async with dsp_writer_lock(
-            tmp_path,
             timeout_s=0.5,
             source="contender",
         ):
@@ -280,43 +258,6 @@ async def test_dsp_writer_lock_acquires_after_contention_before_deadline(
     await contender
     assert acquired.is_set()
 
-def test_apply_lock_is_fixed_in_production_with_explicit_pytest_temp_injection(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    candidate = tmp_path / "candidate.yml"
-    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
-    assert _default_apply_lock_path(candidate) == CANONICAL_DSP_WRITER_LOCK_PATH
-
-    monkeypatch.setenv("PYTEST_CURRENT_TEST", "test seam")
-    assert _default_apply_lock_path(candidate) == dsp_apply_lock_path(tmp_path)
-
-
-async def test_public_writer_lock_uses_same_fixed_production_path(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    paths: list[Path] = []
-
-    @contextlib.asynccontextmanager
-    async def capture(path: Path, **_kwargs):
-        paths.append(path)
-        yield
-
-    monkeypatch.setattr(dsp_apply_module, "_dsp_apply_lock", capture)
-    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
-    async with dsp_writer_lock(tmp_path, source="production-path-proof"):
-        pass
-
-    monkeypatch.setenv("PYTEST_CURRENT_TEST", "test seam")
-    async with dsp_writer_lock(tmp_path, source="pytest-path-proof"):
-        pass
-
-    assert paths == [
-        CANONICAL_DSP_WRITER_LOCK_PATH,
-        dsp_apply_lock_path(tmp_path),
-    ]
-
 
 async def test_apply_dsp_config_skips_lock_when_caller_already_owns_it(
     tmp_path: Path,
@@ -324,7 +265,7 @@ async def test_apply_dsp_config_skips_lock_when_caller_already_owns_it(
     cfg = tmp_path / "candidate.yml"
     cfg.write_text("---\ndevices:\n  volume_limit: 0.0\n")
 
-    async with dsp_writer_lock(tmp_path, source="outer"):
+    async with dsp_writer_lock(source="outer"):
         result = await apply_dsp_config(
             source="nested_apply",
             candidate_path=cfg,
@@ -350,7 +291,7 @@ async def test_apply_dsp_config_acquires_lock_when_ownership_is_absent(
         owned = _DSP_LOCK_OWNERSHIP.get()
         assert owned is not None
         assert owned.task is asyncio.current_task()
-        assert owned.path == dsp_apply_lock_path(tmp_path)
+        assert owned.path == dsp_apply_module.CANONICAL_DSP_WRITER_LOCK_PATH
         loaded.append(path)
         return True
 
@@ -463,7 +404,6 @@ async def test_apply_dsp_config_validation_failure_does_not_load_or_persist(
             prior_config_path="/etc/camilladsp/v1.yml",
             persist=persist,
             state_path=tmp_path / "dsp_apply_state.json",
-            lock_path=tmp_path / "dsp_apply.lock",
             validate=validate,
         )
     except DspApplyError as e:
@@ -496,7 +436,6 @@ async def test_apply_dsp_config_rolls_back_when_reload_fails(tmp_path: Path):
             load_config=load,
             prior_config_path="/etc/camilladsp/v1.yml",
             state_path=tmp_path / "dsp_apply_state.json",
-            lock_path=tmp_path / "dsp_apply.lock",
             validate=lambda path: CamillaConfigValidationResult(
                 status=ValidationStatus.VALID,
                 path=str(path),
@@ -650,7 +589,6 @@ async def _proof_refusal(tmp_path: Path, cfg: Path, expected_sha: str):
             candidate_path=cfg,
             load_config=load,
             state_path=tmp_path / "dsp_apply_state.json",
-            lock_path=tmp_path / "dsp_apply.lock",
             expected_candidate_sha256=expected_sha,
             validate=_always_valid,
         )
@@ -719,7 +657,6 @@ async def test_a_matching_digest_still_loads(tmp_path: Path):
         candidate_path=cfg,
         load_config=load,
         state_path=tmp_path / "dsp_apply_state.json",
-        lock_path=tmp_path / "dsp_apply.lock",
         expected_candidate_sha256=sha256_file(cfg),
         validate=_always_valid,
     )
@@ -779,7 +716,6 @@ async def test_an_in_place_rollback_restores_the_bytes_not_the_path(tmp_path: Pa
             load_config=load,
             prepare=prepare,
             state_path=tmp_path / "dsp_apply_state.json",
-            lock_path=tmp_path / "dsp_apply.lock",
             validate=_always_valid,
         )
 
@@ -811,7 +747,6 @@ async def test_a_failed_prepare_leaves_the_candidate_as_it_was_found(tmp_path: P
             load_config=load,
             prepare=prepare,
             state_path=tmp_path / "dsp_apply_state.json",
-            lock_path=tmp_path / "dsp_apply.lock",
             validate=_always_valid,
         )
 
@@ -860,7 +795,6 @@ async def test_a_candidate_refused_before_load_is_put_back_in_place(
             load_config=load,
             prepare=prepare,
             state_path=tmp_path / "dsp_apply_state.json",
-            lock_path=tmp_path / "dsp_apply.lock",
             validate=validate,
             expected_candidate_sha256=expected_sha,
         )
@@ -902,7 +836,6 @@ async def test_a_rejected_apply_keeps_the_graph_it_emitted_when_not_in_place(
             get_current_config_path=current,
             prepare=prepare,
             state_path=tmp_path / "dsp_apply_state.json",
-            lock_path=tmp_path / "dsp_apply.lock",
             validate=_always_valid,
         )
 
@@ -933,7 +866,6 @@ async def test_a_cancelled_in_place_apply_puts_the_candidate_back(tmp_path: Path
             load_config=load,
             prepare=prepare,
             state_path=tmp_path / "dsp_apply_state.json",
-            lock_path=tmp_path / "dsp_apply.lock",
             validate=_always_valid,
         )
 
@@ -975,7 +907,6 @@ async def test_a_cancelled_persist_keeps_the_graph_that_already_proved_itself(
             prepare=prepare,
             persist=persist,
             state_path=tmp_path / "dsp_apply_state.json",
-            lock_path=tmp_path / "dsp_apply.lock",
             validate=_always_valid,
         )
 
@@ -1012,7 +943,6 @@ async def test_a_cancelled_apply_never_loads_a_candidate_it_was_not_running(
             get_current_config_path=current,
             prepare=prepare,
             state_path=tmp_path / "dsp_apply_state.json",
-            lock_path=tmp_path / "dsp_apply.lock",
             validate=_always_valid,
         )
 
@@ -1038,7 +968,6 @@ async def test_confirm_accepts_another_spelling_of_the_loaded_file(tmp_path: Pat
         load_config=load,
         get_current_config_path=current,
         state_path=tmp_path / "dsp_apply_state.json",
-        lock_path=tmp_path / "dsp_apply.lock",
         validate=_always_valid,
     )
 

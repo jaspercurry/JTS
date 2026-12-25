@@ -414,7 +414,7 @@ async def test_scoped_startup_recovery_matches_real_graph_and_retained_anchor(
     monkeypatch.setattr(program_admission, "readmit_program_from_wav", lambda *a, **kw: SimpleNamespace(allowed=True))
     (tmp_path / "program.wav").write_bytes(b"RIFF")
     playback = bind_program_playback_seams(
-        cam, artifact=SimpleNamespace(sha256=hashlib.sha256(b"RIFF").hexdigest()), config_dir=str(tmp_path),
+        cam, artifact=SimpleNamespace(sha256=hashlib.sha256(b"RIFF").hexdigest()),
         program=object(), wav_path=str(tmp_path / "program.wav"), topology=object(),
         safety_profile={}, role_targets={}, session_volume_db=-30.0,
         graph_yaml=graph.installed_graph_yaml(),
@@ -637,7 +637,7 @@ async def test_level_reference_is_read_only_and_resolved_before_graph_install(tm
     monkeypatch.setattr(candidate_parts, "publish_authored_candidate", publish)
     if state == "invalid_explicit":
         with pytest.raises(MeasurementGraphRefused) as refused:
-            door.bind_measurement_graph(profile, camilla_factory=cam, config_dir=tmp_path,
+            door.bind_measurement_graph(profile, camilla_factory=cam,
                                         candidate=replace(candidate, source_preset=_profile().preset))
         assert refused.value.code == "measurement_candidate_speaker_mismatch"
         assert not event_records(caplog, "active_speaker.level_reference")
@@ -645,7 +645,7 @@ async def test_level_reference_is_read_only_and_resolved_before_graph_install(tm
         read_draft.assert_not_called()
         cam.assert_not_called()
         return
-    graph = door.bind_measurement_graph(profile, camilla_factory=cam, config_dir=tmp_path,
+    graph = door.bind_measurement_graph(profile, camilla_factory=cam,
                                         candidate=candidate if state == "explicit" else None)
     expected = declared if state in {"absent", "bank_missing"} else candidate
     reference = None if state == "undeclared" else compile_tuning_graph(profile, expected)
@@ -660,7 +660,7 @@ async def test_level_reference_is_read_only_and_resolved_before_graph_install(tm
         program_for_spec=lambda spec, stimulus: program_for_spec(
             spec, excitation, None, stimulus),
         store=SimpleNamespace(bundle_dir=tmp_path, identify_artifact=lambda _: None),
-        capture_session_id="check", cam_factory=cam, config_dir=str(tmp_path),
+        capture_session_id="check", cam_factory=cam,
         topology=profile.topology, safety_profile={}, role_targets={}, roles=roles,
         graph_yaml=graph.graph_yaml, level_reference_yaml=graph.level_reference_yaml)
     read.return_value = read_draft.return_value = None

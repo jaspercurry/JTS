@@ -22,7 +22,7 @@ from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossover
 from jasper.active_speaker.measurement_emit import MeasurementGraphRefused, compile_tuning_graph, load_tuning_declaration
 from jasper.active_speaker.profile import ActiveSpeakerConfigError
 from jasper.active_speaker.program_headroom import written_headroom_db
-from jasper.active_speaker.state_paths import baseline_candidate_config_path, baseline_config_path
+from jasper.active_speaker.state_paths import baseline_candidate_config_path
 from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
 from jasper.camilla.apply import DspApplyError, dsp_writer_lock, validate_camilla_config
 from jasper.platform.json_fields import sha256_text, utc_now_iso
@@ -44,7 +44,7 @@ async def apply_candidate(
     from_saved_draft = candidate is None and not undo
     expected = candidate if isinstance(candidate, str) else ""
     prepared: dict[str, Any] = {}
-    async with dsp_writer_lock(baseline_config_path().parent, source="active_speaker_baseline_apply"):
+    async with dsp_writer_lock(source="active_speaker_baseline_apply"):
         try:
             restored = baseline_profile.applied_previous(baseline_profile.load_baseline_profile_state()) if undo else None
             if undo and restored is None:
