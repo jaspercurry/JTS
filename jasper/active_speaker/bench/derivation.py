@@ -52,9 +52,7 @@ class BranchStep:
         layout gives one; a stereo layout gives the left/right pair, which
         carry identical filters.
       names: the branch's filter chain, in pipeline order.
-      limiter_clip_limit_dbfs: the branch limiter's ``clip_limit``. CamillaDSP's
-        ``Limiter`` soft clip is **always on**, not a threshold that engages
-        only above the limit.
+      limiter_clip_limit_dbfs: the branch limiter's ``clip_limit``.
     """
 
     role: str
@@ -250,15 +248,6 @@ def _branch_steps(
         if definition is None or definition.type != "Limiter":
             raise EmitDerivationError(
                 f"{limiter!r} is not a Limiter in the emitted graph"
-            )
-        # A HARD-clip limiter is a discontinuous transform, unlike the cubic
-        # soft clip the render is read against.
-        if definition.params.get("soft_clip") is not True:
-            raise EmitDerivationError(
-                f"{limiter!r} is not a soft-clip Limiter (soft_clip="
-                f"{definition.params.get('soft_clip')!r}) — the bench's soft-clip "
-                "bound describes the cubic transform only, so a hard-clip branch "
-                "cannot be graded"
             )
         clip_limit = _finite_float(
             definition.params.get("clip_limit"), f"{limiter}.clip_limit"

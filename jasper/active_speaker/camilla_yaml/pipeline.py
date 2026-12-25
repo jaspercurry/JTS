@@ -171,7 +171,7 @@ def _driver_baseline_filter_chain(
 def _sub_baseline_filter_chain(
 ) -> list[str]:
     """The local-sub baseline lane: band-limit (LR4 low-pass), then the same
-    per-driver protection a main gets (non-positive gain + soft-clip limiter)."""
+    per-driver protection a main gets (non-positive gain + limiter)."""
     return [
         sub_lowpass_name(),
         sub_baseline_gain_name(),

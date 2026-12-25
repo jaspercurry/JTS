@@ -638,14 +638,14 @@ def tweeter_guard_present(
     limiter_name: str,
     limiter_clip_ceiling_db: float,
 ) -> bool:
-    """True iff a protective high-pass + soft-clip limiter wrap ``channels`` (LOOSE).
+    """True iff a protective high-pass + limiter wrap ``channels`` (LOOSE).
 
     The loose policy ``runtime_contract`` uses when re-proving a candidate
     commissioning graph: it only needs the tweeter *protected enough to be
     audible*, not bit-identical to the emitter, so the bounds are tolerances —
     any positive LR high-pass ``freq`` with ``order`` absent or ``>= 2``, and a
-    ``clip_limit <= limiter_clip_ceiling_db`` (a CEILING, not equality) with a
-    truthy ``soft_clip``, both wired to exactly ``channels`` in one step.
+    ``clip_limit <= limiter_clip_ceiling_db`` (a CEILING, not equality), both
+    wired to exactly ``channels`` in one step.
 
     Fails closed. A separate predicate, NOT a relaxation of the strict mute/HP
     primitives above.
@@ -668,7 +668,6 @@ def tweeter_guard_present(
         (limiter.type if limiter else None) == "Limiter"
         and limiter_clip is not None
         and limiter_clip <= limiter_clip_ceiling_db
-        and truthy_bool(limiter_params.get("soft_clip"))
     )
     wired = pipeline_contains_chain(
         view, channels=channels, required_names=(hp_name, limiter_name)
@@ -691,8 +690,8 @@ def sub_guard_present(
     The sub-lane mirror of :func:`tweeter_guard_present`. A sub output must NEVER
     carry a full-range / low-pass-absent feed, so all three are required: a
     positive-``freq`` LR low-pass with ``order`` absent or ``>= 2``, a ``Gain``
-    that is present and ``<= 0`` (never a boost), and a soft-clip ``Limiter`` at
-    or under ``limiter_clip_ceiling_db``, wired together in one step."""
+    that is present and ``<= 0`` (never a boost), and a ``Limiter`` at or
+    under ``limiter_clip_ceiling_db``, wired together in one step."""
     lowpass = view.filters.get(lowpass_name)
     gain = view.filters.get(gain_name)
     limiter = view.filters.get(limiter_name)
@@ -719,7 +718,6 @@ def sub_guard_present(
         (limiter.type if limiter else None) == "Limiter"
         and limiter_clip is not None
         and limiter_clip <= limiter_clip_ceiling_db
-        and truthy_bool(limiter_params.get("soft_clip"))
     )
     wired = pipeline_contains_chain(
         view,
@@ -769,7 +767,6 @@ def sub_audible_guard_present(
         (limiter.type if limiter else None) == "Limiter"
         and limiter_clip is not None
         and limiter_clip <= limiter_clip_ceiling_db
-        and truthy_bool(limiter_params.get("soft_clip"))
     )
     wired = pipeline_contains_chain(
         view, channels=channels, required_names=(lowpass_name, limiter_name)

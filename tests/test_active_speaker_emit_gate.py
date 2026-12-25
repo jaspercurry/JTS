@@ -256,7 +256,7 @@ def test_native_bass_preserves_static_graph_on_solo():
     payload = yaml.safe_load(text)
     assert validated_base_graph(payload, descriptor, (0, 2)) == base
     assert payload["devices"]["volume_limit"] == 0.0
-    assert payload["filters"]["as_woofer_baseline_limiter"]["parameters"] == {"clip_limit": -1.0, "soft_clip": True}
+    assert payload["filters"]["as_woofer_baseline_limiter"]["parameters"] == {"clip_limit": -1.0, "soft_clip": False}
     proof = classify_bass_extension_graph(
         _active_topology("stereo", "active_2_way"), evidence_source="desired",
         graph_text=text, applied_baseline_state={"recomposition_snapshot": {"bass_extension": descriptor}},

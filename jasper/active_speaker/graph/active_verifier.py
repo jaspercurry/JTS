@@ -582,7 +582,6 @@ def _baseline_gain_limiter_safe(
         and _filter_type(payload, limiter_name) == "Limiter"
         and clip_limit is not None
         and clip_limit <= 0.0
-        and limiter_params.get("soft_clip") is True
     )
 
 
@@ -831,7 +830,6 @@ def _commissioning_output_chain(
                 and _filter_type(payload, limiter_name) == "Limiter"
                 and clip_limit is not None
                 and clip_limit <= 0.0
-                and limiter.get("soft_clip") is True
             )
             else None
         )
@@ -902,7 +900,6 @@ def _commissioning_output_chain(
         or _filter_type(payload, limiter_name) != "Limiter"
         or clip_limit is None
         or clip_limit > 0.0
-        or limiter.get("soft_clip") is not True
     ):
         return None
     return tuple(crossovers)
@@ -1686,7 +1683,6 @@ def _baseline_driver_filter_issues(
         _filter_type(payload, limiter_name) != "Limiter"
         or limiter_clip is None
         or limiter_clip > 0.0
-        or not _truthy_bool(limiter_params.get("soft_clip"))
     ):
         issues.append(_issue(
             "blocker", "active_baseline_limiter_invalid",

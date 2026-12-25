@@ -40,8 +40,8 @@ CROSSOVER_EDGE_ATTENUATION_DB: float = 3.0
 # between filter centres. ``CHAIN_GRID_HZ``'s linear tail closes the #2850 under-read
 # from 14 kHz to 22 kHz to <=0.18 dB residue; from ~22 kHz to Nyquist the residue still
 # EXCEEDS the margin (1.04 dB at the fit engine's own rails, 3.77 dB with unbounded Q,
-# which the runtime contract does not bound), and the -1.0 dB per-driver soft-clip
-# limiters REMAIN the backstop there. A shelf cornered outside the audible band is
+# which the runtime contract does not bound), and the -1.0 dB per-driver limiters
+# REMAIN the backstop there. A shelf cornered outside the audible band is
 # charged against its own asymptote sample (#2846).
 
 # Above this corner the background switches from 1/48 octave to a LINEAR tail of

@@ -391,7 +391,7 @@ def test_overlapping_boosts_at_one_frequency_still_add():
 
 
 def test_the_margin_lands_the_loudest_bin_on_the_limiter_threshold():
-    """Why 1.0 dB and not an arbitrary number: the per-driver soft-clip
+    """Why 1.0 dB and not an arbitrary number: the per-driver
     limiters sit at -1.0 dBFS, so a fully-charged correction's loudest bin
     arrives exactly at the backstop rather than into it."""
     assert HEADROOM_MARGIN_DB == pytest.approx(-BASELINE_LIMITER_CLIP_LIMIT_DB)
@@ -534,7 +534,7 @@ _SUBSONIC_CASCADE = (
 #: <=0.18 dB. Above ~22 kHz it still exceeds the margin (0.18 dB at 22 kHz,
 #: 1.04 dB at the fit engine's own rails near 23.5 kHz, 3.77 dB with unbounded
 #: Q -- the runtime contract bounds none), and the -1.0 dB per-driver
-#: soft-clip limiters are the backstop instead. Stated as ~22 kHz in
+#: limiters are the backstop instead. Stated as ~22 kHz in
 #: `branch_chain`'s note on what `HEADROOM_MARGIN_DB` covers on its grid, which
 #: is the owner of the number; this is the test-side name for it.
 _HEADROOM_UNDER_READ_FLOOR_HZ = 22_000.0
@@ -721,7 +721,7 @@ def test_the_classifier_cannot_vouch_into_the_under_read_band():
         "sampling residue exceeds HEADROOM_MARGIN_DB. The #2850 tail closed "
         "14-22 kHz to <=0.18 dB residue but left ~22 kHz-Nyquist open (1.04 "
         "dB at fit-engine rails, 3.77 dB with unbounded Q), where the -1.0 "
-        "dB per-driver soft-clip limiters remain the only backstop. The "
+        "dB per-driver limiters remain the only backstop. The "
         "producer-side protection that made R8's widened boost caps safe to "
         "land with that band open has just been removed -- lower "
         "TRUSTED_CEILING_HZ (or the match tolerance) back down, or close the "
