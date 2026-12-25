@@ -49,7 +49,7 @@ from jasper.platform.atomic_io import advisory_file_lock, atomic_write_json
 from jasper.platform.id_prefix import ID_AMBIGUOUS, ambiguity, ids_named
 from jasper.platform.log_event import log_event
 
-from .bundles import _UNFINISHED_STATES
+from .bundles import _UNFINISHED_STATES, list_bundles, sessions_dir
 from .candidate_bank import _directories, campaign_root as candidate_campaign_root
 
 # The first-char class excludes ".", so it rejects ".", ".." and any
@@ -65,6 +65,7 @@ __all__ = [
     "BankedRound",
     "RoundBankError",
     "bank_round",
+    "cut_bundle",
     "list_rounds",
     "resolve_round",
 ]
@@ -197,6 +198,28 @@ def _bookkeeping(
     return str(manifest), results
 
 
+def _provenance(target: Path) -> dict[str, Any] | None:
+    """The round's record, or ``None`` when its bank was cut: the record is a bank's last write."""
+    try:
+        record = json.loads((target / "provenance.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def cut_bundle() -> Path | None:
+    """The newest session on this box whose bank was cut, for :func:`finish_round`; ``None`` when there is none."""
+    root = candidate_campaign_root()
+    try:
+        for info in list_bundles(sessions_dir()):
+            target = root / str(info.get("session_id"))
+            if target.exists() and _provenance(target) is None:
+                return Path(info["bundle_dir"])
+    except OSError:
+        pass
+    return None
+
+
 def bank_round(
     session_dir: Path,
     *,
@@ -250,16 +273,13 @@ def bank_round(
     session_id = str(info.get("session_id") or session_dir.name)
     target = Path(campaign_root or candidate_campaign_root()) / session_id
     if target.exists():
-        try:
-            existing = json.loads((target / "provenance.json").read_text(encoding="utf-8"))
-        except (FileNotFoundError, ValueError):
-            existing = None
-        if isinstance(existing, dict):
-            if existing.get("session_id") == session_id:
-                return BankedRound(target, existing)
+        existing = _provenance(target)
+        if existing is None:
+            shutil.rmtree(target)
+        elif existing.get("session_id") == session_id:
+            return BankedRound(target, existing)
+        else:
             raise RoundBankError(REASON_ALREADY_BANKED, f"{target} is already banked")
-        # Provenance is a bank's last write, so a power cut stopped this one.
-        shutil.rmtree(target)
 
     documents = _ssot_documents(
         design_draft_path,

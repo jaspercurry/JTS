@@ -331,12 +331,17 @@ def _wait(client: WizardClient, args: argparse.Namespace, *, timeout_s: float, r
     if arm.get("arm", {}).get("exit") == "arm_park_unconfirmed":
         return failed(EXIT_UNREADABLE, "arm_park_unconfirmed", {}, code="arm_park_unconfirmed", evidence=arm,
                       next_call=_WAIT_NOW)
+    session_dir = ""
     if result["status"] in ("lost", "failed"):
         code = str(result["reason"])
-        return failed(EXIT_UNREADABLE if result["status"] == "lost" else EXIT_REFUSED, code,
-                      _NO_RUN if code == REASON_RUN_NOT_LIVE else {}, code=code,
-                      next_call=_PLAN if code == REASON_RUN_NOT_LIVE else _WAIT_NOW)
-    if result["status"] != "terminal":
+        # A restart of the service drops the run, not the session it had begun to bank.
+        cut = round_bank.cut_bundle() if code == REASON_RUN_NOT_LIVE and run_id is None else None
+        if cut is None:
+            return failed(EXIT_UNREADABLE if result["status"] == "lost" else EXIT_REFUSED, code,
+                          _NO_RUN if code == REASON_RUN_NOT_LIVE else {}, code=code,
+                          next_call=_PLAN if code == REASON_RUN_NOT_LIVE else _WAIT_NOW)
+        session_dir, result = str(cut), {}
+    elif result["status"] != "terminal":
         if arm:
             return failed(EXIT_UNREADABLE, REASON_WAIT_TIMEOUT, {}, evidence=arm,
                           next_call=((TUNE, "wait", "--stop"), "ends the run the arm no longer walks"))
@@ -345,7 +350,7 @@ def _wait(client: WizardClient, args: argparse.Namespace, *, timeout_s: float, r
         return answer(args.verb, schema=ANSWER_SCHEMAS["wait"], subject={}, parameters={}, line="",
                       state=_end(result.get("code")), reason=result.get("code"), **arm,
                       next=[_ended_next(result.get("code"))])
-    session_dir = _round_session_dir(str(result["run_id"]))
+    session_dir = session_dir or _round_session_dir(str(result["run_id"]))
     if not session_dir:
         return failed(EXIT_UNREADABLE, "capture_bundle_unavailable", {}, evidence=arm, next_call=_WAIT_NOW)
     banked, error = round_bank.finish_round(Path(session_dir))

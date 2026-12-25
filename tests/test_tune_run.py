@@ -23,10 +23,12 @@ import pytest
 from jasper.active_speaker import arm_walk as aw, candidate_bank, preflight_live, round_bank, round_packet, wizard_client as wc
 from jasper.active_speaker import commissioning_coordinator, measurement_view, plan_run, round_copy
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
+from jasper.active_speaker.bundles import SESSIONS_DIR_ENV, mark_state
 from jasper.active_speaker.candidate_bank import publish_authored_candidate
 from jasper.active_speaker.candidate_parts import candidate_from_design_draft
 from jasper.active_speaker.crossover_v2.conductor_context import resolve_conductor_context
 from jasper.active_speaker.crossover_v2.refusal_copy import REASON_REGISTRY, CrossoverV2Refused
+from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
 from jasper.active_speaker.measurement import active_driver_targets
 from jasper.active_speaker.measurement_programs import (
     RUNNABLE_PROGRAMS, available_presets, near_field_drivers, preset, programs_for_topology, run_preset,
@@ -45,6 +47,7 @@ from jasper.web import correction_crossover_v2_evidence as v2evidence, correctio
 from jasper.web.correction_runtime import refusal_envelope
 from tests.active_speaker_fixtures import _active_topology, deny_reading, isolated_candidate_bank as isolated_candidate_bank
 from tests.active_speaker_fixtures import FRONT_AND_BEHIND_POSES, mono_output_topology, standard_design_draft
+from tests.crossover_v2_banked_round import bank_measure_round
 from tests.crossover_v2_fixtures import _RecordingCheckStore, with_rear_target
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.test_arm_walk import (
@@ -622,6 +625,30 @@ def test_wait_with_no_live_run_refuses_and_names_the_plan(monkeypatch, capsys):
     code, body = _tune(["wait"], opener, monkeypatch, capsys)
     assert (code, body["code"], _calls(body)) == (EXIT_REFUSED, "run_not_live", [tune_call("plan", installed=True)])
     assert len(opener.requests) == 1
+
+
+@pytest.mark.parametrize("record", [None, '{"session_id": "', "whole"], ids=["missing", "truncated", "whole"])
+def test_wait_banks_a_round_that_a_restart_cut(record, monkeypatch, capsys, tmp_path):
+    """A restarted service holds no run: the round it was cut from banking is found on disk, a whole one is left."""
+    session = round_inputs(bank_measure_round(tmp_path / "live")).session_dir
+    mark_state(session, "closed")
+    monkeypatch.setenv(SESSIONS_DIR_ENV, str(session.parent))
+    banked, _ = round_bank.finish_round(session)
+    whole = (banked.path / "provenance.json").read_text()
+    (banked.path / "provenance.json").unlink()
+    if record:
+        (banked.path / "provenance.json").write_text(whole if record == "whole" else record)
+    (banked.path / "left-by-the-first-bank").touch()
+
+    code, body = _tune(["wait", "--timeout", "0"], _opener(), monkeypatch, capsys)
+
+    kept = (banked.path / "left-by-the-first-bank").exists()
+    if record == "whole":
+        assert (code, body["code"], kept) == (EXIT_REFUSED, "run_not_live", True)
+        return
+    assert (code, body["state"], body["result"], body["subject"], kept) == (
+        EXIT_OK, "done", "complete", {"round_id": banked.path.name}, False)
+    assert json.loads((banked.path / "provenance.json").read_text())["session_id"] == session.name
 
 
 def test_a_stop_the_speaker_did_not_answer_names_the_stop_again(monkeypatch, capsys):
