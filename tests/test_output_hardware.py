@@ -12,7 +12,6 @@ import jasper.output.classify as output_hardware
 from jasper.output.classify import (
     active_dac_profile_id,
     load_state,
-    published_dac_id,
     write_state,
 )
 
@@ -350,8 +349,3 @@ def test_active_dac_profile_id_reads_only_the_reconciler_record(
     )
     assert active_dac_profile_id(path) is None
     assert load_state(path).observed_profile_id == APPLE_USB_C_DONGLE_ID
-    assert published_dac_id({}) == "unknown"
-    assert (
-        published_dac_id({"JASPER_AUDIO_DAC_ID": dac.HIFIBERRY_DAC8X_ID})
-        == dac.HIFIBERRY_DAC8X_ID
-    )

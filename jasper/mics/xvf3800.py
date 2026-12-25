@@ -302,18 +302,6 @@ def chip_aec_profile_commands(
 CHIP_AEC_COMMISSIONED_PARAM = "AUDIO_MGR_SYS_DELAY"
 
 
-def chip_aec_fixed_profile_values(
-    plan: ChipBeamPlan,
-) -> dict[str, list[int | float]]:
-    """Final value of every profile parameter compared as a fixed number."""
-
-    return {
-        name: values
-        for name, values in chip_aec_profile_commands(plan, sys_delay=0)
-        if name != CHIP_AEC_COMMISSIONED_PARAM
-    }
-
-
 def chip_aec_fixed_profile_fingerprint(plan: ChipBeamPlan) -> str:
     """Fingerprint fixed profile + reference facts while excluding SYS_DELAY."""
 

@@ -266,7 +266,7 @@ class AudioRuntimePlan:
         }
 
     def route_latency_identity(self) -> dict[str, Any]:
-        """Expected identity fields for a route-latency validation artifact."""
+        """The identity this route declares, for a live comparison (ADR-0185)."""
 
         return route_latency_identity_for_plan(
             route=self.route_profile,

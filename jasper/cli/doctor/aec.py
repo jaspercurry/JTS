@@ -12,16 +12,10 @@ from typing import TYPE_CHECKING, NamedTuple, TypeGuard
 from jasper.aec.ready import aec_bridge_ready_marker_path, read_aec_bridge_ready
 from jasper.aec.audio_profile_state import (
     MicProbe,
-    PROFILE_DIRECT_MIC,
     RuntimeAecEnv,
     audio_profile_status,
-    chip_aec_requested,
-    probe_xvf_mic,
     runtime_env_from_mapping,
 )
-from jasper.audio_validation.live import CHIP_AEC_PROFILE
-from jasper.audio_validation.probes import current_artifact_filter_kwargs as _audio_validation_filter_kwargs
-from jasper.audio_validation.artifacts import latest_artifact_summary as _audio_validation_summary
 from ...chip_aec.health import STATUS_READY
 from jasper.platform.env_load import (
     env_file_path,
@@ -59,11 +53,6 @@ REASON_AUDIO_PROFILE_NEEDS_ATTENTION = "audio_profile_needs_attention"
 REASON_ALIGNMENT_NO_VERDICT = "alignment_no_verdict"
 REASON_ALIGNMENT_READY = "alignment_ready"
 REASON_ALIGNMENT_NOT_READY = "alignment_not_ready"
-
-REASON_VALIDATION_NOT_CHIP_PROFILE = "validation_not_chip_profile"
-REASON_VALIDATION_CURRENT_PASS = "validation_current_pass"
-REASON_VALIDATION_PASSIVE_EVIDENCE = "validation_passive_evidence"
-REASON_VALIDATION_ADVISORY = "validation_advisory"
 
 REASON_BRIDGE_RUNNING = "bridge_running"
 REASON_BRIDGE_COMMISSIONING = "bridge_commissioning_in_progress"
@@ -230,121 +219,6 @@ def check_chip_aec_alignment() -> CheckResult:
         runtime_env_from_mapping(_doctor_env_file(), process_env=os.environ),
     )
 
-
-def _assess_audio_validation_summary(
-    summary: dict[str, object],
-    *,
-    requested_profile: str | None,
-) -> CheckResult:
-    state = str(summary.get("state") or "unknown")
-    status = str(summary.get("status") or "unknown")
-    recommendation = str(summary.get("recommendation") or "none")
-    validated_at = str(summary.get("validated_at") or "never")
-    path = str(summary.get("artifact_path") or "unknown")
-    detail = (
-        f"profile={requested_profile or 'unknown'}, validation={state}, "
-        f"status={status}, validated_at={validated_at}, "
-        f"recommendation={recommendation}, path={path}"
-    )
-    reason = summary.get("reason")
-    if reason:
-        detail += f"; {reason}"
-
-    if requested_profile != CHIP_AEC_PROFILE:
-        return CheckResult(
-            "Audio validation",
-            "ok",
-            detail + "; advisory because chip-AEC is not the requested profile",
-            reason=REASON_VALIDATION_NOT_CHIP_PROFILE,
-        )
-    if state == "current" and status == "pass":
-        return CheckResult(
-            "Audio validation", "ok", detail,
-            reason=REASON_VALIDATION_CURRENT_PASS,
-        )
-    passive_pair = _chip_aec_passive_evidence_pair(summary)
-    if passive_pair is not None:
-        return CheckResult(
-            "Audio validation",
-            "ok",
-            detail
-            + f"; mic={passive_pair[0]}/dac={passive_pair[1]} passed passive "
-            "hardware validation; optional "
-            "acoustic drift/delay probe not implemented/run",
-            reason=REASON_VALIDATION_PASSIVE_EVIDENCE,
-        )
-    if recommendation in {"run_hardware_validation", "run_drift_delay_validation"}:
-        command = "sudo jasper-audio-hw-validate --duration-seconds 10 --stdout"
-    else:
-        command = "sudo jasper-audio-validate --stdout"
-    return CheckResult(
-        "Audio validation",
-        "warn" if state == "current" and status == "fail" else "ok",
-        detail + f"; advisory: consider `{command}` after chip-AEC is active",
-        reason=REASON_VALIDATION_ADVISORY,
-    )
-
-_CHIP_AEC_PASSIVE_REQUIRED_CHECKS = frozenset({
-    "runtime_profile",
-    "mic_detected",
-    "runtime_env",
-    "service_state",
-    "dac_reference",
-    "wake_legs",
-    "outputd_reference_health",
-    "bridge_counter_window",
-    "chip_profile_readback",
-    "chip_convergence",
-})
-
-def _chip_aec_passive_evidence_pair(
-    summary: dict[str, object],
-) -> tuple[str, str] | None:
-    """Return the (mic, DAC) pair whose passive evidence banks the row.
-
-    The artifact stays partial because no acoustic drift/delay probe exists
-    yet. Clean passive evidence is enough to bank it (ADR-0101, ADR-0450).
-    The caller discloses the pair.
-    """
-
-    if str(summary.get("state") or "unknown") != "current":
-        return None
-    if str(summary.get("recommendation") or "none") != "run_drift_delay_validation":
-        return None
-    hardware = summary.get("hardware")
-    if not isinstance(hardware, dict):
-        return None
-    mic_id = str(hardware.get("mic_id") or "unknown")
-    dac_id = str(hardware.get("dac_id") or "unknown")
-    statuses = summary.get("check_statuses")
-    if not isinstance(statuses, dict):
-        return None
-    if not all(
-        statuses.get(check_name) == "pass"
-        for check_name in _CHIP_AEC_PASSIVE_REQUIRED_CHECKS
-    ):
-        return None
-    return mic_id, dac_id
-
-@doctor_check()
-def check_audio_validation_readiness() -> CheckResult:
-    """Report latest schema-v1 validation artifact as advisory readiness."""
-
-    requested_profile = (
-        CHIP_AEC_PROFILE if chip_aec_requested(probe_xvf_mic()) else PROFILE_DIRECT_MIC
-    )
-    validation_filters = _audio_validation_filter_kwargs(
-        requested_profile=requested_profile,
-        system_env=_doctor_env_file(),
-    )
-    return _assess_audio_validation_summary(
-        _audio_validation_summary(
-            requested_profile=validation_filters["requested_profile"],
-            mic_id=validation_filters["mic_id"],
-            dac_id=validation_filters["dac_id"],
-        ),
-        requested_profile=requested_profile,
-    )
 
 def _dfu_flash_remedy() -> str:
     """`xvf3800.dfu_flash_command` owns the command text so no hint drifts from it."""
