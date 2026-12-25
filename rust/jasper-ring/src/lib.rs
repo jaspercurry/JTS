@@ -2,31 +2,22 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! JTS Ring B — SPSC ping-pong SHM frame ring (reader + shared header/seq logic).
+//! SPSC ping-pong SHM frame ring: the Rust reader ([`RingReader`]), the Rust writer
+//! ([`writer::RingWriter`]) and the shared header, seq and geometry logic.
+//! `c/jts-ring-ioplug/` is the second implementation of the same protocol (ADR-0497).
+//! [`layout`] owns the header numbers and the drift check between the two.
 //!
-//! This crate owns the READER and the *shared* header/seq/geometry logic. The
-//! golden-layout test ([`layout::tests`]) pins every header offset against the
-//! constants the C header (`c/jts-ring-ioplug/jts_ring_shm.h`) `_Static_assert`s
-//! — the cross-language drift guard. The golden test asserts numeric offsets
-//! directly, so it runs standalone: this crate compiles and passes with no
-//! dependency on the C side being present. The C writer half + that header live
-//! in the `c/jts-ring-ioplug/` ring-consumers change stacked alongside this
-//! crate; the `c/jts-ring-ioplug/*` cross-references throughout this crate point
-//! at it.
+//! # SHM contract v1 (`/dev/shm/jts-ring/*.ring`)
 //!
-//! # SHM contract v1 (`/dev/shm/jts-ring/content.ring`)
-//!
-//! One file per ring, under `/dev/shm/jts-ring/` — deliberately NOT under a
-//! systemd `RuntimeDirectory` (the design review killed that placement): the
-//! file must survive `jasper-outputd` restarts. tmpfs means it is recreated
-//! after a reboot by whichever side opens first.
+//! One file per ring, deliberately NOT under a systemd `RuntimeDirectory`: the file
+//! must survive a daemon restart. tmpfs loses it at a reboot; whichever side opens
+//! first recreates it.
 //!
 //! `file_size = HEADER_BYTES + n_slots * slot_bytes`,
-//! `slot_bytes = period_frames * channels * bytes_per_sample`. Validated with
-//! `fstat` before use.
+//! `slot_bytes = period_frames * channels * bytes_per_sample`. Validated with `fstat`
+//! before use.
 //!
 //! ## Header ([`HEADER_BYTES`] = 128, all fields little-endian, 8-byte aligned)
-//!
 //! | offset | field | type | semantics |
 //! |---|---|---|---|
 //! | 0  | magic | u32 | [`MAGIC`] `0x4A52494E` ("JRIN" LE). Written LAST during init, Release. Attach validity gate. |
@@ -35,16 +26,16 @@
 //! | 12 | channels | u32 | 2..=8 ([`MAX_RING_CHANNELS`]) |
 //! | 16 | sample_format | u32 | 1 = S16LE ([`SAMPLE_FORMAT_S16LE`]), 2 = S32LE ([`SAMPLE_FORMAT_S32LE`]) |
 //! | 20 | period_frames | u32 | frames per slot |
-//! | 24 | n_slots | u32 | 2 (min ping-pong)..=16 ([`MAX_N_SLOTS`]); 16 is the validated camilla geometry |
+//! | 24 | n_slots | u32 | 2 (min ping-pong)..=16 ([`MAX_N_SLOTS`]) |
 //! | 28 | _pad | u32 | zero |
 //! | 32 | writer_epoch | atomic u64 | ++ (Release) per writer attach; reader counts `epoch_resets` on change |
 //! | 40 | write_seq | atomic u64 | total slots PUBLISHED, monotonic across epochs for the file's lifetime |
-//! | 48 | read_seq | atomic u64 | total slots CONSUMED; reader owns it WHILE LIVE — the writer may advance it only on the no-live-reader free-run path (see below) |
+//! | 48 | read_seq | atomic u64 | total slots CONSUMED; reader owns it WHILE LIVE, the writer may advance it only on the free-run path (see below) |
 //! | 56 | writer_pid | atomic u64 | 0 = detached; set on attach, cleared on clean close |
 //! | 64 | writer_heartbeat_ns | atomic u64 | CLOCK_MONOTONIC ns, relaxed store per publish/wait tick |
 //! | 72 | reader_pid | atomic u64 | 0 = detached |
-//! | 80 | reader_heartbeat_ns | atomic u64 | relaxed store once per DAC period (even on empty reads) |
-//! | 88 | futex_word | u32 (reserved) | zero in v1 (productization note below) |
+//! | 80 | reader_heartbeat_ns | atomic u64 | relaxed store once per reader period (even on empty reads) |
+//! | 88 | futex_word | u32 (reserved) | zero in v1 |
 //! | 92..127 | reserved | bytes | zero |
 //! | 128 | slots[0..n_slots] | payload | slot i at `128 + i*slot_bytes` |
 //!
@@ -53,78 +44,52 @@
 //! `slot_index(seq) = seq % n_slots`. Invariant:
 //! `read_seq <= write_seq <= read_seq + n_slots`.
 //!
-//! **Writer publish** (slot `W = write_seq`; implemented in both the C writer
-//! (`jts_ring_writer_publish`) and this crate's Rust [`writer::RingWriter`],
-//! which mirror each other op-for-op so the two are interchangeable across the
-//! SPSC boundary; documented here because the ordering is the shared contract):
-//! 1. `R = load(read_seq, Acquire)`; require `W - R < n_slots` (space). The
-//!    Acquire pairs with the reader's Release of `read_seq`, so the writer's
-//!    payload stores into slot `W % n_slots` cannot be reordered before the
-//!    reader has finished copying that slot out.
+//! **Writer publish** (slot `W = write_seq`; C `jts_ring_writer_publish` and
+//! [`writer::RingWriter`] do the same):
+//! 1. `R = load(read_seq, Acquire)`; require `W - R < n_slots` (space). The Acquire
+//!    pairs with the reader's Release of `read_seq`, so the payload stores cannot be
+//!    reordered before the reader has finished copying that slot out.
 //! 2. memcpy payload into slot `W % n_slots` (plain stores).
-//! 3. `store(write_seq, W+1, Release)` — publishes: a reader whose Acquire load
-//!    observes `write_seq > W` observes the complete slot payload.
+//! 3. `store(write_seq, W+1, Release)`: a reader whose Acquire load observes
+//!    `write_seq > W` observes the complete slot payload.
 //!
-//! **Writer free-run (no live reader).** When step 1 finds the ring full AND the
-//! reader is heartbeat-dead (`reader_pid == 0` or heartbeat older than
-//! [`WRITER_LIVENESS_TIMEOUT_NS`]), the writer drops the OLDEST slot: it
-//! `store(read_seq, R+1, Release)` on the absent reader's behalf, then publishes
-//! over the freed lap. This is the ONLY path on which the writer touches
-//! `read_seq`, and it keeps occupancy bounded so a readerless ring cannot wedge
-//! the writer (see the ioplug's dual-mode `avail` in `pcm_jts_ring.c`). It is
-//! why the "read_seq written only by the reader" statement is qualified above —
-//! the reader owns `read_seq` while live; the writer borrows it only when no live
-//! reader exists.
+//! **Writer free-run.** When the ring is full AND the reader is dead (`reader_pid == 0`
+//! or heartbeat older than [`WRITER_LIVENESS_TIMEOUT_NS`]), the writer drops the OLDEST
+//! slot: it does `store(read_seq, R+1, Release)` on the absent reader's behalf, then
+//! publishes over the freed lap. This keeps occupancy bounded, so a readerless ring
+//! cannot wedge the writer. The Rust writer also takes this path for a stuck reader
+//! (see [`writer`]). It is the ONLY path on which a writer touches `read_seq`.
 //!
-//! **Reader consume** (once per DAC period, NEVER blocks — [`RingReader::try_consume_slot`]):
+//! **Reader consume** (NEVER blocks, [`RingReader::try_consume_slot`]):
 //! 1. `W = load(write_seq, Acquire)`; `R = local read_seq`.
-//! 2. `W == R` -> [`SlotRead::Empty`] (caller emits silence).
-//! 3. `W - R > n_slots` (defensive; unreachable with a correct writer) ->
-//!    `R = W`, `reader_resyncs++`.
-//! 4. copy slot `R % n_slots` out (plain loads — safe: the Acquire on
-//!    `write_seq` ordered the payload before this read).
-//! 5. `store(read_seq, R+1, Release)` — releases the slot: the copy-out cannot
-//!    be reordered after the writer sees the slot free.
+//! 2. `W - R > n_slots` -> `R = W`, `reader_resyncs++`.
+//! 3. `W == R` -> [`SlotRead::Empty`] (caller emits silence).
+//! 4. copy slot `R % n_slots` out (plain loads: the Acquire on `write_seq` ordered the
+//!    payload before this read).
+//! 5. `store(read_seq, R+1, Release)`: the copy-out cannot be reordered after the
+//!    writer sees the slot free.
 //!
-//! **Torn-write safety:** while a reader is LIVE, a slot is only ever touched by
-//! one side at a time (writer needs `W - R < n_slots`; reader needs `W > R`) and
-//! the writer never touches `read_seq`, so the two-sided discipline is exact. A
-//! writer crash mid-memcpy leaves `write_seq` unbumped — the garbage slot is
-//! never readable. Every cooperating C or Rust opener first takes the persistent
-//! adjacent `<ring path>.open.lock` transaction flock (0660, bounded 500 ms
-//! acquisition). It holds that lock across existing-inode classification, the
-//! O_EXCL creator's `ftruncate` + magic-last publish, conditional torn-inode
-//! reclaim, and a final fd-versus-linked-path identity proof. Lock contention
-//! times out without touching the ring. Only while holding the lock may an
-//! opener's <=100 ms size+magic budget classify a magic-invalid inode as
-//! crashed mid-init and unlink/recreate it under the narrow owned
-//! `/dev/shm/jts-ring/` path. This prevents a stale reclaimer from deleting a
-//! replacement another opener already initialized.
+//! **Torn-write safety:** while a reader is LIVE, a slot is only ever touched by one
+//! side at a time (writer needs `W - R < n_slots`; reader needs `W > R`). A writer
+//! crash mid-memcpy leaves `write_seq` unbumped, so the garbage slot is never readable.
 //!
-//! There is ONE narrow window where writer and reader may store `read_seq`
-//! concurrently: a reader whose heartbeat has gone stale (wedged > liveness
-//! timeout) but which then resumes. During the stall the writer took the free-run
-//! path and advanced `read_seq`; if the reader wakes in the exact window where
-//! its stale local `read_seq` mirror satisfies `W - R_local == n_slots` (so its
-//! defensive `W - R_local > n_slots` resync does NOT fire) while the writer is
-//! mid-memcpy of that same slot index, the reader can copy out one torn 128-frame
-//! slot. This is bounded (at most one slot), self-healing (the next period's
-//! Acquire load of `write_seq` re-establishes ordering, and a real drift trips
-//! the `> n_slots` resync), and acceptable for the prototype — but it means the
-//! planned futex productization, which builds `FUTEX_WAKE` semantics directly on
-//! `read_seq`, must account for the writer as a possible `read_seq` writer on the
-//! no-live-reader path, not assume reader-exclusive ownership.
+//! There is ONE narrow window where both sides may store `read_seq`: a reader whose
+//! heartbeat went stale and which then resumes. If its stale local `R` satisfies
+//! `W - R == n_slots` (so the `> n_slots` resync does NOT fire) while the writer is
+//! mid-memcpy of that same slot, the reader copies out one torn slot. This is bounded
+//! (at most one slot) and self-healing (the next Acquire load of `write_seq`
+//! re-establishes ordering).
 //!
-//! ## Productization note (why `futex_word` is reserved, not used)
+//! ## Open transaction
 //!
-//! In v1 the writer polls (clamped nanosleep) when the ring is full; the
-//! reader never blocks. Productization replaces the writer's poll with a
-//! 32-bit `FUTEX_WAIT` on `futex_word` that the reader `FUTEX_WAKE`s after
-//! advancing `read_seq`. The seqs are u64 and futexes are 32-bit, so the
-//! separate `futex_word` is reserved *now* to keep the header layout stable
-//! across that change. The reader half of that (bump + wake) is out of scope
-//! for the prototype — outputd's reader is the pacer's slave and does not need
-//! to wake anyone.
+//! Every C or Rust opener first takes the persistent adjacent `<ring path>.open.lock`
+//! flock (0660, bounded 500 ms acquisition; contention times out without touching the
+//! ring). It holds the lock across existing-inode classification, the O_EXCL creator's
+//! `ftruncate` + magic-last publish, conditional torn-inode reclaim, and a final
+//! fd-versus-linked-path identity proof. Only under the lock, and only under the owned
+//! `/dev/shm/jts-ring/` path, may an opener classify an inode whose size or magic did
+//! not appear within 100 ms as crashed mid-init and unlink it. Otherwise a stale
+//! reclaimer could delete a replacement another opener already initialized.
 
 use std::io;
 use std::os::fd::RawFd;
@@ -134,7 +99,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub mod layout;
 pub mod writer;
 
-/// Geometry/header faults cannot recover on restart. See #4805 R-116.
+/// Geometry/header faults cannot recover on restart.
 pub fn ring_open_error_is_config_class(error: &io::Error) -> bool {
     matches!(
         error.kind(),
@@ -152,31 +117,20 @@ pub use writer::{
     STUCK_READER_GRACE_NS,
 };
 
-/// Result of a single non-blocking [`RingReader::try_consume_slot`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlotRead {
-    /// A full slot was copied into the caller's output buffer.
     Filled,
-    /// The ring was empty this period; the caller must emit silence.
+    /// The caller must emit silence.
     Empty,
 }
 
-/// Snapshot of the reader-side counters for `/state.shm_ring`.
-///
-/// Mirrors the shape [`crate::layout`] pins: `occupancy = write_seq - read_seq`
-/// is derived, the rest are reader-owned running counts. Writer-side counters
-/// (published_slots, drop_no_reader) live in the writer (the bench prints them,
-/// the ioplug logs them at close) and are read from the header where the reader
-/// needs them (`writer_pid`, `writer_heartbeat_ns`).
+/// Snapshot of the reader-side counters for STATUS. The writer's counters live in the
+/// writer.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RingMetrics {
-    /// The ring is attached and readable.
     pub attached: bool,
-    /// `write_seq - read_seq` at the last read (0..=n_slots).
     pub occupancy: u64,
-    /// Total slots the reader has consumed (== `read_seq`).
     pub frames_read_slots: u64,
-    /// Slots-worth of frames the reader has consumed.
     pub frames_read: u64,
     /// Empty reads before the first-ever filled slot (startup priming).
     pub startup_empty_reads: u64,
@@ -186,53 +140,41 @@ pub struct RingMetrics {
     pub epoch_resets: u64,
     /// Defensive resyncs when `write_seq - read_seq > n_slots` (should be 0).
     pub reader_resyncs: u64,
-    /// Last-observed writer pid (0 = detached).
     pub writer_pid: u64,
-    /// Age of the writer heartbeat in ms at the last read (u64::MAX = never).
+    /// At the last read; u64::MAX = never.
     pub writer_heartbeat_age_ms: u64,
     /// The writer looked alive at the last read (pid != 0 AND heartbeat < 2 s).
     pub writer_alive: bool,
-    /// n_slots the ring was created/attached with (echoed for /state).
     pub n_slots: u32,
-    /// period_frames per slot (echoed for /state).
     pub slot_frames: u32,
 }
 
-/// Writer liveness window: past this heartbeat age the writer is treated as
-/// dead (reader reports `writer_alive:false`; the writer side free-runs).
+/// Liveness window: past this heartbeat age a peer is treated as dead (the reader
+/// reports `writer_alive:false`; the writer free-runs).
 ///
-/// **The heartbeat owns OBSERVABILITY; the lock owns EXCLUSIVITY** (U3/P6a).
-/// The C ioplug's writer holds an exclusive `flock` on `<ring>.writer.lock` for
-/// the life of its mapping, so this window decides only what a reader REPORTS
-/// and when a blocked writer gives up — never who may write a ring. The split
-/// matters because a heartbeat is stamped on PUBLISH: it correctly reports
-/// "nothing is flowing" the instant a writer pauses, which is exactly what
-/// makes it wrong as an ownership test, since a paused writer still owns its
-/// device. So `writer_alive:false` on an attached ring is an ordinary paused
-/// source, NOT an invitation to take the ring.
+/// **The heartbeat owns OBSERVABILITY; the lock owns EXCLUSIVITY.** The C writer holds
+/// an exclusive `flock` on `<ring>.writer.lock` for the life of its mapping. A
+/// heartbeat is stamped on PUBLISH, so a paused writer that still owns its device looks
+/// dead: `writer_alive:false` on an attached ring is NOT an invitation to take the
+/// ring.
 ///
-/// This crate's [`RingWriter`] deliberately takes no such lock: fan-in owns
-/// Ring A by construction and has no second opener, so there is nothing to
-/// exclude. A ring whose writer is this crate is therefore guarded by the
-/// heartbeat alone, which is why the C reader-side guard still consults it.
+/// [`RingWriter`] deliberately takes no such lock: fan-in is Ring A's only writer. The
+/// heartbeat alone guards that ring, which is why the C writer's attach guard still
+/// consults it.
 ///
-/// **The window moved; it did not vanish.** A SIGKILLed writer's flock drops
-/// with its fd, but SIGKILL leaves `writer_pid` stamped and the heartbeat frozen
-/// at its last publish — so for up to this window the C secondary guard still
-/// refuses a fresh writer. A ring writer's `RestartSec` must therefore
-/// exceed it: snapclient's 3 s clears it, and `jasper-camilla`'s 2 s sits on the
-/// boundary for Ring B.
+/// A SIGKILLed writer's flock drops with its fd, but its pid stays stamped and its
+/// heartbeat frozen, so for up to this window the C guard still refuses a fresh writer.
+/// A ring writer's `RestartSec` must therefore exceed it: snapclient's 3 s clears it,
+/// and `jasper-camilla`'s 2 s sits on the boundary for Ring B.
 pub const WRITER_LIVENESS_TIMEOUT_NS: u64 = 2_000_000_000;
 
 /// One bounded attach budget for the creator's ftruncate + magic publish.
 const MAGIC_WAIT_TIMEOUT_MS: u64 = 100;
 const MAGIC_WAIT_STEP_US: u64 = 200;
 const OPEN_LOCK_SUFFIX: &str = ".open.lock";
-/// Adjacent lock file whose EXCLUSIVE flock a C writer holds for the life of
-/// its mapping. A Rust `RingWriter` does not take it (fan-in owns Ring A by
-/// construction), so nothing in this crate opens the path — but the C ioplug
-/// and `jasper.route.ring_assets` both spell it, so the declaration lives here with
-/// the rest of the ring ABI and reaches them through [`layout::layout_json`].
+/// Suffix of the lock file whose EXCLUSIVE flock a C writer holds for the life of its
+/// mapping. Nothing in this crate opens it; the C ioplug and `jasper.route.ring_assets`
+/// spell it, pinned through [`layout::layout_json`].
 pub const WRITER_LOCK_SUFFIX: &str = ".writer.lock";
 const OPEN_LOCK_MODE: u32 = 0o660;
 const OPEN_LOCK_WAIT_TIMEOUT_MS: u64 = 500;
@@ -258,11 +200,8 @@ fn ring_event(role: RingRole, suffix: &str) -> String {
     format!("jts_ring.{}.{suffix}", role.as_str())
 }
 
-/// Adjacent, persistent advisory lock for one complete open transaction.
-///
-/// This is deliberately a separate inode from the replaceable ring path. C and
-/// Rust both hold `<ring path>.open.lock` across classification, conditional
-/// reclaim, create, initialization, and final linked-path ownership proof.
+/// Advisory lock for one complete open transaction. A separate, persistent inode,
+/// because the ring path itself is replaceable. See the module doc.
 struct OpenTransactionLock {
     fd: RawFd,
 }
@@ -409,12 +348,7 @@ fn open_lock_sleep() {
     unsafe { libc::nanosleep(&ts, std::ptr::null_mut()) };
 }
 
-/// A mmap'd view of the shared header + slots.
-///
-/// Owns the mapping and the fd for its lifetime; unmaps + closes on drop. The
-/// header atomics are accessed through raw pointers into the mmap via
-/// `AtomicU64::from_ptr` (stable since 1.75) — the same lock-free 8-byte
-/// atomics the C side uses, page-aligned by mmap so every field is aligned.
+/// A mmap'd view of the shared header + slots. Owns the mapping and the fd.
 struct RingMapping {
     base: *mut u8,
     len: usize,
@@ -422,10 +356,8 @@ struct RingMapping {
     geometry: Geometry,
 }
 
-// SAFETY: the mapping is shared SPSC; this reader is the sole consumer and its
-// atomics carry the cross-process synchronization. The struct is not Sync (no
-// concurrent access within the process); Send is fine — a single owner may
-// move it between threads.
+// SAFETY: the mapping is shared SPSC; its atomics carry the cross-process
+// synchronization. The struct is not Sync; a single owner may move it between threads.
 unsafe impl Send for RingMapping {}
 
 impl RingMapping {
@@ -434,14 +366,12 @@ impl RingMapping {
         debug_assert!(offset + 8 <= HEADER_BYTES);
         // PANIC-AUDITED: the layout::OFF_* constants are 8-byte aligned by construction
         debug_assert_eq!(offset % 8, 0);
-        // SAFETY: offset is within the header (< HEADER_BYTES), 8-byte aligned,
-        // and the mmap base is page-aligned, so the pointer is valid and
-        // aligned for an 8-byte atomic. The mapping outlives the reference.
+        // SAFETY: offset is within the header and 8-byte aligned, and the mmap base is
+        // page-aligned. The mapping outlives the reference.
         unsafe { AtomicU64::from_ptr(self.base.add(offset) as *mut u64) }
     }
 
-    /// Read a plain u32 header field (rate/channels/etc are init-only; the
-    /// reader validated them at attach and never mutates them).
+    /// Read a plain u32 header field: init-only, validated at attach.
     fn header_u32(&self, offset: usize) -> u32 {
         // PANIC-AUDITED: every call site passes a fixed layout::OFF_* constant
         debug_assert!(offset + 4 <= HEADER_BYTES);
@@ -449,9 +379,7 @@ impl RingMapping {
         unsafe { std::ptr::read_unaligned(self.base.add(offset) as *const u32) }
     }
 
-    /// Debug-only tripwire for the `i16`-typed read: it measures its buffer in
-    /// `samples_per_slot` 2-byte samples, which is exactly one slot on an S16LE
-    /// ring and the wrong size on any other.
+    /// An `i16` buffer of `samples_per_slot` is exactly one slot only on an S16LE ring.
     fn debug_assert_s16_typed_view(&self) {
         // PANIC-AUDITED: debug-only tripwire; fanin's wire-format tests are the real guard
         debug_assert_eq!(
@@ -461,8 +389,6 @@ impl RingMapping {
         );
     }
 
-    /// One slot's payload size in bytes. Infallible here: every path that
-    /// produces a `RingMapping` validated the geometry first.
     fn slot_bytes(&self) -> usize {
         self.geometry
             .slot_bytes()
@@ -475,14 +401,12 @@ impl RingMapping {
         let off = HEADER_BYTES + (slot_index as usize) * slot_bytes;
         // PANIC-AUDITED: slot_index is seq % n_slots and the mapping is sized for n_slots
         debug_assert!(off + slot_bytes <= self.len);
-        // SAFETY: slot_index < n_slots (caller guarantees via seq % n_slots)
-        // and the mapping is sized HEADER_BYTES + n_slots*slot_bytes.
+        // SAFETY: slot_index < n_slots (caller guarantees via seq % n_slots) and the
+        // mapping is sized HEADER_BYTES + n_slots*slot_bytes.
         unsafe { self.base.add(off) }
     }
 
     /// Stamp a writer attach and return the file-lifetime write sequence.
-    /// Both the production writer and the non-blocking test writer use this
-    /// exact epoch/pid/heartbeat ordering.
     pub(crate) fn attach_writer(&self) -> u64 {
         let write_seq = self
             .header_atomic(layout::OFF_WRITE_SEQ)
@@ -499,12 +423,9 @@ impl RingMapping {
         write_seq
     }
 
-    /// Copy one complete slot payload at `write_seq`. `payload.len()` must equal
-    /// [`RingMapping::slot_bytes`]. The ring core never interprets samples — it
-    /// memcpys — so this is the single write primitive for every geometry, and
-    /// the sample format only ever decides how many bytes a slot holds.
-    /// Publication of `OFF_WRITE_SEQ` remains the caller's Release-store
-    /// responsibility.
+    /// Copy one complete slot payload at `write_seq`. The ring core never interprets
+    /// samples: it memcpys, and the format only decides how many bytes a slot holds.
+    /// The caller does the Release-store of `OFF_WRITE_SEQ`.
     pub(crate) fn write_slot_bytes(&self, write_seq: u64, payload: &[u8]) {
         // PANIC-AUDITED: both callers size the payload from the attached geometry
         assert_eq!(
@@ -524,13 +445,9 @@ impl RingMapping {
     }
 }
 
-/// View `i16` samples as the bytes they occupy — the exact in-memory
-/// representation the ring stores. Never copies.
 fn i16_samples_as_bytes(samples: &[i16]) -> &[u8] {
-    // SAFETY: `i16` is a plain integer with no padding and no invalid bit
-    // patterns, and `u8` has alignment 1, so any initialized `[i16]` is also a
-    // valid `[u8]` of `size_of_val` bytes. The returned borrow is tied to
-    // `samples`, so the view cannot outlive it.
+    // SAFETY: `i16` has no padding and no invalid bit patterns, and `u8` has alignment
+    // 1. The returned borrow is tied to `samples`.
     unsafe {
         std::slice::from_raw_parts(
             samples.as_ptr() as *const u8,
@@ -539,14 +456,10 @@ fn i16_samples_as_bytes(samples: &[i16]) -> &[u8] {
     }
 }
 
-/// Mutable counterpart of [`i16_samples_as_bytes`]: a byte-addressable view of a
-/// caller's `i16` output buffer, so the byte consume path can fill it directly.
 fn i16_samples_as_bytes_mut(samples: &mut [i16]) -> &mut [u8] {
     let bytes = std::mem::size_of_val(samples);
-    // SAFETY: as above, plus exclusivity — the `&mut` borrow of `samples` is
-    // consumed for the lifetime of the returned view, so no aliasing `[i16]`
-    // reference exists while it lives. Every byte pattern is a valid `i16`, so
-    // writing arbitrary bytes through the view leaves `samples` initialized.
+    // SAFETY: as above; the `&mut` borrow rules out an aliasing `[i16]`, and every byte
+    // pattern is a valid `i16`.
     unsafe { std::slice::from_raw_parts_mut(samples.as_mut_ptr() as *mut u8, bytes) }
 }
 
@@ -560,47 +473,27 @@ impl Drop for RingMapping {
     }
 }
 
-/// The reader half of the ring: attaches to (or creates) the SHM file, then
-/// serves one slot per DAC period, never blocking.
+/// The reader half of the ring: serves one slot per call, never blocking.
 pub struct RingReader {
     map: RingMapping,
     path: String,
-    /// The reader's local view of how many slots it has consumed. Authoritative
-    /// mirror of `read_seq` in the header, which this reader owns WHILE LIVE — the
-    /// writer advances it only on its no-live-reader free-run path (see the
-    /// module doc's "Writer free-run"), so a live reader is the sole writer of
-    /// this field.
+    /// Local mirror of the header `read_seq`.
     read_seq: u64,
-    /// Last-observed writer epoch; a change means the writer reattached.
     last_epoch: u64,
     saw_filled: bool,
     metrics: RingMetrics,
 }
 
-// A `RingReader` may be MOVED BETWEEN THREADS by a single owner. It is `Send`
-// automatically — every field is (`RingMapping` carries its own hand-written
-// `unsafe impl Send`, and the rest are owned scalars and a `String`) — and this
-// assertion exists so that stays true across refactors, because a consumer in
-// another crate now depends on it: fan-in's `fanin-ring-attacher` thread
-// (#2538) performs `create_or_attach` off the render thread and sends the
-// finished reader back over an `mpsc` channel. Adding a non-`Send` field here
-// would break that build with a trait error pointing at the channel rather than
-// at the field that caused it; this fails at the field instead.
-//
-// It is deliberately NOT a `Sync` claim: the mapping is single-consumer, and
-// nothing shares a reader between threads. Handover, not sharing.
+// Fail here, at the field, if a refactor adds a non-`Send` one. NOT a `Sync` claim: the
+// mapping is single-consumer, so a reader may move between threads but never be shared.
 const _: fn() = || {
     fn assert_send<T: Send>() {}
     assert_send::<RingReader>();
 };
 
-/// The incumbent `reader_pid` iff a LIVE FOREIGN reader already owns this ring:
-/// pid stamped, pid not ours, heartbeat younger than
-/// [`WRITER_LIVENESS_TIMEOUT_NS`]. A zero pid, a never-stamped heartbeat, a
-/// stale one, or our own pid (re-attach) all read as free.
-///
-/// Predicate, window, and BEST-EFFORT/TOCTOU caveat mirror
-/// `foreign_reader_is_live` in `c/jts-ring-ioplug/jts_ring_shm.c`.
+/// The incumbent `reader_pid` iff a LIVE FOREIGN reader already owns this ring. A zero
+/// pid, a never-stamped or stale heartbeat, or our own pid (re-attach) reads as free.
+/// Best-effort: see `foreign_reader_is_live` in `c/jts-ring-ioplug/jts_ring_shm.c`.
 fn foreign_reader_is_live(map: &RingMapping, now_ns: u64) -> Option<u64> {
     let pid = map
         .header_atomic(layout::OFF_READER_PID)
@@ -619,26 +512,21 @@ fn foreign_reader_is_live(map: &RingMapping, now_ns: u64) -> Option<u64> {
 
 impl RingReader {
     /// Attach to an existing ring, or create it if absent, validating against
-    /// `expected`. `O_EXCL` create races are resolved by attaching instead.
+    /// `expected`.
     ///
-    /// On attach the reader resyncs `read_seq = write_seq` (drops the <=
-    /// `n_slots` stale slots accumulated while the reader was down) and stamps
-    /// `reader_pid`.
-    ///
-    /// Refuses with `EBUSY` — and stamps nothing — when a live FOREIGN reader
-    /// already owns the ring: it is SPSC and tolerates exactly one reader.
+    /// Attach resyncs `read_seq = write_seq`, dropping the <= `n_slots` stale slots. A
+    /// live FOREIGN reader makes it refuse with `EBUSY` and stamp nothing: the ring is
+    /// SPSC and tolerates exactly one reader.
     pub fn create_or_attach(path: &str, expected: Geometry) -> io::Result<Self> {
         expected.validate_self()?;
         let map = attach_or_create(path, expected, RingRole::Reader)?;
         Self::from_mapping(path, expected, map)
     }
 
-    /// Attach only when an existing ring is ready now.
-    ///
-    /// This path never waits, creates, or reclaims. A held open-transaction
-    /// lock, short file, or unpublished magic returns [`io::ErrorKind::WouldBlock`].
-    /// It is for real-time owners that can keep their current mapping and retry
-    /// later; startup callers should use [`Self::create_or_attach`].
+    /// Attach only when an existing ring is ready now: never waits, creates, or
+    /// reclaims. A held open-transaction lock, a short file, or unpublished magic
+    /// returns [`io::ErrorKind::WouldBlock`]. For real-time owners that can keep their
+    /// current mapping and retry later.
     pub fn try_attach_existing(path: &str, expected: Geometry) -> io::Result<Self> {
         expected.validate_self()?;
         let map = try_attach_existing_mapping(path, expected)?;
@@ -646,10 +534,9 @@ impl RingReader {
     }
 
     fn from_mapping(path: &str, expected: Geometry, map: RingMapping) -> io::Result<Self> {
-        // SPSC GUARD: refuse before ANY header store, so a refused attach leaves
-        // the incumbent's read_seq + reader_pid exactly as it left them. `EBUSY`
-        // is the code the C reader returns for this same refusal — see
-        // `jts_ring_reader_open` in `c/jts-ring-ioplug/jts_ring_shm.c`.
+        // SPSC GUARD: refuse before ANY header store, so a refused attach leaves the
+        // incumbent's read_seq + reader_pid untouched. The C reader returns `EBUSY`
+        // here too.
         if let Some(other) = foreign_reader_is_live(&map, monotonic_ns()) {
             log::warn!(
                 "event={} path={path} existing_reader_pid={other}",
@@ -658,18 +545,16 @@ impl RingReader {
             return Err(io::Error::from_raw_os_error(libc::EBUSY));
         }
 
-        // Resync to the writer's current tip: the reader is joining a
-        // possibly-running writer, and stale slots are worthless to a pacer.
+        // Stale slots are worthless to a pacer.
         let write_seq = map
             .header_atomic(layout::OFF_WRITE_SEQ)
             .load(Ordering::Acquire);
         let last_epoch = map
             .header_atomic(layout::OFF_WRITER_EPOCH)
             .load(Ordering::Acquire);
-        // Publish the resynced read_seq so the writer's space check is correct.
+        // The writer's space check reads this.
         map.header_atomic(layout::OFF_READ_SEQ)
             .store(write_seq, Ordering::Release);
-        // Stamp reader presence for the writer's liveness check.
         map.header_atomic(layout::OFF_READER_PID)
             .store(std::process::id() as u64, Ordering::Relaxed);
         map.header_atomic(layout::OFF_READER_HEARTBEAT_NS)
@@ -697,20 +582,13 @@ impl RingReader {
 
     /// Whether this reader's MAPPING is still the file its path names.
     ///
-    /// A ring file can be replaced underneath a live reader — unlinked and
-    /// recreated by a writer whose geometry changed, or cleared by the
-    /// arm/disarm path — and an mmap survives the unlink. The reader then holds
-    /// a perfectly valid mapping of an ORPHANED inode: it reports attached,
-    /// reads happily, and receives nothing forever, because the writer is
-    /// publishing into a different file at the same name. No counter
-    /// distinguishes that from an idle source.
+    /// A ring file can be unlinked and recreated underneath a live reader, and an mmap
+    /// survives the unlink. The reader then holds a valid mapping of an ORPHANED inode:
+    /// it reports attached and receives nothing forever, and no counter distinguishes
+    /// that from an idle source.
     ///
-    /// Compares this mapping's `(dev, ino)` against the path's. `Err` when the
-    /// path cannot be stat'd (typically: the file is gone entirely), which the
-    /// caller treats the same as a mismatch.
-    ///
-    /// Costs an `fstat` + a `stat`, so callers sample it on a slow cadence
-    /// rather than per period.
+    /// `Err` when the path cannot be stat'd (the file is gone); treat it as a mismatch.
+    /// Costs an `fstat` + a `stat`, so sample it on a slow cadence, not per period.
     pub fn owns_linked_path(&self) -> io::Result<bool> {
         mapping_owns_linked_path(&self.path, &self.map)
     }
@@ -723,27 +601,19 @@ impl RingReader {
         self.map.geometry
     }
 
-    /// S16-typed view of [`RingReader::try_consume_slot_bytes`]. `out.len()`
-    /// must equal `period_frames * channels`. Valid ONLY on an S16LE geometry —
-    /// on any other format an `i16` slice of `samples_per_slot` is the wrong
-    /// size for a slot.
+    /// S16-typed view of [`RingReader::try_consume_slot_bytes`]. Valid ONLY on an S16LE
+    /// geometry.
     pub fn try_consume_slot(&mut self, out: &mut [i16]) -> SlotRead {
         self.map.debug_assert_s16_typed_view();
-        // The byte path checks the length; on an S16LE ring
-        // `samples_per_slot * 2 == slot_bytes`, so a second typed check here
-        // would assert the same fact twice.
         self.try_consume_slot_bytes(i16_samples_as_bytes_mut(out))
     }
 
-    /// Try to consume exactly one slot into `out` (`out.len()` must equal
-    /// [`Geometry::slot_bytes`]). The ring core never interprets samples — it
-    /// memcpys — so this one entry point serves every geometry. NEVER blocks:
-    /// - slot available -> copies it, advances `read_seq`, returns
-    ///   [`SlotRead::Filled`];
-    /// - ring empty -> zero-fills `out`, returns [`SlotRead::Empty`].
+    /// Consume exactly one slot into `out` (`out.len()` must equal
+    /// [`Geometry::slot_bytes`]). NEVER blocks: an empty ring zero-fills `out` and
+    /// returns [`SlotRead::Empty`].
     ///
-    /// Always updates the reader heartbeat and refreshes the writer-liveness
-    /// view (so `/state` is honest even on empty periods).
+    /// Always updates the reader heartbeat and the writer-liveness view, so STATUS is
+    /// honest even on empty periods.
     pub fn try_consume_slot_bytes(&mut self, out: &mut [u8]) -> SlotRead {
         let g = self.map.geometry;
         // PANIC-AUDITED: outputd's only caller sizes out from the attached geometry
@@ -753,7 +623,6 @@ impl RingReader {
             "ring consume requires exactly one complete slot"
         );
 
-        // Heartbeat + writer-liveness refresh happen every period, filled or not.
         let now = monotonic_ns();
         self.map
             .header_atomic(layout::OFF_READER_HEARTBEAT_NS)
@@ -767,9 +636,7 @@ impl RingReader {
             .load(Ordering::Acquire);
         let mut r = self.read_seq;
 
-        // Defensive: a correct writer never lets W - R exceed n_slots. If it
-        // somehow did, fast-forward to the tip and count it (never read a slot
-        // the writer may be mid-overwriting).
+        // Fast-forward to the tip: never read a slot the writer may be mid-overwriting.
         if write_seq.wrapping_sub(r) > g.n_slots as u64 {
             r = write_seq;
             self.read_seq = r;
@@ -780,7 +647,7 @@ impl RingReader {
         }
 
         if write_seq == r {
-            // Empty: silence. Split startup priming from steady-state slips.
+            // Split startup priming from steady-state slips.
             out.fill(0);
             if self.saw_filled {
                 self.metrics.empty_reads = self.metrics.empty_reads.saturating_add(1);
@@ -792,20 +659,18 @@ impl RingReader {
             return SlotRead::Empty;
         }
 
-        // A slot is available. Copy slot (r % n_slots) out with plain loads —
-        // safe because the Acquire load of write_seq above ordered the writer's
-        // payload stores before this read.
+        // Plain loads are safe: the Acquire load of write_seq above ordered the
+        // writer's payload stores before this read.
         let slot_index = (r % g.n_slots as u64) as u32;
         let slot_bytes = self.map.slot_bytes();
-        // SAFETY: slot_index < n_slots, so slot_ptr points at a mapped slot of
-        // exactly slot_bytes valid bytes; `out` is a caller buffer in a distinct
-        // allocation, so the regions cannot overlap.
+        // SAFETY: slot_index < n_slots, so slot_ptr points at a mapped slot of exactly
+        // slot_bytes valid bytes; `out` is a distinct allocation.
         unsafe {
             copy_slot_bytes(self.map.slot_ptr(slot_index), out, slot_bytes);
         }
 
-        // Release the slot: store read_seq = r+1 with Release so the copy-out
-        // cannot be reordered after the writer observes the slot as free.
+        // Release: the copy-out cannot be reordered after the writer observes the slot
+        // as free.
         let next = r.wrapping_add(1);
         self.read_seq = next;
         self.map
@@ -856,35 +721,23 @@ impl RingReader {
 
 impl Drop for RingReader {
     fn drop(&mut self) {
-        // Clear reader presence so the writer's liveness check sees us gone and
-        // free-runs (drops frames) rather than blocking on a dead reader — but
-        // only if reader_pid is still OURS. A second reader attaching (which
-        // stamps its own pid) then this instance dropping must not clear the new
-        // reader's presence. Mirrors the C writer_close `cur == mine` guard.
+        // Clear reader presence so the writer free-runs instead of blocking on a dead
+        // reader, but only if reader_pid is still OURS: a newer reader may have stamped
+        // its own.
         let slot = self.map.header_atomic(layout::OFF_READER_PID);
         let mine = std::process::id() as u64;
         let _ = slot.compare_exchange(mine, 0, Ordering::Relaxed, Ordering::Relaxed);
     }
 }
 
-/// Copy `bytes` of slot payload from a raw slot pointer into `out`.
-///
-/// This is the memcpy every consume path bottoms out in. The ring core never
-/// interprets samples, so nothing here knows or cares about the sample format;
-/// the slot is opaque bytes, laid out by the writer and handed to the caller
-/// unchanged.
-///
-/// # Safety
-/// `src` must point to at least `min(bytes, out.len())` valid bytes (the slot
-/// payload), and that region must not overlap `out`.
+/// # Safety `src` must point to at least `min(bytes, out.len())` valid bytes, and that
+/// region must not overlap `out`.
 unsafe fn copy_slot_bytes(src: *const u8, out: &mut [u8], bytes: usize) {
     let n = bytes.min(out.len());
     std::ptr::copy_nonoverlapping(src, out.as_mut_ptr(), n);
 }
 
-/// `O_EXCL` create (init + magic-last) or attach (bounded size+magic wait +
-/// geometry validation). A magic-invalid file under the owned
-/// `/dev/shm/jts-ring/` root is unlinked and recreated.
+/// See the module doc's "Open transaction".
 fn attach_or_create(path: &str, expected: Geometry, role: RingRole) -> io::Result<RingMapping> {
     attach_or_create_with_hooks(path, expected, role, || {}, |_| {}, || {})
 }
@@ -912,7 +765,6 @@ where
         if TEST_FORCE_OPEN_RETRY.with(|slot| slot.get()) {
             continue;
         }
-        // Try to create exclusively; the creator inits the header.
         let create_fd = unsafe {
             libc::open(
                 c_path.as_ptr(),
@@ -942,9 +794,8 @@ where
                     }
                 }
                 Err(e) => {
-                    // Creation failed mid-init; drop the half-baked file so the
-                    // next opener does not attach to a magic-less carcass. Do
-                    // not unlink a pathname that no longer names our fd.
+                    // Do not leave a magic-less carcass for the next opener, and do not
+                    // unlink a pathname that no longer names our fd.
                     let still_linked = fd_matches_linked_path(path, create_fd);
                     unsafe { libc::close(create_fd) };
                     if matches!(still_linked, Ok(true)) {
@@ -959,12 +810,10 @@ where
             return Err(err);
         }
 
-        // The file exists — attach to it.
         let fd = unsafe { libc::open(c_path.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
         if fd < 0 {
             let err = io::Error::last_os_error();
-            // Lost a race where the file was unlinked between EEXIST and open;
-            // retry the create.
+            // The file was unlinked between EEXIST and open; retry the create.
             if err.raw_os_error() == Some(libc::ENOENT) {
                 continue;
             }
@@ -994,8 +843,7 @@ where
                 return Err(e);
             }
             Err(AttachError::MagicInvalid) => {
-                // A creator crashed mid-init (magic never appeared). Only the
-                // owner may reclaim, and only under the narrow owned path.
+                // A creator crashed mid-init. Reclaim only under the owned path.
                 if !is_owned_ring_path(path) {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
@@ -1024,7 +872,6 @@ where
                     "event={} path={path}",
                     ring_event(role, "reclaimed_magic_invalid")
                 );
-                // Loop back and re-create.
             }
         }
     }
@@ -1097,8 +944,8 @@ fn try_attach_existing_mapping(path: &str, expected: Geometry) -> io::Result<Rin
 
 enum AttachError {
     Fatal(io::Error),
-    /// The creator did not complete ftruncate + magic publication within the
-    /// bounded wait. Reclaimable under the owned path.
+    /// The creator did not complete ftruncate + magic publication within the bounded
+    /// wait.
     MagicInvalid,
 }
 
@@ -1109,8 +956,6 @@ fn init_created(fd: RawFd, g: Geometry) -> io::Result<RingMapping> {
     }
     let map = mmap_fd(fd, file_size, g)?;
 
-    // Init non-magic header fields first (zeroes from ftruncate cover the
-    // atomics and slots, but be explicit for the config fields).
     write_u32(&map, layout::OFF_VERSION, VERSION);
     write_u32(&map, layout::OFF_RATE, g.rate);
     write_u32(&map, layout::OFF_CHANNELS, g.channels);
@@ -1118,20 +963,15 @@ fn init_created(fd: RawFd, g: Geometry) -> io::Result<RingMapping> {
     write_u32(&map, layout::OFF_PERIOD_FRAMES, g.period_frames);
     write_u32(&map, layout::OFF_N_SLOTS, g.n_slots);
     write_u32(&map, layout::OFF_PAD, 0);
-    // Seqs/epoch/pids/heartbeats start at 0 (ftruncate zeroed them). Whichever
-    // role wins the create race (the reader under Ring B, the writer under
-    // Ring A) leaves the pids at 0 here; each side's own create_or_attach caller
-    // stamps its pid (reader_pid on the reader path, writer attach on the writer
-    // path). Publish magic LAST with Release so an attacher that observes the magic
-    // observes the fully-initialized header (version already written above; the
-    // Release store preserves it in the qword's high half).
+    // Seqs, epoch, pids and heartbeats start at 0 (ftruncate zeroed them); each side
+    // stamps its own pid after attach. Magic goes LAST with Release, so an attacher
+    // that observes it observes the fully-initialized header.
     write_u32_release_magic(&map);
     Ok(map)
 }
 
-/// Consume `fd` and attach it to a validated mapping. On every error this
-/// function closes the fd itself: either explicitly before mmap ownership is
-/// established, or through `RingMapping::drop` afterward.
+/// Consume `fd` and attach it to a validated mapping. On every error this function
+/// closes the fd itself.
 fn attach_existing(fd: RawFd, expected: Geometry) -> Result<RingMapping, AttachError> {
     attach_existing_with_size_wait_hook(fd, expected, |_, _| {})
 }
@@ -1144,9 +984,8 @@ fn attach_existing_with_size_wait_hook<F>(
 where
     F: FnMut(RawFd, &libc::stat),
 {
-    // One bounded budget covers both the creator's ftruncate and magic publish.
-    // A zero/small file is not immediately torn: an O_EXCL winner may simply be
-    // between open and ftruncate.
+    // One bounded budget covers both the creator's ftruncate and its magic publish: a
+    // zero/small file is not torn, an O_EXCL winner may be between open and ftruncate.
     let deadline_ns = monotonic_ns() + MAGIC_WAIT_TIMEOUT_MS * 1_000_000;
     let actual_size = match wait_for_mappable_size(fd, deadline_ns, &mut on_size_wait) {
         Ok(size) => size,
@@ -1156,9 +995,8 @@ where
         }
     };
 
-    // Map the ACTUAL bytes with the expected geometry recorded only for slot
-    // math; the header's own declared geometry is validated below before any
-    // slot is indexed, so a mismatch fails loud before slot math runs.
+    // Map the ACTUAL bytes; the header's own declared geometry is validated below
+    // before any slot is indexed.
     let map = match mmap_fd(fd, actual_size, expected) {
         Ok(m) => m,
         Err(e) => {
@@ -1167,8 +1005,6 @@ where
         }
     };
 
-    // Bounded wait for the creator's magic. No magic within the window means
-    // the creator crashed mid-init (or this is not a ring).
     if !wait_for_magic(&map, deadline_ns) {
         return Err(AttachError::MagicInvalid);
     }
@@ -1181,10 +1017,8 @@ fn validate_attached_map(
     actual_size: usize,
     expected: Geometry,
 ) -> Result<RingMapping, AttachError> {
-    // The magic is present, so the header is fully written. Cross-check that the
-    // file size the header's own declared geometry implies matches the actual
-    // size on disk — a corrupt/truncated ring with valid magic is fatal, not
-    // reclaimable-as-mid-init.
+    // The magic is present, so the header is fully written: a file size that disagrees
+    // with it is fatal, not reclaimable as mid-init.
     let header_geometry = Geometry {
         rate: map.header_u32(layout::OFF_RATE),
         channels: map.header_u32(layout::OFF_CHANNELS),
@@ -1215,10 +1049,8 @@ fn validate_attached_map(
         )));
     }
 
-    // Validate every config field against the caller's expectation. Any mismatch
-    // is fail-loud: `AttachError::Fatal`, never a reclaim and never a silent
-    // reinterpretation of the bytes. What a caller does with that error — an
-    // exit code, a park, a fall back to another transport — is the caller's.
+    // Any mismatch is `AttachError::Fatal`, never a reclaim and never a silent
+    // reinterpretation of the bytes.
     let version = map.header_u32(layout::OFF_VERSION);
     if version != VERSION {
         return Err(AttachError::Fatal(mismatch("version", version, VERSION)));
@@ -1351,10 +1183,9 @@ fn write_u32(map: &RingMapping, offset: usize, value: u32) {
     }
 }
 
-/// Publish the magic word LAST with Release ordering. Magic sits at offset 0
-/// and `version` at offset 4; they share the 8-byte qword at
-/// [`layout::OFF_MAGIC_QWORD`]. We do the release as a full qword store that
-/// preserves the already-written `version` in the high 4 bytes.
+/// Publish the magic word with Release ordering. Magic (offset 0) shares its 8-byte
+/// qword with `version` (offset 4), so this stores the full qword and preserves the
+/// already-written `version` in the high 4 bytes.
 fn write_u32_release_magic(map: &RingMapping) {
     let version = map.header_u32(layout::OFF_VERSION) as u64;
     let qword = (MAGIC as u64) | (version << 32);
@@ -1373,8 +1204,8 @@ fn ensure_parent_dir(path: &str) -> io::Result<()> {
 
 #[cfg(test)]
 thread_local! {
-    // Per-test-thread hooks avoid process-global env races under Rust's parallel
-    // test runner. Product builds compile both overrides out entirely.
+    // Per-test-thread hooks avoid process-global env races under Rust's parallel test
+    // runner.
     static TEST_OWNED_RING_DIR: std::cell::RefCell<Option<std::path::PathBuf>> =
         const { std::cell::RefCell::new(None) };
     static TEST_RECLAIM_ERRNO: std::cell::Cell<Option<i32>> =
@@ -1387,8 +1218,7 @@ fn remove_owned_ring(path: &str) -> io::Result<()> {
     #[cfg(test)]
     if let Some(injected_errno) = TEST_RECLAIM_ERRNO.with(|slot| slot.replace(None)) {
         if injected_errno == libc::ENOENT {
-            // Model another reclaimer winning before our unlink. The pathname
-            // is genuinely removed, then this attempt observes NotFound.
+            // Model another reclaimer winning before our unlink.
             let _ = std::fs::remove_file(path);
         }
         return Err(io::Error::from_raw_os_error(injected_errno));
@@ -1396,9 +1226,8 @@ fn remove_owned_ring(path: &str) -> io::Result<()> {
     std::fs::remove_file(path)
 }
 
-/// The reader may only unlink-and-recreate a magic-invalid file directly under
-/// the owned `/dev/shm/jts-ring/` root — a narrow-path check mirroring outputd's
-/// `is_owned_runtime_pipe_path`. A nested or foreign path is never reclaimed.
+/// Only a file directly under the owned `/dev/shm/jts-ring/` root may be unlinked and
+/// recreated; a nested or foreign path never is.
 fn is_owned_ring_path(path: &str) -> bool {
     #[cfg(test)]
     if let Some(is_owned) = TEST_OWNED_RING_DIR.with(|root| {
@@ -1411,10 +1240,8 @@ fn is_owned_ring_path(path: &str) -> bool {
     std::path::Path::new(path).parent() == Some(std::path::Path::new("/dev/shm/jts-ring"))
 }
 
-/// `CLOCK_MONOTONIC` nanoseconds — the single monotonic source both ring halves
-/// (and the fan-in mixer's stall tracker, which reads it via this re-export)
-/// stamp against. Public so the mixer's edge-triggered stall event uses the same
-/// clock the writer's `last_read_seq_advance_ns` is stamped with.
+/// `CLOCK_MONOTONIC` nanoseconds: the one clock both ring halves and fan-in's stall
+/// event stamp against.
 pub fn monotonic_ns() -> u64 {
     let mut ts = libc::timespec {
         tv_sec: 0,
@@ -1427,28 +1254,15 @@ pub fn monotonic_ns() -> u64 {
     (ts.tv_sec as u64) * 1_000_000_000 + (ts.tv_nsec as u64)
 }
 
-/// A minimal in-process WRITER, used ONLY by tests and by the outputd cfg
-/// tests to drive the reader without the C ioplug. It implements the exact
-/// publish discipline the C writer and the production [`writer::RingWriter`]
-/// implement (space check with Acquire, the shared [`RingMapping`] slot copy,
-/// Release publish), so the cross-language interop the bench proves on-Pi is
-/// exercised in-process here too.
-///
-/// This is the deliberate NON-BLOCKING test twin: `try_publish_slot` returns
-/// `false` on a full ring, whereas the product writers block/poll or free-run —
-/// keeping the reader-side tests simple. It is NOT a product path (the product
-/// writers are the C ioplug under Ring B and [`writer::RingWriter`] under Ring
-/// A). Attach stamping and payload copying are shared with `RingWriter`; only
-/// full-ring policy differs. Gated behind the public API but intended for
-/// test/bench use only.
+/// A minimal in-process WRITER, for tests only (outputd's too). It is NON-BLOCKING:
+/// `try_publish_slot` returns `false` on a full ring, where the product writers wait or
+/// free-run.
 pub struct TestRingWriter {
     map: RingMapping,
     write_seq: u64,
 }
 
 impl TestRingWriter {
-    /// Attach to (or create) the ring as the writer: bump `writer_epoch`, stamp
-    /// `writer_pid`, and continue from the stored `write_seq`.
     pub fn create_or_attach(path: &str, expected: Geometry) -> io::Result<Self> {
         expected.validate_self()?;
         let map = attach_or_create(path, expected, RingRole::Writer)?;
@@ -1456,10 +1270,6 @@ impl TestRingWriter {
         Ok(Self { map, write_seq })
     }
 
-    /// Publish one slot from `samples` (`samples.len()` == samples_per_slot).
-    /// Returns `true` if published, `false` if the ring was full (no space).
-    /// This is the non-blocking try-publish; the real writer blocks/polls or
-    /// free-runs on full — see the module doc.
     pub fn try_publish_slot(&mut self, samples: &[i16]) -> bool {
         let g = self.map.geometry;
         // PANIC-AUDITED: test/bench-only writer with no product caller
@@ -1491,8 +1301,7 @@ impl TestRingWriter {
 
 impl Drop for TestRingWriter {
     fn drop(&mut self) {
-        // Clear writer_pid only if this process still owns it. A newer writer
-        // may have attached and taken ownership before this test twin drops.
+        // A newer writer may have attached and taken ownership.
         let slot = self.map.header_atomic(layout::OFF_WRITER_PID);
         let mine = std::process::id() as u64;
         let _ = slot.compare_exchange(mine, 0, Ordering::Relaxed, Ordering::Relaxed);
@@ -1507,9 +1316,7 @@ mod tests {
     use std::sync::mpsc;
 
     fn tmp_ring_path(tag: &str) -> String {
-        // Host-testable: not /dev/shm on macOS. Use the OS temp dir so the
-        // reader/writer logic runs everywhere; the owned-path reclaim rule is
-        // unit-tested separately with the real /dev/shm path string.
+        // Not /dev/shm, which macOS lacks.
         let dir = std::env::temp_dir().join(format!(
             "jts-ring-test-{}-{}-{}",
             tag,
@@ -1637,7 +1444,6 @@ mod tests {
         assert_eq!(out, payload);
         assert_eq!(reader.metrics().frames_read, g.period_frames as u64);
         assert_eq!(reader.metrics().frames_read_slots, 1);
-        // After consuming the only slot, the ring is empty again (steady-state).
         assert_eq!(reader.try_consume_slot(&mut out), SlotRead::Empty);
         assert_eq!(reader.metrics().empty_reads, 1);
         assert_eq!(reader.metrics().startup_empty_reads, 0);
@@ -1653,13 +1459,10 @@ mod tests {
         let n = g.samples_per_slot();
         let s = vec![1i16; n];
 
-        // Fill both slots.
         assert!(writer.try_publish_slot(&s));
         assert!(writer.try_publish_slot(&s));
-        // The ring is now full: the third publish must fail.
         assert!(!writer.try_publish_slot(&s));
 
-        // Consume one, then a publish succeeds again (ping-pong) and fills it.
         let mut out = vec![0i16; n];
         assert_eq!(reader.try_consume_slot(&mut out), SlotRead::Filled);
         assert_eq!(reader.metrics().occupancy, 1);
@@ -1692,13 +1495,11 @@ mod tests {
     fn attach_resyncs_reader_to_writer_tip() {
         let path = tmp_ring_path("resync");
         let g = proto_geometry();
-        // Writer publishes into the ring BEFORE the reader ever attaches.
         let mut writer = TestRingWriter::create_or_attach(&path, g).unwrap();
         let n = g.samples_per_slot();
         let s = vec![9i16; n];
         assert!(writer.try_publish_slot(&s));
-        // Now the reader attaches; it must resync to the tip (drop the stale
-        // slot) rather than replay it.
+        // Must resync to the tip (drop the stale slot) rather than replay it.
         let mut reader = RingReader::create_or_attach(&path, g).unwrap();
         let mut out = vec![0i16; n];
         assert_eq!(reader.try_consume_slot(&mut out), SlotRead::Empty);
@@ -1712,14 +1513,12 @@ mod tests {
         let mut reader = RingReader::create_or_attach(&path, g).unwrap();
         let n = g.samples_per_slot();
         let mut out = vec![0i16; n];
-        // First writer attaches, publishes, drops.
         {
             let mut w1 = TestRingWriter::create_or_attach(&path, g).unwrap();
             assert!(w1.try_publish_slot(&vec![1i16; n]));
         }
         reader.try_consume_slot(&mut out); // observes epoch 1
         let e1 = reader.metrics().epoch_resets;
-        // Second writer attaches (epoch bumps again).
         {
             let mut w2 = TestRingWriter::create_or_attach(&path, g).unwrap();
             assert!(w2.try_publish_slot(&vec![2i16; n]));
@@ -1741,11 +1540,9 @@ mod tests {
         let mut reader = RingReader::create_or_attach(&path, g).unwrap();
         let n = g.samples_per_slot();
         let mut out = vec![0i16; n];
-        // No writer: reader sees writer_alive=false, pid=0.
         reader.try_consume_slot(&mut out);
         assert!(!reader.metrics().writer_alive);
         assert_eq!(reader.metrics().writer_pid, 0);
-        // Writer attaches and heartbeats: alive.
         let _writer = TestRingWriter::create_or_attach(&path, g).unwrap();
         reader.try_consume_slot(&mut out);
         assert!(reader.metrics().writer_alive);
@@ -1758,7 +1555,6 @@ mod tests {
         let path = tmp_ring_path("mismatch");
         let g = proto_geometry();
         let _writer = TestRingWriter::create_or_attach(&path, g).unwrap();
-        // A reader expecting a different period_frames must fail loud.
         let wrong = Geometry {
             period_frames: 256,
             ..g
@@ -1787,11 +1583,8 @@ mod tests {
         }
     }
 
-    /// A ring built S32 and attached expecting S16 must fail on the FIELD
-    /// compare, not on the file-size cross-check. Both widened axes can produce
-    /// a size difference too, and a size error would still fail the attach — but
-    /// it would fail for the wrong reason and would stop naming the field that
-    /// actually disagrees. Pin the field-mismatch class itself.
+    /// Both widened axes also change the file size. A size error would still fail the
+    /// attach, but would stop naming the field that disagrees.
     #[test]
     fn attach_expecting_s16_against_an_s32_ring_is_a_field_mismatch() {
         let path = tmp_ring_path("fmt-mismatch");
@@ -1810,8 +1603,6 @@ mod tests {
         cleanup(&path);
     }
 
-    /// Same pin on the channel axis: a 6ch ring attached expecting stereo fails
-    /// on the `channels` field compare.
     #[test]
     fn attach_expecting_stereo_against_a_six_channel_ring_is_a_field_mismatch() {
         let path = tmp_ring_path("ch-mismatch");
@@ -1830,11 +1621,8 @@ mod tests {
         cleanup(&path);
     }
 
-    /// The byte API carries a WIDE slot end to end: an S32 / 6ch payload
-    /// published by the production writer and consumed by the production reader,
-    /// byte-for-byte. The typed read cannot express this geometry at all, so
-    /// this is the only path that proves the widened accept-set is usable rather
-    /// than merely accepted.
+    /// The typed read cannot express this geometry, so only the byte API proves that
+    /// the widened accept-set is usable.
     #[test]
     fn byte_api_roundtrips_a_wide_slot() {
         let path = tmp_ring_path("wide-bytes");
@@ -1857,8 +1645,6 @@ mod tests {
         cleanup(&path);
     }
 
-    /// The i16-typed read hands back the samples whose little-endian bytes the
-    /// slot holds.
     #[test]
     fn typed_consume_reads_little_endian_samples() {
         let path = tmp_ring_path("typed-consume");
@@ -2142,11 +1928,10 @@ mod tests {
 
     #[test]
     fn torn_init_no_magic_is_rejected() {
-        // Simulate a creator crash mid-init: a full-size file exists but magic
-        // was never written. An attacher must NOT read it as a valid ring.
+        // A creator crashed mid-init: a full-size file exists but magic was never
+        // written.
         let path = tmp_ring_path("torn");
         let g = proto_geometry();
-        // Hand-build a zeroed, full-size file (no magic).
         let file = std::fs::OpenOptions::new()
             .create(true)
             .truncate(true)
@@ -2155,7 +1940,6 @@ mod tests {
             .unwrap();
         file.set_len(g.file_size().unwrap() as u64).unwrap();
         drop(file);
-        // Attach must reject (magic never appears within the bounded wait).
         // Not an owned /dev/shm path, so it errors rather than reclaiming.
         let err = match RingReader::create_or_attach(&path, g) {
             Ok(_) => panic!("torn-init file (no magic) should be rejected"),
@@ -2167,11 +1951,10 @@ mod tests {
 
     #[test]
     fn attacher_waits_for_live_creator_before_ftruncate() {
-        // Hold a real O_EXCL-created inode at size zero. A test hook inside the
-        // production size-wait loop reports the competitor fd's dev/inode/size
-        // and blocks. Only after this thread proves that the competitor opened
-        // the exact zero-size original inode does it initialize the creator and
-        // release the competitor. No sleep establishes the race ordering.
+        // Hold a real O_EXCL-created inode at size zero. The hook inside the production
+        // size-wait loop reports the competitor fd's dev/inode/size and blocks; the
+        // creator initializes only after the competitor provably opened that inode. No
+        // sleep establishes the race ordering.
         let path = tmp_ring_path("pre-ftruncate-race");
         let g = proto_geometry();
         let creator_file = std::fs::OpenOptions::new()
@@ -2226,7 +2009,7 @@ mod tests {
         assert_eq!(final_metadata.ino(), creator_metadata.ino());
 
         // A shared atomic round-trip proves both mappings still name the O_EXCL
-        // winner's inode rather than a split-brain replacement.
+        // winner's inode.
         creator_map
             .header_atomic(layout::OFF_WRITE_SEQ)
             .store(37, Ordering::Release);
@@ -2243,9 +2026,8 @@ mod tests {
 
     #[test]
     fn owned_reclaim_enoent_retries_after_concurrent_reclaimer() {
-        // The injected ENOENT removes the torn inode first, exactly as another
-        // reclaimer winning the race would. This opener must retry and create a
-        // valid replacement rather than failing like the EACCES case below.
+        // The injected ENOENT removes the torn inode first, as another reclaimer
+        // winning the race would.
         let path = tmp_ring_path("reclaim-enoent");
         let g = proto_geometry();
         let (_torn_file, torn_metadata) = create_full_size_torn_ring(&path, g);
@@ -2298,8 +2080,6 @@ mod tests {
 
     #[test]
     fn create_race_second_opener_attaches() {
-        // Two create_or_attach on the same path: the first creates, the second
-        // must attach (not error on EEXIST) and agree on geometry.
         let path = tmp_ring_path("race");
         let g = proto_geometry();
         let _reader = RingReader::create_or_attach(&path, g).unwrap();
@@ -2310,15 +2090,11 @@ mod tests {
 
     #[test]
     fn reader_drop_only_clears_its_own_pid() {
-        // N2 regression: RingReader::drop must clear reader_pid ONLY if it is
-        // still ours. If a second reader has attached (stamping its own pid),
-        // this reader dropping must not clear the new reader's presence — else
-        // the writer would wrongly free-run-drop against a live reader. Mirror
-        // of the C writer_close `cur == mine` guard.
+        // If a second reader has stamped its own pid, this drop must not clear it, or
+        // the writer would free-run against a live reader.
         let path = tmp_ring_path("readerpid");
         let g = proto_geometry();
         let reader = RingReader::create_or_attach(&path, g).unwrap();
-        // Our own attach stamped reader_pid to this process id.
         let ours = std::process::id() as u64;
         assert_eq!(
             reader
@@ -2327,10 +2103,8 @@ mod tests {
                 .load(Ordering::Relaxed),
             ours
         );
-        // Simulate a second reader taking over: stamp a foreign pid. Zero the
-        // heartbeat with it — this test is about drop's `cur == mine` guard, and
-        // a synthetic foreign pid with a LIVE heartbeat is what the attach
-        // exclusivity guard refuses.
+        // Stamp a foreign pid. Zero the heartbeat with it: the attach guard refuses a
+        // foreign pid with a LIVE heartbeat.
         let foreign = ours.wrapping_add(1);
         reader
             .map
@@ -2340,11 +2114,9 @@ mod tests {
             .map
             .header_atomic(layout::OFF_READER_HEARTBEAT_NS)
             .store(0, Ordering::Relaxed);
-        // Read the header slot out before dropping (drop munmaps our mapping),
-        // by attaching a second mapping to the same file.
+        // Drop munmaps our mapping, so read the header through a second one.
         let checker = RingReader::create_or_attach(&path, g).unwrap();
-        // checker's attach re-stamped reader_pid to `ours` again — reset it to
-        // the foreign value to model "a different reader currently owns it".
+        // checker's attach re-stamped reader_pid to `ours`; put the foreign value back.
         checker
             .map
             .header_atomic(layout::OFF_READER_PID)
@@ -2362,11 +2134,9 @@ mod tests {
         cleanup(&path);
     }
 
-    /// Stamp a synthetic incumbent reader into `map`'s header: `pid`, and a
-    /// heartbeat `heartbeat_age` in the past (`None` = never stamped). The age is
-    /// an INJECTED clock value, so the liveness boundary is exercised without
-    /// sleeping. Clamped to 1 so an age exceeding the host's uptime still tests
-    /// the age path rather than collapsing onto the never-stamped path.
+    /// Stamp a synthetic incumbent reader: `pid`, and a heartbeat `heartbeat_age` in
+    /// the past (`None` = never stamped). Clamped to 1 so an age exceeding the host's
+    /// uptime does not collapse onto the never-stamped path.
     fn stamp_incumbent_reader(map: &RingMapping, pid: u64, heartbeat_age: Option<u64>) {
         map.header_atomic(layout::OFF_READER_PID)
             .store(pid, Ordering::Relaxed);
@@ -2382,10 +2152,9 @@ mod tests {
     fn reader_attach_refuses_only_a_live_foreign_reader() {
         let ours = std::process::id() as u64;
         let foreign = ours.wrapping_add(1);
-        // Coarse ages only — the exact `<` boundary is pinned deterministically
-        // in `foreign_reader_liveness_window_is_exclusive_at_the_boundary`, which
-        // injects `now_ns` instead of racing the attach's own elapsed time.
-        // (tag, incumbent reader_pid, heartbeat age, attach refused?)
+        // Coarse ages only;
+        // `foreign_reader_liveness_window_is_exclusive_at_the_boundary` pins the exact
+        // `<` boundary. (tag, incumbent reader_pid, heartbeat age, attach refused?)
         let cases = [
             ("fresh-foreign", foreign, Some(0), true),
             (
@@ -2402,8 +2171,7 @@ mod tests {
         for (tag, incumbent_pid, heartbeat_age, expect_refusal) in cases {
             let path = tmp_ring_path("foreignreader");
             let g = proto_geometry();
-            // Creates the ring and gives us a mapping to stamp the synthetic
-            // incumbent through; its own attach stamp is overwritten below.
+            // Gives a mapping to stamp the synthetic incumbent through.
             let holder = RingReader::create_or_attach(&path, g).unwrap();
             stamp_incumbent_reader(&holder.map, incumbent_pid, heartbeat_age);
 
@@ -2440,8 +2208,6 @@ mod tests {
         let g = proto_geometry();
         let holder = RingReader::create_or_attach(&path, g).unwrap();
         let foreign = (std::process::id() as u64).wrapping_add(1);
-        // A fixed heartbeat plus an injected `now_ns`: the age is exact, so the
-        // `<` comparison is pinned without any dependence on elapsed real time.
         const HEARTBEAT_NS: u64 = 1_000_000_000_000;
         holder
             .map
@@ -2463,8 +2229,8 @@ mod tests {
             None,
             "the window is exclusive: age == timeout is dead"
         );
-        // A heartbeat stamped after `now_ns` was sampled must clamp to age 0
-        // (definitely live), never underflow into a huge age.
+        // A heartbeat stamped after `now_ns` was sampled must clamp to age 0 (live),
+        // never underflow into a huge age.
         assert_eq!(at(HEARTBEAT_NS - 5), Some(foreign));
 
         drop(holder);
@@ -2473,17 +2239,13 @@ mod tests {
 
     #[test]
     fn refused_attach_leaves_incumbent_reader_state_untouched() {
-        // The guard must run before ANY header store: a refused attach that had
-        // already resynced read_seq or stamped reader_pid would corrupt the live
-        // reader it lost to. Mirrors the C reader, which munmaps and returns
-        // -EBUSY before touching either field.
         let path = tmp_ring_path("busynostomp");
         let g = proto_geometry();
         let holder = RingReader::create_or_attach(&path, g).unwrap();
         let foreign = (std::process::id() as u64).wrapping_add(1);
         stamp_incumbent_reader(&holder.map, foreign, Some(0));
-        // write_seq is 0, so an attach resync (read_seq = write_seq) would
-        // visibly clobber this sentinel.
+        // write_seq is 0, so an attach resync (read_seq = write_seq) would visibly
+        // clobber this sentinel.
         const INCUMBENT_READ_SEQ: u64 = 7;
         holder
             .map
