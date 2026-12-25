@@ -16,7 +16,6 @@ from jasper.active_speaker.camilla_yaml.emit_commissioning import (
     emit_active_speaker_commissioning_config,
 )
 from jasper.active_speaker.camilla_yaml.emit_program import emit_active_speaker_program_config
-from jasper.active_speaker.camilla_yaml.emit_startup import emit_active_speaker_startup_config
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset, required_driver_roles
 from jasper.active_speaker.camilla_yaml import decorate_dynamic_bass, emit_baseline, emit_program, pipeline
@@ -300,11 +299,6 @@ def test_absent_bass_extension_preserves_ordinary_baseline_bytes(descriptor):
 _REFUSAL_CASES = [
     pytest.param(
         "_driver_filter_chain",
-        lambda p: emit_active_speaker_startup_config(p, playback_device=ACTIVE_PCM),
-        id="startup",
-    ),
-    pytest.param(
-        "_driver_filter_chain",
         lambda p: emit_active_speaker_commissioning_config(
             p, playback_device=ACTIVE_PCM
         ),
@@ -374,13 +368,9 @@ def test_emit_gate_allows_protected_active_baseline(layout: str, way: int) -> No
     assert "pipeline:" in yaml
 
 
-def test_emit_gate_allows_protected_startup_and_commissioning() -> None:
-    # The muted startup + per-output-masked commissioning graphs still wire the
-    # tweeter high-pass, so the gate passes them too.
-    startup = emit_active_speaker_startup_config(
-        _preset("mono", 2), playback_device=ACTIVE_PCM
-    )
-    assert "pipeline:" in startup
+def test_emit_gate_allows_protected_commissioning() -> None:
+    # The per-output-masked commissioning graph still wires the tweeter
+    # high-pass, so the gate passes it too.
     commissioning = emit_active_speaker_commissioning_config(
         _preset("mono", 2), playback_device=ACTIVE_PCM
     )
@@ -533,7 +523,7 @@ def test_build_and_prove_refuses_baseline_graph_with_dropped_mixer(monkeypatch) 
 def test_program_config_mixer_is_named_split_active_not_program_route() -> None:
     """Direct regression pin for the rename itself (W6 finding I): the
     role-routed program mixer must share its NAME with the commissioning/
-    baseline/startup split mixer -- both because _emit_commissioning_pipeline
+    baseline split mixer -- both because _emit_commissioning_pipeline
     (reused verbatim by the program graph) hardcodes that name, and because
     jasper.active_speaker.environment's _ACTIVE_SPLIT_RE ecosystem contract
     keys on it (see test_active_speaker_environment.py for that half)."""
@@ -567,12 +557,6 @@ def test_program_config_round_trips_through_camillas_own_check(tmp_path) -> None
 # --------------------------------------------------------------------------- #
 
 _VOLUME_LIMIT_EMITTERS = [
-    pytest.param(
-        lambda **kw: emit_active_speaker_startup_config(
-            _preset(), playback_device=ACTIVE_PCM, **kw
-        ),
-        id="startup",
-    ),
     pytest.param(
         lambda **kw: emit_active_speaker_parked_config(output_count=2, **kw),
         id="parked",

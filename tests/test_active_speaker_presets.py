@@ -8,7 +8,6 @@ import json
 from importlib.resources import files
 from pathlib import Path
 
-from jasper.active_speaker.camilla_yaml import emit_active_speaker_startup_config
 from jasper.active_speaker.profile import ActiveSpeakerPreset
 
 
@@ -60,20 +59,3 @@ def test_epique_f110m_safe_bringup_preset_is_valid():
     assert preset.safety.max_commissioning_level_db_spl == 85
 
 
-def test_worked_example_preset_generates_startup_template(tmp_path: Path):
-    out = tmp_path / "active_startup.yml"
-    preset = ActiveSpeakerPreset.from_mapping(
-        json.loads(_worked_example_path().read_text(encoding="utf-8"))
-    )
-
-    emit_active_speaker_startup_config(
-        preset,
-        playback_device="hw:ActiveDAC",
-        out_path=out,
-    )
-
-    text = out.read_text(encoding="utf-8")
-    assert "preset_id=bc-de250-dayton-e150he44-v1" in text
-    assert "as_tweeter_protective_hp:" in text
-    assert "freq: 3200.0000" in text
-    assert "clip_limit: -12.0000" in text

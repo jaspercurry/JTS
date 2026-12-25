@@ -45,8 +45,7 @@ def _runner(
 def _active_config_text() -> str:
     return """
 ---
-# Auto-generated active-speaker startup config.
-# Source: jasper.active_speaker.camilla_yaml.emit_active_speaker_startup_config
+# Source: jasper.active_speaker.camilla_yaml.emit_active_speaker_baseline_config
 # preset_id=test-active-v1
 devices:
   samplerate: 48000

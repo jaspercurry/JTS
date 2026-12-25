@@ -26,10 +26,6 @@ def driver_limiter_name(role: str) -> str:
     return f"as_{name_token(role)}_startup_limiter"
 
 
-def driver_mute_name(role: str) -> str:
-    return f"as_{name_token(role)}_startup_mute"
-
-
 def program_protection_name(role: str, index: int) -> str:
     return f"as_{name_token(role)}_program_protection_{index}"
 
@@ -64,10 +60,6 @@ def sub_baseline_limiter_name() -> str:
 
 def sub_startup_limiter_name() -> str:
     return "as_sub_startup_limiter"
-
-
-def sub_startup_mute_name() -> str:
-    return "as_sub_startup_mute"
 
 
 def room_peq_name(index: int) -> str:

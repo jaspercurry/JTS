@@ -18,7 +18,6 @@ import yaml
 from jasper.active_speaker.camilla_yaml import (
     emit_active_speaker_baseline_config,
     emit_active_speaker_commissioning_config,
-    emit_active_speaker_startup_config,
 )
 from jasper.active_speaker.camilla_yaml.gates import (
     EMIT_GATE_TWEETER_CROSSOVER_BELOW_DECLARED_FLOOR,
@@ -444,21 +443,13 @@ def test_the_gate_refuses_a_declared_floor_with_no_readable_crossover_corner(
     assert fields["result"] == EMIT_GATE_TWEETER_CROSSOVER_BELOW_DECLARED_FLOOR
 
 
-@pytest.mark.parametrize("emitter", ["startup", "commissioning"])
-def test_the_ungated_emitters_still_emit_a_below_floor_graph(emitter: str) -> None:
-    """The other half of the scope boundary — one case per ungated emitter."""
+def test_the_ungated_emitter_still_emits_a_below_floor_graph() -> None:
+    """The other half of the scope boundary."""
 
     topology = mono_output_topology()
     preset = _below_floor_preset(topology)
 
-    if emitter == "startup":
-        text = emit_active_speaker_startup_config(
-            preset, playback_device=ACTIVE_PCM,
-        )
-    else:
-        text = emit_active_speaker_commissioning_config(
-            preset, playback_device=ACTIVE_PCM,
-        )
+    text = emit_active_speaker_commissioning_config(preset, playback_device=ACTIVE_PCM)
 
     # Emitted, not refused -- and carrying the below-floor corner, so this
     # cannot pass by emitting some other graph.

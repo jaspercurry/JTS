@@ -7,8 +7,9 @@ from __future__ import annotations
 import copy
 
 import pytest
+import yaml
 
-from jasper.active_speaker.camilla_yaml.emit_startup import emit_active_speaker_startup_config
+from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
 from jasper.active_speaker.profile import (
     ActiveSpeakerConfigError,
     ActiveSpeakerPreset,
@@ -371,65 +372,57 @@ def test_commissioned_baseline_requires_measurement_evidence():
     "playback_device",
     ["jasper_out", "plug:jasper_out", "jts_ring_playback", "plug:jts_ring_playback"],
 )
-def test_active_startup_config_rejects_full_range_playback_devices(playback_device):
+def test_active_baseline_config_rejects_full_range_playback_devices(playback_device):
     preset = ActiveSpeakerPreset.from_mapping(_two_way_preset())
 
     with pytest.raises(ActiveSpeakerConfigError, match="explicit active playback"):
-        emit_active_speaker_startup_config(
+        emit_active_speaker_baseline_config(
             preset,
             playback_device=playback_device,
         )
 
 
-def test_two_way_active_startup_config_is_muted_and_protected():
-    preset = ActiveSpeakerPreset.from_mapping(_two_way_preset())
-    yaml = emit_active_speaker_startup_config(
-        preset,
-        playback_device="hw:ActiveDAC",
-    )
-
-    assert (
-        "Source: jasper.active_speaker.camilla_yaml."
-        "emit_active_speaker_startup_config"
-    ) in yaml
-    assert "preset_id=DE250-E150HE44-v1" in yaml
-    assert "volume_limit: 0.0" in yaml
-    assert 'device: "hw:ActiveDAC"' in yaml
-    assert "channels: 2" in yaml
-    assert 'labels: ["mono woofer", "mono tweeter"]' in yaml
-    assert "active_startup_headroom:" in yaml
-    assert "gain: -40.0000" in yaml
-    assert "as_tweeter_protective_hp:" in yaml
-    assert "freq: 3200.0000" in yaml
-    assert yaml.count("type: Limiter") == 2
-    assert yaml.count("mute: true") == 2
-    assert "clip_limit: -12.0000" in yaml
-    assert (
-        "names: [as_woofer_woofer_tweeter_lp, as_woofer_delay, "
-        "as_woofer_startup_mute, as_woofer_startup_limiter]"
-    ) in yaml
-    assert (
-        "names: [as_tweeter_protective_hp, as_tweeter_woofer_tweeter_hp, "
-        "as_tweeter_delay, as_tweeter_startup_mute, "
-        "as_tweeter_startup_limiter]"
-    ) in yaml
+def _baseline_graph(raw: dict) -> dict:
+    return yaml.safe_load(emit_active_speaker_baseline_config(
+        ActiveSpeakerPreset.from_mapping(raw), playback_device="hw:ActiveDAC",
+    ))
 
 
-def test_three_way_active_startup_config_bandpasses_midrange():
-    preset = ActiveSpeakerPreset.from_mapping(_three_way_preset())
-    yaml = emit_active_speaker_startup_config(
-        preset,
-        playback_device="hw:SixChannelDAC",
-    )
+def _output_chain(graph: dict, output: int) -> list[str]:
+    split = next(i for i, step in enumerate(graph["pipeline"]) if step["type"] == "Mixer")
+    return [name for step in graph["pipeline"][split + 1:] if output in step["channels"]
+            for name in step["names"]]
 
-    assert "channels: 6" in yaml
-    assert "channels: { in: 2, out: 6 }" in yaml
-    assert "as_woofer_woofer_mid_lp:" in yaml
-    assert "as_mid_woofer_mid_hp:" in yaml
-    assert "as_mid_mid_tweeter_lp:" in yaml
-    assert "as_tweeter_mid_tweeter_hp:" in yaml
-    assert (
-        "names: [as_mid_woofer_mid_hp, as_mid_mid_tweeter_lp, "
-        "as_mid_delay, as_mid_startup_mute, as_mid_startup_limiter]"
-    ) in yaml
-    assert yaml.count("type: Limiter") == 3
+
+@pytest.mark.parametrize(("layout", "tweeters"), [("mono", {1}), ("stereo", {1, 3})])
+def test_two_way_active_baseline_protects_every_tweeter_output(layout, tweeters):
+    """The corner and the clip level, not only the names: a high-pass at the
+    wrong frequency destroys a driver."""
+    graph = _baseline_graph(_two_way_preset(layout))
+
+    assert graph["devices"]["volume_limit"] == 0.0
+    assert graph["devices"]["playback"]["device"] == "hw:ActiveDAC"
+    assert graph["filters"]["as_tweeter_woofer_tweeter_hp"]["parameters"] == {
+        "type": "LinkwitzRileyHighpass", "freq": 1600.0, "order": 4,
+    }
+    for role in ("woofer", "tweeter"):
+        assert graph["filters"][f"as_{role}_baseline_limiter"] == {
+            "type": "Limiter", "parameters": {"clip_limit": -1.0, "soft_clip": False},
+        }
+    for output in range(graph["devices"]["playback"]["channels"]):
+        role, crossover = (("tweeter", "hp") if output in tweeters else ("woofer", "lp"))
+        assert _output_chain(graph, output) == [
+            f"as_{role}_woofer_tweeter_{crossover}", f"as_{role}_delay",
+            f"as_{role}_baseline_gain", f"as_{role}_baseline_limiter",
+        ]
+
+
+def test_three_way_active_baseline_bandpasses_midrange():
+    graph = _baseline_graph(_three_way_preset())
+
+    assert graph["mixers"]["split_active_3way"]["channels"] == {"in": 2, "out": 6}
+    for output in (1, 4):
+        assert _output_chain(graph, output) == [
+            "as_mid_woofer_mid_hp", "as_mid_mid_tweeter_lp", "as_mid_delay",
+            "as_mid_baseline_gain", "as_mid_baseline_limiter",
+        ]

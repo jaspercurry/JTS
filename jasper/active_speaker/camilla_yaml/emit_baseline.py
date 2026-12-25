@@ -87,8 +87,7 @@ def emit_active_speaker_baseline_config(
 ) -> str:
     """Build an accepted active-speaker baseline candidate.
 
-    Unlike the startup template this YAML is not muted. It still preserves the
-    JTS 0 dB volume ceiling, keeps per-driver limiters, and refuses positive
+    This YAML plays: no output is muted. It preserves the JTS 0 dB volume ceiling, keeps per-driver limiters, and refuses positive
     per-driver correction gain; callers own the acceptance evidence and the
     explicit CamillaDSP apply step.
 

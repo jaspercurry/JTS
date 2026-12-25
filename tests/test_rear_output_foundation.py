@@ -146,7 +146,6 @@ def test_target_evidence_does_not_transfer_between_variants():
 
 @pytest.mark.parametrize("layout", ["mono", "stereo"])
 @pytest.mark.parametrize("emitter,kwargs", [
-    (emit.emit_active_speaker_startup_config, {}),
     (emit.emit_active_speaker_commissioning_config, {"audible_outputs": None}),
     (emit.emit_active_speaker_baseline_config, {}),
     (emit.emit_active_speaker_baseline_config, {"bass_extension": _dynamic_bass_descriptor()}),
@@ -497,7 +496,6 @@ def test_a_rear_named_filter_smuggled_into_a_graph_without_a_rear_output_refuses
 
 
 @pytest.mark.parametrize("emitter,kwargs", [
-    (emit.emit_active_speaker_startup_config, {}),
     (emit.emit_active_speaker_commissioning_config, {"audible_outputs": None}),
     (emit.emit_active_speaker_program_config, _PROGRAM_KWARGS),
 ])

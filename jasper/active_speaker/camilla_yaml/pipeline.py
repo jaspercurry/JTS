@@ -16,7 +16,6 @@ from ..camilla_names import (
     driver_baseline_limiter_name,
     driver_delay_name,
     driver_limiter_name,
-    driver_mute_name,
     output_commission_mute_name,
     program_protection_name,
     protective_tweeter_hp_name,
@@ -24,7 +23,6 @@ from ..camilla_names import (
     sub_baseline_limiter_name,
     sub_lowpass_name,
     sub_startup_limiter_name,
-    sub_startup_mute_name,
 )
 from ..profile import ActiveSpeakerConfigError, ActiveSpeakerPreset, required_driver_roles
 
@@ -136,7 +134,6 @@ def _driver_filter_chain(preset: ActiveSpeakerPreset, role: str) -> list[str]:
         if region.upper_driver == role:
             names.append(_crossover_filter_name(role, region, highpass=True))
     names.append(driver_delay_name(role))
-    names.append(driver_mute_name(role))
     names.append(driver_limiter_name(role))
     return names
 
@@ -179,15 +176,6 @@ def _sub_baseline_filter_chain(
     ]
 
 
-def _sub_startup_filter_chain() -> list[str]:
-    """The local-sub startup lane: band-limit, limiter, then the hard mute."""
-    return [
-        sub_lowpass_name(),
-        sub_startup_limiter_name(),
-        sub_startup_mute_name(),
-    ]
-
-
 def _sub_commissioning_filter_chain() -> list[str]:
     """The local-sub commissioning lane: band-limit + excursion limiter only.
 
@@ -198,33 +186,6 @@ def _sub_commissioning_filter_chain() -> list[str]:
         sub_lowpass_name(),
         sub_startup_limiter_name(),
     ]
-
-
-def _emit_pipeline(preset: ActiveSpeakerPreset) -> str:
-    lines = [
-        "  - type: Filter",
-        "    channels: [0, 1]",
-        "    names: [active_startup_headroom]",
-        "  - type: Mixer",
-        f"    name: split_active_{preset.way_count}way",
-    ]
-    for role in required_driver_roles(preset.way_count):
-        channels = _channels_for_role(preset, role)
-        chain = ", ".join(_driver_filter_chain(preset, role))
-        lines.extend([
-            "  - type: Filter",
-            f"    channels: [{', '.join(str(ch) for ch in channels)}]",
-            f"    names: [{chain}]",
-        ])
-    sub = preset.local_subwoofer
-    if sub is not None:
-        chain = ", ".join(_sub_startup_filter_chain())
-        lines.extend([
-            "  - type: Filter",
-            f"    channels: [{sub.physical_output_index}]",
-            f"    names: [{chain}]",
-        ])
-    return "\n".join(lines)
 
 
 def _emit_baseline_pipeline(
@@ -327,13 +288,11 @@ def _commissioning_driver_filter_chain(
     filter_mode: str,
     protection_sections_by_role: Mapping[str, Sequence[CrossoverSection]] | None = None,
 ) -> list[str]:
-    """The startup chain minus the per-role mute.
+    """One role's chain; the per-output mute layer follows it in the pipeline.
 
-    Commissioning isolates one *physical output* (not a whole role — a stereo
-    woofer pair shares a role), so the role-level startup mute is dropped and a
-    per-output mute layer is applied in the pipeline instead. Bring-up retains
-    the dedicated tweeter high-pass; automatic response measurement removes only
-    that extra filter so it measures the applied crossover shoulder.
+    Bring-up retains the dedicated tweeter high-pass; automatic response
+    measurement removes only that extra filter so it measures the applied
+    crossover shoulder.
     """
     if protection_sections_by_role is not None:
         return [
@@ -343,10 +302,10 @@ def _commissioning_driver_filter_chain(
             ),
             driver_limiter_name(role),
         ]
-    excluded = {driver_mute_name(role)}
+    names = _driver_filter_chain(preset, role)
     if filter_mode == APPLIED_RESPONSE_FILTER_MODE:
-        excluded.add(protective_tweeter_hp_name(role))
-    return [name for name in _driver_filter_chain(preset, role) if name not in excluded]
+        names = [name for name in names if name != protective_tweeter_hp_name(role)]
+    return names
 
 
 def _emit_commissioning_pipeline(

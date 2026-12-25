@@ -23,7 +23,6 @@ from ..camilla_names import (
     driver_linearization_peak_name,
     driver_linearization_shelf_name,
     driver_linearization_taper_name,
-    driver_mute_name,
     name_token,
     output_commission_mute_name,
     program_protection_name,
@@ -33,7 +32,6 @@ from ..camilla_names import (
     sub_baseline_limiter_name,
     sub_lowpass_name,
     sub_startup_limiter_name,
-    sub_startup_mute_name,
 )
 from ..profile import (
     ActiveSpeakerConfigError,
@@ -122,51 +120,6 @@ def _protective_tweeter_hp_frequency(
     role: str,
 ) -> float | None:
     return protective_tweeter_highpass_frequency_hz(preset, role)
-
-
-def _emit_filter_definitions(
-    preset: ActiveSpeakerPreset,
-    *,
-    startup_headroom_db: float,
-) -> str:
-    lines: list[str] = []
-    lines.extend(emit_gain_filter("active_startup_headroom", -startup_headroom_db))
-    for region in _ordered_regions(preset):
-        lines.extend(emit_linkwitz_riley(
-            _crossover_filter_name(region.lower_driver, region, highpass=False),
-            highpass=False,
-            freq_hz=region.fc_hz,
-            order=region.order,
-        ))
-        lines.extend(emit_linkwitz_riley(
-            _crossover_filter_name(region.upper_driver, region, highpass=True),
-            highpass=True,
-            freq_hz=region.fc_hz,
-            order=region.order,
-        ))
-    lines.extend(_emit_bass_management_hp_definition(preset))
-    for role in required_driver_roles(preset.way_count):
-        protective_freq = _protective_tweeter_hp_frequency(preset, role)
-        if protective_freq is not None:
-            lines.extend(emit_linkwitz_riley(
-                protective_tweeter_hp_name(role),
-                highpass=True,
-                freq_hz=protective_freq,
-                order=4,
-            ))
-        lines.extend(emit_delay_filter(driver_delay_name(role), delay_ms=0.0))
-        lines.extend(emit_gain_filter(
-            driver_mute_name(role),
-            STARTUP_MUTE_GAIN_DB,
-            mute=True,
-        ))
-        lines.extend(_emit_limiter_filter(
-            driver_limiter_name(role),
-            clip_limit_db=STARTUP_LIMITER_CLIP_LIMIT_DB,
-        ))
-    if preset.local_subwoofer is not None:
-        lines.extend(_emit_sub_startup_definitions(preset.local_subwoofer.crossover_fc_hz))
-    return "\n".join(lines)
 
 
 def _validated_driver_corrections(
@@ -519,7 +472,7 @@ def _emit_bass_management_hp_definition(preset: ActiveSpeakerPreset) -> list[str
     """The LR4 bass-management high-pass filter def on the lowest driver, or [].
 
     The complementary upper half of the single sub crossover at the sub corner.
-    Shared by every emitter (startup/commissioning/baseline) so the HP corner +
+    Shared by every emitter so the HP corner +
     order have ONE definition that cannot drift between them."""
     sub = preset.local_subwoofer
     if sub is None:
@@ -530,27 +483,6 @@ def _emit_bass_management_hp_definition(preset: ActiveSpeakerPreset) -> list[str
         freq_hz=sub.crossover_fc_hz,
         order=SUB_CROSSOVER_ORDER,
     )
-
-
-def _emit_sub_startup_definitions(crossover_fc_hz: float) -> list[str]:
-    """The local-sub startup/commissioning lane definitions: LR4 low-pass +
-    limiter + hard mute.
-
-    The sub starts muted for commissioning safety; the band-limit and excursion
-    limiter are still present so an un-muting path arms a protected output."""
-    return [
-        *emit_linkwitz_riley(
-            sub_lowpass_name(),
-            highpass=False,
-            freq_hz=crossover_fc_hz,
-            order=SUB_CROSSOVER_ORDER,
-        ),
-        *_emit_limiter_filter(
-            sub_startup_limiter_name(),
-            clip_limit_db=STARTUP_LIMITER_CLIP_LIMIT_DB,
-        ),
-        *emit_gain_filter(sub_startup_mute_name(), STARTUP_MUTE_GAIN_DB, mute=True),
-    ]
 
 
 def _emit_sub_commissioning_definitions(crossover_fc_hz: float) -> list[str]:

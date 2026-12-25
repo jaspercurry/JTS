@@ -30,7 +30,6 @@ from .emit_program_bake import (
     ACTIVE_PROGRAM_BAKE_SOURCE as ACTIVE_PROGRAM_BAKE_SOURCE,
     emit_active_speaker_program_bake_config as emit_active_speaker_program_bake_config,
 )
-from .emit_startup import emit_active_speaker_startup_config as emit_active_speaker_startup_config
 from .filters import (
     APPLIED_RESPONSE_FILTER_MODE as APPLIED_RESPONSE_FILTER_MODE,
     BASELINE_LIMITER_CLIP_LIMIT_DB as BASELINE_LIMITER_CLIP_LIMIT_DB,
