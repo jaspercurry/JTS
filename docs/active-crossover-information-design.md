@@ -6,15 +6,11 @@ product boundary and measurement reasoning.
 The [ADR index](adr/README.md) records stable scope, and command help owns the
 supported calls and inputs.
 
-The old commissioning capture host and summed-graph lane are retired
-([ADR-0288](adr/0288-the-v1-commissioning-lane-is-deleted.md),
-[ADR-0230](adr/0230-the-summed-graph-commissioning-lane-is-deleted.md)). Their
-records and readers do not establish a current capture route. The wired
-crossover path replaces the phone relay
+Capture uses a wired microphone
 ([ADR-0222](adr/0222-the-relay-is-deleted-the-wired-microphone-is-the-only-capture-path.md)).
 Room is a layer of the same toolbox and measures the same way
 ([ADR-0259](adr/0259-room-correction-and-bass-extension-are-layers-of-the-one-tuning-toolbox.md)).
-There is no fixed seed/linearize/align/verify campaign.
+There is no fixed campaign.
 
 ## Product goal
 
@@ -27,7 +23,7 @@ Manual values remain first-class. Driver research supplies visible, untrusted
 prefill; it does not authorize playback. A measured response can inform a
 candidate without becoming a second settings store or an automatic optimizer.
 Supported topology and filter vocabulary come from the current compiler and
-entry contracts, not examples in an older work plan.
+entry contracts.
 
 Crossover work owns the speaker's driver-domain graph. Room correction owns
 listening-area response, and preference owns taste. A crossover experiment
@@ -62,10 +58,10 @@ later run through protected temporary playback without being adopted. A
 measurement records what played; it does not make that candidate the current
 persistent tune. The UI and reports must not merge these states implicitly.
 
-For manual application, the reviewed candidate identity is rechecked under the
-DSP writer boundary before its exact configuration is loaded. Changing the
-working values requires a new review. Prescriber packets likewise bind a
-proposal to its frozen evidence; new evidence needs a new packet.
+An apply names one candidate. Under the DSP writer lock the code reads that
+candidate, composes its graph, proves the graph and loads exactly that
+configuration. A prescription records the evidence packet that it was judged
+against; new evidence makes a new packet.
 
 ### Parameter provenance
 
@@ -190,7 +186,7 @@ Apply validates the graph, loads it, and confirms runtime readback. That is a
 graph check, not a new acoustic measurement. Another capture can test the
 candidate's predicted effect; it remains an explicit experiment. Optional
 flatness, classification, or distortion results do not create a mandatory
-acceptance campaign. The separate Room acceptance loop retains its own policy.
+acceptance campaign.
 
 ## Architecture and ownership
 
@@ -223,10 +219,8 @@ Use the current command's status and returned artifact paths. The
 
 ### Structured events
 
-Capture and apply owners emit structured events with IDs and outcomes. The
-`correction.*` namespace also appears in retained commissioning records. It is
-not evidence that the former relay event flow still runs. Code owns event names
-and fields; this document does not keep a second event registry.
+Capture and apply owners emit structured events with IDs and outcomes. Code owns
+event names and fields.
 
 ## Language guide
 
@@ -236,12 +230,6 @@ Keep internal graph and transport names in details unless they explain an action
 the operator needs to take. A failed restore must not be presented as success.
 
 ## Research basis
-
-Primary technical references include Linkwitz's discussion of acoustic
-crossover behavior and polar response, AES work on noncoincident-driver phase
-and listening-window optimization, KLIPPEL transfer-function/directivity
-measurement guidance, REW's sweep and timing-reference guidance, and Dirac's
-multi-position room-measurement guidance:
 
 - [Linkwitz: crossovers](https://www.linkwitzlab.com/crossovers.htm)
 - AES E-Library work on crossover networks for noncoincident drivers and on

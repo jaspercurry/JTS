@@ -4,10 +4,10 @@
 
 """What KIND of feature is that, read from a banked verdict — nothing else.
 The verdict FORMAT, not the pipeline: :mod:`.feature_classifier` computes the
-number (``docs/active-speaker-tuning-layers-design.md`` stage P3 rule 1).
+number.
 Verdict strings must match banked records byte for byte — re-spelling would
 stop matching records on disk. ``defect-*`` is necessary,
-NOT sufficient (run-log §9.2): the two bars remove features sign-of-filter is
+NOT sufficient: the two bars remove features sign-of-filter is
 the wrong instrument for; they do not recommend. An untypeable row is
 dropped, never turned into ``ambiguous``.
 """

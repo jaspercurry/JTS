@@ -4,10 +4,9 @@ This document explains the layer boundaries and fitting rationale. For a tuning
 session, start with `jts-tune docs skill` (the tuning Skill, ADR-0463).
 Code owns numerical bounds and supported measurement programs.
 
-The former seed → linearize → crossover → verify pipeline is superseded by the
-operator-led experiment loop. These layers describe different jobs, not a
-mandatory order of measurements, analysis, or application. A missing optional
-analysis limits a claim; it does not prevent an otherwise admissible trial.
+The layers describe different jobs, not a mandatory order of measurements,
+analysis, or application. A missing optional analysis limits a claim; it does
+not prevent an otherwise admissible trial.
 
 ## The five layers
 
@@ -80,10 +79,10 @@ The envelope and optional diagnostics answer different questions:
   boosted on one axis.
 - A driver class is a prior about likely behaviour, not a measured response.
 
-The former P3 rule 1 tied all filter eligibility to feature classification.
-Current classification is optional evidence. Its result can constrain the
-fitter's recommendation without making an unclassified operator trial illegal.
-The doctrine owns the distinction between advice and physical limits.
+Feature classification is optional evidence for the prescriber. The fitter does
+not read it, and an unclassified trial is legal. The fitter itself leaves a
+feature uncorrected when it moves with angle
+([ADR-0430](adr/0430-features-that-move-with-angle-stay-uncorrected.md)).
 
 Gated far-field response can resolve direct-sound shape only within its useful
 band. Near-field data can help with low-frequency magnitude, but does not by
@@ -113,20 +112,16 @@ a flatness claim.
 ### Anchored give-back (the trim)
 
 A trim adjustment must use the same level frame as the trim it changes. Each
-branch starts from its committed raw trim and adds its measured before/after
-level change over `branch_level_bands_hz`, using `solve_branch_trims`'
-estimator. A common shift then
-normalizes the pair to non-positive trims.
+branch starts from its raw measured trim and adds its before/after level change
+over `branch_level_bands_hz`, read with `solve_branch_trims`. A common shift
+then normalizes the pair to non-positive trims.
 
 A correction's own core-band delta is not interchangeable with this crossover
 level-band delta. Mixing those frames can leave the branches unequal even when
 the arithmetic appears to restore their levels. A branch can legitimately end
-hotter than before, while still within the non-positive clamps.
-
-Ripple optimization has a different objective from equal band-average levels.
-A ripple-polished base therefore needs its disclosed offset from the band-level
-anchor. The implementation bounds that choice and can fall back to the anchor;
-read its result rather than assuming any polished trim is the raw level solve.
+hotter than before, while still within the non-positive clamps. The solver
+proposes a trim; only the prescriber's pin puts one in a tune
+([ADR-0466](adr/0466-driver-level-trims-have-one-solver-and-the-solver-never-writes.md)).
 
 ## The region-based adjustment contract
 
@@ -167,8 +162,7 @@ distinct angles test spatial behaviour. Increasing one cannot replace the other.
 Crossover capture uses a microphone connected to the Pi. A USB microphone and
 DAC do not acquire a shared sample clock merely by sharing a computer. Timing
 claims need the evidence the analysis requires. Room measures through the same
-wired microphone, as a layer of the one toolbox (ADR-0259). The crossover phone
-relay was retired in ADR-0222.
+wired microphone, as a layer of the one toolbox (ADR-0259).
 
 The [measurement door](../jasper/active_speaker/crossover_v2/door.py) holds the fader
 and the graph for a run. Domain tools retain analysis, fitting, and application policy.
