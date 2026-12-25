@@ -4,9 +4,12 @@
 
 """Complete-tune capture keeps one stimulus level and one clock."""
 
+import json
+
 import numpy as np
 import pytest
 
+from jasper.active_speaker.crossover_v2.take_impulses import analysis_impulses
 from jasper.audio_measurement.branch_program import build_branch_program
 from jasper.audio_measurement.program import build_verify_program, segment_stimulus
 from jasper.active_speaker.measurement_programs import POSE_KIND_SEAT
@@ -90,7 +93,9 @@ def test_solo_and_sum_keep_measured_level_phase_and_recording_clock(epsilon, pol
     summed = result.summed_response.complex_tf[mask]
     assert np.percentile(abs(20 * np.log10(abs(predicted / summed))), 95) < .2
     assert {r["role"] for r in result.branch_diagnostic["responses"]} == {*branches, "summed"}
-    assert all(len(r["impulse"]) <= round(.4 * SR) for r in result.branch_diagnostic["responses"])
+    # The samples are kept once, beside the record (ADR-0511).
+    assert {one.role for one in analysis_impulses(result)} == {*branches, "summed"}
+    assert len(json.dumps(result.branch_diagnostic, default=float)) < 5_000
 
 
 @pytest.mark.parametrize("band", [(40, 20000), None])

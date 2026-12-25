@@ -50,7 +50,7 @@ from .bundles import (
 EVIDENCE_ROOT = "evidence/v1"
 MAX_EVIDENCE_ARTIFACT_BYTES = 5 * 1024 * 1024
 # Bound for a read outside ``evidence/v1/artifacts/`` -- e.g.
-# crossover_v2/record_index.reopen_measurement_capture reopening take JSON
+# crossover_v2/record_index.measurement_reader reopening take JSON
 # and ``summed/*.wav`` capture bytes.
 MAX_NON_ARTIFACT_READ_BYTES = 32 * 1024 * 1024
 # Hard ceiling on every byte `_authoritative_total` walks: `evidence/v1`,

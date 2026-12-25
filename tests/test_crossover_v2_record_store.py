@@ -23,7 +23,8 @@ from jasper.active_speaker.commissioning_evidence_store import (
     CommissioningEvidenceStoreError,
     CommissioningEvidenceStoreErrorCode,
 )
-from jasper.active_speaker.crossover_v2 import position_cycle, spatial
+from jasper.active_speaker.crossover_v2 import spatial
+from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
 from jasper.active_speaker.crossover_v2.contracts import (
     MEASURE_KIND_BASELINE,
     MEASURE_KIND_CANDIDATE,
@@ -213,12 +214,12 @@ async def test_a_banked_walk_returns_a_usable_id_for_every_take(real_store):
 
 
 async def test_the_banked_kind_is_the_readers_discriminator(real_store):
-    """P5: the file names the artifact kind ``position_cycle`` accepts."""
+    """P5: the file names the artifact kind the record index accepts."""
     record_id = await real_store.bank(_take())
 
     banked = _banked_file(real_store, record_id)
 
-    assert banked["kind"] == position_cycle.POSITION_EVIDENCE_KIND
+    assert banked["kind"] == POSITION_EVIDENCE_KIND
     assert banked["measure_kind"] == MEASURE_KIND_BASELINE
 
 
@@ -315,7 +316,7 @@ async def test_a_builder_shaped_record_routes_on_its_measure_kind(real_store):
 
     assert record_id == f"crossover_v2/{CAPTURE}/positions/{record['take_id']}.json"
     banked = _banked_file(real_store, record_id)
-    assert banked["kind"] == position_cycle.POSITION_EVIDENCE_KIND
+    assert banked["kind"] == POSITION_EVIDENCE_KIND
     assert banked["measure_kind"] == MEASURE_KIND_BASELINE
 
 
@@ -328,7 +329,7 @@ async def test_a_take_whose_measure_kind_is_unresolved_still_banks(real_store):
 
     assert record_id == f"crossover_v2/{CAPTURE}/positions/{record['take_id']}.json"
     banked = _banked_file(real_store, record_id)
-    assert banked["kind"] == position_cycle.POSITION_EVIDENCE_KIND
+    assert banked["kind"] == POSITION_EVIDENCE_KIND
     assert banked["measure_kind"] == ""
 
 

@@ -2,11 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The three lifetime seams a tuning session opens once — volume owner, session
-graph, capture record — plus the play transaction, as Protocol contracts.
+"""What :class:`~.session.TuningSession` calls outside itself, as Protocol contracts:
+the graph, the fader reading, the record store and the play transaction.
 
-Vocabulary only: no provider lives here. Deliberately not
-``@runtime_checkable`` (see :class:`~.playback_transaction.PlaybackTransaction`);
+Vocabulary only: no provider lives here, and no lifetime either: the measurement
+door takes the claim and the graph and gives them back (ADR-0510). Deliberately
+not ``@runtime_checkable`` (see :class:`~.playback_transaction.PlaybackTransaction`);
 method bodies raise :class:`NotImplementedError` so a partial explicit subclass
 fails loudly. See ADR-0179 for why hardware operations are ``async``.
 """
@@ -27,7 +28,7 @@ __all__ = [
 
 
 class SessionGraph(Protocol):
-    """Select and prove each take's graph, then restore the household graph."""
+    """Select and prove each take's graph."""
 
     def select_scope(
         self, scope: str, candidate_id: str = "",
@@ -47,36 +48,17 @@ class SessionGraph(Protocol):
         """Install the graph and return its fingerprint.
 
         The fingerprint is provenance, never a gate — a host that cannot name
-        the graph returns ``""``. May raise; the session then treats nothing as
-        installed and still calls :meth:`restore`.
-        """
-        raise NotImplementedError
-
-    async def restore(self) -> None:
-        """Put back whatever the install displaced.
-
-        Idempotent, a no-op when nothing is installed, and safe after an
-        :meth:`install` that raised or a first :meth:`restore` that raised.
+        the graph returns ``""``.
         """
         raise NotImplementedError
 
 
 class VolumeClaim(Protocol):
-    """The session's one hold on the fader — the session-measurement claim.
+    """The reading of the fader the open level window holds.
 
-    One declared level for the whole session; a take's own level moves the
-    stimulus, never this claim. ``devices.volume_limit`` stays ``0.0`` and
-    ``CamillaController.set_volume_db`` clamps positive writes — this seam is
-    not an exception to that.
+    One declared level for the whole window; a take's own level moves the
+    stimulus, never this claim.
     """
-
-    async def acquire(self, level_db: float) -> None:
-        """Take the session-measurement claim at the declared level.
-
-        May raise after registering the claim internally; :meth:`release` is
-        called regardless.
-        """
-        raise NotImplementedError
 
     async def prove(self) -> float | None:
         """The fader reading, but only when it agrees with the declared level.
@@ -88,14 +70,6 @@ class VolumeClaim(Protocol):
         ``None`` — unreadable and preempted both read as ``None``, which
         refuses to bank the capture. Called once per stimulus, not once per
         spec: a claim can be preempted between two positions of one walk.
-        """
-        raise NotImplementedError
-
-    async def release(self) -> None:
-        """Give the fader back.
-
-        Idempotent, a no-op when nothing is held, and safe after an
-        :meth:`acquire` that raised or a first :meth:`release` that raised.
         """
         raise NotImplementedError
 
@@ -118,9 +92,7 @@ class EngineSeams:
     """Everything a :class:`~.session.TuningSession` needs from outside itself.
 
     Engine-internal: only :class:`~.session.TuningSession` calls through these
-    fields. A front end reaching ``session.seams.records.bank(...)`` would bank
-    a record the session never counts in
-    :attr:`~.session.TuningSession.banked_record_ids`.
+    fields.
     """
 
     graph: SessionGraph

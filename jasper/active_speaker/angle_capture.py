@@ -503,9 +503,9 @@ def stop_specs(
             continue
         placed.append(MeasureSpec(
             kind=MEASURE_KIND_CANDIDATE if stop.candidate_id else MEASURE_KIND_VERIFY,
-            positions=(stop.pose.azimuth_deg,),
+            position_deg=stop.pose.azimuth_deg,
             vertical_deg=stop.pose.elevation_deg,
-            pose_prompts=(prompt.text,),
+            prompt=prompt.text,
             candidate_id=stop.candidate_id or baseline_id,
             graph_scope="candidate_branches" if stop.regime == REGIME_BRANCHES else "candidate",
             branch_target_ids=(branch_target_ids_for(stop.branch_pair, roles_bands)

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Container
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -38,8 +38,7 @@ __all__ = [
     "bundle_measurements",
     "has_banked_take",
     "measurement_documents",
-    "reopen_measurement_capture",
-    "reopen_measurement_record",
+    "measurement_reader",
     "take_pose_kind",
     "take_purpose",
     "whole_degrees",
@@ -73,19 +72,13 @@ class MeasurementCaptureIdentityError(ValueError):
     """A captured take does not name its exact dependent WAV."""
 
 
-def reopen_measurement_capture(
-    bundle_dir: Path, record_path: str | Path,
-) -> tuple[dict[str, Any], bytes | None]:
-    """Verify a banked take and its WAV; incomplete takes have no capture bytes."""
-    record, capture = reopen_measurement_record(bundle_dir, record_path)
-    return record, capture() if capture is not None else None
+def measurement_reader(
+    bundle_dir: Path,
+) -> Callable[[str | Path], tuple[dict[str, Any], Callable[[], bytes] | None]]:
+    """Open a bundle's store and manifest once, and answer a reader of its takes.
 
-
-def reopen_measurement_record(
-    bundle_dir: Path, record_path: str | Path,
-) -> tuple[dict[str, Any], Callable[[], bytes] | None]:
-    """Verify a banked take and its WAV's identity, and hand back a reader for
-    the WAV rather than its bytes; an incomplete take has no reader."""
+    The reader verifies a banked take and its WAV's identity, and hands back a
+    reader for the WAV rather than its bytes; an incomplete take has none."""
     info = json.loads((bundle_dir / "info.json").read_text())
     store = CommissioningEvidenceStore.open(bundle_dir, expected_session_id=info["session_id"])
     artifacts = {row["path"]: row for row in read_artifact_manifest(bundle_dir)["artifacts"]}
@@ -96,18 +89,21 @@ def reopen_measurement_record(
         return ArtifactIdentity(BUNDLE_KIND, store.session_id, relative,
                                 recorded["sha256"], recorded["byte_size"])
 
-    record_identity = identity(record_path)
-    record = store.reopen_json_artifact(record_identity)
-    if record.get("measurement_status") != "captured" or record.get("incident"):
-        return record, None
-    wav_identity = identity(record["wav_path"])
-    if (
-        wav_identity.byte_size <= 0
-        or record.get("wav_sha256") != wav_identity.sha256
-        or wav_identity.relative_path not in artifacts[record_identity.relative_path].get("dependencies", [])
-    ):
-        raise MeasurementCaptureIdentityError("measurement_capture_identity_mismatch")
-    return record, partial(store.reopen_artifact, wav_identity)
+    def reopen(record_path: str | Path) -> tuple[dict[str, Any], Callable[[], bytes] | None]:
+        record_identity = identity(record_path)
+        record = store.reopen_json_artifact(record_identity)
+        if record.get("measurement_status") != "captured" or record.get("incident"):
+            return record, None
+        wav_identity = identity(record["wav_path"])
+        if (
+            wav_identity.byte_size <= 0
+            or record.get("wav_sha256") != wav_identity.sha256
+            or wav_identity.relative_path not in artifacts[record_identity.relative_path].get("dependencies", [])
+        ):
+            raise MeasurementCaptureIdentityError("measurement_capture_identity_mismatch")
+        return record, partial(store.reopen_artifact, wav_identity)
+
+    return reopen
 
 
 def _text(value: Any) -> str:
@@ -206,12 +202,18 @@ def has_banked_take(bundle_dir: Path) -> bool:
     return next((Path(bundle_dir) / EVIDENCE_ROOT / "artifacts").glob(BANKED_TAKE_GLOB), None) is not None
 
 
-def measurement_documents(bundle_dir: Path) -> Iterator[tuple[Measurement, Mapping[str, Any]]]:
-    """Canonical takes and their metadata, read once and sorted by relative path."""
+def measurement_documents(
+    bundle_dir: Path, *, paths: Container[str] | None = None,
+) -> Iterator[tuple[Measurement, Mapping[str, Any]]]:
+    """Canonical takes and their metadata, read once and sorted by relative path.
+    With ``paths``, a take whose :attr:`Measurement.path` is not in it is never opened."""
     artifacts = Path(bundle_dir) / EVIDENCE_ROOT / "artifacts"
     for take in sorted(artifacts.glob(BANKED_TAKE_GLOB), key=lambda path: path.as_posix()):
+        path = take.relative_to(artifacts).as_posix()
+        if paths is not None and path not in paths:
+            continue
         document = _load(take)
-        row = _row(take.relative_to(artifacts).as_posix(), document)
+        row = _row(path, document)
         if row is not None:
             yield Measurement(*row), document
 

@@ -41,9 +41,8 @@ from . import blend_prescription as blend
 from . import driver_prescription as driver
 from . import room_prescription as room
 from . import topology_prescription as topology
-from .capture_prediction import capture_prediction
+from .capture_prediction import ForwardModelError, capture_prediction
 from .contracts import DRIVER_ROLE_WOOFER
-from .forward_model import ForwardModelError
 from .journey import PHASE_MEASURE
 from .pose_curve import WINDOW_GATED
 from .position_cycle import take_curves

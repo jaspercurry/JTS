@@ -415,7 +415,6 @@ def _drive_one_capture(
     scope = graph_scope or ("drivers" if phase == PHASE_CHECK else "candidate")
     program = _program() if scope == "drivers" else build_verify_program(2000.0, sweep_s=0.3)
     plan = plan or _FakePlan()
-    entry_graph = cam.active_raw
     cam.require_locked_reads = True
     played = []
 
@@ -431,10 +430,6 @@ def _drive_one_capture(
 
         def installed_graph_yaml(self):
             return self.submitted
-
-        async def restore(self):
-            await super().restore()
-            cam.active_raw = entry_graph
 
     async def emit(wav, wav_path, *, timeout_s):
         assert cam.locked
@@ -500,15 +495,10 @@ def _drive_one_capture(
         ),
     )
 
-    async def run():
-        async with session:
-            outcome = await session.measure(spec)
-            assert outcome.stimuli[0].incident == ""
-
-    asyncio.run(run())
+    outcome = asyncio.run(session.measure(spec))
+    assert outcome.incident == ""
     assert graph.scopes == [(scope, spec.candidate_id)]
     assert played == [ROUTING_GRAPH_YAML if scope == "drivers" else APPLIED_GRAPH_YAML]
-    assert cam.active_raw == entry_graph
     record, = records.banked
     assert (record["graph_scope"], record["candidate_id"], record["wav_path"]) == (
         scope, spec.candidate_id, "capture.wav",

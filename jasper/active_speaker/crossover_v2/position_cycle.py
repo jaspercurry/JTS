@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import json
 from collections import Counter
 from pathlib import Path
 from typing import Any, Literal, Mapping, NamedTuple, overload
@@ -20,50 +19,8 @@ from jasper.platform.json_fields import finite_float
 
 from ..measurement_programs import PURPOSE_BASS, PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER
 from ..run_manifest import kept_measurements
-from .contracts import POSITION_EVIDENCE_KIND
-from .journey import PHASE_LATERAL
 from .pose_curve import WINDOW_GATED, WINDOW_UNGATED
 from .record_index import Measurement
-
-#: What a lateral take contributes: the identity, the pose, the verifier and
-#: the candidate. ``candidate_id`` tells apart the takes a cycled pose measures
-#: at ONE bearing.
-_TAKE_FIELDS = ("index", "attempt", "take_id", "position_deg", "role",
-                "wav_sha256", "vertical_deg", "candidate_id")
-
-
-def read_lateral_take(path: Path) -> dict[str, Any] | None:
-    """One banked ``positions/{take_id}.json`` as a lateral take, or ``None``.
-
-    ``None`` for everything that is not one, and the four ways that happens are
-    indistinguishable to the caller: unreadable, not a JSON object, not a
-    position-evidence record, or a CLOUD position (the ordinary case: both
-    groups bank into the same directory).
-
-    The rule is phase, not bearing presence: a banked cloud position also
-    stamps ``position_deg``. A lateral pose is a per-driver measurement, a
-    cloud seat is a summed sweep judged by gating and ripple, so this filters
-    on :data:`~.journey.PHASE_LATERAL`.
-
-    One corrupt sidecar must not cost a reader the takes that are fine, so
-    nothing here raises; what is MISSING is decided by the caller. The accept
-    rule of :func:`~.evidence_packet.build_crossover_evidence_packet`'s
-    ``lateral_poses`` block.
-
-    Returns the record narrowed to :data:`_TAKE_FIELDS`, as banked.
-    """
-    try:
-        raw = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return None
-    if not isinstance(raw, Mapping):
-        return None
-    if raw.get("kind") != POSITION_EVIDENCE_KIND:
-        return None
-    if raw.get("phase") != PHASE_LATERAL:
-        return None
-    return {field: raw.get(field) for field in _TAKE_FIELDS}
-
 
 #: The window a reader names to read each role through its take's own
 #: (:func:`take_window`).

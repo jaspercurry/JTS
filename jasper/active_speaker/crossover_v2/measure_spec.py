@@ -11,7 +11,7 @@ owners: ~1,100 modules including ``numpy`` on a 1 GB Pi.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, replace
 from typing import Any, Mapping, Sequence
 
 from jasper.audio_measurement.excitation import SWEEPS_PER_TAKE
@@ -21,6 +21,7 @@ from jasper.output.speaker_layout import measurement_target_id
 from ..measurement_programs import BRANCH_PAIR_FRONT_REAR, CANDIDATE_LAYERS, validated_stimulus
 from ..test_signal_plan import MAX_DRIVER_TEST_FREQUENCY_HZ, MIN_DRIVER_TEST_FREQUENCY_HZ
 from .contracts import (
+    DESIGN_AXIS_DEG,
     DRIVER_ROLE_WOOFER,
     MEASURE_KIND_CANDIDATE,
     MEASURE_KINDS,
@@ -48,17 +49,16 @@ GRAPH_SCOPES = (GRAPH_SCOPE_DRIVERS, *sorted(CANDIDATE_SCOPES))
 class MeasureSpec:
     """The parameter bundle one ``measure`` runs.
 
-    ``positions`` are signed whole-degree bearings on ``position_axis``, in the
-    frame :class:`~.spatial.PositionGeometry` owns: negative is LEFT of the
-    design axis as seen from the microphone looking at the speaker. ``()`` and
-    ``(0,)`` both name the design axis alone
-    (:data:`~.contracts.DESIGN_AXIS_DEG`). ``pose_prompts`` is what the mover
-    was TOLD, one per position (the ``place`` block's ``prompt`` field);
+    ``position_deg`` is a signed whole-degree bearing on ``position_axis``, in
+    the frame :class:`~.spatial.PositionGeometry` owns: negative is LEFT of the
+    design axis as seen from the microphone looking at the speaker. ``prompt``
+    is what the mover was TOLD (the ``place`` block's ``prompt`` field);
     nothing here names the mover (ADR-0228 §8).
 
-    ``vertical_deg`` is one signed whole-degree elevation above mark height for
-    the whole spec. Nothing on this rig swings in elevation, so a vertical
-    walk states no ``positions``.
+    ``vertical_deg`` is the signed whole-degree elevation above mark height.
+    Nothing on this rig swings in elevation, so a vertical walk commands no
+    bearing and states ``None``, not ``0``: a raised take stays out of every
+    pooled horizontal bearing set.
 
     ``level_dbfs`` is the stimulus level in dBFS a take was levelled to: it
     moves the STIMULUS and never the claim. ``None`` means the stimulus the
@@ -67,8 +67,8 @@ class MeasureSpec:
     """
 
     kind: str
-    positions: tuple[int, ...] = ()
-    pose_prompts: tuple[str, ...] = ()
+    position_deg: int | None = DESIGN_AXIS_DEG
+    prompt: str = ""
     position_axis: str = POSITION_AXIS_HORIZONTAL
     vertical_deg: int = 0
     level_dbfs: float | None = None
@@ -173,55 +173,17 @@ class MeasureSpec:
             raise ValueError(
                 f"a measure kind must be one of {MEASURE_KINDS}, got {self.kind!r}"
             )
-        for bearing in self.positions:
-            # Whole degrees, for the reason `PositionGeometry` gives: the poses
-            # come from tape-measure offsets to a mark placed "about" 1 m out.
-            # `bool` is an `int` and is never a bearing.
-            if isinstance(bearing, bool) or not isinstance(bearing, int):
-                raise ValueError(
-                    "a pose bearing is a whole number of degrees, got "
-                    f"{bearing!r}"
-                )
-        if self.positions and self.position_axis == POSITION_AXIS_VERTICAL:
-            # ``positions`` are HORIZONTAL bearings and nothing on this rig
-            # commands one on a vertical walk. The invariant downstream readers
-            # rely on: a vertical walk's takes carry no bearing, which is what
-            # keeps them out of every pooled bearing set.
-            raise ValueError(
-                f"a {POSITION_AXIS_VERTICAL!r} walk commands no horizontal "
-                f"bearing, so it states no positions; got {self.positions!r}. "
-                "State where the microphone was raised to with vertical_deg"
-            )
-        if self.pose_prompts and len(self.pose_prompts) != len(self.positions or (0,)):
-            raise ValueError(
-                "pose_prompts must name every position or none: "
-                f"{len(self.pose_prompts)} prompts for "
-                f"{len(self.positions or (0,))} positions"
-            )
-        self._check_pose_axis()
-
-    def to_dict(self) -> dict[str, Any]:
-        """This spec as a JSON object: every field, tuples as arrays."""
-        return {
-            spec_field.name: (
-                list(value) if isinstance(value, tuple) else value
-            )
-            for spec_field in fields(self)
-            for value in (getattr(self, spec_field.name),)
-        }
-
-    def _check_pose_axis(self) -> None:
-        """Axis, bearing and elevation, checked by the module that owns the frame."""
+        if (self.position_deg is None) != (self.position_axis == POSITION_AXIS_VERTICAL):
+            raise ValueError(f"only a {POSITION_AXIS_VERTICAL!r} walk commands no horizontal bearing, "
+                             f"got {self.position_deg!r} on {self.position_axis!r}")
+        # Whole degrees, for the reason `PositionGeometry` gives. `bool` is an
+        # `int` and is never a bearing.
+        if self.position_deg is not None and type(self.position_deg) is not int:
+            raise ValueError(f"a pose bearing is a whole number of degrees, got {self.position_deg!r}")
         from .spatial import MARK_DISTANCE_M, PositionGeometry  # lazy: spatial imports NumPy; only pose checks pay for it
 
-        bearings: tuple[int | None, ...] = self.positions or (None,)
-        for bearing in bearings:
-            PositionGeometry(
-                axis=self.position_axis,
-                degrees=bearing,
-                mark_distance_m=MARK_DISTANCE_M,
-                vertical_deg=self.vertical_deg,
-            )
+        PositionGeometry(axis=self.position_axis, degrees=self.position_deg, mark_distance_m=MARK_DISTANCE_M,
+                         vertical_deg=self.vertical_deg)
 
 
 def branch_target_ids_for(branch_pair: str, roles_bands: Sequence[Any]) -> tuple[str, ...]:

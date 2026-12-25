@@ -13,7 +13,7 @@ Every fingerprinted value uses
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
 from jasper.audio_measurement.design_axis import DESIGN_AXIS_DEG, on_design_axis  # re-exported: the kernel owns the mark test
 from jasper.audio_measurement.evidence_identity import (
@@ -43,8 +43,6 @@ __all__ = [
     "POSITION_AXES",
     "POSITION_AXIS_HORIZONTAL",
     "POSITION_AXIS_VERTICAL",
-    "REFERENCE_MARK_DESIGN_AXIS",
-    "ResponseCurve",
     "on_design_axis",
 ]
 
@@ -87,10 +85,6 @@ class CandidateFcDisagreementError(CrossoverV2ContractError):
 
 
 
-def _finite(value: Any, *, field_name: str) -> float:
-    return require_finite(value, field=field_name, error=CrossoverV2ContractError)
-
-
 def _positive(value: Any, *, field_name: str) -> float:
     return require_finite(value, field=field_name, error=CrossoverV2ContractError, positive=True)
 
@@ -101,38 +95,6 @@ def _text(value: Any, *, field_name: str) -> str:
             f"{field_name} must be a non-empty trimmed string"
         )
     return value
-
-
-
-@dataclass(frozen=True, init=False)
-class ResponseCurve:
-    """One magnitude response as exact, finite, fingerprintable points.
-
-    The planner's ``(freqs_hz, db)`` numpy arrays are normalized to plain float
-    tuples: an array is mutable, is not JSON-canonicalizable by the shared
-    fingerprinter, and a non-finite bin must be refused rather than hashed.
-    Values are stored exactly — rounding would be a precision POLICY, and this
-    module owns none.
-    """
-
-    hz: tuple[float, ...]
-    db: tuple[float, ...]
-
-    def __init__(self, hz: Iterable[Any], db: Iterable[Any]) -> None:
-        frequencies = tuple(_finite(value, field_name="curve hz") for value in hz)
-        levels = tuple(_finite(value, field_name="curve db") for value in db)
-        if not frequencies:
-            raise CrossoverV2ContractError("a response curve must have points")
-        if len(frequencies) != len(levels):
-            raise CrossoverV2ContractError(
-                "a response curve needs one level per frequency"
-            )
-        object.__setattr__(self, "hz", frequencies)
-        object.__setattr__(self, "db", levels)
-
-
-    def to_json(self) -> dict[str, Any]:
-        return {"hz": list(self.hz), "db": list(self.db)}
 
 
 
@@ -256,11 +218,6 @@ class CandidateAcousticContext(FingerprintedRecord):
         }
 
 
-#: The spot CHECK asks the household to stand the microphone on. An identity,
-#: not a coordinate: nothing measures where the mark physically is.
-REFERENCE_MARK_DESIGN_AXIS = "design_axis_mark"
-
-
 # The engine's measure/analyze parameter vocabulary (ruling S12, ADR-0228).
 # Declared here, not beside `MeasureSpec`, because quoting the vocabulary from
 # its owning modules costs ~1,100 modules of import.
@@ -291,7 +248,7 @@ POSITION_EVIDENCE_KIND = "jts_crossover_v2_position_evidence"
 BANKED_TAKE_GLOB = "crossover_v2/*/positions/*.json"
 
 #: The key a banked file carries its MEASUREMENT kind under. A record's own
-#: `kind` is its ARTIFACT kind, which `position_cycle`'s readers gate on; a
+#: `kind` is its ARTIFACT kind, which the record index gates on; a
 #: take selection filters by the measurement kind.
 MEASURE_KIND_KEY = "measure_kind"
 

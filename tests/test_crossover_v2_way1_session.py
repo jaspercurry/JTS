@@ -66,7 +66,7 @@ def test_a_three_role_session_is_still_refused():
             fc_hz=None,
             driver_caps_dbfs={"full_range": 0.0},
             session_volume_db=-20.0,
-            seams=FakeSeams().seams(),
+            analyze=FakeSeams().analyze,
             index_phase_map={},
             measurement_protection_sections_by_role={},
         )

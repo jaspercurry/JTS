@@ -26,6 +26,7 @@ from jasper.active_speaker.crossover_v2.door import (
     isolation_hold,
     level_window,
 )
+from jasper.active_speaker.crossover_v2.session_graph import MeasurementSessionGraph
 from jasper.active_speaker.crossover_v2.volume_claim import MeasurementVolumeClaim, OwnerVolumeDoor
 from jasper.active_speaker.measurement_emit import MeasurementGraphProfile, compile_tuning_graph
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate
@@ -42,6 +43,12 @@ from jasper.active_speaker.crossover_section import sections_by_role
 
 ENTRY_CONFIG = "entry.yml"
 VOLUME_STATE = "session_volume.json"
+#: What the door gives back, in order (ADR-0510).
+GIVE_BACK = [
+    pytest.param((MeasurementVolumeClaim, "release"), id="claim"),
+    pytest.param((SessionVolumePlan, "close"), id="volume plan"),
+    pytest.param((MeasurementSessionGraph, "restore"), id="graph"),
+]
 
 
 @pytest.fixture(autouse=True)
@@ -127,8 +134,7 @@ async def test_the_door_installs_a_measurement_graph_and_puts_the_entry_back(
     tmp_path, box,
 ):
     """The whole point: the speaker is held, then left exactly as it was found."""
-    async with _door(tmp_path, box) as door:
-        assert door.graph_fingerprint
+    async with _door(tmp_path, box):
         assert box.loaded, "no measurement graph reached the DSP"
         assert box.loaded[-1] != (tmp_path / ENTRY_CONFIG).read_text()
         assert box.volume_db == pytest.approx(-20.0)
@@ -194,12 +200,21 @@ async def test_where_voice_runs_a_lost_voice_pause_ends_the_run_into_its_restore
     assert box.loaded[-1:] == ([] if pauses == 1 else [(tmp_path / ENTRY_CONFIG).read_text()])
 
 
+@pytest.mark.parametrize("failing", [None, *GIVE_BACK])
 @pytest.mark.parametrize("error", [RuntimeError, asyncio.CancelledError])
-async def test_a_body_that_raises_still_gives_the_speaker_back(tmp_path, box, error):
-    """The give-back is a ``finally``, and the body's failure, a cancel
-    included, is what propagates.
+async def test_a_body_that_raises_still_gives_the_speaker_back(tmp_path, box, monkeypatch, error, failing):
+    """The give-back is a ``finally``, and the body's failure, a cancel included,
+    is what propagates, also when a give-back step fails after it (ADR-0510).
     """
     raised = error()
+    if failing is not None:
+        step = getattr(*failing)
+
+        async def failing_step(*args, **kwargs):
+            await step(*args, **kwargs)
+            raise RuntimeError("give-back")
+
+        monkeypatch.setattr(*failing, failing_step)
     with pytest.raises(error) as caught:
         async with _door(tmp_path, box):
             raise raised
@@ -209,18 +224,20 @@ async def test_a_body_that_raises_still_gives_the_speaker_back(tmp_path, box, er
     assert box.volume_db == pytest.approx(HOUSEHOLD_DB)
 
 
-async def test_a_second_cancel_during_the_give_back_still_gives_the_speaker_back(tmp_path, box, monkeypatch):
+@pytest.mark.parametrize("slow", GIVE_BACK)
+async def test_a_second_cancel_during_the_give_back_still_gives_the_speaker_back(tmp_path, box, monkeypatch, slow):
     """The give-back is shielded: a cancel that lands while the door gives the
-    speaker back cannot strand the fader at measurement level (ADR-0179)."""
-    entered, releasing = asyncio.Event(), asyncio.Event()
-    release = MeasurementVolumeClaim.release
+    speaker back cannot strand the fader at measurement level, or the speaker on
+    a measurement graph (ADR-0179)."""
+    entered, giving_back = asyncio.Event(), asyncio.Event()
+    step = getattr(*slow)
 
-    async def slow_release(self):
-        releasing.set()
+    async def slow_step(*args, **kwargs):
+        giving_back.set()
         await asyncio.sleep(0.01)
-        await release(self)
+        return await step(*args, **kwargs)
 
-    monkeypatch.setattr(MeasurementVolumeClaim, "release", slow_release)
+    monkeypatch.setattr(*slow, slow_step)
 
     async def measure():
         async with _door(tmp_path, box):
@@ -230,7 +247,7 @@ async def test_a_second_cancel_during_the_give_back_still_gives_the_speaker_back
     task = asyncio.create_task(measure())
     await wait_signalled(entered, "the door opened", producer=task)
     task.cancel()
-    await wait_signalled(releasing, "the give-back began", producer=task)
+    await wait_signalled(giving_back, "the give-back began", producer=task)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -332,6 +349,37 @@ async def test_a_cancel_inside_the_open_leaves_no_durable_record(tmp_path, box):
     assert box.volume_db == pytest.approx(HOUSEHOLD_DB)
 
 
+@pytest.mark.parametrize("fault", ["the fader does not move", "the graph is refused", "the graph took, its answer was lost"])
+async def test_a_door_that_fails_to_open_leaves_the_speaker_as_it_found_it(tmp_path, box, monkeypatch, fault):
+    """An open that fails part-way gives back what it took, and a fader that cannot
+    be confirmed costs no graph load (ADR-0179, ADR-0510)."""
+    load, measured = box.set_active_config_raw, []
+
+    async def stuck(_db, **_kwargs):
+        return True
+
+    async def failing_load(config, **kwargs):
+        if measured:
+            return await load(config, **kwargs)
+        measured.append(config)
+        if fault == "the graph is refused":
+            return False
+        await load(config, **kwargs)
+        raise RuntimeError(fault)
+
+    if fault == "the fader does not move":
+        monkeypatch.setattr(box, "set_volume_db", stuck)
+    monkeypatch.setattr(box, "set_active_config_raw", failing_load)
+    with pytest.raises(RuntimeError):
+        async with _door(tmp_path, box):
+            pytest.fail("the door opened")
+
+    assert len(measured) == (fault != "the fader does not move")
+    assert box.live in (None, (tmp_path / ENTRY_CONFIG).read_text())
+    assert box.volume_db == HOUSEHOLD_DB
+    assert not SessionVolumePlan(state_path=tmp_path / VOLUME_STATE).needs_recovery
+
+
 async def test_a_stale_record_from_a_crashed_run_does_not_lock_the_door(
     tmp_path, box,
 ):
@@ -356,8 +404,8 @@ async def test_a_stale_record_from_a_crashed_run_does_not_lock_the_door(
     await claim.release()
     assert state_path.exists(), "the crashed run left no record to drain"
 
-    async with _door(tmp_path, box) as door:
-        assert door.graph_fingerprint
+    async with _door(tmp_path, box):
+        assert box.loaded
 
     assert box.loaded[-1] == (tmp_path / ENTRY_CONFIG).read_text()
 
@@ -408,12 +456,10 @@ async def test_door_needs_a_watch_before_any_volume_write(tmp_path, box):
 
 
 @pytest.mark.parametrize("fail_body", [False, True])
-async def test_graph_restores_after_the_session_leaves_the_hold(tmp_path, box, fail_body):
-    from jasper.active_speaker.crossover_v2.session import TuningSession
-    from jasper.active_speaker.crossover_v2.session_seams import EngineSeams
+async def test_a_window_gives_the_fader_back_and_the_hold_the_graph_after_it(tmp_path, box, fail_body):
+    """See ADR-0510."""
     from jasper.audio_measurement.calibration import MicSensitivity
     from jasper.audio_measurement.wired_capture import WiredSplMonitor
-    from tests.engine_twin import FakePlay, FakeRecords
 
     graph = bind_measurement_graph(_profile(), camilla_factory=lambda: box, config_dir=tmp_path)
     async def run():
@@ -422,10 +468,8 @@ async def test_graph_restores_after_the_session_leaves_the_hold(tmp_path, box, f
             monitor = WiredSplMonitor(MicSensitivity(-12, 18, "1234"), 80, 0)
             async with level_window(-20, hold=hold, spl_monitor=monitor) as door:
                 assert door.spl_monitor is monitor
-                async with TuningSession("test", EngineSeams(door.graph, door.claim, FakeRecords(), FakePlay()),
-                                         -20, lambda: "unused"):
-                    assert len(box.loaded) == 1
-            assert len(box.loaded) == 1
+                assert (box.volume_db, len(box.loaded)) == (-20, 1)
+            assert (box.volume_db, len(box.loaded)) == (HOUSEHOLD_DB, 1)
             if fail_body:
                 raise RuntimeError()
     if fail_body:

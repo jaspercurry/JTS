@@ -18,7 +18,7 @@ import pytest
 from jasper.active_speaker.bundles import open_bundle
 from jasper.active_speaker.commissioning_evidence_store import CommissioningEvidenceStore, EVIDENCE_ROOT
 from jasper.active_speaker.crossover_v2.capture_provenance import analysis_blocks, analysis_provenance
-from jasper.active_speaker.crossover_v2.record_index import reopen_measurement_record
+from jasper.active_speaker.crossover_v2.record_index import measurement_reader
 from jasper.active_speaker.crossover_v2.record_store import BankedRecordStore
 from jasper.active_speaker.crossover_v2.room_selection import select_seat_takes
 from jasper.active_speaker.crossover_v2.take_impulses import write_take_impulses
@@ -832,7 +832,7 @@ def test_a_summed_take_banks_what_a_decode_of_its_recording_reads(tmp_path, monk
                                 raw_record={"measurement_status": "captured", "phase": "lateral"})
     bundle, = {path.parent for path in (tmp_path / "sessions").glob("*/info.json")}
     path, = (take.record_path for take in analyzed_measurements(bundle))
-    wav = reopen_measurement_record(bundle, path)[1]()
+    wav = measurement_reader(bundle)(path)[1]()
     calibration = resolve_setup_calibration(record["capture_setup"], device=record["capture_device"],
                                             root=tmp_path / "calibration")
     samples, rate = decode_wav_to_mono(wav)

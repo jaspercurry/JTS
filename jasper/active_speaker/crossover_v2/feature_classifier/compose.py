@@ -43,9 +43,8 @@ FEATURE_STABILITY_Z = 3.0
 FEATURE_MIN_DEPARTURE_DB = 0.10
 
 #: Two extrema closer together than half a feature band are one feature.
-#: Deliberately NOT :data:`~.feature_classification.VERDICT_MATCH_TOLERANCE_OCTAVES`:
-#: a reference record has peak/dip pairs 0.143 and 0.157 octaves apart, inside
-#: that tolerance, and merging them would delete four genuine features.
+#: No wider: a reference record has peak/dip pairs 0.143 and 0.157 octaves
+#: apart, and merging them would delete four genuine features.
 FEATURE_MIN_SEPARATION_OCT = FEATURE_HALF_OCT
 
 

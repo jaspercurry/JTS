@@ -33,8 +33,8 @@ from tests.active_speaker_fixtures import _active_topology, full_band_rear_docum
 from tests.test_prescription_document import document
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
 from tests.test_round_views_rear import (
-    _PAIR_GAP_MS, _PAIR_LEVEL_GAP_DB, _branch_diagnostic,
-    banked_candidates, packet_of, pair_round, rear_round,
+    _PAIR_GAP_MS, _PAIR_LEVEL_GAP_DB,
+    banked_candidates, packet_of, pair_round, pair_solos, pair_take_blocks, rear_round,
 )
 
 __all__ = ["banked_candidates"]
@@ -176,9 +176,9 @@ def test_prediction_uses_the_pair_spectra_for_bands_and_own_peak_energy(tmp_path
     room = [{"type": "Biquad", "parameters": {"type": "Peaking", "freq": 190.0, "q": 3.0, "gain": -12.0}}]
     unnotched = rear_preview.pair_takes
 
-    def notched(records):
+    def notched(session_dir, records):
         return [replace(take, front=take.front * (notch := camilla_filter_response(room, take.freqs_hz)),
-                        rear=take.rear * notch) for take in unnotched(records)]
+                        rear=take.rear * notch) for take in unnotched(session_dir, records)]
 
     monkeypatch.setattr(rear_preview, "pair_takes", notched)
     # The cancellation branch carries the direct path's all-pass twin and the pair's level gap, so the
@@ -194,7 +194,8 @@ def test_prediction_uses_the_pair_spectra_for_bands_and_own_peak_energy(tmp_path
             "type": "Lowshelf", "freq": 100.0, "q": 0.7, "gain": boost_db}})
     preview = _preview(tmp_path, capsys, {"rear_calibration": section}, root)["preview"]
     assert set(preview["stage"]) == {*rear_operating_facts(section), "round_id", "pair_candidate_id"}
-    takes = notched(record for _, record in purpose_take_records(round_inputs(root).session_dir, purpose="rear"))
+    session = round_inputs(root).session_dir
+    takes = notched(session, (record for _, record in purpose_take_records(session, purpose="rear")))
     for take in takes:
         row = preview["positions"][take.pose_key]
         rear, front = rear_stage_response(section, take.freqs_hz)
@@ -289,22 +290,18 @@ def test_the_preview_answers_the_program_charge_judge_answers(tmp_path, capsys, 
     assert preview["program_charge_db"] > 0
 
 
-def test_pair_takes_share_a_window_and_remove_each_clock_shift():
-    diagnostic = _branch_diagnostic()
-    for index, response in enumerate(diagnostic["responses"]):
-        response["impulse"] = [0.0] * 48 + response["impulse"]
-        response["pre_guard_samples"] += 48
-        response["clock_shift_samples"] = index * 0.75
-    take, = pair_takes([{}, {"branch_diagnostic": diagnostic, "pose_kind": "bearing"}])
+def test_pair_takes_share_a_window_and_remove_each_clock_shift(tmp_path):
+    solos = pair_solos()
+    shifts = {role: index * 0.75 for index, role in enumerate(solos)}
+    take, = pair_takes(tmp_path, [{}, pair_take_blocks(
+        tmp_path, "t", {role: np.pad(solo, (48, 0)) for role, solo in solos.items()},
+        origin_index=288, clock_shifts=shifts)])
     assert take.freqs_hz == pytest.approx(np.fft.rfftfreq(figures.IMPULSE_FFT_SIZE, 1 / 48000))
-    for response, actual in zip(diagnostic["responses"], (take.front, take.rear)):
-        windowed = np.asarray(response["impulse"])[48:]
-        assert take.impulses[response["role"]] == pytest.approx(windowed)
-        expected = np.fft.rfft(windowed, n=figures.IMPULSE_FFT_SIZE) * np.exp(
-            2j * np.pi * take.freqs_hz * response["clock_shift_samples"] / 48000)
-        assert actual == pytest.approx(expected)
-    del diagnostic["responses"][1]["pre_guard_samples"]
-    assert pair_takes([{"branch_diagnostic": diagnostic}]) == []
+    for role, actual in zip(take.impulses, (take.front, take.rear), strict=True):
+        assert take.impulses[role] == pytest.approx(solos[role], abs=1e-7)
+        expected = np.fft.rfft(solos[role], n=figures.IMPULSE_FFT_SIZE) * np.exp(
+            2j * np.pi * take.freqs_hz * shifts[role] / 48000)
+        assert actual == pytest.approx(expected, abs=1e-5)
 
 
 def test_short_coverage_discloses_missing_acoustics(tmp_path, capsys):
@@ -338,16 +335,17 @@ def test_figures_band_and_gradient_reason_are_independent(tmp_path, capsys, monk
 
 def test_repeats_use_mean_magnitudes_and_median_per_take_energy(tmp_path, capsys, monkeypatch):
     root = pair_round(tmp_path)
-    original = pair_takes(record for _, record in purpose_take_records(round_inputs(root).session_dir, purpose="rear"))[0]
+    session = round_inputs(root).session_dir
+    original = pair_takes(session, (record for _, record in purpose_take_records(session, purpose="rear")))[0]
     takes = [replace(original, front=sign * original.front, rear=sign * gain * original.rear)
              for sign, gain in ((1, 0.2), (-1, 1), (1, 4))]
     section = rear_recipe_document()
     section["rear"]["bass"]["muted"] = True
     singles = []
     for take in takes:
-        monkeypatch.setattr(rear_preview, "pair_takes", lambda records, take=take: [take])
+        monkeypatch.setattr(rear_preview, "pair_takes", lambda session_dir, records, take=take: [take])
         singles.append(_preview(tmp_path, capsys, {"rear_calibration": section}, root)["preview"]["positions"][take.pose_key])
-    monkeypatch.setattr(rear_preview, "pair_takes", lambda records: takes)
+    monkeypatch.setattr(rear_preview, "pair_takes", lambda session_dir, records: takes)
     row = _preview(tmp_path, capsys, {"rear_calibration": section}, root)["preview"]["positions"][original.pose_key]
     assert row["repeats"] == 3
     for key in ("early_late_change_db", "band_energy_change_db", "arrival_shift_ms"):

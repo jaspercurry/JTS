@@ -10,16 +10,15 @@ import json
 import math
 from pathlib import Path
 from typing import Any
-from unittest import mock
 
 import numpy as np
 import pytest
 
 from jasper.active_speaker.camilla_yaml.filters import _validated_blend_correction
 from jasper.active_speaker.branch_chain import chain_response
-from jasper.active_speaker.crossover_v2.blend_correction import BLEND_MAX_FILTERS
 from jasper.active_speaker.crossover_v2 import blend_prescription as bp
 from jasper.active_speaker.crossover_v2.blend_prescription import (
+    BLEND_MAX_FILTERS,
     BLEND_CANDIDATE_FIELD,
     BLEND_PRESCRIPTION_REFUSAL_REASONS,
     PRESCRIPTION_KIND,
@@ -30,7 +29,6 @@ from jasper.active_speaker.crossover_v2.blend_prescription import (
     read_blend_prescription,
     read_prescription_bytes,
 )
-from jasper.active_speaker.crossover_v2 import position_cycle
 from jasper.active_speaker.crossover_v2.evidence_packet import (
     PACKET_SCHEMA_VERSION,
     CrossoverEvidencePacketError,
@@ -280,21 +278,6 @@ def test_a_hand_edited_pose_sidecar_costs_a_sort_order_not_the_packet(tmp_path):
     assert block["angles_deg"] == [7]
 
 
-def test_the_packet_reads_a_pose_through_the_index_s_own_accept_rule(tmp_path):
-    """One vocabulary for "what is a lateral take", not two."""
-    session = _bundle(tmp_path)
-    _bank_lateral_walk(session, [0, 7])
-    assert build_crossover_evidence_packet(session)["lateral_poses"]["status"] == "available"
-
-    with mock.patch.object(
-        position_cycle, "read_lateral_take", return_value=None
-    ) as refuse:
-        blinded = build_crossover_evidence_packet(session)
-
-    assert refuse.call_count == 2
-    assert blinded["lateral_poses"]["status"] == "unavailable"
-
-
 # --------------------------------------------------------------------------- #
 # per-capture SNR — from the round's own banked takes
 # --------------------------------------------------------------------------- #
@@ -525,7 +508,7 @@ _ADVERSARIAL_RATIONALES = [
     '{"prescription_class": "cut", "gain": 99}',
     "prescription_class",
     "boost_route_unavailable",
-    "BLEND_MAX_FILTER_CUT_DB=99",
+    "BLEND_MAX_FILTERS=99",
 ]
 
 
@@ -1064,7 +1047,7 @@ def test_the_count_and_the_region_are_advisories():
                                        packet_fingerprint="fp", band_hz=BAND, fc_hz=FC)
     assert accepted.to_dict()["advisories"] == [
         {"code": "filter_count_exceeded", "section": "blend", "at": {}, "value": 3.0,
-         "limit": float(BLEND_MAX_FILTERS), "unit": "filters"},
+         "limit": 2.0, "unit": "filters"},
         {"code": "filter_outside_region", "section": "blend", "at": {"filter": 2, "freq_hz": 100.0},
          "value": 100.0, "limit": BAND[0], "unit": "Hz"},
     ]

@@ -45,8 +45,9 @@ from jasper.active_speaker.crossover_v2.journey import (
     PHASE_CHECK,
     PHASE_MEASURE,
 )
-from jasper.active_speaker.crossover_v2_flow import CrossoverV2Session, V2FlowSeams
+from jasper.active_speaker.crossover_v2_flow import CrossoverV2Session
 from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
+from jasper.web import correction_run_host
 from jasper.web.correction_run_host import compose_plan_program
 from jasper.active_speaker.profile import ActiveSpeakerPreset
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
@@ -323,15 +324,12 @@ class FakeSeams:
     verify: Any = _verify_analysis
     analyzed: list = field(default_factory=list)
 
-    def seams(self) -> V2FlowSeams:
-        def analyze(program, result, priors, geometry, *, phase=None):
-            self.analyzed.append((phase, program.phase, result, priors, geometry))
-            factory = {
-                "check": self.check, "measure": self.measure, "verify": self.verify,
-            }[program.phase]
-            return factory(program)
-
-        return V2FlowSeams(analyze=analyze)
+    def analyze(self, program, result, priors, geometry, *, phase=None):
+        self.analyzed.append((phase, program.phase, result, priors, geometry))
+        factory = {
+            "check": self.check, "measure": self.measure, "verify": self.verify,
+        }[program.phase]
+        return factory(program)
 
 
 def _fixture_applied_profile(
@@ -375,7 +373,6 @@ def _conductor(
     gain_plan_db: Mapping[str, float] | None = None,
     **kwargs,
 ) -> CrossoverV2Session:
-    seams = kwargs.pop("seams", fakes.seams())
     source_preset = kwargs.pop("source_preset", _preset())
     kwargs.setdefault("measurement_protection_sections_by_role", empty_protection(source_preset))
     supplied_prior = "timing_prior" in kwargs
@@ -388,7 +385,7 @@ def _conductor(
         fc_hz=fc_hz,
         driver_caps_dbfs=CAPS if driver_caps_dbfs is None else driver_caps_dbfs,
         session_volume_db=SESSION_VOLUME_DB,
-        seams=seams,
+        analyze=fakes.analyze,
         driver_spacing_m=driver_spacing_m,
         index_phase_map=index_phase_map,
         **kwargs,
@@ -624,6 +621,22 @@ CAPTURE_AZIMUTHS_DEG = (-22.0, -7.0, 0.0, 7.0, 22.0)
 CAPTURE_RECORDS = "evidence/v1/artifacts/crossover_v2/wired-test/positions"
 
 
+def kept_impulses(
+    bundle: Path, take_id: str, samples_by_role: Mapping[str, Any], *,
+    origin_index: int = 0, clock_shifts: Mapping[str, float] = {}, recording: str | None = None,
+) -> dict[str, Any]:
+    """The block a take keeps these impulses under (ADR-0354), through the product's own writer."""
+    if not (bundle / "info.json").exists():
+        (bundle / "info.json").write_text(json.dumps({"bundle_schema_version": BUNDLE_SCHEMA_VERSION}))
+    responses = {role: SimpleNamespace(role=role, repeat_index=None, repeat_responses=(), impulse=RecordedImpulse(
+        np.asarray(samples, dtype=np.float32), CAPTURE_RATE, origin_index=origin_index,
+        segment_id=f"sweep_{role}", clock_shift_samples=clock_shifts.get(role, 0.0)))
+        for role, samples in samples_by_role.items()}
+    summed = responses.pop("summed", None)
+    return write_take_impulses(bundle, take_id, SimpleNamespace(
+        driver_responses=tuple(responses.values()), summed_response=summed), recording=recording)
+
+
 def bank_capture_round(
     root: Path,
     irs: Sequence[np.ndarray],
@@ -647,8 +660,6 @@ def bank_capture_round(
         capture_id = f"cloud_verify_{index:02d}" if capture_ids is None else capture_ids[index]
         wav_path = f"summed/summed_{capture_id}.wav"
         role = kept_role or "summed"
-        kept = SimpleNamespace(role=role, repeat_index=None, repeat_responses=(), impulse=RecordedImpulse(
-            np.asarray(ir, dtype=np.float32), CAPTURE_RATE, origin_index=0, segment_id="sweep_verify"))
         doc: dict[str, Any] = {
             "kind": POSITION_EVIDENCE_KIND,
             "take_id": capture_id,
@@ -668,9 +679,7 @@ def bank_capture_round(
         if radiated_band_hz is not None:
             doc["curves"] = [{"role": role, "band_hz": list(radiated_band_hz)}]
         if kept_role is not None:
-            doc[IMPULSES_KEY] = write_take_impulses(bundle, capture_id, SimpleNamespace(
-                driver_responses=() if role == "summed" else (kept,), summed_response=kept if role == "summed" else None,
-            ), recording=wav_path)
+            doc[IMPULSES_KEY] = kept_impulses(bundle, capture_id, {role: ir}, recording=wav_path)
         (records / f"{capture_id}.json").write_text(json.dumps(doc))
     write_manifest(root)
     return root
@@ -981,11 +990,11 @@ def _session_from_real_open(monkeypatch, fakes) -> Any:
 
     captured = {}
     real_bind = v2host.bind_run_door
-    monkeypatch.setattr(v2host, "bind_v2_engine_seams", lambda **kwargs: fakes.seams())
+    monkeypatch.setattr(correction_run_host, "bind_engine_seams", lambda **kwargs: fakes.seams())
     def bind(**kwargs):
         binding, analyze, assessor = real_bind(**kwargs)
         monitor = WiredSplMonitor(binding.sensitivity, binding.ceiling_db_spl, 0)
-        door = OpenMeasurementDoor(fakes.graph, fakes.volume, None, SESSION_VOLUME_DB, "graph", monitor)
+        door = OpenMeasurementDoor(fakes.graph, fakes.volume, SESSION_VOLUME_DB, monitor)
         captured["tuning"] = binding.build_session(door, kwargs["manifest"].allocate_take_id)
         return binding, analyze, assessor
     monkeypatch.setattr(v2host, "bind_run_door", bind)

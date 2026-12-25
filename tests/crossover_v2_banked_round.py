@@ -36,7 +36,7 @@ from jasper.web.correction_run_host import bind_plan_analysis
 from tests.crossover_v2_fixtures import (
     FakeSeams, _check_analysis, _conductor, _measure_analysis, _verify_analysis, smooth_pose_curve,
 )
-from tests.engine_twin import FakePlay, FakeSeams as TwinSeams, open_session
+from tests.engine_twin import FakePlay, FakeSeams as TwinSeams, twin_door
 from jasper.audio_measurement.program import ExcitationProgram, build_verify_program, render_program_pcm
 from jasper.audio_measurement.wired_capture import encode_wav_s32
 from jasper.active_speaker.bundles import open_bundle
@@ -52,7 +52,6 @@ from jasper.active_speaker.crossover_v2.contracts import (
     DESIGN_AXIS_DEG,
     DRIVER_ROLE_TWEETER,
     DRIVER_ROLE_WOOFER,
-    REFERENCE_MARK_DESIGN_AXIS,
 )
 from jasper.active_speaker.crossover_v2.journey import (
     PHASE_CHECK,
@@ -210,7 +209,7 @@ def store_banked_evidence(round_dir: Path) -> None:
 
 # --------------------------------------------------------------------------- #
 # the flow-banked take shape (moved from spatial/records.py: no product path
-# calls these any more — session.TuningSession._record and
+# calls these any more — session.TuningSession._bank and
 # run_manifest.RunManifest.allocate_take_id are the engine's own producers)
 # --------------------------------------------------------------------------- #
 
@@ -434,7 +433,6 @@ def timing_take_record(
     attempt: int,
     run_id: str,
     stimulus_id: str,
-    reference_mark: str,
     graph_fingerprint: str,
     captured_at: str,
     validity_floor_hz: float | None,
@@ -447,9 +445,8 @@ def timing_take_record(
     claim: TakeClaim = TakeClaim(),
 ) -> dict[str, Any]:
     """The timing take's retained record (ADR-0319): a cloud position's shape,
-    minus the group, plus WHAT was played (``stimulus_id``), WHERE from
-    (``reference_mark``), and WHICH graph it went through
-    (``graph_fingerprint``).
+    minus the group, plus WHAT was played (``stimulus_id``) and WHICH graph it
+    went through (``graph_fingerprint``).
     """
     identity = _take_identity(
         position_id=f"{PHASE_TIMING}_{index:02d}",
@@ -462,7 +459,6 @@ def timing_take_record(
         "position_id": identity["take_id"],
         **identity,
         "stimulus_id": stimulus_id,
-        "reference_mark": reference_mark,
         "prompt": prompt,
         "position_deg": DESIGN_AXIS_DEG,
         "position_axis": spatial.POSITION_AXIS_HORIZONTAL,
@@ -531,7 +527,7 @@ def bank_measure_round(
         *poses,
         timing_take_record(
             index=3 + len(poses), attempt=1,
-            stimulus_id="prog-entry", reference_mark=REFERENCE_MARK_DESIGN_AXIS,
+            stimulus_id="prog-entry",
             # Plausible values so the record is whole, never a number any pin reads.
             validity_floor_hz=200.0, gate_window_ms=7.0, summed_ripple_db=1.0,
             glitch_detected=False, **stamp,
@@ -713,7 +709,7 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
                      _conductor(FakeSeams(), index_phase_map={1: PHASE_LATERAL},
                                 lateral_prompts=(angle_capture.resolve_request(request)[0].prompt,)))
         refs: dict[str, Any] = {}
-        conductor._seams = replace(conductor._seams, analyze=bind_production_analyze(meta=refs))
+        conductor.analyze = bind_production_analyze(meta=refs)
         seams = TwinSeams(play=FakePlay(wav_path=answer.wav_path))
 
         def assessor(*_args, **_kwargs):
@@ -726,13 +722,13 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
 
         async def bank():
             records, analyze = bound(manifest)
-            async with open_session(replace(seams, records=records), session_id=manifest.run_id,
-                                    allocate_take_id=manifest.allocate_take_id) as (session, _):
-                await run_plan(request, session=session, manifest=manifest, analyze=analyze,
-                               captures=(PlanCapture(stop, spec),), assessor=assessor,
-                               aborts={Exception: "internal_error"})
+            await run_plan(replace(request, level=angle_capture.LevelPolicy(level_db=-20)),
+                           door=twin_door(replace(seams, records=records), session_id=manifest.run_id),
+                           manifest=manifest, analyze=analyze,
+                           captures=(PlanCapture(stop, spec),), assessor=assessor,
+                           aborts={Exception: "internal_error"})
             assert manifest.status == ("partial" if analysis_error is not None else "complete")
-            _, record_id = manifest.pending_records[0]
+            _, record_id = manifest.pending
             return json.loads((store.bundle_dir / EVIDENCE_ROOT / "artifacts" / record_id).read_text())
         return asyncio.run(bank())
 

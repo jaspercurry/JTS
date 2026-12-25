@@ -613,16 +613,14 @@ def test_the_classifier_cannot_vouch_into_the_under_read_band():
     """The tripwire for the ONE thing keeping the honest loop out of the
     still-open ~22 kHz-Nyquist under-read band.
     """
-    from jasper.active_speaker.crossover_v2.feature_classification import (
-        VERDICT_MATCH_TOLERANCE_OCTAVES,
-    )
     from jasper.active_speaker.crossover_v2.feature_classifier import (
         TRUSTED_CEILING_HZ, classifiable_band_hz,
     )
 
     # The floor is irrelevant to the ceiling this bounds; any value does.
     classifiable_hi_hz = classifiable_band_hz((100.0, TRUSTED_CEILING_HZ))[1]
-    highest_vouchable_hz = classifiable_hi_hz * 2**VERDICT_MATCH_TOLERANCE_OCTAVES
+    # One smoothing width, a sixth of an octave: a filter aimed at the top feature can sit this far above it.
+    highest_vouchable_hz = classifiable_hi_hz * 2 ** (1 / 6)
 
     # The safety assertion FIRST, so a ceiling change fails with the message
     # that says what to do rather than with a drifted-decimal mismatch.
@@ -635,7 +633,7 @@ def test_the_classifier_cannot_vouch_into_the_under_read_band():
         "dB per-driver limiters remain the only backstop. The "
         "producer-side protection that made R8's widened boost caps safe to "
         "land with that band open has just been removed -- lower "
-        "TRUSTED_CEILING_HZ (or the match tolerance) back down, or close the "
+        "TRUSTED_CEILING_HZ back down, or close the "
         "~22 kHz-Nyquist residue"
     )
     # Today's values, pinned after it so the margin above is legible rather

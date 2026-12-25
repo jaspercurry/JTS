@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The play seam filled: every stage is OBSERVED, and one is disclosed."""
+"""The play seam filled: whether a stimulus played is OBSERVED, never assumed."""
 
 from __future__ import annotations
 
@@ -20,12 +20,7 @@ from tests.crossover_v2_fixtures import _roles
 
 from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
 from jasper.active_speaker.crossover_v2.contracts import MEASURE_KIND_BASELINE
-from jasper.active_speaker.crossover_v2.playback_transaction import (
-    PlaybackInterrupted,
-    STAGE_LOCK,
-    STAGE_READY,
-    STAGE_RESTORE,
-)
+from jasper.active_speaker.crossover_v2.playback_transaction import PlaybackInterrupted
 from jasper.active_speaker.crossover_v2.program_transaction import (
     STIMULUS_ADMISSION_REFUSED,
     STIMULUS_EMISSION_FAILED,
@@ -171,34 +166,26 @@ def _transaction(
 
 
 async def _run(transaction: ProgramPlaybackTransaction) -> Any:
-    return await transaction.run(
-        spec=MeasureSpec(kind=MEASURE_KIND_BASELINE),
-        position_deg=0,
-        prompt="stand at the mark",
-        level_db=LEVEL_DB,
-        stimulus_dbfs=None,
-    )
+    return await transaction.run(spec=MeasureSpec(kind=MEASURE_KIND_BASELINE), level_db=LEVEL_DB)
 
 
-async def test_a_clean_stimulus_reports_restore_and_counts_as_played():
+async def test_a_clean_stimulus_counts_as_played():
     seams = _Seams()
 
     outcome = await _run(_transaction(seams=seams, capture=_Capture()))
 
-    assert outcome.stage_reached == STAGE_RESTORE
     assert outcome.played is True
     assert outcome.playback.emission == "completed"
     assert outcome.incident == ""
     assert seams.locked == 1 and seams.played == 1
 
 
-async def test_a_refused_admission_stops_at_ready_and_never_plays():
-    """MS-4's gate refuses BEFORE any audio, so ``admit`` did not complete."""
+async def test_a_refused_admission_never_plays():
+    """MS-4's gate refuses BEFORE any audio."""
     seams = _Seams(admitted=False)
 
     outcome = await _run(_transaction(seams=seams))
 
-    assert outcome.stage_reached == STAGE_READY
     assert outcome.played is False
     assert outcome.incident == STIMULUS_ADMISSION_REFUSED
     assert outcome.playback.emission == "not_started"
@@ -212,13 +199,12 @@ async def test_a_refused_admission_stops_at_ready_and_never_plays():
     (PlaybackFailureCode.TIMEOUT, "possible"),
 ])
 @pytest.mark.parametrize("cleanup", list(PlaybackCleanupState))
-async def test_a_failed_emission_reports_lock_because_it_got_past_admission(code, emission, cleanup):
+async def test_a_failed_emission_is_not_a_play_and_keeps_what_was_observed(code, emission, cleanup):
     seams = _Seams(play_raises=PlaybackError(
         "aplay died", code=code, wav_path=Path("/tmp/x.wav"),
         alsa_device="null", cleanup_state=cleanup, returncode=-9,
     ))
     outcome = await _run(_transaction(seams=seams))
-    assert outcome.stage_reached == STAGE_LOCK
     assert outcome.played is False
     assert outcome.incident == STIMULUS_EMISSION_FAILED
     assert outcome.playback.as_dict() == {
@@ -234,7 +220,6 @@ async def test_a_failed_emission_reports_lock_because_it_got_past_admission(code
     )), "possible", PlaybackCleanupState.KILL_SENT_REAP_UNCONFIRMED),
 ])
 async def test_cancel_preserves_emission_and_child_cleanup(error, emission, cleanup):
-    from jasper.active_speaker.crossover_v2.playback_transaction import PlaybackInterrupted
     with pytest.raises(PlaybackInterrupted) as stopped:
         await _run(_transaction(seams=_Seams(play_raises=error)))
     assert stopped.value.playback.emission == emission
@@ -329,18 +314,33 @@ async def test_the_program_family_and_the_emission_family_stay_apart(
 
     outcome = await _run(_transaction(seams=seams))
 
-    assert outcome.stage_reached == STAGE_LOCK
     assert outcome.played is False
     assert outcome.incident == expected_incident
 
 
+@pytest.mark.parametrize("raised, incident", [
+    (OSError("the device closed badly"), STIMULUS_EMISSION_FAILED),
+    (ProgramPlaybackError("reap failed"), STIMULUS_PLAY_FAILED),
+])
+async def test_a_device_fault_after_the_play_returned_is_not_a_play(raised, incident):
+    """A take whose playback faulted is never banked, however far its sound got."""
+    class Faulting(_Capture):
+        async def around(self, play, *, program):
+            await play()
+            raise raised
+
+    seams = _Seams()
+    outcome = await _run(_transaction(seams=seams, capture=Faulting()))
+
+    assert seams.played == 1
+    assert (outcome.played, outcome.incident) == (False, incident)
+
+
 async def test_a_box_that_was_never_ready_says_so_in_the_incident():
-    """The disclosed gap, arm one of two: no rung exists below ``ready``."""
     seams = _Seams()
 
     outcome = await _run(_transaction(_Plan(ready=False), seams))
 
-    assert outcome.stage_reached == STAGE_READY
     assert outcome.played is False
     assert outcome.incident == STIMULUS_LEVEL_NOT_READY
     assert seams.played == 0 and seams.locked == 0
@@ -350,7 +350,6 @@ async def test_a_host_that_cannot_compose_a_program_is_an_incident_not_a_raise()
     """A transaction that raised would strand the session and lose the walk."""
     outcome = await _run(_transaction(compose_raises=True))
 
-    assert outcome.stage_reached == STAGE_READY
     assert outcome.played is False
     assert outcome.incident == STIMULUS_NOT_COMPOSED
 
@@ -411,21 +410,19 @@ async def test_a_recorder_that_never_rolled_means_the_stimulus_never_played():
         _transaction(seams=seams, capture=_Capture(start_raises=True))
     )
 
-    assert outcome.stage_reached == STAGE_READY
     assert outcome.played is False
     assert outcome.incident == STIMULUS_NOT_CAPTURED
     assert seams.played == 0 and seams.locked == 0
 
 
 async def test_a_capture_lost_after_the_stimulus_still_reports_it_played():
-    """The same code on the other side of the play, told apart by the STAGE."""
+    """The same code on the other side of the play, told apart by ``played``."""
     seams = _Seams()
 
     outcome = await _run(
         _transaction(seams=seams, capture=_Capture(place_raises=True))
     )
 
-    assert outcome.stage_reached == STAGE_RESTORE
     assert outcome.played is True
     assert outcome.playback.emission == "completed"
     assert outcome.incident == STIMULUS_NOT_CAPTURED
@@ -439,8 +436,7 @@ async def test_a_play_failure_under_a_bound_capture_is_still_a_play_failure():
 
     outcome = await _run(_transaction(seams=seams, capture=capture))
 
-    assert outcome.stage_reached == STAGE_READY
-    assert outcome.incident == STIMULUS_ADMISSION_REFUSED
+    assert (outcome.played, outcome.incident) == (False, STIMULUS_ADMISSION_REFUSED)
     assert capture.log == ["rolled"], "the recorder rolled and the play refused"
 
 
@@ -496,7 +492,6 @@ async def test_an_async_compose_is_awaited_rather_than_passed_through():
 
     outcome = await _run(transaction)
 
-    assert outcome.stage_reached == STAGE_RESTORE
     assert outcome.played is True
     assert outcome.playback.emission == "completed"
     assert seams.played == 1, "the awaited program never reached the speaker"
@@ -624,7 +619,7 @@ async def test_scope_evaluator_failure_is_a_typed_unplayed_take(tmp_path, fault)
         level_reference_yaml=reference, roles=_roles())
     outcome = await ProgramPlaybackTransaction(compose=compose, session_volume_plan=_Plan(), capture=_Capture()).run(
         spec=MeasureSpec(kind="baseline", graph_scope="drivers", program_phase="check"),
-        position_deg=None, prompt="", level_db=-20, stimulus_dbfs=None)
-    assert (outcome.stage_reached, outcome.incident, outcome.played) == (STAGE_READY, STIMULUS_NOT_COMPOSED, False)
+        level_db=-20)
+    assert (outcome.incident, outcome.played) == (STIMULUS_NOT_COMPOSED, False)
     assert outcome.playback.emission == "not_started"
     assert list(tmp_path.iterdir()) == []
