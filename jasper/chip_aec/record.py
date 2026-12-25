@@ -4,11 +4,9 @@
 
 """The chip-AEC commissioning outcome record: one shape, one owner.
 
-`jasper-aec-commission` writes the last run's verdict here; jasper-control
-reads it into the `/aec` `commission` object. This module owns the path, the
-persisted keys, and the public projection so the writer and the reader cannot
-drift. It stays stdlib-only apart from `atomic_io` so the long-lived control
-daemon can import it without pulling the commissioner's numpy stack.
+`jasper-aec-commission` writes the last run's verdict; jasper-control reads it
+into the `/aec` `commission` object. Stays free of the commissioner's numpy
+stack, because the long-lived control daemon imports it.
 """
 
 from __future__ import annotations
@@ -50,16 +48,13 @@ class CommissionOutcome:
         )
 
     def to_public(self, *, running: bool) -> dict[str, Any]:
-        """The `/aec` `commission` object.
-
-        `running` is live unit truth, not part of the record, so the caller
-        supplies it.
-        """
+        """The `/aec` `commission` object. `running` is live unit truth, not part
+        of the record."""
         return {"running": running, "state": self.state, "detail": self.detail}
 
 
 def read(path: Path) -> CommissionOutcome | None:
-    """The record at ``path``, or None when it is absent or unreadable."""
+    """None when the record is absent or unreadable."""
     data = read_json_mapping(path)
     if data is None:
         return None
@@ -73,7 +68,7 @@ def read(path: Path) -> CommissionOutcome | None:
 
 
 def write(path: Path, outcome: CommissionOutcome) -> None:
-    """Publish ``outcome`` atomically. Raises OSError; callers set policy."""
+    """Publish atomically. Raises OSError; callers set policy."""
     atomic_write_json(
         path,
         {

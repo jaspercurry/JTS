@@ -4,9 +4,9 @@
 
 """Pure XVF3800 alignment contract and commissioning signal analysis.
 
-This leaf performs no USB, ALSA, service, volume, or filesystem writes.  It
-owns the small durable artifact schema, K-minus-live-queue math, global
-four-microphone delay choice, and the two objective capture verdicts.
+No USB, ALSA, service or volume access; the only file access is a read. Owns
+the artifact schema, the K-minus-live-queue math, the global four-microphone
+delay choice, and the two capture verdicts.
 """
 
 from __future__ import annotations
@@ -30,34 +30,22 @@ if TYPE_CHECKING:
 ARTIFACT_PATH = Path("/var/lib/jasper/chip-aec-alignment.json")
 ARTIFACT_KIND = "jts.xvf3800-chip-aec-alignment"
 ARTIFACT_SCHEMA = 3
-# The reference window: the precision K is defined against.  The median of
+# The reference window that K's precision is defined against: the median of
 # QUEUE_SAMPLE_COUNT chip-reference readings whose range is at most
-# QUEUE_MAX_SPREAD frames.  Windows at other mix cadences are held to the same
-# median precision rather than to these literal numbers — `required_queue_samples`.
+# QUEUE_MAX_SPREAD frames. `required_queue_samples` holds other windows to the
+# same median precision.
 QUEUE_SAMPLE_COUNT = 8
 QUEUE_MAX_SPREAD = 16
 # How far the two halves of an accepted window may disagree on their median.
+# `required_queue_samples` bounds SAMPLING noise only: a queue that walks away
+# steadily holds any spread if you stop looking soon enough.
 #
-# `required_queue_samples` bounds the SAMPLING noise a window's median carries:
-# it holds `spread / sqrt(readings)` at or under the reference window's
-# QUEUE_MAX_SPREAD / sqrt(QUEUE_SAMPLE_COUNT).  It says nothing about the median
-# having MOVED across the window, and a queue walking steadily away from its
-# start holds any spread you like if you stop looking soon enough.  This is the
-# bound on that movement, measured as the gap between the first half's median
-# and the last half's.
-#
-# The value is three times the worst median-error scale the precision rule
-# permits, so a still queue passes on noise alone: for a window of `n` readings
-# spanning `s` frames the two half-medians differ with a standard deviation
-# near `s / sqrt(n)`, which the precision rule caps at that same scale — jts3's
-# realised window (235 readings, spread 86) sits at 3.03 sigma, so a boot
-# false-rejects about one time in 400 and re-evaluates on the next read inside
-# the same budget.  What it rejects is drift: across a window spanning T
-# seconds it refuses anything past 2 * QUEUE_MAX_MEDIAN_DRIFT / T frames per
-# second — 6.8 f/s at jts3's 5.0 s window, 17 f/s at jts.local's 2.0 s one.
-# That is looser than the pre-#2253 rule's ~8 f/s on a fine cadence, because
-# that number was the 16-frame spread bound doing double duty and no bound of
-# that shape survives a box whose write jitter alone is 86 frames.
+# Three times the worst median-error scale the precision rule permits: for `n`
+# readings spanning `s` frames the half-medians differ with a standard deviation
+# near `s / sqrt(n)`. jts3's window (235 readings, spread 86) sits at 3.03 sigma,
+# so a boot false-rejects about one time in 400 and re-evaluates on the next
+# read. Over T seconds it refuses drift past 2 * QUEUE_MAX_MEDIAN_DRIFT / T
+# frames per second: 6.8 f/s at jts3's 5.0 s window, 17 f/s at jts.local's 2.0 s.
 QUEUE_DRIFT_NOISE_SIGMAS = 3
 QUEUE_MAX_MEDIAN_DRIFT = math.ceil(
     QUEUE_DRIFT_NOISE_SIGMAS * QUEUE_MAX_SPREAD / math.sqrt(QUEUE_SAMPLE_COUNT)
@@ -65,26 +53,24 @@ QUEUE_MAX_MEDIAN_DRIFT = math.ceil(
 WINDOW_CENTER = 20.5
 MAX_CENTER_ERROR = 2.0
 MIN_EDGE_MARGIN = 8
-# One trial per mic: the measured per-mic spread is <= 1 sample, and the final
-# re-measure phase is the outlier check — it re-times at the chosen SYS_DELAY
-# and `_final_timing` refuses an off-centre result.
+# One trial per mic: the measured per-mic spread is <= 1 sample, and
+# `_final_timing` re-times at the chosen SYS_DELAY and refuses an off-centre
+# result.
 TIMING_TRIALS = 1
 MIC_COUNT = 4
 # A candidate arrival is a correlation peak at least this much of the global
 # maximum.  The sweep's cross-correlation oscillates at the band centre
 # (~1950 Hz, ~8 samples at 16 kHz) and its side-lobes reach ~0.5 of their peak.
 MIN_ARRIVAL_FRACTION = 0.65
-# Past the chip's causal window a candidate is a distinct earlier arrival
-# rather than a side-lobe of the strongest peak; inside it, the strongest peak
-# is already a legal answer — see `_arrival_index`.
+# Past the chip's causal window a candidate is a distinct earlier arrival, not a
+# side-lobe; inside it, the strongest peak is already a legal answer.
 DISTINCT_ARRIVAL_MIN_SAMPLES = xvf3800.CHIP_AEC_FIRST_PEAK_HARD_MAX
 MIN_PEAK_RATIO = 1.10
 MIN_TIMING_PEAK = 0.20
 MIN_RAW_EXCESS_SNR_DB = 10.0
 MIN_BEAM_ACQUISITION_DB = 8.0
 MIN_BEAM_SUPPRESSION_DB = 10.0
-# What the level probe aims the raw mics at: the stricter of the two level
-# gates, plus a margin, so clearing it clears both.
+# The level probe's aim: the stricter of the two level gates, plus a margin.
 LEVEL_TARGET_MARGIN_DB = 5.0
 TARGET_RAW_EXCESS_SNR_DB = (
     max(MIN_RAW_EXCESS_SNR_DB, MIN_BEAM_ACQUISITION_DB) + LEVEL_TARGET_MARGIN_DB
@@ -94,7 +80,6 @@ RATE = 16_000
 PLAYBACK_RATE = 48_000
 CAPTURE_CHANNELS = xvf3800.RECOMMENDED_CAPTURE_CHANNELS
 GUARD = 5_600
-# The same quiet guard expressed at the playback rate.
 GUARD_48K = GUARD * PLAYBACK_RATE // RATE
 ACTIVE = 4_800
 CLIP = 32_767
@@ -120,24 +105,19 @@ def median_samples(values: Sequence[int | float]) -> int:
 
 
 def required_queue_samples(spread: float) -> int:
-    """Return how many chip-reference readings a window of ``spread`` frames needs.
+    """How many chip-reference readings a window of ``spread`` frames needs.
 
-    outputd samples ``snd_pcm_delay`` once per completed chip-reference write, so
-    a window is a run of per-write readings and its spread is the writer's own
-    jitter.  How wide that jitter runs is a property of the mix cadence: one mix
+    outputd reads ``snd_pcm_delay`` once per completed chip-reference write, so
+    the spread is the writer's own jitter, a property of the mix cadence: one mix
     period carries ``period_frames × chip_rate / dac_rate`` reference frames, and
-    a burst wider than the writer's ALSA ring makes every write block, so where
-    the reading lands at write completion moves with scheduling slack.  A fine
-    cadence fits inside the ring and barely moves; a coarse one sweeps most of a
-    burst.  jts.local (128-frame mix period) measures a spread of 11; jts3
-    (1024-frame period) measures 86 with the same writer geometry.
+    a burst wider than the writer's ALSA ring makes every write block. jts.local
+    (128-frame mix period) measures a spread of 11; jts3 (1024-frame period)
+    measures 86 with the same writer geometry.
 
-    What has to hold across both is the precision of the MEDIAN, because K is
-    ``commissioned SYS_DELAY + median(commissioned window)`` and boot applies
-    ``K - median(live window)``.  The median's sampling error scales as
-    ``spread / sqrt(samples)``, so pinning that ratio to the reference window's
-    value gives every cadence the precision K was measured with — a wider spread
-    buys back its precision by sampling longer, not by relaxing the bar.
+    The MEDIAN's precision must hold across both, because boot applies
+    ``K - median(live window)``. Its sampling error scales as
+    ``spread / sqrt(samples)``, so a wider spread buys back its precision by
+    sampling longer, not by relaxing the bar.
     """
 
     if not math.isfinite(spread) or spread < 0:
@@ -147,12 +127,10 @@ def required_queue_samples(spread: float) -> int:
 
 
 def queue_median_drift(queue_samples: Sequence[int | float]) -> int:
-    """Return how far a window's first and last halves disagree on their median.
+    """How far a window's first and last halves disagree on their median.
 
-    ``queue_samples`` must be in the order the writer produced them — this is
-    the one place in the contract where that ordering is load-bearing, because
-    a window is split in time here.  An odd-length window drops its middle
-    reading so both halves are the same size.
+    ``queue_samples`` must be in the order the writer produced them. An
+    odd-length window drops its middle reading.
     """
 
     half = len(queue_samples) // 2
@@ -166,11 +144,9 @@ def queue_median_drift(queue_samples: Sequence[int | float]) -> int:
 def queue_window_is_stable(queue_samples: Sequence[int | float]) -> bool:
     """Whether a window carries a median K can be measured against.
 
-    Two independent conditions, both required: it estimates its median as
-    precisely as the reference window did (`required_queue_samples`), and its
-    median held still across the window (`QUEUE_MAX_MEDIAN_DRIFT`).  The first
-    bounds sampling noise, the second bounds movement; neither implies the
-    other.  The samples are time-ordered — see `queue_median_drift`.
+    Both conditions are required: `required_queue_samples` bounds sampling noise,
+    `QUEUE_MAX_MEDIAN_DRIFT` bounds movement, and neither implies the other. The
+    samples are time-ordered.
     """
 
     if not queue_samples:
@@ -185,15 +161,11 @@ def runtime_sys_delay(
     k_samples: int,
     queue_samples: Sequence[int | float],
 ) -> int:
-    """Return ``K - median(the live queue window)``; never clamp.
+    """``K - median(the live queue window)``; refuses, never clamps.
 
     ``K = commissioned SYS_DELAY + median(commissioned window)``, so subtracting
-    the live median is what absorbs a reference queue that re-opened at a
-    different fill: the queue term is real transport delay, and a moved median
-    is the case K exists to answer, not a fault (ADR-0223).
-
-    The chip's declared ``CHIP_AEC_SYS_DELAY_MIN..MAX`` range refuses outright:
-    it is the driver cap, and nothing may be written outside it.
+    the live median absorbs a reference queue that re-opened at a different fill:
+    a moved median is the case K exists to answer, not a fault (ADR-0223).
     """
 
     if type(k_samples) is not int:
@@ -217,8 +189,7 @@ class AlignmentIdentity:
     output_id: str
     output_hardware_key: str
     output_pcm: str
-    # outputd's negotiated hw_params sample format (STATUS ``dac.format``),
-    # recorded for forensics only; excluded from comparison — ADR-0190.
+    # outputd's negotiated hw_params sample format (STATUS ``dac.format``).
     output_format: str
     output_rate: int
     output_channels: int
@@ -249,17 +220,15 @@ class AlignmentIdentity:
             raise ValueError("alignment identity geometry must be positive integers")
 
 
-# Recorded on every artifact for forensics only; excluded from comparison —
-# ADR-0190.
+# On every artifact for forensics; excluded from comparison. See ADR-0190.
 RECORDED_ONLY_IDENTITY_FIELDS = frozenset({"xvf_variant", "beam_plan", "output_format"})
-# What K was actually measured against: every field but the two sets above.
+# What K was measured against.
 HARDWARE_CLASS_IDENTITY_FIELDS = tuple(
     name
     for name in AlignmentIdentity.__dataclass_fields__
     if name not in PER_UNIT_IDENTITY_FIELDS
     and name not in RECORDED_ONLY_IDENTITY_FIELDS
 )
-# `identity_divergence`'s default walk.
 COMPARED_IDENTITY_FIELDS = tuple(
     name
     for name in AlignmentIdentity.__dataclass_fields__
@@ -270,14 +239,12 @@ COMPARED_IDENTITY_FIELDS = tuple(
 def hardware_class_identity(
     identity: AlignmentIdentity | Mapping[str, Any],
 ) -> AlignmentIdentity:
-    """Return an identity carrying only what names the hardware CLASS.
+    """An identity carrying only what names the hardware CLASS.
 
-    A mapping — a shipped registry row, which carries only
-    `HARDWARE_CLASS_IDENTITY_FIELDS` — is held to `AlignmentIdentity`'s own
-    field rules by filling the rest with a placeholder, so a malformed row
-    fails where it is declared rather than at boot.  The placeholder is why
-    the per-unit and recorded-only fields of the result mean nothing; only
-    `HARDWARE_CLASS_IDENTITY_FIELDS` may be read off it.
+    A mapping (a shipped registry row, which carries only
+    `HARDWARE_CLASS_IDENTITY_FIELDS`) gets a placeholder in the other fields so
+    `AlignmentIdentity`'s field rules apply and a malformed row fails where it is
+    declared. Only `HARDWARE_CLASS_IDENTITY_FIELDS` may be read off the result.
     """
 
     if isinstance(identity, AlignmentIdentity):
@@ -294,11 +261,8 @@ def hardware_class_identity(
 def hardware_class_key(
     identity: AlignmentIdentity | Mapping[str, Any],
 ) -> tuple[Any, ...]:
-    """Return what an identity says about the hardware CLASS, in field order.
-
-    Two boxes sharing this key share everything K was measured against, so a
-    proof banked on one describes the other (ADR-0101).
-    """
+    """What an identity says about the hardware CLASS, in field order. A proof
+    banked on one box describes every box that shares this key (ADR-0101)."""
 
     resolved = hardware_class_identity(identity)
     return tuple(getattr(resolved, name) for name in HARDWARE_CLASS_IDENTITY_FIELDS)
@@ -310,16 +274,11 @@ def identity_divergence(
     *,
     fields: Sequence[str] = COMPARED_IDENTITY_FIELDS,
 ) -> tuple[str, ...]:
-    """Return the identity fields that differ, in declaration order.
+    """The identity fields that differ, in declaration order.
 
-    The default walk is `COMPARED_IDENTITY_FIELDS` — every field except
-    `RECORDED_ONLY_IDENTITY_FIELDS`, which carry no timing story and so never
-    diverge (ADR-0190).  The names are what a household needs to see, so they
-    travel rather than a verdict; a caller splits them against
-    `PER_UNIT_IDENTITY_FIELDS`.  ``fields`` narrows the walk further — a
-    shipped class row compares only `HARDWARE_CLASS_IDENTITY_FIELDS`, because
-    its per-unit fields are the placeholder `hardware_class_identity` filled
-    in.
+    The names travel rather than a verdict: a household needs to see them. A
+    shipped class row passes ``fields=HARDWARE_CLASS_IDENTITY_FIELDS`` because
+    its other fields are `hardware_class_identity`'s placeholder.
     """
 
     return tuple(
@@ -330,13 +289,12 @@ def identity_divergence(
 
 
 def validate_banked_delays(k_samples: int, sys_delay: int) -> None:
-    """Apply the rules a banked K/SYS_DELAY pair passes wherever it is banked.
+    """The rules a K/SYS_DELAY pair passes: commissioned, shipped, or resolved
+    at boot from a live queue.
 
     ``CHIP_AEC_SYS_DELAY_MIN..MAX`` is the chip's DECLARED driver cap, so this
-    refuses rather than clamps — for a commissioned artifact, a shipped
-    hardware-class default, and the delay boot resolves from a live queue
-    alike.  The message names no source for that reason, and carries the
-    refused value: how far past the cap it landed is the whole diagnostic.
+    refuses rather than clamps. The message carries the refused value: how far
+    past the cap it landed is the diagnostic.
     """
 
     if type(k_samples) is not int or type(sys_delay) is not int:
@@ -354,11 +312,8 @@ def validate_banked_delays(k_samples: int, sys_delay: int) -> None:
 class AlignmentArtifact:
     identity: AlignmentIdentity
     k_samples: int
-    # The SYS_DELAY the commissioner verified — the one that passed the causal
-    # window, the convergence transition, and the >= 10 dB beam suppression.
-    # A schema field held to the driver cap by `validate_banked_delays`, and
-    # journalled at boot — but boot resolves its own delay from K and the live
-    # queue and does not bound itself against this one (ADR-0223).
+    # The SYS_DELAY the commissioner verified. Boot journals it but resolves its
+    # own delay from K and the live queue, not bounded against this (ADR-0223).
     sys_delay: int
 
     def __post_init__(self) -> None:
@@ -384,10 +339,8 @@ def artifact_from_dict(value: object) -> AlignmentArtifact:
     schema = value["schema"]
     if type(schema) is not int or schema != ARTIFACT_SCHEMA:
         # A newer schema is what a rollback leaves behind
-        # (JASPER_DEPLOY_ALLOW_DOWNGRADE); an older one predates a key this
-        # build requires to compare the commissioned identity. Either way this
-        # build cannot apply the K it banks, so `resolve_banked_alignment`
-        # treats it like any other unreadable artifact.
+        # (JASPER_DEPLOY_ALLOW_DOWNGRADE); an older one lacks a key the identity
+        # compare needs. `resolve_banked_alignment` treats both as unreadable.
         raise ValueError("alignment artifact schema is unsupported")
     identity = value["identity"]
     fields = set(AlignmentIdentity.__dataclass_fields__)
@@ -478,10 +431,9 @@ def choose_delay(evidence: Sequence[MicTiming]) -> DelayChoice:
 class TimingResult:
     """One timing capture's arrival, the peaks it was chosen over, and levels.
 
-    ``competitor_*`` is the strongest peak AFTER the arrival — the reflection
-    the chip's own tail models, recorded so the journal shows what was skipped.
-    ``earlier_*`` is what ``peak_ratio`` gates on: only correlation BEFORE the
-    arrival can disprove it.
+    ``competitor_*`` is the strongest peak AFTER the arrival, the reflection the
+    chip's own tail models. ``earlier_*`` is what ``peak_ratio`` gates on: only
+    correlation BEFORE the arrival can disprove it.
     """
 
     lag: int
@@ -524,8 +476,6 @@ class TimingResult:
 
 
 class Rejected(ValueError):
-    """A capture an objective gate refused, carrying why."""
-
     def __init__(self, label: str, fields: dict[str, Any]) -> None:
         self.fields = fields
         super().__init__(
@@ -557,8 +507,8 @@ def dbfs_rms(values: np.ndarray) -> float:
 
 
 def _arrival_index(corr: np.ndarray) -> int:
-    """Index of the first arrival: the strongest peak, unless a candidate is
-    more than DISTINCT_ARRIVAL_MIN_SAMPLES earlier, when the earliest wins.
+    """The strongest peak, unless a candidate is more than
+    DISTINCT_ARRIVAL_MIN_SAMPLES earlier, when the earliest wins.
 
     The XVF3800 needs its reference causal against the FIRST arrival only (User
     Guide v3.2.1 s4.2.4), so a louder later reflection must not take the lag.
@@ -663,8 +613,8 @@ def _capture_windows(
 
     The post-guard begins at the sweep's last sample, so it holds the reverb
     tail, which rises with the fader; only the pre-guard is a level-independent
-    noise floor.  ``quiet_from_pre_guard`` is for a caller sizing a fader move.
-    The gate keeps the ``max`` of both: it judges a capture, not a fader.
+    noise floor. ``quiet_from_pre_guard`` is for a caller sizing a fader move; a
+    gate that judges a capture keeps the ``max`` of both.
     """
 
     import numpy as np
@@ -760,8 +710,8 @@ class LevelProbe:
     def offset_db(self, step_cap_db: float) -> float:
         """One step toward `TARGET_RAW_EXCESS_SNR_DB`, saturated upward.
 
-        ASSUMES the fader moves raw excess SNR dB for dB — valid while the
-        pre-guard is noise-dominated.  A clipped capture understates its own
+        ASSUMES the fader moves raw excess SNR dB for dB: valid while the
+        pre-guard is noise-dominated. A clipped capture understates its own
         excitation, so it caps at zero and `analyze_product` refuses it.
         """
 
@@ -772,11 +722,8 @@ class LevelProbe:
         )
 
     def reaches_target(self, step_cap_db: float) -> bool:
-        """Whether ONE capped step lands on the target.
-
-        A clipped capture is never asked to: its step caps at zero, so it can
-        only fail this, and `analyze_product`'s clip gate is the right refusal.
-        """
+        """Whether ONE capped step lands on the target. True for a clipped
+        capture: `analyze_product`'s clip gate is the right refusal for it."""
 
         return bool(self.clipped_samples) or (
             self.raw_excess_snr_db + self.offset_db(step_cap_db)

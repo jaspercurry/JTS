@@ -2,11 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Seeed ReSpeaker XVF3800 (USB UA variant) — mic profile.
-
-Chip control library: jasper/xvf/xvf_host.py (JTS-owned USB
-vendor-control helper used for chip-side parameter reads/writes).
-"""
+"""Seeed ReSpeaker XVF3800 (USB UA variant) mic profile. Chip control:
+jasper/xvf/xvf_host.py."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -18,19 +15,14 @@ from jasper.platform.env_load import parse_bool_value
 from jasper.platform.json_fields import json_fingerprint
 
 
-# ---------------------------------------------------------------------
-# Identity
-# ---------------------------------------------------------------------
-
 USB_VID_PID = "2886:001a"
 FLEX_USB_VID_PID = "2886:0022"
 USB_VID_PIDS = (USB_VID_PID, FLEX_USB_VID_PID)
 DISPLAY_NAME = "Seeed ReSpeaker XVF3800 (USB UA/Flex)"
 
-# ALSA card names as enumerated by snd-usb-audio (the kernel's literal
-# `id` field). The legacy square USB firmware enumerates as `Array`;
-# the ReSpeaker Flex linear/circular USB firmware enumerates by firmware
-# family, e.g. `L16K6Ch` for the 16 kHz linear 6-channel build.
+# The kernel's literal `id` field from snd-usb-audio. The legacy square USB
+# firmware enumerates as `Array`; ReSpeaker Flex firmware by family, e.g.
+# `L16K6Ch` for the 16 kHz linear 6-channel build.
 ALSA_CARD_NAME = "Array"
 FLEX_LINEAR_2CH_ALSA_CARD_NAME = "L16K2Ch"
 FLEX_LINEAR_ALSA_CARD_NAME = "L16K6Ch"
@@ -44,23 +36,16 @@ ALSA_CARD_NAMES = (
     FLEX_CIRCULAR_ALSA_CARD_NAME,
 )
 
-# The reconciler-owned env keys that name this mic: which ALSA card the AEC
-# bridge captures, and whether its on-chip AEC runs.
+# Reconciler-owned env keys.
 AEC_MIC_DEVICE_ENV = "JASPER_AEC_MIC_DEVICE"
 CHIP_AEC_ENABLED_ENV = "JASPER_AEC_CHIP_AEC_ENABLED"
 
 
-# ---------------------------------------------------------------------
-# Firmware variants
-# ---------------------------------------------------------------------
-
 @dataclass(frozen=True)
 class ChipBeamLeg:
-    """One chip-emitted hardware-AEC beam stream.
-
-    token is the frozen JTS wake-leg identifier. It is not a UI
-    label and must not be re-used for a different physical beam plan.
-    """
+    """One chip-emitted hardware-AEC beam stream. ``token`` is the frozen JTS
+    wake-leg identifier: never a UI label, never re-used for a different physical
+    beam plan."""
 
     token: str
     channel_index: int
@@ -79,13 +64,9 @@ class ChipBeamLeg:
 
 @dataclass(frozen=True)
 class ChipBeamPlan:
-    """Geometry-specific XVF chip beam configuration.
-
-    This is the line between "the chip can produce some processed
-    channels" and "JTS is allowed to label/use those channels as a
-    production wake profile." Flex linear intentionally has no production
-    plan yet; hardware evidence can add one later without changing the
-    square-board contract.
+    """Geometry-specific XVF chip beam configuration: the line between "the chip
+    can produce processed channels" and "JTS may use those channels as a
+    production wake profile". Flex has no production plan.
     """
 
     plan_id: str
@@ -115,7 +96,7 @@ class FirmwareVariant:
 
 @dataclass(frozen=True)
 class RuntimeProfile:
-    """Detected XVF runtime facts used by reconcilers and status surfaces."""
+    """Detected XVF runtime facts for reconcilers and status surfaces."""
 
     present: bool
     variant: FirmwareVariant | None
@@ -187,7 +168,7 @@ RECOMMENDED_CAPTURE_CHANNELS = 6
 
 @dataclass(frozen=True)
 class FirmwareUpdateTarget:
-    """One firmware update JTS can perform without guessing geometry."""
+    """A firmware update that needs no guess about geometry."""
 
     target_id: str
     from_variant_ids: tuple[str, ...]
@@ -200,12 +181,9 @@ class FirmwareUpdateTarget:
     expected_size_bytes: int
     upstream_dir_url: str
     expected_capture_channels: int = RECOMMENDED_CAPTURE_CHANNELS
-    #: Provenance the LEGACY square build publishes and the Flex family does
-    #: not: the Flex blobs carry no build-repo hash; their version is only in
-    #: the blob filename. Empty means "this family does not report it" — a
-    #: recording's metadata omits the key rather than borrowing another
-    #: family's answer (#4361). ``sha256`` above is the provenance every
-    #: family does carry.
+    #: Published by the LEGACY square build only: a Flex blob carries its version
+    #: in its filename and no build-repo hash. Empty means "this family does not
+    #: report it"; never borrow another family's answer.
     known_good_as_of: str = ""
     build_repo_hash: str = ""
 
@@ -265,11 +243,8 @@ def chip_aec_profile_commands(
     *,
     sys_delay: int = CHIP_AEC_SYS_DELAY_DEFAULT,
 ) -> tuple[tuple[str, list[int | float]], ...]:
-    """Return the one production XVF profile, safely bracketed by bypass.
-
-    Commissioning varies only ``AUDIO_MGR_SYS_DELAY``. Gains, filters, beam
-    geometry, muxing, and the SHF arm sequence are fixed product policy here.
-    """
+    """The one production XVF profile, bracketed by bypass. Commissioning varies
+    only ``AUDIO_MGR_SYS_DELAY``."""
 
     if len(plan.legs) != 2:
         raise ValueError("production chip-AEC requires exactly two beam legs")
@@ -303,7 +278,7 @@ CHIP_AEC_COMMISSIONED_PARAM = "AUDIO_MGR_SYS_DELAY"
 
 
 def chip_aec_fixed_profile_fingerprint(plan: ChipBeamPlan) -> str:
-    """Fingerprint fixed profile + reference facts while excluding SYS_DELAY."""
+    """Fingerprint of the profile + reference facts, excluding SYS_DELAY."""
 
     commands: list[list[object]] = []
     for name, values in chip_aec_profile_commands(plan, sys_delay=0):
@@ -329,8 +304,8 @@ CHIP_BEAM_PLANS: dict[str, ChipBeamPlan] = {
 }
 
 
-# Recognized USB firmware variants. Only the 6-ch variants carry the chip
-# AEC beams and raw-mic channels the AEC bridge captures.
+# Only the 6-ch variants carry the chip AEC beams and raw-mic channels the AEC
+# bridge captures.
 VARIANT_2CH = FirmwareVariant(
     variant_id="xvf3800_legacy_square_2ch",
     display_name="Legacy square/circular XVF3800 USB 2-channel",
@@ -400,48 +375,17 @@ FIRMWARE_VARIANTS = (
 VARIANTS_BY_BLD_MSG = {variant.bld_msg: variant for variant in FIRMWARE_VARIANTS}
 
 
-# ---------------------------------------------------------------------
-# DFU re-flash
-# ---------------------------------------------------------------------
-
-# The XVF3800 supports in-system DFU upgrade — the chip in normal
-# runtime mode exposes a USB DFU interface (Application Specific
-# class 254) alongside its audio class, at interface 4 alt 1.
-# `dfu-util` can write to this interface while the chip is running
-# normally; no button combo or "Safe Mode" entry is required for
-# routine firmware upgrades. Confirmed empirically via `lsusb -v`
-# on two chips. The button-combo
-# procedure on the Seeed wiki is for Safe Mode recovery only —
-# used when the DataPartition is corrupted.
-
-# Alt 0 is the read-only Factory partition; alt 1 is the Upgrade
-# partition where firmware actually gets written. Writes to alt 0
-# silently no-op (the chip stays on whatever firmware it had).
+# In normal runtime mode the XVF3800 exposes a USB DFU interface (Application
+# Specific class 254) at interface 4 alt 1, so `dfu-util` can write while the chip
+# runs (confirmed with `lsusb -v` on two chips). The button combo on the Seeed
+# wiki is Safe Mode recovery only, for a corrupted DataPartition.
+#
+# Alt 0 is the read-only Factory partition; alt 1 is the Upgrade partition. Writes
+# to alt 0 silently no-op.
 DFU_ALT_SETTING = 1
 
-# ---------------------------------------------------------------------
-# Known-good firmware (snapshot, not a hard pin)
-# ---------------------------------------------------------------------
-#
-# The 6-channel firmware variant JTS has tested with. This is a
-# point-in-time snapshot of what we know works — not a contract
-# that forbids upgrades. When a newer 6-channel variant ships
-# upstream:
-#
-#   1. Browse FIRMWARE_UPSTREAM_DIR_URL for newer entries.
-#   2. Read the changelog/PRs against what JTS depends on —
-#      channel 0 = Conference, channel 1 = ASR, channels 2-5 = raw
-#      mic data feeding the AEC bridge. If the upgrade preserves
-#      those, it should drop into JTS by bumping the three
-#      constants below (filename + repo hash + date).
-#   3. After flashing, verify with `jasper-doctor` that the
-#      "AEC bridge service" check comes back green.
-#
-# Doctor reads the running chip's capture-channel count from the
-# kernel, not from these constants, so it'll continue to flag
-# 6-ch correctly even if we forget to update them after a flash.
-# Updating them keeps the doc references + remediation messages
-# accurate.
+# Firmware that JTS has tested: a snapshot, not a pin. A newer blob fits when
+# channel 0 stays Conference, channel 1 ASR and channels 2-5 raw mic data.
 FIRMWARE_KNOWN_GOOD_AS_OF = "2026-05-15"
 FIRMWARE_BLOB_6CH = "respeaker_xvf3800_usb_dfu_firmware_6chl_v2.0.8.bin"
 FIRMWARE_KNOWN_GOOD_SIZE_BYTES = 933888
@@ -450,9 +394,8 @@ FIRMWARE_BLOB_FLEX_CIRCULAR_6CH = "respeaker_flex_usb_c16k6ch_v1.0.1.bin"
 FIRMWARE_KNOWN_GOOD_SHA256 = (
     "8dd27762ebd87a28f0b4546f1634ece5e7eae308375d66952f7a9e3fb948266a"
 )
-# Built from sw_xvf3800 commit `a1f70651e992d6f0bcff655b26925d33999b9c2d`.
-# The chip reports this via `xvf_host BLD_REPO_HASH` — useful to
-# verify after a flash that you actually wrote what you intended.
+# Built from sw_xvf3800; the chip reports it as `xvf_host BLD_REPO_HASH`, which
+# proves what a flash actually wrote.
 FIRMWARE_KNOWN_GOOD_BLD_REPO_HASH = "a1f70651e992d6f0bcff655b26925d33999b9c2d"
 FIRMWARE_FLEX_KNOWN_GOOD_SIZE_BYTES = 929792
 FIRMWARE_FLEX_LINEAR_KNOWN_GOOD_SHA256 = (
@@ -462,13 +405,11 @@ FIRMWARE_FLEX_CIRCULAR_KNOWN_GOOD_SHA256 = (
     "731e3ff77f092dbf301db41f652f02fee762ed634e80bd443811771c76f75af7"
 )
 
-# Upstream firmware directory. Single canonical source for blobs.
 FIRMWARE_UPSTREAM_DIR_URL = (
     "https://github.com/respeaker/reSpeaker_XVF3800_USB_4MIC_ARRAY"
     "/tree/master/xmos_firmwares/usb"
 )
-# Download URLs pin an upstream commit because upstream moves files on its
-# default branch.
+# Pin a commit: upstream moves files on its default branch.
 FIRMWARE_XVF3800_COMMIT = "4b1ed0aefea83e51c328c735d7d9c3b953afae24"
 FIRMWARE_FLEX_COMMIT = "703d45b34227abd83304237f7b3c8c3dfdd62f9a"
 FIRMWARE_RAW_URL_6CH = (
@@ -533,45 +474,29 @@ FIRMWARE_UPDATE_TARGETS_BY_ID = {
 }
 
 
-# ---------------------------------------------------------------------
-# ALSA mixer invariants
-# ---------------------------------------------------------------------
-
-# When the chip is flashed from 2-ch to 6-ch firmware mid-bringup,
-# ALSA assigns new per-channel mixer slots for ch2-5 with defaults
-# of off / 0. `alsactl restore` then persists that silently across
-# reboot, killing the raw mics in spite of correct chip-side state.
-# The reconciler's `repair_mixer` resets both controls to known-good values
-# before arming the six-channel AEC path.
+# After a 2-ch to 6-ch flash, ALSA gives the new per-channel mixer slots for
+# ch2-5 defaults of off / 0, and `alsactl restore` persists that across reboot,
+# which silently kills the raw mics. The reconciler's `repair_mixer` resets both
+# controls before it arms the six-channel AEC path.
 #
-# These names are looked up via `amixer -c <card> cset name='...'`
-# (cset, not get — these controls aren't in any aggregated "simple
-# control" group, so the plain `amixer set` form misses them).
+# Use `amixer -c <card> cset name='...'`: these controls are in no "simple
+# control" group, so the plain `amixer set` form misses them.
 MIXER_CAPTURE_SWITCH = "Headset Capture Switch"
 MIXER_CAPTURE_VOLUME = "Headset Capture Volume"
 MIXER_VOLUME_MAX = 60  # ALSA units; 0=-60 dB, 60=0 dB on this device
 
 
-# ---------------------------------------------------------------------
-# AEC bridge wiring
-# ---------------------------------------------------------------------
-
-# Mic channel the bridge captures from for sw AEC's near-end input.
-# Index into the 6-ch capture endpoint:
+# The channel that paces the bridge's loop. The 6-ch capture endpoint:
 #   0 = Conference (chip BF + NS + AGC + HPF, comms-tuned)
 #   1 = ASR        (chip BF + NS + AGC + HPF, speech-recognition-tuned)
-#   2 = Raw mic 0  (pre-everything — no BF, no NS, no AGC, no HPF)
+#   2 = Raw mic 0  (pre-everything: no BF, no NS, no AGC, no HPF)
 #   3-5 = Raw mics 1-3
 #
-# Chip AEC requires an armed outputd USB-IN reference path. SHF_BYPASS=1
-# disables SHF processing on channels 0/1; the validated chip profile
-# instead forwards its registered fixed beams on those channels.
+# Chip AEC needs an armed outputd USB-IN reference path. SHF_BYPASS=1 disables
+# SHF processing on channels 0/1; the chip-AEC profile forwards its registered
+# fixed beams there instead.
 MIC_CHANNEL_INDEX = 1
 
-
-# ---------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------
 
 def capture_channels_for_card(
     card: str,
@@ -621,8 +546,6 @@ def variant_for_card(
 def firmware_update_target_for_profile(
     profile: RuntimeProfile,
 ) -> FirmwareUpdateTarget | None:
-    """Return the safe update target for this exact detected mic profile."""
-
     variant_id = profile.variant_id
     if not variant_id:
         return None
@@ -638,10 +561,9 @@ def firmware_update_status(
     service_active: bool = False,
     last_update: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build the read-only firmware update card for /assistant/wake/.
-
-    This is intentionally declarative: it decides whether JTS knows a safe,
-    hash-pinned update for the detected geometry. It does not download or flash.
+    """The read-only firmware update card for /assistant/wake/. It decides whether
+    JTS knows a hash-pinned update for the detected geometry; it does not download
+    or flash.
     """
 
     profile = profile or detect_runtime_profile()
@@ -728,7 +650,8 @@ def chip_beam_plan_for_variant(
 
 
 def chip_beam_plan_from_env(env: Mapping[str, str]) -> ChipBeamPlan | None:
-    """Resolve applied beams; legacy env may omit the square plan id."""
+    """The applied beams. With chip AEC on, no plan id and no geometry that lacks a
+    plan, the env means the square plan."""
     explicit = chip_beam_plan(env.get("JASPER_XVF_CHIP_BEAM_PLAN", ""))
     if explicit:
         return explicit
@@ -751,11 +674,10 @@ def detect_runtime_profile(
     asound_root: Path = Path("/proc/asound"),
     bld_msg: str | None = None,
 ) -> RuntimeProfile:
-    """Detect the active XVF runtime variant from cheap local facts.
+    """Detect the active XVF variant from cheap local facts.
 
-    ALSA card identity is the hot path because it is available without
-    USB control permissions. BLD_MSG, when supplied by a caller that has
-    already read the chip, wins because it is the firmware's own word.
+    ALSA card identity needs no USB control permission. BLD_MSG, when supplied,
+    wins because it is the firmware's own word.
     """
 
     bld_variant = variant_for_bld_msg(bld_msg)
@@ -802,13 +724,8 @@ def detect_runtime_profile(
 
 
 def alsa_card_name() -> str:
-    """Return the currently enumerated XVF ALSA card name.
-
-    Legacy square USB firmware appears as `Array`; Flex linear firmware
-    appears as `L16K6Ch`. If no supported card is present, return the
-    legacy card name so existing defaults and remediation text stay
-    stable on older installations.
-    """
+    """The enumerated XVF ALSA card name, or the legacy name when none is
+    present, so defaults and remediation text stay stable."""
     for card in ALSA_CARD_NAMES:
         if Path(f"/proc/asound/{card}/stream0").exists():
             return card
@@ -816,7 +733,6 @@ def alsa_card_name() -> str:
 
 
 def is_present() -> bool:
-    """True if the chip's ALSA card has enumerated under /proc/asound."""
     return any(
         Path(f"/proc/asound/{card}/stream0").exists()
         for card in ALSA_CARD_NAMES
@@ -824,25 +740,17 @@ def is_present() -> bool:
 
 
 def capture_channels() -> int | None:
-    """Return the chip's USB capture endpoint channel count from
-    /proc/asound/<card>/stream0, or None if the card is absent.
+    """The chip's USB capture channel count, or None if the card is absent.
 
-    Pinned to the ^Capture: section — /proc/asound/<card>/stream0
-    has Playback first (Channels: 2 for the XVF chip's playback
-    endpoint) then Capture (Channels: 6 on 6-ch firmware).
-    `grep Channels:` returns the Playback value, not Capture —
-    reading the wrong one silently disables chip AEC."""
+    Only the ``Capture:`` section counts: /proc/asound/<card>/stream0 lists
+    Playback first (Channels: 2), and reading that value silently disables chip
+    AEC."""
     return capture_channels_for_card(alsa_card_name())
 
 
 def dfu_flash_command(firmware_path: str = "") -> str:
-    """Return the canonical DFU flash command as a string. Useful for
-    doctor remediation messages and BRINGUP cross-references.
-
-    The chip exposes its DFU interface in normal runtime mode, so the
-    command runs against the chip as-plugged-in — no Safe Mode entry
-    or button combo required. `-R` resets the chip to runtime after
-    flashing; `-e` detaches from DFU before download (harmless and
-    required on some host stacks)."""
+    """The DFU flash command for remediation text. ``-R`` resets the chip to
+    runtime after flashing; ``-e`` detaches from DFU before download (harmless,
+    and required on some host stacks)."""
     blob = firmware_path or FIRMWARE_BLOB_6CH
     return f"sudo dfu-util -R -e -a {DFU_ALT_SETTING} -D {blob}"

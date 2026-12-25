@@ -4,14 +4,13 @@
 
 """One judge for whether this box's chip-AEC alignment is healthy.
 
-Turns `jasper-aec-init`'s resolution of the banked K into the single verdict
-(status, reason, action) that `jasper.aec.reconcile.runtime` publishes as the
-`JASPER_AEC_CHIP_AEC_ALIGNMENT_*` record. `AlignmentHealth.echo_cancelling` is
-the one answer to "is the chip cancelling echo".
+Turns one alignment pass into the verdict (status, reason, action) that
+`jasper.aec.reconcile.runtime` publishes as the
+`JASPER_AEC_CHIP_AEC_ALIGNMENT_*` record.
 
-Match on `status` and `action` (decoded against `ACTION_RECOMMISSION`); never
-on `reason`, which is operator text. Pure: no device, filesystem, service or
-env access.
+Match on `status` and `action` (against `ACTION_RECOMMISSION`); never on
+`reason`, which is operator text. Pure: no device, filesystem, service or env
+access.
 """
 from __future__ import annotations
 
@@ -21,10 +20,8 @@ from typing import Mapping, Sequence
 from jasper.platform.shell_env import render_shell_assignments as _render_shell_assignments
 
 # The identity fields that name THIS physical box rather than its hardware
-# class.  K is a property of the class, so a box whose only divergence is here
-# is running a proof measured on a sibling of itself — worth saying out loud,
-# not worth refusing (ADR-0101).  Lives here rather than in alignment.py so
-# this udev-path judge does not import alignment's audio_measurement.ramp use.
+# class: a divergence only here is disclosed, not refused (ADR-0101). Defined
+# here so this udev-path judge does not import alignment's dependencies.
 PER_UNIT_IDENTITY_FIELDS = frozenset({"xvf_serial", "output_hardware_key"})
 
 STATUS_READY = "ready"
@@ -63,12 +60,10 @@ REASON_BRIDGE_FAILED = (
 REASON_VALIDATING = "validating commissioned alignment"
 REASON_XVF_ABSENT = "managed XVF is not present"
 
-# What one alignment pass resolved.  APPLIED means the chip is holding a banked
-# K; COMMISSION_REQUIRED means it is armed on the default SYS_DELAY (ADR-0450);
-# OUTPUTD_ENV_STALE/REAPPLY_FAILED are jasper-aec-init's exits, and the rest are
-# what the reconciler sees around a pass: the faults on either side of it, the
-# transient while it runs, an absent or unusable managed XVF, and the no-echo-
-# cancel disclosure whose detail it measured itself.
+# What one alignment pass resolved. APPLIED: the chip holds a banked K.
+# COMMISSION_REQUIRED: it is armed on the default SYS_DELAY (ADR-0450).
+# OUTPUTD_ENV_STALE and REAPPLY_FAILED are jasper-aec-init's exits; the rest are
+# what the reconciler sees around a pass.
 APPLIED = "applied"
 COMMISSION_REQUIRED = "commission_required"
 OUTPUTD_ENV_STALE = "outputd_env_stale"
@@ -100,8 +95,7 @@ _DISPOSITIONS = {
 }
 
 def render_shell_assignments(values: Mapping[str, str]) -> str:
-    """One `KEY=quoted-value` line per pair; free text whitespace-collapsed
-    onto one line here so no writer has to do it itself."""
+    """One `KEY=quoted-value` line per pair; whitespace collapsed onto one line."""
 
     return _render_shell_assignments(
         {key: " ".join(value.split()) for key, value in values.items()}
@@ -116,8 +110,6 @@ ENV_KEYS = (STATUS_KEY, REASON_KEY, ACTION_KEY)
 
 @dataclass(frozen=True)
 class AlignmentHealth:
-    """The published chip-AEC alignment record."""
-
     status: str
     reason: str = ""
     action: str = ""
@@ -126,10 +118,9 @@ class AlignmentHealth:
     def echo_cancelling(self) -> bool:
         """The chip is cancelling echo on the wake path.
 
-        `ready`, or `disclosed_stale` asking for a commission: the chip is
-        armed on a K that is not proven for this box (ADR-0101, ADR-0450).
-        Every other disclosure leaves the chip bypassed (outputd not loaded)
-        or the mic direct (2-channel firmware, no beam plan).
+        `disclosed_stale` counts only when it asks for a commission: the chip is
+        then armed on a K not proven for this box (ADR-0101, ADR-0450). Every
+        other disclosure leaves the chip bypassed or the mic direct.
         """
 
         return self.status == STATUS_READY or (
@@ -145,19 +136,15 @@ class AlignmentHealth:
         }
 
     def to_shell(self) -> str:
-        """The record as the shell assignments its consumers eval."""
+        """The record as `KEY=quoted-value` lines. The reconciler parses them as
+        data and never executes them."""
 
         return render_shell_assignments(self.to_env())
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> AlignmentHealth:
-        """Read a published record back, leniently.
-
-        The record may predate this build, so an unknown status travels
-        rather than raising: `/aec` reports what the reconciler said.  An
-        absent record reads as an empty status, which is what the ladder
-        already treats as "no verdict".
-        """
+        """Read a published record back, leniently: an unknown status travels
+        rather than raising, and an absent record reads as an empty status."""
 
         return cls(
             status=env.get(STATUS_KEY, ""),
@@ -176,15 +163,13 @@ def alignment_health(
 ) -> AlignmentHealth:
     """Judge one chip-AEC alignment pass.
 
-    ADR-0101: a proof that stopped describing this box is applied and
-    disclosed, not parked — so `shipped_label` (running on a sibling's proof)
-    and `identity_diff` (the compared identity fields that moved) turn an
-    APPLIED pass into `disclosed_stale` while the chip keeps its alignment.
-    They are mutually exclusive: a box with nothing banked has no commissioned
-    identity to diverge from.
+    A proof that stopped describing this box is applied and disclosed, not
+    parked (ADR-0101): `shipped_label` (a sibling's proof) or `identity_diff`
+    (the compared identity fields that moved) turns APPLIED into
+    `disclosed_stale` while the chip keeps its alignment. They are mutually
+    exclusive.
 
-    `reason`/`action` are read only by the dispositions that declare their slot
-    open; every other disposition's text is this module's.
+    `reason`/`action` are read only where the disposition declares None.
     """
 
     fixed = _DISPOSITIONS.get(disposition)
@@ -204,9 +189,6 @@ def alignment_health(
             "run sudo jasper-aec-commission to personalize it to this unit"
         )
     elif identity_diff:
-        # K is a property of the hardware CLASS, so a proof measured on a
-        # sibling unit still describes this box; anything else moved the edge K
-        # was measured against.
         disclosure = (
             (
                 "commissioned alignment was measured on a different unit"
