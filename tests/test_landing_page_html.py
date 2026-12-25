@@ -341,7 +341,7 @@ def test_volume_slider_lock_state_machine(tmp_path: Path) -> None:
             error: 'a measurement is in progress (owner=audio_measurement)',
             owner: 'audio_measurement',
             measurement: {{
-              active: true, owner: 'audio_measurement', mode: 'gate',
+              active: true, owner: 'audio_measurement',
               expires_in_s: 42.0, held_for_s: 3.2,
             }},
           }};

@@ -22,11 +22,9 @@ from jasper.platform.log_event import log_event
 logger = logging.getLogger(__name__)
 
 __all__ = [
-    "MEASUREMENT_HOLD_MODES",
     "MEASUREMENT_HOLD_TTL_SEC",
     "MeasurementHold",
     "MeasurementHoldConflict",
-    "MeasurementHoldRequestError",
     "acquire",
     "held",
     "read_measurement_hold",
@@ -43,10 +41,6 @@ __all__ = [
 # renewal and its MEASUREMENT_LEASE_RETRY_SEC back-off; a test pins the triple.
 MEASUREMENT_HOLD_TTL_SEC = 120.0
 
-# The isolation modes this registrar honours. See the module docstring: a mode
-# is only listed once its behaviour exists.
-MEASUREMENT_HOLD_MODES = frozenset({"gate"})
-
 
 class MeasurementHoldConflict(RuntimeError):
     """Another owner holds the live measurement hold.
@@ -60,15 +54,6 @@ class MeasurementHoldConflict(RuntimeError):
             f"a measurement is already in progress (owner={owner})"
         )
         self.owner = owner
-
-
-class MeasurementHoldRequestError(ValueError):
-    """The request itself is malformed — a nameless owner, or an isolation
-    mode this registrar does not honour. Distinct from
-    :class:`MeasurementHoldConflict`, which means the request was well-formed
-    and somebody else holds the speaker; the HTTP layer maps this to 400 and
-    that to 409.
-    """
 
 
 class MeasurementHold:
@@ -90,7 +75,6 @@ class MeasurementHold:
         self._clock = clock
         self._lock = threading.Lock()
         self._owner: str | None = None
-        self._mode: str | None = None
         self._acquired_at: float = 0.0
         self._expires_at: float = 0.0
         # Declined source-observed volume writes against the CURRENT hold. Only
@@ -108,7 +92,6 @@ class MeasurementHold:
     def _clear_locked(self) -> None:
         """Drop the hold and everything scoped to it. Caller holds the lock."""
         self._owner = None
-        self._mode = None
         self._acquired_at = 0.0
         self._expires_at = 0.0
         self._declines = 0
@@ -126,7 +109,6 @@ class MeasurementHold:
         if self._owner is None or now < self._expires_at:
             return
         expired_owner = self._owner
-        expired_mode = self._mode
         held_for = now - self._acquired_at
         declines = self._declines
         refusals = self._refusals
@@ -137,7 +119,6 @@ class MeasurementHold:
             declined_observations=declines,
             refused_writes=refusals,
             owner=expired_owner,
-            mode=expired_mode,
             held_for_s=f"{held_for:.1f}",
             ttl_s=f"{self._ttl_s:.1f}",
             level=logging.WARNING,
@@ -148,14 +129,12 @@ class MeasurementHold:
             return {
                 "active": False,
                 "owner": None,
-                "mode": None,
                 "expires_in_s": None,
                 "held_for_s": None,
             }
         return {
             "active": True,
             "owner": self._owner,
-            "mode": self._mode,
             "expires_in_s": round(max(0.0, self._expires_at - now), 1),
             # Not cosmetic, and not derivable from `expires_in_s`: that value
             # resets on every renewal, so only this one can answer "has a hold
@@ -166,22 +145,13 @@ class MeasurementHold:
 
     # -- public surface --------------------------------------------------
 
-    def acquire(self, owner: str, mode: str = "gate") -> dict[str, Any]:
+    def acquire(self, owner: str) -> dict[str, Any]:
         """Take the hold, or renew it when ``owner`` already holds it.
 
         Raises :class:`MeasurementHoldConflict` when a different, unexpired
-        owner holds it, and :class:`MeasurementHoldRequestError` for a nameless
-        owner or a mode this registrar does not honour.
+        owner holds it.
         """
         owner = str(owner).strip()
-        if not owner:
-            raise MeasurementHoldRequestError("owner must be a non-empty string")
-        mode = str(mode).strip()
-        if mode not in MEASUREMENT_HOLD_MODES:
-            raise MeasurementHoldRequestError(
-                f"mode must be one of {sorted(MEASUREMENT_HOLD_MODES)}, "
-                f"got {mode!r}"
-            )
         with self._lock:
             now = self._clock()
             self._expire_locked(now)
@@ -200,14 +170,12 @@ class MeasurementHold:
                 # exactly one INFO line — and that falls out of this branch not
                 # running.
             self._owner = owner
-            self._mode = mode
             self._expires_at = now + self._ttl_s
             state = self._snapshot_locked(now)
         log_event(
             logger,
             "measurement.hold_renewed" if renewed else "measurement.hold_acquired",
             owner=owner,
-            mode=mode,
             ttl_s=f"{self._ttl_s:.1f}",
             held_for_s=f"{state['held_for_s']:.1f}",
             level=logging.DEBUG if renewed else logging.INFO,
@@ -232,7 +200,6 @@ class MeasurementHold:
                 return self._snapshot_locked(now)
             if self._owner != owner:
                 raise MeasurementHoldConflict(self._owner)
-            mode = self._mode
             held_for = now - self._acquired_at
             declines = self._declines
             refusals = self._refusals
@@ -242,7 +209,6 @@ class MeasurementHold:
             logger,
             "measurement.hold_released",
             owner=owner,
-            mode=mode,
             held_for_s=f"{held_for:.1f}",
             # The counts the per-hold DEBUG demotions below suppressed, reported
             # once at the end so the volume the journal did NOT carry is still
@@ -331,8 +297,8 @@ class MeasurementHold:
 _hold = MeasurementHold()
 
 
-def acquire(owner: str, mode: str = "gate") -> dict[str, Any]:
-    return _hold.acquire(owner, mode)
+def acquire(owner: str) -> dict[str, Any]:
+    return _hold.acquire(owner)
 
 
 def release(owner: str) -> dict[str, Any]:

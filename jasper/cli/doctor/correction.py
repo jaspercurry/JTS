@@ -419,18 +419,17 @@ def check_measurement_hold() -> CheckResult:
     if not hold.get("active"):
         return CheckResult(label, "ok", "no measurement in progress")
     owner = str(hold.get("owner") or "unknown")
-    mode = str(hold.get("mode") or "unknown")
     held_for = hold.get("held_for_s", "")
     try:
         held_for_s = float(held_for)
     except (TypeError, ValueError):
         return CheckResult(
             label, "warn",
-            f"held by {owner} (mode={mode}) but held_for_s is unreadable "
+            f"held by {owner} but held_for_s is unreadable "
             f"({held_for!r}) — a stuck hold could not be ruled out",
             reason=REASON_MEASUREMENT_HOLD_AGE_UNREADABLE,
         )
-    detail = f"held by {owner} (mode={mode}) for {held_for_s:.0f}s"
+    detail = f"held by {owner} for {held_for_s:.0f}s"
     if held_for_s > MAX_WALL_CLOCK_CEILING_S:
         return CheckResult(
             label, "warn",

@@ -26,7 +26,7 @@ class MeasurementRoutes(ControlHandlerMixin):
         self._send_json({"measurement": measurement_hold.snapshot()})
 
     def _post_measurement_hold(self) -> None:
-        # POST /measurement/hold body: {"owner": "<name>", "mode": "gate"}.
+        # POST /measurement/hold body: {"owner": "<name>"}.
         # Idempotent for the incumbent (that is the renewal path); a DIFFERENT
         # owner gets 409 naming the incumbent, which is the cross-process
         # mutex jasper-control exists to provide here.
@@ -35,9 +35,8 @@ class MeasurementRoutes(ControlHandlerMixin):
         if not owner:
             self._send_json({"error": "missing owner"}, status=400)
             return
-        mode = str(body.get("mode") or "gate").strip()
         try:
-            state = measurement_hold.acquire(owner, mode)
+            state = measurement_hold.acquire(owner)
         except measurement_hold.MeasurementHoldConflict as e:
             self._send_json(
                 {
@@ -47,9 +46,6 @@ class MeasurementRoutes(ControlHandlerMixin):
                 },
                 status=409,
             )
-            return
-        except measurement_hold.MeasurementHoldRequestError as e:
-            self._send_json({"error": str(e)}, status=400)
             return
         self._send_json({"measurement": state})
 

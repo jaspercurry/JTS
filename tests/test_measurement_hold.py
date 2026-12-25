@@ -137,18 +137,6 @@ def test_releasing_nothing_is_a_no_op_success():
     assert state["active"] is False
 
 
-def test_only_implemented_modes_are_accepted():
-    """The surface may not advertise a mode whose behaviour does not exist."""
-    hold = mh.MeasurementHold(clock=Clock())
-    assert mh.MEASUREMENT_HOLD_MODES == frozenset({"gate"})
-
-    with pytest.raises(mh.MeasurementHoldRequestError):
-        hold.acquire("seat-level", "evict")
-    with pytest.raises(mh.MeasurementHoldRequestError):
-        hold.acquire("", "gate")
-    assert hold.held() is False
-
-
 def test_the_snapshot_reports_held_for_not_only_expiry():
     """``held_for_s`` is what a stuck hold is visible through."""
     clock = Clock()
@@ -162,7 +150,6 @@ def test_the_snapshot_reports_held_for_not_only_expiry():
     snap = hold.snapshot()
     assert snap["active"] is True
     assert snap["owner"] == "seat-level"
-    assert snap["mode"] == "gate"
     assert snap["expires_in_s"] == pytest.approx(mh.MEASUREMENT_HOLD_TTL_SEC)
     assert snap["held_for_s"] == pytest.approx(30 * MEASUREMENT_LEASE_REFRESH_SEC)
 
@@ -171,7 +158,6 @@ def test_an_idle_snapshot_names_no_owner():
     assert mh.MeasurementHold(clock=Clock()).snapshot() == {
         "active": False,
         "owner": None,
-        "mode": None,
         "expires_in_s": None,
         "held_for_s": None,
     }
@@ -266,7 +252,6 @@ def test_the_hold_route_acquires_renews_and_releases(control_server):
     assert status == 200
     assert body["measurement"]["active"] is True
     assert body["measurement"]["owner"] == "seat-level"
-    assert body["measurement"]["mode"] == "gate"
 
     # Idempotent for the incumbent — this IS the renewal path.
     status, body = _post(f"{base}/measurement/hold", {"owner": "seat-level"})
@@ -290,10 +275,9 @@ def test_a_second_acquire_is_a_409_naming_the_owner(control_server):
     assert body["measurement"]["owner"] == "correction-measurement"
 
 
-def test_the_hold_route_rejects_a_missing_owner_and_an_unknown_mode(control_server):
+def test_the_hold_route_rejects_a_missing_owner(control_server):
     base, _ = control_server
     assert _post(f"{base}/measurement/hold", {})[0] == 400
-    assert _post(f"{base}/measurement/hold", {"owner": "x", "mode": "evict"})[0] == 400
     assert _post(f"{base}/measurement/release", {})[0] == 400
 
 
@@ -595,7 +579,7 @@ async def test_the_window_takes_and_releases_the_hold(monkeypatch):
         skip_voice_pause=True, skip_music_isolation=True, gate_owner="seat-level",
     ):
         assert calls == [
-            ("/measurement/hold", {"owner": "seat-level", "mode": "gate"}),
+            ("/measurement/hold", {"owner": "seat-level"}),
         ]
 
     assert calls[-1] == ("/measurement/release", {"owner": "seat-level"})
