@@ -33,10 +33,9 @@ ADMISSION_FILE_MODE = 0o640
 ADMISSION_DIRECTORY_MODE = 0o750
 
 def ensure_directory_mode(path: "str | os.PathLike[str]") -> None:
-    """Correct a directory's permission bits to ADMISSION_DIRECTORY_MODE only when
-    the umask left them different: chmod never names the setgid bit, so the bit
-    an installer-owned setgid parent conferred is neither requested (refused
-    under RestrictSUIDSGID) nor stripped."""
+    """chmod only when the umask left the mode different: chmod never names the
+    setgid bit, so the bit an installer-owned setgid parent conferred is neither
+    requested nor stripped."""
     if stat.S_IMODE(os.stat(path).st_mode) & 0o777 != ADMISSION_DIRECTORY_MODE:
         os.chmod(path, ADMISSION_DIRECTORY_MODE)
 
@@ -47,8 +46,6 @@ logger = logging.getLogger("jasper.audio_measurement.excitation_artifacts")
 
 
 class AdmissionArtifactErrorCode(StrEnum):
-    """Stable failures for authority creation, persistence, and resolution."""
-
     AUTHORITY_PARENT_INVALID = "admission_authority_parent_invalid"
     AUTHORITY_ALREADY_EXISTS = "admission_authority_already_exists"
     AUTHORITY_MISSING = "admission_authority_missing"
@@ -63,8 +60,6 @@ class AdmissionArtifactErrorCode(StrEnum):
 
 
 class AdmissionArtifactError(RuntimeError):
-    """One authority or artifact cannot be trusted or persisted."""
-
     def __init__(self, code: AdmissionArtifactErrorCode, detail: str):
         super().__init__(detail)
         self.code = code
@@ -272,9 +267,6 @@ def _prepare_artifact_parent(root: Path, parent: Path) -> None:
                 pass
         if current.is_symlink() or not current.is_dir():
             raise OSError("artifact parent must be a real directory")
-        # Every artifact write re-walks this path, including the marker
-        # write inside create_admission_authority itself -- an unconditional
-        # chmod here would undo that function's own skip-if-matching check.
         ensure_directory_mode(current)
         fsync_directory(current)
         if created:
@@ -350,8 +342,6 @@ def create_admission_authority(
             f"could not create admission authority directory: {exc}",
         ) from exc
     try:
-        # A setgid parent can already leave mkdir's result at MODE (umask
-        # permitting); chmod only to correct it, never to add SGID back.
         ensure_directory_mode(target)
         fsync_directory(target)
         fsync_directory(target.parent)
@@ -406,8 +396,6 @@ def open_admission_authority(
     expected_bundle_kind: str,
     expected_bundle_id: str,
 ) -> AdmissionAuthority:
-    """Open only an exact authority marker from the new production API."""
-
     kind = _text(expected_bundle_kind, field="expected_bundle_kind")
     identifier = _identifier(expected_bundle_id, field="expected_bundle_id")
     target = Path(directory)
