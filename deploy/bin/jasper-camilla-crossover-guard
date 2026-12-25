@@ -43,10 +43,10 @@
 #
 # The three outcomes that repair can produce on a roleful topology, all
 # never-flat:
-#   1. the driver-domain active baseline / all-muted active startup graph;
+#   1. the driver-domain active baseline;
 #   2. the PARKED graph — a File sink to /dev/null with every output hard
-#      muted, selected when the topology has staged no startup graph yet.
-#      Silent, and it reaches no DAC at all;
+#      muted, selected when no active graph is approved. Silent, and it
+#      reaches no DAC at all;
 #   3. a BLOCKED decision, which leaves the statefile untouched.
 # A blocked decision intentionally leaves the statefile alone: there is NO
 # safe flat recovery once a tweeter/protected role is saved, and silence

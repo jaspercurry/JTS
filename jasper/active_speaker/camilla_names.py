@@ -99,11 +99,7 @@ def driver_linearization_taper_name(role: str) -> str:
 
 
 def output_commission_mute_name(index: int) -> str:
-    """The per-physical-output commission-mute filter name for ``index``.
-
-    Public because the protected-staging software guard references these by
-    index to prove a driver's output is muted: the emitter owns the spelling.
-    """
+    """The per-physical-output commission-mute filter name for ``index``."""
     return f"as_out{index}_commission_mute"
 
 

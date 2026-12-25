@@ -36,7 +36,7 @@ from jasper.output.topology_store import (
     save_output_topology,
 )
 from tests.test_active_speaker_runtime_contract import (
-    _active_yaml, _flat_yaml, _staged_metadata, _under_charged_boosted_baseline,
+    _active_yaml, _flat_yaml, _under_charged_boosted_baseline,
 )
 from tests.active_speaker_fixtures import _topology
 
@@ -321,7 +321,6 @@ def _boot_convergence_paths(tmp_path: Path) -> dict[str, Path]:
         "statefile_path": tmp_path / "outputd-statefile.yml",
         "flat_config_path": flat,
         "applied_baseline_path": tmp_path / "applied-baseline.json",
-        "staged_metadata_path": tmp_path / "staged-metadata.json",
     }
 
 
@@ -406,13 +405,12 @@ def test_a_read_only_convergence_stamps_nothing(tmp_path: Path) -> None:
     assert not statefile_topology_stamp_path(paths["statefile_path"]).exists()
 
 
-@pytest.mark.parametrize("staged", [False, True])
 @pytest.mark.parametrize("case", [
     "heal", "heal_current", "read_only", "disabled", "missing", "bad_candidate", "unsafe_emit",
     "publish_error", "reselect_refusal", "already_safe", "current_startup", "regressed", "regressed_unproved",
     "adr_0352_section",
 ])
-def test_boot_rebuilds_saved_tune_before_parking(tmp_path, monkeypatch, case, staged):
+def test_boot_rebuilds_saved_tune_before_parking(tmp_path, monkeypatch, case):
     regressed = case.startswith("regressed")
     topology = mono_output_topology()
     draft = standard_design_draft(topology)
@@ -424,7 +422,7 @@ def test_boot_rebuilds_saved_tune_before_parking(tmp_path, monkeypatch, case, st
     monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE", str(draft_path))
     monkeypatch.setenv("JASPER_SOUND_PROFILE_PATH", str(tmp_path / "sound.json"))
     monkeypatch.setenv("JASPER_SOUND_SETTINGS_PATH", str(tmp_path / "sound-settings.json"))
-    monkeypatch.setattr("jasper.active_speaker.staging.DEFAULT_CAMILLA_CONFIG_DIR", tmp_path)
+    monkeypatch.setattr("jasper.platform.paths.CANONICAL_CAMILLA_CONFIG_DIR", tmp_path)
     monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_BASELINE_CONFIG_PATH", str(tmp_path / "canonical.yml"))
     _, base = declared_graph_fixture(topology, draft)
     declaration = measurement_emit.load_tuning_declaration(topology)
@@ -436,8 +434,6 @@ def test_boot_rebuilds_saved_tune_before_parking(tmp_path, monkeypatch, case, st
     paths = _boot_convergence_paths(tmp_path)
     startup = tmp_path / "startup.yml"
     startup.write_text(_active_yaml("mono", 2, frozenset()))
-    if staged or case in {"current_startup"}:
-        paths["staged_metadata_path"].write_text(json.dumps(_staged_metadata(topology, startup)))
     artifact = tmp_path / "baseline.yml"
     applied = prepare_applied_baseline_profile(
         banked, declaration=declaration, design_draft=draft, config_path=artifact,
@@ -463,7 +459,7 @@ def test_boot_rebuilds_saved_tune_before_parking(tmp_path, monkeypatch, case, st
     # A commissioned box boots its applied artifact itself.
     current = artifact if case == "heal_current" or regressed else tmp_path / "prior.yml"
     current.write_text(artifact.read_text())
-    if case in {"current_startup"}:
+    if case == "current_startup":
         current = startup
     paths["statefile_path"].write_text(f"config_path: {current}\nvolume: -18.0\nmute: false\n")
     if case == "missing":
@@ -500,10 +496,11 @@ def test_boot_rebuilds_saved_tune_before_parking(tmp_path, monkeypatch, case, st
     )
     assert result.ok is (case != "regressed_unproved")
     assert len(calls) == (0 if case in {
-        "read_only", "disabled", "missing", "already_safe", "current_startup",
+        "read_only", "disabled", "missing", "already_safe",
     } else 1)
-    if case in {"heal", "heal_current", "regressed"}:
-        assert result.decision.status == ("select_active_baseline" if case == "heal" else "preserve_current")
+    if case in {"heal", "heal_current", "current_startup", "regressed"}:
+        assert result.decision.status == (
+            "select_active_baseline" if case in {"heal", "current_startup"} else "preserve_current")
         assert result.decision.preferred_graph.allowed
         if case == "heal":
             assert result.decision.current_graph.issues[0]["code"] == "bass_extension_block_invalid"
@@ -513,13 +510,12 @@ def test_boot_rebuilds_saved_tune_before_parking(tmp_path, monkeypatch, case, st
         assert ("bass_ext_dynamic_boost" in healed["filters"]) is bool(candidate.bass_extension)
         assert not any(filter_["type"] == "Loudness" for filter_ in healed["filters"].values())
         assert yaml.safe_load(paths["statefile_path"].read_text())["volume"] == -18.0
-    elif case in {"already_safe", "current_startup", "regressed_unproved"}:
+    elif case in {"already_safe", "regressed_unproved"}:
         assert result.decision.status == ("blocked" if regressed else "preserve_current")
         assert read_camilla_statefile_config_path(paths["statefile_path"]) == str(current)
         assert artifact.read_bytes() == before[artifact]
     else:
-        # A stored ADR-0352 section refuses the staged startup graph too, so the box parks (ADR-0381).
-        assert result.decision.status == ("select_active_startup" if staged and case != "adr_0352_section" else "parked_muted")
+        assert result.decision.status == "parked_muted"
         if case == "adr_0352_section":
             assert result.decision.preferred_graph.issues[0]["code"] == "bass_extension_block_invalid"
         if case == "read_only":

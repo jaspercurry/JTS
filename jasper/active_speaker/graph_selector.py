@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +16,6 @@ import yaml
 
 from jasper.platform import paths
 from jasper.platform.atomic_io import atomic_write_text
-from jasper.platform.json_fields import issue as _issue
 from jasper.platform.log_event import log_event
 from jasper.output.topology import OutputTopology, OutputTopologyError
 from jasper.output.topology_store import load_output_topology_strict, stamp_statefile_topology
@@ -25,7 +24,6 @@ from .camilla_yaml import PARKED_CONFIG_NAME
 from .environment import read_camilla_statefile_config_path
 from .graph.active_verifier import LINEARIZATION_HEADROOM_UNPROVEN_CODE
 from .graph_types import (
-    GRAPH_ALL_MUTED_ACTIVE_STARTUP,
     GRAPH_APPROVED_ACTIVE_RUNTIME,
     GRAPH_PARKED_ALL_MUTED,
     GRAPH_PROGRAM_BAKE_PIPE,
@@ -41,7 +39,6 @@ from .playback_route import ActiveLaneCapabilityGap, active_lane_capability_gap
 from .profile import ActiveSpeakerConfigError
 from .graph.bass_extension import classify_bass_extension_graph
 from .runtime_contract import (
-    _path_matches,
     _required_output_width,
     _unsafe_boundary,
     classify_camilla_graph,
@@ -54,19 +51,18 @@ logger = logging.getLogger("jasper.active_speaker.runtime_contract")
 # transport (ADR-0100), so there is no sibling to re-seed instead of.
 DEFAULT_FLAT_OUTPUTD_CONFIG = Path("/etc/camilladsp/outputd-cutover.yml")
 
-# The third statefile-seeding outcome, alongside "select a flat graph" and
-# "select the staged all-muted active startup graph". A parked deploy SUCCEEDS —
+# The one silent boot graph (ADR-0504). A parked deploy SUCCEEDS —
 # `SafeGraphDecision.ok` is true — because holding a speaker silent until its
 # saved intent permits a real output graph is a legal end state, not a failure.
 PARKED_MUTED_STATUS = "parked_muted"
 PARKED_MUTED_REASON = (
-    "roleful/protected topology has no staged startup graph yet; "
+    "roleful/protected topology has no legal active-speaker graph yet; "
     "parked with every output muted"
 )
 # The two exits out of parked, verbatim, so the CLI transcript, jasper-doctor,
 # and /state all name the same two actions.
 PARKED_MUTED_EXITS = (
-    "finish crossover preview to stage a startup graph, "
+    "save the driver values and press Save to speaker at /sound/speaker/, "
     "or reset output setup and choose an explicit passive layout"
 )
 UNCONFIGURED_PARKED_EXIT = (
@@ -153,15 +149,9 @@ class SafeGraphDecision:
 
 
 def parked_muted_config_path(path: str | Path | None = None) -> Path:
-    """The deterministic on-disk location of the PARKED graph.
+    """The deterministic on-disk location of the PARKED graph."""
 
-    Lives beside the staged startup config in the generated-config dir (staging
-    owns that directory constant, so there is one spelling of it).
-    """
-
-    from jasper.active_speaker.staging import DEFAULT_CAMILLA_CONFIG_DIR  # lazy: test_runtime_convergence redirects staging.DEFAULT_CAMILLA_CONFIG_DIR
-
-    return Path(path) if path else Path(DEFAULT_CAMILLA_CONFIG_DIR) / PARKED_CONFIG_NAME
+    return Path(path or paths.CANONICAL_CAMILLA_CONFIG_DIR / PARKED_CONFIG_NAME)
 
 
 def build_parked_muted_graph(
@@ -235,6 +225,15 @@ def parked_safe_graph_decision(
     )
 
 
+def _path_matches(left: str | Path | None, right: str | Path | None) -> bool:
+    if not left or not right:
+        return False
+    try:
+        return Path(left).expanduser().resolve(strict=False) == Path(right).expanduser().resolve(strict=False)
+    except OSError:
+        return str(left) == str(right)
+
+
 def _linearization_headroom_regression(
     *graphs: GraphSafety | None,
 ) -> tuple[dict[str, str], ...]:
@@ -271,16 +270,13 @@ def safe_graph_for_current_topology(
     flat_config_path: str | Path = DEFAULT_FLAT_OUTPUTD_CONFIG,
     parked_config_path: str | Path | None = None,
     applied_baseline_path: str | Path | None = None,
-    staged_metadata_path: str | Path | None = None,
     consider_applied_baseline: bool = True,
 ) -> SafeGraphDecision:
     """Select the only safe persisted CamillaDSP graph for this topology.
 
     The flat branch selects one PRE-RENDERED file, because a flat graph is the
-    same on every box. A roleful box's graph is per-speaker, so there is nothing
-    to pick between: the applied baseline and the staged all-muted startup are
-    emitted by the commissioning path and the roleful branches below preserve or
-    select whatever the box's own graphs declare.
+    same on every box. A roleful box plays the approved graph it has, loaded or
+    applied, and otherwise parks silent (ADR-0504).
 
     An armed roleful box's residual is therefore a STALE ARTIFACT, not a wrong
     selection — an on-disk baseline still naming the pre-arm ALSA lane is the
@@ -291,8 +287,6 @@ def safe_graph_for_current_topology(
 
     The PARKED shape needs nothing either way — its ``File`` sink is DAC- and
     transport-agnostic by construction."""
-
-    from jasper.active_speaker.staging import staged_metadata_path as default_staged_path  # lazy: test_ring_active_endpoint patches staging.staged_metadata_path
 
     topology = topology or load_output_topology_strict()
     contract = classify_output_contract(topology)
@@ -307,12 +301,6 @@ def safe_graph_for_current_topology(
         )
     statefile = paths.camilla_statefile(statefile_path)
     applied_path = Path(applied_baseline_path or baseline_profile_state_path())
-    staged_path_authority = Path(staged_metadata_path or default_staged_path())
-
-    authority = {
-        "applied_baseline_path": applied_path,
-        "staged_metadata_path": staged_path_authority,
-    }
     if current_config_path:
         current_path = str(current_config_path)
         current_graph = classify_bass_extension_graph(
@@ -320,14 +308,14 @@ def safe_graph_for_current_topology(
             evidence_source="persisted_candidate",
             candidate_kind="explicit",
             candidate_path=Path(current_config_path),
-            **authority,
+            applied_baseline_path=applied_path,
         )
     else:
         current_graph = classify_bass_extension_graph(
             topology,
             evidence_source="persisted_boot",
             statefile_path=statefile,
-            **authority,
+            applied_baseline_path=applied_path,
         )
         current_path = current_graph.config_path
     preferred_graph = (
@@ -335,7 +323,7 @@ def safe_graph_for_current_topology(
             topology,
             evidence_source="persisted_candidate",
             candidate_kind="applied_baseline",
-            **authority,
+            applied_baseline_path=applied_path,
         )
         if consider_applied_baseline
         else None
@@ -396,19 +384,6 @@ def safe_graph_for_current_topology(
             current_graph=current_graph,
             preferred_graph=preferred_graph,
         )
-    if (
-        current_graph
-        and current_graph.allowed
-        and current_graph.classification == GRAPH_ALL_MUTED_ACTIVE_STARTUP
-    ):
-        return SafeGraphDecision(
-            status="preserve_current",
-            selected_config_path=current_path,
-            reason="current all-muted active startup graph is legal for saved topology",
-            topology_contract=contract,
-            current_graph=current_graph,
-            preferred_graph=preferred_graph,
-        )
 
     if topology_allows_flat_dac_graph(contract):
         # ONE flat graph. It used to choose between a loopback flat config and a
@@ -420,7 +395,7 @@ def safe_graph_for_current_topology(
             evidence_source="persisted_candidate",
             candidate_kind="explicit",
             candidate_path=Path(flat_config_path),
-            **authority,
+            applied_baseline_path=applied_path,
         )
         if fallback.allowed:
             return SafeGraphDecision(
@@ -443,25 +418,16 @@ def safe_graph_for_current_topology(
             issues=fallback.issues,
         )
 
-    staged_graph = classify_bass_extension_graph(
-        topology,
-        evidence_source="persisted_candidate",
-        candidate_kind="staged_all_muted",
-        **authority,
-    )
-    staged_path = staged_graph.config_path
     # A commissioned box whose OWN boot graph stopped proving on the headroom
-    # arithmetic must not be quietly re-pointed at the all-muted startup graph.
-    # That fall is legal, which is what makes it dangerous: the deploy stays
-    # GREEN, the speaker goes SILENT, and it is sticky, because the next deploy
-    # preserves the all-muted graph it just selected. Refuse instead, carrying
-    # the numbers: the boot writer re-emits the baseline on this refusal, and a
-    # human is summoned to `baseline-reemit` only if that fails (#2847).
+    # arithmetic must not quietly park. That fall is legal, which is what makes
+    # it dangerous: the deploy stays GREEN and the speaker goes SILENT. Refuse
+    # instead, carrying the numbers: the boot writer re-emits the baseline on
+    # this refusal, and a human is summoned to `baseline-reemit` only if that
+    # fails (#2847).
     #
     # Narrow on purpose: only the NUMERIC refusal fires it. A shape refusal is a
     # different defect with a different remedy, and every other reason a box
-    # lands on the staged anchor is a state this ladder is SUPPOSED to resolve
-    # silently and green.
+    # parks is a state this ladder is SUPPOSED to resolve silently and green.
     regressed = _linearization_headroom_regression(current_graph, preferred_graph)
     if regressed:
         return SafeGraphDecision(
@@ -469,112 +435,27 @@ def safe_graph_for_current_topology(
             selected_config_path=None,
             reason=(
                 "the active-speaker graph this box boots no longer proves its "
-                "own headroom charge; selecting the all-muted startup graph "
-                "would silence the speaker on a green deploy. Re-emit the "
+                "own headroom charge; parking would silence the speaker on a "
+                "green deploy. Re-emit the "
                 "baseline (`jasper-active-speaker baseline-reemit`) and re-run"
             ),
             topology_contract=contract,
             current_graph=current_graph,
             preferred_graph=preferred_graph,
-            fallback_graph=staged_graph,
-            issues=tuple(regressed),
+            issues=regressed,
         )
-    if (
-        staged_graph
-        and staged_graph.allowed
-        and staged_graph.classification == GRAPH_ALL_MUTED_ACTIVE_STARTUP
-    ):
-        return SafeGraphDecision(
-            status="select_active_startup",
-            selected_config_path=staged_path,
-            reason="roleful/protected topology requires the all-muted active startup graph",
-            topology_contract=contract,
-            current_graph=current_graph,
-            preferred_graph=preferred_graph,
-            fallback_graph=staged_graph,
-        )
-
-    issues: list[dict[str, str]] = []
-    if current_graph and current_graph.issues:
-        issues.extend(current_graph.issues)
-    elif current_graph and current_graph.allowed:
-        issues.append(_issue(
-            "blocker",
-            "current_graph_not_persistable",
-            (
-                f"{current_graph.classification} is legal only for an active "
-                "session, not as a deploy/restart fallback"
-            ),
-        ))
-    if preferred_graph and preferred_graph.issues:
-        issues.extend(preferred_graph.issues)
-    if staged_graph and staged_graph.issues:
-        issues.extend(staged_graph.issues)
-    if not staged_path:
-        # Third outcome: NO staged graph at all — a roleful topology declared and
-        # paused before crossover preview. Park the speaker silent rather than
-        # refuse, so the box can still take deploys in that limbo.
-        #
-        # Gated on "no staged LOCATOR", not "no usable staged graph": a staged
-        # graph that exists but fails its safety proof keeps blocking below,
-        # because that is a commissioning bug rather than a paused household.
-        #
-        # LAST on purpose — every real graph above has already been considered,
-        # so a parked file can never shadow one carrying driver protection.
-        parked_text, parked_graph = build_parked_muted_graph(
-            topology, config_path=parked_config_path
-        )
-        if parked_text is not None and parked_graph.allowed:
-            # No `event=` line here: this function is a pure decision reached
-            # also by read-only callers. `apply_safe_graph_decision_to_statefile`
-            # emits the stable `decision=parked_muted` line instead.
-            selected = str(parked_muted_config_path(parked_config_path))
-            return SafeGraphDecision(
-                status=PARKED_MUTED_STATUS,
-                selected_config_path=selected,
-                reason=PARKED_MUTED_REASON,
-                topology_contract=contract,
-                current_graph=current_graph,
-                preferred_graph=preferred_graph,
-                fallback_graph=parked_graph,
-                # Proceeding is not the same as being clean: parking is
-                # reachable for a topology that still carries blockers, so the
-                # decision REPORTS them while `ok` stays True (derived from
-                # `status`, never from `issues`). Deliberately `contract.issues`
-                # alone — the set the parked verdict declined to refuse on —
-                # rather than the wider `issues` list, which also collects "no
-                # candidate at this path" noise a parked box is expected to have.
-                issues=tuple(contract.issues),
-            )
-        issues.append(_issue(
-            "blocker",
-            "active_startup_graph_missing",
-            (
-                "saved topology has roleful/protected outputs but no staged "
-                "all-muted active startup graph is available"
-            ),
-        ))
-        # Deduped: the parked verifier re-runs `classify_camilla_graph`, which
-        # prepends the SAME `contract.issues` the current/preferred/staged
-        # classifications already contributed above. Appending them verbatim
-        # printed each topology-level blocker twice in the install transcript.
-        seen = {(issue["code"], issue["message"]) for issue in issues}
-        issues.extend(
-            issue
-            for issue in parked_graph.issues
-            if (issue["code"], issue["message"]) not in seen
-        )
-    return SafeGraphDecision(
-        status="blocked",
-        selected_config_path=None,
-        reason=(
-            "roleful/protected topology has no legal all-muted active startup graph"
-        ),
-        topology_contract=contract,
+    # LAST on purpose — every real graph above has already been considered, so a
+    # parked file can never shadow one carrying driver protection.
+    parked = parked_safe_graph_decision(
+        topology, config_path=parked_config_path, reason=PARKED_MUTED_REASON
+    )
+    return replace(
+        parked,
         current_graph=current_graph,
         preferred_graph=preferred_graph,
-        fallback_graph=staged_graph,
-        issues=tuple(issues),
+        # Parking is legal past a topology blocker (#2145) but never silent
+        # about it: `ok` derives from `status`, never from `issues`.
+        issues=tuple(contract.issues) if parked.ok else parked.issues,
     )
 
 
@@ -726,7 +607,7 @@ def _materialise_parked_muted_config(
     # back to blocked. Checked on a per-invocation-unique temp sibling (mkstemp,
     # not a fixed dotfile) so two concurrent writers in this shared dir cannot
     # unlink each other's probe mid-validation. A missing camilladsp binary
-    # passes through, the same `ok_to_apply` contract protected staging uses.
+    # passes through.
     handle, probe_name = tempfile.mkstemp(
         dir=target.parent, prefix=f".{target.name}.check-", suffix=".yml"
     )

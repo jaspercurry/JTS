@@ -2,13 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""graph_evidence single-source agreement."""
+"""The emitter and the runtime verifier spell protection filters the same way."""
 
 from __future__ import annotations
 
 import yaml as yaml_lib
 
-from jasper.active_speaker import graph_evidence as ge
+from jasper.active_speaker import camilla_names as names
 from jasper.active_speaker.camilla_yaml.topology import audible_outputs_for_role
 from jasper.active_speaker.profile import ActiveSpeakerPreset
 from jasper.active_speaker.runtime_contract import (
@@ -28,13 +28,13 @@ def classify_camilla_graph(*args, **kwargs):
 
 def test_canonical_names_appear_in_the_emitted_commissioning_config():
     # A tweeter-audible per-driver commissioning config must literally contain
-    # the names graph_evidence exposes. If the emitter ever renames a filter
-    # without updating the canonical alias, this assertion fails — instead of a
-    # verifier silently looking for a filter that no longer exists.
+    # the shared names. If the emitter ever renames a filter without updating
+    # them, this assertion fails — instead of a verifier silently looking for a
+    # filter that no longer exists.
     text = _active_yaml("mono", 2, {1})  # mono 2-way: woofer=0, tweeter=1
-    assert ge.protective_tweeter_hp_name("tweeter") in text
-    assert ge.driver_limiter_name("tweeter") in text
-    assert ge.output_commission_mute_name(1) in text
+    assert names.protective_tweeter_hp_name("tweeter") in text
+    assert names.driver_limiter_name("tweeter") in text
+    assert names.output_commission_mute_name(1) in text
 
 
 def test_the_runtime_verifier_rejects_a_renamed_tweeter_guard():
@@ -47,14 +47,14 @@ def test_the_runtime_verifier_rejects_a_renamed_tweeter_guard():
 
     # Tamper: rename the protective-high-pass filter (definition + every pipeline
     # wiring) so the canonical name no longer exists in the graph.
-    hp = ge.protective_tweeter_hp_name("tweeter")
+    hp = names.protective_tweeter_hp_name("tweeter")
     parsed = yaml_lib.safe_load(text)
     parsed["filters"]["as_tweeter_renamed_hp"] = parsed["filters"].pop(hp)
     for step in parsed.get("pipeline", []):
-        names = step.get("names")
-        if isinstance(names, list):
+        wired = step.get("names")
+        if isinstance(wired, list):
             step["names"] = [
-                "as_tweeter_renamed_hp" if n == hp else n for n in names
+                "as_tweeter_renamed_hp" if n == hp else n for n in wired
             ]
     renamed = yaml_lib.safe_dump(parsed)
 

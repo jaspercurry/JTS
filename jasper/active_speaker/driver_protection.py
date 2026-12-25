@@ -208,7 +208,7 @@ def declared_protection_highpass_floor_hz(driver: Any) -> float | None:
 
     The strictest ``kind="highpass"`` ``cutoff_hz`` in this payload's own
     ``required_protection_filters``. It does NOT prove the value was frozen into
-    a validated declaration — a staging payload can carry a research-only value
+    a validated declaration — a preview payload can carry a research-only value
     — and believability is judged in ``driver_safety``, not here. Safe anyway
     for the monotone consumers: the derived protection clamp is
     ``max(floor, multiplier x fc)`` and the floor gates can only refuse more.

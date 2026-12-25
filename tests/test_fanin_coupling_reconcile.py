@@ -375,11 +375,6 @@ def _arm_reconcile_returning(monkeypatch, payload: dict):
         return payload
 
     monkeypatch.setattr(runtime, "reconcile_current_dsp", fake_reconcile_current_dsp)
-    # The anchor really IS converged on disk in both directions, so the only
-    # thing that can separate the two cases below is which reader answered.
-    monkeypatch.setattr(
-        cr, "ring_endpoint_anchor_converged", lambda **_k: (True, "anchor ok")
-    )
     return cr._reconcile_camilla(reason="arm", force=True)
 
 
@@ -416,39 +411,67 @@ def test_the_camilla_rung_accepts_the_parked_graph_only_as_the_runtime_pick(
     assert (detail == CAMILLA_PARKED_DETAIL) is accepted
 
 
-def _staged_anchor_skip(transport: str) -> dict:
-    from jasper.route.coupling import CARRIER_TRANSIENT_ACTIVE_REFUSAL
+@pytest.mark.parametrize(
+    ("payload", "answer"),
+    [
+        ({"status": "reconciled"}, (True, "reconciled")),
+        (
+            {"status": "skipped", "reason": "eq_on_active_not_wired"},
+            (False, "eq_on_active_not_wired"),
+        ),
+        (
+            {"status": "skipped", "reason": "eq_on_active_bonded_member"},
+            (False, "eq_on_active_bonded_member"),
+        ),
+    ],
+)
+def test_the_camilla_rung_accepts_no_other_skipped_answer(monkeypatch, payload, answer):
+    assert _arm_reconcile_returning(monkeypatch, payload) == answer
 
-    return {
-        "status": "skipped",
-        "reason": CARRIER_TRANSIENT_ACTIVE_REFUSAL,
-        "transport": transport,
-        "current_config_path": "/var/lib/camilladsp/configs/"
-        "active_speaker_staged_startup.yml",
-    }
 
-
-def test_the_camilla_rung_will_not_claim_a_converged_anchor_off_the_statefile(
-    monkeypatch,
+@pytest.mark.parametrize(
+    ("camilla_detail", "reported"),
+    [(CAMILLA_PARKED_DETAIL, CAMILLA_PARKED_DETAIL), ("reconciled", "")],
+)
+def test_only_a_parked_arm_carries_its_camilla_detail(
+    tmp_path, monkeypatch, camilla_detail, reported
 ):
-    """The consequence next door: ``transport`` gates the arm ladder's acceptance."""
+    force_ring_gates_pass(monkeypatch)
+    fanin_env = tmp_path / "fanin.env"
+    fanin_env.write_text("", encoding="utf-8")
 
-    ok, detail = _arm_reconcile_returning(
-        monkeypatch, _staged_anchor_skip("statefile")
+    result = reconcile_coupling(
+        reason="test",
+        env_path=fanin_env,
+        restart_fanin=lambda: (True, ""),
+        restart_outputd=lambda: (True, ""),
+        reconcile_camilla=lambda: (True, camilla_detail),
     )
-    assert ok is False, detail
+
+    assert result.ok, result.detail
+    assert result.detail == reported
 
 
-def test_the_camilla_rung_still_accepts_the_anchor_over_the_websocket(monkeypatch):
-    """The positive control for the guard above."""
+@pytest.mark.parametrize("detail", [CAMILLA_PARKED_DETAIL, ""])
+def test_the_cli_prints_a_detail_only_when_the_arm_has_one(monkeypatch, capsys, detail):
+    from jasper.route.coupling import CouplingResult
 
-    from jasper.route.coupling import CAMILLA_ANCHOR_CONVERGED_DETAIL
-
-    ok, detail = _arm_reconcile_returning(
-        monkeypatch, _staged_anchor_skip("websocket")
+    monkeypatch.setattr("jasper.platform.env_load.load_env_files", lambda *a, **k: None)
+    monkeypatch.setattr(
+        fanin_coupling_reconcile,
+        "reconcile_coupling",
+        lambda *a, **k: CouplingResult(
+            ok=True,
+            changed=True,
+            restarted_fanin=True,
+            restarted_outputd=True,
+            reconciled_camilla=True,
+            detail=detail,
+        ),
     )
-    assert ok is True, detail
-    assert detail == CAMILLA_ANCHOR_CONVERGED_DETAIL
+
+    assert fanin_coupling_reconcile.main([COUPLING_SHM_RING]) == 0
+    assert ("detail=" in capsys.readouterr().out) is bool(detail)
 
 
 def test_cli_auto_dispatches_to_reconcile_auto(monkeypatch, capsys):

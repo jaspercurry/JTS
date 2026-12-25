@@ -6,9 +6,6 @@
 
 from __future__ import annotations
 
-import contextlib
-import io
-import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -657,8 +654,8 @@ def test_the_unattended_pass_has_its_own_roleful_gate():
     )
 
 
-def _no_applied_profile_and_no_anchor(monkeypatch, tmp_path):
-    """A roleful box carrying NEITHER proven arm — the design's N8 case."""
+def _no_applied_profile(monkeypatch, tmp_path):
+    """A roleful box with no proven baseline — the design's N8 case."""
     monkeypatch.setattr(
         "jasper.active_speaker.baseline_profile.load_applied_baseline_profile_state",
         lambda *a, **k: None,
@@ -672,7 +669,7 @@ def test_the_roleful_gate_admits_a_passive_box_and_refuses_a_roleful_one(
     """The fail-closed DEFAULT, both polarities."""
     from jasper.route import ring_readiness
 
-    _no_applied_profile_and_no_anchor(monkeypatch, tmp_path)
+    _no_applied_profile(monkeypatch, tmp_path)
     monkeypatch.setattr(
         "jasper.output.topology_store.load_output_topology_strict",
         lambda *a, **k: _active_topology("mono", "active_2_way"),
@@ -704,7 +701,7 @@ def test_the_roleful_gate_fails_closed_on_an_unreadable_topology(monkeypatch):
 # --- the steps-1-2 corollary: the auto pass now finishes step 3 --------------
 
 
-# --- the two proven arms (§4.7, owner ruling §12 decision 1) -----------------
+# --- the proven arm (§4.7, owner ruling §12 decision 1) ----------------------
 
 
 def _applied_profile_for(topology, *, fingerprint: str | None = None):
@@ -719,10 +716,10 @@ def _applied_profile_for(topology, *, fingerprint: str | None = None):
 
 
 @pytest.mark.parametrize("same_topology", [True, False])
-def test_arm_one_admits_an_applied_baseline_that_still_matches_the_hardware(
+def test_the_roleful_gate_admits_a_baseline_that_still_matches_the_hardware(
     monkeypatch, tmp_path, same_topology
 ):
-    """Arm 1: the graph a human already approved for THESE drivers."""
+    """The graph a human already approved for THESE drivers."""
     from jasper.route import ring_readiness
 
     topology = _active_topology("mono", "active_2_way")
@@ -745,7 +742,7 @@ def test_arm_one_admits_an_applied_baseline_that_still_matches_the_hardware(
     assert ok is same_topology
 
 
-def test_arm_one_refuses_a_baseline_whose_fingerprint_no_longer_matches(
+def test_the_roleful_gate_refuses_a_baseline_whose_fingerprint_no_longer_matches(
     monkeypatch, tmp_path
 ):
     """A real DAC swap: the record is applied, the hardware moved under it."""
@@ -768,50 +765,6 @@ def test_arm_one_refuses_a_baseline_whose_fingerprint_no_longer_matches(
     assert ok is False
     assert "measurement_candidate_speaker_mismatch" in detail
     assert "jasper-fanin-coupling-reconcile shm_ring" in detail
-
-
-@pytest.mark.parametrize(
-    "mute_gains_db,expected_ok,detail_contains",
-    [
-        pytest.param(None, True, "all-muted", id="terminally-muted"),
-        pytest.param(
-            {1: -20.0},
-            False,
-            "jasper-fanin-coupling-reconcile shm_ring",
-            id="one-live-output",
-        ),
-    ],
-)
-def test_arm_two_admits_only_the_terminally_muted_anchor(
-    monkeypatch, tmp_path, mute_gains_db, expected_ok, detail_contains
-):
-    """Arm 2, both polarities — and why it cannot be ``ring_endpoint_anchor_converged``."""
-    from jasper.route import ring_readiness
-    from tests.test_ring_anchor_arm_acceptance import _graph_yaml, _stage_box
-
-    monkeypatch.setattr(
-        "jasper.active_speaker.baseline_profile.load_applied_baseline_profile_state",
-        lambda *a, **k: None,
-    )
-    extra = {"mute_gains_db": mute_gains_db} if mute_gains_db else {}
-    _stage_box(
-        tmp_path,
-        monkeypatch,
-        graph_yaml=_graph_yaml(
-            capture_device="hw:Loopback,1,7",
-            playback_device=ACTIVE_OUTPUTD_PLAYBACK_DEVICE,
-            fmt="S32_LE",
-            **extra,
-        ),
-    )
-    monkeypatch.setattr(
-        "jasper.output.topology_store.load_output_topology_strict",
-        lambda *a, **k: _active_topology("stereo", "active_2_way"),
-    )
-
-    ok, detail = ring_readiness.ring_roleful_unattended_ready()
-    assert ok is expected_ok
-    assert detail_contains in detail
 
 
 def test_the_roleful_gate_refuses_a_corrupt_applied_record_with_a_remedy(
@@ -845,7 +798,6 @@ def test_the_roleful_gate_does_not_ask_the_divergence_question(monkeypatch, tmp_
     """SCOPE PIN: ``applied_profile_displacement`` is phase 0c's, not this gate's."""
     import jasper.active_speaker.baseline_profile as bp
     from jasper.route import ring_readiness
-    from tests.test_ring_anchor_arm_acceptance import _graph_yaml, _stage_box
 
     calls: list[str] = []
     monkeypatch.setattr(
@@ -854,7 +806,7 @@ def test_the_roleful_gate_does_not_ask_the_divergence_question(monkeypatch, tmp_
         lambda *a, **k: calls.append("asked") or "",
     )
 
-    # 1 + 2: the default refusal, and arm 1 admitting.
+    # The default refusal, and a proven baseline admitting.
     topology = _active_topology("mono", "active_2_way")
     from tests.active_speaker_fixtures import declare_applied_fixture
     monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_SESSIONS_DIR", str(tmp_path / "sessions"))
@@ -870,25 +822,7 @@ def test_the_roleful_gate_does_not_ask_the_divergence_question(monkeypatch, tmp_
         )
         outcomes.append(ring_readiness.ring_roleful_unattended_ready()[0])
 
-    # 3: arm 2's branch, actually entered — a readable staged anchor.
-    monkeypatch.setattr(bp, "load_applied_baseline_profile_state", lambda *a, **k: None)
-    _stage_box(
-        tmp_path,
-        monkeypatch,
-        graph_yaml=_graph_yaml(
-            capture_device="hw:Loopback,1,7",
-            playback_device=ACTIVE_OUTPUTD_PLAYBACK_DEVICE,
-            fmt="S32_LE",
-        ),
-    )
-    monkeypatch.setattr(
-        "jasper.output.topology_store.load_output_topology_strict",
-        lambda *a, **k: _active_topology("stereo", "active_2_way"),
-    )
-    outcomes.append(ring_readiness.ring_roleful_unattended_ready()[0])
-
-    # Refuse, arm 1, arm 2 — three distinct paths, so the spy covers them all.
-    assert outcomes == [False, True, True]
+    assert outcomes == [False, True]
     assert calls == []
 
 
@@ -1381,29 +1315,6 @@ def _ring_composer_box(monkeypatch, tmp_path):
     return topology, _FakeApplyCam()
 
 
-def _startup_anchor_site(topology, out_dir, *, playback_device=None):
-    from jasper.active_speaker.crossover_preview import build_crossover_preview
-    from jasper.active_speaker.staging import stage_protected_startup_config
-    from tests.active_speaker_fixtures import standard_design_draft
-
-    preview = build_crossover_preview(standard_design_draft(topology))
-
-    def call_site():
-        stage_protected_startup_config(
-            topology,
-            crossover_preview=preview,
-            playback_device=playback_device or RING_ACTIVE_PLAYBACK_DEVICE,
-            config_dir=out_dir,
-            # Pinned to tmp_path: the default is the live
-            # `/var/lib/jasper/active_speaker_staged_config.json`, so omitting it
-            # makes a Pi-side test run overwrite a real speaker's staged metadata.
-            metadata_path=out_dir / "staged_metadata.json",
-            run_config_check=False,
-        )
-
-    return call_site
-
-
 def _recorded_emit_kwargs(
     monkeypatch, call_site, emitter="emit_active_speaker_baseline_config"
 ):
@@ -1417,13 +1328,10 @@ def _recorded_emit_kwargs(
         return real(preset, **kwargs)
 
     monkeypatch.setattr(cy, emitter, recorder)
-    import jasper.active_speaker.staging as staging
-
     from jasper.active_speaker import measured_crossover_candidate
 
-    for module in (staging, measured_crossover_candidate):
-        if hasattr(module, emitter):
-            monkeypatch.setattr(module, emitter, recorder)
+    if hasattr(measured_crossover_candidate, emitter):
+        monkeypatch.setattr(measured_crossover_candidate, emitter, recorder)
     call_site()
     return seen
 
@@ -1600,11 +1508,6 @@ def test_every_emit_devices_field_reaches_the_emitter(tmp_path, monkeypatch):
         "measurement_emit.emit_measurement_graph": (
             _crossover_v2_program_site(topology),
             "emit_active_speaker_program_config",
-            RING_ACTIVE_PLAYBACK_DEVICE,
-        ),
-        "stage_protected_startup_config(boot anchor)": (
-            _startup_anchor_site(topology, tmp_path / "anchor"),
-            "emit_active_speaker_commissioning_config",
             RING_ACTIVE_PLAYBACK_DEVICE,
         ),
     }
@@ -2139,530 +2042,15 @@ def test_baseline_reemit_publishes_atomically(monkeypatch, tmp_path):
     assert calls[0][1].get("durable") is True
 
 
-# --------------------------------------------------------------------------
-# 13. STEP 1 ON A BOX WITH NO APPLIED BASELINE (#2285, #2364).
-#
-# `baseline-reemit` refused outright without an APPLIED baseline. But the
-# fleet-typical composite box (jts.local today, jts5 after re-fit) is
-# mid-commission BY DESIGN: its boot graph is the all-muted staged startup
-# ANCHOR, not a baseline. Every layer BELOW step 1 already admits that shape —
-# `GRAPH_ALL_MUTED_ACTIVE_STARTUP` is a legal outputd endpoint class,
-# `jts_ring_active_playback` is a legal endpoint device.
-#
-# These drive the real command against a real staged artifact and a real
-# statefile. The re-stage, the re-proof, the publish and the repoint all run;
-# only the box's persisted design inputs are supplied by the fixture.
-# --------------------------------------------------------------------------
+def test_baseline_reemit_refuses_a_box_with_no_applied_baseline(monkeypatch, tmp_path):
+    from jasper.cli.active_speaker import main
 
-
-def _anchor_reemit_harness(
-    monkeypatch,
-    tmp_path,
-    *,
-    applied=None,
-    decision_status=None,
-    reproof=None,
-):
-    """Stage `baseline-reemit` on a box whose boot graph is the startup anchor."""
-    from jasper.active_speaker.graph_types import (
-        GRAPH_ALL_MUTED_ACTIVE_STARTUP,
-        GRAPH_DRIVER_DOMAIN_BASELINE,
-        GRAPH_PARKED_ALL_MUTED,
-    )
-    from jasper.active_speaker import startup_load
-    from jasper.active_speaker.crossover_preview import build_crossover_preview
-    from jasper.cli import active_speaker as cli
-    from tests.active_speaker_fixtures import (
-        mono_output_topology,
-        standard_design_draft,
-    )
-
-    topology = mono_output_topology()
-    draft = standard_design_draft(topology)
-
-    live_dir = tmp_path / "live"
-    live_dir.mkdir(parents=True, exist_ok=True)
-    live_config = live_dir / "active_speaker_staged_startup.yml"
-    live_config.write_text("stale: true\n", encoding="utf-8")
-    live_meta = live_dir / "active_speaker_staged_config.json"
-    live_meta.write_text('{"status": "stale"}', encoding="utf-8")
-
-    statefile = tmp_path / "outputd-statefile.yml"
-    statefile.write_text("config_path: /somewhere/else.yml\n", encoding="utf-8")
-
-    monkeypatch.setattr(cli, "load_output_topology_strict", lambda *a, **k: topology)
+    h = _reemit_harness(monkeypatch, tmp_path)
     monkeypatch.setattr(
         "jasper.active_speaker.baseline_profile.load_applied_baseline_profile_state",
-        lambda *a, **k: applied or {},
+        lambda *a, **k: None,
     )
-    monkeypatch.setattr(
-        "jasper.active_speaker.design_draft.load_design_draft", lambda *a, **k: draft
-    )
-    # The box's persisted preview. Built from the SAME saved draft the real
-    # loader would read it against, so the command's "derive from persisted
-    # state only" contract is exercised rather than bypassed.
-    monkeypatch.setattr(
-        "jasper.active_speaker.crossover_preview.build_crossover_preview",
-        lambda *a, **k: build_crossover_preview(draft),
-    )
-    # Redirect only the DEFAULT (no-argument) answer — "where does this box keep
-    # its live anchor". A call that explicitly names a directory or path still
-    # goes where it was directed, which is what keeps the command's own
-    # stage-into-a-temp-dir-first step actually isolated. A blunter stub that
-    # ignored its arguments would send the proof run straight at the live
-    # artifact and make the preview test below vacuous.
-    from jasper.active_speaker import staging as staging_mod
-
-    real_config_path = staging_mod.staged_config_path
-    real_metadata_path = staging_mod.staged_metadata_path
-
-    def _staged_config_path(*, config_dir=None, path=None):
-        if config_dir is None and path is None:
-            return live_config
-        return real_config_path(config_dir=config_dir, path=path)
-
-    def _staged_metadata_path(path=None):
-        return live_meta if path is None else real_metadata_path(path)
-
-    monkeypatch.setattr(staging_mod, "staged_config_path", _staged_config_path)
-    monkeypatch.setattr(staging_mod, "staged_metadata_path", _staged_metadata_path)
-
-    # (safe-graph status, classification, which slot carries it). The last two
-    # are the DISCRIMINATOR cases: `preserve_current` is also how an approved
-    # runtime graph and a driver-domain baseline are preserved, so a check keyed
-    # on the status alone would accept them and re-stage an all-muted anchor over
-    # a commissioned box.
-    shapes = {
-        None: ("select_active_startup", GRAPH_ALL_MUTED_ACTIVE_STARTUP, "fallback"),
-        "parked": ("parked_muted", GRAPH_PARKED_ALL_MUTED, "fallback"),
-        "preserve_approved": (
-            "preserve_current", GRAPH_APPROVED_ACTIVE_RUNTIME, "current",
-        ),
-        "preserve_driver_domain": (
-            "preserve_current", GRAPH_DRIVER_DOMAIN_BASELINE, "current",
-        ),
-    }
-    status, classification, slot = shapes[decision_status]
-    graph = GraphSafety(classification=classification, allowed=True, issues=())
-    decision = SimpleNamespace(
-        status=status,
-        selected_config_path=None,
-        current_graph=graph if slot == "current" else None,
-        preferred_graph=None,
-        fallback_graph=graph if slot == "fallback" else None,
-        issues=(),
-    )
-
-    # Stub ONLY the pre-check — "what is this box booting from?" — which reads a
-    # whole persisted evidence set this fixture does not build. The command's
-    # RE-PROOF calls the same selector with an explicit `current_config_path`
-    # (the freshly-staged bytes), and that call is passed through to the real
-    # function: the re-proof is the fail-closure claim these tests exist to
-    # check, so stubbing it would make them prove nothing.
-    real_safe_graph = cli.safe_graph_for_current_topology
-
-    unsafe_reproof = SimpleNamespace(
-        status="blocked",
-        selected_config_path=None,
-        current_graph=GraphSafety(
-            classification="unsafe",
-            allowed=False,
-            issues=({"severity": "blocker", "code": "x", "message": "nope"},),
-        ),
-        preferred_graph=None,
-        fallback_graph=None,
-        issues=({"severity": "blocker", "code": "x", "message": "nope"},),
-    )
-
-    def _safe_graph(topology_arg, **kwargs):
-        if kwargs.get("current_config_path") is None:
-            return decision
-        if reproof == "unsafe":
-            return unsafe_reproof
-        return real_safe_graph(topology_arg, **kwargs)
-
-    # Both bindings: the CLI runs the pre-check, the engine runs the re-proof.
-    monkeypatch.setattr(cli, "safe_graph_for_current_topology", _safe_graph)
-    monkeypatch.setattr(
-        startup_load, "safe_graph_for_current_topology", _safe_graph
-    )
-
-    return SimpleNamespace(
-        topology=topology,
-        live_config=live_config,
-        live_meta=live_meta,
-        statefile=statefile,
-    )
-
-
-def _assert_anchor_untouched(h) -> None:
-    """All THREE live surfaces — graph, staged metadata, statefile — are unmoved."""
-    assert h.live_config.read_text(encoding="utf-8") == "stale: true\n"
-    assert h.live_meta.read_text(encoding="utf-8") == '{"status": "stale"}'
-    assert "config_path: /somewhere/else.yml" in h.statefile.read_text(encoding="utf-8")
-
-
-def test_reemit_staged_startup_anchor_reports_facts_and_prints_nothing(
-    monkeypatch, tmp_path, capsys
-):
-    """The engine hands back a report; the operator text is the CLI's (row 7.4)."""
-    from jasper.active_speaker.graph_types import GRAPH_ALL_MUTED_ACTIVE_STARTUP
-    from jasper.active_speaker.startup_load import reemit_staged_startup_anchor
-
-    h = _anchor_reemit_harness(monkeypatch, tmp_path)
-    done = reemit_staged_startup_anchor(
-        h.topology,
-        device=RING_ACTIVE_PLAYBACK_DEVICE,
-        source="explicit_endpoint_ring",
-        statefile=h.statefile,
-    )
-    assert done.reason is None, done
-    assert done.classification == GRAPH_ALL_MUTED_ACTIVE_STARTUP, done
-    assert done.written_path == h.live_config, done
-    assert (done.device, done.source) == (
-        RING_ACTIVE_PLAYBACK_DEVICE, "explicit_endpoint_ring",
-    ), done
-    assert done.preview is False and done.statefile_written is True, done
-    assert done.byte_count == len(h.live_config.read_text(encoding="utf-8")), done
-
-    captured = capsys.readouterr()
-    assert (captured.out, captured.err) == ("", ""), captured
-
-
-def test_baseline_reemit_restages_the_startup_anchor_at_the_ring(
-    monkeypatch, tmp_path
-):
-    """A mid-commission box gets step 1."""
-    from jasper.cli.active_speaker import main
-
-    h = _anchor_reemit_harness(monkeypatch, tmp_path)
-    code = main([
-        "baseline-reemit",
-        "--endpoint", "ring",
-        "--statefile", str(h.statefile),
-    ])
-    assert code == 0
-
-    published = h.live_config.read_text(encoding="utf-8")
-    assert f'device: "{RING_ACTIVE_PLAYBACK_DEVICE}"' in published, published
-    assert f'device: "{RING_CAPTURE_DEVICE}"' in published, published
-
-    # The metadata is what the runtime contract FOLLOWS to find this candidate,
-    # so a published graph its metadata does not name is an anchor pointing at
-    # nothing.
-    meta = json.loads(h.live_meta.read_text(encoding="utf-8"))
-    assert meta["config"]["path"] == str(h.live_config), meta["config"]
-    assert meta["config"]["basename"] == h.live_config.name
-    assert meta["metadata_path"] == str(h.live_meta)
-    assert meta["status"] == "staged", meta["status"]
-
-    # ...and the boot pointer now names it.
-    assert f"config_path: {h.live_config}" in h.statefile.read_text(encoding="utf-8")
-
-
-def test_baseline_reemit_prefers_the_applied_baseline_over_the_anchor(
-    monkeypatch, tmp_path
-):
-    """Precedence: a commissioned box behaves EXACTLY as it did before."""
-    from jasper.cli.active_speaker import main
-
-    anchor = _anchor_reemit_harness(monkeypatch, tmp_path)
-    baseline = _reemit_harness(monkeypatch, tmp_path)
-
-    code = main([
-        "baseline-reemit",
-        "--endpoint", "ring",
-        "--statefile", str(baseline.statefile),
-    ])
-    assert code == 0
-    # The APPLIED artifact was rewritten...
-    assert baseline.artifact.read_text(encoding="utf-8") == "graph: 1\n"
-    # ...and the anchor was not touched at all.
-    assert anchor.live_config.read_text(encoding="utf-8") == "stale: true\n"
-    assert anchor.live_meta.read_text(encoding="utf-8") == '{"status": "stale"}'
-
-
-def test_baseline_reemit_refuses_a_box_on_neither_accepted_graph(
-    monkeypatch, tmp_path
-):
-    """Neither class -> refuse by NAME, write nothing, and say what to do."""
-    from jasper.cli.active_speaker import main
-
-    h = _anchor_reemit_harness(monkeypatch, tmp_path, decision_status="parked")
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):
-        code = main([
-            "baseline-reemit",
-            "--endpoint", "ring",
-            "--statefile", str(h.statefile),
-        ])
-    text = out.getvalue()
-
-    assert code == 1
-    assert "parked_all_muted" in text, text
-    assert "approved_active_runtime" in text, text
-    assert "all_muted_active_startup" in text, text
-    _assert_anchor_untouched(h)
-
-
-def test_baseline_reemit_out_is_preview_only_for_the_anchor(
-    monkeypatch, tmp_path
-):
-    """--out keeps its inspection semantics on the anchor path too."""
-    from jasper.cli.active_speaker import main
-
-    h = _anchor_reemit_harness(monkeypatch, tmp_path)
-    preview = tmp_path / "preview.yml"
-    code = main([
-        "baseline-reemit",
-        "--endpoint", "ring",
-        "--out", str(preview),
-        "--statefile", str(h.statefile),
-    ])
-    assert code == 0
-    assert f'device: "{RING_ACTIVE_PLAYBACK_DEVICE}"' in preview.read_text("utf-8")
-    _assert_anchor_untouched(h)
-
-
-def test_baseline_reemit_help_names_both_accepted_graph_classes():
-    """The command's own --help states what it accepts, so prose cannot drift."""
-    from jasper.active_speaker.graph_types import (
-        GRAPH_ALL_MUTED_ACTIVE_STARTUP,
-    )
-    from jasper.cli.active_speaker import build_parser
-
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):
-        with pytest.raises(SystemExit):
-            build_parser().parse_args(["baseline-reemit", "--help"])
-    help_text = out.getvalue()
-
-    assert GRAPH_APPROVED_ACTIVE_RUNTIME in help_text, help_text
-    assert GRAPH_ALL_MUTED_ACTIVE_STARTUP in help_text, help_text
-
-
-def test_baseline_reemit_anchor_refusal_writes_nothing_at_all(
-    monkeypatch, tmp_path
-):
-    """A re-staged anchor that fails the re-proof must not reach disk."""
-    from jasper.cli.active_speaker import main
-
-    h = _anchor_reemit_harness(monkeypatch, tmp_path, reproof="unsafe")
-    code = main([
-        "baseline-reemit",
-        "--endpoint", "ring",
-        "--statefile", str(h.statefile),
-    ])
-    assert code == 1
-    _assert_anchor_untouched(h)
-
-
-@pytest.mark.parametrize(
-    "decision_status,expected_class",
-    [
-        ("preserve_approved", GRAPH_APPROVED_ACTIVE_RUNTIME),
-        ("preserve_driver_domain", "driver_domain_baseline"),
-    ],
-)
-def test_baseline_reemit_refuses_a_preserved_non_anchor_graph(
-    monkeypatch, tmp_path, decision_status, expected_class
-):
-    """The CLASSIFICATION discriminator, not the status — pinned (review C-SF1)."""
-    from jasper.cli.active_speaker import main
-
-    h = _anchor_reemit_harness(
-        monkeypatch, tmp_path, decision_status=decision_status
-    )
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):
-        code = main([
-            "baseline-reemit",
-            "--endpoint", "ring",
-            "--statefile", str(h.statefile),
-        ])
-    text = out.getvalue()
-
-    assert code == 1
-    # The refusal NAMES what it found, so an operator is not left guessing.
-    assert expected_class in text, text
-    _assert_anchor_untouched(h)
-
-
-def test_baseline_reemit_published_evidence_names_no_temp_proof_dir(
-    monkeypatch, tmp_path
-):
-    """Published staged evidence must not name the deleted proof directory."""
-    import json as _json
-
-    from jasper.active_speaker import staging as staging_mod
-    from jasper.cli.active_speaker import main
-
-    h = _anchor_reemit_harness(monkeypatch, tmp_path)
-
-    # Force a validation result that carries the proof path in both fields, the
-    # shape a Pi with camilladsp installed produces.
-    real_stage = staging_mod.stage_protected_startup_config
-
-    def _stage_with_validation(topology_arg, **kwargs):
-        payload = real_stage(topology_arg, **kwargs)
-        proof = payload["config"]["path"]
-        payload["config"]["validation"] = {
-            "status": "valid",
-            "path": proof,
-            "argv": ["/usr/local/bin/camilladsp", "--check", proof],
-        }
-        return payload
-
-    monkeypatch.setattr(
-        staging_mod, "stage_protected_startup_config", _stage_with_validation
-    )
-
-    code = main([
-        "baseline-reemit",
-        "--endpoint", "ring",
-        "--statefile", str(h.statefile),
-    ])
-    assert code == 0
-
-    published = _json.loads(h.live_meta.read_text(encoding="utf-8"))
-    blob = _json.dumps(published)
-    assert "jts-reemit-anchor-" not in blob, blob
-    validation = published["config"]["validation"]
-    assert validation["path"] == str(h.live_config), validation
-    assert str(h.live_config) in validation["argv"], validation
-    # The VERDICT still travels — only its locations were corrected.
-    assert validation["status"] == "valid", validation
-
-
-def test_baseline_reemit_publishes_the_anchor_pair_durably(monkeypatch, tmp_path):
-    """BOTH halves of the anchor pair are fsynced, not just the graph."""
-    from jasper.platform import atomic_io
-    from jasper.cli.active_speaker import main
-
-    h = _anchor_reemit_harness(monkeypatch, tmp_path)
-    text_calls: list[tuple[str, dict]] = []
-    json_calls: list[tuple[str, dict]] = []
-    real_text = atomic_io.atomic_write_text
-    real_json = atomic_io.atomic_write_json
-
-    def _spy_text(path, text, **kwargs):
-        text_calls.append((str(path), kwargs))
-        return real_text(path, text, **kwargs)
-
-    def _spy_json(path, payload, **kwargs):
-        json_calls.append((str(path), kwargs))
-        return real_json(path, payload, **kwargs)
-
-    monkeypatch.setattr(atomic_io, "atomic_write_text", _spy_text)
-    monkeypatch.setattr(atomic_io, "atomic_write_json", _spy_json)
-
-    code = main([
-        "baseline-reemit",
-        "--endpoint", "ring",
-        "--statefile", str(h.statefile),
-    ])
-    assert code == 0
-
-    graph_writes = [c for c in text_calls if c[0] == str(h.live_config)]
-    meta_writes = [c for c in json_calls if c[0] == str(h.live_meta)]
-    assert graph_writes, text_calls
-    assert meta_writes, json_calls
-    assert all(c[1].get("durable") for c in graph_writes), graph_writes
-    assert all(c[1].get("durable") for c in meta_writes), meta_writes
-
-
-def _probe_anchor_lock(lock_path) -> bool:
-    """True when some open file description already holds ``lock_path``."""
-    import fcntl
-    import os
-
-    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return True
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        return False
-    finally:
-        os.close(fd)
-
-
-def test_baseline_reemit_publishes_the_anchor_pair_under_one_lock(
-    monkeypatch, tmp_path
-):
-    """The publish holds the pair's shared lock across BOTH halves (#2518)."""
-    from jasper.platform import atomic_io
-    from jasper.active_speaker import staging as staging_mod
-    from jasper.cli.active_speaker import main
-
-    h = _anchor_reemit_harness(monkeypatch, tmp_path)
-    lock_path = staging_mod.staged_anchor_lock_path(h.live_config)
-    held_at: dict[str, bool] = {}
-    real_text = atomic_io.atomic_write_text
-    real_json = atomic_io.atomic_write_json
-
-    def _spy_text(path, text, **kwargs):
-        if Path(path) == h.live_config:
-            held_at["graph"] = _probe_anchor_lock(lock_path)
-        return real_text(path, text, **kwargs)
-
-    def _spy_json(path, payload, **kwargs):
-        if Path(path) == h.live_meta:
-            held_at["metadata"] = _probe_anchor_lock(lock_path)
-        return real_json(path, payload, **kwargs)
-
-    monkeypatch.setattr(atomic_io, "atomic_write_text", _spy_text)
-    monkeypatch.setattr(atomic_io, "atomic_write_json", _spy_json)
-
-    code = main([
-        "baseline-reemit",
-        "--endpoint", "ring",
-        "--statefile", str(h.statefile),
-    ])
-
-    assert code == 0
-    assert held_at == {"graph": True, "metadata": True}, held_at
-    # Positive control: released on the way out, so the probe discriminates.
-    assert _probe_anchor_lock(lock_path) is False
-
-
-def test_baseline_reemit_refuses_a_held_anchor_and_publishes_nothing(
-    monkeypatch, tmp_path
-):
-    """A contended publish waits a BOUNDED time, then writes nothing at all."""
-    import fcntl
-    import os
-    import time
-
-    from jasper.active_speaker import staging as staging_mod
-    from jasper.cli.active_speaker import main
-
-    h = _anchor_reemit_harness(monkeypatch, tmp_path)
-    lock_path = staging_mod.staged_anchor_lock_path(h.live_config)
-    monkeypatch.setattr(staging_mod, "STAGED_ANCHOR_LOCK_TIMEOUT_SEC", 0.2)
-
-    holder = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
-    out = io.StringIO()
-    try:
-        fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        os.write(holder, b"pid 4242 the-other-writer\n")
-        started = time.monotonic()
-        with contextlib.redirect_stdout(out):
-            code = main([
-                "baseline-reemit",
-                "--endpoint", "ring",
-                "--statefile", str(h.statefile),
-            ])
-        waited = time.monotonic() - started
-    finally:
-        os.close(holder)
-
-    text = out.getvalue()
-    assert code == 1
-    assert "NOTHING was written" in text, text
-    assert "the-other-writer" in text, text
-    # Bounded: the proof run plus a 200 ms wait, not an open-ended block.
-    assert waited < 20.0, waited
-    # The outgoing pair AND the statefile survive untouched.
-    _assert_anchor_untouched(h)
+    assert main([
+        "baseline-reemit", "--endpoint", "ring", "--statefile", str(h.statefile),
+    ]) == 1
+    _assert_baseline_untouched(h)

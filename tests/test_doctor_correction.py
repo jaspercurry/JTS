@@ -232,9 +232,9 @@ def _room_peq(freq=63.0, q=2.0, gain=-4.5):
     return PeqFilter(freq=freq, q=q, gain=gain)
 
 
-_ACTIVE_STAGED_CONFIG = (
+_ACTIVE_CONFIG = (
     "# Source: jasper.active_speaker.camilla_yaml."
-    "emit_active_speaker_startup_config\n"
+    "emit_active_speaker_baseline_config\n"
     "devices:\n"
     "  playback:\n"
     "    device: jts_active\n"
@@ -250,7 +250,7 @@ def _round_tripped_active_config():
 
     return yaml.safe_dump(
         yaml.safe_load(
-            _ACTIVE_STAGED_CONFIG
+            _ACTIVE_CONFIG
             + "mixers:\n  split_active_2way:\n    channels: { in: 2, out: 4 }\n"
         )
     )
@@ -492,7 +492,7 @@ _C = correction
         pytest.param(_corr_case_current_config("does-not-exist.yml", None), "fail", _C.REASON_CAMILLA_CONFIG_MISSING, id="test_check_correction_current_config_verdicts[missing-config]"),
         pytest.param(_corr_case_current_config("v1.yml", "# base\n"), "warn", _C.REASON_CURRENT_CONFIG_UNCLASSIFIED, id="test_check_correction_current_config_verdicts[unclassified]"),
         pytest.param(_corr_case_current_config("configs/sound_current.yml", _sound_config_text()), "ok", _C.REASON_CURRENT_CONFIG_MANAGED, id="test_check_correction_current_config_verdicts[jts-sound]"),
-        pytest.param(_corr_case_current_config("configs/active_speaker_staged_startup.yml", _ACTIVE_STAGED_CONFIG), "ok", _C.REASON_CURRENT_CONFIG_MANAGED, id="test_check_correction_current_config_verdicts[active-speaker-staged]"),
+        pytest.param(_corr_case_current_config("configs/active_speaker_baseline.yml", _ACTIVE_CONFIG), "ok", _C.REASON_CURRENT_CONFIG_MANAGED, id="test_check_correction_current_config_verdicts[active-speaker]"),
         pytest.param(_corr_case_current_config("configs/correction_abc_1700000000.yml", _sound_config_text([_room_peq()])), "ok", _C.REASON_CURRENT_CONFIG_ROOM_CORRECTION, id="test_check_correction_current_config_verdicts[generated-correction]"),
         pytest.param(_corr_case_current_config("configs/active_speaker_startup.yml", _round_tripped_active_config()), "ok", _C.REASON_CURRENT_CONFIG_MANAGED, id="test_check_correction_current_config_verdicts[round-tripped-active-graph]"),
         pytest.param(_corr_case_current_config("configs/operator.yml", _hand_written_config_on_the_jts_ring()), "warn", _C.REASON_CURRENT_CONFIG_UNCLASSIFIED, id="test_check_correction_current_config_verdicts[hand-written-on-the-jts-ring]"),

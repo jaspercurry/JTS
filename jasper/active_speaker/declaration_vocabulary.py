@@ -117,7 +117,7 @@ def supported_declaration_filter_types() -> tuple[str, ...]:
     :data:`~jasper.active_speaker.profile.SUPPORTED_CROSSOVER_TYPES`. What an
     entry surface renders as a picker, so the wizard cannot present a filter
     that arrives here and is refused. The compile-time blocker that does the
-    refusing (``staging``'s ``crossover_preview_filter_unsupported``) used to
+    refusing (``preset_binding``'s ``crossover_preview_filter_unsupported``) used to
     be the first place anyone heard about it, several screens after the field
     was filled in.
 

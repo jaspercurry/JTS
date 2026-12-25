@@ -1041,8 +1041,6 @@ _ACTIVE_SPEAKER_STATE_FILENAMES = {
     "JASPER_OUTPUT_TOPOLOGY_PATH": "output_topology.json",
     "JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE": "design_draft.json",
     "JASPER_ACTIVE_SPEAKER_TONE_ARTIFACT_DIR": "tone-artifacts",
-    "JASPER_ACTIVE_SPEAKER_STAGED_CONFIG_PATH": "active_staged.yml",
-    "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH": "active_staged.json",
     "JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE": "baseline_profile.json",
     "JASPER_ACTIVE_SPEAKER_BASELINE_CONFIG_PATH": "active_speaker_baseline.yml",
 }
@@ -1973,12 +1971,7 @@ def test_reset_adopts_hardware_read_after_parking(monkeypatch):
     assert load_output_topology().speaker_groups == ()
 
 
-def test_reset_after_a_normal_save_clears_the_layout(
-    monkeypatch, tmp_path: Path,
-):
-    monkeypatch.setenv(
-        "JASPER_ACTIVE_SPEAKER_STAGED_CONFIG_PATH", str(tmp_path / "staged.yml")
-    )
+def test_reset_after_a_normal_save_clears_the_layout(monkeypatch):
     monkeypatch.setattr(
         "jasper.active_speaker.reset.clear_active_speaker_setup_state",
         lambda: {"status": "cleared", "removed": []},
@@ -1996,7 +1989,6 @@ def test_reset_after_a_normal_save_clears_the_layout(
 #: The artifacts ``clear_active_speaker_setup_state`` unlinks that an env var redirects.
 _RESET_UNLINKED_STATE_ENVS = (
     "JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE",
-    "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH",
     "JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE",
 )
 
@@ -2010,7 +2002,6 @@ def _stale_setup_state(
     paths = _set_active_speaker_state_paths(
         monkeypatch,
         tmp_path,
-        "JASPER_ACTIVE_SPEAKER_STAGED_CONFIG_PATH",
         *_RESET_UNLINKED_STATE_ENVS,
     )
     rig = tmp_path / "measurement_geometry.json"

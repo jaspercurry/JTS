@@ -279,7 +279,7 @@ def test_a_real_failed_convergence_refuses_the_real_gate(
     # The only redirect: where the generated PARKED graph lands. Everything the
     # gate reads — decision, statefile, both stamps, the script — is real.
     monkeypatch.setattr(
-        "jasper.active_speaker.staging.DEFAULT_CAMILLA_CONFIG_DIR", tmp_path
+        "jasper.platform.paths.CANONICAL_CAMILLA_CONFIG_DIR", tmp_path
     )
     paths = _boot_convergence_paths(tmp_path)
     gate = _Gate(tmp_path)

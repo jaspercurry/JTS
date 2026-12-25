@@ -39,10 +39,7 @@ from jasper.platform import (
 )
 
 from jasper.platform.env_load import FANIN_ENV_PATH
-from jasper.route.ring_readiness import (
-    read_snapshot,
-    ring_endpoint_anchor_converged,
-)
+from jasper.route.ring_readiness import read_snapshot
 from jasper.platform.service_units import (
     AUDIO_HARDWARE_RECONCILE_UNIT,
     CAMILLA_SERVICE,
@@ -243,15 +240,11 @@ def _reconcile_camilla(
     --check`` before loading and fail-closes on an invalid config, so a failure
     here leaves the previously-loaded config running.
 
-    TWO ``skipped`` ANSWERS ARE ACCEPTED. A mid-commission roleful box boots
-    from the all-muted staged startup anchor, which the carrier refuses to host
-    EQ on (:data:`CARRIER_TRANSIENT_ACTIVE_REFUSAL`), and
-    :func:`ring_endpoint_anchor_converged` proves from the artifacts on disk
-    that the graph IS that anchor at the ring endpoint. A parked box holds the
-    parked graph (:data:`SPEAKER_PARKED_REFUSAL`, read by its ``# Source:``
-    marker), and its statefile shows that graph is the runtime contract's own
-    pick, not a stale leftover; the graph's contents are the doctor's runtime
-    graph check's to verify. Every other ``skipped`` fails.
+    ONE ``skipped`` ANSWER IS ACCEPTED. A parked box holds the parked graph
+    (:data:`SPEAKER_PARKED_REFUSAL`, read by its ``# Source:`` marker), and its
+    statefile shows that graph is the runtime contract's own pick, not a stale
+    leftover; the graph's contents are the doctor's runtime graph check's to
+    verify. Every other ``skipped`` fails.
 
     NO acceptance survives a payload that came over the STATEFILE
     (``transport=statefile``): that payload's ``current_config_path`` is the
@@ -273,40 +266,15 @@ def _reconcile_camilla(
     status = payload.get("status")
     # ``transport`` names which reader answered "which graph is loaded"; ahead of
     # every acceptance because a commissioned box and a flat box both answer
-    # ``reconciled``, so guarding only the anchor branch would let those two
+    # ``reconciled``, so guarding only the parked branch would let those two
     # report success about a dead daemon.
     if payload.get("transport") == "statefile":
         return False, f"camilla down: reconcile converged over the statefile ({status})"
     if status in ("reconciled", "unchanged"):
         return True, str(status)
     # A "skipped" reconcile means the ring config was NOT loaded, so it fails —
-    # with the two proven exceptions below.
+    # with the one proven exception below.
     refusal = str(payload.get("reason") or "")
-    if status == "skipped" and refusal == CARRIER_TRANSIENT_ACTIVE_REFUSAL:
-        # Keyed on the ONE refusal this acceptance is about, not on "skipped"
-        # generally: a refusal code added later is a shape nobody proved
-        # convergent. ``current_config_path`` is the DAEMON's own answer, not the
-        # statefile's — the statefile has several other writers and can name a
-        # graph the running daemon does not hold.
-        converged, anchor_detail = ring_endpoint_anchor_converged(
-            loaded_config_path=payload.get("current_config_path")
-        )
-        log_event(
-            logger,
-            "fanin.coupling_reconcile",
-            result=(
-                "camilla_converged_anchor"
-                if converged
-                else "camilla_anchor_not_converged"
-            ),
-            reason=reason,
-            refusal=refusal,
-            detail=anchor_detail,
-            level=logging.INFO if converged else logging.WARNING,
-        )
-        if converged:
-            return True, CAMILLA_ANCHOR_CONVERGED_DETAIL
-        return False, f"{refusal}: {anchor_detail}"
     if status == "skipped" and refusal == SPEAKER_PARKED_REFUSAL:
         # The statefile is the runtime contract's pick (the audio-hardware
         # reconciler writes it). A box whose pick moved on while the daemon
@@ -523,12 +491,10 @@ def reconcile_coupling(
 
 
 def _operator_detail(ok: bool, camilla_detail: str) -> str:
-    """The camilla step has three success shapes and the operator's stdout
-    line prints ``detail`` only when non-empty: an ORDINARY re-emit stays
-    silent there, the anchor and parked acceptances say so."""
-    if not ok or camilla_detail in (
-        CAMILLA_ANCHOR_CONVERGED_DETAIL, CAMILLA_PARKED_DETAIL
-    ):
+    """The camilla step has two success shapes and the operator's stdout line
+    prints ``detail`` only when non-empty: an ORDINARY re-emit stays silent
+    there, the parked acceptance says so."""
+    if not ok or camilla_detail == CAMILLA_PARKED_DETAIL:
         return camilla_detail
     return ""
 
@@ -717,24 +683,16 @@ def reconcile_auto(
     )
 
 
-# The carrier's refusal reason for a roleful box's TRANSIENT boot graph.
-# ``jasper.sound.graph_carrier``'s ``_ActiveGraphCarrier.reemit`` raises
-# ``CarrierCannotHostEq`` with exactly this code as a bare literal;
-# ``tests/test_ring_anchor_arm_acceptance.py`` pins the two spellings against the
-# real exception.
-CARRIER_TRANSIENT_ACTIVE_REFUSAL = "eq_on_active_not_wired"
-# The carrier's refusal reason for the all-muted PARKED graph, the same way:
-# ``_ParkedCarrier.prepare_eq`` raises it as a bare literal, and
-# ``tests/test_sound_graph_carrier.py`` pins the two spellings.
+# The carrier's refusal reason for the all-muted PARKED graph.
+# ``jasper.sound.graph_carrier``'s ``_ParkedCarrier.prepare_eq`` raises it as a
+# bare literal, and ``tests/test_sound_graph_carrier.py`` pins the two spellings.
 SPEAKER_PARKED_REFUSAL = "speaker_parked"
 
-# The camilla step's detail when it converged on an anchor rather than by
-# re-emitting. Distinct from "reconciled"/"unchanged" (a graph that was written)
-# and from the refusal reason, so the journal AND the operator's stdout line say
-# which one happened.
-CAMILLA_ANCHOR_CONVERGED_DETAIL = "converged_anchor"
 # The camilla step's detail on a parked box: CamillaDSP holds the all-muted
 # parked graph the runtime contract picked, so there was nothing to load.
+# Distinct from "reconciled"/"unchanged" (a graph that was written) and from the
+# refusal reason, so the journal AND the operator's stdout line say which one
+# happened.
 CAMILLA_PARKED_DETAIL = "parked"
 
 

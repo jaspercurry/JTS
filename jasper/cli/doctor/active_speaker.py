@@ -47,7 +47,6 @@ REASON_BASELINE_CANONICAL_STALE = "baseline_canonical_stale"
 
 REASON_SPEAKER_SETUP_UNREADABLE = "speaker_setup_unreadable"
 REASON_APPLIED_GRAPH_NO_PROFILE = "applied_graph_no_profile"
-REASON_APPLIED_GRAPH_STAGED_ANCHOR = "applied_graph_staged_anchor"
 REASON_APPLIED_GRAPH_NOT_EVALUATED = "applied_graph_not_evaluated"
 REASON_APPLIED_GRAPH_MISMATCH = "applied_graph_mismatch"
 
@@ -108,7 +107,7 @@ def check_active_speaker_runtime_graph() -> CheckResult:
     The saved layout's unresolved blockers ride on this row rather than a
     second one: a blocker is already a refusal of the runtime graph, and on a
     parked box it needs saying that clearing them does not by itself restore
-    sound — parking is gated on the absence of a staged startup graph.
+    sound — parking ends when an approved graph is applied.
 
     Parked is WARN, never FAIL (#2145): a parked speaker is silent, not broken,
     and a mid-commission box must stay deployable.
@@ -169,14 +168,12 @@ def check_active_speaker_runtime_graph() -> CheckResult:
             reason=REASON_CAMILLA_CONFIG_MISSING,
         )
     from ...active_speaker.state_paths import baseline_profile_state_path
-    from ...active_speaker.staging import staged_metadata_path
 
     graph = classify_bass_extension_graph(
         topology,
         evidence_source="persisted_boot",
         statefile_path=Path(statefile),
         applied_baseline_path=baseline_profile_state_path(),
-        staged_metadata_path=staged_metadata_path(),
     )
     if graph.allowed and active_graph_is_parked(graph.config_path):
         # A parked graph is intentional silence, not a broken runtime — both a
@@ -456,7 +453,6 @@ def check_active_speaker_baseline_canonical() -> CheckResult:
 def check_active_speaker_applied_graph() -> CheckResult:
     """Compare the durable anchor with the applied profile (ADR-0193)."""
 
-    from ...active_speaker.setup_status import IN_SEQUENCE_CAPTURE_ANCHOR_REASON
     from ...active_speaker.baseline_profile import load_applied_baseline_profile_state  # lazy: baseline imports measurement
 
     label = "active speaker applied graph"
@@ -475,21 +471,9 @@ def check_active_speaker_applied_graph() -> CheckResult:
             label, "skipped", "no applied active-speaker profile to bind",
             reason=REASON_APPLIED_GRAPH_NO_PROFILE, applied_identity=identity,
         )
-    issues = status.get("issues")
     names = "candidate {} record {}".format(
         str((identity or {}).get("candidate") or "")[:12], (identity or {}).get("record") or "",
     )
-    if any(
-        isinstance(issue, dict)
-        and issue.get("code") == IN_SEQUENCE_CAPTURE_ANCHOR_REASON
-        for issue in (issues if isinstance(issues, list) else [])
-    ):
-        return CheckResult(
-            label, "skipped",
-            f"a commissioning/staged graph is the durable anchor by design; {names}",
-            reason=REASON_APPLIED_GRAPH_STAGED_ANCHOR,
-            applied_identity=identity,
-        )
     if binding.get("matches") is True:
         return CheckResult(
             label, "ok",

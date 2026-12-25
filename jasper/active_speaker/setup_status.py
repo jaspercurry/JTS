@@ -26,11 +26,7 @@ from . import web_measurement
 from .environment import read_camilla_statefile_config_path
 from .graph_evidence import active_layer_a_fingerprint, active_layer_a_projection
 from .profile import ActiveSpeakerConfigError
-from .setup_readiness import (
-    IN_SEQUENCE_CAPTURE_ANCHOR_REASON as IN_SEQUENCE_CAPTURE_ANCHOR_REASON,
-    active_group_count,
-    readiness_snapshot,
-)
+from .setup_readiness import active_group_count, readiness_snapshot
 from .state_paths import baseline_profile_state_path
 
 

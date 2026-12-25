@@ -127,7 +127,7 @@ def _crossover_filter_type(raw: Any, field_name: str) -> str | None:
 
     Entry-time half of the crossover vocabulary. Anything the compiler cannot
     build is refused HERE, where the operator (or the research packet) named
-    it, rather than reaching ``staging``'s
+    it, rather than reaching ``preset_binding``'s
     ``crossover_preview_filter_unsupported`` blocker several screens later with
     nothing left pointing at the field that caused it.
 

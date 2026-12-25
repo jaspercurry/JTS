@@ -194,15 +194,6 @@ def test_classify_active_config_rejects_block_split_with_wrong_input_count() -> 
     }
 
 
-def test_classify_active_config_blocks_missing_active_split() -> None:
-    text = _active_config_text().split("mixers:", 1)[0]
-
-    active = classify_camilla_config_text(text)
-
-    assert active["classification"] == "active_startup_candidate"
-    assert "active_split_missing" in {issue["code"] for issue in active["issues"]}
-
-
 def test_program_config_mixer_satisfies_active_split_ecosystem_contract() -> None:
     preset = ActiveSpeakerPreset.from_mapping(_two_way_preset("mono"))
     text = emit_active_speaker_program_config(
@@ -219,7 +210,6 @@ def test_program_config_mixer_satisfies_active_split_ecosystem_contract() -> Non
     assert active["active_split"]["way_count"] == 2
     assert active["active_split"]["mixer_output_channels"] == 2
     issue_codes = {issue["code"] for issue in active["issues"]}
-    assert "active_split_missing" not in issue_codes
     assert "active_split_output_channels_missing" not in issue_codes
     assert "active_playback_channels_mismatch" not in issue_codes
 

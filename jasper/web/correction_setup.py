@@ -521,12 +521,12 @@ async def _restore_protected_neutral_program_graph() -> None:
     from jasper.active_speaker.camilla_yaml import protected_neutral_program_origin
     from jasper.active_speaker.crossover_v2.composition import confirm_graph_is_live
     from jasper.active_speaker.crossover_v2.session_graph import temporary_graph_anchor
-    from jasper.active_speaker.staging import DEFAULT_CAMILLA_CONFIG_DIR
+    from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
     from jasper.camilla.apply import dsp_writer_lock
 
     cam = correction_runtime.camilla_controller()
     async with dsp_writer_lock(
-        DEFAULT_CAMILLA_CONFIG_DIR,
+        CANONICAL_CAMILLA_CONFIG_DIR,
         source="crossover_v2_program_startup_recovery",
     ):
         live = await cam.get_active_config_raw(best_effort=True)

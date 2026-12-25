@@ -105,7 +105,7 @@ def test_volume_set_native_percent(server_with_coordinator):
     assert ("set", 75) in fake.calls
 
 
-@pytest.mark.parametrize("transition", ["missing_config", "missing_profile", "staged", "unknown", "unreadable_profile"])
+@pytest.mark.parametrize("transition", ["missing_config", "missing_profile", "unknown", "unreadable_profile"])
 def test_airplay_volume_checks_fresh_readiness_without_compiling_diagnostics(
     monkeypatch, tmp_path, server_with_coordinator, transition,
 ):
@@ -122,7 +122,7 @@ def test_airplay_volume_checks_fresh_readiness_without_compiling_diagnostics(
     monkeypatch.setattr(setup, "active_config_path_from_statefile", lambda: str(config))
 
     def unavailable(*args, **kwargs):
-        raise AssertionError("volume must not depend on staging diagnostics")
+        raise AssertionError("volume must not depend on compile diagnostics")
 
     monkeypatch.setattr(applied_tune, "compile_commissioning_profile", unavailable)
     monkeypatch.setattr(setup, "_applied_layer_a_binding", unavailable)
@@ -139,8 +139,7 @@ def test_airplay_volume_checks_fresh_readiness_without_compiling_diagnostics(
     elif transition == "unreadable_profile":
         profile_path.write_text("not json")
     else:
-        path = "active_speaker_commissioning.yml" if transition == "staged" else ""
-        monkeypatch.setattr(setup, "active_config_path_from_statefile", lambda: path)
+        monkeypatch.setattr(setup, "active_config_path_from_statefile", lambda: "")
     fake.calls.clear()
     status, body = _post(f"{base}/volume/set", {"percent": 55, "source": "airplay"})
     assert status == 409

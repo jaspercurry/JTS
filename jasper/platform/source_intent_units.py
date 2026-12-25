@@ -219,8 +219,9 @@ _HARDWARE_RECONCILE_TIMEOUT_SEC = 15.0
 
 
 # Entry-lock wait (10 s), convergence gate/graph/applied-record reads (4 s),
-# the anchor-branch re-emit (25 s: staged-anchor lock 15 s + camilladsp --check
-# 10 s), and two :data:`~jasper.platform.atomic_io.ENV_FILE_LOCK_TIMEOUT_SECONDS` waits
+# the baseline re-emit (25 s, an unmeasured allowance for its imports, compile
+# and proof on a Pi Zero 2 W), and two
+# :data:`~jasper.platform.atomic_io.ENV_FILE_LOCK_TIMEOUT_SECONDS` waits
 # (10 s each: the combo write and the fanin write) — the in-process figures
 # that no broker multiplier touches.
 _COUPLING_AUTO_NON_DAEMON_WORK_SEC = 59.0

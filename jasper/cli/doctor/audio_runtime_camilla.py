@@ -155,10 +155,10 @@ def _camilla_configs_writable_result(
 ) -> CheckResult:
     """CheckResult for the CamillaDSP config dir's group-write posture.
 
-    ``jasper-web`` runs non-root and writes staged/commissioning and
+    ``jasper-web`` runs non-root and writes active-speaker and
     room-correction configs into this dir atomically (temp file in-dir +
     rename), which needs directory group-write. install.sh's intended posture
-    is ``root:jasper 2775``; anything narrower fails staging with
+    is ``root:jasper 2775``; anything narrower fails the write with
     ``PermissionError`` at the wizard instead of here."""
 
     label = "CamillaDSP config dir writable"
@@ -182,9 +182,9 @@ def _camilla_configs_writable_result(
         return CheckResult(
             label,
             "fail",
-            f"{detail} — non-root jasper-web cannot write staged/correction "
+            f"{detail} — non-root jasper-web cannot write active/correction "
             f"configs; fix with `sudo install -d -m 2775 -g {expected_group} "
-            f"{path}` and redeploy (active-speaker staging fails with "
+            f"{path}` and redeploy (saving a speaker tune fails with "
             "PermissionError otherwise)",
             reason=REASON_CAMILLA_CONFIG_DIR_NOT_WRITABLE,
         )

@@ -73,11 +73,11 @@ install_camilladsp() {
     # outputd-statefile.yml so corrections survive Pi restarts.
     install -d -m 0755 /var/lib/camilladsp
     # configs/ is written atomically (temp file in-dir + rename) by the non-root
-    # jasper-web user for active-speaker staging and
+    # jasper-web user for active-speaker and
     # room-correction configs, so it must be group-writable from its FIRST
     # creation — not only after the later widen step below. A deploy that stops
     # between here and that widen (or a future reorder) must not leave it
-    # root-only, or non-root staging fails with PermissionError.
+    # root-only, or the non-root write fails with PermissionError.
     # check_camilla_configs_writable pins this at runtime.
     install -d -m 2775 -g jasper /var/lib/camilladsp/configs
     ensure_state_dir
@@ -255,14 +255,13 @@ ensure_crossover_camilla_statefile() {
     # ensure_outputd_camilla_statefile (jasper-active-speaker
     # runtime-safe-graph), which on a roleful/protected topology — the ONLY
     # topology where camilla#2 is meaningful — selects the DRIVER-DOMAIN
-    # (Layer-A-intact) baseline / all-muted active startup graph and NEVER
-    # the flat fallback (the contract's `select_flat` branch is gated by
-    # `topology_allows_flat_dac_graph`; see
+    # (Layer-A-intact) baseline and NEVER the flat fallback (the contract's
+    # `select_flat` branch is gated by `topology_allows_flat_dac_graph`; see
     # jasper/active_speaker/output_contract.py). So an active box gets a
     # tweeter-safe driver-domain seed.
     #
-    # PARKED DEFAULT (issue #2135): a roleful box that has staged no startup
-    # graph yet seeds the PARKED graph here instead — a File sink to /dev/null
+    # PARKED DEFAULT (issue #2135): a roleful box with no approved active
+    # graph seeds the PARKED graph here instead — a File sink to /dev/null
     # with every output hard muted. That seed is benign: camilla#2 is INERT
     # until the grouping reconciler arms it, and `seed_crossover_statefile`
     # (jasper/multiroom/active_leader_config.py, called from the reconciler's
