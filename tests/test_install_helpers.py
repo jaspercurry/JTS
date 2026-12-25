@@ -608,7 +608,7 @@ def test_persist_install_profile_does_not_rechmod_an_existing_state_dir(tmp_path
     assert stat.S_IMODE(state_dir.stat().st_mode) == 0o770
 
 
-#: A checkout the streambox rsync ships, and its manifest.
+#: What the checkout holds, and its manifest. Only `_LIVE_ENTRIES` installs.
 _CHECKOUT_FILES = ("jasper/__init__.py", "README.md", "docs/guide.md")
 _MANIFEST = (
     "[project]\n"
@@ -620,7 +620,7 @@ _MANIFEST = (
     'streambox = ["jts-streambox-dep==1.0"]\n'
 )
 #: The top-level names the streambox install owns under INSTALL_DIR.
-_LIVE_ENTRIES = ("README.md", "docs", "jasper", "pyproject.toml")
+_LIVE_ENTRIES = ("jasper", "pyproject.toml")
 
 
 def _run_install_streambox_jasper(
@@ -700,7 +700,7 @@ def _run_install_streambox_jasper(
         )
         # The live tree this deploy is replacing, and a file the checkout no
         # longer ships (so the publish has a deletion to carry through).
-        for name in (*_CHECKOUT_FILES, "pyproject.toml", "jasper/sentinel.py"):
+        for name in ("jasper/__init__.py", "pyproject.toml", "jasper/sentinel.py"):
             live = paths["install"] / name
             live.parent.mkdir(parents=True, exist_ok=True)
             live.write_text("old\n", encoding="utf-8")
@@ -861,9 +861,9 @@ def test_the_live_source_tree_changes_only_on_a_finished_install(
         tmp_path,
         pip_rc=1 if scenario == "dependency_install_fails" else 0,
         failed_staged_entries={
-            "publish_interrupted_early": ("README.md",),
-            "publish_interrupted_late": ("docs",),
-            "repair_fails": ("README.md", "README.md.prev"),
+            "publish_interrupted_early": ("jasper",),
+            "publish_interrupted_late": ("pyproject.toml",),
+            "repair_fails": ("jasper", "jasper.prev"),
         }.get(scenario, ()),
         orphaned_done_tree=scenario == "orphaned_done_tree",
     )
@@ -881,10 +881,10 @@ def test_the_live_source_tree_changes_only_on_a_finished_install(
         assert result.returncode == 0, result.stdout + result.stderr
         assert f"install {staged_requirements}" in pip_calls
         assert f"install {editable}" in pip_calls
-        for name in _CHECKOUT_FILES:
-            assert install_dir.joinpath(name).read_text(encoding="utf-8") == (
-                "new source\n"
-            )
+        assert {p.name for p in install_dir.iterdir()} == {".venv", *_LIVE_ENTRIES}
+        assert install_dir.joinpath("jasper/__init__.py").read_text(
+            encoding="utf-8"
+        ) == "new source\n"
         # Renaming onto a live directory would nest inside it; the entry is
         # replaced whole, which is what carries the checkout's deletions
         # through. The truncated copy a cut-off delete leaves is dropped, not
@@ -906,7 +906,7 @@ def test_the_live_source_tree_changes_only_on_a_finished_install(
         return
 
     assert not paths["staging"].exists()
-    for name in (*_CHECKOUT_FILES, "pyproject.toml", "jasper/sentinel.py"):
+    for name in ("jasper/__init__.py", "pyproject.toml", "jasper/sentinel.py"):
         assert install_dir.joinpath(name).read_text(encoding="utf-8") == "old\n"
 
 
@@ -1121,6 +1121,7 @@ def test_mic_device_candidates_is_never_seeded_in_env_example():
 
 
 _SYSTEMD_UNITS_LIB = _INSTALL_LIB_DIR / "systemd-units.sh"
+_BUILD_SANDBOX_LIB = _INSTALL_LIB_DIR / "build-sandbox.sh"
 
 
 def test_an_installed_file_is_old_or_new_after_a_kill_before_the_rename(tmp_path):
@@ -1161,7 +1162,7 @@ def test_an_installed_file_is_old_or_new_after_a_kill_before_the_rename(tmp_path
 
 _RUST_DAEMON_SITE = """
 FANIN_BIN="$ROOT/opt/jasper/bin/jasper-fanin"
-JASPER_RUST_LOW_MEMORY_BUILD=0
+low_memory_host() { return 1; }
 chown() { :; }
 stage_rust_crate() { :; }
 run_contained_build() {
@@ -1178,6 +1179,7 @@ run_contained_build() { printf 'new\\n' > "$cache_dir/$JTS_RING_IOPLUG_SO"; }
 build_install_jts_ring_ioplug
 """
 _RING_CONF_SITE = """
+mkdir -p "$ROOT/etc/alsa/conf.d"
 systemd-tmpfiles() { :; }
 install_jts_ring_conf_assets
 """
@@ -1194,12 +1196,13 @@ install_alsa
 
 
 _CAMILLA_SITE = """
+source "$REPO_DIR/deploy/lib/install/deps.sh"
 CAMILLA_DIR="$ROOT/opt/camilladsp"
 CAMILLA_CONF="$ROOT/etc/camilladsp"
 CAMILLA_VERSION=v0 CAMILLA_TARBALL=c.tar.gz CAMILLA_URL=unused CAMILLA_SHA256=0
 ensure_state_dir() { :; }
 curl() { : > "${@: -2:1}"; }
-sha256sum() { cat > /dev/null; }
+sha256sum() { if [[ "$*" == "-c -" ]]; then cat > /dev/null; else command sha256sum; fi; }
 tar() { printf 'new\\n' > "${@: -2:1}/camilladsp"; }
 install_camilladsp
 """
@@ -1268,6 +1271,7 @@ def test_an_audio_path_file_is_old_or_new_and_lands_at_its_mode(
         f"export JTS_RING_IOPLUG_PROVENANCE=\"$ROOT/provenance\"\n"
         f"SYSTEMD_DIR=\"$ROOT/systemd\"\nBUILD_USER=nobody\n"
         f"source {shlex.quote(str(_SYSTEMD_UNITS_LIB))}\n"
+        f"source {shlex.quote(str(_BUILD_SANDBOX_LIB))}\n"
         f"source {shlex.quote(str(rooted_lib))}\n{site}"
     )
 
@@ -1285,6 +1289,40 @@ def test_an_audio_path_file_is_old_or_new_and_lands_at_its_mode(
 
     assert target.read_text(encoding="utf-8") != "old generation\n"
     assert target.stat().st_mode & 0o777 == mode
+
+
+@pytest.mark.parametrize(
+    ("stamp", "reports", "fetches"),
+    [
+        ("0", "v1", False),
+        ("9", "v0", True),
+        # A speaker from before the stamps keeps a binary of the right version.
+        (None, "v0", False),
+        (None, "v1", True),
+    ],
+)
+def test_a_changed_pin_replaces_an_installed_binary(tmp_path, stamp, reports, fetches):
+    camilla = tmp_path / "opt/camilladsp/camilladsp"
+    camilla.parent.mkdir(parents=True)
+    (tmp_path / "etc/camilladsp").mkdir(parents=True)
+    camilla.write_text(f"#!/bin/sh\necho CamillaDSP {reports}\n", encoding="utf-8")
+    camilla.chmod(0o755)
+    stamped = f"stamp_artifact {shlex.quote(str(camilla))} {stamp}\n" if stamp else ""
+    fetched = tmp_path / "fetched"
+    script = (
+        f"set -euo pipefail\nROOT={shlex.quote(str(tmp_path))}\nREPO_DIR={shlex.quote(str(REPO_ROOT))}\n"
+        f"SYSTEMD_DIR=\"$ROOT/systemd\"\nsource {shlex.quote(str(_SYSTEMD_UNITS_LIB))}\n"
+        f"source {shlex.quote(str(_BUILD_SANDBOX_LIB))}\n"
+        f"source {shlex.quote(str(_INSTALL_LIB_DIR / 'dsp-runtime.sh'))}\ninstall() {{ :; }}\n{stamped}"
+        + _CAMILLA_SITE.replace("curl() {", f"curl() {{ : > {shlex.quote(str(fetched))};")
+    )
+
+    result = run_bash(["-c", script], timeout=30)
+
+    assert result.returncode == 0, result.stderr
+    assert fetched.exists() is fetches
+    assert (camilla.read_text(encoding="utf-8") == "new\n") is fetches
+    assert Path(f"{camilla}.jts-key").read_text(encoding="utf-8").split()[0] == "0"
 
 
 def test_outputd_readiness_restart_clears_prior_attempts_or_refuses(tmp_path):
@@ -2133,26 +2171,7 @@ def test_landing_page_app_css_version_uses_resolved_build_sha():
 
 # build-sandbox.sh — unified RAM-aware + cgroup-contained build policy
 # ----------------------------------------------------------------------
-# See ADR-0163. These tests pin the two levers that generalize the
-# point-fix: RAM-aware `-j` (_ram_bounded_jobs) and cgroup containment
-# (run_contained_build), and the inverse-of-audio-daemon policy that
-# makes a build the OOM victim instead of a daemon.
-
-_BUILD_SANDBOX_LIB = _INSTALL_LIB_DIR / "build-sandbox.sh"
-
-
-def _ram_bounded_jobs(memtotal_kb: int, ncpu: int, kb_per_job: int) -> int:
-    """Invoke the generalized `_ram_bounded_jobs` helper."""
-    result = run_bash(
-        ["-c",
-         f"source {_INSTALL_SH} >/dev/null && "
-         f"_ram_bounded_jobs {memtotal_kb} {ncpu} {kb_per_job}"],
-        timeout=5,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(f"helper failed (rc={result.returncode}): {result.stderr}")
-    return int(result.stdout.strip())
-
+# See ADR-0163.
 
 def _build_sandbox_props(
     tmp_path: Path,
@@ -2165,7 +2184,7 @@ def _build_sandbox_props(
     meminfo = tmp_path / "meminfo"
     meminfo.write_text(f"MemTotal:       {memtotal_kb} kB\n", encoding="utf-8")
     env = os.environ.copy()
-    env["JASPER_BUILD_MEMINFO_FILE"] = str(meminfo)
+    env["JASPER_MEMINFO_FILE"] = str(meminfo)
     if extra_env:
         env.update(extra_env)
     result = run_bash(
@@ -2191,21 +2210,58 @@ def _run_contained_build(
     )
 
 
-# --- _ram_bounded_jobs: generalized RAM-aware parallelism --------------
+@pytest.mark.parametrize(
+    ("memtotal_kb", "low", "jobs", "memory_high", "tier"),
+    [
+        (425984, True, 1, 362086, "low"),
+        (1014768, True, 2, 862552, "low"),
+        (2031616, False, 4, 1726873, "constrained"),
+        (None, False, 1, None, "unknown"),
+    ],
+)
+def test_one_memtotal_decides_the_whole_build_policy(
+    tmp_path, memtotal_kb, low, jobs, memory_high, tier
+):
+    meminfo = tmp_path / "meminfo"
+    if memtotal_kb is not None:
+        meminfo.write_text(f"MemTotal:       {memtotal_kb} kB\n", encoding="utf-8")
 
-def test_ram_bounded_jobs_c_budget_is_gentler_than_old_j4_on_1gb():
-    """C autotools budget (0.4 GB/job): a 1 GB Pi builds shairport at -j2,
-    not the old hardcoded -j4 that helped drive the OOM. A ~400 MB
-    Zero-class box drops to -j1."""
-    assert _ram_bounded_jobs(_PI5_1GB_MEMTOTAL_KB, 4, 400_000) == 2
-    assert _ram_bounded_jobs(409_600, 4, 400_000) == 1
-    assert _ram_bounded_jobs(_PI5_4GB_MEMTOTAL_KB, 4, 400_000) == 4  # nproc cap
+    result = _run_contained_build(
+        'low_memory_host && echo "low"; echo "jobs $(build_sandbox_jobs)"; '
+        "build_sandbox_props demo; rust_cargo_build_env; detect_hardware_tier",
+        extra_env={
+            "JASPER_MEMINFO_FILE": str(meminfo),
+            "JASPER_BUILD_NPROC": "4",
+        },
+    )
+
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert ("low" in lines) is low
+    assert f"jobs {jobs}" in lines
+    high = [line for line in lines if line.startswith("--property=MemoryHigh=")]
+    assert high == ([f"--property=MemoryHigh={memory_high}K"] if memory_high else [])
+    assert [line for line in lines if line.startswith("CARGO_")] == (
+        [
+            "CARGO_BUILD_JOBS=1",
+            "CARGO_PROFILE_RELEASE_LTO=false",
+            "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16",
+            "CARGO_PROFILE_RELEASE_OPT_LEVEL=2",
+        ]
+        if low
+        else []
+    )
+    assert f"tier={tier}" in lines[-1].split()
 
 
-def test_ram_bounded_jobs_clamps_to_nproc_and_floors_to_one():
-    assert _ram_bounded_jobs(_PI5_16GB_MEMTOTAL_KB, 2, 1_500_000) == 2
-    assert _ram_bounded_jobs(0, 4, 400_000) == 1
-    assert _ram_bounded_jobs(1024, 4, 1_500_000) == 1
+def test_build_sandbox_jobs_never_exceeds_the_cpu_count(tmp_path):
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text("MemTotal:       16264848 kB\n", encoding="utf-8")
+    result = _run_contained_build(
+        "build_sandbox_jobs",
+        extra_env={"JASPER_MEMINFO_FILE": str(meminfo), "JASPER_BUILD_NPROC": "2"},
+    )
+    assert result.stdout.split() == ["2"]
 
 
 # --- build_sandbox_props: the inverse-of-audio-daemon policy -----------
@@ -2242,21 +2298,6 @@ def test_build_sandbox_oom_prefix_uses_choom_kill_me_first():
     r = _run_contained_build("build_sandbox_oom_prefix")
     assert r.returncode == 0, r.stderr
     assert r.stdout.split() == ["choom", "-n", "900", "--"]
-    r2 = _run_contained_build(
-        "build_sandbox_oom_prefix",
-        extra_env={"JASPER_BUILD_SANDBOX_OOM_SCORE_ADJ": "750"},
-    )
-    assert r2.stdout.split() == ["choom", "-n", "750", "--"]
-
-
-def test_build_sandbox_props_soft_memory_high_leaves_headroom(tmp_path):
-    """MemoryHigh is a soft throttle at ~85% MemTotal (not a kill), so the
-    build leans on swap rather than dying and ~15% stays for PID1/sshd."""
-    props = _build_sandbox_props(tmp_path, memtotal_kb=1_000_000)
-    m = re.search(r"--property=MemoryHigh=(\d+)K", props)
-    assert m, props
-    high_kb = int(m.group(1))
-    assert 840_000 <= high_kb <= 860_000
 
 
 def test_build_sandbox_props_hard_caps_are_opt_in(tmp_path):
@@ -2273,45 +2314,6 @@ def test_build_sandbox_props_hard_caps_are_opt_in(tmp_path):
     })
     assert "--property=MemoryMax=700M" in opted
     assert "--property=RuntimeMaxSec=45min" in opted
-
-
-def test_build_sandbox_props_without_meminfo_still_protects(tmp_path):
-    """If MemTotal is unreadable, MemoryHigh is omitted but the cgroup-
-    controller-independent scope properties (CPU/IO weight + accounting) are
-    always present. (The OOM bias rides choom, not a property — see
-    test_build_sandbox_oom_prefix_uses_choom_kill_me_first.)"""
-    env = os.environ.copy()
-    env["JASPER_BUILD_MEMINFO_FILE"] = str(tmp_path / "does-not-exist")
-    result = run_bash(
-        ["-c",
-         f"source {shlex.quote(str(_INSTALL_SH))} >/dev/null && build_sandbox_props x"],
-        timeout=5, env=env,
-    )
-    assert result.returncode == 0, result.stderr
-    assert "--property=CPUWeight=20" in result.stdout
-    assert "--property=IOWeight=20" in result.stdout
-    assert "OOMScoreAdjust" not in result.stdout
-    assert "MemoryHigh" not in result.stdout
-    assert "MemorySwapMax" not in result.stdout
-
-
-def test_build_swap_auto_follows_low_memory_threshold(tmp_path):
-    low = tmp_path / "low-meminfo"
-    low.write_text("MemTotal:       1014768 kB\n", encoding="utf-8")
-    standard = tmp_path / "standard-meminfo"
-    standard.write_text("MemTotal:       2031616 kB\n", encoding="utf-8")
-
-    low_result = _run_contained_build(
-        "build_swap_required",
-        extra_env={"JASPER_BUILD_MEMINFO_FILE": str(low)},
-    )
-    standard_result = _run_contained_build(
-        "build_swap_required",
-        extra_env={"JASPER_BUILD_MEMINFO_FILE": str(standard)},
-    )
-
-    assert low_result.returncode == 0
-    assert standard_result.returncode == 1
 
 
 def test_build_swap_setup_and_cleanup_use_high_priority_swap(tmp_path):
@@ -2344,36 +2346,167 @@ def test_build_swap_setup_and_cleanup_use_high_priority_swap(tmp_path):
     fallocate.chmod(0o755)
 
     result = _run_contained_build(
-        "setup_build_swap_if_needed && "
+        "BUILD_SWAP_SIZE_MB=1; setup_build_swap_if_needed && "
         "[[ -f ${JASPER_BUILD_SWAP_PATH} ]] && "
         "cleanup_build_swap && "
         "[[ ! -e ${JASPER_BUILD_SWAP_PATH} ]]",
         extra_env={
             "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
-            "JASPER_BUILD_MEMINFO_FILE": str(meminfo),
+            "JASPER_MEMINFO_FILE": str(meminfo),
             "JASPER_BUILD_SWAP_PATH": str(swap_path),
-            "JASPER_BUILD_SWAP_SIZE_MB": "1",
-            "JASPER_BUILD_SWAP_PRIORITY": "201",
         },
     )
 
     assert result.returncode == 0, result.stderr + result.stdout
     calls = log.read_text(encoding="utf-8")
     assert f"mkswap {swap_path}" in calls
-    assert f"swapon -p 201 {swap_path}" in calls
+    assert f"swapon -p 200 {swap_path}" in calls
     assert f"swapoff {swap_path}" in calls
 
 
-def test_low_memory_build_parks_runtime_units_before_python_and_rust_builds():
-    """The park's own contents; its position in the run is pinned by
-    _REQUIRED_ORDER in test_install_profile_tiers."""
-    systemd_units = (_INSTALL_LIB_DIR / "systemd-units.sh").read_text(
-        encoding="utf-8"
+@pytest.mark.parametrize(
+    ("memtotal_kb", "calls"),
+    [
+        (425984, ["park", "first build"]),
+        (1014768, ["first build", "park"]),
+        (2031616, ["first build"]),
+    ],
+)
+def test_a_low_memory_host_parks_its_audio_once(tmp_path, memtotal_kb, calls):
+    """The 415 MB board parks before apt, a 1 GB board at its first real build."""
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text(f"MemTotal:       {memtotal_kb} kB\n", encoding="utf-8")
+
+    result = _run_contained_build(
+        "_build_sandbox_log() { :; }; systemctl() { return 3; }; "
+        "park_audio_clients_for_core_graph_restart() { echo park; }; "
+        "park_smallest_host_units; echo 'first build'; "
+        "park_units_before_build; park_units_before_build",
+        extra_env={"JASPER_MEMINFO_FILE": str(meminfo)},
     )
-    assert "park_low_memory_build_units" in systemd_units
-    assert "jasper-control.service" in systemd_units
-    assert "jasper-web.service" in systemd_units
-    assert "jasper-fanin.service" in systemd_units
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == calls
+
+
+@pytest.mark.parametrize(
+    ("source", "artifact", "step", "did"),
+    [
+        (
+            "rust/src",
+            "cache/target/release/jasper-fanin",
+            "build_install_rust_daemon jasper-fanin $ROOT/cache",
+            ["park", "build"],
+        ),
+        (
+            "c/jts-ring-ioplug/src",
+            "cache/libasound_module_pcm_jts_ring.so",
+            "build_install_jts_ring_ioplug $ROOT/cache",
+            ["park", "build"],
+        ),
+        (
+            "deploy/.requirements-full.txt",
+            "opt/.venv/pyvenv.cfg",
+            "install_staged_dependencies full",
+            ["park"],
+        ),
+    ],
+)
+def test_only_an_unchanged_source_and_artifact_skip_the_build_and_the_park(
+    tmp_path, source, artifact, step, did
+):
+    """`replaced`: an installer from before the stamps built into the same path."""
+    inputs = tmp_path / "repo" / source
+    inputs.parent.mkdir(parents=True)
+    inputs.write_text("one\n", encoding="utf-8")
+    pip = tmp_path / "opt/.venv/bin/pip"
+    pip.parent.mkdir(parents=True)
+    pip.write_text("#!/bin/sh\n", encoding="utf-8")
+    pip.chmod(0o755)
+    (tmp_path / "opt/.venv/pyvenv.cfg").touch()
+    script = f"""
+ROOT={shlex.quote(str(tmp_path))}; REPO_DIR=$ROOT/repo; INSTALL_DIR=$ROOT/opt
+JTS_RING_IOPLUG_PROVENANCE=$ROOT/record; JTS_RING_ALSA_PLUGIN_DIR=$ROOT; FANIN_BIN=$ROOT/bin/fanin
+artifact=$ROOT/{artifact}
+chown() {{ :; }}; install_file_atomic() {{ :; }}; record_ring_ioplug_provenance() {{ :; }}
+park_units_before_build() {{ echo "event park"; }}
+run_contained_build() {{
+    echo "event build"; mkdir -p "${{artifact%/*}}"; : >"$artifact"; chmod 0755 "$artifact"
+}}
+for pass in first unchanged changed replaced; do
+    [[ $pass != changed ]] || echo two >"$REPO_DIR/{source}"
+    [[ $pass != replaced ]] || echo other >"$artifact"
+    echo "event $pass"; {step}
+done
+"""
+
+    result = _run_contained_build(script)
+
+    assert result.returncode == 0, result.stderr
+    events = [
+        line.split()[1]
+        for line in result.stdout.splitlines()
+        if line.startswith("event ")
+    ]
+    assert events == ["first", *did, "unchanged", "changed", *did, "replaced", *did]
+
+
+def test_a_renderer_is_fetched_or_built_only_for_a_new_pin_and_parks_first(tmp_path):
+    rooted = tmp_path / "renderers.sh"
+    rooted.write_text(
+        re.sub(
+            "/(etc|usr)/",
+            lambda m: f"{tmp_path}{m.group(0)}",
+            _RENDERERS_LIB.read_text(encoding="utf-8"),
+        ),
+        encoding="utf-8",
+    )
+    script = f"""
+source {shlex.quote(str(rooted))}
+ROOT={shlex.quote(str(tmp_path))}
+for tool in seed_speaker_name_env install bash autoreconf systemctl apt-get getent; do
+    eval "$tool() {{ :; }}"
+done
+binary() {{
+    mkdir -p "$ROOT${{1%/*}}"
+    printf '#!/bin/sh\\n[ "$1" != %s ] || echo "%s"\\n' "$2" "$3" >"$ROOT$1"
+    chmod 0755 "$ROOT$1"
+}}
+curl() {{ echo "event fetch librespot"; }}
+sha256sum() {{ if [[ "$*" == "-c -" ]]; then cat >/dev/null; else command sha256sum; fi; }}
+apt() {{ binary /usr/bin/librespot --version "librespot $LIBRESPOT_VERSION"; }}
+fetch_verified_source_archive() {{
+    echo "event fetch ${{3##*/}}"
+    mkdir -p "$3"; printf '#!/bin/sh\\n' >"$3/configure"; chmod 0755 "$3/configure"
+}}
+park_units_before_build() {{ echo "event park"; }}
+run_contained_build() {{ echo "event build $1"; }}
+make() {{
+    case "$PWD" in
+        */nqptp) binary /usr/local/bin/nqptp -V "Version: $NQPTP_VERSION" ;;
+        *) binary /usr/local/bin/shairport-sync -V "$SHAIRPORT_SYNC_VERSION-AirPlay2" ;;
+    esac
+}}
+for pass in first current unstamped repinned; do
+    echo "event $pass"
+    [[ $pass != unstamped ]] || rm "$ROOT"/usr/bin/*.jts-key "$ROOT"/usr/local/bin/*.jts-key
+    [[ $pass != repinned ]] || {{ RASPOTIFY_SHA256=new; NQPTP_SHA256=new; }}
+    install_renderers
+done
+"""
+
+    result = _run_contained_build(script)
+
+    assert result.returncode == 0, result.stderr
+    pinned = ["fetch librespot", "fetch nqptp", "park", "build nqptp"]
+    assert [
+        line.removeprefix("event ")
+        for line in result.stdout.splitlines()
+        if line.startswith("event ")
+    ] == [
+        "first", *pinned, "fetch sps", "park", "build shairport-sync",
+        "current", "unstamped", "repinned", *pinned,
+    ]
 
 
 def _systemd_run_stub(tmp_path: Path, rc: int) -> tuple[dict[str, str], Path]:
@@ -2435,51 +2568,6 @@ def test_build_sandbox_propagates_failure_without_double_run():
     assert r.stdout.count("once") == 1
 
 
-def test_build_sandbox_budget_constants_are_named_once():
-    """The RAM/job budget is the policy — named once in the lib, like
-    RUST_LOW_MEMORY_BUILD_THRESHOLD_KB, not bare literals scattered across
-    call sites."""
-    lib = _BUILD_SANDBOX_LIB.read_text(encoding="utf-8")
-    assert "BUILD_SANDBOX_KB_PER_JOB_C=400000" in lib
-
-
-def test_build_sandbox_lib_parses():
-    result = run_bash(
-        ["-n", str(_BUILD_SANDBOX_LIB)],
-        timeout=5,
-    )
-    assert result.returncode == 0, result.stderr
-
-
-def _build_sandbox_jobs(kb_per_job_expr: str, memtotal_kb: int, ncpu: int,
-                        tmp_path: Path) -> int:
-    """Invoke the build_sandbox_jobs wrapper with MemTotal + nproc injected
-    (mirrors rust-daemons.sh's JASPER_RUST_MEMINFO_FILE test pattern)."""
-    meminfo = tmp_path / "meminfo"
-    meminfo.write_text(f"MemTotal:       {memtotal_kb} kB\n", encoding="utf-8")
-    env = os.environ.copy()
-    env["JASPER_BUILD_MEMINFO_FILE"] = str(meminfo)
-    env["JASPER_BUILD_NPROC"] = str(ncpu)
-    result = run_bash(
-        ["-c",
-         f"source {shlex.quote(str(_INSTALL_SH))} >/dev/null && "
-         f"build_sandbox_jobs {kb_per_job_expr}"],
-        timeout=5, env=env,
-    )
-    assert result.returncode == 0, result.stderr
-    return int(result.stdout.strip())
-
-
-def test_build_sandbox_jobs_reads_injected_meminfo_and_nproc(tmp_path):
-    """The wrapper resolves the host's MemTotal/nproc and applies the named
-    budget — the path the renderer makes actually call."""
-    # C budget on a 1 GB Pi, 4 cores -> 2 jobs; 1 core clamps to 1.
-    assert _build_sandbox_jobs(
-        '"${BUILD_SANDBOX_KB_PER_JOB_C}"', 1_014_768, 4, tmp_path) == 2
-    assert _build_sandbox_jobs(
-        '"${BUILD_SANDBOX_KB_PER_JOB_C}"', 1_014_768, 1, tmp_path) == 1
-
-
 def test_run_contained_build_invokes_systemd_run_scope_with_policy(tmp_path):
     """Force containment with a stub systemd-run on PATH and assert the
     invocation contract: --scope, the inverse-policy properties, the --
@@ -2499,7 +2587,7 @@ def test_run_contained_build_invokes_systemd_run_scope_with_policy(tmp_path):
     env = os.environ.copy()
     env["PATH"] = f"{bindir}:{env['PATH']}"
     env["JASPER_BUILD_SANDBOX"] = "1"  # force on; the stub satisfies command -v
-    env["JASPER_BUILD_MEMINFO_FILE"] = str(meminfo)
+    env["JASPER_MEMINFO_FILE"] = str(meminfo)
     result = run_bash(
         ["-c",
          f"source {shlex.quote(str(_INSTALL_SH))} >/dev/null && "
@@ -2642,10 +2730,10 @@ source "${REPO_DIR}/deploy/lib/install/build-sandbox.sh"
 source "${REPO_DIR}/deploy/lib/install/systemd-units.sh"
 FANIN_COUPLING_ENTRY_LOCK="${JTS_FAKE_SYSTEMCTL_STATE}/coupling.lock"
 FANIN_COUPLING_FENCE_DROPIN="${JTS_FAKE_SYSTEMCTL_STATE}/run/coupling-fence.conf"
-build_swap_required() { return 0; }
+low_memory_host() { return 0; }
 mark_trap() { printf 'SENTINEL\\n' >>"${JTS_FAKE_SYSTEMCTL_STATE}/calls"; }
 trap install_exit_cleanup EXIT
-park_low_memory_build_units
+park_units_before_build
 eval "${JTS_SCENARIO}"
 """
 
@@ -2750,7 +2838,7 @@ def _run_park_cycle(
 def test_aborted_install_restores_units_from_both_park_phases(tmp_path):
     """An install that aborts must put back everything it stopped.
 
-    `park_low_memory_build_units` stops units in two phases:
+    `park_units_before_build` stops units in two phases:
     `park_audio_clients_for_core_graph_restart` (the renderers, the output
     owner and mux) and then its own loop (the graph and the control plane).
     Restoring only the second phase is the failure this fix exists to prevent
@@ -2792,7 +2880,7 @@ def test_park_stops_fanin_before_outputd(tmp_path):
     With outputd gone and CamillaDSP free-running, fanin's mixer loop loses
     its downstream pacer and its RT thread trips RLIMIT_RTTIME (SIGKILL)
     within ~1s if it is still running when outputd stops. Regression pin for
-    park_low_memory_build_units's explicit early fanin stop.
+    park_units_before_build's explicit early fanin stop.
     """
     run = _run_park_cycle(
         tmp_path,
@@ -2901,8 +2989,7 @@ def test_unpark_skips_a_unit_this_install_turned_off(tmp_path, verb, state):
     `park_streambox_brain_units` only ever produces `disabled`, so `masked`
     (an operator's own decision) needs its own case. `static` is what a
     socket-activated unit with no [Install] directives reports, and must still
-    be restored — that is what every wizard `.service` unit reports, so
-    `enable_streambox_web_sockets`' `disable` cannot reach this branch at all.
+    be restored: every wizard `.service` unit reports it.
 
     `masked-runtime` is systemd's /run-scoped mask. No in-repo path produces
     it today and it was NOT reproduced on hardware — it is carried purely so

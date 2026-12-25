@@ -346,9 +346,8 @@ _REQUIRED_ORDER = (
     # before either statefile seed, and camilla#2's seed follows outputd's.
     ("camilladsp", "outputd_statefile"),
     ("outputd_statefile", "crossover_statefile"),
-    # The low-memory park must precede the builds it makes room for.
-    ("park_build_units", "jasper"),
-    ("park_build_units", "fanin"),
+    # apt beside the audio daemons does not fit in 415 MB (ADR-0226).
+    ("park_build_units", "deps"),
     # ADR-0100: the ring is this box's only transport, so its ioplug and
     # conf.d drop-ins are staged before the units that open it start.
     ("ring_platform", "systemd_units"),
@@ -524,7 +523,6 @@ def test_usbmic_relay_is_enabled_on_the_full_profile_only():
     for streambox_entry in (
         "install_streambox_systemd_units",
         "start_streambox_runtime_units",
-        "_stage_streambox_unit_files",
     ):
         assert "enable_usbmic_relay" not in _installer_function_body(
             streambox_entry
@@ -537,41 +535,7 @@ def test_streambox_keeps_hid_accessory_bridge():
     assert "jasper-input.service" not in parking
 
 
-def test_hid_accessory_unit_files_actually_install(tmp_path):
-    """Run the shared installer for real; assert the files land."""
-    systemd_dir = tmp_path / "systemd"
-    systemd_dir.mkdir()
-    result = run_bash(
-        [
-            "-c",
-            'set -euo pipefail\n'
-            'source "${REPO_DIR}/deploy/lib/install/systemd-units.sh"\n'
-            "install_hid_accessory_unit_files\n",
-        ],
-        env={
-            **os.environ,
-            "REPO_DIR": str(REPO_ROOT),
-            "SYSTEMD_DIR": str(systemd_dir),
-        },
-        timeout=60,
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert {path.name for path in systemd_dir.iterdir()} == {
-        "jasper-input.service",
-        "jasper-accessory-reconcile.service",
-        # The watcher that turns an unprivileged request file into a pass.
-        # Without the file on disk `enable --now` exits 1 under set -e.
-        "jasper-accessory-reconcile.path",
-        "jasper-wiim-remote-ce.service",
-    }
-
-
-def test_streambox_install_and_runtime_cover_the_accessory_bridge():
-    """Both halves, because either alone still leaves a broken box."""
-    install_path = _installer_function_body("_stage_streambox_unit_files")
-    assert "install_hid_accessory_unit_files" in install_path
-
+def test_streambox_runtime_covers_the_accessory_bridge():
     runtime = _installer_function_body("start_streambox_runtime_units")
     assert "jasper-input.service" in runtime
     assert "_start_core_graph_units" in runtime
@@ -620,74 +584,6 @@ def test_unknown_hardware_defaults_to_full(tmp_path: Path):
     assert result.stdout.strip() == "full"
 
 
-def test_zero_class_rust_build_uses_low_memory_cargo_profile(tmp_path: Path):
-    meminfo = tmp_path / "meminfo"
-    meminfo.write_text("MemTotal:         425984 kB\n")
-
-    detected = _run_install_helper(
-        f"JASPER_RUST_MEMINFO_FILE={shlex.quote(str(meminfo))} "
-        "rust_low_memory_build_enabled"
-    )
-    env = _run_install_helper(
-        f"JASPER_RUST_MEMINFO_FILE={shlex.quote(str(meminfo))} "
-        "rust_cargo_build_env"
-    )
-
-    assert detected.returncode == 0, detected.stderr
-    assert "CARGO_BUILD_JOBS=1" in env.stdout
-    assert "CARGO_PROFILE_RELEASE_LTO=false" in env.stdout
-    assert "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16" in env.stdout
-    assert "CARGO_PROFILE_RELEASE_OPT_LEVEL=2" in env.stdout
-
-
-def test_one_gb_full_speaker_rust_build_uses_low_memory_profile(tmp_path: Path):
-    meminfo = tmp_path / "meminfo"
-    meminfo.write_text("MemTotal:        1014768 kB\n")
-
-    detected = _run_install_helper(
-        f"JASPER_RUST_MEMINFO_FILE={shlex.quote(str(meminfo))} "
-        "rust_low_memory_build_enabled"
-    )
-    env = _run_install_helper(
-        f"JASPER_RUST_MEMINFO_FILE={shlex.quote(str(meminfo))} "
-        "rust_cargo_build_env"
-    )
-
-    assert detected.returncode == 0, detected.stderr
-    assert "CARGO_BUILD_JOBS=1" in env.stdout
-    assert "CARGO_PROFILE_RELEASE_LTO=false" in env.stdout
-
-
-def test_two_gb_full_speaker_rust_build_keeps_release_profile(tmp_path: Path):
-    meminfo = tmp_path / "meminfo"
-    meminfo.write_text("MemTotal:        2031616 kB\n")
-
-    detected = _run_install_helper(
-        f"JASPER_RUST_MEMINFO_FILE={shlex.quote(str(meminfo))} "
-        "rust_low_memory_build_enabled"
-    )
-    env = _run_install_helper(
-        f"JASPER_RUST_MEMINFO_FILE={shlex.quote(str(meminfo))} "
-        "rust_cargo_build_env"
-    )
-
-    assert detected.returncode == 1
-    assert env.returncode == 0, env.stderr
-    assert env.stdout == ""
-
-
-def test_rust_low_memory_build_can_be_forced_for_recovery(tmp_path: Path):
-    meminfo = tmp_path / "meminfo"
-    meminfo.write_text("MemTotal:        1014768 kB\n")
-
-    forced = _run_install_helper(
-        f"JASPER_RUST_MEMINFO_FILE={shlex.quote(str(meminfo))} "
-        "JASPER_RUST_LOW_MEMORY_BUILD=1 rust_low_memory_build_enabled"
-    )
-
-    assert forced.returncode == 0, forced.stderr
-
-
 # ---------- (5) follower parks the brain — pointer to the canonical test --
 
 
@@ -714,38 +610,8 @@ def test_follower_role_plan_hands_sources_to_canonical_owner():
 # ---------- assistant unit on the streambox profile (ADR-0217) -----------
 
 
-def test_voice_unit_file_actually_installs(tmp_path: Path):
-    """Run the streambox installer's voice helper for real; assert it lands."""
-    systemd_dir = tmp_path / "systemd"
-    systemd_dir.mkdir()
-    result = run_bash(
-        [
-            "-c",
-            'set -euo pipefail\n'
-            'source "${REPO_DIR}/deploy/lib/install/systemd-units.sh"\n'
-            "install_voice_unit_files\n",
-        ],
-        env={
-            **os.environ,
-            "REPO_DIR": str(REPO_ROOT),
-            "SYSTEMD_DIR": str(systemd_dir),
-        },
-        timeout=60,
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert {path.name for path in systemd_dir.iterdir()} == {
-        "jasper-voice.service",
-    }
-
-
-def test_streambox_stages_the_voice_unit_without_boot_enabling_it():
-    """Staged, never enabled: the reconciler owns when the assistant runs.
-    See ADR-0217.
-    """
-    install_path = _installer_function_body("_stage_streambox_unit_files")
-    assert "install_voice_unit_files" in install_path
-
+def test_streambox_does_not_boot_enable_the_voice_unit():
+    """The reconciler owns when the assistant runs. See ADR-0217."""
     runtime = _installer_function_body("start_streambox_runtime_units")
     assert "jasper-voice.service" not in runtime
 

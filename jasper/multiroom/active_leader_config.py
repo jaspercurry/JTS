@@ -317,11 +317,10 @@ def seed_crossover_statefile(
     """RE-SEED camilla#2's statefile to load the re-proven driver-domain config,
     then the reconciler ``systemctl enable --now``-s the crossover unit.
 
-    The install seed is flat on a non-active box, and the crossover guard
-    repairs ONLY a dead bonded pipe, NOT a flat statefile — so the never-flat
-    (never full-range to a tweeter) guarantee
-    for an ARMED camilla#2 rests on THIS arm-time re-seed pointing the statefile
-    at the re-proven driver-domain (Layer-A-intact) graph. Reuses the canonical
+    The install seed is flat on a non-active box, so the never-flat (never
+    full-range to a tweeter) guarantee for an ARMED camilla#2 rests on THIS
+    arm-time re-seed pointing the statefile at the re-proven driver-domain
+    (Layer-A-intact) graph. Reuses the canonical
     :func:`jasper.active_speaker.graph_selector.write_camilla_statefile` (the
     same writer install.sh + the runtime contract use), which preserves any
     existing statefile fields, writes ``config_path`` + muted/unity slots, mode

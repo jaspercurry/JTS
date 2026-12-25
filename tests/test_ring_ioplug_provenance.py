@@ -573,21 +573,6 @@ def test_an_absent_so_still_defers_even_when_the_wire_is_wide(
     assert res.reason == audio.REASON_RING_IOPLUG_ABSENT
 
 
-def test_the_build_failure_warn_hands_off_to_the_check_by_its_real_name(
-    monkeypatch, tmp_path
-):
-    """One fact, one spelling, across the installer and the doctor."""
-    from jasper.cli.doctor import audio_runtime_ring as audio
-
-    _doctor_env(monkeypatch, tmp_path, so_bytes=b"\x7fELF plugin")
-    sh = _sh_text()
-    assert f"'{audio.check_ring_ioplug_provenance().name}'" in sh
-    assert "non-default ring sample format" in sh, (
-        "the ioplug-build WARN stopped naming the FORMAT axis its verdict is "
-        "keyed on; a broader claim over-promises what the capability gate weighs"
-    )
-
-
 @pytest.fixture
 def _wire_topology(monkeypatch):
     monkeypatch.setattr("jasper.route.ring_readiness.load_topology_for_wire", lambda: None)

@@ -19,7 +19,6 @@ from .systemd_unit_helpers import seconds_for, value_for, values_for
 
 _REPO = Path(__file__).resolve().parent.parent
 _DEPLOY = _REPO / "deploy"
-_DEPLOY_TO_PI = _REPO / "scripts" / "deploy-to-pi.sh"
 
 _INSTALL_SCRIPTS = installer_shell_paths()
 
@@ -48,7 +47,7 @@ _INSTALL_REF_RE = re.compile(r'\$\{REPO_DIR\}"?/(deploy/[^"\'\s)]+)')
 # The install-rows-table idiom: a bash array of `"<octal-mode> deploy/<src>
 # <dest>"` rows consumed by a loop that stages each source via
 # `install -m "${mode}" "${REPO_DIR}/${src}" "${dst}"` (e.g.
-# JASPER_CORE_AUDIO_GRAPH_INSTALL_ROWS in deploy/lib/install/systemd-units.sh).
+# _install_file_rows in deploy/lib/install/systemd-units.sh).
 # The `deploy/...` source is a bare middle token there — `${REPO_DIR}/` is only
 # prepended at the call site — so _INSTALL_REF_RE (which needs a literal
 # `${REPO_DIR}/deploy/...`) misses it, and a file installed ONLY through such a
@@ -72,7 +71,7 @@ def _install_refs(tmp_path: Path) -> set[str]:
         refs.update(_INSTALL_ROW_REF_RE.findall(text))
     refs = {ref for ref in refs if "$" not in ref}
     for profile in ("full", "streambox"):
-        for source, _ in staged_file_copies(tmp_path / profile, f"_stage_{profile}_unit_files"):
+        for source, _ in staged_file_copies(tmp_path / profile, f"_stage_unit_files {profile}"):
             path = Path(source)
             if path.is_relative_to(_REPO):
                 refs.add(path.relative_to(_REPO).as_posix())
@@ -353,38 +352,7 @@ def test_librespot_backs_off_below_its_start_limit():
 
 
 # ----------------------------------------------------------------------
-# 6 — deploy-to-pi.sh post-install verification wiring (Workstream B)
-# ----------------------------------------------------------------------
-#
-# The transactional-update fix rests on deploy-to-pi.sh actually invoking
-# three pieces after install.sh: surface collateral OOM kills, gate on the
-# build manifest having advanced to the deployed SHA, and surface runtime
-# health. These guard against a refactor silently dropping any of them —
-# the failure mode would be a green deploy that hides exactly what
-# ADR-0172, ADR-0173 and ADR-0174 close. The behavior of the helpers
-# themselves is pinned in test_deploy_oom_collateral.py and
-# test_lib_deploy_direction.py.
-
-
-def test_deploy_production_oom_is_gated_after_end_state_evidence():
-    """A production-daemon OOM during deploy is SURFACED loudly and then
-    fails verification after the end-state gates have run. That keeps the
-    transcript useful while preventing a deploy that killed a live service
-    from looking merge-clean just because systemd restarted it."""
-    text = _DEPLOY_TO_PI.read_text()
-    assert "report_oom_collateral" in text  # surfacing happens
-    success_path = text[text.index("Build manifest now on Pi"):]
-    assert "verify_manifest_advanced" in success_path
-    assert "gate_core_health" in success_path
-    assert 'if [[ "$OOM_PRODUCTION_HIT" == "1" ]]' in success_path
-    assert "DEPLOY VERIFICATION FAILED: a live production daemon was" in success_path
-    assert success_path.index("gate_core_health") < success_path.index(
-        'if [[ "$OOM_PRODUCTION_HIT" == "1" ]]'
-    )
-
-
-# ----------------------------------------------------------------------
-# 7 — shell-dialect portability (docstring invariant 5)
+# 6 — shell-dialect portability (docstring invariant 5)
 # ----------------------------------------------------------------------
 
 # Two spellings each turned every macOS lane red regardless of the diff
@@ -464,7 +432,7 @@ def test_start_time_hostname_readers_order_behind_the_identity_oneshot(reader):
 
 
 # ----------------------------------------------------------------------
-# 6 — asynchronously activated units are gated on the install marker
+# 7 — asynchronously activated units are gated on the install marker
 # ----------------------------------------------------------------------
 
 # Remove when the installer stops mutating /opt/jasper in place.

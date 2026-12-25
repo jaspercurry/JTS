@@ -156,11 +156,10 @@ def _run_reconcile(
     and unit-control surface it reads or writes. Nothing here may reach the
     host's real /var/lib/jasper, /etc/jasper or /run.
 
-    Absent-by-default is deliberate for four of them: no alignment record
+    Absent-by-default is deliberate for three of them: no alignment record
     (so a pass reads "fully ready"), no accessory-mics.env (so a pass starts
-    from "no accessory microphone"), and no install manifest or restart stamp
-    (so a pass that does not opt in keeps the unconditional voice restart —
-    an unprovable build is a restart, see installed_build_matches_stamp).
+    from "no accessory microphone"), and no restart stamp (so a first pass
+    always restarts voice).
     """
     fake_systemctl, systemctl_log = _fake_systemctl(tmp_path)
     env = os.environ.copy()
@@ -189,7 +188,6 @@ def _run_reconcile(
             "JASPER_ACCESSORY_MIC_ENV_FILE": str(
                 tmp_path / "accessory-mics.env"
             ),
-            "JASPER_INSTALL_MANIFEST": str(tmp_path / "build.txt"),
             "JASPER_VOICE_RESTART_STAMP": str(
                 tmp_path / "run" / "voice-restart.stamp"
             ),
@@ -2335,34 +2333,6 @@ UMIK2_USB_ID = "2752:002b"
 XVF_USB_ID = "2886:001a"
 
 
-def _write_manifest(tmp_path: Path, sha: str = "abc1234") -> Path:
-    """Write the install manifest the change gate reads as code identity."""
-    manifest = tmp_path / "build.txt"
-    manifest.write_text(
-        f"JASPER_GIT_SHA={sha}\n"
-        "JASPER_GIT_BRANCH=main\n"
-        "JASPER_INSTALL_AT=2026-08-18T00:00:00+00:00\n"
-        "JASPER_INSTALL_STATUS=ok\n",
-        encoding="utf-8",
-    )
-    return manifest
-
-
-@pytest.fixture(autouse=True)
-def _gate_armed_by_default(tmp_path: Path) -> None:
-    """Every test in this file runs with an install manifest present.
-
-    The voice-restart change gate is OFF without one — record_voice_restart_stamp
-    refuses to write a stamp it cannot tie to a build, so no pass can ever
-    skip — and a gate that is off across the behavioral suite cannot turn a
-    suppressed-but-needed restart into a red test. Single-pass tests are
-    unaffected (their first pass has no stamp and restarts regardless);
-    multi-pass transition tests run gate-armed by construction. The
-    missing-manifest positive control deletes the file explicitly.
-    """
-    _write_manifest(tmp_path)
-
-
 def _write_usb_card(
     tmp_path: Path, card: str, usb_id: str, *, channels: int = 2
 ) -> None:
@@ -2378,9 +2348,9 @@ def _clear_systemctl_log(tmp_path: Path) -> None:
 
 
 def _armed_chip_aec_box(tmp_path: Path, alignment: str = "ready") -> None:
-    """A commissioned chip-AEC speaker: 6-channel XVF, provider set, a
-    verified install, and one reconcile pass already run so the env file, the
-    alignment status, and the /run stamp all describe the running state.
+    """A commissioned chip-AEC speaker: 6-channel XVF, provider set, and the
+    install's reconcile pass already run, so the env file, the alignment
+    status, and the /run stamp all describe the running state.
 
     This is the state a measurement-mic hotplug arrives in, and the state in
     which a second identical pass must change nothing. `alignment` picks which
@@ -2474,15 +2444,15 @@ def _provider_gone(tmp_path: Path) -> dict[str, str]:
     return {}
 
 
-def _new_build(tmp_path: Path) -> dict[str, str]:
-    # scripts/deploy-to-pi.sh does not restart jasper-voice: this reconciler
-    # is what rolls new Python into the daemon.
-    _write_manifest(tmp_path, sha="def5678")
-    return {}
-
-
-def _unprovable_build(tmp_path: Path) -> dict[str, str]:
-    (tmp_path / "build.txt").unlink()
+def _install_cut_short(tmp_path: Path) -> dict[str, str]:
+    # A commission owned the mic during a deploy, so the install pass ended
+    # before its voice restart: voice still runs the old code.
+    marker = tmp_path / "chip-aec-commission-active"
+    marker.write_text("pid=1\n")
+    (tmp_path / "proc" / "1").mkdir(parents=True)
+    _run_reconcile(tmp_path, "--reason", "install")
+    assert VOICE_RESTART_CMD not in _systemctl_log(tmp_path)
+    marker.unlink()
     return {}
 
 
@@ -2562,9 +2532,7 @@ _GATE_ROWS = [
     _gate_row("mic-change", "chip",
               _env_edit("JASPER_MIC_DEVICE=udp:9876", "JASPER_MIC_DEVICE=Array"),
               ran=(VOICE_RESTART_CMD, _RESTART_INIT), stderr_lacks=("event=" + _BOUNCE_SKIPPED,)),
-    _gate_row("new-build", "chip", _new_build, ran=(VOICE_RESTART_CMD,),
-              stderr_lacks=_PROBE_RESOLVED),
-    _gate_row("no-manifest", "chip", _unprovable_build, ran=(VOICE_RESTART_CMD,),
+    _gate_row("cut-short-install", "chip", _install_cut_short, ran=(VOICE_RESTART_CMD,),
               stderr_lacks=_PROBE_RESOLVED),
     _gate_row("paired-accessory", "chip", _newly_paired_accessory, ran=(VOICE_RESTART_CMD,),
               stderr_lacks=_PROBE_RESOLVED),
@@ -2586,8 +2554,8 @@ _GATE_ROWS = [
               park_marker=False),
     _gate_row("unreadable-probe", "chip", _unreadable_accessory_probe, ran=(VOICE_RESTART_CMD,),
               park_marker=False),
-    # install.sh's kick runs BEFORE write_build_manifest seals the
-    # transaction, so an install pass is declared intent, never change-gated.
+    # New code changes no input here, so an install pass is declared intent and
+    # never change-gated.
     _gate_row("repeat-install", "chip", reason="install", ran=(VOICE_RESTART_CMD,),
               events={"aec_reconcile.voice_restart_intent": {"reason": "install"}}),
     # The change test compares against the PASS-START env file, never against

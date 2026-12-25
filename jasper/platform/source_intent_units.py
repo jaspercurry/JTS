@@ -119,21 +119,14 @@ _RESET_TIMEOUT_SEC = 5.0
 _CLIENT_SOCKET_MARGIN_SEC = 5.0  # client waits this much past the exec bound
 
 
-def operation_ceiling_sec(
-    timeout: float, *, reset_failed: bool, broker_dead: bool = False
-) -> float:
+def operation_ceiling_sec(timeout: float, *, reset_failed: bool) -> float:
     """Return seconds for an action at ``timeout``, with an optional default reset.
 
-    Each broker leg pays the socket margin; ``broker_dead`` also budgets the
-    root direct retry. The caller owns whether its unit/action needs a reset.
+    Each broker leg pays the socket margin. The caller owns whether its
+    unit/action needs a reset.
     """
-    attempts = 2 if broker_dead else 1
-    preamble = (
-        attempts * _RESET_TIMEOUT_SEC + _CLIENT_SOCKET_MARGIN_SEC
-        if reset_failed
-        else 0.0
-    )
-    return preamble + attempts * timeout + _CLIENT_SOCKET_MARGIN_SEC
+    preamble = _RESET_TIMEOUT_SEC + _CLIENT_SOCKET_MARGIN_SEC if reset_failed else 0.0
+    return preamble + timeout + _CLIENT_SOCKET_MARGIN_SEC
 
 
 # How long a blocking START of jasper-camilla may take.
@@ -213,9 +206,9 @@ _HARDWARE_RECONCILE_TIMEOUT_SEC = 15.0
 #
 # THE CEILING IS SIZED FOR A LIVE BROKER: the doubling fires only on
 # ``BrokerUnavailable``, an independently loud degraded mode, and stretching the
-# ceiling to cover it would hide every real wedge for that length. The
-# broker-dead figure is disclosed as
-# :data:`COUPLING_AUTO_BROKER_DEAD_WORST_SEC` and never used in the arithmetic.
+# ceiling to cover it would hide every real wedge for that length. With a dead
+# broker AND maximally slow hardware a pass is killed at the ceiling mid-heal and
+# retries on the next trigger.
 
 
 # Entry-lock wait (10 s), convergence gate/graph/applied-record reads (4 s),
@@ -227,7 +220,7 @@ _HARDWARE_RECONCILE_TIMEOUT_SEC = 15.0
 _COUPLING_AUTO_NON_DAEMON_WORK_SEC = 59.0
 
 
-def _coupling_auto_pass_ceiling_sec(*, broker_dead: bool) -> float:
+def _coupling_auto_pass_ceiling_sec() -> float:
     """One ``--auto`` pass, enumerated along its worst reachable path.
 
     The coupling half and the USB-combo half are ADDITIVE, in that order:
@@ -237,35 +230,25 @@ def _coupling_auto_pass_ceiling_sec(*, broker_dead: bool) -> float:
     across the worst path — once by the convergence spine, once by the combo
     coordination.
     """
-
-    def op(timeout: float, reset_failed: bool) -> float:
-        return operation_ceiling_sec(
-            timeout, reset_failed=reset_failed, broker_dead=broker_dead
-        )
-
+    op = operation_ceiling_sec
     spine = (
-        op(8.0, True)  # outputd restart
-        + op(8.0, True)  # fan-in restart
+        op(8.0, reset_failed=True)  # outputd restart
+        + op(8.0, reset_failed=True)  # fan-in restart
     )
     combo = (
-        op(8.0, False)  # camilla stop: not a start verb, so no reset preamble
-        + op(8.0, True)  # fan-in restart
-        + op(_CAMILLA_START_TIMEOUT_SEC, True)  # the camilla resume
+        op(8.0, reset_failed=False)  # camilla stop: not a start verb, so no reset preamble
+        + op(8.0, reset_failed=True)  # fan-in restart
+        + op(_CAMILLA_START_TIMEOUT_SEC, reset_failed=True)  # the camilla resume
     )
     return (
         _COUPLING_AUTO_NON_DAEMON_WORK_SEC
-        + op(_HARDWARE_RECONCILE_TIMEOUT_SEC, False)  # endpoint-convergence kick
+        + op(_HARDWARE_RECONCILE_TIMEOUT_SEC, reset_failed=False)  # endpoint-convergence kick
         + spine
         + combo
     )
 
 
-COUPLING_AUTO_ENUMERATED_WORST_SEC = _coupling_auto_pass_ceiling_sec(broker_dead=False)
-# DISCLOSED RESIDUAL, deliberately not an input above: under a dead broker AND
-# maximally slow hardware, a pass can reach this instead and will be killed at
-# the ceiling mid-heal. It retries on the next trigger, and the fail-closed
-# usbsink rollback can recur in that window.
-COUPLING_AUTO_BROKER_DEAD_WORST_SEC = _coupling_auto_pass_ceiling_sec(broker_dead=True)
+COUPLING_AUTO_ENUMERATED_WORST_SEC = _coupling_auto_pass_ceiling_sec()
 # THE UNQUANTIFIED TERM: :func:`~jasper.route.coupling._reconcile_camilla`
 # calls ``asyncio.run(reconcile_current_dsp())`` with NO timeout of its own, so no
 # finite ceiling covers the pass and this headroom is a courtesy.

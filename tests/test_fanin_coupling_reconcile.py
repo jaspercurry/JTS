@@ -1226,25 +1226,11 @@ def test_coupling_auto_enumeration_carries_the_camilla_resume():
     saved = units._CAMILLA_START_TIMEOUT_SEC
     try:
         units._CAMILLA_START_TIMEOUT_SEC = 8.0
-        with_old_bound = units._coupling_auto_pass_ceiling_sec(broker_dead=False)
+        with_old_bound = units._coupling_auto_pass_ceiling_sec()
     finally:
         units._CAMILLA_START_TIMEOUT_SEC = saved
     assert units.COUPLING_AUTO_ENUMERATED_WORST_SEC - with_old_bound == (
         saved - 8.0
-    )
-
-
-def test_coupling_auto_ceiling_is_sized_for_a_live_broker():
-    """The broker-dead figure is disclosed, never an input to the ceiling."""
-    assert units.COUPLING_AUTO_BROKER_DEAD_WORST_SEC > (
-        units.COUPLING_AUTO_ENUMERATED_WORST_SEC
-    )
-    # Deliberately NOT covered — the gap is the disclosure, and it is real.
-    assert units.COUPLING_AUTO_TIMEOUT_START_SEC < (
-        units.COUPLING_AUTO_BROKER_DEAD_WORST_SEC
-    )
-    assert units.COUPLING_AUTO_TIMEOUT_START_SEC > (
-        units.COUPLING_AUTO_ENUMERATED_WORST_SEC
     )
 
 

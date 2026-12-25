@@ -133,8 +133,8 @@ A gate claiming "safety" that is not on this list is a nanny — demote it.
 - Iterating: `scripts/test-fast`. Before merge: `scripts/test-merge`
   (what it runs: .github/CONTRIBUTING.md). Trust only the final `==> <lane>: N passed`
   sentinel line — a piped/truncated run lies.
-- Deploy: `bash scripts/deploy-to-pi.sh` (flags: `SKIP_INSTALL=1` rsync-only,
-  `SKIP_RESTART=1`). Verify: `http://jts.local/system/` shows the new SHA;
+- Deploy: `bash scripts/deploy-to-pi.sh` (`SKIP_INSTALL=1`: rsync only).
+  Verify: `http://jts.local/system/` shows the new SHA;
   `sudo /opt/jasper/.venv/bin/jasper-doctor --probe` on the Pi. Runtime Python lives
   in `/opt/jasper/`, not the rsync checkout — edits aren't live until install
   re-copies.
