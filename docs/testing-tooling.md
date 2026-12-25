@@ -23,6 +23,7 @@ restate either.
 | Pin a documented invariant with a test | [Guard & contract test patterns](#guard--contract-test-patterns) |
 | Preview what install.sh would mutate | [Install dry run](#install-dry-run) |
 | Check live Pi state (services, config, mic, renderer clock) | [Pi-side diagnostics](#pi-side-diagnostics) |
+| Diagnose one correction run with synchronized UMIK audio | [Correction capture diagnostic](#correction-capture-diagnostic) |
 | Test the assistant's *behavior* (does it call the right tool) | [Voice-eval (paid LLM tests)](#voice-eval-paid-llm-tests) |
 | Count wake-word detections on captured audio offline | [Wake-word scoring (offline)](#wake-word-scoring-offline) |
 | Pull production wake events + clips off the Pi | [Wake-event telemetry (production)](#wake-event-telemetry-production) |
@@ -174,6 +175,30 @@ and has no rollback**; `--out` is its preview.
 
 The [sound server](../jasper/web/sound_setup.py) owns the active-speaker web
 routes. Follow the [tuning Skill](../jasper/skills/jts-tuning/SKILL.md) for measurement.
+
+---
+
+## Correction capture diagnostic
+
+```sh
+python3 scripts/capture-correction-diagnostic.py --speaker http://<speaker>.local [--ssh-host <host>] …
+python3 scripts/analyze-correction-diagnostic.py <bundle>
+```
+
+Laptop-side observer for one browser/relay correction run. It starts no
+measurement and changes no gain: it records synchronized UMIK blocks,
+`/state`/crossover timelines, and (with `--ssh-host`) a bounded snapshot of the
+speaker's persisted gain/DSP files. The SSH archive runs off the capture loop
+with a 15 s timeout so a stalled Pi cannot stop mic draining. Raw room audio
+stays under the gitignored `captures/` tree (`0700` dir, `0600` files).
+
+The analyzer reports tone/sweep presence, clipping, callback errors, observed
+speaker gain, and the target-window shortfall. `--state-only` bundles stay valid
+speaker-state evidence but report that no raw mic analysis was possible. Pass
+the actual tone frequency and policy thresholds to the *capture* command when
+they differ from its defaults — they ride the manifest and the analyzer consumes
+them rather than re-guessing. Canonical evidence-gathering recipes live in
+[AGENTS.md](../AGENTS.md)'s Evidence-first default.
 
 ---
 
