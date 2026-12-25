@@ -79,7 +79,7 @@ def _seed_signal_path(code: str | None, *, warmup: bool = False) -> None:
         else {"audio_health": {
             "signal_path": {
                 "code": code, "headline": "headline", "status": "issue",
-                "silent": SIGNAL_PATH_CODES.get(code),
+                "silent": getattr(SIGNAL_PATH_CODES.get(code), "silent", None),
             },
             "technical": {"sampler": {"warmup_active": warmup}},
         }}

@@ -30,12 +30,11 @@ from .audio_incident_view import (
     present_incident,
 )
 from .audio_signal_path import (
-    SIGNAL_PATH_CODES,
     activity_truth_unknown,
-    activity_unavailable_signal,
     classify_signal_path,
     fanin_selected_source,
     parked_signal,
+    path_signal,
     resolve_active_source,
     stopped_dsp_signal,
     transport_park_signal,
@@ -114,7 +113,7 @@ def health_prelude(
     activity_unknown = activity_truth_unknown(ap, mux)
     signal_path = classify_signal_path(ap, outputd, active_source)
     if activity_unknown and signal_path.get("status") not in {"issue", "unknown"}:
-        signal_path = activity_unavailable_signal()
+        signal_path = path_signal("activity_unknown")
     fanin = _mapping(_mapping(ap.get("current")).get("fanin"))
     if active_source == Source.USBSINK.value:
         latency = usb_timing(
@@ -371,10 +370,7 @@ def compose_audio_health(
         "schema_version": SCHEMA_VERSION,
         "sampled_at": sampled_at,
         "overall": overall,
-        "signal_path": {
-            **signal_path,
-            "silent": SIGNAL_PATH_CODES.get(str(signal_path.get("code"))),
-        },
+        "signal_path": signal_path,
         "latency": latency,
         "sources": source_cards,
         "issues": copy.deepcopy(issues),

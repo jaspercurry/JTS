@@ -11,7 +11,7 @@ live here.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, NamedTuple
 
 from jasper.output.classify import detected_hardware_adoption_precondition
 from jasper.output.topology_observation import declared_hardware_mismatch
@@ -32,77 +32,125 @@ from .transport_eligibility import (
     PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED,
 )
 
-# `classify_signal_path`'s generic "outputd never started" and "fan-in is not
-# reporting" sentences. Written once because
-# `jasper.control.audio_state_issues.state_issues` raises the matching
-# `path.outputd_unavailable` / `path.fanin_unavailable` incidents from the
-# same two facts and neither pair may drift.
-OUTPUT_ABSENT_TITLE = "The speaker's sound output is not running"
-OUTPUT_ABSENT_DETAIL = (
-    f"Nothing will play until it comes back. {RESTART_REMEDY} "
-    f"{DIAGNOSTICS_REMEDY}"
-)
-PATH_UNREPORTED_TITLE = "Sound status unavailable"
-PATH_UNREPORTED_DETAIL = (
-    "JTS cannot tell whether sound is reaching the speaker right now, so "
-    f"music may be missing. {RESTART_REMEDY}"
-)
 
-# The closed vocabulary of signal-path shape codes — every `code` any
-# signal-path producer emits (`classify_signal_path` and the overrides
-# `compose_audio_health` layers on it) — each mapped to its published `silent`
-# verdict: True = the speaker emits nothing, False = sound is playing, None =
-# not judged (ADR-0270 rule 3). A new shape registers itself HERE, which
-# is what makes `test_the_household_shapes_cover_every_signal_path_code` fail
-# until it is added to the household-register sweep as well.
-SIGNAL_PATH_CODES: dict[str, bool | None] = {
-    "activity_unknown": None,
-    "camilla_not_installed": True,
-    "camilla_stopped": True,
-    "clean": False,
-    "input_absent": True,
-    "input_broken": True,
-    "input_stalled": True,
-    "output_absent": True,
-    "output_backend_inactive": True,
-    "output_deaf": True,
-    "output_ring_stalled": True,
-    "output_stalled": True,
-    "path_pressured": False,
-    "path_stalled": True,
-    "path_unreported": None,
-    "starting": None,
-    "transport_parked": True,
-    "transport_unservable": True,
-    "tts_queue_full": False,
-    "undeclared_hardware": True,
+class PathShape(NamedTuple):
+    status: str
+    silent: bool | None
+    headline: str
+    detail: str = ""
+
+
+# Two detectors, one household fact: no transport serves this box. One shape, so
+# a household is never told two things about a speaker that is silent either way.
+_PARKED = PathShape(
+    "issue", True, "Sound cannot come out of the speaker",
+    "The speaker's audio setup does not fit together, so nothing can play. "
+    f"Check the speaker layout at /sound/speaker/. {DIAGNOSTICS_REMEDY}",
+)
+_DSP_STOPPED = "Sound processing has stopped"
+_SOURCE_LOST = "This source is not reaching the speaker"
+
+# The closed vocabulary of signal-path shapes: every `code` a signal path can
+# carry, with the household's words for it. The incident rows read their
+# sentences here too; doctor phrases its own operator remedy. ``silent`` is the
+# published verdict (ADR-0270 rule 3): True = the speaker emits nothing, None =
+# not judged. An empty ``detail`` names something only its producer knows.
+SIGNAL_PATH_CODES: dict[str, PathShape] = {
+    "activity_unknown": PathShape(
+        "unknown", None, "Playback activity unavailable",
+        "JTS cannot tell which source is playing right now.",
+    ),
+    "camilla_not_installed": PathShape(
+        "issue", True, _DSP_STOPPED,
+        "This speaker's sound processing is not installed, and all sound runs "
+        "through it, so nothing can play. Re-run the installer.",
+    ),
+    "camilla_stopped": PathShape(
+        "issue", True, _DSP_STOPPED,
+        "All sound runs through this speaker's processing, and it is not "
+        f"running, so nothing will play until it starts. {RESTART_REMEDY}",
+    ),
+    "clean": PathShape(
+        "ok", False, "Sound path is healthy",
+        "Everything between your sources and the speaker is responding.",
+    ),
+    "input_absent": PathShape("issue", True, _SOURCE_LOST),
+    "input_broken": PathShape("issue", True, _SOURCE_LOST),
+    "input_stalled": PathShape(
+        "issue", True, "No sound is arriving from this source",
+    ),
+    "output_absent": PathShape(
+        "issue", True, "The speaker's sound output is not running",
+        f"Nothing will play until it comes back. {RESTART_REMEDY} "
+        f"{DIAGNOSTICS_REMEDY}",
+    ),
+    "output_backend_inactive": PathShape(
+        "issue", True, "The speaker is not connected to its sound hardware",
+        "Sound is being processed but has nowhere to go, so nothing will play. "
+        f"{RESTART_REMEDY} {DIAGNOSTICS_REMEDY}",
+    ),
+    "output_deaf": PathShape(
+        "issue", True, "The speaker is playing silence",
+        "Sound is reaching the speaker's last step, but nothing is arriving "
+        f"for it to play. {RESTART_REMEDY} {DIAGNOSTICS_REMEDY}",
+    ),
+    "output_ring_stalled": PathShape(
+        "issue", True, "Sound is stuck inside the speaker",
+        "Sound from your sources is arriving but cannot move on to the "
+        f"speaker's output. {RESTART_REMEDY}",
+    ),
+    "output_stalled": PathShape(
+        "issue", True, "Sound has stopped reaching the speaker",
+        "Sound stopped moving out to the speaker a few seconds ago. "
+        f"{RESTART_REMEDY}",
+    ),
+    "path_pressured": PathShape(
+        "warn", False, "Sound is only just keeping up",
+        "Music is playing, but the speaker is right at the edge of keeping up "
+        f"with it, so it may skip. {RESTART_REMEDY}",
+    ),
+    "path_stalled": PathShape(
+        "issue", True, "Sound has stopped moving through the speaker",
+        "Sound from your sources stopped moving through the speaker a few "
+        f"seconds ago. {RESTART_REMEDY}",
+    ),
+    "path_unreported": PathShape(
+        "unknown", None, "Sound status unavailable",
+        "JTS cannot tell whether sound is reaching the speaker right now, so "
+        f"music may be missing. {RESTART_REMEDY}",
+    ),
+    "starting": PathShape(
+        "idle", None, "Audio is starting", "Sound will be ready in a moment.",
+    ),
+    "transport_parked": _PARKED,
+    "transport_unservable": _PARKED,
+    "tts_queue_full": PathShape(
+        "warn", False, "Voice replies are delayed",
+        "JTS has more spoken replies waiting than it can play right now, so "
+        "answers may arrive late. Music is unaffected.",
+    ),
+    "undeclared_hardware": PathShape(
+        "issue", True, "Detected hardware is ready — finish setup",
+    ),
 }
 
-# The one household-facing sentence for a box whose post-DSP transport is
-# broken: CamillaDSP and outputd are on different loopback lanes, so nothing
-# reaches the drivers however healthy each daemon looks. Sole writer of the
-# /state wording; doctor phrases its own operator remedy.
-#
-# TWO detectors carry it, for the same household fact through different
-# evidence: :func:`parked_signal` (a live transport contradiction) and
-# :func:`transport_park_signal` (one of ADR-0178's shapes the ring cannot
-# serve). One sentence, so a household cannot be told two things about a
-# speaker that is silent either way.
-PARKED_HEADLINE = "Sound cannot come out of the speaker"
 
-# ...and the sentence under it, for a park whose cause the household cannot be
-# told anything more useful about: `parked_signal`'s live transport
-# contradiction, and any park class with no row in the table below.
-PARKED_DETAIL = (
-    "The speaker's audio setup does not fit together, so nothing can play. "
-    f"Check the speaker layout at /sound/speaker/. {DIAGNOSTICS_REMEDY}"
-)
+def path_signal(code: str, detail: str = "") -> dict[str, Any]:
+    shape = SIGNAL_PATH_CODES[code]
+    return {
+        "code": code,
+        "status": shape.status,
+        "silent": shape.silent,
+        "headline": shape.headline,
+        "detail": detail or shape.detail,
+    }
+
 
 # One household sentence per ADR-0178 park class, in the register this card
 # owns (#2472); the classifier's own `detail` is operator copy and is never
 # spliced in here. The class token is imported rather than retyped so a rename
 # cannot silently orphan a row. A class with no row here contributes no
-# sentence; a park set with no rows at all degrades whole to PARKED_DETAIL.
+# sentence; a park set with no rows at all degrades whole to `_PARKED`'s.
 _PARK_MESSAGES: dict[str, str] = {
     PARK_MONO_FULL_RANGE: (
         "This speaker is set up as a single mono output, and JTS now needs at "
@@ -119,19 +167,6 @@ _PARK_MESSAGES: dict[str, str] = {
 # command itself stays in doctor and `/system/snapshot`'s `transport_park`
 # (#2472).
 _PARK_REPAIRABLE = "Run diagnostics for the one step that repairs it."
-
-# The one household-facing sentence for a stopped CamillaDSP (#2163), read by
-# both surfaces it has to agree on: the `path.camilla_stopped` incident title
-# and the signal-path headline that carries it into `overall`.
-STOPPED_DSP_HEADLINE = "Sound processing has stopped"
-
-# The one household-facing sentence for output hardware the reconciler has
-# positively identified and is ready to use, when the DECLARED topology does
-# not already claim it too (or nothing has ever been declared). Being ready
-# alone is NOT enough: an already-declared, already-armed box hitting an
-# ordinary outputd hiccup is also "positively identified and ready" and must
-# not see this sentence (#2812 B1/B2). Sole writer of this wording.
-UNDECLARED_HARDWARE_HEADLINE = "Detected hardware is ready — finish setup"
 
 _LABEL_TO_SOURCE = {
     spec.fanin_label: spec.id.value for spec in MUSIC_SOURCE_SPECS
@@ -184,18 +219,6 @@ def activity_truth_unknown(
     return selected is not None and source_playing(mux_status, selected) is None
 
 
-ACTIVITY_UNKNOWN_DETAIL = "JTS cannot tell which source is playing right now."
-
-
-def activity_unavailable_signal() -> dict[str, str]:
-    return {
-        "code": "activity_unknown",
-        "status": "unknown",
-        "headline": "Playback activity unavailable",
-        "detail": ACTIVITY_UNKNOWN_DETAIL,
-    }
-
-
 def _tts_backlog_ratio(*lanes: Any) -> float:
     """Deepest ``pending/budget`` across every armed TTS lane; 0.0 if none is."""
     deepest = 0.0
@@ -219,67 +242,19 @@ def classify_signal_path(
     fanin_raw = current.get("fanin")
     warmup = bool(airplay.get("warmup_active"))
     if not isinstance(fanin_raw, Mapping):
-        if warmup:
-            return {
-                "code": "starting",
-                "status": "idle",
-                "headline": "Audio is starting",
-                "detail": "Sound will be ready in a moment.",
-            }
-        return {
-            "code": "path_unreported",
-            "status": "unknown",
-            "headline": PATH_UNREPORTED_TITLE,
-            "detail": PATH_UNREPORTED_DETAIL,
-        }
+        return path_signal("starting" if warmup else "path_unreported")
     if outputd is None:
-        if warmup:
-            return {
-                "code": "starting",
-                "status": "idle",
-                "headline": "Audio is starting",
-                "detail": "Sound will be ready in a moment.",
-            }
-        return {
-            "code": "output_absent",
-            "status": "issue",
-            "headline": OUTPUT_ABSENT_TITLE,
-            "detail": OUTPUT_ABSENT_DETAIL,
-        }
+        return path_signal("starting" if warmup else "output_absent")
 
     outputd_map = mapping(outputd)
     if outputd_backend(outputd_map).state == "other":
-        return {
-            "code": "output_backend_inactive",
-            "status": "issue",
-            "headline": "The speaker is not connected to its sound hardware",
-            "detail": (
-                "Sound is being processed but has nowhere to go, so nothing "
-                f"will play. {RESTART_REMEDY} {DIAGNOSTICS_REMEDY}"
-            ),
-        }
+        return path_signal("output_backend_inactive")
     if work_loop_progress(outputd_map, "outputd").state == "stale":
-        return {
-            "code": "output_stalled",
-            "status": "issue",
-            "headline": "Sound has stopped reaching the speaker",
-            "detail": (
-                "Sound stopped moving out to the speaker a few seconds ago. "
-                f"{RESTART_REMEDY}"
-            ),
-        }
+        return path_signal("output_stalled")
 
     fanin = mapping(fanin_raw)
     if work_loop_progress(fanin, "fanin").state == "stale":
-        return {
-            "code": "path_stalled",
-            "status": "issue",
-            "headline": "Sound has stopped moving through the speaker",
-            "detail": (
-                "Sound from your sources stopped moving through the speaker a "
-                f"few seconds ago. {RESTART_REMEDY}"
-            ),
-        }
+        return path_signal("path_stalled")
 
     output = mapping(fanin.get("output"))
     ring = mapping(output.get("ring"))
@@ -287,15 +262,7 @@ def classify_signal_path(
         # ABOVE `output_deaf` for the same reason the fan-in watchdog is: a
         # ring the reader has stopped draining is what leaves outputd with
         # nothing to play, and the cause outranks its own symptom.
-        return {
-            "code": "output_ring_stalled",
-            "status": "issue",
-            "headline": "Sound is stuck inside the speaker",
-            "detail": (
-                "Sound from your sources is arriving but cannot move on to "
-                f"the speaker's output. {RESTART_REMEDY}"
-            ),
-        }
+        return path_signal("output_ring_stalled")
 
     # outputd is writing periods, but what it writes is silence it did not
     # intend: a deaf chain leaves both watchdogs progressing and every xrun
@@ -311,58 +278,30 @@ def classify_signal_path(
     # CamillaDSP is producing (the gate `stopped_dsp_signal` carries for the
     # same reason).
     if not warmup and mapping(outputd_map.get("content")).get("deaf") is True:
-        return {
-            "code": "output_deaf",
-            "status": "issue",
-            "headline": "The speaker is playing silence",
-            "detail": (
-                "Sound is reaching the speaker's last step, but nothing is "
-                f"arriving for it to play. {RESTART_REMEDY} "
-                f"{DIAGNOSTICS_REMEDY}"
-            ),
-        }
+        return path_signal("output_deaf")
 
-    active = active_source
-    inputs = mapping(fanin.get("inputs"))
-    active_input = mapping(inputs.get(active)) if active else {}
-    if active and active_input.get("present") is False:
-        return {
-            "code": "input_absent",
-            "status": "issue",
-            "headline": "This source is not reaching the speaker",
-            "detail": (
-                f"{SOURCE_LABELS.get(active, 'The source')} is playing, but "
-                "the speaker has no open connection for it. Play it again, or "
-                "try another source."
-            ),
-        }
+    source_id = active_source or ""
+    active_input = mapping(mapping(fanin.get("inputs")).get(source_id))
+    source = SOURCE_LABELS.get(source_id, "The source")
+    if active_input.get("present") is False:
+        return path_signal(
+            "input_absent",
+            f"{source} is playing, but the speaker has no open connection for "
+            "it. Play it again, or try another source.",
+        )
     if active_input.get("health") == DIRECT_HEALTH_BROKEN:
-        return {
-            "code": "input_broken",
-            "status": "issue",
-            "headline": "This source is not reaching the speaker",
-            "detail": (
-                f"{SOURCE_LABELS.get(active or '', 'The source')} stopped "
-                "sending sound to the speaker. Play it again, or try another "
-                "source."
-            ),
-        }
-    frames_per_sec = active_input.get("frames_per_sec")
-    if (
-        active
-        and isinstance(frames_per_sec, (int, float))
-        and not isinstance(frames_per_sec, bool)
-        and frames_per_sec < 1000.0
-    ):
-        return {
-            "code": "input_stalled",
-            "status": "issue",
-            "headline": "No sound is arriving from this source",
-            "detail": (
-                f"{SOURCE_LABELS.get(active, active)} is selected, but no "
-                "sound is coming from it. Play it again, or try another source."
-            ),
-        }
+        return path_signal(
+            "input_broken",
+            f"{source} stopped sending sound to the speaker. Play it again, or "
+            "try another source.",
+        )
+    frames_per_sec = finite_number(active_input.get("frames_per_sec"))
+    if frames_per_sec is not None and frames_per_sec < 1000.0:
+        return path_signal(
+            "input_stalled",
+            f"{source} is selected, but no sound is coming from it. Play it "
+            "again, or try another source.",
+        )
     # Losing periods, from either end: the ring dropped a period the reader
     # never took, or the active lane is xrunning. Both are rates, so neither
     # latches once the box recovers.
@@ -372,36 +311,15 @@ def classify_signal_path(
         (ring_drops is not None and ring_drops > 0.0)
         or (input_xrun_rate is not None and input_xrun_rate > 0.0)
     ):
-        return {
-            "code": "path_pressured",
-            "status": "warn",
-            "headline": "Sound is only just keeping up",
-            "detail": (
-                "Music is playing, but the speaker is right at the edge of "
-                f"keeping up with it, so it may skip. {RESTART_REMEDY}"
-            ),
-        }
+        return path_signal("path_pressured")
 
     # Both TTS lanes can be armed at once — fan-in's socket has a non-optional
     # default, and outputd's arms on a passive bonded member — so the enabled
     # flag cannot pick between them. Report on whichever is deepest against its
     # own budget; an idle lane can never mask a backed-up one.
     if _tts_backlog_ratio(fanin.get("tts"), outputd_map.get("tts")) >= 1.0:
-        return {
-            "code": "tts_queue_full",
-            "status": "warn",
-            "headline": "Voice replies are delayed",
-            "detail": (
-                "JTS has more spoken replies waiting than it can play right "
-                "now, so answers may arrive late. Music is unaffected."
-            ),
-        }
-    return {
-        "code": "clean",
-        "status": "ok",
-        "headline": "Sound path is healthy",
-        "detail": "Everything between your sources and the speaker is responding.",
-    }
+        return path_signal("tts_queue_full")
+    return path_signal("clean")
 
 
 def parked_signal(route: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -421,30 +339,23 @@ def parked_signal(route: Mapping[str, Any]) -> dict[str, Any] | None:
     ]
     if not errors:
         return None
-    label = str(mapping(transport.get("capability_gap")).get("device_label") or "")
-    if label.strip():
-        detail = (
-            f"{label.strip()} cannot drive an active speaker layout, so nothing "
-            "can play. Choose \"Normal speaker\" at /sound/speaker/ (a normal "
-            "speaker gets full-range on every output; it needs its own "
-            "crossover) or attach an active-capable DAC."
-        )
-    else:
-        detail = PARKED_DETAIL
-    return {
-        "code": "transport_parked",
-        "status": "issue",
-        "headline": PARKED_HEADLINE,
-        "detail": detail,
-    }
+    gap = mapping(transport.get("capability_gap"))
+    label = str(gap.get("device_label") or "").strip()
+    return path_signal(
+        "transport_parked",
+        f"{label} cannot drive an active speaker layout, so nothing can play. "
+        "Choose \"Normal speaker\" at /sound/speaker/ (a normal speaker gets "
+        "full-range on every output; it needs its own crossover) or attach an "
+        "active-capable DAC." if label else "",
+    )
 
 
 def park_detail(parks: Any) -> str:
     """The household sentence for one or more live transport parks.
 
     Composed from :data:`_PARK_MESSAGES` plus the park record's OWN ``issue``
-    and ``remedy``. Falls back whole to :data:`PARKED_DETAIL` when no park in
-    ``parks`` has a message, so an unknown class still says something.
+    and ``remedy``. Falls back whole to the shared parked sentence when no park
+    in ``parks`` has a message, so an unknown class still says something.
 
     Joins every park's sentence rather than picking one: a box can be in two
     classes at once (a bonded mono speaker waits on both), and ADR-0178 keeps
@@ -462,7 +373,7 @@ def park_detail(parks: Any) -> str:
         elif str(park.get("remedy") or "").strip():
             message = f"{message} {_PARK_REPAIRABLE}"
         messages.append(message)
-    return " ".join(messages) if messages else PARKED_DETAIL
+    return " ".join(messages) or _PARKED.detail
 
 
 def transport_park_signal(
@@ -480,51 +391,37 @@ def transport_park_signal(
     state = mapping(transport_park)
     if state.get("status") != "parked":
         return None
-    return {
-        "code": "transport_unservable",
-        "status": "issue",
-        "headline": PARKED_HEADLINE,
-        "detail": park_detail(state.get("parks")),
-    }
+    return path_signal("transport_unservable", park_detail(state.get("parks")))
 
 
 def stopped_dsp_signal(
     airplay: Mapping[str, Any],
     service_states: Mapping[str, Any] | None,
 ) -> dict[str, Any] | None:
-    """Return the stopped-CamillaDSP signal path, or None when it is running.
+    """The stopped-CamillaDSP signal path, or None when the unit runs or is on
+    the way up.
 
-    :func:`classify_signal_path` structurally CANNOT see this.  It reads only
-    fan-in and outputd, and both keep looping when the stage between them
-    disappears: fan-in's `shm_ring` coupling free-run-drops on an absent reader
-    rather than blocking, outputd reads its content lane nonblocking and
-    zero-fills, and BOTH `last_progress_age_ms` counters time the work loop's
-    iteration, not audio actually moving.  A dead CamillaDSP therefore leaves
-    every input to `classify_signal_path` healthy while the speaker emits
-    nothing.
+    :func:`classify_signal_path` cannot see this: with CamillaDSP gone, fan-in
+    free-run-drops, outputd zero-fills, and both `last_progress_age_ms`
+    counters time the work loop's iteration, not audio actually moving.
 
-    Presentation only, like :func:`parked_signal`:
-    :class:`~jasper.control.audio_health_sampler.AudioHealthSampler` feeds
-    :func:`~jasper.control.audio_state_issues.state_issues` the raw signal
-    path, so `path.camilla_stopped` keeps its own incident row.
+    Wider than a bare `failed` check on purpose (:func:`~jasper.platform.
+    service_units.unit_not_running`): a clean stop and a park (ADR-0487) both
+    count, because CamillaDSP has no `Condition*`/`ExecCondition` of its own
+    and runs `Restart=always`. A never-installed unit keeps its own code: no
+    restart can clear it.
 
-    Shares the boot-warmup gate with that issue, so a deploy's coordinated
-    restart does not flicker the card.
+    Silent during warmup, so a deploy's coordinated restart does not flicker
+    the card.
     """
     if bool(airplay.get("warmup_active")):
         return None
-    stopped = camilla_stopped_verdict(
-        mapping(service_states).get(CAMILLA_SERVICE)
-    )
-    if stopped is None:
+    code = unit_not_running(mapping(mapping(service_states).get(CAMILLA_SERVICE)))
+    if code is None or code == "starting":
         return None
-    code, detail = stopped
-    return {
-        "code": code,
-        "status": "issue",
-        "headline": STOPPED_DSP_HEADLINE,
-        "detail": detail,
-    }
+    return path_signal(
+        "camilla_not_installed" if code == "missing" else "camilla_stopped"
+    )
 
 
 def undeclared_hardware_signal(
@@ -569,47 +466,9 @@ def undeclared_hardware_signal(
             output_topology_snapshot.topology, output_hardware
         ) is None:
             return None
-    detail = (
+    return path_signal(
+        "undeclared_hardware",
         f"{output_hardware.profile_label} is connected and detected, but "
         "hasn't been set as the speaker's active output yet. Finish setup "
-        "at /sound/speaker/."
-    )
-    return {
-        "code": "undeclared_hardware",
-        "status": "issue",
-        "headline": UNDECLARED_HARDWARE_HEADLINE,
-        "detail": detail,
-    }
-
-
-def camilla_stopped_verdict(raw_state: Any) -> tuple[str, str] | None:
-    """``(code, household detail)`` for a CamillaDSP unit that is not running.
-
-    ``None`` when it is running or on the way up. The code is what surfaces
-    and tests discriminate on; the detail is household copy, so the unit
-    name, its systemd state and the `journalctl` line stay in doctor's
-    `check_camilla_service`, which fails on the same fact.
-
-    Reads :func:`jasper.platform.service_units.unit_not_running`, wider than a bare
-    `failed` check on purpose: a clean stop and a park (#2163, ADR-0487)
-    both count, because CamillaDSP — unlike jasper-outputd's
-    missing-DAC `ExecCondition` or jasper-voice's `voice-input-absent` marker —
-    has no `Condition*`/`ExecCondition` of its own and runs `Restart=always`.
-
-    A NEVER-INSTALLED unit keeps its own code and its own remedy: reinstalling
-    is the fix, and no restart can clear it.
-    """
-    code = unit_not_running(mapping(raw_state))
-    if code == "missing":
-        return (
-            "camilla_not_installed",
-            "This speaker's sound processing is not installed, and all sound "
-            "runs through it, so nothing can play. Re-run the installer.",
-        )
-    if code is None or code == "starting":
-        return None
-    return (
-        "camilla_stopped",
-        "All sound runs through this speaker's processing, and it is not "
-        f"running, so nothing will play until it starts. {RESTART_REMEDY}",
+        "at /sound/speaker/.",
     )

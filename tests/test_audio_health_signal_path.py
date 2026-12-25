@@ -80,7 +80,7 @@ def test_missing_mux_status_fails_closed_instead_of_guessing_playback() -> None:
     assert health["overall"] == {
         "status": "unknown",
         "headline": "Playback activity unavailable",
-        "detail": audio_signal_path.ACTIVITY_UNKNOWN_DETAIL,
+        "detail": audio_signal_path.SIGNAL_PATH_CODES["activity_unknown"].detail,
         "active_source": None,
         "since": 1000.0,
     }

@@ -15,8 +15,7 @@ from jasper.platform import env_load
 from jasper.cli.doctor import audio_runtime_ring
 from jasper.control import transport_eligibility
 from jasper.control.audio_signal_path import (
-    PARKED_DETAIL,
-    PARKED_HEADLINE,
+    SIGNAL_PATH_CODES,
     park_detail,
     transport_park_signal,
 )
@@ -29,6 +28,8 @@ from jasper.fanin.coupling import OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR
 from jasper.output.topology import OutputTopology
 
 from tests.active_speaker_fixtures import _active_group, _active_topology, _full_range_mono, _full_range_stereo, _subwoofer_topology
+
+_PARKED = SIGNAL_PATH_CODES["transport_unservable"]
 
 #: The ring transport's arming marker, spelled as a LITERAL for the same
 #: reason the issue numbers below are: a case built from the constant it
@@ -826,7 +827,7 @@ def test_a_live_park_takes_the_household_headline():
     signal = transport_park_signal(state)
     assert signal is not None
     assert signal["status"] == "issue"
-    assert signal["headline"] == PARKED_HEADLINE
+    assert signal["headline"] == _PARKED.headline
 
 
 @pytest.mark.parametrize(
@@ -844,7 +845,7 @@ def test_a_live_park_says_which_shape_parked_the_box(
         )
     }
     row = rows[f"path.transport_park.{park_class}"]
-    assert row["detail"] != PARKED_DETAIL
+    assert row["detail"] != _PARKED.detail
     assert row["detail"] in transport_park_signal(state)["detail"]
     if issue is not None:
         assert issue in row["detail"]
@@ -865,7 +866,7 @@ def test_each_park_class_gets_its_own_household_sentence():
             [park for park in state["parks"] if park["park_class"] == park_class]
         ))
     assert len(details) == len(_PARK_CASES)
-    assert PARKED_DETAIL not in details
+    assert _PARKED.detail not in details
 
 
 def test_an_unnamed_park_class_keeps_the_canned_sentence():
@@ -881,8 +882,8 @@ def test_an_unnamed_park_class_keeps_the_canned_sentence():
         }],
     }
     signal = transport_park_signal(state)
-    assert signal["headline"] == PARKED_HEADLINE
-    assert signal["detail"] == PARKED_DETAIL
+    assert signal["headline"] == _PARKED.headline
+    assert signal["detail"] == _PARKED.detail
     rows = state_issues(
         {"warmup_active": True}, None, {}, {}, None, transport_park=state
     )
@@ -890,4 +891,4 @@ def test_an_unnamed_park_class_keeps_the_canned_sentence():
         row["detail"]
         for row in rows
         if str(row["key"]).startswith("path.transport_park.")
-    ] == [PARKED_DETAIL]
+    ] == [_PARKED.detail]

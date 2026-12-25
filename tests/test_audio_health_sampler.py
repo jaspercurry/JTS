@@ -254,7 +254,7 @@ def test_sampler_wires_the_output_hardware_probe_into_the_setup_hint() -> None:
     assert health is not None
     assert (
         health["overall"]["headline"]
-        == audio_signal_path.UNDECLARED_HARDWARE_HEADLINE
+        == audio_signal_path.SIGNAL_PATH_CODES["undeclared_hardware"].headline
     )
 
 

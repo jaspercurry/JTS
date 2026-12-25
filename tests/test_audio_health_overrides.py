@@ -222,7 +222,7 @@ def test_setup_hint_fires_for_absent_or_non_alsa_output(outputd: dict | None) ->
 
     assert (
         health["overall"]["headline"]
-        == audio_signal_path.UNDECLARED_HARDWARE_HEADLINE
+        == audio_signal_path.SIGNAL_PATH_CODES["undeclared_hardware"].headline
     )
     detail = health["overall"]["detail"]
     assert "HiFiBerry DAC8x" in detail
@@ -265,7 +265,7 @@ def test_setup_hint_fires_when_no_topology_was_ever_saved(monkeypatch, tmp_path)
     assert health is not None
     assert (
         health["overall"]["headline"]
-        == audio_signal_path.UNDECLARED_HARDWARE_HEADLINE
+        == audio_signal_path.SIGNAL_PATH_CODES["undeclared_hardware"].headline
     )
     assert "HiFiBerry DAC8x" in health["overall"]["detail"]
 
@@ -330,7 +330,7 @@ def test_setup_hint_does_not_fire_without_a_genuine_undeclared_match(
     assert health["signal_path"]["code"] == "output_absent"
     assert (
         health["overall"]["headline"]
-        != audio_signal_path.UNDECLARED_HARDWARE_HEADLINE
+        != audio_signal_path.SIGNAL_PATH_CODES["undeclared_hardware"].headline
     )
 
 
@@ -362,7 +362,7 @@ def test_setup_hint_yields_to_signal_paths_own_verdict(outputd, expected_code) -
     assert health["signal_path"]["code"] == expected_code
     assert (
         health["overall"]["headline"]
-        != audio_signal_path.UNDECLARED_HARDWARE_HEADLINE
+        != audio_signal_path.SIGNAL_PATH_CODES["undeclared_hardware"].headline
     )
 
 
