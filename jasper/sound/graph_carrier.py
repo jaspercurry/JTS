@@ -4,15 +4,11 @@
 
 """Graph-carrier dispatch for preference-EQ apply over any loaded CamillaDSP graph.
 
-The ``/sound`` preference-EQ apply path must re-emit the running CamillaDSP
-config with the user's preference (and preserved room-correction) filters
-folded in. Different graph *kinds* preserve themselves differently, and some
-cannot host program-domain EQ at all without dropping driver protection.
-
-Rather than hard-coding "the loaded graph is a stereo ``emit_sound_config``"
-at the call site, resolve the loaded graph to a *carrier* that knows how to
-re-emit itself — or fail CLOSED with a typed, honest reason. Graph kinds that
-can safely host EQ do so; the rest raise :class:`CarrierCannotHostEq`.
+The ``/sound`` preference-EQ apply path re-emits the running CamillaDSP config
+with the preference (and preserved room-correction) filters folded in. Resolve
+the loaded graph to a *carrier* that knows how to re-emit itself. A graph that
+cannot host program-domain EQ without dropping driver protection raises
+:class:`CarrierCannotHostEq`.
 """
 from __future__ import annotations
 
@@ -49,12 +45,10 @@ _SOUND_SOURCE_LINE = "# Source: jasper.sound.camilla_yaml.emit_sound_config"
 class CarrierCannotHostEq(RuntimeError):
     """The loaded CamillaDSP graph cannot safely host preference EQ.
 
-    This is a fail-CLOSED signal, NOT a server error. Re-emitting an
-    unhostable graph through the stereo ``emit_sound_config`` template would
-    collapse N driver outputs to 2 and drop every crossover, limiter, and
-    protective high-pass — the exact unprotected-driver hazard the active
-    runtime contract exists to block. ``reason_code`` is stable (the UI
-    branches on it); ``message`` is household-readable.
+    A fail-CLOSED signal, NOT a server error: the stereo ``emit_sound_config``
+    template would collapse N driver outputs to 2 and drop every crossover,
+    limiter and protective high-pass. ``reason_code`` is stable (the UI branches
+    on it); ``message`` is household-readable.
     """
 
     def __init__(
@@ -70,7 +64,7 @@ class CarrierCannotHostEq(RuntimeError):
         self.carrier_kind = carrier_kind
 
     def to_payload(self) -> dict[str, str]:
-        """Typed body for an HTTP 200 response (no silent failure, no 502)."""
+        """Typed body for an HTTP 200 response."""
         return {
             "status": "blocked",
             "reason_code": self.reason_code,
@@ -80,12 +74,8 @@ class CarrierCannotHostEq(RuntimeError):
 
 @dataclass(frozen=True)
 class ReemitResult:
-    """Result of a successful re-emit.
-
-    ``yaml`` is always the emitted config text (the durable path also writes
-    it to ``out_path``); ``room_peq_count`` is how many room-correction PEQs
-    the carrier emitted. For ``/sound`` this is the preserved count.
-    """
+    """``yaml`` is the emitted config text (the durable path also writes it to
+    ``out_path``); ``room_peq_count`` is how many room PEQs it carries."""
 
     yaml: str
     room_peq_count: int
@@ -93,13 +83,8 @@ class ReemitResult:
 
 
 class _StereoHostCarrier:
-    """Re-emit for graphs the stereo emitter owns (flat baseline + JTS sound/correction).
-
-    Only the preserved room-PEQ set differs between the two; everything else —
-    including the grouping member-config kwargs applied identically on every
-    config path — is shared. This is the verbatim relocation of the two safe
-    arms of the former ``/sound`` 3-arm branch.
-    """
+    """Re-emit for graphs the stereo emitter owns (flat baseline + JTS
+    sound/correction)."""
 
     def __init__(
         self,
@@ -110,28 +95,18 @@ class _StereoHostCarrier:
     ) -> None:
         self.kind = kind
         self._current_path = current_path
-        # L0 safety: a stereo-host graph
-        # is a 2-channel passthrough with no per-driver crossover/protection, so
-        # it cannot host EQ for a topology that assigns a protected tweeter role —
-        # full-range program would reach a compression driver. The runtime
-        # contract owns that judgement; read it once here so the existing
-        # `can_host_eq` pre-check refuses early (no spurious prepare_failed), and
-        # re-assert in reemit() for the live-draft path that skips the pre-check.
+        # A stereo-host graph is a 2-channel passthrough, so on a protected
+        # tweeter role full-range program would reach a compression driver;
+        # prepare_eq() refuses.
         from jasper.sound.flat_verifier import flat_program_graph_block  # lazy: test_sound_graph_carrier patches the topology refusal
 
         self._eq_block = flat_program_graph_block() if guard_flat_topology else None
         self.can_host_eq = self._eq_block is None
-        # Width match (issue #2179): a stereo-host graph carries FLAT_GRAPH_WIDTH
-        # channels, but the saved topology may claim fewer physical outputs. The
-        # unclaimed ones must be hard muted or this re-emit lands full-range
-        # program on an output the household never declared — and, on the deploy
-        # path, silently REPLACES the width-matched cutover the statefile guard
-        # just approved (install runs reconcile_sound_dsp_state, then restarts
-        # Camilla onto whatever this wrote). Same single owner the cutover render
-        # reads, so the two cannot disagree about which channels are unclaimed
-        # or about where a mono box folds its program; this carrier restates no
-        # topology rules of its own. Without the fold half, saving preference EQ
-        # on a mono box would silently un-fold the graph the cutover seeded.
+        # The saved topology may claim fewer outputs than FLAT_GRAPH_WIDTH. The
+        # rest must be hard muted, or this re-emit lands full-range program on
+        # an output the household never declared (on the deploy path it replaces
+        # the graph that the statefile guard just approved). Without the fold,
+        # saving EQ on a mono box would silently un-fold it.
         self._flat_channel_plan = (
             flat_graph_channel_plan(width=FLAT_GRAPH_WIDTH)
             if guard_flat_topology
@@ -145,11 +120,8 @@ class _StereoHostCarrier:
         raise NotImplementedError
 
     def _resolve_member_kwargs(self, member_kwargs: dict | None) -> dict:
-        # Grouping member-config policy is owned by member_config and applied
-        # identically on every config path (see its module docstring). The
-        # wizard paths let the carrier read it from grouping state
-        # (member_kwargs=None -> member_camilla_kwargs() disk read); the
-        # bonded-leader bake passes its already-resolved cfg kwargs explicitly.
+        # None reads the grouping state from disk; the bonded-leader bake passes
+        # its already-resolved kwargs.
         if member_kwargs is None:
             from jasper.grouping.member_config import member_camilla_kwargs
 
@@ -164,22 +136,10 @@ class _StereoHostCarrier:
     ) -> FlatChannelPlan:
         """The hard mutes and the mono fold to apply to THIS re-emit.
 
-        Withheld — the empty plan — whenever the resolved sink is not this
-        speaker's own DAC, because then there is no physical output to decline
-        and no local cabinet to fold for:
-
-        * ``playback_pipe_path`` (bonded-leader Snapcast FIFO). The pipe carries
-          the SHARED stereo program to every follower; muting a channel there
-          would strip it out of the group's stream, and folding would collapse
-          the whole GROUP to mono to suit this one leader's cabinet. A bonded
-          member's own fold lives receiver-side instead (``jasper-outputd``'s
-          ``ChannelPick``). Same load-bearing "no DAC attached" key the runtime
-          contract's program-bake exemption rests on.
-
-        A grouped topology that genuinely needs per-output muting on a pipe
-        sink is the Distributed-Active track's problem; withholding here is
-        not fail-open, because the statefile guard still refuses an
-        over-wide graph out loud.
+        The empty plan on a ``playback_pipe_path`` sink (bonded-leader Snapcast
+        FIFO): the pipe carries the SHARED stereo program, so a mute or fold
+        there would change it for every follower. A passive member's own channel
+        pick is receiver-side, in ``jasper-outputd``'s ``ChannelPick``.
         """
 
         if emit_kwargs.get("playback_pipe_path"):
@@ -238,11 +198,8 @@ class _StereoHostCarrier:
         member_kwargs = self.prepare_eq(member_kwargs=member_kwargs)
 
         emit_kwargs = cast(EmitSoundConfigKwargs, dict(member_kwargs))
-        # fanin_coupling_capture_kwargs names the shared fan-in -> Camilla ->
-        # outputd SHM-ring capture/playback devices (source-agnostic). The
-        # carrier-preserved room PEQs, preference filters, trim, and
-        # member policy all fold in unchanged. PRECEDENCE, and why a pipe sink
-        # still takes the capture half: apply_capture_precedence.
+        # PRECEDENCE, and why a pipe sink still takes the capture half:
+        # apply_capture_precedence.
         emit_kwargs = apply_capture_precedence(
             emit_kwargs,
             fanin_coupling_capture_kwargs,
@@ -286,16 +243,14 @@ class _SoundOrCorrectionCarrier(_StereoHostCarrier):
 class _ProgramBakeCarrier(_SoundOrCorrectionCarrier):
     """Active-leader camilla#1 program bake, safe only as a pipe sink.
 
-    The active leader's first CamillaDSP instance owns only the 2-channel program
-    domain and writes it to Snapcast's FIFO; the second instance owns Layer A
-    driver protection. It is therefore a valid host for program-domain room /
-    preference EQ, but only while re-emission keeps the File -> Snap FIFO sink.
+    This instance owns the 2-channel program domain and writes it to Snapcast's
+    FIFO; the second instance owns driver protection. So it may host program
+    EQ, but only while the re-emit keeps the File -> Snap FIFO sink.
     """
 
     def __init__(self, current_path: str | Path | None) -> None:
-        # A program bake is a flat program graph, but not a DAC-bound flat graph.
-        # The protected-tweeter guard remains correct for base/sound/correction
-        # ALSA hosts; this carrier proves the safer predicate below instead.
+        # No DAC behind this graph, so the protected-tweeter guard does not
+        # apply; _validate_member_kwargs proves the pipe sink instead.
         _StereoHostCarrier.__init__(
             self,
             "active_leader_program_bake",
@@ -352,9 +307,8 @@ class _ActiveGraphCarrier:
     def __init__(self, current_path: str | Path | None, *, is_baseline: bool) -> None:
         self._current_path = current_path
         self._is_baseline = is_baseline
-        # Host EQ only on a SOLO baseline. A bonded member refuses (invariant 7);
-        # the /sound follower-block (HTTP 409) usually short-circuits first, so
-        # this is a backstop. The bonded read is fresh (grouping.env).
+        # The /sound follower-block (HTTP 409) usually refuses a bonded member
+        # first; this is the backstop.
         self.can_host_eq = is_baseline and not _bonded_active_member()
 
     def prepare_eq(self, *, member_kwargs: dict | None = None, tune: AppliedTune | None = None) -> AppliedTune:
@@ -428,8 +382,8 @@ class _UnknownCarrier:
 
 
 class _ParkedCarrier(_UnknownCarrier):
-    """The all-muted PARKED graph (#2135). It hosts no EQ and feeds no ring,
-    so a reconcile has nothing to re-emit."""
+    """The all-muted PARKED graph. It hosts no EQ and feeds no ring, so a
+    reconcile has nothing to re-emit."""
 
     kind = "parked"
 
@@ -444,11 +398,8 @@ class _ParkedCarrier(_UnknownCarrier):
 
 
 def _bonded_active_member() -> bool:
-    """True when this speaker is an ACTIVE member of a running bond.
-
-    Lazy import keeps grouping state out of the socket-activated wizard's base
-    path; ``is_active_member`` is a pure read of the fresh grouping config.
-    """
+    """True when this speaker is an ACTIVE member of a running bond, read fresh.
+    The lazy import keeps grouping state off the wizard's base path."""
     from jasper.grouping.config import is_active_member, load_config
 
     return is_active_member(load_config())
@@ -479,20 +430,15 @@ def _compile_active_baseline_with_eq(profile, *, output_trim_db: float = 0.0, tu
 
 
 def _classify_loaded_config(current_path: str | Path) -> dict | None:
-    """Classify the loaded config text with the active-speaker safety classifier.
+    """Classify the loaded config text with the active-speaker safety classifier,
+    the one ``runtime_contract.classify_camilla_graph`` keys on, so the carrier
+    and the verifier cannot drift.
 
-    Reuses the STRUCTURAL signal — the same ``classify_camilla_config_text`` that
-    ``runtime_contract.classify_camilla_graph`` keys on — so the carrier and the
-    verifier cannot drift (invariant 1). A roleful graph is recognised by its
-    per-driver split mixer, not by a ``# Source:`` comment a CamillaDSP
-    round-trip could strip; **content beats name**, so this fences a roleful
-    graph even when it is misnamed like a sound/correction config. Returns the
-    full summary (so the resolver can read both ``classification`` and
-    ``source``), or ``None`` for an unreadable config (falls through to the
-    fail-closed unknown carrier). The import is lazy to keep the classifier's
-    transitive deps out of the socket-activated wizard process;
-    ``classify_camilla_config_text`` is dependency-free text parsing and never
-    raises on arbitrary input.
+    A roleful graph is recognised by its per-driver split mixer, not by a
+    ``# Source:`` comment that a CamillaDSP round-trip could strip, nor by its
+    file name. ``None`` for an unreadable config, which then takes the
+    fail-closed unknown carrier. The lazy import keeps the classifier's deps
+    out of the socket-activated wizard process.
     """
     from jasper.active_speaker.environment import classify_camilla_config_text
 
@@ -521,22 +467,16 @@ def _restamp_program_bake_source(yaml: str) -> str:
 
 def carrier_for_loaded_config(current_path, *, config_dir):
     """Resolve the loaded CamillaDSP config to the carrier that can re-emit it.
+    A missing, unreadable or foreign config is unknown, and fails closed.
 
-    Resolution is by path + config *content* — it never guesses, and it fails
-    closed (a missing/unreadable/foreign config → unknown).
-
-    Order is safety-critical, not cosmetic. The base config is an exact path
-    match and is never a roleful graph, so it short-circuits without a read.
-    Then **content beats name**: an active-speaker graph is recognised by the
-    runtime safety classifier's structural signal (its per-driver split mixer —
-    see ``_classify_loaded_config``) and routed to the active carrier *even if
-    it is named like a sound/correction config*, so a roleful graph can never be
-    re-emitted through the stereo template and lose its crossover/limiter/
-    protective HP. Within the active branch, the ``# Source:`` header decides
-    whether it is the EQ-hostable *baseline* (keyed on the same
-    ``ACTIVE_BASELINE_SOURCE`` the verifier uses, so they cannot disagree) or
-    another split graph, such as a measurement program, that refuses. The ``is_jts_generated_config`` name match runs only after the
-    content check.
+    Order is safety-critical. The base config is an exact path match and never
+    roleful. Then **content beats name**: an active-speaker graph goes to the
+    active carrier *even if it is named like a sound/correction config*, so it
+    is never re-emitted through the stereo template without its crossover,
+    limiter and protective HP. There the ``# Source:`` header decides whether it
+    is the EQ-hostable *baseline* (``ACTIVE_BASELINE_SOURCE``) or another split
+    graph, such as a measurement program, that refuses. The
+    ``is_jts_generated_config`` name match comes last.
     """
     if not current_path:
         return _UnknownCarrier(current_path)
@@ -569,7 +509,8 @@ def loaded_config_carries_sound_profile(current_path, *, config_dir) -> bool:
 
 
 def eq_block_for_loaded_config(*, current_path, config_dir) -> CarrierCannotHostEq | None:
-    """Check the shared EQ inputs; preview and save validate the resulting graph."""
+    """The refusal that saving EQ on the loaded graph would meet, or ``None``.
+    Preview and save still validate the resulting graph."""
     carrier = carrier_for_loaded_config(current_path, config_dir=config_dir)
     try:
         carrier.prepare_eq()

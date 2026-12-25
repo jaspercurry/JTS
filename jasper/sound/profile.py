@@ -4,15 +4,9 @@
 
 """Sound-curve and preference-EQ model.
 
-This module is intentionally pure Python and import-cheap. The web
-wizard, future voice/LLM proposal path, and CamillaDSP YAML emitter all
-share this one contract:
+Import-cheap. The /sound/ wizard and the CamillaDSP emitter share this model:
 
   stock sound curve -> five simple bands -> advanced PEQ bands
-
-The curve/preset labels are user-facing, but the output is deliberately
-deterministic DSP data. Future AI help should propose bounded edits to
-this model, not own a parallel EQ representation.
 """
 
 from __future__ import annotations
@@ -37,10 +31,8 @@ logger = logging.getLogger(__name__)
 PROFILE_PATH = "/var/lib/jasper/sound_profile.json"
 PROFILE_LIBRARY_PATH = "/var/lib/jasper/sound_profiles.json"
 
-# Per-band limit for Simple mode. ±12 dB matches the 5-band sliders in
-# the redesigned /sound/ UI. Clip safety at that boost is not automatic —
-# it depends on the user's opt-in headroom trim (default 0 dB; see
-# jasper/camilla/stereo_prefix.py).
+# Per-band limit for Simple mode. Clip safety at this boost is not automatic: it
+# depends on the user's opt-in headroom trim (default 0 dB).
 SIMPLE_EQ_LIMIT_DB = 12.0
 ADVANCED_GAIN_LIMIT_DB = 12.0
 MAX_PARAMETRIC_BANDS = 8
@@ -50,11 +42,9 @@ MIN_FREQ_HZ = 20.0
 MAX_FREQ_HZ = 20000.0
 MIN_Q = 0.2
 MAX_Q = 10.0
-# High/low-pass cut filters get a tighter Q ceiling than peaking/notch. A
-# high-Q cut produces a large resonant BOOST at the corner (a Q=8 highpass
-# peaks ~+18 dB), which is both surprising on a "pass" filter and a needless
-# clipping source. 1.4 caps the resonant bump near +3 dB. Notch is exempt —
-# it is meant to be surgical and narrow.
+# A high-Q cut makes a large resonant BOOST at the corner (a Q=8 highpass peaks
+# ~+18 dB). 1.4 caps the bump near +3 dB. Notch is exempt: it is meant to be
+# narrow.
 CUT_MAX_Q = 1.4
 
 STOCK_PROFILE_PREFIX = "stock:"
@@ -108,8 +98,6 @@ def _clip(value: float, lo: float, hi: float) -> float:
 
 @dataclass(frozen=True)
 class CurvePreset:
-    """A stock sound curve shown to users as an EQ profile."""
-
     id: str
     label: str
     description: str
@@ -153,7 +141,7 @@ _CURVE_BY_ID = {preset.id: preset for preset in CURVE_PRESETS}
 
 
 class SoundProfileRefused(CodedFieldError):
-    """A profile without a field its writer always writes; no old shape is read (#2902)."""
+    """A profile without a field its writer always writes; no old shape is read."""
 
     code = "sound_profile_field_missing"
 
@@ -164,14 +152,8 @@ class SoundProfileRefused(CodedFieldError):
 
 @dataclass(frozen=True)
 class SimpleEq:
-    """Five-band consumer EQ: Sub-bass / Bass / Mid / Presence / Treble.
-
-    Fixed-frequency, taste-shaping bands where only gain is editable per
-    band; the slot definitions (frequency, filter type, Q/slope) live in
-    SIMPLE_BANDS so the model, the CamillaDSP emitter, and the web UI all
-    render from one source. Bounded to ±SIMPLE_EQ_LIMIT_DB; room
-    correction and hardware fault compensation live elsewhere.
-    """
+    """Five-band consumer EQ at the fixed slots of SIMPLE_BANDS; only gain is
+    editable, bounded to ±SIMPLE_EQ_LIMIT_DB."""
 
     sub_bass_db: float = 0.0
     bass_db: float = 0.0
@@ -197,9 +179,8 @@ class SimpleEq:
 
 @dataclass(frozen=True)
 class SimpleBand:
-    """Fixed slot for one Simple-mode band. Only gain is user-editable;
-    frequency, filter type, and Q are fixed per slot. Shelf slots carry no
-    ``q``: every shelf is drawn and emitted at :data:`jasper.platform.biquad.SHELF_Q`."""
+    """Fixed slot for one Simple-mode band. A shelf carries no ``q``: every
+    shelf is drawn and emitted at :data:`jasper.platform.biquad.SHELF_Q`."""
 
     key: str
     field: str
@@ -210,9 +191,7 @@ class SimpleBand:
     q: float | None = None
 
 
-# The five Simple-mode slots, low to high — one source of truth for the
-# model (_simple_filters), the web UI (column rendering), and any future
-# proposer. Frequencies/types match the redesigned /sound/ mockup.
+# Low to high. The model, the emitter and the web page's columns all read these.
 SIMPLE_BANDS: tuple[SimpleBand, ...] = (
     SimpleBand("sub_bass", "sub_bass_db", "Sub-bass", "sound_simple_sub_bass",
                "Lowshelf", 60.0),
@@ -230,8 +209,7 @@ SIMPLE_EQ_FIELDS: tuple[str, ...] = tuple(b.field for b in SIMPLE_BANDS)
 
 
 def simple_bands_payload() -> list[dict[str, Any]]:
-    """UI-facing slot metadata so the web page renders the Simple columns
-    from data instead of hardcoding the band list."""
+    """Slot metadata for the web page's Simple columns."""
     return [
         {
             "key": b.key,
@@ -246,11 +224,7 @@ def simple_bands_payload() -> list[dict[str, Any]]:
 
 @dataclass(frozen=True)
 class ParametricBand:
-    """One advanced EQ band.
-
-    The touch UI and future AI proposals both use this deterministic
-    bounded filter substrate; neither path owns a parallel EQ model.
-    """
+    """One advanced EQ band."""
 
     enabled: bool = True
     biquad_type: str = "Peaking"
@@ -278,8 +252,8 @@ class ParametricBand:
             "notch": "Notch",
         }
         biquad_type = aliases.get(kind.lower(), "Peaking")
-        # Cut/notch types carry no user gain — pin to 0 so a stale gain from
-        # a prior type (or hostile input) can't leak into the response.
+        # Cut/notch types carry no user gain: a stale gain from a prior type
+        # must not leak into the response.
         if biquad_type in GAINLESS_BIQUAD_TYPES:
             gain_db = 0.0
         else:
@@ -290,7 +264,7 @@ class ParametricBand:
             )
         q = _clip(_coerce_float(raw.get("q", 1.0), 1.0), MIN_Q, MAX_Q)
         if biquad_type in ("Highpass", "Lowpass"):
-            q = min(q, CUT_MAX_Q)  # cap the resonant boost on cut filters
+            q = min(q, CUT_MAX_Q)
         return cls(
             enabled=_coerce_bool(raw.get("enabled"), True),
             biquad_type=biquad_type,
@@ -315,8 +289,6 @@ class ParametricBand:
 
 @dataclass(frozen=True)
 class SoundProfile:
-    """A persisted preference profile."""
-
     enabled: bool = True
     curve_id: str = "flat"
     simple_eq: SimpleEq = field(default_factory=SimpleEq)
@@ -371,8 +343,6 @@ class SoundProfile:
         profile_id: str,
         profile_name: str,
     ) -> "SoundProfile":
-        """Return the same DSP profile annotated with its library identity."""
-
         normalized_id = _normalize_profile_id(profile_id)
         return SoundProfile(
             enabled=self.enabled,
@@ -400,11 +370,8 @@ class SoundProfile:
 
 @dataclass(frozen=True)
 class ProfileLibraryEntry:
-    """One named preference profile.
-
-    Built-in stock entries are generated from ``CURVE_PRESETS`` at
-    runtime. Only custom entries are persisted on disk.
-    """
+    """One named preference profile. Stock entries come from ``CURVE_PRESETS``;
+    only custom entries are persisted."""
 
     id: str
     name: str
@@ -523,7 +490,7 @@ def profile_library_payload(
 def _read_library(
     library_path: Path,
 ) -> tuple[list[ProfileLibraryEntry], list[tuple[Any, SoundProfileRefused]]]:
-    """The offered entries, and each stored item a profile read refuses, as stored (#2902)."""
+    """The offered entries, and each stored item a profile read refuses, as stored."""
     try:
         raw = json.loads(library_path.read_text())
     except FileNotFoundError:
@@ -693,19 +660,16 @@ def _advanced_filters(bands: Iterable[ParametricBand]) -> tuple[FilterSpec, ...]
     """One slot per advanced band the editor can hold, always all of them.
 
     The pool is fixed at :data:`MAX_PARAMETRIC_BANDS` so the PIPELINE never
-    changes while a household edits: adding, removing or reordering a band
-    writes numbers into slots that are already running. Measured on jts3 —
-    restructuring a pipeline makes CamillaDSP rebuild the filter group and
-    reset the state of EVERY filter in it (its own log says ``Build filter
-    group from config``), which tears the waveform ~24 dB above the noise
-    floor even when the graph's response is unchanged. Rewriting a running
-    filter's parameters instead is bit-for-bit clean over the same test.
+    changes while a household edits. Measured on jts3: restructuring a pipeline
+    makes CamillaDSP rebuild the filter group and reset the state of EVERY
+    filter in it, which tears the waveform ~24 dB above the noise floor even at
+    an unchanged response; rewriting a running filter's parameters is
+    bit-for-bit clean over the same test.
     """
 
     specs = []
-    # An idle slot is a default `ParametricBand()` — Peaking, 1 kHz, 0 dB,
-    # q=1, an exact identity — spelled the same as a freshly added band, so
-    # taking a slot into use writes nothing new.
+    # An idle slot is a default `ParametricBand()`, an exact identity, spelled
+    # like a freshly added band so that taking a slot into use writes nothing.
     declared = list(bands)[:MAX_PARAMETRIC_BANDS]
     idle = ParametricBand()
     padded = declared + [idle] * (MAX_PARAMETRIC_BANDS - len(declared))
@@ -713,9 +677,8 @@ def _advanced_filters(bands: Iterable[ParametricBand]) -> tuple[FilterSpec, ...]
         if not band.enabled:
             band = idle
         if band.biquad_type in SHELF_BIQUAD_TYPES:
-            # No steepness field: the emitter spells every shelf at SHELF_Q,
-            # which is the Q biquad_coeffs draws it at. A band-level Q here
-            # would be a steepness no evaluator reads.
+            # No Q: the emitter spells every shelf at SHELF_Q, so a band-level
+            # one is a steepness no evaluator reads.
             specs.append(
                 FilterSpec(
                     f"sound_advanced_{i}",
@@ -748,14 +711,12 @@ def _advanced_filters(bands: Iterable[ParametricBand]) -> tuple[FilterSpec, ...]
 
 
 def _neutralised(spec: FilterSpec) -> FilterSpec:
-    """One slot at unity, keeping as much of its identity as it can.
+    """One slot at unity, keeping its name and filter kind so the write stays in
+    place (:mod:`jasper.sound.live_edit`).
 
-    A gain-bearing biquad at 0 dB is an exact identity, so it keeps its NAME,
-    its TYPE and its frequency and only loses its gain. A gainless type
-    (Highpass, Lowpass, Notch) filters regardless of gain, so it has no gain
-    to zero and its slot becomes the idle Peaking instead. Either way the
-    slot's name and filter kind survive, so the write stays in place
-    (:mod:`jasper.sound.live_edit`).
+    A gain-bearing biquad at 0 dB is an exact identity. A gainless type
+    (Highpass, Lowpass, Notch) filters regardless of gain, so its slot becomes
+    the idle Peaking instead.
     """
 
     if spec.biquad_type in GAINLESS_BIQUAD_TYPES:
@@ -767,16 +728,9 @@ def _neutralised(spec: FilterSpec) -> FilterSpec:
 
 
 def sound_filter_slot_names() -> frozenset[str]:
-    """Every filter name the preference layer can declare, under any profile.
-
-    Value-independent and profile-independent, unlike
-    :func:`build_sound_filter_slots`, which answers for ONE profile: this is
-    the closed set of names the layer owns, so a reader that has to tell the
-    preference layer apart from the tuning layers in an emitted graph asks
-    here rather than matching a name prefix. Derived from the same three
-    declarations the builders emit from, so a slot added there joins this set
-    without a second edit.
-    """
+    """Every filter name the preference layer can declare, under any profile. A
+    reader that tells the preference layer from the tuning layers in an emitted
+    graph asks here rather than matching a name prefix."""
 
     return frozenset(
         {spec.name for preset in CURVE_PRESETS for spec in preset.filters}
@@ -786,38 +740,28 @@ def sound_filter_slot_names() -> frozenset[str]:
 
 
 def build_sound_filters(profile: SoundProfile) -> tuple[FilterSpec, ...]:
-    """Return active preference filters in canonical order."""
-
     return tuple(
         spec for spec in build_sound_filter_slots(profile) if spec.active()
     )
 
 
 def build_sound_filter_slots(profile: SoundProfile) -> tuple[FilterSpec, ...]:
-    """Return the fixed filter slots for saved graphs and live edits."""
+    """The fixed filter slots, for saved graphs and live edits."""
 
-    # Bypass is spelled as VALUES, not as a missing frame. Emitting nothing
-    # would strip the whole frame out of the pipeline, and a pipeline change is what
-    # rebuilds CamillaDSP's filter group and resets the state of every filter in
-    # it. A bypassed profile is therefore the same shape at unity: the
-    # curve's filters are NEUTRALISED (see `_neutralised`) and every simple
-    # band and advanced slot is idle.
+    # Bypass is spelled as VALUES: a missing frame is a pipeline change, which
+    # rebuilds CamillaDSP's filter group and resets every filter in it.
     #
-    # The trim is deliberately NOT dropped with it. "Extra headroom" is a global
-    # output setting for clip safety into an external amp, so it is level policy
-    # rather than tone, and bypassing tone must not silently change level
-    # policy. It is 0 dB by default, so this is invisible unless a household has
-    # dialled one in.
+    # The trim is deliberately NOT dropped with it: extra headroom is clip
+    # safety into an external amp, so bypassing tone must not silently change
+    # it.
     declared = (
         *_curve_filters(profile.curve_id),
         *_simple_filters(profile.simple_eq),
         *_advanced_filters(profile.parametric_bands),
     )
     if not profile.enabled:
-        # A PROJECTION over the frame, not a second construction of it. Building
-        # the bypassed list from empty inputs instead would enumerate the three
-        # families twice, and the two enumerations would drift the day a fourth
-        # is added — silently, as a click.
+        # A PROJECTION over the frame: a second enumeration of the families
+        # would drift the day a fourth is added, silently, as a click.
         return tuple(_neutralised(spec) for spec in declared)
     return declared
 
@@ -826,12 +770,8 @@ def response_preview(
     profile: SoundProfile,
     freqs: Iterable[float] = DEFAULT_PREVIEW_FREQS,
 ) -> list[dict[str, float]]:
-    """Summed magnitude response (dB) for UI preview and headroom.
-
-    Real RBJ biquad magnitude from :mod:`jasper.platform.biquad`, so it matches
-    CamillaDSP's actual output. Cascading is exact in dB, so per-band results
-    sum.
-    """
+    """Summed magnitude response (dB) for the UI preview and headroom, from the
+    RBJ biquad magnitude of :mod:`jasper.platform.biquad`."""
 
     freq_list = [float(freq) for freq in freqs]
     trig = freq_trig(freq_list)
@@ -846,11 +786,9 @@ def response_preview(
 
 
 def estimate_headroom_db(profile: SoundProfile) -> float:
-    """Peak-boost metric: attenuation that WOULD be needed before preference
-    boosts to avoid clipping. Advisory only — surfaced by doctor and carried in
-    the sound page's payload; nothing applies it. The actual applied
-    attenuation is the user-set ``headroom_trim_db`` in
-    jasper/sound/settings.py.
+    """The attenuation that WOULD keep preference boosts from clipping. Advisory:
+    nothing applies it. The applied attenuation is the user-set
+    ``headroom_trim_db`` in jasper/sound/settings.py.
     """
 
     filters = build_sound_filters(profile)
@@ -873,20 +811,16 @@ def estimate_headroom_db(profile: SoundProfile) -> float:
 
 
 def loudness_compensation_db(profile: SoundProfile) -> float:
-    """Attenuation that offsets how much louder this EQ makes typical music.
+    """Attenuation that offsets how much louder this EQ makes typical music, for
+    the optional "match loudness" setting.
 
-    Used by the optional "match loudness" setting so switching profiles
-    compares tone, not volume. Loudness-weighted, not peak: music energy is
-    roughly pink (equal energy per octave -> uniform across our log-spaced
-    preview points), and the ear de-emphasizes the extremes, so we average
-    power over the ~40 Hz-16 kHz band and convert back to dB. A narrow +8 dB
-    band barely moves loudness (~1 dB); a broad bass shelf moves it more.
+    A deliberate heuristic, loudness-weighted and not peak: music energy is
+    roughly pink and the ear de-emphasizes the extremes, so average the power
+    over ~40 Hz-16 kHz on log-spaced points. A narrow +8 dB band moves loudness
+    by ~1 dB; a broad bass shelf moves it more.
 
-    Anchored to attenuation (>= 0): a net-louder profile is turned down
-    toward flat loudness; a net-quieter (subtractive) profile is left alone
-    rather than boosted, so the compensation can never cause clipping. The
-    loudness weighting is a deliberate heuristic; it reads the same accurate
-    response_preview magnitude the graph draws.
+    Never negative: a net-quieter profile is left alone rather than boosted, so
+    the compensation cannot cause clipping.
     """
 
     if not build_sound_filters(profile):
