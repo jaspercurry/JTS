@@ -4,8 +4,8 @@
 
 """Userspace-liveness supervisor: reboots a box whose userspace is starved.
 
-A PID 1 watchdog pat does not prove userspace runs (zram thrash). Probes are the
-sshd banner and a 1 s ``/proc/loadavg`` read; any failure counts. The 24 h
+A PID 1 watchdog pat does not prove userspace runs (zram thrash). Probes start
+``/usr/bin/true`` and read ``/proc/loadavg``; any failure counts. The 24 h
 reboot rate limit is a wall-clock time persisted to disk so it survives the
 reboot it issues: otherwise a permanent wedge reboot-loops forever. A bad record
 fails open. See ADR-0146 and ADR-0487.
@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,6 @@ from typing import Any
 from jasper.platform.log_event import log_event
 
 from jasper.platform.atomic_io import atomic_write_text, read_json_mapping
-from jasper.platform.systemd_probe import async_unit_probe
 from . import reboot_record
 from jasper.platform import restart_broker
 from .supervisor_runtime import (
@@ -41,19 +41,12 @@ logger = logging.getLogger(__name__)
 # CLOCK_MONOTONIC resets to ~0. Stored as wall-clock (time.time()), not
 # monotonic, precisely because it must outlive the boot.
 DEFAULT_REBOOT_STATE_PATH = Path("/var/lib/jasper/system_supervisor_reboot.json")
-SSHD_PROBE_RECHECK_SEC = 3600.0
-SSHD_UNIT_NAMES = ("ssh.service", "sshd.service")
-SSHD_ENABLED_STATUSES = {
-    "enabled", "enabled-runtime", "linked", "linked-runtime",
-    "alias", "static", "indirect", "generated",
-}
-SSHD_SKIP_STATUSES = {"disabled", "masked", "not-found"}
 
 
 class SystemSupervisor:
     """Probes userspace liveness; clean-reboots on confident wedge.
 
-    Override `probe_sshd`, `probe_loadavg`, or
+    Override `probe_spawn`, `probe_loadavg`, or
     `reboot_system` to inject test doubles. The policy in `_tick` is
     the unit under test."""
 
@@ -67,8 +60,6 @@ class SystemSupervisor:
     def __init__(
         self,
         *,
-        sshd_host: str = "127.0.0.1",
-        sshd_port: int = 22,
         interval_sec: float = DEFAULT_INTERVAL_SEC,
         jitter_sec: float = DEFAULT_JITTER_SEC,
         probe_timeout_sec: float = DEFAULT_PROBE_TIMEOUT_SEC,
@@ -77,8 +68,6 @@ class SystemSupervisor:
         cold_start_sec: float = DEFAULT_COLD_START_SEC,
         reboot_state_path: Path | str = DEFAULT_REBOOT_STATE_PATH,
     ) -> None:
-        self._sshd_host = sshd_host
-        self._sshd_port = sshd_port
         self._interval = interval_sec
         self._jitter = jitter_sec
         self._probe_timeout = probe_timeout_sec
@@ -103,9 +92,6 @@ class SystemSupervisor:
         self.last_reboot_at: float | None = _read_reboot_state(
             self._reboot_state_path,
         )
-        self._sshd_probe_cache: tuple[bool, str | None] | None = None
-        self._sshd_probe_next_check_at: float = 0.0
-        self._sshd_probe_logged_reasons: set[str] = set()
         # One startup breadcrumb when a persisted reboot time is restored, so
         # an operator reading the journal after a supervisor-driven reboot can
         # see that this process just came back from one (and the rate-limit
@@ -218,11 +204,9 @@ class SystemSupervisor:
     async def _run_all_probes(self) -> tuple[bool, str | None]:
         """Return on the first failed probe, preserving its reason code."""
         for name, probe in (
-            ("sshd", self.probe_sshd),
+            ("spawn", self.probe_spawn),
             ("loadavg", self.probe_loadavg),
         ):
-            if name == "sshd" and not await self.should_probe_sshd():
-                continue
             try:
                 ok = await probe()
             except Exception:  # noqa: BLE001
@@ -240,95 +224,20 @@ class SystemSupervisor:
 
     # ---- overridable IO ----
 
-    async def should_probe_sshd(self) -> bool:
-        """Whether the sshd banner probe applies to this install.
-
-        A household may deliberately disable SSH after setup. That is not
-        a userspace wedge, so the supervisor skips the sshd probe when
-        systemd reports both common SSH unit names disabled, masked, or
-        absent. The check is cached for an hour so the steady-state loop
-        does not spawn systemctl every 30 seconds.
-        """
-        now = self._now()
-        if (
-            self._sshd_probe_cache is not None
-            and now < self._sshd_probe_next_check_at
-        ):
-            enabled, _reason = self._sshd_probe_cache
-            return enabled
-        enabled, reason = await self._detect_sshd_probe_enabled()
-        self._sshd_probe_cache = (enabled, reason)
-        self._sshd_probe_next_check_at = now + SSHD_PROBE_RECHECK_SEC
-        if not enabled:
-            self._log_sshd_probe_skipped(reason or "disabled")
-        return enabled
-
-    async def _detect_sshd_probe_enabled(self) -> tuple[bool, str | None]:
-        statuses: dict[str, str] = {}
-        for unit in SSHD_UNIT_NAMES:
-            status = await self._systemctl_is_enabled(unit)
-            statuses[unit] = status
-            if status in SSHD_ENABLED_STATUSES:
-                return True, None
-        if statuses and all(
-            status in SSHD_SKIP_STATUSES for status in statuses.values()
-        ):
-            reason = ",".join(
-                f"{unit}:{status}" for unit, status in statuses.items()
-            )
-            return False, reason
-        return True, None
-
-    async def _systemctl_is_enabled(self, unit: str) -> str:
-        result = await async_unit_probe("is-enabled", unit, timeout=self._probe_timeout)
-        if result is None:
-            return "unknown"
-        text = (result.stdout or result.stderr).strip()
-        if not text:
-            return "unknown"
-        status = text.splitlines()[0].strip()
-        lowered = status.lower()
-        if "no such file" in lowered or "not found" in lowered:
-            return "not-found"
-        return status
-
-    def _log_sshd_probe_skipped(self, reason: str) -> None:
-        if reason in self._sshd_probe_logged_reasons:
-            return
-        self._sshd_probe_logged_reasons.add(reason)
-        log_event(
-            logger,
-            "system_supervisor.sshd_probe_skipped",
-            reason=reason,
-        )
-
-    async def probe_sshd(self) -> bool:
-        """TCP connect to localhost sshd within timeout. We don't
-        complete the SSH handshake — that requires a key + would
-        leave a lingering audit trail. Just "can sshd accept the
-        TCP connection" and write its banner."""
+    async def probe_spawn(self) -> bool:
+        """Can another process run? On a thread, because a stalled exec blocks
+        its caller past any timeout, and this loop runs every supervisor."""
         try:
-            reader, writer = await asyncio.wait_for(
-                asyncio.open_connection(self._sshd_host, self._sshd_port),
+            await asyncio.wait_for(
+                asyncio.to_thread(
+                    subprocess.run, ["/usr/bin/true"],
+                    timeout=self._probe_timeout, check=True,
+                ),
                 timeout=self._probe_timeout,
             )
-        except (OSError, asyncio.TimeoutError):
+            return True
+        except (OSError, subprocess.SubprocessError, asyncio.TimeoutError):
             return False
-        try:
-            # A wedged userspace can accept TCP in the kernel without
-            # scheduling sshd to write its banner.
-            data = await asyncio.wait_for(
-                reader.read(64), timeout=self._probe_timeout,
-            )
-            return data.startswith(b"SSH-")
-        except (OSError, asyncio.TimeoutError):
-            return False
-        finally:
-            try:
-                writer.close()
-                await asyncio.wait_for(writer.wait_closed(), timeout=1.0)
-            except (OSError, asyncio.TimeoutError):
-                pass
 
     async def probe_loadavg(self) -> bool:
         """Bound /proc/loadavg reads to catch kernel I/O stalls from zram thrash."""

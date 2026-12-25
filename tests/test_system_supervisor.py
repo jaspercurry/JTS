@@ -7,7 +7,9 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import subprocess
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -15,6 +17,7 @@ from unittest.mock import patch
 
 import pytest
 
+from jasper.control import system_supervisor
 from jasper.platform import restart_broker
 from jasper.control.system_supervisor import (
     SystemSupervisor,
@@ -43,15 +46,13 @@ class _FakeSupervisor(SystemSupervisor):
             cold_start_sec=0.0,
             **kw,
         )
-        # Each entry is a tuple (sshd, loadavg) for one tick.
+        # Each entry is a tuple (spawn, loadavg) for one tick.
         # An entry of None means "all probes pass" (shortcut).
         # An entry of (a, b) lets you set each individually; if any
         # value is a BaseException, that probe raises.
         self.probe_results: list = []
         self.reboot_calls = 0
         self.now: float = 0.0
-        self.sshd_probe_enabled = True
-        self.sshd_probe_calls = 0
         self._current_tick = None
 
     def _pop_results(self) -> tuple:
@@ -72,11 +73,7 @@ class _FakeSupervisor(SystemSupervisor):
         finally:
             self._current_tick = None
 
-    async def should_probe_sshd(self) -> bool:
-        return self.sshd_probe_enabled
-
-    async def probe_sshd(self) -> bool:
-        self.sshd_probe_calls += 1
+    async def probe_spawn(self) -> bool:
         v = self._current_tick[0]
         if isinstance(v, BaseException):
             raise v
@@ -139,7 +136,7 @@ async def test_three_consecutive_failures_trigger_one_reboot():
     """The whole point of T5.2: 3 failures in a row → clean reboot.
     Exactly one reboot per threshold crossing — not 3 separate ones."""
     sup = _FakeSupervisor()
-    # Each tick: sshd fails, others would not be called (short-circuit).
+    # Each tick: spawn fails, others would not be called (short-circuit).
     sup.probe_results = [(False, True)] * 3
     for _ in range(3):
         await sup._tick()
@@ -148,7 +145,7 @@ async def test_three_consecutive_failures_trigger_one_reboot():
     assert sup.reboot_count == 1
     assert sup.last_reboot_at is not None
     pending = json.loads(Path(os.environ["JASPER_REBOOT_RECORD_DIR"], "reboot_record.json").read_text())
-    assert (pending["cause"], pending["detail"]) == ("supervisor", "sshd")
+    assert (pending["cause"], pending["detail"]) == ("supervisor", "spawn")
 
 
 async def test_reboot_failed_is_logged_when_reboot_system_raises(caplog):
@@ -183,11 +180,11 @@ async def test_recovery_before_threshold_resets_counter():
     assert sup.consecutive_failures == 0
 
 
-@pytest.mark.parametrize("failed_probe", ["sshd", "loadavg"])
+@pytest.mark.parametrize("failed_probe", ["spawn", "loadavg"])
 @pytest.mark.parametrize("failure", [False, OSError(), asyncio.CancelledError()])
 async def test_probe_failure_attribution_and_cancellation(failed_probe, failure):
     sup = _FakeSupervisor()
-    probes = ["sshd", "loadavg"]
+    probes = ["spawn", "loadavg"]
     index = probes.index(failed_probe)
     outcomes = [True] * index + [failure] + [asyncio.CancelledError()] * (1 - index)
     sup.probe_results = [outcomes] * 3
@@ -201,76 +198,6 @@ async def test_probe_failure_attribution_and_cancellation(failed_probe, failure)
             await sup._tick()
         assert sup.last_failed_probe == failed_probe
         assert sup.reboot_calls == 1
-
-
-async def test_disabled_sshd_probe_skips_to_other_liveness_checks():
-    """A speaker with sshd disabled is healthy if the other probes pass.
-    The sshd probe must not consume the failure budget or reboot the box."""
-    sup = _FakeSupervisor()
-    sup.sshd_probe_enabled = False
-    sup.probe_results = [(False, True)] * 3
-    for _ in range(3):
-        await sup._tick()
-    assert sup.sshd_probe_calls == 0
-    assert sup.reboot_calls == 0
-    assert sup.consecutive_failures == 0
-    assert sup.last_failed_probe is None
-
-
-async def test_disabled_sshd_probe_still_reboots_on_other_probe_failure():
-    """Skipping sshd is not disabling the supervisor: loadavg failures
-    still trip the same threshold."""
-    sup = _FakeSupervisor()
-    sup.sshd_probe_enabled = False
-    sup.probe_results = [(True, False)] * 3
-    for _ in range(3):
-        await sup._tick()
-    assert sup.sshd_probe_calls == 0
-    assert sup.last_failed_probe == "loadavg"
-    assert sup.reboot_calls == 1
-
-
-async def test_sshd_disabled_policy_logs_single_skip_breadcrumb(caplog):
-    class _DisabledSshdPolicy(SystemSupervisor):
-        async def _detect_sshd_probe_enabled(self) -> tuple[bool, str | None]:
-            return False, "ssh.service:disabled,sshd.service:not-found"
-
-    sup = _DisabledSshdPolicy(
-        interval_sec=0.0,
-        jitter_sec=0.0,
-        cold_start_sec=0.0,
-        reboot_state_path=(
-            Path(tempfile.gettempdir())
-            / f"jts-test-supervisor-reboot-{uuid.uuid4().hex}.json"
-        ),
-    )
-    with caplog.at_level("INFO", logger="jasper.control.system_supervisor"):
-        assert await sup.should_probe_sshd() is False
-        assert await sup.should_probe_sshd() is False
-    fields = event_fields(caplog, "system_supervisor.sshd_probe_skipped")
-    assert fields["reason"] == "ssh.service:disabled,sshd.service:not-found"
-
-
-async def test_sshd_policy_skips_when_common_units_disabled_or_missing():
-    class _StatusPolicy(SystemSupervisor):
-        async def _systemctl_is_enabled(self, unit: str) -> str:
-            return {
-                "ssh.service": "disabled",
-                "sshd.service": "not-found",
-            }[unit]
-
-    sup = _StatusPolicy(
-        interval_sec=0.0,
-        jitter_sec=0.0,
-        cold_start_sec=0.0,
-        reboot_state_path=(
-            Path(tempfile.gettempdir())
-            / f"jts-test-supervisor-reboot-{uuid.uuid4().hex}.json"
-        ),
-    )
-    enabled, reason = await sup._detect_sshd_probe_enabled()
-    assert enabled is False
-    assert reason == "ssh.service:disabled,sshd.service:not-found"
 
 
 async def test_rate_limit_blocks_second_reboot_in_window():
@@ -450,6 +377,59 @@ async def test_snapshot_returns_expected_fields():
     assert "suppressed_count" in snap
 
 
+# ---------- spawn probe ----------
+
+
+async def test_a_healthy_box_with_no_sshd_listener_is_not_a_wedge(
+    tmp_path, monkeypatch,
+):
+    async def refused(*_args, **_kw):
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(asyncio, "open_connection", refused)
+    monkeypatch.setattr(system_supervisor, "_read_loadavg", lambda: "")
+    sup = SystemSupervisor(reboot_state_path=tmp_path / "reboot.json")
+    await sup._tick()
+    assert (sup.last_probe_ok, sup.last_failed_probe) == (True, None)
+
+
+async def test_a_stalled_spawn_fails_the_probe_and_leaves_the_loop_free(
+    tmp_path, monkeypatch,
+):
+    release, exec_returned = threading.Event(), threading.Event()
+
+    def stalled_exec(*_args, **_kw):
+        release.wait(5.0)
+        exec_returned.set()
+        raise OSError
+
+    monkeypatch.setattr(subprocess, "Popen", stalled_exec)
+    sup = SystemSupervisor(
+        probe_timeout_sec=0.05, reboot_state_path=tmp_path / "reboot.json",
+    )
+    try:
+        assert await sup.probe_spawn() is False
+        assert not exec_returned.is_set()
+    finally:
+        release.set()
+
+
+async def test_a_child_that_never_ends_fails_the_probe(tmp_path, monkeypatch):
+    real_popen = subprocess.Popen
+    children = []
+
+    def never_ends(_args, **kw):
+        children.append(real_popen(["/bin/sleep", "60"], **kw))
+        return children[-1]
+
+    monkeypatch.setattr(subprocess, "Popen", never_ends)
+    sup = SystemSupervisor(
+        probe_timeout_sec=0.1, reboot_state_path=tmp_path / "reboot.json",
+    )
+    assert await sup.probe_spawn() is False
+    assert await asyncio.to_thread(children[0].wait, 5.0) < 0
+
+
 # ---------- /proc/loadavg probe ----------
 
 
@@ -477,7 +457,7 @@ def test_the_reboot_record_names_only_the_boot_after_it(monkeypatch):
         monkeypatch.setattr(reboot_record, "read_current_boot_id", lambda: boot_id)
 
     boot(boot_a)
-    reboot_record.write(reboot_record.CAUSE_SUPERVISOR, "sshd")
+    reboot_record.write(reboot_record.CAUSE_SUPERVISOR, "spawn")
     reboot_record.take_over()
     assert reboot_record.read_last_boot().cause == "unknown"  # still this boot's
 
@@ -486,7 +466,7 @@ def test_the_reboot_record_names_only_the_boot_after_it(monkeypatch):
     reboot_record.take_over()
     last = reboot_record.read_last_boot()
     assert (last.cause, last.detail, last.boot_id, last.firmware_reset_status) == (
-        "supervisor", "sshd", boot_a, "00001000",
+        "supervisor", "spawn", boot_a, "00001000",
     )
 
     boot(boot_c)
