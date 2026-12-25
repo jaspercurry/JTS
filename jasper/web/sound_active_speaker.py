@@ -436,12 +436,13 @@ async def _active_speaker_baseline_profile_apply_payload(
     )
     if (payload.get("apply") or {}).get("result") == "success":
         payload["reconcile"] = await asyncio.to_thread(trigger_reconcile, reason="baseline_apply")
-        if not payload["reconcile"].get("ok"):
+        if payload["reconcile"].get("ok"):
+            payload["source_selection_restore"] = await _active_speaker_restore_auto_source(
+                reason="baseline_apply",
+            )
+        else:
             issue = {"code": "output_route_not_ready", "message": "The configuration is saved, but the audio output is not ready. Try Save to speaker again."}
-            return {**payload, "status": "needs_attention", "issues": [*payload.get("issues", []), issue]}
-        payload["source_selection_restore"] = await _active_speaker_restore_auto_source(
-            reason="baseline_apply",
-        )
+            payload = {**payload, "status": "needs_attention", "issues": [*payload.get("issues", []), issue]}
     log_event(
         logger,
         "sound.active_speaker_baseline_profile",
@@ -450,35 +451,6 @@ async def _active_speaker_baseline_profile_apply_payload(
         apply_result=str((payload.get("apply") or {}).get("result")),
         issue_count=len(payload.get("issues") or []),
         source_restore=str((payload.get("source_selection_restore") or {}).get("status")),
-    )
-    return payload
-
-
-async def _active_speaker_finish_commissioning_payload(
-    *,
-    candidate: "MeasuredCrossoverCandidate | None" = None,
-    camilla_factory: Callable[[], Any],
-) -> dict[str, Any]:
-    """Backend-owned final handoff from commissioning to the active profile.
-
-    The browser expresses one intent — make the checked crossover the normal
-    active speaker profile — and the backend owns the whole
-    compile/validate/load/confirm sequence, so the UI cannot wedge itself
-    between "saved" and "applied".
-    """
-
-    payload = await _active_speaker_baseline_profile_apply_payload(
-        candidate=candidate,
-        camilla_factory=camilla_factory,
-    )
-    log_event(
-        logger,
-        "sound.active_speaker_finish_commissioning",
-        status=str(payload.get("status")),
-        apply_result=str((payload.get("apply") or {}).get("result")
-            if isinstance(payload.get("apply"), dict)
-        else None),
-        issue_count=len(payload.get("issues") or []),
     )
     return payload
 

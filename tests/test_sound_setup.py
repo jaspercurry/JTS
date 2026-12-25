@@ -2137,7 +2137,7 @@ async def test_setup_apply_refuses_an_invalid_graph_before_any_load(monkeypatch,
     candidate = candidate_from_design_draft(topology, load_design_draft(topology=topology))
 
     with pytest.raises(CrossoverV2Refused) as refused:
-        await sound_active_speaker._active_speaker_finish_commissioning_payload(
+        await sound_active_speaker._active_speaker_baseline_profile_apply_payload(
             candidate=candidate, camilla_factory=lambda: cam,
         )
 
@@ -4530,7 +4530,7 @@ def test_setup_apply_uses_declared_base_instead_of_the_incumbent(tmp_path, monke
     async def apply(**kwargs):
         seen.append(kwargs['candidate'])
         return {'status': 'applied'}
-    monkeypatch.setattr(sound_active_speaker, '_active_speaker_finish_commissioning_payload', apply)
+    monkeypatch.setattr(sound_active_speaker, '_active_speaker_baseline_profile_apply_payload', apply)
     monkeypatch.setattr(setup, 'load_setup_view', lambda: {'stage': 'tune', 'programs': [{'id': 'speaker'}]})
     response = setup.update_setup('/setup/apply', {}, camilla_factory=lambda: None)
     assert response['result']['status'] == 'applied'
