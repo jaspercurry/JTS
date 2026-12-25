@@ -69,7 +69,8 @@ def _landing_html(csrf_token: str = "") -> bytes:
         <label for="manual-password">Password</label>
         <input id="manual-password" type="password" autocomplete="off"
                autocapitalize="off" spellcheck="false">
-        <span class="show-pw" data-action="toggle-manual-pw">Show password</span>
+        <button type="button" class="show-pw" data-action="toggle-pw"
+                aria-controls="manual-password" aria-pressed="false">Show password</button>
         <label class="manual-check" for="manual-hidden">
           <input id="manual-hidden" type="checkbox">
           Hidden network

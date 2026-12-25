@@ -83,7 +83,7 @@ def test_wifi_page_uses_data_actions_not_inline_onclick():
     assert "onclick=" not in out
     assert 'data-action="rescan"' in out
     assert 'data-action="submit-manual"' in out
-    assert 'data-action="toggle-manual-pw"' in out
+    assert 'data-action="toggle-pw"' in out
 
 
 def test_wifi_page_has_no_server_form():
