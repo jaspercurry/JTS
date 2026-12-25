@@ -18,6 +18,10 @@ openWakeWord's speaker-verification training (``train_custom_verifier``), which
 JTS does not use; custom wake-word ``.onnx`` models load through
 ``openwakeword.model`` and are unaffected.
 
+openWakeWord also loads ONNX Runtime, whose official builds send usage events
+to Microsoft unless ``ORT_DISABLE_TELEMETRY`` is set before it initializes, so
+the guard sets that too.
+
 **Call** ``ensure_openwakeword_import_safe()`` **immediately before every**
 ``import openwakeword`` **in the same function, every time.** Not once at some
 module top: the guard must be in place in whichever process reaches
@@ -28,6 +32,7 @@ tools each have their own entry point).
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import types
 
@@ -45,7 +50,8 @@ _STUB_MARKER = "_jasper_openwakeword_stub"
 
 
 def ensure_openwakeword_import_safe() -> None:
-    """Keep scikit-learn out of this process's openWakeWord import.
+    """Keep scikit-learn and ONNX Runtime telemetry out of this process's
+    openWakeWord import.
 
     Idempotent and cheap. Call it before the first ``import
     openwakeword``; see the module docstring for what the stub costs
@@ -60,6 +66,7 @@ def ensure_openwakeword_import_safe() -> None:
     a silent no-op — a silently-lost guard is exactly the failure this
     module exists to make impossible.
     """
+    os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
     stub = types.ModuleType(_VERIFIER_MODULE)
     # Both attributes go on via setattr because mypy rejects attribute
     # assignment on a freshly-constructed ModuleType.
