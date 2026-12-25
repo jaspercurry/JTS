@@ -2,41 +2,25 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! A pure, arbitrary-ratio windowed-sinc resampler and the rate controller
-//! that drives it.
+//! The JTS sample-rate conversion: a pure, arbitrary-ratio windowed-sinc resampler and
+//! the rate controller that drives it. `jasper-fanin`'s `lane_resampler.rs` is the sole
+//! consumer.
 //!
-//! This crate is the ONE shared resampling algorithm in the JTS audio
-//! daemons. Three composable pieces — [`SincTable`] (the precomputed
-//! Blackman-Harris windowed-sinc interpolation kernel), [`RateController`]
-//! (a delay-locked loop wired to a buffer-fill error and bounded
-//! by an output ppm clamp), and [`AudioRing`] (the phase-continuous input
-//! buffer the kernel interpolates against) — each with its constraints on its
-//! own item.
+//! Three composable pieces: [`SincTable`] (the Blackman-Harris windowed-sinc kernel),
+//! [`RateController`] (a delay-locked loop on a buffer-fill error, bounded by an output
+//! ppm clamp), and [`AudioRing`] (the phase-continuous input buffer the kernel
+//! interpolates against).
 //!
-//! `jasper-fanin`'s `lane_resampler.rs` is the sole consumer of the resampling
-//! algorithm itself ([`AudioRing`] + [`SincTable`] + [`RateController`]).
-//!
-//! # What this crate is NOT
-//!
-//! No I/O, no ALSA, no threads, no allocation on the hot path. It is fed interleaved samples and a ratio and
-//! returns interleaved samples; *where* they come from and *how* the ratio is
-//! decided (a queue depth, an `snd_pcm_delay` reading) are the caller's
-//! concern, so it compiles and unit-tests on any host.
-//!
-//! # Sample width
-//!
-//! [`AudioRing`] stores i32 spine-scale samples. [`SincTable::interpolate_frame`]
-//! accumulates in `f64` and rounds once with [`clamp_i32`].
+//! No I/O, no ALSA, no threads, no allocation on the hot path: where samples and fill
+//! errors come from is the caller's concern, so the crate unit-tests on any host.
 //!
 //! # The capture-follower ratio convention
 //!
-//! The [`RateController`] sign follows PipeWire's *capture* direction: it
-//! feeds the DLL the **negated** fill error (`fill - target`), so a too-full
-//! ring (`error_frames > 0`) settles to `ratio > 1`. A caller advancing its
-//! own read cursor by `ratio` input frames per output frame consumes input
-//! **faster** and emits **fewer** output frames at `ratio > 1` — draining the
-//! ring. This is mathematically PipeWire's capture `1.0 / corr`, located as
-//! the single inversion at the DLL's error input.
+//! The [`RateController`] sign follows PipeWire's *capture* direction: it feeds the DLL
+//! the **negated** fill error, so a too-full ring (`fill - target > 0`) settles to
+//! `ratio > 1`. A caller advancing its read cursor by `ratio` input frames per output
+//! frame then consumes input **faster** and drains the ring. This is PipeWire's capture
+//! `1.0 / corr`, done as one inversion at the DLL's error input.
 //!
 //! ```
 //! use jasper_resampler::{AudioRing, SincTable};
@@ -62,19 +46,14 @@ use dll::{Dll, DllConfig};
 pub const RADIUS_FRAMES: i64 = 16;
 /// Number of FIR taps per row (`2 * RADIUS_FRAMES + 1`).
 const TAPS: usize = (RADIUS_FRAMES as usize) * 2 + 1;
-/// Steps the table divides one input frame into. The kernel between two steps is
-/// a linear blend of their rows.
+/// Steps the table divides one input frame into; the kernel blends linearly between two
+/// steps.
 const PHASES: usize = 256;
 
-/// Minimum buffered frames to safely render one period at the worst-case
-/// (max-ppm) ratio with kernel headroom, given a lane's period size and
-/// max-adjust authority. This is the physical lock floor: a locked lane whose
-/// cursor-relative fill drops below this cannot interpolate one more period
-/// without reading past the newest written frame, so it must unlock into
-/// silence. Any held-target setpoint at or below this value is churn-by-
-/// construction (it sits on the underfill-unlock threshold). Pure — the single
-/// source of truth for the formula, shared by the resampler's own underfill
-/// gate and by config-time floor validation.
+/// Minimum buffered frames to render one period at the worst-case (max-ppm) ratio with
+/// kernel headroom. This is the physical lock floor: a lane whose cursor-relative fill
+/// drops below it would read past the newest written frame, so it must unlock into
+/// silence. A held-target setpoint at or below this value churns by construction.
 pub fn minimum_safe_fill_frames(period_frames: u32, max_adjust_ppm: f64) -> usize {
     let max_ratio = 1.0 + max_adjust_ppm / 1_000_000.0;
     (period_frames as f64 * max_ratio).ceil() as usize + RADIUS_FRAMES as usize + 1
@@ -128,14 +107,12 @@ fn build_sinc_table() -> Vec<[f64; TAPS]> {
     table
 }
 
-/// Round to nearest (half away from zero), saturating to the `i32` range: the
-/// only rounding on the interpolation path. Both rails are exact as `f64`, so the
-/// cast never sees a value out of range.
+/// Round to nearest (half away from zero), saturating to the `i32` range: the only
+/// rounding on the interpolation path. Both rails are exact as `f64`.
 pub fn clamp_i32(value: f64) -> i32 {
     value.round().clamp(i32::MIN as f64, i32::MAX as f64) as i32
 }
 
-/// The dBFS floor for empty or digitally silent samples.
 pub const RMS_DBFS_FLOOR: f64 = -120.0;
 
 /// Per-period RMS in dBFS of interleaved spine-scale i32 samples, normalized
@@ -159,32 +136,26 @@ pub fn rms_dbfs_i32(samples: &[i32]) -> f64 {
     }
 }
 
-/// A precomputed windowed-sinc interpolation table.
-///
-/// Built ONCE (66 KB) and held by `jasper-fanin`'s lane resampler. Never rebuild
-/// it per block.
+/// A precomputed windowed-sinc interpolation table (66 KB). Building it is the only
+/// allocating and CPU-heavy step in the crate: never rebuild it per block.
 #[derive(Debug, Clone)]
 pub struct SincTable {
     phases: Vec<[f64; TAPS]>,
 }
 
 impl SincTable {
-    /// Build the table (the only allocating/CPU-heavy step in the crate).
     pub fn new() -> Self {
         Self {
             phases: build_sinc_table(),
         }
     }
 
-    /// Interpolate one frame of `ring` at fractional frame position `pos`: one
-    /// sample per channel, rounded with [`clamp_i32`]. `CHANNELS` must be the
-    /// ring's channel count; it is a constant so that all channels share one pass
-    /// over the taps.
+    /// Interpolate one frame of `ring` at fractional frame position `pos`: one sample
+    /// per channel. `CHANNELS` must be the ring's channel count; it is a constant so
+    /// that all channels share one pass over the taps.
     ///
-    /// `pos` is an absolute frame index in the ring's monotonic frame space
-    /// (the same space [`AudioRing::write_frame`] / [`AudioRing::read_frame`]
-    /// report). Taps outside `[read_frame, write_frame)` read as zero, so the
-    /// edges of a fresh stream ramp in.
+    /// `pos` is in the ring's monotonic frame space. Taps outside
+    /// `[read_frame, write_frame)` read as zero, so the edges of a fresh stream ramp in.
     pub fn interpolate_frame<const CHANNELS: usize>(
         &self,
         ring: &AudioRing,
@@ -220,13 +191,9 @@ impl Default for SincTable {
     }
 }
 
-/// A fixed-capacity interleaved **i32 spine-scale** ring addressed by a
-/// monotonic frame counter.
-///
-/// Writes advance `write_frame`, drop oldest-first on overflow (advancing
-/// `read_frame`); the frames in `[read_frame, write_frame)` are live. The
-/// monotonic counters let a fractional read cursor live in the *same* coordinate
-/// space as the writes, which is what makes the streaming resampler
+/// A fixed-capacity interleaved **i32 spine-scale** ring addressed by a monotonic frame
+/// counter: the frames in `[read_frame, write_frame)` are live. A fractional read
+/// cursor lives in the *same* coordinate space as the writes, which makes the resampler
 /// phase-continuous across blocks.
 #[derive(Debug, Clone)]
 pub struct AudioRing {
@@ -238,9 +205,6 @@ pub struct AudioRing {
 }
 
 impl AudioRing {
-    /// Allocate a ring holding `capacity_frames` interleaved frames of
-    /// `channels`. Errors on a zero capacity, zero channels, or a
-    /// sample-count overflow.
     pub fn new(capacity_frames: usize, channels: usize) -> Result<Self, RingError> {
         if capacity_frames == 0 {
             return Err(RingError::ZeroCapacity);
@@ -260,23 +224,20 @@ impl AudioRing {
         })
     }
 
-    /// Frames currently buffered (`write_frame - read_frame`).
     pub fn fill_frames(&self) -> usize {
         (self.write_frame - self.read_frame) as usize
     }
 
-    /// The oldest frame index still readable.
     pub fn read_frame(&self) -> u64 {
         self.read_frame
     }
 
-    /// One past the newest written frame index.
     pub fn write_frame(&self) -> u64 {
         self.write_frame
     }
 
-    /// Push interleaved **spine-scale i32** frames, dropping oldest-first on
-    /// overflow. Returns the number of frames dropped (overrun).
+    /// Push interleaved frames, dropping oldest-first on overflow. Returns the number
+    /// of frames dropped (overrun).
     pub fn push_interleaved(&mut self, samples: &[i32]) -> u64 {
         let frames = samples.len() / self.channels;
         let mut dropped = 0u64;
@@ -293,14 +254,11 @@ impl AudioRing {
         dropped
     }
 
-    /// Discard everything buffered (read catches up to write).
     pub fn clear(&mut self) {
         self.read_frame = self.write_frame;
     }
 
-    /// Advance `read_frame` up to (but not past) `frame`, freeing history the
-    /// cursor no longer needs. A non-positive or already-consumed `frame` is a
-    /// no-op; it never advances past `write_frame`.
+    /// Free the history before `frame`, never past `write_frame`.
     pub fn drop_before(&mut self, frame: i64) {
         if frame <= 0 {
             return;
@@ -331,14 +289,10 @@ impl AudioRing {
     }
 }
 
-/// Construction error for [`AudioRing`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RingError {
-    /// `capacity_frames == 0`.
     ZeroCapacity,
-    /// `channels == 0`.
     ZeroChannels,
-    /// `capacity_frames * channels` overflowed `usize`.
     CapacityOverflow,
 }
 
@@ -356,15 +310,8 @@ impl std::error::Error for RingError {}
 
 /// Drives a resampler ratio that holds a buffer at its target fill.
 ///
-/// The loop math is `dll::Dll` (the spa_dll second-order DLL). Its third
-/// integrator gives zero steady-state fill error, and its `max_error` slew clamp
-/// brings a large but valid buffer-fill excursion back without a restart.
-///
-/// Site-specific I/O stays at the call site: the *source* of `error_frames`
-/// (a queue depth, a ring fill delta) and what the ratio *drives* are the
-/// caller's concern. The caller's `max_adjust_ppm` safety bound on how far the
-/// resampler may ever warp pitch is preserved as an OUTPUT clamp around the DLL
-/// ratio, independent of loop state.
+/// `max_adjust_ppm` bounds how far the resampler may ever warp pitch: an OUTPUT clamp
+/// around the DLL ratio, independent of loop state.
 #[derive(Debug, Clone)]
 pub struct RateController {
     dll: Dll,
@@ -376,11 +323,6 @@ pub struct RateController {
 }
 
 impl RateController {
-    /// Construct a controller whose loop timescale is `period_frames` at `rate`
-    /// Hz and whose output ratio is clamped to `±max_adjust_ppm`.
-    ///
-    /// `rate` is explicit (not hardcoded) so each consumer passes its own
-    /// nominal rate rather than inheriting a 48 kHz assumption.
     pub fn new(max_adjust_ppm: f64, period_frames: u32, rate: u32) -> Self {
         Self {
             dll: Dll::new(DllConfig::for_rate(period_frames, rate)),
@@ -392,29 +334,22 @@ impl RateController {
         }
     }
 
-    /// Re-initialise the loop (discard integrators, return to acquire
-    /// bandwidth) while keeping the lifetime counters. Call on a hard
-    /// discontinuity.
+    /// Return the loop to acquire bandwidth, keeping the lifetime counters. Call on a
+    /// hard discontinuity.
     pub fn reset(&mut self) {
         self.dll.reset();
         self.ratio_ppm = 0.0;
     }
 
-    /// Feed one fill error and return the bounded resampler ratio.
-    ///
-    /// `error_frames = fill - target`. Negative feedback: a ring that is too
-    /// full (`error_frames > 0`) must be drained by reading FASTER (ratio > 1).
-    /// The DLL's `corr = 1 - (z2 + z3)` produces ratio > 1 for a NEGATIVE input
-    /// error, so feed `-error_frames`. The result is then clamped to
-    /// `±max_adjust_ppm` (counting when the clamp engages) so the resampler can
-    /// never warp pitch past the safety bound regardless of loop state.
+    /// Feed one fill error (`fill - target`) and return the bounded resampler ratio.
+    /// The DLL's `corr = 1 - (z2 + z3)` gives a ratio > 1 for a NEGATIVE input error,
+    /// so it is fed `-error_frames`.
     pub fn next_ratio(&mut self, error_frames: f64) -> f64 {
         let mut raw_ppm = (self.dll.update(-error_frames) - 1.0) * 1_000_000.0;
         if self.is_wound_against_error(raw_ppm, error_frames) {
-            // The output clamp is a safety bound, not an integrator bound. A
-            // long excursion can leave the DLL hidden behind the clamp still
-            // demanding drain after the buffer has crossed below target (or
-            // the inverse). Reset to acquire bandwidth and re-apply the current
+            // The output clamp is not an integrator bound: after a long excursion the
+            // DLL can still demand drain, hidden behind the clamp, once the buffer has
+            // crossed below target (or the inverse). Reset, then re-apply the current
             // error so the first bounded output points back toward the target.
             self.dll.reset();
             self.anti_windup_count += 1;
@@ -445,15 +380,12 @@ impl RateController {
         self.ratio_ppm
     }
 
-    /// Times the output ppm clamp engaged (the loop wanted to warp past the
-    /// safety bound).
     pub fn clamp_count(&self) -> u64 {
         self.clamp_count
     }
 
-    /// Times the controller reset a clamped DLL whose raw output was pushing
-    /// away from the current fill error. Non-zero means the caller hit the
-    /// safety clamp hard enough to require anti-windup.
+    /// Times the controller reset a clamped DLL whose raw output pushed away from the
+    /// target.
     pub fn anti_windup_count(&self) -> u64 {
         self.anti_windup_count
     }
@@ -465,25 +397,19 @@ mod tests {
     use jasper_pcm::widen_i16_to_i32;
 
     const RATE: u32 = 48_000;
-    const PERIOD: u32 = 480; // 10 ms at 48 kHz streaming-block example.
+    const PERIOD: u32 = 480; // 10 ms at 48 kHz.
 
     #[test]
     fn sinc_table_has_expected_shape() {
         let table = SincTable::new();
         assert_eq!(RADIUS_FRAMES, 16, "the lane's latency floor counts on it");
-        // Phase 0 (zero fractional offset) is a unit impulse at the center tap
-        // after normalization: the center coefficient dominates and the row
-        // sums to ~1.
         let row0 = &table.phases[0];
         let sum: f64 = row0.iter().sum();
         assert!(
             (sum - 1.0).abs() < 1e-9,
             "phase 0 must be normalized: {sum}"
         );
-        // The center tap dominates phase 0 (a near-impulse). It sits at ~CUTOFF
-        // (0.97) before normalization brings the row to sum 1; after
-        // normalization it stays the dominant tap by a wide margin over its
-        // neighbours.
+        // The center tap is ~CUTOFF (0.97) before normalization.
         let center = row0[RADIUS_FRAMES as usize];
         let neighbour = row0[RADIUS_FRAMES as usize - 1].abs();
         assert!(
@@ -599,20 +525,16 @@ mod tests {
         assert_eq!(table.interpolate_frame(&ring, -100.0), [0, 0]);
     }
 
-    /// `RateController` sign + convergence, exercised in the SAME closed-loop
-    /// model the `dll` module's `tracks_a_constant_offset_without_standing_error`
-    /// uses: a producer fills a ring at +ppm, the controller drives the
-    /// consumer. At lock the ratio matches the producer's ppm (SAME sign) and
-    /// the fill holds at target — the capture-follower sign gate.
+    /// A producer fills a ring at +ppm and the controller drives the consumer. Returns
+    /// the last ratio and the residual fill error.
     fn run_rate_loop(ctl: &mut RateController, ppm: f64, cycles: usize) -> (f64, f64) {
-        const TARGET: f64 = 1920.0; // 40 ms at 48 kHz, the usbsink target.
+        const TARGET: f64 = 1920.0; // 40 ms at 48 kHz.
         let period = PERIOD as f64;
         let producer_per_cycle = period * (1.0 + ppm / 1.0e6);
         let mut fill = TARGET;
         let mut ratio = 1.0_f64;
         for _ in 0..cycles {
             fill += producer_per_cycle - ratio * period;
-            // error_frames = fill - target (the controller negates internally).
             ratio = ctl.next_ratio(fill - TARGET);
         }
         (ratio, fill - TARGET)
@@ -623,13 +545,10 @@ mod tests {
         for ppm in [-120.0, -50.0, 50.0, 120.0] {
             let mut ctl = RateController::new(500.0, PERIOD, RATE);
             let (_ratio, residual) = run_rate_loop(&mut ctl, ppm, 80_000);
-            // Standing fill error is driven out (the z3 property).
             assert!(
                 residual.abs() < 1.0,
                 "standing fill error should vanish at {ppm} ppm, got {residual}"
             );
-            // Output ratio runs the SAME direction as the producer offset: a
-            // faster-filling ring needs a faster consumer to hold fill steady.
             assert!(
                 (ctl.ratio_ppm() - ppm).abs() < 3.0,
                 "ratio should track ~{ppm} ppm, got {} ppm",
@@ -638,12 +557,9 @@ mod tests {
         }
     }
 
-    /// A too-full ring (positive fill error) drives ratio > 1 (drain faster);
-    /// a too-empty ring drives ratio < 1. The single-step sign, made explicit.
     #[test]
     fn rate_controller_single_step_sign_is_drain_on_overfill() {
         let mut ctl = RateController::new(500.0, PERIOD, RATE);
-        // Warm a few cycles at zero error so the loop is past warmup.
         for _ in 0..200 {
             ctl.next_ratio(0.0);
         }
@@ -657,9 +573,6 @@ mod tests {
         );
     }
 
-    /// The output ppm clamp engages and counts when the loop wants to warp
-    /// past `max_adjust_ppm`. Drive a large sustained offset against a tight
-    /// clamp; the reported ratio saturates at the bound and clamp_count climbs.
     #[test]
     fn rate_controller_output_clamp_bounds_ratio() {
         let mut ctl = RateController::new(10.0, PERIOD, RATE);
@@ -677,10 +590,9 @@ mod tests {
 
     #[test]
     fn rate_controller_anti_windup_reverses_after_crossing_target() {
-        // Hardware failure mode: a long overfill pins the bounded output at the
-        // positive clamp. Without anti-windup the hidden DLL integrators can
-        // keep demanding "drain faster" after the buffer has crossed below
-        // target, walking the lane into underfill.
+        // A long overfill pins the bounded output at the positive clamp. Without
+        // anti-windup the hidden integrators keep demanding "drain faster" after the
+        // buffer has crossed below target and walk the lane into underfill.
         let mut ctl = RateController::new(10.0, PERIOD, RATE);
         for _ in 0..5_000 {
             ctl.next_ratio(PERIOD as f64 * 4.0);
@@ -731,21 +643,15 @@ mod tests {
 
     #[test]
     fn minimum_safe_fill_is_period_scaled_ratio_plus_kernel_headroom() {
-        // = ceil(period × (1 + max_ppm/1e6)) + RADIUS_FRAMES + 1. This is the
-        // physical underfill-unlock floor shared by the fan-in lane's render gate
-        // and the cushion-decay floor validation, so pin the exact arithmetic.
-        // period 256 / +500 ppm: ceil(256 * 1.0005) = ceil(256.128) = 257; + 16
-        // radius + 1 = 274.
+        // period 256 / +500 ppm: ceil(256 * 1.0005) = ceil(256.128) = 257; + 16 radius
+        // + 1 = 274.
         assert_eq!(minimum_safe_fill_frames(256, 500.0), 274);
-        // period 480 / +500 ppm: ceil(480 * 1.0005) = ceil(480.24) = 481; + 17 =
-        // 498.
+        // ceil(480 * 1.0005) = ceil(480.24) = 481; + 17 = 498.
         assert_eq!(minimum_safe_fill_frames(480, 500.0), 498);
-        // Zero max-ppm: unity ratio, so exactly period + radius + 1.
         assert_eq!(
             minimum_safe_fill_frames(256, 0.0),
             256 + RADIUS_FRAMES as usize + 1
         );
-        // Monotone in both arguments.
         assert!(minimum_safe_fill_frames(256, 1000.0) >= minimum_safe_fill_frames(256, 500.0));
         assert!(minimum_safe_fill_frames(512, 500.0) > minimum_safe_fill_frames(256, 500.0));
     }
@@ -807,8 +713,6 @@ mod tests {
         );
     }
 
-    /// Overflow drops the oldest complete frames, reports the exact overrun,
-    /// and leaves the newest stereo window readable in channel order.
     #[test]
     fn audio_ring_overflow_drops_oldest_and_keeps_newest_frames() {
         let mut ring = AudioRing::new(3, 2).unwrap();
