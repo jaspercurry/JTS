@@ -138,16 +138,11 @@ class LoadedCamillaGraph:
     ``note`` is empty when the graph WAS read, and otherwise says why not. Never
     an exception: a box with no statefile yet is the ordinary fresh-install
     state.
-
-    ``text`` is the file's raw text, carried so a caller inspecting something the
-    ``devices:`` subset does not model (the per-output MUTE proof) works off the
-    SAME read. Empty whenever ``note`` is set.
     """
 
     path: str
     devices: Mapping[str, Any]
     note: str = ""
-    text: str = ""
 
 
 def read_loaded_camilla_graph(config_path: str | None = None) -> LoadedCamillaGraph:
@@ -158,12 +153,8 @@ def read_loaded_camilla_graph(config_path: str | None = None) -> LoadedCamillaGr
     surface uses, so this adds no copy of the statefile scan and honours
     ``JASPER_CAMILLA_STATEFILE``.
 
-    ``config_path`` OVERRIDES the statefile read, because the statefile is the
-    WEAKER of the two answers to "which graph is loaded": it is a durable pointer
-    with several writers, so it can move while the running daemon still holds the
-    previous graph. A caller holding the DAEMON's own answer
-    (``reconcile_current_dsp``'s ``current_config_path``) passes it here, and a
-    two-stage leader passes its crossover path to inspect that stage alone.
+    A two-stage leader passes its crossover path as ``config_path`` to inspect
+    that stage alone.
     """
     from jasper.active_speaker.environment import (  # lazy: import cost
         read_camilla_statefile_config_path,
@@ -191,7 +182,7 @@ def read_loaded_camilla_graph(config_path: str | None = None) -> LoadedCamillaGr
             devices={},
             note=f"{config_path} declares no parseable devices block",
         )
-    return LoadedCamillaGraph(path=config_path, devices=devices, text=text)
+    return LoadedCamillaGraph(path=config_path, devices=devices)
 
 
 def load_topology_for_wire():

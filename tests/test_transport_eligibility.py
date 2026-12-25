@@ -563,12 +563,12 @@ def test_a_converged_or_unreadable_graph_claims_no_refusal(monkeypatch, kwargs):
     assert state["converge_refused"] is None
 
 
-@pytest.mark.parametrize("leader", [False, True])
+@pytest.mark.parametrize("route", ["ungrouped", "follower", "leader"])
 @pytest.mark.parametrize(
     "fault", [None, "missing", "capture_device", "capture_format", "capture_channels",
               "playback_device", "playback_format", "playback_channels", "pipe"],
 )
-def test_grouped_active_endpoint_checks_the_complete_route(tmp_path, monkeypatch, leader, fault):
+def test_active_endpoint_checks_the_complete_route(tmp_path, monkeypatch, route, fault):
     import yaml
 
     from jasper.route import ring_readiness
@@ -578,8 +578,12 @@ def test_grouped_active_endpoint_checks_the_complete_route(tmp_path, monkeypatch
     topology = _active_topology("stereo", "active_2_way")
     monkeypatch.setattr(ring_readiness, "load_topology_for_wire", lambda: topology)
     wire = resolve_ring_wire(topology)
+    leader = route == "leader"
+    ring_a = {"type": "Alsa", "device": "jts_ring_capture",
+              "format": wire.sample_format, "channels": wire.ring_a_channels}
     endpoint = {
-        "capture": {"type": "Alsa", "device": "jts_ring_grouping", "format": "S16_LE", "channels": 2},
+        "capture": dict(ring_a) if route == "ungrouped" else
+                   {"type": "Alsa", "device": "jts_ring_grouping", "format": "S16_LE", "channels": 2},
         "playback": {"type": "Alsa", "device": "jts_ring_active_playback",
                      "format": wire.sample_format, "channels": wire.ring_active_channels},
     }
@@ -595,8 +599,7 @@ def test_grouped_active_endpoint_checks_the_complete_route(tmp_path, monkeypatch
     if leader:
         primary = tmp_path / "primary.yml"
         primary.write_text(yaml.safe_dump({"devices": {
-            "capture": {"type": "Alsa", "device": "jts_ring_capture",
-                        "format": wire.sample_format, "channels": wire.ring_a_channels},
+            "capture": ring_a,
             "playback": {"type": "File", "filename": "/dev/null" if fault == "pipe" else SNAPFIFO,
                          "format": "S16_LE", "channels": 2},
         }}))
