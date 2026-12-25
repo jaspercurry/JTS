@@ -48,9 +48,6 @@ from jasper.active_speaker.design_draft import load_design_draft
 from jasper.active_speaker.driver_protection import (
     declared_protection_highpass_floor_hz,
 )
-# Three modules must agree on this key name or a hearing-relevant ceiling goes
-# quiet.
-from jasper.active_speaker.linearization_fit import MIC_TIER_FIELD
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
 
 from .blend_prescription import (
@@ -837,54 +834,19 @@ def read_driver_prescription(
     )
 
 
-def driver_prescription_to_candidate_fields(
-    prescription: DriverPrescription | None,
-    *,
-    fitted: Mapping[str, Any] | None,
-) -> dict[str, Any]:
-    """The candidate fields a validated prescription contributes — MERGED BY ROLE.
+def driver_prescription_to_candidate_fields(prescription: DriverPrescription | None) -> dict[str, Any]:
+    """The candidate fields a validated prescription contributes: each named role's filters, or no role's
+    when the filter list is empty.
 
     The value must enter at CANDIDATE-BUILD time:
     ``MeasuredCrossoverCandidate.fingerprint`` is ``field(init=False)``, so a
     value stamped on afterwards is refused as ``candidate_tampered``.
-
-    Named roles replace those roles' filters; unnamed roles keep their fitted
-    ones. An explicitly empty filter list clears every role's chain. The
-    per-role value carries ``filters`` and no fit-quality claim, except
-    :data:`MIC_TIER_FIELD`, carried forward from the replaced entry: it names
-    the MICROPHONE that measured the round.
-
-    ``{}`` for a ``None`` prescription, whatever ``fitted`` holds.
     """
     if prescription is None:
         return {}
-    field = LINEARIZATION_CANDIDATE_FIELD
-    if not prescription.filters:
-        return {field: {}}
-    merged: dict[str, Any] = {
-        str(role): value
-        for role, value in (fitted or {}).items()
-        if isinstance(role, str) and role.strip()
-    }
-    pinned_roles = {role for role, _db in prescription.pinned_trim_db}
-    for role in prescription.roles:
-        entry: dict[str, Any] = {
-            "filters": [dict(f) for f in prescription.filters_for(role)],
-        }
-        # The BIT, never the number: the pinned value is the candidate's own
-        # ``role_attenuations_db`` entry once ``compose_candidate`` folds it, and
-        # two copies is how they come to disagree.
-        if role in pinned_roles:
-            entry["trim_pinned"] = True
-        # Read off the entry being REPLACED, so a role the fit never reached
-        # carries no tier and the ceiling's reader is told rather than left to
-        # infer.
-        previous = merged.get(role)
-        if isinstance(previous, Mapping) and previous.get(MIC_TIER_FIELD):
-            entry[MIC_TIER_FIELD] = str(previous[MIC_TIER_FIELD])
-        merged[role] = entry
-    return {field: merged}
-
+    return {LINEARIZATION_CANDIDATE_FIELD: {
+        role: {"filters": [dict(f) for f in prescription.filters_for(role)]} for role in prescription.roles
+    }}
 
 
 def driver_prescription_response_format() -> dict[str, Any]:

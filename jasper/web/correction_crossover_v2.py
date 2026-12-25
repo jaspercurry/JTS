@@ -267,7 +267,7 @@ def prepare_v2_session(
             measure_specs_by_index=engine_measure_specs,
             measurement_protection_sections_by_role=protection_sections,
         )
-        v2state.persist_conductor_state(conductor, failure_code=None, evidence=refs)
+        v2state.persist_conductor_state(conductor, failure_code=None)
         manifest = RunManifest(session_id, v2evidence._record_store(evidence_store, session_id),
                                incumbent=incumbent_fingerprints(load_applied_baseline_profile_state()))
         from jasper.web import correction_crossover_v2 as host  # lazy: bind this host's seams
@@ -283,7 +283,6 @@ def prepare_v2_session(
             door=tuning,
             signals=signals,
             position_gate=position_gate,
-            evidence_refs=refs,
             ceiling_s=ceiling_s,
             manifest=manifest, analyze=analyze, assessor=assessor,
             request=request, captures=captures,

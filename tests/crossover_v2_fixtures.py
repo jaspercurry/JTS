@@ -974,17 +974,6 @@ class _RecordingCheckStore:
         return SimpleNamespace(fingerprint="fp-check-pin")
 
 
-_PERSISTED_TOP_LEVEL_KEYS = {
-    "candidate",
-    "evidence",
-    "failure",
-    "kind",
-    "schema_version",
-    "session_id",
-    "updated_at",
-}
-
-
 def _session_from_real_open(monkeypatch, fakes) -> Any:
     from jasper.active_speaker.crossover_v2.door import OpenMeasurementDoor
     from jasper.audio_measurement.wired_capture import WiredSplMonitor

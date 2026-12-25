@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-from jasper.active_speaker.crossover_v2 import durable_state as v2durable
 from jasper.active_speaker.crossover_v2 import refusal_copy
 from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_state as v2state
@@ -38,7 +37,7 @@ from jasper.active_speaker.crossover_v2.door import IsolationHold, level_window
 from jasper.active_speaker.session_volume_plan import SessionVolumeOpenResult, SessionVolumeRestoreResult
 from jasper.web import correction_crossover_v2_wired as wired
 from tests.test_correction_crossover_v2_wired import _device
-from tests.active_speaker_fixtures import empty_protection, mono_output_topology, research_design_draft
+from tests.active_speaker_fixtures import mono_output_topology, research_design_draft
 from jasper.audio_measurement.calibration import CalibrationCurve
 from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.active_speaker.crossover_v2.conductor_context import V2ConductorContext
@@ -47,8 +46,6 @@ from jasper.active_speaker.playback_route import ACTIVE_PLAYBACK_DEVICE_ENV
 from jasper.output import topology_store as output_topology_store
 from tests.test_correction_crossover_v2_conductor_context import stereo_declaration
 from jasper.active_speaker.crossover_v2.journey import (
-    PHASE_CHECK,
-    PHASE_MEASURE,
     PHASE_VERIFY,
 )
 from jasper.active_speaker.crossover_v2.capture_plan import (
@@ -56,7 +53,6 @@ from jasper.active_speaker.crossover_v2.capture_plan import (
     POSITION_BATCH_SIZE_KEY,
     POSITION_BATCH_START_KEY,
 )
-from jasper.active_speaker.crossover_v2_flow import CrossoverV2Session, V2FlowSeams
 from jasper.active_speaker.run_request import RunRequest, resolve_plan
 from jasper.active_speaker import crossover_envelope_v2 as v2projection, plan_run
 from jasper.active_speaker import baseline_profile
@@ -74,7 +70,6 @@ from tests.conftest import owner_door, seat_process_volume_owner
 from tests.crossover_v2_fixtures import (
     CAPS,
     FC_HZ,
-    SESSION_VOLUME_DB,
     _preset,
     _roles,
 )
@@ -319,128 +314,6 @@ def _bundle_store(tmp_path):
     assert info is not None
     return CommissioningEvidenceStore.open(
         Path(info["bundle_dir"]), expected_session_id=info["session_id"]
-    )
-
-
-def test_an_old_state_file_with_retired_blocks_loads_and_drops_them(monkeypatch):
-    """A state file from an older build carries ``cloud``,
-    ``evidence.cloud_artifacts`` and ``evidence.household_findings``, and the
-    stored journey (``accepted_phases``, ``applied``)."""
-    from jasper.active_speaker.crossover_envelope_v2 import build_crossover_envelope_v2
-
-    passing_group = {
-        "geometry": {"locked": True, "reason": "geometry_locked", "thin_evidence": False},
-        "positions": [{"position_id": "cloud_verify_09", "index": 9, "attempt": 9}],
-        "pipeline": {
-            "available": True,
-            "merged_excluded_bands_hz": [[8000.0, 9000.0]],
-            "spec": {"overall_within_target": True, "bands": []},
-            "curve": {"freqs_hz": [100.0, 1000.0], "magnitude_db": [0.0, 0.0]},
-            "flatness": {"max_db": 0.4, "evaluable": True, "passed": True},
-        },
-        "session_id": "cap_original_session",
-    }
-    v2state.save_v2_state({
-        "session_id": "cap_original_session",
-        "accepted_phases": [PHASE_CHECK, PHASE_MEASURE, "cloud_measure"],
-        "candidate": {"fingerprint": "fp-original"},
-        "applied": True,
-        "cloud": {"cloud_measure": passing_group, "cloud_verify": passing_group},
-        "evidence": {
-            "bundle_session_id": "bundle-1",
-            "cloud_artifacts": {"cloud_measure": "artifact-fingerprint-abc"},
-            "household_findings": [{"household_copy": "An old finding.", "at": 1.0}],
-        },
-    })
-    monkeypatch.setattr(
-        v2volume, "session_volume_plan", lambda: SimpleNamespace(needs_recovery=False)
-    )
-
-    block = v2status.crossover_v2_status_block()
-    assert not {"cloud", "cloud_chart", "findings"} & set(block)
-    envelope = build_crossover_envelope_v2({
-        "active": True,
-        "capture": {"status": "awaiting_capture"},
-        "setup": {"active": True, "status": "ready"},
-        "crossover_v2": block,
-    })
-    assert not {"cloud", "cloud_chart", "expert_details"} & set(envelope)
-
-    v2state.persist_conductor_state(
-        _rearm_conductor_for_persist("cap_rearm_session", {1: PHASE_VERIFY}),
-        failure_code=None, evidence={"bundle_session_id": "bundle-2"},
-    )
-    state = v2state.load_v2_state()
-    assert state["session_id"] == "cap_rearm_session"
-    assert state["candidate"] is None
-    assert not {"cloud", "accepted_phases", "applied"} & set(state)
-    assert state["evidence"] == {"bundle_session_id": "bundle-2"}
-
-
-def _rearm_conductor(session_id: str, *, index_phase_map: dict) -> Any:
-    return CrossoverV2Session(
-        session_id=session_id,
-        source_preset=_preset(),
-        roles_bands=_roles(),
-        fc_hz=FC_HZ,
-        driver_caps_dbfs=CAPS,
-        session_volume_db=SESSION_VOLUME_DB,
-        seams=V2FlowSeams(
-            analyze=lambda *a, **k: None,
-        ),
-        driver_spacing_m=0.15,
-        index_phase_map=index_phase_map,
-        measurement_protection_sections_by_role=empty_protection(_preset()),
-    )
-
-
-def test_a_persisted_state_write_drops_the_retired_fc_selection():
-    """``fc_selection`` is versioned-ABSENT, not versioned-null (ticket 2.4)."""
-    legacy = {
-        "verdict": "recommend_alternative", "configured_hz": 2000.0,
-        "recommended_hz": 1750.0, "margin_db": 1.4, "evaluated": 6,
-        "planned": 6, "limits": {}, "refusals": [], "scores": [],
-    }
-    v2state.save_v2_state({
-        "session_id": "cap_measuring_session",
-        "candidate": {"fingerprint": "fp-measured"},
-        "fc_selection": legacy,
-    })
-
-    v2state.persist_conductor_state(
-        _rearm_conductor("cap_rearm_session", index_phase_map={1: PHASE_VERIFY}),
-        failure_code=None,
-    )
-    assert "fc_selection" not in (v2state.load_v2_state() or {})
-
-    # The same on the measuring side of the seam — no route writes the key.
-    v2state.persist_conductor_state(
-        _rearm_conductor(
-            "cap_fresh_measure",
-            index_phase_map={1: PHASE_CHECK, 2: PHASE_MEASURE},
-        ),
-        failure_code=None,
-    )
-    assert "fc_selection" not in (v2state.load_v2_state() or {})
-
-
-def _rearm_conductor_for_persist(session_id: str, index_phase_map: dict, **kwargs):
-    """A conductor of the verify-only prepare's shape, seams stubbed, for the
-    REAL ``persist_conductor_state``."""
-    return CrossoverV2Session(
-        session_id=session_id,
-        source_preset=_preset(),
-        roles_bands=_roles(),
-        fc_hz=FC_HZ,
-        driver_caps_dbfs=CAPS,
-        session_volume_db=SESSION_VOLUME_DB,
-        seams=V2FlowSeams(
-            analyze=lambda *a, **k: None,
-        ),
-        driver_spacing_m=0.15,
-        index_phase_map=index_phase_map,
-        measurement_protection_sections_by_role=empty_protection(_preset()),
-        **kwargs,
     )
 
 
@@ -1088,175 +961,6 @@ def test_the_status_block_is_the_stored_failure_and_the_recovery_flag():
     assert v2status.crossover_v2_status_block() == {"failure": {"code": "clipped"}, "needs_recovery": True}
 
 
-def _linearization_summary(linearization=None, *, analysis=None):
-    """``_candidate_summary`` of a measured candidate — the projection itself."""
-    from jasper.active_speaker.measured_crossover_candidate import (
-        MeasuredCrossoverCandidate,
-    )
-
-    extra = {}
-    if linearization is not None:
-        extra["linearization"] = linearization
-    return v2durable.candidate_summary(
-        MeasuredCrossoverCandidate(
-            program_id="prog-abc",
-            analysis=analysis
-            or {
-                "alignment_confidence": 0.9,
-                "predicted_ripple_db": 1.1,
-                "trim_db": {"woofer": 0.0, "tweeter": -12.4},
-            },
-            source_preset=_preset(),
-            role_attenuations_db={"woofer": 0.0, "tweeter": -2.0},
-            **extra,
-        )
-    )
-
-
-_VERDICTS_WITHOUT_NUMBERS = {
-    "role": "tweeter",
-    "observe_octave_summary": {},
-    "reason_summary": {"8000": "envelope_out_of_band"},
-}
-
-
-@pytest.mark.parametrize(
-    ("linearization", "expected", "absent"),
-    (
-        # Gauge fix items 2/3: only the octave dict is threaded — the rest of
-        # ``LinearizationFit.to_dict()``'s cargo stays out of this
-        # session-scoped view.
-        pytest.param(
-            {
-                "woofer": {
-                    "role": "woofer", "filters": [],
-                    "fit_band_hz": [150.0, 3951.5], "target_level_db": -20.22,
-                    "residual_rms_db": 4.16, "residual_max_db": 12.21,
-                    "reason_summary": {}, "mic_tier": "reference",
-                    "driver_class": "unknown", "n_repeats": 2,
-                    "observe_octave_summary": {
-                        "8000": -0.3, "12000": -1.1, "16000": -2.8,
-                    },
-                },
-                "tweeter": {
-                    "role": "tweeter", "filters": [],
-                    "fit_band_hz": [2020.0, 13905.2], "target_level_db": -8.63,
-                    "residual_rms_db": 2.63, "residual_max_db": 7.13,
-                    "reason_summary": {}, "mic_tier": "reference",
-                    "driver_class": "unknown", "n_repeats": 2,
-                    "observe_octave_summary": {
-                        "8000": -0.1, "12000": -3.2, "16000": -9.4,
-                    },
-                },
-            },
-            {
-                "linearization_octaves": {
-                    "woofer": {"8000": -0.3, "12000": -1.1, "16000": -2.8},
-                    "tweeter": {"8000": -0.1, "12000": -3.2, "16000": -9.4},
-                },
-            },
-            ("filters", "residual_rms_db"),
-            id="octaves",
-        ),
-        # #2638: the number and the verdict travel together or not at all. A
-        # stopband octave reads large and POSITIVE, and without its label it
-        # reached the review screen as a bare "+23.0 dB".
-        pytest.param(
-            {
-                "woofer": {
-                    "role": "woofer",
-                    "observe_octave_summary": {"8000": -0.3, "16000": 23.0},
-                    "reason_summary": {
-                        "8000": "envelope_fitted",
-                        "16000": "envelope_out_of_band",
-                    },
-                },
-            },
-            {
-                "linearization_octaves": {"woofer": {"8000": -0.3, "16000": 23.0}},
-                "linearization_octave_reasons": {
-                    "woofer": {
-                        "8000": "envelope_fitted",
-                        "16000": "envelope_out_of_band",
-                    },
-                },
-            },
-            (),
-            id="reason-beside-each-octave",
-        ),
-        # Keying the reasons off the NUMBERS keeps the reason set a subset of
-        # the octave set by construction, which is what makes the row above's
-        # band-for-band claim true for every candidate rather than most.
-        pytest.param(
-            {
-                "woofer": {
-                    "role": "woofer",
-                    "observe_octave_summary": {"8000": -0.3},
-                    "reason_summary": {"8000": "envelope_fitted"},
-                },
-                "tweeter": _VERDICTS_WITHOUT_NUMBERS,
-            },
-            {
-                "linearization_octaves": {"woofer": {"8000": -0.3}},
-                "linearization_octave_reasons": {
-                    "woofer": {"8000": "envelope_fitted"},
-                },
-            },
-            (),
-            id="verdicts-without-numbers-persist-no-reasons",
-        ),
-        # Audit item 4i: the household remedy for an undeclared class needs the
-        # ACTUAL declared class beside the reason, to tell "unknown" (an action
-        # exists at /sound/speaker/) from a real class's own prior (there is none).
-        pytest.param(
-            {
-                "woofer": {
-                    "role": "woofer",
-                    "observe_octave_summary": {"8000": -0.3},
-                    "reason_summary": {
-                        "8000": "envelope_limited_by_mic_tier",
-                    },
-                    "driver_class": "unknown",
-                },
-            },
-            {"linearization_driver_class": {"woofer": "unknown"}},
-            (),
-            id="declared-driver-class",
-        ),
-        # Same subset-of-the-octave-set rule as the reasons, same cause: a
-        # class with no octave row to sit beside is never displayed.
-        pytest.param(
-            {"tweeter": {**_VERDICTS_WITHOUT_NUMBERS, "driver_class": "soft_dome"}},
-            {"linearization_driver_class": {}},
-            (),
-            id="no-numbers-persists-no-driver-class",
-        ),
-        pytest.param(
-            None,
-            {
-                "linearization_octaves": {},
-                "linearization_octave_reasons": {},
-                "linearization_driver_class": {},
-            },
-            (),
-            id="defaults-empty",
-        ),
-    ),
-)
-def test_candidate_summary_carries_the_linearization_disclosures(
-    linearization, expected, absent,
-):
-    summary = _linearization_summary(linearization)
-    for key, value in expected.items():
-        assert summary[key] == value, key
-    for key in absent:
-        assert key not in summary
-
-
-def test_candidate_summary_none_candidate_returns_none():
-    assert v2durable.candidate_summary(None) is None
-
-
 def test_enforce_ceiling_drains_a_stale_active_and_is_cheap_otherwise(monkeypatch):
     """E3: enforce_ceiling (previously zero callers) force-drains a session that
     outlived the wall-clock ceiling, and is a no-op on a healthy session."""
@@ -1552,16 +1256,7 @@ def _seed_alternative_apply(
             for region in configured_preset.crossover_regions
         ),
     )
-    candidate = _run6_measured_candidate(selected_preset)
-    v2state.save_v2_state({
-        "session_id": "cap_alternative",
-        "candidate": {"fingerprint": candidate.fingerprint},
-        "fc_selection": {
-            "verdict": "recommend_alternative", "configured_hz": 2500.0,
-            "recommended_hz": selected_hz, "comparison_complete": True,
-        },
-    })
-    return candidate
+    return _run6_measured_candidate(selected_preset)
 
 
 def test_alternative_apply_loads_exact_candidate_then_records_sound(
@@ -1599,7 +1294,6 @@ def test_alternative_apply_loads_exact_candidate_then_records_sound(
         "LinkwitzRileyHighpass": (2750.0, 4),
     }
     assert load_design_draft()["revision"] == 2
-    assert v2state.load_v2_state()["candidate"]["fingerprint"] == candidate.fingerprint
     # The rewritten declaration is not a stale record (ADR-0447).
     assert load_commissioning_view()["applied_profile"]["disclosures"] == []
 
@@ -1640,38 +1334,19 @@ def test_a_below_floor_apply_is_refused_before_sound_is_written(
     # so there is nothing for a household to undo and nothing for the next
     # measurement session to read as its configured crossover.
     assert draft["revision"] == 1
-    assert (v2state.load_v2_state() or {})["candidate"] == {"fingerprint": candidate.fingerprint}
 
 
-def test_a_persisted_fc_selection_no_longer_decides_what_sound_is_told(
-    monkeypatch, tmp_path,
-):
-    """The apply is fed by the CANDIDATE, never by a record that claims
-    something about it.
-    """
+def test_an_as_declared_apply_leaves_the_declaration_alone(monkeypatch, tmp_path):
     from jasper.active_speaker.preset_binding import compile_preset_from_crossover_preview
     from jasper.active_speaker.design_draft import load_design_draft
 
     _seed_alternative_apply(monkeypatch, tmp_path)
-    # Recompile the candidate from what /sound DECLARES, so this apply asks for
-    # no declaration change at all.
     preview = ensure_crossover_preview_ready()
     configured_preset, issues, _gates = compile_preset_from_crossover_preview(
         load_output_topology(), preview,
     )
     assert configured_preset is not None, issues
     as_declared = _run6_measured_candidate(configured_preset)
-    v2state.save_v2_state({
-        "session_id": "cap_stale_selection",
-        "candidate": {"fingerprint": as_declared.fingerprint},
-        # Everything the old gate needed to fire, all of it true of some other
-        # review: a complete comparison recommending a different crossover.
-        "fc_selection": {
-            "verdict": "recommend_alternative", "configured_hz": 2500.0,
-            "recommended_hz": 2750.0, "comparison_complete": True,
-        },
-    })
-
     payload = _apply(
         {"expected_candidate_fingerprint": as_declared.fingerprint,
          "candidate": as_declared.to_dict()},
@@ -1683,13 +1358,7 @@ def test_a_persisted_fc_selection_no_longer_decides_what_sound_is_told(
     assert draft["manual_settings"]["crossover_candidates"][0][
         "frequency_hz"
     ] == 2500
-    # An as-declared apply writes Sound nothing, so the revision never moves.
     assert draft["revision"] == 1
-    state = v2state.load_v2_state() or {}
-    # The control that keeps this test honest: the contrary record was STILL
-    # there while the apply ran. A refactor that cleared it earlier would make
-    # every assertion above pass for a reason this test is not about.
-    assert state["fc_selection"]["verdict"] == "recommend_alternative"
 
 
 def test_a_slope_only_change_reaches_the_declaration_and_leaves_fc_alone(
@@ -1793,11 +1462,6 @@ def test_apply_declares_its_level_move_and_never_touches_the_volume(
     candidate = _boosting_candidate(preset, boost_db=6.0)
     plan = _open_session_volume_plan(household_db=-6.0)
 
-    v2state.save_v2_state({
-        "session_id": "cap_run6",
-        "candidate": {"fingerprint": candidate.fingerprint},
-    })
-
     payload = _apply(
         {
             "expected_candidate_fingerprint": candidate.fingerprint,
@@ -1827,11 +1491,6 @@ def test_a_blocked_apply_moves_no_level(monkeypatch, tmp_path):
     candidate = _boosting_candidate(preset, boost_db=6.0)
     plan = _open_session_volume_plan(household_db=-6.0)
 
-    v2state.save_v2_state({
-        "session_id": "cap_run6",
-        "candidate": {"fingerprint": candidate.fingerprint},
-    })
-
     # Move the crossover design out from under the reviewed candidate, exactly
     # as the preset-mismatch test above does, so the seam blocks.
     moved_research = _research()
@@ -1859,61 +1518,20 @@ class _StubConductor:
         self.session_id = session_id
 
 
-def test_every_host_owned_apply_key_survives_persist_conductor_state():
-    """``persist_conductor_state`` rebuilds the durable state from a fresh dict
-    literal, so any key whose value comes from the apply path — which the
-    conductor neither produces nor reads — is erased unless a carry-forward
-    line exists for it.
-    """
-    # (1) What a persist can rebuild from the conductor alone, with an empty
-    # prior so nothing can be carried forward.
-    v2state.save_v2_state({"session_id": "s1"})
-    v2state.persist_conductor_state(_StubConductor("s1"), failure_code=None)
-    from_conductor_alone = {
-        key for key, value in (v2state.load_v2_state() or {}).items()
-        if value is not None
-    }
-
-    # (2) What the apply path establishes on top of it.
-    v2state.save_v2_state({"session_id": "s1"})
-    v2state.observe_apply_success({"fingerprint": "fp"})
-    after_apply = dict(v2state.load_v2_state() or {})
-    host_owned = {
-        key for key, value in after_apply.items()
-        if value is not None and key not in from_conductor_alone
-    }
-    # A guard that derives an empty set proves nothing.
-    assert "candidate" in host_owned
-
-    # (3) The same run's next persist.
-    v2state.persist_conductor_state(_StubConductor("s1"), failure_code=None)
-    after_persist = v2state.load_v2_state() or {}
-    for key in sorted(host_owned):
-        assert after_persist.get(key) == after_apply[key], (
-            f"{key!r} is written by the apply path and erased by "
-            "persist_conductor_state — add a carry-forward line for it"
-        )
-
-
-_APPLY_IN_ANOTHER_PROCESS = """
+_RESTORE_IN_ANOTHER_PROCESS = """
 import sys
 from jasper.web import correction_crossover_v2_state as v2state
 v2state.set_state_path_for_tests(sys.argv[1])
 print("started", flush=True)
-with v2state.v2_state_locked():
-    v2state.observe_apply_success({"fingerprint": "new"})
+v2state.persist_execution_result("s1", volume_restore="exact_restored")
 """
 
 
-def _apply_recording_a_new_candidate() -> None:
-    with v2state.v2_state_locked():
-        v2state.observe_apply_success({"fingerprint": "new"})
-
-
-def _start_apply(apart: str, state_path: Path) -> Callable[[float], bool]:
-    """Start an apply in another thread or process; answer whether it ended."""
+def _start_restore_write(apart: str, state_path: Path) -> Callable[[float], bool]:
+    """Record a restore result in another thread or process; answer whether it ended."""
     if apart == "thread":
-        thread = threading.Thread(target=_apply_recording_a_new_candidate)
+        thread = threading.Thread(
+            target=v2state.persist_execution_result, args=("s1",), kwargs={"volume_restore": "exact_restored"})
         thread.start()
 
         def thread_ended(timeout: float) -> bool:
@@ -1922,7 +1540,7 @@ def _start_apply(apart: str, state_path: Path) -> Callable[[float], bool]:
         return thread_ended
     root = Path(__file__).resolve().parents[1]
     child = subprocess.Popen(
-        [sys.executable, "-c", _APPLY_IN_ANOTHER_PROCESS, str(state_path)],
+        [sys.executable, "-c", _RESTORE_IN_ANOTHER_PROCESS, str(state_path)],
         cwd=root, env={**os.environ, "PYTHONPATH": str(root)}, stdout=subprocess.PIPE, text=True,
     )
     with child.stdout:
@@ -1937,27 +1555,40 @@ def _start_apply(apart: str, state_path: Path) -> Callable[[float], bool]:
 
 
 @pytest.mark.parametrize("apart", ["thread", "process"])
-def test_an_apply_landing_inside_a_state_rewrite_keeps_its_record(monkeypatch, tmp_path, apart):
+def test_a_restore_result_landing_inside_a_state_rewrite_is_kept(monkeypatch, tmp_path, apart):
     """A persist reads the state and writes a successor built from that read.
-    An apply in another thread or web process that records its candidate
-    between the two must not lose it."""
-    v2state.save_v2_state({"session_id": "s1", "candidate": {"fingerprint": "old"}})
-    applies: list[Callable[[float], bool]] = []
+    A restore result another thread or web process records between the two
+    must not be lost."""
+    v2state.save_v2_state({"session_id": "s1"})
+    writes: list[Callable[[float], bool]] = []
     read = v2state.load_v2_state
 
-    def read_then_start_an_apply():
+    def read_then_start_a_write():
+        monkeypatch.setattr(v2state, "load_v2_state", read)
         state = read()
-        if not applies:
-            applies.append(_start_apply(apart, tmp_path / "v2_state.json"))
-            applies[0](0.5)  # an apply the rewrite does not hold off lands here
+        writes.append(_start_restore_write(apart, tmp_path / "v2_state.json"))
+        writes[0](0.5)  # a write the rewrite does not hold off lands here
         return state
 
-    monkeypatch.setattr(v2state, "load_v2_state", read_then_start_an_apply)
+    monkeypatch.setattr(v2state, "load_v2_state", read_then_start_a_write)
     v2state.persist_conductor_state(_StubConductor("s1"), failure_code=None)
 
-    [apply_ended] = applies
-    assert apply_ended(10)
-    assert read()["candidate"] == {"fingerprint": "new"}
+    [write_ended] = writes
+    assert write_ended(10)
+    assert read()["execution"] == {"volume_restore": "exact_restored"}
+
+
+def test_an_apply_does_not_wait_for_the_run_state(monkeypatch, tmp_path):
+    """The graph is live by then, so a held state must not turn the apply into a failure."""
+    _topology, preset = _seed_baseline_apply_environment(monkeypatch, tmp_path)
+    candidate = _run6_measured_candidate(preset)
+    monkeypatch.setattr(v2state, "POST_COMMIT_STATE_LOCK_TIMEOUT_S", 0.05)
+
+    with spawn_lock_holder(tmp_path / "v2_state.json", hold_seconds=60):
+        payload = _apply({"expected_candidate_fingerprint": candidate.fingerprint, "candidate": candidate.to_dict()},
+                         _bg_run_async, _FakeApplyCam)
+
+    assert payload["status"] == "applied"
 
 
 def test_a_state_rewrite_refuses_by_code_while_another_process_holds_the_state(monkeypatch, tmp_path, caplog):
@@ -2086,10 +1717,6 @@ def test_v2_session_start_ensures_preview_and_survives_start_over_then_reapply(
     topology, preset = _seed_baseline_apply_environment(monkeypatch, tmp_path)
 
     candidate = _run6_measured_candidate(preset)
-    v2state.save_v2_state({
-        "session_id": "cap_e2e_1",
-        "candidate": {"fingerprint": candidate.fingerprint},
-    })
     payload = _apply(
         {
             "expected_candidate_fingerprint": candidate.fingerprint,
@@ -2124,10 +1751,6 @@ def test_v2_session_start_ensures_preview_and_survives_start_over_then_reapply(
     )
     assert preset_again is not None, issues
     candidate_again = _run6_measured_candidate(preset_again)
-    v2state.save_v2_state({
-        "session_id": "cap_e2e_2",
-        "candidate": {"fingerprint": candidate_again.fingerprint},
-    })
     payload_again = _apply(
         {
             "expected_candidate_fingerprint": candidate_again.fingerprint,
@@ -2524,15 +2147,6 @@ def test_pending_plan_keeps_the_active_captures_status_and_signals(monkeypatch):
     assert capture._pending_capture is None
 
 
-@pytest.mark.parametrize("tier", ["full", "express", "remote", "unrecognised"])
-def test_old_tier_is_read_as_unknown_and_omitted(tmp_path, tier):
-    v2state.set_state_path_for_tests(tmp_path / "state.json")
-    v2state.save_v2_state({"tier": tier, "session_id": "historic"})
-    state = v2state.load_v2_state()
-    assert state["session_id"] == "historic"
-    assert "tier" not in state
-
-
 def test_staging_a_second_plan_preserves_the_first_and_refuses_by_code(monkeypatch):
     from dataclasses import replace
     from jasper.web import correction_capture as capture
@@ -2614,9 +2228,6 @@ def test_a_restore_by_fingerprint_moves_the_declaration_back(monkeypatch, tmp_pa
     applied = _apply({"candidate": previous.to_dict(), "expected_candidate_fingerprint": previous.fingerprint},
                      _bg_run_async, lambda: cam)
     assert applied["status"] == "applied"
-    state = v2state.load_v2_state()
-    state.update(candidate={"fingerprint": selected.fingerprint})
-    v2state.save_v2_state(state)
     applied = _apply({"candidate": selected.to_dict(), "expected_candidate_fingerprint": selected.fingerprint},
                      _bg_run_async, lambda: cam)
     assert applied["status"] == "applied"
@@ -2869,7 +2480,7 @@ def test_apply_does_not_turn_untyped_faults_into_refusals(monkeypatch, tmp_path,
     elif phase == "load":
         monkeypatch.setattr(v2apply.baseline_apply, "load_composed_graph", failed_load)
     else:
-        monkeypatch.setattr(v2state, "observe_apply_success", fail)
+        monkeypatch.setattr(v2apply.baseline_apply, "apply_result", fail)
     with pytest.raises(ValueError) as caught:
         v2apply.handle_v2_apply({"expected_candidate_fingerprint": candidate.fingerprint}, _bg_run_async, _FakeApplyCam)
     assert caught.value is failure

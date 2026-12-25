@@ -15,7 +15,7 @@ import secrets
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Iterator, Mapping
+from typing import Any, Awaitable, Callable, Iterator
 
 from jasper.active_speaker.crossover_v2.capture_source import (
     CaptureBeginRefused,
@@ -124,7 +124,7 @@ def _terminal_persist(terminal: BaseException, **fields: Any) -> Iterator[None]:
 def build_v2_wired_run_and_consume(
     conductor: Any, *, signals: plan_run.RunSignals, ceiling_s: float,
     door: plan_run.RunDoor, manifest: Any, request: Any, captures: Any, analyze: Any, assessor: Any,
-    position_gate: Any = None, evidence_refs: Mapping[str, Any] | None = None,
+    position_gate: Any = None,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> Callable[[Any], Awaitable[Any]]:
     async def run(pi_session: Any) -> None:
@@ -188,7 +188,7 @@ def build_v2_wired_run_and_consume(
                 run_ended = position_gate.published().get("run") if position_gate is not None else None
                 fault = unfinished_fault(run_ended or {})
                 v2state.persist_conductor_state(
-                    conductor, failure_code=fault or None, evidence=evidence_refs,
+                    conductor, failure_code=fault or None,
                     failure_detail=result.detail if fault else "", failure_roles=result.failed_roles if fault else ())
             except BaseException as exc:  # noqa: BLE001 - publish persistence faults
                 publish_failure(exc)

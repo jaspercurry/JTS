@@ -60,7 +60,6 @@ def _fully_populated() -> MeasuredCrossoverCandidate:
                     {"f_hz": 976.0, "gain_db": -6.382, "q": 3.0},
                 ],
                 "fit_band_hz": [200.0, 1648.7],
-                "mic_tier": "reference",
                 "n_repeats": 3,
             },
             "tweeter": {"filters": [], "fit_band_hz": [1648.7, 16000.0]},

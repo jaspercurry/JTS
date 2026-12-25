@@ -274,9 +274,7 @@ class Held(NamedTuple):
 
 
 #: The persisted key naming WHICH MICROPHONE measured the round this entry
-#: came from. A named constant because a second writer emits it too
-#: (``driver_prescription_to_candidate_fields``) and a spelling drift would
-#: silently drop the tier its readers grade against rather than fail (#2649).
+#: came from.
 MIC_TIER_FIELD = "mic_tier"
 
 

@@ -644,7 +644,7 @@ def test_a_well_formed_per_driver_cut_is_accepted(packet):
 
 def test_no_prescription_is_the_deterministic_path_untouched(packet):
     assert _gate(packet, None) is None
-    assert driver_prescription_to_candidate_fields(None, fitted=None) == {}
+    assert driver_prescription_to_candidate_fields(None) == {}
 
 
 @pytest.mark.parametrize(("freq", "ok"), [
@@ -1412,7 +1412,7 @@ def test_an_empty_document_clears_every_chain(tmp_path):
     accepted = _gate(packet, _document([], packet))
 
     assert accepted.filters == ()
-    assert driver_prescription_to_candidate_fields(accepted, fitted=None) == {
+    assert driver_prescription_to_candidate_fields(accepted) == {
         LINEARIZATION_CANDIDATE_FIELD: {}
     }
 
@@ -1531,7 +1531,7 @@ def test_the_route_carries_a_boost_however_the_value_object_was_built(tmp_path):
         passbands_hz=accepted.passbands_hz,
     )
 
-    fields = driver_prescription_to_candidate_fields(boost, fitted=None)
+    fields = driver_prescription_to_candidate_fields(boost)
     assert set(fields) == {LINEARIZATION_CANDIDATE_FIELD}
     assert fields[LINEARIZATION_CANDIDATE_FIELD]["tweeter"]["filters"][0][
         "gain"
@@ -1547,7 +1547,7 @@ def test_an_all_cuts_document_routes_exactly_as_it_did_before_the_boost_class(
 
     assert prescription.prescription_class == "cut"
     assert prescription.composed_boost_db == 0.0
-    assert driver_prescription_to_candidate_fields(prescription, fitted=None) == {
+    assert driver_prescription_to_candidate_fields(prescription) == {
         LINEARIZATION_CANDIDATE_FIELD: {
             "tweeter": {
                 "filters": [{
@@ -1601,7 +1601,7 @@ def test_the_candidate_field_is_the_per_branch_one_not_the_shared_stage(packet):
     """Stage P3 rule 3: a per-driver defect gets a per-driver filter."""
     prescription = _gate(packet, _document([_cut()], packet))
 
-    fields = driver_prescription_to_candidate_fields(prescription, fitted=None)
+    fields = driver_prescription_to_candidate_fields(prescription)
 
     assert list(fields) == [LINEARIZATION_CANDIDATE_FIELD]
     assert list(fields[LINEARIZATION_CANDIDATE_FIELD]) == ["tweeter"]
@@ -1613,7 +1613,7 @@ def test_the_candidate_field_reduces_to_exactly_the_prescribed_filters(packet):
         packet,
         _document([_cut(), _cut(freq=TWEETER_FEATURE_HZ * 1.05, gain=-2.0)], packet),
     )
-    fields = driver_prescription_to_candidate_fields(prescription, fitted=None)
+    fields = driver_prescription_to_candidate_fields(prescription)
 
     reduced = linearization_filters_by_role(fields[LINEARIZATION_CANDIDATE_FIELD])
 
@@ -1642,7 +1642,7 @@ def test_the_emitters_own_gate_re_validates_and_accepts_the_prescribed_filters(
         packet, _document([_cut(gain=-12.0, q=14.0)], packet),
     )
     reduced = linearization_filters_by_role(
-        driver_prescription_to_candidate_fields(prescription, fitted=None)[
+        driver_prescription_to_candidate_fields(prescription)[
             LINEARIZATION_CANDIDATE_FIELD
         ]
     )
@@ -1682,7 +1682,7 @@ def test_an_admitted_boost_is_still_charged_and_re_proved_at_the_graph(tmp_path)
     emitted = emit_active_speaker_baseline_config(
         preset, playback_device=ACTIVE_PCM,
         linearization=linearization_filters_by_role(
-            driver_prescription_to_candidate_fields(prescription, fitted=None)[
+            driver_prescription_to_candidate_fields(prescription)[
                 LINEARIZATION_CANDIDATE_FIELD
             ]
         ),
@@ -1703,49 +1703,6 @@ def test_an_admitted_boost_is_still_charged_and_re_proved_at_the_graph(tmp_path)
     assert graph.classification == GRAPH_APPROVED_ACTIVE_RUNTIME
 
 
-@pytest.mark.parametrize("empty", [False, True])
-def test_driver_document_replaces_named_roles_or_clears_all_fitted_chains(packet, empty):
-    fitted = {
-        "woofer": {
-            "filters": [{"biquad_type": "Peaking", "freq": 95.0, "q": 3.0,
-                         "gain": -4.0}],
-            "fit_band_hz": [40.0, 3000.0],
-            "residual_rms_db": 0.8,
-        },
-        "tweeter": {
-            "filters": [{"biquad_type": "Peaking", "freq": 7000.0, "q": 2.0,
-                         "gain": -1.0}],
-            "fit_band_hz": [1600.0, 20000.0],
-            "residual_rms_db": 1.1,
-        },
-    }
-    prescription = _gate(packet, _document([] if empty else [_cut()], packet))
-
-    merged = driver_prescription_to_candidate_fields(prescription, fitted=fitted)[
-        LINEARIZATION_CANDIDATE_FIELD
-    ]
-
-    if empty:
-        assert merged == {}
-        return
-    assert merged["woofer"] == fitted["woofer"]
-    assert set(merged["tweeter"]) == {"filters"}
-    assert merged["tweeter"]["filters"][0]["freq"] == TWEETER_FEATURE_HZ
-    assert set(linearization_filters_by_role(merged)) == {"woofer", "tweeter"}
-    assert linearization_filters_by_role(merged)["woofer"][0]["freq"] == 95.0
-
-
-def test_a_prescription_never_invents_a_role_the_fit_did_not_produce(packet):
-    """Merge, not union-with-defaults: a named role the fit skipped still lands."""
-    prescription = _gate(packet, _document([_cut()], packet))
-
-    merged = driver_prescription_to_candidate_fields(prescription, fitted={})[
-        LINEARIZATION_CANDIDATE_FIELD
-    ]
-
-    assert list(merged) == ["tweeter"]
-
-
 def test_the_prescribed_field_enters_at_candidate_build_and_is_tamper_protected(
     packet,
 ):
@@ -1757,7 +1714,7 @@ def test_the_prescribed_field_enters_at_candidate_build_and_is_tamper_protected(
     from tests.test_crossover_v2_blend_prescription import _candidate
 
     prescription = _gate(packet, _document([_cut()], packet))
-    fields = driver_prescription_to_candidate_fields(prescription, fitted=None)
+    fields = driver_prescription_to_candidate_fields(prescription)
 
     candidate = _candidate(**fields)
     assert candidate.linearization["tweeter"]["filters"][0]["gain"] == -3.0
@@ -2057,7 +2014,7 @@ def test_a_prescribed_shelf_carries_the_emitters_own_steepness(tmp_path):
         assert prescription.filters[0]["q"] == SHELF_Q
         # …and it survives the emitter's own independent re-validation.
         assert linearization_filters_by_role(
-            driver_prescription_to_candidate_fields(prescription, fitted=None)[
+            driver_prescription_to_candidate_fields(prescription)[
                 LINEARIZATION_CANDIDATE_FIELD
             ]
         )["tweeter"][0]["q"] == SHELF_Q
@@ -2090,7 +2047,7 @@ def test_a_shelf_may_only_sit_where_the_emitter_can_name_it(tmp_path, filters, l
         assert len(prescription.filters) == len(filters)
         # The emitter agrees, which is the claim this test is really making.
         assert linearization_filters_by_role(
-            driver_prescription_to_candidate_fields(prescription, fitted=None)[
+            driver_prescription_to_candidate_fields(prescription)[
                 LINEARIZATION_CANDIDATE_FIELD
             ]
         )["tweeter"]
@@ -2140,7 +2097,7 @@ def test_request_refuses_unknown_roles_and_nonfinite_arithmetic(packet, filters,
 def test_jts3_hf_compensation_spends_no_program_headroom(packet):
     prescription = _gate(packet, _document([_boost(gain=6.0, freq=12000.0)], packet))
     assert prescription.composed_boost_db == pytest.approx(6.0)
-    fields = driver_prescription_to_candidate_fields(prescription, fitted=None)
+    fields = driver_prescription_to_candidate_fields(prescription)
     candidate = _candidate(trims={"woofer": 0.0, "tweeter": -9.52}, linearization=fields[LINEARIZATION_CANDIDATE_FIELD])
     assert program_charge_db(candidate) == 0.0
 

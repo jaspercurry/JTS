@@ -199,7 +199,7 @@ def test_the_run_builder_hands_the_provider_its_extras(monkeypatch):
 
     assert v2host._build_wired_run(
         "conductor",
-        signals=signals, position_gate=None, evidence_refs={}, ceiling_s=42.0,
+        signals=signals, position_gate=None, ceiling_s=42.0,
     ) == "wired-run"
     assert built["ceiling_s"] == 42.0
     assert built["signals"] is signals
