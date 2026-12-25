@@ -36,7 +36,6 @@ class TakeImpulsesUnreadable(ValueError):
 
 @dataclass(frozen=True)
 class TakeImpulse:
-
     role: str
     repeat_index: int
     impulse: RecordedImpulse

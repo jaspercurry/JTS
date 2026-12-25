@@ -104,7 +104,6 @@ class RoundViewsError(CrossoverEvidencePacketError):
 
 @dataclass(frozen=True)
 class RoundInputs:
-
     session_dir: Path
     design_draft_path: Path | None
     applied_profile_path: Path | None

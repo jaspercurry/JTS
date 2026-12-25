@@ -46,7 +46,6 @@ MAX_CAPTURE_PLAN_ATTEMPTS = 128
 
 @dataclass(frozen=True)
 class CapturePlanEntry:
-
     screen: Mapping[str, str]
 
 

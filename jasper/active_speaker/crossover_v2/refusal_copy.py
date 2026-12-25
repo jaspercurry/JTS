@@ -232,7 +232,6 @@ _TEMPLATE_ACTIONS: dict[str, Mapping[str, Any]] = {
 
 @dataclass(frozen=True)
 class ReasonSpec:
-
     code: str
     template: str
     # Zero: no extra attempt can help, and the run stops. Any other value says

@@ -52,12 +52,10 @@ class PlannerError(CrossoverV2ContractError):
 
 
 class PlannerInputError(PlannerError):
-
     refusal_reason = "contract_invalid"
 
 
 class NonFiniteTrimError(PlannerError):
-
     refusal_reason = "trim_not_finite"
 
 

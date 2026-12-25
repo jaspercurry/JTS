@@ -64,7 +64,6 @@ FRAC_NMP_NON_MIN_PHASE = 0.50
 Z_LOCAL_FLAT = 3.0
 
 
-
 def classifiable_band_hz(trusted_band_hz: tuple[float, float]) -> tuple[float, float]:
     """Where a verdict can be about the SPEAKER rather than about the band edge: a
     feature's +/-1/3-octave neighbourhood must fit inside the trusted band, else

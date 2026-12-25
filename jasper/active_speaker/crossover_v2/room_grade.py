@@ -65,7 +65,6 @@ class RoomGradeBand:
 
 @dataclass(frozen=True)
 class RoomGrade:
-
     ceiling_hz: float
     ceiling_source: str
     n_positions: int

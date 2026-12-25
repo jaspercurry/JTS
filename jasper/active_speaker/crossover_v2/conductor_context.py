@@ -58,7 +58,6 @@ def driver_spacing_source(draft: Mapping[str, Any]) -> str:
 
 @dataclass(frozen=True)
 class V2ConductorContext:
-
     preset: Any
     roles_bands: tuple
     #: The declared crossover corner; ``None`` on a 1-way main, which has none.

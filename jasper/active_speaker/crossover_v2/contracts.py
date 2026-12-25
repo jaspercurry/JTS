@@ -57,7 +57,6 @@ class CrossoverV2ContractError(ValueError):
 
 
 class NoCrossoverSectionsError(CrossoverV2ContractError):
-
     refusal_reason = "no_crossover_sections"
 
 
@@ -164,7 +163,6 @@ class CandidateAcousticContext(FingerprintedRecord):
 
     @property
     def sections_by_role(self) -> dict[str, tuple[CrossoverSection, ...]]:
-
         return {role: sections for role, sections in self._sections}
 
     @property

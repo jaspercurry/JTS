@@ -39,8 +39,6 @@ def _fingerprint(packet: dict[str, Any]) -> str:
         raise CrossoverEvidencePacketError(f"packet is not exact JSON data: {exc}") from exc
 
 
-
-
 def packet_driver_passbands_hz(packet: Any) -> dict[str, tuple[float, float]]:
     """Each role's own declared band, or ``{}`` when the packet carries none."""
     if not isinstance(packet, dict):

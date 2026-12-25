@@ -122,7 +122,6 @@ def _shoulders(lower_freqs, lower_band, upper_band, *, crossover_fc_hz: float):
 
 
 def _resample(freqs_out, freqs_in, tf):
-
     import numpy as np
 
     magnitude = np.interp(freqs_out, freqs_in, np.abs(tf))

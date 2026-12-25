@@ -259,8 +259,6 @@ class DriverPrescription:
         }
 
 
-
-
 def driver_protection_floors_from_safety_profile(profile: Any) -> dict[str, float]:
     """Each role's declared protective high-pass floor, Hz, strictest target wins.
 
