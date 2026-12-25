@@ -72,14 +72,12 @@ def _locate_discontinuity(
     Returns ``(step_samples, after_segment_id, fit)``: ``(0.0, "")`` when no
     step is resolved (clean capture); ``(DISCONTINUITY_UNRESOLVED, "")`` when
     any located sweep falls below ``SWEEP_LOCATE_CONFIDENCE_FLOOR``, since a
-    step fitted from a barely-found sweep is invented from noise. The model
-    lives in :mod:`jasper.audio_measurement.timeline_slip`. Placing each sweep
-    against its role's first cancels the global offset and the constant
+    step fitted from a barely-found sweep is invented from noise. Placing each
+    sweep against its role's first cancels the global offset and the constant
     acoustic delay.
     """
     ordered = sorted((loc for occurrences in occurrences_by_role.values() for loc in occurrences),
                      key=lambda loc: loc.scheduled_start)
-    # Gate BEFORE the fit, on the confidence the fit is about to trust.
     if any(loc.confidence < SWEEP_LOCATE_CONFIDENCE_FLOOR for loc in ordered):
         return DISCONTINUITY_UNRESOLVED, "", TimelineStepFit()
 
@@ -104,17 +102,16 @@ def estimate_drift(
     primary = program.segment("sweep_w")
     woofer_occurrences = occurrences_by_role.get(primary.role or "", [])
 
-    # First against last sweep (design §3.1/§5.6.3). Only the woofer's gates `glitch_detected`.
+    # First against last sweep. Only the woofer's gates `glitch_detected`.
     epsilon_by_role = {
         role: separations[group[-1].segment_id] / (group[-1].scheduled_start - group[0].scheduled_start) - 1.0
         for role, group in occurrences_by_role.items() if len(group) > 1
     }
     epsilon = epsilon_by_role.get(primary.role or "", 0.0)
 
-    # Per-driver-demeaned schedule residual after applying epsilon. A
-    # driver's own acoustic delay is a constant offset (removed by
-    # demeaning), so this catches a within-driver desync (a dropped buffer
-    # between repeats), not the tweeter-vs-woofer delay.
+    # Per-driver-demeaned schedule residual after applying epsilon. A driver's own acoustic
+    # delay is a constant offset (removed by demeaning), so this catches a within-driver
+    # desync (a dropped buffer between repeats), not the tweeter-vs-woofer delay.
     max_residual = 0.0
     for group in occurrences_by_role.values():
         resids = [separations[loc.segment_id] - (loc.scheduled_start - group[0].scheduled_start) * (1.0 + epsilon)
@@ -139,13 +136,10 @@ def estimate_drift(
         level_w2 = _band_rms_dbfs(w2_samples, sample_rate, level_seg_w.f1_hz, level_seg_w.f2_hz)
         repeat_level_delta_db = abs(level_w1 - level_w2)
 
-    # Computed on EVERY capture, not just a failing one, for corpus telemetry.
     discontinuity_samples, discontinuity_after, slip_fit = _locate_discontinuity(
         program, occurrences_by_role, separations,
     )
 
-    # WHICH bound tripped, fixed order — the verdict stays one reason code
-    # (§5.2), this is telemetry's disambiguator.
     glitch_inputs = tuple(
         name
         for name, tripped in (
@@ -168,7 +162,6 @@ def estimate_drift(
             epsilon_ppm=round(epsilon * 1e6, 2),
             max_residual_samples=round(max_residual, 2),
             repeat_level_delta_db=round(repeat_level_delta_db, 3),
-            # `discontinuity_samples` may be `DISCONTINUITY_UNRESOLVED` (a str).
             discontinuity_samples=(
                 round(discontinuity_samples, 2)
                 if isinstance(discontinuity_samples, (int, float))
