@@ -313,7 +313,7 @@ def test_complex_transfer_refuses_a_subsample_delay_allpass():
         )
 
 
-def test_relative_response_equates_role_routing_with_the_coherent_summed_mixer():
+def test_relative_response_drives_both_legs_of_a_mono_sum():
     source = {
         "devices": _devices(), "filters": {}, "mixers": _passthru_mixer(),
         "pipeline": [{"type": "Mixer", "name": "passthru"}],
@@ -326,16 +326,7 @@ def test_relative_response_equates_role_routing_with_the_coherent_summed_mixer()
     result = relative_branch_response(
         source, target, freqs,
         role_output_channels={"woofer": 0, "tweeter": 1},
-        source_input_weights_by_role={
-            "woofer": {0: 1.0}, "tweeter": {1: 1.0},
-        },
-        target_input_weights_by_role={
-            "woofer": {0: 1.0, 1: 1.0},
-            "tweeter": {0: 1.0, 1: 1.0},
-        },
-        valid_band_hz_by_role={
-            "woofer": (100.0, 10000.0), "tweeter": (100.0, 10000.0),
-        },
+        valid_band_hz=(100.0, 10000.0),
     )
     assert result.responses_by_role["woofer"] == pytest.approx(np.ones(3))
     assert result.responses_by_role["tweeter"] == pytest.approx(np.ones(3))
@@ -361,9 +352,7 @@ def test_relative_response_masks_a_near_zero_source_instead_of_filling_it():
     result = relative_branch_response(
         silent, target, np.asarray([100.0, 1000.0]),
         role_output_channels={"woofer": 0},
-        source_input_weights_by_role={"woofer": {0: 1.0}},
-        target_input_weights_by_role={"woofer": {0: 1.0}},
-        valid_band_hz_by_role={"woofer": (100.0, 1000.0)},
+        valid_band_hz=(100.0, 1000.0),
     )
     assert not result.usable_by_role["woofer"].any()
     assert np.isnan(result.responses_by_role["woofer"]).all()
@@ -388,9 +377,7 @@ def test_relative_response_refuses_a_changed_limiter():
         relative_branch_response(
             graph(-1.0), graph(-2.0), np.asarray([1000.0]),
             role_output_channels={"woofer": 0},
-            source_input_weights_by_role={"woofer": {0: 1.0}},
-            target_input_weights_by_role={"woofer": {0: 1.0}},
-            valid_band_hz_by_role={"woofer": (500.0, 2000.0)},
+            valid_band_hz=(500.0, 2000.0),
         )
 
 
@@ -416,9 +403,7 @@ def test_relative_response_allows_candidate_filters_before_an_unchanged_limiter(
     result = relative_branch_response(
         graph(True), graph(False), np.asarray([1000.0]),
         role_output_channels={"woofer": 0},
-        source_input_weights_by_role={"woofer": {0: 1.0}},
-        target_input_weights_by_role={"woofer": {0: 1.0}},
-        valid_band_hz_by_role={"woofer": (500.0, 2000.0)},
+        valid_band_hz=(500.0, 2000.0),
     )
     assert result.usable_by_role["woofer"].tolist() == [True]
     assert abs(result.responses_by_role["woofer"][0]) > 1.0

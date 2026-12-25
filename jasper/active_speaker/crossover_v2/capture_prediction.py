@@ -16,20 +16,33 @@ import numpy as np
 from jasper.audio_measurement.alignment import fractional_shift
 from jasper.audio_measurement.gating import PHASE_GATE_LEAD_MS, f_trusted_floor_hz, f_valid_floor_hz, gated_segment
 from jasper.audio_measurement.evidence_identity import json_fingerprint
-from jasper.active_speaker.candidate_bank import CandidateBankRefusal, find_banked_candidate
+from jasper.audio_measurement.series_stats import curve_difference, deviation_summary
 from jasper.active_speaker.commissioning_admission import parse_running_graph
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate, compile_candidate_config
 from jasper.active_speaker.prediction_document import CAPTURE_PREDICTION_KIND
 from jasper.output.speaker_layout import measurement_target_id
 
 from .corner_admissibility import recornered_preset
-from .forward_model import ForwardModelError, PredictedSum, acceptance_block, predicted_minus_measured_db
 from .gate_sweep import N_FFT, REFERENCE_RUNG_MS
-from .graph_prediction import GraphPredictionError, RelativeGraphResponse, relative_branch_response
+from .graph_prediction import GraphPredictionError, relative_branch_response
 from .round_captures import PoseCapture, capture_fingerprint, capture_row, select_capture_roles
 from .topology_prescription import candidate_topology
 
-DEFAULT_BRANCHES = ("woofer", "tweeter")
+#: The branches a forecast composes, in the order it sums them.
+BRANCHES = ("woofer", "tweeter")
+
+PREDICTION_KIND = "jts_forward_model_prediction"
+PREDICTION_SCHEMA_VERSION = 1
+
+
+class ForwardModelError(ValueError):
+    """The banked take cannot support a predicted sum."""
+
+    def __init__(self, message: str, *, reason: str = "forward_model_unsupported",
+                 detail: Mapping[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.refusal_reason = reason
+        self.detail: dict[str, Any] = dict(detail or {})
 
 
 @dataclass(frozen=True)
@@ -39,10 +52,6 @@ class DiagnosticBasis:
     transfers: Mapping[str, np.ndarray]
     band_hz: tuple[float, float]
     window: Mapping[str, Any]
-
-    @property
-    def branches(self) -> tuple[str, ...]:
-        return tuple(role for role in self.transfers if role != "summed")
 
     @property
     def document(self) -> Mapping[str, Any]:
@@ -56,14 +65,10 @@ class DiagnosticBasis:
 
 
 def read_diagnostic(round_dir: Path, capture_id: str, window_ms: float,
-                    *, branch_roles: tuple[str, str] = DEFAULT_BRANCHES,
-                    omitted: list[dict[str, str]] | None = None) -> DiagnosticBasis:
+                    *, omitted: list[dict[str, str]] | None = None) -> DiagnosticBasis:
     if not np.isfinite(window_ms) or window_ms <= 0:
         raise ForwardModelError("window_ms must be positive and finite", detail={"field": "window_ms", "capture_id": capture_id})
-    if len(branch_roles) != 2 or any(not isinstance(role, str) or not role or role == "summed" for role in branch_roles) or len(set(branch_roles)) != 2:
-        raise ForwardModelError("select two distinct recorded branch identities", detail={"field": "branch_roles"})
-    captures = select_capture_roles(round_dir, capture_id=capture_id, roles=(*branch_roles, "summed"),
-                                    omitted=omitted)
+    captures = select_capture_roles(round_dir, capture_id=capture_id, roles=(*BRANCHES, "summed"), omitted=omitted)
     summed = captures["summed"]
     rate = summed.sample_rate
     pre = max(float(c.preprocessing["pre_guard_samples"]) for c in captures.values())
@@ -84,7 +89,7 @@ def read_diagnostic(round_dir: Path, capture_id: str, window_ms: float,
             np.pad(capture.ir, (margin, length - capture.ir.size + margin)), shifts[role],
         )
     # The basis branches choose the window; the measured sum never fits its own reference.
-    anchor = min(int(np.argmax(abs(aligned[role]))) for role in branch_roles)
+    anchor = min(int(np.argmax(abs(aligned[role]))) for role in BRANCHES)
     span = round(window_ms * rate / 1000)
     lead = round(PHASE_GATE_LEAD_MS * rate / 1000)
     end = anchor + span + 1
@@ -92,7 +97,7 @@ def read_diagnostic(round_dir: Path, capture_id: str, window_ms: float,
         end > margin + c.ir.size + shifts[role] for role, c in captures.items()
     ):
         raise ForwardModelError("the common window exceeds the retained impulse or FFT span", detail={"field": "window_ms", "capture_id": capture_id, "window_ms": window_ms})
-    if any(int(np.argmax(abs(aligned[role]))) >= end for role in branch_roles):
+    if any(int(np.argmax(abs(aligned[role]))) >= end for role in BRANCHES):
         raise ForwardModelError("the common window does not contain both direct arrivals", detail={"field": "window_ms", "capture_id": capture_id, "window_ms": window_ms})
     freqs = np.fft.rfftfreq(N_FFT, 1 / rate)
     band = (
@@ -119,45 +124,56 @@ def read_diagnostic(round_dir: Path, capture_id: str, window_ms: float,
 
 
 def predict_transfer(basis: DiagnosticBasis, changes: Mapping[str, np.ndarray]) -> np.ndarray:
-    return np.sum([basis.transfers[role] * changes.get(role, 1) for role in basis.branches], axis=0)
+    return np.sum([basis.transfers[role] * changes.get(role, 1) for role in BRANCHES], axis=0)
 
 
-def prediction_record(basis: DiagnosticBasis, transfer: np.ndarray) -> PredictedSum:
-    return PredictedSum(
-        basis.freqs_hz, 20 * np.log10(np.maximum(abs(transfer), 1e-12)),
-        basis.band_hz, str(basis.captures["summed"].record_path),
-    )
+def _magnitude_db(transfer: np.ndarray) -> np.ndarray:
+    return 20 * np.log10(np.maximum(abs(transfer), 1e-12))
 
 
-def compare_transfer(basis: DiagnosticBasis, transfer: np.ndarray) -> dict:
-    predicted = prediction_record(basis, transfer)
+def compare_transfer(basis: DiagnosticBasis, transfer: np.ndarray) -> dict[str, Any]:
+    """The predicted-minus-measured sum over the basis, as facts and no verdict; its level offset is taken off."""
     actual = basis.transfers["summed"]
-    delta = predicted_minus_measured_db(
-        predicted, basis.freqs_hz, 20 * np.log10(np.maximum(abs(actual), 1e-12)),
-        band_hz=basis.band_hz,
-    )
-    raw = np.asarray(delta["delta_db"]) + delta["level_offset_db"]
-    delta.update(raw_rms_db=float(np.sqrt(np.mean(raw**2))), raw_max_abs_db=float(np.max(abs(raw))))
-    delta["level_comparability"] = {
-        "verified": True, "reasons": [],
-        "raw_metrics": "observed level differences; configuration-only attribution requires comparable capture gain and volume",
-    }
+    difference = curve_difference(basis.freqs_hz, _magnitude_db(transfer), basis.freqs_hz, _magnitude_db(actual),
+                                  band_hz=basis.band_hz)
+    assert difference is not None  # the basis grid lies in its own band
+    delta, offset = difference.delta_db, difference.level_offset_db
+    summary = deviation_summary(basis.freqs_hz, delta)
+    raw = delta + offset
     # Deep cancellations and weak bins cannot support a confident phase error.
-    reference = np.sum([abs(basis.transfers[role]) for role in basis.branches], axis=0)
+    reference = np.sum([abs(basis.transfers[role]) for role in BRANCHES], axis=0)
     reliable = (np.minimum(abs(transfer), abs(actual)) > np.max(reference) * 1e-3)
     reliable &= np.minimum(abs(transfer), abs(actual)) > reference * .01
     phase = np.degrees(np.angle(transfer * actual.conjugate()))
-    delta["phase"] = {
-        "status": "available" if np.any(reliable) else "unavailable",
-        "rms_deg": float(np.sqrt(np.mean(phase[reliable]**2))) if np.any(reliable) else None,
-        "max_abs_deg": float(np.max(abs(phase[reliable]))) if np.any(reliable) else None,
-        "included_points": int(np.sum(reliable)), "excluded_points": int(np.sum(~reliable)),
-        "limits": "exclude below -60 dB of peak branch sum or -40 dB relative cancellation; SNR is not established",
+    return {
+        "schema_version": PREDICTION_SCHEMA_VERSION,
+        "compared_band_hz": [float(basis.freqs_hz[0]), float(basis.freqs_hz[-1])],
+        "compared_points": summary["bins"],
+        "level_offset_db": offset,
+        "freqs_hz": basis.freqs_hz.tolist(),
+        "predicted_db": difference.curve_db.tolist(),
+        "measured_db": difference.against_db.tolist(),
+        "delta_db": delta.tolist(),
+        "max_abs_db": summary["max_abs_db"],
+        "rms_db": summary["rms_db"],
+        "take_path": str(basis.captures["summed"].record_path),
+        "raw_rms_db": float(np.sqrt(np.mean(raw**2))),
+        "raw_max_abs_db": float(np.max(abs(raw))),
+        "level_comparability": {
+            "verified": True, "reasons": [],
+            "raw_metrics": "observed level differences; configuration-only attribution requires comparable capture gain and volume",
+        },
+        "phase": {
+            "status": "available" if np.any(reliable) else "unavailable",
+            "rms_deg": float(np.sqrt(np.mean(phase[reliable]**2))) if np.any(reliable) else None,
+            "max_abs_deg": float(np.max(abs(phase[reliable]))) if np.any(reliable) else None,
+            "included_points": int(np.sum(reliable)), "excluded_points": int(np.sum(~reliable)),
+            "limits": "exclude below -60 dB of peak branch sum or -40 dB relative cancellation; SNR is not established",
+        },
     }
-    return delta
 
 
-def _recorded_graph(basis: DiagnosticBasis) -> Mapping[str, Any]:
+def _require_recorded_graph(basis: DiagnosticBasis) -> None:
     graph = (basis.document.get("provenance") or {}).get("graph") or {}
     config = graph.get("config")
     if not isinstance(config, Mapping) or json_fingerprint(config) != graph.get("fingerprint"):
@@ -166,104 +182,74 @@ def _recorded_graph(basis: DiagnosticBasis) -> Mapping[str, Any]:
             reason="forward_model_graph_mismatch",
             detail={"capture_id": basis.source["capture_id"], "graph_fingerprint": graph.get("fingerprint")},
         )
-    return config
-
-
-def _relative(source, target, basis, channels, source_inputs, target_inputs) -> RelativeGraphResponse:
-    try:
-        return relative_branch_response(
-            source, target, basis.freqs_hz,
-            role_output_channels=channels,
-            source_input_weights_by_role=source_inputs,
-            target_input_weights_by_role=target_inputs,
-            valid_band_hz_by_role={role: basis.band_hz for role in channels},
-        )
-    except GraphPredictionError as exc:
-        raise ForwardModelError(str(exc), detail={"capture_id": basis.source["capture_id"], "field": "relative_graph"}) from exc
-
-
-def _metric_summary(delta: Mapping[str, Any]) -> dict:
-    return {key: delta[key] for key in (
-        "compared_band_hz", "compared_points", "level_offset_db", "rms_db",
-        "max_abs_db", "raw_rms_db", "raw_max_abs_db", "phase",
-        "level_comparability",
-    )}
 
 
 def capture_prediction(
     round_dir: Path, *, capture_id: str,
-    candidate: MeasuredCrossoverCandidate | None = None,
-    basis_candidate: MeasuredCrossoverCandidate | None = None,
+    candidate: MeasuredCrossoverCandidate, basis_candidate: MeasuredCrossoverCandidate,
 ) -> dict[str, Any]:
+    """``candidate``'s predicted sum on one take that ``basis_candidate`` played."""
     omitted: list[dict[str, str]] = []
     basis = read_diagnostic(round_dir, capture_id, REFERENCE_RUNG_MS, omitted=omitted)
-    reconstruction_tf = predict_transfer(basis, {})
-    reconstruction = compare_transfer(basis, reconstruction_tf)
-    changes = None
-    if candidate is not None:
-        try:
-            source_candidate = (
-                basis_candidate if basis_candidate is not None
-                else find_banked_candidate(basis.source["candidate_id"]).candidate
-            )
-        except CandidateBankRefusal as exc:
-            raise ForwardModelError("source candidate lookup failed", reason="forward_model_source_candidate_unavailable", detail={
-                "candidate_id": basis.source["candidate_id"], "lookup_reason": exc.code, "lookup_detail": exc.detail,
-            }) from exc
-        if source_candidate.fingerprint != basis.source["candidate_id"]:
-            raise ForwardModelError("source candidate does not match the exact recorded candidate", reason="forward_model_candidate_mismatch", detail={
-                "capture_id": capture_id, "expected_candidate_id": basis.source["candidate_id"], "actual_candidate_id": source_candidate.fingerprint,
-            })
-        # A topology section moves the base's corner and order; nothing else in the preset may differ.
-        corner = candidate_topology(candidate)
-        speaker, basis_speaker = (c.source_preset if corner is None else recornered_preset(
-            c.source_preset, fc_hz=corner["fc_hz"], order=corner["order"]) for c in (candidate, source_candidate))
-        if speaker != basis_speaker or candidate.room_correction or source_candidate.room_correction:
-            raise ForwardModelError("this forecast requires the same speaker base and no room correction")
-        channel_map = candidate.source_preset.channel_map
-        channels = channel_map.primary_index_by_role
-        if len(channel_map.primary_outputs) != 2 or set(channels) != set(basis.branches):
-            raise ForwardModelError("candidate prediction needs an unambiguous output binding for each recorded branch",
-                                    detail={"field": "branch_output_binding", "branches": list(basis.branches)})
-        # A cardioid's rear plays no branch of a front take, so it has no transfer to scale.
-        unmodelled = sorted(measurement_target_id(output.driver_role, output.output_variant)
-                            for output in channel_map.variant_outputs)
-        _recorded_graph(basis)
-        source_graph, target_graph = [parse_running_graph(compile_candidate_config(c, playback_device="prediction")) for c in (source_candidate, candidate)]
-        stereo = {role: {0: 1.0, 1: 1.0} for role in channels}
-        changes = _relative(source_graph, target_graph, basis, channels, stereo, stereo)
-        valid = np.logical_and.reduce(list(changes.usable_by_role.values()))
-        if not np.any(valid):
-            raise ForwardModelError("source graph has no usable branch overlap for replacement prediction")
-        basis = replace(basis, freqs_hz=basis.freqs_hz[valid], transfers={role: tf[valid] for role, tf in basis.transfers.items()})
-        transfer = predict_transfer(basis, {role: tf[valid] for role, tf in changes.responses_by_role.items()})
-    else:
-        if basis_candidate is not None:
-            raise ForwardModelError("source candidate lookup is only needed with --candidate-json")
-        transfer = reconstruction_tf
-        unmodelled = []
-    predicted = prediction_record(basis, transfer)
-    summary = {
-        "basis": basis.source, "omitted": omitted,
-        "candidate_id": candidate.fingerprint if candidate is not None else basis.source["candidate_id"],
-        "window": dict(basis.window),
-        "branches": list(basis.branches),
-        "unmodelled_outputs": unmodelled,
-        "reconstruction": _metric_summary(reconstruction),
-        "acceptance": acceptance_block(
-            str(basis.captures["summed"].record_path) if candidate is None else None
-        ),
-        "limits": "Reconstruction checks this take only. Forecast assumes linear operation and unchanged setup; inspect window sensitivity. Magnitude errors can be dominated by low-SNR cancellation bins. This result does not authorize or block playback.",
+    reconstruction = compare_transfer(basis, predict_transfer(basis, {}))
+    if basis_candidate.fingerprint != basis.source["candidate_id"]:
+        raise ForwardModelError("source candidate does not match the exact recorded candidate", reason="forward_model_candidate_mismatch", detail={
+            "capture_id": capture_id, "expected_candidate_id": basis.source["candidate_id"], "actual_candidate_id": basis_candidate.fingerprint,
+        })
+    # A topology section moves the base's corner and order; nothing else in the preset may differ.
+    corner = candidate_topology(candidate)
+    speaker, basis_speaker = (c.source_preset if corner is None else recornered_preset(
+        c.source_preset, fc_hz=corner["fc_hz"], order=corner["order"]) for c in (candidate, basis_candidate))
+    if speaker != basis_speaker or candidate.room_correction or basis_candidate.room_correction:
+        raise ForwardModelError("this forecast requires the same speaker base and no room correction")
+    channel_map = candidate.source_preset.channel_map
+    channels = channel_map.primary_index_by_role
+    if len(channel_map.primary_outputs) != 2 or set(channels) != set(BRANCHES):
+        raise ForwardModelError("candidate prediction needs an unambiguous output binding for each recorded branch",
+                                detail={"field": "branch_output_binding", "branches": list(BRANCHES)})
+    # A cardioid's rear plays no branch of a front take, so it has no transfer to scale.
+    unmodelled = sorted(measurement_target_id(output.driver_role, output.output_variant)
+                        for output in channel_map.variant_outputs)
+    _require_recorded_graph(basis)
+    source_graph, target_graph = (parse_running_graph(compile_candidate_config(c, playback_device="prediction"))
+                                  for c in (basis_candidate, candidate))
+    try:
+        changes = relative_branch_response(source_graph, target_graph, basis.freqs_hz,
+                                           role_output_channels=channels, valid_band_hz=basis.band_hz)
+    except GraphPredictionError as exc:
+        raise ForwardModelError(str(exc), detail={"capture_id": basis.source["capture_id"], "field": "relative_graph"}) from exc
+    valid = np.logical_and.reduce(list(changes.usable_by_role.values()))
+    if not np.any(valid):
+        raise ForwardModelError("source graph has no usable branch overlap for replacement prediction")
+    basis = replace(basis, freqs_hz=basis.freqs_hz[valid], transfers={role: tf[valid] for role, tf in basis.transfers.items()})
+    transfer = predict_transfer(basis, {role: tf[valid] for role, tf in changes.responses_by_role.items()})
+    prediction = {
+        "schema_version": PREDICTION_SCHEMA_VERSION, "kind": PREDICTION_KIND,
+        "freqs_hz": basis.freqs_hz.tolist(), "predicted_db": _magnitude_db(transfer).tolist(),
+        "sum_band_hz": [float(edge) for edge in basis.band_hz],
     }
-    summary["prediction_fingerprint"] = json_fingerprint({
-        "basis": basis.source["capture_fingerprint"], "candidate_id": summary["candidate_id"],
-        "window": basis.window,
-        "prediction": {key: value for key, value in predicted.to_dict().items() if key != "take_path"},
-    })
     return {
-        "schema_version": 1, "kind": CAPTURE_PREDICTION_KIND, "summary": summary,
-        "prediction": predicted.to_dict(), "reconstruction": reconstruction,
-        "relative_graph": changes.to_dict() if changes is not None else None,
+        "schema_version": 1, "kind": CAPTURE_PREDICTION_KIND,
+        "summary": {
+            "basis": basis.source, "omitted": omitted,
+            "candidate_id": candidate.fingerprint,
+            "window": dict(basis.window),
+            "branches": list(BRANCHES),
+            "unmodelled_outputs": unmodelled,
+            "reconstruction": {key: reconstruction[key] for key in (
+                "compared_band_hz", "compared_points", "level_offset_db", "rms_db",
+                "max_abs_db", "raw_rms_db", "raw_max_abs_db", "phase",
+                "level_comparability",
+            )},
+            "limits": "Reconstruction checks this take only. Forecast assumes linear operation and unchanged setup; inspect window sensitivity. Magnitude errors can be dominated by low-SNR cancellation bins. This result does not authorize or block playback.",
+            "prediction_fingerprint": json_fingerprint({
+                "basis": basis.source["capture_fingerprint"], "candidate_id": candidate.fingerprint,
+                "window": basis.window, "prediction": prediction,
+            }),
+        },
+        "prediction": {**prediction, "take_path": str(basis.captures["summed"].record_path)},
+        "reconstruction": reconstruction,
+        "relative_graph": changes.to_dict(),
         "limitations": [
             "Reconstruction tests this take; a changed-candidate forecast needs its own recording.",
             "Predictions assume linear operation and unchanged speaker, placement and capture chain.",

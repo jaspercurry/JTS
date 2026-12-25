@@ -19,16 +19,11 @@ from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 from jasper.active_speaker.crossover_v2 import record_index, round_captures
 from jasper.active_speaker.crossover_v2.capture_prediction import (
+    ForwardModelError,
     capture_prediction,
     compare_transfer,
     predict_transfer,
     read_diagnostic,
-)
-from jasper.active_speaker.crossover_v2.forward_model import (
-    ACCEPTANCE_NOT_RUN,
-    ForwardModelError,
-    PredictedSum,
-    predicted_minus_measured_db,
 )
 from jasper.active_speaker.crossover_v2.position_cycle import parse_curve_complex
 from jasper.active_speaker.crossover_v2.round_captures import REFUSE_CLOSE_REFERENCE_NO_CAPTURE
@@ -306,6 +301,19 @@ def test_prediction_changes_compose_on_the_reconstructed_complex_branches(
     )
 
 
+def test_a_level_difference_is_reported_as_offset_not_as_shape_error(diagnostic_round: Path) -> None:
+    """The level comes off before the shapes are compared; a bump on one bin keeps its own size."""
+    basis = read_diagnostic(diagnostic_round, "old", 7.0)
+    transfer = basis.transfers["summed"] * 10 ** (7.5 / 20)
+    transfer[100] *= 10 ** (3.0 / 20)
+
+    delta = compare_transfer(basis, transfer)
+
+    assert delta["level_offset_db"] == pytest.approx(7.5)
+    assert delta["max_abs_db"] == pytest.approx(3.0)
+    assert np.flatnonzero(np.abs(delta["delta_db"]) > 1e-6).tolist() == [100]
+
+
 def test_phase_error_excludes_the_same_recordings_weak_cancellations(
     diagnostic_round: Path,
 ) -> None:
@@ -349,10 +357,7 @@ def test_the_diagnostic_reader_refuses_an_unanswerable_exact_read(
         assert excinfo.value.reason == REFUSE_CLOSE_REFERENCE_NO_CAPTURE
 
 
-@pytest.mark.parametrize("branches", [("woofer", "tweeter"), ("left:woofer", "left:woofer:rear")])
-def test_an_analyzed_raw_branch_record_reconstructs_after_measured_clock_drift(
-    tmp_path: Path, branches,
-) -> None:
+def test_an_analyzed_raw_branch_record_reconstructs_after_measured_clock_drift(tmp_path: Path) -> None:
     """The 5% bound includes phase after measured drift correction; the
     separate 0.2 dB bound keeps that tolerance from hiding a level error."""
 
@@ -360,7 +365,7 @@ def test_an_analyzed_raw_branch_record_reconstructs_after_measured_clock_drift(
         1600, measurement_band_hz=(150, 20_000), gain_db=-20,
         sweep_s=0.6, courtesy_prelude=False,
     )
-    program = build_branch_program(base, dict(zip(branches, (0, 1))))
+    program = build_branch_program(base, {"woofer": 0, "tweeter": 1})
     capture = _synthesize(
         program,
         woofer_ir=_band_impulse(200, 150, 20_000, 1.0),
@@ -378,8 +383,7 @@ def test_an_analyzed_raw_branch_record_reconstructs_after_measured_clock_drift(
                      "impulses": write_take_impulses(root / "bundle/b0", "raw", analysis, recording=None)})
     record.write_text(json.dumps(document))
 
-    basis = read_diagnostic(root, "raw", 7.0, branch_roles=branches)
-    assert basis.branches == branches
+    basis = read_diagnostic(root, "raw", 7.0)
 
     assert analysis.drift.epsilon_ppm == pytest.approx(80.0, abs=2.0)
     predicted = predict_transfer(basis, {})
@@ -395,29 +399,8 @@ def test_an_analyzed_raw_branch_record_reconstructs_after_measured_clock_drift(
     assert np.percentile(magnitude_error_db[crossover], 95) < 0.2
 
 
-def test_prediction_reconstructs_selected_physical_branches(diagnostic_round):
-    path = capture_record(diagnostic_round, "old")
-    document = json.loads(path.read_text())
-    identities = {"woofer": "left:woofer", "tweeter": "left:woofer:rear", "summed": "summed"}
-    for response in document["impulses"]["responses"]:
-        response["role"] = identities[response["role"]]
-    path.write_text(json.dumps(document))
-    with pytest.raises(EvidenceUnavailable) as caught:
-        read_diagnostic(diagnostic_round, "old", 7.0)
-    assert caught.value.reason == round_captures.REFUSE_ROLE_NOT_RECORDED
-    basis = read_diagnostic(diagnostic_round, "old", 7.0,
-                            branch_roles=("left:woofer", "left:woofer:rear"))
-    assert basis.branches == ("left:woofer", "left:woofer:rear")
-    reconstruction = compare_transfer(basis, predict_transfer(basis, {}))
-    assert reconstruction["raw_rms_db"] < 1e-8
-    assert reconstruction["phase"]["rms_deg"] < 1e-8
-    with pytest.raises(ForwardModelError) as caught:
-        read_diagnostic(diagnostic_round, "old", 7.0, branch_roles=("left:woofer", "left:woofer"))
-    assert caught.value.detail["field"] == "branch_roles"
-
-
 @pytest.mark.parametrize("override", [False, True])
-def test_the_forecast_is_unjudged_and_keeps_its_identity_when_relocated(
+def test_the_forecast_keeps_its_identity_when_relocated(
     diagnostic_round: Path, tmp_path: Path, tuning_profile, override: bool,
 ) -> None:
     source = _trial_candidate(tuning_profile, trim=-3.0, gain=-2.0)
@@ -438,9 +421,6 @@ def test_the_forecast_is_unjudged_and_keeps_its_identity_when_relocated(
                                   candidate=target, basis_candidate=source)
     assert forecast["summary"]["basis"]["capture_id"] == source_id
     assert forecast["summary"]["candidate_id"] == target.fingerprint
-    assert forecast["summary"]["acceptance"]["status"] == ACCEPTANCE_NOT_RUN
-    assert "predicted_minus_measured" not in forecast
-    assert not {"measured", "predicted_minus_measured", "comparison_kind", "comparison_context", "forecast_binding"} & forecast["summary"].keys()
     fingerprint = forecast["summary"]["prediction_fingerprint"]
     assert fingerprint
     assert forecast["relative_graph"]["usable_bins_by_role"]["woofer"] > 0
@@ -467,58 +447,6 @@ def test_a_cardioid_forecast_binds_its_front_outputs_and_names_the_rear(diagnost
 
     assert forecast["summary"]["unmodelled_outputs"] == ["woofer:rear"]
     assert forecast["relative_graph"]["usable_bins_by_role"]["tweeter"] > 0
-
-
-# --------------------------------------------------------------------------- #
-# predicted vs measured
-# --------------------------------------------------------------------------- #
-
-
-def test_a_pure_level_difference_is_reported_as_offset_not_as_shape_error() -> None:
-    """A forward model over banked solos carries no absolute SPL reference, so
-    the raw offset against a measured sum is a LEVEL difference. It is removed
-    before subtracting and published as the fact it removed."""
-
-    freqs = _grid()
-    predicted = PredictedSum(freqs, np.full(freqs.size, 6.0), BAND, "take")
-    offset_db = 7.5
-
-    delta = predicted_minus_measured_db(
-        predicted, freqs, predicted.predicted_db - offset_db
-    )
-
-    assert delta["predicted_db"] == pytest.approx(predicted.predicted_db)
-    assert delta["measured_db"] == pytest.approx(predicted.predicted_db - offset_db)
-    assert delta["level_offset_db"] == pytest.approx(offset_db)
-    assert delta["max_abs_db"] == pytest.approx(0.0, abs=1e-9)
-    assert delta["rms_db"] == pytest.approx(0.0, abs=1e-9)
-    assert delta["compared_band_hz"] == [BAND[0], BAND[1]]
-    assert delta["compared_points"] == freqs.size
-    assert delta["take_path"] == predicted.take_path
-
-
-def test_a_shape_difference_survives_the_level_normalisation() -> None:
-    """The delta reports SHAPE: a single-bin bump on the measured curve comes
-    back at its own size, on the bin it was put on."""
-
-    freqs = _grid()
-    predicted = PredictedSum(freqs, np.full(freqs.size, 6.0), BAND, "take")
-    measured = predicted.predicted_db.copy()
-    measured[100] -= 3.0
-
-    delta = predicted_minus_measured_db(predicted, freqs, measured)
-
-    assert delta["max_abs_db"] == pytest.approx(3.0)
-    assert delta["delta_db"][100] == pytest.approx(3.0)
-    assert delta["freqs_hz"][100] == pytest.approx(float(freqs[100]))
-
-
-def test_a_measured_curve_that_is_not_a_curve_refuses() -> None:
-    freqs = _grid()
-    predicted = PredictedSum(freqs, np.full(freqs.size, 6.0), BAND, "take")
-
-    with pytest.raises(ForwardModelError):
-        predicted_minus_measured_db(predicted, freqs, freqs[:-1])
 
 
 @pytest.fixture
