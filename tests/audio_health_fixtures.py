@@ -61,8 +61,6 @@ def _airplay(
         "last_sample_at": 1000.0,
         "warmup_active": warmup,
         "suppressed_reason": "warmup" if warmup else None,
-        "status": "ok",
-        "reason": "clean",
         "current": {
             "fanin": {
                 "available": True,

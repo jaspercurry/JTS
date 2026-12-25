@@ -89,10 +89,8 @@ def test_classify_journal_lines_for_documented_airplay_patterns() -> None:
 
 
 def test_offset_too_short_warning_rolls_into_shairport_events() -> None:
-    """The bonded-leader tight-regime warning must affect the AirPlay-health
-    status, not just sit in the raw event list — i.e. it has to roll into the
-    `shairport_events` bucket like its siblings (shairport_oos /
-    shairport_broken_pipe)."""
+    """The bonded-leader tight-regime warning rolls into the `shairport_events`
+    bucket like its siblings (shairport_oos / shairport_broken_pipe)."""
     too_short = (
         "The stream latency (0.300000 seconds) is too short to accommodate an "
         "audio backend latency offset of 0.550000 seconds and a backend buffer "
@@ -107,42 +105,6 @@ def test_offset_too_short_warning_rolls_into_shairport_events() -> None:
     sampler._record_event(now[0], ev)
     summary = sampler._summary_locked(window_sec=1800.0)
     assert summary["shairport_events"] >= 1
-
-
-def test_offset_too_short_warning_moves_status_verdict_end_to_end() -> None:
-    """End-to-end pin of the 'moves the status verdict, not just the event list'
-    promise: drive the full journal -> classify -> record -> status path and
-    assert the AirPlay-health status becomes 'watch' (the 30 m shairport_events
-    verdict), with the audio path otherwise healthy."""
-    now = [2000.0]
-    frames = [0]
-
-    def fanin_probe() -> dict:
-        frames[0] += 480000  # keep the rate above the 1000 floor
-        return _fanin_status(airplay_frames=frames[0])
-
-    def journal(_units, _since: float, _now: float) -> list[tuple[str, str]]:
-        return [(
-            "shairport-sync",
-            "The stream latency (0.300000 seconds) is too short to accommodate "
-            "an audio backend latency offset of 1.050000 seconds and a backend "
-            "buffer of 0.500000 seconds. The audio_backend_latency_offset has "
-            "been set to zero.",
-        )]
-
-    sampler = _sampler(
-        fanin_probe=fanin_probe,
-        journal_reader=journal,
-        mpris_probe=lambda: {"playing": True},
-        camilla_probe=lambda: None,
-        time_fn=lambda: now[0],
-    )
-    sampler._tick()
-    now[0] += 5.0
-    sampler._tick()
-    snap = sampler.snapshot()
-    assert snap["status"] == "watch"
-    assert snap["summary_30m"]["shairport_events"] >= 1
 
 
 def test_deploy_maintenance_suppresses_events_and_advances_journal_cursor(
@@ -188,8 +150,7 @@ def test_deploy_maintenance_suppresses_events_and_advances_journal_cursor(
     sampler._tick()
 
     snap = sampler.snapshot()
-    assert snap["maintenance_suppressed"] is True
-    assert snap["maintenance_suppressed_until"] == 1020.0
+    assert snap["suppressed_reason"] == "maintenance"
     assert snap["summary_5m"]["fanin_airplay_xruns"] == 0
     assert snap["summary_5m"]["shairport_underruns"] == 0
     assert snap["events"] == []
@@ -200,8 +161,7 @@ def test_deploy_maintenance_suppresses_events_and_advances_journal_cursor(
     sampler._tick()
 
     snap = sampler.snapshot()
-    assert snap["maintenance_suppressed"] is False
-    assert snap["maintenance_suppressed_until"] is None
+    assert snap["suppressed_reason"] is None
     assert snap["summary_5m"]["fanin_airplay_xruns"] == 1
     assert snap["summary_5m"]["shairport_underruns"] == 1
     assert snap["events"][-1]["type"] == "shairport_underrun"
@@ -294,154 +254,6 @@ def test_journal_scan_returns_to_default_cadence_once_a_session_starts() -> None
     assert len(shairport_calls) == 4
 
 
-def test_camilla_short_reads_are_watch_while_actively_streaming() -> None:
-    # While AirPlay IS streaming, recoverable Camilla short reads are a
-    # non-fatal warning (watch), not a hard issue.
-    now = [2000.0]
-    frames = [0, 240000]
-
-    def journal(_units, _since: float, _now: float) -> list[tuple[str, str]]:
-        if "jasper-camilla" not in _units:
-            return []
-        return [
-            ("jasper-camilla", "Capture read 768 frames instead of the requested 1024"),
-            ("jasper-camilla", "Capture read 960 frames instead of the requested 1024"),
-        ]
-
-    sampler = _sampler(
-        fanin_probe=lambda: _fanin_status(airplay_frames=frames.pop(0)),
-        journal_reader=journal,
-        mpris_probe=lambda: {"playing": True},
-        camilla_probe=lambda: None,
-        time_fn=lambda: now[0],
-    )
-
-    sampler._tick()            # records short reads + frame baseline
-    now[0] += 5.0
-    sampler._tick()            # frame rate now ~48 kHz
-    snap = sampler.snapshot()
-
-    assert snap["status"] == "watch"
-    assert snap["summary_5m"]["camilla_short_reads"] == 2
-    assert snap["summary_5m"]["camilla_playback_underruns"] == 0
-
-
-def test_idle_silence_at_full_rate_reads_inactive_not_ok() -> None:
-    # The airplay input lane free-runs at ~48 kHz of SILENCE with no
-    # sender, so a high frame rate must NOT read as "AirPlay path clean".
-    # shairport PlaybackStatus (MPRIS) is authoritative -> inactive.
-    # (2026-06-22 report: idle JTS2 showing frames with nothing playing.)
-    now = [4000.0]
-    frames = [0, 240000]
-    sampler = _sampler(
-        fanin_probe=lambda: _fanin_status(airplay_frames=frames.pop(0)),
-        journal_reader=lambda _unit, _since, _now: [],
-        mpris_probe=lambda: {"playing": False},
-        camilla_probe=lambda: None,
-        time_fn=lambda: now[0],
-    )
-
-    sampler._tick()
-    now[0] += 5.0
-    sampler._tick()
-    snap = sampler.snapshot()
-
-    assert snap["current"]["fanin"]["airplay"]["frames_per_sec"] == 48000.0
-    assert snap["status"] == "inactive"
-    assert snap["reason"] == "AirPlay not currently streaming"
-
-
-def test_idle_camilla_short_reads_do_not_escalate_to_watch() -> None:
-    # Benign Camilla short reads can occur on the idle (silence) pipeline.
-    # With AirPlay not streaming they must read "inactive", never "watch" —
-    # but they are still RECORDED for history/diagnostics.
-    now = [5000.0]
-
-    def journal(_units, _since: float, _now: float) -> list[tuple[str, str]]:
-        if "jasper-camilla" not in _units:
-            return []
-        return [(
-            "jasper-camilla",
-            "Capture read 586 frames instead of the requested 1024",
-        )]
-
-    sampler = _sampler(
-        fanin_probe=lambda: _fanin_status(airplay_frames=240000),
-        journal_reader=journal,
-        mpris_probe=lambda: {"playing": False},
-        camilla_probe=lambda: None,
-        time_fn=lambda: now[0],
-    )
-
-    sampler._tick()
-    snap = sampler.snapshot()
-
-    assert snap["status"] == "inactive"
-    assert snap["reason"] == "AirPlay not currently streaming"
-    assert snap["summary_5m"]["camilla_short_reads"] == 1
-
-
-def test_mpris_unavailable_reads_unknown_not_guessed_ok() -> None:
-    # If the shairport MPRIS probe fails, the silent free-running rate
-    # can't substitute -> unknown, not a guessed "ok".
-    now = [6000.0]
-    frames = [0, 240000]
-    sampler = _sampler(
-        fanin_probe=lambda: _fanin_status(airplay_frames=frames.pop(0)),
-        journal_reader=lambda _unit, _since, _now: [],
-        mpris_probe=lambda: None,
-        camilla_probe=lambda: None,
-        time_fn=lambda: now[0],
-    )
-
-    sampler._tick()
-    now[0] += 5.0
-    sampler._tick()
-    snap = sampler.snapshot()
-
-    assert snap["status"] == "unknown"
-    assert "playback status unavailable" in snap["reason"]
-
-
-def test_playing_but_frames_not_arriving_is_issue() -> None:
-    # shairport reports playing but the airplay lane is barely advancing
-    # (sender stalled / substream broke) -> a real fault, not "ok".
-    now = [7000.0]
-    frames = [0, 500]  # ~100 frames/s over 5 s, well under the 1000 floor
-    sampler = _sampler(
-        fanin_probe=lambda: _fanin_status(airplay_frames=frames.pop(0)),
-        journal_reader=lambda _unit, _since, _now: [],
-        mpris_probe=lambda: {"playing": True},
-        camilla_probe=lambda: None,
-        time_fn=lambda: now[0],
-    )
-
-    sampler._tick()
-    now[0] += 5.0
-    sampler._tick()
-    snap = sampler.snapshot()
-
-    assert snap["status"] == "issue"
-    assert "not receiving frames" in snap["reason"]
-
-
-def test_fanin_input_buffer_regression_is_issue() -> None:
-    now = [3000.0]
-    sampler = _sampler(
-        fanin_probe=lambda: _fanin_status(input_buffer_frames=2048),
-        journal_reader=lambda _unit, _since, _now: [],
-        mpris_probe=lambda: {"playing": False},
-        camilla_probe=lambda: None,
-        time_fn=lambda: now[0],
-    )
-
-    sampler._tick()
-    snap = sampler.snapshot()
-
-    assert snap["status"] == "issue"
-    assert "4096" in snap["reason"]
-
-
 def test_snapshot_returns_independent_nested_copies() -> None:
     now = [4000.0]
     sampler = _sampler(
@@ -460,23 +272,6 @@ def test_snapshot_returns_independent_nested_copies() -> None:
     fresh = sampler.snapshot()
     assert fresh["current"]["fanin"]["airplay"]["xrun_count"] == 0
     assert fresh["events"] == []
-
-
-def test_mpris_playing_waits_for_fanin_rate_baseline() -> None:
-    now = [5000.0]
-    sampler = _sampler(
-        fanin_probe=lambda: _fanin_status(airplay_frames=48000),
-        journal_reader=lambda _unit, _since, _now: [],
-        mpris_probe=lambda: {"playing": True},
-        camilla_probe=lambda: None,
-        time_fn=lambda: now[0],
-    )
-
-    sampler._tick()
-    snap = sampler.snapshot()
-
-    assert snap["status"] == "unknown"
-    assert "baseline" in snap["reason"]
 
 
 def test_default_journal_reader_uses_since_and_until(monkeypatch) -> None:
@@ -523,9 +318,8 @@ def test_default_journal_reader_fails_soft_when_journal_is_unavailable(
 
 
 def test_boot_warmup_suppresses_transient_audio_path_events() -> None:
-    # A reboot's content-xrun + AirPlay-resync settling must NOT flip the
-    # dashboard straight to "issue: recent audio-path recovery event"
-    # during the warmup window (the 2026-06-21 post-reboot dashboard).
+    # A reboot's content-xrun + AirPlay-resync settling must NOT show as
+    # incidents during the warmup window.
     now = [1000.0]
     statuses = [
         _fanin_status(airplay_frames=0, airplay_xruns=5, output_frames=0),
@@ -559,7 +353,6 @@ def test_boot_warmup_suppresses_transient_audio_path_events() -> None:
     assert snap["summary_5m"]["fanin_airplay_xruns"] == 0
     assert snap["summary_5m"]["shairport_underruns"] == 0
     assert snap["events"] == []
-    assert snap["status"] != "issue"
 
     # Past the warmup window a genuine recovery event surfaces again.
     now[0] = 1000.0 + 121.0
@@ -569,7 +362,6 @@ def test_boot_warmup_suppresses_transient_audio_path_events() -> None:
     assert snap["warmup_active"] is False
     assert snap["suppressed_reason"] is None
     assert snap["summary_5m"]["fanin_airplay_xruns"] == 2
-    assert snap["status"] == "issue"
 
 
 def test_airplay_connect_grace_suppresses_session_establish() -> None:
@@ -602,12 +394,10 @@ def test_airplay_connect_grace_suppresses_session_establish() -> None:
         sampler._tick()
         snap = sampler.snapshot()
         assert snap["suppressed_reason"] == "airplay_connect"
-        assert snap["connect_grace_until"] == 5076.0
         assert snap["summary_5m"]["shairport_sync_errors"] == 0
         assert snap["summary_5m"]["fanin_airplay_xruns"] == 0
         assert snap["summary_5m"]["camilla_short_reads"] == count
         assert {event["type"] for event in snap["events"]} == {"camilla_short_read"}
-        assert snap["status"] == "watch"
     assert calls == [
         (("shairport-sync",), 5000.0, 5000.0),
         (("jasper-camilla",), 5000.0, 5000.0),
@@ -621,7 +411,6 @@ def test_airplay_connect_grace_suppresses_session_establish() -> None:
     assert snap["suppressed_reason"] is None
     assert snap["summary_5m"]["shairport_sync_errors"] == 1
     assert snap["summary_5m"]["fanin_airplay_xruns"] == 1
-    assert snap["status"] == "issue"
 
 
 def _material_short_read_lines(count: int, frames: int = 970) -> list[str]:

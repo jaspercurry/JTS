@@ -302,8 +302,6 @@ def _technical(
             "route_config_hash": route_state.get("route_config_hash"),
         },
         "airplay": {
-            "status": ap.get("status"),
-            "reason": ap.get("reason"),
             "mpris": copy.deepcopy(current.get("mpris")),
             "camilla": copy.deepcopy(current.get("camilla")),
             "summary_5m": copy.deepcopy(ap.get("summary_5m")),
