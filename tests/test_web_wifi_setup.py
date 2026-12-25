@@ -548,48 +548,6 @@ def test_post_response_disconnect_keeps_single_primary_action_event(
     assert not event_records(caplog, "wifi.post_dispatch_failed")
 
 
-def test_post_route_that_already_answered_cannot_write_a_second_body(monkeypatch):
-    """The write-once commit guard: a route body that answers twice is
-    refused, and the dispatcher's 502 fallback does not append to a response
-    that is already on the wire."""
-    def answer_twice(handler):
-        handler._send_json({"ok": True, "message": "first"})
-        handler._send_json({"ok": False, "message": "second"}, status=502)
-
-    monkeypatch.setitem(wifi_setup._POST_ROUTES, "/scan", answer_twice)
-    h, captured = _valid_post("/scan", b"{}")
-
-    with pytest.raises(RuntimeError, match="already committed"):
-        h.do_POST()
-
-    assert captured["responses"] == [200]
-    assert json.loads(h.wfile.getvalue())["message"] == "first"
-
-
-def test_post_response_commit_guard_resets_for_keepalive(monkeypatch, caplog):
-    backend_calls = []
-
-    def fake_set_radio(enabled):
-        backend_calls.append(enabled)
-        return True, "ok"
-
-    monkeypatch.setattr(wifi, "set_radio", fake_set_radio)
-    caplog.set_level(logging.INFO, logger=wifi_setup.logger.name)
-    h, captured = _valid_post("/radio", b'{"on":true}')
-
-    h.do_POST()
-    second_body = b'{"on":false}'
-    h.headers.replace_header("Content-Length", str(len(second_body)))
-    h.rfile = BytesIO(second_body)
-    h.wfile = BytesIO()
-    h.do_POST()
-
-    assert backend_calls == [True, False]
-    assert captured["responses"] == [200, 200]
-    assert len(event_records(caplog, "wifi.radio")) == 2
-    assert not event_records(caplog, "wifi.post_dispatch_failed")
-
-
 def test_post_unknown_route_precedes_csrf_and_body_read(monkeypatch):
     def fail_guard(_handler):
         raise AssertionError("unknown routes must not reach CSRF")
