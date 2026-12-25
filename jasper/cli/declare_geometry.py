@@ -22,29 +22,24 @@ from jasper.audio_measurement.measurement_geometry import (
 from ._refusal import EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, answer, failed
 from ._unit_pair import METRES, MILLIMETRES, add_unit_pair, unit_pair_meters
 
-_M, _MM = METRES[1], MILLIMETRES[1]
-#: Each declared field's ``set`` flag, its metres per unit, and its placeholder; the first three are required.
+#: Each declared field's ``set`` flag and its placeholder; the first three place the speaker and the microphone.
 _FLAGS = {
-    "speaker_height_m": ("--speaker-height-m", _M, "<m>"), "mic_height_m": ("--mic-height-m", _M, "<m>"),
-    "distance_m": ("--distance-m", _M, "<m>"), "ceiling_height_m": ("--ceiling-height-m", _M, "<m>"),
-    "cabinet_back_wall_m": ("--cabinet-back-wall-mm", _MM, "<mm>"),
-    "cabinet_depth_m": ("--cabinet-depth-mm", _MM, "<mm>"), "cabinet_width_m": ("--cabinet-width-mm", _MM, "<mm>"),
-    "cabinet_height_m": ("--cabinet-height-mm", _MM, "<mm>"), "toe_in_degrees": ("--toe-in-degrees", 1.0, "<degrees>"),
-    "side_wall_m": ("--side-wall-m", _M, "<m>"),
+    "speaker_height_m": ("--speaker-height-m", "<m>"), "mic_height_m": ("--mic-height-m", "<m>"),
+    "distance_m": ("--distance-m", "<m>"), "ceiling_height_m": ("--ceiling-height-m", "<m>"),
+    "cabinet_back_wall_m": ("--cabinet-back-wall-mm", "<mm>"),
+    "cabinet_depth_m": ("--cabinet-depth-mm", "<mm>"), "cabinet_width_m": ("--cabinet-width-mm", "<mm>"),
+    "cabinet_height_m": ("--cabinet-height-mm", "<mm>"), "toe_in_degrees": ("--toe-in-degrees", "<degrees>"),
+    "side_wall_m": ("--side-wall-m", "<m>"),
 }
+_PLACEMENT = tuple(_FLAGS)[:3]
 
 
 def set_words(geometry: DeclaredGeometry | None, missing: list[str]) -> tuple[str, ...]:
-    """The ``setup geometry set`` call that keeps every declared field and asks for each ``missing`` one: ``set``
-    replaces the whole file."""
-    declared = geometry.to_dict() if geometry is not None else {}
-    words: list[str] = [TUNE, "setup", "geometry", "set"]
-    for index, (name, (flag, per_unit, placeholder)) in enumerate(_FLAGS.items()):
-        if name in declared:
-            words += [flag, f"{round(declared[name] / per_unit, 6):g}"]
-        elif name in missing or index < 3:
-            words += [flag, placeholder]
-    return tuple(words)
+    """The ``setup geometry set`` call that asks for each ``missing`` field; the first one asks for the
+    placement too."""
+    asked = {*missing, *(() if geometry is not None else _PLACEMENT)}
+    return (TUNE, "setup", "geometry", "set",
+            *(word for name, words in _FLAGS.items() if name in asked for word in words))
 
 
 def _answered(view: str, path: str, geometry: DeclaredGeometry) -> int:
@@ -53,20 +48,24 @@ def _answered(view: str, path: str, geometry: DeclaredGeometry) -> int:
                   next=[{"call": tune_call("status", installed=True), "why": "where tuning stands now"}])
 
 
+def _given(args: argparse.Namespace) -> dict[str, float]:
+    """The fields this call names, in metres and degrees."""
+    values = {name: args.toe_in_degrees if name == "toe_in_degrees" else unit_pair_meters(
+        args, name.removesuffix("_m"), metric=MILLIMETRES if flag.endswith("-mm") else METRES)
+        for name, (flag, _) in _FLAGS.items()}
+    return {name: value for name, value in values.items() if value is not None}
+
+
 def _cmd_set(args: argparse.Namespace) -> int:
     try:
-        geometry = DeclaredGeometry(
-            speaker_height_m=unit_pair_meters(args, "speaker-height"),  # type: ignore[arg-type]  # required group
-            mic_height_m=unit_pair_meters(args, "mic-height"),  # type: ignore[arg-type]
-            distance_m=unit_pair_meters(args, "distance"),  # type: ignore[arg-type]
-            ceiling_height_m=unit_pair_meters(args, "ceiling-height"),
-            cabinet_back_wall_m=unit_pair_meters(args, "cabinet-back-wall", metric=MILLIMETRES),
-            cabinet_depth_m=unit_pair_meters(args, "cabinet-depth", metric=MILLIMETRES),
-            cabinet_width_m=unit_pair_meters(args, "cabinet-width", metric=MILLIMETRES),
-            cabinet_height_m=unit_pair_meters(args, "cabinet-height", metric=MILLIMETRES),
-            toe_in_degrees=args.toe_in_degrees,
-            side_wall_m=unit_pair_meters(args, "side-wall"),
-        )
+        stored = load_declared_geometry(args.path)
+    except (OSError, ValueError, KeyError, TypeError):
+        stored = None  # This call is the repair of a file that cannot be read (ADR-0388).
+    given = _given(args)
+    if stored is None and (unplaced := [_FLAGS[name][0] for name in _PLACEMENT if name not in given]):
+        args.usage(f"no readable geometry is stored, so this call needs {', '.join(unplaced)}")
+    try:
+        geometry = DeclaredGeometry(**{**(stored.to_dict() if stored is not None else {}), **given})
     except ValueError as exc:
         return failed(EXIT_REFUSED, "declared_geometry_invalid", {"error": str(exc), "field": getattr(exc, "field", None)},
                       next_call=((TUNE, "setup", "geometry", "set", "--help"), "the flags and their units"))
@@ -94,11 +93,13 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
                                              "the gate ends at the first declared bounce, and fit rear reads the "
                                              "cabinet (issue #3502, ADR-0427, ADR-0479)")
     verbs = parser.add_subparsers(dest="setup_verb", required=True)
-    set_parser = verbs.add_parser("set", help="store the declared rig geometry")
-    add_unit_pair(set_parser, "speaker-height", required=True,
+    set_parser = verbs.add_parser("set", help="store the flags given and keep every other stored field; the first "
+                                              "call needs both heights and the distance")
+    set_parser.set_defaults(usage=set_parser.error)
+    add_unit_pair(set_parser, "speaker-height", required=False,
                   label="speaker acoustic-centre height, from the floor")
-    add_unit_pair(set_parser, "mic-height", required=True, label="microphone capsule height, from the floor")
-    add_unit_pair(set_parser, "distance", required=True,
+    add_unit_pair(set_parser, "mic-height", required=False, label="microphone capsule height, from the floor")
+    add_unit_pair(set_parser, "distance", required=False,
                   label="horizontal distance from the speaker's acoustic centre to the microphone capsule")
     add_unit_pair(set_parser, "ceiling-height", required=False, label="ceiling height (optional)")
     add_unit_pair(set_parser, "cabinet-back-wall", required=False, metric=MILLIMETRES,

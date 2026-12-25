@@ -483,7 +483,5 @@ def test_fit_rear_refuses_by_code(capsys, tmp_path, monkeypatch, geometry, topol
     assert (code, refused["code"]) == expected[:2]
     assert refused.get("evidence", {}).items() >= expected[2].items()
     if expected[1] == REAR_RECIPE_GEOMETRY_UNDECLARED:
-        # set replaces the whole file: the call keeps each declared value and asks for the missing one.
-        words = shlex.split(refused["next"][0]["call"])
-        assert words[words.index("--cabinet-width-mm") + 1] == "<mm>"
-        assert words[words.index("--cabinet-depth-mm") + 1] == "220"
+        # set keeps every stored field, so the call asks for the missing one alone.
+        assert shlex.split(refused["next"][0]["call"])[-3:] == ["set", "--cabinet-width-mm", "<mm>"]

@@ -15,11 +15,10 @@ cardioid is on (ADR-0509). `status` then shows the rear stage as applied: go to
 step 4 or 5. Without the sizes the rear woofer stays muted.
 
 1. With the person, declare the cabinet's outside width, height and depth, its
-   toe-in, and the gap from its back to the wall. `setup geometry set`
-   replaces the whole file, so give every field again
-   (`setup geometry set --speaker-height-m … --mic-height-m … --distance-m …
+   toe-in, and the gap from its back to the wall: `setup geometry set
    --cabinet-width-mm … --cabinet-height-mm … --cabinet-depth-mm …
-   --cabinet-back-wall-mm … --toe-in-degrees …`).
+   --cabinet-back-wall-mm … --toe-in-degrees …`. It keeps every other stored
+   field; the first call also needs both heights and the distance.
 2. `fit rear --out <document.json>` computes the document with no round or
    microphone, and prints each number and its source. A `--brief` field
    (`path_m`, `r`, `handover_hz`, `top_hz`, `level_db`) replaces that number.
