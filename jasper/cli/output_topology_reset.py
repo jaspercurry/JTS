@@ -22,9 +22,10 @@ from jasper.audio_hardware.output_topology_runtime import (
     read_before,
     reset_to_unconfigured,
     topology_summary,
+    unconfigured_draft,
 )
 from jasper.output.topology import OutputTopologyError
-from jasper.output.topology_store import new_topology_draft, topology_path
+from jasper.output.topology_store import load_output_topology, topology_path
 
 
 def _describe(summary: dict[str, Any]) -> str:
@@ -95,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
         result: dict[str, Any] = {
             "topology_path": str(topology_path(path)),
             "before": read_before(path),
-            "after": topology_summary(new_topology_draft()),
+            "after": topology_summary(unconfigured_draft(load_output_topology(path))),
             "reconcile": {"ok": None, "skipped": True},
         }
         if args.json:

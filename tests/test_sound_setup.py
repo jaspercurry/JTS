@@ -125,8 +125,8 @@ from jasper.output.topology import (
 )
 from jasper.output.topology_store import new_topology_draft
 from jasper.output.topology_store import (
-    OutputTopologyMutation,
     load_output_topology,
+    load_output_topology_strict,
     output_topology_mutation,
     save_output_topology,
 )
@@ -1913,67 +1913,6 @@ def _apple_dongle_detected() -> None:
     ))
 
 
-def _dac8x_detected() -> None:
-    write_output_hardware_state(OutputHardwareState(
-        profile_id="hifiberry_dac8x",
-        profile_label="HiFiBerry DAC8x",
-        status="ready",
-        physical_output_count=8,
-    ))
-
-
-def test_reset_adopts_hardware_read_after_parking(monkeypatch):
-    save_output_topology(OutputTopology.from_mapping(_passive_left_topology_payload()))
-    _apple_dongle_detected()
-    read_hardware = sound_active_speaker.load_output_hardware_state
-    save = OutputTopologyMutation.save
-    events = []
-
-    def assert_transaction_held():
-        with pytest.raises(TimeoutError):
-            with output_topology_mutation(timeout_sec=0):
-                pass
-
-    def checked_read():
-        assert_transaction_held()
-        events.append("read")
-        return read_hardware()
-
-    def checked_save(self, topology):
-        assert_transaction_held()
-        assert topology.speaker_groups == ()
-        events.append("write")
-        return save(self, topology)
-
-    def checked_clear():
-        assert_transaction_held()
-        events.append("clear")
-        return {"status": "cleared"}
-
-    def park_and_commit(_topology, commit, **_kwargs):
-        _dac8x_detected()
-        with monkeypatch.context() as patch:
-            patch.setattr(sound_active_speaker, "load_output_hardware_state", checked_read)
-            return _RuntimeMutation(commit())
-
-    monkeypatch.setattr(OutputTopologyMutation, "save", checked_save)
-    monkeypatch.setattr(
-        "jasper.active_speaker.runtime_convergence.park_and_commit_topology",
-        park_and_commit,
-    )
-    monkeypatch.setattr(
-        "jasper.active_speaker.reset.clear_active_speaker_setup_state", checked_clear,
-    )
-    _stub_reconcile(monkeypatch, {"ok": True})
-
-    result = sound_active_speaker._reset_output_topology_payload({})
-
-    assert events == ["read", "write", "clear"]
-    assert result["reset"]["status"] == "reset"
-    assert load_output_topology().hardware.device_id == "hifiberry_dac8x"
-    assert load_output_topology().speaker_groups == ()
-
-
 def test_reset_after_a_normal_save_clears_the_layout(monkeypatch):
     monkeypatch.setattr(
         "jasper.active_speaker.reset.clear_active_speaker_setup_state",
@@ -1987,6 +1926,32 @@ def test_reset_after_a_normal_save_clears_the_layout(monkeypatch):
 
     assert reset["saved"] is True
     assert reset["output_topology"]["speaker_groups"] == []
+
+
+@pytest.mark.parametrize("path", ["/setup/save-layout", "/setup/reset"])
+def test_a_layout_file_that_cannot_be_read_is_replaced_from_the_page(monkeypatch, tmp_path: Path, path):
+    """Audio always stops first: nothing says what the old layout plays."""
+    from jasper.web import correction_crossover_v2_state as v2state
+
+    layout = _passive_left_topology_payload()
+    (tmp_path / "output_topology.json").write_text("{not json")
+    monkeypatch.setattr(v2state, "_state_path_override", tmp_path / "v2_state.json")
+    replaced = []
+
+    def park_and_commit(_topology, commit, *, replacement=None, **_kwargs):
+        replaced.append(replacement)
+        return _RuntimeMutation(commit())
+
+    monkeypatch.setattr("jasper.active_speaker.runtime_convergence.park_and_commit_topology", park_and_commit)
+    _stub_reconcile(monkeypatch, {"ok": True})
+
+    with sound_server(tmp_path) as base:
+        answer = json.loads(json_post_with_csrf(base, path, {"output_topology": layout}).read())
+
+    assert replaced == [None]
+    groups = load_output_topology_strict().speaker_groups
+    assert len(groups) == (len(layout["speaker_groups"]) if path == "/setup/save-layout" else 0)
+    assert answer["setup"]["stage"] == ("tune" if groups else "layout")
 
 
 #: The artifacts ``clear_active_speaker_setup_state`` unlinks that an env var redirects.
@@ -2052,42 +2017,6 @@ def test_reset_unlinks_nothing_when_the_audio_stop_fails(monkeypatch, tmp_path: 
 
     assert events == ["outputd-stop"]
     assert all(path.exists() for path in paths)
-
-
-def test_reset_cleanup_failure_keeps_new_topology_and_does_not_restore_old_graph(
-    monkeypatch,
-    tmp_path: Path,
-) -> None:
-    topology_path = tmp_path / "output_topology.json"
-    save_output_topology(new_topology_draft(name="Old intent"), topology_path)
-    events: list[str] = []
-
-    def park_and_commit(_topology, commit, **_kwargs):
-        events.append("park")
-        committed = commit()
-        events.append("converge-new-graph")
-        return _RuntimeMutation(committed)
-
-    monkeypatch.setattr(
-        "jasper.active_speaker.runtime_convergence.park_and_commit_topology",
-        park_and_commit,
-    )
-
-    def fail_cleanup():
-        events.append("cleanup")
-        raise OSError("cleanup failed")
-
-    monkeypatch.setattr(
-        "jasper.active_speaker.reset.clear_active_speaker_setup_state",
-        fail_cleanup,
-    )
-    _stub_reconcile(monkeypatch, {"ok": True})
-
-    payload = sound_active_speaker._reset_output_topology_payload({})
-
-    assert events == ["park", "cleanup", "converge-new-graph"]
-    assert load_output_topology(topology_path).speaker_groups == ()
-    assert payload["reset"]["status"] == "needs_attention"
 
 
 def test_active_speaker_baseline_http_route_is_exposed(

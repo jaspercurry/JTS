@@ -16,11 +16,16 @@ from pathlib import Path
 from typing import Any, Callable
 
 from jasper.platform.log_event import log_event
-from jasper.output.topology import OutputTopology, OutputTopologyError
+from jasper.output.classify import (
+    detected_hardware_adoption_precondition,
+    load_state as load_output_hardware_state,
+)
+from jasper.output.topology import OutputHardware, OutputTopology, OutputTopologyError
 from jasper.output.topology_store import (
     load_output_topology_strict,
     new_topology_draft,
     output_topology_mutation,
+    topology_hardware_from_state,
     topology_path,
 )
 from jasper.platform.service_units import (
@@ -104,38 +109,55 @@ def trigger_reconcile(*, reason: str = "output_topology_reset") -> dict[str, Any
     return result
 
 
+def unconfigured_draft(last: OutputTopology) -> OutputTopology:
+    """The layout a reset saves: no speaker groups, on the attached DAC when it is usable.
+
+    With none attached, ``last``'s DAC stays as a description: zero groups means unconfigured, and
+    audio stays parked.
+    """
+    observed = load_output_hardware_state()
+    if observed is not None and detected_hardware_adoption_precondition(observed)["allowed"]:
+        return new_topology_draft(hardware=OutputHardware.from_mapping(topology_hardware_from_state(observed)))
+    return new_topology_draft(hardware=last.hardware)
+
+
 def reset_to_unconfigured(
     *,
     path: str | Path | None = None,
     reconcile: bool = True,
     controller_factory: Callable[[], Any] | None = None,
 ) -> dict[str, Any]:
-    """Park audio, clear setup, save empty intent, then run the reconciler."""
+    """Park audio, save empty intent, clear setup, then run the reconciler.
+
+    ``status`` is ``reset``, ``converging`` (the reconciler outlived the wait, #3094) or
+    ``needs_attention``.
+    """
 
     from jasper.active_speaker.reset import clear_active_speaker_setup_state  # lazy: import cost (yaml)
     from jasper.active_speaker.runtime_convergence import park_and_commit_topology  # lazy: import cost (numpy/scipy)
 
     target = topology_path(path)
     with output_topology_mutation(target) as mutation:
-        after = new_topology_draft()
         try:
-            snapshot = mutation.snapshot()
-            before = topology_summary(snapshot.topology)
-            park_topology = snapshot.topology
+            last = mutation.snapshot().topology
+            before = topology_summary(last)
         except OutputTopologyError as exc:
             # Corrupt intent cannot describe a safe route. Park with the
             # topology-independent empty draft, then replace the bad bytes.
+            last = new_topology_draft()
             before = {
                 "readable": False,
                 "error": str(exc),
                 "speaker_groups": [],
             }
-            park_topology = after
+        after: OutputTopology
+        saved_revision: str
         setup_reset: dict[str, Any]
 
         def commit_unconfigured() -> OutputTopology:
-            nonlocal setup_reset
-            mutation.save(after)
+            nonlocal after, saved_revision, setup_reset
+            after = unconfigured_draft(last)
+            saved_revision = mutation.save(after)
             try:
                 setup_reset = clear_active_speaker_setup_state()
             except (OSError, RuntimeError, TypeError, ValueError) as exc:
@@ -148,17 +170,26 @@ def reset_to_unconfigured(
             return after
 
         runtime = park_and_commit_topology(
-            park_topology,
+            last,
             commit_unconfigured,
             controller_factory=controller_factory,
         )
         reconcile_result = (
             trigger_reconcile() if reconcile else {"ok": None, "skipped": True}
         )
+    if setup_reset.get("status") == "partial" or not runtime.convergence.ok:
+        status = "needs_attention"
+    elif reconcile_result.get("converging"):
+        status = "converging"
+    else:
+        status = "needs_attention" if reconcile_result.get("ok") is False else "reset"
     log_event(
         logger,
         "output_topology.reset",
         path=str(target),
+        result=status,
+        topology_revision=saved_revision,
+        device_id=after.hardware.device_id,
         before_status=before.get("status"),
         before_groups=len(before.get("speaker_groups") or []),
         after_status=after.status,
@@ -168,8 +199,10 @@ def reset_to_unconfigured(
         cleanup_status=setup_reset.get("status"),
         cleanup_error=setup_reset.get("error"),
         reconcile_ok=reconcile_result.get("ok"),
+        reconcile_converging=bool(reconcile_result.get("converging")),
     )
     return {
+        "status": status,
         "topology_path": str(target),
         "before": before,
         "after": topology_summary(after),
@@ -186,4 +219,5 @@ __all__ = [
     "reset_to_unconfigured",
     "topology_summary",
     "trigger_reconcile",
+    "unconfigured_draft",
 ]

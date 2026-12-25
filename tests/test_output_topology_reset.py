@@ -11,7 +11,9 @@ import pytest
 from jasper.audio_hardware import output_topology_runtime as topology_runtime
 from jasper.output.classify import OutputHardwareState, write_state
 from jasper.output.topology import OutputTopology
-from jasper.output.topology_store import load_output_topology_strict, save_output_topology
+from jasper.output.topology_store import (
+    OutputTopologyMutation, load_output_topology_strict, output_topology_mutation, save_output_topology,
+)
 
 
 class _ParkResult:
@@ -100,6 +102,45 @@ def test_reset_parks_before_saving_empty_topology(
     assert result["after"]["speaker_groups"] == []
     assert result["parked"]["ok"] is True
     assert load_output_topology_strict().speaker_groups == ()
+
+
+@pytest.mark.parametrize("attached, kept", [("ready", "hifiberry_dac8x"), ("missing", "apple_usb_c_dongle")])
+def test_reset_adopts_the_hardware_it_reads_after_parking(
+    topo_path: Path, monkeypatch: pytest.MonkeyPatch, attached: str, kept: str,
+) -> None:
+    """A DAC that cannot be used leaves the last layout's DAC as the description."""
+    save_output_topology(_active_topology())
+    events: list[str] = []
+
+    def record(event, call):
+        def spy(*args):
+            with pytest.raises(TimeoutError), output_topology_mutation(timeout_sec=0):
+                pass
+            events.append(event)
+            return call(*args)
+        return spy
+
+    def park_and_commit(_topology, commit, **_kwargs):
+        write_state(OutputHardwareState(
+            profile_id="hifiberry_dac8x", profile_label="HiFiBerry DAC8x",
+            status=attached, physical_output_count=8,
+        ))
+        monkeypatch.setattr(topology_runtime, "load_output_hardware_state",
+                            record("read", topology_runtime.load_output_hardware_state))
+        commit()
+        return type("_MutationResult", (), {"parked": _ParkResult(), "convergence": _ParkResult()})()
+
+    monkeypatch.setattr(OutputTopologyMutation, "save", record("write", OutputTopologyMutation.save))
+    monkeypatch.setattr("jasper.active_speaker.runtime_convergence.park_and_commit_topology", park_and_commit)
+    monkeypatch.setattr("jasper.active_speaker.reset.clear_active_speaker_setup_state",
+                        record("clear", lambda: {"status": "cleared"}))
+
+    result = topology_runtime.reset_to_unconfigured(reconcile=False)
+
+    assert events == ["read", "write", "clear"]
+    assert result["status"] == "reset"
+    saved = load_output_topology_strict()
+    assert (saved.hardware.device_id, saved.speaker_groups) == (kept, ())
 
 
 def test_reset_recovers_from_corrupt_topology(
@@ -253,6 +294,7 @@ def test_cleanup_failure_keeps_new_topology_and_does_not_restore_old_graph(
 
     assert events == ["park", "cleanup", "converge-new-graph"]
     assert load_output_topology_strict().speaker_groups == ()
+    assert result["status"] == "needs_attention"
     assert result["active_speaker_reset"] == {
         "status": "partial",
         "error": "OSError: cleanup failed",
