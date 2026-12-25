@@ -110,7 +110,7 @@ def measure_priors(
     no delay".
 
     ``applied_alignment`` reaches MEASURE alone, the only phase that commits an
-    alignment; handing it to VERIFY or a cloud pose puts the speaker's current
+    alignment; handing it to a cloud pose puts the speaker's current
     answer inside a comparison meant to be independent of it.
     ``ambient_report`` is CHECK's measured room floor, ``None`` only where CHECK
     produced none, leaving the SNR verdict honestly absent.

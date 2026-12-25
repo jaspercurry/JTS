@@ -4861,9 +4861,6 @@ def test_level_match_frame_agrees_with_the_fit_frame_on_the_jts3_corpus(forecast
     assert summed_spread_db(L3_RUN5_BROKEN_TRIM_DB) > best + 10.0
 
 
-# R18 — honest post-apply verification (issues #1868 / #1654)
-
-
 def test_alignment_snr_uses_the_shared_sweep_band(monkeypatch):
     from jasper.audio_measurement.program_analysis.response import _driver_snr_block
 

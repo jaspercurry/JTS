@@ -363,7 +363,7 @@ class SummedFit:
 class MeasurementPriors:
     """Per-analysis priors the program itself does not carry.
 
-    ``crossover_fc_hz`` scopes the overlap band and the VERIFY window;
+    ``crossover_fc_hz`` scopes the overlap band;
     ``align_search_ms`` bounds the delay search; ``target_capture_dbfs`` is
     the capture-peak ceiling of the CHECK gain solve.
 

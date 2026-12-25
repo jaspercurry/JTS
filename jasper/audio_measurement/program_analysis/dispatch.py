@@ -159,7 +159,7 @@ def analyze_program_capture(
     elif program.phase == PROGRAM_PHASE_VERIFY:
         analysis = _analyze_verify(
             program, capture, sample_rate, global_offset, locations,
-            calibration, geometry, priors, frame_ledger,
+            calibration, geometry, frame_ledger,
         )
     else:
         raise ValueError(f"unknown phase: {program.phase!r}")
@@ -653,9 +653,8 @@ def _build_candidate(
 
 def _analyze_verify(
     program, capture, sample_rate, global_offset, locations,
-    calibration, geometry, priors, frame_ledger,
+    calibration, geometry, frame_ledger,
 ) -> ProgramAnalysis:
-    fc_hz = float(priors.crossover_fc_hz) if priors.crossover_fc_hz else None
     seg = program.segment("sweep_verify")
     full_ir, pre = deconvolve_window(
         capture,
@@ -663,7 +662,7 @@ def _analyze_verify(
     )
     summed = driver_response(
         "summed", full_ir, sample_rate,
-        calibration=calibration, ambient_report=None, fc_hz=fc_hz,
+        calibration=calibration, ambient_report=None, fc_hz=None,
         radiated_band_hz=_radiated_band_hz(seg),
         geometry=geometry,
     )
