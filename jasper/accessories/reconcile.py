@@ -76,28 +76,23 @@ logger = logging.getLogger(__name__)
 BLUEZ_BUS = "org.bluez"
 DEVICE_IFACE = "org.bluez.Device1"
 VOICE_UNIT = JASPER_VOICE_SERVICE
-# Where wake detection runs, jasper-aec-reconcile owns the voice-input gate
-# marker and the voice start/park decision; we hand our half back to it rather
-# than deciding here — see refresh_voice_input. Where it is not installed, see
-# voice_follows_accessory_mic.
+# Owns the voice-input gate marker and the voice start/park decision where wake
+# detection runs. See refresh_voice_input.
 VOICE_INPUT_GATE_UNIT = AEC_RECONCILE_SERVICE
 BLUEZ_DISCOVERY_TIMEOUT_SEC = 5.0
-# Per adapter host, on a pass that restarts it: one try-restart, then one
-# active-state probe of the result.
+# One try-restart, then one active-state probe of the result.
 _ADAPTER_SYSTEMCTL_CALLS = 2
 _ADAPTER_TIMEOUT_BUDGET_SEC = (
     _ADAPTER_SYSTEMCTL_CALLS * SYSTEMCTL_TIMEOUT_SEC
 )
-# One state probe, then exactly one verb — for the handoff (show the gate owner,
-# then start it or try-restart voice) and for direct ownership (probe voice, then
-# start/restart/stop it) alike. See refresh_voice_input, converge_voice_unit.
+# One state probe, then exactly one verb. See refresh_voice_input and
+# converge_voice_unit.
 _VOICE_REFRESH_SYSTEMCTL_CALLS = 2
 _VOICE_REFRESH_TIMEOUT_BUDGET_SEC = (
     _VOICE_REFRESH_SYSTEMCTL_CALLS * SYSTEMCTL_TIMEOUT_SEC
 )
-# A host restart returns once the process exists; its adapter still has to
-# import and ask BlueZ before a source may be armed. Unmeasured on a Pi Zero
-# 2 W: the owner pass times it.
+# A host restart returns once the process exists; its adapter still has to import
+# and ask BlueZ before a source may be armed. Unmeasured on a Pi Zero 2 W.
 _ADAPTER_VERIFY_TIMEOUT_SEC = 10.0
 _ADAPTER_VERIFY_POLL_SEC = 0.25
 _OWNER_OPERATION_TIMEOUT_BUDGET_SEC = (
@@ -109,11 +104,11 @@ _OWNER_OPERATION_TIMEOUT_BUDGET_SEC = (
 
 
 class AccessoryReconcileError(RuntimeError):
-    """Accessory state could not converge authoritatively."""
+    """Accessory state could not converge."""
 
 
 class BluetoothSourceIntentError(AccessoryReconcileError):
-    """Bluetooth intent was unreadable, so accessory services were parked."""
+    """Bluetooth intent was unreadable, so the accessory sources were withdrawn."""
 
 
 class AdapterHostRefreshError(AccessoryReconcileError):
@@ -122,7 +117,6 @@ class AdapterHostRefreshError(AccessoryReconcileError):
 
 @dataclass(frozen=True)
 class AccessoryMicPlan:
-    """Resolved accessory mic state from current BlueZ device records."""
 
     sources: Mapping[str, str]
     active_profiles: tuple[str, ...]
@@ -133,7 +127,7 @@ def _is_truthy(value) -> bool:
 
 
 def adapter_mic_hosts() -> tuple[str, ...]:
-    """Every process this reconciler asks to re-read the published sources."""
+    """Every process that must re-read the published sources."""
 
     return tuple(sorted({
         str(profile.mic.adapter_host_service)
@@ -152,11 +146,10 @@ def _device_name(props: Mapping[str, object]) -> str:
 def plan_from_bluez_objects(
     managed: Mapping[str, Mapping[str, Mapping[str, object]]],
 ) -> AccessoryMicPlan:
-    """Return the active manual mic sources implied by BlueZ devices.
+    """The manual mic sources implied by BlueZ devices.
 
-    A profile becomes active only once BlueZ has a paired record for a matching
-    advertised name. Nearby scan results that merely look like a WiiM Remote 2
-    do not start daemons or open voice mic sources.
+    Only a PAIRED record for a matching advertised name counts; a nearby scan
+    result does not open a voice mic source.
     """
 
     sources: dict[str, str] = {}
@@ -187,7 +180,7 @@ def write_manual_mic_env(
     path: str = DEFAULT_ACCESSORY_MIC_ENV_FILE,
     header: str = "",
 ) -> bool:
-    """Publish a sources file. Returns True when on-disk state changed."""
+    """Returns True when on-disk state changed."""
 
     target = Path(path)
     body = render_manual_mic_env(sources, header=header)
@@ -212,7 +205,7 @@ def write_manual_mic_env(
 
 
 def _publish(sources: Mapping[str, str], path: str, *, header: str = "") -> bool:
-    """``write_manual_mic_env``, with a failed write made authoritative."""
+    """``write_manual_mic_env``; a failed write fails the pass."""
     try:
         return write_manual_mic_env(sources, path=path, header=header)
     except OSError as exc:
@@ -222,8 +215,8 @@ def _publish(sources: Mapping[str, str], path: str, *, header: str = "") -> bool
 
 
 def _body(path: str) -> str:
-    """A published file's body, "" when there is none. A failed read is as
-    authoritative as a failed write."""
+    """A published file's body, "" when there is none. A failed read fails the
+    pass."""
     try:
         return Path(path).read_text(encoding="utf-8", errors="replace")
     except FileNotFoundError:
@@ -233,13 +226,9 @@ def _body(path: str) -> str:
 
 
 async def _verify_adapters(sources: Sequence[str]) -> tuple[str, ...]:
-    """Wait, bounded, for each source's adapter to report a BlueZ answer.
-
-    That answer — the remote connected, or asleep — is the readiness check a
-    source passes before it is armed (ADR-0372): it passes once ``not_armed``
-    is all that stops it streaming. Returns failure lines for the caller's
-    list, like ``refresh_adapter_hosts``.
-    """
+    """Wait, bounded, for each source's adapter to report a BlueZ answer, the
+    remote connected or asleep. That is the readiness check a source passes before
+    it is armed (ADR-0372). Returns failure lines."""
     deadline = time.monotonic() + _ADAPTER_VERIFY_TIMEOUT_SEC
     while True:
         snap = accessory_status.snapshot()
@@ -293,7 +282,7 @@ def _unit_command_failure(
     *,
     systemctl: Systemctl,
 ) -> str | None:
-    """Run one systemctl verb against ``unit``; the failure line, or None."""
+    """The failure line, or None."""
 
     try:
         result = _invoke_systemctl(command, systemctl=systemctl)
@@ -319,24 +308,17 @@ def refresh_adapter_hosts(
     require_active: bool,
     systemctl: Systemctl = _systemctl,
 ) -> tuple[str, ...]:
-    """Converge each adapter host against the sources just published.
+    """Restart the adapter hosts when asked, then check that they run. Returns
+    failure lines.
 
-    ``restart`` is the *apply* step and runs only when the published set
-    changed, because a restart is what makes the host re-read the file, or
-    when the install needs the host on its new code. ``try-restart`` only,
-    never enable/disable/stop: the host is the always-on HID bridge, whose
-    unit state the installer owns, and stopping it for an unpaired accessory
-    would take volume and push-to-talk with it.
+    ``try-restart`` only, never enable/disable/stop: the host is the always-on HID
+    bridge, and stopping it for an unpaired accessory would take volume and
+    push-to-talk with it.
 
-    ``require_active`` is the *observe* step and runs on every pass, changed
-    set or not. ``try-restart`` succeeds against a host that is stopped or
-    ``failed``, and a host past its start limit stays that way across every
-    later no-op pass — while voice, ``/state`` and the doctor all keep
-    reporting the accessory microphone the published file names. So while a
-    source IS published, a host that is not running is a failure every time it
-    is observed, not only on the pass that published it. The restart is
-    blocking, not ``--no-block``, so the probe observes the restart it asked
-    for.
+    ``require_active`` runs on every pass, changed set or not: ``try-restart``
+    succeeds against a stopped or ``failed`` host, while voice, ``/state`` and the
+    doctor keep reporting the microphone the published file names. The restart is
+    blocking, not ``--no-block``, so the probe observes the restart it asked for.
     """
 
     failures: list[str] = []
@@ -354,31 +336,20 @@ def refresh_adapter_hosts(
 
 
 def _gate_owner_state(*, systemctl: Systemctl) -> str:
-    """``enabled`` / ``parked`` / ``absent`` / ``masked`` for the gate owner.
+    """``enabled`` / ``parked`` / ``absent`` / ``masked`` for the gate owner. Only
+    ``enabled`` may be started; the others are separate because each one sends an
+    operator somewhere different.
 
-    ``enabled`` is the only one that may be started. The distinctions are
-    load-bearing rather than cosmetic: the first three all exist in the field,
-    and each not-enabled state sends an operator somewhere different.
+    * **absent**: ``LoadState=not-found``, as on a streambox install.
+    * **masked**: a deliberate operator act; the remedy is ``systemctl unmask``,
+      not the installer.
+    * **parked**: installed but not enabled, which a full speaker converted to a
+      streambox leaves behind. ``systemctl start`` on such a unit *succeeds*, so
+      never start one: its pass runs ``systemctl enable jasper-voice.service``, and
+      a box whose voice follows the accessory mic owns that unit with start/stop
+      only (ADR-0217).
 
-    * **enabled** — full speaker profile; ``install_systemd_units`` installs and
-      enables the unit.
-    * **absent** — ``LoadState=not-found``. ``install_streambox_systemd_units``
-      installs neither reconciler (both ``install`` lines live in
-      ``install_systemd_units``). ``not-found`` observed on jts4 2026-08-07.
-    * **masked** — ``LoadState=masked``. Same action as ``absent`` (never
-      start), separate state because the remediation is not: masking is a
-      deliberate operator act, and telling them "not installed" sends them to
-      re-run the installer instead of to ``systemctl unmask``.
-    * **parked** — installed but ``UnitFileState`` is not enabled, which a
-      full speaker converted to a streambox leaves behind. ``systemctl start``
-      on such a unit *succeeds*, so never start one: its
-      ``clear_voice_input_absent`` runs ``systemctl enable
-      jasper-voice.service``, and a box whose voice follows the accessory mic
-      owns that unit with start/stop only (ADR-0217).
-
-    Reads ``LoadState``/``UnitFileState`` rather than branching on an exit code,
-    matching ``jasper/local_sources/source_intent.py``. Any unexpected failure answers
-    ``absent``, which is the conservative direction: we do not start anything.
+    Any unexpected failure answers ``absent``: we do not start anything.
     """
     try:
         result = systemctl(
@@ -407,38 +378,23 @@ def _gate_owner_state(*, systemctl: Systemctl) -> str:
 def refresh_voice_input(*, systemctl: Systemctl = _systemctl) -> str:
     """Converge jasper-voice after the accessory half of the voice-input gate moved.
 
-    Restarting voice is not enough on its own. ``jasper-voice.service`` carries
-    ``ConditionPathExists=!/var/lib/jasper/voice-input-absent``, and on a box
-    with no local microphone that marker is present — so the unit is *gated
-    off*, a restart can never converge it, and a freshly-paired remote is never
-    read (issue #2205).
+    A voice restart is not enough: with no local microphone the unit is gated off
+    by ``ConditionPathExists=!/var/lib/jasper/voice-input-absent``, so a freshly
+    paired remote would never be read (issue #2205).
 
-    **The gate owner is enabled** → start it. It is the marker's single writer:
-    it re-derives "is there usable voice input?" across BOTH halves and takes
-    the matching action (clear the marker and start voice, or write it and
-    park). Deciding here would give this reconciler a second job and put two
-    writers on one fact. ``--no-block`` because the owner may restart outputd
-    and the AEC bridge, and this oneshot is ordered
-    ``Before=jasper-voice.service`` — it must queue the work, not wait on it.
+    **The gate owner is enabled** → start it. It is the marker's single writer and
+    re-derives "is there usable voice input?" across BOTH halves. ``--no-block``
+    because the owner may restart outputd and the AEC bridge, and this oneshot is
+    ordered ``Before=jasper-voice.service``: it must queue the work, not wait on
+    it.
 
-    **Otherwise** (absent or deliberately parked — see ``_gate_owner_state``) →
-    ``try-restart`` jasper-voice. That restarts it **iff it is already running**,
-    so a live push-to-talk session picks up the new source, and a box whose
-    profile parked the voice brain is never started by us. On such a box nothing
-    writes the marker, so voice is never gated off for a missing local mic and
-    there is nothing for a gate owner to re-derive.
+    **Otherwise** → ``try-restart`` jasper-voice, so a running daemon picks up the
+    new source and a parked one is never started by us. Measured on jts4: it
+    returns rc=0 and does nothing against a loaded-``inactive`` unit and a
+    ``failed`` one.
 
-    ``try-restart``'s no-op property was measured, not assumed: on jts4
-    (2026-08-07) it returned rc=0 and left ``ExecMainStartTimestamp`` unchanged
-    against both a loaded-``inactive`` unit and a deliberately-``failed`` one,
-    while a plain ``start`` on the same unit did re-run it.
-
-    Bounded at two ``systemctl`` calls on every path — the budget
-    ``_VOICE_REFRESH_SYSTEMCTL_CALLS`` claims and
-    ``tests/test_systemd_hardening.py`` holds against the unit's
-    ``TimeoutStartSec``.
-
-    Returns the action taken, for the reconcile log line.
+    At most two ``systemctl`` calls on every path, which the unit's
+    ``TimeoutStartSec`` relies on. Returns the action taken, for the log line.
     """
     owner = _gate_owner_state(systemctl=systemctl)
     if owner == "enabled":
@@ -453,7 +409,6 @@ def refresh_voice_input(*, systemctl: Systemctl = _systemctl) -> str:
         unit=VOICE_INPUT_GATE_UNIT,
         state=owner,
     )
-    # try-restart, not restart: never start a unit that is not already running.
     restarted = _invoke_systemctl(
         ("--no-block", "try-restart", VOICE_UNIT),
         systemctl=systemctl,
@@ -462,16 +417,11 @@ def refresh_voice_input(*, systemctl: Systemctl = _systemctl) -> str:
 
 
 def voice_follows_accessory_mic() -> bool:
-    """Whether this box's voice brain lives and dies with the accessory mic.
+    """True exactly when the install profile lacks wake detection: the paired
+    remote is then the only microphone, and this reconciler owns
+    ``jasper-voice.service`` outright. See ADR-0217.
 
-    True exactly when the install profile lacks wake detection. Nothing
-    installs ``jasper-aec-reconcile`` there, so no gate owner exists to hand
-    the decision back to and the paired remote is the only microphone: this
-    reconciler owns ``jasper-voice.service`` outright. See
-    docs/adr/0217-a-streambox-runs-the-assistant-only-while-a-mic-bearing-remote-is-paired.md
-
-    An unreadable install role answers False, which keeps the gate-owner
-    handoff — the conservative direction, since that path never starts a
+    An unreadable install role answers False: the gate-owner path never starts a
     stopped voice daemon.
     """
 
@@ -504,17 +454,12 @@ def converge_voice_unit(
 ) -> tuple[str, tuple[str, ...]]:
     """Run jasper-voice for exactly as long as an accessory mic is published.
 
-    Start and stop only, never enable or disable: unit enablement belongs to
-    the installer, and re-arming ``WantedBy`` here would make a box that boots
-    with no remote paired start a voice daemon with no microphone.
+    Start and stop only, never enable or disable: re-arming ``WantedBy`` here
+    would make a box that boots with no remote paired start a voice daemon with no
+    microphone. ``restart`` only when the sources changed under a live daemon,
+    which reads them at startup.
 
-    ``restart`` only when published sources changed under a live daemon — the
-    one case a plain ``start`` cannot converge, because the daemon reads its
-    sources from the env file at startup. Bounded at
-    ``_VOICE_REFRESH_SYSTEMCTL_CALLS``.
-
-    Returns the action taken plus any systemctl failures, which join the
-    adapter's in the caller's failure list.
+    Returns the action taken plus any systemctl failures.
     """
 
     action: str
@@ -559,10 +504,9 @@ async def reconcile_once(
     try:
         bluetooth_enabled = source_intent_enabled(Source.BLUETOOTH)
     except RuntimeError as exc:
-        # The intent file is non-root-writable input. An explicit malformed
-        # value must never fall back to Bluetooth's shipped-on default. Park
-        # every optional adapter, clear its voice source, then fail the oneshot
-        # so the operator sees the invalid source-of-truth state.
+        # An explicit malformed value must never fall back to Bluetooth's
+        # shipped-on default: withdraw every source, then fail the oneshot so the
+        # operator sees it.
         bluetooth_enabled = False
         intent_error = BluetoothSourceIntentError(
             f"cannot read Bluetooth source intent: {exc}"
@@ -590,17 +534,14 @@ async def reconcile_once(
             ) from exc
         plan = plan_from_bluez_objects(managed)
     else:
-        # Bluetooth Off and role parking are authoritative even when BlueZ still
-        # has paired records. Do not query D-Bus: BlueZ may be powered down or
-        # deliberately retained only as shared control-plane infrastructure.
+        # Bluetooth Off and role parking win even when BlueZ still has paired
+        # records. BlueZ may be powered down, so do not query D-Bus.
         plan = AccessoryMicPlan(sources={}, active_profiles=())
 
-    # Withdraw, instruct the host, then arm (ADR-0372). A source stays armed
-    # only while its adapter runs untouched, so a pass that restarts the host
-    # withdraws every source first and re-arms each once verified. A failed
-    # read or write is authoritative, not the fail-soft I/O class main() exits
-    # 0 on: a failed unlink under Bluetooth Off leaves the adapter streaming
-    # behind a green oneshot.
+    # Withdraw, instruct the host, then arm (ADR-0372): a source stays armed only
+    # while its adapter runs untouched. A failed read or write fails the pass: a
+    # failed unlink under Bluetooth Off would leave the adapter streaming behind a
+    # green oneshot.
     plan_file = adapter_plan_path(env_file)
     armed_body = _body(env_file)
     host_changed = restart_hosts or render_manual_mic_env(
@@ -706,8 +647,8 @@ def main(argv: list[str] | None = None) -> int:
 
     args = _parse_args(argv)
     configure_logging()
-    # A claimed request names its own requester; --reason is the fallback for
-    # the direct boot/install starts, which carry no request file.
+    # A claimed request names its own requester; the direct boot/install starts
+    # carry no request file.
     reason = claim_reconcile_request(args.reason_file) or args.reason
     try:
         asyncio.run(reconcile_once(

@@ -10,5 +10,5 @@ from typing import Any
 
 
 def variant_value(value: Any) -> Any:
-    """Unwrap a dbus-next Variant while accepting already-plain values."""
+    """Unwrap a dbus-next Variant; a plain value passes through."""
     return getattr(value, "value", value)

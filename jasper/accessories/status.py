@@ -18,18 +18,15 @@ from typing import Any
 from .mic_env import accessory_mic_env_path, adapter_plan_path, read_accessory_mic_sources
 from .registry import adapter_mic_profiles
 
-# jasper-input's RuntimeDirectory (deploy/systemd/jasper-input.service).
-# systemd reaps it on stop, so a file that exists describes the process
-# running now; no staleness stamp is needed.
+# jasper-input's RuntimeDirectory. systemd reaps it on stop, so a file that exists
+# describes the process running now; no staleness stamp is needed.
 STATUS_PATH = "/run/jasper-input/status.json"
 
-# Why a registered accessory mic cannot stream right now, most fundamental
-# first. `not_armed` is an adapter that answered BlueZ for a source its reader
-# does not count as armed: the reconciler has not armed it (a pass is arming
-# it, or its check timed out), or the voice daemon started before it was
-# (ADR-0372). `disconnected` is a remote's normal sleep. `unsubscribed` is a
-# connected remote the adapter's last attempt could not subscribe to; its retry
-# repeats that attempt.
+# Why a registered accessory mic cannot stream right now, most fundamental first.
+# `not_armed`: the adapter answered BlueZ, but the reconciler has not armed the
+# source, or the voice daemon started before it did (ADR-0372). `disconnected` is
+# a remote's normal sleep. `unsubscribed` is a connected remote whose last
+# subscribe attempt failed; the retry repeats it.
 MIC_NOT_READY_ADAPTER_DOWN = "adapter_down"
 MIC_NOT_READY_LINK_UNKNOWN = "link_unknown"
 MIC_NOT_READY_NOT_ARMED = "not_armed"
@@ -40,11 +37,8 @@ MIC_NOT_READY_UNSUBSCRIBED = "unsubscribed"
 def snapshot(status_path: str | os.PathLike = STATUS_PATH) -> dict[str, Any]:
     """``bridges`` maps each bridge to ``restarts`` (failures since the process
     started) and ``last_error`` (the exception class name, set only while the
-    bridge waits out its backoff). A bridge that supervises sub-tasks adds its
-    own key — the HID bridge's ``readers`` carries one entry per attached
-    device node (an unplug drops it), because that bridge stays healthy while
-    every reader under it is dead; a mic adapter's ``link`` carries its
-    :class:`MicLink` facts.
+    bridge waits out its backoff), plus its own detail: the HID bridge's
+    ``readers``, or a mic adapter's ``link`` (its :class:`MicLink` facts).
     Never raises: a missing or unreadable file reads as ``published: False``."""
     try:
         with open(status_path, encoding="utf-8") as f:
@@ -56,11 +50,9 @@ def snapshot(status_path: str | os.PathLike = STATUS_PATH) -> dict[str, Any]:
 class MicLink:
     """A mic adapter's live facts, published in its jasper-input status entry.
 
-    Set at the end of each attempt to subscribe, so a reconnect goes from
-    disconnected to ready in one step. ``connected`` is None until the adapter
-    has asked BlueZ, and again after an attempt that could not reach it.
-    ``subscribed`` means voice notifications are on. Readers derive readiness
-    through :func:`mic_not_ready_reason` only.
+    ``connected`` is None until the adapter has asked BlueZ, and again after an
+    attempt that could not reach it. ``subscribed`` means voice notifications are
+    on. Readers derive readiness through :func:`mic_not_ready_reason` only.
     """
 
     def __init__(self) -> None:
@@ -82,11 +74,11 @@ class MicLink:
 def mic_not_ready_reason(
     source_id: str, snap: Mapping[str, Any] | None = None, *, armed: bool = True,
 ) -> str | None:
-    """Why ``source_id`` cannot stream, or None when it can.
+    """Why ``source_id`` cannot stream, or None when it can: armed, connected and
+    subscribed.
 
-    Ready is armed, connected and subscribed. The adapter runs as the
-    jasper-input bridge named after its source id, so a missing entry, or one
-    in restart backoff, is an adapter that is not running.
+    The adapter runs as the jasper-input bridge named after its source id, so a
+    missing entry, or one in restart backoff, is an adapter that is not running.
     """
     entry = (snapshot() if snap is None else snap)["bridges"].get(source_id)
     if not isinstance(entry, dict) or entry.get("last_error") is not None:
@@ -120,9 +112,8 @@ def mic_readiness(
     armed: Iterable[str], snap: Mapping[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Each armed or registered accessory mic's readiness, as
-    ``/state.voice.push_to_talk`` and the doctor report it. ``armed`` is what
-    the reader counts as armed: the reconciler's published set, or the sources
-    a running voice daemon opened."""
+    ``/state.voice.push_to_talk`` and the doctor report it. ``armed`` is the
+    reconciler's published set, or the sources a running voice daemon opened."""
     snap = snapshot() if snap is None else snap
     published = frozenset(armed)
     out: dict[str, dict[str, Any]] = {}
