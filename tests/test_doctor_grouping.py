@@ -398,19 +398,6 @@ def test_check_grouping_invalid_config_warns(monkeypatch):
     assert r.reason == grouping.REASON_CONFIG_INVALID
 
 
-def test_check_grouping_healthy_row_reason_is_a_string(monkeypatch):
-    # The report schema types `reason` as a string on every row.
-    _patch_grouping(monkeypatch, _grouping_cfg(**_FOLLOWER))
-    monkeypatch.setattr(
-        grouping, "_grouping_runtime",
-        lambda _cfg: {"health": "ok", "detail": "up", "pair_lock": {"status": "off"}},
-    )
-
-    r = grouping.check_grouping()
-
-    assert (r.status, r.reason) == ("ok", "")
-
-
 def test_check_grouping_leader_reads_degraded_when_config_not_piped(
     monkeypatch, tmp_path
 ):
@@ -440,31 +427,20 @@ def test_check_grouping_leader_reads_degraded_when_config_not_piped(
 @pytest.mark.parametrize(
     "snapclient_state, dac_content, status, reason",
     [
-        # Health degraded (leader unreachable) wins outright — reported once,
-        # never doubled up with the pair-lock verdict it also drives.
         ("failed", None, "warn", grouping.REASON_RUNTIME_DEGRADED),
-        # Health ok, no local outputd STATUS to read: the pair lock's own
-        # terminal branch — clock lock is unobservable from Snapcast RPC,
-        # which is `ok` with a reason, not a permanent warn (ADR-0233 r.3).
-        ("active", None, "ok", grouping.REASON_PAIR_LOCK_UNKNOWN),
-        # Health ok, local FIFO serving bytes: same terminal branch — bytes
-        # flowing is not proof of clock lock, still `ok` with a reason.
-        (
-            "active", {"enabled": True, "serving_fifo": True}, "ok",
-            grouping.REASON_PAIR_LOCK_UNKNOWN,
-        ),
-        # Health ok, local FIFO NOT serving bytes: the pair lock's own
-        # degraded branch.
+        ("active", None, "ok", ""),
+        ("active", {"enabled": True, "serving_fifo": True}, "ok", ""),
         (
             "active", {"enabled": True, "serving_fifo": False}, "warn",
-            grouping.REASON_PAIR_LOCK_DEGRADED,
+            grouping.REASON_RUNTIME_DEGRADED,
         ),
+        # An active endpoint: CamillaDSP owns the DAC path, so outputd's
+        # bonded lane is off on purpose.
+        ("active", {"enabled": False}, "ok", ""),
     ],
     ids=[
-        "unreachable-leader",
-        "pair-lock-unknown-no-status",
-        "pair-lock-unknown-clock-unobservable",
-        "pair-lock-degraded-fifo-not-serving",
+        "leader-unreachable", "outputd-unreadable", "lane-served",
+        "lane-starved", "lane-off",
     ],
 )
 def test_check_grouping_follower_verdicts(

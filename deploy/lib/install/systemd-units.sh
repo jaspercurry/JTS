@@ -572,8 +572,6 @@ install_grouping_unit_files() {
         "0644 deploy/systemd/jasper-snapserver.service ${SYSTEMD_DIR}/jasper-snapserver.service" \
         "0644 deploy/systemd/jasper-snapclient.service ${SYSTEMD_DIR}/jasper-snapclient.service" \
         "0644 deploy/systemd/jasper-grouping-reconcile.service ${SYSTEMD_DIR}/jasper-grouping-reconcile.service" \
-        "0644 deploy/systemd/jasper-grouping-reconcile-trailing.service ${SYSTEMD_DIR}/jasper-grouping-reconcile-trailing.service" \
-        "0755 deploy/bin/jasper-grouping-reconcile-trailing /usr/local/sbin/jasper-grouping-reconcile-trailing" \
         "0755 deploy/bin/jasper-grouping-reconcile-kick /usr/local/sbin/jasper-grouping-reconcile-kick"
 }
 

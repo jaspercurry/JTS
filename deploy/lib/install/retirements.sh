@@ -77,6 +77,8 @@ JASPER_RETIRED_FILES=(
     "/etc/systemd/system/jasper-bluetooth-web.service"
     "/etc/systemd/system/jasper-bluetooth-web.socket"
     "/etc/systemd/system/sockets.target.wants/jasper-bluetooth-web.socket"
+    "/etc/systemd/system/jasper-grouping-reconcile-trailing.service"
+    "/usr/local/sbin/jasper-grouping-reconcile-trailing"
     /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3
     /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3-*.dist-info
 )
@@ -97,6 +99,7 @@ JASPER_RETIRED_UNITS=(
     "camillagui-proxy.service"
     "camillagui.service"
     "jasper-camilla-recover.service"
+    "jasper-grouping-reconcile-trailing.service"
     # Folded into jasper-web; each socket must release its port before
     # install_systemd_units restarts jasper-web.socket.
     "jasper-system-web.socket"

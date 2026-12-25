@@ -72,7 +72,6 @@ MANAGED_UNITS = frozenset({
     "jasper-aec-init.service",
     AEC_RECONCILE_SERVICE,
     "jasper-grouping-reconcile.service",
-    "jasper-grouping-reconcile-trailing.service",
     CAMILLA_SERVICE,
     OUTPUTD_SERVICE,
     # jasper.route.coupling restarts fan-in to apply a coupling or

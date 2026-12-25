@@ -18,8 +18,6 @@ from tests.control_server_fixtures import (
     _grouping_test_setup,
     _isolate_household_secret,
     _post,
-    _record_broker,
-    _recording_popen,
     server_with_coordinator,
 )
 
@@ -51,11 +49,11 @@ def test_grouping_kick_event_reports_only_successful_spawn(monkeypatch, caplog, 
     with caplog.at_level(logging.INFO):
         if launch_fails:
             with pytest.raises(OSError):
-                grouping._launch_grouping_reconciler_kick("test")
+                grouping._kick_grouping_reconciler()
         else:
-            grouping._launch_grouping_reconciler_kick("test")
+            grouping._kick_grouping_reconciler()
     events = [json.loads(record.message) for record in caplog.records]
-    assert events == ([] if launch_fails else [{"event": "grouping.reconciler_kick", "reason": "test"}])
+    assert events == ([] if launch_fails else [{"event": "grouping.reconciler_kick"}])
 
 
 def test_grouping_set_leader_writes_env_and_kicks_reconciler(
@@ -112,18 +110,22 @@ def test_grouping_set_enable_rejects_active_speaker_setup_block(
     assert popens == []
 
 
-def test_grouping_set_disabled_writes_off_and_kicks(
+def test_an_unpair_right_after_a_pair_is_applied_at_once(
     monkeypatch, tmp_path, server_with_coordinator,
 ):
     base, _ = server_with_coordinator
     env, popens = _grouping_test_setup(monkeypatch, tmp_path)
 
+    _post(f"{base}/grouping/set", {
+        "enabled": True, "role": "leader", "channel": "left",
+        "bond_id": "living-room",
+    })
     status, body = _post(f"{base}/grouping/set", {"enabled": False})
 
     assert status == 200
     assert body["enabled"] is False
     assert "JASPER_GROUPING=off" in env.read_text()
-    assert _GROUPING_KICK in popens
+    assert popens == [_GROUPING_KICK, _GROUPING_KICK]
 
 
 def test_grouping_set_disabled_ignores_active_speaker_setup_block(
@@ -152,91 +154,6 @@ def test_grouping_set_disabled_ignores_active_speaker_setup_block(
     assert body["enabled"] is False
     assert "JASPER_GROUPING=off" in env.read_text()
     assert _GROUPING_KICK in popens
-
-
-def test_grouping_set_delay_burst_coalesces_kicks_and_applies_last_env(
-    monkeypatch, tmp_path, server_with_coordinator,
-):
-    """A delay/crossover sweep can POST /grouping/set every few seconds."""
-    import jasper.control.handlers.grouping as srv_mod
-
-    base, _ = server_with_coordinator
-    env = tmp_path / "grouping.env"
-    now = [1000.0]
-    timers = []
-    applied: list[tuple[str, str]] = []
-
-    class FakeHandle:
-        daemon = False
-
-        def __init__(self, delay, callback):
-            self.delay = delay
-            self.callback = callback
-            self.cancelled = False
-
-        def cancel(self):
-            self.cancelled = True
-
-        def fire(self):
-            assert not self.cancelled
-            self.callback()
-
-    def launch(reason: str) -> None:
-        applied.append((reason, env.read_text()))
-
-    def schedule_trailing(delay, run_trailing, _mark_applied):
-        handle = FakeHandle(delay, run_trailing)
-        timers.append(handle)
-        return handle
-
-    monkeypatch.setattr(srv_mod, "GROUPING_ENV_FILE", str(env))
-    monkeypatch.setattr(
-        srv_mod,
-        "_grouping_reconciler_kick_coalescer",
-        srv_mod._GroupingReconcilerKickCoalescer(
-            cooldown_s=60.0,
-            launch=launch,
-            clock=lambda: now[0],
-            trailing_scheduler=schedule_trailing,
-            cancel_external_trailing=lambda: None,
-        ),
-    )
-
-    body = {
-        "enabled": True,
-        "role": "follower",
-        "channel": "right",
-        "bond_id": "living-room",
-        "leader_addr": "jts.local",
-    }
-    offsets_and_delays = [
-        (0.0, 0.5),
-        (7.0, 1.0),
-        (16.0, 1.5),
-        (27.0, 2.0),
-        (35.0, 2.5),
-        (44.0, 3.0),
-    ]
-
-    for offset, left_delay_ms in offsets_and_delays:
-        now[0] = 1000.0 + offset
-        status, body_resp = _post(
-            f"{base}/grouping/set",
-            {**body, "left_delay_ms": left_delay_ms},
-        )
-        assert status == 200, body_resp
-
-    assert [reason for reason, _text in applied] == ["leading"]
-    assert "JASPER_GROUPING_LEFT_DELAY_MS=0.500" in applied[0][1]
-    assert len(timers) == 1
-    assert timers[0].delay == pytest.approx(53.0)
-    assert "JASPER_GROUPING_LEFT_DELAY_MS=3.000" in env.read_text()
-
-    now[0] = 1060.0
-    timers[0].fire()
-
-    assert [reason for reason, _text in applied] == ["leading", "trailing"]
-    assert "JASPER_GROUPING_LEFT_DELAY_MS=3.000" in applied[-1][1]
 
 
 def test_grouping_set_trim_only_live_applies_without_reconciler(
@@ -330,162 +247,6 @@ def test_grouping_set_trim_only_falls_back_to_reconciler_on_live_apply_failure(
     }
     assert body["reconciler_kicked"] is True
     assert _GROUPING_KICK in popens
-
-
-_TRAILING_UNIT = "jasper-grouping-reconcile-trailing.service"
-
-
-def test_grouping_trailing_scheduler_arms_durable_service(monkeypatch, tmp_path):
-    import jasper.control.handlers.grouping as srv_mod
-
-    broker_calls = _record_broker(monkeypatch)
-    timers = []
-    marks = []
-    launches = []
-    delay_file = tmp_path / "grouping-reconcile-trailing-delay"
-
-    class FakeTimer:
-        daemon = False
-
-        def __init__(self, delay, callback):
-            self.delay = delay
-            self.callback = callback
-            self.started = False
-            self.cancelled = False
-            timers.append(self)
-
-        def start(self):
-            self.started = True
-
-        def cancel(self):
-            self.cancelled = True
-
-        def fire(self):
-            assert self.started
-            assert not self.cancelled
-            self.callback()
-
-    monkeypatch.setattr(
-        srv_mod,
-        "_GROUPING_RECONCILE_TRAILING_DELAY_FILE",
-        str(delay_file),
-    )
-
-    srv_mod._schedule_grouping_reconciler_trailing_kick(
-        53.0,
-        lambda: launches.append("trailing"),
-        lambda: marks.append("applied"),
-        timer_factory=FakeTimer,
-    )
-
-    assert broker_calls == [("restart", [_TRAILING_UNIT], 5.0, True)]
-    assert len(timers) == 1
-    assert timers[0].delay == pytest.approx(53.0)
-    assert delay_file.read_text() == "53\n"
-
-    timers[0].fire()
-
-    assert marks == ["applied"]
-    assert launches == []
-
-
-def test_grouping_trailing_scheduler_falls_back_to_process_timer(
-    monkeypatch, tmp_path,
-):
-    import jasper.control.handlers.grouping as srv_mod
-
-    broker_calls = _record_broker(monkeypatch, ok=False)
-    timers = []
-    marks = []
-    launches = []
-    popens: list[list[str]] = []
-    delay_file = tmp_path / "grouping-reconcile-trailing-delay"
-
-    class FakeTimer:
-        daemon = False
-
-        def __init__(self, delay, callback):
-            self.delay = delay
-            self.callback = callback
-            self.started = False
-            self.cancelled = False
-            timers.append(self)
-
-        def start(self):
-            self.started = True
-
-        def cancel(self):
-            self.cancelled = True
-
-        def fire(self):
-            assert self.started
-            assert not self.cancelled
-            self.callback()
-
-    monkeypatch.setattr(srv_mod.subprocess, "Popen", _recording_popen(popens))
-    monkeypatch.setattr(
-        srv_mod,
-        "_GROUPING_RECONCILE_TRAILING_DELAY_FILE",
-        str(delay_file),
-    )
-
-    srv_mod._schedule_grouping_reconciler_trailing_kick(
-        12.0,
-        lambda: launches.append("trailing"),
-        lambda: marks.append("applied"),
-        timer_factory=FakeTimer,
-    )
-
-    assert broker_calls == [("restart", [_TRAILING_UNIT], 5.0, True)]
-    # A restart the broker reports as failed may still have landed in PID 1.
-    assert popens == [["systemctl", "stop", "--no-block", _TRAILING_UNIT]]
-    assert len(timers) == 1
-    assert timers[0].delay == pytest.approx(12.0)
-    assert delay_file.read_text() == "12\n"
-
-    timers[0].fire()
-
-    assert launches == ["trailing"]
-    assert marks == []
-
-
-def test_grouping_trailing_delay_file_is_clamped_and_rounded(
-    monkeypatch, tmp_path,
-):
-    import jasper.control.handlers.grouping as srv_mod
-
-    delay_file = tmp_path / "grouping-reconcile-trailing-delay"
-    monkeypatch.setattr(
-        srv_mod,
-        "_GROUPING_RECONCILE_TRAILING_DELAY_FILE",
-        str(delay_file),
-    )
-
-    srv_mod._write_grouping_reconciler_trailing_delay(12.2)
-    assert delay_file.read_text() == "13\n"
-
-    srv_mod._write_grouping_reconciler_trailing_delay(999.0)
-    assert delay_file.read_text() == "60\n"
-
-
-def test_grouping_trailing_delay_write_is_atomic_and_leaves_no_tempfile(
-    monkeypatch, tmp_path,
-):
-    import jasper.control.handlers.grouping as srv_mod
-
-    # Its own subdirectory, isolated from other fixtures' files under
-    # tmp_path: the pin below asserts this is the ONLY file present.
-    delay_file = tmp_path / "run" / "grouping-reconcile-trailing-delay"
-    monkeypatch.setattr(
-        srv_mod,
-        "_GROUPING_RECONCILE_TRAILING_DELAY_FILE",
-        str(delay_file),
-    )
-
-    srv_mod._write_grouping_reconciler_trailing_delay(5.0)
-
-    assert delay_file.read_text() == "5\n"
-    assert list(delay_file.parent.iterdir()) == [delay_file]
 
 
 def test_grouping_set_rejects_invalid_role_without_writing(

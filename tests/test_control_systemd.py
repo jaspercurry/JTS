@@ -11,7 +11,6 @@ import subprocess
 from pathlib import Path
 
 from tests.systemd_unit_helpers import (
-    assignments_for as _assignments_for,
     value_for as _value_for,
     values_for as _values_for,
 )
@@ -19,12 +18,6 @@ from tests.systemd_unit_helpers import (
 
 REPO = Path(__file__).resolve().parents[1]
 UNIT_PATH = REPO / "deploy" / "systemd" / "jasper-control.service"
-GROUPING_TRAILING_SERVICE_PATH = (
-    REPO / "deploy" / "systemd" / "jasper-grouping-reconcile-trailing.service"
-)
-GROUPING_TRAILING_HELPER_PATH = (
-    REPO / "deploy" / "bin" / "jasper-grouping-reconcile-trailing"
-)
 GROUPING_KICK_HELPER_PATH = (
     REPO / "deploy" / "bin" / "jasper-grouping-reconcile-kick"
 )
@@ -41,50 +34,6 @@ def test_unit_file_exists():
     assert UNIT_PATH.exists(), (
         f"jasper-control.service missing at {UNIT_PATH}."
     )
-
-
-def test_grouping_reconcile_trailing_service_runs_fixed_helper():
-    from jasper.control.handlers import grouping as control_server
-
-    unit = GROUPING_TRAILING_SERVICE_PATH.read_text()
-    assert (
-        _assignments_for(unit, "ExecStart")
-        == ("/usr/local/sbin/jasper-grouping-reconcile-trailing",)
-    )
-    assert _values_for(unit, "Environment") == (
-        "JASPER_GROUPING_TRAILING_DELAY_FILE="
-        f"{control_server._GROUPING_RECONCILE_TRAILING_DELAY_FILE}",
-    )
-    assert _value_for(unit, "NoNewPrivileges") == "true"
-    assert _values_for(unit, "CapabilityBoundingSet") == ()
-
-
-def test_grouping_reconcile_trailing_helper_uses_decimal_delay(tmp_path):
-    delay_file = tmp_path / "delay"
-    delay_file.write_text("008\n")
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    sleep_log = tmp_path / "sleep.log"
-    systemctl_log = tmp_path / "systemctl.log"
-
-    sleep = bin_dir / "sleep"
-    sleep.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$1\" > {sleep_log}\n")
-    sleep.chmod(0o755)
-    kick = bin_dir / "jasper-grouping-reconcile-kick"
-    kick.write_text(f"#!/bin/sh\nprintf '%s\\n' kick > {systemctl_log}\n")
-    kick.chmod(0o755)
-
-    env = {
-        **os.environ,
-        "PATH": f"{bin_dir}:{os.environ['PATH']}",
-        "JASPER_GROUPING_TRAILING_DELAY_FILE": str(delay_file),
-        "JASPER_GROUPING_KICK_HELPER": str(kick),
-    }
-
-    subprocess.run([str(GROUPING_TRAILING_HELPER_PATH)], env=env, check=True)
-
-    assert sleep_log.read_text() == "8\n"
-    assert systemctl_log.read_text() == "kick\n"
 
 
 def test_grouping_reconcile_kick_joins_then_queues_fresh_pass(tmp_path):

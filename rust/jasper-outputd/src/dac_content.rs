@@ -110,9 +110,9 @@ pub struct DacContentMetrics {
     /// True when the lane filled the LAST period with real audio.
     ///
     /// **The name is the wire's, and it is load-bearing.** Python reads
-    /// `dac_content.serving_fifo` for the pair-lock verdict
-    /// (`jasper.multiroom.state`, `jasper.control.grouping_supervisor`), where
-    /// it means "bytes are flowing" and explicitly NOT "sample lock proven".
+    /// `dac_content.serving_fifo` (`jasper.multiroom.state`,
+    /// `jasper.control.grouping_supervisor`), where it means "bytes are
+    /// flowing" and explicitly NOT "sample lock proven".
     /// The field keeps this name because renaming it would break those
     /// readers.
     ///

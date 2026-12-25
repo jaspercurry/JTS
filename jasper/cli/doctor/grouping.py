@@ -36,8 +36,6 @@ REASON_NOT_APPLICABLE = "not_applicable"
 
 REASON_CONFIG_INVALID = "config_invalid"
 REASON_RUNTIME_DEGRADED = "runtime_degraded"
-REASON_PAIR_LOCK_DEGRADED = "pair_lock_degraded"
-REASON_PAIR_LOCK_UNKNOWN = "pair_lock_unknown"
 
 REASON_RING_CONFD_MISSING = "ring_confd_missing"
 REASON_RING_PROBE_UNAVAILABLE = "ring_probe_unavailable"
@@ -196,32 +194,14 @@ def _grouping_runtime(cfg: GroupingConfig) -> dict:
 
 @doctor_check()
 def check_grouping() -> CheckResult:
-    """Verify /var/lib/jasper/grouping.env is consistent AND actually up,
-    and surface the composite pair-lock truth the ``/grouping`` endpoint uses.
+    """Verify /var/lib/jasper/grouping.env is consistent AND actually up.
 
-    `warn` on two failure classes, worst wins:
+    `warn` on two failure classes:
       - **config invalid** — GroupingConfig.error's fail-LOUD "enabled but
         broken" state;
-      - **runtime degraded** — a snap unit the reconciler's plan wants
-        running is not `active` (e.g. a follower whose snapclient can't
-        reach its leader, a leader whose snapserver is down), OR a bonded
-        leader whose active CamillaDSP config does not write the
-        snapserver pipe — §7's "make it visible, not invisible"; OR the
-        composite pair-lock verdict's own degraded branch (local FIFO
-        bytes not flowing, or snapcast clients connected but not all
-        audible/reachable). A degraded runtime health always yields a
-        degraded pair lock too (mirrored detail), so that case is
-        reported once, as runtime-degraded.
-
-    The composite verdict's terminal branch is `unknown`, not a failure:
-    Snapcast's documented JSON-RPC surface never exposes a follower's
-    buffer fill, drift, or time-lock, so an otherwise-healthy pair
-    reports `unknown` as its steady state — that is `ok` with a reason
-    (ADR-0233 rule 3: unobservable and non-actionable is `ok`, not a
-    permanent warn), not a claim that the clock lock was confirmed.
-
-    Both verdicts come from the same pure `derive_grouping_runtime` the
-    ``/grouping`` endpoint uses."""
+      - **runtime degraded** — the verdict of the same pure
+        `derive_grouping_runtime` that ``/grouping`` serves, plus the one fact
+        only this check reads: outputd's enabled bonded lane gets no bytes."""
     label = "grouping"
     cfg = evidence.grouping_config()
     if cfg.error is not None:
@@ -236,20 +216,10 @@ def check_grouping() -> CheckResult:
     if cfg.role == "follower":
         base += f" leader_addr={cfg.leader_addr}"
 
-    def _result(status: str, detail: str, reason: str = "") -> CheckResult:
-        return CheckResult(label, status, f"{base} — {detail}", reason=reason)
-
+    detail = f"{base} — {runtime['detail']}"
     if runtime["health"] == "degraded":
-        return _result("warn", runtime["detail"], REASON_RUNTIME_DEGRADED)
-
-    pair_lock = runtime.get("pair_lock") or {}
-    pair_status = str(pair_lock.get("status") or "unknown")
-    pair_detail = str(pair_lock.get("detail") or "pair-lock verdict unavailable")
-    if pair_status == "degraded":
-        return _result("warn", pair_detail, REASON_PAIR_LOCK_DEGRADED)
-    if pair_status == "unknown":
-        return _result("ok", pair_detail, REASON_PAIR_LOCK_UNKNOWN)
-    return _result("ok", runtime["detail"])
+        return CheckResult(label, "warn", detail, reason=REASON_RUNTIME_DEGRADED)
+    return CheckResult(label, "ok", detail)
 
 
 # The PCM-resolution probe, run in a CHILD interpreter.

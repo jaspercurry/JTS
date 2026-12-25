@@ -157,6 +157,51 @@ async def _trigger_manual_busy(_monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return []
 
 
+@pytest.mark.parametrize(("path", "said"), [
+    ("spend_cap", ["cue", "SESSION_ENDED ep-won refused"]),
+    ("connection_paused", ["cue", "SESSION_ENDED ep-won refused"]),
+    ("muted_late", ["SESSION_ENDED ep-won refused"]),
+    # Turn teardown ends this one.
+    ("turn_opens", []),
+    # The epoch in a LOSE reply is the winner's.
+    ("lost", []),
+])
+async def test_a_won_wake_that_opens_no_turn_ends_its_peering_round(
+    path: str, said: list[str],
+) -> None:
+    """Until then peering ignores the siblings' wakes, so two speakers
+    answer the next one. The cue comes first: it is the household's answer."""
+    wl = wake_loop_for_tests()
+    seen: list[str] = []
+
+    async def send(cmd: str, **_kwargs) -> dict[str, str]:
+        if cmd.startswith("ARBITRATE "):
+            wl._mic_muted = path == "muted_late"
+            return {"result": "LOSE" if path == "lost" else "WIN", "epoch": "ep-won"}
+        seen.append(cmd)
+        return {"result": "ok"}
+
+    async def cue(_slug: str) -> bool:
+        seen.append("cue")
+        return True
+
+    async def open_turn(**_kwargs) -> None:
+        wl._turns.state = State.SESSION
+
+    wl._peering._send = send
+    wl._play_cue = cue
+    wl._begin_turn = open_turn
+    wl._await_connection = _never_recovers
+    try:
+        await wl._arbitrate_acquire_drain(
+            score=0.9, rms_dbfs=-30.0, spend_allowed=path != "spend_cap",
+            conn_paused=path == "connection_paused", can_serve=True,
+        )
+    finally:
+        await wl._cancel_fire_and_forget_tasks()
+    assert seen == said
+
+
 def _prepare_teardown(
     wl: WakeLoop,
     *,
