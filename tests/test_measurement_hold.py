@@ -65,7 +65,7 @@ def test_a_hold_expires_without_renewal():
 
     clock.advance(1.0)
     assert hold.held() is False, "outlived its TTL with no renewal"
-    assert hold.owner() is None
+    assert hold.snapshot()["owner"] is None
 
 
 def test_renewal_keeps_a_long_measurement_alive():
@@ -96,7 +96,7 @@ def test_a_second_owner_is_refused_by_name():
     assert "correction-measurement" in str(excinfo.value)
 
     # The incumbent still holds it — a refused acquire must not disturb it.
-    assert hold.owner() == "correction-measurement"
+    assert hold.snapshot()["owner"] == "correction-measurement"
 
 
 def test_a_lapsed_hold_lets_the_next_measurement_in():
@@ -106,7 +106,7 @@ def test_a_lapsed_hold_lets_the_next_measurement_in():
     clock.advance(mh.MEASUREMENT_HOLD_TTL_SEC + 1.0)
 
     hold.acquire("seat-level")
-    assert hold.owner() == "seat-level"
+    assert hold.snapshot()["owner"] == "seat-level"
 
 
 def test_release_is_owner_scoped():

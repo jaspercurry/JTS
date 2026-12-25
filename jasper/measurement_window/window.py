@@ -17,8 +17,8 @@ import asyncio
 import logging
 import threading
 import time
-from collections.abc import Callable, Mapping
-from contextlib import asynccontextmanager, suppress
+from collections.abc import Mapping
+from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator
 
 from jasper.measurement_window.hold import MEASUREMENT_HOLD_TTL_SEC
@@ -608,9 +608,9 @@ async def measurement_window(
 class HeldWindow:
     """A ``measurement_window`` held open for a caller that is not on its loop.
 
-    ``hold`` parks until ``release``; ``holding`` runs the caller's own body inside
-    the window. A release arriving before the loop exists is honoured rather than
-    lost. Which phase ``error`` belongs to is read off ``held`` and ``lost``.
+    ``hold`` parks until ``release``. A release arriving before the loop exists is
+    honoured rather than lost. Which phase ``error`` belongs to is read off
+    ``held`` and ``lost``.
     """
 
     def __init__(self, **window_kwargs: Any) -> None:
@@ -629,7 +629,7 @@ class HeldWindow:
     def release(self) -> None:
         """Thread-safe, and safe before ``hold`` runs."""
 
-        # Ordered before the wake-up: `holding` re-checks this flag once it owns the
+        # Ordered before the wake-up: `hold` re-checks this flag once it owns the
         # asyncio.Event, so an early release is honoured there.
         self._releasing.set()
         if self._loop is None or self._release is None:
@@ -639,14 +639,8 @@ class HeldWindow:
         except RuntimeError:
             pass  # the loop is already gone: the hold ended on its own
 
-    @asynccontextmanager
-    async def holding(
-        self, *, on_failure: Callable[[BaseException], None] = lambda _e: None,
-    ) -> AsyncIterator[asyncio.Event]:
-        """Enter the window, yield the Event ``release`` sets. ON its loop.
-
-        A failure is recorded, handed to ``on_failure``, then re-raised.
-        """
+    async def hold(self) -> None:
+        """Park until released. Run this ON its loop; a failure lands in ``error``."""
 
         try:
             self._loop = asyncio.get_running_loop()
@@ -655,22 +649,13 @@ class HeldWindow:
                 self._release.set()
             async with measurement_window(**self._window_kwargs):
                 self.held = True
-                yield self._release
+                self.entered.set()
+                await self._release.wait()
+        # BaseException, not Exception: measurement_window aborts a lost window by
+        # CANCELLING the task that entered it, this one.
         except BaseException as exc:  # noqa: BLE001
             self.error = exc
             if self.held and not self._releasing.is_set():
                 self.lost.set()
-            on_failure(exc)
-            raise
         finally:
             self.entered.set()
-
-    async def hold(self) -> None:
-        """Park until released. Run this ON its loop."""
-
-        # BaseException, not Exception: measurement_window aborts a lost window by
-        # CANCELLING the task that entered it, this one. `holding` has recorded it.
-        with suppress(BaseException):
-            async with self.holding() as release:
-                self.entered.set()
-                await release.wait()
