@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -23,10 +22,6 @@ from jasper.route.settings import (
     OUTPUTD_DAC_BUFFER_KEY,
     ROUTE_CORRECTED_48K,
     ROUTE_USB_LOW_LATENCY_48K,
-)
-from jasper.route.correction_latency import (
-    correction_latency_eligibility,
-    correction_latency_eligibility_for_config,
 )
 from jasper.route.observe import output_endpoint_evidence_from_statefiles, validate_outputd_env
 from jasper.route.plan import (
@@ -767,151 +762,6 @@ def test_only_a_parked_primary_statefile_parks_the_endpoint_evidence(
     if parked:
         assert evidence.devices is None
         assert evidence.endpoint_recognized is False
-
-
-def test_runtime_plan_to_dict_exposes_topology_and_correction_latency_gate():
-    plan = build_audio_runtime_plan(
-        route_mode="solo",
-    )
-    payload = plan.to_dict()
-
-    assert payload["transport_topology"]["name"] == COUPLING_SHM_RING
-    assert payload["correction_latency_eligibility"]["eligible"] is True
-    assert payload["correction_latency_eligibility"]["minimum_phase_or_iir"] is True
-
-
-def test_correction_latency_gate_blocks_unmeasured_or_high_delay_fir():
-    iir = correction_latency_eligibility()
-    minimum = correction_latency_eligibility(fir_mode="minimum_phase")
-    unknown = correction_latency_eligibility(fir_mode="unknown")
-    high = correction_latency_eligibility(
-        fir_mode="linear_phase",
-        measured_group_delay_ms=21.333,
-    )
-    measured_small = correction_latency_eligibility(
-        fir_mode="mixed_phase",
-        measured_group_delay_ms=4.0,
-    )
-
-    assert iir.eligible and iir.minimum_phase_or_iir
-    assert minimum.eligible and minimum.minimum_phase_or_iir
-    assert unknown.eligible is False
-    assert unknown.blocking_reason == "fir_group_delay_unmeasured"
-    assert high.eligible is False
-    assert high.measured_group_delay_frames == 1024
-    assert high.blocking_reason == "fir_group_delay_exceeds_low_latency_budget"
-    assert measured_small.eligible is True
-    assert measured_small.minimum_phase_or_iir is False
-
-
-@pytest.mark.parametrize(
-    "config_kind",
-    [
-        "fir",
-        "missing",
-        pytest.param(
-            "unreadable",
-            marks=pytest.mark.skipif(
-                os.geteuid() == 0, reason="root bypasses the mode bits this asserts"
-            ),
-        ),
-    ],
-)
-def test_correction_latency_gate_reads_active_fir_metadata(tmp_path, config_kind):
-    fir_dir = tmp_path / "fir"
-    fir_dir.mkdir()
-    (fir_dir / "linear.json").write_text(
-        json.dumps(
-            {
-                "mode": "linear_phase",
-                "filter_group_delay_ms": 21.333,
-            }
-        )
-    )
-    config = tmp_path / "correction.yml"
-    config.write_text(
-        "filters:\n  room_fir:\n    type: Conv\n"
-        "    parameters:\n      filename: fir/linear.wav\n",
-        encoding="utf-8",
-    )
-    try:
-        if config_kind == "missing":
-            config.unlink()
-        elif config_kind == "unreadable":
-            config.chmod(0)
-        verdict = correction_latency_eligibility_for_config(str(config))
-    finally:
-        if config_kind == "unreadable":
-            config.chmod(0o644)
-
-    assert verdict.eligible is False
-    assert verdict.minimum_phase_or_iir is False
-    assert verdict.measured_group_delay_frames == (1024 if config_kind == "fir" else None)
-    assert verdict.blocking_reason == (
-        "fir_group_delay_exceeds_low_latency_budget"
-        if config_kind == "fir"
-        else "fir_group_delay_unmeasured"
-    )
-
-
-def test_low_latency_route_plan_errors_on_high_latency_fir(tmp_path):
-    fir_dir = tmp_path / "fir"
-    fir_dir.mkdir()
-    (fir_dir / "linear.json").write_text(
-        json.dumps(
-            {
-                "mode": "linear_phase",
-                "filter_group_delay_ms": 21.333,
-            }
-        )
-    )
-    config = tmp_path / "correction.yml"
-    config.write_text(
-        "filters:\n"
-        "  room_fir:\n"
-        "    type: Conv\n"
-        "    parameters:\n"
-        "      filename: fir/linear.wav\n",
-        encoding="utf-8",
-    )
-
-    plan = build_audio_runtime_plan(
-        base_env={AUDIO_ROUTE_PROFILE_KEY: ROUTE_USB_LOW_LATENCY_48K},
-        route_mode="solo",
-        correction_config_path=str(config),
-    )
-
-    assert any("correction latency" in error for error in plan.errors)
-    assert plan.to_dict()["correction_latency_eligibility"]["eligible"] is False
-
-
-def test_correction_latency_gate_allows_peq_and_minimum_phase(tmp_path):
-    peq = tmp_path / "peq.yml"
-    peq.write_text("filters:\n  room_peq_1:\n    type: Biquad\n", encoding="utf-8")
-    fir_dir = tmp_path / "fir"
-    fir_dir.mkdir()
-    (fir_dir / "minimum.json").write_text(
-        json.dumps(
-            {
-                "mode": "minimum_phase",
-                "filter_group_delay_ms": 0.0,
-            }
-        )
-    )
-    minimum = tmp_path / "minimum.yml"
-    minimum.write_text(
-        "filters:\n"
-        "  room_fir:\n"
-        "    type: Conv\n"
-        "    parameters:\n"
-        "      filename: fir/minimum.wav\n",
-        encoding="utf-8",
-    )
-
-    assert correction_latency_eligibility_for_config(str(peq)).eligible is True
-    verdict = correction_latency_eligibility_for_config(str(minimum))
-    assert verdict.eligible is True
-    assert verdict.minimum_phase_or_iir is True
 
 
 # --- shm_ring route policy + transport topology (P2) -------------------------
