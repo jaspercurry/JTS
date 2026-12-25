@@ -29,7 +29,6 @@ PREFIX_OWNERS: dict[str, tuple[str, ...]] = {
     "aec": ("aec", "control"),
     "aec_bridge": ("aec", "cli"),
     "airplay": ("local_sources",),
-    "audio_validation": ("audio_validation", "cli"),
     "bluetooth": ("bluetooth", "jasper", "web"),
     "correction": ("active_speaker", "audio_measurement", "measurement_window", "web"),
     "dsp": ("active_speaker", "camilla"),

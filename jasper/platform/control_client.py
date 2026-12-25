@@ -209,7 +209,7 @@ def _request(
         conn.close()
 
 
-# --- sync API: one-shot callers (doctor, cue CLI, audio validation, wizards)
+# --- sync API: one-shot callers (doctor, cue CLI, wizards)
 def request(
     method: str,
     path: str,

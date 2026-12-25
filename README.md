@@ -126,7 +126,6 @@ jasper/            Product Python: daemons, wizards, CLIs, tool packs
   net/                HTTP guardrails, mDNS/Avahi, Wi-Fi repair
   aec/                Input-path reconciler and the chip-AEC bridge
   chip_aec/           Chip-AEC alignment, policy, health and commission records
-  audio_validation/   Live chip-AEC and hardware validation checks, probes, artifacts
   route/              Audio runtime plan, route policy, ring readiness, latency mode, Snapcast rings
   fanin/              Python helpers for jasper-fanin: coupling, ring config, route health
   output/             DAC registry, HAT EEPROM, output topology, speaker layout
