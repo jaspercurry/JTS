@@ -68,7 +68,7 @@ and `MUSIC_SOURCE_SPECS` in `jasper/local_sources/music_sources.py`. The ALSA
 substream-pair allocation behind the aloop lanes is owned by
 `deploy/modprobe.d/snd-aloop.conf`. Room-correction and test playback have
 their own `correction` lane, always mixed. Fan-in gates each lane (mux's
-select and mute), fades lanes in and out of the sum, resamples the USB direct
+select), fades lanes in and out of the sum, resamples the USB direct
 lane and, when armed, steers the USB host clock. It mixes assistant TTS and
 cues with the program duck and loudness matching, then writes Ring A.
 
@@ -195,9 +195,8 @@ Ownership is deliberately split:
   listening level again. Mux also runs the volume observer and the boot
   restore (ADR-0455).
 - `jasper-fanin` owns the cheap audio gate and nothing above it. Its control
-  socket takes `STATUS`, `SELECT <label>` (pass one renderer lane), `NONE`
-  (pass none) and `MUTE`/`UNMUTE <label>` (mux's USB preemption). None of
-  them carry policy — fan-in never chooses a source. The correction/test lane is always mixed so diagnostics and room
+  socket takes `STATUS`, `SELECT <label>` (pass one renderer lane) and `NONE`
+  (pass none). None of them carry policy — fan-in never chooses a source. The correction/test lane is always mixed so diagnostics and room
   correction still work. Fan-in starts in `NONE`, and mux keeps it there
   whenever no source has a guarded winner.
 - `jasper-control` is the HTTP proxy for the web UI, and merges `/sources/`
@@ -207,8 +206,8 @@ Ownership is deliberately split:
 Those three sockets share one client and one vocabulary. Every sender goes
 through `jasper.platform.uds.daemon_command`, whose single timeout covers
 connect, send, response and close; every command line is built by a helper in
-`jasper.platform.wire`. For the verbs `wire.py` owns — the fan-in select and
-mute verbs, the mux verbs and the TTS verbs — no caller spells one as a
+`jasper.platform.wire`. For the verbs `wire.py` owns — the fan-in select
+verbs, the mux verbs and the TTS verbs — no caller spells one as a
 literal, so a rename is one edit in `wire.py` plus its dedicated wire-format
 pin in `tests/test_wire_contracts.py`, which spells every verb as a literal on
 purpose so a formatter change that moves a byte on the wire fails there.
@@ -264,8 +263,8 @@ introduces no second mixer, second output device or new volume model.
    infer intent from process state.
 7. **Define preemption** in `jasper/mux.py`, preferring a renderer-owned API:
    AirPlay uses shairport-sync's native `DropSession` after a successful fan-in
-   handoff, Spotify uses Web API pause, USB uses fan-in's lane-level
-   `MUTE`/`UNMUTE`. Cleanup failure must be observable and must not undo an
+   handoff, Spotify uses Web API pause. A USB host cannot be paused; the
+   fan-in gate alone silences it (ADR-0514). Cleanup failure must be observable and must not undo an
    already-completed handoff. Do not add a per-source escape-hatch env var to
    turn the preemption off — a preemption that does not work is a bug to fix. A
    source that genuinely cannot be controlled from the Pi documents that it may

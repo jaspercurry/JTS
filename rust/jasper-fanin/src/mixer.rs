@@ -399,7 +399,7 @@ pub enum LaneSource {
     Direct,
     /// No transport at all: the lane opens nothing and renders silence. The USB
     /// lane with `JASPER_FANIN_USB_DIRECT` off — it keeps its roster label (mux
-    /// still addresses it by SELECT/MUTE) but has no device to read. Distinct
+    /// still addresses it by SELECT) but has no device to read. Distinct
     /// from an armed direct lane whose gadget is unplugged
     /// (`direct.present=false`).
     Disabled,
@@ -426,8 +426,8 @@ pub(crate) fn planned_lane_source(config: &Config, pcm_name: &str) -> LaneSource
     }
 }
 
-/// A lane's gauges and mute flag. The mixer thread writes the gauges and STATUS
-/// reads the same atomics; the control socket writes `muted`.
+/// A lane's gauges. The mixer thread writes them and STATUS reads the same
+/// atomics.
 pub struct LaneObservability {
     pub xrun_count: AtomicU64,
     /// `CLOCK_MONOTONIC` milliseconds of this lane's last xrun, or
@@ -452,16 +452,6 @@ pub struct LaneObservability {
     /// that discarded ≥1 period). Paired with `catchup_resync_frames` so
     /// STATUS shows both how often and how much.
     pub catchup_events: AtomicU64,
-    /// Per-lane MIX MUTE, shared with the state-server thread. The control
-    /// endpoint (`MUTE`/`UNMUTE <label>`) flips it; the work loop reads it at
-    /// the SUM stage (`lane_mix_contributes`) and takes this lane's contribution
-    /// to zero across `lane_fade`'s 10 ms window — silent within a period or
-    /// two, not within a sample — WITHOUT touching this lane's capture,
-    /// `frames_read`, or `rms_dbfs_x100` telemetry, which are accounted BEFORE
-    /// the gate. This is mux's latest-source-wins arbitration primitive for the
-    /// USB lane — the sole USB-silencing mechanism in the one-pipeline design.
-    /// NOT persisted: a fan-in restart comes up unmuted and mux reasserts.
-    pub muted: AtomicBool,
 }
 
 impl Default for LaneObservability {
@@ -473,7 +463,6 @@ impl Default for LaneObservability {
             rms_dbfs_x100: AtomicI32::new((RMS_DBFS_FLOOR * 100.0) as i32),
             catchup_resync_frames: AtomicU64::new(0),
             catchup_events: AtomicU64::new(0),
-            muted: AtomicBool::new(false),
         }
     }
 }
@@ -790,17 +779,10 @@ impl Mixer {
             if let Some(r) = input.resampler.as_mut() {
                 r.tick_decay(decay_l0);
             }
-            // Selection AND mute gate, applied at the SUM only: the per-lane
-            // telemetry above is already accounted, so a de-selected OR muted
-            // lane still reports its true captured level/liveness to STATUS. mux
-            // reads the USB DIRECT lane's pre-mute level to keep a
-            // muted-but-streaming host "playing" (no mute→release→mute flap).
-            let contributes = lane_mix_contributes(
-                selected_input,
-                idx,
-                &input.label,
-                input.obs.muted.load(Ordering::Relaxed),
-            );
+            // Selection gate, applied at the SUM only: the per-lane telemetry
+            // above is already accounted, so a de-selected lane still reports
+            // its true captured level/liveness to STATUS.
+            let contributes = input_selected(selected_input, idx, &input.label);
             // PER-LANE FADES, application half (issue #3443). The gate's verdict
             // is an INPUT here rather than a `continue`: a lane mux has just
             // dropped keeps reaching the sum until its window closes, which is
@@ -926,30 +908,14 @@ impl Input {
     }
 }
 
-fn input_selected(selected_input: i32, input_index: usize, label: &str) -> bool {
-    selected_input == input_index as i32 || label == MEASUREMENT_LANE
-}
-
-/// Pure per-lane MIX-contribution decision: a lane's freshly-read samples are
-/// wanted in the sum this period iff it is selected AND not muted.
+/// Whether a lane is wanted in the sum this period: mux's one selected lane,
+/// and the measurement lane always.
 ///
 /// This is the WANT, not the gate. `mixer::lane_fade` consumes it and carries
 /// the lane to or from that state across a 10 ms window, so a lane this returns
 /// `false` for still reaches the sum, decaying, until its window closes.
-///
-/// The mute is mux's latest-source-wins arbitration primitive for the USB lane —
-/// the only USB-silencing mechanism — and is applied at the SUM ONLY: the caller
-/// stores this lane's `rms_dbfs_x100` and bumps `frames_read` BEFORE consulting
-/// this gate, so a muted lane still reports its true captured level and liveness
-/// to STATUS. mux depends on that decoupling: it reads the USB DIRECT lane's
-/// pre-mute level/frames to keep seeing a muted-but-streaming host as "playing",
-/// so silencing the lane never makes mux think the host stopped (which would
-/// flap mute→release→mute).
-///
-/// Takes only values (no atomics, no side effects) so the decision is
-/// exhaustively unit-testable without ALSA and can never perturb telemetry.
-fn lane_mix_contributes(selected_input: i32, input_index: usize, label: &str, muted: bool) -> bool {
-    input_selected(selected_input, input_index, label) && !muted
+fn input_selected(selected_input: i32, input_index: usize, label: &str) -> bool {
+    selected_input == input_index as i32 || label == MEASUREMENT_LANE
 }
 
 /// Pure decision for the bounded catch-up resync: given the frames a lane
@@ -1315,46 +1281,6 @@ mod tests {
         assert_eq!(LaneSource::Lane.as_str(), "lane");
         assert_eq!(LaneSource::Direct.as_str(), "direct");
         assert_eq!(LaneSource::Disabled.as_str(), "disabled");
-    }
-
-    // ---- Per-lane mix gate: selection + mute -----------------------------
-
-    #[test]
-    fn lane_mix_contributes_selection_only_when_unmuted() {
-        // Single-select: only the selected index contributes.
-        assert!(lane_mix_contributes(2, 2, "usbsink", false));
-        assert!(!lane_mix_contributes(2, 0, "spotify", false));
-        // NONE (-2): no lane contributes (except correction, below).
-        assert!(!lane_mix_contributes(-2, 2, "usbsink", false));
-        // The correction/test lane always passes selection.
-        assert!(lane_mix_contributes(-2, 3, "correction", false));
-    }
-
-    #[test]
-    fn lane_mix_contributes_mute_overrides_selection() {
-        // A muted lane never contributes, no matter how it is selected — this is
-        // the arbitration primitive: even an explicitly-selected USB lane is
-        // silenced when mux mutes it.
-        assert!(!lane_mix_contributes(2, 2, "usbsink", true));
-        assert!(!lane_mix_contributes(-2, 2, "usbsink", true));
-        // Mute wins even over the always-pass correction lane, so the primitive
-        // is total (mux only ever mutes usbsink, but the rule is not lane-special).
-        assert!(!lane_mix_contributes(-2, 3, "correction", true));
-    }
-
-    #[test]
-    fn lane_mix_contributes_is_side_effect_free() {
-        // The gate takes only values — it CANNOT touch a lane's rms_dbfs_x100 or
-        // frames_read. That is the structural guarantee behind the telemetry-
-        // stays-pre-mute invariant: the caller stores telemetry for EVERY lane
-        // before this decision, so muting a lane silences the sum without
-        // perturbing the level/liveness mux reads. Calling it twice with the same
-        // inputs yields the same answer with nothing observable changed.
-        assert_eq!(
-            lane_mix_contributes(2, 2, "usbsink", true),
-            lane_mix_contributes(2, 2, "usbsink", true),
-        );
-        assert!(lane_mix_contributes(2, 2, "usbsink", false));
     }
 
     // ---- USB DIRECT pure helpers -----------------------------------------

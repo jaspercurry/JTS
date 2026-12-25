@@ -59,10 +59,6 @@ pub fn build_config(enabled: bool) -> HostClockConfig {
 /// loads); the mapping is the whole content.
 pub fn build_obs(signals: &HostClockSignals) -> Obs {
     Obs {
-        // Fan-in MIX MUTE gates the SUM downstream. The ladder never sees a
-        // preempt — steering continues while the lane is muted,
-        // keeping it converged for the next un-mute.
-        preempted: false,
         // Direct capture present ⇒ a host is attached and captured.
         host_connected: signals.direct.present.load(Ordering::Relaxed),
         // Resampler locked ⇒ real DAC-paced audio is flowing.
@@ -496,7 +492,6 @@ mod tests {
         assert!(!obs.host_connected);
         assert!(!obs.playing);
         assert!(!obs.steady, "resampler unlocked ⇒ Obs.steady false");
-        assert!(!obs.preempted, "fan-in never sees a preempt on this lane");
 
         s.direct.present.store(true, Ordering::Relaxed);
         s.resampler.locked.store(true, Ordering::Relaxed);

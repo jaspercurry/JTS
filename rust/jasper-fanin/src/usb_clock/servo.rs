@@ -344,7 +344,6 @@ pub struct HostClockConfig {
 pub struct Obs {
     pub playing: bool,
     pub host_connected: bool,
-    pub preempted: bool,
     /// No DECLARED fill ramp is in progress — the caller's own machinery is not
     /// currently commanding the lane's buffer toward a new depth.
     ///
@@ -803,7 +802,7 @@ impl HostClock {
         }
 
         // A measurement only while the caller declares [`Obs::steady`].
-        let session = obs.host_connected && obs.playing && !obs.preempted;
+        let session = obs.host_connected && obs.playing;
         if obs.steady {
             self.smoothed.update(obs.fill_frames, obs.correction_ppm);
             self.hold_ticks = 0;
@@ -836,12 +835,10 @@ impl HostClock {
                 self.enter_actuator_fallback("session_start_unavailable", &mut actions);
             }
         } else if !session && self.session_active {
-            // Session ended (stop / disconnect / preempt): pitch → neutral,
+            // Session ended (stop / disconnect): pitch → neutral,
             // back to armed; L2 → PROBING only happens at THIS idle boundary.
             self.session_active = false;
-            let reason = if obs.preempted {
-                "preempted"
-            } else if !obs.host_connected {
+            let reason = if !obs.host_connected {
                 "host_disconnected"
             } else {
                 "stream_stop"
@@ -1692,7 +1689,6 @@ mod tests {
         Obs {
             playing,
             host_connected: host,
-            preempted: false,
             steady,
             fill_frames: fill,
             // Default no correction; the servo-sim tests build Obs directly
@@ -1848,7 +1844,6 @@ mod tests {
             let obs = Obs {
                 playing: true,
                 host_connected: true,
-                preempted: false,
                 steady: true,
                 fill_frames: lane.fill,
                 correction_ppm: lane.published_ppm(),
@@ -1950,7 +1945,6 @@ mod tests {
                 let obs = Obs {
                     playing: true,
                     host_connected: true,
-                    preempted: false,
                     steady: true,
                     fill_frames: lane.fill,
                     correction_ppm: lane.published_ppm(),
@@ -2640,10 +2634,10 @@ mod tests {
         assert!(hc.transitions() >= t1, "a new session re-probes");
     }
 
-    /// Preempt while ACTIVELY MEASURING (past AwaitLock, into the baseline)
+    /// A disconnect while ACTIVELY MEASURING (past AwaitLock, into the baseline)
     /// aborts the probe: final_result="aborted", pitch neutral, back to armed.
     #[test]
-    fn preempt_mid_measurement_aborts() {
+    fn disconnect_mid_measurement_aborts() {
         let mut hc = HostClock::new(enabled_cfg());
         hc.startup_neutralize();
         let mut t = 0u64;
@@ -2654,11 +2648,11 @@ mod tests {
         }
         assert_eq!(hc.ladder(), Ladder::Probing);
         assert!(!hc.probe_waiting_for_lock(), "baseline is in flight");
-        // Preempt mid-baseline: session ends → probe aborted (a measurement WAS
+        // Disconnect mid-baseline: session ends → probe aborted (a measurement WAS
         // in flight).
         t += 1;
         let mut ob = obs(true, true, 400.0);
-        ob.preempted = true;
+        ob.host_connected = false;
         let actions = hc.tick(ob, t * 1000);
         assert_eq!(hc.probe_result(), ProbeResult::Aborted);
         assert!(
@@ -2681,9 +2675,9 @@ mod tests {
         hc.tick(obs(true, true, 400.0), 1000);
         assert!(hc.probe_waiting_for_lock(), "still in AwaitLock");
         assert_eq!(hc.probe_result(), ProbeResult::None);
-        // Preempt while still in AwaitLock: session ends, but no abort verdict.
+        // Disconnect while still in AwaitLock: session ends, but no abort verdict.
         let mut ob = obs(true, true, 400.0);
-        ob.preempted = true;
+        ob.host_connected = false;
         let actions = hc.tick(ob, 2000);
         assert_eq!(
             hc.probe_result(),
@@ -2760,7 +2754,6 @@ mod tests {
         Obs {
             playing: true,
             host_connected: true,
-            preempted: false,
             steady: true,
             fill_frames: 400.0,
             correction_ppm,

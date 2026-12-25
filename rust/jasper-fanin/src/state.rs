@@ -12,11 +12,6 @@
 //!   `STATUS\n`  → responds with a JSON snapshot, closes connection.
 //!   `SELECT <label>\n` → pass only one renderer lane to the sum.
 //!   `NONE\n`    → pass no renderer lanes (correction/test still passes).
-//!   `MUTE <label>\n` / `UNMUTE <label>\n` → drop / restore one lane's
-//!     contribution to the sum WITHOUT gating its capture telemetry
-//!     (`frames_read` / `rms_dbfs`). mux's latest-source-wins arbitration
-//!     primitive for the USB lane — the only USB-silencing mechanism now that
-//!     fan-in owns the sole USB audio path and its mix-mute.
 //!
 //! Other input is rejected with `{"error": "unknown command"}`.
 //!
@@ -59,8 +54,8 @@ use crate::mixer::{
 use crate::tts::TtsMetrics;
 
 /// What one control exchange may cost fan-in's single server thread. The cap
-/// leaves room to spare over the longest command (`SELECT`/`MUTE` + a lane
-/// label); the timeout defends against a client that connects and then never
+/// leaves room to spare over the longest command (`SELECT` + a lane label);
+/// the timeout defends against a client that connects and then never
 /// finishes a line.
 const COMMAND_LIMITS: CommandLimits = CommandLimits {
     max_command_bytes: 1024,
@@ -200,14 +195,6 @@ impl StateServer {
                 let label = cmd.trim_start_matches("SELECT ").trim();
                 self.select_input_json(label)
             }
-            cmd if cmd.starts_with("MUTE ") => {
-                let label = cmd.trim_start_matches("MUTE ").trim();
-                self.mute_input_json(label, true)
-            }
-            cmd if cmd.starts_with("UNMUTE ") => {
-                let label = cmd.trim_start_matches("UNMUTE ").trim();
-                self.mute_input_json(label, false)
-            }
             other => json!({ "error": "unknown command", "received": other }).to_string(),
         }
     }
@@ -224,35 +211,6 @@ impl StateServer {
                 .swap(idx as i32, Ordering::Relaxed);
             if previous != idx as i32 {
                 info!("event=fanin.source_select selected={}", input.label);
-            }
-            self.snapshot_json()
-        } else {
-            json!({ "error": "unknown input label", "label": label }).to_string()
-        }
-    }
-
-    /// Handle a `MUTE <label>` (`muted=true`) / `UNMUTE <label>` (`muted=false`)
-    /// control command. Sets the target lane's shared `muted` flag; the mixer
-    /// work loop reads it at the SUM stage (`lane_mix_contributes`) and fades the
-    /// lane's contribution out over `mixer::lane_fade`'s 10 ms window — a mute
-    /// lands within a period or two, not within a sample — WITHOUT touching the
-    /// lane's `frames_read` / `rms_dbfs_x100` telemetry, so mux still sees a
-    /// muted-but-streaming host as active (the combo-arbitration invariant).
-    ///
-    /// Idempotent: re-issuing the same state is a no-op store; the transition is
-    /// logged ONCE (only when the flag actually flips), so mux's per-tick
-    /// reassertion of the mute produces no steady-state journal spam. Mirrors the
-    /// SELECT/NONE idiom (a control write to a shared atomic; the work loop
-    /// owns the audio effect). Unknown label → an error object; the mute state is
-    /// unchanged. Returns the STATUS snapshot on success.
-    fn mute_input_json(&self, label: &str, muted: bool) -> String {
-        if let Some(input) = self.inputs.iter().find(|input| input.label == label) {
-            let previous = input.obs.muted.swap(muted, Ordering::Relaxed);
-            if previous != muted {
-                info!(
-                    "event=fanin.lane_mute label={} muted={}",
-                    input.label, muted
-                );
             }
             self.snapshot_json()
         } else {
@@ -367,7 +325,6 @@ fn input_json(input: &InputSnapshotSource, now_ms: u64) -> Value {
         "label": input.label,
         "pcm": input.pcm_name,
         "source": input.source.as_str(),
-        "muted": obs.muted,
         "frames_read": obs.frames_read,
         "rms_dbfs":
             round_to(f64::from(obs.rms_dbfs_x100.load(Ordering::Relaxed)) / 100.0, 2),
@@ -631,7 +588,6 @@ mod tests {
                 "label": "spotify",
                 "pcm": "hw:Loopback,1,0",
                 "source": "lane",
-                "muted": false,
                 "frames_read": 12345,
                 "rms_dbfs": -120.0,
                 "xrun_count": 0,
@@ -646,7 +602,6 @@ mod tests {
                 "label": "airplay",
                 "pcm": "hw:Loopback,1,1",
                 "source": "lane",
-                "muted": false,
                 "frames_read": 0,
                 "rms_dbfs": -12.34,
                 "xrun_count": 2,
@@ -834,43 +789,16 @@ mod tests {
         assert_eq!(server.selected_input_index.load(Ordering::Relaxed), -2);
     }
 
-    /// A muted lane keeps its captured `frames_read` and `rms_dbfs`: mux reads
-    /// them, and a mute that zeroed them would look like the host had stopped.
-    #[test]
-    fn mute_flips_only_its_lane_and_leaves_the_telemetry_alone() {
-        let server = make_test_server();
-        let before = exchange(&server, b"STATUS\n");
-        // Twice: mux reasserts the mute on every tick.
-        for _ in 0..2 {
-            let muted = exchange(&server, b"MUTE usbsink\n");
-            let lane = &muted["inputs"][2];
-            assert_eq!(lane["muted"], true);
-            assert_eq!(lane["frames_read"], before["inputs"][2]["frames_read"]);
-            assert_eq!(lane["rms_dbfs"], before["inputs"][2]["rms_dbfs"]);
-            for other in [0, 1] {
-                assert_eq!(muted["inputs"][other]["muted"], false);
-            }
-        }
-        let unmuted = exchange(&server, b"UNMUTE usbsink\n");
-        assert_eq!(unmuted["inputs"][2]["muted"], false);
-    }
-
     #[test]
     fn a_refused_command_names_what_it_refused_and_changes_nothing() {
         let server = make_test_server();
-        for command in ["SELECT", "MUTE", "UNMUTE"] {
-            let reply = exchange(&server, format!("{command} bluetooth\n").as_bytes());
-            assert_eq!(reply["error"], "unknown input label");
-            assert_eq!(reply["label"], "bluetooth");
-        }
-        assert_eq!(server.selected_input_index.load(Ordering::Relaxed), -2);
-        assert!(server
-            .inputs
-            .iter()
-            .all(|input| !input.obs.muted.load(Ordering::Relaxed)));
+        let reply = exchange(&server, b"SELECT bluetooth\n");
+        assert_eq!(reply["error"], "unknown input label");
+        assert_eq!(reply["label"], "bluetooth");
 
-        let reply = exchange(&server, b"TAP_DISARM\n");
+        let reply = exchange(&server, b"MUTE usbsink\n");
         assert_eq!(reply["error"], "unknown command");
-        assert_eq!(reply["received"], "TAP_DISARM");
+        assert_eq!(reply["received"], "MUTE usbsink");
+        assert_eq!(server.selected_input_index.load(Ordering::Relaxed), -2);
     }
 }

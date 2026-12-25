@@ -146,7 +146,7 @@ def fanin_usbsink_lane_is_direct(fanin_status: FaninStatus | None) -> bool:
 
     Fan-in DIRECT-captures the UAC2 gadget when ``source=="direct"``.  That
     identity-bound lane is the sole live USB ingress and the source for its
-    level, mute, resampler, and activity telemetry.
+    level, resampler, and activity telemetry.
 
     Fail-soft: a missing / malformed STATUS, an absent ``inputs`` array, or no
     ``usbsink`` lane all return ``False``.

@@ -8,7 +8,7 @@
 //! * the WAKE fade-in, over the first onset a lane contributes after a long
 //!   stretch of digital silence, and
 //! * the SELECTION fade, which carries a lane into and out of the sum when mux
-//!   changes the source or a lane is muted.
+//!   changes the source.
 //!
 //! ## Wake fade-in
 //!

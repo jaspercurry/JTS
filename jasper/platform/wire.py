@@ -58,11 +58,6 @@ def fanin_select(label: str) -> str:
     return f"SELECT {label}"
 
 
-def fanin_lane_mute(label: str, *, muted: bool) -> str:
-    """Silence or unsilence one lane at its mix stage, orthogonal to SELECT."""
-    return f"{'MUTE' if muted else 'UNMUTE'} {label}"
-
-
 # --- jasper-mux control socket ------------------------------------------
 
 MUX_AUTO = "AUTO"

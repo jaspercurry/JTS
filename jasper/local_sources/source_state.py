@@ -231,8 +231,9 @@ def usbsink_direct_rms_dbfs(
     """Most-recent-period content level (dBFS) on fan-in's USB DIRECT lane, else
     ``None``.
 
-    A value is returned only when the usbsink lane is in direct mode (``source == "direct"``), i.e. fan-in owns the
-    live gadget capture and reports its pre-mute level directly.
+    A value is returned only when the usbsink lane is in direct mode (``source
+    == "direct"``), i.e. fan-in owns the live gadget capture. The level is the
+    lane's own, before the gate.
     ``None`` when there is no direct lane, the STATUS is missing / malformed, or
     the lane carries no numeric ``rms_dbfs`` (an older fan-in build predating the
     per-lane level)."""
