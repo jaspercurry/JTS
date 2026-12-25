@@ -499,6 +499,11 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
                                        "nothing to check against.",
         "prescription_fc_unknown": "The crossover corner is unknown, so an alignment cannot be checked at it.",
     },
+    ("speaker_setup", "Review speaker outputs"): {
+        "aplay_failed": "The aplay tool failed, so the speaker cannot list its playback devices.",
+        "aplay_missing": "The aplay tool is missing, so the speaker cannot list its playback devices.",
+        "aplay_timeout": "The aplay tool timed out, so the speaker cannot list its playback devices.",
+    },
     ("speaker_setup", "Review the protected speaker graph.", "/sound/speaker/"): {
         "audition_applied_profile_displaced": "The saved applied tune is not the one the speaker plays.",
         "audition_malformed_graph": "The applied graph is malformed, so no comparison can be built.",
