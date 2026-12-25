@@ -785,11 +785,8 @@ def _start_companion_services() -> Any:
     # happen, logged" behaviour.
     restart_broker_server = restart_broker.start_broker()
     reboot_record.take_over()
-    # Multi-device peering daemon. The coroutine always starts; it reads
-    # /var/lib/jasper/peering.env and returns immediately (no multicast
-    # socket) when JASPER_PEERING=off — the default. The /sound/pair/
-    # Speakers page writes that env file and restarts jasper-control to
-    # pick up the new mode.
+    # The /sound/pair/ page writes the peering mode and restarts jasper-control
+    # to pick it up.
     start_peering_daemon_if_enabled()
     # Protocol-level liveness probe so a wedged shairport-sync AP2 control
     # plane recovers without manual intervention.

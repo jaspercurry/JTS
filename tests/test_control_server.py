@@ -532,21 +532,16 @@ def test_sigterm_handler_requests_shutdown_from_helper_thread():
 
 @pytest.fixture
 def _peering_env(monkeypatch):
-    """Stub peering config, reset `_peering_task` around the test, and hand
+    """Turn peering on, reset `_peering_task` around the test, and hand
     back the modules so the test can install its own FakePeeringDaemon on
     `peering_daemon_mod.PeeringDaemon`."""
     import jasper.control.peering_supervisor as srv_mod
-    import jasper.peering.config as peering_config
     import jasper.peering.daemon as peering_daemon_mod
 
-    class _Mode:
-        value = "on"
-
-    class _Config:
-        enabled = True
-        mode = _Mode()
-
-    monkeypatch.setattr(peering_config, "load_config", lambda: _Config())
+    monkeypatch.setattr(
+        srv_mod.peering_config, "read_state", lambda: {"JASPER_PEERING": "on"},
+    )
+    monkeypatch.setattr(srv_mod.peering_config, "load_config", lambda: None)
     with srv_mod._peering_lock:
         srv_mod._peering_task = None
     try:
@@ -555,6 +550,17 @@ def _peering_env(monkeypatch):
         srv_mod.stop_peering_daemon(timeout=1)
         with srv_mod._peering_lock:
             srv_mod._peering_task = None
+
+
+def test_peering_off_starts_nothing(_peering_env, monkeypatch):
+    srv_mod, _peering_daemon_mod = _peering_env
+    monkeypatch.setattr(
+        srv_mod.peering_config, "read_state", lambda: {"JASPER_PEERING": "off"},
+    )
+
+    srv_mod.start_peering_daemon_if_enabled()
+
+    assert srv_mod._peering_task is None
 
 
 def test_stop_peering_daemon_runs_daemon_stop_before_returning(_peering_env, monkeypatch):

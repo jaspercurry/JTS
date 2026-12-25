@@ -15,7 +15,6 @@ import logging
 import os
 import uuid
 from dataclasses import dataclass
-from enum import Enum
 from typing import Mapping
 
 from jasper.platform.atomic_io import atomic_write_text
@@ -101,11 +100,6 @@ DEFAULT_HEARTBEAT_TIMEOUT_SEC = 2.0
 PEERING_UDS_PATH = "/run/jasper-control/peering.sock"
 
 
-class PeeringMode(str, Enum):
-    OFF = "off"
-    ON = "on"
-
-
 @dataclass(frozen=True)
 class PeeringConfig:
     """Resolved peering configuration.
@@ -114,16 +108,11 @@ class PeeringConfig:
     precedence and validation happen in one place.
     """
 
-    mode: PeeringMode
     peer_id: str          # stable UUID, persists across reboots
     room: str             # human label, surfaced in /sound/pair/ UI and logs
     primary: bool         # wins ties inside the confidence band (rank.py tier 3)
     arb_window_ms: int    # arbitration collection window
     break_threshold: float  # local-wake confidence required to break a foreign session
-
-    @property
-    def enabled(self) -> bool:
-        return self.mode is PeeringMode.ON
 
 
 def read_state(path: str = PEERING_ENV_FILE) -> dict[str, str]:
@@ -139,9 +128,10 @@ def read_state(path: str = PEERING_ENV_FILE) -> dict[str, str]:
 
 
 def state_enabled(state: Mapping[str, str]) -> bool:
-    """Saved keys win, including blank values; absent keys use process env."""
+    """Saved keys win, including blank values; absent keys use process env.
+    A malformed value reads as off."""
     raw = state.get("JASPER_PEERING", os.environ.get("JASPER_PEERING", ""))
-    return _parse_mode(raw) is PeeringMode.ON
+    return parse_bool_value(raw) is True
 
 
 def state_primary(state: Mapping[str, str]) -> bool:
@@ -182,15 +172,6 @@ def _ensure_peer_id(path: str = PEER_ID_FILE) -> str:
     return new_id
 
 
-def _parse_mode(raw: str) -> PeeringMode:
-    if parse_bool_value(raw) is True:
-        return PeeringMode.ON
-    # Everything else (including the empty string, "off", anything
-    # malformed) means off. We don't fail hard on a typo here — a
-    # broken file should never silently leave peering ON, only OFF.
-    return PeeringMode.OFF
-
-
 def _parse_int(raw: str, *, default: int, lo: int, hi: int) -> int:
     try:
         val = int(raw.strip())
@@ -222,15 +203,13 @@ def load_config(
       4. compiled defaults
 
     Malformed values fall through to defaults rather than crashing
-    the daemon at startup. A broken JASPER_PEERING value silently
-    resolves to `off` — fail-safe, never fail-on.
+    the daemon at startup. Whether peering is on is :func:`state_enabled`.
     """
     src = {k: v for k, v in os.environ.items() if k.startswith("JASPER_PEER")}
     src.update(read_state(env_file))
     if overrides:
         src.update(overrides)
 
-    mode = _parse_mode(src.get("JASPER_PEERING", "off"))
     room = default_room()
     primary = parse_bool_value(src.get("JASPER_PEER_PRIMARY")) is True
     arb_window_ms = _parse_int(
@@ -245,7 +224,6 @@ def load_config(
     )
 
     return PeeringConfig(
-        mode=mode,
         peer_id=_ensure_peer_id(peer_id_file),
         room=room,
         primary=primary,

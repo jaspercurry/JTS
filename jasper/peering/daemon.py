@@ -5,8 +5,8 @@
 """Asyncio orchestrator for peering: the only place with real time, sockets
 and OS calls; the state machine stays pure.
 
-With mode off, ``start()`` is a fast no-op: no socket, no Avahi file. A mode
-change takes effect when jasper-control restarts.
+jasper.control.peering_supervisor owns the mode check and builds this only when
+peering is on. A mode change takes effect when jasper-control restarts.
 """
 from __future__ import annotations
 
@@ -69,7 +69,7 @@ class PeeringDaemon:
 
     Lifecycle:
       d = PeeringDaemon(cfg)
-      await d.start()      # no-op if cfg.mode is OFF
+      await d.start()
       ...
       await d.stop()
     """
@@ -102,14 +102,6 @@ class PeeringDaemon:
     # ---------- public lifecycle ----------
 
     async def start(self) -> None:
-        if not self._cfg.enabled:
-            log_event(
-                logger,
-                "peering.daemon.disabled",
-                mode=self._cfg.mode.value,
-                note="daemon not started",
-            )
-            return
         if self._running:
             logger.warning("peering daemon already running")
             return

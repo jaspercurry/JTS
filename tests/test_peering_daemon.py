@@ -11,7 +11,7 @@ import pytest
 import pytest_asyncio
 
 from jasper.peering import daemon as daemon_mod
-from jasper.peering.config import PeeringConfig, PeeringMode
+from jasper.peering.config import PeeringConfig
 from jasper.peering.rank import WakeReport
 from jasper.peering.state import TIMER_HEARTBEAT_SEND, PeerState
 from jasper.peering.transport import (
@@ -25,9 +25,8 @@ from tests._async_wait import wait_signalled
 from tests._socket_paths import short_unix_socket_path as _short_socket_path
 
 
-def _cfg(mode=PeeringMode.ON, primary=False) -> PeeringConfig:
+def _cfg(primary=False) -> PeeringConfig:
     return PeeringConfig(
-        mode=mode,
         peer_id="alice-uuid",
         room="kitchen",
         primary=primary,
@@ -102,7 +101,7 @@ async def daemon_setup(monkeypatch):
     transport = _FakeTransport()
     monkeypatch.setattr(daemon_mod, "MulticastTransport", lambda **kw: transport)
 
-    d = daemon_mod.PeeringDaemon(_cfg(mode=PeeringMode.ON))
+    d = daemon_mod.PeeringDaemon(_cfg())
     await d.start()
     try:
         yield d, transport
@@ -146,7 +145,7 @@ async def test_start_failure_unwinds_exactly_what_it_acquired(
     if not bind_fails:
         monkeypatch.setattr(daemon_mod.uds, "serve", _boom)
 
-    d = daemon_mod.PeeringDaemon(_cfg(mode=PeeringMode.ON))
+    d = daemon_mod.PeeringDaemon(_cfg())
     if start_raises:
         with pytest.raises(OSError):
             await d.start()
@@ -176,7 +175,7 @@ async def test_retry_does_not_rerender_avahi_advert(monkeypatch):
     failing_transport = _FakeTransport(raise_on_start=OSError("address in use"))
     monkeypatch.setattr(daemon_mod, "MulticastTransport", lambda **kw: failing_transport)
 
-    d = daemon_mod.PeeringDaemon(_cfg(mode=PeeringMode.ON))
+    d = daemon_mod.PeeringDaemon(_cfg())
     with pytest.raises(OSError):
         await d.start()
     assert render_calls == [1]
@@ -215,7 +214,7 @@ async def test_cancel_during_uds_bind_still_lets_stop_close_the_socket(
 
     monkeypatch.setattr(daemon_mod.uds, "serve", fake_serve)
 
-    d = daemon_mod.PeeringDaemon(_cfg(mode=PeeringMode.ON))
+    d = daemon_mod.PeeringDaemon(_cfg())
     start_task = asyncio.create_task(d.start())
     await wait_signalled(bind_started, "bind_started", producer=start_task)
     start_task.cancel()
@@ -228,28 +227,6 @@ async def test_cancel_during_uds_bind_still_lets_stop_close_the_socket(
 
     await d.stop()
     assert closed.is_set()
-
-
-# ---------- mode=OFF: nothing happens ----------
-
-
-async def test_mode_off_start_is_noop(monkeypatch, avahi_uninstalls):
-    """An OFF household is the default: neither start() nor stop() may
-    reach the filesystem (render or remove the Avahi service file) on a
-    jasper-control restart."""
-    transport_constructed = []
-    monkeypatch.setattr(
-        daemon_mod, "MulticastTransport",
-        lambda **kw: transport_constructed.append(1) or _FakeTransport(),
-    )
-    d = daemon_mod.PeeringDaemon(_cfg(mode=PeeringMode.OFF))
-    await d.start()
-    # No transport, no UDS, nothing.
-    assert transport_constructed == []
-    assert d._uds_server is None
-    assert d._transport is None
-    await d.stop()  # safe to call even though start was a noop
-    assert avahi_uninstalls == []
 
 
 async def test_stop_cancels_retained_send_tasks(daemon_setup):
@@ -305,7 +282,7 @@ async def test_stop_refuses_send_spawned_while_cancellation_yields(daemon_setup)
     assert daemon._send_tasks == set()
 
 
-# ---------- mode=ON, solo arbitration ----------
+# ---------- solo arbitration ----------
 
 
 async def test_solo_arbitrate_wins(daemon_setup):
@@ -332,7 +309,7 @@ async def test_solo_arbitrate_broadcasts_wake_then_claim(daemon_setup):
     assert any(isinstance(m, IncomingClaim) for m in parsed)
 
 
-# ---------- mode=ON, peer outbids us ----------
+# ---------- peer outbids us ----------
 
 
 async def test_peer_higher_confidence_makes_us_lose(daemon_setup):

@@ -13,7 +13,6 @@ import pytest
 from jasper.peering.config import (
     DEFAULT_ARB_WINDOW_MS,
     DEFAULT_BREAK_THRESHOLD,
-    PeeringMode,
     load_config,
     read_state,
     state_enabled,
@@ -24,58 +23,28 @@ from jasper.peering.config import (
 # ---------- mode parsing ----------
 
 
-def test_default_mode_is_off(tmp_path, monkeypatch):
-    _clear_peer_env(monkeypatch)
-    cfg = load_config(
-        env_file=str(tmp_path / "peering.env"),
-        peer_id_file=str(tmp_path / "peer_id"),
-    )
-    assert cfg.mode is PeeringMode.OFF
-    assert cfg.enabled is False
-
-
-def test_load_rereads_saved_mode(tmp_path, monkeypatch):
-    _clear_peer_env(monkeypatch)
-    env_file = tmp_path / "peering.env"
-    env_file.write_text("JASPER_PEERING=on\n")
-    cfg = load_config(
-        env_file=str(env_file),
-        peer_id_file=str(tmp_path / "peer_id"),
-    )
-    assert cfg.mode is PeeringMode.ON
-    assert cfg.enabled is True
-    env_file.write_text("JASPER_PEERING=off\n")
-    assert load_config(
-        env_file=str(env_file), peer_id_file=str(tmp_path / "peer_id"),
-    ).enabled is False
-
-
 @pytest.mark.parametrize(
-    "value,expected_mode",
+    "value,expected",
     [
-        ("on", PeeringMode.ON),
-        ("ON", PeeringMode.ON),
-        ("true", PeeringMode.ON),
-        ("1", PeeringMode.ON),
-        ("yes", PeeringMode.ON),
-        ("off", PeeringMode.OFF),
-        ("OFF", PeeringMode.OFF),
-        ("false", PeeringMode.OFF),
-        ("0", PeeringMode.OFF),
-        ("", PeeringMode.OFF),
-        ("garbage", PeeringMode.OFF),  # malformed → OFF (fail-safe)
-        ("auto", PeeringMode.OFF),     # we deliberately don't support auto
+        ("on", True),
+        ("ON", True),
+        ("true", True),
+        ("1", True),
+        ("yes", True),
+        ("off", False),
+        ("OFF", False),
+        ("false", False),
+        ("0", False),
+        ("", False),
+        ("garbage", False),  # malformed → off (fail-safe)
+        ("auto", False),     # we deliberately don't support auto
+        (None, False),
     ],
 )
-def test_mode_parsing(value, expected_mode, tmp_path, monkeypatch):
+def test_mode_parsing(value, expected, monkeypatch):
     _clear_peer_env(monkeypatch)
-    env_file = tmp_path / "peering.env"
-    env_file.write_text(f"JASPER_PEERING={value}\n")
-    cfg = load_config(
-        env_file=str(env_file),
-        peer_id_file=str(tmp_path / "peer_id"),
-    )
-    assert cfg.mode is expected_mode
+    state = {} if value is None else {"JASPER_PEERING": value}
+    assert state_enabled(state) is expected
 
 
 # ---------- precedence ladder ----------
@@ -85,9 +54,6 @@ def test_mode_parsing(value, expected_mode, tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     "key,process,value,field,expected",
     [
-        ("JASPER_PEERING", "on", "off", "enabled", False),
-        ("JASPER_PEERING", "off", "on", "enabled", True),
-        ("JASPER_PEERING", "on", "", "enabled", False),
         ("JASPER_PEER_PRIMARY", "1", "0", "primary", False),
         ("JASPER_PEER_PRIMARY", "1", "", "primary", False),
         ("JASPER_PEER_ARB_WINDOW_MS", "400", "200", "arb_window_ms", 200),
@@ -106,9 +72,16 @@ def test_config_precedence(key, process, value, field, expected, source, tmp_pat
         overrides=overrides,
     )
     assert getattr(cfg, field) == expected
-    state = read_state(str(env_file)) | overrides
-    assert cfg.enabled == state_enabled(state)
-    assert cfg.primary == state_primary(state)
+    assert cfg.primary == state_primary(read_state(str(env_file)) | overrides)
+
+
+@pytest.mark.parametrize(
+    "process,saved,expected",
+    [("on", "off", False), ("off", "on", True), ("on", "", False)],
+)
+def test_saved_mode_wins_over_process_env(process, saved, expected, monkeypatch):
+    monkeypatch.setenv("JASPER_PEERING", process)
+    assert state_enabled({"JASPER_PEERING": saved}) is expected
 
 
 # ---------- numeric parsing ----------
@@ -234,7 +207,7 @@ def test_missing_keys_use_process_fallback(tmp_path, monkeypatch, file_exists):
         env_file=str(env_file), peer_id_file=str(tmp_path / "peer_id"),
     )
     state = read_state(str(env_file))
-    assert cfg.enabled == state_enabled(state) is True
+    assert state_enabled(state) is True
     assert cfg.primary == state_primary(state) is True
 
 
