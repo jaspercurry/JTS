@@ -12,21 +12,6 @@ from jasper.voice.config import Config, VoiceConfigError, VoiceProviderNotConfig
 from jasper.fanin.tts_routing import FANIN_TTS_SOCKET, VOICE_TTS_SOCKET_ENV
 from jasper.voice import catalog
 
-_ENV_EXAMPLE = Path(__file__).resolve().parent.parent / ".env.example"
-
-
-def _parse_env_example():
-    """Parse KEY=VALUE lines out of .env.example, ignoring comments/blanks."""
-    values: dict[str, str] = {}
-    for raw in _ENV_EXAMPLE.read_text().splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        values[key.strip()] = value.strip()
-    return values
-
-
 @pytest.fixture(autouse=True)
 def _default_voice_provider(monkeypatch):
     """Set JASPER_VOICE_PROVIDER=gemini for every test in this module."""
@@ -338,30 +323,6 @@ def test_active_voice_model_resolves_for_active_provider(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     monkeypatch.setenv("JASPER_OPENAI_MODEL", "gpt-realtime-2")
     assert Config.from_env().active_voice_model == "gpt-realtime-2"
-
-
-def test_wake_threshold_default_matches_env_example(monkeypatch):
-    """install.sh seeds /etc/jasper/jasper.env from .env.example as the FIRST
-    EnvironmentFile, so a code default that diverges from .env.example means
-    production silently runs the .env.example value while code+docs claim the
-    code one."""
-    for var in ["GEMINI_API_KEY", "JASPER_WAKE_THRESHOLD"]:
-        monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-
-    env_value = float(_parse_env_example()["JASPER_WAKE_THRESHOLD"])
-    assert Config.from_env().wake_threshold == env_value
-
-
-def test_response_stall_timeout_default_matches_env_example(monkeypatch):
-    """Mid-response stall recovery must not drift between code and the
-    install-time env seed, or fresh Pis will run a different cap than
-    tests and comments claim."""
-    monkeypatch.delenv("JASPER_RESPONSE_STALL_TIMEOUT_SEC", raising=False)
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-
-    env_value = int(_parse_env_example()["JASPER_RESPONSE_STALL_TIMEOUT_SEC"])
-    assert Config.from_env().response_stall_timeout_sec == env_value
 
 
 @pytest.mark.parametrize("render", [repr, str])

@@ -26,6 +26,7 @@ from pathlib import Path
 
 import pytest
 
+from jasper.platform.env_load import parse_env_file
 from tests.install_surface import (
     INSTALL_LIB_DIR as _INSTALL_LIB_DIR,
     INSTALL_SH as _INSTALL_SH,
@@ -38,7 +39,6 @@ from tests.shell_runner import run_bash
 
 
 _RENDERERS_LIB = _INSTALL_LIB_DIR / "renderers.sh"
-_ENV_EXAMPLE = REPO_ROOT / ".env.example"
 
 
 def _installer_shell_texts() -> dict[Path, str]:
@@ -1106,18 +1106,12 @@ def test_a_failed_restore_still_recovers_the_other_parked_entries(
     assert staging.exists()
 
 
-def test_spotify_wizard_owned_values_are_not_seeded_into_jasper_env():
-    """Fresh installs must not write stale empty Spotify overrides."""
-    env_example = _ENV_EXAMPLE.read_text(encoding="utf-8")
-    assert "\nSPOTIFY_CLIENT_ID=" not in env_example
-    assert "\nSPOTIFY_REDIRECT_URI=" not in env_example
-
-
-def test_mic_device_candidates_is_never_seeded_in_env_example():
-    """A seeded value outranks the mic registry on every installed box, so
-    the key ships commented out."""
-    env_example = _ENV_EXAMPLE.read_text(encoding="utf-8")
-    assert env_example.count("\nJASPER_MIC_DEVICE_CANDIDATES=") == 0
+def test_jasper_env_template_assigns_only_what_the_install_rewrites():
+    """The first install freezes every assignment, where it outranks the code
+    default, the mic registry and the wizards for the life of the speaker."""
+    assert set(parse_env_file(REPO_ROOT / ".env.example")) == {
+        "JASPER_HOSTNAME", "JASPER_MIC_DEVICE", "JASPER_AEC_MIC_DEVICE",
+    }
 
 
 _SYSTEMD_UNITS_LIB = _INSTALL_LIB_DIR / "systemd-units.sh"

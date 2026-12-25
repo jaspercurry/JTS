@@ -315,8 +315,8 @@ PY
 
 # Operator seeds still enter jasper.env; the wizards own the compartments.
 # Never remove a broad key until the compartment holds a NON-EMPTY value for
-# it: .env.example seeds every key empty, and an empty compartment line would
-# shadow a later operator seed under EnvironmentFile= later-wins (#4442).
+# it: an empty compartment line would shadow a later operator seed under
+# EnvironmentFile= later-wins (#4442).
 _migrate_secret_keys() {
     local keys_env="$1" jasper_env="${ENV_DIR}/jasper.env"
     shift
