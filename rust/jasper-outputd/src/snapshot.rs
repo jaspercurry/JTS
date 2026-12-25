@@ -43,7 +43,8 @@ impl OutputdState {
 
     /// How many updates each real-time thread skipped because the state thread
     /// held the lock it `try_lock`s. Each skip costs one STATUS observation,
-    /// never audio.
+    /// never audio. Skips of the `shm_ring` and `dac_content` cells are not
+    /// counted.
     fn rt_lock_skips_json(&self) -> Value {
         json!({
             "chip_ref_writes": self.chip_ref_writes_lock_skips,

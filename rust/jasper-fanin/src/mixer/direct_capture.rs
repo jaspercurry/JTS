@@ -10,8 +10,8 @@
 use super::*;
 
 /// The USB DIRECT lane's gauges, for the STATUS `direct{}` block. The mixer
-/// thread, the opener thread and the source notifier write them; STATUS and the
-/// host-clock thread read the same atomics.
+/// thread and the source notifier write them; STATUS and the host-clock thread
+/// read the same atomics.
 #[derive(Default)]
 pub struct DirectObservability {
     /// The capture device the direct lane opens (`hw:UAC2Gadget` or override).

@@ -1204,10 +1204,8 @@ pub(crate) mod tests {
 
     /// The ring wire is DATA, not two constants spelled into the emitter.
     ///
-    /// The stereo case above cannot tell a published wire from a hardcoded one:
-    /// `S16_LE` and `2` are also this crate's defaults everywhere else. A wide
-    /// roleful shape shares neither value with the declaration it was built
-    /// from, so it is what pins that both axes carry what the reader reports.
+    /// `S16_LE` and `2` are also this crate's defaults, so a stereo wire looks
+    /// like a hardcoded one. A wide wire shares neither value.
     #[test]
     fn snapshot_json_shm_ring_reports_a_wide_wire_as_the_reader_holds_it() {
         let cfg = Config {
