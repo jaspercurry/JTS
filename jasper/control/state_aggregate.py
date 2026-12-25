@@ -417,8 +417,8 @@ async def get_state(
         "fanin": fanin,
         "outputd": outputd,
         "source_selection": mux,
-        # Every supervisor this process runs, plus the open parks, the recovery
-        # counts and the cause of the last boot (ADR-0487 decision 9).
+        # The supervisors' snapshots, plus the open parks, the recovery counts and
+        # the cause of the last boot (ADR-0487 decision 9).
         "resilience": {
             "open_parks": [asdict(park) for park in park_record.open_parks()],
             "counts": None if counts is None else asdict(counts),

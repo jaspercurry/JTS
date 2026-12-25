@@ -426,8 +426,8 @@ def check_output_hardware_stray_apple_dongle() -> CheckResult:
 
 @doctor_check()
 def check_active_speaker_output_hardware_match() -> CheckResult:
-    """The attached output hardware matches the saved speaker topology. A mismatch
-    blocks active-speaker actions, so it fails there and only warns elsewhere."""
+    """The attached output hardware matches the saved speaker topology. A mismatch is a
+    ``fail`` on an active speaker, whose actions it blocks, and a ``warn`` elsewhere."""
 
     from jasper.active_speaker.output_contract import classify_output_contract
     from jasper.output.topology import OutputTopologyError  # lazy: doctor per-check import budget (ADR-0233)
