@@ -305,9 +305,10 @@ def check_grouping_ring_device() -> CheckResult:
 
 @doctor_check()
 def check_grouping_snapcast_installed() -> CheckResult:
-    """Fails when snapserver or snapclient is missing. install.sh ships the JTS
-    snap units but not the binaries; the grouping reconciler installs those at the
-    first opt-in."""
+    """Fails when snapserver or snapclient is missing. On the full profile install.sh
+    ships the JTS snap units but not the binaries, and the grouping reconciler
+    installs those at the first opt-in; the streambox profile installs them with its
+    packages (deploy/lib/install/deps.sh)."""
     label = "grouping: snapcast installed"
     missing = [b for b in ("snapserver", "snapclient") if shutil.which(b) is None]
     if missing:

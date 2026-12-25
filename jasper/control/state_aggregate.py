@@ -56,7 +56,8 @@ STATE_SCHEMA_VERSION = 8
 # logged failure, so /state never parks the bounded-worker control plane.
 _STATE_AGGREGATE_BUDGET_SEC = 20.0
 
-#: Deadline for the payload in flight; None means untimed.
+#: Deadline for the payload in flight; None means untimed. Retire it, the
+#: pool below and _remaining() together if every section read stops blocking.
 _STATE_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar(
     "jasper_state_deadline", default=None,
 )

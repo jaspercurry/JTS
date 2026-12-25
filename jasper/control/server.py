@@ -160,7 +160,8 @@ CONTROL_OVERLOAD_LOG_INTERVAL_SEC = 5.0
 STATE_RESPONSE_CACHE_TTL_SEC = 1.0
 # How long a /state caller waits on someone else's in-flight aggregate before
 # it is served the last value instead. Admission is non-blocking and there are
-# eight request workers, so a longer wait starves every other route.
+# eight request workers, so a longer wait starves every other route. Retire if
+# the cache stops bounding waiters, or the request pool stops being bounded.
 STATE_RESPONSE_WAIT_SEC = 2.0
 
 

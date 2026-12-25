@@ -271,7 +271,6 @@ class VolumeRoutes(ControlHandlerMixin):
         # A SOURCE-OBSERVED write gets the 200 with `observation_applied: false`
         # that the USB bridge retries against; an AUTHORITATIVE one gets
         # /measurement/hold's own 409 envelope.
-        # AUTHORITATIVE one gets /measurement/hold's own 409 envelope.
         if measurement_hold.held():
             if not source_name:
                 if self._refuse_authoritative_write(
