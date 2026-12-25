@@ -56,7 +56,7 @@ class ConfiguredPathConditioningError(ValueError):
 
 
 # Max disagreement between drift baselines, samples-equivalent (§5.6.3):
-# measured `_subsample_separation` floor over a 28-capture corpus is
+# measured floor of `drift._separations` over a 28-capture corpus is
 # 0.04-0.30 samples; a +4-sample insertion rejects, +2 passes.
 GLITCH_RESIDUAL_SAMPLES = 1.5
 MAX_DRIFT_PPM = 500.0

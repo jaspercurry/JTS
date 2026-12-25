@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Sequence
+from typing import Mapping, Sequence
 
 import numpy as np
 
@@ -48,77 +48,44 @@ def _sweep_occurrences_by_role(
     }
 
 
-def _repeat_epsilon(
-    capture: np.ndarray,
-    program: ExcitationProgram,
-    first: SegmentLocation,
-    last: SegmentLocation,
-) -> tuple[float, float] | None:
-    """Sub-sample + integer-only clock-drift epsilon from a role's FIRST vs
-    LAST located sweep occurrence (design §3.1/§5.6.3). ``None`` when the
-    two share a degenerate scheduled start.
-    """
-    seg_first = program.segment(first.segment_id)
-    seg_last = program.segment(last.segment_id)
-    scheduled_sep = seg_last.start_sample - seg_first.start_sample
-    if scheduled_sep <= 0:
-        return None
-    measured_sep = _subsample_separation(
-        capture, first.located_start, last.located_start, seg_first.n_samples
-    )
-    epsilon = measured_sep / scheduled_sep - 1.0
-    eps_int = (last.located_start - first.located_start) / scheduled_sep - 1.0
-    return epsilon, eps_int
+def _separations(
+    program: ExcitationProgram, capture: np.ndarray, occurrences_by_role: Mapping[str, Sequence[SegmentLocation]],
+) -> dict[str, float]:
+    """Samples from each role's first located sweep to each of its sweeps, by segment id. Measured
+    scatter is 0.038-0.299 samples; the integer ``located_start`` scatters 2.00-3.13 on clean hardware."""
+    separations: dict[str, float] = {}
+    for first, *later in occurrences_by_role.values():
+        separations[first.segment_id] = 0.0
+        for loc in later:
+            separations[loc.segment_id] = _subsample_separation(
+                capture, first.located_start, loc.located_start, program.segment(first.segment_id).n_samples)
+    return separations
 
 
 def _locate_discontinuity(
     program: ExcitationProgram,
-    capture: np.ndarray,
-    stimulus_locs: Sequence[SegmentLocation],
+    occurrences_by_role: Mapping[str, Sequence[SegmentLocation]],
+    separations: Mapping[str, float],
 ) -> tuple[float | str, str, TimelineStepFit]:
     """Fit a single discrete timeline STEP across the located sweeps.
 
     Returns ``(step_samples, after_segment_id, fit)``: ``(0.0, "")`` when no
-    step is resolved (clean capture); ``(DISCONTINUITY_UNRESOLVED, "")``
-    when any ``stimulus_locs`` falls below
-    ``SWEEP_LOCATE_CONFIDENCE_FLOOR``, since a step fitted from a barely-found
-    sweep is invented from noise. The model lives in
-    :mod:`jasper.audio_measurement.timeline_slip`; the sharp input is each
-    occurrence placed against its role's first by
-    :func:`_subsample_separation` (measured scatter 0.038-0.299 samples)
-    rather than the integer ``located_start`` (2.00-3.13 samples on clean
-    hardware) — this also cancels the global offset and constant acoustic
-    delay structurally.
+    step is resolved (clean capture); ``(DISCONTINUITY_UNRESOLVED, "")`` when
+    any located sweep falls below ``SWEEP_LOCATE_CONFIDENCE_FLOOR``, since a
+    step fitted from a barely-found sweep is invented from noise. The model
+    lives in :mod:`jasper.audio_measurement.timeline_slip`. Placing each sweep
+    against its role's first cancels the global offset and the constant
+    acoustic delay.
     """
-    ordered = sorted(
-        stimulus_locs, key=lambda loc: program.segment(loc.segment_id).start_sample
-    )
+    ordered = sorted((loc for occurrences in occurrences_by_role.values() for loc in occurrences),
+                     key=lambda loc: loc.scheduled_start)
     # Gate BEFORE the fit, on the confidence the fit is about to trust.
     if any(loc.confidence < SWEEP_LOCATE_CONFIDENCE_FLOOR for loc in ordered):
         return DISCONTINUITY_UNRESOLVED, "", TimelineStepFit()
 
-    # Sub-sample positions, per role, referenced to that role's first
-    # occurrence; only WITHIN-role placement needs to be sharp. Keyed by
-    # POSITION in `ordered`, not object identity, since locations can compare equal.
-    by_role: dict[str, list[int]] = {}
-    for index, loc in enumerate(ordered):
-        by_role.setdefault(loc.role or "", []).append(index)
-    placed: list[float] = [0.0] * len(ordered)
-    for members in by_role.values():
-        reference = ordered[members[0]]
-        ref_n = program.segment(reference.segment_id).n_samples
-        placed[members[0]] = float(reference.located_start)
-        for index in members[1:]:
-            placed[index] = float(reference.located_start) + _subsample_separation(
-                capture,
-                reference.located_start,
-                ordered[index].located_start,
-                ref_n,
-            )
-
     fit = fit_timeline_step(
         [float(program.segment(loc.segment_id).start_sample) for loc in ordered],
-        placed,
+        [float(occurrences_by_role[loc.role or ""][0].located_start) + separations[loc.segment_id] for loc in ordered],
         [loc.role or "" for loc in ordered],
     )
     if not slip_rejects_capture(fit):
@@ -132,48 +99,33 @@ def estimate_drift(
     sample_rate: int,
     locations: Sequence[SegmentLocation],
 ) -> DriftEstimate:
-    stimulus_locs = [loc for loc in locations if loc.kind == KIND_SWEEP]
-    occurrences_by_role = _sweep_occurrences_by_role(stimulus_locs)
+    occurrences_by_role = _sweep_occurrences_by_role([loc for loc in locations if loc.kind == KIND_SWEEP])
+    separations = _separations(program, capture, occurrences_by_role)
     primary = program.segment("sweep_w")
     woofer_occurrences = occurrences_by_role.get(primary.role or "", [])
-    w1 = woofer_occurrences[0] if woofer_occurrences else None
-    w2 = woofer_occurrences[-1] if len(woofer_occurrences) >= 2 else None
 
-    epsilon = 0.0
-    if w1 is not None and w2 is not None:
-        result = _repeat_epsilon(capture, program, w1, w2)
-        if result is not None:
-            epsilon = result[0]
+    # First against last sweep (design §3.1/§5.6.3). Only the woofer's gates `glitch_detected`.
+    epsilon_by_role = {
+        role: separations[group[-1].segment_id] / (group[-1].scheduled_start - group[0].scheduled_start) - 1.0
+        for role, group in occurrences_by_role.items() if len(group) > 1
+    }
+    epsilon = epsilon_by_role.get(primary.role or "", 0.0)
 
     # Per-driver-demeaned schedule residual after applying epsilon. A
     # driver's own acoustic delay is a constant offset (removed by
     # demeaning), so this catches a within-driver desync (a dropped buffer
-    # between repeats), not the tweeter-vs-woofer delay. Only activates for
-    # a role with >=2 located sweeps. Placed against its group's FIRST by
-    # `_subsample_separation` (resolution argument owned by
-    # `GLITCH_RESIDUAL_SAMPLES`), never `located_start`.
-    groups: dict[Any, list[SegmentLocation]] = {}
-    for loc in stimulus_locs:
-        groups.setdefault(loc.role, []).append(loc)
+    # between repeats), not the tweeter-vs-woofer delay.
     max_residual = 0.0
-    for members in groups.values():
-        reference = members[0]
-        ref_seg = program.segment(reference.segment_id)
-        resids = [0.0]
-        for loc in members[1:]:
-            scheduled_sep = (
-                program.segment(loc.segment_id).start_sample - ref_seg.start_sample
-            )
-            measured_sep = _subsample_separation(
-                capture, reference.located_start, loc.located_start, ref_seg.n_samples,
-            )
-            resids.append(measured_sep - scheduled_sep * (1.0 + epsilon))
+    for group in occurrences_by_role.values():
+        resids = [separations[loc.segment_id] - (loc.scheduled_start - group[0].scheduled_start) * (1.0 + epsilon)
+                  for loc in group]
         mean = sum(resids) / len(resids)
         for r in resids:
             max_residual = max(max_residual, abs(r - mean))
 
     repeat_level_delta_db = 0.0
-    if w1 is not None and w2 is not None:
+    if len(woofer_occurrences) > 1:
+        w1, w2 = woofer_occurrences[0], woofer_occurrences[-1]
         level_seg_w = primary
         if level_seg_w.f1_hz is None or level_seg_w.f2_hz is None:
             raise ValueError("woofer sweep segment has no declared band")
@@ -187,18 +139,9 @@ def estimate_drift(
         level_w2 = _band_rms_dbfs(w2_samples, sample_rate, level_seg_w.f1_hz, level_seg_w.f2_hz)
         repeat_level_delta_db = abs(level_w1 - level_w2)
 
-    # Per-role diagnostics; NEVER gates `glitch_detected` (only the woofer pair does).
-    per_role_epsilon_ppm: dict[str, float] = {}
-    for role, occurrences in occurrences_by_role.items():
-        if len(occurrences) < 2:
-            continue
-        result = _repeat_epsilon(capture, program, occurrences[0], occurrences[-1])
-        if result is not None:
-            per_role_epsilon_ppm[role] = result[0] * 1e6
-
     # Computed on EVERY capture, not just a failing one, for corpus telemetry.
     discontinuity_samples, discontinuity_after, slip_fit = _locate_discontinuity(
-        program, capture, stimulus_locs
+        program, occurrences_by_role, separations,
     )
 
     # WHICH bound tripped, fixed order — the verdict stays one reason code
@@ -238,7 +181,7 @@ def estimate_drift(
         max_residual_samples=max_residual,
         glitch_detected=glitch,
         repeat_level_delta_db=repeat_level_delta_db,
-        per_role_epsilon_ppm=per_role_epsilon_ppm,
+        per_role_epsilon_ppm={role: value * 1e6 for role, value in epsilon_by_role.items()},
         glitch_inputs=glitch_inputs,
         discontinuity_samples=discontinuity_samples,
         discontinuity_after_segment=discontinuity_after,

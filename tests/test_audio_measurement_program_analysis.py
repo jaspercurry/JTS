@@ -1276,7 +1276,7 @@ def test_clean_capture_is_not_flagged_as_glitch():
     assert not res.glitch_detected
     # No bound tripped, and genuine drift must NOT be mistaken for a step
     # (#1765): the estimator runs on every capture, so a clean one is the
-    # false-positive guard for `_locate_discontinuity`.
+    # false-positive guard for the step fit.
     assert res.drift.glitch_inputs == ()
     assert res.drift.discontinuity_samples == 0.0
     assert res.drift.discontinuity_after_segment == ""
@@ -1563,7 +1563,7 @@ def test_discontinuity_reaches_the_durable_diagnostic_summary():
 def test_unlocatable_sweeps_report_unresolved_not_a_fabricated_discontinuity(
     confidence, expect_unresolved,
 ):
-    """#1839: `_locate_discontinuity` must not turn an untrustworthy sweep
+    """#1839: the drift estimate must not turn an untrustworthy sweep
     location into a confident-looking number.
     """
     prog = build_measure_program(
@@ -1592,18 +1592,13 @@ def test_unlocatable_sweeps_report_unresolved_not_a_fabricated_discontinuity(
         for loc in res.locations
         if loc.kind == KIND_SWEEP
     ]
-    # The fit now measures positions out of the capture itself (sub-sample,
-    # so it can gate), which is why the capture is an argument and the fit
-    # rides back as a third return value.
-    step, after, _fit = program_analysis.drift._locate_discontinuity(
-        prog, spliced, sweep_locs
-    )
+    drift = estimate_drift(prog, spliced, SR, sweep_locs)
     if expect_unresolved:
-        assert step == DISCONTINUITY_UNRESOLVED
-        assert after == ""
+        assert drift.discontinuity_samples == DISCONTINUITY_UNRESOLVED
+        assert drift.discontinuity_after_segment == ""
     else:
-        assert step == pytest.approx(64.0, abs=2.0)
-        assert after == "sweep_w"
+        assert drift.discontinuity_samples == pytest.approx(64.0, abs=2.0)
+        assert drift.discontinuity_after_segment == "sweep_w"
 
 
 def test_discontinuity_unresolved_survives_the_durable_diagnostic_summary():
