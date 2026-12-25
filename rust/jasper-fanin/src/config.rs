@@ -4,57 +4,44 @@
 
 //! Configuration loaded from `JASPER_FANIN_*` environment variables.
 //!
-//! `.env.example` documents defaults as prose, not seeded literals: install.sh copies that file to
-//! `/etc/jasper/jasper.env` once and never re-syncs it, so a literal there
-//! would pin the default on every existing Pi. Where a key appears in both, the
-//! two must agree.
+//! `.env.example` documents defaults as prose, not seeded literals: install.sh copies
+//! that file to `/etc/jasper/jasper.env` once and never re-syncs it, so a literal there
+//! would pin the default on every existing Pi.
 //!
-//! Operator overrides go in `/etc/jasper/jasper.env` (system-wide);
-//! `/var/lib/jasper/fanin.env` is single-writer, owned by
-//! `jasper.route.coupling`.
+//! Operator overrides go in `/etc/jasper/jasper.env`; `/var/lib/jasper/fanin.env` is
+//! single-writer, owned by `jasper.route.coupling`.
 
 use crate::lane_resampler::LatencyMode;
 use anyhow::Result;
 use jasper_env::{env_str, env_switch, env_u32};
 use jasper_pcm::SAMPLE_RATE;
 
-/// The SHM ring's pinned slot size in frames (Ring A), re-exported from the
-/// crate that owns the ring geometry so fan-in and outputd read one constant.
-/// Matches the outputd DAC-period contract and the ring header geometry; fan-in
-/// publishes `PERIOD_FRAMES / RING_SLOT_FRAMES` whole slots per mixer step.
+/// A mixer step publishes `PERIOD_FRAMES / RING_SLOT_FRAMES` whole slots.
 pub use jasper_ring::RING_SLOT_FRAMES;
 
-/// The ring's `n_slots` bounds (Ring A), re-exported from the crate that owns
-/// the ring geometry so the header's own validation at attach cannot disagree.
-/// A present out-of-range value FAILS LOUD here (`Config::from_env` bails) —
-/// Python's `fanin_coupling.resolve_ring_slots` raises on the same range, so
-/// the two normalizers agree on the drift axis (unset => default 4;
-/// out-of-range => error on BOTH sides, never a silent clamp).
+/// A value outside this range FAILS the parse, never a silent clamp; Python's
+/// `fanin.coupling.resolve_ring_slots` raises on the same range.
 pub use jasper_ring::{MAX_N_SLOTS as RING_SLOTS_MAX, MIN_N_SLOTS as RING_SLOTS_MIN};
 
-/// Compile-time render period (256 frames = 5.3 ms at 48 kHz). The mixer's
-/// period-counted cadences convert their millisecond intent at this period and
-/// [`SAMPLE_RATE`] ([`periods_for_ms`]).
+/// Compile-time render period (256 frames = 5.3 ms at 48 kHz).
 pub(crate) const PERIOD_FRAMES: u32 = 256;
 // PANIC-AUDITED: compile-time; a mixer step publishes whole ring slots.
 const _: () = assert!(PERIOD_FRAMES % RING_SLOT_FRAMES == 0);
 
 pub(crate) const TTS_SOCKET_PATH: &str = "/run/jasper-fanin/tts.sock";
-/// Last-achieved assistant loudness. fan-in is its sole writer; separate from
-/// the canonical speaker-volume record.
+/// Last-achieved assistant loudness. Fan-in is its sole writer; not the canonical
+/// speaker-volume record.
 pub(crate) const ASSISTANT_REFERENCE_PATH: &str = "/var/lib/jasper/assistant_volume_reference.json";
 /// Program-lane duck (dB, <= 0) for a standalone cue (wake/end chirps).
 pub(crate) const TTS_CUE_DUCK_DB: f32 = -6.0;
-/// Program-duck glide times (ms): a short attack so speech is not masked, a
-/// longer release so the music swells back without a click or pump.
+/// Program-duck glide times (ms): a short attack so speech is not masked, a longer
+/// release so the music swells back without a click or pump.
 pub(crate) const TTS_DUCK_ATTACK_MS: u32 = 15;
 pub(crate) const TTS_DUCK_RELEASE_MS: u32 = 150;
 
-/// Render periods spanning `ms` at a lane geometry, floored at 1 so a
-/// sub-period interval still ticks. The crate's ONE ms→periods conversion:
-/// every period-counted cadence states its wall-clock intent and derives the
-/// count here rather than shipping a hand-multiplied literal. A zero
-/// `period_frames` counts as 1 so a const caller cannot divide by zero.
+/// Render periods spanning `ms`, floored at 1 so a sub-period interval still ticks. The
+/// ONE ms→periods conversion for the period-counted cadences. A zero `period_frames`
+/// counts as 1, so a const caller cannot divide by zero.
 pub(crate) const fn periods_for_ms(ms: u64, period_frames: u32, sample_rate: u32) -> u64 {
     let period_frames = if period_frames == 0 {
         1
@@ -70,14 +57,10 @@ pub(crate) const fn periods_for_ms(ms: u64, period_frames: u32, sample_rate: u32
     }
 }
 
-/// Label of the measurement / diagnostic injection lane — the one lane that
-/// carries stimuli rather than program.
-///
-/// Two behaviours key off this identity and must agree about it: the lane is
-/// always mixed regardless of selection, so diagnostics keep working when the
-/// household has pinned a source ([`crate::mixer`]'s selection gate), and its
-/// stimuli are never onset-shaped, because the measurement loop deconvolves
-/// against the signal it believes it played (`mixer::lane_fade`).
+/// Label of the measurement / diagnostic injection lane. It is always mixed regardless
+/// of selection, so diagnostics work while the household has pinned a source, and its
+/// stimuli are never faded, because the measurement loop deconvolves against the signal
+/// it believes it played (`mixer::lane_fade`).
 pub const MEASUREMENT_LANE: &str = "correction";
 pub const USB_DIRECT_LANE: &str = "usbsink";
 
@@ -90,160 +73,95 @@ pub const INPUT_LANES: [(&str, &str); 5] = [
     (MEASUREMENT_LANE, "hw:Loopback,1,4"),
 ];
 
-/// The frames the post-lock cushion decay floor keeps ABOVE the base resampler
-/// target — a small working cushion the outer DLL always has to steer within.
-/// The decay never descends below `input_resampler_target_frames + this` (the
-/// hard MINIMUM the arm-time guard enforces). 32 frames ≈ 0.67 ms at 48 kHz:
-/// enough for the DLL's ±adjust authority to hold the fill without underrunning,
-/// but the tightest safe reclaim of the standing cushion.
+/// Frames the cushion decay floor keeps ABOVE the base resampler target and above the
+/// minimum safe fill: 32 frames ≈ 0.67 ms at 48 kHz, enough for the rate controller to
+/// hold the fill without underrunning.
 pub const CUSHION_DECAY_FLOOR_MARGIN_FRAMES: u32 = 32;
 
-/// The jitter headroom the STATIC held target (`target + warm-up cushion`) must
-/// keep above the post-render underfill-unlock threshold. Same 32-frame DLL
-/// working margin the decay floor uses (they guard the same physical floor from
-/// two directions — decay from above at steady state, this from the static knobs
-/// at config time), so an operator has ONE number for "the safe headroom above
-/// the physical floor." After rendering one period the cursor-relative fill
-/// drops by ~`period` frames, so the held target must sit at least
-/// `period + this` above `minimum_safe_fill_frames` or ordinary USB delivery
-/// coalescing (arrivals clustering below the deficit in one render interval)
-/// underfill-unlocks the lane every burst — churn-by-construction. See
-/// `Config::from_env`'s static-cushion validation.
+/// Jitter headroom the STATIC held target (`target + warm-up cushion`) keeps above the
+/// underfill-unlock threshold AFTER one period is rendered. With less, ordinary USB
+/// delivery coalescing unlocks the lane on every burst. See `validate_static_cushion`.
 pub const STATIC_CUSHION_JITTER_MARGIN_FRAMES: u32 = 32;
 
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// PCM sample rate. All inputs and the output use this rate; the
-    /// per-renderer plug wrappers in `/etc/asound.conf` convert each renderer's
-    /// native rate to 48 kHz before the substream.
+    /// All inputs and the output use this rate; the per-renderer plug wrappers in
+    /// `/etc/asound.conf` convert each renderer's native rate before the substream.
     pub sample_rate: u32,
 
-    /// ALSA period size in frames ([`PERIOD_FRAMES`]) — the cadence of
-    /// mixer-loop wakeups, tight enough to keep the watchdog sentinel fresh on
-    /// every wake.
     pub period_frames: u32,
 
-    /// ALSA input buffer size in frames — the burst-absorption margin for each
-    /// renderer lane. Default 4096 ≈ 85 ms, enough to absorb the observed WiFi
-    /// A-MPDU AirPlay burst gaps without input xruns.
+    /// ALSA input buffer in frames, the burst margin of each renderer lane. The default
+    /// 4096 ≈ 85 ms absorbs the observed WiFi A-MPDU AirPlay burst gaps without input
+    /// xruns.
     pub input_buffer_frames: u32,
 
-    /// UDS socket exposing the STATUS command, queried by jasper-control's
-    /// `/state` aggregator and by jasper-doctor. Under `/run` so it is tmpfs and
-    /// recreated on each daemon start.
     pub control_socket_path: String,
 
-    /// Program-lane attenuation while queued TTS/cue audio is being mixed. This
-    /// ducks renderer lanes only; TTS stays unattenuated before CamillaDSP
-    /// crossover/protection.
+    /// Program-lane attenuation (dB) while TTS/cue audio is mixed. TTS itself stays
+    /// unattenuated.
     pub tts_program_duck_db: f32,
 
-    /// The SPSC SHM ring file fan-in writes toward CamillaDSP (Ring A). Default
-    /// `/dev/shm/jts-ring/program.ring` (the owned tmpfs root, so a
-    /// magic-invalid file is reclaimable). Env:
-    /// `JASPER_FANIN_RING_PATH`. Python `fanin_coupling.resolve_ring_path` uses
-    /// the same default.
+    /// The SPSC SHM ring file toward CamillaDSP (Ring A). Python's
+    /// `fanin.coupling.resolve_ring_path` uses the same default.
     pub ring_path: String,
 
-    /// The ring's slot count (Ring A). Buffer depth is
-    /// `ring_slots * RING_SLOT_FRAMES` — the only latency axis, since the slot
-    /// itself is pinned at 128 by the outputd DAC-period contract. Default 4
-    /// (512 frames ≈ 10.7 ms; widened from 2 by #4124 — jts4 measured
-    /// full_waits on nearly every period at the 2-slot floor). A present value
-    /// outside
-    /// [`RING_SLOTS_MIN`]..=[`RING_SLOTS_MAX`] FAILS LOUD in `Config::from_env`
-    /// — never clamped; Python `fanin_coupling.resolve_ring_slots` defaults and
-    /// raises identically, so the two normalizers agree. The `n_slots` <->
-    /// `JASPER_FANIN_RING_SLOTS` pairing is the drift axis with the ioplug
-    /// conf.d geometry; the ring header's attach-time validation is the runtime
-    /// backstop. Env: `JASPER_FANIN_RING_SLOTS`.
+    /// Ring A's slot count; the buffer depth is `ring_slots * RING_SLOT_FRAMES`.
+    /// Default 4 (512 frames ≈ 10.7 ms): at 2 slots a speaker measured full_waits on
+    /// nearly every period (#4124). It must match `n_slots` in the ioplug conf.d block;
+    /// the ring header's attach-time validation is the runtime backstop.
     pub ring_slots: u32,
 
-    /// Target buffered frames the input resampler holds the armed lane's ring
-    /// at — the small fixed fill that replaces the catch-up sawtooth. Smaller =
-    /// lower latency but less jitter headroom before an underfill→silence.
-    /// Default 512 frames (~10.7 ms at 48 kHz, two periods at 256). Env:
-    /// `JASPER_FANIN_INPUT_RESAMPLER_TARGET_FRAMES`.
+    /// Base fill (frames) at which the input resampler holds the USB lane's ring.
+    /// Smaller = lower latency but less jitter headroom before an underfill → silence.
+    /// Default 512 frames (~10.7 ms).
     pub input_resampler_target_frames: u32,
 
-    /// Output ppm clamp on the input resampler's pitch warp — the hard safety
-    /// bound on how far the host↔DAC rate gap may ever be corrected. Env:
-    /// `JASPER_FANIN_INPUT_RESAMPLER_MAX_ADJUST_PPM`.
+    /// Output ppm clamp on the input resampler's clock correction.
     pub input_resampler_max_adjust_ppm: u32,
 
-    /// Warm-up cushion: extra frames the input resampler adds to the DLL hold
-    /// target for the armed lane. The cushion is HELD rather than drained back
-    /// to the base target, so the steady setpoint is
-    /// `input_resampler_target_frames + cushion`; hardware showed that draining
-    /// it — intentional startup over-consumption — can lock/unlock-thrash on the
-    /// real bursty USB feed. Default 2048 frames ≈ 42.7 ms at 48 kHz. Env:
-    /// `JASPER_FANIN_INPUT_RESAMPLER_WARMUP_CUSHION_FRAMES`.
+    /// Extra frames held above that target; only the cushion decay lowers it. On
+    /// hardware, draining it at startup (over-consumption) can lock/unlock-thrash on the
+    /// bursty USB feed. Default 2048 frames ≈ 42.7 ms.
     pub input_resampler_warmup_cushion_frames: u32,
 
-    /// Input-ring capacity (frames) for the input resampler's burst buffer — the
-    /// headroom ABOVE the target setpoint that absorbs input bursts before they
-    /// overflow. Distinct from `input_resampler_target_frames` (the latency
-    /// setpoint): raising THIS does not add latency, it only adds burst
-    /// absorption. `0` (the default) means "derive 2x the lane's ALSA input
-    /// buffer" (`input_buffer_frames * 2`), floored to the resampler's
-    /// structural minimum; a non-zero value pins an explicit capacity. Env:
-    /// `JASPER_FANIN_INPUT_RESAMPLER_RING_FRAMES`.
+    /// Input-ring capacity (frames) of the input resampler: burst absorption ABOVE the
+    /// target setpoint, so raising it adds no latency. `0` (the default) derives 2x
+    /// `input_buffer_frames`, floored to the resampler's structural minimum.
     pub input_resampler_ring_frames: u32,
 
-    /// Adaptive USB input buffer. Requires the host-clock DLL.
+    /// Adaptive USB input buffer. Requires the host-clock servo.
     pub input_resampler_cushion_decay_enabled: bool,
-    /// Held-target floor in frames; armed decay validates the geometry bounds.
+    /// Held-target floor in frames.
     pub input_resampler_cushion_decay_floor_frames: u32,
 
-    /// USB capture crosses the host/DAC clock boundary and needs a resampler.
+    /// Fan-in captures the USB gadget itself.
     pub usb_direct_enabled: bool,
 
-    /// The ALSA capture device the USB DIRECT lane opens when `usb_direct_enabled`.
-    /// Default `hw:UAC2Gadget` (the UAC2 gadget card fan-in owns while the USB
-    /// source is armed). Unused when direct is off. Env:
-    /// `JASPER_FANIN_USB_DIRECT_DEVICE`.
+    /// The ALSA capture device of the USB DIRECT lane.
     pub usb_direct_device: String,
 
-    /// The gadget capture OPEN period (frames) the USB DIRECT lane negotiates.
-    /// Defaults to [`crate::mixer::DIRECT_PERIOD_FRAMES`], the
-    /// hardware-validated direct-capture envelope; fail-loud range 32..=1024.
-    /// Shrinking it (e.g. 64) exposes ready frames sooner if the gadget's
-    /// readable `avail` advances in period-sized steps. The capture
-    /// BUFFER stays DEEP regardless (`mixer::resolve_direct_buffer_frames`:
-    /// ≥ 3 periods AND ≥ 768 frames), so a small period rides a deep buffer
-    /// rather than the refuted shallow 2-period URB headroom. Unused when direct
-    /// is off. Env: `JASPER_FANIN_USB_DIRECT_PERIOD_FRAMES`.
+    /// The gadget capture OPEN period (frames), 32..=1024. A smaller one exposes ready
+    /// frames sooner if the gadget's readable `avail` advances in period-sized steps.
+    /// The capture BUFFER stays DEEP regardless
+    /// (`mixer::resolve_direct_buffer_frames`).
     pub usb_direct_period_frames: u32,
 
-    /// DEFAULT-OFF combo-mode host-slaved USB clock. When `true` AND
-    /// `usb_direct_enabled`, a dedicated `fanin-host-clock` thread steers the
-    /// gadget's `Capture Pitch 1000000` ctl so the host tracks the DAC clock
-    /// through the shared [`crate::usb_clock`] ladder. Meaningful ONLY with
-    /// `usb_direct_enabled`: fan-in must own the gadget capture to own the pitch
-    /// ctl. `enabled` + direct-off resolves to a fully-inert warn (no ctl writes
-    /// ever). Env: `JASPER_FANIN_HOST_CLOCK` (`enabled` to arm).
+    /// Host-slaved USB clock (default off). Without `usb_direct_enabled` it is inert:
+    /// fan-in must own the gadget capture to own the pitch ctl.
     pub host_clock_enabled: bool,
 }
 
 impl Config {
-    /// Whether the `fanin-host-clock` servo thread is CONFIGURED to run — the
-    /// combo-mode host-slaved USB clock. True only when the host-clock DLL is
-    /// armed AND USB direct capture is on, because fan-in must own the gadget
-    /// capture to own the pitch ctl (`enabled` + direct-off is a fully-inert
-    /// warn because no process owns direct gadget clock control). This is the
-    /// SINGLE source of truth for that coupling: `main` derives the servo-spawn
-    /// gate (`host_clock_enabled_effective`) from it. The runtime servo ALSO
-    /// needs a live direct-lane resampler (signals present); this is the
-    /// config-level predicate.
+    /// Whether the `fanin-host-clock` servo thread is CONFIGURED to run. At runtime it
+    /// ALSO needs a live direct-lane resampler.
     pub fn host_clock_servo_armed(&self) -> bool {
         self.host_clock_enabled && self.usb_direct_enabled
     }
 
-    /// Read fan-in's environment config, falling back to documented defaults.
-    ///
-    /// Every failure here is config-class: a restart re-reads the same env and
-    /// fails identically. Mark the whole parse once so `main` exits 78 and the
-    /// unit parks instead of reaching `StartLimitAction=reboot`.
+    /// Every failure here is config-class: a restart re-reads the same env and fails
+    /// identically. The marker makes `main` exit 78, so the unit parks instead of
+    /// reaching `StartLimitAction=reboot`.
     pub fn from_env() -> Result<Self> {
         Self::parse_env().map_err(|error| error.context(crate::ConfigClassError))
     }
@@ -358,7 +276,7 @@ fn parse_cushion_decay(
         None if cushion_decay_floor_min <= cushion_decay_ceiling => LatencyMode::Low
             .floor_frames()
             .clamp(cushion_decay_floor_min, cushion_decay_ceiling),
-        // Missing mode stays off even when the geometry has an inverted range.
+        // A missing mode stays off even when the geometry has an inverted range.
         None => cushion_decay_ceiling,
     };
     if input_resampler_cushion_decay_enabled
@@ -445,8 +363,6 @@ fn validate_static_cushion(
     Ok(())
 }
 
-// ---- env var helpers ------------------------------------------------
-
 /// Fail-safe feature gate: an unknown word warns and reads OFF instead of
 /// failing the parse, so a typo leaves a breadcrumb rather than parking fan-in.
 fn feature_switch(name: &str) -> bool {
@@ -466,28 +382,16 @@ mod tests {
 
     use std::sync::Mutex;
 
-    /// Process-global mutex serializing env-var-touching tests.
-    /// `std::env::set_var` mutates process-global state, so even with careful
-    /// save+restore these tests must run sequentially; this serializes them
-    /// without forcing `--test-threads=1` across the whole crate.
-    ///
-    /// Poisoned-but-recoverable: a test that panics inside `with_env` leaves a
-    /// PoisonError for the next acquirer, which takes the guard anyway — the
-    /// panicked test's restoration did not run, but the next test's setup clears
-    /// everything.
+    /// Serializes the tests that touch `std::env`, which is process-global. A poisoned
+    /// lock is taken anyway: the next test's setup clears every var.
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-    /// Whether an error carries the config-class marker. That marker is the only
-    /// externally observable difference between the two failure classes: a marked
-    /// error exits 78 and `RestartPreventExitStatus=78` parks the unit, an
-    /// unmarked one takes the ordinary restart ladder into
-    /// `StartLimitAction=reboot`.
+    /// Whether an error carries the config-class marker, the one observable difference
+    /// between exit 78 (parked) and the restart ladder.
     fn parks_the_unit(err: &anyhow::Error) -> bool {
         err.downcast_ref::<crate::ConfigClassError>().is_some()
     }
 
-    /// Serialize on `ENV_LOCK`, snapshot ALL fan-in env vars, clear them, apply
-    /// this test's per-var overrides, run the closure, restore.
     fn with_env<F: FnOnce()>(vars: &[(&str, Option<&str>)], f: F) {
         let _guard = ENV_LOCK
             .lock()
@@ -523,10 +427,8 @@ mod tests {
 
     #[test]
     fn periods_for_ms_converts_at_the_shipped_geometry() {
-        // 1000 ms at 48 kHz / 256 ≈ 187.5 periods, truncated.
         assert_eq!(periods_for_ms(1000, 256, 48_000), 187);
         assert_eq!(periods_for_ms(10_000, 256, 48_000), 1875);
-        // Sub-period intent still ticks: floored at one period.
         assert_eq!(periods_for_ms(1, 256, 48_000), 1);
     }
 
@@ -621,8 +523,7 @@ mod tests {
 
     #[test]
     fn usb_direct_implies_resampler_on_the_usbsink_lane() {
-        // Direct capture has no aloop catch-up fallback, so its lane owns a
-        // resampler — and only that lane does.
+        // Only the direct lane owns a resampler.
         with_env(&[("JASPER_FANIN_USB_DIRECT", Some("enabled"))], || {
             let cfg = Config::from_env().unwrap();
             assert!(cfg.usb_direct_enabled);
@@ -676,15 +577,11 @@ mod tests {
 
     #[test]
     fn host_clock_servo_armed_requires_both_host_clock_and_direct() {
-        // The servo can only own the pitch ctl when fan-in owns the gadget
-        // capture (`enabled` + direct-off is a fully-inert warn), so the predicate
-        // is the AND of the two flags. It is the SINGLE source of truth `main`'s
-        // servo-spawn gate reads.
         let cases = [
             (None, None, false),
-            (Some("enabled"), None, false), // host-clock only → inert (no ctl owner)
-            (None, Some("enabled"), false), // direct only → no host-clock servo
-            (Some("enabled"), Some("enabled"), true), // both → servo configured
+            (Some("enabled"), None, false), // inert (no ctl owner)
+            (None, Some("enabled"), false),
+            (Some("enabled"), Some("enabled"), true),
         ];
         for (host_clock, direct, want) in cases {
             with_env(
@@ -700,7 +597,6 @@ mod tests {
                         "host_clock={host_clock:?} usb_direct={direct:?} \
                          → servo_armed should be {want}"
                     );
-                    // Exactly the AND, with no third hidden input.
                     assert_eq!(
                         cfg.host_clock_servo_armed(),
                         cfg.host_clock_enabled && cfg.usb_direct_enabled,
@@ -712,10 +608,7 @@ mod tests {
 
     #[test]
     fn host_clock_enabled_without_direct_still_parses_the_intent() {
-        // The direct-off gate is a RUNTIME resolution in main (it warns
-        // `event=fanin.host_clock.noop reason=usb_direct_off` and never opens the
-        // ctl). Config only records the raw intent, so an enabled host-clock with
-        // direct off parses fine here — the inert resolution is main's job.
+        // Config records the raw intent; `main` resolves the direct-off gate.
         with_env(
             &[
                 ("JASPER_FANIN_HOST_CLOCK", Some("enabled")),
@@ -844,10 +737,8 @@ mod tests {
 
     #[test]
     fn static_cushion_fails_loud_on_churny_lab_geometry_when_resampler_armed() {
-        // The lab geometry that produced the observed unlock churn, in the mode
-        // that produced the evidence (USB DIRECT — the only mode that arms a
-        // resampler): target 256 + cushion 256 = 512 held, period 256, max_ppm
-        // 500. min_safe = 274, so the required held is 274 + 256 + 32 = 562 > 512.
+        // The lab geometry that produced the observed unlock churn: 256 + 256 = 512
+        // held, but min_safe 274 + period 256 + margin 32 requires 562.
         with_env(
             &[
                 ("JASPER_FANIN_USB_DIRECT", Some("enabled")),
@@ -872,7 +763,6 @@ mod tests {
 
     #[test]
     fn static_cushion_production_default_passes_the_churn_guard() {
-        // The production default held target is 512 + 2048 = 2560.
         with_env(
             &[
                 ("JASPER_FANIN_USB_DIRECT", Some("enabled")),
@@ -892,9 +782,8 @@ mod tests {
 
     #[test]
     fn static_cushion_boundary_is_exact() {
-        // `held >= min_safe + period + margin`. At period 256 / max_ppm 500,
-        // min_safe = 274, so the required held is 274 + 256 + 32 = 562: target 306
-        // + cushion 256 = 562 passes, and one under (cushion 255 → 561) fails.
+        // Required held is 562 again: target 306 + cushion 256 passes, and one under
+        // (cushion 255) fails.
         with_env(
             &[
                 ("JASPER_FANIN_USB_DIRECT", Some("enabled")),
@@ -936,8 +825,8 @@ mod tests {
 
     #[test]
     fn static_cushion_churn_guard_ignored_when_resampler_off() {
-        // With direct off no resampler is built, so no churn is possible and a
-        // churny cushion must not block boot.
+        // With direct off no resampler is built, so a churny cushion must not block
+        // boot.
         with_env(
             &[
                 ("JASPER_FANIN_USB_DIRECT", None),
@@ -988,9 +877,8 @@ mod tests {
 
     #[test]
     fn shm_ring_slots_out_of_range_fails_loud() {
-        // Out-of-range values plus a non-numeric one: both reject the same key, so
-        // both must carry the config-class marker or the parse failure
-        // restart-loops.
+        // The non-numeric one rejects the same key, so it must carry the config-class
+        // marker too.
         for bad in ["1", "17", "0", "100", "abc"] {
             with_env(&[("JASPER_FANIN_RING_SLOTS", Some(bad))], || {
                 let err = Config::from_env().expect_err("out-of-range ring slots must error");
@@ -1003,9 +891,6 @@ mod tests {
         }
     }
 
-    /// One policy covers every rejection shape produced by `Config::from_env`:
-    /// the same environment will fail on every restart, so each error must carry
-    /// the marker that maps to exit 78 instead of entering the reboot ladder.
     #[test]
     fn every_config_rejection_parks_the_unit() {
         for vars in [

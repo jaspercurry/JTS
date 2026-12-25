@@ -2,13 +2,11 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! Pre-DSP TTS IPC for active-speaker topologies.
+//! Pre-DSP TTS IPC.
 //!
-//! The wire protocol intentionally matches `jasper-outputd`'s TTS
-//! socket so Python can keep one playout implementation. fan-in only
-//! owns the pre-DSP summing concern: it accepts 48 kHz stereo S32_LE
-//! TTS/cue audio, sanitizes malformed gain, applies the shared peak-capped
-//! assistant gain policy, and mixes it into the summed program lane before
+//! The wire protocol matches `jasper-outputd`'s TTS socket, so Python keeps one playout
+//! implementation. Fan-in accepts 48 kHz stereo S32_LE TTS/cue audio, applies the
+//! shared peak-capped assistant gain policy, and mixes it into the program before
 //! CamillaDSP performs crossover/protection.
 
 use std::collections::VecDeque;
@@ -35,18 +33,15 @@ use jasper_tts_protocol::{
     VolumeContext, TTS_FRAME_DEADLINE,
 };
 
-// Keep this above voice's `JASPER_IDLE_TIMEOUT_SEC` default (20 s):
-// fan-in only sees the one-shot duck IPC, not the provider turn state, so
-// a shorter TTL could un-duck program audio during a legitimate quiet turn.
-// If operations raise `JASPER_IDLE_TIMEOUT_SEC` above 30 s, retune this too.
+// Must stay above voice's `JASPER_IDLE_TIMEOUT_SEC` (default 20 s): fan-in sees only
+// the one-shot duck IPC, not the provider turn state, so a shorter TTL could un-duck
+// program audio during a legitimate quiet turn.
 const PROGRAM_DUCK_IDLE_RELEASE_TTL: Duration = Duration::from_secs(30);
-/// Shortest starved run that earns a log line. Every dropout is counted in
-/// STATUS regardless; this only keeps a chronically underfed lane from writing
-/// a line per 5 ms period on a memory-constrained box.
+/// Shortest starved run that earns a log line, so a chronically underfed lane cannot
+/// write one per 5 ms period. STATUS counts every dropout regardless.
 const STARVED_LOG_MIN_MS: u64 = 10;
-/// Separates short and long gaps; neither bucket identifies their cause.
-/// Hardware observations put short gaps at 16–138 ms and longer gaps from
-/// 502 ms. Keep both durations observable when assessing this threshold.
+/// Separates short and long gaps; neither bucket identifies their cause. Hardware
+/// observations put short gaps at 16–138 ms and longer gaps from 502 ms.
 const STARVED_DROPOUT_MAX_MS: u64 = 250;
 
 #[derive(Debug, Clone, Default)]
@@ -110,8 +105,8 @@ impl TtsMetrics {
         self.flushed_frames.load(Ordering::Relaxed)
     }
 
-    /// Distinct missing-PCM runs within one segment, including sub-period
-    /// tails, at most [`STARVED_DROPOUT_MAX_MS`]. Interpret with frames/max.
+    /// Missing-PCM runs within one segment, sub-period tails included, of at most
+    /// [`STARVED_DROPOUT_MAX_MS`].
     pub(crate) fn mark_starved_run(&self, frames: u64) {
         self.starved_runs.fetch_add(1, Ordering::Relaxed);
         self.starved_frames.fetch_add(frames, Ordering::Relaxed);
@@ -119,7 +114,6 @@ impl TtsMetrics {
             .fetch_max(frames, Ordering::Relaxed);
     }
 
-    /// A longer within-segment gap; duration alone does not identify its cause.
     pub(crate) fn mark_starved_long_run(&self, frames: u64) {
         self.starved_long_runs.fetch_add(1, Ordering::Relaxed);
         self.starved_long_frames
@@ -146,8 +140,8 @@ impl TtsMetrics {
         self.starved_long_frames.load(Ordering::Relaxed)
     }
 
-    /// Missing PCM between different segments, including ordinary utterance
-    /// waits. Kept separate because the mixer cannot infer their cause.
+    /// Missing PCM between different segments, ordinary utterance waits included: the
+    /// mixer cannot infer their cause.
     pub(crate) fn mark_boundary_gap(&self, frames: u64) {
         self.boundary_gap_runs.fetch_add(1, Ordering::Relaxed);
         self.boundary_gap_frames
@@ -228,11 +222,10 @@ pub struct TtsMixer {
     assistant_reference_tx: Option<Sender<HeldLoudnessReference>>,
     loudness: AssistantLoudness,
     volume_context_rejected: u64,
-    /// Per-segment playout accounting behind the FLUSH_SYNC ack. Drained at
-    /// the mix-commit point (see [`crate::playout`]).
+    /// Behind the FLUSH_SYNC ack (see [`crate::playout`]).
     ledger: PlayoutLedger,
-    /// Missing samples since PCM last played, including partial-period tails.
-    /// Resumption determines same-segment starvation versus a boundary gap.
+    /// Missing samples since PCM last played. Which segment resumes decides between
+    /// starvation and a boundary gap.
     starved_run_samples: u64,
     /// Playback ownership: accepted segment commands can run ahead of PCM.
     starved_run_segment: u64,
@@ -284,20 +277,10 @@ impl TtsMixer {
     }
 
     pub fn program_duck_gain(&self) -> f32 {
-        // The mixer ducks the program (music/renderer) lane to this gain
-        // whenever `prepare_period()` is true. Two regimes reach here:
-        //
-        //  * Explicit duck (`program_duck_active`): a voice turn or a spoken
-        //    cue called PROGRAM_DUCK_ON. Speech has to stay intelligible over
-        //    the music for seconds at a time, so duck hard (`program_duck_gain`).
-        //
-        //  * Segment-driven auto-duck (no explicit duck, but TTS frames are
-        //    pending — the other half of `prepare_period`): this is a
-        //    standalone short earcon/cue playing outside a turn (mute/unmute
-        //    sparkle, wake/end chirp). Those are quick, self-loud cues, not
-        //    speech to follow, so slamming the music by the full program duck
-        //    is jarring — use the light `cue_duck_gain`. Assistant audio, if it
-        //    ever reaches here without an explicit duck, still ducks hard.
+        // An explicit PROGRAM_DUCK_ON (a voice turn or a spoken cue) ducks hard,
+        // because speech has to stay intelligible over the music for seconds at a time.
+        // A standalone earcon or chirp is quick and self-loud, so it ducks lightly;
+        // assistant audio without an explicit duck still ducks hard.
         if self.program_duck_active {
             return self.program_duck_gain;
         }
@@ -307,10 +290,8 @@ impl TtsMixer {
         }
     }
 
-    /// Whether the content loudness meter is PAUSED (a measurement or
-    /// commissioning run owns the speaker). The mixer reads it to skip
-    /// narrowing a period the meter would discard — the same gate
-    /// `jasper-outputd`'s core applies before its own narrow.
+    /// A measurement or commissioning run owns the speaker, so the mixer skips
+    /// narrowing a period the meter would discard.
     pub fn content_meter_paused(&self) -> bool {
         self.content_meter_paused
     }
@@ -324,15 +305,12 @@ impl TtsMixer {
     pub fn mix_period(&mut self, sum: &mut [i64]) {
         let queued_samples_before = self.pending_samples;
         let resumed_segment = self.queue.front().map(|block| block.segment_serial);
-        // The volume context is drained at the period boundary
-        // (`prepare_period`) and nothing in this loop moves it, so it is read
-        // once per period rather than once per frame.
+        // `prepare_period` drained the volume context and nothing in this loop moves
+        // it.
         let playout_context = self.loudness.current_volume_context();
         let muted = playout_context.is_some_and(|context| context.muted);
-        // The ramp TARGET derives from the queue head's own gains and that same
-        // context, so it changes only when the head does — recomputed after a
-        // `pop_front`, not per frame. `gain_ramp.next_frame()` below stays per
-        // frame: that is the glide.
+        // The ramp TARGET changes only when the queue head does;
+        // `gain_ramp.next_frame()` stays per frame, because that is the glide.
         let mut head_target_gain_db: Option<f32> = None;
         let mut played_segment: Option<u64> = None;
         for frame_sum in sum.chunks_exact_mut(CHANNELS as usize) {
@@ -354,8 +332,7 @@ impl TtsMixer {
                     .assistant_segment_playback
                     .as_ref()
                     .is_none_or(|playback| playback.segment_serial != segment_serial);
-            // Arc-clone the owned identity strings once when this segment first
-            // reaches playout, never once per audio frame.
+            // Once per segment, never once per audio frame.
             let playback_decision = starts_assistant_playback
                 .then(|| front.decision.as_ref().map(Arc::clone))
                 .flatten();
@@ -364,11 +341,9 @@ impl TtsMixer {
                 0.0
             } else {
                 self.gain_ramp.retarget(target_gain_db);
-                // The ramp is continuous across ordinary segment boundaries,
-                // but a new segment can have a lower profile-derived peak
-                // ceiling.  Attenuation for hearing/clip safety takes effect
-                // immediately; never let the old ramp state exceed the
-                // current block's cap, even for its first frame.
+                // The ramp is continuous across segments, but a new segment can have a
+                // lower peak ceiling. Attenuation for hearing/clip safety takes effect
+                // immediately, even on its first frame.
                 self.gain_ramp.next_frame().min(front.peak_cap_linear)
             };
 
@@ -434,11 +409,7 @@ impl TtsMixer {
                 }
             }
         }
-        // Frames popped into the program this period are committed downstream
-        // toward the DAC; advance the playout watermark by them. This pop is
-        // paced by the blocking Ring A publish, which drains only as far as the
-        // DAC pulls, so the count is DAC-rate-paced rather than a queued-frame
-        // estimate — see [`crate::playout`] for the pipeline depth it over-reads by.
+        // See [`crate::playout`] for what this commit point means.
         let popped_samples = queued_samples_before.saturating_sub(self.pending_samples);
         self.ledger
             .advance_played(popped_samples / (CHANNELS as u64));
@@ -458,9 +429,9 @@ impl TtsMixer {
         );
     }
 
-    /// A resumed PCM prefix ends a silence run even in a partly filled period.
-    /// Its owner can differ from the current command segment: END/START may
-    /// already be accepted while the older segment's PCM remains queued.
+    /// A resumed PCM prefix ends a silence run even in a partly filled period. Its
+    /// owner can differ from the current command segment: END/START may already be
+    /// accepted while the older segment's PCM remains queued.
     fn observe_starvation(
         &mut self,
         requested_samples: u64,
@@ -584,8 +555,8 @@ impl TtsMixer {
                             == Some(SegmentKind::Assistant),
                         completes_assistant_reference: false,
                     });
-                    // Only accounted after the budget check above passes, so
-                    // the ledger total tracks exactly what is on the queue.
+                    // After the budget check, so the ledger tracks exactly what is on
+                    // the queue.
                     self.ledger.note_queued(incoming_frames);
                     if self.program_duck_active {
                         self.refresh_program_duck();
@@ -597,10 +568,8 @@ impl TtsMixer {
                     self.active_segment_kind = None;
                     self.active_segment_decision = None;
                     self.assistant_segment_playback = None;
-                    // Defensive: `FLUSH_SYNC` is normally intercepted before the
-                    // command channel (see `handle_tts_client`) and handled by
-                    // `drain_flushes`. If one ever reaches here, keep the
-                    // ledger consistent with the now-cleared queue.
+                    // `FLUSH_SYNC` normally arrives through `drain_flushes`; if one
+                    // gets here, keep the ledger consistent with the cleared queue.
                     self.ledger.flush();
                     self.metrics.mark_flush(1, frames);
                     info!(
@@ -783,10 +752,8 @@ impl TtsMixer {
         }
         self.active_epoch = newest_epoch;
         let pending = self.pending_frames();
-        // Snapshot the ledger BEFORE clearing the queue: the events carry the
-        // per-segment played/flushed split and provider item ids barge-in
-        // truncation needs. `flushed` (cleared-queue frames) equals the
-        // per-segment flushed total in normal operation.
+        // BEFORE clearing the queue: the events carry the per-segment played/flushed
+        // split and the provider item ids that barge-in truncation needs.
         let events = self.ledger.flush();
         let flushed = self.clear_queue();
         // PANIC-AUDITED: both totals come from the one flush performed two lines above
@@ -987,19 +954,15 @@ mod tests {
 
     use jasper_tts_protocol::read_command;
 
-    /// One i16 LSB at spine scale, for tolerances stated in i16 steps.
+    /// One i16 LSB at spine scale.
     const I16_STEP: i64 = 1 << 16;
 
     static TEST_LOGGER: TestLogger = TestLogger;
     static LOG_INIT: Once = Once::new();
 
-    // Per-thread buffer: tests run on parallel threads, and a shared buffer's
-    // capture_logs() clear() can race another test between its log emission
-    // and its captured_logs() assertion (observed in CI as a one-off failure
-    // of the stale_program_duck log assert while its sibling metrics assert
-    // passed). Thread-local capture is sound here because every test drives
-    // the mixer synchronously on its own thread; a test that logs from a
-    // spawned thread would capture nothing and fail deterministically.
+    // Per-thread: tests run in parallel, and one test's `capture_logs()` clear would
+    // race another's assertion. A test that logs from a spawned thread captures
+    // nothing.
     thread_local! {
         static TEST_LOGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     }
@@ -1110,8 +1073,7 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     }
 
-    /// The STATUS field reads the socket counter the reader threads bump,
-    /// not a second tally of fan-in's own.
+    /// The STATUS field reads the socket counter, not a second tally of fan-in's own.
     #[test]
     fn tts_metrics_publish_the_shared_protocol_error_counter() {
         let (.., metrics, _epoch) = tts_channels(48_000);
@@ -1150,8 +1112,7 @@ mod tests {
         assert!(mixer.prepare_period());
         mixer.mix_period(&mut sum);
 
-        // First-use quiet-room speech lands exactly on the envelope. The
-        // ordinary music-relative assistant offset does not apply here.
+        // Quiet-room speech: the music-relative assistant offset does not apply.
         let expected = apply_gain(
             jasper_pcm::widen_i16_to_i32(10_000),
             gain_db_to_linear(-17.0),
@@ -1164,10 +1125,6 @@ mod tests {
 
     #[test]
     fn segment_driven_auto_duck_is_light_for_cues_but_full_for_speech() {
-        // While prepare_period() is true the mixer ducks the program lane to
-        // program_duck_gain(). A standalone earcon/cue (TTS frames pending, no
-        // explicit PROGRAM_DUCK_ON) must only lightly duck the music; a voice
-        // turn (explicit duck) or assistant audio must still duck hard.
         let full = gain_db_to_linear(-24.0);
         let light = gain_db_to_linear(-6.0);
         let approx = |a: f32, b: f32| (a - b).abs() < 1e-6;
@@ -1208,29 +1165,28 @@ mod tests {
             .unwrap();
         }
 
-        // Standalone mute/unmute sparkle (cue) → light duck.
+        // Standalone mute/unmute sparkle.
         let (tx, flush_tx, mut mixer) = new_mixer();
         queue_segment(&tx, SegmentKind::Cue);
         assert!(mixer.prepare_period());
         assert!(approx(mixer.program_duck_gain(), light));
         drop(flush_tx);
 
-        // Standalone wake/end chirp → light duck.
+        // Standalone wake/end chirp.
         let (tx, flush_tx, mut mixer) = new_mixer();
         queue_segment(&tx, SegmentKind::Chirp);
         assert!(mixer.prepare_period());
         assert!(approx(mixer.program_duck_gain(), light));
         drop(flush_tx);
 
-        // Assistant audio, even absent an explicit duck → full duck.
+        // Assistant audio, even absent an explicit duck.
         let (tx, flush_tx, mut mixer) = new_mixer();
         queue_segment(&tx, SegmentKind::Assistant);
         assert!(mixer.prepare_period());
         assert!(approx(mixer.program_duck_gain(), full));
         drop(flush_tx);
 
-        // Explicit PROGRAM_DUCK_ON (a voice turn / spoken cue) → full duck,
-        // regardless of which segment kind happens to be queued.
+        // Explicit PROGRAM_DUCK_ON, whatever is queued.
         let (tx, flush_tx, mut mixer) = new_mixer();
         tx.send(QueuedTtsCommand {
             epoch: 0,
@@ -1555,8 +1511,8 @@ mod tests {
         mixer.mix_period(&mut sum);
         assert!(reference_rx.try_recv().is_err());
 
-        // A remote update after playout but before provider SEGMENT_END must not
-        // be combined with the old effective gain.
+        // A remote update after playout but before SEGMENT_END must not be combined
+        // with the old effective gain.
         tx.send(QueuedTtsCommand {
             epoch: 0,
             command: TtsCommand::VolumeContext(VolumeContext {
@@ -1810,8 +1766,7 @@ mod tests {
 
     #[test]
     fn flush_sync_ack_reports_audio_played_ms_for_mid_segment_barge_in() {
-        // 4800-frame period = 100 ms at 48 kHz, so the barge-in "within one
-        // output period of the real played duration" criterion is 100 ms.
+        // 100 ms at 48 kHz.
         const PERIOD_FRAMES: usize = 4800;
         const PERIOD_MS: u64 = 100;
         let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(96_000);
@@ -1827,7 +1782,6 @@ mod tests {
             assistant_reference_tx: None,
         });
 
-        // One assistant segment carrying 1000 ms (48000 frames) of audio.
         tx.send(QueuedTtsCommand {
             epoch: 0,
             command: TtsCommand::SegmentStart {
@@ -1843,7 +1797,6 @@ mod tests {
         })
         .unwrap();
 
-        // Commit exactly three periods (300 ms) downstream before barge-in.
         let mut sum = vec![0i64; PERIOD_FRAMES * (CHANNELS as usize)];
         for _ in 0..3 {
             assert!(mixer.prepare_period());
@@ -1851,7 +1804,6 @@ mod tests {
             mixer.mix_period(&mut sum);
         }
 
-        // Barge-in: synchronous flush mid-segment.
         let (ack_tx, ack_rx) = mpsc::sync_channel(1);
         flush_tx
             .send(QueuedFlush {
@@ -1859,10 +1811,9 @@ mod tests {
                 ack: Some(ack_tx),
             })
             .unwrap();
-        mixer.prepare_period(); // drains the flush and answers the ack
+        mixer.prepare_period();
 
         let ack = ack_rx.try_recv().expect("flush ack");
-        // 3 periods x 4800 frames = 14400 frames committed = 300 ms heard.
         let expected_ms = 300u64;
         assert!(
             ack.max_audio_played_ms > 0,
@@ -1878,8 +1829,6 @@ mod tests {
         // 48000 queued - 14400 heard = 33600 frames dropped unheard.
         assert_eq!(ack.flushed_frames, 33_600);
 
-        // The ack JSON carries the per-segment provider item id and real
-        // played-ms, not a hardcoded empty/zero shape.
         let line = ack.to_json_line();
         assert!(line.contains("\"provider_item_id\":\"item-7\""), "{line}");
         assert!(line.contains("\"max_audio_played_ms\":300"), "{line}");
@@ -2301,8 +2250,8 @@ mod tests {
         assert!(mixer.prepare_period());
         mixer.mix_period(&mut sum);
         assert_eq!(sum, vec![GOLDEN, -GOLDEN, GOLDEN, -GOLDEN]);
-        // The literal and the primitive agree, so a reader can see where it
-        // came from without the assertion above depending on the primitive.
+        // Shows where the literal comes from; the assertion above does not depend on
+        // this primitive.
         assert_eq!(
             sum[0],
             apply_gain(
@@ -2539,8 +2488,8 @@ mod tests {
     #[test]
     fn waiting_for_a_segments_opening_chunk_is_not_a_dropout() {
         let (tx, flush_tx, mut mixer, probe) = starvation_mixer();
-        // SEGMENT_START opens the segment gain before any audio exists, so
-        // this silence is the wait for the utterance to begin.
+        // SEGMENT_START opens the segment before any audio exists, so this silence is
+        // the wait for the utterance to begin.
         send_assistant_segment_start(&tx);
         mix_one_period(&mut mixer, 2);
         mix_one_period(&mut mixer, 2);
@@ -2591,7 +2540,6 @@ mod tests {
         mix_one_period(&mut mixer, 2);
         mix_one_period(&mut mixer, 2);
 
-        // A barge-in flush clears the queue and the segment with it.
         tx.send(QueuedTtsCommand {
             epoch: 0,
             command: TtsCommand::FlushSync,
@@ -2599,7 +2547,6 @@ mod tests {
         .unwrap();
         mix_one_period(&mut mixer, 2);
 
-        // A later utterance must not inherit the pre-flush run.
         send_assistant_segment_start(&tx);
         send_audio_frames(&tx, 2);
         mix_one_period(&mut mixer, 2);

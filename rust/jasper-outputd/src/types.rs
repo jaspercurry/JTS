@@ -9,33 +9,17 @@ use jasper_pcm::{ProgramSample, CHANNELS, SAMPLE_RATE};
 
 pub use jasper_tts_protocol::{AssistantProfile, SegmentKind};
 
-/// The crate's ONE sample-format vocabulary.
+/// The crate's ONE sample-format vocabulary, for two independent hops; neither is the
+/// internal program width ([`ProgramSample`]):
 ///
-/// It spells TWO independent hops, and neither of them is the internal program
-/// width (that is [`ProgramSample`], which is not a `SampleFormat` at all — the
-/// spine has no ALSA-visible format because it never touches ALSA):
+/// * the CONTENT HOP, an SHM ring: `config::CONTENT_FORMAT` for the central ring and
+///   `S16Le` for the bonded return ring. `S24_3Le` has no ring wire.
+/// * `config::Config::declared_dac_format`, the final hardware edge. An `S32Le` edge
+///   takes the spine straight through; a narrower edge is where the one output-path
+///   quantization happens.
 ///
-/// * the CONTENT HOP, an SHM ring: `config::CONTENT_FORMAT` for the central
-///   ring and `S16Le` for the bonded return ring. `S24_3Le` has no ring wire.
-/// * `config::Config::declared_dac_format` — the FINAL HARDWARE EDGE, declared
-///   by the DAC registry (`DacProfile.final_edge_format`) and emitted by
-///   `jasper-audio-hardware-reconcile` as `JASPER_OUTPUTD_DAC_FORMAT`. The ALSA
-///   backend requests exactly that at the edge; an `S32Le` edge takes the spine
-///   straight through, and a NARROWER edge — `S16Le` or `S24_3Le` — is where the
-///   one output-path quantization happens.
-///
-/// Before the native-format write there were three spellings of "the format":
-/// this enum with a single variant, a `FORMAT` const beside it, and
-/// `alsa_backend`'s own `const FORMAT: Format = Format::S16LE`. One vocabulary
-/// now, and `alsa_backend::alsa_format` is the single mapping into ALSA's own
-/// `Format`.
-///
-/// `S24_3Le` is **declared by the single Apple USB-C dongle profile**, so a
-/// single-dongle box resolves it at its DAC edge — that adapter advertises only
-/// `S16_LE` and `S24_3LE` at 48 kHz, making the packed edge its widest wire. Its
-/// write path is genuinely different — three packed bytes per sample, so no
-/// `IO<'_, S>` sample type can carry it — which is why it landed on its own
-/// ahead of the registry flip (wide-output-path D9).
+/// `S24_3Le` is the edge of the single Apple USB-C dongle, which advertises only
+/// `S16_LE` and `S24_3LE` at 48 kHz.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SampleFormat {
     S16Le,
@@ -57,18 +41,9 @@ impl SampleFormat {
     }
 }
 
-/// Widen one S16 period into the program spine, or fail loudly on a length
-/// mismatch.
-///
-/// The ONE place `jasper_pcm::widen_i16_to_i32_slice`'s `bool` becomes this
-/// crate's `anyhow` idiom, so the "a mismatch would emit a short or stale period"
-/// message has a single author instead of one copy per S16 ingress (the content
-/// lane, the SHM ring, the round-trip FIFO).
-///
-/// `Result` rather than `debug_assert!`: a debug assertion would not run where it matters:
-/// CI builds this crate with `cargo test --release`, where debug assertions are
-/// compiled out, so its regression test would silently never fire (verified — the
-/// `#[should_panic]` form fails there with "test did not panic as expected").
+/// Widen one S16 period into the program spine. `Result` rather than `debug_assert!`: a
+/// mismatch would emit a short or stale period, and a release build compiles debug
+/// assertions out.
 pub fn widen_period(samples: &[i16], out: &mut [ProgramSample]) -> Result<()> {
     if !jasper_pcm::widen_i16_to_i32_slice(samples, out) {
         anyhow::bail!(
@@ -81,12 +56,8 @@ pub fn widen_period(samples: &[i16], out: &mut [ProgramSample]) -> Result<()> {
     Ok(())
 }
 
-/// Narrow one program period to S16, or fail loudly on a length mismatch.
-///
-/// The counterpart to [`widen_period`]: it serves the S16 DAC edge, the S16
-/// reference taps (:9891 + chip-ref, S16 by contract), and the loudness meter's
-/// S16 scratch. It rounds to nearest via
-/// `jasper_pcm::narrow_i32_to_i16_round_slice`.
+/// Narrow one program period to S16, rounding to nearest: the S16 DAC edge, the S16
+/// reference taps and the loudness meter's scratch.
 pub fn narrow_period(samples: &[ProgramSample], out: &mut [i16]) -> Result<()> {
     if !jasper_pcm::narrow_i32_to_i16_round_slice(samples, out) {
         anyhow::bail!(
@@ -99,28 +70,9 @@ pub fn narrow_period(samples: &[ProgramSample], out: &mut [i16]) -> Result<()> {
     Ok(())
 }
 
-/// Narrow one program period to **packed little-endian 24-bit bytes** — ALSA's
-/// `S24_3LE` wire — or fail loudly on a staging-length mismatch.
-///
-/// The third member of the edge-conversion family beside [`widen_period`] and
-/// [`narrow_period`], and the reason it is a separate function rather than a
-/// width parameter on `narrow_period`: its OUTPUT ELEMENT IS A BYTE, not a
-/// sample. Three bytes per sample means the staging length is
-/// `samples.len() * 3`, which no `&mut [i16]`-shaped signature can express, and
-/// no `IO<'_, S>` sample type can carry — that difference in kind is what makes
-/// the `S24_3LE` edge a dedicated write path (wide-output-path D9) instead of one
-/// more arm over a generic writer.
-///
-/// It rounds to nearest via `jasper_pcm::narrow_i32_to_i24_le_slice`, the
-/// same discipline the S16 edge gets from `narrow_i32_to_i16_round_slice`. There
-/// is no truncating 24-bit sibling to reach for by mistake; the rounding is still
-/// pinned by a test, because "there is nothing else to reach for" is not the same
-/// as "the rounding term cannot be deleted".
-///
-/// **Live on every single-Apple-dongle box** — that profile declares an
-/// `S24_3Le` edge, so this runs on the production period path there. The message
-/// names both sizes for the same reason its siblings do: a mismatch here would
-/// write a short or torn period at a speaker.
+/// Narrow one program period to **packed little-endian 24-bit bytes** (ALSA's
+/// `S24_3LE`), rounding to nearest. The output element is a BYTE: the staging length is
+/// `samples.len() * 3`, and no `IO<'_, S>` sample type can carry it.
 pub fn narrow_period_i24_le(samples: &[ProgramSample], out: &mut [u8]) -> Result<()> {
     if !jasper_pcm::narrow_i32_to_i24_le_slice(samples, out) {
         anyhow::bail!(
@@ -138,13 +90,9 @@ pub fn narrow_period_i24_le(samples: &[ProgramSample], out: &mut [u8]) -> Result
 
 /// Reinterpret an S16 slice as its little-endian wire bytes.
 ///
-/// **Deliberately monomorphic in `i16`, and that is the point.** A
-/// type-adaptive helper whose body accepted `&[i32]` would emit TWICE the
-/// bytes — sending 2x-length datagrams to `jasper-aec-bridge` and writing 2x
-/// bytes to the chip-ref tee, silently, with every counter still reporting
-/// success. The signature is the guard: a spine slice does not compile here.
-/// `the_reference_datagram_is_exactly_one_s16_stereo_period` pins the resulting
-/// wire length.
+/// **Deliberately monomorphic in `i16`:** a type-adaptive helper would accept a spine
+/// slice and send 2x-length datagrams to `jasper-aec-bridge`, with every counter still
+/// reporting success.
 pub fn i16_bytes(samples: &[i16]) -> &[u8] {
     unsafe {
         std::slice::from_raw_parts(
@@ -181,9 +129,6 @@ mod tests {
 
     #[test]
     fn widen_period_rejects_a_length_mismatch_and_names_both_sizes() {
-        // The failure the shared wrapper exists to report: without it the pure
-        // primitive's `false` would be dropped and the period written short or
-        // stale, with nothing in any counter to show for it.
         let mut short = [0i32; 2];
         let err = widen_period(&[1i16, 2, 3, 4], &mut short).unwrap_err();
         let text = err.to_string();
@@ -200,11 +145,9 @@ mod tests {
         assert!(text.contains("period is 4"), "{text}");
     }
 
-    /// **LOAD-BEARING — do not weaken.** This is the ONLY test in this crate that
-    /// catches a `narrow_period` that truncates. The transparency proof passes
-    /// under that swap (truncation is exact on multiples of 65536), so weakening
-    /// this vector silently removes the only detection for a half-LSB downward
-    /// bias on every sample at the speaker edge.
+    /// The ONLY test in this crate that catches a `narrow_period` that truncates:
+    /// truncation is exact on multiples of 65536, so the transparency proof passes
+    /// under it.
     #[test]
     fn narrow_period_is_wired_to_the_rounding_primitive() {
         let off_grid = [-1i32, 32_768, -65_537, 98_304];
@@ -226,12 +169,8 @@ mod tests {
 
     #[test]
     fn the_format_vocabulary_spells_every_variant_the_way_alsa_does() {
-        // `as_str` is the STATUS wire value and the journal token, and the
-        // chip-AEC alignment identity records `dac.format` off it — so a
-        // misspelling here silently breaks that shared vocabulary across
-        // outputd, the reconciler, and the recorded identity. Pin all three
-        // literals, including the underscore position in `S24_3LE` (it is NOT
-        // `S24LE_3` or `S243LE`, whatever alsa-rs calls its own enum variant).
+        // `as_str` is the STATUS wire value and the journal token, and the chip-AEC
+        // alignment identity records it.
         assert_eq!(SampleFormat::S16Le.as_str(), "S16_LE");
         assert_eq!(SampleFormat::S24_3Le.as_str(), "S24_3LE");
         assert_eq!(SampleFormat::S32Le.as_str(), "S32_LE");
@@ -239,11 +178,8 @@ mod tests {
 
     #[test]
     fn packed_24_narrowing_emits_three_little_endian_bytes_per_sample() {
-        // The wrapper is wired to the PACKING primitive, at the period shape the
-        // audio path uses. The pure crate owns the exhaustive byte-order and
-        // rounding proofs
-        // (`jasper_pcm::the_le24_pack_writes_three_little_endian_bytes_per_sample`);
-        // this pins that outputd reaches them, and at 3 bytes per sample.
+        // `jasper_pcm` owns the byte-order and rounding proofs; this pins that outputd
+        // reaches them.
         let period = [0x7FFF_FF00u32 as i32, i32::MIN, 0, 256];
         let mut packed = vec![0u8; period.len() * 3];
         narrow_period_i24_le(&period, &mut packed).unwrap();
@@ -260,11 +196,8 @@ mod tests {
 
     #[test]
     fn packed_24_narrowing_rounds_rather_than_truncating() {
-        // The 24-bit twin of
-        // `narrow_period_is_wired_to_the_rounding_primitive`.
-        // A period of multiples of 256 cannot tell rounding from `>> 8`, so the
-        // vectors are deliberately OFF-GRID, and what truncation would have
-        // produced is MEASURED beside them rather than asserted from memory.
+        // Multiples of 256 cannot tell rounding from `>> 8`, so the vectors are
+        // OFF-GRID.
         let off_grid = [-1i32, 128, -257, 383];
         let mut packed = vec![0u8; off_grid.len() * 3];
         narrow_period_i24_le(&off_grid, &mut packed).unwrap();
@@ -284,9 +217,8 @@ mod tests {
 
     #[test]
     fn packed_24_narrowing_rejects_a_staging_that_is_not_three_bytes_per_sample() {
-        // The failure the wrapper exists to report, and the message has to name
-        // both sizes AND the stride — a staging sized in samples, or at the
-        // 4-byte `S24_LE` stride, is the mistake a 3-byte format invites.
+        // A staging sized in samples, or at the 4-byte `S24_LE` stride, is the mistake
+        // a 3-byte format invites.
         let mut sample_sized = vec![0u8; 4];
         let err = narrow_period_i24_le(&[1i32, 2, 3, 4], &mut sample_sized).unwrap_err();
         let text = err.to_string();
@@ -300,10 +232,8 @@ mod tests {
 
     #[test]
     fn the_two_wrappers_are_an_exact_round_trip_at_period_shape() {
-        // The pure primitives own the exhaustive proof
-        // (`jasper_pcm::every_i16_value_survives_the_widen_narrow_round_trip`);
-        // this pins that outputd's own wrappers are wired to THOSE primitives
-        // and not to a look-alike pair.
+        // `jasper_pcm` owns the exhaustive proof; this pins that the wrappers use its
+        // primitives.
         let period = [i16::MAX, i16::MIN, 0, 1, -1, 12_345, -12_345, 32_766];
         let mut wide = [0i32; 8];
         widen_period(&period, &mut wide).unwrap();

@@ -4,14 +4,11 @@
 
 //! Core for the JTS outputd final-output owner.
 //!
-//! Production audio is already mixed and processed before outputd. Outputd writes
-//! the final electrical samples to the selected sink and publishes bounded monitor/
-//! reference taps. SOLO assistant/TTS ingress is owned by `jasper-fanin`
-//! (pre-CamillaDSP). On a BONDED multiroom member, outputd itself serves
-//! the TTS socket (`tts` module — fanin's wire-protocol twin) so the
-//! member's own assistant voice mixes locally, post-round-trip, instead of
-//! riding the synced stream.
-//! The outputd systemd unit enables the ALSA transport.
+//! outputd writes the final electrical samples to the DAC and publishes bounded
+//! monitor/reference taps. `jasper-fanin` owns SOLO assistant/TTS ingress
+//! (pre-CamillaDSP). On a BONDED multiroom member, outputd serves the TTS socket itself
+//! (`tts`), so the member's own assistant voice mixes locally, after the round trip,
+//! and does not ride the synced stream.
 
 pub use jasper_daemon::HELPER_STACK_BYTES;
 
@@ -20,19 +17,12 @@ pub mod alsa_backend;
 pub mod assistant_source;
 pub mod chip_ref;
 pub mod config;
-// Edge-triggered "the output stage is emitting silence it did not intend"
-// detector over whichever content source is live (#3458).
 pub mod content_fill;
 pub mod core;
-// outputd's multi-room role: the `dac_content` reader — the round-trip lane
-// a grouping member's snapclient feeds. The canonical design has CamillaDSP
-// feed the snapserver pipe, not outputd.
 pub mod dac_content;
 pub mod ledger;
 pub mod mixer;
 pub mod reference;
-// Ring B: the SHM ping-pong ring content-source reader — the one central
-// transport from CamillaDSP to the DAC (ADR-0100).
 pub mod shm_ring_source;
 pub mod state;
 pub mod tts;

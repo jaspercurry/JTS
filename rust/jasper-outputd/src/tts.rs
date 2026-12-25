@@ -2,43 +2,23 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! Post-round-trip TTS IPC for the final-output owner — the bonded-member
-//! voice path.
+//! TTS IPC for the final-output owner: the bonded-member voice path.
 //!
-//! On a bonded member, conversational TTS must NOT ride the synced
-//! stream (inv-3 — the ~buffer_ms playout delay is right for music and
-//! wrong for speech). Each member's own voice replies instead mix HERE,
-//! at the final output stage, downstream of the round-trip and upstream
-//! of the reference publish — which is exactly inv-A's requirement (the
-//! AEC reference must equal final DAC content, TTS-inclusive).
+//! On a bonded member, conversational TTS must NOT ride the synced stream: its
+//! ~buffer_ms playout delay is right for music and wrong for speech. Each member's own
+//! replies mix HERE, downstream of the round trip and upstream of the reference
+//! publish, because the AEC reference must equal the final DAC content, TTS included.
 //!
-//! ## Wire protocol — deliberately identical to jasper-fanin's
+//! The wire protocol and the server half live in `jasper-tts-protocol`, shared with
+//! `rust/jasper-fanin/src/tts.rs`, so `jasper-voice` speaks one protocol and the
+//! reconciler only flips the socket path. Outputd reads `VOLUME_CONTEXT` with a
+//! post-DSP mix stage: it honors mute and live canonical-volume changes and zeroes
+//! Camilla's downstream compensation. `PREPARE_ASSISTANT` carries the turn-start
+//! context atomically; a missing or rejected context leaves post-DSP speech silent.
 //!
-//! This is the protocol-compatible twin of `rust/jasper-fanin/src/tts.rs`
-//! (whose own header states the match is intentional "so Python can keep
-//! one playout implementation"): newline-framed text commands
-//! (VOLUME_CONTEXT / PREPARE_ASSISTANT / SEGMENT_START / AUDIO32 n + raw S32_LE bytes /
-//! SEGMENT_END / PROGRAM_DUCK_* / CONTENT_METER_* / FLUSH_SYNC /
-//! CLOSE) with a one-line JSON ack for FLUSH_SYNC. `jasper-voice`'s
-//! `tts_playout.py` speaks it unchanged — the reconciler only flips the
-//! socket path per grouping role. The wire layer (command vocabulary +
-//! `read_command` parser) and the server half (accept loop, client
-//! ceiling, socket counters, the per-client read loop, the queue hand-off
-//! rule) live ONCE in the shared `jasper-tts-protocol` crate — the twins
-//! structurally cannot drift when the protocol grows. Outputd interprets
-//! `VOLUME_CONTEXT` with a post-DSP mix stage: it honors mute and live
-//! canonical-volume changes while structurally zeroing Camilla's downstream
-//! compensation. `PREPARE_ASSISTANT` carries the turn-start context atomically;
-//! a missing or rejected context leaves post-DSP speech silent.
-//!
-//! ## What is NOT duplicated: the engine
-//!
-//! `TtsBridge` translates wire commands into `OutputCore` calls once per
-//! DAC period. Its ledger measures DAC progress; fan-in's measures mix-commit.
-//!
-//! Threading is the shared server's: an accept thread + one thread per
-//! client connection parse and enqueue through the shared hand-off rule
-//! ([`jasper_tts_protocol::try_enqueue_command`]). The DAC write stays the sole pacer.
+//! `TtsBridge` translates wire commands into `OutputCore` calls once per DAC period.
+//! Its ledger measures DAC progress; fan-in's measures mix-commit. The DAC write stays
+//! the sole pacer.
 
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
@@ -61,9 +41,8 @@ use jasper_tts_protocol::{
     TTS_FRAME_DEADLINE,
 };
 
-/// Socket-side counters for the STATUS `tts` block (daemon truth).
-/// Cloneable handle over shared atomics — the socket threads and the
-/// audio loop both write, the state server reads.
+/// Socket-side counters for the STATUS `tts` block: the socket threads and the audio
+/// loop both write, the state server reads.
 #[derive(Clone)]
 pub struct TtsMetrics {
     pub requests: Arc<AtomicU64>,
@@ -177,16 +156,7 @@ fn flush_summary(
     )
 }
 
-// ---------------------------------------------------------------------
-// The consumer: TtsBridge — wire commands → OutputCore, once per period.
-// ---------------------------------------------------------------------
-
-/// Drained by the audio loop each period (never blocks — try_recv only).
-/// Owns the protocol-session state the engine doesn't: the current open
-/// segment, the program-duck flag, and the flush-epoch gate (commands
-/// enqueued before a flush are stale and dropped; `ProgramDuckOff` is
-/// exempt so a flush can never strand the program ducked — fanin's rule,
-/// kept).
+/// Drained by the audio loop each period; never blocks (try_recv only).
 pub struct TtsBridge {
     rx: Receiver<QueuedTtsCommand>,
     flush_rx: Receiver<QueuedFlush>,
@@ -215,10 +185,9 @@ impl TtsBridge {
         }
     }
 
-    /// Linear gain to apply to the CONTENT period when the program duck
-    /// is active (None = unity). The audio loop applies it BEFORE
-    /// `core.prepare_period_with_content` so the reference carries the
-    /// ducked program too (inv-A).
+    /// Linear gain for the CONTENT period while the program duck is active. The audio
+    /// loop applies it BEFORE `core.prepare_period_with_content`, so the reference
+    /// carries the ducked program too.
     pub fn content_duck_gain(&self) -> Option<f32> {
         if self.duck_active {
             Some(gain_db_to_linear(self.program_duck_gain_db))
@@ -227,8 +196,7 @@ impl TtsBridge {
         }
     }
 
-    /// Drain flushes then commands into `core`. Called once per DAC
-    /// period by the audio loop; O(queued) with bounded queues.
+    /// Flushes first, then commands. O(queued) with bounded queues.
     pub fn drain(&mut self, core: &mut OutputCore) {
         self.drain_flushes(core);
         self.drain_commands(core);
@@ -274,13 +242,11 @@ impl TtsBridge {
             let Ok(queued) = self.rx.try_recv() else {
                 break;
             };
-            // Restore-direction commands are exempt from the flush-epoch
-            // gate: a barge-in flush must never strand the program ducked
-            // (fanin's rule) NOR the content meter paused — a stranded
-            // pause freezes the loudness estimate until the next
-            // interaction completes. Both restores are idempotent and
-            // move toward the default state, so replaying a stale one is
-            // always safe.
+            // Commands enqueued before a flush are stale, but the restore-direction
+            // ones are exempt: a barge-in flush must never strand the program ducked or
+            // the content meter paused, which freezes the loudness estimate. Both are
+            // idempotent and move toward the default state, so replaying a stale one is
+            // safe.
             let is_restore = matches!(
                 &queued.command,
                 TtsCommand::ProgramDuckOff
@@ -331,14 +297,8 @@ impl TtsBridge {
                     core.prepare_assistant_context(provider, model, voice, tts_envelope_lufs);
                 }
                 TtsCommand::VolumeContext(context) => {
-                    // This socket is post-DSP. The engine is constructed with
-                    // MixStage::PostDsp, so it treats Camilla's downstream_db
-                    // as 0.0 and never applies pre-DSP compensation — while
-                    // still honouring canonical_db, tts_envelope_lufs, and
-                    // muted (mute silences a grouped follower reply; live
-                    // re-gain follows queued speech). The stale-stamp guard is
-                    // shared with fan-in; a rejected update is logged, not
-                    // applied.
+                    // The engine's `MixStage::PostDsp` ignores downstream_db; the
+                    // stale-stamp guard may reject the update.
                     if core.update_volume_context(context) {
                         log::info!(
                             "event=outputd.volume_context canonical_db={:.1} downstream_db={:.1} tts_envelope_lufs={:.1} muted={} stamp_boot_ns={}",
@@ -386,9 +346,8 @@ impl TtsBridge {
                     let id = match self.open_segment {
                         Some(id) => id,
                         None => {
-                            // AUDIO32 with no open segment: open an
-                            // implicit Assistant segment until the next
-                            // boundary (SEGMENT_START / flush).
+                            // AUDIO32 with no open segment opens an implicit Assistant
+                            // segment.
                             let id = core.start_assistant_segment(None, SegmentKind::Assistant);
                             self.open_segment = Some(id);
                             id
@@ -472,7 +431,6 @@ mod tests {
         bridge.drain(&mut core);
 
         assert_eq!(core.prepare_period_with_content(&[w(100); 8]), 0);
-        // Content + gain-scaled assistant — the DAC got a real mix.
         let written = core.output_period();
         assert!(
             written.iter().all(|&s| s > w(100)),
@@ -543,11 +501,8 @@ mod tests {
         assert!(bridge.open_segment.is_some());
     }
 
-    /// The volume context is a first-class INPUT to outputd's gain. With
-    /// MixStage::PostDsp the engine zeroes Camilla's downstream_db, so a
-    /// first-use reply targets the envelope directly: source_lufs -25,
-    /// envelope -41 → gain -16 dB (the -30 downstream is ignored, avoiding
-    /// double-compensation).
+    /// Under MixStage::PostDsp the engine ignores Camilla's downstream_db, so a
+    /// first-use reply targets the envelope directly.
     fn post_dsp_bridge_inputs(
         tx: &SyncSender<QueuedTtsCommand>,
         source_lufs: f32,
@@ -597,7 +552,7 @@ mod tests {
         bridge.drain(&mut core);
 
         let segment = bridge.open_segment.expect("assistant segment");
-        // Post-DSP-correct: envelope(-41) - source(-25), downstream zeroed.
+        // envelope(-41) - source(-25); downstream ignored.
         assert_eq!(core.ledger().segment(segment).gain, -16.0);
     }
 
@@ -608,16 +563,14 @@ mod tests {
             MixStage,
         };
 
-        // Outputd's (post-DSP) decided gain for a nonzero-downstream context.
         let (mut bridge, mut core, tx, _ftx) = bridge_with_core();
         post_dsp_bridge_inputs(&tx, -25.0, -30.0, -30.0);
         bridge.drain(&mut core);
         let segment = bridge.open_segment.expect("assistant segment");
         let post_dsp_gain = core.ledger().segment(segment).gain;
 
-        // The SAME inputs through a PRE-DSP engine compensate for the -30
-        // downstream and land far higher — proving outputd is not
-        // double-compensating.
+        // The SAME inputs through a PRE-DSP engine compensate for the -30 downstream
+        // and land far higher.
         let mut pre_dsp =
             AssistantLoudness::new_with_stage(AssistantLoudnessConfig::default(), MixStage::PreDsp);
         pre_dsp.prepare_context_with_volume(
@@ -676,8 +629,8 @@ mod tests {
         let summary = ack_rx.try_recv().expect("flush ack");
         assert_eq!(summary.segments, 1);
         assert!(summary.flushed_frames > 0, "unplayed audio must flush");
-        // One 4-frame period at 48k ≈ 0ms (integer math) — drained is
-        // reported in frames→ms; assert the JSON has the real fields.
+        // One 4-frame period is 0 ms in integer math, so assert the fields, not the
+        // value.
         let line = summary.to_json_line();
         let parsed: serde_json::Value = serde_json::from_str(&line).expect("valid flush ack JSON");
         assert!(line.contains("\"events\":[{"));
@@ -692,8 +645,7 @@ mod tests {
         bridge.drain(&mut core);
         assert!(bridge.content_duck_gain().is_some());
 
-        // Flush bumps the epoch; stale audio must be dropped, but the
-        // stale-epoch DUCK_OFF must still land (never strand the duck).
+        // A stale DUCK_OFF must still land, or the duck is stranded.
         ftx.send(QueuedFlush {
             epoch: 5,
             ack: None,
@@ -713,9 +665,6 @@ mod tests {
         bridge.drain(&mut core);
         assert!(core.content_meter_paused());
 
-        // Barge-in flush lands between PAUSE and RESUME: the stale-epoch
-        // RESUME must still land, or the loudness estimate stays frozen
-        // until the next interaction completes.
         ftx.send(QueuedFlush {
             epoch: 5,
             ack: None,

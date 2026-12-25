@@ -16,8 +16,8 @@ pub struct UsbConnection {
 }
 
 impl UsbConnection {
-    // The existing helper thread polls this; never the audio thread. UDC
-    // sysfs_notify survives a quick disconnect/reconnect between reads.
+    // Never called on the audio thread. The UDC's sysfs_notify survives a quick
+    // disconnect/reconnect between reads.
     pub fn poll(&mut self) -> u64 {
         if self.state.is_none() {
             if self.retry_at.is_some_and(|when| Instant::now() < when) {

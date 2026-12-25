@@ -2,20 +2,18 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! Reads N capture lanes (snd-aloop substreams and the USB gadget), sums them
-//! sample-wise, and publishes the sum to the program SHM ring, this daemon's only
-//! final-output transport (ADR-0100).
+//! Reads N capture lanes (snd-aloop substreams and the USB gadget), sums them, and
+//! publishes the sum to the program SHM ring, this daemon's only final-output transport
+//! (ADR-0100).
 //!
-//! PACING: the blocking ring publish is the metronome, with [`PeriodPacer`] as
-//! the floor under it when nothing downstream blocks — see
-//! [`write_ring_period`]. INPUTS are opened NON-BLOCKING: a renderer that is
-//! not producing returns `-EAGAIN` and the lane renders silence for that
-//! period, and an overrun is `try_recover`ed and rendered as silence too.
+//! PACING: the blocking ring publish is the metronome, with [`PeriodPacer`] as the
+//! floor under it when nothing downstream blocks; see [`write_ring_period`]. INPUTS are
+//! opened NON-BLOCKING: `-EAGAIN` (an idle renderer) and a recovered overrun both
+//! render silence for that period.
 //!
-//! Lane inputs are interleaved stereo S32_LE, the program wire's own scale. The
-//! sum accumulates into an **i64** scratch with `saturating_add`, so
-//! simultaneous full-scale lanes keep real headroom above full scale before the
-//! consumer clamps.
+//! Lanes are interleaved stereo S32_LE, the program wire's own scale. The sum
+//! accumulates into an **i64** scratch, so simultaneous full-scale lanes keep real
+//! headroom above full scale before the consumer clamps.
 
 mod direct_capture;
 mod dsp;
@@ -62,107 +60,66 @@ use ring_output::{
     RingStallTracker,
 };
 
-/// Per-input catch-up target, in WHOLE periods. The fill we want a lane's
-/// capture ring to sit at right before the per-period read. One period is
-/// the steady state for a lane clocked off the local DAC (its producer and
-/// our consumer share the DAC clock, so its ring never grows).
+/// Per-input catch-up target, in WHOLE periods: the fill of a lane's capture ring right
+/// before the per-period read.
 const CATCHUP_TARGET_PERIODS: i64 = 1;
 
-/// Per-input catch-up high-water, in WHOLE periods. A lane whose readable
-/// backlog exceeds this is treated as FREE-RUNNING relative to our DAC-paced
-/// drain and bounded-resynced down to TARGET. Only aloop lanes take this
-/// drain; the USB DIRECT lane is resampled to the DAC clock instead.
+/// Per-input catch-up high-water, in WHOLE periods of readable backlog. Above it a lane
+/// is FREE-RUNNING relative to our DAC-paced drain and is resynced down to TARGET. Only
+/// aloop lanes take this drain; the USB DIRECT lane is resampled to the DAC clock
+/// instead.
 ///
-/// The tuning constraint is two-sided, reasoned on ring OCCUPANCY (what
-/// `avail_update` reports on a capture PCM — frames readable), NOT inter-burst
-/// gap time. Lower bound: it MUST sit above the worst-case peak occupancy of a
-/// HEALTHY networked lane, or we would clip legitimately-buffered audio. Two
-/// effects stack — a WiFi-bursty AirPlay lane deposits an A-MPDU burst of ~4
-/// packets (~5.5 periods) into its ring at once (then drains back at the DAC
-/// rate), and a scheduling stall delays OUR drain (worst-case ~36.8 ms ≈ 6.9
-/// periods on a stressed stock Pi 5, PREEMPT_RT not yet in) — so a stall
-/// coinciding with a burst is ~5.5 + 6.9
-/// ≈ 12.4 periods of peak occupancy on a healthy lane. Upper bound: it MUST sit
-/// below the input buffer depth (16 periods / 4096 frames, the "0 xruns over
-/// 4.5 min" sizing) so the resync fires before overrun. 14 periods (~75 ms)
-/// clears the ~12.4-period healthy burst+stall peak with ~1.6-period margin and
-/// still leaves 2 periods under the 16-period buffer. A free-running lane grows
-/// MONOTONICALLY (its producer's average rate exceeds ours), so it always
-/// crosses this; a healthy lane's burst+stall peak stays below it.
+/// Two-sided. Lower bound: above the worst-case fill of a HEALTHY lane, ~12.4 periods:
+/// a WiFi AirPlay A-MPDU burst of ~4 packets (~5.5 periods) on top of a ~36.8 ms
+/// scheduling stall of OUR drain (~6.9 periods, stressed stock Pi 5). Upper bound:
+/// below the input buffer (16 periods / 4096 frames), so the resync fires before
+/// overrun. 14 periods is ~75 ms.
 ///
-/// NOT drift correction and NOT drop-free: a controlled, occasional drop-resync
-/// at the residual drift rate. A backed-up lane loses a bounded chunk of audio
-/// at each resync instead of cascading into an upstream producer overflow.
+/// NOT drift correction and NOT drop-free: each resync loses a bounded chunk of audio.
 const CATCHUP_HIGH_WATER_PERIODS: i64 = 14;
 
-/// Hard cap on whole periods discarded in a single resync, so a pathological
-/// `avail` (driver fault, or a huge buffer) can't turn the bounded
-/// read-and-drop into an unbounded syscall spin inside the hot loop. A lane
-/// further behind than this finishes resyncing over the next few periods —
-/// still bounded per period.
+/// Hard cap on whole periods discarded in a single resync, so a pathological `avail`
+/// (driver fault) cannot turn the read-and-drop into an unbounded syscall spin inside
+/// the hot loop. A lane further behind finishes over the next few periods.
 const CATCHUP_MAX_DRAIN_PERIODS: i64 = 64;
 
-/// Emit the rate-limited `event=fanin.input.catchup` log on the 1st resync
-/// for a lane and then every Nth, so a chronically free-running lane can't
-/// spam the journal. Count-based (not time-based) so the hot loop never
+/// Log the 1st resync of a lane and then every Nth. Count-based, so the hot loop never
 /// reads a clock.
 const CATCHUP_LOG_EVERY: u64 = 64;
 
-/// An xrun after this much quiet on its lane logs at once; inside a storm only
-/// every [`CATCHUP_LOG_EVERY`]-th does, carrying the count it stood for, so a
-/// storm cannot flood the journal.
+/// An xrun after this much quiet on its lane logs at once; inside a storm only every
+/// [`CATCHUP_LOG_EVERY`]-th does.
 const XRUN_LOG_QUIET_MS: u64 = 1_000;
 
-/// Whether this lane's xrun logs: the first after a quiet window, then every
-/// [`CATCHUP_LOG_EVERY`]-th. `suppressed` counts the unlogged ones since the last line.
+/// `suppressed` counts the unlogged xruns since the last line.
 fn xrun_log_due(prev_ms: u64, now_ms: u64, suppressed: u64) -> bool {
     prev_ms == jasper_daemon::json::NEVER_MS
         || now_ms.saturating_sub(prev_ms) >= XRUN_LOG_QUIET_MS
         || suppressed + 1 >= CATCHUP_LOG_EVERY
 }
 
-/// USB DIRECT capture open envelope, hardware-proven on the UAC2 gadget and
-/// deliberately NOT fan-in's aloop-tuned `configure_pcm`: S32_LE 2ch 48k,
-/// period 256, buffer ~768 (near).
+/// The compile-time DEFAULT open period of the USB DIRECT capture. Hardware-proven on
+/// the UAC2 gadget: S32_LE 2ch 48k, period 256, buffer ~768 (near).
+/// `Config::usb_direct_period_frames` resolves `JASPER_FANIN_USB_DIRECT_PERIOD_FRAMES`
+/// against it.
 ///
-/// This is the compile-time DEFAULT gadget open period and the one spelling of
-/// it — `Config::usb_direct_period_frames` resolves
-/// `JASPER_FANIN_USB_DIRECT_PERIOD_FRAMES` against this constant. The chunk-read
-/// cap and the chunk scratch below stay pinned to it regardless of the open
-/// period actually negotiated: they bound the per-`readi` granularity, which is
-/// independent of the gadget's period IRQ cadence, so a larger open period never
-/// overflows the fixed scratch and a smaller one never under-reads. It must stay
-/// a `const` — [`direct_narrow_scratch_samples`] sizes a fixed-length array with
-/// it.
+/// It also caps one `readi` chunk and sizes the chunk scratch, whatever open period is
+/// negotiated.
 pub(crate) const DIRECT_PERIOD_FRAMES: u32 = 256;
 
-/// Deep-buffer safety floor for the (tunable) direct open period: the
-/// negotiated capture buffer must clear BOTH bounds — at least three whole
-/// periods, and at least the proven 768-frame floor. At the default period 256
-/// the two coincide (3×256 = 768). `resolve_direct_buffer_frames` is the single
-/// owner of this rule.
-///
-/// What the lane depends on is this ACCEPTANCE rule — `≥ max(3×period, 768)`
-/// and period-aligned — not on the kernel granting the exact request. Observed
-/// with the lane open on one Pi, `/proc/asound/UAC2Gadget/pcm0c/sub0/hw_params`
-/// read `period_size: 256`, `buffer_size: 1024`, `format: S32_LE`: `u_audio`
-/// rounded the 768-frame request UP to four periods and the open was accepted
-/// with the `buffer_near` warn. That is one box on one kernel, not a
-/// negotiation contract — which is why the acceptance rule is a range and
-/// STATUS reports the buffer the PCM is really running rather than the one
-/// that was asked for.
+/// Floor for the direct capture buffer: `≥ max(3×period, 768)` and period-aligned.
+/// `resolve_direct_buffer_frames` is the single owner of this rule. It is a range
+/// because the kernel rounds the request: on one Pi `u_audio` rounded 768 frames UP to
+/// four 256-frame periods.
 const DIRECT_BUFFER_MIN_PERIODS: u32 = 3;
 const DIRECT_BUFFER_MIN_FRAMES: u32 = 768;
 
-/// Number of fixed histogram buckets for the drain-entry avail distribution.
-/// Boundaries at 64-frame steps: `[0,64) [64,128) [128,192) [192,256)
-/// [256,320) [320,+)`. Chosen so the measured ~186-frame standing gadget avail
-/// lands mid-histogram and a bimodal avail (quantized near 0/256) is visible.
+/// Buckets of the drain-entry avail histogram, at 64-frame steps:
+/// `[0,64) [64,128) [128,192) [192,256) [256,320) [320,+)`. The standing gadget avail
+/// measured ~186 frames, mid-histogram.
 const DRAIN_AVAIL_BUCKETS: usize = 6;
 
-/// Classify a drain-entry `avail` (frames) into one of [`DRAIN_AVAIL_BUCKETS`]
-/// fixed buckets. Negative avail is never observed at a real `avail_update` Ok,
-/// but the ALSA `Frames` type is `i64`, so it lands in bucket 0 with 0.
+/// Negative avail lands in bucket 0: the ALSA `Frames` type is `i64`.
 fn drain_avail_bucket(avail: i64) -> usize {
     if avail < 64 {
         0
@@ -179,85 +136,53 @@ fn drain_avail_bucket(avail: i64) -> usize {
     }
 }
 
-/// Length of the direct drain's i32 chunk-read scratch.
-///
-/// The drain reads the gadget in chunks of at most [`DIRECT_PERIOD_FRAMES`]
-/// frames (`to_read` in `drain_direct_capture`), so one chunk yields at most
-/// `DIRECT_PERIOD_FRAMES × CHANNELS` interleaved samples. This sizing is
-/// INDEPENDENT of `config.period_frames`: the lane's `read_buf` is
-/// `period_frames × CHANNELS` (the render-period contract), and reusing it for
-/// the chunk read would slice out of bounds whenever `period_frames <
-/// DIRECT_PERIOD_FRAMES`. That OOB is a
-/// `panic=abort` in the hot loop → the `jasper-fanin` `StartLimitAction=reboot`
-/// ladder, so the chunk scratch is deliberately its own fixed buffer.
+/// Length of the direct drain's i32 chunk-read scratch. INDEPENDENT of
+/// `config.period_frames`: a chunk sliced out of the lane's `read_buf` would go out of
+/// bounds whenever `period_frames < DIRECT_PERIOD_FRAMES`, and a panic in the hot loop
+/// aborts the daemon into its `StartLimitAction=reboot` ladder.
 const fn direct_narrow_scratch_samples() -> usize {
     (DIRECT_PERIOD_FRAMES as usize) * (CHANNELS as usize)
 }
 
-/// Millisecond intent of the direct lane's two ~2 s recovery cadences, and of
-/// the ~1 s liveness probe below. Each is COUNTED in render periods so the hot
-/// loop never reads a wall clock; the conversion happens once, here, at the
-/// render geometry.
+/// The direct lane's recovery and liveness cadences. COUNTED in render periods, so the
+/// hot loop never reads a wall clock.
 const DIRECT_RECOVERY_MS: u64 = 2_000;
 const DIRECT_LIVENESS_PROBE_MS: u64 = 1_000;
 
-/// USB DIRECT reopen retry cadence, in render PERIODS. While the gadget is
-/// Absent, the lane attempts a reopen at most once per this many periods it
-/// renders.
+/// Reopen retry cadence while the gadget is Absent.
 const DIRECT_REOPEN_RETRY_PERIODS: u64 =
     periods_for_ms(DIRECT_RECOVERY_MS, PERIOD_FRAMES, SAMPLE_RATE);
 
-/// Consecutive zero-avail drains that mark a ZOMBIE capture handle. When the
-/// gadget function is REBUILT underneath fan-in (a UDC rebind / usbsink
-/// stop-start), fan-in's open `hw:UAC2Gadget` PCM stays attached to a DESTROYED
-/// instance: `avail_update()` returns `Ok(0)` forever — NOT an errno, so
-/// `classify_pcm_errno` never fires and the DeviceLost path never triggers, and
-/// the lane goes deaf. This threshold — the same [`DIRECT_RECOVERY_MS`] window as
-/// `DIRECT_REOPEN_RETRY_PERIODS` — is how many consecutive render
-/// periods of exactly-zero avail — while the handle is Present — trip a forced
-/// close + bounded re-open. A genuinely idle-but-healthy host still streams
-/// silence frames (avail > 0), so sustained EXACTLY-zero avail means the gadget
-/// is no longer feeding this handle at all: either a zombie (reopen fixes it) or
-/// a clean host-stream-stop (reopen re-establishes an identical handle, harmless
-/// since no audio was flowing).
+/// Consecutive zero-avail drains that mark a ZOMBIE capture handle. When the gadget
+/// function is REBUILT underneath fan-in (a UDC rebind / usbsink stop-start), the open
+/// PCM stays attached to a DESTROYED instance: `avail_update()` returns `Ok(0)`
+/// forever, NOT an errno, so the DeviceLost path never triggers. A host that stopped
+/// its stream also reads zero; a reopen is harmless there, because no audio was
+/// flowing.
 const DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS: u64 =
     periods_for_ms(DIRECT_RECOVERY_MS, PERIOD_FRAMES, SAMPLE_RATE);
 
-/// Pure zombie-handle predicate. Both conditions must hold: frames have
-/// actually flowed on this handle since the last open, AND the zero-avail run
-/// has reached `threshold`.
-///
-/// The `frames_flowed` arming gate is what distinguishes a real gadget rebuild
-/// from an ordinary attached-idle host: a host wired but silent streams avail≈0
-/// drains forever without ever latching `frames_flowed`, so it accumulates the
-/// streak but never trips. Extracted so that arming condition is testable
-/// without ALSA — neither the `Ok(0)`-forever rebuild nor the attached-idle
-/// stream is reproducible in a unit test otherwise.
+/// `frames_flowed` is the arming gate: an attached host that is silent drains avail≈0
+/// forever, so it builds the streak but must never trip.
 fn zombie_handle_suspected(frames_flowed: bool, zero_avail_streak: u64, threshold: u64) -> bool {
     frames_flowed && threshold > 0 && zero_avail_streak >= threshold
 }
 
 /// Coarse per-direct-lane capture health for the STATUS `direct.health` field.
-/// A pure classification over the direct lane's EXISTING atomics — no new
-/// hot-path state — and no authority over gadget composition or source intent.
 ///
-/// `health` is the INSTANTANEOUS classification: the zombie streak is reset by
-/// the self-heal reopen the moment it trips, so `Broken` is a brief live window.
-/// The cumulative `reopens` / `card_gen_reopens` counters are what carry durable
-/// evidence for `/state`, doctor, and journal correlation.
+/// INSTANTANEOUS: the self-heal reopen resets the zombie streak, so `Broken` is a brief
+/// live window. The cumulative `reopens` / `card_gen_reopens` counters carry the
+/// durable evidence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DirectHealth {
-    /// Present, frames have flowed, handle not deaf — actively capturing.
     Capturing,
-    /// Present-but-never-flowed, or Absent (no host / (re)opening). Healthy.
+    /// Present but never flowed, or Absent (no host / (re)opening). Healthy.
     Idle,
-    /// Flowing→dead deaf handle (the zombie signature) — a real capture break.
+    /// Frames flowed, then the handle went deaf (the zombie signature).
     Broken,
 }
 
-/// Pure health classifier over the direct lane's existing atomics. See
-/// [`DirectHealth`]. `threshold` is [`DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS`] in
-/// production; injected for the unit tests.
+/// `threshold` is [`DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS`] in production.
 pub(crate) fn direct_health(
     present: bool,
     frames_flowed_since_open: bool,
@@ -273,8 +198,7 @@ pub(crate) fn direct_health(
     }
 }
 
-/// Stable STATUS token for a [`DirectHealth`]. Kept in lock-step with the Python
-/// fan-in status reader (`DIRECT_HEALTH_BROKEN`, etc.).
+/// Stable STATUS tokens, read by `jasper/fanin/status.py`.
 pub(crate) fn direct_health_str(h: DirectHealth) -> &'static str {
     match h {
         DirectHealth::Capturing => "capturing",
@@ -283,8 +207,6 @@ pub(crate) fn direct_health_str(h: DirectHealth) -> &'static str {
     }
 }
 
-/// Read the live atomics of a [`DirectObservability`] and classify, using the
-/// production zombie threshold.
 pub(crate) fn direct_health_str_from_obs(d: &DirectObservability) -> &'static str {
     direct_health_str(direct_health(
         d.present.load(Ordering::Relaxed),
@@ -294,34 +216,23 @@ pub(crate) fn direct_health_str_from_obs(d: &DirectObservability) -> &'static st
     ))
 }
 
-/// Cadence for the HANDLE-LIVENESS probe, in render PERIODS between one
-/// `snd_pcm_status(2)` ioctl on the open capture handle. The probe is a real
-/// syscall (unlike the mmap-served `avail_update`), so it does not run on every
-/// period.
+/// Cadence of the HANDLE-LIVENESS probe. `snd_pcm_status(2)` is a real syscall, unlike
+/// the mmap-served `avail_update`, so it does not run on every period.
 const DIRECT_LIVENESS_PROBE_EVERY_PERIODS: u64 =
     periods_for_ms(DIRECT_LIVENESS_PROBE_MS, PERIOD_FRAMES, SAMPLE_RATE);
 
-/// Pure handle-liveness decision: map the result of one `snd_pcm_status` ioctl
-/// on the open capture handle to "is this handle dead (force a reopen) or live
-/// (no-op)?". The argument is the PCM `State` the ioctl reported, or `None` when
-/// the ioctl ITSELF errored. Split from the impure [`probe_direct_liveness`] so
-/// the decision is unit-testable without ALSA.
+/// Whether the open capture handle is dead, from the PCM `State` one `snd_pcm_status`
+/// ioctl reported, or `None` when the ioctl ITSELF errored.
 ///
-/// Why this is the deterministic discriminator: when the UAC2 gadget FUNCTION is
-/// rebuilt underneath the open handle (a UDC unbind/rebind or a usbsink
-/// stop-start), the kernel runs `snd_card_disconnect`, which swaps the stale
-/// file's fops to the shutdown set. `snd_pcm_status` is a real
-/// `SNDRV_PCM_IOCTL_STATUS` ioctl — the hw plugin never serves it from the mmap'd
-/// control page — so on a disconnected card it deterministically returns
-/// `-ENODEV` or reports `State::Disconnected`. That is exactly why `avail_update`
-/// cannot see the zombie: it reads the frozen mmap status page and keeps
-/// returning `Ok(0)`.
+/// When the UAC2 gadget FUNCTION is rebuilt underneath the open handle, the kernel runs
+/// `snd_card_disconnect`, which swaps the stale file's fops to the shutdown set.
+/// `snd_pcm_status` is a real `SNDRV_PCM_IOCTL_STATUS` ioctl, so there it returns
+/// `-ENODEV` or reports `State::Disconnected`; `avail_update` reads the frozen mmap
+/// status page and keeps returning `Ok(0)`.
 ///
-/// An ioctl error is treated as dead: the handle cannot be confirmed live, and a
-/// reopen that lands on a healthy handle is a cheap no-op re-establish. There is
-/// no false-positive on an attached-IDLE host — an idle-but-attached host keeps
-/// the capture stream `Prepared`/`Running`, so this returns `false` however long
-/// it sits silent.
+/// An ioctl error counts as dead: a reopen that lands on a healthy handle is cheap. An
+/// attached-IDLE host cannot trip it, because its capture stream stays
+/// `Prepared`/`Running` however long it is silent.
 fn liveness_probe_dead(state: Option<State>) -> bool {
     match state {
         None => true,
@@ -330,10 +241,7 @@ fn liveness_probe_dead(state: Option<State>) -> bool {
     }
 }
 
-/// Issue one `snd_pcm_status` ioctl on the open capture handle and reduce it to
-/// the [`liveness_probe_dead`] input: `Some(state)` on success, `None` when the
-/// ioctl errored (`-ENODEV` on a rebuilt/disconnected card). Called on the
-/// housekeeping cadence, never the per-period hot path.
+/// Runs on the housekeeping cadence, never the per-period hot path.
 fn probe_direct_liveness(pcm: &PCM) -> Option<State> {
     pcm.status().ok().map(|s| s.get_state())
 }
@@ -343,64 +251,43 @@ const CUSHION_DECAY_STABILITY_MS: u64 = 2000;
 pub struct Mixer {
     inputs: Vec<Input>,
     output: RingOutput,
-    /// Per-period scratch: `period_frames * CHANNELS` samples at the i32 spine
-    /// scale. `i64` so the mix keeps real headroom above full scale: two
-    /// full-scale lanes would saturate in an `i32`, and the program duck's job
-    /// is to pull such a sum back into range before the write. Saturating back
-    /// into i32 is the consumer's job (`dsp::fill_ring_payload`).
+    /// Per-period sum: `period_frames * CHANNELS` samples at the i32 spine scale.
+    /// `i64`, because two full-scale lanes would saturate an `i32` and the program duck
+    /// has to pull such a sum back into range. `dsp::fill_ring_payload` saturates it.
     sum_buf: Vec<i64>,
-    /// Per-period Ring A payload: `sum_buf` saturated into the i32 spine range,
-    /// little-endian. Bytes rather than `Vec<i32>` because the wire is
-    /// explicitly LITTLE-endian: `to_le_bytes` states that, where reinterpreting
-    /// an `i32` slice would silently depend on the host's endianness.
-    /// `4 * sum_buf.len()` bytes.
+    /// `sum_buf` saturated to i32, as bytes because the wire is explicitly
+    /// LITTLE-endian.
     ring_payload: Vec<u8>,
-    /// Per-period pre-duck program buffer for the assistant loudness
-    /// meter. Same length as sum_buf.
+    /// Pre-duck program for the assistant loudness meter.
     content_meter_buf: Vec<i16>,
-    /// Cumulative output frames written since startup. Surfaced via
-    /// the STATUS endpoint.
     pub frames_written: Arc<AtomicU64>,
-    /// Selected input index. -2 means pass no renderer lanes;
-    /// non-negative means pass only that source's lane. The
-    /// correction/test lane is always mixed so diagnostics keep working
-    /// even if the household selected a renderer manually or mux
-    /// temporarily selected NONE.
+    /// -2 passes no renderer lane; non-negative passes only that source's lane. The
+    /// correction/test lane is always mixed.
     selected_input_index: Arc<AtomicI32>,
     period_frames: u32,
     tts: TtsMixer,
-    /// Smoothed program-lane duck gain (linear), persisted across periods.
-    /// 1.0 = no duck. `step()` glides this toward the per-period target
-    /// (1.0, or the configured duck level while TTS/cue/chirp audio is
-    /// queued) at `program_duck_attack_step` / `program_duck_release_step`
-    /// per frame. Applying the ~25 dB duck as a hard per-period step instead
-    /// clicks and pumps the music around every earcon/cue.
+    /// Smoothed program-lane duck gain (linear), persisted across periods; 1.0 = no
+    /// duck. A ~25 dB duck applied as a hard per-period step clicks and pumps the music
+    /// around every earcon/cue.
     program_duck_current: f32,
-    /// Per-frame linear-gain decrement while ducking DOWN (attack).
     program_duck_attack_step: f32,
-    /// Per-frame linear-gain increment while releasing UP toward 1.0.
     program_duck_release_step: f32,
     host_clock_ladder_l0: Arc<AtomicBool>,
     usb_connection_epoch: Arc<AtomicU64>,
     host_clock_timing_failed: Arc<AtomicBool>,
 }
 
-/// Which transport a fan-in lane's audio arrives over — the vocabulary STATUS
-/// publishes as each input's `source`, and the ONE place those tokens are spelled.
-///
-/// The three are alternatives, not layers: exactly one applies to a lane, and
-/// the lane's read path, its `pcm`/`direct` fields' emptiness, and this token
-/// all follow from the same `Option`s (see [`Input::lane_source`]).
+/// Which transport a fan-in lane's audio arrives over: the tokens STATUS publishes as
+/// each input's `source`. See [`Input::lane_source`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LaneSource {
-    /// An snd-aloop capture substream — the shipped default for every renderer.
+    /// An snd-aloop capture substream.
     Lane,
     /// The USB gadget capture, read directly (`hw:UAC2Gadget`).
     Direct,
-    /// No transport at all: the lane opens nothing and renders silence. The USB
-    /// lane with `JASPER_FANIN_USB_DIRECT` off — it keeps its roster label (mux
-    /// still addresses it by SELECT/MUTE) but has no device to read. Distinct
-    /// from an armed direct lane whose gadget is unplugged
+    /// The USB lane with `JASPER_FANIN_USB_DIRECT` off: it opens nothing and renders
+    /// silence, and keeps its roster label because mux still addresses it by
+    /// SELECT/MUTE. Distinct from an armed direct lane whose gadget is unplugged
     /// (`direct.present=false`).
     Disabled,
 }
@@ -431,36 +318,23 @@ pub(crate) fn planned_lane_source(config: &Config, pcm_name: &str) -> LaneSource
 pub struct LaneObservability {
     pub xrun_count: AtomicU64,
     /// `CLOCK_MONOTONIC` milliseconds of this lane's last xrun, or
-    /// [`jasper_daemon::json::NEVER_MS`] until the first one. Bumped with `xrun_count` by
-    /// [`Input::note_xrun`]; STATUS renders it as the lane's `last_xrun_age_ms`.
+    /// [`jasper_daemon::json::NEVER_MS`] until the first one.
     pub last_xrun_ms: AtomicU64,
     pub frames_read: AtomicU64,
-    /// Per-lane content level: the most recent period's RMS in dBFS, ×100 and
-    /// rounded into an `i32`. Overwritten EVERY period from exactly the samples
-    /// this lane read; silence / gadget-absent renders the `RMS_DBFS_FLOOR`
-    /// (-120 dBFS). STATUS surfaces it as the lane's `rms_dbfs`: telemetry for
-    /// the audio-health card and the incident records. Mux decides on frame flow
-    /// only (ADR-0512).
+    /// The most recent period's RMS in dBFS, ×100. Overwritten EVERY period from
+    /// exactly the samples this lane read; silence renders the `RMS_DBFS_FLOOR` (-120
+    /// dBFS). Telemetry only: mux decides on frame flow (ADR-0512).
     pub rms_dbfs_x100: AtomicI32,
-    /// Cumulative frames DISCARDED by the bounded catch-up resync on this
-    /// lane (see `drain_input_excess`). Non-zero only on a free-running
-    /// lane; stays 0 forever on DAC-locked lanes.
-    /// A growing value is the operator's "this lane is drifting and we are
-    /// drop-resyncing it" signal — surfaced via STATUS, never escalated.
+    /// Cumulative frames DISCARDED by the catch-up resync (see `drain_input_excess`). A
+    /// growing value means this lane is drifting.
     pub catchup_resync_frames: AtomicU64,
-    /// Cumulative catch-up resync EVENTS (each is one high-water crossing
-    /// that discarded ≥1 period). Paired with `catchup_resync_frames` so
-    /// STATUS shows both how often and how much.
+    /// Cumulative catch-up resync EVENTS, one per high-water crossing.
     pub catchup_events: AtomicU64,
-    /// Per-lane MIX MUTE, shared with the state-server thread. The control
-    /// endpoint (`MUTE`/`UNMUTE <label>`) flips it; the work loop reads it at
-    /// the SUM stage (`lane_mix_contributes`) and takes this lane's contribution
-    /// to zero across `lane_fade`'s 10 ms window — silent within a period or
-    /// two, not within a sample — WITHOUT touching this lane's capture,
-    /// `frames_read`, or `rms_dbfs_x100` telemetry, which are accounted BEFORE
-    /// the gate. This is mux's latest-source-wins arbitration primitive for the
-    /// USB lane — the sole USB-silencing mechanism in the one-pipeline design.
-    /// NOT persisted: a fan-in restart comes up unmuted and mux reasserts.
+    /// Per-lane MIX MUTE, set over the control socket (`MUTE`/`UNMUTE <label>`): mux's
+    /// arbitration primitive for the USB lane, and its only silencing mechanism. The
+    /// SUM stage reads it, and `lane_fade` then takes the lane to zero over 10 ms.
+    /// Capture, `frames_read` and `rms_dbfs_x100` are accounted BEFORE the gate. NOT
+    /// persisted: a fan-in restart comes up unmuted and mux reasserts.
     pub muted: AtomicBool,
 }
 
@@ -479,53 +353,39 @@ impl Default for LaneObservability {
 }
 
 pub struct Input {
-    /// The aloop capture PCM for this lane. `None` on the one lane that reads no
-    /// aloop substream at all: the USB lane, whose audio comes from the
-    /// `hw:UAC2Gadget` capture in `direct` — or from nowhere, when direct is
-    /// off. Every other lane has `Some`.
+    /// `None` only on the USB lane, which reads `direct`, or nothing when direct is
+    /// off.
     pcm: Option<PCM>,
-    /// DEFAULT-OFF USB DIRECT capture. `Some` only on the usbsink lane when
-    /// `JASPER_FANIN_USB_DIRECT=enabled`; the lane then reads `hw:UAC2Gadget`.
-    /// `None` on every other lane (which have `pcm.is_some()`) and on this lane
-    /// when the flag is off, where BOTH are `None` and the lane renders silence.
+    /// `Some` only on the usbsink lane when `JASPER_FANIN_USB_DIRECT=enabled`.
     direct: Option<DirectCapture>,
-    /// The DIRECT lane's deferred device-open channel (#2533). `Some` alongside
-    /// `direct`; `None` if the opener thread could not be spawned. The render
-    /// loop hands every `snd_pcm_open` / `snd_pcm_close` to it rather than
-    /// running one inside the period budget.
+    /// Runs every `snd_pcm_open` / `snd_pcm_close` of the DIRECT lane off the render
+    /// thread (#2533). `None` on other lanes, or if its thread could not be spawned.
     direct_opener: Option<direct_capture::DirectOpener>,
     pub label: String,
     pub pcm_name: String,
-    /// Per-input read buffer (i32 interleaved stereo, the program wire's spine
-    /// scale). Reused as the discard scratch by the catch-up drain — no
-    /// per-period allocation.
+    /// Interleaved stereo at the i32 spine scale. Also the discard scratch of the
+    /// catch-up drain.
     read_buf: Vec<i32>,
-    /// The DIRECT drain's chunk-read scratch ([`direct_narrow_scratch_samples`]
-    /// i32 samples), allocated once at open so the SCHED_FIFO render thread
-    /// neither allocates nor zero-fills it per period. Empty on every lane that
-    /// has no `direct` capture.
+    /// The DIRECT drain's chunk-read scratch, allocated once at open so the SCHED_FIFO
+    /// render thread neither allocates nor zero-fills it per period. Empty on every
+    /// other lane.
     direct_scratch: Vec<i32>,
     pub obs: Arc<LaneObservability>,
     /// USB capture crosses the host/DAC clock boundary; aloop lanes do not.
     resampler: Option<LaneResampler>,
-    /// OPTIONAL USB DIRECT observability, shared with the state-server thread.
-    /// `Some` only on the USB DIRECT lane (`direct.is_some()`); STATUS renders a
-    /// `direct{}` block from it.
+    /// `Some` only on the USB DIRECT lane.
     direct_obs: Option<Arc<DirectObservability>>,
-    /// Per-lane WAKE FADE-IN and SELECTION FADE state (issue #3443). Held by
-    /// every lane, because it runs over this lane's rendered period — the one
-    /// thing every read arm produces.
-    /// Silence is tracked before the selection gate and both windows are applied
-    /// after it; inert on [`MEASUREMENT_LANE`].
+    /// Wake fade-in and selection fade state (#3443). Silence is tracked before the
+    /// selection gate and both windows are applied after it; inert on
+    /// [`MEASUREMENT_LANE`].
     lane_fade: LaneFade,
     /// Xruns not logged since this lane's last xrun line ([`xrun_log_due`]).
     xrun_log_suppressed: AtomicU64,
 }
 
 impl Mixer {
-    /// Open all configured inputs and the output. Every aloop lane is required:
-    /// a missing lane means one renderer silently drops out of the summed music
-    /// reference. The USB lane is the sole exception (see
+    /// Every aloop lane is required: a missing one would silently drop one renderer
+    /// from the program. The USB lane is the sole exception (see
     /// [`planned_lane_source`]).
     pub fn new(config: &Config, tts: TtsInput) -> Result<Self> {
         let period_samples = (config.period_frames as usize) * (CHANNELS as usize);
@@ -564,12 +424,9 @@ impl Mixer {
             inputs.push(input);
         }
 
-        // Ring A — the only final-output transport (ADR-0100). Slot is pinned to
-        // 128 frames by the outputd DAC-period contract; `period_frames % 128 ==
-        // 0` was validated at config parse. A geometry mismatch against an
-        // already-created ring is a config-class fault (main() exits 78,
-        // `RestartPreventExitStatus=78` parks the unit); everything else this
-        // open can fail with is TRANSIENT and keeps the restart ladder — see
+        // A geometry mismatch against an already-created ring is a config-class fault
+        // (main() exits 78, which parks the unit); every other open error is TRANSIENT
+        // and keeps the restart ladder. See
         // `jasper_ring::ring_open_error_is_config_class`.
         let geometry = Geometry {
             rate: config.sample_rate,
@@ -581,12 +438,9 @@ impl Mixer {
         let writer = RingWriter::create_or_attach(&config.ring_path, geometry)
             .map_err(|e| ring_open_error(&config.ring_path, e))
             .with_context(|| format!("opening fan-in→camilla SHM ring {}", config.ring_path))?;
-        // NOTHING else is opened. The ring IS the program path: no ALSA playback
-        // PCM is opened or fed (ADR-0100).
         let period_ns = (config.period_frames as u64) * 1_000_000_000 / (config.sample_rate as u64);
-        // The geometry this ring OBSERVABLY carries, read back from the header
-        // the writer attached against — not echoed from config, so it is what
-        // the reader on the other end sees.
+        // Read back from the header the writer attached against, so it is what the
+        // reader on the other end sees.
         let attached = writer.geometry();
         info!(
             "event=fanin.ring.opened path={} slots={} slot_frames={} period_frames={} slots_per_step={} channels={}",
@@ -629,33 +483,22 @@ impl Mixer {
             program_duck_current: 1.0,
             program_duck_attack_step: duck_step_per_frame(TTS_DUCK_ATTACK_MS, config.sample_rate),
             program_duck_release_step: duck_step_per_frame(TTS_DUCK_RELEASE_MS, config.sample_rate),
-            // Init to the inert state (not-l0, 0 ppm) so decay never leaves the
-            // ceiling until the servo thread actually reports `l0_locked`.
             host_clock_ladder_l0: Arc::new(AtomicBool::new(false)),
             usb_connection_epoch: Arc::new(AtomicU64::new(0)),
             host_clock_timing_failed: Arc::new(AtomicBool::new(false)),
         })
     }
 
-    /// Number of configured inputs. Mixer construction fails if any
-    /// configured input cannot be opened.
     pub fn input_count(&self) -> usize {
         self.inputs.len()
     }
 
-    /// Read-only access to per-input counters for the STATUS endpoint.
     pub fn inputs(&self) -> &[Input] {
         &self.inputs
     }
 
-    /// Clone the cross-thread signals the combo-mode `fanin-host-clock` thread
-    /// reads. Returns `Some` ONLY when the USB DIRECT lane exists AND owns a
-    /// resampler; `None` when direct is off, or when resampler construction
-    /// failed and the lane fell back to no resampler. The `HostClock` thread
-    /// holds only these `Arc` atomics; it never touches the mixer.
-    ///
-    /// The signals ride atomics the mixer already publishes for STATUS, so this
-    /// adds no hot-path work.
+    /// The cross-thread signals the `fanin-host-clock` thread reads. `Some` ONLY when
+    /// the USB DIRECT lane exists AND owns a resampler.
     pub fn host_clock_signals(&self) -> Option<crate::usb_clock::HostClockSignals> {
         let direct = self.inputs.iter().find(|inp| inp.is_direct())?;
         Some(crate::usb_clock::HostClockSignals {
@@ -668,9 +511,8 @@ impl Mixer {
         })
     }
 
-    /// What the source-notification helper samples and publishes. No host/policy
-    /// object is exposed: fan-in reports only whether frames are flowing; mux
-    /// remains the sole routing authority.
+    /// Fan-in reports only whether frames are flowing; mux remains the sole routing
+    /// authority.
     pub fn source_notify_signals(&self) -> Option<crate::source_notify::SourceNotifySignals> {
         let direct = self.inputs.iter().find(|inp| inp.is_direct())?;
         Some(crate::source_notify::SourceNotifySignals {
@@ -683,22 +525,14 @@ impl Mixer {
         Arc::clone(&self.output.obs)
     }
 
-    /// Shared selected-input index for the STATUS/control endpoint.
-    /// The audio loop reads this atomically once per period.
     pub fn selected_input_index(&self) -> Arc<AtomicI32> {
         Arc::clone(&self.selected_input_index)
     }
 
-    /// Drive the work loop until `shutdown` is set. Bumps the
-    /// heartbeat sentinel after every successful frame.
-    ///
-    /// Errors here are escalated to the daemon main, which returns
-    /// non-zero so systemd's `Restart=on-failure` brings us back.
-    /// Transient errors (xruns) are handled inside `step()` without
-    /// escalation.
+    /// Drive the work loop until `shutdown` is set. An error makes the daemon exit
+    /// non-zero, so systemd's `Restart=on-failure` brings it back; xruns are handled
+    /// inside `step()`.
     pub fn run(&mut self, shutdown: &AtomicBool, heartbeat: &Heartbeat) -> Result<()> {
-        // No prime + start: the SHM ring transport has no kernel ring to prime
-        // and no PREPARED→RUNNING transition.
         info!("event=fanin.mixer.running inputs={}", self.inputs.len());
 
         while !shutdown.load(Ordering::Relaxed) {
@@ -714,13 +548,10 @@ impl Mixer {
         Ok(())
     }
 
-    /// One period of work: read all inputs, sum, write output.
     fn step(&mut self) -> Result<()> {
         self.sum_buf.fill(0);
 
-        // Drain TTS/control commands once at the period boundary. Voice ducking
-        // attenuates only renderer/program lanes; TTS is mixed after the duck so
-        // it stays unattenuated.
+        // TTS is mixed after the program duck, so it stays unattenuated.
         let mut program_target = 1.0f32;
         if self.tts.prepare_period() {
             program_target = self.tts.program_duck_gain();
@@ -737,74 +568,51 @@ impl Mixer {
                 r.latency_context(connection_epoch, timing_failed);
             }
             let frames = if input.direct.is_some() {
-                // USB DIRECT lane: read hw:UAC2Gadget directly, feed the SAME
-                // resampler untouched, render one DAC-paced period. The aloop
-                // substream is never touched (`pcm` is None).
                 read_direct_and_render(input, period_frames)
             } else {
-                // Bounded catch-up resync BEFORE the period read, for EVERY lane
-                // regardless of selection. A free-running lane backs its capture
-                // ring up past the high-water; discarding
-                // the excess down to one period here keeps the upstream producer
-                // from overflowing so back-pressure can reach the host. A
-                // DAC-locked lane sits at one period and this is a single
-                // `avail_update` no-op. INTENTIONALLY independent of
-                // `input_selected` below: a de-selected (muxed-out) free-running
-                // lane STILL backs up and must be drained, so do NOT move this
-                // under the selection gate.
+                // BEFORE the period read, and INTENTIONALLY independent of the
+                // selection gate below: a de-selected free-running lane STILL backs up
+                // and must be drained.
                 drain_input_excess(input, period_frames);
                 read_input(input, period_frames)?
             };
-            // Per-lane content level (RMS dBFS ×100), computed for EVERY lane
-            // BEFORE the selection gate below so a muxed-out lane still reports
-            // its true level to STATUS. `active` is the exact slice this lane
-            // contributes to the sum (0 when it read nothing).
+            // Computed for EVERY lane BEFORE the selection gate, so a muxed-out lane
+            // still reports its true level to STATUS.
             let active = frames * (CHANNELS as usize);
             let lane_rms_dbfs = jasper_resampler::rms_dbfs_i32(&input.read_buf[..active]);
             input
                 .obs
                 .rms_dbfs_x100
                 .store((lane_rms_dbfs * 100.0).round() as i32, Ordering::Relaxed);
-            // WAKE FADE-IN, tracking half (issue #3443). Read-only, and
-            // deliberately for EVERY lane regardless of selection: silence is a
-            // property of what the lane CAPTURES, so the run has to be counted on
-            // the same periods the lane reads. Nothing is shaped here — the window
-            // itself is applied after the gate below. The INFO line is bounded by
-            // the state machine's own ARM_SILENCE_MS re-arm requirement.
+            // Wake fade-in, tracking half (#3443): for EVERY lane whatever the
+            // selection, because silence is a property of what the lane CAPTURES. The
+            // state machine's ARM_SILENCE_MS re-arm requirement bounds the INFO line.
             let woke = input
                 .lane_fade
                 .observe(&input.read_buf[..active], self.period_frames);
             if woke {
                 info!("event=fanin.lane_wake_ramp label={}", input.label);
             }
-            // Advance the post-lock cushion decay one render period on this
-            // lane's resampler. AFTER the render, so the tick sees this period's
-            // fresh lock state, and independent of the selection gate below: the
-            // held target is a property of the lane's clock reconciliation, not
-            // of which source is passed to the sum.
+            // AFTER the render, so the tick sees this period's fresh lock state, and
+            // independent of the selection gate: the held target belongs to the lane's
+            // clock reconciliation.
             if let Some(r) = input.resampler.as_mut() {
                 r.tick_decay(decay_l0);
             }
-            // Selection AND mute gate, applied at the SUM only: the per-lane
-            // telemetry above is already accounted, so a de-selected OR muted
-            // lane still reports its true captured level/liveness to STATUS. mux
-            // reads the USB DIRECT lane's pre-mute level to keep a
-            // muted-but-streaming host "playing" (no mute→release→mute flap).
+            // Selection AND mute apply at the SUM only. The counters above are already
+            // accounted, so mux still sees a muted host's frame flow (no
+            // mute→release→mute flap).
             let contributes = lane_mix_contributes(
                 selected_input,
                 idx,
                 &input.label,
                 input.obs.muted.load(Ordering::Relaxed),
             );
-            // PER-LANE FADES, application half (issue #3443). The gate's verdict
-            // is an INPUT here rather than a `continue`: a lane mux has just
-            // dropped keeps reaching the sum until its window closes, which is
-            // what stops a switch away from an already-PLAYING source removing a
-            // full-amplitude waveform between one sample and the next. Only a
-            // period that enters the sum spends the wake window, so a lane that
-            // woke while mux still had it out keeps that ramp owed until `SELECT`
-            // lands (mux arbitrates at 1 Hz). `false` means the lane is fully out
-            // and contributes nothing this period.
+            // Application half (#3443). The gate's verdict is an INPUT rather than a
+            // `continue`: a lane mux has just dropped keeps reaching the sum until its
+            // window closes, so a switch never cuts a full-amplitude waveform between
+            // two samples. A lane that woke while deselected keeps its ramp owed until
+            // `SELECT` lands.
             let reaches_sum = input.lane_fade.shape_period(
                 &mut input.read_buf[..active],
                 self.period_frames,
@@ -813,22 +621,13 @@ impl Mixer {
             if !reaches_sum {
                 continue;
             }
-            // Only sum the samples actually read. `read_input` zero-pads the tail
-            // so reading the full period would also be safe; the explicit bound
-            // just saves saturating_add calls on a silent input.
-            // A lane enters with no shift and no narrowing, so the low bits a
-            // hi-res source sent reach the summed write.
             mix_into(&mut self.sum_buf[..active], &input.read_buf[..active]);
         }
-        // Skip the whole-period narrow while the meter is paused — it would
-        // only be discarded inside `observe_content_period`.
+        // While the meter is paused, `observe_content_period` would only discard it.
         if !self.tts.content_meter_paused() {
             saturate_to_i16(&self.sum_buf, &mut self.content_meter_buf);
             self.tts.observe_content_period(&self.content_meter_buf);
         }
-        // Apply the program-lane duck as a per-sample ramp toward the period
-        // target, so a ~25 dB duck engages/releases smoothly rather than stepping
-        // at the period boundary (the click/pump artifact).
         if program_target == 1.0 && self.program_duck_current == 1.0 {
             // no duck — common path, nothing to do
         } else if program_target == self.program_duck_current {
@@ -845,12 +644,9 @@ impl Mixer {
         }
         self.tts.mix_period(&mut self.sum_buf);
 
-        // Build the slot payload from the SAME post-duck post-TTS sum. No scale
-        // change happens here — only the i64→i32 saturation and the explicit
-        // little-endian order.
         fill_ring_payload(&self.sum_buf, &mut self.ring_payload);
-        // Count only frames that actually ENTERED the ring — a fully-dropped
-        // period (reader absent / stuck) adds nothing.
+        // Only frames that actually ENTERED the ring: a fully-dropped period (reader
+        // absent / stuck) adds nothing.
         let published_frames =
             write_ring_period(&mut self.output, &self.ring_payload, self.period_frames);
         for input in &mut self.inputs {
@@ -865,9 +661,9 @@ impl Mixer {
 }
 
 impl Input {
-    /// Count one xrun on this lane, stamp when it happened, and log it unless
-    /// rate-limited ([`xrun_log_due`]). The two gauges move together so
-    /// `last_xrun_age_ms` can never age out of step with `xrun_count`.
+    /// Count, stamp and (unless [`xrun_log_due`] says no) log one xrun. The two gauges
+    /// move together, so `last_xrun_age_ms` can never age out of step with
+    /// `xrun_count`.
     fn note_xrun(&self, op: Option<&'static str>) {
         let now = event_stamp_ms();
         let prev = self.obs.last_xrun_ms.swap(now, Ordering::Relaxed);
@@ -889,29 +685,20 @@ impl Input {
         }
     }
 
-    /// The lane's resampler observability handles for STATUS, or `None` when no
-    /// resampler is armed on this lane.
     pub fn resampler_observability(&self) -> Option<Arc<LaneResamplerObservability>> {
         self.resampler.as_ref().map(|r| r.observability())
     }
 
-    /// The lane's USB DIRECT observability handles for the STATUS `direct{}`
-    /// block, or `None` when this is not the direct lane.
     pub fn direct_observability(&self) -> Option<Arc<DirectObservability>> {
         self.direct_obs.clone()
     }
 
-    /// Whether this lane is the USB DIRECT lane.
     pub fn is_direct(&self) -> bool {
         self.direct.is_some()
     }
 
-    /// This lane's transport — the ONE derivation of STATUS's `source` field.
-    ///
-    /// Read off the lane-source `Option` itself rather than a separate stored
-    /// flag, so "which arm of the read dispatch does this lane take" and "what
-    /// does `/state` say it takes" cannot disagree — `step()` matches on the
-    /// same `Option`.
+    /// The ONE derivation of STATUS's `source` field, from the same `Option` that
+    /// `step()` dispatches on.
     pub fn lane_source(&self) -> LaneSource {
         match (&self.direct, &self.pcm) {
             (Some(_), _) => LaneSource::Direct,
@@ -925,43 +712,16 @@ fn input_selected(selected_input: i32, input_index: usize, label: &str) -> bool 
     selected_input == input_index as i32 || label == MEASUREMENT_LANE
 }
 
-/// Pure per-lane MIX-contribution decision: a lane's freshly-read samples are
-/// wanted in the sum this period iff it is selected AND not muted.
-///
-/// This is the WANT, not the gate. `mixer::lane_fade` consumes it and carries
-/// the lane to or from that state across a 10 ms window, so a lane this returns
-/// `false` for still reaches the sum, decaying, until its window closes.
-///
-/// The mute is mux's latest-source-wins arbitration primitive for the USB lane —
-/// the only USB-silencing mechanism — and is applied at the SUM ONLY: the caller
-/// stores this lane's `rms_dbfs_x100` and bumps `frames_read` BEFORE consulting
-/// this gate, so a muted lane still reports its true captured level and liveness
-/// to STATUS. mux depends on that decoupling: its `direct.streaming` edge comes
-/// from the USB DIRECT lane's pre-mute frame counter, so it keeps seeing a
-/// muted-but-streaming host as "playing" and silencing the lane never makes mux
-/// think the host stopped (which would flap mute→release→mute).
-///
-/// Takes only values (no atomics, no side effects) so the decision is
-/// exhaustively unit-testable without ALSA and can never perturb telemetry.
+/// Whether a lane is WANTED in the sum this period. Not the gate: `mixer::lane_fade`
+/// carries the lane to or from that state across a 10 ms window.
 fn lane_mix_contributes(selected_input: i32, input_index: usize, label: &str, muted: bool) -> bool {
     input_selected(selected_input, input_index, label) && !muted
 }
 
-/// Pure decision for the bounded catch-up resync: given the frames a lane
-/// currently has readable (`avail`) and the period size, how many WHOLE
-/// periods should be discarded to bring the ring down to `CATCHUP_TARGET_PERIODS`?
-///
-/// Returns 0 unless `avail` exceeds `CATCHUP_HIGH_WATER_PERIODS` — so a
-/// healthy DAC-locked lane (ring ~1 period) never drains. When it does fire:
-///   - WHOLE periods only — discarding a fractional period would shear the
-///     stream and desync this lane from its siblings in the per-period sum.
-///   - Leaves at least `CATCHUP_TARGET_PERIODS` readable, so the immediately
-///     following normal read in `step()` still gets a full period (the
-///     resync never induces an underrun).
-///   - Capped at `CATCHUP_MAX_DRAIN_PERIODS` so a bogus `avail` can't spin
-///     the hot loop on syscalls.
-///
-/// Pure (no ALSA) for unit testability — `drain_input_excess` does the I/O.
+/// How many WHOLE periods a lane with `avail` readable frames must discard to come back
+/// to `CATCHUP_TARGET_PERIODS`; 0 at or below the high-water. Whole periods only,
+/// because a fraction would shear the lane against its siblings in the sum. At least
+/// the target stays readable, so the read that follows still gets a full period.
 fn catchup_drain_periods(avail: i64, period_frames: i64) -> i64 {
     // PANIC-AUDITED: period_frames is the daemon's fixed period-size config, not external input
     debug_assert!(period_frames > 0);
@@ -975,20 +735,11 @@ fn catchup_drain_periods(avail: i64, period_frames: i64) -> i64 {
     excess_periods.min(CATCHUP_MAX_DRAIN_PERIODS)
 }
 
-/// Resolve the input resampler's burst-ring capacity (frames) from the scalar
-/// knobs.
-///
-/// `requested` is the explicit `input_resampler_ring_frames` env override
-/// (non-zero pins it) OR, when `0`, twice the lane's ALSA
-/// `input_buffer_frames`. The 2x derived default is deliberate: hardware USB
-/// testing showed a 4096-frame ring could stay locked but still overrun on
-/// snd-aloop burst arrivals, while an 8192-frame ring absorbed the same bursts
-/// without adding steady latency (the hold target controls latency; ring
-/// capacity is just headroom). The result is floored to the resampler's
-/// STRUCTURAL minimum (`target + warm-up cushion + period + radius + 1`) so a
-/// tiny configured value can never make `LaneResampler::new` reject the ring.
-///
-/// Pure over primitives (no ALSA, no `Config`) so it is unit-testable.
+/// Resolve the input resampler's burst-ring capacity (frames). A non-zero `requested`
+/// pins it; `0` derives twice the lane's ALSA `input_buffer_frames`: on USB hardware a
+/// 4096-frame ring stayed locked but still overran on snd-aloop burst arrivals, while
+/// 8192 absorbed them without steady latency. Floored to the resampler's STRUCTURAL
+/// minimum, so a tiny value can never make `LaneResampler::new` reject the ring.
 fn resampler_ring_frames(
     requested_ring_frames: u32,
     input_buffer_frames: u32,
@@ -1010,11 +761,8 @@ fn resampler_ring_frames(
     requested.max(min_ring)
 }
 
-/// Build the per-input resampler for the clock-crossing lane, or `None` on a
-/// construction failure (logged and degraded past — the lane then runs the
-/// catch-up fallback). Sizes the resampler's input ring for burst headroom and
-/// holds a warm-up cushion above the base target during acquisition/steady
-/// state (see `lane_resampler.rs`).
+/// The USB DIRECT lane's resampler, or `None` on a construction failure: logged, and
+/// the lane then renders silence.
 fn build_lane_resampler(label: &str, config: &Config) -> Option<LaneResampler> {
     let ring_frames = resampler_ring_frames(
         config.input_resampler_ring_frames,
@@ -1025,8 +773,6 @@ fn build_lane_resampler(label: &str, config: &Config) -> Option<LaneResampler> {
     );
     let cushion = config.input_resampler_warmup_cushion_frames as usize;
     let target = config.input_resampler_target_frames as usize;
-    // The decay knobs are validated fail-loud in Config::from_env; the lane
-    // derives the ceiling (target + cushion) and the render-period intervals.
     let decay_params = crate::lane_resampler::DecayParams {
         enabled: config.input_resampler_cushion_decay_enabled,
         floor_frames: config.input_resampler_cushion_decay_floor_frames as u64,
@@ -1043,12 +789,9 @@ fn build_lane_resampler(label: &str, config: &Config) -> Option<LaneResampler> {
         decay_params,
     ) {
         Ok(r) => {
-            // Keep this event name and its lane / base target / held target /
-            // max-ppm fields STABLE: jasper-trace and the docs point at them.
             let held_target = target + cushion;
-            // When decay is armed, the held target above is the acquisition
-            // CEILING it decays FROM toward the floor once locked + DLL-l0 +
-            // stable.
+            // With decay armed, the held target is the acquisition CEILING it decays
+            // FROM.
             let decay_note = if config.input_resampler_cushion_decay_enabled {
                 format!(
                     "decay=on floor={}",
@@ -1082,17 +825,15 @@ fn build_lane_resampler(label: &str, config: &Config) -> Option<LaneResampler> {
     }
 }
 
-/// Shared taxonomy for every non-blocking ALSA read/query in this mixer.
-/// Callers decide whether a fatal error propagates (ordinary lanes) or means a
-/// hot-pluggable device disappeared (USB direct); the errno classification is
-/// identical in both cases.
+/// Taxonomy for every non-blocking ALSA read/query in this mixer. The caller decides
+/// what `Fatal` means: ordinary lanes propagate it, the USB direct lane goes Absent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PcmIoFate {
     /// `EAGAIN` — no data ready right now; stop draining this period.
     WouldBlock,
-    /// `EPIPE`/`ESTRPIPE` — an overrun; recover the PCM and reset the resampler.
+    /// `EPIPE`/`ESTRPIPE` — an overrun.
     Xrun,
-    /// Any other errno (ENODEV on unplug, etc.) — the device is gone; go Absent.
+    /// Any other errno (ENODEV on unplug, etc.).
     Fatal,
 }
 
@@ -1106,12 +847,8 @@ fn classify_pcm_errno(errno: i32) -> PcmIoFate {
     }
 }
 
-/// Read and throw away up to `periods` whole periods, returning the frames
-/// discarded. On non-blocking capture, `readi` returns `Err(EAGAIN)` the instant
-/// the ring drops below one period — that `Err` arm is the normal early stop;
-/// `Ok(0)` is a defensive guard. The `0..periods` bound means it can never spin
-/// regardless. Generic over the sample type so the lane's width picks the IO
-/// handle and the scratch together.
+/// Read and throw away up to `periods` whole periods, returning the frames discarded.
+/// `Err(EAGAIN)`, once the ring holds less than one period, is the normal early stop.
 fn discard_periods<S: Copy>(io: &IO<'_, S>, scratch: &mut [S], periods: i64) -> u64 {
     let mut discarded: u64 = 0;
     for _ in 0..periods {
@@ -1124,43 +861,21 @@ fn discard_periods<S: Copy>(io: &IO<'_, S>, scratch: &mut [S], periods: i64) -> 
     discarded
 }
 
-/// Bounded per-input catch-up resync. Called once per lane per period,
-/// BEFORE the normal `read_input`.
+/// Bounded catch-up resync, once per lane per period, BEFORE `read_input`. Each lane is
+/// read exactly one period per DAC-paced iteration, so a producer that runs faster
+/// would fill its ring monotonically until it overruns. This drains the backlog to one
+/// period when it crosses the high-water; a healthy lane costs a single non-blocking
+/// `avail_update`.
 ///
-/// Every lane is read exactly one period per work-loop iteration, and the loop
-/// is paced by the local DAC clock. A lane whose producer is clocked off the
-/// *same* DAC (every networked renderer: AirPlay / Spotify / Bluetooth / TTS)
-/// keeps its capture ring at ~one period forever — it cannot outrun a consumer
-/// on its own clock. The USB lane is different: its producer is the host clock,
-/// and the gadget's async feedback tracks the snd-aloop jiffies timer rather
-/// than the DAC, so a small residual rate gap accumulates. With a strict
-/// one-period read and no catch-up, that excess never drains — the ring fills
-/// monotonically until it overruns, by which point the *upstream* usbsink
-/// producer queue has already overflowed because back-pressure never reached the
-/// host.
-///
-/// This drains the excess down to one period when a lane's readable backlog
-/// crosses the high-water. A DAC-locked lane sits at one period and this is a
-/// single non-blocking `avail_update` — no reads, no effect.
-///
-/// Drop-CONTROLLED, not drop-FREE: a backed-up lane loses a few ms of audio at
-/// each resync, traded against a cascading upstream overflow. This does NOT
-/// resample.
-///
-/// RT-safety: no allocation (discards into the lane's existing `read_buf`
-/// scratch) and no blocking (`avail_update` is a non-blocking query; the discard
-/// `readi` only ever reads frames it already reported ready). Discard reads are
-/// capped per call (`CATCHUP_MAX_DRAIN_PERIODS`), and the log is count-gated, so
-/// the common no-resync path touches no clock and emits nothing.
+/// Drop-CONTROLLED, not drop-FREE, and no resampling: a backed-up lane loses audio at
+/// each resync. RT-safe: no allocation, no blocking, a capped number of discard reads,
+/// and a count-gated log.
 fn drain_input_excess(input: &mut Input, period_frames: usize) {
-    // `None` on the DISABLED USB lane (direct off), which takes this arm every
-    // period with nothing to drain. Every aloop lane has Some(pcm), and the
-    // direct lane routes to read_direct_and_render instead.
+    // `None` on the DISABLED USB lane; the direct lane never gets here.
     let Some(pcm) = input.pcm.as_ref() else {
         return;
     };
-    // An error here means "no usable reading right now" — leave recovery to the
-    // normal read_input path; never block or panic.
+    // Recovery belongs to `read_input`.
     let avail = match pcm.avail_update() {
         Ok(a) => a,
         Err(_) => return,
@@ -1170,8 +885,7 @@ fn drain_input_excess(input: &mut Input, period_frames: usize) {
         return; // healthy lane — the overwhelmingly common path.
     }
 
-    // Discard whole periods into the lane's existing period scratch. read_input
-    // overwrites the same buffer next, so trashing it here is safe.
+    // `read_input` overwrites this scratch next.
     let discarded_frames = match pcm.io_i32() {
         Ok(io) => discard_periods(&io, &mut input.read_buf, to_drain),
         Err(_) => return,
@@ -1206,29 +920,15 @@ pub(crate) fn event_stamp_ms() -> u64 {
     jasper_ring::monotonic_ns() / 1_000_000
 }
 
-/// Read up to `requested_frames` from `input`. Returns the number of
-/// frames actually read (may be less than requested if the kernel
-/// has less ready, or 0 if non-blocking and no data).
-///
-/// Failure modes handled in-band:
-///   - `EAGAIN` (no data right now): substitute silence; return 0.
-///   - `EPIPE` / `ESTRPIPE` (overrun): `try_recover`, log, substitute
-///     silence; return 0.
-///
-/// All other errors propagate up — they indicate a structural
-/// problem (PCM closed, driver fault) that the daemon can't handle
-/// at this layer.
+/// Read up to `requested_frames` from `input`, returning the frames read. `EAGAIN` and
+/// a recovered overrun return 0 with silence. Any other error propagates: it is
+/// structural (PCM closed, driver fault).
 fn read_input(input: &mut Input, requested_frames: usize) -> Result<usize> {
-    // `None` on the DISABLED USB lane (direct off), which takes this arm every
-    // period and contributes nothing. Every aloop lane has Some(pcm), and the
-    // direct lane never reaches this path. No fill: `read_buf` is zeroed at
-    // lane construction and no writer runs on a lane with neither source, so
-    // it stays silent without touching it per period on the RT thread.
+    // `None` on the DISABLED USB lane; the direct lane never gets here. No fill:
+    // `read_buf` is zeroed at construction and nothing writes it on such a lane.
     let Some(pcm) = input.pcm.as_ref() else {
         return Ok(0);
     };
-    // The PCM was opened S32_LE (`configure_pcm`), so the typed IO handle can
-    // never disagree with the wire.
     let read = {
         let io = pcm.io_i32().context("getting i32 IO handle for input")?;
         io.readi(&mut input.read_buf)
@@ -1239,9 +939,7 @@ fn read_input(input: &mut Input, requested_frames: usize) -> Result<usize> {
                 .obs
                 .frames_read
                 .fetch_add(frames as u64, Ordering::Relaxed);
-            // Zero the tail on a short read: the sum loop bounds its region by
-            // `frames`, but a path that reads the whole buffer (RMS, the fade
-            // tracker) must see zeros rather than stale data there.
+            // Never leave stale samples behind a short read.
             if frames < requested_frames {
                 input.read_buf[frames * (CHANNELS as usize)..].fill(0);
             }
@@ -1249,13 +947,10 @@ fn read_input(input: &mut Input, requested_frames: usize) -> Result<usize> {
         }
         Err(e) => match classify_pcm_errno(e.errno()) {
             PcmIoFate::WouldBlock => {
-                // No data ready: the renderer is idle, or has not opened its
-                // substream yet.
                 input.read_buf.fill(0);
                 Ok(0)
             }
             PcmIoFate::Xrun => {
-                // Overrun: the renderer produced faster than we drained.
                 input.note_xrun(None);
                 pcm.try_recover(e, true).context("recovering input xrun")?;
                 input.read_buf.fill(0);
@@ -1269,16 +964,11 @@ fn read_input(input: &mut Input, requested_frames: usize) -> Result<usize> {
     }
 }
 
-/// Cap on period-equivalent work for the DIRECT lane drain in one `step()` call.
-/// Like `CATCHUP_MAX_DRAIN_PERIODS`, this bounds syscall work per period so a
-/// pathological `avail` (driver fault) cannot spin the hot loop. Frames beyond
-/// the cap stay in the kernel ring and are read next period — the resampler's
-/// own ring is the rate buffer, so leaving a little behind is harmless.
+/// Cap on period-equivalent reads in one DIRECT drain, so a pathological `avail`
+/// (driver fault) cannot spin the hot loop. Frames beyond the cap stay in the kernel
+/// ring until the next period.
 const RESAMPLER_MAX_READ_PERIODS: i64 = 64;
 
-/// Return the bounded number of currently readable frames that the direct-lane
-/// drain should pull into the resampler this period. Pure helper for the
-/// real-time cap math; ALSA I/O happens in `drain_direct_capture`.
 fn resampler_read_budget_frames(avail: Frames, period_frames: usize) -> usize {
     if avail <= 0 {
         return 0;
@@ -1291,26 +981,17 @@ fn resampler_read_budget_frames(avail: Frames, period_frames: usize) -> usize {
 mod tests {
     use super::*;
 
-    // Lane gates, drain and PCM error classification. The pure mix math has
-    // its tests in dsp.rs, the ALSA open helpers theirs in pcm_open.rs, and
-    // the ring publish path, stall and pacing theirs in ring_output.rs.
-
-    // ---- Lane transport tokens -------------------------------------------
-
     #[test]
     fn lane_source_tokens_are_the_status_vocabulary() {
-        // Read cross-language (jasper/fanin/status.py), so the spellings are
-        // the contract; which lane gets which is pinned in config.rs.
+        // Read cross-language (jasper/fanin/status.py), so the spellings are the
+        // contract.
         assert_eq!(LaneSource::Lane.as_str(), "lane");
         assert_eq!(LaneSource::Direct.as_str(), "direct");
         assert_eq!(LaneSource::Disabled.as_str(), "disabled");
     }
 
-    // ---- Per-lane mix gate: selection + mute -----------------------------
-
     #[test]
     fn lane_mix_contributes_selection_only_when_unmuted() {
-        // Single-select: only the selected index contributes.
         assert!(lane_mix_contributes(2, 2, "usbsink", false));
         assert!(!lane_mix_contributes(2, 0, "spotify", false));
         // NONE (-2): no lane contributes (except correction, below).
@@ -1321,24 +1002,15 @@ mod tests {
 
     #[test]
     fn lane_mix_contributes_mute_overrides_selection() {
-        // A muted lane never contributes, no matter how it is selected — this is
-        // the arbitration primitive: even an explicitly-selected USB lane is
-        // silenced when mux mutes it.
         assert!(!lane_mix_contributes(2, 2, "usbsink", true));
         assert!(!lane_mix_contributes(-2, 2, "usbsink", true));
-        // Mute wins even over the always-pass correction lane, so the primitive
-        // is total (mux only ever mutes usbsink, but the rule is not lane-special).
+        // Mute wins even over the always-pass correction lane.
         assert!(!lane_mix_contributes(-2, 3, "correction", true));
     }
 
     #[test]
     fn lane_mix_contributes_is_side_effect_free() {
-        // The gate takes only values — it CANNOT touch a lane's rms_dbfs_x100 or
-        // frames_read. That is the structural guarantee behind the telemetry-
-        // stays-pre-mute invariant: the caller stores telemetry for EVERY lane
-        // before this decision, so muting a lane silences the sum without
-        // perturbing the frame flow mux reads. Calling it twice with the same
-        // inputs yields the same answer with nothing observable changed.
+        // Muting a lane must not perturb the frame flow mux reads.
         assert_eq!(
             lane_mix_contributes(2, 2, "usbsink", true),
             lane_mix_contributes(2, 2, "usbsink", true),
@@ -1346,11 +1018,8 @@ mod tests {
         assert!(lane_mix_contributes(2, 2, "usbsink", false));
     }
 
-    // ---- USB DIRECT pure helpers -----------------------------------------
-
     #[test]
     fn drain_avail_bucket_boundaries() {
-        // 64-frame step buckets: [0,64) [64,128) [128,192) [192,256) [256,320) [320,+)
         assert_eq!(drain_avail_bucket(-5), 0); // negative clamps into bucket 0
         assert_eq!(drain_avail_bucket(0), 0);
         assert_eq!(drain_avail_bucket(63), 0);
@@ -1371,7 +1040,6 @@ mod tests {
     #[test]
     fn drain_stats_record_accumulates() {
         let stats = DrainStats::default();
-        // Record three samples across three buckets.
         stats.record(64); // bucket 1
         stats.record(186); // bucket 2
         stats.record(320); // bucket 5
@@ -1381,7 +1049,6 @@ mod tests {
         assert_eq!(stats.hist[1].load(Ordering::Relaxed), 1);
         assert_eq!(stats.hist[2].load(Ordering::Relaxed), 1);
         assert_eq!(stats.hist[5].load(Ordering::Relaxed), 1);
-        // Untouched buckets stay 0.
         assert_eq!(stats.hist[0].load(Ordering::Relaxed), 0);
         // A negative avail records as 0 into bucket 0 and does not raise max.
         stats.record(-1);
@@ -1395,18 +1062,15 @@ mod tests {
         assert_eq!(classify_pcm_errno(libc::EAGAIN), PcmIoFate::WouldBlock);
         assert_eq!(classify_pcm_errno(libc::EPIPE), PcmIoFate::Xrun);
         assert_eq!(classify_pcm_errno(libc::ESTRPIPE), PcmIoFate::Xrun);
-        // ENODEV (and any other structural errno) is caller-specific: the
-        // hot-pluggable direct lane parks, while ordinary lanes propagate it.
+        // Caller-specific: the direct lane goes Absent, ordinary lanes propagate it.
         assert_eq!(classify_pcm_errno(libc::ENODEV), PcmIoFate::Fatal);
         assert_eq!(classify_pcm_errno(libc::EIO), PcmIoFate::Fatal);
     }
 
     #[test]
     fn direct_cadences_keep_their_shipped_period_counts() {
-        // The millisecond intent is the source; these are the period counts the
-        // shipped render geometry must still produce, so a change to
-        // `periods_for_ms` or to the default geometry cannot silently retime the
-        // gadget recovery paths.
+        // A change to `periods_for_ms` or to the render geometry must not silently
+        // retime the gadget recovery paths.
         assert_eq!(DIRECT_REOPEN_RETRY_PERIODS, 375);
         assert_eq!(DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS, 375);
         assert_eq!(DIRECT_LIVENESS_PROBE_EVERY_PERIODS, 187);
@@ -1414,8 +1078,6 @@ mod tests {
 
     #[test]
     fn zombie_handle_suspected_fires_only_at_threshold() {
-        // Frames have flowed on this handle (the normal case a real gadget rebuild
-        // hits): a zero-avail run below the threshold is not yet a zombie.
         assert!(!zombie_handle_suspected(
             true,
             0,
@@ -1431,8 +1093,6 @@ mod tests {
             DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS - 1,
             DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS
         ));
-        // At or beyond the threshold, with frames having flowed: the handle went
-        // deaf after feeding the lane — a zombie.
         assert!(zombie_handle_suspected(
             true,
             DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS,
@@ -1449,12 +1109,8 @@ mod tests {
 
     #[test]
     fn zombie_handle_never_fires_on_attached_idle_host() {
-        // An ordinary attached-but-silent host (wired 24/7, music paused or
-        // asleep) streams avail≈0 drains forever with frames NEVER having flowed
-        // on the handle. The flowing→dead gate MUST hold the detector off no
-        // matter how long the zero-avail streak grows, or the box churns a
-        // reopen + WARN every ~2 s with no gadget rebuild.
-        // No amount of accumulated zero-avail can trip while frames_flowed=false:
+        // Without the flowed gate, an ordinary attached-but-silent host churns a reopen
+        // + WARN every ~2 s with no gadget rebuild.
         assert!(!zombie_handle_suspected(
             false,
             DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS,
@@ -1470,8 +1126,6 @@ mod tests {
             u64::MAX,
             DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS
         ));
-        // The distinguishing pair: same streak at threshold, only the flowed latch
-        // differs — idle (never fed) stays quiet, real-rebuild (fed then dead) fires.
         assert!(!zombie_handle_suspected(
             false,
             DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS,
@@ -1484,13 +1138,8 @@ mod tests {
         ));
     }
 
-    // ---- direct.health classifier (capture recovery observability) ------------
-
     #[test]
     fn direct_health_broken_only_on_flowing_then_dead() {
-        // The Broken classification IS the zombie signature: frames flowed on this
-        // handle, then it went deaf for >= the threshold. It must classify exactly
-        // when a real capture break happened (not idle, not merely absent).
         assert_eq!(
             direct_health(
                 true,
@@ -1500,7 +1149,6 @@ mod tests {
             ),
             DirectHealth::Broken
         );
-        // Below threshold with flow: still capturing, not yet broken.
         assert_eq!(
             direct_health(
                 true,
@@ -1514,19 +1162,13 @@ mod tests {
 
     #[test]
     fn direct_health_idle_host_and_unplug_never_broken() {
-        // The binding constraint: an attached-but-silent Mac (present, never flowed,
-        // avail≈0 streak growing forever) and a fully unplugged host (not present)
-        // are IDLE, never Broken. This mirrors
-        // zombie_handle_never_fires_on_attached_idle_host at the health layer.
         // Attached-idle: present, never flowed, huge zero-avail streak.
         assert_eq!(
             direct_health(true, false, u64::MAX, DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS),
             DirectHealth::Idle
         );
-        // Unplugged host / (re)opening: not present. A Mac unplug is an idle
-        // transition, not a failure — even if frames had flowed before (the latch
-        // resets to false on going Absent, so this input shape is what the lane
-        // actually presents).
+        // Unplugged or (re)opening. Going Absent clears the flowed latch, so this is
+        // the shape the lane presents.
         assert_eq!(
             direct_health(false, false, 0, DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS),
             DirectHealth::Idle
@@ -1539,14 +1181,11 @@ mod tests {
 
     #[test]
     fn direct_health_capturing_when_present_and_flowing() {
-        // Present + flowed + not deaf = actively capturing (the steady healthy state
-        // while a host streams music).
         assert_eq!(
             direct_health(true, true, 0, DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS),
             DirectHealth::Capturing
         );
-        // Present + not-yet-flowed (host attached, about to stream) = idle, not
-        // capturing.
+        // Attached, not yet streaming.
         assert_eq!(
             direct_health(true, false, 0, DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS),
             DirectHealth::Idle
@@ -1555,48 +1194,32 @@ mod tests {
 
     #[test]
     fn direct_health_str_tokens_are_stable() {
-        // The Python jasper.fanin.status reader matches these exact tokens.
         assert_eq!(direct_health_str(DirectHealth::Capturing), "capturing");
         assert_eq!(direct_health_str(DirectHealth::Idle), "idle");
         assert_eq!(direct_health_str(DirectHealth::Broken), "broken");
     }
 
-    // ---- handle-liveness probe / card-generation signal ------------------
-
     #[test]
     fn liveness_probe_dead_when_ioctl_errored() {
-        // `None` = the `snd_pcm_status` ioctl ITSELF returned Err. On a rebuilt or
-        // disconnected card that is `-ENODEV`; any query error likewise means the
-        // handle cannot be confirmed live. Fail toward the bounded reopen (safe: a
-        // reopen onto a healthy handle is a cheap no-op re-establish). This is the
-        // routine post-deploy shape — a fresh handle that never flowed a frame,
-        // rebuilt underneath us — that `avail_update`'s frozen mmap page cannot see.
+        // The routine post-deploy shape: a fresh handle that never flowed a frame,
+        // rebuilt underneath us.
         assert!(liveness_probe_dead(None));
     }
 
     #[test]
     fn liveness_probe_dead_when_state_disconnected() {
-        // The kernel explicitly reports the stream Disconnected under the open
-        // handle → dead → force the bounded reopen.
         assert!(liveness_probe_dead(Some(State::Disconnected)));
     }
 
     #[test]
     fn liveness_probe_alive_on_every_live_state() {
-        // Any live state means the handle still refers to a live kernel object, so
-        // the probe must NOT trip. This is the attached-idle safety property the
-        // signal is built around: an idle-but-attached Mac keeps the capture stream
-        // in a live state (Prepared/Running) no matter how long it sits silent, so
-        // the probe stays quiet WITHOUT any frames-flowed gate — an idle host cannot
-        // make a live handle report Disconnected. Enumerated (not a loop over one
-        // value) so a future kernel/state addition that should be treated as live is
-        // a conscious edit here.
+        // An idle-but-attached host keeps its capture stream in a live state however
+        // long it sits silent, so the probe must stay quiet.
         //
-        // That the STATUS ioctl actually returns Err/Disconnected across a real gadget rebuild
-        // (vs `avail_update` continuing to return Ok(0)) is kernel behavior no unit test can
-        // pin; it is the on-device obligation — `curl .../state | jq
-        // .fanin.inputs[].direct.card_gen_reopens` must tick across a `systemctl
-        // restart jasper-usbsink` on jts.local.
+        // That the ioctl really reports the disconnect across a gadget rebuild is
+        // kernel behavior no unit test can pin: on a speaker,
+        // `.fanin.inputs[].direct.card_gen_reopens` must tick across a
+        // `systemctl restart jasper-usbsink`.
         for state in [
             State::Open,
             State::Setup,
@@ -1614,13 +1237,9 @@ mod tests {
         }
     }
 
-    // ---- B2: direct-drain chunk scratch never overflows (OOB panic) --------
-
     #[test]
     fn direct_chunk_scratch_bounds_a_full_chunk_regardless_of_period() {
-        // The drain reads at most DIRECT_PERIOD_FRAMES frames per chunk; the
-        // scratch must hold one full chunk and must NOT be sized from the
-        // lane's render period (`read_buf`), which is smaller at e.g. 128.
+        // NOT sized from the lane's render period (`read_buf`), which can be smaller.
         assert_eq!(
             direct_narrow_scratch_samples(),
             (DIRECT_PERIOD_FRAMES as usize) * (CHANNELS as usize),
@@ -1634,25 +1253,18 @@ mod tests {
             target as usize + cushion as usize + period as usize + radius + 1
         };
 
-        // requested=0 → derive a 2x burst ring from the ALSA input buffer
-        // when that exceeds the structural minimum. The extra capacity is
-        // headroom only; it does not change the resampler's held latency target.
         assert_eq!(
             resampler_ring_frames(0, 4096, 512, 256, 256),
             8192,
             "0 derives a 2x burst ring from input_buffer_frames"
         );
 
-        // A non-zero override pins the capacity (the Fix-2 burst-headroom knob),
-        // independent of the ALSA input buffer.
         assert_eq!(
             resampler_ring_frames(8192, 4096, 512, 256, 256),
             8192,
             "explicit ring_frames overrides the derived value"
         );
 
-        // Both the derived and the override path floor to the structural minimum
-        // so LaneResampler::new can never reject the ring.
         let floor = min_ring(512, 256, 256);
         assert_eq!(
             resampler_ring_frames(0, 64, 512, 256, 256),
@@ -1665,8 +1277,6 @@ mod tests {
             "a tiny explicit override also floors to the structural minimum"
         );
 
-        // The warm-up cushion is part of the minimum (Fix-1 ↔ Fix-2 coupling):
-        // a bigger cushion raises the floor.
         assert!(
             resampler_ring_frames(0, 0, 512, 512, 256) > resampler_ring_frames(0, 0, 512, 256, 256),
             "a larger cushion raises the ring floor"
@@ -1675,9 +1285,8 @@ mod tests {
 
     #[test]
     fn resampler_read_budget_drains_partials_and_caps_pathological_backlog() {
-        // The armed lane must pull the final partial period too. A one-period
-        // read loop leaves this residue behind and lets the USB snd-aloop lane
-        // fill even though the resampler's own ring has room.
+        // The final partial period too: a residue left behind fills the lane even
+        // though the resampler's own ring has room.
         assert_eq!(
             resampler_read_budget_frames(TEST_PERIOD + 17, TEST_PERIOD as usize),
             (TEST_PERIOD + 17) as usize,
@@ -1706,11 +1315,6 @@ mod tests {
         assert!(input_selected(-2, 4, "correction"));
     }
 
-    // ---- Catch-up resync decision (pure; no ALSA). The production default
-    //      period is 256 frames. These pin the constants + the floor/cap math
-    //      so a healthy lane never drains and a free-running lane resyncs to
-    //      exactly one period without inducing an underrun.
-
     const TEST_PERIOD: i64 = 256;
 
     #[test]
@@ -1731,9 +1335,6 @@ mod tests {
 
     #[test]
     fn catchup_no_drain_at_or_below_high_water() {
-        // A DAC-locked lane sits ~1 period; jitter up to (and including) the
-        // high-water must NEVER drain — that is the invariant that keeps the
-        // networked lanes' behavior unchanged.
         for periods in 0..=CATCHUP_HIGH_WATER_PERIODS {
             assert_eq!(
                 catchup_drain_periods(periods * TEST_PERIOD, TEST_PERIOD),
@@ -1746,19 +1347,15 @@ mod tests {
 
     #[test]
     fn catchup_drains_excess_down_to_one_period() {
-        // A resync only fires ABOVE the high-water (14 periods); once it does,
-        // the WHOLE excess over TARGET is discarded, leaving exactly one period.
-        // 15 periods (one over the high-water) → discard 14, leave 1.
+        // One over the high-water.
         assert_eq!(catchup_drain_periods(15 * TEST_PERIOD, TEST_PERIOD), 14);
-        // 16 periods (the full 4096-frame input buffer) → discard 15, leave 1.
+        // The full 4096-frame input buffer.
         assert_eq!(catchup_drain_periods(16 * TEST_PERIOD, TEST_PERIOD), 15);
     }
 
     #[test]
     fn catchup_leaves_at_least_target_and_makes_progress() {
-        // For every avail above the high-water: after discarding the planned
-        // whole periods the remainder is >= target (never an induced underrun)
-        // and strictly less than avail (we always make progress).
+        // Never an induced underrun, and always progress.
         let target = CATCHUP_TARGET_PERIODS * TEST_PERIOD;
         for periods in (CATCHUP_HIGH_WATER_PERIODS + 1)..200 {
             let avail = periods * TEST_PERIOD;
@@ -1778,9 +1375,7 @@ mod tests {
 
     #[test]
     fn catchup_fractional_excess_is_floored() {
-        // Just over the high-water by less than a period: the excess over
-        // target floors, so we never discard a period we don't fully have
-        // and never dip below target.
+        // The excess floors, so a period that is not fully there is never discarded.
         let target = CATCHUP_TARGET_PERIODS * TEST_PERIOD;
         let avail = CATCHUP_HIGH_WATER_PERIODS * TEST_PERIOD + (TEST_PERIOD - 1);
         let drained = catchup_drain_periods(avail, TEST_PERIOD);
@@ -1795,8 +1390,6 @@ mod tests {
 
     #[test]
     fn catchup_is_bounded_by_max() {
-        // A pathological backlog caps at MAX so the hot loop can't spin on
-        // discard syscalls; the rest finishes over subsequent periods.
         assert_eq!(
             catchup_drain_periods(10_000 * TEST_PERIOD, TEST_PERIOD),
             CATCHUP_MAX_DRAIN_PERIODS,
@@ -1805,31 +1398,18 @@ mod tests {
 
     #[test]
     fn catchup_zero_or_negative_avail_never_drains() {
-        // avail_update can momentarily report 0; a negative (odd driver
-        // state) must also be a clean no-op rather than underflow.
+        // `avail_update` can momentarily report 0, and a negative (odd driver state)
+        // must not underflow.
         assert_eq!(catchup_drain_periods(0, TEST_PERIOD), 0);
         assert_eq!(catchup_drain_periods(-1, TEST_PERIOD), 0);
         assert_eq!(catchup_drain_periods(-10_000, TEST_PERIOD), 0);
     }
 
     #[test]
-    // The asserts compare named const tuning parameters — that IS the regression
-    // guard (a future edit that violates the bracket makes assert!(false) panic).
-    // clippy::assertions_on_constants would otherwise flag the const comparison.
+    // The asserts compare named const tuning parameters: that IS the regression guard.
     #[allow(clippy::assertions_on_constants)]
     fn catchup_high_water_brackets_burst_stall_occupancy_and_buffer() {
-        // Guard the two-sided tuning relationship that keeps the catch-up from
-        // (a) clipping a healthy networked lane's peak ring OCCUPANCY, or
-        // (b) firing too late to prevent an overrun.
-        //
-        // Lower bound: reasoned on OCCUPANCY (avail = frames readable on a
-        // capture PCM), NOT inter-burst gap time. A healthy AirPlay lane's
-        // worst-case peak fill STACKS two effects: an A-MPDU burst deposit
-        // (~4 packets ≈ 5.5 periods at 256/48 kHz) plus a scheduling stall that
-        // delays our drain (~36.8 ms ≈ 6.9 periods, stressed stock Pi 5;
-        // PREEMPT_RT not yet in). Peak ≈ 5.5 + 6.9 ≈ 12.4 periods. The
-        // high-water must sit ABOVE that so a healthy burst+stall never trips a
-        // resync. Use ceil = 13 periods as the documented ceiling.
+        // The bounds [`CATCHUP_HIGH_WATER_PERIODS`] documents.
         const AIRPLAY_BURST_PERIODS: i64 = 6; // ~5.5, ceil
         const SCHED_STALL_PERIODS: i64 = 7; // ~6.9, ceil (36.8 ms stressed Pi 5)
         const HEALTHY_PEAK_OCCUPANCY_PERIODS: i64 = AIRPLAY_BURST_PERIODS + SCHED_STALL_PERIODS; // 13
@@ -1839,16 +1419,12 @@ mod tests {
             CATCHUP_HIGH_WATER_PERIODS,
             HEALTHY_PEAK_OCCUPANCY_PERIODS,
         );
-        // Occupancy at exactly the healthy peak must NOT drain.
         assert_eq!(
             catchup_drain_periods(HEALTHY_PEAK_OCCUPANCY_PERIODS * TEST_PERIOD, TEST_PERIOD),
             0,
             "a healthy burst+stall occupancy peak must never be drop-resynced",
         );
 
-        // Upper bound: the high-water must sit below the default input buffer
-        // depth (4096 frames = 16 periods at 256) with margin, so the resync
-        // fires before the ring overruns.
         const DEFAULT_INPUT_BUFFER_PERIODS: i64 = 16; // 4096 / 256
         assert!(
             CATCHUP_HIGH_WATER_PERIODS < DEFAULT_INPUT_BUFFER_PERIODS,
@@ -1950,16 +1526,12 @@ mod tests {
         (mixer, tx, flush_tx)
     }
 
-    /// Q2 (duck ORDER): `step()` applies the program duck to the summed
-    /// renderer lanes and mixes the TTS period on top of that ducked sum, so a
-    /// voice turn is never attenuated by its own duck. Driven through `step()`
-    /// and read back off the ring, so swapping the two stages inside `step()`
-    /// fails HERE rather than nowhere.
+    /// `step()` ducks the summed renderer lanes and mixes TTS on top, so a voice turn
+    /// is never attenuated by its own duck.
     ///
-    /// The mixer runs with NO program lane: the sum `step()` ducks is silence,
-    /// which still separates the two orders — a duck applied AFTER the TTS mix
-    /// scales the published TTS period by `duck_gain`, which the last assertion
-    /// rejects. The ducked-program half of the order is pinned by
+    /// The mixer runs with NO program lane, which still separates the two orders: a
+    /// duck applied AFTER the TTS mix scales the published TTS period. The
+    /// ducked-program half is pinned by
     /// `ring_output_carries_post_duck_post_tts_period`.
     #[test]
     fn step_mixes_the_tts_period_after_the_program_duck() {
@@ -1976,8 +1548,6 @@ mod tests {
         // Prime the reader heartbeat so the writer takes the publish path.
         assert_eq!(reader.try_consume_slot_bytes(&mut slot), SlotRead::Empty);
 
-        // A loud TTS period: it must ride above anything a duck applied AFTER
-        // the TTS mix could produce (asserted on the reference below).
         let payload = vec![30_000 << 16; TTS_FRAMES * (CHANNELS as usize)];
         let (tts, _tx, _flush_tx) = ducking_tts_mixer(&payload, PROGRAM_DUCK_DB);
         let duck_gain = gain_db_to_linear(PROGRAM_DUCK_DB);
@@ -1992,8 +1562,7 @@ mod tests {
             selected_input_index: Arc::new(AtomicI32::new(-2)),
             period_frames,
             tts,
-            // A SETTLED duck — the steady state of a voice turn, where the
-            // per-period target and the persisted gain already agree.
+            // A SETTLED duck: target and persisted gain already agree.
             program_duck_current: duck_gain,
             program_duck_attack_step: duck_step_per_frame(20, 48_000),
             program_duck_release_step: duck_step_per_frame(200, 48_000),
@@ -2002,10 +1571,7 @@ mod tests {
             host_clock_timing_failed: Arc::new(AtomicBool::new(false)),
         };
 
-        // The UNATTENUATED TTS period: the same fixture, the same commands and
-        // the same (silent) content period, mixed into a ZERO sum. It is what
-        // `tts.mix_period` contributes with no duck in front of it — nothing
-        // about where `step()` applies the duck is modelled here.
+        // The UNATTENUATED TTS period: what `tts.mix_period` adds to a ZERO sum.
         let (mut reference, _ref_tx, _ref_flush_tx) = ducking_tts_mixer(&payload, PROGRAM_DUCK_DB);
         let mut tts_only = vec![0i64; period_samples];
         assert!(reference.prepare_period());
@@ -2048,21 +1614,16 @@ mod tests {
         cleanup_ring(&out_path);
     }
 
-    // ---- U2 / #2223: the widened DIRECT lane, end of the route -------------
-
     /// The gadget-shaped input stream the byte-identity golden runs on.
     ///
-    /// Deterministic and NOT constant: a constant survives any normalised
-    /// interpolation kernel unchanged, so a DC golden would pin the conversions
-    /// but not the resampling. This is a two-tone stereo signal at genuine
-    /// 24-bit depth (the low bits are populated, so the capture narrowing has
-    /// something to discard), phase-continuous across the whole buffer.
+    /// NOT constant: a constant survives any normalised interpolation kernel unchanged,
+    /// so a DC golden would not pin the resampling. The low bits are populated, so any
+    /// narrowing shows, and the two tones are phase-continuous across the whole buffer.
     fn golden_gadget_stream(frames: usize) -> Vec<i32> {
         let mut out = Vec::with_capacity(frames * (CHANNELS as usize));
         for n in 0..frames {
             let t = n as f64;
-            // Amplitudes well inside full scale so nothing clips; the `+ 0x5a`
-            // style offsets keep the bottom byte busy.
+            // Well inside full scale, so nothing clips.
             let l = (0.31 * (t * 0.013).sin() + 0.11 * (t * 0.211).sin()) * 2_000_000_000.0;
             let r = (0.27 * (t * 0.019).cos() + 0.09 * (t * 0.077).sin()) * 2_000_000_000.0;
             out.push(jasper_resampler::clamp_i32(l));
@@ -2071,23 +1632,14 @@ mod tests {
         out
     }
 
-    /// THE BYTE-IDENTITY GOLDEN for the program wire.
+    /// THE BYTE-IDENTITY GOLDEN for the program wire: the stream above through the
+    /// DIRECT lane's whole route (resampler push, render, sum, payload fill).
     ///
-    /// The gadget-shaped stream above driven through the DIRECT lane's whole
-    /// route — resampler push, render, sum entry, payload fill — pinned to
-    /// committed samples. Every box in the fleet runs this path.
-    ///
-    /// The golden is committed evidence about the route's samples, not a
-    /// printout of what this code happens to produce, so a change to the route
-    /// has to meet it rather than restate it.
-    ///
-    /// What moves them: any narrowing or shift reintroduced at the capture
-    /// boundary or the render; the resampler ring's storage scale; the sum's
-    /// scale; the i64→i32 saturation; the payload's byte order.
+    /// What moves it: any narrowing or shift on the route; the scale of the resampler
+    /// ring or of the sum; the i64→i32 saturation; the payload's byte order.
     #[test]
     fn the_direct_route_is_byte_identical_to_its_committed_golden() {
         let output = direct_route_golden_output();
-        // Committed samples for this fixture.
         let expected: [i32; 24] = [
             453583763, 143264454, 503897903, 136160263, 554607748, 130001019, 603660574, 124776517,
             649073279, 120470397, 689020309, 117060255, 721914606, 114517801, 746477971, 112809037,
@@ -2098,8 +1650,7 @@ mod tests {
             &expected,
             "the DIRECT route's published period drifted from its committed golden"
         );
-        // A second window, deeper into the period, so the pin is not only on the
-        // ramp-adjacent leading samples.
+        // A second window, past the ramp-adjacent leading samples.
         let tail: [i32; 8] = [
             676817580, -533234671, 648401174, -522469089, 612021137, -511484259, 569057559,
             -500361258,
@@ -2107,13 +1658,8 @@ mod tests {
         assert_eq!(&output[200..208], &tail, "golden tail window drifted");
     }
 
-    /// Drive the DIRECT lane over [`golden_gadget_stream`] and return the
-    /// samples a steady-state period publishes.
-    ///
-    /// Deliberately built from the SAME primitives the daemon uses in the same
-    /// order — `push_input`, then `render_period`, then `mix_into`, then
-    /// `fill_ring_payload` — so the golden it feeds pins the real route rather
-    /// than a paraphrase of it.
+    /// What a steady-state period publishes, from the SAME primitives the daemon uses
+    /// in the same order.
     fn direct_route_golden_output() -> Vec<i32> {
         const PERIOD: u32 = 256;
         const CH: usize = CHANNELS as usize;
@@ -2151,9 +1697,7 @@ mod tests {
         samples_of(&payload)
     }
 
-    /// Printer for [`the_direct_route_is_byte_identical_to_its_committed_golden`]'s
-    /// fixture, so the golden can be RE-captured against a known commit rather
-    /// than hand-transcribed. Ignored by default; run with
+    /// Printer to RE-capture the golden:
     /// `cargo test print_direct_golden -- --ignored --nocapture`.
     #[test]
     #[ignore]

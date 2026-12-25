@@ -15,50 +15,35 @@ use super::dsp::BYTES_PER_SAMPLE;
 use crate::config::RING_SLOT_FRAMES;
 use jasper_pcm::CHANNELS;
 
-/// How far SHORT of one nominal period the pacer aims, in percent — i.e. how
-/// far fan-in may RUN AHEAD of real time while nothing downstream blocks.
+/// How far SHORT of one nominal period the pacer aims, in percent, which is how far
+/// fan-in may RUN AHEAD of real time while nothing downstream blocks.
 ///
-/// Two things bound this. It must be well clear of any crystal error (real pairs
-/// sit within a few hundred ppm), because the pacer must never govern the rate
-/// below the DAC's: the DAC clock reaches this loop ONLY as ring back-pressure
-/// (CamillaDSP's rate adjuster is off for a ring sink — ADR-0218 — and
-/// jasper-outputd owns no resampler), so a pacer slower than the DAC would drain
-/// the ring until CamillaDSP short-reads. And it must refill the ring quickly
-/// after a drain (cold start, a CamillaDSP reattach): the fill rate is
-/// `h/(1-h)` of nominal, so 25% refills the deepest supported ring
-/// ([`crate::config::RING_SLOTS_MAX`] slots, 42.7 ms) in ~128 ms and the
-/// 4-slot default in ~32 ms, against ~3 s and ~1 s at 1%. The cost of running
-/// ahead is bounded the same way: a free-run tops out at 1.33x real time.
+/// Two things bound this. It must be well clear of any crystal error (real pairs sit
+/// within a few hundred ppm): the DAC clock reaches this loop ONLY as ring
+/// back-pressure (CamillaDSP's rate adjuster is off for a ring sink, ADR-0218, and
+/// jasper-outputd owns no resampler), so a pacer slower than the DAC would drain the
+/// ring until CamillaDSP short-reads. And it must refill the ring quickly after a
+/// drain: 25% refills the deepest supported ring ([`crate::config::RING_SLOTS_MAX`]
+/// slots, 42.7 ms) in ~128 ms and the 4-slot default in ~32 ms. A free-run tops out at
+/// 1.33x real time.
 const PACE_HEADROOM_PERCENT: u64 = 25;
 
-/// The shortest sleep the pacer will take on a CLOCKLESS period (see
-/// [`PeriodPacer`]).
-///
-/// `RLIMIT_RTTIME` counts RT CPU BETWEEN blocking calls, not wall time, so a
-/// clockless period that overran its deadline (computing a zero sleep) would
-/// still leave the loop un-blocked. This floor keeps every clockless period
-/// ending in a real `nanosleep` however long the work took.
+/// The shortest sleep the pacer will take on a CLOCKLESS period (see [`PeriodPacer`]).
+/// `RLIMIT_RTTIME` counts RT CPU BETWEEN blocking calls, so a period that overran its
+/// deadline must still end in a real `nanosleep`.
 const PACE_MIN_SLEEP_NS: u64 = 100_000;
 
 /// Absolute-deadline floor under the work loop's period.
 ///
-/// WHY the loop needs a floor at all: jasper-fanin runs SCHED_FIFO under
-/// `LimitRTTIME=200000` with soft == hard (deploy/systemd/jasper-fanin.service),
-/// so once the loop burns 200 ms of RT CPU without a blocking syscall the kernel
-/// raises SIGXCPU and, the limit being hard, SIGKILL with it — the journal shows
-/// `status=9/KILL`. Every input is opened NON-BLOCKING, so the loop's only other
-/// candidates for a blocking call are the ring publish — which blocks only while
-/// the ring is FULL and a live reader drains it — and the drop path. A
-/// downstream reader that FREE-RUNS (CamillaDSP still up and reading after
-/// jasper-outputd stops) drains the ring faster than real time forever: it never
-/// fills, no slot is ever dropped, nothing blocks, and the daemon is killed
-/// within a second. An ABSENT reader is safe (it drops); a live-but-unpaced one
-/// is fatal.
+/// jasper-fanin runs SCHED_FIFO under `LimitRTTIME=200000` with soft == hard
+/// (deploy/systemd/jasper-fanin.service), so 200 ms of RT CPU without a blocking
+/// syscall is a SIGKILL (`status=9/KILL` in the journal). Every input is NON-BLOCKING
+/// and the ring publish blocks only while the ring is FULL, so a downstream reader that
+/// FREE-RUNS (CamillaDSP still up and reading after jasper-outputd stops) would leave
+/// the loop with nothing that blocks.
 pub(super) struct PeriodPacer {
     nominal_ns: u64,
-    /// The targeted period in nanoseconds — one nominal period
-    /// (`period_frames / sample_rate`) less [`PACE_HEADROOM_PERCENT`],
-    /// precomputed so the hot loop never divides.
+    /// One nominal period less [`PACE_HEADROOM_PERCENT`].
     target_ns: u64,
     /// End of the period in flight; `None` until the first period anchors it.
     deadline_ns: Option<u64>,
@@ -87,16 +72,14 @@ impl PeriodPacer {
         }
     }
 
-    /// Close the period ending at `now_ns` (`CLOCK_MONOTONIC`), open the next,
-    /// and return the nanoseconds to sleep. Zero when the period already spent
-    /// its own wall time downstream, so the pacer never double-paces a period the
-    /// ring publish already paced.
+    /// Close the period ending at `now_ns` (`CLOCK_MONOTONIC`), open the next, and
+    /// return the nanoseconds to sleep: zero when the period already spent its own wall
+    /// time downstream.
     ///
-    /// Deadlines are ABSOLUTE (`deadline += target`) so per-period scheduling
-    /// jitter cannot accumulate into a rate error. A period that OVERRAN its
-    /// deadline re-anchors on `now` instead of owing the difference: the
-    /// back-to-back catch-up periods that a carried backlog would produce are
-    /// themselves unpaced, which is the burst `LimitRTTIME` kills.
+    /// Deadlines are ABSOLUTE, so per-period scheduling jitter cannot accumulate into a
+    /// rate error. A period that OVERRAN its deadline re-anchors on `now`: the
+    /// back-to-back catch-up periods of a carried backlog would be unpaced, which is
+    /// the burst `LimitRTTIME` kills.
     fn pace(&mut self, now_ns: u64) -> u64 {
         match self.deadline_ns {
             Some(deadline_ns) if now_ns < deadline_ns => {
@@ -111,35 +94,24 @@ impl PeriodPacer {
     }
 }
 
-/// The Ring A output — the daemon's ONLY final-output transport (ADR-0100).
-///
-/// The blocking ring publish (bounded, on a full-ring-with-live-reader) is the
-/// timing owner of the fan-in work loop whenever a paced reader is draining;
-/// [`PeriodPacer`] is the floor under the periods where nothing downstream
-/// blocks. NO ALSA playback PCM is opened: the ring is the whole output, and
-/// CamillaDSP reads it via a capture-direction ioplug.
+/// The Ring A output, the daemon's ONLY final-output transport (ADR-0100). The blocking
+/// ring publish owns the work loop's timing whenever a paced reader is draining;
+/// [`PeriodPacer`] is the floor under the other periods.
 pub(super) struct RingOutput {
     pub(super) writer: RingWriter,
     pub(super) obs: Arc<RingObservability>,
-    /// Wall-time floor under one period.
     pub(super) pace: PeriodPacer,
-    /// Edge-detection state machine for the ring stall event (issue #1524).
+    /// Edge detector for the ring stall event (#1524).
     pub(super) stall: RingStallTracker,
 }
 
-/// Turn a `RingWriter::create_or_attach` failure into the error `Mixer::new`
-/// returns, logging the matching journal event.
+/// Turn a `RingWriter::create_or_attach` failure into the error `Mixer::new` returns,
+/// logging the matching journal event. `config_error` means the declared geometry
+/// cannot work, and carries the [`crate::ConfigClassError`] marker that parks the unit;
+/// `open_error` means the ring could not be opened right now.
 ///
-/// The WHOLE decision lives here — classify, log, and (only for the config
-/// class) attach the [`crate::ConfigClassError`] marker — so the park behaviour
-/// is reachable from a hardware-free test: `Mixer::new` cannot be constructed
-/// without ALSA, so a decision left inline in its `map_err` closure would be
-/// untestable.
-///
-/// The two events are distinct on purpose. `config_error` means "the geometry
-/// you declared cannot work"; `open_error` means "the ring could not be opened
-/// right now". Logging an EACCES as `config_error` sends an operator to audit a
-/// geometry that was never wrong.
+/// Apart from `Mixer::new`, which needs ALSA, so a hardware-free test reaches the park
+/// decision.
 pub(crate) fn ring_open_error(path: &str, error: std::io::Error) -> anyhow::Error {
     if jasper_ring::ring_open_error_is_config_class(&error) {
         warn!(
@@ -171,63 +143,48 @@ pub struct RingObservability {
     pub nominal_clock: AtomicBool,
     pub published: AtomicU64,
     pub full_waits: AtomicU64,
-    /// Live-but-STUCK reader drops (issue #1524) — the bounded-wait give-ups
-    /// (`DroppedStuck`) plus the sticky demotions (`DroppedStuckDemoted`). Kept
-    /// separate from `drop_no_reader` so a heartbeat-live wedge is
-    /// distinguishable from a benign no-reader reload.
+    /// Live-but-STUCK reader drops (#1524): `DroppedStuck` plus `DroppedStuckDemoted`.
+    /// Separate from `drop_no_reader`, so a wedge is distinguishable from a benign
+    /// reload.
     pub stuck_reader_drops: AtomicU64,
     /// Dead/absent-reader free-run drops (`DroppedNoReader`) — the normal
     /// CamillaDSP-reload transient.
     pub drop_no_reader: AtomicU64,
     pub occupancy: AtomicU64,
-    /// A ring stall episode (full + reader heartbeat-live + `read_seq` frozen
-    /// past the grace, OR a >1 s no-reader hold) is CURRENTLY in progress.
+    /// A ring stall episode is in progress (see [`RING_STALL_EVENT_NS`]).
     pub stall_active: AtomicBool,
-    /// Duration in ms of the current (if `stall_active`) or most-recent stall
-    /// episode; 0 if none has ever occurred.
+    /// Duration of the current or most-recent stall episode; 0 if none has ever
+    /// occurred.
     pub last_stall_ms: AtomicU64,
-    /// Periods whose ONLY pacer was [`PeriodPacer`] — neither a blocking publish
-    /// nor a dropped slot spent the period's wall time.
-    ///
-    /// It climbs in bursts whenever the ring has room (a cold start, a CamillaDSP
-    /// reattach) and stops once back-pressure resumes. Climbing at the PERIOD
-    /// RATE while `full_waits` stays flat is the diagnostic: it means the pacer,
-    /// not the DAC, is the metronome — the free-running-reader shape
-    /// [`PeriodPacer`] exists for.
+    /// Periods whose ONLY pacer was [`PeriodPacer`]. It climbs in bursts whenever the
+    /// ring has room (a cold start, a CamillaDSP reattach). Climbing at the PERIOD RATE
+    /// while `full_waits` stays flat means the pacer, not the DAC, is the metronome:
+    /// the free-running-reader shape.
     pub clockless_paces: AtomicU64,
 }
 
-/// The fan-in ring-stall EVENT threshold (issue #1524): how long the
-/// fan-in→CamillaDSP ring must stay full-and-not-draining before the mixer emits
-/// ONE edge-triggered `event=fanin.ring.stall_detected`. Deliberately EQUAL to
-/// the writer's [`jasper_ring::STUCK_READER_GRACE_NS`] (1 s) so the writer's
-/// sticky-stuck demotion and this observability edge fire together — above a
-/// normal reload/reattach turn, 5× below the 5 s fan-in progress watchdog, and
-/// 12× below the ~12 s downstream correction-lane aplay timeout.
+/// How long the ring must stay full-and-not-draining before the mixer emits ONE
+/// `event=fanin.ring.stall_detected`. Deliberately EQUAL to the writer's grace, so its
+/// sticky-stuck demotion and this event fire together: above a normal reload/reattach
+/// turn, below the 5 s progress watchdog.
 const RING_STALL_EVENT_NS: u64 = jasper_ring::STUCK_READER_GRACE_NS;
 
-/// Minimum gap between one stall episode CLEARING and arming the next
-/// `stall_detected` — the re-arm rate limit that keeps a flapping reader from
-/// spamming the journal. It bounds only the frequency of NEW episodes: a single
-/// sustained stall is one detected + one cleared regardless. The first-ever
-/// episode always arms.
+/// Minimum gap between two `stall_detected` events, so a flapping reader cannot spam
+/// the journal. The first-ever episode always arms.
 const RING_STALL_REARM_MIN_GAP_NS: u64 = 10_000_000_000; // 10 s
 
-/// Bounded escalation threshold: if a logged stall episode persists this long
-/// the mixer emits ONE `event=fanin.ring.stall_unrecovered` (issue #1524). It is
-/// pure observability — fan-in owns the ring, not the CamillaDSP lifecycle, so it
-/// NEVER restarts the DSP; the writer's demotion has already returned fan-in to
-/// real time regardless.
+/// A logged stall episode that lasts this long emits ONE
+/// `event=fanin.ring.stall_unrecovered`. Pure observability: fan-in owns the ring, not
+/// the CamillaDSP lifecycle, so it NEVER restarts the DSP.
 const RING_STALL_UNRECOVERED_NS: u64 = 10_000_000_000; // 10 s
 
 /// Why the ring is not draining, for the stall event's `reason=` field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StallReason {
-    /// Reader heartbeat is live but `read_seq` is frozen (the #1524 wedge —
-    /// CamillaDSP polling in Prepared without calling `readi`).
+    /// Reader heartbeat is live but `read_seq` is frozen: CamillaDSP polling in
+    /// Prepared without calling `readi`.
     StuckReader,
-    /// Reader is dead/absent and the free-run has been held past the threshold
-    /// (e.g. CamillaDSP down for > 1 s, not a normal reload transient).
+    /// Reader is dead/absent past the threshold, longer than a normal reload transient.
     NoReader,
 }
 
@@ -240,33 +197,27 @@ impl StallReason {
     }
 }
 
-/// One period's stall signals, fed to [`RingStallTracker::observe`]. `now_ns` and
-/// `stall_ns` are injected (not read from a clock inside the tracker) so the edge
-/// state machine is a PURE, deterministically-testable function of its inputs.
+/// One period's stall signals. The clocks are injected, so the edge detector is a PURE
+/// function of its inputs.
 #[derive(Debug, Clone, Copy)]
 struct RingStallInput {
-    /// Monotonic ns (production: `jasper_ring::monotonic_ns()`), for the re-arm
-    /// rate limit only.
+    /// For the re-arm rate limit only.
     now_ns: u64,
-    /// `writer.ns_since_read_seq_advance()` — ns since the READER last advanced
-    /// `read_seq`. The authoritative stall duration.
+    /// Time since the READER last advanced `read_seq`: the authoritative stall
+    /// duration.
     stall_ns: u64,
     /// This period had at least one full-ring drop (the ring was not draining).
     dropped_this_period: bool,
     /// Reader heartbeat looked live this period → `stuck_reader`, else `no_reader`.
     reader_live: bool,
-    /// Cumulative `full_waits` (event field).
     full_waits: u64,
-    /// Ring occupancy (event field).
     occupancy: u64,
-    /// Reader pid (event field).
     reader_pid: u64,
-    /// Reader heartbeat age in ms (`u64::MAX` = never) (event field).
+    /// `u64::MAX` = never.
     reader_heartbeat_age_ms: u64,
 }
 
-/// An edge-triggered ring-stall event the mixer logs. Emitted at most once per
-/// transition — never per period.
+/// Emitted at most once per transition, never per period.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RingStallEvent {
     Detected {
@@ -278,8 +229,8 @@ enum RingStallEvent {
         reader_heartbeat_age_ms: u64,
         full_waits: u64,
     },
-    /// A logged episode has persisted past [`RING_STALL_UNRECOVERED_NS`]. Pure
-    /// observability — emitted once per episode; fan-in does NOT restart the DSP.
+    /// A logged episode has persisted past [`RING_STALL_UNRECOVERED_NS`]. Once per
+    /// episode.
     Unrecovered {
         reason: StallReason,
         duration_ms: u64,
@@ -292,16 +243,9 @@ enum RingStallEvent {
     },
 }
 
-/// Edge-detection state machine for the fan-in ring stall event (issue #1524).
-///
-/// PURE: [`Self::observe`] takes explicit `now_ns` / `stall_ns` so it is a
-/// deterministic function of its inputs (no internal clock) and can be unit
-/// tested without any real waiting. `write_ring_period` owns the wiring.
-///
-/// A "drop run" is a contiguous sequence of dropped periods. Its duration is
-/// the writer's `stall_ns` — time since the READER last advanced — not a count
-/// of periods. Each of `Detected` / `Unrecovered` / `Cleared` fires at most once
-/// per run; steady state and normal sub-threshold reloads emit NOTHING.
+/// Edge detector for the ring stall event (#1524). A "drop run" is a contiguous
+/// sequence of dropped periods; its duration is the writer's `stall_ns`, not a count of
+/// periods. Each event fires at most once per run.
 #[derive(Debug, Clone)]
 pub(super) struct RingStallTracker {
     run_active: bool,
@@ -310,7 +254,7 @@ pub(super) struct RingStallTracker {
     logged: bool,
     unrecovered_logged: bool,
     last_stall_ms: u64,
-    /// `now_ns` of the last emitted `Detected` — the re-arm rate limit anchor.
+    /// The re-arm rate limit anchor.
     last_detected_ns: u64,
     ever_detected: bool,
 }
@@ -329,20 +273,16 @@ impl RingStallTracker {
         }
     }
 
-    /// True while a logged stall episode is in progress (drives
-    /// `/state.shm_ring.stall_active`).
     fn stall_active(&self) -> bool {
         self.logged
     }
 
-    /// Duration in ms of the current (if active) or most-recent logged episode.
     fn last_stall_ms(&self) -> u64 {
         self.last_stall_ms
     }
 
     fn observe(&mut self, input: RingStallInput) -> Option<RingStallEvent> {
         if !input.dropped_this_period {
-            // Only emit Cleared if a Detected was emitted for this run.
             if self.run_active {
                 self.run_active = false;
             }
@@ -375,7 +315,7 @@ impl RingStallTracker {
 
         let stall_ms = input.stall_ns / 1_000_000;
         if input.stall_ns < RING_STALL_EVENT_NS {
-            // Sub-threshold (a normal reload/reattach transient): stay silent.
+            // A normal reload/reattach transient stays silent.
             return None;
         }
 
@@ -402,7 +342,6 @@ impl RingStallTracker {
             });
         }
 
-        // Keep the live duration fresh for /state.
         self.last_stall_ms = stall_ms;
         if !self.unrecovered_logged && input.stall_ns >= RING_STALL_UNRECOVERED_NS {
             self.unrecovered_logged = true;
@@ -453,35 +392,20 @@ fn log_ring_stall_event(event: RingStallEvent) {
     }
 }
 
-/// Publish one mixer period into the SPSC SHM ring as `period_frames / 128`
-/// slots. Returns the number of frames that actually ENTERED the ring this
-/// period (published slots × `RING_SLOT_FRAMES`) so the caller counts only real
-/// throughput — a fully-dropped period returns 0.
+/// Publish one mixer period into the SPSC SHM ring as `period_frames / 128` slots.
+/// Returns the number of frames that actually ENTERED the ring, so a fully-dropped
+/// period returns 0.
 ///
-/// **Pacing (the Ring A contract).** Each `RingWriter::publish_bytes` BLOCKS (bounded:
-/// 32 ticks × the clamped `min(period/4, 2 ms)` sleep — with the pinned 128-frame
-/// slot that tick is ~0.667 ms, so the cap is ~21 ms per full slot) while the
-/// ring is full AND a live reader (CamillaDSP) is draining — that block is the
-/// loop's pacer, transitively DAC-paced through Ring B. Every OTHER period —
-/// reader absent (free-run drops), reader stale, or a reader draining faster than
-/// real time so the ring never fills — is paced by [`PeriodPacer`] instead, whose
-/// deadline sleep is what keeps the loop off `LimitRTTIME`. The bounded publish
-/// wait plus at most one period sleep keeps `step()` well under the 5 s watchdog
-/// threshold; the writer's heartbeat is bumped inside each publish.
+/// **Pacing.** Each `RingWriter::publish_bytes` BLOCKS (bounded: 32 ticks × the clamped
+/// `min(period/4, 2 ms)` sleep, ~21 ms per full 128-frame slot) while the ring is full
+/// AND a live reader (CamillaDSP) is draining. That block is the loop's pacer,
+/// transitively DAC-paced through Ring B; [`PeriodPacer`] paces every OTHER period.
+/// Both together keep `step()` well under the 5 s watchdog threshold.
 ///
-/// **Ring stall self-recovery + observability (issue #1524).** A reader that
-/// stays heartbeat-live but stops advancing `read_seq` (CamillaDSP wedged in
-/// Prepared, still polling) would otherwise pin every publish in the bounded
-/// wait, running fan-in at ~1/9 real time and back-pressuring the input lanes.
-/// The writer DEMOTES such a reader past its grace and free-runs
-/// (`DroppedStuckDemoted`), which the pacer below turns back into real-time
-/// pacing. This function additionally feeds the writer's per-period stall signals
-/// to a [`RingStallTracker`] and logs ONE edge-triggered
-/// `event=fanin.ring.stall_detected` / `stall_cleared`.
-///
-/// **Which payload the ring gets.** The ring publishes `payload`, the S32LE
-/// bytes `fill_ring_payload` built from this period's sum. The ring publish is
-/// the whole of this function's output.
+/// **Stall recovery (#1524).** A reader that stays heartbeat-live but stops advancing
+/// `read_seq` would pin every publish in that wait and back-pressure the input lanes.
+/// The writer DEMOTES such a reader past its grace and drops, which the pacer turns
+/// back into real-time pacing.
 pub(super) fn write_ring_period(ring: &mut RingOutput, payload: &[u8], period_frames: u32) -> u32 {
     let slots_per_step = period_frames / RING_SLOT_FRAMES;
     let samples_per_slot = (RING_SLOT_FRAMES as usize) * (CHANNELS as usize);
@@ -497,8 +421,6 @@ pub(super) fn write_ring_period(ring: &mut RingOutput, payload: &[u8], period_fr
             PublishOutcome::Published => {
                 published_slots += 1;
             }
-            // A demoted publish (issue #1524) is a drop like the others, so
-            // the pacer below returns fan-in to real time.
             PublishOutcome::DroppedNoReader
             | PublishOutcome::DroppedStuck
             | PublishOutcome::DroppedStuckDemoted => {
@@ -508,10 +430,8 @@ pub(super) fn write_ring_period(ring: &mut RingOutput, payload: &[u8], period_fr
     }
 
     let m = ring.writer.metrics();
-    // Read BEFORE the store below overwrites it: the counter still holds last
-    // period's value, so this is the delta. `full_waits` ticks once per publish
-    // that entered the bounded back-pressure wait, and that wait is a
-    // `nanosleep` — so a nonzero delta means this period already blocked.
+    // Read BEFORE the store below overwrites last period's value: the delta says
+    // whether this period already blocked in the back-pressure wait.
     let publish_blocked = m.full_waits > ring.obs.full_waits.load(Ordering::Relaxed);
     ring.obs
         .published
@@ -525,8 +445,6 @@ pub(super) fn write_ring_period(ring: &mut RingOutput, payload: &[u8], period_fr
         .store(m.drop_no_reader, Ordering::Relaxed);
     ring.obs.occupancy.store(m.occupancy, Ordering::Relaxed);
 
-    // The demotion self-recovery lives in the writer; this is pure
-    // observability.
     let liveness = ring.writer.reader_liveness();
     let stall_ns = ring.writer.ns_since_read_seq_advance();
     let now_ns = jasper_ring::monotonic_ns();
@@ -549,11 +467,9 @@ pub(super) fn write_ring_period(ring: &mut RingOutput, payload: &[u8], period_fr
         .last_stall_ms
         .store(ring.stall.last_stall_ms(), Ordering::Relaxed);
 
-    // Wall-time floor under the period. A CLOCKLESS period — neither the publish
-    // nor a drop spent its wall time — is the one whose only blocking syscall is
-    // this sleep, so it is floored at `PACE_MIN_SLEEP_NS` even when the deadline
-    // has already passed. Every other period is left exactly as the pacer found
-    // it: a zero sleep after back-pressure, so the DAC keeps owning the rate.
+    // A CLOCKLESS period's only blocking syscall is this sleep, so it is floored at
+    // `PACE_MIN_SLEEP_NS`. After back-pressure a zero sleep stands, so the DAC keeps
+    // owning the rate.
     ring.pace
         .set_nominal(ring.obs.nominal_clock.load(Ordering::Relaxed));
     let mut sleep_ns = ring.pace.pace(now_ns);
@@ -567,9 +483,9 @@ pub(super) fn write_ring_period(ring: &mut RingOutput, payload: &[u8], period_fr
             tv_sec: (sleep_ns / 1_000_000_000) as _,
             tv_nsec: (sleep_ns % 1_000_000_000) as _,
         };
-        // SAFETY: a valid timespec pointer; NULL remainder is fine (a signal-
-        // interrupted sleep just shortens this one period — the absolute
-        // deadline puts the next one back on phase).
+        // SAFETY: a valid timespec pointer; NULL remainder is fine (an interrupted
+        // sleep only shortens this one period, and the absolute deadline puts the next
+        // one back on phase).
         unsafe {
             libc::nanosleep(&ts, std::ptr::null_mut());
         }
@@ -589,18 +505,10 @@ mod tests {
         cleanup_ring, payload_of, ring_geometry, samples_of, tmp_ring_output,
     };
 
-    // Ring A output path. These construct a real SPSC ring (via jasper_ring)
-    // under the OS temp dir and drive `write_ring_period` directly, so they run
-    // on any host that can build the crate (CI Linux). `RingOutput` holds no
-    // ALSA handle at all, so the ring publish + reader roundtrip is the whole
-    // contract — there is nothing else for a test to stub out.
+    // These drive a real SPSC ring under the OS temp dir. `RingOutput` holds no ALSA
+    // handle, so nothing is stubbed out.
 
-    /// Q2 (TTS/duck ride-along): the ring output receives the FINAL mixed period
-    /// — post-duck AND post-TTS — verbatim. `step()` mixes TTS and applies the
-    /// duck into sum_buf BEFORE filling the payload, and `write_ring_period`
-    /// publishes exactly that payload, so whatever the mix produced is what the
-    /// ring reader sees. This test stands in a post-TTS-mixed period and asserts
-    /// the reader reads back those exact bytes.
+    /// The ring receives the FINAL mixed period, post-duck AND post-TTS, verbatim.
     #[test]
     fn ring_output_carries_post_duck_post_tts_period() {
         let period_frames = 256u32; // 2 slots of 128 frames
@@ -614,8 +522,7 @@ mod tests {
             SlotRead::Empty
         );
 
-        // Model step(): build a summed program, apply a duck, then add a TTS
-        // contribution — the SAME order step() uses — and fill the payload.
+        // The SAME order `step()` uses.
         let total = (period_frames as usize) * (CHANNELS as usize);
         let lane = jasper_pcm::widen_i16_to_i32(10_000);
         let mut sum = vec![0i64; total];
@@ -628,11 +535,8 @@ mod tests {
         let payload = payload_of(&sum);
 
         let published_frames = write_ring_period(&mut ring, &payload, period_frames);
-        // Two slots reached a live reader -> the full period is counted.
         assert_eq!(published_frames, period_frames);
 
-        // The reader reads the two published slots back — byte-identical to the
-        // post-duck post-TTS payload.
         let mut got: Vec<u8> = Vec::with_capacity(payload.len());
         for _ in 0..(period_frames / RING_SLOT_FRAMES) {
             assert_eq!(
@@ -648,7 +552,6 @@ mod tests {
             samples_of(&got).iter().all(|&s| s == expected),
             "post-duck+TTS value",
         );
-        // Counters reflect two published slots (a live reader, no drops).
         assert_eq!(ring.obs.published.load(Ordering::Relaxed), 2);
         assert_eq!(ring.obs.stuck_reader_drops.load(Ordering::Relaxed), 0);
         assert_eq!(ring.obs.drop_no_reader.load(Ordering::Relaxed), 0);
@@ -656,10 +559,8 @@ mod tests {
         cleanup_ring(&path);
     }
 
-    /// A period's worth of mix sum spanning the values the publish has to get
-    /// right: silence, both spine rails, the two-full-scale-lanes sum that
-    /// legitimately exceeds the rails, its negative twin, and ordinary program
-    /// levels.
+    /// Silence, both spine rails, the two-full-scale-lanes sum that exceeds the rails,
+    /// its negative twin, and ordinary program levels.
     fn representative_sum(total: usize) -> Vec<i64> {
         let full = i32::MAX as i64;
         let pattern = [
@@ -675,10 +576,8 @@ mod tests {
         (0..total).map(|i| pattern[i % pattern.len()]).collect()
     }
 
-    /// End-to-end through the real ring: a mix sum published slot by slot and
-    /// read back by a real `RingReader`. This is the test the byte API's
-    /// correctness rides on — it fails if the payload is sliced at the wrong
-    /// stride, published with the wrong length, or computed in the wrong order.
+    /// Fails if the payload is sliced at the wrong stride, published with the wrong
+    /// length, or in the wrong order.
     #[test]
     fn ring_slots_carry_the_published_period_sample_for_sample() {
         let period_frames = 256u32; // 2 slots of 128 frames
@@ -714,8 +613,6 @@ mod tests {
                 "slot sample {i}",
             );
         }
-        // The over-rail sums actually appear in this period, so the saturation
-        // is exercised end-to-end and not only in the pure unit test.
         assert!(
             read.contains(&i32::MAX) && read.contains(&i32::MIN),
             "the representative period must include both saturated rails"
@@ -723,11 +620,8 @@ mod tests {
         cleanup_ring(&path);
     }
 
-    /// The pacer is a FLOOR, not a rate governor. An instant period is slept out
-    /// to its absolute deadline; a period that already spent its own wall time
-    /// downstream (the blocking ring publish) sleeps zero and re-anchors, so
-    /// back-pressure — the DAC clock — keeps owning the rate. Absolute deadlines
-    /// mean a late wake does not push the grid out.
+    /// The pacer is a FLOOR, not a rate governor: after back-pressure it sleeps zero
+    /// and re-anchors, so the DAC clock keeps owning the rate.
     #[test]
     fn period_pacer_floors_idle_periods_and_yields_to_backpressure() {
         let period_ns = 256 * 1_000_000_000 / 48_000;
@@ -738,16 +632,12 @@ mod tests {
         let t0 = 1_000_000_000u64;
         assert_eq!(pacer.pace(t0), 0);
 
-        // Instant periods are slept out to their own absolute deadlines; a period
-        // that woke LATE by `jitter` still lands on the original grid rather than
-        // pushing it out by the jitter.
+        // A period that woke LATE by `jitter` still lands on the original grid.
         assert_eq!(pacer.pace(t0), target);
         let jitter = 1_000u64;
         assert_eq!(pacer.pace(t0 + target + jitter), target - jitter);
 
-        // Back-pressure: this period spent many periods' worth of wall time
-        // downstream. No sleep, and the next deadline re-anchors on now instead
-        // of owing a backlog of unpaced catch-up periods.
+        // Back-pressure: no sleep, and no backlog of unpaced catch-up periods.
         let blocked = t0 + 10 * target;
         assert_eq!(pacer.pace(blocked), 0);
         assert_eq!(pacer.pace(blocked), target);
@@ -771,53 +661,38 @@ mod tests {
         assert_eq!(pacer.deadline_ns, None);
     }
 
-    /// Reader-absent: `write_ring_period` free-run-drops and paces (never
-    /// hot-spins). Counters reflect the drops; occupancy stays bounded. This
-    /// stands in the "CamillaDSP not yet up / reloading" turn.
+    /// The "CamillaDSP not yet up / reloading" turn.
     #[test]
     fn ring_output_free_runs_and_paces_without_reader() {
         let period_frames = 256u32;
         let (mut ring, path) = tmp_ring_output(2, "no_reader");
-        // No reader attached: reader_pid == 0.
         let total = (period_frames as usize) * (CHANNELS as usize);
         let payload = vec![7u8; total * BYTES_PER_SAMPLE];
 
-        // Fill the ring, then publish several more periods. Each free-run-drops
-        // the oldest; the pacer sleeps each period out to its deadline. Bound
-        // the wall time so that sleep can't wedge the loop.
         let start = std::time::Instant::now();
         let mut per_period_published = Vec::with_capacity(4);
         for _ in 0..4 {
             per_period_published.push(write_ring_period(&mut ring, &payload, period_frames));
         }
         let elapsed = start.elapsed();
-        // Accounting (nit-2): the first period fills the empty 2-slot ring and
-        // counts both slots (period_frames); once the ring is full every later
-        // period free-run-drops entirely and counts 0 — the top-line
-        // frames_written never over-counts a fully-dropped period.
+        // The first period fills the empty ring; once it is full every later period is
+        // dropped entirely and counts 0.
         assert_eq!(per_period_published[0], period_frames);
         assert_eq!(
             *per_period_published.last().unwrap(),
             0,
             "a fully-dropped readerless period must count 0 frames"
         );
-        // 4 periods * (2 slots each), each paced to the deadline: bounded well
-        // under the 5 s watchdog threshold.
         assert!(
             elapsed < std::time::Duration::from_secs(1),
             "pacing must stay bounded, got {elapsed:?}"
         );
-        // Drops accrued as NO-READER drops (dead reader); the stuck-reader
-        // counter stays zero and no stall episode is logged (reason=no_reader
-        // stays sub-episode here because the reader was never live). Occupancy
-        // bounded at n_slots.
+        // The reader was never live, so these are NO-READER drops.
         assert!(ring.obs.drop_no_reader.load(Ordering::Relaxed) > 0);
         assert_eq!(ring.obs.stuck_reader_drops.load(Ordering::Relaxed), 0);
         assert!(ring.obs.occupancy.load(Ordering::Relaxed) <= 2);
         cleanup_ring(&path);
     }
-
-    // ---- Ring stall detection + self-recovery (issue #1524) ----------------
 
     fn stall_input(now_ns: u64, stall_ns: u64, dropped: bool, live: bool) -> RingStallInput {
         RingStallInput {
@@ -832,10 +707,6 @@ mod tests {
         }
     }
 
-    /// The stall tracker emits EXACTLY one `stall_detected reason=stuck_reader`
-    /// (with the correct fields) when a full ring stops draining past the
-    /// threshold, stays silent per-period while the stall persists, and emits
-    /// EXACTLY one `stall_cleared` when the ring drains again.
     #[test]
     fn ring_stall_emits_event_once_and_clears() {
         let mut t = RingStallTracker::new();
@@ -845,7 +716,6 @@ mod tests {
         assert_eq!(t.observe(stall_input(2_000, below, true, true)), None);
         assert!(!t.stall_active());
 
-        // Cross the threshold → exactly one Detected(stuck_reader), correct fields.
         match t.observe(stall_input(3_000, RING_STALL_EVENT_NS, true, true)) {
             Some(RingStallEvent::Detected {
                 reason,
@@ -868,7 +738,6 @@ mod tests {
         }
         assert!(t.stall_active());
 
-        // Further stalling periods: NO per-period spam.
         for i in 0..5 {
             assert_eq!(
                 t.observe(stall_input(4_000 + i, RING_STALL_EVENT_NS + i, true, true)),
@@ -877,7 +746,6 @@ mod tests {
             );
         }
 
-        // Drain → exactly one Cleared(stuck_reader).
         match t.observe(stall_input(9_000, 5, false, true)) {
             Some(RingStallEvent::Cleared {
                 reason,
@@ -890,13 +758,10 @@ mod tests {
             other => panic!("expected one Cleared, got {other:?}"),
         }
         assert!(!t.stall_active());
-        // Steady state after clear: silent.
         assert_eq!(t.observe(stall_input(10_000, 0, false, true)), None);
     }
 
-    /// A sub-threshold drop burst (the designed normal-reload transient) emits
-    /// NOTHING and never marks the episode active — the guard against journal
-    /// spam on every CamillaDSP reload.
+    /// The normal CamillaDSP-reload transient must not reach the journal.
     #[test]
     fn ring_stall_silent_below_threshold() {
         let mut t = RingStallTracker::new();
@@ -910,18 +775,14 @@ mod tests {
             assert!(!t.stall_active());
             assert_eq!(t.last_stall_ms(), 0);
         }
-        // Draining after a purely sub-threshold run stays silent (no Cleared for
-        // an unlogged run).
+        // No Cleared for an unlogged run.
         assert_eq!(t.observe(stall_input(100, 0, false, true)), None);
     }
 
-    /// A flapping reader (rapid clear→re-stall) logs at most once per re-arm gap:
-    /// a re-stall within the gap is suppressed (both its Detected and Cleared),
-    /// and a fresh episode past the gap arms again.
+    /// The gap is measured from the last DETECTED.
     #[test]
     fn ring_stall_rate_limits_flapping() {
         let mut t = RingStallTracker::new();
-        // Episode 1 at t=0: detect + clear.
         assert!(matches!(
             t.observe(stall_input(0, RING_STALL_EVENT_NS, true, true)),
             Some(RingStallEvent::Detected { .. }),
@@ -930,7 +791,6 @@ mod tests {
             t.observe(stall_input(1_000, 0, false, true)),
             Some(RingStallEvent::Cleared { .. }),
         ));
-        // A re-stall < gap after the last DETECTED (t=0) is suppressed.
         let soon = RING_STALL_REARM_MIN_GAP_NS - 1;
         assert_eq!(
             t.observe(stall_input(soon, RING_STALL_EVENT_NS, true, true)),
@@ -939,8 +799,6 @@ mod tests {
         );
         // ...and its unlogged clear is silent too (balanced).
         assert_eq!(t.observe(stall_input(soon + 100, 0, false, true)), None);
-        // A fresh episode past the gap (measured from the last detected at t=0)
-        // arms again.
         let later = RING_STALL_REARM_MIN_GAP_NS + 1;
         assert!(
             matches!(
@@ -951,30 +809,24 @@ mod tests {
         );
     }
 
-    /// End-to-end through `write_ring_period`: while a live reader is wedged the
-    /// per-period wall time is dominated by the bounded back-pressure waits;
-    /// after the writer DEMOTES it (grace crossed) the period collapses back to
-    /// one pacer sleep (real time), the drops are attributed to
-    /// `stuck_reader_drops`, and the stall episode is surfaced as active.
+    /// A live but wedged reader costs bounded back-pressure waits; once the writer
+    /// DEMOTES it the period collapses back to one pacer sleep.
     #[test]
     fn ring_step_returns_to_realtime_after_demotion() {
         let period_frames = 256u32; // 2 slots
         let (mut ring, path) = tmp_ring_output(2, "realtime_after_demote");
-        // Attach a reader but NEVER consume: attach stamps reader_pid + a fresh
-        // heartbeat, so it looks live for the ~2 s liveness window (the whole
-        // test is sub-second) while read_seq stays frozen — the #1524 wedge. Kept
-        // in scope so its Drop (which clears reader_pid) does not fire early.
+        // Attach but NEVER consume: the heartbeat looks live for the ~2 s liveness
+        // window while read_seq stays frozen. Kept in scope so its Drop does not clear
+        // reader_pid early.
         let _reader = RingReader::create_or_attach(&path, ring_geometry(2)).unwrap();
         let total = (period_frames as usize) * (CHANNELS as usize);
         let payload = vec![9u8; total * BYTES_PER_SAMPLE];
-        // Fill the ring (first period publishes both slots to the live reader).
         assert_eq!(
             write_ring_period(&mut ring, &payload, period_frames),
             period_frames,
         );
 
-        // PRE-GRACE: the ring is full and the reader is wedged but within grace →
-        // each publish pays the bounded ~21 ms wait, so the period is slow.
+        // Full, and wedged within grace: each publish pays the bounded ~21 ms wait.
         let pre = std::time::Instant::now();
         assert_eq!(write_ring_period(&mut ring, &payload, period_frames), 0);
         let pre = pre.elapsed();
@@ -983,13 +835,10 @@ mod tests {
             "pre-grace period must pay the bounded back-pressure wait, got {pre:?}",
         );
 
-        // Cross the grace deterministically (no real 1 s wait) via the writer's
-        // test seam; the reader stays wedged so the backdated age survives.
+        // Backdated through the writer's test seam, so there is no real 1 s wait.
         ring.writer
             .set_read_seq_advance_age_for_test(jasper_ring::STUCK_READER_GRACE_NS + 10_000_000);
 
-        // POST-GRACE: demotion → the period is now just the pacer sleep, an
-        // order of magnitude below the pre-grace wall time.
         let post = std::time::Instant::now();
         assert_eq!(write_ring_period(&mut ring, &payload, period_frames), 0);
         let post = post.elapsed();
@@ -998,8 +847,6 @@ mod tests {
             "demotion must collapse per-period wall time back toward real time \
              (pre={pre:?}, post={post:?})",
         );
-        // The demoted drops are attributed to stuck_reader_drops (not no-reader),
-        // and the stall episode is surfaced as active.
         assert!(ring.obs.stuck_reader_drops.load(Ordering::Relaxed) > 0);
         assert_eq!(ring.obs.drop_no_reader.load(Ordering::Relaxed), 0);
         assert!(ring.obs.stall_active.load(Ordering::Relaxed));

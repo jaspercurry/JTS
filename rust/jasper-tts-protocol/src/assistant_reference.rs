@@ -2,16 +2,14 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! Small, versioned persistence record for the last achieved assistant level.
+//! Versioned persistence record for the last achieved assistant level.
 //!
-//! One record shape for both playout owners — fan-in's pre-DSP mix on a solo
-//! speaker, outputd's post-DSP mix on a bonded member — so the learned
-//! quiet-room reference survives restarts identically in either role. Each
-//! daemon resolves its OWN path, so a box that flips between solo and bonded
-//! never cross-contaminates the two engines' learned values.
+//! Each playout owner resolves its OWN path: fan-in mixes before the DSP and outputd
+//! after it, so a box that flips between solo and bonded never mixes the two learned
+//! values.
 //!
-//! Disk I/O runs on a dedicated thread so the audio loop only performs a
-//! non-blocking channel send.
+//! Disk I/O runs on a dedicated thread, so the audio loop only does a non-blocking
+//! channel send.
 
 use std::fs;
 use std::path::{Path, PathBuf};

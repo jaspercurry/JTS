@@ -4,34 +4,24 @@
 
 //! Is the final output stage emitting silence it did not intend to?
 //!
-//! Every content source outputd can run answers a period it cannot fill with
-//! ZERO-FILL, not an error (D4 for the round-trip lane, `try_consume_slot` for
-//! the ring). That is the right audio behaviour, and the reason a fully deaf
-//! chain reads green everywhere else: the DAC keeps writing periods, the
-//! watchdog keeps progressing, and what starvation counters remain are
-//! cumulative, so none of them can answer "right now".
-//!
-//! Detection only — no recovery, no fallback source (#3458).
+//! Every content source answers a period it cannot fill with ZERO-FILL, not an error,
+//! so a deaf chain reads green everywhere else: the DAC keeps writing periods, the
+//! watchdog keeps progressing, and the starvation counters are cumulative. Detection
+//! only: no recovery, no fallback source (#3458).
 
-/// Wall-clock silence that means "deaf" rather than "slipped a period".
-///
-/// A single unfilled period is an ordinary producer slip; 2 s of unbroken
-/// zero-fill is not, and it is short enough that an operator watching the
-/// journal sees the edge while the fault is still live.
+/// Unbroken zero-fill that means "deaf"; one unfilled period is an ordinary producer
+/// slip.
 const DEAF_SECONDS: u64 = 2;
 
 /// Which edge one period crossed, if any.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContentFillEdge {
-    /// The unbroken unfilled run reached
-    /// [`ContentFill::deaf_threshold_periods`]. Fires ONCE per outage, on the
-    /// crossing period.
+    /// The unbroken unfilled run reached the threshold. Fires ONCE per outage.
     Deaf,
     /// A deaf run of this many periods ended: content is flowing again.
     Recovered { empty_periods: u64 },
 }
 
-/// Consecutive-empty tracking for the live content source.
 #[derive(Debug)]
 pub struct ContentFill {
     source: &'static str,
@@ -41,15 +31,10 @@ pub struct ContentFill {
 }
 
 impl ContentFill {
-    /// `source` names the live content source for the event line; the DAC's
-    /// NEGOTIATED geometry sets the threshold.
-    ///
-    /// The threshold is in periods but the fact it stands for is in seconds,
-    /// so it is derived: `rate / period_frames` periods per second, rounded UP
-    /// so a box with a longer period waits at least `DEAF_SECONDS`, never less.
+    /// The threshold is `DEAF_SECONDS` in the DAC's NEGOTIATED periods, rounded UP so a
+    /// longer period never waits less.
     pub fn new(source: &'static str, dac: crate::alsa_backend::NegotiatedPcm) -> Self {
-        // `div_ceil` PANICS on a zero divisor, and this runs on the daemon
-        // that owns the speaker.
+        // `div_ceil` PANICS on a zero divisor.
         let periods_per_second =
             u64::from(dac.sample_rate).div_ceil(u64::from(dac.period_frames).max(1));
         Self {

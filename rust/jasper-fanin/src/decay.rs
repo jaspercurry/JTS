@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// Buffer motion is separate from clock correction. 0.2% changes pitch by
-// at most 3.5 cents during acquisition, without skipping any PCM frames.
+// 0.2% changes pitch by at most 3.5 cents while the buffer moves, without skipping any
+// PCM frames.
 pub const BUFFER_ADJUST_PPM: f64 = 2000.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,8 +145,8 @@ impl DecayParams {
             held: ceiling as f64,
             period_frames: period_frames.max(1) as f64,
             stability_periods: periods(self.stability_ms),
-            // A 250 ms gap exceeds the whole acquisition buffer; extra
-            // buffering cannot bridge it. Treat it as an idle/resume boundary.
+            // A 250 ms gap exceeds the whole acquisition buffer, so extra buffering
+            // cannot bridge it: an idle/resume boundary, not a stall.
             pause_periods: periods(250),
             settled_periods: 0,
             stable_periods: 0,
@@ -232,8 +232,8 @@ impl CushionDecay {
         self.frozen_reason
     }
 
-    // Only a continuously observed, configured physical USB connection may
-    // reuse a buffer. Capture-handle reopen is not a physical disconnect.
+    // Only a continuously observed, configured physical USB connection may reuse a
+    // buffer. Capture-handle reopen is not a physical disconnect.
     pub fn context(&mut self, connection: u64, failed: bool, locked: bool) -> bool {
         let invalidated = connection != self.connection || failed && !self.failed;
         if invalidated {
@@ -295,8 +295,8 @@ impl CushionDecay {
         }
     }
 
-    // Called after rendering. Integrate only the motion actually used in that
-    // period, then prepare the next period's feed-forward and target together.
+    // Called after rendering. Integrate only the motion actually used in that period,
+    // then prepare the next period's motion.
     pub fn tick(&mut self, s: DecaySignals) -> u64 {
         if !self.enabled {
             return self.held();

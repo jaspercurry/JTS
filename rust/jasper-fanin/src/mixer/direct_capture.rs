@@ -2,10 +2,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! USB-direct capture's hot-path state machine, drain pipeline, and recovery.
-//!
-//! The surrounding mixer owns lane construction and shared ALSA primitives;
-//! this module owns the direct lane's period-by-period behavior.
+//! The USB direct lane's period-by-period behavior: state machine, drain and recovery.
+//! The mixer owns lane construction and the shared ALSA primitives.
 
 use super::*;
 
@@ -16,118 +14,68 @@ use super::*;
 pub struct DirectObservability {
     /// The capture device the direct lane opens (`hw:UAC2Gadget` or override).
     pub device: String,
-    /// The gadget open period this lane negotiated (frames). Default 256 unless
-    /// `JASPER_FANIN_USB_DIRECT_PERIOD_FRAMES` overrides it — surfaced in STATUS
-    /// so an operator can confirm the running geometry.
+    /// The gadget open period this lane negotiated (frames).
     pub period_frames: u32,
-    /// The gadget capture buffer this lane ACTUALLY negotiated (frames) — the
-    /// live `hwp.get_buffer_size()` from the open, not the requested
-    /// `resolve_direct_buffer_frames(period)`. The kernel may round the
-    /// `set_buffer_size_near` request up (still period-aligned + ≥ floor, so the
-    /// open is accepted with a `buffer_near` warn), and this field reports what
-    /// the PCM is really running so the STATUS geometry can't overclaim. Atomic
-    /// (not a plain `u32`) so a reopen after unplug can re-store the freshly
-    /// negotiated size, mirroring the `opens`/`retries`/`present` idiom.
+    /// The gadget capture buffer this lane ACTUALLY negotiated (frames): the kernel may
+    /// round the `set_buffer_size_near` request up. Re-stored on every reopen.
     pub buffer_frames: AtomicU64,
-    /// Whether the gadget capture is currently open (`Present`) — the live
-    /// "is the USB host attached and captured" gauge.
+    /// Whether the gadget capture is open right now.
     pub present: AtomicBool,
-    /// Edge-detected host-frame flow used by mux's fast USB wake path. A helper
-    /// thread samples the already-published input counter; the audio thread does
-    /// no notification I/O and never reads this field.
+    /// Edge-detected host-frame flow for mux's fast USB wake path. The source notifier
+    /// samples it; the audio thread does no notification I/O.
     pub streaming: AtomicBool,
     /// Since-boot false→true / true→false streaming edges.
     pub stream_starts: AtomicU64,
     pub stream_stops: AtomicU64,
-    /// Best-effort mux wake delivery counters. A failure is safe because mux's
-    /// fixed patrol observes the published ``streaming`` state.
+    /// Best-effort mux wake deliveries. A failure is safe: mux's fixed patrol observes
+    /// `streaming`.
     pub notify_attempts: AtomicU64,
     pub notify_failures: AtomicU64,
-    /// Cumulative successful opens of the gadget capture (climbs on first open
-    /// and on every reopen after an unplug/loss).
+    /// Cumulative successful opens of the gadget capture, reopens included.
     pub opens: AtomicU64,
-    /// Cumulative reopen attempts QUEUED while Absent (a growing value with
-    /// `present=false` means the gadget is not attachable — bridge holding it,
-    /// or no host). An attempt is counted when handed to the
-    /// `fanin-direct-opener` thread (#2533), including the handover that
-    /// retires a dead handle; the ~2 s latch governs the next attempt.
+    /// Cumulative open attempts QUEUED on the `fanin-direct-opener` thread while
+    /// Absent, including the handover that retires a dead handle (#2533). Growing with
+    /// `present=false` means the gadget cannot be attached.
     pub retries: AtomicU64,
-    /// Whether a device open is currently QUEUED on the `fanin-direct-opener`
-    /// thread (#2533). A value stuck `true` alongside a climbing `retries`
-    /// means the open itself is hanging, which costs silence on this lane
-    /// rather than an audio glitch.
+    /// Whether an open is QUEUED on the `fanin-direct-opener` thread. Stuck `true`
+    /// means the open itself hangs, which costs silence on this lane; no further
+    /// attempt is queued, so `retries` stands still.
     pub reopen_pending: AtomicBool,
-    /// Cumulative zombie-handle forced reopens: a run of
-    /// `DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS` consecutive zero-avail drains while
-    /// Present tripped a close + bounded re-open of the gadget capture. A growing
-    /// value means the gadget function is being rebuilt underneath fan-in (UDC
-    /// rebind / usbsink stop-start) and this lane is self-healing the deaf handle
-    /// instead of needing a manual fan-in restart. Surfaced via STATUS.
+    /// Cumulative zombie-handle reopens (see [`DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS`]). A
+    /// growing value means the gadget function is being rebuilt underneath fan-in.
     pub reopens: AtomicU64,
-    /// Consecutive zero-avail drain count. Incremented each drain entry where
-    /// `avail_update()` reported exactly 0 while Present; reset to 0 the moment any
-    /// avail > 0 is seen or the handle transitions to Absent/reopened. When it
-    /// reaches `DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS` the zombie-reopen fires — but ONLY
-    /// once `frames_flowed_since_open` latched (see below), so an attached-idle host
-    /// that never streamed on this handle can accumulate the streak but never trip.
+    /// Consecutive drains that entered with avail exactly 0 while Present. The zombie
+    /// reopen needs `frames_flowed_since_open` too.
     pub zero_avail_streak: AtomicU64,
-    /// Flowing→dead edge latch guarding the zombie detector against an ordinary
-    /// attached-but-silent host, which can hold `avail≈0` indefinitely with no
-    /// gadget rebuild. Set `true` the first time a drain sees `avail > 0` on the
-    /// current handle; reset to `false` on every open/reopen and on going Absent.
-    /// The zombie-reopen only fires once this is `true` — the handle demonstrably
-    /// fed this lane and then went deaf — bounding reopens to one per real
-    /// rebuild. Lock-free atomic, same mixer-writes / state-reads idiom.
+    /// Set by the first drain with `avail > 0` on the current handle; cleared on every
+    /// reopen and on going Absent. It keeps an attached-but-silent host, which can hold
+    /// `avail≈0` indefinitely, from tripping the zombie detector.
     pub frames_flowed_since_open: AtomicBool,
-    /// Render-period index of the LAST handle-liveness probe, so the probe fires
-    /// on the `DIRECT_LIVENESS_PROBE_EVERY_PERIODS` (~1 s) cadence off the drain
-    /// count rather than every period (a `snd_pcm_status` ioctl is a real
-    /// syscall). Mixer-thread only.
+    /// Drain count at the LAST handle-liveness probe. Mixer-thread only.
     pub liveness_last_checked_drain: AtomicU64,
-    /// Cumulative liveness-probe forced reopens: the count of times the ~1 s
-    /// `snd_pcm_status` probe found the open handle dead (ioctl `-ENODEV` or
-    /// `State::Disconnected`) and this lane self-healed with a bounded reopen.
-    /// This is the signal the frozen-mmap `avail_update` fast path structurally
-    /// cannot raise — a rebuilt gadget leaves `avail_update` returning `Ok(0)`
-    /// forever with no errno. Kept a DISTINCT counter from `reopens` (the
-    /// flowing→dead zero-avail zombie latch) so an operator can tell which
-    /// signal caught the rebuild. Which signal fires first is timing-dependent,
-    /// so read these two as "which probe caught it," not as a clean
-    /// live-vs-idle partition. Surfaced via STATUS alongside `reopens`.
+    /// Cumulative reopens forced by the `snd_pcm_status` liveness probe. DISTINCT from
+    /// `reopens`, so an operator can tell which signal caught the rebuild. Which one
+    /// fires first is timing-dependent.
     pub card_gen_reopens: AtomicU64,
-    /// Drain-entry avail dwell stats. SINCE-BOOT cumulative (matches the
-    /// `opens`/`retries` idiom in this block — no reset-on-read state to carry,
-    /// and a monotonic denominator makes the STATUS `mean` a lifetime average
-    /// rather than a since-last-poll one). Written lock-free by the mixer work
-    /// thread on each drain entry; read lock-free by the state-server thread
-    /// for the STATUS `drain_avail{}` sub-block.
+    /// SINCE-BOOT cumulative; no reset on read.
     pub drain_stats: DrainStats,
 }
 
-/// Since-boot drain-entry avail dwell accumulators. One sample per
-/// `drain_direct_capture` call: the `avail_update()` reading at drain entry,
-/// which is the standing gadget-capture dwell the ~186-frame symptom measures.
-/// All fields are lock-free atomics so the mixer work thread can record without
-/// a mutex and the state-server thread can read a consistent-enough snapshot for
-/// STATUS (each field is independently monotonic; a torn read across fields at
-/// most skews one poll's mean by one sample — acceptable for observability).
+/// One sample per `drain_direct_capture` call: the `avail_update()` reading at drain
+/// entry, which is the standing gadget-capture dwell. The fields are independent
+/// atomics, so a read across them can be off by one sample.
 #[derive(Default)]
 pub struct DrainStats {
-    /// Number of drain-entry samples recorded (the histogram/mean denominator).
+    /// The histogram/mean denominator.
     pub count: AtomicU64,
-    /// Running sum of drain-entry avail (frames). `mean = sum / count`.
     pub sum: AtomicU64,
-    /// Maximum drain-entry avail observed (frames).
     pub max: AtomicU64,
-    /// Fixed 64-frame-step histogram of drain-entry avail (see
-    /// [`drain_avail_bucket`]). Index i counts samples in that bucket.
+    /// See [`drain_avail_bucket`].
     pub hist: [AtomicU64; DRAIN_AVAIL_BUCKETS],
 }
 
 impl DrainStats {
-    /// Record one drain-entry avail sample (frames). Lock-free, allocation-free,
-    /// syscall-free — safe to call every render cycle on the hot path. Negative
-    /// avail (never seen at a real `Ok` reading) is clamped to 0.
+    /// Safe on the hot path: lock-free, allocation-free, syscall-free.
     pub(crate) fn record(&self, avail: i64) {
         let a = avail.max(0) as u64;
         self.count.fetch_add(1, Ordering::Relaxed);
@@ -137,97 +85,69 @@ impl DrainStats {
     }
 }
 
-/// One direct USB capture lane's runtime state (DEFAULT-OFF; only the usbsink
-/// lane when `JASPER_FANIN_USB_DIRECT=enabled`). Owns the `hw:UAC2Gadget`
-/// S32_LE capture PCM directly — the usbsink bridge hop + aloop cable are gone
-/// on this lane. Its audio is fed unnarrowed to the SAME `LaneResampler` the
-/// aloop path uses (#2223).
+/// One direct USB capture lane's state. Its S32_LE audio goes unnarrowed into the
+/// lane's `LaneResampler` (#2223).
 ///
-/// Presence is dynamic (a UAC2 gadget comes and goes with the host cable), so
-/// this is a small state machine: `Present` while the capture is open and
-/// reading, `Absent` while the device is unplugged/held-by-the-bridge with a
-/// bounded reopen retry counted in periods. No wall clock in the hot loop —
-/// the retry cadence is measured in render periods.
+/// Presence is dynamic: a UAC2 gadget comes and goes with the host cable. `Absent`
+/// (never opened, unplugged, or a runtime loss) renders silence, and its reopen retry
+/// is counted in render periods, never on a wall clock.
 pub(super) enum DirectCapture {
-    /// The gadget capture is open; the lane reads it every period.
     Present(PCM),
-    /// The gadget is absent (never opened, unplugged, or a runtime loss). Reopen
-    /// is retried at most once per `DIRECT_REOPEN_RETRY_PERIODS`; `periods_until_retry`
-    /// counts down each period the lane renders (silence).
     Absent { periods_until_retry: u64 },
 }
 
 /// One open (and, when a handle is being retired, one close) for the
 /// `fanin-direct-opener` thread to perform OFF the render thread.
 struct DirectOpenRequest {
-    /// The dead handle to close. `Drop` on a `PCM` is `snd_pcm_close`, a real
-    /// blocking device call, so the retiring lane hands it over rather than
-    /// dropping it inside `step()`.
+    /// The dead handle to close. `Drop` on a `PCM` is `snd_pcm_close`, a blocking
+    /// device call, so it must not run inside `step()`.
     retire: Option<PCM>,
     device: String,
     open_period: u32,
 }
 
-/// The result of one queued open: the live PCM and its negotiated buffer, or the
-/// errno + rendered detail the lane logs. `alsa::Error` is not carried across the
-/// channel — only the two fields the caller actually reports.
+/// `alsa::Error` does not cross the channel, only the two fields the caller reports.
 enum DirectOpenOutcome {
     Opened { pcm: PCM, negotiated_buffer: u32 },
     Failed { errno: i32, detail: String },
 }
 
-/// The DIRECT lane's deferred device-open channel (#2533): `snd_pcm_open` +
-/// `hw_params` + `prepare` + `start` on the UAC2 gadget, and the
-/// `snd_pcm_close` that retires a dead handle, run here instead of INLINE in
-/// the mixer's render loop. One `Sender::send` and one `try_recv` per
-/// affected period; nothing blocks, and the lane renders silence until a
-/// handle comes back.
+/// The DIRECT lane's deferred device-open channel (#2533): every open and close of the
+/// UAC2 gadget runs on this thread, never INLINE in the render loop, and the lane
+/// renders silence until a handle comes back.
 ///
-/// The render loop's budget is one period (5.33 ms at the shipped 256 frames)
-/// and the downstream pipeline holds four 128-frame slots of cushion, so a
-/// device open that takes longer than ~2.7 ms costs a whole slot: CamillaDSP
-/// reads an empty Ring A (a 128-frame silence INSERTION) or fan-in
-/// free-run-drops a slot it could not publish in time (a 128-frame
-/// DELETION) — measured in the field with a USB host attached. The `Absent`
-/// retry fires every `DIRECT_REOPEN_RETRY_PERIODS` (~2 s) for as long as the
-/// gadget is unattachable, and the zombie / card-generation recoveries
-/// close-and-reopen on the spot, so this is not a rare path.
+/// The render loop's budget is one period (5.33 ms at 256 frames) and the downstream
+/// pipeline holds four 128-frame slots of cushion, so a device open longer than ~2.7 ms
+/// costs a whole slot: CamillaDSP reads an empty Ring A (a 128-frame silence INSERTION)
+/// or fan-in drops a slot (a 128-frame DELETION). The `Absent` retry fires every ~2 s
+/// for as long as the gadget is unattachable, so this is not a rare path.
 pub(super) struct DirectOpener {
     req_tx: Sender<DirectOpenRequest>,
     res_rx: std::sync::mpsc::Receiver<DirectOpenOutcome>,
-    /// A request is queued and its result has not been collected. At most one is
-    /// ever outstanding, so a slow/hung open cannot build a backlog.
+    /// A request is queued and its result not yet collected. At most one, so a hung
+    /// open cannot build a backlog.
     in_flight: bool,
     /// Carries the STATUS mirror of `in_flight` (`reopen_pending`).
     obs: Arc<DirectObservability>,
-    /// Retired handles this opener could not hand over yet. `Drop` on a `PCM` is
-    /// `snd_pcm_close` — a blocking device call — so a handle that cannot be
-    /// queued is PARKED here rather than dropped on the render thread; the next
-    /// successful request carries one away.
+    /// Retired handles not handed over yet. Dropping a `PCM` here would run
+    /// `snd_pcm_close` on the render thread, so it is PARKED until a request carries it
+    /// away.
     ///
-    /// In practice this is empty or holds one: a handle is only ever retired on a
-    /// `Present` → `Absent` transition, and `Present` implies no open is in
-    /// flight (an open is requested only from the `Absent` arm, and adopting its
-    /// result is what makes the lane `Present` again), so a live opener always
-    /// accepts a retiring handle. It is a `Vec` rather than an `Option` precisely
-    /// so that parking can never displace — and therefore never silently close —
-    /// a handle already parked, even if that reasoning is one day wrong. If the
-    /// opener thread is gone entirely these live until the daemon exits: one or
-    /// two descriptors, never a stall.
+    /// A `Vec`, so parking can never displace, and therefore never silently close, a
+    /// handle already parked. If the opener thread is gone these live until the daemon
+    /// exits.
     parked: Vec<PCM>,
 }
 
 impl DirectOpener {
-    /// Spawn the opener thread. Called at lane construction (`Mixer::new`, which
-    /// `main` runs before `mlockall`, like every other fan-in helper thread).
+    /// Called from `Mixer::new`, which `main` runs before `mlockall`.
     pub(super) fn spawn(obs: Arc<DirectObservability>) -> std::io::Result<Self> {
         let (req_tx, req_rx) = std::sync::mpsc::channel::<DirectOpenRequest>();
         let (res_tx, res_rx) = std::sync::mpsc::channel::<DirectOpenOutcome>();
         jasper_daemon::spawn_helper("fanin-direct-opener".into(), move || {
             while let Ok(req) = req_rx.recv() {
-                // Close the retired handle before opening a replacement:
-                // some gadget rebuilds refuse a second open while the old
-                // fd is still open.
+                // First: some gadget rebuilds refuse a second open while the old fd is
+                // still open.
                 drop(req.retire);
                 let outcome = match open_direct_capture(&req.device, req.open_period) {
                     Ok((pcm, negotiated_buffer)) => DirectOpenOutcome::Opened {
@@ -253,20 +173,17 @@ impl DirectOpener {
         })
     }
 
-    /// Mirror `in_flight` into the STATUS gauge. One relaxed store.
     fn publish_pending(&self) {
         self.obs
             .reopen_pending
             .store(self.in_flight, Ordering::Relaxed);
     }
 
-    /// Queue one retire+open. Returns whether it was queued: `false` when a
-    /// request is already outstanding or the thread is gone.
+    /// Queue one retire+open. `false` when a request is already outstanding or the
+    /// thread is gone. Never blocks.
     ///
-    /// **Never drops a `PCM`.** A handle it cannot hand over is parked (see
-    /// [`parked`](Self::parked)) and offered again on the next call — dropping it
-    /// here would run `snd_pcm_close` on the render thread, which is the whole
-    /// class of call this type exists to move away. Never blocks.
+    /// **Never drops a `PCM`**: a handle it cannot hand over is parked (see
+    /// [`parked`](Self::parked)) and offered again on the next call.
     fn request(&mut self, retire: Option<PCM>, device: &str, open_period: u32) -> bool {
         if let Some(pcm) = retire {
             self.parked.push(pcm);
@@ -287,9 +204,8 @@ impl DirectOpener {
                 true
             }
             Err(std::sync::mpsc::SendError(request)) => {
-                // The thread is gone and `SendError` owns the request — take the
-                // handle back out and re-park it rather than letting the returned
-                // request drop it here.
+                // `SendError` owns the request; letting it drop here would close the
+                // handle on the render thread.
                 if let Some(pcm) = request.retire {
                     self.parked.push(pcm);
                 }
@@ -311,8 +227,8 @@ impl DirectOpener {
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => None,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                // The opener thread is gone; stop expecting a result so the lane
-                // can re-request (which will fail fast) rather than waiting forever.
+                // Stop expecting a result, so the lane can re-request (which fails
+                // fast) rather than wait forever.
                 self.in_flight = false;
                 None
             }
@@ -322,16 +238,12 @@ impl DirectOpener {
     }
 }
 
-/// Read the USB DIRECT lane: drain everything the gadget capture reports ready
-/// into the lane resampler, carrying the gadget's i32 untouched, then render
-/// exactly one DAC-paced period into `read_buf`. Returns the number of
-/// real (non-silence) frames rendered —
+/// Drain the gadget capture into the lane resampler, then render exactly one DAC-paced
+/// period into `read_buf`. Returns the real (non-silence) frames rendered:
 /// `period_frames` when the resampler is locked, `0` while priming/absent.
 ///
-/// Never returns `Err`: a device loss (ENODEV on unplug, or a rejected reopen)
-/// transitions the lane to `Absent` and renders silence with a bounded reopen
-/// retry, so the daemon keeps running. Xruns recover through
-/// `recover_direct_xrun`.
+/// Never an `Err`: a device loss takes the lane to `Absent`, so the daemon keeps
+/// running.
 pub(super) fn read_direct_and_render(input: &mut Input, period_frames: usize) -> usize {
     let direct = input
         .direct
@@ -343,13 +255,10 @@ pub(super) fn read_direct_and_render(input: &mut Input, period_frames: usize) ->
             Ok(()) => DirectCapture::Present(pcm),
             Err(loss) => retire_direct_capture(pcm, loss, input),
         },
-        // Collect a finished open / queue the next attempt. Never blocks.
         absent => maybe_reopen_direct(absent, input),
     };
     input.direct = Some(next);
 
-    // Render one DAC-paced period from whatever the resampler holds (silence
-    // while Absent / priming).
     match input.resampler.as_mut() {
         Some(r) => r.render_period(&mut input.read_buf),
         None => {
@@ -362,8 +271,8 @@ pub(super) fn read_direct_and_render(input: &mut Input, period_frames: usize) ->
 /// Retire a dead handle: the lane goes `Absent`, and the opener thread closes the
 /// handle and opens the replacement.
 ///
-/// Only a device loss waits before the retry. The two reopens are live rebuilds,
-/// not a truly absent host, and the detection has already cost ~1-2 s.
+/// Only a device loss waits before the retry: the two reopens are live rebuilds, and
+/// the detection has already cost ~1-2 s.
 fn retire_direct_capture(pcm: PCM, loss: DirectLoss, input: &mut Input) -> DirectCapture {
     let device_lost = loss == DirectLoss::DeviceLost;
     if let Some(r) = input.resampler.as_mut() {
@@ -413,18 +322,11 @@ fn retire_direct_capture(pcm: PCM, loss: DirectLoss, input: &mut Input) -> Direc
 }
 
 /// Why a drain found the open handle dead:
-///   - `DeviceLost` — an `avail_update`/read errno (ENODEV on a clean unplug, etc.)
-///     the drain classified as a device loss.
-///   - `Zombie` — Present but `avail_update` returned exactly 0 for
-///     `DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS` consecutive drains AFTER frames had
-///     flowed (the flowing→dead latch: a gadget rebuilt underneath a LIVE stream).
-///   - `CardGeneration` — the ~1 s `snd_pcm_status` liveness probe found the
-///     open handle dead (ioctl `-ENODEV` / `State::Disconnected`) under a handle
-///     that `avail_update` still reported `Ok(0)` for: the gadget function was
-///     rebuilt even though no frame ever flowed on this handle (the window the
-///     flowing→dead latch structurally cannot catch). Named for the
-///     card-generation change it detects (STATUS counter `card_gen_reopens`),
-///     not the ioctl that detects it.
+///   - `DeviceLost`: an ALSA errno (ENODEV on a clean unplug, etc.).
+///   - `Zombie`: avail exactly 0 for `DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS` consecutive
+///     drains AFTER frames had flowed.
+///   - `CardGeneration`: the ~1 s liveness probe found the handle dead, which also
+///     catches a rebuild before any frame flowed (STATUS counter `card_gen_reopens`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DirectLoss {
     DeviceLost,
@@ -432,32 +334,19 @@ enum DirectLoss {
     CardGeneration,
 }
 
-/// Drain all currently-available frames from the gadget capture into the lane
-/// resampler, carrying the samples untouched. Bounded by
-/// `RESAMPLER_MAX_READ_PERIODS`. EAGAIN stops the drain; EPIPE/ESTRPIPE recovers
-/// the PCM + resets the resampler; any other errno is a device loss.
+/// Drain the currently-available frames into the lane resampler. Bounded by
+/// `RESAMPLER_MAX_READ_PERIODS`. EAGAIN stops the drain; EPIPE/ESTRPIPE recovers the
+/// PCM and resets the resampler; any other errno is a device loss.
 fn drain_direct_capture(
     pcm: &PCM,
     input: &mut Input,
     period_frames: usize,
 ) -> Result<(), DirectLoss> {
     let channels = CHANNELS as usize;
-    // The chunk scratch (`input.direct_scratch`) is allocated once at lane open
-    // (`direct_narrow_scratch_samples()` samples). This runs on the SCHED_FIFO
-    // render thread once per period and reads several chunks per call, so
-    // neither an allocation nor a zero-fill belongs here. A single chunk
-    // read is capped at DIRECT_PERIOD_FRAMES frames (`to_read` below), so that
-    // fixed length always bounds `samples`; MUST NOT be `input.read_buf` (sized
-    // `period_frames × CHANNELS`) — see `direct_narrow_scratch_samples` for the
-    // OOB-on-small-period hazard.
     let mut read_budget_remaining =
         period_frames.saturating_mul(RESAMPLER_MAX_READ_PERIODS as usize);
-    // Sample the drain-ENTRY avail exactly once per drain call. The first
-    // `avail_update()` reading is the standing gadget-capture dwell — the
-    // frames sitting readable when the mixer render cycle reaches this lane
-    // (a ~186-frame / 3.9 ms latency). Later in-loop `avail_update`s reflect
-    // drain progress, not the standing dwell, so they are NOT recorded
-    // (recording every iteration would multi-count).
+    // Only the drain-ENTRY reading is the standing dwell; later `avail_update`s reflect
+    // drain progress.
     let mut drain_entry_recorded = false;
 
     while read_budget_remaining > 0 {
@@ -474,9 +363,6 @@ fn drain_direct_capture(
         };
         if !drain_entry_recorded {
             drain_entry_recorded = true;
-            // Track the zero-avail streak on the drain-ENTRY sample only (once
-            // per drain call, like the dwell stats); see
-            // `frames_flowed_since_open` and `zero_avail_streak` for the gate.
             if let Some(obs) = &input.direct_obs {
                 obs.drain_stats.record(avail);
                 if avail == 0 {
@@ -489,16 +375,10 @@ fn drain_direct_capture(
                     obs.zero_avail_streak.store(0, Ordering::Relaxed);
                     obs.frames_flowed_since_open.store(true, Ordering::Relaxed);
                 }
-                // Liveness probe: on the ~1 s housekeeping cadence (not every
-                // period — a `snd_pcm_status` ioctl is a real syscall) issue ONE
-                // STATUS ioctl on the open handle. Orthogonal to the zero-avail
-                // latch above: it catches a rebuild on a handle that never
-                // carried a frame (where `frames_flowed_since_open` is false and
-                // that latch can never fire) and cannot false-fire on an
-                // attached-idle host, which keeps reporting a live PCM state
-                // regardless of silence. An `avail_update` errno (ENODEV on a
-                // hard unplug) is matched above and returns DeviceLost before
-                // this runs, so a clean unplug never reaches the probe.
+                // Orthogonal to the zero-avail latch: this also catches a rebuild on a
+                // handle that never carried a frame, and an attached-idle host cannot
+                // trip it. A clean unplug never gets here, because `avail_update`
+                // errors first.
                 let drains = obs.drain_stats.count.load(Ordering::Relaxed);
                 let last = obs.liveness_last_checked_drain.load(Ordering::Relaxed);
                 if drains.saturating_sub(last) >= DIRECT_LIVENESS_PROBE_EVERY_PERIODS {
@@ -514,7 +394,6 @@ fn drain_direct_capture(
         if want == 0 {
             break;
         }
-        // Read in ≤256-frame chunks (the scratch size) via io_i32().readi.
         let mut remaining = want;
         let mut stop = false;
         while remaining > 0 && !stop {
@@ -535,8 +414,8 @@ fn drain_direct_capture(
                     let got = n * channels;
                     input.obs.frames_read.fetch_add(n as u64, Ordering::Relaxed);
                     if let Some(r) = input.resampler.as_mut() {
-                        // No `>> 16` anywhere on this route (#2223), so a hi-res
-                        // host's low bits reach the sum.
+                        // No `>> 16` anywhere on this route (#2223), so a hi-res host's
+                        // low bits reach the sum.
                         r.push_input(&input.direct_scratch[..got]);
                     }
                     remaining = remaining.saturating_sub(n);
@@ -562,11 +441,8 @@ fn drain_direct_capture(
     Ok(())
 }
 
-/// Recover a direct-capture xrun (EPIPE/ESTRPIPE): count it, `try_recover` the
-/// PCM, restart it if not Running, and reset the resampler (a discontinuity).
-/// Best-effort — a failed recover just leaves the PCM for the next period's
-/// `avail_update` to re-observe (which will classify a hard failure as a device
-/// loss).
+/// Best-effort: after a failed recover the next period's `avail_update` classifies the
+/// handle. The resampler resets because an xrun is a discontinuity.
 fn recover_direct_xrun(pcm: &PCM, input: &mut Input, error: alsa::Error, op: &'static str) {
     input.note_xrun(Some(op));
     if pcm.try_recover(error, true).is_ok() && pcm.state() != State::Running {
@@ -577,16 +453,11 @@ fn recover_direct_xrun(pcm: &PCM, input: &mut Input, error: alsa::Error, op: &'s
     }
 }
 
-/// Hand a retired gadget handle to the opener thread, which closes it and
-/// immediately attempts the replacement open (#2533). Both are blocking device
-/// calls and neither may run in the render loop — a `PCM`'s `Drop` IS
-/// `snd_pcm_close`, so the handle has to travel rather than fall out of scope.
+/// Hand a retired gadget handle to the opener thread, which closes it and immediately
+/// attempts the replacement open (#2533).
 ///
-/// With no opener at all (spawn failed at construction — logged once there) the
-/// handle is dropped here: a close on the render thread, the only alternative
-/// to leaking the descriptor on a lane that has no worker to hand it to. With
-/// an opener present the handle is always taken — queued, or parked for the
-/// next request — and never closed here.
+/// With no opener (its spawn failed at construction) the handle is closed here, on the
+/// render thread: the only alternative to leaking the descriptor.
 fn hand_retired_handle_to_opener(input: &mut Input, retire: Option<PCM>) {
     let device = direct_device(input);
     let open_period = direct_open_period(input);
@@ -604,9 +475,8 @@ fn hand_retired_handle_to_opener(input: &mut Input, retire: Option<PCM>) {
     }
 }
 
-/// The device this lane opens, from the ONE place it is recorded (the lane's
-/// observability, seeded at construction), so a reopen uses the same geometry as
-/// the initial open rather than a hardcoded default.
+/// From the lane's observability, seeded at construction, so a reopen uses the same
+/// device as the initial open.
 fn direct_device(input: &Input) -> String {
     input
         .direct_obs
@@ -615,7 +485,6 @@ fn direct_device(input: &Input) -> String {
         .unwrap_or_default()
 }
 
-/// The open period this lane negotiated at construction.
 fn direct_open_period(input: &Input) -> u32 {
     input
         .direct_obs
@@ -624,16 +493,8 @@ fn direct_open_period(input: &Input) -> u32 {
         .unwrap_or(DIRECT_PERIOD_FRAMES)
 }
 
-/// While `Absent`: adopt a finished open if the opener thread has one ready, else
-/// count the period-based retry latch down and QUEUE the next attempt when it
-/// reaches 0. No wall clock — the countdown is one decrement per render
-/// period — and no blocking: the `snd_pcm_open` runs on
-/// `fanin-direct-opener`, so an unattachable gadget costs this loop one
-/// non-blocking `try_recv` per period instead of a full open attempt every ~2 s
-/// inside the period budget. A successful reopen transitions to `Present` and
-/// re-primes the resampler from fresh input; a failed one re-arms the latch (one
-/// retry per ~2 s) and stays Absent. Exactly one `present`/`absent` transition
-/// log line.
+/// While `Absent`: adopt a finished open, or count the retry latch down and QUEUE the
+/// next attempt when it reaches 0. Never blocks.
 fn maybe_reopen_direct(direct: DirectCapture, input: &mut Input) -> DirectCapture {
     let DirectCapture::Absent {
         periods_until_retry,
@@ -641,11 +502,9 @@ fn maybe_reopen_direct(direct: DirectCapture, input: &mut Input) -> DirectCaptur
     else {
         return direct;
     };
-    // 1. Did a queued open finish? One non-blocking `try_recv`.
     if let Some(outcome) = input.direct_opener.as_mut().and_then(|o| o.poll()) {
         return adopt_open_outcome(outcome, input);
     }
-    // 2. Nothing ready: count down, then queue one attempt.
     if periods_until_retry > 0 {
         return DirectCapture::Absent {
             periods_until_retry: periods_until_retry - 1,
@@ -653,10 +512,8 @@ fn maybe_reopen_direct(direct: DirectCapture, input: &mut Input) -> DirectCaptur
     }
     let device = direct_device(input);
     let open_period = direct_open_period(input);
-    // A `None` opener (spawn failed) cannot self-heal without blocking the render
-    // loop, and blocking it is the defect: stay Absent (silence) with the latch
-    // re-armed. `request` is also a no-op while one is already in flight, so a
-    // slow open can never be re-queued into a backlog.
+    // A `None` opener stays Absent: an open here would block the render loop. `request`
+    // is a no-op while one is already in flight.
     let queued = match input.direct_opener.as_mut() {
         Some(opener) => opener.request(None, &device, open_period),
         None => false,
@@ -679,30 +536,17 @@ fn adopt_open_outcome(outcome: DirectOpenOutcome, input: &mut Input) -> DirectCa
         } => {
             if let Some(obs) = &input.direct_obs {
                 obs.present.store(true, Ordering::Relaxed);
-                // Fresh handle: clear the flowing→dead latch. The reopened PCM
-                // must observe avail > 0 at least once before a new zero-avail run
-                // can be classified as a zombie again — so a reopen that lands back
-                // on a still-zombie gadget (card node exists, avail stays 0) does
-                // NOT immediately re-fire, bounding reopens to one per real rebuild.
+                // A reopen can land back on a still-dead gadget. The fresh PCM must see
+                // avail > 0 before another zombie verdict, which bounds reopens to one
+                // per real rebuild.
                 obs.frames_flowed_since_open.store(false, Ordering::Relaxed);
-                // The liveness probe needs no per-handle re-capture — it queries
-                // the LIVE reopened handle each tick — so there is no baseline
-                // to (re)arm and no way for a racy open to permanently disarm
-                // the signal. Re-base only the cadence anchor to
-                // the current (cumulative-since-boot) drain count so the first probe
-                // on the fresh handle waits a full interval PAST this reopen rather
-                // than firing immediately (the drain count never resets, so storing 0
-                // here would look like a full interval had already elapsed). If the
-                // reopen landed back on a still-dead gadget, the next probe one
-                // interval out re-detects it and re-fires — bounded to one reopen per
-                // interval, never a permanent disarm.
+                // Re-based on the drain count, which never resets, so the first probe
+                // on the fresh handle waits a full interval.
                 obs.liveness_last_checked_drain.store(
                     obs.drain_stats.count.load(Ordering::Relaxed),
                     Ordering::Relaxed,
                 );
-                // Re-store the freshly negotiated buffer: a device re-enumeration
-                // could in principle land a different (still valid) geometry, so
-                // STATUS tracks the live PCM, not the initial open's number.
+                // A re-enumerated device could land a different (still valid) geometry.
                 obs.buffer_frames
                     .store(negotiated_buffer as u64, Ordering::Relaxed);
                 let opens = obs.opens.fetch_add(1, Ordering::Relaxed) + 1;
@@ -718,10 +562,7 @@ fn adopt_open_outcome(outcome: DirectOpenOutcome, input: &mut Input) -> DirectCa
             DirectCapture::Present(pcm)
         }
         DirectOpenOutcome::Failed { errno, detail } => {
-            // Still absent — re-arm the retry latch. No per-retry log (only the
-            // present/absent transitions log); the errno and detail are kept
-            // at debug so a persistent open failure is diagnosable without
-            // per-2 s journal spam on an unplugged host.
+            // Debug only: an unplugged host must not write to the journal every ~2 s.
             if let Some(obs) = &input.direct_obs {
                 log::debug!(
                     "event=fanin.usb_direct.reopen_failed device={} errno={} detail={} \
@@ -741,18 +582,15 @@ fn adopt_open_outcome(outcome: DirectOpenOutcome, input: &mut Input) -> DirectCa
 
 #[cfg(test)]
 mod tests {
-    //! The USB DIRECT lane's ABSENT-arm state machine: what each event the
-    //! render loop can hand a handle-less lane does to its state and its
-    //! counters. `DirectCapture::Present` carries a live `alsa::PCM`, so the
-    //! transitions INTO it happen only on hardware — nothing here opens a PCM.
+    //! The ABSENT-arm state machine. `DirectCapture::Present` carries a live
+    //! `alsa::PCM`, so the transitions INTO it happen only on hardware.
 
     use super::*;
 
     use crate::mixer::pcm_open::lane_input;
 
-    /// A device name no box has, so the opener thread's `snd_pcm_open` can only
-    /// ever fail. The worker is REAL (stubbing it would test a lane shape no box
-    /// runs), but it never reaches hardware.
+    /// A device name no box has: the opener thread is REAL, and its `snd_pcm_open` can
+    /// only ever fail.
     const TEST_DEVICE: &str = "hw:JtsAbsentGadget";
 
     /// The events an Absent lane sees other than the plain render period, which
@@ -765,8 +603,7 @@ mod tests {
         Retire,
     }
 
-    /// A lane with no capture handle, shaped like `open_direct_input`'s
-    /// gadget-absent-at-startup result.
+    /// Shaped like `open_direct_input`'s gadget-absent-at-startup result.
     fn absent_lane(periods_until_retry: u64) -> Input {
         let obs = Arc::new(DirectObservability {
             device: TEST_DEVICE.to_string(),
@@ -808,17 +645,14 @@ mod tests {
     fn absent_lane_transitions() {
         // (step, resulting latch, open attempts spent)
         for (step, expect_latch, expect_attempts) in [
-            // The attempt was counted when it was queued, so adopting its
-            // failure spends nothing — it only re-arms the cadence.
+            // The attempt was counted when it was queued.
             (Step::OpenFailed, DIRECT_REOPEN_RETRY_PERIODS, 1),
-            // Close + replacement open travel as ONE request, counted once. The
-            // resulting latch is the retiring caller's to choose, so the state
-            // it was handed is unchanged here.
+            // Close + replacement open travel as ONE request; the latch is the retiring
+            // caller's to choose.
             (Step::Retire, 0, 1),
         ] {
             let mut input = absent_lane(0);
-            // Every row starts from a lane that has already queued one attempt,
-            // the only way production reaches either event.
+            // Production reaches either event only with one attempt queued.
             hand_retired_handle_to_opener(&mut input, None);
             let direct = input.direct.take().expect("direct lane");
             let next = match &step {
@@ -838,7 +672,6 @@ mod tests {
                 expect_attempts,
                 "{step:?}",
             );
-            // No step without a device may claim the lane is capturing.
             assert!(!obs.present.load(Ordering::Relaxed), "{step:?}");
             assert_eq!(obs.opens.load(Ordering::Relaxed), 0, "{step:?}");
         }
@@ -846,8 +679,7 @@ mod tests {
 
     #[test]
     fn reopen_latch_spends_one_attempt_per_cadence() {
-        // One render period each, from a fresh lane: the latch counts down by
-        // exactly one and only a latch at 0 queues an open.
+        // One render period each: only a latch at 0 queues an open.
         for (start, expect_latch, expect_attempts) in [
             (
                 DIRECT_REOPEN_RETRY_PERIODS,
