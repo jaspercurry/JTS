@@ -121,8 +121,7 @@ def read_state(path: str = PEERING_ENV_FILE) -> dict[str, str]:
     This is the small public helper for web/doctor surfaces that need to
     display or update the current peering setting without constructing a full
     :class:`PeeringConfig` (which may create a missing peer id). Missing or
-    unreadable files resolve to ``{}``, matching ``load_config``'s fail-soft
-    default-off posture.
+    unreadable files resolve to ``{}``.
     """
     return dict(read_env_file_or_warn(path, logger=logger))
 
@@ -143,14 +142,13 @@ def state_primary(state: Mapping[str, str]) -> bool:
 def _ensure_peer_id(path: str = PEER_ID_FILE) -> str:
     """Read or generate the stable peer_id.
 
-    Idempotent: subsequent calls return the same UUID. First call on a
-    fresh install creates the file (mode 0644, owned by whoever is
-    running).
+    Idempotent: subsequent calls return the same UUID. The install creates
+    the file; this creates it (mode 0644, owned by whoever is running) only
+    when it is missing and peering is on.
 
     A peer_id is just a UUID4 string. We don't use the MAC address
     because the user might re-image the SD card on the same Pi and
-    expect the fleet to forget the old "instance"; UUID lets the user
-    `rm /var/lib/jasper/peer_id` to force a clean re-introduction.
+    expect the fleet to forget the old "instance".
     """
     try:
         existing = open(path).read().strip()

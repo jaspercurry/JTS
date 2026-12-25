@@ -74,9 +74,9 @@ _FIT_EPSILON_SEC = 1e-6
 # bond is long-lived; a 30-minute window comfortably covers the current /
 # most-recent AirPlay session without scanning the whole journal.
 _JOURNAL_LOOKBACK = "-30min"
-# Matches airplay_health.SUBPROCESS_TIMEOUT_SEC and the other /state probes:
-# the read returns tiny server-side-filtered output (-g) and never legitimately
-# needs longer, so a 2 s cap bounds the worst-case cold-window /state stall.
+# Matches airplay_health.SUBPROCESS_TIMEOUT_SEC: the read returns tiny
+# server-side-filtered output (-g) and never legitimately needs longer, so a
+# 2 s cap bounds the worst-case cold-window page stall.
 _JOURNAL_TIMEOUT_SEC = 2
 
 _NOTIFIED_RE = re.compile(r"Stream-specified latency is (\d+) frames")
