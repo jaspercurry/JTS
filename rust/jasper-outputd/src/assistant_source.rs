@@ -2,24 +2,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! The real assistant-audio render/gain engine, plus the DAC-write sink
-//! `OutputCore` calls unconditionally each period.
-//!
-//! `AssistantSource` is not a test double despite the `Fake*` company it keeps
-//! here: it is the per-period gain-ramp/mute/reference render path
-//! `OutputCore` runs on every real assistant reply, on both the
-//! ALSA daemon path (`OutputCore::new_for_daemon`, `main.rs::run_alsa`) and
-//! the parked runtime (`main.rs::run_fake`) the audio-hardware reconciler
-//! selects when it recognizes no output DAC.
-//!
-//! `FakeDacSink` keeps its name: the only daemon-reachable construction
-//! (`OutputCore::new_for_daemon`, used by both `run_alsa` and `run_fake`)
-//! always passes `discarding()`, which sets `max_periods = Some(0)` — so
-//! `write_period` returns immediately without storing anything, behaviorally
-//! inert in every configuration the real binary can reach. The plain
-//! accumulating constructor (`FakeDacSink::new()`, `max_periods = None`) is
-//! reachable only from direct unit-test construction via `OutputCore::new()`,
-//! never from `main.rs`.
+//! The assistant-audio render engine `OutputCore` runs each period: gain ramp,
+//! mute, and the playout facts of a drained segment.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -295,44 +279,5 @@ impl AssistantSource {
                 (remaining_samples / self.channels) as u64
             })
             .sum()
-    }
-}
-
-pub struct FakeDacSink {
-    pub periods: VecDeque<Vec<ProgramSample>>,
-    max_periods: Option<usize>,
-}
-
-impl FakeDacSink {
-    pub fn new() -> Self {
-        Self {
-            periods: VecDeque::new(),
-            max_periods: None,
-        }
-    }
-
-    pub fn discarding() -> Self {
-        Self {
-            periods: VecDeque::new(),
-            max_periods: Some(0),
-        }
-    }
-
-    pub fn write_period(&mut self, samples: &[ProgramSample]) {
-        if self.max_periods == Some(0) {
-            return;
-        }
-        if let Some(max_periods) = self.max_periods {
-            while self.periods.len() >= max_periods {
-                self.periods.pop_front();
-            }
-        }
-        self.periods.push_back(samples.to_vec());
-    }
-}
-
-impl Default for FakeDacSink {
-    fn default() -> Self {
-        Self::new()
     }
 }

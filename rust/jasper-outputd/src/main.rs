@@ -26,7 +26,7 @@ use jasper_outputd::config::{
     BackendMode, Config, ASSISTANT_REFERENCE_PATH, CONTENT_FORMAT, DAC_CONTENT_RING_SLOTS,
 };
 use jasper_outputd::content_fill::{ContentFill, ContentFillEdge};
-use jasper_outputd::core::{OutputCore, PeriodReport};
+use jasper_outputd::core::OutputCore;
 use jasper_outputd::dac_content::DacContentSource;
 use jasper_outputd::reference::ReferenceSideOutputs;
 use jasper_outputd::shm_ring_source::ShmRingSource;
@@ -90,13 +90,7 @@ fn main() -> Result<()> {
     jasper_daemon::lock_memory(EVENT_PREFIX);
 
     let result = match config.backend {
-        BackendMode::Fake => {
-            let mut core = OutputCore::new_for_daemon(
-                config.period_frames,
-                AssistantLoudnessConfig::default(),
-            );
-            run_fake(&config, &mut core, &state, once, &shutdown)
-        }
+        BackendMode::Fake => run_fake(&config, &state, once, &shutdown),
         BackendMode::Alsa => run_alsa(&config, &state, once, &shutdown),
     };
 
@@ -176,9 +170,11 @@ fn runtime_error_exit_code(error: &anyhow::Error) -> Option<i32> {
     }
 }
 
+/// The parked runtime `jasper-audio-hardware-reconcile` selects when it
+/// recognizes no output DAC: nothing to play to, but STATUS and the watchdog
+/// still see one period of progress per period.
 fn run_fake(
     config: &Config,
-    core: &mut OutputCore,
     state: &OutputdState,
     once: bool,
     shutdown: &Arc<AtomicBool>,
@@ -186,16 +182,16 @@ fn run_fake(
     let period = period_duration(config.period_frames);
     notify_ready(config, state)?;
 
-    while !shutdown.load(Ordering::Relaxed) {
-        let report = core.step();
-        state.mark_period(
-            fake_counters(core.frames_written()),
-            report.reference_sequence,
-            report.clipped_samples,
-        );
+    let mut counters = IoCounters::default();
+    for sequence in 0.. {
+        if shutdown.load(Ordering::Relaxed) {
+            break;
+        }
+        counters.dac_frames_written += u64::from(config.period_frames);
+        state.mark_period(counters, sequence, 0);
         if once {
-            log_once(report);
-            return Ok(());
+            log_once(counters.dac_frames_written, sequence, 0);
+            break;
         }
         thread::sleep(period);
     }
@@ -350,8 +346,7 @@ fn run_alsa(
             MAX_PENDING_FRAMES,
             config.tts_program_duck_db,
         );
-        let mut core =
-            OutputCore::new_for_daemon(config.period_frames, AssistantLoudnessConfig::default());
+        let mut core = OutputCore::new(config.period_frames, AssistantLoudnessConfig::default());
         // Publish the assistant-loudness snapshot into the shared STATUS cell
         // each period (the same shape fan-in exposes under tts.assistant_loudness).
         core.set_loudness_sink(Arc::clone(&metrics.loudness));
@@ -521,8 +516,7 @@ fn run_alsa(
             state.mark_period(sink.counters(), reference_sequence, clipped);
         }
         if once {
-            log::info!(
-                "event=outputd.once frames_written={} reference_sequence={} clipped_samples={}",
+            log_once(
                 sink.counters().dac_frames_written,
                 reference_sequence,
                 period_clipped_samples,
@@ -637,23 +631,10 @@ fn notify_ready(config: &Config, state: &OutputdState) -> Result<()> {
     Ok(())
 }
 
-fn fake_counters(frames_written: u64) -> IoCounters {
-    IoCounters {
-        content_frames_read: 0,
-        content_empty_period_count: 0,
-        content_partial_period_count: 0,
-        content_eagain_count: 0,
-        dac_frames_written: frames_written,
-        dac_xrun_count: 0,
-    }
-}
-
-fn log_once(report: PeriodReport) {
+fn log_once(frames_written: u64, reference_sequence: u64, clipped_samples: u32) {
     log::info!(
-        "event=outputd.once frames_written={} reference_sequence={} clipped_samples={}",
-        report.frames_written,
-        report.reference_sequence,
-        report.clipped_samples
+        "event=outputd.once frames_written={frames_written} \
+         reference_sequence={reference_sequence} clipped_samples={clipped_samples}"
     );
 }
 
