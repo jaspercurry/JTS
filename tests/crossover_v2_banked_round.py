@@ -586,7 +586,10 @@ def _seat_capture(
     signal = np.fft.irfft(spectrum * 10 ** (np.interp(freqs, SEAT_GRID_HZ, magnitude) / 20), n=len(stimulus))
     signal = np.concatenate((np.zeros(800), signal, np.zeros(5000)))
     wav = encode_wav_s32((signal * (2**31 - 1)).astype(np.int32), sample_rate_hz=program.sample_rate_hz)
-    artifact = store.evidence.publish_raw_artifact(f"seat-{index}.wav", wav)
+    path = store.evidence.bundle_dir / "summed" / f"seat-{index}.wav"
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(wav)
+    artifact = store.evidence.identify_artifact(f"summed/{path.name}")
     record_artifact(store.evidence.bundle_dir, artifact.relative_path, kind="jts_measurement_capture")
     return {"wav_path": artifact.relative_path, "wav_sha256": artifact.sha256,
             "program": program.to_dict(), "measurement_status": "captured",

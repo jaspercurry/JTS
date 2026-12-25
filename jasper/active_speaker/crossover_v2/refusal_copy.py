@@ -701,7 +701,6 @@ _STORE_COPY: dict[str, str] = {
     "commissioning_evidence_persist_failed": "The speaker could not save this measurement.",
     "commissioning_evidence_persist_outcome_unknown": "The speaker could not confirm that this measurement was saved.",
     "commissioning_evidence_too_large": "A saved measurement file is larger than its size limit.",
-    "commissioning_evidence_total_too_large": "This session's saved measurements are at their total size limit.",
     "commissioning_evidence_wrong_authority": "The saved measurements belong to another session, or the session cannot "
                                               "be opened.",
 }
