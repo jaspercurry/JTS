@@ -63,8 +63,9 @@ pytestmark = pytest.mark.usefixtures("no_real_pi_paths")
 #: cannot vanish from both sides of a comparison.
 _SHORT_KEYS = {"speaker", "stages", "tune", "base", "declared", "setup", "notes", "next"}
 _ENVELOPE = {"view", "schema", "subject", "parameters"}
-#: The call that starts each program's next round.
-NEEDS_ROUND = {program: ["plan", "--program", program] for program in ("speaker", "rear", "bass", "room")}
+#: The call each program's next step starts with: a round, or for the rear the recipe, which needs no microphone.
+STARTS = {**{program: ["plan", "--program", program] for program in ("speaker", "bass", "room")},
+          "rear": ["fit", "rear", "--out", "<document.json>"]}
 
 
 @pytest.fixture(autouse=True)
@@ -411,7 +412,7 @@ def test_status_names_the_base_a_call_uses_and_its_source(tmp_path, monkeypatch,
     assert {key: answer["base"].get(key) for key in ("source", "id", "banked")} == {
         "source": "declared", "id": None if page else declared, "banked": [banked.fingerprint]}
     assert (answer["base"].get("person_saves_tune_at") == "http://jts3.local/sound/speaker/") is page
-    assert _local(answer["next"][0]["call"]) == NEEDS_ROUND["speaker"]
+    assert _local(answer["next"][0]["call"]) == STARTS["speaker"]
     assert ("person" in answer["next"][0]) is page
     _no_call_is_status_itself(answer)
     if page:
@@ -502,6 +503,8 @@ def test_status_reports_stages_tune_and_next(tmp_path, monkeypatch, capsys, rear
     # does first.
     _no_call_is_status_itself(answer)
     assert answer["next"][0]["person"]
+    if expected[1] not in ("complete", "round_available"):
+        assert STARTS[expected[0]] in [_local(one["call"]) for one in answer["next"]]
     assert packet_builder == []
     assert _tree(tmp_path) == before
 
@@ -649,14 +652,14 @@ def test_with_nothing_declared_the_setup_calls_come_first_and_say_what_the_perso
     assert answer["setup"] == {"mic": None, "geometry": "none"}
     assert [_setup_words(one) for one in answer["next"][:2]] == [["setup", "mic", "models"], ["setup", "geometry", "set"]]
     assert all(one["person"] for one in answer["next"][:2])
-    assert _local(answer["next"][2]["call"]) == NEEDS_ROUND["speaker"]
+    assert _local(answer["next"][2]["call"]) == STARTS["speaker"]
 
 
 def test_with_both_declared_the_setup_key_is_small_and_next_is_the_run(capsys):
     _, answer = _tune([], capsys)
 
     assert answer["setup"] == {"mic": {"model": "other", "calibrated": True, "sensitivity": True}, "geometry": "declared"}
-    assert _local(answer["next"][0]["call"]) == NEEDS_ROUND["speaker"]
+    assert _local(answer["next"][0]["call"]) == STARTS["speaker"]
 
 
 def test_a_mic_whose_calibration_is_gone_is_uncalibrated_and_names_the_mic_call(tmp_path, capsys):

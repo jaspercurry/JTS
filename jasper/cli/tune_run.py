@@ -24,7 +24,7 @@ from jasper.active_speaker.crossover_v2.contracts import CrossoverV2FlowError
 from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS, REASON_USER_STOPPED, SETUP_CALLS, CrossoverV2Refused
 from jasper.active_speaker.crossover_v2.round_inputs import round_artifact_dir
 from jasper.active_speaker.measurement_programs import (
-    RUNNABLE_PROGRAMS, DriverNotOfferedError, LayoutNotOfferedError, PosesNameALayoutError, UnknownPresetError,
+    PURPOSE_REAR, RUNNABLE_PROGRAMS, DriverNotOfferedError, LayoutNotOfferedError, PosesNameALayoutError, UnknownPresetError,
     available_presets, first_plan, near_field_drivers, trial_preset,
 )
 from jasper.active_speaker.movers import MOVER_ARM, MOVER_CONFIRMED, MOVERS
@@ -34,7 +34,7 @@ from jasper.active_speaker.preset_catalog import preset_catalog
 from jasper.active_speaker.round_copy import packet_lines, status_lines
 from jasper.active_speaker.run_request import REQUEST_KEYS, RunRequest, resolve_plan, run_envelope, run_mover
 from jasper.active_speaker.setup_status import conductor_status
-from jasper.active_speaker.tuning_calls import TUNE, program_call, tune_call
+from jasper.active_speaker.tuning_calls import FIT_REAR, TUNE, program_call, tune_call
 from jasper.active_speaker.wizard_client import (
     CSRF_PAGE_PATH, REASON_RUN_NOT_LIVE, REASON_WAIT_TIMEOUT, WizardClient, connection_args, error_of, wait_for_round,
 )
@@ -166,12 +166,16 @@ def _cmd_catalog(args: argparse.Namespace) -> int:
     rows = presets if args.detail else [_catalog_row(row) for row in presets]
     action = commissioning_coordinator.load_commissioning_view().get("next_action") or {}
     ready = next((row["preset"] for row in map(_catalog_row, presets) if row["ready"]), None)
+    words: tuple[str, ...]
+    if action.get("id") == "run_program":
+        words, why = FIT_REAR if action["program"] == PURPOSE_REAR else (
+            ("plan", "--program", action["program"]), f"{action['label']} ({action['reason_code']})")
+    elif ready:
+        words, why = ("plan", "--program", ready), "the preflight and price of one run"
+    else:
+        words, why = ("plan", "--detail"), "each preset's layouts and why it is blocked"
     return answer("plan", schema=ANSWER_SCHEMAS["plan"], subject={}, parameters={"detail": args.detail},
-                  line=f"{len(rows)} presets", presets=rows,
-                  next=[_call("plan", "--program", action["program"], why=f"{action['label']} ({action['reason_code']})")
-                        if action.get("id") == "run_program" else
-                        _call("plan", "--program", ready, why="the preflight and price of one run") if ready
-                        else _call("plan", "--detail", why="each preset's layouts and why it is blocked")])
+                  line=f"{len(rows)} presets", presets=rows, next=[_call(*words, why=why)])
 
 
 def _cmd_plan(args: argparse.Namespace) -> int:

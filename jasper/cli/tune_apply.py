@@ -18,9 +18,7 @@ from jasper.active_speaker.crossover_v2.prescription_document import (
     PrescriptionDocumentRefused, judge_prescription_document, reset_prescription_document, unnamed_base,
 )
 from jasper.active_speaker.crossover_v2.refusal_copy import REASON_SAVED_TUNE_UNAVAILABLE, TIMING_RESET_NOTE
-from jasper.active_speaker.measurement_programs import (
-    PROGRAM_ROWS, PURPOSE_SPEAKER, RUNNABLE_PROGRAMS, first_plan,
-)
+from jasper.active_speaker.measurement_programs import PROGRAM_ROWS, PURPOSE_SPEAKER, RUNNABLE_PROGRAMS
 from jasper.active_speaker.tuning_calls import TUNE, tune_call
 from jasper.active_speaker.wizard_client import (
     CSRF_PAGE_PATH, REASON_ANSWER_LOST, WizardClient, apply_by_fingerprint, connection_args,
@@ -154,7 +152,8 @@ def _answer(args: argparse.Namespace, result: Mapping[str, Any], before: Mapping
         next_calls = [{"call": tune_call(*_STATUS[0][1:], installed=True), "why": _STATUS[1]}]
     else:
         stage = changed[0] if changed else args.reset if args.reset not in (None, ALL) else PURPOSE_SPEAKER
-        run = first_plan(stage).preset
+        # The first run of the rear program plays the rear stage off (ADR-0386); its trial plays it.
+        run = next(row.trial[0][0] for row in PROGRAM_ROWS if row.purpose == stage)
         round_name = run.partition("/")[0]
         where = "" if round_name == stage else f", in the {round_name} round"
         next_calls = [{"call": tune_call("plan", "--program", run, installed=True),

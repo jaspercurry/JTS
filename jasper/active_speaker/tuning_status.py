@@ -42,12 +42,12 @@ from .crossover_v2.round_inputs import (
 )
 from .design_draft import ActiveSpeakerDesignDraftError, load_design_draft
 from .driver_safety import driver_passbands_from_safety_profile
-from .measurement_programs import IN_ROOM_OPTIONS, PURPOSE_BASS, PURPOSE_ROOM, first_plan
+from .measurement_programs import IN_ROOM_OPTIONS, PURPOSE_BASS, PURPOSE_REAR, PURPOSE_ROOM, first_plan
 from .output_contract import classify_output_contract, topology_rear_cabinets
 from .rear_recipe import REAR_BASIS_STALE, rear_basis_changes
 from .round_bank import RoundBankError, list_rounds, resolve_round
 from .session_volume_plan import MAX_WALL_CLOCK_CEILING_S
-from .tuning_calls import program_call, tune_call
+from .tuning_calls import FIT_REAR, program_call, tune_call
 from .tuning_notes import read_notes
 
 #: The most calls ``next`` names, most useful first, unless more rounds wait: three waiting rounds and a setup call.
@@ -278,7 +278,7 @@ def rear_basis_stale(document: Mapping[str, Any] | None) -> dict[str, Any] | Non
         return None
     changed = rear_basis_changes(document, geometry, len(topology_rear_cabinets(topology)) or None)
     return {"code": REAR_BASIS_STALE, "changed": changed,
-            "call": tune_call("fit", "rear", "--out", "<document.json>", installed=True)} if changed else None
+            "call": tune_call(*FIT_REAR[0], installed=True)} if changed else None
 
 
 def _needs_round(program: str, why: str) -> dict[str, str]:
@@ -327,9 +327,10 @@ class _Speaker:
 
     def next(self, setup: list[dict[str, str]]) -> list[dict[str, str]]:
         """The one producer of status's ``next`` calls: a ``facts`` call for each round that waits for its
-        document, then the ``setup`` calls a run needs, then the call :func:`next_program_action` leads to, each
-        spelled as the speaker runs it. With no base, the first call says how one comes to exist. Bass is designed on
-        the room's round, so the room row names it too while that round is bass's and bass is not applied."""
+        document, then ``fit rear`` when the rear is the next stage, since it needs no run, then the ``setup`` calls
+        a run needs, then the call :func:`next_program_action` leads to, each spelled as the speaker runs it. With no
+        base, the first call says how one comes to exist. Bass is designed on the room's round, so the room row names
+        it too while that round is bass's and bass is not applied."""
         bass = (self.rounds.get(PURPOSE_BASS) or {}).get("round_id") if not self.layers.get(PURPOSE_BASS) else None
         calls = [_call("facts", "--round", round_id, *(("--stage", name) if name in IN_ROOM_OPTIONS else ()),
                        why=f"design the {name} layer{' and the bass stage' if name == PURPOSE_ROOM and round_id == bass else ''}"
@@ -340,6 +341,9 @@ class _Speaker:
         if action["reason_code"] == "complete":
             tail = [_call("status", "--rounds", why="every program is applied: the banked rounds")]
         elif action.get("round_dir"):
+            tail = []
+        elif program == PURPOSE_REAR:
+            calls.append(_call(*FIT_REAR[0], why=FIT_REAR[1]))
             tail = []
         else:
             plan = first_plan(program)

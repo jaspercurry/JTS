@@ -1002,18 +1002,22 @@ def test_plan_lists_every_preset_and_prices_what_the_page_offers(monkeypatch, ca
     assert short["next"]
 
 
-@pytest.mark.parametrize("action,program", [
-    ({"id": "run_program", "program": "rear", "label": "Measure the rear", "reason_code": "never_measured"}, "rear"),
-    ({"id": None, "program": None, "label": "Tuning complete", "reason_code": "complete"}, "drivers/each"),
+@pytest.mark.parametrize("action,words", [
+    ({"id": "run_program", "program": "room", "label": "Measure the room", "reason_code": "never_measured"},
+     ("plan", "--program", "room")),
+    ({"id": "run_program", "program": "rear", "label": "Measure the rear", "reason_code": "never_measured"},
+     ("fit", "rear", "--out", "<document.json>")),
+    ({"id": None, "program": None, "label": "Tuning complete", "reason_code": "complete"},
+     ("plan", "--program", "drivers/each")),
 ])
-def test_plan_names_the_program_the_speaker_needs_next(monkeypatch, capsys, action, program):
-    """``plan`` names the program the commissioning view measures next, else the first ready preset."""
+def test_plan_names_the_step_the_speaker_needs_next(monkeypatch, capsys, action, words):
+    """``plan`` names the next step of the commissioning view's program, else the first ready preset."""
     topology = _rear_pair("mono")[1]
     monkeypatch.setattr(tune_run, "resolve_conductor_context", lambda *_args, **_kwargs: _speaker_context(topology))
     monkeypatch.setattr(tune_run, "conductor_status", lambda: {})
     monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda: {"next_action": action})
     code, body = _tune(["plan"], _opener(), monkeypatch, capsys)
-    assert code == EXIT_OK and _calls(body)[0] == tune_call("plan", "--program", program, installed=True)
+    assert code == EXIT_OK and _calls(body)[0] == tune_call(*words, installed=True)
 
 
 def test_plan_refuses_by_code_when_the_speaker_cannot_measure(monkeypatch, capsys):
