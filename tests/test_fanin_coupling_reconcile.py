@@ -19,6 +19,7 @@ SHIPPED_RING_CONF_D = (
 
 from jasper.platform import source_intent_units as units
 from jasper.route.settings import RuntimeEnvAction
+from jasper.platform.atomic_io import advisory_file_lock
 from jasper.platform.env_file import read_value
 from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
 from jasper.cli import fanin_coupling_reconcile
@@ -514,64 +515,14 @@ def test_cli_requires_a_choice_or_auto(monkeypatch):
 # so their ordered daemon transitions cannot interleave.
 
 
-def test_entry_lock_acquires_and_stamps_pid(tmp_path):
-    import os
-
-    from jasper.route import coupling as cr
-
-    lock = cr._acquire_entry_lock(tmp_path / "l.lock", timeout_seconds=0.5)
-    assert lock.outcome == "acquired" and lock.fh is not None
-    # The holder's pid is stamped for the contention log line.
-    assert (tmp_path / "l.lock").read_text().strip() == str(os.getpid())
-    lock.fh.close()
-
-
-def test_entry_lock_bounded_wait_then_contended(tmp_path):
-    """A second acquisition while held must give up within the bounded wait and
-    name the holder — never block open-ended. (flock is per-open-description,
-    so a second open() in the SAME process contends like a second process.)"""
-    import os
-    import time as _time
-
-    from jasper.route import coupling as cr
-
-    held = cr._acquire_entry_lock(tmp_path / "l.lock", timeout_seconds=0.5)
-    assert held.outcome == "acquired"
-    t0 = _time.monotonic()
-    second = cr._acquire_entry_lock(
-        tmp_path / "l.lock", timeout_seconds=0.3, poll_seconds=0.05
-    )
-    elapsed = _time.monotonic() - t0
-    assert second.outcome == "contended" and second.fh is None
-    assert str(os.getpid()) in second.detail
-    assert elapsed < 5.0  # bounded, not open-ended
-    held.fh.close()
-
-
-def test_entry_lock_fails_open_when_unopenable(tmp_path, caplog):
-    """A broken lock path (no /run on a dev host, non-root probe) must not
-    brick reconciles: fail-open at WARNING, no lock held."""
-    import logging
-
-    from jasper.route import coupling as cr
-
-    with caplog.at_level(logging.WARNING, logger="jasper.route.coupling"):
-        lock = cr._acquire_entry_lock(
-            tmp_path / "missing-dir" / "l.lock", timeout_seconds=0.1
-        )
-    assert lock.outcome == "unavailable" and lock.fh is None
-    fields = event_fields(caplog, "fanin.coupling_reconcile")
-    assert fields["result"] == "entry_lock_unavailable"
-
-
-def test_cli_proceeds_unserialized_when_lock_unavailable(monkeypatch, tmp_path):
+def test_cli_proceeds_unserialized_when_lock_unavailable(monkeypatch, tmp_path, caplog):
     """The fail-open SAFETY PROPERTY at the level it actually lives: an
     unopenable lock file must NOT brick the reconcile — main() runs the verb
     unserialized (returning its real result), never fails closed."""
     from jasper.route import coupling as cr
 
-    # A lock path whose parent dir does not exist -> os.open raises -> unavailable.
-    monkeypatch.setattr(fanin_coupling_reconcile, "ENTRY_LOCK_PATH", str(tmp_path / "no-such-dir" / "l.lock"))
+    # A directory cannot be opened as the lock file.
+    monkeypatch.setattr(fanin_coupling_reconcile, "ENTRY_LOCK_PATH", str(tmp_path))
     monkeypatch.setattr("jasper.platform.env_load.load_env_files", lambda *a, **k: None)
     ran = {"auto": 0}
 
@@ -586,10 +537,13 @@ def test_cli_proceeds_unserialized_when_lock_unavailable(monkeypatch, tmp_path):
 
     monkeypatch.setattr(fanin_coupling_reconcile, "reconcile_auto", fake_auto)
 
-    rc = fanin_coupling_reconcile.main(["--auto"])
+    with caplog.at_level(logging.WARNING, logger="jasper.route.coupling"):
+        rc = fanin_coupling_reconcile.main(["--auto"])
 
     assert rc == 0  # verb ran and succeeded despite no lock
     assert ran["auto"] == 1
+    fields = event_fields(caplog, "fanin.coupling_reconcile")
+    assert fields["result"] == "entry_lock_unavailable"
 
 
 @pytest.mark.parametrize("argv", [["--auto"], [COUPLING_SHM_RING]])
@@ -636,12 +590,9 @@ def test_cli_verbs_run_under_entry_lock(monkeypatch, tmp_path, argv):
     rc = fanin_coupling_reconcile.main(argv)
     assert rc == 0
     assert observed == {"held": True}
-    # ...and released after the pass, its pid stamp cleared: a fresh acquire
-    # succeeds immediately and a later contention line names no finished pass.
-    assert lock_path.read_text() == ""
-    again = cr._acquire_entry_lock(lock_path, timeout_seconds=0.2)
-    assert again.outcome == "acquired"
-    again.fh.close()
+    # ...and released after the pass.
+    probe_lock()
+    assert observed == {"held": False}
 
 
 @pytest.mark.parametrize(
@@ -654,26 +605,20 @@ def test_cli_entry_lock_contention_stops_before_the_verb(
     """#5868: a verb that loses the lock race stops BEFORE any env write or
     daemon op. `--auto` exits 0, so its oneshot never lands `failed` while the
     holder converges the box; the operator verb fails for the person watching."""
-    from jasper.route import coupling as cr
-    from jasper.cli import fanin_coupling_reconcile
-
     lock_path = tmp_path / "entry.lock"
     monkeypatch.setattr(fanin_coupling_reconcile, "ENTRY_LOCK_PATH", str(lock_path))
     monkeypatch.setattr(fanin_coupling_reconcile, "ENTRY_LOCK_TIMEOUT_SECONDS", 0.2)
-    monkeypatch.setattr(fanin_coupling_reconcile, "ENTRY_LOCK_POLL_SECONDS", 0.05)
     monkeypatch.setattr("jasper.platform.env_load.load_env_files", lambda *a, **k: None)
     for verb in ("reconcile_auto", "reconcile_coupling"):
         monkeypatch.setattr(
             fanin_coupling_reconcile, verb, lambda *a, **k: pytest.fail("verb ran despite lock contention")
         )
 
-    held = cr._acquire_entry_lock(lock_path, timeout_seconds=0.5)
-    assert held.outcome == "acquired"
-    try:
-        with caplog.at_level(logging.WARNING, logger="jasper.route.coupling"):
-            assert fanin_coupling_reconcile.main(argv) == exit_code
-    finally:
-        held.fh.close()
+    with (
+        advisory_file_lock(lock_path),
+        caplog.at_level(logging.WARNING, logger="jasper.route.coupling"),
+    ):
+        assert fanin_coupling_reconcile.main(argv) == exit_code
 
     (record,) = event_records(caplog, "fanin.coupling_reconcile")
     assert record.levelno == level

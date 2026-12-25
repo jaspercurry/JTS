@@ -14,14 +14,11 @@ shared fan-in daemon (a brief glitch on every source), so it is change-gated.
 from __future__ import annotations
 
 import asyncio
-import fcntl
 import logging
 from collections.abc import Callable
 import os
-import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO
 
 from jasper.platform import restart_broker
 from jasper.platform.atomic_io import flock_held
@@ -53,10 +50,9 @@ OUTPUTD_UNIT = OUTPUTD_SERVICE
 # every voice stop; a reaped+recreated lock file would hand a second holder a
 # fresh inode and defeat the exclusion exactly during deploys. Top-level /run is
 # root-only tmpfs and every entry path runs as root (both oneshot units,
-# install.sh, the sudo CLI). See :func:`_acquire_entry_lock`.
+# install.sh, the sudo CLI).
 ENTRY_LOCK_PATH = "/run/jasper-fanin-coupling.lock"
 ENTRY_LOCK_TIMEOUT_SECONDS = 10.0
-ENTRY_LOCK_POLL_SECONDS = 0.2
 
 # A daemon op (fan-in restart or camilla reconcile) returns (ok, detail).
 DaemonOp = Callable[[], tuple[bool, str]]
@@ -599,101 +595,11 @@ def _delete_stale_ring_files(reason: str, fanin_text: str = "") -> bool:
     return deleted
 
 
-@dataclass(frozen=True)
-class EntryLock:
-    """Outcome of the entry-verb lock acquisition.
-
-    ``outcome`` is ``acquired`` (``fh`` holds the advisory flock — the caller
-    keeps it open for the WHOLE pass and closes it after), ``contended``
-    (another reconcile pass held the lock past the bounded wait — the caller
-    must stop before touching env or daemons), or ``unavailable`` (the
-    lock file could not be opened — fail-open: proceed unserialized rather than
-    brick the reconcile; already logged at WARNING inside the helper).
-    ``detail`` carries the holder pid / open error for the log line.
-    """
-
-    outcome: str
-    fh: "IO[str] | None" = None
-    detail: str = ""
-
-
-def _acquire_entry_lock(
-    path: str | Path = ENTRY_LOCK_PATH,
-    *,
-    timeout_seconds: float = ENTRY_LOCK_TIMEOUT_SECONDS,
-    poll_seconds: float = ENTRY_LOCK_POLL_SECONDS,
-) -> EntryLock:
-    """Serialize the reconcile entry verbs behind one advisory flock.
-
-    ``jasper-fanin-coupling-auto.service``, install.sh, and an operator CLI can
-    invoke the same transition concurrently. One flock held for the whole pass
-    keeps their ordered CamillaDSP/fan-in/outputd transitions atomic. systemd
-    serializes starts of the same unit; this lock covers unit-vs-CLI and direct
-    CLI-vs-CLI pairs.
-
-    Bounded wait, never open-ended: contention past ``timeout_seconds`` returns
-    ``contended`` and the caller aborts through
-    :func:`_handle_entry_lock_contention` before any env write or daemon op (no
-    partial state to unwind). The wait absorbs the common fast confirm-path
-    ``--auto`` holder; a genuinely long transition in flight SHOULD abort rather
-    than stack.
-
-    Fail-open on an unopenable lock file (missing /run on a dev host, a
-    non-root probe): a broken lock path must not brick reconciles — proceed
-    unserialized at WARNING. The holder stamps its pid into the file so the
-    contention log can name it, and clears it on release.
-    """
-    p = Path(path)
-    try:
-        fd = os.open(p, os.O_RDWR | os.O_CREAT, 0o600)
-        try:
-            fh: IO[str] = os.fdopen(fd, "r+", encoding="utf-8")
-        except Exception:  # noqa: BLE001 - never leak the fd on a fdopen failure
-            os.close(fd)
-            raise
-    except OSError as e:
-        log_event(
-            logger,
-            "fanin.coupling_reconcile",
-            result="entry_lock_unavailable",
-            lock_path=str(p),
-            error=e,
-            level=logging.WARNING,
-        )
-        return EntryLock(outcome="unavailable", detail=str(e))
-    deadline = time.monotonic() + max(timeout_seconds, 0.0)
-    while True:
-        try:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            break
-        except OSError:
-            if time.monotonic() >= deadline:
-                try:
-                    fh.seek(0)
-                    holder = fh.read(64).strip()
-                except OSError:
-                    holder = ""
-                fh.close()
-                return EntryLock(
-                    outcome="contended",
-                    detail=f"held by pid {holder or 'unknown'}",
-                )
-            time.sleep(poll_seconds)
-    try:
-        fh.seek(0)
-        fh.truncate()
-        fh.write(f"{os.getpid()}\n")
-        fh.flush()
-    except OSError:
-        pass  # pid stamp is diagnostic only — never fail an acquired lock on it
-    return EntryLock(outcome="acquired", fh=fh)
-
-
 def reconcile_in_progress() -> bool | None:
     """Is a reconcile pass holding the entry lock right now? ``None`` = cannot say.
 
-    The ladder's own in-flight signal, observed rather than inferred:
-    :func:`_acquire_entry_lock` holds this flock for the WHOLE pass, so a reader
+    The ladder's own in-flight signal, observed rather than inferred: the
+    console script holds this flock for the WHOLE pass, so a reader
     that cannot take it shared knows a pass is between rungs. Same read-only
     probe shape as
     :meth:`jasper.camilla.client.CamillaController.graph_mutation_in_progress`.
