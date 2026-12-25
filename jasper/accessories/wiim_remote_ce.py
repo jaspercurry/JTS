@@ -67,21 +67,14 @@ LE_LINK = 0x80
 CONN_INTERVAL_MIN = 0x0009      # 11.25 ms (units of 1.25 ms)
 CONN_INTERVAL_MAX = 0x0009      # 11.25 ms
 CONN_LATENCY = 0x0000           # measured NOT to be the lever; keep it at 0
-# 6000 ms (units of 10 ms). PENDING HARDWARE MEASUREMENT: Linux's default
-# outgoing LE supervision timeout is 420 ms. If that is what this link
-# actually negotiated, forcing 6000 ms makes link-loss detection ~14x slower
-# and delays reconnect. The owner is reading the negotiated value off btmon;
-# do not change this number until that measurement lands.
+# 6000 ms (units of 10 ms). UNVERIFIED: Linux's default outgoing LE supervision timeout is
+# 420 ms. If that is what this link negotiated, forcing 6000 ms makes link-loss detection
+# ~14x slower and delays reconnect. Do not change it before the negotiated value is measured
+# (btmon).
 #
-# Two residuals ride that one measurement, so retire them together:
-#   1. the value itself is unverified (above);
-#   2. the reservation is requested unconditionally, so Pi 4/5 — which never
-#      had the CE starvation bug — also carry this forced timeout for no
-#      corresponding benefit. Gating by hardware was considered and declined:
-#      HCI_LE_Connection_Update has no partial-update encoding (all seven
-#      parameters go out together, so CE cannot be sent without this), and a
-#      mis-detecting gate would silently reinstate the original starvation bug
-#      on a Zero. Measuring the negotiated value removes both at once.
+# Pi 4/5 never had the CE starvation but carry this timeout too: HCI_LE_Connection_Update
+# sends all seven parameters together, and a mis-detecting hardware gate would silently
+# starve the mic on a Zero.
 SUPERVISION_TIMEOUT = 0x0258
 # 0x0000/0x0000 is the BlueZ default that starves the link to ~24 % of realtime;
 # reverting these two to zero re-breaks the microphone.

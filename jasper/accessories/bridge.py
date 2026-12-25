@@ -26,8 +26,8 @@ from jasper.platform.control_client import (
 )
 from jasper.platform.log_event import log_event
 
-# pyudev is Linux-only: the HID bridge imports it, so the rest of this module
-# loads on dev hosts.
+# Linux-only modules (pyudev, evdev) are imported inside the HID bridge, so the rest of this
+# module loads on dev hosts.
 
 from .constants import WIIM_REMOTE_2_SOURCE_ID
 from .mic_env import DEFAULT_ACCESSORY_ADAPTER_PLAN_FILE, read_accessory_mic_sources

@@ -4,27 +4,21 @@
 
 """Runtime reconciler for optional accessory-backed mic sources.
 
-Accessory profiles declare what extra pipeline they can add. This module owns
-the runtime decision: if BlueZ says an adapter-backed remote profile is paired,
-publish the matching ``JASPER_MANUAL_MIC_SOURCES`` entry; otherwise publish
-none. That keeps rare hardware from imposing resident cost on every speaker.
+If BlueZ says an adapter-backed remote is paired, publish the matching
+``JASPER_MANUAL_MIC_SOURCES`` entry; otherwise publish none.
 
-Adapters run as tasks inside the always-on ``jasper-input`` process
-(ADR-0225), which reads this module's adapter plan at startup and runs exactly
-the adapters it names. The plan leads the armed file voice reads: a source is
-armed only once the restarted host reports its adapter up, and leaves the
-armed file before its adapter stops (ADR-0372). This module's only systemd
-action for the mic half is to ``try-restart`` that host when the plan changes,
-or when the install asks (``--restart-hosts``) so the host loads new code —
-never enable, disable or stop it, which would take the HID button bridge
-(volume, push-to-talk) down with it.
+Adapters run as tasks inside the always-on ``jasper-input`` process (ADR-0225), which reads
+this module's adapter plan at startup and runs exactly the adapters it names. The plan leads
+the armed file voice reads: a source is armed only once the restarted host reports its
+adapter up, and leaves the armed file before its adapter stops (ADR-0372). The host is only
+ever ``try-restart``-ed, when the plan changes or the install asks (``--restart-hosts``):
+stopping it would take the HID button bridge (volume, push-to-talk) down with it.
 
-Where wake detection runs, it owns the *accessory* fact alone: the voice-input
-gate marker is the AND of "no local mic" and "no accessory mic", so moving this
-half hands the decision to that marker's single writer, ``jasper-aec-reconcile``
-(see ``refresh_voice_input``). Where wake detection does not run, no such owner
-is installed and the remote is the only microphone, so this reconciler runs
-``jasper-voice`` itself — see ``voice_follows_accessory_mic``.
+Where wake detection runs, the voice-input gate marker is the AND of "no local mic" and "no
+accessory mic", and its single writer ``jasper-aec-reconcile`` decides (see
+``refresh_voice_input``). Where it does not run, that owner never runs either and the remote is
+the only microphone, so this reconciler runs ``jasper-voice`` itself (see
+``voice_follows_accessory_mic``).
 """
 from __future__ import annotations
 
