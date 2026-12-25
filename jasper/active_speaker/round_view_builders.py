@@ -17,6 +17,7 @@ from .frequency_plot import DEFAULT_REF_BAND_HZ, prepare_plot_curve, render_freq
 from .measurement_archive import ArchivedMeasurement, load_measurement
 from .measurement_bass import bass_view
 from .measurement_programs import run_purposes
+from .crossover_v2.position_cycle import gate_fields
 from .crossover_v2.rear_views import rear_document
 from .crossover_v2.record_index import measurement_documents
 from .crossover_v2.room_grade import bundle_graph_scopes, grade_room_median, read_room_median
@@ -24,7 +25,6 @@ from .crossover_v2.room_views import room_document
 from .crossover_v2.room_selection import select_seat_takes
 from .crossover_v2.round_inputs import RoundInputs, RoundSetRefused, RoundViewsError, round_inputs, read_run_manifest, resolve_set, set_view_path
 from .round_view_artifacts import ARTIFACT_BY_VIEW
-from .round_packet_report import gate_fields
 from .run_manifest import view_sets
 
 REFUSE_NO_SEAT_TAKES = "room_no_seat_takes"

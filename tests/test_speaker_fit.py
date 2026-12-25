@@ -59,7 +59,6 @@ from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import round_views, tune
 from tests.crossover_v2_banked_round import bank_executor_take, bank_measure_round
 from tests.engine_twin import FakeRecords
-from jasper.active_speaker.crossover_v2.round_inputs import INDEX_FILENAME
 from jasper.active_speaker.crossover_v2.evidence_packet import EVIDENCE_KEY
 from jasper.active_speaker.round_packet import _fits, write_round_packet
 from jasper.active_speaker.speaker_fit import (
@@ -862,12 +861,7 @@ def test_packet_keeps_saved_timing(speaker_round, held, declared, fault):
     assert pair["levels"] == levels
     assert all(t["alignment"] == levels for group in packet["sets"] for t in group["takes"])
     assert pair["take_id"] == take["take_id"]
-    lines = (root / INDEX_FILENAME).read_text().splitlines()
-    assert len([line for line in lines if line.startswith("timing:")]) == 2
-    start = next(i for i, line in enumerate(lines) if line.startswith("timing:"))
-    assert max(map(len, lines[start:next(i for i, line in enumerate(lines) if line.startswith("gate "))])) <= 160
     assert {t["fault"] for g in packet["sets"] for t in g["takes"] if not t["selected"]} == {fault}
-    assert [line for line in lines if line.startswith("retakes:")] == ([f"retakes: refused {fault}"] if fault else [])
 
 
 @pytest.mark.parametrize("refused", [False, True])
@@ -977,12 +971,6 @@ def test_banked_speaker_packet_fits_every_selected_pose_and_role(
     assert all(s["stats"]["flatness_rms_db"]["value"] is not None for s in drawn)
     assert packet["result"] == "complete"
     assert Path(packet["artifacts"]["frequency_png"]).read_bytes().startswith(b"\x89PNG")
-    index = (banked.path / INDEX_FILENAME).read_text().splitlines()
-    assert f"Fingerprint: {packet['packet_fingerprint']}" in index
-    heads = ("Measured:", "Applied:", "Result:",
-             "gate ", "series ", "fit ", "null ceiling ", "## Artifacts", "## Tools", "Fingerprint:")
-    positions = [next(i for i, line in enumerate(index) if line.startswith(head)) for head in heads]
-    assert positions == sorted(positions)
     for group in packet["sets"]:
         for take in group["takes"]:  # a deselected take's record is never read, so it states no gate
             gates = {"gate_window_ms": 7.0, "validity_floor_hz": 142.9,

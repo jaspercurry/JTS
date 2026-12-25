@@ -10,7 +10,6 @@ import asyncio
 from dataclasses import replace
 import errno
 import json
-import re
 from itertools import combinations
 from unittest.mock import Mock
 
@@ -39,7 +38,6 @@ from jasper.active_speaker.crossover_v2.round_inputs import (
     round_inputs,
 )
 from jasper.active_speaker.crossover_v2.round_views import load_banked_round
-from jasper.active_speaker.crossover_v2.round_inputs import INDEX_FILENAME
 from jasper.active_speaker.run_manifest import RUN_MANIFEST_FILENAME
 from tests.run_manifest_fixture import manifest_set, write_bundle_manifest, write_manifest
 from tests.test_crossover_v2_round_frequency_view import summed_capture_bundle  # noqa: F401
@@ -462,14 +460,6 @@ def test_packet_keeps_program_analysis_views_and_series_stats(tmp_path, request,
         assert series["stats"]["band_means_db"] and series["stats"]["low_end_means_db"]
         if purpose == "room":
             assert series["pose"]["kind"] == "seat"
-    index = (banked.path / INDEX_FILENAME).read_text().splitlines()
-    assert f"Fingerprint: {packet['packet_fingerprint']}" in index
-    for series in packet["series"]:
-        assert any(f"candidate {series['candidate_id']}; set {series['set_id']}; take {series['take_id']}" in line for line in index)
-    heads = ("Measured:", "Applied:", "Result:", "gate ", "series ",
-             "## Artifacts", "## Tools", "Fingerprint:")
-    positions = [next(i for i, line in enumerate(index) if line.startswith(head)) for head in heads]
-    assert positions == sorted(positions)
 
 
 @pytest.mark.parametrize("probe", [False, True], ids=["", "probed"])
@@ -617,8 +607,8 @@ def test_a_kept_take_whose_record_cannot_be_read_is_listed_with_the_gap(tmp_path
 
 
 def test_the_bank_tags_every_series_and_draws_the_kept_takes(tmp_path, monkeypatch):
-    """Every banked take's series carries its selection; the bank's picture and
-    its index draw the takes the round kept (#5737 C1b)."""
+    """Every banked take's series carries its selection; the bank's picture draws
+    the takes the round kept (#5737 C1b)."""
     source = bank_seat_round(tmp_path / "source")
     session = round_inputs(source).session_dir
     refused = next(document["take_id"] for _, document in measurement_documents(session))
@@ -636,8 +626,6 @@ def test_the_bank_tags_every_series_and_draws_the_kept_takes(tmp_path, monkeypat
     view = json.loads((banked.path / "frequency_view.json").read_text())
     curves = {f"{run['slot']}:{curve['id']}": curve for run in view["runs"] for curve in run["series"]}
     assert drawn and all(curves[selector]["selected"] for selector in drawn)
-    listed = [line for line in (banked.path / INDEX_FILENAME).read_text().splitlines() if line.startswith("series ")]
-    assert listed and not any(f"take {refused};" in line or line.endswith(f"take {refused}") for line in listed)
 
 
 def test_each_view_set_banks_the_layers_it_played(tmp_path):
@@ -716,12 +704,6 @@ def test_packet_stats_measure_flatness_about_the_series_mean(tmp_path, window, l
         "applied_at": applied["applied_at"], "layer_fingerprints": layer_fingerprints(applied),
         "layers": {"driver": True, "room": True, "bass": True, "rear": False},
     }
-    match = re.search(r"^Applied: candidate ([0-9a-f]{12}) · record ([0-9a-f]{12}) · (.+)$",
-                      (banked.path / INDEX_FILENAME).read_text(), re.MULTILINE)
-    assert match is not None
-    assert match.groups()[:2] == (packet["applied"]["candidate"][:12], packet["applied"]["record"])
-    assert len(packet["applied"]["candidate"]) == 64
-    assert json.loads(match[3]) == packet["applied"]["layers"]
 
 
 @pytest.mark.parametrize("purpose", ["room", "speaker"])

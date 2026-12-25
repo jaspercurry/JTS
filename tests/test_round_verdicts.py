@@ -8,14 +8,10 @@ import numpy as np
 import pytest
 
 from jasper.active_speaker.linearization_envelope import DEFAULT_ENVELOPE_GRID_HZ
-from jasper.active_speaker.repeat_floor import derive_repeat_floor
-from jasper.active_speaker.crossover_v2.round_inputs import INDEX_FILENAME
-from jasper.active_speaker.round_packet_report import packet_index
 from jasper.active_speaker.round_verdicts import common_measured_band, round_verdicts
 from jasper.active_speaker.speaker_fit import design_clouds
 from jasper.audio_measurement.evidence_reasons import REASON_TOO_FEW_POSITIONS
 from jasper.audio_measurement.interference_nulls import feature_position_variance
-from jasper.audio_measurement.series_stats import series_stats
 from tests.crossover_v2_fixtures import _one_way_preset
 
 
@@ -68,14 +64,8 @@ def test_common_measured_band_is_none_without_any_measured_curve():
     assert common_measured_band([{"curves": []}, _curve([200.0, 12000.0], 200.0)], "tweeter") is None
 
 
-@pytest.mark.parametrize("unit,residual,gap,marks", [
-    ("db", 0.5, 10, 2), ("db", 1.5, 0, 2), ("db", 1.0, -10, 4), (None, 0.5, 10, 2),
-    ("db", None, 10, 2), ("us", 0.5, None, 1),
-])
-def test_round_verdict_numbers(tmp_path, live_round, unit, residual, gap, marks):
-    if unit:
-        floor = derive_repeat_floor(rounds=[{}, {}], samples={"residual": [0, 99]}, units={"residual": unit})
-        (tmp_path / "repeat-floor.json").write_text(json.dumps({**floor, "aggregate_metric": "residual"}))
+@pytest.mark.parametrize("residual,gap,marks", [(0.5, 10, 2), (1.5, 0, 2), (1.0, -10, 4), (None, 10, 2), (0.5, None, 1)])
+def test_round_verdict_numbers(live_round, residual, gap, marks):
     pose = {"kind": "bearing", "azimuth_deg": 0, "elevation_deg": 0}
     groups = []
     for role, band, level in (
@@ -123,31 +113,12 @@ def test_round_verdict_numbers(tmp_path, live_round, unit, residual, gap, marks)
     manifest = {"preset": "speaker", "sets": groups}
     sources = live_round["sources"]
     sources["applied_profile"]["recomposition_snapshot"]["preset"]["crossover_regions"][0]["fc_hz"] = 2400
-    plot = {"freqs_hz": [100, 1000, 10000], "deviation_db": [-2, 0, 2],
-            "rms_db": (8 / 3) ** 0.5,
-            "band_means": [{"band_hz": [80, 120], "mean_db": -2}]}
-    stats = series_stats({"freqs_hz": plot["freqs_hz"], "display": {"deviation_db": plot["deviation_db"]}}, plot, 500)
-    identity = {"set_id": "woofer", "take_id": "woofer", "role": "woofer", "pose": pose}
     packet = {
-        "round_id": "fixture",
-        "preset": "speaker",
-        "result": "complete",
-        "reason": None,
-        "level": None,
-        "applied": {"candidate": None, "record": None, "layers": {}},
-        "artifacts": {"frequency_view": None},
-        "limits": {},
-        "packet_fingerprint": None,
-        "sets": groups,
-        "series": [{**identity, "selected": True, "stats": stats}],
         "fits": [
             {
-                **identity,
+                "set_id": "woofer", "take_id": "woofer", "role": "woofer", "pose": pose,
                 "residual_rms_db": residual,
                 "fit_band_hz": [1600, 4000],
-                "residual_max_db": 2,
-                "reason_summary": {},
-                "filters": [],
                 "boost_evidence": {
                     "design_poses": 0,
                     "band_spread": [
@@ -194,17 +165,6 @@ def test_round_verdict_numbers(tmp_path, live_round, unit, residual, gap, marks)
     assert ceiling["band_hz"] == (None if gap is None else [1600, 4000])
     assert ceiling["take_ids"] == ["woofer", "tweeter"]
     json.dumps(packet, allow_nan=False)
-    index = packet_index(packet, tmp_path, manifest)
-    (tmp_path / INDEX_FILENAME).write_text(index)
-    lines = index.splitlines()
-    for prefix in ("series woofer:", "fit woofer:", "null ceiling "):
-        assert sum(line.startswith(prefix) for line in lines) == 1
-    for group in manifest["sets"]:
-        first = group["takes"][0]["take_id"]
-        assert f"- `jts-tune view impulse --round {tmp_path} --set {group['set_id']} --take {first}`" in lines
-    curveless = {**manifest, "sets": [{**group, "takes": [{**take, "curves": []} for take in group["takes"]]}
-                                      for group in manifest["sets"]]}
-    assert "jts-tune view impulse" not in packet_index(packet, tmp_path, curveless)
 
 
 @pytest.mark.parametrize("change", [
@@ -255,7 +215,7 @@ def test_missing_mark_evidence_is_disclosed(marks, curve_change, band, reason):
 
 
 @pytest.mark.parametrize("band_lo,contains_crossover", [(1615.118381017347, True), (2500.01, False)])
-def test_live_round_verdicts(tmp_path, live_round, band_lo, contains_crossover):
+def test_live_round_verdicts(live_round, band_lo, contains_crossover):
     fixture = live_round
     manifest, sources = fixture["manifest"], fixture["sources"]
     sources["candidate"] = {"source_preset": {"crossover_regions": [
@@ -263,13 +223,9 @@ def test_live_round_verdicts(tmp_path, live_round, band_lo, contains_crossover):
     ]}}
     clouds = design_clouds(manifest)
     for fit in fixture["fits"]:
-        fit.update(residual_rms_db=2.4, residual_max_db=6.1, reason_summary={})
+        fit["residual_rms_db"] = 2.4
         fit["boost_evidence"]["band_spread"][0]["f_lo"] = band_lo
-    packet = {"round_id": "d5dbe9ccdbd2", "preset": manifest["preset"], "result": "complete", "reason": None,
-              "level": None, "applied": {"candidate": None, "record": None, "layers": {}},
-              "artifacts": {"frequency_view": None}, "limits": {}, "packet_fingerprint": None,
-              "sets": [{**group, "takes": [{**take, "fault": None} for take in group["takes"]]}
-                       for group in manifest["sets"]], "series": [], "fits": fixture["fits"]}
+    packet = {"fits": fixture["fits"]}
     packet["verdicts"] = round_verdicts(packet, manifest=manifest, sources=sources, clouds=clouds)
     assert len(packet["verdicts"]) == 3
     ceiling = packet["verdicts"][0]
@@ -294,31 +250,14 @@ def test_live_round_verdicts(tmp_path, live_round, band_lo, contains_crossover):
                 "positions_deep": count, "positions_total": 3, "cv_percent": pytest.approx(cv, abs=0.001) if cv else None,
                 "frequencies_hz": pytest.approx(frequencies, abs=0.1), "classification": REASON_TOO_FEW_POSITIONS,
             }
-        packet["series"].append({**fit, "selected": True, "stats": {"flatness_rms_db": {"value": 2.4}}})
-    packet["series"].append({**packet["series"][0], "pose": {"kind": "seat", "azimuth_deg": 0, "name": "sofa", "seat_offset_m": [0, 0, 0]}})
-    index = packet_index(packet, tmp_path, manifest)
-    assert any(line.startswith("series tweeter: pose sofa;") for line in index.splitlines())
-    for fit, token in zip((f for f in packet["fits"] if f["role"] == "tweeter"), ("0°", "-20°", "+20°")):
-        for kind in ("fit", "series"):
-            line = next(line for line in index.splitlines() if line.startswith(f"{kind} tweeter: pose {token};"))
-            assert fit["take_id"] in line and fit["set_id"] in line
-            if kind == "fit" and contains_crossover:
-                assert "center_hz=2000 sigma_db=0.8158 max_sigma_db=1.103" in line[:160]
-            else:
-                assert "2.4" in line[:160]
     json.dumps(packet, allow_nan=False)
 
 
 @pytest.mark.parametrize("profile", [None, {}, {"recomposition_snapshot": {"preset": {}}}, "passive"])
-def test_no_applied_crossover_is_disclosed(tmp_path, live_round, profile):
+def test_no_applied_crossover_is_disclosed(live_round, profile):
     if profile == "passive":
         profile = {"recomposition_snapshot": {"preset": _one_way_preset().to_dict()}}
     sources = {"applied_profile": profile, "candidate": {"source_preset": live_round["sources"]["applied_profile"]["recomposition_snapshot"]["preset"]}}
-    fits = [{**fit, "residual_rms_db": None, "residual_max_db": None, "reason_summary": {}} for fit in live_round["fits"]]
-    packet = {"round_id": "passive", "preset": "speaker", "result": "complete", "reason": None, "level": None,
-              "applied": {"candidate": None, "record": None, "layers": {}}, "artifacts": {"frequency_view": None},
-              "limits": {}, "packet_fingerprint": None, "sets": [], "series": [], "fits": fits}
-    assert round_verdicts(packet, manifest=live_round["manifest"], sources=sources, clouds={}) == []
+    fits = [{**fit, "residual_rms_db": None} for fit in live_round["fits"]]
+    assert round_verdicts({"fits": fits}, manifest=live_round["manifest"], sources=sources, clouds={}) == []
     assert all(fit["crossover_band_spread"] is None and fit["crossover_band_spread_reason"] == "no_applied_crossover" for fit in fits)
-    index = packet_index(packet, tmp_path, {})
-    assert index.splitlines().count("crossover_band_spread=null; reason=no_applied_crossover") == 1
