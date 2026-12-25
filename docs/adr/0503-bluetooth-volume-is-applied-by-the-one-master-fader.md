@@ -19,19 +19,19 @@
      `MediaTransport1.Volume` stands in: BlueZ keeps each phone's last level, and a phone that comes
      back at that level causes no signal from BlueZ or bluealsa.
   3. **A move of the phone's volume within one connection moves the speaker by the same number of
-     points, up and down, with a floor of 1 %. Only a phone at 0 % mutes.** The first reading of a
-     connection can lower the level to the phone's number, but never raises it and never ends a mute.
-     The read and the first signal are both first readings. A new `PCM1` object, another phone, or
-     Bluetooth becoming the active source starts again. On a muted speaker only a move up ends the
-     mute; other readings lower the level that the mute restores.
+     points, up and down, with a floor of 1 %. Only a phone at 0 % mutes.** One move up from there,
+     or from the floor, goes no higher than the speaker's last level above 1 %, because a phone's
+     mute button goes to 0 % and back in two moves. The read and the first signal are first readings:
+     they can lower the level to the phone's number, but never raise it or end a mute. A new `PCM1`
+     object, another phone, or Bluetooth becoming the active source starts again. On a muted speaker
+     only a move up ends the mute; other readings lower the level that the mute restores.
 - **Consequences:**
-  - One attenuator and one curve, the same as AirPlay's. A phone that was below 100 % is louder than
-    before at the same speaker level.
-  - No series of readings raises the level by more than the phone's own move up. A phone that
-    connects at 100 % must go down before it can go up.
-  - The speaker can be at its 1 % floor while the phone still shows a high number: 30 % gets there
-    when the phone goes from 100 % to 71 %. Presses down then change nothing until 0 % mutes. A press
-    up counts from 1 %: the phone to 50 % and back takes the speaker to 51 %, never past the phone.
+  - One attenuator, and AirPlay's curve. A phone below 100 % is louder than before at the same level.
+  - A phone that connects at 100 % must go down before it can raise the speaker.
+  - A speaker at 30 % is at the floor when the phone goes from 100 % to 71 %. Presses down then
+    change nothing until 0 % mutes. Presses up count from the floor, so the way back can end higher:
+    to 0 % and back to 100 % in single presses ends at 99 %, never past the phone.
+  - A restart of jasper-mux forgets the last level; a speaker at 0 % then gets 20 % at most.
   - During a measurement only a phone at 0 % changes the sound. The rest lands when the hold ends.
   - A lost signal waits for the next move. After a read, the first press can do nothing.
   - bluealsa keeps `SoftVolume=false` per phone. After a rollback, `--volume=software` corrects it.

@@ -351,6 +351,8 @@ The two numbers can differ, so a press can do nothing:
 - The speaker is at its lowest level, 1 %, and the phone still shows a higher
   number. Presses down change nothing until the phone is at 0 %, which mutes the
   speaker. The next press up makes the speaker louder.
+- The phone was at 0 %. Its first move up goes no higher than the speaker's last
+  level. Press again.
 
 ### More logs
 

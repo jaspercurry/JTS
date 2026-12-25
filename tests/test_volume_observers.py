@@ -193,6 +193,8 @@ async def test_a_phone_that_connects_never_makes_the_speaker_louder(tmp_path):
         pytest.param(30, (127, 64, 76), 11, id="up_from_the_floor"),
         pytest.param(30, (127, 0), 0, id="only_a_phone_at_zero_mutes"),
         pytest.param(30, (127, 0, 8), 6, id="up_from_zero"),
+        pytest.param(30, (127, 0, 127), 30, id="muted_and_unmuted_with_one_tap"),
+        pytest.param(30, (127, 8, 127), 30, id="to_the_floor_and_back_in_one_move"),
         pytest.param(0, (127, 119), 0, id="a_press_down_does_not_unmute"),
     ],
 )
@@ -225,9 +227,12 @@ async def test_no_sequence_of_readings_adds_more_than_the_phone_moved_up(
     obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
     pcm = _PHONE_PCM
     last: int | None = None
+    above_floor = 30
     trail: list[tuple[str, int | None]] = []
 
     for _ in range(300):
+        if coord.get_listening_level() > 1:
+            above_floor = coord.get_listening_level()
         event = rng.choice(
             ["move"] * 6 + ["connect", "other", "resume", "set", "mute", "unmute"]
         )
@@ -238,8 +243,9 @@ async def test_no_sequence_of_readings_adds_more_than_the_phone_moved_up(
             await coord.set_muted(event == "mute")
             continue
         before = coord.get_volume_state()
-        volume: int | None = rng.randrange(128)
+        volume: int | None = rng.choice([0, rng.randrange(128), rng.randrange(128)])
         moved_up = 0
+        from_the_bottom = last == 0 or before.listening_level <= 1
         if event == "move" and last is not None:
             if rng.random() < 0.5:
                 volume = max(0, min(127, last + rng.choice([-8, -1, 1, 8])))
@@ -261,6 +267,8 @@ async def test_no_sequence_of_readings_adds_more_than_the_phone_moved_up(
 
         after = coord.get_volume_state()
         assert after.listening_level <= before.listening_level + moved_up, trail
+        if from_the_bottom:
+            assert after.listening_level <= above_floor, trail
         if not moved_up:
             assert after.effective_percent <= before.effective_percent, trail
         fader = pytest.approx(
@@ -268,6 +276,15 @@ async def test_no_sequence_of_readings_adds_more_than_the_phone_moved_up(
         )
         assert cam._db == fader, trail
         assert cam.muted is after.muted, trail
+
+
+async def test_a_phone_unmuted_after_a_restart_of_mux_stays_low(tmp_path):
+    """The level from before the phone's 0 % is not known then. See ADR-0503."""
+    coord, _, _ = _coord(tmp_path, active={"btactive": True}, level=0)
+    obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
+    for volume in (0, 127):
+        await _phone_signals(obs, _PHONE_PCM, volume)
+    assert coord.get_listening_level() == 20
 
 
 async def test_a_reading_that_fails_half_way_does_not_add_its_move_again(tmp_path):

@@ -139,6 +139,9 @@ class VolumeCoordinator:
         # Canonical level. Loaded from persistence by initialize();
         # before that, the level a record without one projects.
         self._level: int = FIRST_BOOT_DEFAULT_PCT
+        # The last level above the 1 % floor. A phone that comes back from the
+        # bottom goes no higher in one move. See ADR-0503.
+        self._level_above_floor: int = REGRESS_SAFE_LOW_PCT
         # Mute state. None = not muted; int = pre-mute level to
         # restore on unmute.
         self._pre_mute_level: int | None = None
@@ -509,6 +512,8 @@ class VolumeCoordinator:
             return  # A failed read is not a reset: keep this process's state.
         state = VolumeState.from_record(record)
         self._level = state.listening_level
+        if self._level > 1:
+            self._level_above_floor = self._level
         self._pre_mute_level = state.pre_mute_level
         self._mute_token = state.mute_token
 
@@ -599,7 +604,10 @@ class VolumeCoordinator:
         Only a phone at 0 % takes it below 1 %. See ADR-0503."""
         if move == 0 or phone_level == 0:
             return min(phone_level, self._level)
-        return max(min(1, self._level), min(100, self._level + move))
+        # move == phone_level: the phone was at 0 %.
+        from_the_bottom = self._level <= 1 or move == phone_level
+        top = self._level_above_floor if from_the_bottom else 100
+        return max(min(1, self._level), min(top, self._level + move))
 
     async def _ignore_inactive_source(self, source: Source, level: int) -> bool:
         active = await self.active_source()
