@@ -242,6 +242,11 @@ def canonical_page(
     csrf_token: str = "",
     page_css_href: str = "",
     app_css_version: str = "",
+    module: str = "",
+    back_href: str = "",
+    status_msg: str = "",
+    main_class: str = "page",
+    **header: str,
 ) -> bytes:
     """Wrap a body fragment in a full HTML document on the canonical design system.
 
@@ -255,8 +260,12 @@ def canonical_page(
         a cache-busted <link> (`page_css_href`, a static .css file served
         from /assets/),
       * the shared inline icon sprite,
-      * the caller's `body` (which supplies its own <header>/<main>/
-        <script>).
+      * the page's ES module (`module`, a path under /assets/).
+
+    With `back_href` the page has the shared header: `body` is then the inside
+    of `<main>`, below the banner for `status_msg` (`canonical_banner`), and
+    `header` takes the other slots of `canonical_header()`. Without it `body`
+    supplies its own <header>/<main>, or a script builds them.
 
     An install-time render passes `app_css_version` (the build SHA the run
     installs — /var/lib/jasper/build.txt still holds the PRIOR one while
@@ -270,6 +279,14 @@ def canonical_page(
         if page_css_href else ""
     )
     head_extra = "\n".join(part for part in (csrf, page_link) if part)
+    if back_href:
+        body = f"""{canonical_header(title, back_href=back_href, **header)}
+<main class="{main_class}">
+{canonical_banner(status_msg)}
+{body}
+</main>"""
+    if module:
+        body += f'\n<script type="module" src="{html.escape(module)}"></script>'
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -339,14 +356,15 @@ def canonical_header(
 
 
 def follower_delegation_page(
-    title: str, header: str, heading: str, lead_html: str, *, csrf_token: str,
+    title: str, heading: str, lead_html: str, *,
     leader_url: str, leader_label: str, extra_actions: Sequence[str] = (),
-    main_extra: str = "", css_href: str = "",
+    main_extra: str = "", **page: str,
 ) -> bytes:
     """The page a bonded follower gets where the control lives on the leader.
 
     An empty ``leader_url`` (an unknown leader) drops the leader link;
-    ``main_extra`` is what the follower still owns locally.
+    ``main_extra`` is what the follower still owns locally, ``page`` the
+    arguments of ``canonical_page()``.
     """
     leader_link = (
         f'<a class="btn btn--primary" href="{html.escape(leader_url)}">'
@@ -354,19 +372,14 @@ def follower_delegation_page(
     ) if leader_url else ""
     manage_pair = '<a class="btn" href="/sound/pair/">Manage pair</a>'
     actions = "\n      ".join([leader_link, *extra_actions, manage_pair])
-    body = f"""
-{header}
-<main class="page">
-  <section class="info-card info-card--accent" role="note">
+    body = f"""  <section class="info-card info-card--accent" role="note">
     <h2 class="section__title">{heading}</h2>
     <p class="form-hint">{lead_html}</p>
     <div class="form-actions">
       {actions}
     </div>
-  </section>{main_extra}
-</main>
-"""
-    return canonical_page(title, body, csrf_token=csrf_token, page_css_href=css_href)
+  </section>{main_extra}"""
+    return canonical_page(title, body, **page)
 
 
 def safe_back_href(raw: str | None, *, default: str = "/") -> str:

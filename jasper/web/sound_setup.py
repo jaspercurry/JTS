@@ -65,7 +65,6 @@ from ._common import (
     send_route_failure,
 )
 from .chrome import (
-    canonical_header,
     canonical_page,
     follower_delegation_page,
 )
@@ -122,39 +121,54 @@ def _coerce_page_mode(page_mode: str) -> str:
     return page_mode if page_mode in _PAGE_PATHS else "eq"
 
 
+PAGE_CSS_HREF = "/assets/sound-profile/sound.css"
+_VIEW_BODY = """
+  <div id="view-body"></div>
+  <div class="status-line" id="status" role="status" aria-live="polite"></div>
+"""
+_EQ_TABS = (
+    '<div><div class="segmented" role="tablist" aria-label="Sound source">'
+    '<button class="segmented__btn" id="tab-off" data-view="off" aria-pressed="true">Off</button>'
+    '<button class="segmented__btn" id="tab-saved" data-view="saved" aria-pressed="false">Saved</button>'
+    '<button class="segmented__btn" id="tab-draft" data-view="draft" aria-pressed="false">Draft</button>'
+    '</div></div>'
+)
+_NOW_PLAYING = """  <section class="now-playing" id="now-playing">
+    <div class="row-between">
+      <h2 class="eyebrow">Now playing</h2>
+      <span class="now-playing__label" id="live-label">Bypass</span>
+    </div>
+    <div class="graph-card">
+      <svg class="eq-graph" id="plot" viewBox="0 0 620 200" preserveAspectRatio="none"
+           role="img" aria-label="EQ response preview"></svg>
+    </div>
+    <div class="sr-only" id="plot-summary" aria-live="polite"></div>
+  </section>"""
+
+
 def _follower_sound_html(
     csrf_token: str = "", *, page_mode: str, title: str
 ) -> bytes:
     """Content controls belong to the leader; local driver setup stays usable."""
     page_mode = _coerce_page_mode(page_mode)
-    local_setup = (
-        '<div id="view-body"></div>'
-        '<div class="status-line" id="status" role="status" aria-live="polite"></div>'
-        '<script type="module" src="/assets/sound-profile/js/speaker.js"></script>'
-        if page_mode == "speaker"
-        else ""
-    )
-    local_setup_link = (
-        '<a class="btn" href="/sound/speaker/">Open local speaker setup</a>'
-        if page_mode != "speaker"
-        else ""
-    )
+    local = page_mode == "speaker"
     return follower_delegation_page(
         title,
-        canonical_header(
-            title, back_href="/sound/", back_label="Sound", back_id="back"
-        ),
         "Sound is controlled by the pair leader",
         """This speaker is an active follower, so content EQ,
     room correction, and volume shaping are rendered by the leader while the
     pair is active. Local crossover and driver-protection work stays with the
     speaker that owns the DAC path.""",
-        csrf_token=csrf_token,
         leader_url=bonded_follower_leader_web_url(_PAGE_PATHS[page_mode]),
         leader_label="Open leader sound",
-        extra_actions=[local_setup_link],
-        main_extra=f"\n  {local_setup}\n",
-        css_href="/assets/sound-profile/sound.css",
+        extra_actions=[] if local else [
+            '<a class="btn" href="/sound/speaker/">Open local speaker setup</a>',
+        ],
+        main_extra=_VIEW_BODY if local else "",
+        csrf_token=csrf_token,
+        page_css_href=PAGE_CSS_HREF,
+        back_href="/sound/", back_label="Sound", back_id="back",
+        module="/assets/sound-profile/js/speaker.js" if local else "",
     )
 
 
@@ -169,52 +183,15 @@ def _index_html(csrf_token: str = "", *, page_mode: str = "eq") -> bytes:
     )
     if bonded_follower_active():
         return _follower_sound_html(csrf_token, page_mode=page_mode, title=title)
-    eq_tabs_html = (
-        '<div><div class="segmented" role="tablist" aria-label="Sound source">'
-        '<button class="segmented__btn" id="tab-off" data-view="off" aria-pressed="true">Off</button>'
-        '<button class="segmented__btn" id="tab-saved" data-view="saved" aria-pressed="false">Saved</button>'
-        '<button class="segmented__btn" id="tab-draft" data-view="draft" aria-pressed="false">Draft</button>'
-        '</div></div>'
-    )
-    editor_chrome = (
-        canonical_header(
-            title, back_href="/sound/", back_label="Sound", back_id="back",
-            tabs_html=eq_tabs_html, tabs_id="eq-tabs",
-        )
-        + """
-<main class="page">
-  <section class="now-playing" id="now-playing">
-    <div class="row-between">
-      <h2 class="eyebrow">Now playing</h2>
-      <span class="now-playing__label" id="live-label">Bypass</span>
-    </div>
-    <div class="graph-card">
-      <svg class="eq-graph" id="plot" viewBox="0 0 620 200" preserveAspectRatio="none"
-           role="img" aria-label="EQ response preview"></svg>
-    </div>
-    <div class="sr-only" id="plot-summary" aria-live="polite"></div>
-  </section>
-  <div id="view-body"></div>
-  <div class="status-line" id="status" role="status" aria-live="polite"></div>
-</main>
-"""
-        if page_mode == "eq"
-        else canonical_header(title, back_href="/sound/", back_label="Sound", back_id="back")
-        + """
-<main class="page">
-  <div id="view-body"></div>
-  <div class="status-line" id="status" role="status" aria-live="polite"></div>
-
-</main>
-"""
-    )
-    script = "main" if page_mode == "eq" else page_mode
-    body = editor_chrome + f'<script type="module" src="/assets/sound-profile/js/{script}.js"></script>'
+    is_eq = page_mode == "eq"
     return canonical_page(
         title,
-        body,
+        _NOW_PLAYING + _VIEW_BODY if is_eq else _VIEW_BODY,
         csrf_token=csrf_token,
-        page_css_href="/assets/sound-profile/sound.css",
+        page_css_href=PAGE_CSS_HREF,
+        back_href="/sound/", back_label="Sound", back_id="back",
+        tabs_html=_EQ_TABS if is_eq else "", tabs_id="eq-tabs",
+        module=f"/assets/sound-profile/js/{'main' if is_eq else page_mode}.js",
     )
 
 

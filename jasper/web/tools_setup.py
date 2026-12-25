@@ -40,7 +40,7 @@ import urllib.parse
 from collections.abc import Callable
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, TypeVar
+from typing import Any
 
 from ..platform import systemd
 from jasper.platform import atomic_io
@@ -52,15 +52,16 @@ from ..tools.tool_catalog_view import DEFAULT_CATALOG_PATH, catalog_view
 from ..tools.tool_state import read_tool_state, write_tool_state
 from ..control.service_restart import RestartOutcome
 from ._common import (
+    Refused,
     RouteTable,
     WizardHandler,
     begin_request,
     json_body,
     resolve_samples,
+    saving,
     send_html_response,
-    send_json_response,
 )
-from .chrome import canonical_header, canonical_page, json_island
+from .chrome import canonical_page, json_island
 
 logger = logging.getLogger(__name__)
 
@@ -152,10 +153,7 @@ def _index_html(csrf_token: str = "") -> bytes:
         '<a class="btn btn--ghost tools-guide-link" href="/assistant/tools/guide/" '
         'target="_blank" rel="noopener">Guide</a>'
     )
-    body = f"""
-{canonical_header("Tools", back_href="/assistant/", back_label="Assistant", right_html=guide_link)}
-<main class="page">
-  <div class="tools-search">
+    body = """  <div class="tools-search">
     <input type="search" id="tools-search" placeholder="Search tools&hellip;"
            autocomplete="off" aria-label="Search tools">
   </div>
@@ -166,12 +164,11 @@ def _index_html(csrf_token: str = "") -> bytes:
     <span class="tools-apply__note">Staged changes restart the assistant once.</span>
     <button type="button" class="btn" id="tools-apply-btn">Apply changes</button>
   </div>
-  <div class="status-line" id="status" role="status" aria-live="polite"></div>
-</main>
-<script type="module" src="/assets/tools/js/main.js"></script>
-"""
+  <div class="status-line" id="status" role="status" aria-live="polite"></div>"""
     return canonical_page(
         "Tools", body, csrf_token=csrf_token, page_css_href=TOOLS_PAGE_CSS_HREF,
+        back_href="/assistant/", back_label="Assistant", right_html=guide_link,
+        module="/assets/tools/js/main.js",
     )
 
 
@@ -187,10 +184,7 @@ def _pack_id_from_path(path: str) -> str | None:
 
 
 def _detail_html(pack_id: str, csrf_token: str = "") -> bytes:
-    body = f"""
-{canonical_header("Tool pack", back_href="/assistant/tools/", back_label="Tools")}
-<main class="page">
-  <div id="tool-detail" aria-busy="true">
+    body = f"""  <div id="tool-detail" aria-busy="true">
     <div class="info-card tool-empty"><p>Loading the tool pack&hellip;</p></div>
   </div>
   <div class="tools-apply" id="tools-apply" hidden>
@@ -198,12 +192,11 @@ def _detail_html(pack_id: str, csrf_token: str = "") -> bytes:
     <button type="button" class="btn" id="tools-apply-btn">Apply changes</button>
   </div>
   <div class="status-line" id="status" role="status" aria-live="polite"></div>
-  {json_island("tool-detail-data", {"pack_id": pack_id})}
-</main>
-<script type="module" src="/assets/tools/js/detail.js"></script>
-"""
+  {json_island("tool-detail-data", {"pack_id": pack_id})}"""
     return canonical_page(
-        "Tool", body, csrf_token=csrf_token, page_css_href=TOOLS_PAGE_CSS_HREF,
+        "Tool pack", body, csrf_token=csrf_token, page_css_href=TOOLS_PAGE_CSS_HREF,
+        back_href="/assistant/tools/", back_label="Tools",
+        module="/assets/tools/js/detail.js",
     )
 
 
@@ -229,10 +222,7 @@ def _detail_route(path: str) -> Callable[[BaseHTTPRequestHandler], None] | None:
 
 
 def _guide_html(csrf_token: str = "") -> bytes:
-    body = f"""
-{canonical_header("Tool authoring guide", back_href="/assistant/tools/", back_label="Tools")}
-<main class="page">
-  <article class="info-card tool-guide">
+    body = """  <article class="info-card tool-guide">
     <p class="tool-guide__lede">This is the house style for first-party and
       trusted-PR capability packs. It is documentation and UI guidance only:
       no marketplace, install flow, sandbox, secret broker, or untrusted-code
@@ -297,7 +287,7 @@ def _guide_html(csrf_token: str = "") -> bytes:
         <li>State the response shape and voice-answer style the model should
           speak from.</li>
         <li>Include the failure contract. On hard failure, return
-          <code>{{"error": "short speakable sentence"}}</code>, not an empty
+          <code>{"error": "short speakable sentence"}</code>, not an empty
           success payload.</li>
       </ul>
     </section>
@@ -356,14 +346,11 @@ def _guide_html(csrf_token: str = "") -> bytes:
         runtime. Those belong only after JTS runs code the maintainer has not
         personally vetted.</p>
     </section>
-  </article>
-</main>
-"""
+  </article>"""
     return canonical_page(
-        "Tool authoring guide",
-        body,
-        csrf_token=csrf_token,
-        page_css_href=TOOLS_PAGE_CSS_HREF,
+        "Tool authoring guide", body,
+        csrf_token=csrf_token, page_css_href=TOOLS_PAGE_CSS_HREF,
+        back_href="/assistant/tools/", back_label="Tools",
     )
 
 
@@ -376,20 +363,6 @@ def _pending(cfg: dict[str, Any]) -> bool:
     )
 
 
-_Saved = TypeVar("_Saved")
-
-
-def _save(handler: Any, write: Callable[[str, _Saved], None], path: str, value: _Saved) -> bool:
-    """``write(path, value)``; False once a failed write is answered 500."""
-    try:
-        write(path, value)
-    except OSError as e:
-        logger.exception("could not write %s", path)
-        send_json_response(handler, {"error": f"save failed: {e}"}, status=500)
-        return False
-    return True
-
-
 def _toggled(members: frozenset[str], key: str, member: bool) -> frozenset[str]:
     """``members`` with ``key`` added (``member``) or removed."""
     return members | {key} if member else members - {key}
@@ -400,11 +373,10 @@ def _get_index(handler: BaseHTTPRequestHandler) -> None:
     send_html_response(handler, _index_html(ctx["csrf_token"]))
 
 
-def _get_catalog(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
-    view = catalog_view(
+def _get_catalog(cfg: dict[str, Any], _handler: BaseHTTPRequestHandler) -> dict[str, Any]:
+    return catalog_view(
         cfg["catalog_path"], cfg["state_path"], cfg["prompt_overrides_path"],
     )
-    send_json_response(handler, view, status=200)
 
 
 def _get_guide(handler: BaseHTTPRequestHandler) -> None:
@@ -412,14 +384,11 @@ def _get_guide(handler: BaseHTTPRequestHandler) -> None:
     send_html_response(handler, _guide_html(ctx["csrf_token"]))
 
 
-def _post_toggle(cfg: dict[str, Any], handler: Any, body: dict[str, Any]) -> None:
+def _post_toggle(cfg: dict[str, Any], handler: Any, body: dict[str, Any]) -> dict[str, Any]:
     name = body.get("name")
     enabled = body.get("enabled")
     if not isinstance(name, str) or not isinstance(enabled, bool):
-        send_json_response(
-            handler, {"error": "name (str) and enabled (bool) required"}, status=400,
-        )
-        return
+        raise Refused("name (str) and enabled (bool) required")
     # Only configured tools (active/off in the overlaid catalog) are
     # toggleable: reject unknown names (a crafted POST can't poison
     # the disabled-set with garbage) AND needs_setup tools (no UI
@@ -427,21 +396,18 @@ def _post_toggle(cfg: dict[str, Any], handler: Any, body: dict[str, Any]) -> Non
     index = _toggle_index(cfg["catalog_path"], cfg["state_path"])
     entry = index.get(name)
     if entry is None:
-        send_json_response(handler, {"error": "unknown tool"}, status=400)
-        return
+        raise Refused("unknown tool")
     if entry.get("disabled_by_pack") is True:
-        send_json_response(handler, {"error": "pack disabled"}, status=400)
-        return
+        raise Refused("pack disabled")
     if entry.get("status") not in ("active", "off"):
-        send_json_response(handler, {"error": "tool not configured"}, status=400)
-        return
+        raise Refused("tool not configured")
     with _STATE_LOCK:
         state = read_tool_state(cfg["state_path"])
         disabled = _toggled(state.disabled_tools, name, not enabled)
         if disabled != state.disabled_tools:
             staged = replace(state, disabled_tools=disabled)
-            if not _save(handler, write_tool_state, cfg["state_path"], staged):
-                return
+            with saving("save failed"):
+                write_tool_state(cfg["state_path"], staged)
             log_event(
                 logger, "tools.toggle",
                 name=name, enabled=enabled,
@@ -449,26 +415,18 @@ def _post_toggle(cfg: dict[str, Any], handler: Any, body: dict[str, Any]) -> Non
             )
     # Staged only — no restart. The page re-reads the overlay so the
     # UI converges immediately; `pending` tells it to offer Apply.
-    send_json_response(
-        handler,
-        {"ok": True, "name": name, "enabled": enabled, "pending": _pending(cfg)},
-        status=200,
-    )
+    return {"ok": True, "name": name, "enabled": enabled, "pending": _pending(cfg)}
 
 
-def _post_toggle_pack(cfg: dict[str, Any], handler: Any, body: dict[str, Any]) -> None:
+def _post_toggle_pack(cfg: dict[str, Any], handler: Any, body: dict[str, Any]) -> dict[str, Any]:
     pack_id = body.get("id")
     enabled = body.get("enabled")
     if not isinstance(pack_id, str) or not isinstance(enabled, bool):
-        send_json_response(
-            handler, {"error": "id (str) and enabled (bool) required"}, status=400,
-        )
-        return
+        raise Refused("id (str) and enabled (bool) required")
     index = _pack_index(cfg["catalog_path"], cfg["state_path"])
     entry = index.get(pack_id)
     if entry is None:
-        send_json_response(handler, {"error": "unknown pack"}, status=400)
-        return
+        raise Refused("unknown pack")
     singleton_tool = entry.get("singleton_tool_name")
     setup_only = (
         int(entry.get("setup_required_count") or 0)
@@ -490,8 +448,8 @@ def _post_toggle_pack(cfg: dict[str, Any], handler: Any, body: dict[str, Any]) -
                 state.disabled_packs, pack_id, not enabled,
             ))
         if staged != state:
-            if not _save(handler, write_tool_state, cfg["state_path"], staged):
-                return
+            with saving("save failed"):
+                write_tool_state(cfg["state_path"], staged)
             log_event(
                 logger, "tools.toggle_pack",
                 pack=pack_id, enabled=enabled,
@@ -502,41 +460,27 @@ def _post_toggle_pack(cfg: dict[str, Any], handler: Any, body: dict[str, Any]) -
                 ),
                 client=handler.address_string(),
             )
-    send_json_response(
-        handler,
-        {
-            "ok": True,
-            "id": pack_id,
-            "enabled": enabled,
-            "pending": _pending(cfg),
-            "setup_required": setup_only,
-        },
-        status=200,
-    )
+    return {
+        "ok": True,
+        "id": pack_id,
+        "enabled": enabled,
+        "pending": _pending(cfg),
+        "setup_required": setup_only,
+    }
 
 
-def _post_prompt(cfg: dict[str, Any], handler: Any, body: dict[str, Any]) -> None:
+def _post_prompt(cfg: dict[str, Any], handler: Any, body: dict[str, Any]) -> dict[str, Any]:
     name = body.get("name")
     prompt = body.get("prompt")
     if not isinstance(name, str) or not isinstance(prompt, str):
-        send_json_response(
-            handler, {"error": "name (str) and prompt (str) required"}, status=400,
-        )
-        return
+        raise Refused("name (str) and prompt (str) required")
     if not prompt.strip():
-        send_json_response(handler, {"error": "prompt cannot be blank"}, status=400)
-        return
+        raise Refused("prompt cannot be blank")
     if len(prompt) > MAX_PROMPT_OVERRIDE_CHARS:
-        send_json_response(
-            handler,
-            {"error": f"prompt too long (max {MAX_PROMPT_OVERRIDE_CHARS} characters)"},
-            status=400,
-        )
-        return
+        raise Refused(f"prompt too long (max {MAX_PROMPT_OVERRIDE_CHARS} characters)")
     index = _toggle_index(cfg["catalog_path"], cfg["state_path"])
     if name not in index:
-        send_json_response(handler, {"error": "unknown tool"}, status=400)
-        return
+        raise Refused("unknown tool")
     # Editing a prompt back to the exact code default is a reset, not a
     # customization: storing it would leave prompt_customized() true
     # forever (the "customized" badge would never clear without an
@@ -553,43 +497,37 @@ def _post_prompt(cfg: dict[str, Any], handler: Any, body: dict[str, Any]) -> Non
             if changed:
                 overrides[name] = prompt
         if changed:
-            if not _save(handler, write_prompt_overrides, cfg["prompt_overrides_path"], overrides):
-                return
+            with saving("save failed"):
+                write_prompt_overrides(cfg["prompt_overrides_path"], overrides)
             log_event(
                 logger, "tools.prompt_override_saved",
                 name=name, reset=reset_to_default,
                 client=handler.address_string(),
             )
-    send_json_response(
-        handler, {"ok": True, "name": name, "pending": _pending(cfg)}, status=200,
-    )
+    return {"ok": True, "name": name, "pending": _pending(cfg)}
 
 
-def _post_prompt_reset(cfg: dict[str, Any], handler: Any, body: dict[str, Any]) -> None:
+def _post_prompt_reset(cfg: dict[str, Any], handler: Any, body: dict[str, Any]) -> dict[str, Any]:
     name = body.get("name")
     if not isinstance(name, str):
-        send_json_response(handler, {"error": "name (str) required"}, status=400)
-        return
+        raise Refused("name (str) required")
     index = _toggle_index(cfg["catalog_path"], cfg["state_path"])
     if name not in index:
-        send_json_response(handler, {"error": "unknown tool"}, status=400)
-        return
+        raise Refused("unknown tool")
     with _STATE_LOCK:
         overrides = read_prompt_overrides(cfg["prompt_overrides_path"])
         if name in overrides:
             del overrides[name]
-            if not _save(handler, write_prompt_overrides, cfg["prompt_overrides_path"], overrides):
-                return
+            with saving("save failed"):
+                write_prompt_overrides(cfg["prompt_overrides_path"], overrides)
             log_event(
                 logger, "tools.prompt_override_reset",
                 name=name, client=handler.address_string(),
             )
-    send_json_response(
-        handler, {"ok": True, "name": name, "pending": _pending(cfg)}, status=200,
-    )
+    return {"ok": True, "name": name, "pending": _pending(cfg)}
 
 
-def _post_apply(cfg: dict[str, Any], handler: Any) -> None:
+def _post_apply(cfg: dict[str, Any], handler: Any) -> dict[str, Any]:
     if skip_reason := voice_restart_skip_reason():
         reason, message = {
             "provider_unset": ("no_provider", "Saved. Choose a voice provider at "
@@ -597,10 +535,7 @@ def _post_apply(cfg: dict[str, Any], handler: Any) -> None:
             "bonded_follower": ("bonded", "Saved. Changes apply when this speaker "
                                 "leaves the stereo pair."),
         }[skip_reason]
-        send_json_response(
-            handler, {"restarted": False, "reason": reason, "message": message}, status=200,
-        )
-        return
+        return {"restarted": False, "reason": reason, "message": message}
     now = time.time()
     with _STATE_LOCK:
         # max(persisted, in-memory) so a failed ts write can't open
@@ -608,19 +543,14 @@ def _post_apply(cfg: dict[str, Any], handler: Any) -> None:
         last = max(_read_apply_ts(cfg["apply_ts_path"]), _LAST_APPLY[0])
         remaining = _APPLY_MIN_INTERVAL_SEC - (now - last)
         if remaining > 0:
-            send_json_response(
-                handler,
-                {
-                    "restarted": False,
-                    "reason": "throttled",
-                    "retry_after": int(remaining) + 1,
-                    "message": "The assistant is already restarting — "
-                    "your changes are saved and will apply "
-                    "shortly.",
-                },
-                status=200,
-            )
-            return
+            return {
+                "restarted": False,
+                "reason": "throttled",
+                "retry_after": int(remaining) + 1,
+                "message": "The assistant is already restarting — "
+                "your changes are saved and will apply "
+                "shortly.",
+            }
         _LAST_APPLY[0] = now
         _write_apply_ts(cfg["apply_ts_path"], now)
     log_event(logger, "tools.apply", client=handler.address_string())
@@ -628,25 +558,16 @@ def _post_apply(cfg: dict[str, Any], handler: Any) -> None:
     # restart (and re-writes the catalog JSON).
     outcome = restart_voice_daemon().outcome
     if outcome is not RestartOutcome.RAN:
-        send_json_response(
-            handler,
-            {
-                "restarted": False,
-                "reason": outcome.name.lower(),
-                "message": "Saved, but the assistant did not restart — "
-                "save again, or check System.",
-            },
-            status=200,
-        )
-        return
-    send_json_response(
-        handler,
-        {
-            "restarted": True,
-            "message": "Restarting the assistant to apply your changes…",
-        },
-        status=200,
-    )
+        return {
+            "restarted": False,
+            "reason": outcome.name.lower(),
+            "message": "Saved, but the assistant did not restart — "
+            "save again, or check System.",
+        }
+    return {
+        "restarted": True,
+        "message": "Restarting the assistant to apply your changes…",
+    }
 
 
 def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:

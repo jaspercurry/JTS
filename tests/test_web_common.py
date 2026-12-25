@@ -6,12 +6,15 @@
 from __future__ import annotations
 from jasper.control import service_restart
 
+import functools
 import http
+import json
 from email.message import Message
 from io import BytesIO
 
 import pytest
 
+from jasper.platform.env_file import read_env_file
 from jasper.web import _common, chrome
 
 
@@ -272,6 +275,59 @@ def test_send_rejected_form_rerenders_at_422_with_token_and_message():
         "csrf_token": token,
         "status_msg": "danger:Enter a location first.",
     }
+
+
+def _raise(exc: Exception):
+    raise exc
+
+
+@pytest.mark.parametrize(("route", "status", "body"), [
+    (lambda h: {"ok": True}, 200, {"ok": True}),
+    (lambda h: ({"ok": False}, 502), 502, {"ok": False}),
+    (lambda h: _raise(_common.Refused("no")), 400, {"error": "no"}),
+    (lambda h: _raise(_common.Refused("busy", 409, "busy")), 409,
+     {"error": "busy", "code": "busy"}),
+])
+def test_a_json_route_answers_with_what_it_returns(route, status, body):
+    h = _FakeHandler()
+    _common._answer(h, route)
+    assert h._status == status
+    assert json.loads(h.wfile.getvalue()) == body
+
+
+def test_a_refused_form_route_answers_a_banner_or_the_page_again():
+    page = lambda **_kwargs: b"<form>typed</form>"
+    for render, status in ((None, 303), (page, 422)):
+        h = _FakeHandler()
+        _common._answer(h, _common.flash_refusals(
+            lambda _h: _raise(_common.Refused("no", to="/x", render=render))
+        ))
+        assert h._status == status
+        assert h.header_values("Location") == (["/x"] if render is None else [])
+
+
+def test_a_failed_save_never_quotes_a_secret(tmp_path):
+    key = "sk-proj-" + "a" * 40
+    with pytest.raises(_common.Refused) as refused:
+        with _common.saving():
+            raise OSError(f"cannot write {key} " + "x" * 9000)
+    assert key not in refused.value.message
+    assert len(refused.value.message) < 300
+
+
+def test_an_env_edit_keeps_what_another_writer_added(tmp_path):
+    path = tmp_path / "half.env"
+    path.write_text("MINE=old\nGONE=1\nTHEIRS=2\n")
+    before = {"MINE": "old", "GONE": "1", "OTHER_FILE": "3"}
+    edit = functools.partial(_common.save_env_edit, str(path), before, mode=0o640, owner="t")
+
+    edit({"MINE": "new", "OTHER_FILE": "3"})
+    assert read_env_file(str(path)) == {"MINE": "new", "THEIRS": "2"}
+    # One edited view over two files: a key of the other file leaves this one.
+    edit({"MINE": "new", "OTHER_FILE": "3"}, belongs=lambda key: key == "OTHER_FILE")
+    assert read_env_file(str(path)) == {"OTHER_FILE": "3"}
+    edit({}, belongs=lambda key: key == "OTHER_FILE")
+    assert not path.exists()
 
 
 # ----------------------------------------------------------------------
@@ -662,17 +718,15 @@ def test_canonical_banner_blank_renders_nothing():
 
 
 @pytest.mark.parametrize(("answer", "tone"), [
-    (lambda h: _common.send_see_other(h, "./", flash="No errors, nothing failed."), "ok"),
-    (lambda h: _common.send_see_other(h, "./", flash="Saved already.", tone="info"), "info"),
-    (lambda h: _common.flash_error(h, "Client ID is required."), "danger"),
-    (lambda h: _common.flash_error(h, "Saved, but untested", OSError("disk")), "danger"),
-    (lambda h: _common.flash_saved(h, "Linked.", service_restart.RestartOutcome.RAN), "ok"),
-    (lambda h: _common.flash_saved(h, "Linked.", service_restart.RestartOutcome.SKIPPED), "ok"),
-    (lambda h: _common.flash_saved(h, "Saved.", service_restart.RestartOutcome.REFUSED), "danger"),
+    (_common.Flash("No errors, nothing failed."), "ok"),
+    (_common.Flash("Saved already.", "info"), "info"),
+    (_common.Flash("Linked.", restart=service_restart.RestartOutcome.RAN), "ok"),
+    (_common.Flash("Linked.", restart=service_restart.RestartOutcome.SKIPPED), "ok"),
+    (_common.Flash("Saved.", restart=service_restart.RestartOutcome.REFUSED), "danger"),
 ])
 def test_banner_shows_the_tone_its_flash_was_sent_with(answer, tone):
     sent = _FakeHandler()
-    answer(sent)
+    _common._answer(sent, lambda _handler: answer)
     cookie = sent.set_cookies()[0].split(";", 1)[0]
     flash = _common.begin_request(_FakeHandler(cookies=cookie))["flash"]
     out = chrome.canonical_banner(flash)

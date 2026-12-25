@@ -275,7 +275,8 @@ _PAGE_SHELL_MODULES = tuple(
 
 def _renders_app_header(path: Path) -> bool:
     text = path.read_text()
-    if "canonical_header(" in text:
+    # canonical_page(back_href=...) draws the shared header itself.
+    if "canonical_header(" in text or "back_href=" in text:
         return True
     if re.search(r'class=["\']app-header\b', text):
         return True

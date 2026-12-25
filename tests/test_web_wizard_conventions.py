@@ -1166,6 +1166,12 @@ _TITLE_ALLOWLIST = {}
 _SHELL_KIND = {"canonical_page": "title", "canonical_header": "header"}
 
 
+def _kinds_of(kinds: dict[str, set], callee: str, back) -> set[str]:
+    """What a call renders: `canonical_page(back_href=...)` draws the header too."""
+    header = {"header"} if callee == "canonical_page" and back is not ... else set()
+    return kinds.get(callee, set()) | header
+
+
 def _scope(fn: ast.FunctionDef) -> tuple[dict, set, list]:
     """What `fn`'s names can be, its parameter names, and the calls it makes."""
     args = fn.args
@@ -1231,10 +1237,10 @@ def _page_strings(module: str) -> tuple[frozenset, frozenset, frozenset]:
     while growing:
         growing = False
         for name, _names, params, calls in scopes:
-            for callee, title, _back in calls:
+            for callee, title, back in calls:
                 if not (isinstance(title, ast.Name) and title.id in params):
                     continue
-                grown = kinds.get(name, set()) | kinds.get(callee, set())
+                grown = kinds.get(name, set()) | _kinds_of(kinds, callee, back)
                 if grown != kinds.get(name, set()):
                     kinds[name] = grown
                     growing = True
@@ -1242,7 +1248,7 @@ def _page_strings(module: str) -> tuple[frozenset, frozenset, frozenset]:
     backs: set[str] = set()
     for _name, names, _params, calls in scopes:
         for callee, title, back in calls:
-            for kind in kinds.get(callee, ()):
+            for kind in _kinds_of(kinds, callee, back):
                 if title is not None:
                     found[kind] |= _literals(names, title)
                 if kind == "header":
