@@ -34,8 +34,9 @@ def _kick_grouping_reconciler() -> None:
     """Apply a persisted grouping change through jasper-grouping-reconcile.
 
     The helper joins a running pass, then queues one fresh pass, and systemd
-    merges concurrent starts: a burst stays bounded and the last grouping.env
-    write is always applied.
+    merges concurrent starts, so a burst stays bounded. The helper dies with
+    jasper-control: a running pass reads grouping.env again before it ends, so
+    the last write is still applied.
     """
     subprocess.Popen([grouping_supervisor.RECONCILE_KICK_HELPER])
     log_event(logger, "grouping.reconciler_kick")

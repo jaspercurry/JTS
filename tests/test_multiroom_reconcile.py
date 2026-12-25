@@ -309,6 +309,24 @@ def test_a_leaders_next_passes_touch_only_what_changed(tmp_path, monkeypatch):
         {"snapcast-args.env": SOLO_ARGS})
 
 
+def test_a_change_made_during_a_pass_is_applied_before_it_ends(tmp_path, monkeypatch):
+    def unpair_mid_pass(box):
+        def apply(_plan):
+            box.order.append("apply")
+            box.set(reconcile_mod.config, "load_config", _disabled)
+            return 0
+
+        box.set(reconcile_mod, "_apply", apply)
+
+    rc, order, files, status = _pass(
+        monkeypatch, tmp_path, _follower(), fault=unpair_mid_pass)
+    assert (rc, files) == (0, {"snapcast-args.env": SOLO_ARGS})
+    assert order == [
+        *FOLLOWER_FIRST, "write", "camilla_restore_check", "outputd_restart", AEC_KICK,
+        "apply", SOURCES]
+    assert status["local_sources_allowed"] is True
+
+
 ARM = [
     "provision", "precheck", "write", "apply", AIRPLAY_KICK, "disable_camilla2",
     "ensure:jasper-camilla.service:active-leader-bake", "bake", "seed",
