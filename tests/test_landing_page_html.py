@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from jasper.control.server import _GET_ROUTES
 from jasper.identity.install_profile import system_capabilities_for_profile
 from jasper.net.wifi import CONNECT_NEW_TIMEOUT_CEILING
 from jasper.web.landing import render_landing
@@ -673,6 +674,24 @@ def test_assistant_pages_proxy_at_their_hub_path(conf_path: Path) -> None:
     assert served == set(_ASSISTANT_PAGES) - (
         set() if conf_path == _NGINX_PATH else {"/wake/"}
     )
+
+
+# Public path -> the jasper-control route that answers it. An open page polls
+# these, so none may pass through a socket-activated wizard and hold it awake.
+_CONTROL_READS = {
+    "/volume": "/volume",
+    "/grouping": "/grouping",
+    "/source/state": "/source/state",
+    "/system/data.json": "/system/snapshot",
+    "/system/diagnostics.json": "/system/diagnostics",
+}
+
+
+@pytest.mark.parametrize("profile", nginx_site.PROFILE_CONFS)
+def test_the_polled_reads_go_straight_to_jasper_control(profile: str) -> None:
+    for path, route in _CONTROL_READS.items():
+        assert route in _GET_ROUTES
+        assert nginx_site.upstream(profile, path) == f"127.0.0.1:8780{route}"
 
 
 @pytest.mark.parametrize(

@@ -94,9 +94,7 @@ export function initSettingsStatus({
     const required = el.getAttribute("data-requires");
     if (required) el.hidden = !caps || caps[required] !== true;
   });
-  // A surface with no live sublabel has nothing to poll for, and
-  // /system/data.json is a socket-activated wizard that an open tab would
-  // otherwise hold awake for no visible change.
+  // A surface with no live sublabel has nothing to poll for.
   if (!document.querySelector('[id^="status-"], #system-summary')) {
     return () => {};
   }

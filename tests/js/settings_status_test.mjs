@@ -183,8 +183,6 @@ async function an_onsnapshot_hook_rides_the_same_poll() {
   stop();
 }
 
-// /system/data.json is a socket-activated wizard: a surface must not hold it
-// awake for sublabels it does not have.
 async function a_surface_with_no_live_sublabel_never_polls() {
   const live = document.querySelector;
   document.querySelector = () => null;

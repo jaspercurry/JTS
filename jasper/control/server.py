@@ -300,14 +300,9 @@ class _ControlHandler(
     def log_request(  # noqa: A003
         self, code: int | str = "-", size: int | str = "-",
     ) -> None:
-        # The deploy and onboard checks poll /healthz
-        # (scripts/deploy-to-pi.sh, scripts/onboard.sh); a 200 there is a
-        # liveness no-op, not an event.
-        # /system/snapshot gets the same treatment: the dashboard polls
-        # it every 5s per open tab (main.js POLL_MS), pure read, no
-        # state change. Every other response, and any non-200 on
-        # either path, still logs.
-        if code == 200 and self.path in ("/healthz", "/system/snapshot"):
+        # Every open page polls GETs, some of them each 500 ms. A read that
+        # worked is not an event; a refused read and every POST are.
+        if code == 200 and self.command == "GET":
             return
         super().log_request(code, size)
 

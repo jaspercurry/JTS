@@ -335,27 +335,6 @@ def test_render_page_fails_closed_to_known_view_marker() -> None:
     assert "onmouseover" not in text
 
 
-def test_data_json_proxies_snapshot(dashboard_server) -> None:
-    base, received, _ = dashboard_server
-    status, body = _http_get(f"{base}/data.json")
-    assert status == 200
-    payload = json.loads(body)
-    assert payload["build"]["JASPER_GIT_SHA"] == "abc1234"
-    assert payload["voice_provider"] == "gemini"
-    assert payload["audio_health"]["overall"]["headline"] == "Audio is ready"
-    assert payload["outputd"]["backend"] == "alsa"
-    assert ("GET", "/system/snapshot") in received
-
-
-def test_diagnostics_json_proxies_doctor(dashboard_server) -> None:
-    base, received, _ = dashboard_server
-    status, body = _http_get(f"{base}/diagnostics.json")
-    assert status == 200
-    payload = json.loads(body)
-    assert payload["fails"] == 0
-    assert ("GET", "/system/diagnostics") in received
-
-
 def test_post_restart_voice_proxies(dashboard_server) -> None:
     base, received, _ = dashboard_server
     status, body = _http_post(f"{base}/restart/voice")
@@ -509,25 +488,3 @@ def test_aec_card_moved_to_wake(dashboard_server) -> None:
         "wake-threshold", "aec-card", "leg-table",
     ):
         assert stale not in text, f"{stale} should be gone from /system/ HTML"
-
-
-def test_data_json_502_when_control_down() -> None:
-    """If jasper-control is unreachable, /data.json returns 502 with
-    a useful error body rather than crashing the dashboard. Lets the
-    browser-side `catch` show a meaningful 'Disconnected' message."""
-    # Point at a port nothing is listening on.
-    handler = system_setup._make_handler(control_base="http://127.0.0.1:1")
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    t = threading.Thread(target=srv.serve_forever, daemon=True)
-    t.start()
-    try:
-        base = f"http://127.0.0.1:{srv.server_port}"
-        status, body = _http_get(f"{base}/data.json")
-        assert status == 502
-        payload = json.loads(body)
-        assert "error" in payload
-        assert "jasper-control unreachable" in payload["error"]
-    finally:
-        srv.shutdown()
-        srv.server_close()
-        t.join(timeout=2)

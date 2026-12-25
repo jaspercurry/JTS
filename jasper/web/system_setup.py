@@ -4,9 +4,10 @@
 
 """Status dashboard at /system/ (System) and /system/audio/ (Audio).
 
-Data and mutations are proxied to jasper-control (127.0.0.1:8780); this module
-renders the page shell and proxies the JSON. Polling is client-side (fetch
-/data.json every 5 s) from the ES modules under /assets/system-status/js/.
+This module renders the page shell and proxies the mutations to jasper-control
+(127.0.0.1:8780). The ES modules under /assets/system-status/js/ poll
+/system/data.json and /system/diagnostics.json, which nginx sends straight to
+jasper-control.
 
 Wake detection and AEC controls live on /assistant/wake/; voice spend status
 and cap settings on /assistant/voice/. /system/ carries no AEC controls.
@@ -25,7 +26,6 @@ from ._common import (
     DEFAULT_CONTROL_BASE,
     WizardHandler,
     begin_request,
-    proxy_get,
     proxy_post,
     route_path,
     send_html_response,
@@ -38,7 +38,7 @@ logger = logging.getLogger(__name__)
 
 def _render_page(csrf_token: str = "", *, view: str = "system") -> bytes:
     view = "audio" if view == "audio" else "system"
-    # The page renders entirely client-side from /system/snapshot, so the
+    # The page renders entirely client-side from the snapshot, so the
     # body is just a mount point plus the ES module entry. canonical_page
     # emits the shared app.css link, the CSRF meta tag (read by main.js for
     # mutating POSTs), and the icon sprite. The module graph is served
@@ -71,16 +71,6 @@ def _make_handler(
             ),
         )
 
-    def _get_data(handler: BaseHTTPRequestHandler) -> None:
-        status, body = proxy_get("/system/snapshot", control_base=control_base)
-        send_proxy_json(handler, body, status=status)
-
-    def _get_diagnostics(handler: BaseHTTPRequestHandler) -> None:
-        status, body = proxy_get(
-            "/system/diagnostics", control_base=control_base, timeout=30.0,
-        )
-        send_proxy_json(handler, body, status=status)
-
     def _post_proxy(handler: BaseHTTPRequestHandler) -> None:
         path = route_path(handler.path)
         body = None
@@ -104,8 +94,6 @@ def _make_handler(
     _GET_ROUTES = {
         "/": _get_index,
         "/audio": _get_index,
-        "/data.json": _get_data,
-        "/diagnostics.json": _get_diagnostics,
     }
     _POST_ROUTES = {
         "/restart/voice": _post_proxy,

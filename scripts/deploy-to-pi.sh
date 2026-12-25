@@ -957,12 +957,11 @@ fi
 
 # Post-deploy verification: the management surface must answer through
 # nginx under the speaker's real hostname. This exercises the exact
-# path a browser takes — nginx → socket-activated system wizard →
-# jasper-control behind its management-host guard — and fails the
-# deploy loudly instead of leaving a silently broken dashboard: a host
-# guard that 403s every /system/ poll (host_not_allowed) is otherwise
-# invisible at deploy time. Retries cover jasper-control's restart window and
-# the wizard's socket-activation cold start.
+# path the dashboard's data takes — nginx → jasper-control behind its
+# management-host guard — and fails the deploy loudly instead of leaving
+# a silently broken dashboard: a host guard that 403s every /system/ poll
+# (host_not_allowed) is otherwise invisible at deploy time. Retries cover
+# jasper-control's restart window.
 if [[ "$REMOTE_INSTALL_PROFILE" == "streambox" ]]; then
     echo "==> Verifying streambox management surface (Host: ${HOSTNAME_FOR_INSTALL})"
     verify_cmd="control=000; root=000; system=000; sources=000; sound=000; spotify=000; \
@@ -1031,17 +1030,20 @@ fi
 # The HTML shell, unlike /system/data.json, carries the immutable CSS cache
 # key. A wizard activated during install can otherwise look healthy while
 # still advertising the prior build's stylesheet. Pin the browser-visible
-# surface to the exact verified build we just installed.
+# surface to the exact verified build we just installed. Retries cover the
+# socket-activated wizard's cold start.
 echo "==> Verifying Status asset version (${SHA}${DIRTY})"
-asset_probe="curl -fsS -m 4 \
+asset_probe="for attempt in 1 2 3 4 5; do \
+curl -fsS -m 4 \
 -H $(shell_quote "Host: ${HOSTNAME_FOR_INSTALL}") \
-http://127.0.0.1/system/ | grep -Fq $(shell_quote "/assets/app.css?v=${SHA}${DIRTY}\"")"
+http://127.0.0.1/system/ | grep -Fq $(shell_quote "/assets/app.css?v=${SHA}${DIRTY}\"") && exit 0; \
+sleep 3; done; exit 1"
 if ssh_remote "$asset_probe"; then
     echo "  ✓ /system/ advertises current design assets"
 else
     finish_airplay_health_maintenance
     trap 'cleanup_remote_facts' EXIT
-    echo "DEPLOY VERIFICATION FAILED: /system/ is serving a stale asset version." >&2
+    echo "DEPLOY VERIFICATION FAILED: /system/ does not answer with the current asset version." >&2
     echo "Expected /assets/app.css?v=${SHA}${DIRTY}" >&2
     exit 1
 fi
