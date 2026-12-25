@@ -2,10 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The handler registry: the engine picks the first ``REGISTRY`` entry whose
-``applies_to`` is true, so order matters and the default handler, which always
-applies, stays last.
-"""
+"""The post-pair handler registry."""
 from __future__ import annotations
 
 from .base import BluetoothHandler
@@ -23,8 +20,6 @@ REGISTRY: list[BluetoothHandler] = [
 
 
 def pick(device) -> BluetoothHandler:  # noqa: ANN001
-    """First registered handler whose `applies_to` returns True.
-    DefaultHandler always applies, so this never raises."""
     for h in REGISTRY:
         if h.applies_to(device):
             return h

@@ -29,8 +29,8 @@ from jasper.platform.logging_setup import configure_logging
 logger = logging.getLogger(__name__)
 
 # The floor closes on two observations at this interval, so the interval must
-# outlast an outbound Pair() -- up to a 60 s timeout on a remote that needs a
-# button press -- or the floor lowers the bondable flag mid-pair.
+# outlast an outbound Pair() (up to a 60 s timeout on a remote that needs a
+# button press), or the floor lowers the bondable flag mid-pair.
 PAIRABLE_FLOOR_POLL_SEC = 60.0
 
 
@@ -75,13 +75,8 @@ async def _sweep_unbonded_trust_once(
     *,
     sweep=untrust_unbonded,
 ) -> tuple[str, ...]:
-    """Drop trust from any device whose bond is gone.
-
-    Granting trust only to a bonded device is not enough: a pairing that was
-    never bonded disappears on the next disconnect and leaves the trust
-    behind, which is the stranding case. This also heals a device stranded
-    before that guard existed.
-    """
+    """Drop trust from any device whose bond is gone, which strands it
+    (`untrust_unbonded`)."""
     try:
         dropped = await sweep()
     except Exception as exc:  # noqa: BLE001
@@ -126,21 +121,18 @@ async def _pairable_floor_watch(
     sweep=None,
 ) -> None:
     # Both probes run on the caller's connected bus and its cached proxies:
-    # unbound, each iteration would open and tear down a system-bus
-    # connection per probe and introspect BlueZ again, forever.
+    # unbound, each iteration would connect and introspect BlueZ again.
     interval = PAIRABLE_FLOOR_POLL_SEC if interval is None else interval
     read_state = read_state or functools.partial(adapter_state, session=session)
     sweep = sweep or functools.partial(untrust_unbonded, session=session)
-    # Two consecutive observations before closing. An outbound pair raises the
-    # bondable flag for the whole Pair() call -- up to its 60 s timeout on a
-    # remote that needs a button press -- from a DIFFERENT process, and it is
+    # Two consecutive observations before closing: an outbound pair raises the
+    # bondable flag from a DIFFERENT process for the whole Pair() call, and is
     # pairable-without-discoverable the entire time. A single-observation
-    # floor lowers the flag mid-pair and the bond silently does not form,
-    # which is the defect this watch would otherwise cause rather than catch.
-    # Costs one extra interval of exposure, and nothing else backstops it:
-    # `_close_pairing_window` zeroes PairableTimeout, which BlueZ reads as no
-    # timeout at all, so this watch is what lowers a Pairable that a caller
-    # raised for an outbound pair and then died before restoring.
+    # floor would lower the flag mid-pair, and the bond silently would not form.
+    # Nothing else backstops this: `_close_pairing_window` zeroes
+    # PairableTimeout, which BlueZ reads as no timeout at all, so this watch is
+    # what lowers a Pairable that a caller raised and then died before
+    # restoring.
     armed = False
     while not stop.is_set():
         if await _pairable_outside_window(read_state=read_state):

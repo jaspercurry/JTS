@@ -9,10 +9,8 @@ from dataclasses import dataclass
 from typing import Any
 
 
-# Common org.bluez UUIDs we recognise for icon/handler hints. Not
-# exhaustive — anything not in here falls into the "Generic" bucket
-# and the default handler. Keep these as fragments for substring
-# matching on the full 128-bit UUIDs that bluez reports.
+# Fragments for substring matching on the full 128-bit UUIDs that BlueZ
+# reports. Anything else gets the generic icon and the default handler.
 UUID_A2DP_SINK = "0000110b-"     # Audio Sink (Pi-as-speaker source)
 UUID_A2DP_SOURCE = "0000110a-"   # Audio Source (rare for us)
 UUID_HFP_HF = "0000111e-"        # Hands-Free
@@ -25,7 +23,6 @@ ADAPTER_NOT_READY_CODE = "adapter_not_ready"
 
 @dataclass(frozen=True)
 class BluetoothActionResult:
-    """Structured result for one BlueZ device action."""
 
     ok: bool
     message: str
@@ -41,19 +38,15 @@ def adapter_not_ready_result() -> BluetoothActionResult:
 
 
 def is_hid_uuids(uuids: list[str]) -> bool:
-    """Does this device's UUID set indicate a HID accessory (knob,
-    keyboard, mouse, remote)? Matches BR/EDR HID (0x1124) and BLE
-    HOGP (0x1812). Used by the wizards to warn before turning BT off
-    while a remote is paired — the VK-01 in particular advertises
-    HOGP only, not classic HID."""
+    """Whether this UUID set indicates a HID accessory (knob, keyboard, mouse,
+    remote). Both UUIDs: the VK-01 advertises HOGP only, not classic HID."""
     haystack = " ".join(uuids).lower()
     return UUID_HID in haystack or UUID_HOGP in haystack
 
 
 def _icon_for(class_of_device: int, uuids: list[str], icon_hint: str) -> str:
-    """Pick a UI icon slug for a device. Prefers explicit `Icon`
-    property from bluez (computer/phone/audio-card/input-keyboard etc.),
-    falls back to deriving from UUIDs + class-of-device."""
+    """A UI icon slug: BlueZ's own `Icon` property, else one derived from the
+    UUIDs and the class of device."""
     if icon_hint:
         return icon_hint
     uu = " ".join(uuids).lower()
@@ -78,12 +71,10 @@ _MAC_ALIAS_RE = r"^[0-9A-Fa-f]{2}(?:[-:][0-9A-Fa-f]{2}){5}$"
 
 
 def _real_name(raw_name: str, raw_alias: str) -> str:
-    """Return the device's friendly name if there is one, else "".
+    """The device's friendly name, or "" when it has none.
 
-    Bluez populates `Alias` with a MAC-shaped string (e.g.
-    `AA-BB-CC-DD-EE-FF`) when the remote hasn't broadcast a friendly
-    name. We don't want to surface that as the "name" — the UI shows
-    "Unknown device" + the MAC instead, which is what iPhone does.
+    BlueZ fills `Alias` with a MAC-shaped string (`AA-BB-CC-DD-EE-FF`) when the
+    remote has broadcast no name.
     """
     import re
 
@@ -98,20 +89,11 @@ def _real_name(raw_name: str, raw_alias: str) -> str:
 
 @dataclass(frozen=True)
 class BluetoothDevice:
-    """One BT device as seen by the adapter. Built from a bluez
-    `org.bluez.Device1` property dict + the device's D-Bus path.
-
-    `battery` reflects the device's BLE Battery Service (0x180f)
-    reading via `org.bluez.Battery1.Percentage` — only present for
-    devices that advertise the standard battery service (most modern
-    keyboards / knobs / headphones do; cheap clones often don't).
-    """
+    """One BT device as seen by the adapter."""
 
     path: str          # /org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF
     address: str       # AA:BB:CC:DD:EE:FF
-    name: str          # bluez Name/Alias; "" if the remote didn't
-                       # broadcast a friendly name (MAC-shaped aliases
-                       # are filtered out — see _real_name)
+    name: str          # "" if the remote broadcast no friendly name
     icon: str          # one of: computer / phone / audio-card /
                        # audio-headphones / input-keyboard / device
     class_of_device: int
@@ -132,8 +114,6 @@ class BluetoothDevice:
         device_props: dict[str, Any],
         battery_props: dict[str, Any] | None = None,
     ) -> "BluetoothDevice":
-        # dbus-next gives us Variant wrappers; the .value attribute
-        # is the python-native value.
         def _v(d, k, default=None):
             v = d.get(k)
             return getattr(v, "value", v) if v is not None else default
@@ -172,7 +152,6 @@ class BluetoothDevice:
         )
 
     def to_json(self) -> dict[str, Any]:
-        """Serializable shape for SSE / JSON responses."""
         return {
             "path": self.path,
             "address": self.address,

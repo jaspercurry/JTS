@@ -11,11 +11,10 @@ from pathlib import Path
 
 @dataclass(frozen=True)
 class BluetoothRfkillState:
-    """Observed Linux RF-kill state for Bluetooth radios."""
 
     present: bool
-    # ``soft_blocked`` means any Bluetooth RF-kill entry is blocked. The
-    # stronger all-adapters result is used when deciding whether Off holds.
+    # Any Bluetooth RF-kill entry is blocked; ``fully_soft_blocked`` is the
+    # stronger answer.
     soft_blocked: bool
     hard_blocked: bool
     all_soft_blocked: bool | None = None

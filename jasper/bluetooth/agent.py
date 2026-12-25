@@ -4,9 +4,8 @@
 
 """BlueZ pairing agent with ``NoInputNoOutput`` capability.
 
-The speaker is headless: pairing is "turn on pairing mode, pair from the
-phone", which BlueZ maps to SSP Just Works. Requests for a PIN, passkey or
-numeric comparison are rejected on purpose; such devices are unsupported.
+The speaker is headless, so BlueZ maps pairing to SSP Just Works. Requests for
+a PIN, passkey or numeric comparison are rejected on purpose.
 """
 from __future__ import annotations
 
@@ -34,11 +33,8 @@ def _reject(message: str) -> NoReturn:
 
 
 class NoCodeAgent(ServiceInterface):
-    """A single-purpose BlueZ Agent1 implementation.
-
-    Accepts no-code authorization requests and rejects every pairing method
-    that would require a human to compare or type a code.
-    """
+    """Accepts no-code authorization requests and rejects every pairing method
+    that would require a human to compare or type a code."""
 
     def __init__(
         self,
@@ -142,15 +138,8 @@ class NoCodeAgent(ServiceInterface):
         log_event(logger, "bluetooth_agent.cancel")
 
     async def _trust_device(self, device: str) -> None:
-        """Grant Trusted, but only to a device BlueZ has actually bonded.
-
-        Trust is what makes BlueZ auto-reconnect a device on every
-        advertisement, so granting it to an unbonded device strands it: an
-        unbonded HID cannot bring its profile up (`input-hog profile accept
-        failed`), the reconnect repeats for as long as it is in range, and
-        the device stops advertising as pairable, leaving it neither usable
-        nor re-pairable. This is the one place that answers "may this device
-        be trusted"; both agent callbacks route through it.
+        """Grant Trusted, but only to a device BlueZ has actually bonded: trust
+        without a bond strands the device (`adapter.untrust_unbonded`).
 
         RequestAuthorization fires before the bond exists, so it always
         skips. A pair driven from /bluetooth/ does not depend on that: the

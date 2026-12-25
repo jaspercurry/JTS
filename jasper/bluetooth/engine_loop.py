@@ -25,12 +25,9 @@ logger = logging.getLogger(__name__)
 
 
 class AsyncDispatcher:
-    """Runs an asyncio event loop on a dedicated thread. The HTTP
-    handlers (which are sync) submit coroutines via `run()` and
-    block on the result. The engine and observer live on this loop,
-    so they share one bus connection and one set of signal
-    subscriptions across the whole daemon.
-    """
+    """Runs an asyncio event loop on a dedicated thread, so the sync HTTP
+    handlers share one engine: one bus connection and one set of signal
+    subscriptions."""
 
     def __init__(self) -> None:
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -46,19 +43,16 @@ class AsyncDispatcher:
         self._ready.wait(timeout=10)
         if self._loop is None:
             raise RuntimeError("dispatcher loop failed to start")
-        # Engine bootstrap on the loop, bounded to ~15 s by
-        # BluetoothEngine.start(). BlueZ can outlast that while it comes up
-        # (minutes, on a low-memory Pi Zero 2 W); raising here crash-loops the
-        # unit into its systemd start limit and /bluetooth/ then 502s until a
-        # `reset-failed`. Serve degraded instead: /state runs on its own
-        # short-lived bus, and every bus-using request runs the lazy recovery
-        # that reconnects the bus and retries the observer.
+        # Bounded to ~15 s by BluetoothEngine.start(). BlueZ can take minutes to
+        # come up on a low-memory Pi Zero 2 W, so serve degraded instead of
+        # failing the page: /state runs on its own short-lived bus, and every
+        # bus-using request runs the lazy recovery that reconnects the bus and
+        # retries the observer.
         #
         # Environment failures only. A rejected EXTERNAL handshake (AuthError)
-        # and a malformed bus address are misconfiguration this daemon cannot
-        # fix, but they are still no reason to fail the page. RuntimeError is
-        # deliberately absent: on this path it means a dead loop or a bug
-        # inside start(), and those must crash rather than serve degraded.
+        # or a malformed bus address is misconfiguration, but no reason to fail
+        # the page. RuntimeError is deliberately absent: here it means a dead
+        # loop or a bug inside start(), which must not serve degraded.
         try:
             self.run(self._engine.start())
         except (DBusError, AuthError, InvalidAddressError, OSError) as exc:
@@ -81,8 +75,7 @@ class AsyncDispatcher:
             loop.close()
 
     def run(self, coro, *, timeout_sec: float | None = None):
-        """Submit a coroutine to the loop and wait for the result.
-        Used from sync HTTP handler threads."""
+        """Submit a coroutine from a sync handler thread and wait for it."""
         if self._loop is None:
             coro.close()
             raise RuntimeError("dispatcher not started")
@@ -111,9 +104,8 @@ class AsyncDispatcher:
             raise
 
     def stream(self, coro_gen):
-        """Submit an async generator and yield its items synchronously.
-        Used for SSE endpoints — the HTTP handler thread iterates
-        this and writes each item to the wire."""
+        """Submit an async generator and yield its items synchronously, for the
+        SSE endpoints."""
         if self._loop is None:
             raise RuntimeError("dispatcher not started")
         q: "asyncio.Queue[tuple[str, Any]]" = asyncio.Queue()
