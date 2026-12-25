@@ -271,14 +271,14 @@ introduces no second mixer, second output device or new volume model.
    source that genuinely cannot be controlled from the Pi documents that it may
    briefly mix. A caller outside mux that needs a source silenced asks mux over
    the control socket rather than reaching for the renderer itself — but only
-   AirPlay is exposed that way (see below), so do not assume a new source earns
+   AirPlay is exposed that way (see above), so do not assume a new source earns
    a `PREEMPT` verb.
 8. **Wire manual source selection.** The mux/control allow-lists derive from
    `jasper/local_sources/music_sources.py`; add the landing-page button in
    `deploy/index.html` and keep `/sources/` as the on/off surface.
 9. **Teach the coordinator source-specific volume I/O.** Handoff safety policy
    comes from `volume_mode`, but a push-mode source still needs one writer in
-   `volume_push_sources.py`. Add inbound observation only if the source has a
+   `jasper/volume/volume_push_sources.py`. Add inbound observation only if the source has a
    reliable user-facing volume surface.
 10. **Decide transport/metadata truthfully.** If voice `pause`, `next`,
     `previous` or `now playing` can control the source, wire
@@ -476,10 +476,11 @@ at boot by `jasper-dac-init` and on every replug by the udev rule
 `controlC*` events, so DAC changes converge without a deploy-only scan, and
 `outputd_dac` follows the detected single-device final-output card. The same pass writes
 `/run/jasper-output-hardware/output_hardware.json`, the observed state `/state`
-exposes as `audio.output_hardware` and `/sound/output-topology` uses to seed an
-unsaved draft when no topology is saved — so two Apple adapters can appear as
-an observed four-output shape without outputd having switched to a dual-sink
-graph.
+exposes as `audio.output_hardware` and `GET /sound/output-topology` returns
+beside the saved layout. JTS drives one final-output device: with two Apple
+dongles attached the state is `partial`, it names both cards, and outputd parks
+until one is removed
+([ADR-0500](adr/0500-the-owner-rulings-of-2026-12-20.md)).
 
 **Adding a DAC**: add one `DacProfile` row to `jasper/output/dac.py`.
 That module owns detection (ALSA card label, HAT EEPROM product, or the

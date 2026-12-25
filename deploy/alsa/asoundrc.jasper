@@ -12,14 +12,9 @@ defaults.pcm.rate_converter "samplerate_medium"
 # Location: /etc/asound.conf (NOT /root/.asoundrc). The system-wide
 # location is required so non-root renderer users (shairport-sync as
 # `shairport-sync`, librespot as `librespot`) can resolve the user-space PCM
-# names defined below. A per-user `~/.asoundrc` is mode 0600 by default
-# and only root can read root's — which broke AirPlay and Spotify
-# Connect when PR #214 switched the renderers to user-space PCM names
-# (PR #223 fixed it by moving here). When changing renderer device
-# names in the future, MUST verify the renderer's User= can open the
-# new device via `sudo -u $USER aplay -D $DEVICE ...`. See
-# jasper-doctor's `check_renderer_device_resolvable` for the codified
-# version of that probe.
+# names defined below; only root can read root's `~/.asoundrc`. When you
+# change a renderer device name, check that the renderer's User= can open
+# it: jasper-doctor's `check_renderer_device_resolvable` runs that probe.
 #
 # Why this file exists: each music renderer gets a private snd-aloop
 # playback substream, so renderer startup and handoff stay independent —

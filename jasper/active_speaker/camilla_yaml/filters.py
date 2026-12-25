@@ -428,7 +428,7 @@ def _emit_baseline_driver_definitions(
             clip_limit_db=BASELINE_LIMITER_CLIP_LIMIT_DB,
         ))
     # The local-sub lane definitions: LR4 low-pass (band-limit) + non-positive
-    # baseline gain + limiter (excursion), same protection a main gets.
+    # baseline gain + clip limiter, same protection a main gets.
     if sub is not None:
         lines.extend(_emit_sub_baseline_definitions(sub.crossover_fc_hz))
     return lines

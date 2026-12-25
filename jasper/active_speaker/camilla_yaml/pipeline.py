@@ -68,7 +68,7 @@ def _emit_split_mixer(preset: ActiveSpeakerPreset) -> str:
     if sub is not None:
         # The local subwoofer taps the SAME full-range program as the mains,
         # mono-summed with the clip-safe -6.02 dB recipe. Its band-limiting
-        # low-pass and excursion limiter live in the per-output pipeline chain.
+        # low-pass and clip limiter live in the per-output pipeline chain.
         mapping.append((sub.physical_output_index, mono_sum_sources()))
         labels.append(sub.label)
     return emit_mixer(

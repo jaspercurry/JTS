@@ -1,8 +1,8 @@
 # JTS design language — the craft layer
 
 Distilled from [`Dammyjay93/interface-design`](https://github.com/Dammyjay93/interface-design)
-(MIT) and Anthropic's `frontend-design` skill, reconciled against our shipped
-components on 2026-07-31. Neither is installed; we own every rule below.
+(MIT) and Anthropic's `frontend-design` skill. Neither is installed; we own
+every rule below.
 
 ## 1. Scope — what this is for
 
@@ -24,8 +24,8 @@ A session that proposes a new palette, a typeface pairing, a per-screen
 - **Palette and fonts** — the oklch sage/beige tokens, Figtree (body) and
   Outfit (display), declared once in
   [`deploy/assets/app.css`](../deploy/assets/app.css), the single source of
-  truth. `tests/test_web_design_system.py` fails the landing page if it
-  re-declares the tokens or `@font-face` rules.
+  truth. `tests/test_web_design_system.py` fails a page sheet that redeclares
+  a shared component class (`.toggle`, `.badge`, `.settings-list` and more).
 - **Radius scale** — `--radius` 10px, `-sm` 6px / `-md` 8px / `-lg` 10px.
 - **Light only** — `color-scheme: light`. No dark mode, none planned.
 - **One accent** — `--primary` carries interaction; status colour comes from
@@ -106,7 +106,7 @@ values, drag readouts, timers, live metrics — not a number rendered once.
 `.deflist dd` has it. The live gaps — `.status-val` (carrying `#vol-percent`,
 repainting on every drag frame and a 2 Hz poll) and `#system-summary`
 (CPU · temp · disk, every 20 s) — are all on the protected landing page, so
-they're ledgered rather than fixed here.
+they're named here rather than fixed in passing.
 
 ## 8. Touch targets
 
@@ -199,8 +199,8 @@ before reading a line of CSS. Then:
 - **A ratified decision is not a finding.** No focus rings, light-only, the
   tight ladder, the protected landing page (§2). Flagging these is noise, and
   it trains people to skim reviews.
-- **Out of the diff is out of scope.** Pre-existing conditions the diff didn't
-  touch belong in the ledger issue, not in the gate.
+- **Out of the diff is out of scope.** A condition that the diff did not touch
+  is not a finding.
 
 ## 13. Deliberately not adopted
 
@@ -220,16 +220,6 @@ Written down so a future session doesn't re-import them:
 - **Type-scale ratios (1.2 / 1.25 / 1.333)** — sound reasoning, and why §3
   exists, but our five-step ladder is already chosen and shipped.
 
-**Known gaps ledger — [#1961](https://github.com/jaspercurry/JTS/issues/1961).**
-The §3 off-ladder sizes, §6 concentric pairs, §7 tabular-nums sites,
-`text-wrap` adoption, and the one `transition: all` in `sound.css` are tracked
-there: a parking lot, not a work queue. Design attention belongs on the
-correction/crossover flow.
-
----
-
-Verification scope (2026-08-04): route-scope only: the Room, Active-speaker, and Bass
-measurement surfaces are canonical under `/sound/*`. No craft-system rule
-changed. Prior 2026-07-31.
-
-Last verified: 2026-08-04
+**Known gaps.** The §3 off-ladder sizes, the §6 concentric pairs, the §7
+tabular-nums sites, `text-wrap` (§10) and the one `transition: all` in
+`sound.css` are open. They are a parking lot, not a work queue.

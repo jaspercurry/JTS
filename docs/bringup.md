@@ -305,9 +305,10 @@ Open `http://jts.local/system/`; it shows the same checks with fixes. Or run
 - **AEC bridge service** warns that the XVF chip does not offer 6 capture
   channels: the speaker hears with no echo cancel. See
   [the firmware section](#xvf-firmware-switch-to-6-channel-variant-via-dfu).
-- **Voice provider not configured**: paste a key at `/assistant/voice/`.
-- **Apple USB-C dongle not detected**: plug something into its 3.5 mm jack.
-  With the jack empty it does not show up as a sound card.
+- **voice config** says that no provider or no key is set: pick a provider and
+  paste its key at `/assistant/voice/`.
+- **Apple dongle** warns that there is no audio card: plug something into its
+  3.5 mm jack. With the jack empty it does not show up as a sound card.
 
 ### "Jarvis" does nothing
 

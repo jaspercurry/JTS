@@ -20,12 +20,12 @@ restate either.
 | Understand a pytest-timeout failure, or bound a slow test | [Hang backstop (pytest-timeout)](#hang-backstop-pytest-timeout) |
 | Check JS↔Python math parity (PEQ, level trims) | [JS ↔ Python parity checks](#js--python-parity-checks) |
 | Run a lane from a worktree and be sure it exercised THAT copy | [DEEP-AUDIT-PLAYBOOK.md](DEEP-AUDIT-PLAYBOOK.md) item 4 — pin `PYTHONPATH` and confirm a known edit is visible; the venv's editable install hardcodes the main checkout's path, so an isolated worktree silently imports the LIVE tree |
-| Pin a documented invariant with a test | [Guard & contract test patterns](#guard--contract-test-patterns) |
 | Preview what install.sh would mutate | [Install dry run](#install-dry-run) |
 | Check live Pi state (services, config, mic, renderer clock) | [Pi-side diagnostics](#pi-side-diagnostics) |
 | Test the assistant's *behavior* (does it call the right tool) | [Voice-eval (paid LLM tests)](#voice-eval-paid-llm-tests) |
 | Count wake-word detections on captured audio offline | [Wake-word scoring (offline)](#wake-word-scoring-offline) |
 | Pull production wake events + clips off the Pi | [Wake-event telemetry (production)](#wake-event-telemetry-production) |
+| Record the chip's processed mic channel | [`scripts/capture-chip-mic.sh`](../scripts/capture-chip-mic.sh) `[seconds] [out.wav]` |
 | Generate a fixed audio test track | [Test-track generation](#test-track-generation) |
 | Diagnose a bridge / AEC issue forensically | [AEC / bridge forensics](#aec--bridge-forensics) |
 | Read the reverse `JTS Mic` emit→ALSA-write latency | [USB microphone export latency](#usb-microphone-export-latency) |
@@ -91,41 +91,13 @@ node scripts/check-balance-trim-parity.mjs
 Python sides: `tests/test_sound_peq_response.py` and
 `tests/test_web_rooms_setup.py::test_balance_trim_python_matches_fixture`.
 
-**`tests/js/` invocation patterns.** A file under `tests/js/` is run one of two
-ways, never a third: (a) a harness the `js` CI job invokes directly by path
-(`.github/workflows/tests.yml`'s `js` job: `sound_profile_harness.mjs`,
-`speaker_setup_test.mjs`, `dialog_harness.mjs`, plus the parity
-scripts above), or (b) a `*_test.mjs` file pytest discovers by glob, e.g.
-`tests/test_crossover_wizard_js.py`'s
-`_JS_DIR.glob("crossover_*_test.mjs")`. A new JS test is written as one of
-these two.
+Most files under `tests/js/` run from pytest: a test starts Node on one harness,
+or on a glob such as `crossover_*_test.mjs`
+(`tests/test_crossover_wizard_js.py`). The `js` CI job runs three more by path.
 
-**Node-on-runner reliance.** Some browser modules are behaviourally tested by a
-Node harness invoked from pytest (`tests/test_dialog_helper.py`,
-`tests/test_landing_page_html.py`) behind a `shutil.which("node")` skip-guard.
-The `pytest` job has no `actions/setup-node` step — it relies on the runner image
-shipping Node. If that wiring changes, these flip to **green-by-skip** and lose
-their coverage silently; keep Node preinstalled or move the harnesses to a job
-that installs it. `scripts/check-js-syntax.sh` only `node --check`s syntax.
-
----
-
-## Guard & contract test patterns
-
-Reusable exemplars for AGENTS.md's Tests default. All run in normal
-hardware-free `pytest`. Mirror the closest one rather than inventing a new
-guard style.
-
-| If you want to … | Mirror |
-|---|---|
-| Ban a literal outside its owning constant, matched by VALUE not spelling | `tests/test_audio_measurement_boundary_ssot.py`, `tests/test_correction_substream_ssot.py` — AST `ast.Constant` values, so prose mentioning the literal is never a false positive |
-| Freeze a convention's offenders and block new ones, or enforce one that lives only in a comment | `tests/test_atomic_io_conventions.py` (two-sided ratchet: a stale entry fails too, so the list only shrinks), `tests/test_shell_awk_environ_convention.py` (mutation-verified, names file:line and the replacement) |
-| Assert an import chain stays light | `tests/test_lazy_imports.py` (one fresh interpreter per probe), `tests/test_web_wizard_import_chain.py` (subprocess import with the heavy module poisoned in `sys.modules`) |
-| Enforce a convention across every handler of a class | `tests/test_web_wizard_event_audit.py` (every state-mutating wizard handler emits an `event=` line), `tests/test_web_wizard_conventions.py` (the CSRF chokepoint, route-check-before-guard ordering, and a shape-based ban on interpolation into generated inline `on<event>=` handlers) |
-| Keep deploy/ artifacts and install.sh wiring in lockstep | `tests/test_deploy_wiring_guards.py` — two-sided orphan coverage, wizard-env `EnvironmentFile=` precedence, udev → unit, socket↔nginx port parity |
-| Keep a registry and its call sites in set-equality | `tests/test_cue_registry_coverage.py` — cue registry ↔ `cues.play()` sites, both directions, no allowlist (AGENTS.md's no-silent-deafness rule) |
-| Pin a Rust↔Python wire shape, command vocabulary, or env-knob readership | `tests/test_wire_contracts.py` — `STATUS` keys, the mux command vocabulary, socket paths, `JASPER_OUTPUTD_*`/`JASPER_FANIN_*` read-by-Rust with a two-sided exceptions list, dashboard payload keys |
-| Stop a loaded run running *out* of file descriptors | **Close what you open, and attribute the leak before fixing it.** `loop.stop()` frees nothing — copy [`supervisor_runtime.py`](../jasper/control/supervisor_runtime.py)'s `_host_thread` (the thread that owns the loop closes it in a `finally`). Pinned by `tests/test_lint_contracts.py`, which walks the **AST** because three text-based versions were each fooled by prose about the anti-pattern. A log line naming a resource is not evidence it ran out |
+Those pytest tests skip when `node` is not on `PATH`. No CI job installs Node;
+the runner image ships it. If that changes, the tests go **green by skip**.
+`scripts/check-js-syntax.sh` checks syntax only.
 
 ---
 
@@ -150,13 +122,13 @@ Live Pi state without modifying anything:
 |---|---|
 | `sudo /opt/jasper/.venv/bin/jasper-doctor --probe` | Codified BRINGUP smoke tests — first command to run when something's broken. Also re-checks output-hardware observed-vs-active state and presence/hashes for staged runtime model files |
 | `curl -s http://jts.local/system/diagnostics.json \| jq` | Dashboard doctor snapshot: the last root-fidelity `jasper-doctor --probe --json` result, refreshed in the background so the page never blocks |
-| `curl -s http://jts.local:8780/state \| jq` | The daemon's own in-process posture — voice, audio (incl. `output_hardware`), fanin/outputd/source_selection, resilience supervisors, cues, measurement, debug (ADR-0270). A health fact lives in `/system/diagnostics.json` or a doctor row instead |
+| `curl -s http://jts.local:8780/state \| jq` | The control daemon's live view: voice, audio, active source, fan-in, outputd, source selection, supervisors, cues, measurement, debug (ADR-0270). A health fact lives in `/system/diagnostics.json` or a doctor row instead |
 | [`scripts/fetch-pi-logs.sh`](../scripts/fetch-pi-logs.sh) | Journals + previous-boot OOM/watchdog/reboot forensics + boot timelines + configs + ALSA state into `./logs/`, redacting env-style secrets before write. Read the `*-latest.*` symlinks and `log-noise-summary-latest.txt` |
 | [`scripts/pi-run-diagnostic.sh`](../scripts/pi-run-diagnostic.sh) | Safe lane for ad-hoc Pi-side diagnostics: wraps a command in `systemd-run` with `MemoryHigh`/`MemoryMax`/`MemorySwapMax=0`/`RuntimeMaxSec` and a positive `OOMScoreAdjust`. Laptop-side — it SSHes to `$PI_HOST` |
-| [`scripts/tail-pi-logs.sh`](../scripts/tail-pi-logs.sh) | Live tail of all `jasper-*` units |
-| [`scripts/jasper-trace.sh`](../scripts/jasper-trace.sh) | Filtered live tail of `event=` lines only (duck transitions, source preempts, volume routing, wake/turn boundaries) |
+| [`scripts/tail-pi-logs.sh`](../scripts/tail-pi-logs.sh) | Live tail of all `jasper-*` and renderer units, or of the units you name |
+| [`scripts/jasper-trace.sh`](../scripts/jasper-trace.sh) | Live tail of the `jasper-*` units' `event=` lines, wake and turn boundaries and source changes |
 | [`scripts/airplay-latency-probe.sh`](../scripts/airplay-latency-probe.sh) | Read-only capture of the AirPlay latency budget + AP2 stream type a real sender negotiates, so you know whether a bonded leader's downstream delay fits. No config change, no restart |
-| `ssh pi@jts.local sudo bash jts/scripts/pi-bundle.sh` | One-shot full diagnostic dump as a tarball |
+| `ssh pi@jts.local sudo bash jts/scripts/pi-bundle.sh` | One-shot redacted dump of logs, configs and ALSA state as a tarball in `/tmp` on the Pi |
 
 Read-only `jasper-active-speaker` verbs (none of them plays sound):
 
@@ -164,9 +136,7 @@ Read-only `jasper-active-speaker` verbs (none of them plays sound):
 |---|---|
 | `runtime-safe-graph [--write-statefile] [--json]` | Classify the saved topology against the current graph and pick the only legal persisted outputd statefile target. Active/protected topologies with no approved active graph park silent (exit 0); a graph that fails its headroom proof exits 1 |
 | `environment-probe [--config <f.yml>] [--json]` | Read ALSA devices and the current/provided config shape, with no playback, reload or mutation. Exits 1 while any blocker stands |
-
-`baseline-reemit`'s **`--endpoint ring` is the FIRST step of the active-ring arm
-and has no rollback**; `--out` is its preview.
+| `baseline-reemit --out <f.yml>` | Preview: write the re-emitted active graph to that file and touch nothing else. **Without `--out` it changes the live graph file, and `--endpoint ring` has no rollback** |
 
 The [sound server](../jasper/web/sound_setup.py) owns the active-speaker web
 routes. Follow the [tuning Skill](../jasper/skills/jts-tuning/SKILL.md) for measurement.
@@ -190,20 +160,20 @@ before each invocation.
 ## Wake-word scoring (offline)
 
 ```sh
-python3 scripts/_offline_wake_count.py <wav> [--json]
+PYTHONPATH=. .venv/bin/python scripts/_offline_wake_count.py <wav> \
+    --model <model.onnx> [--template <track.wav>] [--json]
 ```
 
-`_offline_wake_count.py` scores one file per utterance with
-`openwakeword.model.Model` at 1280-sample (80 ms @ 16 kHz) frames matching
-production's WakeLoop: template cross-correlation locates each utterance, then
-peak score / RMS / category (`detected` / `near_miss` / `weak_signal` /
-`silent_miss`) is reported per utterance.
+`_offline_wake_count.py` scores one file with `openwakeword.model.Model` in
+1280-sample (80 ms at 16 kHz) frames, as production does. With `--template` it
+finds each utterance by cross-correlation and gives its peak score, RMS and
+category: `detected`, `near_miss` (0.10 and up), `weak_signal` (0.02 and up) or
+`silent_miss`. Without it, it lists the score peaks above 0.05.
 
-- **Thresholds 0.5 / 0.3 / 0.1** match production (`jasper/voice/wake.py` default 0.5)
-  and the wake-events DB near-miss floor (0.10). Do not invent new tiers.
-- It imports `jasper` on the scoring path (openWakeWord import guard), so run it
-  under `/opt/jasper/.venv/bin/python` on a speaker or the repo venv on a
-  laptop. `--help` works without either.
+- `--threshold` defaults to `JASPER_WAKE_THRESHOLD`, else 0.30, the production
+  default. `--model` defaults to the speaker's `jarvis_v2.onnx`.
+- It imports `jasper` when it scores, so on a speaker run it under
+  `/opt/jasper/.venv/bin/python`.
 - Wake shell wrappers resolve their interpreter in one order: an explicit
   `PYTHON` (authoritative, fails visibly if invalid), the invoking checkout's
   `.venv`, the main checkout's `.venv` when invoked from a linked worktree, then
@@ -221,17 +191,10 @@ SQLite at `/var/lib/jasper/wake-events/wake-events.sqlite3` plus per-event WAVs
 |---|---|
 | [`scripts/fetch-wake-events.sh`](../scripts/fetch-wake-events.sh) | Consistent SQLite snapshot + all WAVs to `./wake-events/<UTC-ts>/`, with `index.csv` / `index.tsv` |
 | [`scripts/audit-wake-events.sh`](../scripts/audit-wake-events.sh) | WAV integrity + cross-leg parity (xcorr alignment) + DB column populated counts (wraps `scripts/_audit_wake_events.py`) |
+| [`scripts/reset-wake-events.sh`](../scripts/reset-wake-events.sh) | Archive the events on the Pi and start an empty collection; it stops `jasper-voice` for a moment |
 
 **Production telemetry only.** Controlled-lab WAVs have a different schema and
 different assumptions — score them offline instead of ingesting them here.
-
----
-
-## Capture: alternative sources
-
-| Tool | Source | Use |
-|---|---|---|
-| [`scripts/capture-chip-mic.sh`](../scripts/capture-chip-mic.sh) | XVF3800 processed conference channel via `arecord` | Quick single-stream mic recording; does NOT use the bridge |
 
 ---
 
@@ -252,9 +215,6 @@ time". Output lands at `logs/wake-test-track/<slug>/<slug>.wav`. Helper:
 | Tool | Purpose |
 |---|---|
 | [`scripts/xvf-interrogate.sh`](../scripts/xvf-interrogate.sh) | Deep XVF3800 dump — USB descriptors, ALSA card state, all chip params, RMS levels, tagged by chip iSerial |
-
-If you write a forensic analyzer and use it more than twice, promote it to
-`scripts/_analyze_*.py` and add a row here.
 
 ---
 
@@ -279,30 +239,10 @@ audio stack are separate terms.
 
 ## Committed incident replay
 
-A replay over a gitignored bank cannot guard anything in CI. When an incident's
-defect is worth holding still, the shape that can is a **committed, minimized
-fixture plus a characterization test** —
-[`tests/fixtures/crossover_v2_incident_20260810/`](../tests/fixtures/crossover_v2_incident_20260810/)
-with `tests/test_crossover_v2_incident_replay.py`, derived by
-[`scripts/derive-crossover-incident-fixture.py`](../scripts/derive-crossover-incident-fixture.py),
-and the alignment pair at `..._alignment_incident_20260816/`. Copy the shape:
-
-* **Derive, never hand-copy — and name the one field you cannot.** The deriver's
-  `--check` re-derives and diffs; it exits `2` when the bank is absent, because
-  "I could not check" must not read as "the check passed", and it is an operator
-  tool, never a CI gate. One field is exempt and hand-banked, spliced through
-  verbatim so a re-run cannot delete a value nothing can rebuild.
-* **Inject only what cannot be committed and name every stub** in the test's
-  docstring; **label a characterization test as one**, since it pins behaviour
-  that is WRONG and a green run means the incident still reproduces; **pin that
-  inputs are USED, not merely accepted** (a predecessor guard spied a kwarg
-  being *passed* and never *used*); and **mutation-verify every site you claim,
-  naming the ones you cannot**.
-* **When there is no bank, there is no re-derivation script** — the alignment
-  fixture's sources are a live speaker's runtime state read over ssh, so each
-  source's path and sha256 ride in `_provenance` instead. Where evidence must be
-  substituted, earn it with an assertion about SCALE and **name the frame a
-  banked number was computed in beside it**.
+`tests/test_crossover_v2_incident_replay.py` and the fixtures under
+`tests/fixtures/crossover_v2_*incident_*/` hold two field incidents still in CI.
+[`scripts/derive-crossover-incident-fixture.py`](../scripts/derive-crossover-incident-fixture.py)
+`--check` compares the first with its bank; it needs that bank, so CI cannot run it.
 
 ---
 
@@ -322,11 +262,9 @@ preflight, the travel envelope, the measurement-rig guard, the `set-zero`
 confirmation gate and a bounded one-retry recovery on the vendored transport's
 `ProtocolError`; the upstream package owns discovery, framing and parsing.
 
-Positioning is opt-in — no voice tool, no scheduler, no permanent daemon; a full
-install adds only a bounded udev-triggered stop one-shot for the known
-CH340-attached turntable. Read the adapter's
-[`README.md`](../jasper/turntable/README.md) before use; coverage in
-`tests/test_turntable.py`.
+Positioning is opt-in: no voice tool, no scheduler, no daemon. The hot-plug stop
+in `deploy/lab/turntable/` is installed by hand on the lab Pi only. Read the
+adapter's [`README.md`](../jasper/turntable/README.md) before use.
 
 ---
 
@@ -356,23 +294,16 @@ Each tuning CLI's `--help` owns its calls, flags and exit codes
   [`arm_walk.py`](../jasper/active_speaker/arm_walk.py) owns its loop and
   safety checks.
 
-The adapter runs as a subprocess at
-`/opt/jasper/jasper/turntable/jts_turntable.py`. Root must be able to
-detect it. A loop polls the session, checks power, moves, settles for 30 seconds,
-and sends `position-ready`. The run is refused unless the person attests the
+- `scripts/tuning-token-count.py` counts the tokens that a tuning session reads.
+
+The arm walk polls the session, checks power, moves, settles for 30 seconds, and
+sends `position-ready`. The run is refused unless the person attests that the
 arm's path is clear (`--attest-rig-clear`); a power sign voids it.
 
 ---
 
 ## Adding and maintaining tools
 
-Default to extending. Add a new tool only for **a different audio source** the
-existing ones can't reach (phone relay vs. XVF over USB-UAC2 vs. a Bluetooth
-remote mic), **a different output audience**, or **a fundamentally different
-question**. A flag on an existing tool is almost always cheaper than a new file.
-
-Add a tool here in the same PR that adds it, and delete its row in the same PR
-that deletes it — a row for a file that no longer exists is stale prose. Strike
-a row through only when the tool still exists but is superseded. Promote a
-`/tmp/` forensic script you'd want again to `scripts/_analyze_*.py` and add a
-row. This doc is in the [documentation index](README.md).
+Default to extending: a flag on an existing tool is cheaper than a new file. Add
+a new tool only for an audio source, an output audience or a question that no
+tool here covers. Its row here comes and goes in the same PR as the tool.

@@ -1,6 +1,6 @@
 # Contributing to JTS
 
-JTS is a personal smart-speaker project that runs on a Raspberry Pi 5.
+JTS is a personal smart-speaker project that runs on a Raspberry Pi.
 It's open-sourced so others can fork it, learn from it, or contribute
 back. This guide is the on-ramp for **first-time contributors** —
 humans or AI coding agents.
@@ -83,9 +83,9 @@ from blank SD card to working speaker, and [docs/bringup.md](../docs/bringup.md)
 ## How to land a PR
 
 1. **Branch from main**: `git checkout -b your-name/short-description`
-2. **Write the change + tests.** Every new voice tool ships with a
-   regression scenario under `tests/voice_eval/regression/`. Every
-   new subsystem ships with hardware-free pytest coverage.
+2. **Write the change + tests** that run without hardware. A scenario under
+   `tests/voice_eval/regression/` must name a new voice tool (a test checks
+   that). Running the scenario is optional: it opens a paid session.
 3. **Run the local test lane**: `scripts/test-fast`. For non-trivial
    work, also run the full Python merge lane: `scripts/test-merge`.
    Use `ruff check .` and `mypy` for explicit Python static-check spot
@@ -112,40 +112,17 @@ owner triage; a diff touching the non-negotiables also gets
 blockers fixed before merge
 ([ADR-0001](../docs/adr/0001-operating-model-reset.md)).
 
-Two operational notes:
-
-- **The required check is named `ci`.** It is an always-reported,
-  fail-closed aggregate over the lane selected by
-  `scripts/ci-classify.py`. The one narrow lane is `docs`: at least one prose
-  document (`docs/**.md`, a root operational doc, or
-  `.github/PULL_REQUEST_TEMPLATE.md`) must be present, and every companion
-  path must be another such document or one of the registered tests that read
-  documentation, so a companion-test-only diff can never select it. It runs
-  the documentation contract bundle, the changed-Markdown link check, and
-  `ruff`. Note this is a *stricter* gate than the full farm for a prose
-  change: `docs-links.yml` already fails on a broken internal link, but it is
-  not a required check (branch protection requires only `ci`), so without this
-  lane a docs PR could merge over a red link check.
-
-  A rename or delete still takes the `docs` lane when its old path (and new
-  path, for a rename) already qualify on their own; any other
-  status change, or a path that does not qualify, falls back to full.
-  Everything else — including mixed/unknown files, dependencies, CI
-  infrastructure, comparison failures, and every `main` push — selects the
-  full existing farm. The visible
-  `pytest` and `rust` jobs remain useful internal checks but are not
-  separately required by branch protection.
-
+- **CI lanes.** `ci` is an always-reported aggregate that fails closed. It
+  covers the lane that `scripts/ci-classify.py` selects: `docs` for a change of
+  documents only, otherwise the full farm. That script owns the rule.
 - **Adding a test that reads a doc?** `tests/test_ci_classifier.py`'s docs
   guard auto-discovers any test whose source names or globs a `*.md` path and
   fails until it is registered in `DOCS_TEST_FILES`. The guard is a subset
   assertion, so over-registering is safe. A reader that reaches a document
   through a non-literal pattern (for example `path.rglob("*")`) is invisible
   to it and must be added by hand with a note saying why.
-- **Emergency override.** If CI is wedged or GitHub Actions is down and a
-  fix genuinely cannot wait, do not leave `main` unprotected. If the
-  aggregate itself is broken, first restore the `pytest (N)`, `python policy`
-  and `rust` contexts, then diagnose. The rollback API shape is:
+- **Emergency override.** Do not leave `main` unprotected. If the `ci` aggregate
+  itself is broken, require the inner checks instead, then diagnose:
 
   ```sh
   gh api -X PUT repos/<owner>/<repo>/branches/main/protection \
@@ -168,45 +145,29 @@ Two operational notes:
   gate (pyproject.toml config) as steps before pytest, then the
   hardware-free suite in parallel (paid `tests/voice_eval` is never collected
   by default).
-  Full CI's `pytest` job runs this lane in three shards, each with a third
-  of the test files, on Python 3.13 only — the deployed interpreter
-  (PiOS Trixie ships python3.13).
-- **Python static checks** (`ruff check .` and `mypy`) — `ruff check .`
-  runs once, in the first `pytest` shard before its tests (also
-  covered locally by `scripts/test-fast` and `pre-commit`). `mypy` runs
-  inside `scripts/test-merge`, so the same lenient, baselined gate
-  applies identically in CI and locally — no separate CI-only mypy step.
-  mypy starts permissive and baselined so existing type debt does not
-  block day-one adoption, but new unbaselined errors fail the job.
-- **Rust gate** — `scripts/check-rust.sh` owns the pinned-toolchain
-  formatting and Clippy pass for all nine CI crates. It works natively on
-  Linux and cross-checks the ALSA-backed crates from macOS without linking;
-  use it before pushing any Rust edit. The internal `rust` CI job invokes the
-  same script, then runs `cargo test --release --locked` on Linux when
-  Rust-relevant surfaces change and on every `main` push. The linked Rust
-  unit tests still require Linux or CI.
+  Full CI's `pytest` job runs this lane in three shards.
+- **Python static checks** — `ruff check .` runs in the first `pytest` shard,
+  in `scripts/test-fast` and in `pre-commit`; `mypy` runs in
+  `scripts/test-merge`. Existing type debt is baselined; a new error fails.
+- **Rust gate** — `scripts/check-rust.sh` owns the pinned-toolchain formatting
+  and Clippy pass for the whole workspace, on Linux and on macOS; use it before
+  you push a Rust edit. The `rust` CI job runs it, then the Rust unit tests,
+  which need Linux, when a Rust surface changes and on every `main` push.
 - **Static JavaScript gate** (`scripts/check-js-syntax.sh`) — CI runs
   `node --check` plus the JS harnesses listed in the `js` job.
-- **Shell entry-point gate** (`bash -n` plus `shellcheck
-  --severity=warning`) — CI parses and lints the installer, deploy
-  helpers, shell operator scripts that can mutate a live speaker, and
-  maintainer build entry points. It selects the whole `deploy` tree
-  (plus `scripts`) by shebang/extension,
-  so a shell script added anywhere under `deploy/` is auto-covered.
+- **Shell gate** (`bash -n` plus `shellcheck --severity=warning`) — CI checks
+  every shell file under `deploy/` and `scripts/`.
 - **Voice-eval suite** (`pytest tests/voice_eval/regression/`) —
-  opens **paid** real-time LLM sessions; see
-  [`tests/voice_eval/README.md`](../tests/voice_eval/README.md) for the
-  per-scenario cost table by provider. Don't run on every PR; nightly
-  at most with an explicit budget. See AGENTS.md non-negotiable 7
-  (paid tests).
+  opens **paid** real-time LLM sessions, so no CI job runs it. Read
+  [`tests/voice_eval/README.md`](../tests/voice_eval/README.md) and AGENTS.md
+  non-negotiable 7 first.
 - **Hardware tests** — `sudo /opt/jasper/.venv/bin/jasper-doctor --probe` on
   the Pi after a deploy.
 
 ## Code style
 
 - Python 3.13 — the deployed interpreter, the `requires-python` floor,
-  and the only one CI runs; mypy and ruff target it too (pyproject
-  `python_version`/`target-version`).
+  and the only one CI runs.
 - Lint with `ruff check .` and type-check with `mypy`. Do not run a
   tree-wide `ruff format` as drive-by cleanup; formatting the whole tree is a
   separate, deliberate PR.
@@ -216,26 +177,15 @@ Two operational notes:
 - Static browser modules should pass `scripts/check-js-syntax.sh`.
 - Match the surrounding style. Don't refactor working code that
   isn't part of your change.
-- For larger or riskier changes, follow the review tiering in
-  [AGENTS.md](../AGENTS.md): correctness, hearing/hardware safety, secrets,
-  and single-source-of-truth are what the heavy tier defends.
 - Web setup pages follow the shared wizard conventions — shared
   CSRF helpers, checkbox-based toggles, and no generated inline JS for
   untrusted device/network metadata.
-- See [AGENTS.md](../AGENTS.md) — the authoritative working agreement for
-  both humans and AI agents.
 
 ## Documentation
 
-The repo has a large Markdown corpus in a layered structure:
-
-- **[README.md](../README.md)** — architecture, hardware, where things
-  live. Read first.
-- **[AGENTS.md](../AGENTS.md)** — operational rules for AI agents (and
-  the de-facto reference for human contributors).
-  [CLAUDE.md](../CLAUDE.md) is the same content via @-import.
-- **[docs/quickstart.md](../docs/quickstart.md)** — flash a fresh Pi to working speaker.
-- **[PLAN.md](../PLAN.md)** — roadmap.
+[docs/README.md](../docs/README.md) is the index. Read the
+[README](../README.md) first, then [AGENTS.md](../AGENTS.md), which holds the
+working rules for people and AI agents.
 
 ## Working on a sensitive subsystem
 
@@ -243,11 +193,8 @@ A few subsystems have explicit design constraints that aren't
 obvious from the code alone. If you're proposing changes here,
 read the current references and relevant ADRs first.
 
-- **AEC / mic pipeline.** Engine swaps and tuning parameters are
-  reviewable; architectural changes (PipeWire fanout, hardware
-  AEC retry, custom XVF firmware) are not. Mic capture is
-  consumed by ML (openWakeWord + speech LLMs), never humans —
-  optimize for ASR accuracy, not naturalness.
+- **AEC / mic pipeline.** Mic capture feeds machine learning (openWakeWord and
+  speech models), never people: optimize for recognition, not naturalness.
 - **Voice provider abstraction.** New providers go through the
   `LiveConnection` / `LiveTurn` protocol; don't add
   provider-specific branches outside `jasper/voice/`.
@@ -294,5 +241,4 @@ it; enable it locally with
   [PLAN.md](../PLAN.md). Open an
   issue first to discuss approach before coding.
 - **Returning**: scan open PRs and `git log --since="2 weeks ago"`
-  for active workstreams. Active subsystems (AEC, mic-quality, USB
-  gadget) shouldn't get parallel changes without coordinating.
+  for active workstreams, so that two people do not change one subsystem.
