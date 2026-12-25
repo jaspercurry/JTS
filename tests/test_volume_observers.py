@@ -195,6 +195,10 @@ async def test_a_phone_that_connects_never_makes_the_speaker_louder(tmp_path):
         pytest.param(30, (127, 0, 8), 6, id="up_from_zero"),
         pytest.param(30, (127, 0, 127), 30, id="muted_and_unmuted_with_one_tap"),
         pytest.param(30, (127, 8, 127), 30, id="to_the_floor_and_back_in_one_move"),
+        pytest.param(1, (127, 0, 127), 1, id="muted_and_unmuted_at_the_floor"),
+        pytest.param(0, (127, 0, 127), 0, id="muted_and_unmuted_at_zero"),
+        pytest.param(1, (127, 8, 127), 20, id="down_and_up_at_the_floor_in_one_move"),
+        pytest.param(1, (127, 119, 127), 7, id="one_press_up_at_the_floor"),
         pytest.param(0, (127, 119), 0, id="a_press_down_does_not_unmute"),
     ],
 )
@@ -215,6 +219,21 @@ async def test_a_phone_moves_the_speaker_by_its_own_move(
     assert cam.muted is (expected == 0)
 
 
+@pytest.mark.parametrize(("level", "muted"), [(1, False), (40, False), (40, True)])
+async def test_a_level_set_while_the_phone_is_at_zero_limits_its_move_up(
+    tmp_path, level, muted,
+):
+    """A hearing pin. See ADR-0503."""
+    coord, _, _ = _coord(tmp_path, active={"btactive": True}, level=80)
+    obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
+    for volume in (127, 0):
+        await _phone_signals(obs, _PHONE_PCM, volume)
+    await coord.set_listening_level(level)
+    await coord.set_muted(muted)
+    await _phone_signals(obs, _PHONE_PCM, 127)
+    assert coord.get_listening_level() == level
+
+
 async def test_no_sequence_of_readings_adds_more_than_the_phone_moved_up(
     tmp_path, bluez,
 ):
@@ -227,7 +246,7 @@ async def test_no_sequence_of_readings_adds_more_than_the_phone_moved_up(
     obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
     pcm = _PHONE_PCM
     last: int | None = None
-    above_floor = 30
+    above_floor = before_move = 30
     trail: list[tuple[str, int | None]] = []
 
     for _ in range(300):
@@ -237,7 +256,7 @@ async def test_no_sequence_of_readings_adds_more_than_the_phone_moved_up(
             ["move"] * 6 + ["connect", "other", "resume", "set", "mute", "unmute"]
         )
         if event == "set":
-            await coord.set_listening_level(rng.randrange(101))
+            await coord.set_listening_level(rng.choice([0, 1, rng.randrange(101)]))
             continue
         if event in ("mute", "unmute"):
             await coord.set_muted(event == "mute")
@@ -245,7 +264,15 @@ async def test_no_sequence_of_readings_adds_more_than_the_phone_moved_up(
         before = coord.get_volume_state()
         volume: int | None = rng.choice([0, rng.randrange(128), rng.randrange(128)])
         moved_up = 0
-        from_the_bottom = last == 0 or before.listening_level <= 1
+        limit = above_floor if last == 0 or before.listening_level <= 1 else 100
+        if last == 0:
+            set_since = before.listening_level and not before.muted
+            limit = before.listening_level if set_since else min(
+                limit, max(before.listening_level, before_move),
+            )
+        if event != "move" or last != 0:  # a phone that repeats its 0 did not move
+            known = before.listening_level or (event == "move" and last)
+            before_move = before.listening_level if known else 100
         if event == "move" and last is not None:
             if rng.random() < 0.5:
                 volume = max(0, min(127, last + rng.choice([-8, -1, 1, 8])))
@@ -267,8 +294,7 @@ async def test_no_sequence_of_readings_adds_more_than_the_phone_moved_up(
 
         after = coord.get_volume_state()
         assert after.listening_level <= before.listening_level + moved_up, trail
-        if from_the_bottom:
-            assert after.listening_level <= above_floor, trail
+        assert after.listening_level <= limit, trail
         if not moved_up:
             assert after.effective_percent <= before.effective_percent, trail
         fader = pytest.approx(

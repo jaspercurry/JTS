@@ -139,9 +139,10 @@ class VolumeCoordinator:
         # Canonical level. Loaded from persistence by initialize();
         # before that, the level a record without one projects.
         self._level: int = FIRST_BOOT_DEFAULT_PCT
-        # The last level above the 1 % floor. A phone that comes back from the
-        # bottom goes no higher in one move. See ADR-0503.
+        # One move of a phone up from 0 % or from the 1 % floor goes no higher
+        # than either of these. See ADR-0503.
         self._level_above_floor: int = REGRESS_SAFE_LOW_PCT
+        self._level_before_bottom: int = REGRESS_SAFE_LOW_PCT
         # Mute state. None = not muted; int = pre-mute level to
         # restore on unmute.
         self._pre_mute_level: int | None = None
@@ -602,12 +603,24 @@ class VolumeCoordinator:
     def _moved_level(self, phone_level: int, move: int) -> int:
         """The level after a phone moved ``move`` points to ``phone_level``.
         Only a phone at 0 % takes it below 1 %. See ADR-0503."""
+        before = self._level
+        from_zero = move == phone_level
         if move == 0 or phone_level == 0:
-            return min(phone_level, self._level)
-        # move == phone_level: the phone was at 0 %.
-        from_the_bottom = self._level <= 1 or move == phone_level
-        top = self._level_above_floor if from_the_bottom else 100
-        return max(min(1, self._level), min(top, self._level + move))
+            level = min(phone_level, before)
+        elif from_zero and before and not self.is_muted():
+            level = before  # Someone set it while the phone was at 0 %.
+        else:
+            top = 100
+            if from_zero or before <= 1:
+                top = min(self._level_above_floor, self._level_before_bottom)
+            level = max(min(1, before), min(top, before + move))
+        if phone_level:
+            self._level_before_bottom = (
+                before if level <= 1 < before else REGRESS_SAFE_LOW_PCT
+            )
+        elif move or before:
+            self._level_before_bottom = before
+        return level
 
     async def _ignore_inactive_source(self, source: Source, level: int) -> bool:
         active = await self.active_source()
