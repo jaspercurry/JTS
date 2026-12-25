@@ -17,7 +17,8 @@ from jasper.fanin import ring_conf
 from jasper.fanin import ring_header
 from jasper.platform.env_file import read_env_file
 
-from tests.active_speaker_fixtures import _active_group, _subwoofer_topology as subwoofer_topology
+from tests.active_speaker_fixtures import _subwoofer_topology as subwoofer_topology
+from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 
 from .transport_camilla_fixtures import (
     RETIRED_ALOOP_CAPTURE_DEVICE,
@@ -63,7 +64,6 @@ from jasper.fanin.coupling import (
 from jasper.route.ring_wire import resolve_ring_wire
 from jasper.active_speaker.playback_route import resolve_output_layout
 from jasper.output.topology import (
-    OUTPUT_TOPOLOGY_KIND,
     OutputTopology,
     OutputTopologyError,
 )
@@ -76,30 +76,21 @@ OUTPUTD_CONFIG_RS = REPO / "rust/jasper-outputd/src/config.rs"
 
 
 def _topology(groups, routing=None, *, device_id="hifiberry_dac8x", outputs=8):
-    return OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "bench",
-        "name": "Bench speaker",
-        "status": "draft",
-        "hardware": {
-            "device_id": device_id,
-            "device_label": device_id,
-            "physical_output_count": outputs,
-            "card_id": "DAC8",
-        },
-        "speaker_groups": groups,
-        "routing": routing or {},
+    return saved_topology(*groups, routing=routing or {}, hardware={
+        "device_id": device_id,
+        "device_label": device_id,
+        "physical_output_count": outputs,
+        "card_id": "DAC8",
     })
 
 
 def _active_topology(layout: str, mode: str):
     """A roleful (active-crossover) topology — the shape that HAS an active ring."""
     if layout == "mono":
-        return _topology([_active_group("mono", mode, 0)], {"mono_group_id": "mono"})
+        return _topology([saved_group("mono", mode)], {"mono_group_id": "mono"})
     step = 2 if mode == "active_2_way" else 3
     return _topology(
-        [_active_group("left", mode, 0), _active_group("right", mode, step)],
+        [saved_group("left", mode), saved_group("right", mode, step)],
         {"main_left_group_id": "left", "main_right_group_id": "right"},
     )
 
@@ -107,16 +98,7 @@ def _active_topology(layout: str, mode: str):
 def _full_range_stereo():
     """A passive stereo box — Ring B eligible, no active ring."""
     return _topology(
-        [
-            {
-                "id": side,
-                "label": f"{side.title()} speaker",
-                "kind": side,
-                "mode": "full_range_passive",
-                "channels": [{"role": "full_range", "physical_output_index": index}],
-            }
-            for index, side in enumerate(("left", "right"))
-        ],
+        [saved_group("left"), saved_group("right", first=1)],
         {"main_left_group_id": "left", "main_right_group_id": "right"},
     )
 
@@ -128,29 +110,12 @@ def _subwoofer_topology():
 def _apple_dongle_shipped_default():
     """A shipped-default single-sink box: no groups, ONE recorded child device."""
 
-    return OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "bench",
-        "name": "Bench speaker",
-        "status": "draft",
-        "hardware": {
-            "device_id": "apple_usb_c_dongle",
-            "device_label": "Apple USB-C dongle",
-            "physical_output_count": 2,
-            "card_id": "A",
-            "child_devices": [
-                {
-                    "child_id": "a",
-                    "device_id": "apple_usb_c_dongle",
-                    "device_label": "Apple A",
-                    "physical_output_indexes": [0, 1],
-                }
-            ],
-        },
-        "speaker_groups": [],
-        "routing": {},
-    })
+    return saved_topology(hardware=saved_hardware("apple_usb_c_dongle", card_id="A", child_devices=[{
+        "child_id": "a",
+        "device_id": "apple_usb_c_dongle",
+        "device_label": "Apple A",
+        "physical_output_indexes": [0, 1],
+    }]))
 
 
 def _apple_dongle_passive_stereo():

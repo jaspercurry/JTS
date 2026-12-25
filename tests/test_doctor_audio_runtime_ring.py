@@ -30,7 +30,7 @@ from jasper.fanin.coupling import (
 )
 from jasper.grouping.snapfifo import SNAPFIFO
 from jasper.output import topology_store as output_topology
-from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology, OutputTopologyError
+from jasper.output.topology import OutputTopologyError
 from jasper.output.topology_store import save_output_topology
 from jasper.route.grouping_ring import GROUPING_RING_PCM
 
@@ -48,6 +48,7 @@ from .active_speaker_fixtures import (
 )
 from .doctor_test_support import record_active_dac
 from .test_ring_header import _ring
+from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 
 
 def _point_entry_lock_at(monkeypatch, tmp_path: Path) -> Path:
@@ -1127,41 +1128,7 @@ def _write_no_lane_active_topology(path: Path) -> None:
     """
 
     save_output_topology(
-        OutputTopology.from_mapping({
-            "artifact_schema_version": 1,
-            "kind": OUTPUT_TOPOLOGY_KIND,
-            "topology_id": "default",
-            "name": "Mono active 2-way",
-            "status": "verified",
-            "hardware": {
-                "device_id": PASSIVE_ONLY_DAC_ID,
-                "device_label": PASSIVE_ONLY_DAC_LABEL,
-                "physical_output_count": 2,
-            },
-            "speaker_groups": [
-                {
-                    "id": "main",
-                    "label": "Main active speaker",
-                    "kind": "mono",
-                    "mode": "active_2_way",
-                    "channels": [
-                        {
-                            "role": "woofer",
-                            "physical_output_index": 0,
-                            "identity_verified": True,
-                        },
-                        {
-                            "role": "tweeter",
-                            "physical_output_index": 1,
-                            "identity_verified": True,
-                            "startup_muted": True,
-                            "protection_required": True,
-                        },
-                    ],
-                }
-            ],
-            "routing": {"mono_group_id": "main"},
-        }),
+        saved_topology(saved_group("mono", "active_2_way"), hardware=saved_hardware(PASSIVE_ONLY_DAC_ID)),
         path,
     )
 

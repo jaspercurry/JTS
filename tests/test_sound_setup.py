@@ -119,7 +119,6 @@ from ._web_test_helpers import (
     make_csrf_session,
 )
 from jasper.output.topology import (
-    OUTPUT_TOPOLOGY_KIND,
     OutputTopology,
     OutputTopologyError,
 )
@@ -138,6 +137,12 @@ from .volume_coordinator_fixtures import (
     _real_controller,
 )
 from .test_active_speaker_runtime_contract import _active_baseline_yaml, _program_bake_yaml
+from tests.output_topology_fixtures import (
+    saved_group,
+    saved_hardware,
+    saved_layout,
+    saved_topology,
+)
 
 
 class _RuntimeStep:
@@ -258,30 +263,7 @@ def _configure_passive_layout_for_eq(
 
     topology_path = tmp_path / "output_topology.json"
     monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(topology_path))
-    save_output_topology(OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "eq_passive",
-        "name": "EQ passive speaker",
-        "status": "draft",
-        "hardware": {
-            "device_id": "hifiberry_dac8x",
-            "device_label": "HiFiBerry DAC8x",
-            "physical_output_count": 8,
-        },
-        "speaker_groups": [{
-            "id": "main",
-            "label": "Main speaker",
-            "kind": "mono",
-            "mode": "full_range_passive",
-            "channels": [{
-                "role": "full_range",
-                "physical_output_index": 0,
-                "identity_verified": True,
-            }],
-        }],
-        "routing": {"mono_group_id": "main"},
-    }), path=topology_path)
+    save_output_topology(saved_topology(saved_group("mono")), path=topology_path)
 
 
 def _record_dsp_epoch(path: Path, op_id: str) -> None:
@@ -969,71 +951,14 @@ def test_i2s_hat_save_reuses_start_only_reconcile_broker(monkeypatch):
     assert failed == {"ok": False, "error": "broker unavailable"}
 
 
-def _active_speaker_mono_topology_payload(
-    *,
-    card_id: str | None = "DAC8",
-    identity_verified: bool = False,
-) -> dict:
-    woofer: dict = {"role": "woofer", "physical_output_index": 0}
-    tweeter: dict = {
-        "role": "tweeter",
-        "physical_output_index": 1,
-        "startup_muted": True,
-        "protection_required": True,
-    }
-    if identity_verified:
-        woofer["identity_verified"] = True
-        tweeter["identity_verified"] = True
-    return {
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "bench_mono",
-        "name": "Bench mono",
-        "status": "draft",
-        "hardware": {
-            "device_id": "hifiberry_dac8x",
-            "device_label": "HiFiBerry DAC8x",
-            "physical_output_count": 8,
-            "card_id": card_id,
-        },
-        "speaker_groups": [
-            {
-                "id": "mono",
-                "label": "Mono cabinet",
-                "kind": "mono",
-                "mode": "active_2_way",
-                "channels": [woofer, tweeter],
-            }
-        ],
-        "routing": {"mono_group_id": "mono"},
-    }
+def _active_speaker_mono_topology_payload() -> dict:
+    return saved_layout(
+        saved_group("mono", "active_2_way"), hardware=saved_hardware(card_id="DAC8"))
 
 
 def _passive_left_topology_payload() -> dict:
     """One unverified passive full-range lane on DAC output 1."""
-
-    return {
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "living_room",
-        "name": "Living room",
-        "status": "draft",
-        "hardware": {
-            "device_id": "hifiberry_dac8x",
-            "device_label": "HiFiBerry DAC8x",
-            "physical_output_count": 8,
-        },
-        "speaker_groups": [
-            {
-                "id": "left",
-                "label": "Left speaker",
-                "kind": "left",
-                "mode": "full_range_passive",
-                "channels": [{"role": "full_range", "physical_output_index": 0}],
-            }
-        ],
-        "routing": {"main_left_group_id": "left"},
-    }
+    return saved_layout(saved_group("left"))
 
 
 _ACTIVE_SPEAKER_STATE_FILENAMES = {
@@ -1072,66 +997,11 @@ def _passive_stereo_with_sub_topology_payload(
 ) -> dict:
     """Passive stereo mains + one local subwoofer on the next contiguous output."""
 
-    sub_channel: dict = {
-        "role": "subwoofer",
-        "physical_output_index": 2,
-        "identity_verified": True,
-    }
-    if crossover_fc_hz is not None:
-        sub_channel["crossover_fc_hz"] = crossover_fc_hz
-    return {
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "bench_stereo_sub",
-        "name": "Bench stereo + sub",
-        "status": "draft",
-        "hardware": {
-            "device_id": "hifiberry_dac8x",
-            "device_label": "HiFiBerry DAC8x",
-            "physical_output_count": 8,
-            "card_id": "DAC8",
-        },
-        "speaker_groups": [
-            {
-                "id": "left",
-                "label": "Left",
-                "kind": "left",
-                "mode": "full_range_passive",
-                "channels": [
-                    {
-                        "role": "full_range",
-                        "physical_output_index": 0,
-                        "identity_verified": True,
-                    }
-                ],
-            },
-            {
-                "id": "right",
-                "label": "Right",
-                "kind": "right",
-                "mode": "full_range_passive",
-                "channels": [
-                    {
-                        "role": "full_range",
-                        "physical_output_index": 1,
-                        "identity_verified": True,
-                    }
-                ],
-            },
-            {
-                "id": "sub",
-                "label": "Subwoofer",
-                "kind": "subwoofer",
-                "mode": "subwoofer",
-                "channels": [sub_channel],
-            },
-        ],
-        "routing": {
-            "main_left_group_id": "left",
-            "main_right_group_id": "right",
-            "subwoofer_group_ids": ["sub"],
-        },
-    }
+    corner = {} if crossover_fc_hz is None else {"crossover_fc_hz": crossover_fc_hz}
+    return saved_layout(
+        saved_group("left"), saved_group("right", first=1), saved_group("subwoofer", first=2, **corner),
+        hardware=saved_hardware(card_id="DAC8"),
+    )
 
 
 def _sub_channel_from_saved(saved: dict) -> dict:
@@ -1145,135 +1015,35 @@ INNOMAKER_DEVICE_ID = "innomaker_hifi_amp_pro"
 INNOMAKER_DEVICE_LABEL = "InnoMaker HiFi AMP Pro"
 
 
-def _innomaker_topology_payload(*, active: bool, subwoofer: bool = False) -> dict:
+def _innomaker_topology_payload(
+    *, active: bool, subwoofer: bool = False, hardware: dict | None = None,
+) -> dict:
     """A save posted against the two-output InnoMaker HiFi AMP Pro."""
 
     if subwoofer:
-        groups = [
-            {
-                "id": "mono",
-                "label": "Mono cabinet",
-                "kind": "mono",
-                "mode": "full_range_passive",
-                "channels": [
-                    {
-                        "role": "full_range",
-                        "physical_output_index": 0,
-                        "identity_verified": True,
-                    }
-                ],
-            },
-            {
-                "id": "sub",
-                "label": "Subwoofer",
-                "kind": "subwoofer",
-                "mode": "subwoofer",
-                "channels": [
-                    {
-                        "role": "subwoofer",
-                        "physical_output_index": 1,
-                        "identity_verified": True,
-                    }
-                ],
-            },
-        ]
-        routing = {"mono_group_id": "mono", "subwoofer_group_ids": ["sub"]}
+        groups = [saved_group("mono"), saved_group("subwoofer", first=1)]
     elif active:
-        groups = [
-            {
-                "id": "main",
-                "label": "Main active speaker",
-                "kind": "mono",
-                "mode": "active_2_way",
-                "channels": [
-                    {
-                        "role": "woofer",
-                        "physical_output_index": 0,
-                        "identity_verified": True,
-                    },
-                    {
-                        "role": "tweeter",
-                        "physical_output_index": 1,
-                        "identity_verified": True,
-                        "startup_muted": True,
-                        "protection_required": True,
-                    },
-                ],
-            }
-        ]
-        routing = {"mono_group_id": "main"}
+        groups = [saved_group("mono", "active_2_way")]
     else:
-        groups = [
-            {
-                "id": "left",
-                "label": "Left",
-                "kind": "left",
-                "mode": "full_range_passive",
-                "channels": [
-                    {
-                        "role": "full_range",
-                        "physical_output_index": 0,
-                        "identity_verified": True,
-                    }
-                ],
-            },
-            {
-                "id": "right",
-                "label": "Right",
-                "kind": "right",
-                "mode": "full_range_passive",
-                "channels": [
-                    {
-                        "role": "full_range",
-                        "physical_output_index": 1,
-                        "identity_verified": True,
-                    }
-                ],
-            },
-        ]
-        routing = {"main_left_group_id": "left", "main_right_group_id": "right"}
-    return {
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "default",
-        "name": "Bench InnoMaker",
-        "status": "draft",
-        "hardware": {
-            "device_id": INNOMAKER_DEVICE_ID,
-            "device_label": INNOMAKER_DEVICE_LABEL,
-            "physical_output_count": 2,
-            "card_id": "sndrpimerusamp",
-        },
-        "speaker_groups": groups,
-        "routing": routing,
-    }
+        groups = [saved_group("left"), saved_group("right", first=1)]
+    return saved_layout(
+        *groups, hardware=hardware or saved_hardware(INNOMAKER_DEVICE_ID, card_id="sndrpimerusamp"))
 
 
 def _no_lane_topology_payload(*, active: bool, subwoofer: bool = False) -> dict:
     """The same roleful shapes, posted against a DAC that declares NO lane."""
 
-    payload = _innomaker_topology_payload(active=active, subwoofer=subwoofer)
-    payload["name"] = PASSIVE_ONLY_DAC_LABEL
-    payload["hardware"] = {
-        "device_id": PASSIVE_ONLY_DAC_ID,
-        "device_label": PASSIVE_ONLY_DAC_LABEL,
-        "physical_output_count": 2,
-        "card_id": "benchpassive",
-    }
-    return payload
+    return _innomaker_topology_payload(active=active, subwoofer=subwoofer, hardware=saved_hardware(
+        PASSIVE_ONLY_DAC_ID, device_label=PASSIVE_ONLY_DAC_LABEL,
+        physical_output_count=2, card_id="benchpassive",
+    ))
 
 
 @pytest.mark.parametrize("output_index", [0, None])
 def test_duplicate_dac_outputs_are_refused_and_unassigned_ones_save(tmp_path, output_index):
     topo_path = tmp_path / "output_topology.json"
     payload = _passive_left_topology_payload()
-    payload["speaker_groups"].append({
-        "id": "right",
-        "label": "Right speaker",
-        "kind": "right",
-        "mode": "full_range_passive",
-        "channels": [{"role": "full_range", "physical_output_index": output_index}],
-    })
+    payload["speaker_groups"].append(saved_group("right", physical_output_index=output_index))
     payload["routing"]["main_right_group_id"] = "right"
 
     if output_index is None:
@@ -1323,11 +1093,8 @@ def test_layout_save_refuses_active_route_over_capacity(monkeypatch, tmp_path, c
     payload = _active_speaker_mono_topology_payload()
     payload["hardware"]["device_id"] = "hifiberry_dac8x"
     payload["hardware"]["physical_output_count"] = 8
-    payload["speaker_groups"] = [{
-        "id": side, "label": side, "kind": side, "mode": "active_3_way",
-        "channels": [{"role": role, "physical_output_index": index + offset}
-                     for index, role in enumerate(("woofer", "mid", "tweeter"))],
-    } for side, offset in (("left", 0), ("right", 3))]
+    payload["speaker_groups"] = [
+        saved_group("left", "active_3_way"), saved_group("right", "active_3_way", 3)]
     payload["routing"] = {"main_left_group_id": "left", "main_right_group_id": "right"}
     if not assigned:
         # A half-assigned layout is a supported stored state (#2145); it still
@@ -1515,8 +1282,7 @@ def test_topology_save_parks_before_replacing_saved_layout(
 
 @pytest.mark.parametrize("applied", [False, True])
 def test_topology_resave_converges_without_parking(monkeypatch, tmp_path, caplog, applied):
-    raw = _active_speaker_mono_topology_payload(
-    )
+    raw = _active_speaker_mono_topology_payload()
     save_output_topology(OutputTopology.from_mapping(raw))
     prior_path = str(tmp_path / "baseline.yml")
     Path(prior_path).write_text(_active_baseline_yaml("mono", 2))

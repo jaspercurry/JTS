@@ -13,10 +13,8 @@ import pytest
 from jasper.active_speaker import commission_wiring
 from jasper.active_speaker import design_draft
 from jasper.active_speaker import excitation_safety_plan as excitation_safety_plan_mod
-from jasper.output.dac import HIFIBERRY_DAC8X
 from jasper.active_speaker.playback_route import ACTIVE_PLAYBACK_DEVICE_ENV
 from jasper.output.topology import (
-    OUTPUT_TOPOLOGY_KIND,
     OutputTopology,
 )
 from jasper.active_speaker.crossover_v2 import conductor_context as v2ctx
@@ -74,6 +72,7 @@ from jasper.audio_measurement.program_analysis.verify_integrity import _verify_c
 from jasper.web.correction_crossover_v2_wired import WiredCaptureAnswer
 
 from tests.active_speaker_fixtures import empty_protection, epique_preset
+from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 from tests.test_active_speaker_profile import _two_way_preset
 from jasper.active_speaker.crossover_section import CrossoverSection, sections_by_role
 from jasper.active_speaker.branch_chain import crossover_response_db
@@ -748,40 +747,9 @@ class FakeCam:
         return True
 
 
-_TWO_WAY_GROUP = [{
-    "id": "mono",
-    "label": "Mono",
-    "kind": "mono",
-    "mode": "active_2_way",
-    "channels": [
-        {"role": "woofer", "physical_output_index": 0, "identity_verified": True},
-        {
-            "role": "tweeter",
-            "physical_output_index": 1,
-            "identity_verified": True,
-            "startup_muted": True,
-            "protection_required": True,
-        },
-    ],
-}]
-
-
 def _topology() -> OutputTopology:
-    return OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "t",
-        "name": "n",
-        "status": "draft",
-        "hardware": {
-            "device_id": HIFIBERRY_DAC8X.id,
-            "device_label": "Test device",
-            "physical_output_count": 8,
-            "card_id": "DAC8",
-        },
-        "speaker_groups": _TWO_WAY_GROUP,
-        "routing": {"mono_group_id": "mono"},
-    })
+    return saved_topology(
+        saved_group("mono", "active_2_way"), hardware=saved_hardware(card_id="DAC8"))
 
 
 def with_rear_target(context: Any) -> Any:

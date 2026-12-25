@@ -27,7 +27,8 @@ from jasper.control.transport_eligibility import (
 from jasper.fanin.coupling import OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR
 from jasper.output.topology import OutputTopology
 
-from tests.active_speaker_fixtures import _active_group, _active_topology, _full_range_mono, _full_range_stereo, _subwoofer_topology
+from tests.active_speaker_fixtures import _active_topology, _full_range_mono, _full_range_stereo, _subwoofer_topology
+from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 
 _PARKED = SIGNAL_PATH_CODES["transport_unservable"]
 
@@ -41,94 +42,28 @@ _ARMED = {OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR: "1"}
 
 def _stereo_plus_subwoofer() -> OutputTopology:
     """Passive stereo mains plus a subwoofer: roleful, but NOT active-crossover."""
-    from tests.active_speaker_fixtures import _topology
-
-    return _topology(
-        [
-            {
-                "id": "left",
-                "label": "Left speaker",
-                "kind": "left",
-                "mode": "full_range_passive",
-                "channels": [{"role": "full_range", "physical_output_index": 0}],
-            },
-            {
-                "id": "right",
-                "label": "Right speaker",
-                "kind": "right",
-                "mode": "full_range_passive",
-                "channels": [{"role": "full_range", "physical_output_index": 1}],
-            },
-            {
-                "id": "sub",
-                "label": "Subwoofer",
-                "kind": "subwoofer",
-                "mode": "subwoofer",
-                "channels": [{"role": "subwoofer", "physical_output_index": 2}],
-            },
-        ],
-        {
-            "main_left_group_id": "left",
-            "main_right_group_id": "right",
-            "subwoofer_group_ids": ["sub"],
-        },
+    return saved_topology(
+        saved_group("left"), saved_group("right", first=1), saved_group("subwoofer", first=2),
+        hardware=saved_hardware(card_id="DAC8"),
     )
 
 
 def _left_only() -> OutputTopology:
     """A configured layout that is neither stereo nor mono — a half-finished
     commissioning save. No ring geometry of either kind, and no named class."""
-    from tests.active_speaker_fixtures import _topology
-
-    return _topology(
-        [
-            {
-                "id": "left",
-                "label": "Left speaker",
-                "kind": "left",
-                "mode": "full_range_passive",
-                "channels": [{"role": "full_range", "physical_output_index": 0}],
-            }
-        ],
-        {"main_left_group_id": "left"},
-    )
+    return saved_topology(saved_group("left"), hardware=saved_hardware(card_id="DAC8"))
 
 
 def _mono_awaiting_its_output() -> OutputTopology:
     """A mono layout that still resolves NO ring — the class's live trigger."""
-    from tests.active_speaker_fixtures import _topology
-
-    return _topology(
-        [
-            {
-                "id": "mono",
-                "label": "Mono speaker",
-                "kind": "mono",
-                "mode": "full_range_passive",
-                "channels": [{"role": "full_range"}],
-            }
-        ],
-        {"mono_group_id": "mono"},
-    )
+    return saved_topology(
+        saved_group("mono", physical_output_index=None), hardware=saved_hardware(card_id="DAC8"))
 
 
 def _apple_active_2_way_mono() -> OutputTopology:
     """An active-crossover layout saved on a USB DAC (one Apple dongle)."""
-    return OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": "jts_output_topology",
-        "topology_id": "apple",
-        "name": "Apple speaker",
-        "status": "draft",
-        "hardware": {
-            "device_id": "apple_usb_c_dongle",
-            "device_label": "Apple USB-C audio adapter",
-            "physical_output_count": 2,
-            "card_id": "A",
-        },
-        "speaker_groups": [_active_group("mono", "active_2_way", 0)],
-        "routing": {"mono_group_id": "mono"},
-    })
+    return saved_topology(
+        saved_group("mono", "active_2_way"), hardware=saved_hardware("apple_usb_c_dongle", card_id="A"))
 
 
 def _by_class(parks, park_class):

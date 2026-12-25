@@ -22,8 +22,8 @@ from jasper.cli.doctor.boot_config import (
     check_i2s_dac_overlay_persists,
     check_i2s_hat_block_orphaned,
 )
-from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
 from jasper.output.topology_store import save_output_topology
+from tests.output_topology_fixtures import saved_hardware, saved_topology
 
 _MANAGED_I2S_BLOCK = (
     f"[all]\n{I2S_HAT_BLOCK_BEGIN}\n"
@@ -40,20 +40,8 @@ def _isolate(monkeypatch, tmp_path):
 
 
 def _save_topology(tmp_path, *, device_id: str, physical_output_count: int) -> None:
-    topology = OutputTopology.from_mapping(
-        {
-            "artifact_schema_version": 1,
-            "kind": OUTPUT_TOPOLOGY_KIND,
-            "topology_id": "bench",
-            "name": "Bench speaker",
-            "status": "draft",
-            "hardware": {
-                "device_id": device_id,
-                "physical_output_count": physical_output_count,
-            },
-            "speaker_groups": [],
-        }
-    )
+    topology = saved_topology(
+        hardware=saved_hardware(device_id, physical_output_count=physical_output_count))
     save_output_topology(topology, path=tmp_path / "output_topology.json")
 
 

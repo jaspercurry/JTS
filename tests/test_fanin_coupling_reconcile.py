@@ -37,7 +37,7 @@ from jasper.fanin.coupling import (
 )
 from tests._lock_holder import spawn_lock_holder
 from tests._log_events import event_fields, event_records
-from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
+from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 from jasper.output.topology_store import save_output_topology
 
 
@@ -80,43 +80,9 @@ def isolate_base_jasper_env(tmp_path, monkeypatch):
     )
     topology_path = tmp_path / "output_topology.json"
     save_output_topology(
-        OutputTopology.from_mapping(
-            {
-                "artifact_schema_version": 1,
-                "kind": OUTPUT_TOPOLOGY_KIND,
-                "topology_id": "test-passive-stereo",
-                "name": "Test passive stereo",
-                "status": "draft",
-                "hardware": {
-                    "device_id": "apple_usb_c_dongle",
-                    "device_label": "Apple USB-C audio adapter",
-                    "physical_output_count": 2,
-                },
-                "speaker_groups": [
-                    {
-                        "id": "left",
-                        "label": "Left",
-                        "kind": "left",
-                        "mode": "full_range_passive",
-                        "channels": [
-                            {"role": "full_range", "physical_output_index": 0}
-                        ],
-                    },
-                    {
-                        "id": "right",
-                        "label": "Right",
-                        "kind": "right",
-                        "mode": "full_range_passive",
-                        "channels": [
-                            {"role": "full_range", "physical_output_index": 1}
-                        ],
-                    },
-                ],
-                "routing": {
-                    "main_left_group_id": "left",
-                    "main_right_group_id": "right",
-                },
-            }
+        saved_topology(
+            saved_group("left"), saved_group("right", first=1),
+            hardware=saved_hardware("apple_usb_c_dongle"),
         ),
         path=topology_path,
     )

@@ -11,8 +11,8 @@ from typing import Any
 from jasper.control import audio_health
 from jasper.local_sources.music_sources import MUSIC_SOURCE_SPECS
 from jasper.output.classify import OutputHardwareState
-from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
 from jasper.output.topology_store import OutputTopologySnapshot
+from tests.output_topology_fixtures import saved_topology
 
 # #2285 P2 (A6) retired the snd-aloop ACTIVE lane's outputd capture PAIRING
 # along with the endpoint, so this shape no longer reports a capture MISMATCH —
@@ -273,18 +273,10 @@ def _declared_topology(
     """A REAL, SAVED topology snapshot declaring the given hardware --
     #2812 B1's "outer conjunct" input.
     """
-    topology = OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "living_room",
-        "name": "Living room",
-        "hardware": {
-            "device_id": device_id,
-            "device_label": device_label,
-            "physical_output_count": physical_output_count,
-        },
-        "speaker_groups": [],
-        "routing": {},
+    topology = saved_topology(hardware={
+        "device_id": device_id,
+        "device_label": device_label,
+        "physical_output_count": physical_output_count,
     })
     return OutputTopologySnapshot(topology, "sha256:test-declared-topology")
 

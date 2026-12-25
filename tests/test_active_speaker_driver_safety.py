@@ -45,6 +45,7 @@ from jasper.active_speaker.measurement_emit import load_tuning_declaration, Meas
 from jasper.active_speaker.test_signal_plan import DEFAULT_DRIVER_SWEEP_DURATION_S, DRIVER_SWEEP_DURATIONS_S
 from jasper.output.topology import OutputTopology
 from tests.active_speaker_fixtures import mono_output_topology
+from tests.output_topology_fixtures import saved_group, saved_topology
 
 
 _RETIRED_CABINET_FIELDS = {
@@ -159,37 +160,10 @@ def _research_result(request: dict) -> dict:
 
 
 def _stereo_topology() -> OutputTopology:
-    raw = mono_output_topology(card_id=None).to_dict()
-    raw["topology_id"] = "bench_stereo"
-    raw["name"] = "Bench stereo pair"
-    raw["speaker_groups"] = [
-        {
-            "id": group_id,
-            "label": f"{group_id.title()} cabinet",
-            "kind": group_id,
-            "mode": "active_2_way",
-            "channels": [
-                {
-                    "role": "woofer",
-                    "physical_output_index": output_base,
-                    "identity_verified": True,
-                },
-                {
-                    "role": "tweeter",
-                    "physical_output_index": output_base + 1,
-                    "identity_verified": True,
-                    "startup_muted": True,
-                    "protection_required": True,
-                },
-            ],
-        }
-        for group_id, output_base in (("left", 0), ("right", 2))
-    ]
-    raw["routing"] = {
-        "main_left_group_id": "left",
-        "main_right_group_id": "right",
-    }
-    return OutputTopology.from_mapping(raw)
+    return saved_topology(
+        saved_group("left", "active_2_way"), saved_group("right", "active_2_way", 2),
+        topology_id="bench_stereo", name="Bench stereo pair",
+    )
 
 
 def _topology_with_tweeter_style(style: str) -> OutputTopology:

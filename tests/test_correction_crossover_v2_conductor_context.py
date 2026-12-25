@@ -32,7 +32,6 @@ from jasper.output.dac import HIFIBERRY_DAC8X
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
 from jasper.active_speaker.playback_route import ACTIVE_PLAYBACK_DEVICE_ENV
 from jasper.output.topology import (
-    OUTPUT_TOPOLOGY_KIND,
     OutputTopology,
     crossover_speaker_groups,
 )
@@ -41,6 +40,7 @@ from jasper.web import correction_crossover_v2 as v2host
 from tests._log_events import event_fields
 from tests.crossover_v2_fixtures import fake_measurement_mic
 from tests.active_speaker_fixtures import _active_topology, _full_range_stereo, current_research, epique_preset, mono_output_topology
+from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 from tests.test_active_speaker_protection_floor import _driver_research
 from jasper.active_speaker.measurement import active_driver_targets
 from tests.test_active_speaker_crossover_preview import _research as preview_research
@@ -54,43 +54,11 @@ from jasper.active_speaker.measurement_emit import MeasurementGraphProfile, comp
 from jasper.active_speaker.program_admission import readmit_summed_program_from_wav
 from jasper.audio_measurement.program import write_program_wav
 
-_TWO_WAY_GROUP = [{
-    "id": "mono",
-    "label": "Mono",
-    "kind": "mono",
-    "mode": "active_2_way",
-    "channels": [
-        {"role": "woofer", "physical_output_index": 0, "identity_verified": True},
-        {
-            "role": "tweeter",
-            "physical_output_index": 1,
-            "identity_verified": True,
-            "startup_muted": True,
-            "protection_required": True,
-        },
-    ],
-}]
-
 def _topology(device_id: str, count: int, *, card_id: str | None = None) -> OutputTopology:
-    """Mirror the fixture builder in tests/test_active_speaker_playback_route.py."""
-
-    hardware: dict[str, Any] = {
-        "device_id": device_id,
-        "device_label": "Test device",
-        "physical_output_count": count,
-    }
-    if card_id:
-        hardware["card_id"] = card_id
-    return OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "t",
-        "name": "n",
-        "status": "draft",
-        "hardware": hardware,
-        "speaker_groups": _TWO_WAY_GROUP,
-        "routing": {"mono_group_id": "mono"},
-    })
+    return saved_topology(
+        saved_group("mono", "active_2_way"),
+        hardware=saved_hardware(device_id, physical_output_count=count, card_id=card_id),
+    )
 
 
 def _status() -> dict[str, Any]:

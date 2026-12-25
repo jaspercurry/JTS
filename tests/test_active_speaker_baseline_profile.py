@@ -31,7 +31,6 @@ from jasper.active_speaker.measurement_emit import compile_tuning_graph
 from jasper.active_speaker.profile import ActiveSpeakerPreset
 from jasper.active_speaker.graph_types import GRAPH_APPROVED_ACTIVE_RUNTIME
 from jasper.active_speaker.graph.bass_extension import classify_bass_extension_graph
-from jasper.output.dac import HIFIBERRY_DAC8X_ID
 from jasper.output.topology import OutputTopology
 from tests.active_speaker_fixtures import (
     current_research, declared_profile_fixture, declared_graph_fixture, research_design_draft, standard_design_draft,
@@ -54,33 +53,8 @@ def _trial_store(tmp_path, monkeypatch):
     monkeypatch.setattr("jasper.active_speaker.bundles.sessions_dir", lambda: tmp_path / "sessions")
 
 
-def _topology(
-    *,
-    tweeter_output: int = 1,
-    tweeter_verified: bool = True,
-    device_id: str = "hifiberry_dac8x",
-    device_label: str = "HiFiBerry DAC8x",
-    physical_output_count: int = 8,
-    card_id: str = "DAC8",
-) -> OutputTopology:
-    return mono_output_topology(
-        tweeter_output=tweeter_output,
-        tweeter_verified=tweeter_verified,
-        topology_name="Bench mono",
-        device_id=device_id,
-        device_label=device_label,
-        physical_output_count=physical_output_count,
-        card_id=card_id,
-    )
-
-
 def _dac8x_topology() -> OutputTopology:
-    return _topology(
-        device_id=HIFIBERRY_DAC8X_ID,
-        device_label="HiFiBerry DAC8x",
-        physical_output_count=8,
-        card_id="",
-    )
+    return mono_output_topology(topology_name="Bench mono", card_id="")
 
 
 def _research(*, tweeter_gain_db: float = -18.5) -> dict:
@@ -387,7 +361,7 @@ def test_frozen_applied_profile_defaults_linearization_when_absent():
 @pytest.mark.parametrize("delay", [-37.5, 22.0])
 def test_timing_record_round_trip_apply_to_priors(tmp_path, source, delay):
     load_applied = baseline_profile_mod.load_applied_baseline_profile_state
-    topology = _topology()
+    topology = mono_output_topology(topology_name="Bench mono")
     draft = standard_design_draft(topology)
     declaration, base = declared_graph_fixture(topology, draft)
     fields = {"margin_db": .6, "residual_rms_db": .2, "repeat_spread_db": .1, "repeat_spread_us": 2, "repeat_count": 3}

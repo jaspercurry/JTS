@@ -13,9 +13,9 @@ from .active_speaker_fixtures import (
     PASSIVE_ONLY_DAC_LABEL,
     register_passive_only_dac,
 )
-from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
 from jasper.output.topology_store import save_output_topology
 from .audio_health_fixtures import _RETIRED_ACTIVE_LANE, _compose
+from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 
 
 def _plan_for(outputd_env: dict[str, str] | None = None):
@@ -109,41 +109,8 @@ def test_armed_active_ring_reports_only_broken_capture_routes(
 
 def _no_lane_active_two_way():
     """Roleful active 2-way saved against a DAC with no active outputd lane."""
-    return OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "default",
-        "name": "Mono active 2-way",
-        "status": "verified",
-        "hardware": {
-            "device_id": PASSIVE_ONLY_DAC_ID,
-            "device_label": PASSIVE_ONLY_DAC_LABEL,
-            "physical_output_count": 2,
-        },
-        "speaker_groups": [
-            {
-                "id": "main",
-                "label": "Main active speaker",
-                "kind": "mono",
-                "mode": "active_2_way",
-                "channels": [
-                    {
-                        "role": "woofer",
-                        "physical_output_index": 0,
-                        "identity_verified": True,
-                    },
-                    {
-                        "role": "tweeter",
-                        "physical_output_index": 1,
-                        "identity_verified": True,
-                        "startup_muted": True,
-                        "protection_required": True,
-                    },
-                ],
-            }
-        ],
-        "routing": {"mono_group_id": "main"},
-    })
+    return saved_topology(saved_group("mono", "active_2_way"), hardware=saved_hardware(
+        PASSIVE_ONLY_DAC_ID, device_label=PASSIVE_ONLY_DAC_LABEL, physical_output_count=2))
 
 
 def test_transport_state_pairs_the_route_error_with_the_dac_capability_reason(

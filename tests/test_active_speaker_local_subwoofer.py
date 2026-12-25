@@ -24,9 +24,10 @@ from jasper.active_speaker.output_contract import classify_output_contract
 from jasper.active_speaker.graph_types import GRAPH_APPROVED_ACTIVE_RUNTIME
 from jasper.active_speaker.graph.bass_extension import classify_bass_extension_graph
 from jasper.active_speaker.runtime_contract import classify_camilla_graph
-from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
+from jasper.output.topology import OutputTopology
 from tests.test_active_speaker_runtime_contract import _dynamic_bass_descriptor
 from jasper.bass_extension.dynamic_graph import PREFIX, validated_base_graph
+from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 
 ACTIVE_PCM = "hw:CARD=DAC8x,DEV=0"
 
@@ -64,75 +65,22 @@ def test_local_sub_owns_dynamic_bass_and_preserves_mains():
 def _stereo_topology(
     *,
     mode: str = "full_range_passive",
-    identity_verified: bool = False,
     subwoofer: bool = True,
     sub_crossover_fc_hz: float | None = None,
 ) -> OutputTopology:
     """Stereo mains on the bench DAC8x, with an optional local sub."""
 
-    roles = ["woofer", "tweeter"] if mode == "active_2_way" else ["full_range"]
-    width = len(roles)
-    groups: list[dict] = [
-        {
-            "id": side,
-            "label": side.capitalize(),
-            "kind": side,
-            "mode": mode,
-            "channels": [
-                {
-                    "role": role,
-                    "physical_output_index": index * width + offset,
-                    "identity_verified": identity_verified,
-                }
-                | (
-                    {
-                        "protection_required": True,
-                    }
-                    if role == "tweeter"
-                    else {}
-                )
-                for offset, role in enumerate(roles)
-            ],
-        }
-        for index, side in enumerate(("left", "right"))
-    ]
-    routing: dict = {
-        "main_left_group_id": "left",
-        "main_right_group_id": "right",
-    }
+    width = 2 if mode == "active_2_way" else 1
+    groups = [saved_group("left", mode), saved_group("right", mode, width)]
     if subwoofer:
         # The sub always takes the next contiguous output after the mains.
-        sub_channel: dict = {"role": "subwoofer", "physical_output_index": 2 * width}
-        if sub_crossover_fc_hz is not None:
-            sub_channel["crossover_fc_hz"] = sub_crossover_fc_hz
-        groups.append({
-            "id": "sub",
-            "label": "Subwoofer",
-            "kind": "subwoofer",
-            "mode": "subwoofer",
-            "channels": [sub_channel],
-        })
-        routing["subwoofer_group_ids"] = ["sub"]
-
-    return OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "bench",
-        "name": "Bench speaker",
-        "status": "draft",
-        "hardware": {
-            "device_id": "hifiberry_dac8x",
-            "device_label": "HiFiBerry DAC8x",
-            "physical_output_count": 8,
-            "card_id": "DAC8",
-        },
-        "speaker_groups": groups,
-        "routing": routing,
-    })
+        corner = {} if sub_crossover_fc_hz is None else {"crossover_fc_hz": sub_crossover_fc_hz}
+        groups.append(saved_group("subwoofer", first=2 * width, **corner))
+    return saved_topology(*groups, hardware=saved_hardware(card_id="DAC8"))
 
 
 def _active_2way_sub_topology() -> OutputTopology:
-    return _stereo_topology(mode="active_2_way", identity_verified=True)
+    return _stereo_topology(mode="active_2_way")
 
 
 def _passive_1way_sub_topology() -> OutputTopology:
@@ -140,7 +88,7 @@ def _passive_1way_sub_topology() -> OutputTopology:
 
 
 def _passive_1way_sub_topology_fc(fc: float | None) -> OutputTopology:
-    return _stereo_topology(identity_verified=True, sub_crossover_fc_hz=fc)
+    return _stereo_topology(sub_crossover_fc_hz=fc)
 
 
 def _active_2way_sub_preset() -> ActiveSpeakerPreset:
