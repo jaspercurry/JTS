@@ -894,8 +894,6 @@ class ProgramAnalysis:
     branch_diagnostic: dict[str, Any] | None = None
     summed_response: DriverResponse | None = None
     summed_ripple_db: float | None = None
-    # Notch depth at Fc below the shoulders on THIS capture's summed curve.
-    reverse_null_depth_db: float | None = None
     # Measured-vs-predicted scalars for one VERIFY capture, plus the "frame"
     # the curves were compared across (tilt disclosed rather than corrected
     # for — see :func:`_analyze_verify`'s frame-discipline block).

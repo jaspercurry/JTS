@@ -801,7 +801,6 @@ def _analyze_verify(
     # Tracking is a single-position claim: both sides share that geometry. A
     # spatial average here would read spatial variation as a tracking failure.
     ripple = None
-    reverse_null_depth = None
     tracking = None
     tracking_curve = None
     measured_db = None
@@ -810,28 +809,10 @@ def _analyze_verify(
         radiated_band_hz=_radiated_band_hz(seg),
         measure_excited_band_hz=priors.measure_excited_band_hz,
     )
-    # The ripple and the reverse null are statements about a handoff, so they
-    # stay behind the corner rather than behind the band.
+    # The ripple is a statement about a handoff, so it needs a corner.
     if fc_hz is not None and band is not None:
         lo, hi = band
         ripple = _ripple_db(summed.freqs_hz, summed.complex_tf, lo, hi)
-        # Guarded: depth is read at Fc/2 and 2*Fc, np.interp CLAMPS outside
-        # the data, so a curve not reaching both shoulders (or below the
-        # gate's validity floor) would return an edge-value number with
-        # nothing saying so. No number is the honest answer there.
-        from jasper.audio_measurement.analysis import crossover_null_depth_db
-
-        lower_shoulder_hz = fc_hz / 2.0
-        floor_hz = summed.validity_floor_hz
-        spans_shoulders = (
-            float(summed.freqs_hz[0]) <= lower_shoulder_hz
-            and float(summed.freqs_hz[-1]) >= fc_hz * 2.0
-        )
-        above_floor = floor_hz is None or lower_shoulder_hz >= floor_hz
-        if spans_shoulders and above_floor:
-            reverse_null_depth = crossover_null_depth_db(
-                summed.freqs_hz, summed.magnitude_db, fc_hz,
-            )
     if band is not None and priors.predicted_sum is not None:
         lo, hi = band
         pred_freqs, pred_db = priors.predicted_sum
@@ -949,7 +930,6 @@ def _analyze_verify(
         locations=tuple(locations),
         summed_response=summed,
         summed_ripple_db=ripple,
-        reverse_null_depth_db=reverse_null_depth,
         verify_tracking=tracking,
         verify_absolute=_verify_absolute_result(
             summed, seg, fc_hz, priors, measured_db=measured_db,

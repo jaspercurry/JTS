@@ -77,15 +77,13 @@ class DriveLevel:
     dBFS re digital full scale and describe what was PLAYED.
     ``capture_peak_dbfs`` / ``capture_rms_dbfs`` describe what was RECORDED,
     dBFS re the capture device's full scale, over the scheduled sweep window.
-    They are NOT SPL -- this path has no acoustic reference; anything that does
-    belongs in ``notes`` verbatim.
+    They are NOT SPL -- this path has no acoustic reference.
     """
 
     stimulus_peak_dbfs: float
     effective_peak_dbfs: float
     capture_peak_dbfs: float
     capture_rms_dbfs: float
-    notes: Mapping[str, object] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,31 +140,6 @@ class HarmonicReading:
         that is certainly NOT a driver reading as the cleanest of the curve.
         """
         return floor_limited_mask(self.relative_db[order], self.floor_relative_db[order], margin_db)
-
-    def harmonic_db(self, order: int) -> np.ndarray:
-        """Absolute level of order ``order`` -- ``fundamental_db + relative_db``.
-
-        Consult this before believing a peak in ``relative_db``: the ratio also
-        rises wherever the FUNDAMENTAL dips.
-        """
-        return np.asarray(self.fundamental_db, dtype=np.float64) + np.asarray(
-            self.relative_db[order], dtype=np.float64
-        )
-
-    def worst(
-        self, order: int, *, above_floor: bool = True
-    ) -> tuple[float, float]:
-        """``(frequency_hz, relative_db)`` of this order's worst (highest) point.
-
-        With ``above_floor`` (the default) only points clear of the measured
-        floor are eligible; an order that never clears its floor returns
-        ``(nan, nan)``.
-        """
-        return worst_clear_of_floor(
-            self.freqs_hz,
-            self.relative_db[order],
-            self.floor_limited(order) if above_floor else None,
-        )
 
 
 def floor_limited_mask(
@@ -330,7 +303,6 @@ def harmonic_reading_from_ir(
     smoothing_fraction: int = DEFAULT_SMOOTHING_FRACTION,
     pre_guard_s: float = float("nan"),
     preceding_silence_s: float = float("nan"),
-    n_fft: int | None = None,
 ) -> HarmonicReading:
     """Read H-``orders`` out of one already-deconvolved impulse response.
 
@@ -368,8 +340,7 @@ def harmonic_reading_from_ir(
         )
         for order in (1, *orders)
     }
-    if n_fft is None:
-        n_fft = max(8192, 1 << (max(len(images[1]) - 1, 1)).bit_length())
+    n_fft = max(8192, 1 << (max(len(images[1]) - 1, 1)).bit_length())
 
     fund_freqs, fund_db = _magnitude_on_excitation_axis(
         images[1], sample_rate, 1,
@@ -404,8 +375,7 @@ def harmonic_reading_from_ir(
     fundamental_db = fund_db[grid_mask]
     if freqs.size == 0:
         raise ValueError(
-            f"band {band[0]:g}-{band[1]:g} Hz contains no FFT bins; "
-            f"raise n_fft or widen the band"
+            f"band {band[0]:g}-{band[1]:g} Hz contains no FFT bins; widen the band"
         )
     # Every order's own axis spans [0, nyquist/order] and `band` is capped at
     # nyquist/max(orders), so this interpolation never extrapolates in-band.
@@ -456,8 +426,6 @@ def capture_drive_level(
     capture: np.ndarray,
     segment: ProgramSegment,
     anchor: int,
-    *,
-    notes: Mapping[str, object] | None = None,
 ) -> DriveLevel:
     """Level metadata for one sweep, played-side and recorded-side.
 
@@ -480,7 +448,6 @@ def capture_drive_level(
         effective_peak_dbfs=float(segment.effective_peak_dbfs),
         capture_peak_dbfs=peak_dbfs,
         capture_rms_dbfs=rms_dbfs,
-        notes=notes,
     )
 
 
@@ -495,9 +462,6 @@ def read_segment_distortion(
     epsilon: float = 0.0,
     band_hz: tuple[float, float] | None = None,
     smoothing_fraction: int = DEFAULT_SMOOTHING_FRACTION,
-    tail_s: float = 0.5,
-    level_notes: Mapping[str, object] | None = None,
-    n_fft: int | None = None,
 ) -> HarmonicReading:
     """Deconvolve one scheduled sweep at a harmonic-safe pre-guard and read it.
 
@@ -520,7 +484,6 @@ def read_segment_distortion(
         sample_rate,
         epsilon=epsilon,
         pre_guard_s=needed,
-        tail_s=tail_s,
     )
     # Compared in SAMPLES against the window's own rounding of the same request,
     # not in seconds: `deconvolve_window` takes `int(round(...))`, so a
@@ -546,14 +509,11 @@ def read_segment_distortion(
         meta,
         segment_id=segment_id,
         role=segment.role,
-        drive=capture_drive_level(
-            capture, segment, int(anchor), notes=level_notes
-        ),
+        drive=capture_drive_level(capture, segment, int(anchor)),
         orders=orders,
         band_hz=band_hz,
         calibration=calibration,
         smoothing_fraction=smoothing_fraction,
         pre_guard_s=pre_guard_got_s,
         preceding_silence_s=preceding_silence_s(program, segment),
-        n_fft=n_fft,
     )

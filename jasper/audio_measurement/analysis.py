@@ -258,8 +258,6 @@ def thd_curve(
     fund_db,
     harmonics: Mapping[int, tuple[np.ndarray, np.ndarray]],
     band=(20.0, 200.0),
-    noise_floor: tuple[np.ndarray, np.ndarray] | None = None,
-    min_fund_snr_db: float = 10.0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return total-harmonic-distortion ratio on the fundamental grid."""
 
@@ -287,13 +285,6 @@ def thd_curve(
         )
         harmonic_power += 10.0 ** (interpolated / 10.0)
     ratio = np.sqrt(harmonic_power) / np.maximum(fundamental, 1e-300)
-    if noise_floor is not None:
-        noise_freqs = np.asarray(noise_floor[0], dtype=np.float64)
-        noise_db = np.asarray(noise_floor[1], dtype=np.float64)
-        if noise_freqs.ndim != 1 or len(noise_freqs) != len(noise_db):
-            raise ValueError("noise-floor frequency and magnitude arrays must match")
-        interpolated_noise = np.interp(output_freqs, noise_freqs, noise_db)
-        ratio[fundamental_db[mask] - interpolated_noise <= min_fund_snr_db] = np.nan
     return output_freqs, ratio
 
 
