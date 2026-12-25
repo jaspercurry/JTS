@@ -20,6 +20,7 @@ from ...voice.config import Config
 from jasper.local_sources.mux_mode_persistence import DEFAULT_PATH as _MUX_MODE_DEFAULT_PATH
 from jasper.local_sources.music_sources import MUSIC_SOURCES, Source
 from jasper.local_sources.source_intent import source_intent_enabled
+from jasper.local_sources.spotify_accounts import Registry
 from jasper.platform.service_units import LIBRESPOT_SERVICE
 from ._evidence import evidence
 from ._registry import doctor_check
@@ -31,6 +32,7 @@ from ._shared import (
     exception_detail,
     parked_follower_result,
     parse_systemd_environment,
+    redacted_detail,
     run,
     systemctl_unavailable_result,
 )
@@ -58,19 +60,14 @@ REASON_BT_PAIRING_PAIRABLE_WITHOUT_DISCOVERABLE = (
 REASON_BT_PAIRING_WINDOW_OPEN = "bt_pairing_window_open"
 
 REASON_SPOTIFY_NOT_CONFIGURED = "spotify_not_configured"
-REASON_SPOTIFY_CACHE_MISSING = "spotify_cache_missing"
 REASON_SPOTIFY_DEVICE_NAME_EMPTY = "spotify_device_name_empty"
 REASON_SPOTIFY_CLIENT_BUILD_FAILED = "spotify_client_build_failed"
 REASON_SPOTIFY_NO_TOKENS = "spotify_no_tokens"
 REASON_SPOTIFY_DEVICE_VISIBLE_TO_SOME = "spotify_device_visible_to_some"
 REASON_SPOTIFY_DEVICE_NOT_VISIBLE = "spotify_device_not_visible"
 
-REASON_SHAIRPORT_CONF_MISSING = "shairport_conf_missing"
-REASON_SHAIRPORT_CONF_UNREADABLE = "shairport_conf_unreadable"
-REASON_SHAIRPORT_DEVICE_UNRECOGNIZED = "shairport_device_unrecognized"
-REASON_SHAIRPORT_ALOOP_OK = "shairport_aloop_ok"
-
 REASON_RENDERER_DEVICE_UNRESOLVABLE = "renderer_device_unresolvable"
+REASON_RENDERER_DEVICE_OFF_LANE = "renderer_device_off_lane"
 REASON_RENDERER_NONE_CONFIGURED = "renderer_none_configured"
 
 REASON_MUX_MODE_UNREADABLE = "mux_mode_unreadable"
@@ -89,6 +86,7 @@ LANE_OWNER_FOREIGN = "foreign_writer"
 
 PROBE_RESOLVED = "resolved"
 PROBE_UNRESOLVABLE = "unresolvable"
+PROBE_OFF_LANE = "off_lane"
 PROBE_NOT_CONFIGURED = "not_configured"
 PROBE_UNIT_NOT_LOADED = "unit_not_loaded"
 
@@ -490,44 +488,34 @@ def check_bluetooth_pairing_policy() -> CheckResult:
         "JTS no-code agent active; pairing window closed",
     )
 
+def _unlinked_spotify_accounts(registry: Registry) -> list[str]:
+    """The registered accounts with no token cache file."""
+    return [a.name for a in registry.accounts if not os.path.isfile(a.cache_path)]
+
+
 @doctor_check(label="Spotify auth", needs_cfg=True)
 def check_spotify_cache(cfg: Config) -> CheckResult:
-    """Verify a registered Spotify account has a token cache."""
-    if not cfg.spotify_enabled:
+    """Verify each registered Spotify account has a token cache."""
+    label = "Spotify auth"
+    registry = Registry.load(cfg.spotify_accounts_path)
+    if not cfg.spotify_enabled or not registry.accounts:
         return CheckResult(
-            "Spotify auth", "skipped", "not configured",
+            label, "skipped",
+            f"not configured — visit {cfg.spotify_setup_url} to link an account",
             reason=REASON_SPOTIFY_NOT_CONFIGURED,
         )
-    try:
-        from jasper.local_sources.spotify_accounts import Registry
-        registry = Registry.load(cfg.spotify_accounts_path)
-    except Exception:  # noqa: BLE001
-        registry = None
-    if registry is not None and registry.accounts:
-        authed = []
-        for acct in registry.accounts:
-            try:
-                if Path(acct.cache_path).exists():
-                    authed.append(acct.name)
-            except (OSError, AttributeError):
-                pass
-        if authed:
-            return CheckResult(
-                "Spotify auth", "ok",
-                f"{len(authed)} account(s) cached: {', '.join(authed)}",
-            )
+    unlinked = _unlinked_spotify_accounts(registry)
+    if unlinked:
         return CheckResult(
-            "Spotify auth", "ok",
-            f"{len(registry.accounts)} account(s) registered but no token "
-            f"caches found under {Path(cfg.spotify_accounts_path).parent}/"
-            f"caches/. Visit {cfg.spotify_setup_url} to re-link.",
-            reason=REASON_SPOTIFY_CACHE_MISSING,
+            label, "warn",
+            f"no saved token for {', '.join(unlinked)}, so Spotify cannot play "
+            f"for them. Visit {cfg.spotify_setup_url} and link again.",
+            reason=REASON_SPOTIFY_NO_TOKENS,
         )
     return CheckResult(
-        "Spotify auth", "ok",
-        f"no accounts registered ({cfg.spotify_accounts_path}). "
-        f"Visit {cfg.spotify_setup_url} to link an account.",
-        reason=REASON_SPOTIFY_CACHE_MISSING,
+        label, "ok",
+        f"{len(registry.accounts)} account(s) linked: "
+        + ", ".join(a.name for a in registry.accounts),
     )
 
 @doctor_check(label="Spotify Connect device", needs_cfg=True, probe=True)
@@ -571,8 +559,7 @@ def check_spotify_connect_device(cfg: Config) -> CheckResult:
 
     # Build clients and probe each account's sp.devices() for a match.
     try:
-        from jasper.local_sources.spotify_accounts import Registry
-        from jasper.local_sources.spotify_router import build_clients
+        from jasper.local_sources.spotify_router import ACCOUNT_OK, build_clients
         accounts = Registry.load(cfg.spotify_accounts_path)
         result = build_clients(
             accounts,
@@ -588,16 +575,26 @@ def check_spotify_connect_device(cfg: Config) -> CheckResult:
             f"{cfg.spotify_setup_url} to link an account.",
             reason=REASON_SPOTIFY_CLIENT_BUILD_FAILED,
         )
+    unlinked = _unlinked_spotify_accounts(accounts)
+    missed_accounts = [
+        f"{s.name} ({redacted_detail(s.detail)})"
+        for s in result.statuses
+        if s.state != ACCOUNT_OK and s.name not in unlinked
+    ]
+    if not clients and missed_accounts:
+        return CheckResult(
+            label, "warn",
+            f"Spotify refused every saved token: {', '.join(missed_accounts)}. "
+            f"Visit {cfg.spotify_setup_url} and link again.",
+            reason=REASON_SPOTIFY_CLIENT_BUILD_FAILED,
+        )
     if not clients:
         return CheckResult(
-            label, "ok",
-            f"no accounts have OAuth tokens (visit {cfg.spotify_setup_url}). "
-            f"Once linked, this check will verify librespot visibility.",
-            reason=REASON_SPOTIFY_NO_TOKENS,
+            label, "skipped", "no linked account; see Spotify auth",
+            reason=REASON_SPOTIFY_NOT_CONFIGURED,
         )
 
     matched_accounts: list[str] = []
-    missed_accounts: list[str] = []
     seen_names_overall: set[str] = set()
     for account_name, ac in clients.items():
         try:
@@ -642,52 +639,6 @@ def check_spotify_connect_device(cfg: Config) -> CheckResult:
         reason=REASON_SPOTIFY_DEVICE_NOT_VISIBLE,
     )
 
-@doctor_check()
-def check_shairport_output_device() -> CheckResult:
-    """The DEPLOYED shairport-sync.conf renders to `shairport_substream`,
-    AirPlay's private snd-aloop fan-in lane (`deploy/alsa/asoundrc.jasper`).
-    Reads the deployed file, so it catches both an unmerged branch and a
-    manual on-Pi edit."""
-    label = "shairport-sync.conf: output_device"
-    p = Path("/etc/shairport-sync.conf")
-    if not p.exists():
-        return CheckResult(
-            label, "warn",
-            f"{p} missing — shairport-sync may not be installed.",
-            reason=REASON_SHAIRPORT_CONF_MISSING,
-        )
-    try:
-        text = p.read_text()
-    except OSError as e:
-        return CheckResult(
-            label, "warn", f"can't read {p}: {e}",
-            reason=REASON_SHAIRPORT_CONF_UNREADABLE,
-        )
-    # libconfig comments start with //, so a stripped line that starts with
-    # the key is an active directive.
-    line = next(
-        (ln.strip() for ln in text.splitlines() if ln.strip().startswith("output_device")),
-        "",
-    )
-    expected_device = "shairport_substream"
-    if expected_device in line:
-        return CheckResult(
-            label, "ok",
-            f"{expected_device} (fan-in private AirPlay lane)",
-            reason=REASON_SHAIRPORT_ALOOP_OK,
-        )
-    return CheckResult(
-        label, "warn",
-        f"expected output_device {expected_device}, found {line or 'none'!r}. "
-        "Redeploy with `bash scripts/deploy-to-pi.sh`.",
-        reason=REASON_SHAIRPORT_DEVICE_UNRECOGNIZED,
-    )
-
-# Renderer registry: (label_suffix, runtime_user, parse_function).
-# parse_function returns the configured device name, or None if not
-# discoverable. Centralising the registry here keeps the probe loop
-# below uniform across renderers; adding a fourth renderer is one
-# entry.
 def _read_first_line_matching(path: Path, predicate) -> Optional[str]:
     """Scan a config file for the first line where `predicate(line)`
     returns truthy. Returns the line stripped, or None."""
@@ -1019,23 +970,32 @@ def renderer_probes() -> tuple[RendererProbe, ...]:
     The structured half of :func:`check_renderer_device_resolvable`, which only
     formats these records. An EBUSY verdict proves the PCM resolved and opened,
     so it is `resolved` when the lane's published writer is the expected unit
-    and `unresolvable` when it is anyone else.
+    and `unresolvable` when it is anyone else. A renderer that opens any other
+    device, or names none, is `off_lane`: fan-in never reads what it plays.
     """
     # Built per call, so a test that redirects one parser is seen here.
     configured = (
-        ("shairport-sync", _RENDERER_UNITS[0], _renderer_device_shairport),
-        ("librespot", _RENDERER_UNITS[1], _renderer_device_librespot),
-        ("bluealsa-aplay", _RENDERER_UNITS[2], _renderer_device_bluealsa),
+        ("shairport-sync", _RENDERER_UNITS[0], _renderer_device_shairport,
+         "shairport_substream"),
+        ("librespot", _RENDERER_UNITS[1], _renderer_device_librespot,
+         "librespot_substream"),
+        ("bluealsa-aplay", _RENDERER_UNITS[2], _renderer_device_bluealsa,
+         "bluealsa_substream"),
     )
     probes: list[RendererProbe] = []
-    for name, unit, parse_dev in configured:
+    for name, unit, parse_dev, lane in configured:
         device = parse_dev()
+        user, load_state = _systemd_unit_user(unit)
         if device is None:
             probes.append(
-                RendererProbe(name, detail="config not found (not installed?)")
+                RendererProbe(
+                    name, outcome=PROBE_OFF_LANE,
+                    detail=f"config names no output device, expected {lane}",
+                )
+                if load_state == "loaded"
+                else RendererProbe(name, detail="config not found (not installed?)")
             )
             continue
-        user, load_state = _systemd_unit_user(unit)
         if load_state != "loaded":
             probes.append(
                 RendererProbe(
@@ -1059,6 +1019,8 @@ def renderer_probes() -> tuple[RendererProbe, ...]:
             why = owner.detail
         elif outcome is not ProbeOutcome.OPENED:
             verdict, why = PROBE_UNRESOLVABLE, detail
+        if verdict == PROBE_RESOLVED and resolved_device != lane:
+            verdict, why = PROBE_OFF_LANE, f"expected {lane}"
         probes.append(
             RendererProbe(
                 name,
@@ -1078,7 +1040,7 @@ def _probe_line(probe: RendererProbe) -> str:
     Both the declared and the resolved device are shown when they differ, so an
     operator can spot a misconfigured env file without re-reading the unit.
     """
-    if probe.outcome in (PROBE_NOT_CONFIGURED, PROBE_UNIT_NOT_LOADED):
+    if not probe.device or probe.outcome == PROBE_UNIT_NOT_LOADED:
         return f"{probe.name}: {probe.detail}"
     display = (
         probe.device
@@ -1112,8 +1074,8 @@ def check_renderer_device_resolvable() -> CheckResult:
     Returns:
       ok    — all configured renderers can open their device as their user
       fail  — any renderer can't open its device (this is the bug class)
-      warn  — a renderer's device or user wasn't discoverable (likely not
-              installed; informational)
+      warn  — a renderer plays to a device other than its own fan-in lane,
+              or no renderer is installed
     """
     label = "renderer ALSA device resolvable"
     probes = renderer_probes()
@@ -1135,6 +1097,15 @@ def check_renderer_device_resolvable() -> CheckResult:
             "ALSA PCM names. EBUSY is expected only for active fan-in "
             "private lanes; Unknown PCM is always a real failure.",
             reason=REASON_RENDERER_DEVICE_UNRESOLVABLE,
+        )
+    off_lane = [_probe_line(p) for p in probes if p.outcome == PROBE_OFF_LANE]
+    if off_lane:
+        return CheckResult(
+            label, "warn",
+            "; ".join(off_lane) + ". jasper-fanin reads each renderer from its own "
+            "lane only, so this source is silent. Redeploy with `bash "
+            "scripts/deploy-to-pi.sh`, or remove the override that names the device.",
+            reason=REASON_RENDERER_DEVICE_OFF_LANE,
         )
     if not successes:
         # All renderers were unknown — probably a stripped image.

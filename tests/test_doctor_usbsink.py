@@ -361,38 +361,6 @@ def test_uac2_capture_rate_resolves_the_pcm_control_by_name(
 
 
 # ----------------------------------------------------------------------
-# check_usbsink_active_libcomposite — the asymmetric mirror of the
-# "service inactive + libcomposite loaded" RAM-drift check.
-# ----------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "active, libcomposite, status, reason",
-    [
-        (False, False, "skipped", usbsink.REASON_USBSINK_SERVICE_INACTIVE),
-        (True, True, "ok", ""),
-        (True, False, "fail", usbsink.REASON_ACTIVE_MODULES_UNLOADED),
-    ],
-    ids=["disabled", "consistent", "module-unloaded"],
-)
-def test_check_usbsink_active_libcomposite_verdicts(
-    monkeypatch, active, libcomposite, status, reason
-):
-    """A daemon active with libcomposite missing means audio cannot flow even
-    though systemd thinks the unit is healthy."""
-    monkeypatch.setattr(
-        _evidence,
-        "read_unit_states",
-        _unit_state_fake(usbsink.USBSINK_UNIT, "active" if active else "inactive"),
-    )
-    monkeypatch.setattr(usbsink, "_module_loaded", lambda name: libcomposite)
-
-    r = usbsink.check_usbsink_active_libcomposite()
-    assert r.status == status
-    assert r.reason == reason
-
-
-# ----------------------------------------------------------------------
 # check_usbsink_low_latency_contract
 # ----------------------------------------------------------------------
 

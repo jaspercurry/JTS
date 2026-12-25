@@ -47,7 +47,6 @@ from .active_speaker_fixtures import (
     register_passive_only_dac,
 )
 from .doctor_test_support import record_active_dac
-from .ring_abi import ring_abi
 from .test_ring_header import _ring
 
 
@@ -56,162 +55,6 @@ def _point_entry_lock_at(monkeypatch, tmp_path: Path) -> Path:
     lock = tmp_path / "entry.lock"
     monkeypatch.setattr(coupling_reconcile, "ENTRY_LOCK_PATH", str(lock))
     return lock
-
-
-# ===========================================================================
-# check_ring_conf_floor_render
-#
-# A box whose DAC declares a LatencyFloor gets its ring conf.d rendered by
-# jasper-audio-hardware-reconcile, and the rendered period is the ring slot.
-# ===========================================================================
-
-SHIPPED_RING_CONF = (
-    Path(__file__).resolve().parents[1]
-    / "deploy" / "alsa" / "conf.d" / "60-jts-ring.conf"
-)
-
-
-def _stage_floor_conf(monkeypatch, tmp_path, *, dac_id, conf_text=None, status="ready"):
-    conf = tmp_path / "60-jts-ring.conf"
-    if conf_text is None:
-        conf.write_bytes(SHIPPED_RING_CONF.read_bytes())
-    else:
-        conf.write_text(conf_text, encoding="utf-8")
-    monkeypatch.setattr(audio_runtime_ring, "_JTS_RING_CONF_D", str(conf))
-    record_active_dac(dac_id, status=status)
-    return conf
-
-
-def _conf_text(period_frames):
-    return (
-        f"pcm.jts_ring_capture {{\n    period_frames {period_frames}\n"
-        "    n_slots 2\n}\n"
-        f"pcm.jts_ring_playback {{\n    period_frames {period_frames}\n"
-        "    n_slots 2\n}\n"
-    )
-
-
-def _stage_no_active_dac(monkeypatch, tmp_path):
-    """No reconciler record at all. The env's JASPER_AUDIO_DAC_ID is NOT
-    consulted, so there is no declared floor to read (the missing record is
-    another check's warn)."""
-    monkeypatch.setenv("JASPER_AUDIO_DAC_ID", "apple_usb_c_dongle")
-    monkeypatch.setattr(
-        audio_runtime_ring, "_JTS_RING_CONF_D", str(tmp_path / "60-jts-ring.conf")
-    )
-
-
-def _stage_partial_record(monkeypatch, tmp_path):
-    """A partial single-DAC record is not ACTIVE (the reconciler does not drive
-    it), so it reaches the same branch as no record at all — even though the
-    conf.d file itself exists on disk."""
-    _stage_floor_conf(
-        monkeypatch, tmp_path, dac_id="apple_usb_c_dongle", status="partial"
-    )
-
-
-def _stage_conf_absent(monkeypatch, tmp_path):
-    monkeypatch.setattr(
-        audio_runtime_ring, "_JTS_RING_CONF_D", str(tmp_path / "missing.conf")
-    )
-    record_active_dac("apple_usb_c_dongle")
-
-
-@pytest.mark.parametrize(
-    "stage, status, reason",
-    [
-        (
-            _stage_no_active_dac,
-            "skipped",
-            audio_runtime_ring.REASON_RING_FLOOR_NO_ACTIVE_DAC,
-        ),
-        (
-            _stage_partial_record,
-            "skipped",
-            audio_runtime_ring.REASON_RING_FLOOR_NO_ACTIVE_DAC,
-        ),
-        # An id the registry does not know declares no floor to read.
-        (
-            lambda mp, tp: _stage_floor_conf(mp, tp, dac_id="not_a_registered_dac"),
-            "skipped",
-            audio_runtime_ring.REASON_RING_FLOOR_NO_ACTIVE_DAC,
-        ),
-        # The golden Apple case: the shipped conf.d declares the slot.
-        (
-            lambda mp, tp: _stage_floor_conf(mp, tp, dac_id="apple_usb_c_dongle"),
-            "ok",
-            audio_runtime_ring.REASON_RING_FLOOR_RENDERED,
-        ),
-        # Real drift: a conf.d off the ring slot. Warn, not fail — an unrendered conf.d is inert until something
-        # arms shm_ring against it.
-        (
-            lambda mp, tp: _stage_floor_conf(
-                mp, tp, dac_id="apple_usb_c_dongle", conf_text=_conf_text(1024)
-            ),
-            "warn",
-            audio_runtime_ring.REASON_RING_FLOOR_UNRENDERED,
-        ),
-        # Torn: the two PCMs disagree, so there is no single geometry.
-        (
-            lambda mp, tp: _stage_floor_conf(
-                mp,
-                tp,
-                dac_id="apple_usb_c_dongle",
-                conf_text=(
-                    "pcm.jts_ring_capture {\n    period_frames 128\n}\n"
-                    "pcm.jts_ring_playback {\n    period_frames 1024\n}\n"
-                ),
-            ),
-            "warn",
-            audio_runtime_ring.REASON_RING_FLOOR_CONF_PERIOD_INDETERMINATE,
-        ),
-        # No period_frames line at all.
-        (
-            lambda mp, tp: _stage_floor_conf(
-                mp,
-                tp,
-                dac_id="apple_usb_c_dongle",
-                conf_text="pcm.jts_ring_capture { type jts_ring }\n",
-            ),
-            "warn",
-            audio_runtime_ring.REASON_RING_FLOOR_CONF_PERIOD_INDETERMINATE,
-        ),
-        (
-            _stage_conf_absent,
-            "warn",
-            audio_runtime_ring.REASON_RING_FLOOR_CONF_PERIOD_INDETERMINATE,
-        ),
-    ],
-    ids=[
-        "no_active_dac",
-        "partial_record",
-        "unregistered_dac",
-        "conf_matches_floor",
-        "conf_off_the_slot",
-        "conf_torn",
-        "conf_has_no_period",
-        "conf_absent",
-    ],
-)
-def test_ring_conf_floor_render_verdicts(
-    monkeypatch, tmp_path, stage, status, reason
-):
-    stage(monkeypatch, tmp_path)
-
-    result = audio_runtime_ring.check_ring_conf_floor_render()
-
-    assert result.status == status
-    assert result.reason == reason
-
-
-def test_check_is_registered_in_the_ring_runtime_module():
-    from jasper.cli.doctor._registry import registered_checks
-
-    entry = next(
-        e for e in registered_checks()
-        if e.func is audio_runtime_ring.check_ring_conf_floor_render
-    )
-    assert entry.module == "audio_runtime_ring"
 
 
 # ===========================================================================
@@ -225,11 +68,11 @@ def test_check_is_registered_in_the_ring_runtime_module():
 # 2026-07-05 crash-loop class (hw_params EINVAL + ioplug attach_fatal).
 # ===========================================================================
 
-def _write_conf(tmp_path, *, capture_n_slots=4):
+def _write_conf(tmp_path, *, period_frames=128):
     conf = tmp_path / "60-jts-ring.conf"
     conf.write_text(
-        f"pcm.jts_ring_capture {{\n    period_frames 128\n    n_slots {capture_n_slots}\n}}\n"
-        "pcm.jts_ring_playback {\n    period_frames 128\n    n_slots 2\n}\n",
+        f"pcm.jts_ring_capture {{\n    period_frames {period_frames}\n    n_slots 4\n}}\n"
+        f"pcm.jts_ring_playback {{\n    period_frames {period_frames}\n    n_slots 2\n}}\n",
         encoding="utf-8",
     )
     return conf
@@ -262,9 +105,9 @@ def _stage_ring_geometry(
     *,
     fanin_env_text="",
     jasper_env_text="",
-    capture_n_slots=4,
+    **conf_kwargs,
 ):
-    conf = _write_conf(tmp_path, capture_n_slots=capture_n_slots)
+    conf = _write_conf(tmp_path, **conf_kwargs)
     fanin_env = tmp_path / "fanin.env"
     jasper_env = tmp_path / "jasper.env"
     fanin_env.write_text(fanin_env_text, encoding="utf-8")
@@ -297,6 +140,15 @@ def _stage_ring_geometry(
             audio_runtime_ring.REASON_RING_SLOTS_ENV_CONF_MISMATCH,
         ),
         ({}, {}, "ok", ""),
+        # A conf.d off the ring slot is named before the ring file that disagrees
+        # with it: the file is right, and deleting it cannot help.
+        (
+            {"period_frames": 1024},
+            {},
+            "fail",
+            audio_runtime_ring.REASON_RING_CONF_PERIOD_OFF_SLOT,
+        ),
+        ({"period_frames": "x"}, {}, "warn", audio_runtime_ring.REASON_RING_CONF_INDETERMINATE),
         # The wire axes are COMPARED, not merely reported: a ring file whose
         # slots and period match while its format or channel count does not
         # would otherwise pass every Python guard and surface as CamillaDSP
@@ -348,6 +200,8 @@ def _stage_ring_geometry(
     ids=[
         "assessed_without_a_persisted_coupling",
         "all_three_axes_agree",
+        "conf_period_off_the_ring_slot",
+        "conf_has_no_period",
         "on_disk_format_shears",
         "on_disk_channels_shear",
         "fanin_env_disagrees_with_conf",
@@ -821,199 +675,6 @@ def test_probe_asks_for_the_shipped_wire_today(monkeypatch, tmp_path):
         2,
         2,
     )
-
-
-# --- the ring writer-lock exclusivity guard (audio-graph consolidation #2285,
-# --- P9-C). The C ioplug records the residual this closes verbatim: an flock's
-# --- identity is the PATHNAME, not the inode, so unlinking `<ring>.writer.lock`
-# --- while a writer holds it voids exclusivity SILENTLY and two live writers
-# --- proceed with no log line between them. The guard reads the KERNEL's view
-# --- (who holds an fd on the lock) because the shared header structurally
-# --- cannot answer: `writer_pid` is a single slot a second attach overwrites.
-#
-# --- These build a synthetic /proc so the shapes are deterministic and the
-# --- tests run on any host (macOS has no /proc at all). The same shapes were
-# --- observed end-to-end against real processes on a real Linux box; the PR
-# --- body carries that transcript.
-
-_SHM = "/dev/shm/jts-ring"
-_LOCK = f"{_SHM}/active-content.ring.writer.lock"
-
-
-def _fake_proc(tmp_path, holders, *, unreadable_pids=()):
-    """Build a /proc-shaped tree."""
-    root = tmp_path / "proc"
-    root.mkdir(parents=True)
-    (root / "self").mkdir()  # a non-numeric entry, must be skipped
-    for pid, targets in holders.items():
-        fd_dir = root / str(pid) / "fd"
-        fd_dir.mkdir(parents=True)
-        for i, target in enumerate(targets):
-            os.symlink(target, fd_dir / str(i))
-    for pid in unreadable_pids:
-        fd_dir = root / str(pid) / "fd"
-        fd_dir.mkdir(parents=True)
-        fd_dir.chmod(0o000)
-    return root
-
-
-def _run_guard(monkeypatch, root):
-    monkeypatch.setattr(
-        audio_runtime_ring, "_PROC_ROOT", str(root))
-    monkeypatch.setattr(
-        audio_runtime_ring, "_WRITER_LOCK_CONFIRM_DELAY_SEC", 0.0)
-    return audio_runtime_ring.check_ring_writer_lock_exclusivity()
-
-
-def test_writer_lock_guard_ok_with_one_writer(monkeypatch, tmp_path):
-    """NEGATIVE CONTROL: the normal armed box — one C writer holding one ring's
-    writer lock, plus the Rust reader's mapping of the ring FILE itself — is
-    `ok`."""
-    root = _fake_proc(
-        tmp_path,
-        {
-            41: [_LOCK, "/dev/null", f"{_SHM}/active-content.ring"],
-            42: [f"{_SHM}/active-content.ring", "/dev/snd/pcmC0D0p"],
-        },
-    )
-
-    result = _run_guard(monkeypatch, root)
-
-    assert result.status == "ok"
-    assert result.reason == ""
-
-
-def test_writer_lock_guard_ok_when_nothing_holds_a_lock(monkeypatch, tmp_path):
-    """An unarmed box holds no writer lock at all — `ok`, not a false alarm."""
-    root = _fake_proc(tmp_path, {41: ["/dev/null"], 42: [f"{_SHM}/program.ring"]})
-
-    result = _run_guard(monkeypatch, root)
-
-    assert result.status == "ok"
-
-
-def test_writer_lock_guard_fails_on_two_live_writers(monkeypatch, tmp_path):
-    """POSITIVE CONTROL: the recorded residual. One incumbent holding the
-    UNLINKED inode plus a fresh writer on a re-created file at the same
-    pathname — two live writers, no log line between them — is `fail`."""
-    root = _fake_proc(
-        tmp_path,
-        {
-            41: [f"{_LOCK} (deleted)"],
-            42: [_LOCK],
-        },
-    )
-
-    result = _run_guard(monkeypatch, root)
-
-    assert result.status == "fail"
-    assert result.reason == audio_runtime_ring.REASON_WRITER_LOCK_TWO_WRITERS
-
-
-def test_writer_lock_guard_fails_on_two_writers_without_an_unlink(
-    monkeypatch, tmp_path
-):
-    """Two live holders of the SAME inode is equally a broken SPSC contract,
-    so the guard keys on holder COUNT, not on the deleted marker alone."""
-    root = _fake_proc(tmp_path, {41: [_LOCK], 42: [_LOCK]})
-
-    result = _run_guard(monkeypatch, root)
-
-    assert result.status == "fail"
-    assert result.reason == audio_runtime_ring.REASON_WRITER_LOCK_TWO_WRITERS
-
-
-def test_writer_lock_guard_ignores_a_contender_that_gave_up(monkeypatch, tmp_path):
-    """`acquire_writer_lock` OPENS the lock file and only THEN spins on flock
-    for up to JTS_RING_OPEN_LOCK_WAIT_TIMEOUT_MS, so a healthy box legitimately
-    shows two fd holders for up to that long."""
-    first = _fake_proc(tmp_path, {41: [_LOCK], 42: [_LOCK]})
-    second = _fake_proc(tmp_path / "after", {41: [_LOCK]})
-    seen = []
-
-    real = audio_runtime_ring._ring_writer_lock_holders
-
-    def sampling(**kwargs):
-        seen.append(len(seen))
-        root = first if len(seen) == 1 else second
-        return real(proc_root=str(root), shm_dir=_SHM)
-
-    monkeypatch.setattr(
-        audio_runtime_ring, "_ring_writer_lock_holders", sampling)
-    monkeypatch.setattr(
-        audio_runtime_ring, "_PROC_ROOT", str(first))
-    monkeypatch.setattr(
-        audio_runtime_ring, "_WRITER_LOCK_CONFIRM_DELAY_SEC", 0.0)
-
-    result = audio_runtime_ring.check_ring_writer_lock_exclusivity()
-
-    assert len(seen) == 2, "a suspected two-writer read must be CONFIRMED"
-    assert result.status == "ok"
-
-
-def test_writer_lock_confirm_delay_outlasts_the_ring_open_budget():
-    """The confirm sample must land AFTER a legitimate contender has given up."""
-    budget_sec = ring_abi()["open_lock_wait_timeout_ms"] / 1000.0
-
-    assert audio_runtime_ring._WRITER_LOCK_CONFIRM_DELAY_SEC > budget_sec
-
-
-def test_writer_lock_guard_warns_on_a_lone_orphaned_holder(monkeypatch, tmp_path):
-    """One writer whose lock file was unlinked out from under it: exclusivity
-    is ALREADY void (the next opener creates a fresh inode and is not
-    excluded), so warn before the second writer arrives."""
-    root = _fake_proc(tmp_path, {41: [f"{_LOCK} (deleted)"]})
-
-    result = _run_guard(monkeypatch, root)
-
-    assert result.status == "warn"
-    assert result.reason == audio_runtime_ring.REASON_WRITER_LOCK_ORPHANED
-
-
-def test_writer_lock_guard_skips_when_proc_is_partially_unreadable(
-    monkeypatch, tmp_path
-):
-    """A non-root sweep cannot read other users' /proc/<pid>/fd. That is a
-    BLIND SPOT, so the guard says so rather than reporting a clean bill."""
-    if os.geteuid() == 0:
-        pytest.skip("root can read every /proc/<pid>/fd")
-    root = _fake_proc(tmp_path, {41: ["/dev/null"]}, unreadable_pids=(77,))
-    try:
-        result = _run_guard(monkeypatch, root)
-    finally:
-        (root / "77" / "fd").chmod(0o755)
-
-    assert result.status == "skipped"
-    assert result.reason == audio_runtime_ring.REASON_WRITER_LOCK_PROC_UNREADABLE
-
-
-def test_writer_lock_guard_ignores_locks_outside_the_ring_dir(monkeypatch, tmp_path):
-    """Scoped to the ring tmpfs, and to the WRITER lock: some other subsystem's
-    `.writer.lock`, and the ring's own `.open.lock` (a transaction lock BOTH
-    C and Rust take), are none of this guard's business."""
-    root = _fake_proc(
-        tmp_path,
-        {
-            41: ["/var/lib/other/thing.writer.lock"],
-            42: ["/var/lib/other/thing.writer.lock"],
-            43: [f"{_SHM}/active-content.ring.open.lock"],
-            44: [f"{_SHM}/active-content.ring.open.lock"],
-        },
-    )
-
-    result = _run_guard(monkeypatch, root)
-
-    assert result.status == "ok"
-
-
-def test_writer_lock_guard_counts_one_pid_once(monkeypatch, tmp_path):
-    """A single writer with several fds on one lock is still ONE writer."""
-    root = _fake_proc(tmp_path, {41: [_LOCK, _LOCK, f"{_LOCK} (deleted)"]})
-
-    result = _run_guard(monkeypatch, root)
-
-    # Not a fail (one pid), but the unlinked fd still earns the warn.
-    assert result.status == "warn"
 
 
 # ===========================================================================

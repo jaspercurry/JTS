@@ -21,7 +21,6 @@ from jasper.platform.env_file import read_env_file
 
 from tests.active_speaker_fixtures import _active_group, _subwoofer_topology as subwoofer_topology
 
-from .doctor_test_support import record_active_dac
 from .transport_camilla_fixtures import (
     RETIRED_ALOOP_CAPTURE_DEVICE,
     RETIRED_ALOOP_PLAYBACK_DEVICE,
@@ -996,32 +995,6 @@ def test_a_fourth_ring_block_must_render_or_fail_loud(monkeypatch, tmp_path):
     )
     with pytest.raises(ValueError, match="jts_ring_fourth_playback"):
         ring_conf.render_ring_conf_wire(wire, conf_d=str(conf))
-
-
-def test_the_matching_floor_ok_still_names_the_roleful_reason(monkeypatch, tmp_path):
-    """jts3's ACTUAL post-R7a case: the floor MATCHES and the box still cannot ring."""
-    from jasper.output.dac import latency_floor_for
-    from jasper.cli.doctor import audio_runtime_ring
-
-    assert latency_floor_for("hifiberry_dac8x") is not None
-    conf = tmp_path / "60-jts-ring.conf"
-    conf.write_text(RING_CONF.read_text(encoding="utf-8"), encoding="utf-8")
-
-    record_active_dac("hifiberry_dac8x")
-    monkeypatch.setattr(audio_runtime_ring, "_JTS_RING_CONF_D", str(conf))
-
-    # As above: roleful-vs-passive is an additive prose note, not a distinct
-    # reason (both are REASON_RING_FLOOR_RENDERED) — pin the branch, not the
-    # note (AGENTS.md/ADR-0233 rule 3).
-    monkeypatch.setattr(audio_runtime_ring, "requires_roleful_graph", lambda: True)
-    roleful = audio_runtime_ring.check_ring_conf_floor_render()
-    assert roleful.status == "ok"
-    assert roleful.reason == audio_runtime_ring.REASON_RING_FLOOR_RENDERED
-
-    monkeypatch.setattr(audio_runtime_ring, "requires_roleful_graph", lambda: False)
-    passive = audio_runtime_ring.check_ring_conf_floor_render()
-    assert passive.status == "ok"
-    assert passive.reason == audio_runtime_ring.REASON_RING_FLOOR_RENDERED
 
 
 def _emitter_required_kwargs(emit):

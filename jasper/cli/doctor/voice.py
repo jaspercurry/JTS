@@ -680,7 +680,7 @@ def check_subway(cfg: Config) -> CheckResult:
     station_id = os.environ.get("JASPER_SUBWAY_STATION_ID", "")
     if not station_id:
         return CheckResult(
-            "Subway", "ok", "not configured", reason=REASON_SUBWAY_NOT_CONFIGURED,
+            "Subway", "skipped", "not configured", reason=REASON_SUBWAY_NOT_CONFIGURED,
         )
     station = stations_by_id().get(station_id)
     if station is None:
@@ -700,7 +700,7 @@ def check_bus(cfg: Config) -> CheckResult:
     stops = parse_bus_stops(os.environ.get("JASPER_BUS_STOPS", ""))
     if not stops:
         return CheckResult(
-            "Bus", "ok", "not configured", reason=REASON_BUS_NOT_CONFIGURED,
+            "Bus", "skipped", "not configured", reason=REASON_BUS_NOT_CONFIGURED,
         )
     if not os.environ.get("JASPER_MTA_BUSTIME_KEY", "").strip():
         return CheckResult(
@@ -719,7 +719,7 @@ def check_google_tokens(cfg: Config) -> CheckResult:
     """Verify Google OAuth state is healthy.
 
     Three states matter:
-      - CLIENT_ID/SECRET not set → ok (operator intent: tools off)
+      - CLIENT_ID/SECRET not set → skipped
       - CLIENT_ID/SECRET set but no accounts linked → warn (wizard
         needs visiting; Calendar/Gmail tools are silently unregistered)
       - At least one account fails to refresh → warn (likely revoked
@@ -728,7 +728,7 @@ def check_google_tokens(cfg: Config) -> CheckResult:
     label = "Google OAuth"
     if not cfg.google_enabled:
         return CheckResult(
-            label, "ok",
+            label, "skipped",
             f"not configured — visit {cfg.google_setup_url} "
             f"to enable Calendar + Gmail tools",
             reason=REASON_GOOGLE_TOKENS_NOT_CONFIGURED,
@@ -785,7 +785,7 @@ def check_google_routes(cfg: Config) -> CheckResult:
     if not status.api_key_present and not status.origin_present:
         return CheckResult(
             label,
-            "ok",
+            "skipped",
             f"not configured — visit {setup_url} to enable travel time",
             reason=REASON_GOOGLE_ROUTES_NOT_CONFIGURED,
         )
@@ -827,7 +827,7 @@ def check_home_assistant(cfg: Config) -> CheckResult:
     """Verify Home Assistant connectivity for the home_assistant voice tool.
 
     Three states matter:
-      - URL or token not set → ok. Operator intent; the tool is gated on both.
+      - URL or token not set → skipped; the tool is gated on both.
       - Both set, but GET /api/ fails (network, auth, 5xx) → warn with a hint
         pointing at the setup wizard. An integration is not the speaker.
       - Both set, GET /api/ succeeds → ok with the instance name + version.
@@ -838,7 +838,7 @@ def check_home_assistant(cfg: Config) -> CheckResult:
     setup_url = f"http://{cfg.hostname}/assistant/ha/"
     if not cfg.ha_enabled:
         return CheckResult(
-            label, "ok",
+            label, "skipped",
             f"not configured — visit {setup_url} to enable smart-home control",
             reason=REASON_HOME_ASSISTANT_NOT_CONFIGURED,
         )
@@ -880,7 +880,7 @@ def check_citibike(cfg: Config) -> CheckResult:
     """Verify Citi Bike GBFS reachability + saved-station resolution.
 
     Four states:
-      - No saved stations → ok. Operator intent; the tool is not registered.
+      - No saved stations → skipped; the tool is not registered.
       - Saved stations, GBFS unreachable → warn. Tool will degrade to
         cached / error responses at runtime.
       - Saved stations, GBFS responsive, all saved IDs present in
@@ -899,7 +899,7 @@ def check_citibike(cfg: Config) -> CheckResult:
     saved = list(parse_saved_stations(os.environ.get("JASPER_CITIBIKE_STATIONS", "")))
     if not saved:
         return CheckResult(
-            label, "ok",
+            label, "skipped",
             f"not configured — visit {setup_url} to enable",
             reason=REASON_CITIBIKE_NOT_CONFIGURED,
         )

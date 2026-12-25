@@ -14,15 +14,12 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-import time
 from typing import Any
 
 from jasper.route import ring_assets
 from jasper.fanin import ring_conf
 from jasper.fanin import ring_header
-from ...output.dac import latency_floor_for
 from jasper.fanin.coupling import RING_SLOT_FRAMES
-from jasper.output.classify import active_dac_profile_id
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import CheckResult, PROBE_FRAMES, run
@@ -68,25 +65,16 @@ REASON_RING_IOPLUG_UNVOUCHED = "ring_ioplug_unvouched"
 REASON_RING_IOPLUG_UNREADABLE = "ring_ioplug_unreadable"
 REASON_RING_IOPLUG_STALE = "ring_ioplug_stale"
 
-REASON_WRITER_LOCK_NO_PROC = "writer_lock_no_proc"
-REASON_WRITER_LOCK_TWO_WRITERS = "writer_lock_two_writers"
-REASON_WRITER_LOCK_ORPHANED = "writer_lock_orphaned"
-REASON_WRITER_LOCK_PROC_UNREADABLE = "writer_lock_proc_unreadable"
-
 REASON_RING_READER_STALLED = "ring_reader_stalled"
 REASON_RING_READER_NO_LIVE_RING = "ring_reader_no_live_ring"
 REASON_RING_READER_STALL_DROPS = "ring_reader_stall_drops"
 
 REASON_RING_SLOTS_ENV_INVALID = "ring_slots_env_invalid"
-REASON_RING_CONF_SLOTS_INDETERMINATE = "ring_conf_slots_indeterminate"
+REASON_RING_CONF_INDETERMINATE = "ring_conf_indeterminate"
+REASON_RING_CONF_PERIOD_OFF_SLOT = "ring_conf_period_off_slot"
 REASON_RING_SLOTS_ENV_CONF_MISMATCH = "ring_slots_env_conf_mismatch"
 REASON_RING_HEADER_ABSENT = "ring_header_absent"
 REASON_RING_HEADER_CONF_MISMATCH = "ring_header_conf_mismatch"
-
-REASON_RING_FLOOR_NO_ACTIVE_DAC = "ring_floor_no_active_dac"
-REASON_RING_FLOOR_CONF_PERIOD_INDETERMINATE = "ring_floor_conf_period_indeterminate"
-REASON_RING_FLOOR_UNRENDERED = "ring_floor_unrendered"
-REASON_RING_FLOOR_RENDERED = "ring_floor_rendered"
 
 REASON_TRANSPORT_PARK_EVIDENCE_UNAVAILABLE = "transport_park_evidence_unavailable"
 REASON_TRANSPORT_ENDPOINT_UNPROVEN = "transport_endpoint_unproven"
@@ -655,193 +643,6 @@ def check_ring_ioplug_provenance() -> CheckResult:
     )
 
 
-# How long to wait before CONFIRMING a suspected two-writer observation.
-#
-# MUST exceed the C ioplug's writer-lock acquisition budget
-# (``JTS_RING_OPEN_LOCK_WAIT_TIMEOUT_MS``, 500 ms): ``acquire_writer_lock``
-# opens the lock file FIRST and only then spins on ``flock`` until that budget
-# expires, so for up to that long a healthy box legitimately has TWO processes
-# holding an fd on one ``.writer.lock``. Pinned against the generated ring ABI
-# by ``tests/test_doctor_audio_runtime_ring.py``.
-_WRITER_LOCK_CONFIRM_DELAY_SEC = 0.75
-# Resolved at CALL time below, so a test can repoint it at a synthetic tree.
-_PROC_ROOT = "/proc"
-
-
-def _ring_writer_lock_holders(
-    *,
-    proc_root: str | None = None,
-    shm_dir: str | None = None,
-) -> tuple[dict[str, dict[int, bool]], int]:
-    """Which live pids hold an fd on a ring ``.writer.lock``, by lock path.
-
-    Returns ``({lock_path: {pid: target_was_unlinked}}, unreadable_pid_count)``.
-
-    fds, NOT ``/proc/*/maps``: the Rust reader mmaps the same ring file
-    ``PROT_READ|PROT_WRITE`` (``rust/jasper-ring/src/lib.rs`` ``mmap_fd``), so on
-    every armed box ">1 mapper" is the healthy state. The WRITER LOCK is the
-    discriminator — only the C ioplug's writer ever opens it; Rust takes the
-    ``.open.lock`` transaction lock and never this one.
-
-    Grouped by PATHNAME because that is the shape of the residual
-    :func:`check_ring_writer_lock_exclusivity` documents: an orphaned incumbent
-    and the fresh file that replaced it share one pathname across two inodes.
-    ``/proc``'s ``" (deleted)"`` suffix names which half is the orphan.
-    """
-    root = ring_assets.RING_SHM_DIR if shm_dir is None else shm_dir
-    procfs = _PROC_ROOT if proc_root is None else proc_root
-    prefix = root.rstrip("/") + "/"
-    holders: dict[str, dict[int, bool]] = {}
-    unreadable = 0
-    try:
-        entries = os.listdir(procfs)
-    except OSError:
-        return holders, unreadable
-    for entry in entries:
-        if not entry.isdigit():
-            continue
-        pid = int(entry)
-        fd_dir = os.path.join(procfs, entry, "fd")
-        try:
-            fds = os.listdir(fd_dir)
-        except PermissionError:
-            # Non-root doctor runs see only their own processes. Counted so the
-            # verdict can say it was partially blind instead of claiming clean.
-            unreadable += 1
-            continue
-        except OSError:
-            # ENOENT — the pid exited between the two listdirs; it holds nothing.
-            continue
-        for fd in fds:
-            try:
-                target = os.readlink(os.path.join(fd_dir, fd))
-            except OSError:
-                continue
-            unlinked = target.endswith(" (deleted)")
-            if unlinked:
-                target = target[: -len(" (deleted)")]
-            if not target.startswith(prefix):
-                continue
-            if not target.endswith(ring_assets.RING_WRITER_LOCK_SUFFIX):
-                continue
-            per_path = holders.setdefault(target, {})
-            # One pid with several fds on one lock is still ONE writer; an
-            # unlinked target anywhere in that pid's fds marks it orphaned.
-            per_path[pid] = per_path.get(pid, False) or unlinked
-    return holders, unreadable
-
-
-@doctor_check()
-def check_ring_writer_lock_exclusivity() -> CheckResult:
-    """Do two live writers hold one ring's writer lock?
-
-    An ``flock``'s identity is the PATHNAME, not the inode, so UNLINKING
-    ``<ring>.writer.lock`` while a writer holds it voids exclusivity SILENTLY —
-    two live writers proceed with no log line between them
-    (``c/jts-ring-ioplug/jts_ring_shm.c``). Nothing stops an operator or a
-    cleanup script from ``rm -rf``-ing the tmpfs directory under a live writer,
-    and the grouping reconciler's active-leader arm DEPENDS on that lock as a
-    safety signal (``jasper/multiroom/reconcile.py``).
-
-    THE HEADER CANNOT ANSWER THIS: ``writer_pid`` is a SINGLE header slot (offset
-    56, ``_Static_assert``-pinned), so a second writer's attach overwrites it.
-    This reads the KERNEL's view — who holds an fd on the lock.
-
-    Statuses:
-      ok    — no lock path has more than one live holder (the normal state,
-              including "no writer anywhere" on an unarmed box).
-      skipped — no ``/proc`` on this host, or it was only partially readable so
-              the sweep observed no complete answer.
-      warn  — a holder's lock file has been UNLINKED out from under it (one
-              writer, but exclusivity is already void: the next opener will
-              create a fresh inode and will NOT be excluded).
-      fail  — two or more live pids hold one ring's writer lock, confirmed on a
-              second sample ``_WRITER_LOCK_CONFIRM_DELAY_SEC`` later so an
-              ordinary create-or-attach race cannot masquerade as the defect.
-    """
-    label = "ring writer-lock exclusivity"
-    if not os.path.isdir(_PROC_ROOT):
-        return CheckResult(
-            label,
-            "skipped",
-            f"no {_PROC_ROOT} on this host",
-            reason=REASON_WRITER_LOCK_NO_PROC,
-        )
-
-    holders, unreadable = _ring_writer_lock_holders()
-    suspects = {path: pids for path, pids in holders.items() if len(pids) > 1}
-    if suspects:
-        time.sleep(_WRITER_LOCK_CONFIRM_DELAY_SEC)
-        confirmed_holders, confirm_unreadable = _ring_writer_lock_holders()
-        unreadable = max(unreadable, confirm_unreadable)
-        confirmed: dict[str, dict[int, bool]] = {}
-        for path, pids in suspects.items():
-            still = confirmed_holders.get(path, {})
-            # Only pids present in BOTH samples count: a contender that gave up
-            # inside the C budget is gone by now, a real second writer is not.
-            both = {
-                pid: still.get(pid, False) or held
-                for pid, held in pids.items()
-                if pid in still
-            }
-            if len(both) > 1:
-                confirmed[path] = both
-        if confirmed:
-            parts = []
-            for path, pids in sorted(confirmed.items()):
-                who = ", ".join(
-                    f"pid {pid}{' (lock file unlinked)' if unlinked else ''}"
-                    for pid, unlinked in sorted(pids.items())
-                )
-                parts.append(f"{path}: {who}")
-            return CheckResult(
-                label,
-                "fail",
-                "TWO LIVE WRITERS on one ring — exclusivity is void and the "
-                "ring's SPSC contract is broken: "
-                + "; ".join(parts)
-                + ". Most likely the lock file was unlinked while a writer held "
-                "it — anything that rm -rf's /dev/shm/jts-ring voids "
-                "exclusivity silently. Stop the extra writer, then re-arm the "
-                "lane.",
-                reason=REASON_WRITER_LOCK_TWO_WRITERS,
-            )
-
-    orphaned = [
-        (path, pid)
-        for path, pids in holders.items()
-        for pid, unlinked in pids.items()
-        if unlinked
-    ]
-    if orphaned:
-        detail = "; ".join(f"{path}: pid {pid}" for path, pid in sorted(orphaned))
-        return CheckResult(
-            label,
-            "warn",
-            "a ring writer holds a lock file that has been UNLINKED, so "
-            f"exclusivity is already void for the next opener — {detail}. "
-            "Re-arm the lane to recreate the lock before a second writer "
-            "attaches.",
-            reason=REASON_WRITER_LOCK_ORPHANED,
-        )
-    if unreadable:
-        return CheckResult(
-            label,
-            "skipped",
-            f"could not read /proc/<pid>/fd for {unreadable} process(es), so "
-            "this sweep was partially blind — run jasper-doctor as root for a "
-            "complete answer.",
-            reason=REASON_WRITER_LOCK_PROC_UNREADABLE,
-        )
-    held = sum(len(pids) for pids in holders.values())
-    return CheckResult(
-        label,
-        "ok",
-        f"{len(holders)} ring writer lock(s) held by {held} process(es); "
-        "no ring has more than one live writer",
-    )
-
-
 def _ring_reader_stall(path: str) -> str | None:
     """What is stalled on one ring: ``""`` for nothing, None for not judged.
 
@@ -959,12 +760,13 @@ def check_ring_geometry_coherence() -> CheckResult:
     """Verify the Ring-A geometry agrees across env, conf.d, and on-disk.
 
     The geometry must match or CamillaDSP's ioplug attach fails hard (hw_params
-    EINVAL → crash-loop → start-limit-hit). ``n_slots`` is checked on THREE axes,
-    and the on-disk header is then compared on EVERY axis the attach compares:
+    EINVAL → crash-loop → start-limit-hit). Three axes:
 
       1. fan-in's resolved ``JASPER_FANIN_RING_SLOTS`` (jasper.env -> fanin.env
          systemd env chain, default 4)
-      2. the conf.d ``jts_ring_capture`` ``n_slots`` (the ioplug attach authority)
+      2. the conf.d: ``jts_ring_capture`` ``n_slots`` against axis 1, and the one
+         ``period_frames`` of every block against ``RING_SLOT_FRAMES``, the only
+         period fan-in and outputd build
       3. the on-disk ``program.ring`` header vs that conf.d block, on ``n_slots``,
          ``period_frames`` (the ring slot IS one outputd period, so a stale period
          fails the attach even with matching slots), ``sample_format`` and
@@ -997,13 +799,22 @@ def check_ring_geometry_coherence() -> CheckResult:
     conf_slots = ring_conf.ring_conf_n_slots(
         ring_conf.RING_A_CONF_PCM, _JTS_RING_CONF_D
     )
-    if conf_slots is None:
+    conf_period = ring_conf.ring_conf_period_frames(_JTS_RING_CONF_D)
+    if conf_slots is None or conf_period is None:
         return CheckResult(
             label, "warn",
             f"conf.d ({_JTS_RING_CONF_D}) has no single n_slots for "
-            f"pcm.{ring_conf.RING_A_CONF_PCM}; Ring A geometry is indeterminate — "
-            "redeploy to reinstall the ring conf.d.",
-            reason=REASON_RING_CONF_SLOTS_INDETERMINATE,
+            f"pcm.{ring_conf.RING_A_CONF_PCM} or no single period_frames; the ring "
+            "geometry is indeterminate — redeploy to reinstall the ring conf.d.",
+            reason=REASON_RING_CONF_INDETERMINATE,
+        )
+    if conf_period != RING_SLOT_FRAMES:
+        return CheckResult(
+            label, "fail",
+            f"{_JTS_RING_CONF_D} pins period_frames={conf_period}, not the ring "
+            f"slot {RING_SLOT_FRAMES}, so CamillaDSP cannot attach to any ring. Run: "
+            "bash scripts/deploy-to-pi.sh (it reinstalls and renders the conf.d).",
+            reason=REASON_RING_CONF_PERIOD_OFF_SLOT,
         )
     if fanin_slots != conf_slots:
         return CheckResult(
@@ -1053,86 +864,6 @@ def check_ring_geometry_coherence() -> CheckResult:
         f"(n_slots={header.n_slots}, period_frames={header.period_frames}, "
         f"wire {header.sample_format_name}/{header.channels}ch); rate "
         f"{header.rate} Hz",
-    )
-
-
-@doctor_check()
-def check_ring_conf_floor_render() -> CheckResult:
-    """Verify a floor-rendered ring conf.d declares the ring slot as its period.
-
-    ``jasper-audio-hardware-reconcile`` renders the conf.d wire only for a DAC
-    that declares a :class:`~jasper.output.dac.LatencyFloor`; the period
-    it converges to is ``RING_SLOT_FRAMES``, which is also outputd's period.
-
-    Statuses:
-      skipped — no registered DAC active in the reconciler's record, so
-              there is no declared floor and nothing is rendered.
-      ok    — the conf.d declares ``RING_SLOT_FRAMES``.
-      warn  — the conf.d period is not the slot, or indeterminate. Never fail:
-              an unrendered conf.d is inert until something arms shm_ring.
-
-    A ROLEFUL (active-crossover) box rings on the ACTIVE ring, which the
-    unattended pass arms only for a box already carrying a proven graph
-    (``ring_roleful_unattended_ready``), so the OK branch carries the
-    rolefulness sentence there.
-    """
-    label = "ring conf floor"
-    dac_id = active_dac_profile_id()
-    floor = latency_floor_for(dac_id) if dac_id is not None else None
-    if floor is None:
-        return CheckResult(
-            label, "skipped",
-            "the output-hardware record names no active DAC, so there "
-            "is no declared floor to render",
-            reason=REASON_RING_FLOOR_NO_ACTIVE_DAC,
-        )
-    # Says "roleful box", NOT "commissioned box": step 1 accepts either roleful
-    # boot graph — an applied baseline or the all-muted startup anchor a
-    # mid-commission box boots from.
-    roleful_note = (
-        " This box is ROLEFUL (active crossover), so even a rendered conf.d "
-        "does not make it ring on its own. The unattended default pass now "
-        "does the whole thing by itself for a box carrying a proven graph — a "
-        "hardware-fingerprint-matched applied baseline, or the all-muted "
-        "startup anchor: it re-emits the graph at the ring endpoint, "
-        "re-derives the hardware markers, and arms. So this box converges at "
-        "the next boot, deploy or DAC hotplug with no command at all. A box "
-        "carrying NEITHER graph still refuses, and its explicit ladder is "
-        "`jasper-active-speaker baseline-reemit --endpoint ring`, then "
-        "jasper-audio-hardware-reconcile, then "
-        "`jasper-fanin-coupling-reconcile shm_ring` — that first step works on "
-        "a mid-commission box, re-staging the all-muted startup anchor when no "
-        "applied baseline is saved yet."
-        if requires_roleful_graph()
-        else ""
-    )
-    conf_period = ring_conf.ring_conf_period_frames(_JTS_RING_CONF_D)
-    if conf_period is None:
-        return CheckResult(
-            label,
-            "warn",
-            f"{_JTS_RING_CONF_D} has no single "
-            "period_frames (absent or torn); the ring slot geometry is "
-            "indeterminate — redeploy (bash scripts/deploy-to-pi.sh) to "
-            "reinstall it.",
-            reason=REASON_RING_FLOOR_CONF_PERIOD_INDETERMINATE,
-        )
-    if conf_period != RING_SLOT_FRAMES:
-        return CheckResult(
-            label,
-            "warn",
-            f"{_JTS_RING_CONF_D} pins period_frames={conf_period}, not the ring "
-            f"slot {RING_SLOT_FRAMES}, so shm_ring cannot arm against this "
-            "conf.d. Run: sudo systemctl start "
-            "jasper-audio-hardware-reconcile.service (it renders the conf.d).",
-            reason=REASON_RING_FLOOR_UNRENDERED,
-        )
-    return CheckResult(
-        label,
-        "ok",
-        f"period_frames={conf_period} is the ring slot ({dac_id})"
-        + roleful_note,
-        reason=REASON_RING_FLOOR_RENDERED,
     )
 
 

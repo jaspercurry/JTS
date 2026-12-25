@@ -35,8 +35,6 @@ if TYPE_CHECKING:
     from jasper.platform.status_types import FaninStatus
 
 
-REASON_FANIN_BINARY_MISSING = "fanin_binary_missing"
-REASON_FANIN_BINARY_NOT_EXECUTABLE = "fanin_binary_not_executable"
 
 REASON_ASOUND_CONF_MISSING = "asound_conf_missing"
 REASON_ASOUND_CONF_UNREADABLE = "asound_conf_unreadable"
@@ -75,36 +73,6 @@ REASON_ALOOP_NOT_LOADED = "aloop_not_loaded"
 REASON_ALOOP_PROC_UNREADABLE = "aloop_proc_unreadable"
 REASON_ALOOP_UNREGISTERED_SUBSTREAM_OPEN = "aloop_unregistered_substream_open"
 
-
-@doctor_check()
-def check_fanin_binary_installed() -> CheckResult:
-    """The jasper-fanin Rust daemon ships as an installed binary at
-    /opt/jasper/bin/jasper-fanin.
-    """
-    path = Path("/opt/jasper/bin/jasper-fanin")
-    if not path.exists():
-        return CheckResult(
-            "jasper-fanin binary",
-            "fail",
-            f"{path} missing. Re-run install.sh; check cargo build "
-            f"output for compilation errors.",
-            reason=REASON_FANIN_BINARY_MISSING,
-        )
-    if not os.access(path, os.X_OK):
-        return CheckResult(
-            "jasper-fanin binary",
-            "fail",
-            f"{path} present but not executable. Run: "
-            f"sudo chmod +x {path}",
-            reason=REASON_FANIN_BINARY_NOT_EXECUTABLE,
-        )
-    try:
-        size_kb = path.stat().st_size // 1024
-    except OSError:
-        size_kb = 0
-    return CheckResult(
-        "jasper-fanin binary", "ok", f"{path} ({size_kb} KB)"
-    )
 
 ASOUND_CONF_PATH = Path("/etc/asound.conf")
 

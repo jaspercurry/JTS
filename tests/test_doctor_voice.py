@@ -27,10 +27,10 @@ from .doctor_test_support import _fresh_cfg
 
 
 @pytest.mark.parametrize(("check", "env", "status", "reason"), [
-    ("subway", {}, "ok", "subway_not_configured"),
+    ("subway", {}, "skipped", "subway_not_configured"),
     ("subway", {"JASPER_SUBWAY_STATION_ID": "R31"}, "ok", "subway_configured"),
     ("subway", {"JASPER_SUBWAY_STATION_ID": "unknown"}, "warn", "subway_station_unknown"),
-    ("bus", {}, "ok", "bus_not_configured"),
+    ("bus", {}, "skipped", "bus_not_configured"),
     ("bus", {"JASPER_BUS_STOPS": "MTA_100001|4 Av"}, "warn", "bus_key_missing"),
     ("bus", {"JASPER_BUS_STOPS": "MTA_100001|4 Av", "JASPER_MTA_BUSTIME_KEY": "test-bustime-key"}, "ok", "bus_configured"),
 ])
@@ -669,7 +669,7 @@ def _routes_cfg(monkeypatch, **vars_) -> Config:
 @pytest.mark.parametrize(
     "vars_, status, reason",
     [
-        ({}, "ok", "REASON_GOOGLE_ROUTES_NOT_CONFIGURED"),
+        ({}, "skipped", "REASON_GOOGLE_ROUTES_NOT_CONFIGURED"),
         (
             {"GOOGLE_ROUTES_API_KEY": "AIzaSySynthetic"},
             "warn",
@@ -725,7 +725,7 @@ def _gbfs(monkeypatch, station_ids):
 @pytest.mark.parametrize(
     "stations, live_ids, status, reason",
     [
-        ("", (), "ok", "REASON_CITIBIKE_NOT_CONFIGURED"),
+        ("", (), "skipped", "REASON_CITIBIKE_NOT_CONFIGURED"),
         (
             "abc|9 Av,def|Atlantic", ("abc", "def"), "ok",
             "REASON_CITIBIKE_CONNECTED",
@@ -815,7 +815,7 @@ _UNREACHABLE = {
 @pytest.mark.parametrize(
     "creds, probe, status, reason",
     [
-        ({}, None, "ok", "REASON_HOME_ASSISTANT_NOT_CONFIGURED"),
+        ({}, None, "skipped", "REASON_HOME_ASSISTANT_NOT_CONFIGURED"),
         (
             {"url": "http://ha.local:8123", "token": "t"},
             {"result": _CONNECTED},
@@ -841,8 +841,8 @@ def test_check_home_assistant_verdicts(
     monkeypatch, creds, probe, status, reason
 ):
     """An integration is not the speaker: an unreachable or exploding
-    Home Assistant is a warn a healer can act on, and never configuring one
-    is operator intent."""
+    Home Assistant is a warn a healer can act on, and an unconfigured one
+    does not apply."""
     if probe is not None:
         _ha_probe(monkeypatch, **probe)
 

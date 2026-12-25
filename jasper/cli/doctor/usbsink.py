@@ -138,7 +138,6 @@ REASON_NAME_OVERRIDE_UNREADABLE = "name_override_unreadable"
 REASON_NAME_PATCHED = "name_patched"
 REASON_NAME_STALE = "name_stale"
 
-REASON_ACTIVE_MODULES_UNLOADED = "active_modules_unloaded"
 
 REASON_COMPOSITION_STALE_HARDWARE_MISMATCH = "composition_stale_hardware_mismatch"
 REASON_COMPOSITION_NOT_APPLICABLE = "composition_not_applicable"
@@ -994,35 +993,6 @@ def check_usbsink_name(modules_root: str = "/lib/modules") -> CheckResult:
         f"{kver} (marker={fields or 'missing'}). Restart "
         f"{USBGADGET_UNIT} to re-apply.",
         reason=REASON_NAME_STALE,
-    )
-
-@doctor_check(probe=True)
-def check_usbsink_active_libcomposite() -> CheckResult:
-    """The mirror of check_usbsink_state's RAM-drift check: when the
-    readiness marker IS active but libcomposite is NOT loaded, the marker will
-    appear active to systemd but audio won't flow (no gadget = no
-    capture endpoint) regardless of whether the composite gadget also
-    carries the network function. This asymmetry can happen if a user
-    manually `rmmod libcomposite` while the daemon is up, or if
-    jasper-usbgadget.service succeeded its modprobe but a subsequent
-    reload unloaded the module. The jasper-usbgadget ↔ marker
-    PartOf=/After= chain normally prevents this, but a manual
-    override breaks the invariant."""
-    inactive = _skip_when_usbsink_inactive("usbsink active+modules")
-    if inactive is not None:
-        return inactive
-    if _module_loaded("libcomposite"):
-        return CheckResult(
-            "usbsink active+modules", "ok",
-            "service active, libcomposite loaded — consistent",
-        )
-    return CheckResult(
-        "usbsink active+modules", "fail",
-        "service active but libcomposite NOT loaded — audio won't "
-        "flow even though the readiness marker appears healthy to systemd. "
-        f"Run `systemctl restart {USBGADGET_UNIT}` to "
-        "re-load the kernel module and re-compose the gadget.",
-        reason=REASON_ACTIVE_MODULES_UNLOADED,
     )
 
 @doctor_check()

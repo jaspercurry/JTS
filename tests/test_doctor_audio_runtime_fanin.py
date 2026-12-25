@@ -616,43 +616,6 @@ def test_registered_pairs_are_within_the_module_range():
 
 
 # ===========================================================================
-# check_fanin_binary_installed
-# ===========================================================================
-
-def _stage_fanin_binary(monkeypatch, tmp_path, *, present, mode=0o755):
-    binary = tmp_path / "jasper-fanin"
-    if present:
-        binary.write_bytes(b"x" * 2500)
-        binary.chmod(mode)
-    monkeypatch.setattr(audio_runtime_fanin, "Path", lambda _path: binary)
-
-
-@pytest.mark.parametrize(
-    "stage_kwargs, status, reason",
-    [
-        ({"present": False}, "fail", audio_runtime_fanin.REASON_FANIN_BINARY_MISSING),
-        (
-            {"present": True, "mode": 0o644},
-            "fail",
-            audio_runtime_fanin.REASON_FANIN_BINARY_NOT_EXECUTABLE,
-        ),
-        ({"present": True}, "ok", ""),
-    ],
-    ids=["missing", "not_executable", "installed"],
-)
-def test_check_fanin_binary_installed(
-    monkeypatch, tmp_path: Path, stage_kwargs, status, reason
-) -> None:
-    _stage_fanin_binary(monkeypatch, tmp_path, **stage_kwargs)
-
-    result = audio_runtime_fanin.check_fanin_binary_installed()
-
-    assert result.name == "jasper-fanin binary"
-    assert result.status == status
-    assert result.reason == reason
-
-
-# ===========================================================================
 # check_fanin_service — one seed/patch setup per behavior, returning the
 # CheckResult, with one status+reason (/ speaker_silent) assertion tail
 # (AGENTS.md: one altitude per behavior, prefer one parametrized test over an

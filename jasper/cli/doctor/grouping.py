@@ -43,11 +43,6 @@ REASON_RING_PCM_UNRESOLVED = "ring_pcm_unresolved"
 
 REASON_SNAPCAST_BINARY_MISSING = "snapcast_binary_missing"
 
-REASON_SNAPCAST_NOT_INSTALLED = "snapcast_not_installed"
-REASON_SNAPCAST_VERSION_UNKNOWN = "snapcast_version_unknown"
-REASON_SNAPCAST_VERSION_MATCH = "snapcast_version_match"
-REASON_SNAPCAST_VERSION_MISMATCH = "snapcast_version_mismatch"
-
 # check_grouping_rate_adjust and check_grouping_leader_pipe both read the
 # active CamillaDSP config; its three "nothing to read" codes are homed with
 # that reader in correction.py and imported below.
@@ -385,80 +380,6 @@ def check_grouping_snapcast_installed() -> CheckResult:
             reason=REASON_SNAPCAST_BINARY_MISSING,
         )
     return CheckResult(label, "ok", "snapserver + snapclient present")
-
-
-@doctor_check(probe=True)
-def check_grouping_snapcast_version() -> CheckResult:
-    """Warn when the installed snapclient differs from the version this
-    design validated against
-    (:data:`jasper.multiroom.provision.VALIDATED_SNAPCAST_VERSION` — Trixie's
-    apt repo at authoring time). The apt package is deliberately UNPINNED in
-    ``jasper.multiroom.provision.ensure_snapcast_installed`` (a pin would turn
-    a routine Trixie point release into a failed install — the household
-    loses grouping, and it blocks security updates — for a mismatch that is
-    not a safety hazard). This check is the resulting visibility: it probes
-    the binary directly (bounded, mirroring this file's
-    ``_resolved_jasper_voice_env`` idiom), never pins anything, and is
-    warn-only — there is nothing here to enforce.
-
-    Skips when: snapclient is not installed; the
-    probe cannot even run (a timeout, a vanished binary); the probe exits
-    non-zero (e.g. a partial-upgrade linker error — the exit detail itself is
-    surfaced, since that IS the useful fact here); or its output has no
-    version-shaped token. The exit code is checked BEFORE the regex ever
-    runs — a non-zero exit's own error text can coincidentally contain a
-    version-shaped substring (a linked library's version, not snapclient's
-    own), and parsing it anyway would fabricate a comparison from a process
-    that determined nothing."""
-    from ...multiroom.provision import VALIDATED_SNAPCAST_VERSION
-
-    label = "grouping: snapcast version"
-    if shutil.which("snapclient") is None:
-        return CheckResult(
-            label, "skipped", "snapclient not installed",
-            reason=REASON_SNAPCAST_NOT_INSTALLED,
-        )
-
-    try:
-        proc = run(["snapclient", "--version"])
-    except (FileNotFoundError, subprocess.SubprocessError) as e:
-        return CheckResult(
-            label, "skipped",
-            f"could not determine the installed snapclient version: {e}",
-            reason=REASON_SNAPCAST_VERSION_UNKNOWN,
-        )
-    if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()[-300:]
-        return CheckResult(
-            label, "skipped",
-            "could not determine the installed snapclient version: "
-            f"snapclient exited {proc.returncode}"
-            + (f": {detail}" if detail else ""),
-            reason=REASON_SNAPCAST_VERSION_UNKNOWN,
-        )
-    match = re.search(r"\d+\.\d+\.\d+", (proc.stdout or "") + (proc.stderr or ""))
-    if match is None:
-        return CheckResult(
-            label, "skipped",
-            "could not determine the installed snapclient version from "
-            "`snapclient --version` output",
-            reason=REASON_SNAPCAST_VERSION_UNKNOWN,
-        )
-    installed = match.group(0)
-    if installed != VALIDATED_SNAPCAST_VERSION:
-        return CheckResult(
-            label, "warn",
-            f"installed snapclient {installed} differs from the "
-            f"{VALIDATED_SNAPCAST_VERSION} this design validated against — "
-            "not pinned by design (a pin would block security updates and "
-            "fail installs on routine Trixie point releases); this is "
-            "visibility only, not a fault",
-            reason=REASON_SNAPCAST_VERSION_MISMATCH,
-        )
-    return CheckResult(
-        label, "ok", f"installed snapclient matches validated {installed}",
-        reason=REASON_SNAPCAST_VERSION_MATCH,
-    )
 
 
 @doctor_check()

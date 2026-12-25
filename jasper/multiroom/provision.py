@@ -25,18 +25,9 @@ logger = logging.getLogger(__name__)
 
 # The two binaries grouping needs: snapserver (the leader's timing master) and
 # snapclient (every member's player). Both are in Trixie's apt repos
-# (`snapserver` / `snapclient`).
+# (`snapserver` / `snapclient`). Deliberately unpinned: a pin would turn a
+# routine Trixie point release into a failed install.
 SNAPCAST_BINARIES = ("snapserver", "snapclient")
-
-# The snapclient version this design was validated against (Trixie's apt repo
-# at authoring time). Deliberately NOT pinned into the apt install below — a
-# pin would turn a routine Trixie point release into a failed install (the
-# household loses grouping, and security updates get blocked for something
-# that is not a safety hazard). Instead,
-# `jasper.cli.doctor.grouping.check_grouping_snapcast_version` probes the
-# live binary directly and warns on drift from this constant — visibility,
-# not a gate.
-VALIDATED_SNAPCAST_VERSION = "0.31.0"
 
 # Live progress status for the /rooms wizard. /run (transient) — the durable
 # truth is the binaries themselves (the doctor reads those directly); this file
