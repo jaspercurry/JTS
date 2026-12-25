@@ -2451,6 +2451,32 @@ done
     assert events == ["first", *did, "unchanged", "changed", *did, "replaced", *did]
 
 
+def test_a_failed_rust_build_installs_and_stamps_nothing(tmp_path):
+    """A stamp on the old binary would make every later deploy skip the build."""
+    (tmp_path / "repo/rust").mkdir(parents=True)
+    release = tmp_path / "cache/target/release"
+    release.mkdir(parents=True)
+    old = release / "jasper-fanin"
+    old.write_text("#!/bin/sh\n", encoding="utf-8")
+    old.chmod(0o755)
+    script = f"""
+ROOT={shlex.quote(str(tmp_path))}; REPO_DIR=$ROOT/repo; FANIN_BIN=$ROOT/bin/fanin
+chown() {{ :; }}; park_units_before_build() {{ :; }}; stage_rust_crate() {{ :; }}
+rust_build_cache_reset_if_stale_format() {{ :; }}
+install_file_atomic() {{ echo "event installed"; }}
+run_contained_build() {{ return 101; }}
+rc=0; build_install_rust_daemon jasper-fanin "$ROOT/cache" || rc=$?
+echo "event rc=$rc"
+"""
+
+    result = _run_contained_build(script)
+
+    assert result.returncode == 0, result.stderr
+    events = [x for x in result.stdout.splitlines() if x.startswith("event ")]
+    assert events == ["event rc=1"]
+    assert [p.name for p in release.iterdir()] == ["jasper-fanin"]
+
+
 def test_a_renderer_is_fetched_or_built_only_for_a_new_pin_and_parks_first(tmp_path):
     rooted = tmp_path / "renderers.sh"
     rooted.write_text(
