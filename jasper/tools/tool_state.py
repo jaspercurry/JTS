@@ -40,16 +40,14 @@ def _parse_csv(value: str) -> frozenset[str]:
 
 
 def read_tool_state(path: str | os.PathLike = TOOL_STATE_ENV_PATH) -> ToolState:
-    """Return the disabled pack/tool sets. Empty sets (= nothing disabled)
-    on missing/unreadable/malformed file."""
+    """Empty sets (= nothing disabled) on missing/unreadable/malformed file."""
     p = Path(path)
     try:
         text = p.read_text(encoding="utf-8")
     except FileNotFoundError:
         return ToolState()
     except (OSError, UnicodeDecodeError) as e:
-        # UnicodeDecodeError (not an OSError) covers a non-UTF-8/corrupt
-        # file — exactly the FS-corruption class the fail-safe exists for.
+        # UnicodeDecodeError is not an OSError; a corrupt file must not raise.
         logger.warning(
             "tool_state: read %s failed (%s) — treating as none disabled", p, e,
         )
@@ -63,8 +61,7 @@ def read_tool_state(path: str | os.PathLike = TOOL_STATE_ENV_PATH) -> ToolState:
 
 
 def write_tool_state(path: str | os.PathLike, state: ToolState) -> None:
-    """Atomically write the disabled pack/tool sets. Mode 0644 (no secret;
-    jasper-doctor + non-root readers inspect it)."""
+    """Mode 0644: no secret, and non-root readers inspect it."""
     tools = ",".join(sorted(n.strip() for n in state.disabled_tools if n.strip()))
     packs = ",".join(sorted(n.strip() for n in state.disabled_packs if n.strip()))
     setup_packs = ",".join(

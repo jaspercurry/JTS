@@ -31,8 +31,7 @@ _PLAYER_METHODS = {
 
 
 async def _airplay_remote_available() -> bool:
-    """True iff shairport's gnome RemoteControl reports Available=true,
-    i.e. the AirPlay sender exposes a DACP endpoint."""
+    """Whether the AirPlay sender exposes a DACP endpoint."""
     result = await run_busctl(
         "get-property", GNOME_DEST, GNOME_PATH, GNOME_REMOTE_IFACE, "Available",
         timeout=2.0,
@@ -41,7 +40,6 @@ async def _airplay_remote_available() -> bool:
 
 
 async def _mpris_call(method: str) -> None:
-    """Invoke a no-arg method on the shairport MPRIS Player interface."""
     result = await run_busctl(
         "call", MPRIS_DEST, MPRIS_PATH, MPRIS_PLAYER_IFACE, method, timeout=2.0,
     )
@@ -72,11 +70,7 @@ async def _spotify_active_device_id(sp) -> str | None:
 
 
 async def _resolve_airplay_account(router):
-    """Cross-reference MPRIS title with each account's current_playback.
-    Returns None if router unconfigured or no title-match found.
-    Module-level so both make_transport_dispatcher (for routing) and
-    make_transport_tools.get_now_playing (for metadata) can call it
-    without duplicating the closure."""
+    """The account whose current_playback matches the MPRIS title, or None."""
     if router is None:
         return None
     client_name = await airplay_client_name()
@@ -130,8 +124,7 @@ async def _dispatch_airplay(action: str, router, hostname: str) -> dict:
             "source": "airplay+spotify",
             "account": matched.account.name,
         }
-    # No Spotify account playing the AirPlay track — try
-    # DACP for non-Spotify senders that expose it.
+    # DACP, for non-Spotify senders that expose it.
     if not await _airplay_remote_available():
         return {
             "error": "the airplay sender isn't playing a track "
@@ -165,7 +158,6 @@ def make_transport_dispatcher(renderer, router):
     async def _dispatch(action: str) -> dict:
         source = await _detect_source(renderer)
         logger.info("transport dispatch: action=%s source=%s", action, source)
-        # Used in two failure messages below; resolve once.
         hostname = resolve_hostname()
         try:
             if source == "airplay":
@@ -183,8 +175,6 @@ def make_transport_dispatcher(renderer, router):
                     ),
                     "source": "usbsink",
                 }
-            # source == "none" — no renderer is currently producing
-            # audio, so there's nothing to pause/skip.
             return {
                 "error": "nothing is playing right now. "
                 "use spotify_play to start a track.",
@@ -199,7 +189,6 @@ def make_transport_dispatcher(renderer, router):
 
 
 def make_transport_tools(renderer, router):
-    """Voice-side tool wrappers around the transport dispatcher."""
     _dispatch = make_transport_dispatcher(renderer, router)
 
     @tool(labels=("music", "playback", "transport"))
@@ -289,8 +278,7 @@ def make_transport_tools(renderer, router):
                             "account": active.account.name,
                         }
                 return {"title": "", "artist": "", "album": "", "source": "spotify"}
-            # Bluetooth A2DP has no reliable AVRCP metadata; "none"
-            # means nothing's playing. Either way, no metadata.
+            # Bluetooth A2DP has no reliable AVRCP metadata.
             return {"title": "", "artist": "", "album": "", "source": source}
         except Exception as e:  # noqa: BLE001
             logger.warning("get_now_playing(%s) failed: %s", source, e)

@@ -4,20 +4,11 @@
 
 """Home Assistant conversation-API client.
 
-Thin async wrapper around HA's `POST /api/conversation/process` endpoint.
-HA owns NLU + entity resolution + automation dispatch; this module is a
-relay that hands the user's utterance over and speaks whatever text HA
-returns.
+HA owns NLU, entity resolution and automation dispatch; this module relays the
+user's utterance and speaks whatever text HA returns.
 
-Endpoint reference:
-  POST {url}/api/conversation/process
-  Authorization: Bearer <long-lived-access-token>
-  Content-Type: application/json
-  Body: {"text": "...", "language": "en", "agent_id"?: "...",
-         "conversation_id"?: "..."}
-
-Response shape (exhaustive enums, confirmed against
-homeassistant/helpers/intent.py on the dev branch):
+Response shape of `POST /api/conversation/process` (exhaustive enums, from
+homeassistant/helpers/intent.py):
 
   {
     "response": {
@@ -35,19 +26,13 @@ homeassistant/helpers/intent.py on the dev branch):
     "continue_conversation": false,
   }
 
-Footgun: do NOT POST to `/api/services/conversation/process`. That
-endpoint returns no response body (HA core issues #93754, #104122 —
-still live in 2026). The purpose-built REST endpoint is the one used
-here.
+Footgun: do NOT POST to `/api/services/conversation/process`. That endpoint
+returns no response body (HA core issues #93754, #104122).
 
-`no_valid_targets` is NOT a hard error. In multi-speaker homes,
-another device may have answered; speak the returned text regardless
-as long as it's non-empty.
+`no_valid_targets` is NOT a hard error: in multi-speaker homes, another device
+may have answered, so speak the returned text.
 
-Bug-of-the-future: `agent_id` is functional but undocumented in HA's
-REST API surface. A future schema-tightening could break us. The
-regression test asserts the field is accepted; if HA ever 4xxs on it,
-we'll know.
+`agent_id` works but is undocumented in HA's REST API.
 """
 from __future__ import annotations
 
@@ -71,21 +56,14 @@ if TYPE_CHECKING:
 logger = logging.getLogger("jasper.home_assistant")
 
 
-# Env var names — single source of truth for the JASPER_HA_* keys.
-# Imported by jasper.voice.config, jasper.web.home_assistant_setup, and
-# jasper.control.server. Anywhere else hardcoding these strings is a
-# refactoring footgun.
 ENV_URL = "JASPER_HA_URL"
 ENV_TOKEN = "JASPER_HA_TOKEN"
 ENV_AGENT_ID = "JASPER_HA_AGENT_ID"
 ENV_VERIFY_SSL = "JASPER_HA_VERIFY_SSL"
 ENV_RECENT_URLS = "JASPER_HA_RECENT_URLS"
 
-# State-file path the wizard writes and the daemons source via systemd
-# EnvironmentFile=. Used directly by read_ha_env_file() + the wizard.
 HA_ENV_FILE = HOME_ASSISTANT_ENV_PATH
 
-# Endpoint paths. Joined with the configured base URL.
 CONVERSATION_PATH = "/api/conversation/process"
 HEALTH_PATH = "/api/"
 CONFIG_PATH = "/api/config"
@@ -94,28 +72,16 @@ STATES_PATH = "/api/states"
 # What `GET /api/` answers on Home Assistant and on nothing else.
 _API_SIGIL = "API running."
 
-# httpx is imported lazily (inside the timeout helpers below and the
-# methods that actually perform I/O), never at module level: this module
-# is on `jasper.voice.config`'s import chain for the JASPER_HA_* env-var names
-# alone, so a top-level `import httpx` made every process that loads
-# config — socket-activated wizards, jasper-doctor, tests in minimal
-# envs — pay httpx's import cost (and hard-require it) without ever
-# talking to HA. Mirrors the lazy-import pattern in
-# jasper/transit/providers/.
-
-# Split timeouts. Connect failures should fail FAST (HA down → model
-# speaks "I can't reach Home Assistant"); read failures should be
-# patient because LLM-backed HA agents (OpenAI Conversation, Anthropic,
-# Google Generative AI inside HA) legitimately take 30-60s for a
-# tool-using turn. 90s total is generous but not unbounded. The raw
-# seconds are plain floats (not httpx.Timeout objects) so consumers
-# like jasper.tools.home_assistant can derive their own budgets from
-# the same numbers without importing httpx.
+# httpx is imported lazily: `jasper.voice.config` imports this module for the
+# JASPER_HA_* names alone, and must not pay httpx's import cost.
+#
+# Connect failures should be FAST (HA down). Reads must be patient: LLM-backed HA
+# agents legitimately take 30-60 s for a tool-using turn. Plain floats, so
+# jasper.tools.home_assistant can derive its budget without importing httpx.
 DEFAULT_READ_TIMEOUT_SEC = 90.0
 DEFAULT_CONNECT_TIMEOUT_SEC = 3.0
 
-# Cheap health-check timeout — used by the wizard validation cascade.
-# Short because GET /api/ should return in <100ms on a healthy HA.
+# GET /api/ should return in <100 ms on a healthy HA.
 HEALTH_READ_TIMEOUT_SEC = 5.0
 
 # One budget for all of `probe_status`, both requests together.
@@ -136,21 +102,18 @@ def _health_timeout() -> "httpx.Timeout":
         timeout=HEALTH_READ_TIMEOUT_SEC, connect=DEFAULT_CONNECT_TIMEOUT_SEC,
     )
 
-# Conversation-ID idle reuse window. HA's empirical TTL is ~5 minutes;
-# we use 4 minutes with a safety margin. After this window, drop the
-# cached ID and let HA mint a fresh one on the next call.
+# HA's empirical TTL is ~5 minutes; 4 minutes leaves a margin.
 CONVERSATION_ID_TTL_SEC = 240.0
 
-# Outcome buckets — used in structured log lines so dashboards can
-# slice ha.call by category. Eight in total, mirroring dubot's split:
-#   network       — connection refused, DNS failure, connector error
-#   timeout       — explicit asyncio/httpx timeout
-#   auth          — 401/403 from HA (token revoked / invalid)
-#   agent_error   — 5xx from HA (broken conversation entity, etc.)
-#   intent_miss   — 200 with response_type=error
-#   parse_error   — 200 but unexpected body shape
-#   not_ha        — health probe only: the URL is not Home Assistant
-#   ok            — everything else
+# Structured log buckets:
+#   network       connection refused, DNS failure, connector error
+#   timeout       explicit asyncio/httpx timeout
+#   auth          401/403 from HA (token revoked / invalid)
+#   agent_error   5xx from HA (broken conversation entity, etc.)
+#   intent_miss   200 with response_type=error
+#   parse_error   200 but unexpected body shape
+#   not_ha        health probe only: the URL is not Home Assistant
+#   ok            everything else
 OUTCOME_OK = "ok"
 OUTCOME_NETWORK = "network"
 OUTCOME_TIMEOUT = "timeout"
@@ -163,8 +126,7 @@ OUTCOME_NOT_HA = "not_ha"
 
 @dataclass(frozen=True)
 class HealthProbe:
-    """Result of `HAClient.probe_health()`. `outcome` is an OUTCOME_*
-    constant; `status` is the HTTP status when HA answered, else None."""
+    """`status` is the HTTP status when HA answered, else None."""
     outcome: str
     status: int | None = None
 
@@ -175,14 +137,9 @@ class HealthProbe:
 
 @dataclass(frozen=True)
 class HAResponse:
-    """The parsed result of one `process()` call.
-
-    `success` is true when HA gave us non-empty text to speak, regardless
-    of `response_type`. An `action_done` with no speech is still a
-    semantic failure; an `error/no_valid_targets` with text ("Sorry, I
-    couldn't find that") is still speakable. The voice model speaks
-    `speech` verbatim either way.
-    """
+    """`success` is true when HA gave us non-empty text to speak, regardless of
+    `response_type`: an `action_done` with no speech is a failure, and an
+    `error/no_valid_targets` with text is speakable."""
     speech: str
     success: bool
     response_type: str                  # "action_done" | "query_answer" | "error" | ""
@@ -196,9 +153,8 @@ class HAResponse:
     error_detail: str = ""              # short human-readable detail for logging
 
     def as_tool_result(self) -> dict[str, Any]:
-        """Shape returned to the voice model. Keep keys minimal — the
-        model speaks `spoken_response` or `error_detail` and uses
-        `success` to decide tone."""
+        """Keep keys minimal: the model speaks `spoken_response` or
+        `error_detail` and uses `success` to decide tone."""
         return {
             "spoken_response": self.speech,
             "success": self.success,
@@ -215,19 +171,12 @@ def _base_url(url: str) -> str:
 
 
 class HAClient:
-    """Persistent async client for one HA instance.
+    """One HA instance over one long-lived `httpx.AsyncClient`; a fresh client
+    per call would rebuild TCP+TLS on every turn.
 
-    Owns a long-lived `httpx.AsyncClient` (don't instantiate a fresh
-    one per call — TCP+TLS rebuild per turn is the dominant prior-art
-    anti-pattern in surveyed Python HA integrations). Reuses HTTP
-    keep-alive across calls.
-
-    `conversation_id` lifecycle is opaque to callers: the client
-    decides when to send one based on the prior response's
-    `continue_conversation` field + a 4-minute idle TTL. Reset
-    happens automatically on `continue_conversation=False` or after
-    `CONVERSATION_ID_TTL_SEC` of no calls. HA may rotate the ID
-    silently; we treat the returned ID as canonical.
+    The `conversation_id` resets on `continue_conversation=False` or after
+    `CONVERSATION_ID_TTL_SEC` of no calls. HA may rotate it silently; the
+    returned ID is canonical.
     """
 
     def __init__(
@@ -252,8 +201,7 @@ class HAClient:
         self._owns_http = http is None
         self._clock = clock or time.monotonic
 
-        # conversation_id state. _conv_id_until is a monotonic deadline;
-        # when now > deadline, drop the cached ID.
+        # _conv_id_until is a monotonic deadline.
         self._conv_id: str | None = None
         self._conv_id_until: float = 0.0
 
@@ -267,9 +215,7 @@ class HAClient:
 
     @property
     def conversation_id(self) -> str | None:
-        """Current cached conversation_id — useful for the `/state`
-        aggregator and `/system/` dashboard card. May be None if no
-        call has happened yet, or if the TTL has expired."""
+        """None when no call has happened yet, or after the TTL."""
         if self._conv_id and self._clock() < self._conv_id_until:
             return self._conv_id
         return None
@@ -290,26 +236,22 @@ class HAClient:
             self._http = None
 
     def _headers(self) -> dict[str, str]:
-        # Used when a caller passed in its own AsyncClient (tests). The
-        # owned client carries the auth header on the session.
+        # For an AsyncClient that a caller passed in; the owned client carries
+        # the auth header itself.
         return {"Authorization": f"Bearer {self._token}"}
 
     def _build_body(self, query: str) -> dict[str, Any]:
         body: dict[str, Any] = {"text": query, "language": self._language}
         if self._agent_id:
             body["agent_id"] = self._agent_id
-        # Reuse conversation_id only within the idle TTL window. HA mints
-        # a fresh one if we omit, which is what we want after expiry.
         if self._conv_id and self._clock() < self._conv_id_until:
             body["conversation_id"] = self._conv_id
         return body
 
     async def process(self, query: str) -> HAResponse:
-        """Send a natural-language query to HA and return the parsed
-        response. Single try; no retry — `/api/conversation/process` is
-        not idempotent (a retried 'turn off the lights' could double-fire
-        a script). Six-bucket error categorization via `HAResponse.outcome`.
-        """
+        """Send one natural-language query. No retry: the endpoint is not
+        idempotent, so a retried 'turn off the lights' could double-fire a
+        script."""
         import httpx  # lazy — see module-level comment
 
         query = (query or "").strip()
@@ -406,7 +348,6 @@ class HAClient:
         response = data.get("response") or {}
         rtype = str(response.get("response_type") or "")
         speech_obj = response.get("speech") or {}
-        # Prefer plain over ssml; both have the same {"speech": "..."} shape.
         plain = speech_obj.get("plain") or {}
         ssml = speech_obj.get("ssml") or {}
         speech_text = str(plain.get("speech") or ssml.get("speech") or "").strip()
@@ -419,9 +360,6 @@ class HAClient:
         conv_id = data.get("conversation_id")
         continue_conv = bool(data.get("continue_conversation"))
 
-        # Update the cached conversation_id from HA's response. HA may
-        # rotate it silently; treat what comes back as canonical. Reset
-        # the cache when HA signals the conversation is done.
         if continue_conv and conv_id:
             self._conv_id = conv_id
             self._conv_id_until = self._clock() + CONVERSATION_ID_TTL_SEC
@@ -429,13 +367,9 @@ class HAClient:
             self._conv_id = None
             self._conv_id_until = 0.0
 
-        # Outcome bucket (for log slicing) is orthogonal to `success`
-        # (for the model's behaviour). HA may return response_type=error
-        # WITH a useful speech string ("I couldn't find a device called
-        # 'living room TV' in the bedroom") — that text is worth speaking
-        # verbatim, and `success` reflects "did HA give us text to
-        # speak". The outcome bucket still flags intent_miss vs ok so
-        # `jasper-trace.sh | grep ha\\.call` can slice for forensics.
+        # The outcome bucket is for log slicing; `success` says whether HA gave
+        # us text to speak. An error WITH a useful speech string ("I couldn't
+        # find a device called 'living room TV'") is spoken verbatim.
         if rtype == "error":
             outcome = OUTCOME_INTENT_MISS
         elif speech_text:
@@ -489,8 +423,7 @@ class HAClient:
     ) -> HAResponse:
         if latency_ms is None:
             latency_ms = int((self._clock() - started) * 1000) if started else 0
-        # User-facing text for each outcome. Provider-agnostic per
-        # CLAUDE.md — no mention of Gemini/OpenAI/Grok.
+        # Provider-agnostic: never name a voice provider.
         speech_text = {
             OUTCOME_NETWORK: "I can't reach Home Assistant right now.",
             OUTCOME_TIMEOUT: "Home Assistant didn't respond in time.",
@@ -511,14 +444,11 @@ class HAClient:
             error_detail=detail,
         )
 
-    # ---- Helpers used by the wizard and the doctor -------------------------
-
     async def probe_health(self) -> HealthProbe:
-        """`GET /api/`, with the failure mode named. Never raises. Buckets:
-        401/403 auth, 5xx agent_error, a 200 whose body is not a JSON object
-        parse_error, not_ha for both a 200 lacking HA's `API running.` sigil
-        and any other status — an `/api/` that answers 404 is not HA. Never
-        touches the conversation endpoint — costly on LLM-backed HA agents."""
+        """`GET /api/`; never raises. `not_ha` covers a 200 without HA's
+        `API running.` sigil and any status that is not 200, 401/403 or 5xx.
+        Never touches the conversation endpoint, which is costly on LLM-backed
+        HA agents."""
         import httpx  # lazy — see module-level comment
 
         try:
@@ -555,9 +485,8 @@ class HAClient:
     async def probe(
         self,
     ) -> tuple[HealthProbe, dict[str, Any], list[dict[str, str]]]:
-        """`probe_health()`, then — only when it passed — the extras the wizard
-        displays: `config()` and `list_agents()`. The two are independent, so
-        run concurrently; either failing leaves {} / []."""
+        """`probe_health()`, then, only when it passed, `config()` and
+        `list_agents()`; either failing leaves {} / []."""
         import asyncio  # lazy — import cost, same reason as httpx above
 
         health = await self.probe_health()
@@ -567,8 +496,7 @@ class HAClient:
         return health, cfg or {}, agents
 
     async def config(self) -> dict[str, Any] | None:
-        """GET /api/config — used by the wizard to display location_name +
-        version after a successful connect. Returns None on any error."""
+        """GET /api/config; None on any error."""
         import httpx  # lazy — see module-level comment
 
         try:
@@ -587,10 +515,9 @@ class HAClient:
             return None
 
     async def list_agents(self) -> list[dict[str, str]]:
-        """Enumerate HA conversation agents via `GET /api/states` filtered
-        to entity_id starting with `conversation.`. REST-only (avoids the
-        WebSocket auth dance that `conversation/agent/list` would
-        require). Returns a list of {"entity_id", "name"} dicts."""
+        """HA conversation agents, as {"entity_id", "name"}. Read from
+        `GET /api/states`, because `conversation/agent/list` needs the WebSocket
+        auth dance."""
         import httpx  # lazy — see module-level comment
 
         try:
@@ -620,9 +547,7 @@ class HAClient:
 
 
 def build_ha_client(cfg) -> HAClient | None:
-    """Construct an HAClient from a `Config` instance, or return None when
-    HA is not configured. Mirrors the gating pattern of the bus/subway
-    factories — None means the model never sees the tool."""
+    """None when HA is not configured, so the model never sees the tool."""
     if not cfg.ha_enabled:
         return None
     return HAClient(
@@ -634,16 +559,10 @@ def build_ha_client(cfg) -> HAClient | None:
 
 
 def read_ha_env_file(path: str = HA_ENV_FILE) -> dict[str, str]:
-    """Parse the wizard-written env file into a dict. Returns {} if the
-    file is missing or unreadable.
+    """The wizard-written env file, or {} when missing or unreadable.
 
-    The wizard writes this file (mode 0640 group jasper-intsecrets) on
-    every save/disconnect.
-    Systemd-managed daemons that source it via `EnvironmentFile=` only
-    see updates across process restarts — so any consumer that needs
-    to reflect wizard changes immediately (jasper-control's /state
-    aggregator and /system/snapshot endpoints) must read this file
-    directly rather than `os.environ`.
+    `os.environ` shows a wizard save only after a process restart, so a consumer
+    that must reflect it immediately (jasper-control) reads this file.
     """
     state = read_env_file_state(path)
     if state.status == "unreadable":
@@ -657,12 +576,8 @@ def verify_ssl_from_state(state: Mapping[str, str]) -> bool:
 
 
 def unconfigured_status(url: str, token: str) -> dict[str, Any] | None:
-    """The status card for credentials that cannot be probed, or None
-    when both a URL and a token are present.
-
-    Sole definition of `configured`: the probe and jasper-control's
-    no-credentials path must never disagree.
-    """
+    """The status card for credentials that cannot be probed, or None when both
+    a URL and a token are present. Sole definition of `configured`."""
     if url and token:
         return None
     return {
@@ -673,10 +588,8 @@ def unconfigured_status(url: str, token: str) -> dict[str, Any] | None:
 
 
 def failed_status(error: str) -> dict[str, Any]:
-    """The status card for a probe that could not be made at all, as opposed
-    to one that ran and could not reach HA. Same field set as
-    :func:`unconfigured_status` so every consumer of the card reads one shape.
-    """
+    """The status card for a probe that could not be made at all. Same field set
+    as :func:`unconfigured_status`."""
     return {
         "configured": False, "connected": False, "url": "",
         "instance_name": None, "version": None,
@@ -719,7 +632,6 @@ def _get_json(
     configured host. A failure is None and never its text: http.client quotes a
     header it refuses, and that header is the token.
     """
-    # Lazy like httpx above: `jasper.voice.config` imports this module.
     import http.client
     import ssl
 

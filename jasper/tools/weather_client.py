@@ -4,11 +4,9 @@
 
 """Weather lookup via Open-Meteo (free, no API key).
 
-Geocoding (place name to lat/lon) and forecast (lat/lon to current conditions,
-today's high/low, rain probability) are cached in memory per `WeatherClient`:
-geocoding by lowercased place name, bounded by `GEOCODE_CACHE_MAX` with FIFO
-eviction; forecasts by rounded lat/lon with a short TTL
-(`FORECAST_TTL_SECONDS`).
+Geocoding and forecasts are cached in memory per `WeatherClient`: geocoding by
+lowercased place name with FIFO eviction, forecasts by rounded lat/lon with a
+short TTL.
 """
 from __future__ import annotations
 
@@ -34,26 +32,16 @@ USER_FACING_WEATHER_UNAVAILABLE = (
     "Please try again in a bit."
 )
 
-# Geocode cache cap. One household asks about a handful of places, but
-# a long-lived daemon answering for guests / fielding mis-heard names
-# could otherwise accumulate entries forever. 64 distinct places is far
-# more than any real session needs; oldest-inserted entries (FIFO) are
-# evicted past the cap.
+# A long-lived daemon that fields mis-heard names could otherwise accumulate
+# entries forever.
 GEOCODE_CACHE_MAX = 64
 
-# Forecast response TTL. Open-Meteo's data updates on the order of
-# minutes, and within one conversation a user often asks several
-# weather questions ("what's it now", "will it rain later", "tomorrow")
-# about the same place. 5 min is short enough that a follow-up minutes
-# later still reflects current conditions while collapsing a burst of
-# same-location questions into a single fetch. Keyed by rounded lat/lon
-# so geocoded and default-coordinate lookups for the same spot share an
-# entry.
+# Open-Meteo's data updates on the order of minutes, so 5 min still reflects
+# current conditions and collapses a burst of same-location questions into one
+# fetch.
 FORECAST_TTL_SECONDS = 300.0
 
-# Same FIFO cap rationale as GEOCODE_CACHE_MAX — a TTL alone bounds how
-# stale an entry gets, not how many distinct locations accumulate, so
-# cap the forecast cache too.
+# A TTL bounds how stale an entry gets, not how many locations accumulate.
 FORECAST_CACHE_MAX = 64
 
 # WMO weather interpretation codes. Source:
@@ -89,12 +77,9 @@ WMO_DESCRIPTIONS: dict[int, str] = {
     99: "thunderstorm with heavy hail",
 }
 
-# A weather code is "rainy" if a reasonable person would say "yes, it's
-# raining" or "it's going to rain." Used for the will_rain_today boolean.
 RAINY_CODES = frozenset({51, 53, 55, 61, 63, 65, 80, 81, 82, 95, 96, 99})
 
-# Threshold above which "yes, it'll rain" is the answer regardless of
-# weather code. Open-Meteo's precipitation_probability_max is 0..100.
+# Percent (0-100): at or above this it "will rain", whatever the weather code.
 RAIN_PROBABILITY_THRESHOLD = 30
 
 
@@ -107,9 +92,7 @@ class _Location:
 
 @dataclass(frozen=True)
 class _CacheEntry:
-    """One TTL-cached forecast response. Mirrors `jasper.transit.citibike`'s
-    `_CacheEntry`: `timestamp` is a `time.monotonic()` reading (immune
-    to wall-clock jumps), `data` is the parsed Open-Meteo JSON."""
+    """`timestamp` is a `time.monotonic()` reading."""
     timestamp: float
     data: dict
 
@@ -300,8 +283,7 @@ def _parse_place(place: str) -> _ParsedPlace:
             else:
                 unknown.append(piece)
         # Unknown comma qualifiers are soft hints, not hard admin filters:
-        # "Buenos Aires, Argentina" should still resolve without a full
-        # bundled country list.
+        # "Buenos Aires, Argentina" must resolve without a bundled country list.
         soft_qualifier = " ".join(unknown).strip()
     else:
         country_match = _suffix_match(base, COUNTRIES)
@@ -405,9 +387,7 @@ def _candidate_score(parsed: _ParsedPlace, candidate: _Candidate) -> float | Non
 
 
 def _will_rain(daily_code: int | None, precip_prob: int | None) -> bool:
-    """A track is rainy if either the daily condition code is rain-ish OR
-    precipitation probability crosses the threshold. Use OR so light rain
-    showers with low confidence still surface."""
+    """OR, so light rain showers with low confidence still surface."""
     if daily_code is not None and int(daily_code) in RAINY_CODES:
         return True
     if precip_prob is not None and int(precip_prob) >= RAIN_PROBABILITY_THRESHOLD:
@@ -453,13 +433,9 @@ def _hourly_forecast(
 
 
 def _daily_summary(daily: dict, idx: int, override: dict | None = None) -> dict:
-    """Pull one day's worth of summary out of Open-Meteo's parallel arrays.
-    Includes ISO date so the model can compute day-of-week for 'this week'
-    / 'next week' / 'on Friday' style questions.
-
-    `override` lets the caller replace `weather_code` and/or
-    `precipitation_probability` (used for today's entry to swap in the
-    remaining-hours aggregate; see `_today_override`)."""
+    """One day's summary out of Open-Meteo's parallel arrays. `override`
+    replaces `weather_code` and/or `precipitation_probability` (see
+    `_today_override`)."""
     def _at(key):
         v = daily.get(key) or []
         return v[idx] if len(v) > idx else None
@@ -478,27 +454,18 @@ def _daily_summary(daily: dict, idx: int, override: dict | None = None) -> dict:
         "condition": _describe(code),
         "precipitation_probability": prob,
         "will_rain": _will_rain(code, prob),
-        # ISO 8601 local-time strings from Open-Meteo when
-        # `daily=sunrise,sunset` is requested. Returned verbatim; the
-        # model converts to spoken form ("8:14 PM"). Null when the
-        # forecast endpoint didn't include them (defensive for stale
-        # caches or upstream changes).
+        # ISO 8601 local-time strings, verbatim.
         "sunrise": _at("sunrise"),
         "sunset": _at("sunset"),
     }
 
 
 def _today_override(hourly: dict, current_time: str | None) -> dict:
-    """Compute remaining-hours-of-today aggregates from the hourly
-    forecast: max precipitation_probability and worst weather code
-    across hours from `current_time` to end-of-today.
+    """Max precipitation_probability and worst weather code over the remaining
+    hours of today, or {} when hourly data is missing.
 
-    Open-Meteo's daily.precipitation_probability_max and weather_code
-    cover the WHOLE day; on a morning-rain day they keep saying
-    'today: 70% rain' all afternoon even when remaining hours are 0%.
-    The voice tool's `today` summary uses this to override the daily
-    aggregate so 'will it rain today' answers about what's still
-    coming. Returns {} when hourly data is missing."""
+    Open-Meteo's daily values cover the WHOLE day: after a rainy morning they
+    keep saying 'today: 70% rain' all afternoon."""
     times = hourly.get("time") or []
     probs = hourly.get("precipitation_probability") or []
     codes = hourly.get("weather_code") or []
@@ -528,30 +495,16 @@ def _today_override(hourly: dict, current_time: str | None) -> dict:
 
 
 def _next_rain_window(hourly: dict, current_time: str | None) -> dict | None:
-    """Find the next contiguous block of hours where
-    ``precipitation_probability >= RAIN_PROBABILITY_THRESHOLD``, starting
-    from ``current_time``. ``None`` when no rain in the forecast.
+    """The next contiguous block of hours at or above
+    ``RAIN_PROBABILITY_THRESHOLD``, or ``None``.
 
-    Return shape:
-        start                  ISO 8601 hour of the first rainy hour
-        end                    ISO 8601 hour of the first dry hour
-                               AFTER the window — i.e. the rain has
-                               stopped by this time. ``None`` when the
-                               window runs to the edge of the forecast.
-        peak_probability       max precipitation_probability across
-                               the window
-        duration_hours         end_idx - start_idx
-        ends_after_forecast    True when rain continues past the last
-                               hour we have data for. ``end`` is None
-                               in this case; the model should phrase
-                               the answer as "rain continues past
-                               <last hour>" rather than quoting an
-                               end time.
+    ``start`` and ``end`` are ISO 8601 hours; ``end`` is the first dry hour
+    AFTER the window. When the window runs to the edge of the forecast,
+    ``ends_after_forecast`` is True and ``end`` is None, and the model should
+    say "rain continues past <last hour>".
 
-    The model needs both endpoints to answer "what time is it going to
-    rain" — it wants start AND end, not just start. Letting the model
-    scan ``hourly_forecast`` produced answers that gave only the start
-    time."""
+    Precomputed because a model that scanned ``hourly_forecast`` itself gave
+    only the start time."""
     times = hourly.get("time") or []
     probs = hourly.get("precipitation_probability") or []
     if not current_time or not times:
@@ -595,9 +548,8 @@ def _daily_array(
     max_days: int = 14,
     today_override: dict | None = None,
 ) -> list[dict]:
-    """Build a list of daily summaries for the next N days (capped by what
-    Open-Meteo returned). Each entry is the same shape as today/tomorrow.
-    `today_override` is applied to entry 0 only (rest-of-today aggregate)."""
+    """Daily summaries for the next N days. `today_override` is applied to
+    entry 0 only."""
     times = daily.get("time") or []
     n = min(len(times), max_days)
     return [
@@ -607,20 +559,8 @@ def _daily_array(
 
 
 def _build_summary(forecast: dict, location_name: str, units: str) -> dict:
-    """Transform Open-Meteo's response shape into the dict shape the voice
-    model expects. Nested by time horizon so the model picks the relevant
-    sub-object based on the user's question:
-
-      'what's the weather now?'         → response['now']
-      'what's the weather today?'       → response['today']
-      'what's the weather tomorrow?'    → response['tomorrow']
-      'this evening?' / 'tonight?' /
-      'tomorrow morning?' /
-      'what time will it rain Sat?'     → response['hourly_forecast'],
-                                          filter by date/hour vs current_local_time
-
-    Defensive about missing fields — Open-Meteo's response schema is
-    stable but a malformed/empty one shouldn't crash."""
+    """Nested by time horizon, so the model picks the sub-object that fits the
+    question. A malformed/empty forecast must not crash it."""
     cur = forecast.get("current") or {}
     daily = forecast.get("daily") or {}
     hourly = forecast.get("hourly") or {}
@@ -639,14 +579,9 @@ def _build_summary(forecast: dict, location_name: str, units: str) -> dict:
         },
         "today": _daily_summary(daily, 0, today_over),
         "tomorrow": _daily_summary(daily, 1),
-        # 168 hours = 7 days from now. Covers 'what time on Saturday'
-        # questions from any day of the week.
         "hourly_forecast": _hourly_forecast(hourly, cur_time),
-        # Indexed 0..13 starting today. For 'this week' / 'next week' /
-        # 'on Friday' questions, slice this by the date field.
+        # Indexed 0..13 starting today.
         "daily_next_14d": _daily_array(daily, 14, today_over),
-        # Precomputed answer to "when will it rain (start AND end)".
-        # Null when no rain expected in the forecast window.
         "next_rain_window": _next_rain_window(hourly, cur_time),
     }
 
@@ -760,11 +695,6 @@ class WeatherClient:
             lat=res.lat,
             lon=res.lon,
         )
-        # Bound the cache: evict the oldest-inserted entry (dicts keep
-        # insertion order) once we're at the cap, before adding the new
-        # one. FIFO is enough here — geocoding is idempotent, so a
-        # re-fetch on a cold key is one cheap HTTP call, not a
-        # correctness issue.
         while len(self._geocode_cache) >= GEOCODE_CACHE_MAX:
             self._geocode_cache.pop(next(iter(self._geocode_cache)))
         self._geocode_cache[key] = loc
@@ -783,12 +713,8 @@ class WeatherClient:
         return loc
 
     async def _forecast(self, loc: _Location) -> dict:
-        # Short TTL cache keyed by rounded coords. `self._units` is fixed
-        # per client, so it doesn't need to be in the key. Within the TTL
-        # a burst of same-location questions shares one fetch; after it,
-        # the entry is stale and we refetch. Mirrors jasper.transit.citibike's
-        # `fetch_feed` TTL hop. 4 decimals (~11 m) collapses geocoded and
-        # default-coordinate lookups for the same spot onto one key.
+        # 4 decimals (~11 m) collapse geocoded and default-coordinate lookups
+        # for the same spot onto one key. `self._units` is fixed per client.
         key = (round(loc.lat, 4), round(loc.lon, 4))
         entry = self._forecast_cache.get(key)
         if entry is not None and (

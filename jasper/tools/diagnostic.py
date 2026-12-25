@@ -35,13 +35,8 @@ FLAG_RECENT_ISSUE_LLM_DESCRIPTION = (
 
 
 def make_diagnostic_tools(wake_event_store: "WakeEventStore | None"):
-    """Build the diagnostic-tool factory.
-
-    Returns an empty list when ``wake_event_store`` is None (telemetry
-    disabled — the daemon couldn't open the SQLite store at startup,
-    rare but possible on a misconfigured disk). With no store, the
-    model never sees the flag tool, so it can't promise to flag
-    something we can't actually record.
+    """[] when ``wake_event_store`` is None (the daemon couldn't open the SQLite
+    store), so the model can't promise to flag something we can't record.
     """
     if wake_event_store is None:
         return []
@@ -110,9 +105,8 @@ def make_diagnostic_tools(wake_event_store: "WakeEventStore | None"):
         try:
             result = await wake_event_store.record_flag(reason)
         except Exception as e:  # noqa: BLE001
-            # Fail-soft per AGENTS.md's no-silent-deafness rule
-            # rule: the user gets an audible answer even when the
-            # store write fails. Log for forensics.
+            # No silent failure: the user gets an audible answer even when the
+            # store write fails.
             logger.warning(
                 "flag_recent_issue: record_flag raised: %s", e,
             )
@@ -140,9 +134,9 @@ def make_diagnostic_tools(wake_event_store: "WakeEventStore | None"):
             flag_action=result["flag_action_event_id"],
             reason=reason,
         )
-        # Tier C: the user flagged an issue the daemon may not have logged
-        # as a WARNING, so dump the recent DEBUG context (voice's flight
-        # recorder) to the journal. Best-effort. See jasper/platform/flight_recorder.py.
+        # The daemon may not have logged the issue as a WARNING, so dump the
+        # recent DEBUG context to the journal. See
+        # jasper/platform/flight_recorder.py.
         try:
             flight_recorder.dump("voice_flagged")
         except Exception:  # noqa: BLE001

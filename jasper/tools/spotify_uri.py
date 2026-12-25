@@ -11,11 +11,8 @@ from __future__ import annotations
 
 import re
 
-# 22-char base62. Anchored with non-greedy boundaries; the calling
-# regex below provides the framing.
 _PLAYLIST_ID = r"[A-Za-z0-9]{22}"
 
-# Three input shapes, tried in order.
 _URI_RE = re.compile(rf"^spotify:playlist:({_PLAYLIST_ID})$")
 _URL_RE = re.compile(
     rf"^https?://(?:open|play)\.spotify\.com/"
@@ -27,12 +24,8 @@ _BARE_ID_RE = re.compile(rf"^({_PLAYLIST_ID})$")
 
 
 def parse_playlist_uri(text: str) -> str | None:
-    """Normalise any reasonable Spotify-playlist input to
-    `spotify:playlist:<id>`. Returns None if the input is not
-    recognisable.
-
-    Whitespace is trimmed; surrounding angle brackets (from email
-    auto-linkification) are stripped.
+    """`spotify:playlist:<id>`, or None if the input is not recognisable. Strips
+    whitespace and angle brackets (from email auto-linkification).
     """
     if not text:
         return None
@@ -47,8 +40,6 @@ def parse_playlist_uri(text: str) -> str | None:
 
 
 def playlist_id_from_uri(uri: str) -> str | None:
-    """Inverse: pull the 22-char ID out of a normalised URI. Used by
-    callers that need to hand the ID to spotipy methods that take it
-    raw (e.g. `sp.playlist(playlist_id, ...)`)."""
+    """For spotipy methods that take the raw ID."""
     m = _URI_RE.match(uri or "")
     return m.group(1) if m else None

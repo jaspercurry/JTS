@@ -8,9 +8,8 @@ On startup, future timers are restored to in-memory asyncio tasks; timers whose
 `fire_at` passed during downtime are dropped (logged) so the speaker does not
 replay "your 6 a.m. alarm" at 6:05 after a restart.
 
-Pure asyncio: one Task per active timer. Announcement is delegated to an
-`on_fire` callback so this module stays free of cue / TTS / duck / wake-state
-dependencies.
+Announcement is delegated to an `on_fire` callback, so this module stays free of
+cue / TTS / duck / wake-state dependencies.
 """
 from __future__ import annotations
 
@@ -26,8 +25,6 @@ from typing import Awaitable, Callable
 logger = logging.getLogger("jasper.timers")
 
 
-# Default timer DB path — sits in the systemd StateDirectory used by
-# jasper-voice (`StateDirectory=jasper` → /var/lib/jasper at mode 0700).
 DEFAULT_DB_PATH = "/var/lib/jasper/timers.db"
 
 
@@ -45,17 +42,8 @@ class Timer:
 
 
 def human_duration(seconds: int) -> str:
-    """Format a duration in seconds as a natural-language phrase
-    suitable for TTS playback.
-
-    Examples:
-      ``60``   → ``'1 minute'``
-      ``90``   → ``'1 minute and 30 seconds'``
-      ``3600`` → ``'1 hour'``
-      ``5400`` → ``'1 hour and 30 minutes'``
-      ``3661`` → ``'1 hour, 1 minute, and 1 second'``
-      ``1``    → ``'1 second'``
-    """
+    """A natural-language phrase for TTS: ``3661`` -> ``'1 hour, 1 minute, and
+    1 second'``."""
     if seconds < 0:
         seconds = 0
     if seconds < 60:
@@ -77,17 +65,14 @@ def human_duration(seconds: int) -> str:
 
 
 class TimerStore:
-    """SQLite-backed persistence for timers. Single-process,
-    single-threaded use — concurrent CRUD is serialised at the
-    asyncio scheduler level (the scheduler is the only caller)."""
+    """Single-threaded: the asyncio scheduler is the only caller."""
 
     def __init__(self, db_path: str = DEFAULT_DB_PATH):
         self._db_path = db_path
         parent = os.path.dirname(db_path)
         if parent:
             os.makedirs(parent, exist_ok=True)
-        # isolation_level=None → autocommit. Each statement is its own
-        # transaction; no manual BEGIN/COMMIT needed.
+        # isolation_level=None is autocommit.
         self._conn = sqlite3.connect(db_path, isolation_level=None)
         self._conn.execute(
             "CREATE TABLE IF NOT EXISTS timers ("
@@ -133,18 +118,10 @@ class TimerStore:
 
 
 class TimerScheduler:
-    """Manages active timers. Owns the asyncio task lifecycle for
-    each timer and the SQLite store.
+    """Owns the asyncio task of each active timer and the SQLite store.
 
-    Wired into the daemon at startup via `start()` (restores
-    persisted timers, drops expired) and shutdown via `stop()`
-    (cancels in-flight tasks; persistence is untouched so the next
-    `start()` restores them).
-
-    `on_fire(timer)` is invoked when a timer's deadline elapses —
-    the daemon supplies a coroutine that handles announcement
-    (TTS + ducking + session-state gating). Errors from on_fire
-    are caught and logged; they don't abort the scheduler.
+    `on_fire(timer)` runs when a timer's deadline elapses. Its errors are caught
+    and logged; they don't abort the scheduler.
     """
 
     def __init__(
@@ -166,28 +143,20 @@ class TimerScheduler:
     def set_on_fire(
         self, on_fire: Callable[[Timer], Awaitable[None]] | None,
     ) -> None:
-        """Wire the announcement callback. Useful when the scheduler
-        is constructed before the daemon-side announcer (so timer
-        tools can be registered with the model before the wake loop
-        exists, then this wires the announcer once it does)."""
+        """The daemon builds the scheduler before its announcer exists."""
         self._on_fire = on_fire
 
     def set_pre_render(
         self, pre_render: Callable[[Timer], Awaitable[None]] | None,
     ) -> None:
-        """Wire the optional pre-render callback. Called as a
-        background task whenever a new timer is added (`add`) or a
-        persisted timer is restored at startup (`start`). Lets the
-        daemon synthesise + cache the fire-time announcement WAV
-        ahead of time so the actual fire is a cache hit — no
-        synthesis-attempt latency eating the user's expected
-        timing. Errors from pre_render are caught and logged; they
-        never abort timer scheduling."""
+        """Wire the background callback that runs for each added or restored
+        timer. It lets the daemon cache the announcement WAV ahead of time, so
+        the fire has no synthesis latency. Its errors are caught and logged."""
         self._pre_render = pre_render
 
     async def start(self) -> None:
-        """Restore persisted timers, drop those whose `fire_at` was
-        during downtime, schedule asyncio tasks for the rest."""
+        """Restore persisted timers; drop those whose `fire_at` passed during
+        downtime."""
         if self._started:
             return
         self._started = True
@@ -212,8 +181,8 @@ class TimerScheduler:
             )
 
     async def stop(self) -> None:
-        """Cancel all in-flight tasks. Persisted records remain so the
-        next `start()` restores them. Idempotent."""
+        """Persisted records remain, so the next `start()` restores them.
+        Idempotent."""
         for task in list(self._tasks.values()):
             task.cancel()
         for task in list(self._tasks.values()):
@@ -225,8 +194,7 @@ class TimerScheduler:
         self._started = False
 
     def add(self, seconds: int, label: str | None = None) -> Timer:
-        """Add a new timer firing `seconds` from now. Persists +
-        schedules. Raises ValueError on non-positive duration."""
+        """Raises ValueError on non-positive duration."""
         seconds = int(seconds)
         if seconds <= 0:
             raise ValueError(
@@ -253,9 +221,6 @@ class TimerScheduler:
         return timer
 
     def _kick_pre_render(self, timer: Timer) -> None:
-        """Fire-and-forget background task to ensure the fire-time
-        announcement WAV is cached before fire_at. Safe to call when
-        no pre_render callback is wired (no-op)."""
         if self._pre_render is None:
             return
 
@@ -270,9 +235,8 @@ class TimerScheduler:
                     timer.id, e,
                 )
 
-        # A reference must be kept until the task completes -- an
-        # unreferenced asyncio.Task is GC-eligible mid-flight, which
-        # can silently drop the pre-render.
+        # An unreferenced asyncio.Task is GC-eligible mid-flight, which can
+        # silently drop the pre-render.
         task = asyncio.create_task(
             _wrapped(), name=f"timer-prerender-{timer.id}",
         )
@@ -280,20 +244,17 @@ class TimerScheduler:
         task.add_done_callback(self._prerender_tasks.discard)
 
     def list_active(self) -> list[Timer]:
-        """Active timers, sorted by remaining time (soonest first)."""
+        """Soonest first."""
         return sorted(self._timers.values(), key=lambda t: t.fire_at)
 
     def cancel(self, query: str) -> "tuple[bool, list[Timer]]":
-        """Cancel a timer by id or label. Returns
-        ``(cancelled, matches)`` — `cancelled` is True only when
-        exactly one timer matched and was cancelled; otherwise
-        False, with `matches` listing the candidates so the caller
-        can disambiguate.
+        """Cancel a timer by id or label. Returns ``(cancelled, matches)``;
+        `cancelled` is False when several match, so the caller can
+        disambiguate.
 
-        Match precedence: exact id → exact label (case-insensitive) →
-        id prefix → label substring (case-insensitive). The first
-        rule that matches at all decides — multiple matches at that
-        rule means ambiguous (no cancellation, return all)."""
+        Match precedence: exact id, exact label (case-insensitive), id prefix,
+        label substring (case-insensitive). The first rule that matches at all
+        decides."""
         query = (query or "").strip()
         if not query:
             return False, []
@@ -350,26 +311,13 @@ class TimerScheduler:
     def update(
         self, query: str, new_seconds: int,
     ) -> "tuple[bool, list[Timer], Timer | None]":
-        """Atomically change an existing timer's duration.
+        """Atomically change an existing timer's duration, counted from now.
 
-        Same match precedence as `cancel`. Returns
-        ``(updated, matches, new_timer)``:
-          - exactly-one match → cancels the old task, removes the old
-            row, adds a new Timer for `new_seconds` from now preserving
-            the label. `updated=True`, `matches=[old_timer]`,
-            `new_timer=new`.
-          - ambiguous match → no mutation. `updated=False`,
-            `matches=[all candidates]`, `new_timer=None`.
-          - not found → `updated=False`, `matches=[]`, `new_timer=None`.
+        Same match precedence as `cancel`. Returns ``(updated, matches,
+        new_timer)``; an ambiguous or missing match mutates nothing. Raises
+        ValueError if `new_seconds` is not positive, BEFORE any mutation.
 
-        Raises ValueError if `new_seconds` is not positive — validated
-        BEFORE any mutation, so a bad duration leaves the original
-        timer untouched.
-
-        The new timer gets a fresh id and `created_at`. The user-
-        observable handle is the label, which is preserved; the id
-        change is invisible to voice flows that reference timers by
-        label."""
+        The new timer keeps the label but gets a fresh id and `created_at`."""
         new_seconds = int(new_seconds)
         if new_seconds <= 0:
             raise ValueError(
@@ -378,8 +326,6 @@ class TimerScheduler:
         cancelled, matches = self.cancel(query)
         if not cancelled:
             return False, matches, None
-        # cancel() returns the one timer that was cancelled in matches[0].
-        # Re-use it for the label; add() will create a new id.
         old = matches[0]
         new_timer = self.add(new_seconds, label=old.label)
         return True, [old], new_timer
@@ -390,8 +336,8 @@ class TimerScheduler:
             await asyncio.sleep(remaining)
         except asyncio.CancelledError:
             return
-        # Pop state FIRST so a concurrent cancel() is a no-op rather
-        # than a double-cancel race against in-flight announcement.
+        # Pop state FIRST so a concurrent cancel() is a no-op rather than a race
+        # against the in-flight announcement.
         self._timers.pop(timer.id, None)
         self._tasks.pop(timer.id, None)
         try:
@@ -420,16 +366,8 @@ class TimerScheduler:
 
 
 def announcement_text(timer: Timer) -> str:
-    """Build the spoken phrase for a fired timer.
-
-    Labelled timers say the label ("Your pasta timer is up");
-    unlabelled timers say the duration in noun form ("Your timer
-    for 5 minutes is up") rather than adjective form ("Your
-    5-minute timer is up") because compound modifiers don't
-    compose cleanly across multi-unit durations — "Your 1-hour
-    and 30-minute timer is up" reads worse than "Your timer for
-    1 hour and 30 minutes is up". Kept here, free of daemon
-    dependencies, so it's testable in isolation."""
+    """An unlabelled timer says the duration in noun form ("Your timer for 5
+    minutes is up"): "Your 1-hour and 30-minute timer is up" reads worse."""
     if timer.label:
         return f"Your {timer.label} timer is up."
     return f"Your timer for {human_duration(timer.total_seconds)} is up."

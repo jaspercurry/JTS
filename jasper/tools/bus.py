@@ -25,10 +25,8 @@ GET_BUS_ARRIVALS_LLM_DESCRIPTION = (
 
 
 def make_bus_tools(bus):
-    """Build the bus-arrivals tool backed by a BusClient. Returns an
-    empty list when buses aren't configured for the speaker (no API
-    key, no stops) — so the model never sees a tool whose every call
-    would fail."""
+    """[] without an API key or stops, so the model never sees a tool whose
+    every call would fail."""
     if bus is None or not bus.enabled:
         return []
 
@@ -97,10 +95,7 @@ def make_bus_tools(bus):
         try:
             arrivals = await bus.get_arrivals(route)
         except TransitError as exc:
-            # Every configured stop failed AND none had a cache to serve
-            # — a total BusTime outage. Surface a single LLM-visible
-            # error string rather than narrating it as "no buses"; the
-            # voice prompt says "speak the error verbatim".
+            # Every configured stop failed and none had a cache to serve.
             log_event(
                 logger,
                 "transit.bus.tool.error",
