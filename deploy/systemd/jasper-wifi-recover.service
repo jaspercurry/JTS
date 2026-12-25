@@ -16,3 +16,7 @@ ExecStart=/usr/local/sbin/jasper-wifi-recover --reason systemd
 TimeoutStartSec=75
 StandardOutput=journal
 StandardError=journal
+# Drops systemd's own info lines about each timed run; the script's lines go out
+# at notice and stay.
+SyslogLevel=notice
+LogLevelMax=notice
