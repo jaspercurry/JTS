@@ -117,9 +117,9 @@ SPL_BATCH_S = 0.1
 #: not a measurement.
 WIRED_POST_ROLL_S = 1.0
 
-#: Capture-budget allowance for everything BEFORE the program's first sample: re-admission and
-#: the program-graph load run while the recorder is already rolling. Above the observed
-#: graph-load cost.
+#: Capture-budget allowance for everything BEFORE the program's first sample: re-admission, the
+#: DSP writer lock wait (up to 10 s, ``DEFAULT_DSP_WRITER_LOCK_TIMEOUT_S``), the live-graph check
+#: and the ``before_play`` hook run while the recorder is already rolling.
 WIRED_PRE_PLAY_ALLOWANCE_S = 20.0
 
 CODE_WIRED_MIC_MISSING = "wired_mic_missing"

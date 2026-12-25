@@ -6,10 +6,10 @@
 
 `measurement_window()` pauses everything that would interfere with a clean room
 measurement, then restores on exit: mux's diagnostic gate (every music lane),
-voice_daemon's WakeLoop plus fan-in's content meter via MEASURE_PAUSE, and
-jasper-control's volume level writes. CamillaDSP is NOT paused: the sweep must
-take the same DSP path music takes. Each enforcement point keeps a self-expiring
-lease of its own.
+voice_daemon's WakeLoop plus the TTS owner's content meter (fan-in, or outputd on
+a bonded passive speaker) via MEASURE_PAUSE, and jasper-control's volume level
+writes. CamillaDSP is NOT paused: the sweep must take the same DSP path music
+takes. Each enforcement point keeps a self-expiring lease of its own.
 """
 from __future__ import annotations
 

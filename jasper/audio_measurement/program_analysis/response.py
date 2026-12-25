@@ -134,12 +134,8 @@ def _sweep_over_ambient_db(
 
 
 def _gate_floor_hz(fragment: Mapping[str, Any]) -> float | None:
-    """Validity floor from a gate fragment, or ``None`` when ungateable.
-
-    ``floor_source is None`` means the IR was never gated (silent/NaN capture, no
-    room to search), so the fragment's ``f_valid_floor_hz`` is not a real floor
-    even though it is present.
-    """
+    """Validity floor from a gate fragment, or ``None`` when the IR was never gated
+    (silent or NaN capture, or no span after the peak)."""
     if fragment.get("floor_source") is None:
         return None
     floor = fragment.get("f_valid_floor_hz")

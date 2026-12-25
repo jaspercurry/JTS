@@ -581,7 +581,7 @@ class MeasurementHold:
         if deadline_monotonic is not None:
             # The final quarter-second is rollback reserve. Clear the volume
             # guard before best-effort meter recovery, so availability does not
-            # depend on a poisoned fan-in TTS socket.
+            # depend on a poisoned TTS socket.
             await self._restore_step_before_deadline(
                 volume.note_measurement_active(False),
                 deadline_monotonic=deadline_monotonic,
