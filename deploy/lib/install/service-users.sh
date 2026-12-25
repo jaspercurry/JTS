@@ -102,17 +102,18 @@ create_jasper_service_users() {
     # (0.0.0.0:8780), opens a localhost WebSocket to CamillaDSP, and writes
     # /var/lib/jasper + /etc/avahi/services — no /dev/snd or /dev/input. Its
     # privileged restarts/reboots are granted by polkit
-    # (deploy/polkit/49-jasper-control.rules), not a group. Its three
+    # (deploy/polkit/49-jasper-control.rules), not a group. Its
     # supplementary groups are `systemd-journal` (the airplay_health and
     # wifi_guardian last-action /state cards read the journal),
-    # `jasper-intsecrets` (fresh HA reads + Spotify token-cache writes), and
+    # `jasper-intsecrets` (fresh HA reads + Spotify token-cache writes),
     # `jts-ring` (#2786: /state's grouping `ring` block reads the grouping
-    # ring's shared header — read-only, see the unit file). `jts-ring` is safe
-    # to hard-list here because THIS function creates that group above, the
-    # same guarantee the other hard-listed ring-group member relies on. The
+    # ring's shared header — read-only, see the unit file), and `video`
+    # (`vcgencmd` opens /dev/vcio). `jts-ring` is safe
+    # to hard-list here because THIS function creates that group above, and
+    # `video` because Debian's base-passwd does. The
     # unit's User=jasper-control matches this exact name (polkit keys on it).
     if ! getent passwd jasper-control >/dev/null 2>&1; then
-        useradd -r -M -s /usr/sbin/nologin -g jasper -G systemd-journal,jasper-intsecrets,jts-ring jasper-control
+        useradd -r -M -s /usr/sbin/nologin -g jasper -G systemd-journal,jasper-intsecrets,jts-ring,video jasper-control
     fi
     # Ensure the systemd-journal membership on UPGRADE too — the useradd above is
     # skipped when the user already exists (e.g. a Pi from before the
@@ -121,6 +122,7 @@ create_jasper_service_users() {
     if getent group systemd-journal >/dev/null 2>&1; then
         usermod -aG systemd-journal jasper-control 2>/dev/null || true
     fi
+    usermod -aG video jasper-control 2>/dev/null || true
     # jasper-web (the wizard HTTP servers) drops to non-root too.
     # One account serves both nginx-fronted wizard units — jasper-web and
     # jasper-correction-web — because they share state files, the jasper-secrets

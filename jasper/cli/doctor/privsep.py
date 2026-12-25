@@ -111,6 +111,7 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
             # for /state's grouping `ring` block. Not in `paths` below: that
             # set is scoped to the group-`jasper` state trees.
             "jts-ring",
+            "video",
         ),
         paths=(
             # SSOT files jasper-control re-reads FRESH on every /state / endpoint
