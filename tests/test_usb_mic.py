@@ -28,7 +28,6 @@ from jasper.usbsink.mic_relay import (
     QUEUE_PERIODS,
     SequenceTracker,
     SourceAgeSnapshot,
-    V2_PACKET_BYTES,
     WriterSnapshot,
     _audio_health_snapshot,
     _decode_audio_packet,
@@ -42,7 +41,6 @@ from jasper.usbsink.usb_mic import (
     USB_MIC_LEG_KEY,
     USB_MIC_PRIMARY_LEG,
     USB_MIC_RAW_XVF_LEG,
-    USB_MIC_HEADER_BYTES,
     USB_MIC_HEADER_STRUCT,
     USB_MIC_PACKET_MAGIC,
     USB_MIC_PACKET_VERSION,
@@ -308,7 +306,6 @@ def test_status_gates_enablement_on_existing_usb_audio_source(tmp_path: Path) ->
 
 
 def test_usb_mic_transport_uses_one_aec_frame_and_conservative_buffers() -> None:
-    assert PACKET_BYTES == PERIOD_BYTES
     assert QUEUE_PERIODS == 2
     assert ALSA_PERIOD_FRAMES == 160
     assert ALSA_PERIOD_BYTES == PERIOD_BYTES // 2
@@ -488,7 +485,6 @@ def test_writer_sanitizes_frozen_idle_once_with_only_silence() -> None:
     assert first.dropped is True
     assert first.closed is True
     assert sanitized.writes == [bytes(ALSA_PERIOD_BYTES)] * 4
-    assert sink.writer_snapshot().idle_sanitizations == 1
 
     sink._writer_step(now_monotonic=1.50)
     assert len(fake_alsa.calls) == 2
@@ -564,7 +560,6 @@ def test_writer_replaces_held_audio_only_when_newer_audio_reaches_high_watermark
         fresh.pcm[ALSA_PERIOD_BYTES:],
     ]
     assert sink.writer_snapshot().splices == 1
-    assert sink.writer_snapshot().discarded_periods == 2
     sink.close()
 
 
@@ -576,7 +571,6 @@ def test_writer_inserts_silence_only_when_low_and_source_stays_empty() -> None:
 
     assert pcm.writes == [bytes(ALSA_PERIOD_BYTES)] * 2
     assert sink.writer_snapshot().splices == 1
-    assert sink.writer_snapshot().silence_periods == 6
     sink.close()
 
 
@@ -589,7 +583,6 @@ def test_writer_drops_attempted_period_on_nonblocking_backpressure() -> None:
 
     assert len(sink._pending) == 1
     assert sink.writer_snapshot().splices == 1
-    assert sink.writer_snapshot().discarded_periods == 1
     assert sink.writer_snapshot().xruns == 0
     sink.close()
 
@@ -745,6 +738,21 @@ def test_status_writer_owns_schema_and_timestamp(monkeypatch, tmp_path: Path) ->
     assert payload["updated_epoch_sec"] == 123.5
 
 
+def _packet(seq: int, bridge_emit_ns: int, pcm: bytes) -> bytes:
+    """What the AEC bridge's USB mic leg sends."""
+    return (
+        struct.pack(
+            USB_MIC_HEADER_STRUCT,
+            USB_MIC_PACKET_MAGIC,
+            USB_MIC_PACKET_VERSION,
+            0,
+            seq,
+            bridge_emit_ns,
+        )
+        + pcm
+    )
+
+
 def test_relay_forwards_nonzero_pcm_unchanged(monkeypatch, tmp_path: Path) -> None:
     """Assistant pause cannot turn the independent USB export into silence."""
 
@@ -767,7 +775,7 @@ def test_relay_forwards_nonzero_pcm_unchanged(monkeypatch, tmp_path: Path) -> No
         def recvfrom(self, *_args):
             self.calls += 1
             if self.calls == 1:
-                return (b"\x01\x02" * (PERIOD_BYTES // 2), None)
+                return _packet(7, 1, b"\x01\x02" * (PERIOD_BYTES // 2)), None
             raise StopRelay
 
         def close(self) -> None:
@@ -788,14 +796,14 @@ def test_relay_forwards_nonzero_pcm_unchanged(monkeypatch, tmp_path: Path) -> No
         def check(self) -> None:
             pass
 
-        def progress(self) -> tuple[int, float, float]:
-            return (0, 0.0, 0.0)
+        def progress_monotonic(self) -> float:
+            return 0.0
 
         def source_age_snapshot(self) -> SourceAgeSnapshot:
             return SourceAgeSnapshot((), 0, 0.0)
 
         def writer_snapshot(self) -> WriterSnapshot:
-            return WriterSnapshot(None, 0, 0, 0, 0, 0, 0, 20.0, 10.0, 40.0)
+            return WriterSnapshot(None, 0, 0, 0)
 
         def reset_source_age_window(self) -> None:
             pass
@@ -821,7 +829,6 @@ def test_relay_forwards_nonzero_pcm_unchanged(monkeypatch, tmp_path: Path) -> No
     assert [frame.pcm for frame in fake_sink.queue.items] == [
         b"\x01\x02" * (PERIOD_BYTES // 2)
     ]
-    assert fake_sink.queue.items[0].seq is None
 
 
 def _write_one_frame(
@@ -853,25 +860,15 @@ def _write_one_frame(
 def test_relay_parses_v2_header_and_measures_age(monkeypatch) -> None:
     pcm = b"\x11\x22" * (PERIOD_BYTES // 2)
     bridge_emit_ns = 1_000_000_000
-    packet = (
-        struct.pack(
-            USB_MIC_HEADER_STRUCT,
-            USB_MIC_PACKET_MAGIC,
-            USB_MIC_PACKET_VERSION,
-            0,
-            7,
-            bridge_emit_ns,
-        )
-        + pcm
-    )
+    packet = _packet(7, bridge_emit_ns, pcm)
 
-    frames = _decode_audio_packet(packet, received_monotonic_ns=9_000_000_000)
-    assert frames == (QueuedFrame(bridge_emit_ns, 7, pcm),)
-    assert len(packet) == V2_PACKET_BYTES
+    frame = _decode_audio_packet(packet, received_monotonic_ns=9_000_000_000)
+    assert frame == QueuedFrame(bridge_emit_ns, 7, pcm)
+    assert len(packet) == PACKET_BYTES
 
     sink, fake_pcm = _write_one_frame(
         monkeypatch,
-        frames[0],
+        frame,
         now_ns=bridge_emit_ns + 50_000_000,
     )
 
@@ -884,19 +881,6 @@ def test_relay_parses_v2_header_and_measures_age(monkeypatch) -> None:
         "source_age_ms_p95": 50.0,
         "source_age_ms_p99": 50.0,
     }
-
-
-def test_relay_accepts_v1_raw_packets_without_false_emit_age(monkeypatch) -> None:
-    pcm = b"\x01\x02" * (PERIOD_BYTES // 2)
-    frames = _decode_audio_packet(pcm, received_monotonic_ns=123_000)
-
-    assert frames == (QueuedFrame(123_000, None, pcm),)
-    sink, fake_pcm = _write_one_frame(monkeypatch, frames[0], now_ns=999_000)
-    assert fake_pcm.writes == [
-        pcm[:ALSA_PERIOD_BYTES],
-        pcm[ALSA_PERIOD_BYTES:],
-    ]
-    assert sink.source_ages_ms() == ()
 
 
 @pytest.mark.parametrize(
@@ -925,8 +909,12 @@ def test_relay_rejects_malformed_v2_headers(
         bridge_emit_ns,
     ) + bytes(PERIOD_BYTES)
 
-    assert len(packet) == USB_MIC_HEADER_BYTES + PERIOD_BYTES
+    assert len(packet) == PACKET_BYTES
     assert _decode_audio_packet(packet, received_monotonic_ns=received_ns) is None
+
+
+def test_relay_rejects_pcm_without_a_header() -> None:
+    assert _decode_audio_packet(bytes(PERIOD_BYTES), received_monotonic_ns=1) is None
 
 
 def test_sequence_tracker_counts_only_plausible_forward_loss() -> None:
@@ -988,20 +976,8 @@ def test_relay_reports_v2_loss_percentiles_and_drop_regimes(monkeypatch) -> None
     class StopRelay(Exception):
         pass
 
-    pcm = bytes(PERIOD_BYTES)
-
     def packet(seq: int) -> bytes:
-        return (
-            struct.pack(
-                USB_MIC_HEADER_STRUCT,
-                USB_MIC_PACKET_MAGIC,
-                USB_MIC_PACKET_VERSION,
-                0,
-                seq,
-                1_000_000_000 + seq,
-            )
-            + pcm
-        )
+        return _packet(seq, 1_000_000_000 + seq, bytes(PERIOD_BYTES))
 
     class FakeSocket:
         def __init__(self) -> None:
@@ -1037,8 +1013,8 @@ def test_relay_reports_v2_loss_percentiles_and_drop_regimes(monkeypatch) -> None
         def check(self) -> None:
             pass
 
-        def progress(self) -> tuple[int, float, float]:
-            return 0, 1.4, 100.0
+        def progress_monotonic(self) -> float:
+            return 1.4
 
         def source_age_snapshot(self) -> SourceAgeSnapshot:
             return SourceAgeSnapshot(
@@ -1048,7 +1024,7 @@ def test_relay_reports_v2_loss_percentiles_and_drop_regimes(monkeypatch) -> None
             )
 
         def writer_snapshot(self) -> WriterSnapshot:
-            return WriterSnapshot(20.0, 2, 0, 1, 1, 4, 0, 20.0, 10.0, 40.0)
+            return WriterSnapshot(20.0, 2, 0, 1)
 
         def reset_source_age_window(self) -> None:
             self.age_window_resets += 1
@@ -1059,10 +1035,8 @@ def test_relay_reports_v2_loss_percentiles_and_drop_regimes(monkeypatch) -> None
     statuses: list[dict] = []
 
     def capture_status(_path: str, payload: dict) -> None:
-        if payload["state"] != "running":
-            return
         statuses.append(payload)
-        if payload["packets_received"] == 3:
+        if len(statuses) == 3:
             raise StopRelay
 
     monotonic_values = iter(
@@ -1107,10 +1081,10 @@ def test_relay_reports_v2_loss_percentiles_and_drop_regimes(monkeypatch) -> None
     with pytest.raises(StopRelay):
         mic_relay.run_relay()
 
-    status = statuses[-1]
-    assert status["packets_received"] == 3
-    assert status["v2_packets_received"] == 3
-    assert status["packets_lost"] == 1
+    # A stopped relay publishes the same counters.
+    *_, status, stopped = statuses
+    assert (status["state"], stopped["state"]) == ("running", "stopped")
+    assert stopped["packets_lost"] == status["packets_lost"] == 1
     assert status["sequence_resets"] == 0
     assert status["sequence_reorders"] == 0
     assert status["sequence_discontinuities"] == 0
@@ -1129,12 +1103,9 @@ def test_relay_reports_v2_loss_percentiles_and_drop_regimes(monkeypatch) -> None
     assert status["writer_pcm_rate_hz"] == 16_000
     assert status["writer_pcm_period_frames"] == 160
     assert status["writer_pcm_buffer_frames"] == 640
-    assert status["gadget_hardware_rate_hz"] == 48_000
     assert status["writer_splices"] == 2
     assert status["writer_xruns"] == 0
     assert status["writer_resets"] == 1
-    assert status["relay_pid"] > 0
-    assert status["relay_started_epoch_sec"] > 0
     assert fake_sink.age_window_resets == 2
 
 
@@ -1143,12 +1114,10 @@ def test_host_streaming_requires_advancing_host_and_sink_progress() -> None:
     tracker.observe(
         HostPcmSnapshot(True, 100),
         now_monotonic=1.0,
-        now_epoch_sec=101.0,
     )
     tracker.observe(
         HostPcmSnapshot(True, 200),
         now_monotonic=1.5,
-        now_epoch_sec=101.5,
     )
 
     health = _audio_health_snapshot(
@@ -1172,7 +1141,6 @@ def test_host_progress_observe_reports_only_current_interval_advance() -> None:
         tracker.observe(
             HostPcmSnapshot(True, 100),
             now_monotonic=1.0,
-            now_epoch_sec=101.0,
         )
         is False
     )
@@ -1180,7 +1148,6 @@ def test_host_progress_observe_reports_only_current_interval_advance() -> None:
         tracker.observe(
             HostPcmSnapshot(True, 200),
             now_monotonic=1.5,
-            now_epoch_sec=101.5,
         )
         is True
     )
@@ -1188,7 +1155,6 @@ def test_host_progress_observe_reports_only_current_interval_advance() -> None:
         tracker.observe(
             HostPcmSnapshot(True, 200),
             now_monotonic=2.0,
-            now_epoch_sec=102.0,
         )
         is False
     )
@@ -1200,7 +1166,6 @@ def test_host_progress_does_not_treat_pcm_pointer_reset_as_host_advance() -> Non
         tracker.observe(
             HostPcmSnapshot(True, 10_000, 11_000),
             now_monotonic=1.0,
-            now_epoch_sec=101.0,
         )
         is False
     )
@@ -1208,7 +1173,6 @@ def test_host_progress_does_not_treat_pcm_pointer_reset_as_host_advance() -> Non
         tracker.observe(
             HostPcmSnapshot(True, 0, 1920),
             now_monotonic=1.5,
-            now_epoch_sec=101.5,
         )
         is False
     )
@@ -1216,7 +1180,6 @@ def test_host_progress_does_not_treat_pcm_pointer_reset_as_host_advance() -> Non
         tracker.observe(
             HostPcmSnapshot(True, 480, 1920),
             now_monotonic=2.0,
-            now_epoch_sec=102.0,
         )
         is True
     )
@@ -1227,12 +1190,10 @@ def test_never_started_host_clock_remains_ready_despite_idle_queue_drops() -> No
     tracker.observe(
         HostPcmSnapshot(True, 100),
         now_monotonic=1.0,
-        now_epoch_sec=101.0,
     )
     tracker.observe(
         HostPcmSnapshot(True, 100),
         now_monotonic=3.5,
-        now_epoch_sec=103.5,
     )
 
     health = _audio_health_snapshot(
@@ -1247,8 +1208,6 @@ def test_never_started_host_clock_remains_ready_despite_idle_queue_drops() -> No
 
     assert health["audio_healthy"] is True
     assert health["host_streaming"] is False
-    assert health["host_stalled"] is False
-    assert health["sink_stalled"] is False
 
 
 def test_previously_streaming_then_idle_host_returns_to_ready() -> None:
@@ -1256,17 +1215,14 @@ def test_previously_streaming_then_idle_host_returns_to_ready() -> None:
     tracker.observe(
         HostPcmSnapshot(True, 100),
         now_monotonic=1.0,
-        now_epoch_sec=101.0,
     )
     tracker.observe(
         HostPcmSnapshot(True, 200),
         now_monotonic=1.2,
-        now_epoch_sec=101.2,
     )
     tracker.observe(
         HostPcmSnapshot(True, 200),
         now_monotonic=3.5,
-        now_epoch_sec=103.5,
     )
 
     health = _audio_health_snapshot(
@@ -1281,9 +1237,6 @@ def test_previously_streaming_then_idle_host_returns_to_ready() -> None:
 
     assert health["audio_healthy"] is True
     assert health["host_streaming"] is False
-    assert health["host_stalled"] is True
-    assert health["sink_stalled"] is True
-    assert health["audio_health_detail"] == ""
 
 
 def test_sustained_drops_while_host_clock_advances_are_unhealthy() -> None:
@@ -1291,12 +1244,10 @@ def test_sustained_drops_while_host_clock_advances_are_unhealthy() -> None:
     tracker.observe(
         HostPcmSnapshot(True, 100),
         now_monotonic=1.0,
-        now_epoch_sec=101.0,
     )
     tracker.observe(
         HostPcmSnapshot(True, 200),
         now_monotonic=1.5,
-        now_epoch_sec=101.5,
     )
 
     health = _audio_health_snapshot(
@@ -1311,7 +1262,8 @@ def test_sustained_drops_while_host_clock_advances_are_unhealthy() -> None:
 
     assert health["audio_healthy"] is False
     assert health["host_streaming"] is False
-    assert "dropping continuously" in str(health["audio_health_detail"])
+    assert health["source_stalled"] is False
+    assert health["sustained_drops"] is True
 
 
 def test_host_pcm_status_parser_reads_hw_and_application_pointers(
@@ -1348,8 +1300,6 @@ def test_status_returns_ready_when_host_clock_is_idle(tmp_path: Path) -> None:
         relay_overrides={
             "host_streaming": False,
             "audio_stalled": False,
-            "host_stalled": True,
-            "sink_stalled": True,
             "sustained_drops": True,
         },
     )
