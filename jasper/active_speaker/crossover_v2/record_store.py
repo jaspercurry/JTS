@@ -51,14 +51,13 @@ class _Route:
 
 
 def _round_dir(capture_session_id: str) -> str:
-    """The one directory every reader globs, spelled once."""
     return f"crossover_v2/{capture_session_id}"
 
 
 def _verify_candidate(
     written: Mapping[str, Any], reopened: Mapping[str, Any],
 ) -> None:
-    """The apply path's own tamper check: a candidate must survive exact reopen."""
+    """A candidate must survive exact reopen."""
     if MeasuredCrossoverCandidate.from_mapping(
         reopened
     ).fingerprint != written.get("fingerprint"):
@@ -109,13 +108,9 @@ def _measure_kind(record: Mapping[str, Any]) -> str | None:
 
 
 def _classify(record: Mapping[str, Any]) -> tuple[str | None, str]:
-    """This record's measurement kind, and the artifact kind that routes it.
-
-    Answered together and ONCE per :meth:`BankedRecordStore.bank`: the route,
-    the envelope's ``measure_kind`` and the file's ``kind`` are three readings of
-    one classification. A capture names its MEASUREMENT kind only; the artifact
-    kind is the store's to supply.
-    """
+    """This record's measurement kind, and the artifact kind that routes it. A
+    capture names its MEASUREMENT kind only; the artifact kind is the store's to
+    supply."""
     measure = _measure_kind(record)
     if measure is not None:
         return measure, POSITION_EVIDENCE_KIND
@@ -123,7 +118,6 @@ def _classify(record: Mapping[str, Any]) -> tuple[str | None, str]:
 
 
 def _discriminator(record: Mapping[str, Any]) -> str:
-    """Which artifact kind this record IS — the key its route is filed under."""
     return _classify(record)[1]
 
 

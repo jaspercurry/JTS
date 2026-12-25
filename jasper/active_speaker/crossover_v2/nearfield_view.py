@@ -119,14 +119,12 @@ def nearfield_view(
     takes: Iterable[Mapping[str, Any]], *, radiating_diameter_mm_by_target: Mapping[str, float],
     played_graphs: Mapping[str, Mapping[str, Any]] = MappingProxyType({}),
 ) -> dict[str, Any]:
-    """The kept one-driver takes of a round's run manifest, each read as its
-    record (its driver's curve, purpose, level and verdict), band by band, and
-    each driver's placements, raw curves and distance steps. Each placement
-    states the trusted band its take banked on the curve read (ADR-0366 §3).
-    ``played_graphs`` is each take's played CamillaDSP config by take id; a
-    take without a graph the walker can model, without its fader, or on
-    another frequency grid than its placement's first stays out of the raw
-    curve."""
+    """The kept one-driver takes of a round's run manifest, read band by band, and
+    each driver's placements, raw curves and distance steps. Each placement states
+    the trusted band its take banked on the curve read (ADR-0366 §3).
+    ``played_graphs`` is each take's played CamillaDSP config by take id; a take
+    without a graph the walker can model, without its fader, or on another
+    frequency grid than its placement's first stays out of the raw curve."""
     rows: list[dict[str, Any]] = []
     reads: list[tuple[np.ndarray, np.ndarray, tuple[float, float]]] = []
     take_bands: list[TrustedBand] = []

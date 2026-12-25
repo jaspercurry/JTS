@@ -2,14 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""What the analyzer is told about each capture.
-
-Sibling of :mod:`.programs`: that module answers what a phase plays, this one
-what the analyzer is told about the capture that comes back. Every function is
-a decision about what to WITHHOLD: each field a :class:`MeasurementPriors`
-carries licenses a claim the analyzer will then make. Session evidence arrives
-as arguments.
-"""
+"""What the analyzer is told about each capture. Every function is a decision
+about what to WITHHOLD: each field a :class:`MeasurementPriors` carries licenses
+a claim the analyzer will then make."""
 
 from __future__ import annotations
 
@@ -37,11 +32,8 @@ __all__ = [
 
 
 def role_transfers(sections_by_role_map: Mapping[str, Any]) -> dict[str, Any]:
-    """Per-role ``freqs -> complex response``, evaluated HOST-side.
-
-    The kernel may not import this package, so it gets a callable, never the
-    ``CrossoverSection`` behind it.
-    """
+    """Per-role ``freqs -> complex response``: the kernel may not import this
+    package, so it gets a callable."""
     return {
         role: functools.partial(crossover_response_complex, sections=tuple(sections))
         for role, sections in sections_by_role_map.items()
@@ -52,11 +44,8 @@ def configured_crossover_transfers(
     source_preset: Any,
 ) -> tuple[dict[str, Any], dict[str, int]]:
     """``(response_by_role, polarity_sign_by_role)`` for the committed crossover.
-
-    Both name every declared role: a role no region names runs full range, so
-    its response is unity. ONE derivation, two readers: MEASURE consumes it as
-    §4.2's ``C_c``, the summed-alignment reference as the graph's design target.
-    """
+    Both name every declared role: a role no region names runs full range, so its
+    response is unity."""
     polarity = role_polarity(source_preset)
     sections = sections_by_role(source_preset.crossover_regions)
     return (
@@ -68,12 +57,9 @@ def configured_crossover_transfers(
 def candidate_required_band_hz(
     sections_by_role_map: Mapping[str, Sequence[Any]], *, fc_hz: float,
 ) -> dict[str, tuple[float, float]]:
-    """§4.2's candidate-required bins per role, at ONE corner.
-
-    Each role's radiating span unioned with the trim/alignment overlap band.
-    The overlap is deliberately UNCLAMPED: a superset is the safe side of a
-    required mask.
-    """
+    """The candidate-required bins per role, Hz, at ONE corner: each role's
+    radiating span unioned with the trim/alignment overlap band. The overlap is
+    deliberately UNCLAMPED: a superset is the safe side of a required mask."""
     overlap = overlap_band_hz(float(fc_hz))
     return {
         role: (min(radiating_band_hz(sec)[0], overlap[0]),
@@ -83,13 +69,10 @@ def candidate_required_band_hz(
 
 
 def check_priors(*, fc_hz: float | None) -> MeasurementPriors:
-    """CHECK's priors: Fc only, for the MEASURE level solve.
-
-    Fc scopes each band's SNR requirement by whether the band lies inside the
-    crossover overlap window (``program_analysis._band_required_snr_db``).
-    Withholding it applies the ALIGNMENT requirement everywhere (a louder
-    solve), so this prior can only make MEASURE quieter.
-    """
+    """CHECK's priors: Fc only, for the MEASURE level solve. Fc scopes each band's
+    SNR requirement by whether the band lies inside the crossover overlap window;
+    withholding it applies the ALIGNMENT requirement everywhere (a louder solve),
+    so this prior can only make MEASURE quieter."""
     return MeasurementPriors(crossover_fc_hz=fc_hz)
 
 
@@ -103,17 +86,12 @@ def measure_priors(
     applied_alignment: AppliedAlignment | None,
     summed_alignment: SummedAlignmentReference | None = None,
 ) -> MeasurementPriors:
-    """MEASURE's priors: the widest set, and the only §4.2 de-embedding.
+    """MEASURE's priors: the widest set, and the only de-embedding one.
 
-    Every input is keyword-only and undefaulted, deliberately: a default for
-    ``applied_alignment`` would silently downgrade a held alignment to "commit
-    no delay".
-
-    ``applied_alignment`` reaches MEASURE alone, the only phase that commits an
-    alignment; handing it to a cloud pose puts the speaker's current
-    answer inside a comparison meant to be independent of it.
-    ``ambient_report`` is CHECK's measured room floor, ``None`` only where CHECK
-    produced none, leaving the SNR verdict honestly absent.
+    ``applied_alignment`` is undefaulted, deliberately: a default would silently
+    downgrade a held alignment to "commit no delay". It reaches MEASURE alone,
+    the only phase that commits an alignment. ``ambient_report`` is CHECK's
+    measured room floor, ``None`` only where CHECK produced none.
 
     The three configured-path maps travel together:
     ``_compose_configured_path_ir`` RAISES on a partial prior set.
@@ -131,8 +109,7 @@ def measure_priors(
         ),
         configured_crossover_response_by_role=configured_response,
         configured_polarity_sign_by_role=configured_polarity,
-        # §4.2's candidate-required bins, from their single owner above. Absent
-        # with no corner (the union is half an overlap band).
+        # Absent with no corner: the union is half an overlap band.
         candidate_required_band_hz_by_role=(
             None if fc_hz is None
             else candidate_required_band_hz(
@@ -145,12 +122,9 @@ def measure_priors(
 def lateral_priors(*, fc_hz: float | None, ambient_report: Any) -> MeasurementPriors:
     """Priors for one lateral pose: MEASURE-shaped, deliberately NEUTRAL.
 
-    Everything the anchor gets EXCEPT the configured-path composition maps:
-    §4.2's ``S_c = sign_c * M * C_c / P`` is per candidate, so baking ``C`` in
-    would make the retained evidence answer for one corner alone.
-    ``_compose_configured_path_ir`` returns its input untouched iff ALL THREE
-    maps are ``None`` and raises if only some are. No
-    alignment bounds: §4.4 holds the anchor solution FIXED at the sides, so
-    nothing here may read as a per-pose trim/delay/polarity solve.
+    No configured-path composition maps: ``S_c = sign_c * M * C_c / P`` is per
+    candidate, so baking ``C`` in would make the retained evidence answer for one
+    corner alone. No alignment bounds: the anchor solution is held FIXED at the
+    sides, so nothing here may read as a per-pose trim/delay/polarity solve.
     """
     return MeasurementPriors(crossover_fc_hz=fc_hz, ambient_report=ambient_report)

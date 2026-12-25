@@ -39,8 +39,7 @@ logger = logging.getLogger(__name__)
 # Per-hold limit; the session volume owner enforces the whole-operation limit.
 REMOTE_POSITION_HOLD_BUDGET_S = 600.0
 
-#: How often a held begin retries the gate. Remote and local runners keep the
-#: same 1.5 s cadence so gate logging and driver pacing remain consistent.
+#: Seconds between a held begin's retries of the gate.
 POSITION_HOLD_POLL_S = 1.5
 POSITION_HOLD_CODE = "awaiting_position"
 POSITION_HOLD_EXPIRED_CODE = REASON_POSITION_HOLD_EXPIRED
@@ -206,12 +205,9 @@ class PositionGate:
             self._progress = deepcopy({**progress, "faults": self._faults})
 
     def published(self) -> dict[str, dict[str, Any] | None]:
-        """The hold awaiting a release and the entry a grant is executing.
-
-        Never both set, and read under one acquisition: read separately, a
-        runner re-entering its grant between them pairs a stale hold with a
-        fresh executing entry, a state the gate itself never holds.
-        """
+        """The hold awaiting a release and the entry a grant is executing, read under
+        one acquisition: read apart, a runner re-entering its grant between them pairs
+        a stale hold with a fresh executing entry."""
         with self._lock:
             result = {"pending": deepcopy(self._pending), "current": deepcopy(self._current)}
             if self._progress is not None:

@@ -32,14 +32,13 @@ class LateralPoseCurve:
     The take's ``phase_composition`` states whether this includes a complete tune.
 
     ``magnitude_db`` is the level, averaged over the grid's step (ADR-0507).
-    ``complex_tf`` is SAMPLED at the nearest native bin, for complex sums. The
-    frequencies actually sampled ride along. ``band_hz`` is the role's driven
-    sweep band — outside it the values are noise and a consumer must bound
-    itself with this.
+    ``complex_tf`` is SAMPLED at the nearest native bin, for complex sums, and
+    ``freqs_hz`` are the frequencies actually sampled. ``band_hz`` is the role's
+    driven sweep band: outside it the values are noise, so a consumer must bound
+    itself with it.
 
     ``repeat_curves`` holds this driver's other located occurrences, in
-    occurrence order; a repeat's own ``repeat_curves`` is empty, mirroring
-    ``DriverResponse.repeat_responses``.
+    occurrence order; a repeat's own ``repeat_curves`` is empty.
     """
 
     role: str
@@ -88,24 +87,18 @@ def lateral_pose_curve(
 def pose_curve_record(curve: LateralPoseCurve) -> dict[str, Any]:
     """One measured curve, banked as its level AND its complex sample.
 
-    The ONE serializer ``complex_tf`` has. ``sample_db`` and ``phase_deg``
-    reconstruct it exactly: ``10 ** (sample_db / 20) * exp(1j * radians(phase_deg))``.
-    ``magnitude_db`` is the level a reader of magnitude takes (ADR-0507).
-
-    ``phase_deg`` is WRAPPED to (-180, 180], the value :func:`numpy.angle`
-    produces — unwrapping is a derived view with a branch choice in it, left to
-    the consumer.
+    ``sample_db`` and ``phase_deg`` reconstruct ``complex_tf`` exactly:
+    ``10 ** (sample_db / 20) * exp(1j * radians(phase_deg))``. ``magnitude_db`` is
+    the level a reader of magnitude takes (ADR-0507). ``phase_deg`` is WRAPPED to
+    (-180, 180]: unwrapping has a branch choice in it, left to the consumer.
 
     Absolute phase carries the microphone's own uncorrected response, since mic
-    calibration here is magnitude-only: common-mode across the roles of one
-    capture, so self-cancelling for relative cross-driver work. Not a claim
-    about the driver's absolute phase.
+    calibration here is magnitude-only. It is common-mode across the roles of one
+    capture, so it cancels in relative cross-driver work; it is not the driver's
+    absolute phase.
 
-    ``repeat_curves`` carries each sibling occurrence in this same shape, so a
-    reader has one thing to parse at either level. Its ``validity_floor_hz`` is
-    that OCCURRENCE's own gate floor, which is a narrower quantity than the
-    take-level field of the same name a retained take can carry (one response
-    for the whole take).
+    ``repeat_curves`` carries each sibling occurrence in this same shape. Each
+    ``validity_floor_hz`` is that OCCURRENCE's own gate floor.
     """
     tf = np.asarray(curve.complex_tf, dtype=np.complex128)
     return {
@@ -115,8 +108,6 @@ def pose_curve_record(curve: LateralPoseCurve) -> dict[str, Any]:
         "magnitude_db": [float(db) for db in curve.magnitude_db],
         "sample_db": [float(db) for db in magnitude_db(tf)],
         "phase_deg": [float(deg) for deg in np.degrees(np.angle(tf))],
-        # Ruling S3 one field further (ADR-0228 entry 2): offline fit inputs —
-        # repeat_curves, validity_floor_hz, trusted_floor_hz.
         "validity_floor_hz": curve.validity_floor_hz,
         "trusted_floor_hz": curve.trusted_floor_hz,
         "window": WINDOW_UNGATED if curve.gate_window_ms is None else WINDOW_GATED,

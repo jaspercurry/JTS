@@ -111,14 +111,11 @@ def parse_curve_magnitude(
 ) -> tuple[np.ndarray, np.ndarray, tuple[float, float]] | None:
     """One banked curve's magnitude subset, coerced and validated, or ``None``.
 
-    The shared step under every consumer of
-    :func:`~.spatial.pose_curve_record`'s banked shape (ruling S3):
     ``freqs_hz`` and ``magnitude_db`` as equal-length float arrays with finite
     frequencies, and ``band_hz`` as an ordered ``(lo, hi)``, falling back to
     the grid extent when the curve declares none. ``None`` when the mapping
     cannot supply that subset, or carries no ``sample_db``: its
-    ``magnitude_db`` is then a point sample, not a level (ADR-0507). A
-    consumer's stricter requirement layers on top.
+    ``magnitude_db`` is then a point sample, not a level (ADR-0507).
     """
     try:
         freqs, magnitude, sample = (
@@ -184,13 +181,11 @@ def select_pose_curve_pair(
     roles: tuple[str, str], take_id: str | None = None,
     search_detail: dict[str, Any] | None = None,
 ) -> PoseCurvePair | None:
-    """Newest matching speaker take the round kept, with both gated curves
-    and their recorded request facts.
+    """Newest matching speaker take the round kept, with both gated curves.
 
     Both roles must ride ONE take: combining transfers from different captures
     would sum across whatever moved between them. Take ids are zero-padded
-    ordinals, so the index's path order is capture order. Height stays part of
-    the pose even when the bearing is unspecified: a newer raised take cannot
+    ordinals, so the index's path order is capture order. A raised take cannot
     stand in for a measurement at mark height.
     """
     purposes = (PURPOSE_SPEAKER,)
@@ -222,15 +217,10 @@ def select_pose_curve_pair(
 def parse_curve_complex(
     curve: Mapping[str, Any],
 ) -> tuple[np.ndarray, np.ndarray, tuple[float, float]] | None:
-    """One banked curve's complex transfer, reconstructed exactly, or ``None``.
-
-    The inverse of :func:`~.spatial.pose_curve_record`'s complex pair:
-    ``10 ** (sample_db / 20) * exp(1j * radians(phase_deg))``. ``None`` on
-    everything :func:`parse_curve_magnitude` rejects, plus a curve carrying no
-    ``phase_deg`` or one whose phase disagrees in length with the grid.
-
-    Phase is banked WRAPPED to (-180, 180]; a consumer needing a continuous
-    phase unwraps it itself.
+    """One banked curve's complex transfer, ``10 ** (sample_db / 20) *
+    exp(1j * radians(phase_deg))``, or ``None``: on everything
+    :func:`parse_curve_magnitude` rejects, plus a missing ``phase_deg`` or one
+    whose length differs from the grid. Phase is banked WRAPPED to (-180, 180].
     """
     parsed = parse_curve_magnitude(curve)
     if parsed is None:
