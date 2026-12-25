@@ -18,8 +18,8 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-# The transit wizard and doctor import `parse_saved_stations` without doing
-# I/O. Keep httpx at the network call sites so those processes do not load it.
+# The transit wizard and doctor import `parse_saved_stations` without doing I/O,
+# so they must not load httpx.
 if TYPE_CHECKING:
     import httpx
 
@@ -36,27 +36,15 @@ STATION_STATUS_URL = f"{GBFS_BASE}/station_status.json"
 HTTP_TIMEOUT = 3.0
 USER_AGENT = "jts-jasper/1.0"
 
-# Station list rarely changes (Lyft retires/adds maybe a handful per
-# month); 1 h is enough freshness without re-pulling 1500+ entries
-# repeatedly. Live counts update server-side every ~60 s per the GBFS
-# spec, so 30 s catches every other publish while still letting two
-# tool calls 5 s apart share one fetch.
+# The station list changes a handful of times per month. Live counts update
+# server-side every ~60 s per the GBFS spec, so 30 s catches every other publish.
 INFO_TTL_SECONDS = 3600.0
 STATUS_TTL_SECONDS = 30.0
 
-# `last_reported_age_seconds` above this gets `is_stale=True` in the
-# tool response, which the system prompt uses to gate the "as of a
-# few minutes ago" preface. Normal GBFS publishes every ~60 s and our
-# cache hop adds another ~30 s, so freshly-served data is often
-# 60-180 s old without anything being wrong. Only set is_stale when
-# we suspect the upstream feed has actually fallen behind — 10 min is
-# the empirical breakpoint where the cache is clearly being served
-# stale via our fetch-error fallback path rather than via normal
-# publish cadence.
+# Normal GBFS publishes every ~60 s and our cache adds ~30 s, so fresh data is
+# often 60-180 s old. 10 min is the empirical point where the data is clearly the
+# stale copy served after a fetch error.
 STALE_AGE_SECONDS = 600.0
-
-
-# --- GBFS fetch with TTL cache + stale-on-error -----------------------
 
 @dataclass(frozen=True)
 class _CacheEntry:
@@ -69,7 +57,7 @@ _FEED_LOCK = threading.Lock()
 
 
 def _classify_error(exc: BaseException) -> str:
-    import httpx  # lazy — see import comment at top of module
+    import httpx  # lazy: wizard and doctor import this module without I/O
 
     if isinstance(exc, httpx.TimeoutException):
         return "timeout"
@@ -81,12 +69,10 @@ def _classify_error(exc: BaseException) -> str:
 
 
 def _http_get_json(url: str, client: httpx.Client | None) -> dict:
-    """Sync GET → parsed JSON. Builds a short-lived client when none
-    is injected; closes it before returning. Test injection follows
-    the same shape as `nyc_bus._NycBus._client`."""
+    """Builds and closes a short-lived client when none is injected."""
     owns = client is None
     if client is None:
-        import httpx  # lazy — see import comment at top of module
+        import httpx  # lazy: wizard and doctor import this module without I/O
         client = httpx.Client(timeout=HTTP_TIMEOUT)
     try:
         r = client.get(url, headers={"User-Agent": USER_AGENT})
@@ -103,19 +89,11 @@ def fetch_feed(
     *,
     client: httpx.Client | None = None,
 ) -> dict:
-    """Fetch one GBFS feed with TTL caching. Serves stale on error.
-
-    Within `ttl_seconds` of the last successful fetch, returns the
-    cached copy without going to the network. After expiry (or on
-    cache miss), fetches fresh; on fetch failure, returns the
-    previous cached copy if one exists (logged at WARN with the
-    cache age) and raises `TransitError` only when fetch fails AND
-    no cached entry is available.
-
-    `client` is a test-only injection seam — production callers leave
-    it None so each call gets its own short-lived `httpx.Client`.
+    """One GBFS feed, cached for `ttl_seconds`. When a fetch fails, serve the
+    expired copy (WARN with its age); raise `TransitError` only when there is
+    none. `client` is a test seam.
     """
-    import httpx  # lazy — see import comment at top of module
+    import httpx  # lazy: wizard and doctor import this module without I/O
 
     with _FEED_LOCK:
         entry = _FEED_CACHE.get(url)
@@ -126,8 +104,8 @@ def fetch_feed(
         data = _http_get_json(url, client)
     except (httpx.HTTPError, ValueError) as exc:
         outcome = _classify_error(exc)
-        # Re-read under the lock: another caller may have refreshed
-        # the cache while we were on the network.
+        # Another caller may have refreshed the cache while we were on the
+        # network.
         with _FEED_LOCK:
             stale = _FEED_CACHE.get(url)
         if stale is not None:
@@ -158,27 +136,12 @@ def fetch_feed(
     return data
 
 
-# --- Saved-stations env parsing ---------------------------------------
-
 def parse_saved_stations(raw: str) -> list[tuple[str, str]]:
-    """Parse `JASPER_CITIBIKE_STATIONS` into a list of (station_id, label).
+    """`JASPER_CITIBIKE_STATIONS` as (station_id, label) pairs.
 
-    Format mirrors `JASPER_BUS_STOPS`: pipe-separated id|label,
-    comma-separated entries. Labels are optional (bare id falls back
-    to using the id as the label). GBFS station IDs are UUIDs which
-    don't contain `|` or `,`, so this encoding is safe; the wizard
-    additionally sanitises labels on save.
-
-    Whitespace is tolerated around any component. Malformed entries
-    (empty token after stripping, empty id) are skipped silently —
-    the wizard validates at save time, so anything reaching here is
-    either wizard-written or operator-typed-by-hand.
-
-    Examples::
-
-        "abc-uuid|9 Av & 41 St,def-uuid|Atlantic Av"
-        "abc-uuid"                  # bare id → label = id
-        "abc-uuid|9 Av,def-uuid"    # mix is fine
+    Comma-separated `id|label`; a bare id is its own label. GBFS station ids are
+    UUIDs, which don't contain `|` or `,`, and the wizard sanitises labels on
+    save. Entries without an id are skipped.
     """
     out: list[tuple[str, str]] = []
     for token in (raw or "").split(","):
@@ -198,27 +161,11 @@ def parse_saved_stations(raw: str) -> list[tuple[str, str]]:
     return out
 
 
-# --- Speech-friendly station name normalization ----------------------
-
-# GBFS returns raw station names with USPS-style abbreviations:
-#   "9 Av & 41 St"           — MTA convention, Citi Bike sometimes
-#   "Broadway & W 41 St"     — Lyft mixed convention
-#   "4 Ave & E 12 St"        — Citi Bike's usual "Ave" spelling
-#   "St James Pl"            — "St" here means "Saint"
-#
-# The realtime LLM emits these verbatim and its TTS reads them
-# letter-by-letter: "St" becomes "Street" (correct) but "41" stays
-# cardinal — produces "41 Street" instead of "41st Street." Same
-# issue for compass directions ("W" → "W" instead of "West") and
-# Avenue/Drive/etc. This normalizer expands abbreviations and
-# ordinalizes numbered streets before the label reaches the LLM.
-# Applied at as_dict() time only — the wizard-saved label and
-# the StationStatus dataclass field stay raw so they match what
-# the user sees on the Citi Bike website / app.
-
-# Street-suffix abbreviations. Word-bounded so "Avenue" doesn't
-# match inside "Avalanche" or similar. Optional trailing period for
-# operator-typed labels ("Av.").
+# GBFS names carry abbreviations ("9 Av & 41 St", "4 Ave & E 12 St", "St James
+# Pl", where "St" means "Saint"). The realtime LLM emits them verbatim and its TTS
+# reads them literally ("41 Street", "W"), so expand them before they reach the
+# LLM. Applied in as_dict() only: the stored label stays raw, so it matches the
+# Citi Bike website and app.
 _SUFFIX_MAP = [
     (re.compile(r"\bAv\b\.?"), "Avenue"),
     (re.compile(r"\bAve\b\.?"), "Avenue"),
@@ -238,27 +185,17 @@ _SUFFIX_MAP = [
     (re.compile(r"\bTpke\b\.?"), "Turnpike"),
 ]
 
-# Compass-direction expansion. Any standalone W/E/N/S word EXCEPT
-# when it's a Brooklyn lettered-avenue identifier ("Avenue W",
-# "Ave W", "Av W" — Brooklyn really does have an Avenue W). Negative
-# lookbehinds for the three Avenue-prefix forms cover that case.
-# Otherwise W in "Union Sq W & 14 St" (Union Square West), in "W 35 St"
-# (at start of string), and in "& W 4 St" (after an intersection
-# separator) all expand correctly.
+# Any standalone W/E/N/S EXCEPT Brooklyn's lettered avenues ("Avenue W", "Ave W",
+# "Av W"), which the lookbehinds exclude.
 _DIR_MAP = {"W": "West", "E": "East", "N": "North", "S": "South"}
 _DIR_PAT = re.compile(r"(?<!Avenue )(?<!Ave )(?<!Av )\b([WENS])\b\.?")
 
-# "St" → "Saint" when followed by a capitalized proper name (St James,
-# St Marks, St Nicholas). When NOT followed by a capital (after a
-# number or lowercase word), it means "Street" and gets the suffix
-# expansion below. Saint substitution must run BEFORE the Street
-# suffix expansion, otherwise "St James Pl" gets corrupted into
-# "Street James Place".
+# "St" before a capitalized word is "Saint" (St James), otherwise "Street". The
+# Saint substitution must run BEFORE the suffix expansion, or "St James Pl" turns
+# into "Street James Place".
 _SAINT_PAT = re.compile(r"\bSt\b\.?(?=\s+[A-Z])")
 _STREET_PAT = re.compile(r"\bSt\b\.?")
 
-# Street-suffix words that mean "this number should be ordinal".
-# "127 Street" → "127th Street"; "5 Avenue" → "5th Avenue".
 _ORDINAL_PAT = re.compile(
     r"\b(\d+)( (?:Avenue|Street|Place|Boulevard|Parkway|Square|Court|"
     r"Heights|Drive|Plaza|Turnpike|Road|Lane|Terrace|Bridge|Extension))",
@@ -266,12 +203,7 @@ _ORDINAL_PAT = re.compile(
 
 
 def _ordinal(n: int) -> str:
-    """Convert an integer to its English ordinal form.
-
-    1 → '1st', 2 → '2nd', 11 → '11th', 21 → '21st', 101 → '101st'.
-    Standard rules: 11–13 always take 'th'; otherwise the last digit
-    picks st/nd/rd/th.
-    """
+    """1 → '1st', 2 → '2nd', 11 → '11th', 21 → '21st'."""
     if 10 <= (n % 100) <= 20:
         suffix = "th"
     else:
@@ -280,27 +212,13 @@ def _ordinal(n: int) -> str:
 
 
 def normalize_station_name(name: str) -> str:
-    """Expand GBFS station-name abbreviations for speech.
+    """Expand GBFS station-name abbreviations for speech. The order of the steps
+    matters.
 
-    Designed for the realtime LLM's TTS, which reads short
-    abbreviations literally ("41 St" → "41 Street" not "41st Street").
-    Order matters:
-
-      1. Compass directions at start / after "& " (W → West)
-      2. "&" → "and"
-      3. "St" → "Saint" when followed by a capitalized name
-      4. Street/Avenue/etc. suffix expansion
-      5. Ordinalize numbers preceding a street-type word
-
-    Examples::
-
-        "9 Ave & 41 St"            → "9th Avenue and 41st Street"
-        "Broadway & W 41 St"       → "Broadway and West 41st Street"
-        "62 Dr & 110 St"           → "62nd Drive and 110th Street"
-        "St James Pl"              → "Saint James Place"
-        "Avenue W & E 6 St"        → "Avenue W and East 6th Street"
-        "Linden St & Knickerbocker Ave"
-            → "Linden Street and Knickerbocker Avenue"
+        "9 Ave & 41 St"      → "9th Avenue and 41st Street"
+        "Broadway & W 41 St" → "Broadway and West 41st Street"
+        "St James Pl"        → "Saint James Place"
+        "Avenue W & E 6 St"  → "Avenue W and East 6th Street"
     """
     s = _DIR_PAT.sub(lambda m: _DIR_MAP[m.group(1)], name)
     s = s.replace("&", "and")
@@ -314,21 +232,15 @@ def normalize_station_name(name: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
-# --- Status query + runtime client ------------------------------------
-
 @dataclass(frozen=True)
 class StationStatus:
-    """One saved station's live status.
-
-    `classic_bikes = num_bikes_available - num_ebikes_available`. The
-    GBFS spec defines `num_bikes_available` as the total including
-    ebikes, so this subtraction is the standard derivation.
+    """One saved station's live status. GBFS defines `num_bikes_available` as the
+    total including e-bikes.
 
     `status` is one of:
-      * "ok"      — `is_renting` and `is_installed` both 1
-      * "offline" — station present in GBFS but not currently renting
-      * "missing" — saved station_id no longer appears in GBFS at all
-                    (Lyft retired it). counts will be zero.
+      * "ok": `is_renting` and `is_installed` both 1
+      * "offline": in GBFS but not currently renting
+      * "missing": Lyft retired the station; counts are zero
     """
     station_id: str
     label: str
@@ -340,47 +252,23 @@ class StationStatus:
 
     @property
     def is_full(self) -> bool:
-        """Station has no open docks (can't return a bike here).
-
-        Only meaningful when status='ok'; offline / missing stations
-        with docks=0 should be described as offline / missing, not
-        full. Derived rather than persisted so a future change to the
-        full-detection rule (e.g. include num_docks_disabled) only
-        touches one place."""
+        """No open docks. An offline or missing station is never full: it is
+        described as offline or missing."""
         return self.status == "ok" and self.docks == 0
 
     @property
     def is_stale(self) -> bool:
-        """Last GBFS-reported timestamp is older than STALE_AGE_SECONDS.
-
-        Drives the "as of a few minutes ago" preface in voice answers.
-        Routine publish-cadence age (60-180 s) is NOT stale; this
-        flag fires only when the cache is clearly being served past
-        the upstream's normal heartbeat — usually means the fetch
-        layer is using its stale-on-error fallback."""
+        """Drives the "as of a few minutes ago" preface in voice answers."""
         return self.last_reported_age_seconds > STALE_AGE_SECONDS
 
     def as_dict(self, *, include_classic: bool = True) -> dict:
-        """Serialize for the voice tool's LLM-visible response.
+        """The voice tool's LLM-visible response.
 
-        `label` is normalized for speech via `normalize_station_name`
-        — the realtime LLM's TTS reads abbreviations literally, so we
-        expand them server-side rather than relying on the model to
-        learn NYC street-name conventions. The dataclass field stays
-        raw (matches what the user picked in the wizard, which itself
-        matches the Citi Bike app / website).
+        `is_full` and `is_stale` are explicit booleans because LLMs follow named
+        booleans more reliably than threshold arithmetic.
 
-        `is_full` and `is_stale` are explicit booleans the system
-        prompt keys off — better than asking the model to compare
-        `docks` against a threshold or `last_reported_age_seconds`
-        against another (LLMs follow named booleans more reliably
-        than mental arithmetic).
-
-        When the household is in `ebike_only` mode the caller passes
-        `include_classic=False` and the classic count is omitted from
-        the dict — better than zeroing it, since the LLM might
-        otherwise verbalise "zero classic bikes" instead of just
-        speaking the e-bike count."""
+        `include_classic=False` (an `ebike_only` household) omits the classic
+        count; a zero would be spoken as "zero classic bikes"."""
         d: dict[str, object] = {
             "label": normalize_station_name(self.label),
             "station_id": self.station_id,
@@ -404,7 +292,6 @@ def _station_status_from_feeds(
     *,
     now_epoch: float,
 ) -> StationStatus:
-    """Build a StationStatus from already-indexed GBFS feed dicts."""
     if station_id not in info_by_id or station_id not in status_by_id:
         return StationStatus(
             station_id=station_id, label=label,
@@ -430,17 +317,8 @@ def _station_status_from_feeds(
 
 
 class CitiBikeClient:
-    """Runtime client for the Citi Bike voice tool.
-
-    Holds the parsed saved-stations set plus the global e-bike-only
-    flag. `get_status` returns a list of `StationStatus` for the
-    saved stations (optionally filtered to those whose label contains
-    a substring). `jasper.tools.citibike.make_citibike_tools` calls this via
-    `asyncio.to_thread`.
-
-    `http` is a test-only injection seam for `httpx.MockTransport`-
-    wired clients. Production callers leave it None and each
-    `fetch_feed` call builds a short-lived client.
+    """The saved stations plus the global e-bike-only flag. `http` is a test
+    seam; `jasper.tools.citibike` calls `get_status` via `asyncio.to_thread`.
     """
 
     def __init__(
@@ -456,8 +334,6 @@ class CitiBikeClient:
 
     @property
     def enabled(self) -> bool:
-        """True iff at least one station is saved. The tool factory
-        gates on this — an empty saved set means no tool is registered."""
         return len(self._saved) > 0
 
     @property
@@ -467,27 +343,14 @@ class CitiBikeClient:
     def get_status(
         self, *, station_filter: str = "",
     ) -> list[StationStatus]:
-        """Return live status for saved stations.
+        """Live status of the saved stations, in insertion order.
 
-        `station_filter` is a case-insensitive substring match. Both
-        the filter and each saved label are normalized via
-        `normalize_station_name` before comparison — that lets the
-        user (and the LLM) say either form and still match:
+        `station_filter` is a case-insensitive substring, matched both raw and
+        normalized on both sides, so "9th avenue" and "9 Ave" both find a saved
+        "9 Ave & 41 St". No match returns an empty list.
 
-            saved "9 Ave & 41 St"      filter "9th avenue"      → match
-            saved "9 Ave & 41 St"      filter "9 Ave"           → match
-            saved "St James Pl"        filter "saint james"     → match
-
-        We also fall back to raw-substring match so single-token
-        filters like "9" or "41" still hit (those tokens survive
-        normalization unchanged).
-
-        Empty filter returns every saved station, in insertion order.
-        No-match filter returns an empty list — the tool then
-        surfaces an LLM-visible "no match" message.
-
-        Per-station `status='missing'` (station retired from GBFS) is
-        logged at WARN so the doctor / operator can spot stale config.
+        A `missing` station (retired from GBFS) is logged at WARN, so stale
+        config shows.
         """
         info = fetch_feed(STATION_INFO_URL, INFO_TTL_SECONDS, client=self._http)
         status = fetch_feed(STATION_STATUS_URL, STATUS_TTL_SECONDS, client=self._http)

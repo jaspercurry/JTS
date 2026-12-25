@@ -20,11 +20,8 @@ from ..base import BoundingBox, ProviderKind, Stop, haversine_miles
 logger = logging.getLogger(__name__)
 
 
-# Bbox is generous on purpose: rough rectangle from the Verrazzano
-# bridge up to Inwood + west to Jersey City/Hoboken. The wizard
-# already drops providers whose nearest stop is unreasonably far,
-# so over-coverage just means the picker renders with a "no nearby
-# stations" line rather than a misleading false-negative.
+# A generous rectangle, the Verrazzano bridge up to Inwood and west to Jersey
+# City/Hoboken: over-coverage only shows a "no nearby stations" line.
 CITIBIKE_BBOX = BoundingBox(
     lat_min=40.62, lat_max=40.83,
     lon_min=-74.10, lon_max=-73.85,
@@ -38,13 +35,10 @@ class _CitiBike:
     help_url = "https://citibikenyc.com/system-data"
     bbox = CITIBIKE_BBOX
     env_keys = (
-        # Multi-station pipe-list, same format as JASPER_BUS_STOPS.
+        # Same format as JASPER_BUS_STOPS.
         "JASPER_CITIBIKE_STATIONS",
-        # "1" → suppress classic-bike counts in voice answers (the
-        # household only rides e-bikes). Global, not per-station —
-        # the per-station variant was considered (different walking
-        # distances → different e-bike requirements) but the global
-        # flag is simpler and the user explicitly chose it.
+        # "1" suppresses classic-bike counts in voice answers. Global, not
+        # per-station, by the owner's choice.
         "JASPER_CITIBIKE_EBIKE_ONLY",
     )
     credentials = ()  # GBFS is public; no key needed.
@@ -83,11 +77,7 @@ class _CitiBike:
             ebikes = int(st.get("num_ebikes_available", 0) or 0)
             docks = int(st.get("num_docks_available", 0) or 0)
             classic = max(0, bikes - ebikes)
-            # The wizard's stop renderer surfaces `lines` verbatim so
-            # the user picking stations sees representative state at
-            # render time. The picker's snapshot is informational only
-            # — the live tool re-fetches at every query, so a station
-            # showing 0 bikes at picker time still gets reported live.
+            # Informational only: the live tool re-fetches at every query.
             snapshot = f"{classic} classic, {ebikes} e-bikes, {docks} docks"
             ranked.append((d, Stop(
                 stop_id=sid,
@@ -103,9 +93,7 @@ class _CitiBike:
     def validate_credentials(
         self, credentials: dict[str, str],
     ) -> dict[str, str] | None:
-        # Mirror nyc_subway: keyless providers report any pasted key
-        # as rejected rather than raising, so the wizard's UX stays
-        # consistent across keyless/credentialed providers.
+        # Reported as rejected rather than raised, as every keyless provider does.
         return {k: "citibike is keyless" for k in credentials} or None
 
     def build_client(self, env: Mapping[str, str]) -> object | None:

@@ -22,7 +22,6 @@ REGISTRY: tuple[TransitProvider, ...] = (
 
 
 def by_id(provider_id: str) -> TransitProvider | None:
-    """Lookup a registered provider by short id ("nyc_subway")."""
     for p in REGISTRY:
         if p.id == provider_id:
             return p
@@ -30,19 +29,15 @@ def by_id(provider_id: str) -> TransitProvider | None:
 
 
 def covering(lat: float, lon: float) -> tuple[TransitProvider, ...]:
-    """Providers whose bounding box includes (lat, lon).
-
-    Cheap, IO-free first-pass filter. The wizard runs this immediately
-    after geocoding to decide which provider cards to render; providers
-    that DON'T cover get muted to a "no support for your area" notice.
+    """Cheap, IO-free first-pass filter: the wizard shows a "no support for your
+    area" notice for the others.
     """
     return tuple(p for p in REGISTRY if p.bbox.includes(lat, lon))
 
 
 def all_env_keys() -> tuple[str, ...]:
-    """Every env variable owned by any registered provider, in stable
-    order. The wizard consumes this directly to write
-    /var/lib/jasper/transit.env; there is no separate installer copy."""
+    """In stable order. The wizard writes these to
+    /var/lib/jasper/transit.env."""
     seen: list[str] = []
     for p in REGISTRY:
         for k in p.env_keys:
