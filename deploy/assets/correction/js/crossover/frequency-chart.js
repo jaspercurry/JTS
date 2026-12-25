@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// Canvas geometry shared by the live crossover chart and saved measurements.
+// The canvas of the saved-measurements chart.
 
 const GRID_FREQS_HZ = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
 
@@ -26,18 +26,11 @@ function curvePoints(series, loHz, hiHz) {
   return points;
 }
 
-function dbDomain(pointSets, series, domainRangeHz, corridorBands, padDb, minSpanDb) {
-  const [domainLo, domainHi] = domainRangeHz || [null, null];
+function dbDomain(pointSets, series, padDb, minSpanDb) {
   let bound = 0;
-  for (const band of corridorBands) {
-    const tolerance = Number(band && band.tolerance_db);
-    if (Number.isFinite(tolerance)) bound = Math.max(bound, Math.abs(tolerance));
-  }
   for (const [index, points] of pointSets.entries()) {
     const exclusions = series[index].curve?.display?.untrusted_intervals_hz || [];
     for (const point of points) {
-      if (domainLo !== null && point.frequency < domainLo) continue;
-      if (domainHi !== null && point.frequency > domainHi) continue;
       if (exclusions.some(([lo, hi]) => point.frequency >= lo && point.frequency <= hi)) continue;
       bound = Math.max(bound, Math.abs(point.deviation));
     }
@@ -67,12 +60,9 @@ export function drawFrequencyChart(canvas, payload) {
   const margins = { left: 44, right: 10, top: 10, bottom: 22 };
   const width = rect.width - margins.left - margins.right;
   const height = rect.height - margins.top - margins.bottom;
-  const corridorBands = (payload && payload.corridorBands) || [];
   const [dbMin, dbMax] = dbDomain(
     pointSets,
     series,
-    payload && payload.domainRangeHz,
-    corridorBands,
     Number(payload && payload.padDb) || 3,
     Number(payload && payload.minSpanDb) || 0,
   );
@@ -138,20 +128,6 @@ export function drawFrequencyChart(canvas, payload) {
     }
   }
   context.fill();
-  context.restore();
-
-  context.save();
-  context.globalAlpha = 0.16;
-  context.fillStyle = theme.corridor || '#4a90a4';
-  for (const band of corridorBands) {
-    const lo = Number(band && band.f_lo_hz);
-    const hi = Number(band && band.f_hi_hz);
-    const tolerance = Number(band && band.tolerance_db);
-    if (!Number.isFinite(lo) || !Number.isFinite(hi) || !Number.isFinite(tolerance)) continue;
-    const x0 = clampX(lo);
-    const x1 = clampX(hi);
-    if (x1 > x0) context.fillRect(x0, y(tolerance), x1 - x0, y(-tolerance) - y(tolerance));
-  }
   context.restore();
 
   pointSets.forEach((points, index) => {
