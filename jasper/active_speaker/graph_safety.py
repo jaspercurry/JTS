@@ -72,17 +72,6 @@ class GraphView:
     pipeline_steps: tuple[GraphPipelineStep, ...] = ()
 
 
-@dataclass(frozen=True)
-class BassExtensionBlockEvidence:
-    """Independent proof of the optional natural-at-rest bass filter block."""
-
-    valid: bool
-    expected: bool
-    definitions_present: tuple[str, ...]
-    reference_channels: tuple[int, ...]
-    reason: str | None = None
-
-
 def _filters_from_dict(payload: dict[str, Any]) -> dict[str, GraphFilter]:
     raw = payload.get("filters")
     if not isinstance(raw, dict):
@@ -556,27 +545,6 @@ def bass_management_corner_matched(
     return float_matches(lp_freq, hp_freq)
 
 
-def bass_extension_block_valid(
-    view: GraphView, profile_summary: Mapping[str, Any],
-) -> BassExtensionBlockEvidence:
-    """The static proof accepts no unvalidated bass block."""
-    definitions = tuple(sorted(name for name in view.filters if name.startswith("bass_ext")))
-    references = tuple(
-        step for step in view.pipeline_steps
-        if any(name.startswith("bass_ext") for name in step.names)
-    )
-    valid = (
-        view.parsed_ok and profile_summary.get("authority_valid") is True
-        and not profile_summary.get("runtime_block_required")
-        and not definitions and not references
-    )
-    return BassExtensionBlockEvidence(
-        valid, False, definitions,
-        tuple(sorted({channel for step in references for channel in step.channels})),
-        None if valid else "bass_extension_block_forbidden",
-    )
-
-
 # --------------------------------------------------------------------------- #
 # Pipeline reference closure — a structural check, independent of GraphView.
 #
@@ -585,7 +553,7 @@ def bass_extension_block_valid(
 # does not define (CamillaDSP rejects such a graph at LOAD time). This is a
 # deliberately narrower primitive: it does not reason about channels, filter
 # parameters, or protection — only whether every name the pipeline points at
-# exists. Dict-taking, so the caller keeps owning ``yaml.safe_load``.
+# exists.
 # --------------------------------------------------------------------------- #
 
 

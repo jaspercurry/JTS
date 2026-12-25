@@ -72,8 +72,7 @@ from jasper.active_speaker.graph.bass_extension import (
     classify_bass_extension_graph,
 )
 from jasper.active_speaker.runtime_contract import (
-    classify_camilla_graph as _classify_camilla_graph,
-    NO_BASS_EXTENSION_PROFILE_SUMMARY,
+    classify_camilla_graph,
 )
 from jasper.platform.biquad import FilterSpec, PeqFilter
 from jasper.sound.profile import SimpleEq, SoundProfile
@@ -108,15 +107,6 @@ def test_runtime_contract_import_leaves_numpy_unloaded():
         cwd=Path(__file__).resolve().parents[1], timeout=30, check=False,
     )
     assert result.returncode == 0
-
-
-def classify_camilla_graph(*args, **kwargs):
-    """Frozen in-memory verifier input with explicit no-profile evidence."""
-
-    kwargs.setdefault(
-        "bass_profile_summary", NO_BASS_EXTENSION_PROFILE_SUMMARY
-    )
-    return _classify_camilla_graph(*args, **kwargs)
 
 
 def _write_authority(
@@ -344,16 +334,17 @@ def test_cardioid_dynamic_graph_uses_the_declared_front_detector(tamper):
     assert refused.issues[0]["code"] == "bass_extension_block_invalid"
 
 
-def test_low_level_baseline_without_bass_authority_fails_closed() -> None:
-    graph = _classify_camilla_graph(
-        topology=_active_topology("mono", "active_2_way"),
-        text=_active_baseline_yaml("mono", 2),
-    )
-
+@pytest.mark.parametrize("definition,reference", [(True, False), (False, True), (True, True)])
+def test_a_static_graph_carries_no_bass_filter_the_tune_did_not_declare(definition, reference) -> None:
+    text = _active_baseline_yaml("mono", 2)
+    payload = yaml.safe_load(text)
+    if definition:
+        payload["filters"]["bass_ext_lt"] = {"type": "Gain", "parameters": {"gain": 0.0}}
+    if reference:
+        payload["pipeline"].append({"type": "Filter", "channels": [0], "names": ["bass_ext_lt"]})
+    graph = classify_camilla_graph(topology=_active_topology("mono", "active_2_way"), text=_dump_baseline(text, payload))
     assert graph.allowed is False
-    assert "bass_extension_evidence_missing" in {
-        issue["code"] for issue in graph.issues
-    }
+    assert "bass_extension_block_forbidden" in {issue["code"] for issue in graph.issues}
 
 
 def test_persisted_boot_boundary_accepts_saved_baseline_without_extension(
@@ -3268,7 +3259,7 @@ def test_parked_verifier_refuses_an_unmuted_route() -> None:
 
     payload = yaml.safe_load(text)
     payload["filters"]["as_out1_commission_mute"]["parameters"]["mute"] = False
-    mutated = _classify_camilla_graph(
+    mutated = classify_camilla_graph(
         topology=topology,
         text=_reserialise_parked(text, payload),
     )
@@ -3290,7 +3281,7 @@ def test_parked_verifier_refuses_a_dac_sink() -> None:
         "device": "outputd_active_content_playback",
         "format": "S16_LE",
     }
-    mutated = _classify_camilla_graph(
+    mutated = classify_camilla_graph(
         topology=topology,
         text=_reserialise_parked(text, payload),
     )
@@ -3306,7 +3297,7 @@ def test_parked_verifier_refuses_a_second_mixer_after_the_mutes() -> None:
 
     payload = yaml.safe_load(text)
     payload["pipeline"].append({"type": "Mixer", "name": "parked_silence"})
-    mutated = _classify_camilla_graph(
+    mutated = classify_camilla_graph(
         topology=topology,
         text=_reserialise_parked(text, payload),
     )
@@ -3324,7 +3315,7 @@ def test_parked_verifier_refuses_a_graph_narrower_than_the_topology() -> None:
     payload["devices"]["playback"]["channels"] = 1
     payload["pipeline"] = payload["pipeline"][:-1]
     del payload["filters"]["as_out1_commission_mute"]
-    mutated = _classify_camilla_graph(
+    mutated = classify_camilla_graph(
         topology=topology,
         text=_reserialise_parked(text, payload),
     )
@@ -3375,7 +3366,7 @@ def test_parked_statefile_write_reproves_and_survives_volume_and_restart(
     assert persisted["volume"] == [0.0, 0.0]
     # The graph CamillaDSP reloads from that statefile is still silent, because
     # the mute is a pipeline filter parameter, not a runtime volume slot.
-    reloaded = _classify_camilla_graph(
+    reloaded = classify_camilla_graph(
         topology=topology,
         text=parked_path.read_text(encoding="utf-8"),
         config_path=str(parked_path),
@@ -3583,7 +3574,7 @@ def test_parked_verifier_admits_nothing_after_the_mutes(
 
     payload = yaml.safe_load(text)
     mutate(payload)
-    mutated = _classify_camilla_graph(
+    mutated = classify_camilla_graph(
         topology=topology, text=_reserialise_parked(text, payload)
     )
 

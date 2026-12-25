@@ -47,7 +47,6 @@ from ..graph_evidence import filter_params as _filter_params, filter_type as _fi
 from ..graph_safety import (
     TWEETER_PROTECTIVE_HP_MIN_CORNER_HZ,
     GraphView,
-    bass_extension_block_valid,
     bass_management_corner_matched,
     mixer_output_proved as _mixer_output_proved,
     output_terminally_muted,
@@ -969,20 +968,16 @@ def _commission_mute_issues(view: GraphView) -> list[dict[str, str]]:
     )]
 
 
-def _bass_extension_issues(
-    view: GraphView, bass_profile_summary: Mapping[str, Any] | None,
-) -> list[dict[str, str]]:
-    if bass_profile_summary is None:
-        return [_issue(
-            "blocker", "bass_extension_evidence_missing",
-            "baseline-shaped graph requires explicit bass-extension profile evidence",
-        )]
-    bass_evidence = bass_extension_block_valid(view, bass_profile_summary)
-    if bass_evidence.valid:
+def _bass_extension_issues(view: GraphView) -> list[dict[str, str]]:
+    """A static graph defines and names no dynamic-bass filter: the snapshot door
+    (:func:`~.bass_extension.classify_bass_extension_graph`) strips the block it proved."""
+    names = set(view.filters).union(*(step.names for step in view.pipeline_steps))
+    carried = sorted(name for name in names if name.startswith("bass_ext"))
+    if not carried:
         return []
     return [_issue(
-        "blocker", bass_evidence.reason,
-        "baseline-shaped graph does not match its evaluated bass-extension profile",
+        "blocker", "bass_extension_block_forbidden",
+        "the graph carries dynamic-bass filters the saved tune does not declare: " + ", ".join(carried),
     )]
 
 
@@ -1209,7 +1204,6 @@ def _active_graph_evidence(
     text: str,
     contract: OutputContract,
     summary: dict[str, Any],
-    bass_profile_summary: Mapping[str, Any] | None,
     rear_calibration: Mapping[str, Any] | None = None,
     excited_target_ids: Collection[str] = (),
 ) -> dict[str, Any]:
@@ -1267,7 +1261,7 @@ def _active_graph_evidence(
         else set(required_indexes)
     )
     issues += _commission_mute_issues(view)
-    issues += _bass_extension_issues(view, bass_profile_summary)
+    issues += _bass_extension_issues(view)
     mixer_names = _pipeline_mixer_names(payload)
     active_way_counts = {
         way_count

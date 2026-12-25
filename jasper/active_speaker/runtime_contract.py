@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import MappingProxyType
 from typing import (
     Any,
     Collection,
@@ -54,14 +53,6 @@ from .output_contract import (
     flat_graph_program_dest_map,
 )
 
-# Explicit evidence for frozen in-memory tests/composition inputs that prove an
-# ordinary no-profile baseline. Production persisted hosts obtain the same shape
-# only through :func:`classify_bass_extension_graph`.
-NO_BASS_EXTENSION_PROFILE_SUMMARY: Mapping[str, Any] = MappingProxyType({
-    "authority_valid": True,
-    "runtime_block_required": False,
-})
-
 
 def _active_graph_allowed(
     text: str,
@@ -70,12 +61,11 @@ def _active_graph_allowed(
     *,
     config_path: str | None,
     summary: dict[str, Any],
-    bass_profile_summary: Mapping[str, Any] | None,
     rear_calibration: Mapping[str, Any] | None,
     excited_target_ids: Collection[str] = (),
 ) -> GraphSafety:
     evidence = _active_graph_evidence(
-        text, contract, summary, bass_profile_summary, rear_calibration,
+        text, contract, summary, rear_calibration,
         excited_target_ids=excited_target_ids,
     )
     allowed = evidence["safe"]
@@ -279,7 +269,6 @@ def classify_camilla_graph(
     topology: OutputTopology | None = None,
     *,
     text: str | None = None,
-    bass_profile_summary: Mapping[str, Any] | None = None,
     rear_calibration: Mapping[str, Any] | None = None,
     excited_target_ids: Collection[str] = (),
 ) -> GraphSafety:
@@ -362,7 +351,6 @@ def classify_camilla_graph(
             contract,
             config_path=path_s,
             summary=summary,
-            bass_profile_summary=bass_profile_summary,
             rear_calibration=rear_calibration,
             excited_target_ids=excited_target_ids,
         )

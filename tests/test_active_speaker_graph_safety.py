@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-import pytest
 import yaml
 
 from jasper.active_speaker import graph_safety as gs
@@ -149,39 +148,6 @@ def test_camilla_dict_channel_sugar_and_list_equivalent():
         {"pipeline": [{"type": "Filter", "channel": True, "names": ["x"]}]}
     )
     assert not gs.pipeline_contains_chain(weird, channels={1}, required_names=("x",))
-
-
-@pytest.mark.parametrize("definitions,references,valid", [
-    (False, False, True), (True, False, False),
-    (False, True, False), (True, True, False),
-])
-def test_static_proof_requires_no_unvalidated_bass_block(definitions, references, valid):
-    view = gs.view_from_camilla_dict({
-        "filters": {
-            "bass_ext_lt": {"type": "Gain", "parameters": {"gain": 0.0}},
-        } if definitions else {},
-        "pipeline": [{
-            "type": "Filter", "channels": [0, 2], "names": ["bass_ext_lt"],
-        }] if references else [],
-    })
-
-    evidence = gs.bass_extension_block_valid(view, {"authority_valid": True})
-
-    assert evidence.valid is valid
-    assert evidence.expected is False
-    assert evidence.definitions_present == (("bass_ext_lt",) if definitions else ())
-    assert evidence.reference_channels == ((0, 2) if references else ())
-    assert evidence.reason == (None if valid else "bass_extension_block_forbidden")
-
-
-@pytest.mark.parametrize("summary", [
-    {}, {"authority_valid": False}, {"authority_valid": 1},
-    {"authority_valid": True, "runtime_block_required": True},
-])
-def test_static_proof_cannot_substitute_for_bass_authority(summary):
-    view = gs.view_from_camilla_dict({"filters": {}, "pipeline": []})
-
-    assert not gs.bass_extension_block_valid(view, summary).valid
 
 
 # --------------------------------------------------------------------------- #

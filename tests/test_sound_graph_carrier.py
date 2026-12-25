@@ -24,10 +24,7 @@ from jasper.active_speaker.graph_types import (
     GRAPH_APPROVED_ACTIVE_RUNTIME,
     GRAPH_FLAT_FULL_RANGE,
 )
-from jasper.active_speaker.runtime_contract import (
-    NO_BASS_EXTENSION_PROFILE_SUMMARY,
-    classify_camilla_graph as _classify_camilla_graph,
-)
+from jasper.active_speaker.runtime_contract import classify_camilla_graph
 from jasper.platform.biquad import PeqFilter
 from jasper.fanin.coupling import RING_CAPTURE_DEVICE, RING_PLAYBACK_DEVICE
 from jasper.route.ring_wire import capture_kwargs_for_coupling
@@ -61,11 +58,6 @@ def _saved_passive_layout(tmp_path, monkeypatch):
     path = tmp_path / "output_topology.json"
     monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(path))
     save_output_topology(_full_range_stereo(), path)
-
-
-def classify_camilla_graph(*args, **kwargs):
-    kwargs.setdefault("bass_profile_summary", NO_BASS_EXTENSION_PROFILE_SUMMARY)
-    return _classify_camilla_graph(*args, **kwargs)
 
 
 def _real_active_applied_baseline(tmp_path):
