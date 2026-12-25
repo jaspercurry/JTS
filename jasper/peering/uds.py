@@ -21,13 +21,10 @@ from jasper.platform.log_event import log_event
 logger = logging.getLogger(__name__)
 
 
-# Reader timeout. Should be > arb_window_ms + some headroom for the
-# state machine to emit StartSession/StandDown. 1.0 s covers the max
-# arb window (500 ms) + slack.
+# Seconds for one command line to arrive after the connect.
 READ_TIMEOUT_SEC = 1.0
 
 
-# Type alias for the daemon-supplied callbacks.
 ArbitrateFn = Callable[[dict], Awaitable[dict]]
 NotifyStartFn = Callable[[str], Awaitable[None]]
 NotifyEndFn = Callable[[str, str], Awaitable[None]]
@@ -40,11 +37,8 @@ async def serve(
     notify_session_started: NotifyStartFn,
     notify_session_ended: NotifyEndFn,
 ) -> asyncio.AbstractServer:
-    """Start a Unix-socket server. Caller is responsible for await
-    server.close() / server.wait_closed() at shutdown.
-    """
-    # Remove stale socket file from a previous run (matches the pattern
-    # used by jasper-voice's UDS).
+    """The caller closes the returned server at shutdown."""
+    # A stale socket file from a previous run.
     try:
         os.unlink(path)
     except FileNotFoundError:
@@ -76,7 +70,6 @@ async def serve(
                     await notify_session_started(epoch)
                     response = {"result": "ok"}
             elif cmd == "SESSION_ENDED":
-                # arg is "<epoch> <reason>"
                 pieces = arg.split(maxsplit=1)
                 if not pieces:
                     response = {"result": "ERROR", "error": "missing epoch"}
@@ -107,10 +100,8 @@ async def serve(
                 pass
 
     server = await asyncio.start_unix_server(handle, path)
-    # Tighten permissions. The socket is created by jasper-control:jasper
-    # inside RuntimeDirectory=jasper-control; 0660 lets jasper-voice connect
-    # through the shared `jasper` group without exposing the RPC socket to
-    # other local users.
+    # 0660 lets jasper-voice connect through the shared `jasper` group, and no
+    # other local user.
     try:
         os.chmod(path, 0o660)
     except OSError as e:
@@ -131,21 +122,15 @@ def _parse_json_arg(arg: str) -> dict | None:
     return obj
 
 
-# ---------- Client helper (consumed by PeeringClient._send) ----------
-
 
 async def send_request(
     path: str, cmd: str, *, timeout: float = 1.0,
 ) -> dict:
-    """Connect to the peering UDS, send one command, read one response.
+    """Send one command, return the parsed JSON response.
 
-    Returns a dict (parsed JSON response). Raises:
-      - FileNotFoundError if the socket doesn't exist (daemon down)
-      - OSError / asyncio.TimeoutError for connect/read failures
-      - RuntimeError if the server returned nothing
-
-    Mirrors jasper.control.server._voice_socket_command's shape so
-    voice_daemon's caller can use the same try/except idiom.
+    Raises FileNotFoundError when the socket doesn't exist (daemon down), OSError
+    or TimeoutError on connect/read failures, and RuntimeError when the server
+    returned nothing.
     """
     async with asyncio.timeout(1.0):
         reader, writer = await asyncio.open_unix_connection(path)

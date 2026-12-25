@@ -15,25 +15,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
-# Two confidence scores within this distance are treated as tied for
-# purposes of the next-tier tiebreakers. 0.05 is wide enough to absorb
-# the per-frame jitter openWakeWord shows on the same audio + tight
-# enough that a clearly-better-positioned peer (gap > 0.05) wins
-# outright.
+# Scores within this distance are tied. 0.05 is wide enough to absorb the
+# per-frame jitter openWakeWord shows on the same audio.
 CONFIDENCE_TIE_EPS = 0.05
 
-# SNR gap (in dB) considered "close enough" for the RMS tiebreaker
-# to kick in. 3 dB ≈ 2× power; below that, the SNR estimate's own
-# noise dominates.
+# 3 dB ≈ 2× power; below that, the SNR estimate's own noise dominates.
 SNR_TIE_EPS_DB = 3.0
 
 @dataclass(frozen=True, slots=True)
 class WakeReport:
-    """One peer's claim on a wake event.
-
-    Immutable — these flow through the state machine as values, not
-    as references that get mutated mid-arbitration.
-    """
+    """One peer's claim on a wake event."""
 
     peer_id: str
     score: float          # openWakeWord confidence, [0.0, 1.0]
@@ -43,36 +34,31 @@ class WakeReport:
     can_serve: bool       # True if this peer can open an LLM session right now
 
     def __post_init__(self) -> None:
-        # Sanity: clamp out-of-range scores so a misbehaving peer can't
-        # corrupt the ranking. Frozen dataclass → object.__setattr__.
+        # A misbehaving peer must not corrupt the ranking with an out-of-range
+        # score.
         score = max(0.0, min(1.0, float(self.score)))
         if score != self.score:
             object.__setattr__(self, "score", score)
 
 
 def rank(reports: list[WakeReport]) -> str:
-    """Return the peer_id of the arbitration winner.
-
-    Raises ValueError on empty input — empty arbitration is a bug at
-    the caller (the local peer should always have contributed at
-    least its own report).
-    """
+    """The winner's peer_id. Raises ValueError on empty input: the local peer
+    always contributes its own report."""
     if not reports:
         raise ValueError("rank(): no reports to arbitrate")
 
-    # Tier 1: prefer servable peers. If none can serve, fall through
-    # to the full pool so exactly one peer plays the failure cue.
+    # Tier 1. If none can serve, exactly one peer still wins, to play the failure
+    # cue.
     pool = [r for r in reports if r.can_serve] or list(reports)
 
-    # Tier 2: confidence band (within eps of the top).
+    # Tier 2: confidence band.
     top_score = max(r.score for r in pool)
     pool = [r for r in pool if r.score >= top_score - CONFIDENCE_TIE_EPS]
     if len(pool) == 1:
         return pool[0].peer_id
 
-    # Tier 3: primary preference. If exactly one primary in the band,
-    # it wins. If multiple primaries (rare — the user shouldn't mark
-    # two), restrict subsequent tiers to the primaries.
+    # Tier 3: one primary in the band wins; several restrict the later tiers to
+    # themselves.
     primaries = [r for r in pool if r.primary]
     if len(primaries) == 1:
         return primaries[0].peer_id
@@ -89,14 +75,14 @@ def rank(reports: list[WakeReport]) -> str:
     if len(pool) == 1:
         return pool[0].peer_id
 
-    # Tier 5: RMS (exact, no eps — by now we're splitting hairs).
+    # Tier 5: RMS, exact.
     rms = [_rms_or_neg_inf(r) for r in pool]
     top_rms = max(rms)
     pool = [r for r in pool if _rms_or_neg_inf(r) == top_rms]
     if len(pool) == 1:
         return pool[0].peer_id
 
-    # Tier 6: deterministic final tiebreaker. Lexicographic peer_id.
+    # Tier 6: lexicographic.
     return min(pool, key=lambda r: r.peer_id).peer_id
 
 

@@ -30,54 +30,46 @@ class PeerState(str, Enum):
     SUPPRESSED = "suppressed"
 
 
-# ---------- Actions returned to caller ----------
-
 @dataclass(frozen=True, slots=True)
 class BroadcastWake:
-    """Caller should multicast a WAKE message with these fields."""
+    """Multicast a WAKE message with these fields."""
     epoch: str
     report: WakeReport
 
 
 @dataclass(frozen=True, slots=True)
 class BroadcastClaim:
-    """Caller should multicast a CLAIM message (winner announcement)."""
+    """Multicast a CLAIM (winner announcement)."""
     epoch: str
 
 
 @dataclass(frozen=True, slots=True)
 class BroadcastHeartbeat:
-    """Caller should multicast a HEART (winner is alive)."""
+    """Multicast a HEART (winner is alive)."""
     epoch: str
 
 
 @dataclass(frozen=True, slots=True)
 class BroadcastEnd:
-    """Caller should multicast an END (session over)."""
+    """Multicast an END (session over)."""
     epoch: str
     reason: str
 
 
 @dataclass(frozen=True, slots=True)
 class StartSession:
-    """Caller should ask jasper-voice to begin a turn.
-
-    The caller (peering UDS server) is responding to a `WAKE_PROPOSE`
-    request from voice. This action means "respond with WIN to that
-    pending request" — voice then proceeds with its existing
-    begin-turn flow.
-    """
+    """Answer voice's pending ARBITRATE with WIN; voice then begins its turn."""
     epoch: str
 
 
 @dataclass(frozen=True, slots=True)
 class StandDown:
-    """Caller should ask jasper-voice to abort the pending wake."""
+    """Answer voice's pending ARBITRATE with LOSE."""
 
 
 @dataclass(frozen=True, slots=True)
 class ScheduleTimer:
-    """Caller should fire `on_timer(timer_id)` at `at_monotonic`."""
+    """Fire `TimerFired(timer_id)` at `at_monotonic`."""
     timer_id: str
     at_monotonic: float
 
@@ -95,8 +87,6 @@ Action = (
 )
 
 
-# ---------- Events accepted ----------
-
 @dataclass(frozen=True, slots=True)
 class LocalWake:
     """jasper-voice fired wake locally; asking us to arbitrate."""
@@ -104,12 +94,11 @@ class LocalWake:
     snr_db: float | None
     rms_dbfs: float | None
     can_serve: bool
-    now: float          # monotonic seconds
+    now: float  # monotonic seconds, as in every event
 
 
 @dataclass(frozen=True, slots=True)
 class PeerWake:
-    """Received a WAKE message from a sibling peer."""
     epoch: str
     report: WakeReport
     now: float
@@ -117,7 +106,6 @@ class PeerWake:
 
 @dataclass(frozen=True, slots=True)
 class PeerClaim:
-    """Received a CLAIM message — sibling claims it won."""
     epoch: str
     peer_id: str
     now: float
@@ -125,7 +113,6 @@ class PeerClaim:
 
 @dataclass(frozen=True, slots=True)
 class PeerHeartbeat:
-    """Received a HEART message — sibling is still active."""
     epoch: str
     peer_id: str
     now: float
@@ -133,7 +120,6 @@ class PeerHeartbeat:
 
 @dataclass(frozen=True, slots=True)
 class PeerEnd:
-    """Received an END message — sibling session is over."""
     epoch: str
     peer_id: str
     reason: str
@@ -142,21 +128,20 @@ class PeerEnd:
 
 @dataclass(frozen=True, slots=True)
 class TimerFired:
-    """Previously-scheduled timer fired."""
     timer_id: str
     now: float
 
 
 @dataclass(frozen=True, slots=True)
 class VoiceSessionStarted:
-    """jasper-voice notified us its turn opened."""
+    """jasper-voice opened the turn it won."""
     epoch: str
     now: float
 
 
 @dataclass(frozen=True, slots=True)
 class VoiceSessionEnded:
-    """jasper-voice notified us its turn closed."""
+    """jasper-voice closed its turn."""
     epoch: str
     reason: str
     now: float
@@ -168,8 +153,6 @@ Event = (
 )
 
 
-# ---------- Configuration the state machine reads ----------
-
 @dataclass(frozen=True, slots=True)
 class StateMachineParams:
     peer_id: str
@@ -180,45 +163,30 @@ class StateMachineParams:
     heartbeat_timeout_sec: float = 2.0
 
 
-# ---------- Timer IDs used internally ----------
-
 TIMER_ARB_WINDOW = "arb_window"
 TIMER_HEARTBEAT_SEND = "heart_send"
 TIMER_HEARTBEAT_TIMEOUT = "heart_timeout"
 
 
-# ---------- The state machine ----------
-
 @dataclass
 class _Epoch:
-    """Mutable per-arbitration scratchpad."""
     epoch: str
     reports: dict[str, WakeReport] = field(default_factory=dict)
     started_at: float = 0.0
 
 
 class PeeringStateMachine:
-    """Pure event-driven state machine for one peer.
-
-    `handle(event)` returns a list of Actions the caller must execute.
-    `state` is the current PeerState. All other internal state is
-    transient and meant to be opaque to callers.
-    """
+    """`handle(event)` returns the Actions the caller must execute."""
 
     def __init__(self, params: StateMachineParams) -> None:
         self._p = params
         self._state = PeerState.IDLE
-        # The epoch currently being arbitrated (if state == CANDIDATE)
-        # or held during WINNER/ACTIVE. None in IDLE/SUPPRESSED unless
-        # we're tracking a foreign session.
+        # The epoch under arbitration (CANDIDATE) or held (WINNER/ACTIVE).
         self._epoch: Optional[_Epoch] = None
-        # When SUPPRESSED, remember the foreign session's epoch + peer
-        # so we know which heartbeats are relevant.
+        # Set while SUPPRESSED, so we know which heartbeats are relevant.
         self._foreign_epoch: Optional[str] = None
         self._foreign_peer: Optional[str] = None
         self._foreign_last_heartbeat: float = 0.0
-
-    # ---- public observers ----
 
     @property
     def state(self) -> PeerState:
@@ -229,8 +197,6 @@ class PeeringStateMachine:
         if self._epoch is not None:
             return self._epoch.epoch
         return self._foreign_epoch
-
-    # ---- main dispatcher ----
 
     def handle(self, event: Event) -> list[Action]:
         match event:
@@ -244,13 +210,9 @@ class PeeringStateMachine:
             case VoiceSessionEnded():   return self._on_voice_ended(event)
             case _:                     return []
 
-    # ---- event handlers ----
-
     def _on_local_wake(self, ev: LocalWake) -> list[Action]:
-        # In SUPPRESSED, only a strong wake breaks the suppression.
-        # Below the break threshold, stand voice down so its pending
-        # ARBITRATE resolves (the user can walk to the active speaker
-        # or wait for the session to end).
+        # Below the break threshold, stand voice down so its pending ARBITRATE
+        # resolves.
         if self._state is PeerState.SUPPRESSED:
             if ev.score < self._p.break_threshold:
                 logger.debug(
@@ -258,7 +220,6 @@ class PeeringStateMachine:
                     ev.score, self._foreign_peer,
                 )
                 return [StandDown()]
-            # Strong wake — break suppression, enter arbitration.
             log_event(
                 logger,
                 "peering.suppression.broken",
@@ -267,10 +228,9 @@ class PeeringStateMachine:
             )
             self._clear_foreign_session()
 
-        # CANDIDATE: an arbitration is already in flight for this
-        # utterance — most often one adopted from a peer's WAKE that
-        # our own detector then confirms locally. Stand voice down
-        # rather than leave its ARBITRATE hanging.
+        # An arbitration is already in flight for this utterance, most often one
+        # adopted from a peer's WAKE that our own detector then confirms. Stand
+        # voice down rather than leave its ARBITRATE hanging.
         if self._state is PeerState.CANDIDATE:
             return [StandDown()]
 
@@ -290,19 +250,10 @@ class PeeringStateMachine:
         return ended + self._begin_candidate(ev)
 
     def _on_peer_wake(self, ev: PeerWake) -> list[Action]:
-        # Peer is reporting their own wake. Three cases:
-        #
-        # 1. We're IDLE and haven't seen this epoch yet → enter
-        #    CANDIDATE on the foreign epoch (so our local detector
-        #    can join when it fires). We don't bid ourselves yet.
-        # 2. We're CANDIDATE: collect their report into the current
-        #    arbitration.
-        # 3. We're WINNER/ACTIVE/SUPPRESSED: ignore — out of band.
         if self._state is PeerState.IDLE:
-            # Adopt foreign epoch as a candidate; we have no local
-            # report yet but we're tracking. Schedule the arb-window
-            # timer based on when we saw THIS peer's WAKE — best-effort
-            # approximation of when the foreign peer started arbitration.
+            # Adopt the foreign epoch without a bid of our own, so our detector
+            # can join when it fires. The window starts when we saw THIS WAKE: an
+            # approximation of when the foreign peer started.
             self._state = PeerState.CANDIDATE
             self._epoch = _Epoch(epoch=ev.epoch, started_at=ev.now)
             self._epoch.reports[ev.report.peer_id] = ev.report
@@ -314,10 +265,8 @@ class PeeringStateMachine:
         if self._state is PeerState.CANDIDATE and self._epoch is not None:
             if ev.epoch == self._epoch.epoch:
                 self._epoch.reports[ev.report.peer_id] = ev.report
-            # Different epoch — duplicate utterance race. Two epochs
-            # were created near-simultaneously; gossip-dedup by epoch
-            # value (lower UUID wins). We side with the smaller epoch
-            # to converge.
+            # Two epochs created near-simultaneously for one utterance: every
+            # peer sides with the smaller epoch, so they converge.
             elif ev.epoch < self._epoch.epoch:
                 logger.debug(
                     "epoch race: replacing %s with smaller %s",
@@ -326,9 +275,7 @@ class PeeringStateMachine:
                 old_reports = self._epoch.reports
                 self._epoch = _Epoch(epoch=ev.epoch, started_at=ev.now)
                 self._epoch.reports[ev.report.peer_id] = ev.report
-                # Carry forward any reports from the abandoned epoch
-                # under the new key — they were heard for the same
-                # utterance.
+                # The abandoned epoch's reports are for the same utterance.
                 for r in old_reports.values():
                     self._epoch.reports.setdefault(r.peer_id, r)
             return []
@@ -336,24 +283,13 @@ class PeeringStateMachine:
         return []
 
     def _on_peer_claim(self, ev: PeerClaim) -> list[Action]:
-        # Some peer is claiming the session for epoch ev.epoch. If we
-        # were arbitrating that epoch, concede; either way, enter
-        # SUPPRESSED unless it's our own claim (loopback).
         if ev.peer_id == self._p.peer_id:
             return []  # our own multicast loopback — already in WINNER
 
-        # A live local session owns the conversation until it ends on
-        # its own terms (session stickiness).
-        # A foreign CLAIM while we're ACTIVE is out of band: it belongs
-        # to a *different* wake elsewhere in the house (the multicast
-        # group is shared household-wide regardless of which wake a
-        # message belongs to), or it's a stray same-epoch race
-        # straggler. Either way it must NOT tear down our live session.
-        # This mirrors _on_peer_wake's "out of band" case (state
-        # WINNER/ACTIVE/SUPPRESSED ignore foreign wakes). Forcing
-        # SUPPRESSED here would clobber the ACTIVE session's bookkeeping
-        # and let an unrelated wake in another room tear down a live
-        # conversation (DA-0021).
+        # A live local session owns the conversation until it ends. The multicast
+        # group is shared by the whole house, so a foreign CLAIM belongs to a
+        # different wake elsewhere, or is a same-epoch straggler; neither may tear
+        # this session down.
         if self._state is PeerState.ACTIVE:
             logger.debug(
                 "foreign claim (peer=%s epoch=%s) ignored: local session active",
@@ -363,8 +299,7 @@ class PeeringStateMachine:
 
         actions: list[Action] = []
 
-        # If we were in WINNER for the same epoch, we lost a race —
-        # the other peer also concluded it won. Concede.
+        # We lost a race: the other peer also concluded it won this epoch.
         if self._state is PeerState.WINNER and self._epoch and self._epoch.epoch == ev.epoch:
             log_event(
                 logger,
@@ -376,21 +311,17 @@ class PeeringStateMachine:
             actions.append(CancelTimer(timer_id=TIMER_HEARTBEAT_SEND))
             self._reset_epoch()
 
-        # Same-epoch CLAIM: the peer won the round we are bidding in.
-        # Cancel the pending arb-window timer + tell voice to stand
-        # down. Without the StandDown, the pending ARBITRATE RPC would
-        # hang until its hard timeout.
+        # Without the StandDown, the pending ARBITRATE would hang until its hard
+        # timeout.
         if self._state is PeerState.CANDIDATE:
             if not (self._epoch and self._epoch.epoch == ev.epoch):
-                # Different epoch — an unrelated wake elsewhere in the
-                # house (DA-0021, candidate side). Keep arbitrating: if
-                # we conceded here nobody would answer the local user.
+                # An unrelated wake elsewhere in the house. If we conceded here,
+                # nobody would answer the local user.
                 return []
             actions.append(StandDown())
             actions.append(CancelTimer(timer_id=TIMER_ARB_WINDOW))
             self._reset_epoch()
 
-        # Enter SUPPRESSED for the foreign session
         self._state = PeerState.SUPPRESSED
         self._foreign_epoch = ev.epoch
         self._foreign_peer = ev.peer_id
@@ -402,15 +333,12 @@ class PeeringStateMachine:
         return actions
 
     def _on_peer_heartbeat(self, ev: PeerHeartbeat) -> list[Action]:
-        # Only relevant in SUPPRESSED for the matching foreign session.
         if (
             self._state is PeerState.SUPPRESSED
             and ev.epoch == self._foreign_epoch
             and ev.peer_id == self._foreign_peer
         ):
             self._foreign_last_heartbeat = ev.now
-            # Reschedule the timeout for `heartbeat_timeout_sec` from
-            # the most recent heartbeat.
             return [ScheduleTimer(
                 timer_id=TIMER_HEARTBEAT_TIMEOUT,
                 at_monotonic=ev.now + self._p.heartbeat_timeout_sec,
@@ -443,8 +371,6 @@ class PeeringStateMachine:
         return []
 
     def _on_voice_started(self, ev: VoiceSessionStarted) -> list[Action]:
-        # voice confirms it opened a session for our winning epoch.
-        # Begin heartbeating.
         if self._state is PeerState.WINNER and self._epoch and self._epoch.epoch == ev.epoch:
             self._state = PeerState.ACTIVE
             return self._send_heartbeat_and_reschedule(ev.now)
@@ -460,8 +386,6 @@ class PeeringStateMachine:
             return self._end_own_session(ev.reason)
         return []
 
-    # ---- internal helpers ----
-
     def _end_own_session(self, reason: str) -> list[Action]:
         """Release the peers our CLAIM suppressed and return to IDLE."""
         assert self._epoch is not None
@@ -474,7 +398,6 @@ class PeeringStateMachine:
         ]
 
     def _begin_candidate(self, ev: LocalWake) -> list[Action]:
-        """Start a new arbitration for a local wake."""
         import uuid as _uuid
         epoch = str(_uuid.uuid4())
         own_report = WakeReport(
@@ -497,14 +420,11 @@ class PeeringStateMachine:
         ]
 
     def _close_arbitration(self, now: float) -> list[Action]:
-        """Arb window elapsed — apply ranking, decide winner."""
         if self._state is not PeerState.CANDIDATE or self._epoch is None:
             return []
         reports = list(self._epoch.reports.values())
         if not reports:
-            # No reports at all (we tracked a foreign epoch but the
-            # peer never sent its WAKE, and we never local-waked). Just
-            # back to IDLE.
+            # We tracked a foreign epoch but its WAKE never arrived.
             self._reset_epoch()
             self._state = PeerState.IDLE
             return []
@@ -523,7 +443,6 @@ class PeeringStateMachine:
                 StartSession(epoch=epoch),
             ]
         else:
-            # We lost. Find the winner's score for log clarity.
             winner = next(r for r in reports if r.peer_id == winner_id)
             my_score = self._epoch.reports.get(
                 self._p.peer_id, None,
@@ -537,7 +456,6 @@ class PeeringStateMachine:
                 my_score=f"{my_score.score:.2f}" if my_score else "n/a",
             )
             actions: list[Action] = [StandDown()]
-            # Enter SUPPRESSED tracking the winner.
             self._reset_epoch()
             self._state = PeerState.SUPPRESSED
             self._foreign_epoch = epoch
@@ -573,8 +491,8 @@ class PeeringStateMachine:
             )
             self._clear_foreign_session()
             self._state = PeerState.IDLE
-        # else: a heartbeat snuck in between scheduling and firing —
-        # the receiver already rescheduled, do nothing here.
+        # Otherwise a heartbeat arrived between scheduling and firing, and its
+        # handler already rescheduled.
         return []
 
     def _reset_epoch(self) -> None:
