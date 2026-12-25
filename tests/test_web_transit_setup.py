@@ -14,7 +14,6 @@ import logging
 import stat
 import urllib.parse
 from html.parser import HTMLParser
-from unittest.mock import Mock
 
 import pytest
 
@@ -479,8 +478,6 @@ def test_a_routes_key_clear_whose_delete_fails_flashes_a_failure(
         transit_setup, "restart_voice_daemon",
         lambda: RestartResult(restarts.append(None) or RestartOutcome.RAN),
     )
-    flash_error = Mock(wraps=transit_setup.flash_error)
-    monkeypatch.setattr(transit_setup, "flash_error", flash_error)
     secret = tmp_path / "google_routes.env"
     atomic_io.write_env_file(
         str(secret), {"GOOGLE_ROUTES_API_KEY": "AIzaSySynthetic-Kept_Key"},
@@ -503,9 +500,9 @@ def test_a_routes_key_clear_whose_delete_fails_flashes_a_failure(
     )
     h.do_POST()
 
-    flash_error.assert_called_once()
     assert h.status == int(http.HTTPStatus.SEE_OTHER)
     assert h.header_values("Location") == ["./"]
+    assert h.header_values("Set-Cookie")[0].startswith("jts_flash=danger")
     assert restarts == []
     assert secret.exists()
 

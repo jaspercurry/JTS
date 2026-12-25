@@ -245,6 +245,7 @@ def canonical_page(
     module: str = "",
     back_href: str = "",
     status_msg: str = "",
+    notice_html: str = "",
     main_class: str = "page",
     **header: str,
 ) -> bytes:
@@ -263,9 +264,10 @@ def canonical_page(
       * the page's ES module (`module`, a path under /assets/).
 
     With `back_href` the page has the shared header: `body` is then the inside
-    of `<main>`, below the banner for `status_msg` (`canonical_banner`), and
-    `header` takes the other slots of `canonical_header()`. Without it `body`
-    supplies its own <header>/<main>, or a script builds them.
+    of `<main>`, below the banner for `status_msg` (`canonical_banner`),
+    `notice_html` is markup above `<main>`, and `header` takes the other slots
+    of `canonical_header()`. Without it `body` supplies its own
+    <header>/<main>, or a script builds them.
 
     An install-time render passes `app_css_version` (the build SHA the run
     installs — /var/lib/jasper/build.txt still holds the PRIOR one while
@@ -281,6 +283,7 @@ def canonical_page(
     head_extra = "\n".join(part for part in (csrf, page_link) if part)
     if back_href:
         body = f"""{canonical_header(title, back_href=back_href, **header)}
+{notice_html}
 <main class="{main_class}">
 {canonical_banner(status_msg)}
 {body}
