@@ -2,11 +2,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! Assistant/cue playout ledger.
-//!
-//! The ledger records what Python asked to play and what the output
-//! clock actually wrote/drained. Provider-specific truncation can stay
-//! in Python as long as it receives the core datum here:
+//! Assistant/cue playout ledger: what Python asked to play and what the output clock
+//! wrote and drained. Provider-specific truncation stays in Python, which needs only
 //! `audio_played_ms`.
 
 use crate::types::SegmentKind;
@@ -44,11 +41,7 @@ pub struct PlayoutSegment {
     pub flush_monotonic_ns: Option<u64>,
 }
 
-/// Immutable snapshot emitted when a segment is flushed.
-///
-/// The newtype preserves the event/segment distinction without duplicating the
-/// segment's complete field schema. Field access transparently dereferences to
-/// the captured [`PlayoutSegment`].
+/// Snapshot emitted when a segment is flushed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlayoutEvent(PlayoutSegment);
 
@@ -209,9 +202,8 @@ impl PlayoutLedger {
             .expect("unknown playout segment id")
     }
 
-    /// Whether `id`'s segment has received SEGMENT_END (or was flushed).
-    /// Returns false for an unknown id (e.g. pruned), so a late completion for
-    /// a long-gone segment is simply dropped rather than panicking.
+    /// Whether `id`'s segment has received SEGMENT_END (or was flushed). False for an
+    /// unknown (pruned) id, so a late completion does not panic.
     pub fn is_ended(&self, id: SegmentId) -> bool {
         self.segments
             .iter()

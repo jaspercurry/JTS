@@ -24,12 +24,9 @@ const REF_OUTPUT_QUEUE_CAPACITY: usize = 32;
 const CHIP_REF_RETRY_INITIAL: Duration = Duration::from_secs(1);
 const CHIP_REF_RETRY_MAX: Duration = Duration::from_secs(30);
 const CHIP_REF_WORKER_POLL: Duration = Duration::from_millis(200);
-/// Minimum spacing between chip-ref degraded (`reason=write_failed`) log lines.
-/// A sustained open-OK -> write-fail flap would otherwise emit one WARN per
-/// failed period — issue #1245 observed 4382 lines in ~4 days, the single most
-/// frequent event on the box. The first failure of an episode logs
-/// immediately; subsequent failures within this window are suppressed and
-/// counted, then folded (as `suppressed=N`) into the next line.
+/// Minimum spacing between `reason=write_failed` log lines: an open-OK -> write-fail
+/// flap fails every period (#1245). Suppressed failures are counted and folded into the
+/// next line as `suppressed=N`.
 const CHIP_REF_DEGRADED_LOG_INTERVAL: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Copy)]
@@ -256,9 +253,7 @@ fn run_chip_ref_writer(
     );
 }
 
-/// Rate limiter for the chip-ref degraded (`reason=write_failed`) log line.
-/// See [`CHIP_REF_DEGRADED_LOG_INTERVAL`]. Pure and clock-injected so the
-/// suppression policy is unit-tested without a live worker or sleeping.
+/// Rate limiter for the `reason=write_failed` log line. Clock-injected for the tests.
 struct ChipRefDegradedLog {
     last_emit: Option<Instant>,
     suppressed: u64,
@@ -272,10 +267,8 @@ impl ChipRefDegradedLog {
         }
     }
 
-    /// Record a degraded occurrence at `now`. Returns `Some(n)` — where `n` is
-    /// how many occurrences were suppressed since the last emit — when a line
-    /// should be printed, or `None` when this one is folded into the running
-    /// suppressed count (the previous emit is < `interval` old).
+    /// `Some(n)`: log a line that folds in the `n` occurrences suppressed since the
+    /// last one. `None`: this one is suppressed too.
     fn note(&mut self, now: Instant, interval: Duration) -> Option<u64> {
         match self.last_emit {
             Some(last) if now.duration_since(last) < interval => {
@@ -298,26 +291,17 @@ impl ChipRefDegradedLog {
     }
 }
 
-/// What the chip-ref writer should log for one write result. Pure so the full
-/// anti-spam policy — `recovery=1` once per real outage plus the rate-limited
-/// failure line — is unit-tested as a whole, not just the limiter primitive
-/// (#1245). The worker owns the log line, the PCM teardown, and STATUS;
-/// this owns the degraded-state transition and the log decision.
+/// What the writer logs for one write result. `Recovered` is the first good write after
+/// a degraded episode (`recovery=1`).
 #[derive(Debug, PartialEq, Eq)]
 enum ChipRefWriteLog {
-    /// Healthy write within a healthy episode — nothing to log.
     Silent,
-    /// First good write after a degraded episode — emit `recovery=1`.
     Recovered,
-    /// Write failed and this occurrence should log (`suppressed` folded in).
     Failed { suppressed: u64 },
-    /// Write failed but the line is rate-limited away.
     FailedSuppressed,
 }
 
-/// Decide what to log for one write outcome (`failed`), advancing the degraded
-/// flag and the rate-limiter in lockstep. This is the SINGLE owner of the
-/// chip-ref write-path degraded-state transition. See [`ChipRefWriteLog`].
+/// The SINGLE owner of the write path's degraded-state transition.
 fn chip_ref_write_log(
     failed: bool,
     degraded: &mut bool,
@@ -332,8 +316,7 @@ fn chip_ref_write_log(
             None => ChipRefWriteLog::FailedSuppressed,
         }
     } else if *degraded {
-        // First good write after a degraded episode: a real recovery. Reset the
-        // limiter so a later, unrelated outage logs immediately.
+        // A later, unrelated outage logs immediately.
         *degraded = false;
         log.reset();
         ChipRefWriteLog::Recovered
@@ -370,13 +353,9 @@ fn run_chip_ref_writer_with<P, Open, WritePeriod>(
                     drop_stale_packets(queue, state);
                     state.mark_chip_ref_writer_active(true);
                     if !degraded_logged {
-                        // First open of a healthy episode (startup, or a clean
-                        // reopen not preceded by a write failure): confirm the
-                        // writer came up. A reopen DURING a degraded
-                        // open-OK -> write-fail flap stays silent here — the
-                        // `recovery=1` line is emitted on the first successful
-                        // WRITE below, so a persistent flap cannot spam a false
-                        // "recovered" once per cycle (#1245).
+                        // A reopen during a write-fail flap stays silent: `recovery=1`
+                        // is logged on the first good WRITE, so a flap cannot report a
+                        // false recovery each cycle (#1245).
                         log::info!(
                             "event=outputd.chip_ref.active pcm={} recovery=0",
                             config.pcm_name,
@@ -418,9 +397,6 @@ fn run_chip_ref_writer_with<P, Open, WritePeriod>(
                         recoveries: report.recoveries,
                         write_failed: failed,
                     });
-                    // Anti-spam decision + degraded-state transition live in one
-                    // pure place (unit-tested); the worker owns only the PCM
-                    // teardown, STATUS, and the log IO.
                     let log_action = chip_ref_write_log(
                         failed,
                         &mut degraded_logged,
@@ -436,9 +412,6 @@ fn run_chip_ref_writer_with<P, Open, WritePeriod>(
                     }
                     match log_action {
                         ChipRefWriteLog::Recovered => {
-                            // A genuine recovery: the sink reopened AND a period
-                            // actually landed — emitted once per real outage,
-                            // never once per open-OK -> write-fail flap cycle.
                             log::info!(
                                 "event=outputd.chip_ref.active pcm={} recovery=1",
                                 config.pcm_name,
@@ -466,9 +439,9 @@ fn run_chip_ref_writer_with<P, Open, WritePeriod>(
     state.mark_chip_ref_writer_active(false);
 }
 
-/// Drop what queued while the PCM was opening. The stream starts itself once
-/// one period is queued, so a backlog written first would stay queued ahead of
-/// every later packet and sit the reference that far behind the speaker (#5729).
+/// Drop what queued while the PCM was opening. The stream starts itself once one period
+/// is queued, so a backlog written first would stay ahead of every later packet and
+/// delay the reference (#5729).
 fn drop_stale_packets(queue: &WriterQueue, state: &OutputdState) {
     while let Ok(packet) = queue.packets.try_recv() {
         state.mark_chip_ref_dequeued(packet.frames());
@@ -604,56 +577,42 @@ mod tests {
 
     #[test]
     fn chip_ref_degraded_log_rate_limits_a_write_fail_flap() {
-        // #1245: an open-OK -> write-fail flap must not emit one line per
-        // failed period. The first failure of an episode logs; the rest are
-        // suppressed and counted until the interval elapses, then summarised.
         let mut log = ChipRefDegradedLog::new();
         let t0 = Instant::now();
         let interval = Duration::from_secs(300);
 
-        // First failure logs immediately, nothing suppressed yet.
         assert_eq!(log.note(t0, interval), Some(0));
-        // A rapid flap within the window is suppressed and counted, not logged.
         assert_eq!(log.note(t0 + Duration::from_secs(1), interval), None);
         assert_eq!(log.note(t0 + Duration::from_secs(2), interval), None);
         assert_eq!(log.note(t0 + Duration::from_secs(60), interval), None);
-        // Once the window elapses, one summary line carries the suppressed count
-        // and the counter resets.
+        // Once the window elapses, one line carries the suppressed count.
         assert_eq!(log.note(t0 + Duration::from_secs(300), interval), Some(3));
         assert_eq!(log.note(t0 + Duration::from_secs(301), interval), None);
 
-        // A genuine recovery resets the limiter: the next failure logs at once.
         log.reset();
         assert_eq!(log.note(t0 + Duration::from_secs(600), interval), Some(0));
     }
 
     #[test]
     fn chip_ref_write_log_recovers_once_and_rate_limits_failures() {
-        // #1245: pin the full write-result wiring, not just the limiter —
-        // `recovery=1` fires once per real outage and the failure line is
-        // rate-limited across a sustained open-OK -> write-fail flap.
         let mut degraded = false;
         let mut log = ChipRefDegradedLog::new();
         let t0 = Instant::now();
         let interval = Duration::from_secs(300);
         let s = |n| Duration::from_secs(n);
 
-        // Healthy writes log nothing and keep us out of a degraded episode.
         assert_eq!(
             chip_ref_write_log(false, &mut degraded, &mut log, t0, interval),
             ChipRefWriteLog::Silent
         );
         assert!(!degraded);
 
-        // First failure opens the episode and logs immediately.
         assert_eq!(
             chip_ref_write_log(true, &mut degraded, &mut log, t0 + s(1), interval),
             ChipRefWriteLog::Failed { suppressed: 0 }
         );
         assert!(degraded);
 
-        // A flap (reopen succeeds, next write fails) within the window is
-        // suppressed and counted — no per-cycle spam.
         assert_eq!(
             chip_ref_write_log(true, &mut degraded, &mut log, t0 + s(2), interval),
             ChipRefWriteLog::FailedSuppressed
@@ -663,14 +622,12 @@ mod tests {
             ChipRefWriteLog::FailedSuppressed
         );
 
-        // Once the interval elapses, one summary line carries the count.
         assert_eq!(
             chip_ref_write_log(true, &mut degraded, &mut log, t0 + s(301), interval),
             ChipRefWriteLog::Failed { suppressed: 2 }
         );
 
-        // A good write is a genuine recovery: logged once, and it resets the
-        // limiter so the NEXT outage logs immediately rather than suppressed.
+        // A good write resets the limiter, so the NEXT outage logs immediately.
         assert_eq!(
             chip_ref_write_log(false, &mut degraded, &mut log, t0 + s(302), interval),
             ChipRefWriteLog::Recovered
@@ -836,8 +793,7 @@ mod tests {
 
     #[test]
     fn chip_ref_open_drops_what_queued_while_it_opened() {
-        // #5729: a packet written ahead of the stream start stays queued ahead
-        // of every later one, so the first write after an open is the freshest.
+        // #5729: the first write after an open must be the freshest packet.
         let state = chip_ref_state();
         let shutdown = Arc::new(AtomicBool::new(false));
         let written = Arc::new(Mutex::new(Vec::new()));
