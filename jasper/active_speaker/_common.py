@@ -12,10 +12,6 @@ from typing import Any, Collection, Mapping
 from jasper.platform.json_fields import JsonFields, issue
 
 
-# Float round-trip noise only; must never bridge a real crossover setting change.
-REGION_FC_MATCH_TOLERANCE_HZ = 1e-6
-
-
 # See ADR-0019: a changed topology is a disclosure.
 BASELINE_TOPOLOGY_CHANGED = "active_baseline_topology_changed"
 
@@ -64,15 +60,6 @@ MANUAL_CANDIDATE_FIELDS = {
 
 def blocker_issue(code: str, message: str) -> dict[str, str]:
     return issue("blocker", code, message)
-
-
-def gate(gate_id: str, *, label: str, passed: bool, message: str) -> dict[str, Any]:
-    return {
-        "id": gate_id,
-        "label": label,
-        "passed": bool(passed),
-        "message": message,
-    }
 
 
 def coerce_finite_float(value: Any) -> float | None:

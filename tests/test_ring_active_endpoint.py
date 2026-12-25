@@ -1039,8 +1039,6 @@ def test_the_emitters_default_to_todays_literals_byte_for_byte():
     """Q6's inertness claim, proven by EMISSION IDENTITY rather than argued."""
     preset = _mono_two_way_preset()
     emitters = (
-        active_camilla_yaml.emit_active_speaker_startup_config,
-        active_camilla_yaml.emit_active_speaker_commissioning_config,
         active_camilla_yaml.emit_active_speaker_program_config,
         active_camilla_yaml.emit_active_speaker_baseline_config,
     )
@@ -1102,7 +1100,7 @@ def test_the_parked_graph_measures_its_capture_rate_over_an_hour():
 def test_the_ring_geometry_reaches_the_emitted_yaml():
     """...and the parameters actually carry the ring's values when asked."""
     preset = _mono_two_way_preset()
-    yaml = active_camilla_yaml.emit_active_speaker_startup_config(
+    yaml = active_camilla_yaml.emit_active_speaker_baseline_config(
         preset,
         playback_device=RING_ACTIVE_PLAYBACK_DEVICE,
         queuelimit=1,
@@ -1138,20 +1136,20 @@ def test_the_width_refusal_actually_fires_through_an_emitter(monkeypatch):
         "jasper.active_speaker.camilla_yaml.devices.MAX_RING_CHANNELS", 1
     )
     with pytest.raises(ActiveSpeakerConfigError, match="active-ring playback"):
-        active_camilla_yaml.emit_active_speaker_startup_config(
+        active_camilla_yaml.emit_active_speaker_baseline_config(
             preset,
             playback_device=RING_ACTIVE_PLAYBACK_DEVICE,
         )
     # The SAME emit onto the ALSA lane is untouched by the guard — so the
     # refusal above is the ring rule firing, not a generic width complaint.
-    active_camilla_yaml.emit_active_speaker_startup_config(
+    active_camilla_yaml.emit_active_speaker_baseline_config(
         preset,
         playback_device=ACTIVE_OUTPUTD_PLAYBACK_DEVICE,
     )
     # ...and with the real bound restored, the ring emit succeeds — so the
     # refusal is the bound, not the device.
     monkeypatch.undo()
-    active_camilla_yaml.emit_active_speaker_startup_config(
+    active_camilla_yaml.emit_active_speaker_baseline_config(
         preset,
         playback_device=RING_ACTIVE_PLAYBACK_DEVICE,
     )
@@ -1163,8 +1161,8 @@ def test_the_width_refusal_actually_fires_through_an_emitter(monkeypatch):
         for path in sorted(Path(active_camilla_yaml.__file__).parent.rglob("*.py"))
     )
     call_sites = _re.findall(r"^\s+_assert_ring_playback_width\(", source, _re.M)
-    assert len(call_sites) == 4, (
-        f"expected 4 emitter call sites of _assert_ring_playback_width, found "
+    assert len(call_sites) == 2, (
+        f"expected 2 emitter call sites of _assert_ring_playback_width, found "
         f"{len(call_sites)} — a new active emitter must ask, or an existing one "
         "stopped asking"
     )

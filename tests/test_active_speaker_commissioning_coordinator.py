@@ -44,7 +44,7 @@ def _ready_design() -> dict:
 def _ready_preview() -> dict:
     return {
         "kind": "jts_active_speaker_crossover_preview",
-        "status": "ready_for_protected_staging",
+        "status": "ready",
     }
 
 

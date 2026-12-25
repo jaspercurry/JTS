@@ -1159,7 +1159,7 @@ def _seed_baseline_apply_environment(monkeypatch, tmp_path):
         "JASPER_DSP_APPLY_STATE_PATH", str(tmp_path / "dsp_apply_state.json")
     )
 
-    preset, issues, _gates = compile_preset_from_crossover_preview(topology, preview)
+    preset, issues = compile_preset_from_crossover_preview(topology, preview)
     assert preset is not None, issues
     return topology, preset
 
@@ -1235,7 +1235,7 @@ def _seed_alternative_apply(
     preview = ensure_crossover_preview_ready()
     from jasper.active_speaker.preset_binding import compile_preset_from_crossover_preview
 
-    configured_preset, issues, _ = compile_preset_from_crossover_preview(
+    configured_preset, issues = compile_preset_from_crossover_preview(
         topology, preview,
     )
     assert configured_preset is not None, issues
@@ -1340,7 +1340,7 @@ def test_an_as_declared_apply_leaves_the_declaration_alone(monkeypatch, tmp_path
 
     _seed_alternative_apply(monkeypatch, tmp_path)
     preview = ensure_crossover_preview_ready()
-    configured_preset, issues, _gates = compile_preset_from_crossover_preview(
+    configured_preset, issues = compile_preset_from_crossover_preview(
         load_output_topology(), preview,
     )
     assert configured_preset is not None, issues
@@ -1737,9 +1737,9 @@ def test_v2_session_start_ensures_preview_and_survives_start_over_then_reapply(
 
     assert reset_status == 200
     reensured = ensure_crossover_preview_ready()
-    assert reensured["status"] == "ready_for_protected_staging"
+    assert reensured["status"] == "ready"
 
-    preset_again, issues, _gates = compile_preset_from_crossover_preview(
+    preset_again, issues = compile_preset_from_crossover_preview(
         topology, reensured,
     )
     assert preset_again is not None, issues
@@ -2215,7 +2215,7 @@ def test_a_restore_by_fingerprint_moves_the_declaration_back(monkeypatch, tmp_pa
     from jasper.active_speaker.design_draft import load_design_draft
 
     selected = _seed_alternative_apply(monkeypatch, tmp_path)
-    preset, _, _ = compile_preset_from_crossover_preview(load_output_topology(), build_crossover_preview(load_design_draft()))
+    preset, _ = compile_preset_from_crossover_preview(load_output_topology(), build_crossover_preview(load_design_draft()))
     previous = _run6_measured_candidate(preset)
     cam = _FakeApplyCam()
     applied = _apply({"candidate": previous.to_dict(), "expected_candidate_fingerprint": previous.fingerprint},

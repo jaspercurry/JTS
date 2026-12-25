@@ -201,7 +201,7 @@ def _way1_ready_to_apply_payload(tmp_path):
         FakeSeams(),
         index_phase_map=_WAY1_INDEX_PHASE_MAP,
         gain_plan_db={"full_range": -11.0},
-        source_preset=commission_wiring.resolve_capture_preset(topology),
+        source_preset=commission_wiring.resolve_commission_preset(topology, None),
     )
     candidate = _way1_candidate(conductor,
         _way1_measure_analysis(_phase_program(conductor, PHASE_MEASURE))

@@ -5,7 +5,7 @@
 """Driver test-signal bounds for active speakers.
 
 The global test-frequency range, the per-role sweep durations, and the
-protective tweeter high-pass corner derived from a preset. Side-effect free.
+crossover corner and declared floor that protect a driver. Side-effect free.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ from jasper.platform.json_fields import as_float
 
 from .profile import ActiveSpeakerPreset
 
-PROTECTIVE_TWEETER_HP_MULTIPLIER = 2.0
 MIN_DRIVER_TEST_FREQUENCY_HZ = 20.0
 # Kept in lockstep with jasper.audio_measurement.program.MEASURE_SWEEP_F_HI_HZ
 # (#1668): both name the same "no driver test tone goes above this" global
@@ -62,12 +61,11 @@ def strictest_crossover_highpass_hz(
     """The strictest (highest) crossover corner that high-passes ``role``.
 
     One derivation of "the crossover corner this driver is protected at", so
-    the protective-high-pass clamp below, the L0 emit gate that refuses a
-    below-floor graph
+    the L0 emit gate that refuses a below-floor graph
     (``camilla_yaml.gates._assert_tweeter_crossover_honours_declared_floor``), and
     the apply path's check
-    (``crossover_declaration.assert_crossover_honours_declared_floor``) all
-    compare the same number.
+    (``crossover_declaration.assert_crossover_honours_declared_floor``) compare
+    the same number.
     """
 
     role_id = str(role or "").strip().lower()
@@ -92,35 +90,6 @@ def declared_protection_floor_hz(
 
     spec = preset.drivers.get(str(role or "").strip().lower())
     return _finite_positive(getattr(spec, "protection_highpass_floor_hz", None))
-
-
-def protective_tweeter_highpass_frequency_hz(
-    preset: ActiveSpeakerPreset,
-    role: str,
-) -> float | None:
-    """Return the extra commissioning tweeter high-pass emitted in CamillaDSP.
-
-    Defense in depth in series with the crossover high-pass, so it is derived
-    at a multiple of the crossover corner — but it is CLAMPED UP to the
-    driver's own declared protection floor. Without that clamp the protection
-    tracks the crossover downwards: a candidate crossing 1.3 octaves below a
-    5000 Hz declared floor produced a 4000 Hz "protective" high-pass, i.e. the
-    guard followed the very error it exists to catch (issue #2491). The clamp
-    only ever raises the corner, and only when
-    a floor is declared; an undeclared driver keeps the unclamped multiple.
-    """
-
-    role_id = str(role or "").strip().lower()
-    if role_id != "tweeter":
-        return None
-    strictest_fc = strictest_crossover_highpass_hz(preset, role_id)
-    if strictest_fc is None:
-        return None
-    derived = strictest_fc * PROTECTIVE_TWEETER_HP_MULTIPLIER
-    floor = declared_protection_floor_hz(preset, role_id)
-    if floor is None:
-        return derived
-    return max(floor, derived)
 
 
 def _finite_positive(value: Any) -> float | None:

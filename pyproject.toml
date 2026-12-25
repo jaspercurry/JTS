@@ -176,7 +176,7 @@ include = ["jasper", "jasper.*"]
 "jasper" = ["py.typed"]
 "jasper.data" = ["*.csv"]
 "jasper.turntable" = ["README.md", "vendor/*.md", "vendor/*.json", "vendor/LICENSE"]
-"jasper.active_speaker" = ["measurement_plans.json", "presets/*.json"]
+"jasper.active_speaker" = ["measurement_plans.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

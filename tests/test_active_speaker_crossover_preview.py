@@ -78,7 +78,7 @@ def test_crossover_preview_builds_no_audio_filter_intent() -> None:
     crossover = payload["groups"][0]["crossovers"][0]
 
     assert payload["kind"] == CROSSOVER_PREVIEW_KIND
-    assert payload["status"] == "ready_for_protected_staging"
+    assert payload["status"] == "ready"
     assert payload["safety"]["no_audio"] is True
     assert payload["safety"]["loads_camilla"] is False
     assert payload["safety"]["applies_filters"] is False
@@ -101,7 +101,7 @@ def test_crossover_preview_does_not_require_optional_subwoofer_research() -> Non
 
     assert draft["status"] == "ready_for_review"
     assert draft["summary"]["missing_driver_info_target_ids"] == []
-    assert payload["status"] == "ready_for_protected_staging"
+    assert payload["status"] == "ready"
 
 
 def test_crossover_preview_blocks_missing_research() -> None:
@@ -245,7 +245,7 @@ def test_crossover_preview_prefers_manual_settings_over_imported_research() -> N
     )
     crossover = payload["groups"][0]["crossovers"][0]
 
-    assert payload["status"] == "ready_for_protected_staging"
+    assert payload["status"] == "ready"
     assert payload["drivers"]["tweeter"]["model"] == "Manual tweeter"
     assert crossover["source"] == "manual_settings"
     assert crossover["proposed_frequency_hz"] == 3200
@@ -262,7 +262,7 @@ def test_crossover_preview_warns_below_the_declared_driver_floor() -> None:
     )
     crossover = payload["groups"][0]["crossovers"][0]
 
-    assert payload["status"] == "ready_for_protected_staging"
+    assert payload["status"] == "ready"
     assert crossover["proposed_frequency_hz"] == 1800
     codes = {issue["code"] for issue in crossover["issues"]}
     assert "crossover_below_declared_protection_floor" in codes
@@ -283,7 +283,7 @@ def test_crossover_preview_prefers_usable_candidate_over_missing_frequency() -> 
     )
     crossover = payload["groups"][0]["crossovers"][0]
 
-    assert payload["status"] == "ready_for_protected_staging"
+    assert payload["status"] == "ready"
     assert crossover["proposed_frequency_hz"] == 2500
     assert "crossover_candidate_frequency_missing" not in {
         issue["code"] for issue in crossover["issues"]
@@ -399,7 +399,7 @@ def test_crossover_above_the_declared_low_limit_is_kept_and_emits_filters() -> N
     )
     crossover = _crossover(payload)
 
-    assert payload["status"] == "ready_for_protected_staging"
+    assert payload["status"] == "ready"
     assert crossover["proposed_frequency_hz"] == 1800
     assert crossover["declared_protection_floor_hz"] == 1600
     codes = {issue["code"] for issue in crossover["issues"]}
@@ -420,7 +420,7 @@ def test_a_corner_exactly_at_the_declared_low_limit_is_legal() -> None:
     )
     crossover = _crossover(payload)
 
-    assert payload["status"] == "ready_for_protected_staging"
+    assert payload["status"] == "ready"
     assert crossover["proposed_frequency_hz"] == 1600
     codes = {issue["code"] for issue in crossover["issues"]}
     assert "crossover_below_declared_protection_floor" not in codes
@@ -559,7 +559,7 @@ def test_crossover_above_lower_driver_range_is_a_warning() -> None:
 
     preview = build_crossover_preview(draft)
 
-    assert preview["status"] == "ready_for_protected_staging"
+    assert preview["status"] == "ready"
     assert preview["summary"]["blocker_count"] == 0
     assert next(issue["severity"] for issue in preview["issues"]
                 if issue["code"] == "crossover_frequency_above_lower_driver_range") == "warning"

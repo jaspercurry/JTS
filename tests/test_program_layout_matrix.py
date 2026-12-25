@@ -11,7 +11,7 @@ import yaml
 
 from jasper.active_speaker.angle_capture import LevelPolicy, request_for_preset
 from jasper.active_speaker.branch_chain import confirmed_protection_sections
-from jasper.active_speaker.commission_wiring import resolve_capture_preset
+from jasper.active_speaker.commission_wiring import resolve_commission_preset
 from jasper.active_speaker.crossover_v2.measure_spec import branch_channels_for
 from jasper.active_speaker.crossover_v2.programs import SessionExcitation
 from jasper.active_speaker.excitation_safety_plan import (
@@ -77,8 +77,8 @@ def speaker(request, tmp_path_factory):
             woofer_upper=20000 if name == 'one_way_passive' else 4000, max_sweep_duration_s=4,
             tweeter_peak=None, sensitivities=SENSITIVITIES,
         )
-        preset = (_rear_pair(layout)[0] if cardioid else ActiveSpeakerPreset.from_mapping(
-            _two_way_preset('stereo')) if name == 'two_way_active-stereo' else resolve_capture_preset(topology))
+        preset = (_rear_pair(layout)[0] if cardioid else resolve_commission_preset(topology, None)
+                  if name.startswith('one_way') else ActiveSpeakerPreset.from_mapping(_two_way_preset(layout)))
     roles = required_driver_roles(preset.way_count)
     target_bands, caps, durations = {}, {}, {}
     for target, fingerprint in targets.items():

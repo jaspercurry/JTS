@@ -849,8 +849,7 @@ def test_compile_emits_inversion_via_gain_not_mixer_no_double_inversion():
     assert parsed["filters"]["as_tweeter_baseline_gain"]["parameters"]["inverted"] is True
     assert parsed["filters"]["as_woofer_baseline_gain"]["parameters"]["inverted"] is False
 
-    # The split mixer stays a no-op inverter (baseline emits
-    # apply_region_polarity=False): the tweeter output's mixer source is NOT
+    # The split mixer never inverts: the tweeter output's mixer source is NOT
     # also inverted, or the two inversions would cancel to a net non-inversion
     # (the double-inversion regression this module's docstring calls out).
     tweeter_index = next(

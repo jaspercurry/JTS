@@ -112,7 +112,7 @@ def candidate_from_design_draft(
 ) -> MeasuredCrossoverCandidate:
     """Build the declared crossover and trims in memory, without measured layers."""
     preview = build_crossover_preview(design_draft)
-    preset = resolve_commission_preset(topology, crossover_preview=preview)
+    preset = resolve_commission_preset(topology, preview)
     gains, _, _, issues = declared_driver_gains(required_driver_roles(preset.way_count), preview["drivers"])
     return MeasuredCrossoverCandidate(
         program_id=DECLARED_CROSSOVER_PROGRAM_ID, analysis={"measurement_status": "unmeasured", "issues": issues},

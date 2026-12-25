@@ -41,9 +41,9 @@ SUPPORTED_OUTPUT_VARIANTS = {"primary", "rear"}
 # The local-DAC sub's bass-management crossover corner (Hz) and its legal
 # bounds (jasper.active_speaker.LocalSubwoofer): the sub output LR4 low-passes
 # here and the mains' lowest driver LR4 high-passes at the SAME corner. The
-# 200 Hz ceiling is load-bearing safety: `graph_safety.sub_audible_guard_present`
-# caps an audible sub's low-pass at it, so a corner ceiling that drifted higher
-# than the guard's would let a wider-than-legal sub low-pass past the guard.
+# 200 Hz ceiling is load-bearing safety: the graph verifier refuses a sub
+# low-pass or a mains high-pass whose corner is outside these bounds, because a
+# "low-pass" at a high corner feeds a bass driver full-range energy.
 # LR4 (order 4) is the standard sub/main slope; both halves at order 4.
 DEFAULT_SUB_CROSSOVER_HZ = 80.0
 SUB_CROSSOVER_HZ_LO = 40.0

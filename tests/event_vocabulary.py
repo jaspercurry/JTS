@@ -11,10 +11,8 @@ from __future__ import annotations
 # Removal condition: shrinks as sites are renamed; delete when empty.
 FLAT_EVENT_NAMES: tuple[str, ...] = (
     "active_speaker_baseline_config_written",
-    "active_speaker_commissioning_config_written",
     "active_speaker_program_bake_config_written",
     "active_speaker_program_config_written",
-    "active_speaker_startup_config_written",
     "correction_calibration_lookup",
 )
 

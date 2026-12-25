@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Any, Collection, Mapping, Sequence
 
-from jasper.camilla.emit import CHANNEL_SELECT_MIXER, emit_mixer, mono_sum_sources
+from jasper.camilla.emit import emit_mixer, mono_sum_sources
 from jasper.fanin.coupling import RING_A_CHANNELS
 from jasper.output.speaker_layout import measurement_target_id
 
@@ -16,25 +16,18 @@ from ..camilla_names import (
     driver_baseline_limiter_name,
     driver_delay_name,
     driver_limiter_name,
-    driver_mute_name,
     output_commission_mute_name,
     program_protection_name,
-    protective_tweeter_hp_name,
     sub_baseline_gain_name,
     sub_baseline_limiter_name,
     sub_lowpass_name,
-    sub_startup_limiter_name,
-    sub_startup_mute_name,
 )
 from ..profile import ActiveSpeakerConfigError, ActiveSpeakerPreset, required_driver_roles
 
 from ..crossover_section import CrossoverSection
 from .filters import (
-    APPLIED_RESPONSE_FILTER_MODE,
-    COMMISSIONING_FILTER_MODE,
     _crossover_filter_name,
     _driver_linearization_chain_names,
-    _protective_tweeter_hp_frequency,
 )
 from .topology import (
     _bass_management_active,
@@ -45,55 +38,29 @@ from .topology import (
 )
 
 
-def _mixer_sources(
-    side: str,
-    layout: str,
-    *,
-    inverted: bool,
-) -> list[tuple[int, float, bool]]:
+def _mixer_sources(side: str, layout: str) -> list[tuple[int, float, bool]]:
     if layout == "stereo":
         if side == "left":
-            return [(0, 0.0, inverted)]
+            return [(0, 0.0, False)]
         if side == "right":
-            return [(1, 0.0, inverted)]
+            return [(1, 0.0, False)]
         raise ActiveSpeakerConfigError(f"unsupported stereo side {side!r}")
     if layout == "mono":
         # A mono cabinet sums L+R to each driver via the shared clip-safe recipe
-        # (the same one the inter-speaker channel-select uses); ``inverted``
-        # carries this driver's polarity.
-        return mono_sum_sources(inverted=inverted)
+        # (the same one the inter-speaker channel-select uses).
+        return mono_sum_sources()
     raise ActiveSpeakerConfigError(f"unsupported layout {layout!r}")
 
 
-def _emit_split_mixer(
-    preset: ActiveSpeakerPreset,
-    *,
-    apply_region_polarity: bool = True,
-) -> str:
-    # Always run the cross-region polarity reduction — it is also the
-    # consistency guard (a role inverted in one region but not another raises).
-    # Only its RESULT is optionally suppressed: the baseline/driver-domain
-    # emitters carry polarity through ``corrections`` instead, so the mixer must
-    # stay a no-op inverter there or the two would cancel out.
-    region_polarity = role_polarity(preset)
-    polarity = (
-        region_polarity
-        if apply_region_polarity
-        else {role: False for role in region_polarity}
-    )
+def _emit_split_mixer(preset: ActiveSpeakerPreset) -> str:
+    # Raises when a role is inverted in one region but not in another. The
+    # emitters carry polarity through ``corrections``, so the mixer never
+    # inverts: the two would cancel out.
+    role_polarity(preset)
     outputs = sorted(preset.channel_map.outputs, key=lambda item: item.index)
     output_count = _output_count(preset)
-    # The (dest -> L/R-sum sources) map comes from the preset's driver layout
-    # plus per-driver polarity; the YAML spelling is the shared emit_mixer.
     mapping: list[tuple[int, list[tuple[int, float, bool]]]] = [
-        (
-            output.index,
-            _mixer_sources(
-                output.side,
-                preset.channel_map.layout,
-                inverted=polarity[output.driver_role],
-            ),
-        )
+        (output.index, _mixer_sources(output.side, preset.channel_map.layout))
         for output in outputs
     ]
     labels = [output.label for output in outputs]
@@ -102,7 +69,7 @@ def _emit_split_mixer(
         # The local subwoofer taps the SAME full-range program as the mains,
         # mono-summed with the clip-safe -6.02 dB recipe. Its band-limiting
         # low-pass and excursion limiter live in the per-output pipeline chain.
-        mapping.append((sub.physical_output_index, mono_sum_sources(inverted=False)))
+        mapping.append((sub.physical_output_index, mono_sum_sources()))
         labels.append(sub.label)
     return emit_mixer(
         f"split_active_{preset.way_count}way",
@@ -115,30 +82,6 @@ def _emit_split_mixer(
         ),
         labels=labels,
     )
-
-
-# The inter-speaker channel-select mixer name, owned by the shared leaf
-# (jasper.camilla.emit) and re-exported so the active-speaker verifier has one
-# import point.
-channel_select_mixer_name = CHANNEL_SELECT_MIXER
-
-
-def _driver_filter_chain(preset: ActiveSpeakerPreset, role: str) -> list[str]:
-    names: list[str] = []
-    if _bass_management_active(preset, role):
-        names.append(bass_management_hp_name(role))
-    protective_freq = _protective_tweeter_hp_frequency(preset, role)
-    if protective_freq is not None:
-        names.append(protective_tweeter_hp_name(role))
-    for region in _ordered_regions(preset):
-        if region.lower_driver == role:
-            names.append(_crossover_filter_name(role, region, highpass=False))
-        if region.upper_driver == role:
-            names.append(_crossover_filter_name(role, region, highpass=True))
-    names.append(driver_delay_name(role))
-    names.append(driver_mute_name(role))
-    names.append(driver_limiter_name(role))
-    return names
 
 
 def _driver_baseline_filter_chain(
@@ -177,54 +120,6 @@ def _sub_baseline_filter_chain(
         sub_baseline_gain_name(),
         sub_baseline_limiter_name(),
     ]
-
-
-def _sub_startup_filter_chain() -> list[str]:
-    """The local-sub startup lane: band-limit, limiter, then the hard mute."""
-    return [
-        sub_lowpass_name(),
-        sub_startup_limiter_name(),
-        sub_startup_mute_name(),
-    ]
-
-
-def _sub_commissioning_filter_chain() -> list[str]:
-    """The local-sub commissioning lane: band-limit + excursion limiter only.
-
-    The per-output commission mute replaces the lane's own startup mute, so
-    exactly one physical output is excited through the real graph; the low-pass
-    and limiter stay so the output is protected when that mute is lifted."""
-    return [
-        sub_lowpass_name(),
-        sub_startup_limiter_name(),
-    ]
-
-
-def _emit_pipeline(preset: ActiveSpeakerPreset) -> str:
-    lines = [
-        "  - type: Filter",
-        "    channels: [0, 1]",
-        "    names: [active_startup_headroom]",
-        "  - type: Mixer",
-        f"    name: split_active_{preset.way_count}way",
-    ]
-    for role in required_driver_roles(preset.way_count):
-        channels = _channels_for_role(preset, role)
-        chain = ", ".join(_driver_filter_chain(preset, role))
-        lines.extend([
-            "  - type: Filter",
-            f"    channels: [{', '.join(str(ch) for ch in channels)}]",
-            f"    names: [{chain}]",
-        ])
-    sub = preset.local_subwoofer
-    if sub is not None:
-        chain = ", ".join(_sub_startup_filter_chain())
-        lines.extend([
-            "  - type: Filter",
-            f"    channels: [{sub.physical_output_index}]",
-            f"    names: [{chain}]",
-        ])
-    return "\n".join(lines)
 
 
 def _emit_baseline_pipeline(
@@ -320,41 +215,11 @@ def _sub_baseline_pipeline_lines(
     ]
 
 
-def _commissioning_driver_filter_chain(
-    preset: ActiveSpeakerPreset,
-    role: str,
-    *,
-    filter_mode: str,
-    protection_sections_by_role: Mapping[str, Sequence[CrossoverSection]] | None = None,
-) -> list[str]:
-    """The startup chain minus the per-role mute.
-
-    Commissioning isolates one *physical output* (not a whole role — a stereo
-    woofer pair shares a role), so the role-level startup mute is dropped and a
-    per-output mute layer is applied in the pipeline instead. Bring-up retains
-    the dedicated tweeter high-pass; automatic response measurement removes only
-    that extra filter so it measures the applied crossover shoulder.
-    """
-    if protection_sections_by_role is not None:
-        return [
-            *(
-                program_protection_name(role, index)
-                for index, _section in enumerate(protection_sections_by_role[role])
-            ),
-            driver_limiter_name(role),
-        ]
-    excluded = {driver_mute_name(role)}
-    if filter_mode == APPLIED_RESPONSE_FILTER_MODE:
-        excluded.add(protective_tweeter_hp_name(role))
-    return [name for name in _driver_filter_chain(preset, role) if name not in excluded]
-
-
-def _emit_commissioning_pipeline(
+def _emit_program_pipeline(
     preset: ActiveSpeakerPreset,
     *,
-    filter_mode: str = COMMISSIONING_FILTER_MODE,
-    protection_sections_by_role: Mapping[str, Sequence[CrossoverSection]] | None = None,
-    capture_channels: int = 2,
+    protection_sections_by_role: Mapping[str, Sequence[CrossoverSection]],
+    capture_channels: int,
 ) -> str:
     lines = [
         "  - type: Filter",
@@ -365,28 +230,16 @@ def _emit_commissioning_pipeline(
     ]
     for role in required_driver_roles(preset.way_count):
         channels = _channels_for_role(preset, role)
-        chain = ", ".join(
-            _commissioning_driver_filter_chain(
-                preset,
-                role,
-                filter_mode=filter_mode,
-                protection_sections_by_role=protection_sections_by_role,
-            )
-        )
+        chain = ", ".join([
+            *(
+                program_protection_name(role, index)
+                for index, _section in enumerate(protection_sections_by_role[role])
+            ),
+            driver_limiter_name(role),
+        ])
         lines.extend([
             "  - type: Filter",
             f"    channels: [{', '.join(str(ch) for ch in channels)}]",
-            f"    names: [{chain}]",
-        ])
-    # The local sub's protective lane (band-limit + excursion limiter) on its own
-    # output channel, BEFORE the per-output commission mute below — so the sub is
-    # protected exactly like a driver when its mute is later lifted to ramp it.
-    sub = preset.local_subwoofer
-    if sub is not None:
-        chain = ", ".join(_sub_commissioning_filter_chain())
-        lines.extend([
-            "  - type: Filter",
-            f"    channels: [{sub.physical_output_index}]",
             f"    names: [{chain}]",
         ])
     for index in range(_output_count(preset)):
@@ -428,7 +281,7 @@ def _emit_role_routed_mixer(
 
     The mixer is named ``split_active_{way_count}way`` — the SAME name
     :func:`_emit_split_mixer` uses — for two reasons landing on one spelling:
-    :func:`_emit_commissioning_pipeline`, reused verbatim here, hardcodes a
+    :func:`_emit_program_pipeline` hardcodes a
     ``Mixer`` step under that name (CamillaDSP refuses a pipeline referencing an
     undefined mixer), and ``environment``'s active-config classifier recognises
     a ``split_active_Nway`` name. Ecosystem vocabulary, not a routing claim: the

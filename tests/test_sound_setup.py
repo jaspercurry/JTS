@@ -33,7 +33,7 @@ import numpy as np
 import pytest
 
 from jasper.active_speaker.measurement_programs import RUNNABLE_PROGRAMS, programs_for_topology
-from jasper.active_speaker import playback_route
+from jasper.active_speaker import commission_wiring, playback_route
 from jasper.active_speaker.crossover_v2 import conductor_context
 from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused
 from jasper.active_speaker.measurement import active_driver_targets
@@ -106,6 +106,7 @@ from .active_speaker_fixtures import (
     PASSIVE_ONLY_DAC_ID,
     PASSIVE_ONLY_DAC_LABEL,
     register_passive_only_dac,
+    epique_preset,
     mono_output_topology,
     rear_recipe_document,
 )
@@ -4575,6 +4576,7 @@ def test_a_speaker_in_use_lists_what_the_run_door_refuses(monkeypatch, shape, re
     monkeypatch.setattr('jasper.active_speaker.design_draft.load_design_draft',
                         lambda path=None, *, topology=None, computed=True: {'driver_safety_profile': profile} if computed else {})
     monkeypatch.setattr(conductor_context, 'ensure_crossover_preview_ready', lambda draft: None)
+    monkeypatch.setattr(commission_wiring, 'resolve_commission_preset', lambda topology, preview: epique_preset())
     with pytest.raises(CrossoverV2Refused) as refused:
         conductor_context.resolve_conductor_context(
             {'active': True, 'targets': {'drivers': active_driver_targets(topology)}}, topology=topology)

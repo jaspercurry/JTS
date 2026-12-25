@@ -620,7 +620,7 @@ def round_preset(draft: Mapping[str, Any]) -> tuple[Any, Corner]:
     round banked, by the function the measurement used (``conductor_context.resolve_conductor_context``)."""
     try:
         topology = OutputTopology.from_mapping(draft.get("topology"))
-        preset = resolve_commission_preset(topology, crossover_preview=build_crossover_preview(
+        preset = resolve_commission_preset(topology, build_crossover_preview(
             design_draft_view(draft, topology=topology)))
         region, = preset.crossover_regions
     except (ValueError, TypeError, KeyError, AttributeError) as exc:

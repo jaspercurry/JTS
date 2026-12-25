@@ -72,9 +72,8 @@ ARTIFACTS = (
 #: which ``alignment_delay_search_bounds_us`` margin-expands by 0.1 ms to
 #: 0–1100 µs. Every candidate is representable here.
 TONIGHT_WINDOW_US = (0.0, 1100.0)
-#: The OTHER shipped preset shape, and the one that would have bitten:
-#: ``bc_de250_dayton_e150he44_v1`` declares ``[0.05, 0.3]`` ms → 0–400 µs, so
-#: the two best candidates are outside the hardware's own declaration.
+#: A horn that declares ``[0.05, 0.3]`` ms → 0–400 µs, so the two best
+#: candidates are outside the hardware's own declaration.
 HORN_WINDOW_US = (0.0, 400.0)
 
 

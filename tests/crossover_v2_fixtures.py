@@ -13,7 +13,6 @@ import pytest
 from jasper.active_speaker import commission_wiring
 from jasper.active_speaker import design_draft
 from jasper.active_speaker import excitation_safety_plan as excitation_safety_plan_mod
-from jasper.active_speaker.tone_plan import load_active_speaker_preset
 from jasper.output.dac import HIFIBERRY_DAC8X
 from jasper.active_speaker.playback_route import ACTIVE_PLAYBACK_DEVICE_ENV
 from jasper.output.topology import (
@@ -73,7 +72,7 @@ from jasper.audio_measurement.program_analysis.model import (
 from jasper.audio_measurement.program_analysis.verify_integrity import _verify_capture_integrity
 from jasper.web.correction_crossover_v2_wired import WiredCaptureAnswer
 
-from tests.active_speaker_fixtures import empty_protection
+from tests.active_speaker_fixtures import empty_protection, epique_preset
 from tests.test_active_speaker_profile import _two_way_preset
 from jasper.active_speaker.crossover_section import CrossoverSection, sections_by_role
 from jasper.active_speaker.branch_chain import crossover_response_db
@@ -113,8 +112,8 @@ def _one_way_preset() -> ActiveSpeakerPreset:
     from jasper.active_speaker import commission_wiring
     from tests.active_speaker_fixtures import mono_output_topology
 
-    return commission_wiring.resolve_capture_preset(
-        mono_output_topology(mode="full_range_passive")
+    return commission_wiring.resolve_commission_preset(
+        mono_output_topology(mode="full_range_passive"), None,
     )
 
 
@@ -839,10 +838,10 @@ def _production_host_seams(monkeypatch, tmp_path):
     monkeypatch.setattr(v2host, "_resolve_prepare_wired_mic", fake_measurement_mic)
     from jasper.active_speaker.session_volume_plan import SessionVolumePlan
 
-    preset = load_active_speaker_preset()
+    preset = epique_preset()
     _originals = {
         "load_output_topology": output_topology_mod.load_output_topology,
-        "resolve_capture_preset": commission_wiring.resolve_capture_preset,
+        "resolve_commission_preset": commission_wiring.resolve_commission_preset,
         "load_design_draft": design_draft.load_design_draft,
         "resolve_driver_excitation_ceilings": (
             excitation_safety_plan_mod.resolve_driver_excitation_ceilings
@@ -850,12 +849,12 @@ def _production_host_seams(monkeypatch, tmp_path):
     }
     _home = {
         "load_output_topology": output_topology_mod,
-        "resolve_capture_preset": commission_wiring,
+        "resolve_commission_preset": commission_wiring,
         "load_design_draft": design_draft,
         "resolve_driver_excitation_ceilings": excitation_safety_plan_mod,
     }
     monkeypatch.setattr(output_topology_mod, "load_output_topology", lambda *a, **k: _topology())
-    monkeypatch.setattr(commission_wiring, "resolve_capture_preset", lambda topo: preset)
+    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", lambda topo, preview: preset)
     monkeypatch.setattr(
         design_draft, "load_design_draft",
         lambda **kw: {"driver_safety_profile": {

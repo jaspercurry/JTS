@@ -56,14 +56,10 @@ def _assert_tweeter_crossover_honours_declared_floor(
     Both compared numbers come from their owners and are never re-derived here
     (``strictest_crossover_highpass_hz``, ``declared_protection_floor_hz``, and
     the shared ``protection_highpass_floor_satisfied`` rule), so this gate
-    cannot drift from the protective-high-pass clamp or the apply path's
-    re-check (``crossover_declaration.assert_crossover_honours_declared_floor``).
+    cannot drift from the apply path's re-check (``crossover_declaration.assert_crossover_honours_declared_floor``).
 
     This runs inside the household-facing emitters before any YAML is built, so
-    a routine apply cannot write a below-floor crossover at all. The
-    commissioning emitter and the all-muted startup anchor are deliberately NOT
-    gated: the anchor plays nothing, and the clamp still raises its protective
-    high-pass to the declared floor.
+    a routine apply cannot write a below-floor crossover at all.
 
     Boundary semantics are the shared predicate's: *at* the floor is legal
     (``>=``), below it is refused, a declared floor with no readable crossover

@@ -13,13 +13,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 
-from jasper.active_speaker.camilla_yaml import (
-    emit_active_speaker_baseline_config,
-    emit_active_speaker_commissioning_config,
-    emit_active_speaker_startup_config,
-)
+from jasper.active_speaker.camilla_yaml import emit_active_speaker_baseline_config
 from jasper.active_speaker.camilla_yaml.gates import (
     EMIT_GATE_TWEETER_CROSSOVER_BELOW_DECLARED_FLOOR,
     _assert_tweeter_crossover_honours_declared_floor,
@@ -39,11 +34,7 @@ from jasper.active_speaker.driver_protection import (
 from jasper.active_speaker.measurement_emit import MeasurementGraphRefused, compile_tuning_graph
 from jasper.active_speaker.profile import ActiveSpeakerConfigError
 from jasper.active_speaker.preset_binding import compile_preset_from_crossover_preview
-from jasper.active_speaker.test_signal_plan import (
-    PROTECTIVE_TWEETER_HP_MULTIPLIER,
-    protective_tweeter_highpass_frequency_hz,
-    strictest_crossover_highpass_hz,
-)
+from jasper.active_speaker.test_signal_plan import strictest_crossover_highpass_hz
 from jasper.output.topology import OutputTopology
 from tests._log_events import event_fields
 from tests.active_speaker_fixtures import (
@@ -126,67 +117,16 @@ def _preview(
 
 
 def _preset(topology: OutputTopology, preview: dict[str, Any]):
-    preset, issues, _gates = compile_preset_from_crossover_preview(topology, preview)
+    preset, issues = compile_preset_from_crossover_preview(topology, preview)
     assert issues == [], issues
     assert preset is not None
     return preset
 
 
-def _emitted_protective_highpass_hz(preset) -> float:
-    text = emit_active_speaker_commissioning_config(preset, playback_device=ACTIVE_PCM)
-    return yaml.safe_load(text)["filters"]["as_tweeter_protective_hp"]["parameters"]["freq"]
-
-
-# --- (a) the clamp: a below-floor candidate is raised TO the floor -----------
-
-
-def test_below_floor_candidate_clamps_protective_highpass_to_the_declared_floor() -> None:
-    preset = _below_floor_preset(mono_output_topology())
-
-    assert preset.drivers["tweeter"].protection_highpass_floor_hz == 5000.0
-    # The pre-fix derivation was 2000 * 2.0 = 4000 -- below the floor.
-    assert protective_tweeter_highpass_frequency_hz(preset, "tweeter") == 5000.0
-    assert _emitted_protective_highpass_hz(preset) == 5000.0
-
-
-# --- (b) no regression to clamp-always --------------------------------------
-
-
-def test_at_or_above_floor_candidate_keeps_the_derived_multiple() -> None:
-    topology = mono_output_topology()
-
-    at_floor = _preset(topology, _preview(topology, fc_hz=5000, tweeter_floor_hz=5000))
-    above = _preset(topology, _preview(topology, fc_hz=6000, tweeter_floor_hz=5000))
-
-    # ``>=`` boundary: crossing exactly AT the floor honours it, and the derived
-    # multiple (10000) wins over the floor (5000) because it is stricter.
-    assert protective_tweeter_highpass_frequency_hz(at_floor, "tweeter") == (
-        5000 * PROTECTIVE_TWEETER_HP_MULTIPLIER
-    )
-    assert protective_tweeter_highpass_frequency_hz(above, "tweeter") == (
-        6000 * PROTECTIVE_TWEETER_HP_MULTIPLIER
-    )
-
-
-# --- (f) no declared floor -> current behaviour, unchanged ------------------
-
-
-def test_undeclared_floor_keeps_the_unclamped_multiple() -> None:
-    topology = mono_output_topology()
-    preset = _preset(topology, _preview(topology, fc_hz=2000, tweeter_floor_hz=None))
-
-    assert preset.drivers["tweeter"].protection_highpass_floor_hz is None
-    # The clamp must not invent a floor where the operator declared none: the
-    # class-default code policy (5000 Hz for an undeclared HF style) is NOT
-    # substituted here.
-    assert protective_tweeter_highpass_frequency_hz(preset, "tweeter") == 4000.0
-    assert _emitted_protective_highpass_hz(preset) == 4000.0
-
-
 # --- (g) never-nanny boundary: nothing grows where protection is not owed ----
 
 
-def test_a_non_tweeter_declared_floor_grows_no_clamp_and_no_refusal() -> None:
+def test_a_non_tweeter_declared_floor_grows_no_refusal() -> None:
     topology = mono_output_topology()
     woofer_channel = next(
         channel
@@ -205,9 +145,7 @@ def test_a_non_tweeter_declared_floor_grows_no_clamp_and_no_refusal() -> None:
     preset = _preset(topology, preview)
 
     assert preset.drivers["woofer"].protection_highpass_floor_hz == 5000.0
-    assert protective_tweeter_highpass_frequency_hz(preset, "woofer") is None
-    assert protective_tweeter_highpass_frequency_hz(preset, "tweeter") == 4000.0
-    assert _emitted_protective_highpass_hz(preset) == 4000.0
+    emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
 
 
 # --- (d) preview disclosure -------------------------------------------------
@@ -232,7 +170,7 @@ def test_preview_discloses_a_below_floor_candidate_without_blocking() -> None:
     # Preview stays advisory: the hard refusal is the load gate's, so the
     # candidate still compiles and the household still sees its own design.
     assert crossover["proposed_frequency_hz"] == 2000.0
-    assert preview["status"] == "ready_for_protected_staging"
+    assert preview["status"] == "ready"
 
 
 def test_preview_is_silent_when_the_candidate_honours_the_floor() -> None:
@@ -246,17 +184,6 @@ def test_preview_is_silent_when_the_candidate_honours_the_floor() -> None:
         if issue["code"] == "crossover_below_declared_protection_floor"
     ] == []
     assert crossover["declared_protection_floor_hz"] == 5000.0
-
-
-# --- (e) the clamp ------------------------------------------------------------
-
-
-def test_clamp_is_pure_preset_arithmetic() -> None:
-
-    topology = mono_output_topology()
-    preset = _preset(topology, _preview(topology, fc_hz=2000, tweeter_floor_hz=5000))
-
-    assert protective_tweeter_highpass_frequency_hz(preset, "tweeter") == 5000.0
 
 
 # --- the shared floor reader and comparison rule -----------------------------
@@ -313,7 +240,7 @@ def test_floor_comparison_rule_is_greater_or_equal_and_absent_floor_passes() -> 
 # --- real-box regression: jts.local first arm, 2026-08-14 ----------
 
 
-def test_real_box_below_floor_arm_is_now_clamped_and_disclosed() -> None:
+def test_real_box_below_floor_arm_is_disclosed_and_refused() -> None:
     draft = json.loads(BELOW_FLOOR_DRAFT.read_text(encoding="utf-8"))
     topology = OutputTopology.from_mapping(draft["topology"])
     preview = build_crossover_preview(draft)
@@ -322,8 +249,8 @@ def test_real_box_below_floor_arm_is_now_clamped_and_disclosed() -> None:
     # What the box actually declared and actually crossed at.
     assert preset.drivers["tweeter"].protection_highpass_floor_hz == 5000.0
     assert strictest_crossover_highpass_hz(preset, "tweeter") == 2000.0
-    # The box emitted freq: 4000.0000 for as_tweeter_protective_hp.
-    assert _emitted_protective_highpass_hz(preset) == 5000.0
+    with pytest.raises(ActiveSpeakerConfigError):
+        emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
     # Every side of the stereo pair discloses at confirm time.
     assert len(preview["groups"]) == 2
     for group in preview["groups"]:
@@ -333,15 +260,14 @@ def test_real_box_below_floor_arm_is_now_clamped_and_disclosed() -> None:
         )
 
 
-def test_real_box_honest_redraft_at_the_floor_still_arms() -> None:
+def test_real_box_honest_redraft_at_the_floor_still_emits() -> None:
     draft = json.loads(AT_FLOOR_DRAFT.read_text(encoding="utf-8"))
     topology = OutputTopology.from_mapping(draft["topology"])
     preview = build_crossover_preview(draft)
     preset = _preset(topology, preview)
 
     assert strictest_crossover_highpass_hz(preset, "tweeter") == 5000.0
-    # Matches the protective high-pass the box actually armed with.
-    assert _emitted_protective_highpass_hz(preset) == 10000.0
+    emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
     for group in preview["groups"]:
         assert not any(
             issue["code"] == "crossover_below_declared_protection_floor"
@@ -442,27 +368,6 @@ def test_the_gate_refuses_a_declared_floor_with_no_readable_crossover_corner(
     assert "no crossover corner" in str(excinfo.value)
     fields = event_fields(caplog, "active_speaker.emit_gate")
     assert fields["result"] == EMIT_GATE_TWEETER_CROSSOVER_BELOW_DECLARED_FLOOR
-
-
-@pytest.mark.parametrize("emitter", ["startup", "commissioning"])
-def test_the_ungated_emitters_still_emit_a_below_floor_graph(emitter: str) -> None:
-    """The other half of the scope boundary — one case per ungated emitter."""
-
-    topology = mono_output_topology()
-    preset = _below_floor_preset(topology)
-
-    if emitter == "startup":
-        text = emit_active_speaker_startup_config(
-            preset, playback_device=ACTIVE_PCM,
-        )
-    else:
-        text = emit_active_speaker_commissioning_config(
-            preset, playback_device=ACTIVE_PCM,
-        )
-
-    # Emitted, not refused -- and carrying the below-floor corner, so this
-    # cannot pass by emitting some other graph.
-    assert "freq: 2000.0000" in text
 
 
 # --- (d) before sound: today's floor judges a tune's boosts (ADR-0476) -------

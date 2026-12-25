@@ -400,7 +400,7 @@ def test_a_driver_section_keeps_the_chain_of_a_role_it_does_not_name(base, bank,
 ], ids=["cut", "boost", "clear"])
 def test_a_one_way_speaker_with_no_declared_band_judges_its_full_range_role(bank, evidence, gains, refusal, outside):
     box = _stereo_topology(mode="full_range_passive", subwoofer=True)
-    preset, _, _ = build_passive_mains_preset(box)
+    preset, _ = build_passive_mains_preset(box)
     base = publish_authored_candidate(MeasuredCrossoverCandidate(
         program_id="passive", analysis={"measurement_status": "unmeasured"},
         source_preset=preset, role_attenuations_db={"full_range": 0.0},
@@ -1199,7 +1199,7 @@ def test_a_saved_base_judge_reads_the_applied_profile_state_once(saved_tune, mon
 def test_room_digest_names_judged_envelope_and_inheritance_drops_stale_match(base, bank, evidence, explicit_envelope, passive):
     if passive:
         box = mono_output_topology(mode="full_range_passive")
-        preset, _, _ = build_passive_mains_preset(box)
+        preset, _ = build_passive_mains_preset(box)
         base = publish_authored_candidate(MeasuredCrossoverCandidate(
             program_id="passive", analysis={"measurement_status": "unmeasured"},
             source_preset=preset, role_attenuations_db={"full_range": 0.0},

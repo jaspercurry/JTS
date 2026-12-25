@@ -13,7 +13,6 @@ import pytest
 import yaml
 
 from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
-from jasper.active_speaker.camilla_yaml.emit_commissioning import emit_active_speaker_commissioning_config
 from jasper.active_speaker.profile import (
     ActiveSpeakerConfigError,
     ActiveSpeakerPreset,
@@ -624,47 +623,12 @@ def test_sub_baseline_reproof_blocks_split_crossover_corner(topology_fn, preset_
     assert "active_baseline_bass_mgmt_corner_split" in {i["code"] for i in graph.issues}
 
 
-def test_commissioning_reproof_blocks_audible_sub_without_band_limit() -> None:
-    """A subwoofer output that is UNMUTED (audible) in a commissioning/startup
-    graph MUST be band-limited (LR4 low-pass) + excursion-limited — the
-    non-baseline analogue of the baseline sub guard."""
-    preset = _active_2way_sub_preset()
-    topology = _active_2way_sub_topology()
-    sub_idx = preset.local_subwoofer.physical_output_index
-    honest = emit_active_speaker_commissioning_config(
-        preset, playback_device="hw:TEST,0", audible_outputs={sub_idx}
-    )
-    # An HONESTLY audible sub (LP + limiter present) is allowed — the guard must
-    # not false-positive on the legitimate audible-sub commissioning graph.
-    assert classify_camilla_graph(topology=topology, text=honest).allowed is True
-    chain = "[as_sub_lowpass, as_sub_startup_limiter]"
-    assert chain in honest  # the sub's wired protective chain — anchor present
-    # Drop the band-limit -> full-range feed to a powered sub -> rejected.
-    no_lp = classify_camilla_graph(
-        topology=topology, text=honest.replace(chain, "[as_sub_startup_limiter]")
-    )
-    assert no_lp.allowed is False
-    assert "active_graph_unprotected_sub_audible" in {i["code"] for i in no_lp.issues}
-    # Drop the excursion limiter -> rejected too.
-    no_lim = classify_camilla_graph(
-        topology=topology, text=honest.replace(chain, "[as_sub_lowpass]")
-    )
-    assert no_lim.allowed is False
-    assert "active_graph_unprotected_sub_audible" in {i["code"] for i in no_lim.issues}
-
-
-@pytest.mark.parametrize("audible", [None, "tweeter", "sub"], ids=["baseline", "audible_tweeter", "audible_sub"])
-def test_every_limiter_needs_its_clip_limit_and_may_carry_either_clip_shape(audible) -> None:
+def test_every_limiter_needs_its_clip_limit_and_may_carry_either_clip_shape() -> None:
     """A speaker keeps a ``soft_clip: true`` graph until its next emission (ADR-0502)."""
-    preset = _active_2way_sub_preset()
-    outputs = {"tweeter": 1, "sub": preset.local_subwoofer.physical_output_index}
-    text = _baseline(preset) if audible is None else emit_active_speaker_commissioning_config(
-        preset, playback_device="hw:TEST,0", audible_outputs={outputs[audible]})
+    text = _baseline(_active_2way_sub_preset())
     limiters = {name: spec["parameters"]["clip_limit"]
                 for name, spec in yaml.safe_load(text)["filters"].items() if spec["type"] == "Limiter"}
     assert len(limiters) == 3
-    # The audible lane, and the baseline's sub, may not pass the emitted ceiling; the rest may not pass 0 dBFS.
-    strict_lane = f"as_{audible or 'sub'}_"
 
     def allowed(limiter: str, shape: str, clip: str) -> bool:
         edited, count = re.subn(
@@ -674,59 +638,12 @@ def test_every_limiter_needs_its_clip_limit_and_may_carry_either_clip_shape(audi
         return classify_camilla_graph(topology=_active_2way_sub_topology(), text=edited).allowed
 
     for limiter, emitted in limiters.items():
-        too_high = emitted + 0.5 if limiter.startswith(strict_lane) else 1.0
+        # The sub may not pass the emitted ceiling; a driver may not pass 0 dBFS.
+        too_high = emitted + 0.5 if limiter.startswith("as_sub_") else 1.0
         for shape in ("      soft_clip: false\n", "      soft_clip: true\n", ""):
             assert allowed(limiter, shape, r"\g<2>"), (limiter, shape)
             assert not allowed(limiter, shape, f"      clip_limit: {too_high}\n"), (limiter, shape)
         assert not allowed(limiter, "      soft_clip: false\n", ""), limiter
-
-
-def test_commissioning_reproof_blocks_audible_sub_with_high_corner() -> None:
-    """An audible sub's low-pass CORNER is bounded, not just its presence."""
-    preset = _active_2way_sub_preset()
-    topology = _active_2way_sub_topology()
-    sub_idx = preset.local_subwoofer.physical_output_index
-    honest = emit_active_speaker_commissioning_config(
-        preset, playback_device="hw:TEST,0", audible_outputs={sub_idx}
-    )
-    assert classify_camilla_graph(topology=topology, text=honest).allowed is True
-    # Push ONLY the sub LP corner far above the legal sub ceiling (200 Hz).
-    tampered, n = re.subn(
-        r"(as_sub_lowpass:\n    type: BiquadCombo\n    parameters:\n"
-        r"      type: LinkwitzRileyLowpass\n      freq: )[0-9.]+",
-        r"\g<1>20000.0000",
-        honest,
-    )
-    assert n == 1  # the as_sub_lowpass anchor matched exactly once
-    graph = classify_camilla_graph(topology=topology, text=tampered)
-    assert graph.allowed is False
-    assert "active_graph_unprotected_sub_audible" in {i["code"] for i in graph.issues}
-
-
-def test_commissioning_reproof_blocks_malformed_sub_lowpass_while_muted() -> None:
-    preset = _active_2way_sub_preset()
-    honest = emit_active_speaker_commissioning_config(
-        preset,
-        playback_device="hw:TEST,0",
-        audible_outputs=set(),
-    )
-    tampered = honest.replace(
-        "as_sub_lowpass:\n    type: BiquadCombo\n    parameters:\n"
-        "      type: LinkwitzRileyLowpass",
-        "as_sub_lowpass:\n    type: Biquad\n    parameters:\n"
-        "      type: Peaking",
-    )
-    assert tampered != honest
-
-    graph = classify_camilla_graph(
-        topology=_active_2way_sub_topology(),
-        text=tampered,
-    )
-
-    assert graph.allowed is False
-    assert "active_commissioning_chain_unrecognized" in {
-        issue["code"] for issue in graph.issues
-    }
 
 
 # --------------------------------------------------------------------------- #

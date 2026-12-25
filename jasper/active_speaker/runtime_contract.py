@@ -31,8 +31,6 @@ from jasper.output.topology_store import load_output_topology_strict
 from .camilla_names import STARTUP_MUTE_GAIN_DB, output_commission_mute_name as _commission_mute_name
 from .graph.active_verifier import _active_graph_evidence
 from .graph_types import (
-    GRAPH_ALL_MUTED_ACTIVE_STARTUP,
-    GRAPH_GUARDED_COMMISSIONING,
     GRAPH_APPROVED_ACTIVE_RUNTIME,
     GRAPH_DRIVER_DOMAIN_BASELINE,
     GRAPH_PARKED_ALL_MUTED,
@@ -79,34 +77,20 @@ def _active_graph_allowed(
         text, contract, summary, bass_profile_summary, rear_calibration,
         excited_target_ids=excited_target_ids,
     )
-    issues = list(evidence.get("issues") or [])
-    classification = GRAPH_UNSAFE
-    if evidence.get("safe"):
-        if evidence.get("driver_domain_candidate"):
-            classification = GRAPH_DRIVER_DOMAIN_BASELINE
-        elif evidence.get("baseline_candidate"):
-            classification = GRAPH_APPROVED_ACTIVE_RUNTIME
-        elif evidence.get("all_muted"):
-            classification = GRAPH_ALL_MUTED_ACTIVE_STARTUP
-        elif evidence.get("unmuted_outputs"):
-            classification = GRAPH_GUARDED_COMMISSIONING
-        else:
-            classification = GRAPH_APPROVED_ACTIVE_RUNTIME
-
-    allowed = classification in {
-        GRAPH_ALL_MUTED_ACTIVE_STARTUP,
-        GRAPH_GUARDED_COMMISSIONING,
-        GRAPH_APPROVED_ACTIVE_RUNTIME,
-        GRAPH_DRIVER_DOMAIN_BASELINE,
-    } and not issues
+    allowed = evidence["safe"]
+    approved = (
+        GRAPH_DRIVER_DOMAIN_BASELINE
+        if evidence.get("driver_domain_candidate")
+        else GRAPH_APPROVED_ACTIVE_RUNTIME
+    )
     return GraphSafety(
-        classification=classification if allowed else GRAPH_UNSAFE,
+        classification=approved if allowed else GRAPH_UNSAFE,
         allowed=allowed,
         config_path=config_path,
         camilla_classification=str(summary.get("classification") or "unknown"),
         playback_device=summary.get("playback_device"),
         playback_channels=summary.get("playback_channels"),
-        issues=tuple(issues),
+        issues=tuple(evidence["issues"]),
         details={k: v for k, v in evidence.items() if k not in {"issues", "safe"}},
     )
 
@@ -340,7 +324,8 @@ def classify_camilla_graph(
             # _flat_graph_allowed can clear it regardless of topology.
             CAMILLA_CLASS_PROGRAM_BAKE,
         }
-        or path_name == "outputd-cutover.yml"
+        # A split graph is judged by its text alone, under any file name.
+        or (path_name == "outputd-cutover.yml" and camilla_class != "active_startup_candidate")
     )
     if is_flat:
         # Detect the File/pipe playback ONCE here (this scope has the config

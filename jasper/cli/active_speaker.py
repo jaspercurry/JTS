@@ -20,10 +20,7 @@ from jasper.active_speaker.playback_route import resolve_active_playback_device
 from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 from jasper.active_speaker.profile import ActiveSpeakerConfigError
 from jasper.active_speaker.state_paths import baseline_profile_state_path
-from jasper.active_speaker.environment import (
-    probe_active_speaker_environment,
-    read_camilla_statefile_config_path,
-)
+from jasper.active_speaker.environment import read_camilla_statefile_config_path
 from jasper.active_speaker.graph_selector import (
     DEFAULT_FLAT_OUTPUTD_CONFIG,
     PARKED_MUTED_STATUS,
@@ -46,45 +43,6 @@ def _print_issues(issues: Iterable[Mapping[str, Any]]) -> None:
             f"  [{issue.get('severity')}] {issue.get('code')}: "
             f"{issue.get('message') or issue.get('detail')}"
         )
-
-
-def _print_environment_summary(payload: dict[str, Any]) -> None:
-    config = payload["camilla_config"]
-    alsa = payload["alsa"]
-    validation = payload["camilla_validation"]
-    print(f"Active speaker environment: {payload['status']}")
-    print(
-        f"Camilla config: {config['classification']} ({config.get('path') or 'none'})"
-    )
-    print(f"  {config['label']}")
-    print(
-        "  playback: "
-        f"{config.get('playback_device') or 'unknown'} "
-        f"channels={config.get('playback_channels') or 'unknown'} "
-        f"volume_limit={config.get('volume_limit_db')!r}"
-    )
-    print(f"Camilla validation: {validation.get('status', 'unknown')}")
-    print(
-        "ALSA playback devices: "
-        f"{len(alsa.get('devices', []))} "
-        f"({alsa['status']})"
-    )
-    if payload["issues"]:
-        print("Issues:")
-        _print_issues(payload["issues"])
-
-
-def _cmd_environment_probe(args: argparse.Namespace) -> int:
-    payload = probe_active_speaker_environment(
-        config_path=args.config,
-        statefile_path=args.statefile,
-        run_config_check=args.check_config,
-    )
-    if args.json:
-        print(json.dumps(payload, indent=2, sort_keys=True))
-    else:
-        _print_environment_summary(payload)
-    return 0 if payload["status"] == "pass" else 1
 
 
 def _print_runtime_safe_graph_summary(
@@ -306,40 +264,6 @@ def build_parser() -> argparse.ArgumentParser:
         description="Generate and inspect active-speaker commissioning artifacts",
     )
     sub = parser.add_subparsers(dest="command", required=True)
-
-    environment = sub.add_parser(
-        "environment-probe",
-        help="read active-speaker environment evidence without playback or reloads",
-    )
-    environment.add_argument(
-        "--config",
-        help=(
-            "CamillaDSP config to inspect; when omitted, read config_path from "
-            "the CamillaDSP statefile"
-        ),
-    )
-    environment.add_argument(
-        "--statefile",
-        help=(
-            "CamillaDSP statefile to read when --config is omitted "
-            "(default: JASPER_CAMILLA_STATEFILE or outputd-statefile.yml)"
-        ),
-    )
-    environment.add_argument(
-        "--check-config",
-        dest="check_config",
-        action="store_true",
-        default=True,
-        help="run camilladsp --check on the inspected config when available (default)",
-    )
-    environment.add_argument(
-        "--no-check-config",
-        dest="check_config",
-        action="store_false",
-        help="skip CamillaDSP config validation; the report stays blocked",
-    )
-    environment.add_argument("--json", action="store_true")
-    environment.set_defaults(func=_cmd_environment_probe)
 
     runtime = sub.add_parser(
         "runtime-safe-graph",

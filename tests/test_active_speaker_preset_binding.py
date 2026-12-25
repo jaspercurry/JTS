@@ -9,7 +9,6 @@ import pytest
 import jasper.active_speaker.declaration_vocabulary as vocabulary_mod
 from jasper.active_speaker import preset_binding
 from jasper.active_speaker.crossover_preview import build_crossover_preview
-from jasper.active_speaker.tone_plan import load_active_speaker_preset
 from jasper.active_speaker.crossover_preview import (
     DEFAULT_FILTER_TYPE,
     DEFAULT_SLOPE_DB_PER_OCTAVE,
@@ -162,15 +161,6 @@ def _crossover_preview(
     ))
 
 
-def test_default_active_speaker_preset_is_epique_f110m_safe_bringup() -> None:
-    preset = load_active_speaker_preset()
-
-    assert preset.preset_id == "epique-e150he44-eminence-f110m8-safe-v1"
-    assert preset.name == "Dayton Epique E150HE-44 + Eminence F110M-8 safe bring-up"
-    assert preset.crossover_regions[0].fc_hz == 2500
-    assert preset.safety.max_commissioning_level_db_spl == 85
-
-
 # --- The vocabulary /sound/ may OFFER ----------------------------------------
 #
 # The editor used to offer a wider vocabulary than this module builds
@@ -267,7 +257,7 @@ def test_every_entry_accepted_crossover_vocabulary_compiles() -> None:
                 topology, filter_type=filter_type, slope=slope
             )
 
-            preset, issues, _gates = preset_binding.compile_preset_from_crossover_preview(
+            preset, issues = preset_binding.compile_preset_from_crossover_preview(
                 topology, preview
             )
 
@@ -283,7 +273,7 @@ def test_the_late_filter_blocker_is_now_unreachable_from_the_draft() -> None:
     for filter_type, slope in (("Butterworth", 24), ("Linkwitz-Riley", 18)):
         preview = _preview_with_filter(topology, filter_type=filter_type, slope=slope)
 
-        _preset, issues, _gates = preset_binding.compile_preset_from_crossover_preview(
+        _preset, issues = preset_binding.compile_preset_from_crossover_preview(
             topology, preview
         )
 
@@ -324,7 +314,7 @@ def test_compile_preset_from_crossover_preview_sets_polarity_and_delay() -> None
         crossover["delay_ms"] = 0.3
         crossover["delay_target_role"] = "woofer"
 
-    preset, issues, _gates = preset_binding.compile_preset_from_crossover_preview(
+    preset, issues = preset_binding.compile_preset_from_crossover_preview(
         topology, preview
     )
 
@@ -342,7 +332,7 @@ def test_compile_preset_from_crossover_preview_omits_polarity_and_delay_by_defau
     topology = _topology()
     preview = _crossover_preview(topology, frequency_hz=2500, way_count=2)
 
-    preset, issues, _gates = preset_binding.compile_preset_from_crossover_preview(
+    preset, issues = preset_binding.compile_preset_from_crossover_preview(
         topology, preview
     )
 
@@ -360,7 +350,7 @@ def test_compile_preset_from_crossover_preview_stereo_polarity_mismatch_blocks()
     left_group = next(g for g in preview["groups"] if g["kind"] == "left")
     left_group["crossovers"][0]["lower_polarity"] = "inverted"
 
-    preset, issues, _gates = preset_binding.compile_preset_from_crossover_preview(
+    preset, issues = preset_binding.compile_preset_from_crossover_preview(
         topology, preview
     )
 
@@ -377,7 +367,7 @@ def test_compile_preset_from_crossover_preview_stereo_delay_mismatch_blocks() ->
     right_group["crossovers"][0]["delay_ms"] = 0.5
     right_group["crossovers"][0]["delay_target_role"] = "woofer"
 
-    preset, issues, _gates = preset_binding.compile_preset_from_crossover_preview(
+    preset, issues = preset_binding.compile_preset_from_crossover_preview(
         topology, preview
     )
 
@@ -396,7 +386,7 @@ def test_a_three_way_declaration_compiles_every_crossover_and_output(sides) -> N
     )
     preview = _crossover_preview(topology, frequency_hz=2800, way_count=3)
 
-    preset, issues, _gates = preset_binding.compile_preset_from_crossover_preview(
+    preset, issues = preset_binding.compile_preset_from_crossover_preview(
         topology, preview
     )
 
@@ -424,7 +414,7 @@ def test_a_refused_declaration_compiles_to_no_preset(overrides, sub_output, code
     topology = OutputTopology.from_mapping(raw)
     preview = _crossover_preview(topology) | overrides
 
-    preset, issues, _gates = preset_binding.compile_preset_from_crossover_preview(
+    preset, issues = preset_binding.compile_preset_from_crossover_preview(
         topology, preview
     )
 
@@ -466,7 +456,7 @@ def test_compile_preset_from_crossover_preview_manual_settings_end_to_end_sets_p
     )
     preview = build_crossover_preview(draft)
 
-    preset, issues, _gates = preset_binding.compile_preset_from_crossover_preview(
+    preset, issues = preset_binding.compile_preset_from_crossover_preview(
         topology, preview
     )
 
@@ -507,7 +497,7 @@ def test_compile_preset_from_crossover_preview_manual_settings_reversed_between_
     )
     preview = build_crossover_preview(draft)
 
-    preset, issues, _gates = preset_binding.compile_preset_from_crossover_preview(
+    preset, issues = preset_binding.compile_preset_from_crossover_preview(
         topology, preview
     )
 

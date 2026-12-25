@@ -194,8 +194,7 @@ def _build_crossover(
     # refusal for this condition lives on the apply path — but a blocker_count
     # of 0 on a design the next gate must refuse is a dishonest green, so the
     # conflict is named here at confirm time. Scoped to the tweeter: that is the
-    # role whose derived protective high-pass is clamped to this same floor and
-    # the role the apply gate refuses on.
+    # role the apply gate refuses on.
     protection_floor = (
         declared_protection_highpass_floor_hz(upper_driver)
         if upper_role == "tweeter"
@@ -511,7 +510,7 @@ def build_crossover_preview(
     elif active_crossover_count == 0:
         status = "not_applicable"
     else:
-        status = "ready_for_protected_staging"
+        status = "ready"
 
     preview = {
         "artifact_schema_version": SCHEMA_VERSION,
@@ -556,9 +555,3 @@ def build_crossover_preview(
         ),
     }
     return preview
-
-
-def current_crossover_preview() -> dict[str, Any]:
-    from .design_draft import load_design_draft  # lazy: design draft imports baseline readers
-
-    return build_crossover_preview(load_design_draft())
