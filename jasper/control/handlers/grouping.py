@@ -7,9 +7,8 @@
 from __future__ import annotations
 
 import asyncio
-import math
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from ...active_speaker.setup_status import read_active_speaker_setup_status
@@ -46,22 +45,9 @@ def _is_trim_only_grouping_change(before: GroupingConfig, after: GroupingConfig)
     """True when the persisted grouping diff is only pair-balance trim."""
     return (
         before.enabled
-        and after.enabled
         and before.error is None
-        and after.error is None
-        and before.role == after.role
-        and before.channel == after.channel
-        and before.bond_id == after.bond_id
-        and before.leader_addr == after.leader_addr
-        and before.buffer_ms == after.buffer_ms
-        and before.codec == after.codec
-        and before.client_latency_ms == after.client_latency_ms
-        and math.isclose(before.left_delay_ms, after.left_delay_ms, abs_tol=0.0005)
-        and math.isclose(before.right_delay_ms, after.right_delay_ms, abs_tol=0.0005)
-        and before.peer_addr == after.peer_addr
-        and before.peer_name == after.peer_name
-        and before.roster == after.roster
-        and not math.isclose(before.trim_db, after.trim_db, abs_tol=0.0005)
+        and before != after
+        and replace(before, trim_db=after.trim_db) == after
     )
 
 
