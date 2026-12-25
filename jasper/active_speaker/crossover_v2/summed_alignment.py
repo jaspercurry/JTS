@@ -28,23 +28,23 @@ from jasper.camilla.emit import emit_delay_filter
 from jasper.platform.log_event import log_event
 from jasper.output.speaker_layout import measurement_target_id
 
-from .contracts import REFERENCE_MARK_DESIGN_AXIS, on_design_axis
+from .contracts import on_design_axis
 from .measurement_context import capture_basis
 from .priors import configured_crossover_transfers
 from .record_index import Measurement, measurement_documents, measurement_reader, played_graph_fingerprint, record_path
-from .round_evidence import measured_response_from_analysis
 
 
 def timing_prior(record: Mapping[str, Any], analysis: Any) -> str | None:
     """The timing take's id when it can be MEASURE's prior (ADR-0319): played on
     the timing graph at the mark, with a graph fingerprint and a summed response
-    whose stimulus id and reduced curve are whole. ``None`` otherwise, so a later
+    that has a stimulus id and no non-finite bin. ``None`` otherwise, so a later
     take can still set it."""
     if record.get("graph_scope") != "timing":
         _unreadable("timing_take_scope")
         return None
+    summed = analysis.summed_response
     if (not on_design_axis(record.get("position_deg"), record.get("vertical_deg")) or not played_graph_fingerprint(record)
-            or measured_response_from_analysis(analysis, reference_mark=REFERENCE_MARK_DESIGN_AXIS) is None):
+            or not analysis.stimulus_id or summed is None or not np.all(np.isfinite(summed.magnitude_db))):
         return None
     return str(record["take_id"])
 

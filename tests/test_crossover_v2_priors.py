@@ -373,16 +373,25 @@ def test_measure_attempt_geometry_carries_its_pose(position, vertical):
     assert (geometry.position_deg, geometry.vertical_deg) == (position, vertical)
 
 
+@pytest.mark.parametrize("stimulus_id, summed_db", [("", np.zeros(3)), ("sum", None), ("sum", np.array([0.0, np.nan, 0.0]))],
+                         ids=["no_stimulus_id", "no_summed_response", "non_finite_bin"])
+def test_a_timing_take_without_a_whole_summed_response_is_no_prior(stimulus_id, summed_db):
+    record = {"position_deg": 0, "vertical_deg": 0, "graph_scope": "timing", "take_id": "sum",
+              "provenance": {"graph": {"fingerprint": "played"}}}
+    summed = None if summed_db is None else SimpleNamespace(magnitude_db=summed_db)
+
+    assert timing_prior(record, SimpleNamespace(stimulus_id=stimulus_id, summed_response=summed)) is None
+
+
 @pytest.mark.parametrize("scope, pose, fingerprint", [("timing", (0, 0), "played"), ("timing", (20, 0), "played"),
     ("timing", (0, 20), "played"), ("timing", (0, 0), ""), ("candidate", (0, 0), "played"), ("applied", (0, 0), "played")])
 def test_a_timing_take_is_the_prior_only_at_the_mark_on_a_played_graph(monkeypatch, scope, pose, fingerprint):
     events = []
     monkeypatch.setattr(summed_alignment, "log_event", lambda logger, event, **fields: events.append((event, fields)))
-    hz = np.geomspace(1200, 5000, 100)
     record = {"position_deg": pose[0], "vertical_deg": pose[1], "graph_scope": scope,
               "take_id": "sum", "provenance": {"graph": {"fingerprint": fingerprint}}}
     prior = timing_prior(record, SimpleNamespace(stimulus_id="sum",
-        summed_response=SimpleNamespace(freqs_hz=hz, magnitude_db=np.zeros_like(hz))))
+        summed_response=SimpleNamespace(magnitude_db=np.zeros(3))))
     assert prior == ("sum" if (scope, pose, fingerprint) == ("timing", (0, 0), "played") else None)
     assert events == ([] if scope == "timing" else [("active_speaker.summed_reference_unreadable",
         {"code": "summed_reference_unreadable", "reason": "timing_take_scope"})])

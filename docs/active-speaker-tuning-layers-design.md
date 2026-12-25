@@ -134,9 +134,9 @@ There are three different ways to address a crossover-region feature:
 
 1. Per-driver EQ changes the driver's own useful-band response. Its solo fit
    cannot decide how two branches interfere.
-2. Summed blend correction acts on the measured combined response. The current
-   [blend_correction.py](../jasper/active_speaker/crossover_v2/blend_correction.py)
-   fitter proposes cuts within its own headroom and realization policy.
+2. Summed blend correction acts on the measured combined response.
+   [blend_prescription.py](../jasper/active_speaker/crossover_v2/blend_prescription.py)
+   reads the cuts that a document prescribes; it takes no boost.
 3. Relative trim, delay, polarity, and crossover choices change how the drivers
    combine. A dip caused by cancellation may call for one of these changes
    rather than an inverse magnitude filter.

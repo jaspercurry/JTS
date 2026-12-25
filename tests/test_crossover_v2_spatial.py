@@ -16,7 +16,6 @@ from jasper.audio_measurement.gating import FLOOR_SEARCH_BOUND
 from jasper.active_speaker.crossover_v2 import pose_curve, spatial
 from jasper.active_speaker.crossover_v2.contracts import (
     MEASURE_KINDS,
-    REFERENCE_MARK_DESIGN_AXIS,
 )
 from jasper.active_speaker.crossover_v2.journey import PHASE_VERIFY
 from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
@@ -122,7 +121,6 @@ def _entry_record(**overrides):
     """One retained timing take, with only the field under test named."""
     fields = {
         "index": 9, "attempt": 1, "run_id": "sess", "stimulus_id": "prog",
-        "reference_mark": REFERENCE_MARK_DESIGN_AXIS,
         "graph_fingerprint": "fp", "captured_at": "2026-08-11T00:00:00Z",
         "validity_floor_hz": 100.0, "gate_window_ms": 12.0,
         "summed_ripple_db": 1.0, "glitch_detected": False, "wav_sha256": "abc",

@@ -52,7 +52,6 @@ from jasper.active_speaker.crossover_v2.contracts import (
     DESIGN_AXIS_DEG,
     DRIVER_ROLE_TWEETER,
     DRIVER_ROLE_WOOFER,
-    REFERENCE_MARK_DESIGN_AXIS,
 )
 from jasper.active_speaker.crossover_v2.journey import (
     PHASE_CHECK,
@@ -434,7 +433,6 @@ def timing_take_record(
     attempt: int,
     run_id: str,
     stimulus_id: str,
-    reference_mark: str,
     graph_fingerprint: str,
     captured_at: str,
     validity_floor_hz: float | None,
@@ -447,9 +445,8 @@ def timing_take_record(
     claim: TakeClaim = TakeClaim(),
 ) -> dict[str, Any]:
     """The timing take's retained record (ADR-0319): a cloud position's shape,
-    minus the group, plus WHAT was played (``stimulus_id``), WHERE from
-    (``reference_mark``), and WHICH graph it went through
-    (``graph_fingerprint``).
+    minus the group, plus WHAT was played (``stimulus_id``) and WHICH graph it
+    went through (``graph_fingerprint``).
     """
     identity = _take_identity(
         position_id=f"{PHASE_TIMING}_{index:02d}",
@@ -462,7 +459,6 @@ def timing_take_record(
         "position_id": identity["take_id"],
         **identity,
         "stimulus_id": stimulus_id,
-        "reference_mark": reference_mark,
         "prompt": prompt,
         "position_deg": DESIGN_AXIS_DEG,
         "position_axis": spatial.POSITION_AXIS_HORIZONTAL,
@@ -531,7 +527,7 @@ def bank_measure_round(
         *poses,
         timing_take_record(
             index=3 + len(poses), attempt=1,
-            stimulus_id="prog-entry", reference_mark=REFERENCE_MARK_DESIGN_AXIS,
+            stimulus_id="prog-entry",
             # Plausible values so the record is whole, never a number any pin reads.
             validity_floor_hz=200.0, gate_window_ms=7.0, summed_ripple_db=1.0,
             glitch_detected=False, **stamp,

@@ -35,11 +35,10 @@ from typing import Any
 # restated.
 from jasper.platform.biquad import EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, EVALUABLE_Q_MAX, EVALUABLE_Q_MIN
 
-from .blend_correction import BLEND_MAX_FILTERS
-
 __all__ = [
     "BLEND_ADVISORY_CODES",
     "BLEND_CANDIDATE_FIELD",
+    "BLEND_MAX_FILTERS",
     "BLEND_PRESCRIPTION_MALFORMED",
     "BLEND_PRESCRIPTION_REFUSAL_REASONS",
     "BOOST_ROUTE_UNAVAILABLE",
@@ -75,6 +74,12 @@ PACKET_FINGERPRINT_FIELD = "packet_fingerprint"
 #: file, stdin and a POST body all reach here.
 PRESCRIPTION_MAX_BYTES = 64 * 1024
 
+
+#: How many Peaking cuts one blend correction should carry (an advisory, ADR-0461). Two, because the
+#: evidence does not support fine sculpting: one mono sweep per position, an
+#: honesty mask that removes bins inside the very window being corrected, and
+#: a null detector that is uncalibrated in this band.
+BLEND_MAX_FILTERS = 2
 
 #: The highest gain one prescribed filter may carry, dB: cuts only
 #: (:data:`BOOST_ROUTE_UNAVAILABLE`).

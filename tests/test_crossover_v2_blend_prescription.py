@@ -16,9 +16,9 @@ import pytest
 
 from jasper.active_speaker.camilla_yaml.filters import _validated_blend_correction
 from jasper.active_speaker.branch_chain import chain_response
-from jasper.active_speaker.crossover_v2.blend_correction import BLEND_MAX_FILTERS
 from jasper.active_speaker.crossover_v2 import blend_prescription as bp
 from jasper.active_speaker.crossover_v2.blend_prescription import (
+    BLEND_MAX_FILTERS,
     BLEND_CANDIDATE_FIELD,
     BLEND_PRESCRIPTION_REFUSAL_REASONS,
     PRESCRIPTION_KIND,
@@ -1047,7 +1047,7 @@ def test_the_count_and_the_region_are_advisories():
                                        packet_fingerprint="fp", band_hz=BAND, fc_hz=FC)
     assert accepted.to_dict()["advisories"] == [
         {"code": "filter_count_exceeded", "section": "blend", "at": {}, "value": 3.0,
-         "limit": float(BLEND_MAX_FILTERS), "unit": "filters"},
+         "limit": 2.0, "unit": "filters"},
         {"code": "filter_outside_region", "section": "blend", "at": {"filter": 2, "freq_hz": 100.0},
          "value": 100.0, "limit": BAND[0], "unit": "Hz"},
     ]
