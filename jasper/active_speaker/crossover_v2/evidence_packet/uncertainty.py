@@ -23,14 +23,9 @@ _DIAGNOSTIC_SNR_MARKER = "snr"
 
 
 def _capture_snr_block(takes: Sequence[tuple[Measurement, Mapping[str, Any]]]) -> dict[str, Any]:
-    """Per-capture signal-to-noise, off the round's own banked takes.
-
-    Publishes the SNR columns out of the analysis's flat ``diagnostic`` block,
-    one row per take that carried one. Read from the BUNDLE, so a take under
-    its own artifacts root is this bundle's by construction. Each capture is
-    named by ``take_id`` and ``wav_sha256`` (the ``lateral_poses`` identities)
-    so a reader can join them.
-    """
+    """Per-capture signal-to-noise, off the round's own banked takes: the SNR columns
+    of the analysis's flat ``diagnostic`` block, one row per take that carried one.
+    ``take_id`` and ``wav_sha256`` join a row to ``lateral_poses``."""
     captures: list[dict[str, Any]] = []
     non_finite: set[str] = set()
     undeclared: set[str] = set()

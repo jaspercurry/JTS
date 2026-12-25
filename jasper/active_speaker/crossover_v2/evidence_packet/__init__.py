@@ -4,11 +4,10 @@
 
 """One round's banked evidence, gathered into one document a reader can answer.
 
-Grades nothing and writes nothing. Its one impurity is reading JSON files: the
-round's own, and views filed beside it (the classification and H2/H3 views into
-:data:`DERIVED_VIEWS`, which the fingerprint skips; the room view into
-``contracts``, which it covers, ADR-0371). No clock, no network, no CamillaDSP
-handle.
+Grades nothing and writes nothing. It reads the round's own files and views
+filed beside it (the classification and H2/H3 views into :data:`DERIVED_VIEWS`,
+which the fingerprint skips; the room view into ``contracts``, which it covers,
+ADR-0371).
 
 Absence is a code, never merged with another: ``source_absent`` (the artifact
 was not handed to this builder), ``source_unreadable`` (it was, and could not
@@ -102,11 +101,8 @@ __all__ = [
 EVIDENCE_KEY = "evidence"
 
 def _declared_geometry_block(path: Path | None) -> dict[str, Any]:
-    """The household's own tape measure, in metres, or WHICH absence this is.
-
-    Read from the path the CALLER resolved. ``None`` is a round that banked no
-    declaration, a different fact from one this install could not read.
-    """
+    """The household's own tape measure, in metres. ``None`` is a round that
+    banked no declaration, a different fact from one that could not be read."""
 
     geometry, error = read_declared_geometry(path)
     if error is not None:
@@ -118,17 +114,13 @@ def _declared_geometry_block(path: Path | None) -> dict[str, Any]:
     return geometry.to_dict()
 
 
-#: No banked take names a candidate. A candidate scope refuses a spec without
-#: one, so the round cycled no candidates.
+#: No banked take names a candidate.
 NO_CANDIDATE_TAKES = "no_candidate_takes"
 
 
 def _candidates_block(rows: Sequence[Measurement]) -> dict[str, Any]:
-    """Which candidates this round played, and at which poses.
-
-    Selected on the take index's ``candidate_id`` column across EVERY phase (the
-    engine's capture record carries no phase). An INVENTORY, not a verdict.
-    """
+    """Which candidates this round played, and at which poses, across EVERY phase.
+    An INVENTORY, not a verdict."""
     labelled = [row for row in rows if row.candidate_id]
     if not labelled:
         return absence(NO_CANDIDATE_TAKES, False, "banked takes' candidate_id")
@@ -140,7 +132,6 @@ def _candidates_block(rows: Sequence[Measurement]) -> dict[str, Any]:
         takes = by_candidate[candidate_id]
         poses = sorted(
             {(row.position_deg, row.vertical_deg) for row in takes},
-            # A take with no commanded bearing sorts last rather than raising.
             key=lambda pose: (pose[0] is None, pose[0] or 0, pose[1]),
         )
         candidates.append({
@@ -168,12 +159,8 @@ def _candidates_block(rows: Sequence[Measurement]) -> dict[str, Any]:
 
 def _drivers_block(draft: Mapping[str, Any], reason: str, detail: str) -> dict[str, Any]:
     """Each role's own declared band: the bound a per-driver filter sits inside.
-
-    Composed by :func:`~.driver_prescription.driver_passbands_from_safety_profile`
-    from the design draft's ``driver_safety_profile``. Deliberately NOT derived
-    from ``branch_chain.radiating_band_hz``, which is the narrower bound on a
-    LIFT; the whole driver is meant to be correctable.
-    """
+    Deliberately NOT ``branch_chain.radiating_band_hz``, the narrower bound on a
+    LIFT: the whole driver is meant to be correctable."""
     profile = as_mapping(design_draft_view(draft).get("driver_safety_profile"))
     passbands = driver_passbands_from_safety_profile(profile)
     absent = absence(reason, bool(passbands), "driver_safety_profile.targets", detail)
@@ -212,17 +199,10 @@ def build_crossover_evidence_packet(
     holding the run manifest and the per-take records.
 
     Every other path is OPTIONAL and INJECTED, never resolved here, so a round's
-    ``packet_fingerprint`` cannot depend on the BUILDING machine. Each absence
-    costs the packet something:
-
-    * ``applied_profile_path`` — the applied-baseline-profile SSOT, which
-      answers "what is this speaker playing" for ``incumbent``; without it a
-      per-driver prescription's displacement is ``unknown``. See
-      :func:`_incumbent_block`.
-    * ``driver_draft_path`` — the design draft used to compute driver limits;
-      without it the per-driver prescription class refuses by name.
-    * ``declared_geometry_path`` — the household's declared rig geometry, the
-      only source for the room's entanglement floor.
+    ``packet_fingerprint`` cannot depend on the BUILDING machine. Without
+    ``applied_profile_path`` a per-driver prescription's displacement is
+    ``unknown``; without ``driver_draft_path`` the per-driver class refuses by
+    name.
 
     Raises :class:`CrossoverEvidencePacketError` only when ``session_dir`` is
     not a crossover-v2 session bundle at all.
@@ -304,7 +284,6 @@ def contract_currency(inputs: RoundInputs) -> dict[str, Any] | None:
 
 
 def build_round_evidence(inputs: RoundInputs) -> dict[str, Any]:
-    """The packet built from the round's own inputs, as its bank builds it."""
     return build_crossover_evidence_packet(
         inputs.session_dir, round_context=inputs,
         driver_draft_path=inputs.design_draft_path, applied_profile_path=inputs.applied_profile_path,
@@ -320,7 +299,6 @@ def _bundle_info(session_dir: Path) -> dict[str, Any]:
 
 
 def _bundle_session(info_raw: Mapping[str, Any]) -> dict[str, Any]:
-    """The ``session`` fields the bundle's own ``info.json`` states."""
     return {
         "bundle_session_id": info_raw.get("session_id"),
         "state": info_raw.get("state"),
@@ -331,9 +309,7 @@ def _bundle_session(info_raw: Mapping[str, Any]) -> dict[str, Any]:
 def round_evidence(inputs: RoundInputs) -> dict[str, Any]:
     """The round's packet as its bank stored it in ``packet.json``, derived views read now.
 
-    A live session, which no bank holds, is built from its inputs. A banked
-    round whose ``packet.json`` holds no :data:`EVIDENCE_KEY` refuses
-    :data:`EVIDENCE_NOT_BANKED`.
+    A live session, which no bank holds, is built from its inputs.
     """
     # See ADR-0371, ADR-0383
     bank = bank_of(inputs)

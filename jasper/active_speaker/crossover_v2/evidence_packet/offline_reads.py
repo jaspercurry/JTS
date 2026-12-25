@@ -41,12 +41,7 @@ def read_json(path: Path) -> tuple[Any, str, str]:
 
 
 def absence(source_reason: str, present: bool, field: str, detail: str = "") -> dict[str, Any]:
-    """Which absence this is, said as a code, with ``detail`` the sentence behind it.
-
-    ``source_absent`` when the artifact never arrived, ``source_unreadable``
-    when it arrived and could not be read, ``field_null`` when it was read and
-    the field inside it is null; they are never merged.
-    """
+    """Which absence this is, said as a code, with ``detail`` the sentence behind it."""
     if source_reason or not present:
         return {**unavailable(source_reason or "field_null", detail or None), "field": field}
     return {}
@@ -55,11 +50,9 @@ def absence(source_reason: str, present: bool, field: str, detail: str = "") -> 
 def copy_allowed(
     raw: Any, allowed: tuple[str, ...]
 ) -> tuple[dict[str, Any], list[str]]:
-    """Named fields through, and the names of everything held back.
-
-    Reporting the withheld NAMES is the point: a packet that silently narrowed
-    its source would be a different document wearing the same schema version.
-    """
+    """Named fields through, and the names of everything held back: a packet
+    that silently narrowed its source would be a different document wearing the
+    same schema version."""
     if not isinstance(raw, dict):
         return {}, []
     kept = {key: raw[key] for key in allowed if key in raw}
@@ -68,27 +61,13 @@ def copy_allowed(
 
 
 def exact_json_value(value: Any, column: str, non_finite: set[str]) -> Any:
-    """One copied value as exact JSON, naming any column that was not.
+    """One copied value as exact JSON. A non-finite number becomes ``null`` and
+    its COLUMN is added to ``non_finite``: "not computable" and "not carried" are
+    different facts.
 
-    Two inputs legitimately carry ``NaN``: a classification row (``z_local``,
-    ``frac_of_nmp`` and ``excess_loss_vs_null`` when the underlying scale is
-    zero) and a take's ``diagnostic``. Both are banked with a plain
-    ``json.dumps``, and
-    :func:`~jasper.audio_measurement.evidence_identity.json_fingerprint`
-    refuses a non-finite number, so copying one through would cost the round its
-    whole packet.
-
-    A non-finite number becomes ``null`` and its COLUMN is named in
-    ``non_finite_fields``: "not computable" and "not carried" are different
-    facts. Recursive because three classification columns are per-gate tables
-    and one is a list. ``bool`` subclasses ``int``, never ``float``, so it
-    passes through.
-
-    Scoped to those two blocks. Every other input is written with
-    ``allow_nan=False``, except the ``incumbent`` block's filters (the
-    applied-profile SSOT's plain ``json.dumps``): a non-finite gain there would
-    reach :func:`_fingerprint`. Disclosed rather than guarded; routing that
-    block through this function is the fix if one is observed.
+    A classification row's ``z_local`` and ``frac_of_nmp`` are ``NaN`` when the
+    underlying scale is zero. Recursive because some columns are per-gate tables
+    or lists.
     """
     if isinstance(value, float):
         if math.isfinite(value):
@@ -106,13 +85,8 @@ def exact_json_value(value: Any, column: str, non_finite: set[str]) -> Any:
 
 
 def _harmonics_block(raw: Any, reason: str, detail: str = "") -> dict[str, Any]:
-    """The round's banked H2/H3 reading, copied through with its declarations.
-
-    Verbatim: the instrument (``jts-tune view distortion``, over
-    :mod:`.harmonic_evidence`) owns what the numbers mean; this adds the
-    uncertainty declarations the artifact does not carry. The packet does not
-    compute it (ADR-0346); absence is ordinary and reported.
-    """
+    """The round's banked H2/H3 reading, copied through verbatim. The packet does
+    not compute it (ADR-0346)."""
     if not isinstance(raw, dict):
         return {
             # A file that PARSED into a non-object has no read reason.
@@ -142,10 +116,9 @@ def _harmonics_block(raw: Any, reason: str, detail: str = "") -> dict[str, Any]:
         if isinstance(order, int) and not isinstance(order, bool)
     ]
     if not orders:
-        # The declarations are generated FROM this list, so an artifact that
-        # names no order is refused rather than published under-declared.
-        # ``bool`` is excluded above because a ``true`` would declare an "h1"
-        # nothing publishes.
+        # An artifact that names no order is refused rather than published
+        # under-declared. ``bool`` is excluded above because a ``true`` would
+        # declare an "h1" nothing publishes.
         return {
             **unavailable("field_null", (
                 "a harmonic-distortion artifact is banked for this round but "
@@ -161,10 +134,9 @@ def _harmonics_block(raw: Any, reason: str, detail: str = "") -> dict[str, Any]:
         "orders": orders,
         "n_roles": len(roles),
         "roles": roles,
-        # What the instrument could NOT read, beside what it could.
         "captures": captures,
-        # Load-bearing: an uncalibrated read carries the microphone's own
-        # response inside every ratio.
+        # An uncalibrated read carries the microphone's own response inside
+        # every ratio.
         "calibration": as_mapping(raw.get("calibration")),
         "source": HARMONICS_ARTIFACT,
         "uncertainty": CONTRACT_COMMAND,
@@ -185,24 +157,12 @@ def _harmonics_block(raw: Any, reason: str, detail: str = "") -> dict[str, Any]:
 def _classification_block(raw: Any, reason: str, detail: str = "") -> dict[str, Any]:
     """The banked feature verdicts and the working behind them, not re-derived.
 
-    TWO views of one artifact, deliberately not joined (the typed reader drops
-    rows, so they do not line up by index, and pairing by frequency is a
-    judgement this module does not make).
-
-    ``verdicts`` is the gate's, via
-    :func:`~.feature_classification.read_feature_verdicts`, which drops a row it
-    cannot type rather than admitting it as ``ambiguous``; ``n_rows_banked`` is
-    the raw count.
-
-    ``lab_rows`` is every banked row, copied through
+    TWO views of one artifact, deliberately not joined: the typed reader drops
+    rows it cannot type, so they do not line up by index. ``n_rows_banked`` is
+    the raw count. ``lab_rows`` is every banked row, copied through
     :data:`~.feature_classification.LAB_ROW_FIELDS` with anything held back
     named in ``redacted_fields`` and any inexact column in
-    ``non_finite_fields``. It carries the working a gate must not act on but a
-    READER needs to audit a verdict; no gate reads this key.
-
-    ``uncertainty`` labels every spread the rows publish, and says why the two
-    columns that merely LOOK like uncertainties are not (``gate_slack`` most of
-    all: a dB bar beside a dB reading, not an error bar on it).
+    ``non_finite_fields``.
     """
     absent = absence(reason, raw is not None, CLASSIFICATION_ARTIFACT, detail)
     if absent:
