@@ -56,7 +56,8 @@ for that session.
 | CTRL-02 | Delete the audio-validation ladder, two operator commands that no gate reads (about 2,900 lines)? | yes |
 | DOCS-03 | Delete `scripts/compare-readings.py` and `scripts/tense-grep.sh`, which only their tests call? | yes |
 | SOUND-08 | Delete the Medium/Best conversion switch, which has no audible effect? | yes |
-| AUDIOPY-05, AUDIOPY-03 | Fold the hand-typed USB latency route into Low/Medium/High, and delete the lab override store? Each speaker's stored choice must be read first. | yes, after the household speaker is read |
+| AUDIOPY-05 | Fold the hand-typed USB latency route into Low/Medium/High? The household speaker uses that route (saved settings of 2026-09-29), so its latency must be measured before and after. | keep until that speaker can be measured |
+| AUDIOPY-03 | Delete the lab override store and its command? The lab speaker has no stored override; the household speaker must be read first. | yes, after that read |
 | SOUND-05 | Take Spotify off push volume, so that one stage sets the volume for all sources? It needs a trial with a phone. | trial first |
 | VOICE-09 | Delete the long tool texts that no page and no model reads? ADR-0338 keeps them. | yes |
 
