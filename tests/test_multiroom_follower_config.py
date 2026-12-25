@@ -15,6 +15,7 @@ import pytest
 
 from tests._log_events import event_field_maps
 from tests.active_speaker_fixtures import isolated_candidate_bank as isolated_candidate_bank
+from tests.active_speaker_fixtures import mono_output_topology, standard_design_draft
 from tests.multiroom_reconcile_fixtures import _FakeCamilla
 
 pytestmark = pytest.mark.usefixtures("isolated_candidate_bank")
@@ -39,7 +40,10 @@ from tests.test_active_speaker_baseline_profile import (
     _dac8x_topology,
     _valid_config,
 )
+from jasper.active_speaker.candidate_parts import candidate_from_design_draft
 from jasper.active_speaker.crossover_preview import build_crossover_preview
+from jasper.active_speaker.layout import build_speaker_layout
+from jasper.audio_measurement import measurement_geometry
 
 # Clock-seam guard imports — the grouping ring is the follower's ingress and
 # snapclient is its sole rate-tracker (see the clock-seam tests at the end of
@@ -212,6 +216,20 @@ def test_apply_live_proof_failure_rolls_back_before_unlock(
     assert cam.loaded == [fc.FOLLOWER_CONFIG_PATH, prior]
     assert fc.read_stash(fc.FOLLOWER_PRIOR_STASH) is None
     assert dsp_apply_mod._DSP_LOCK_OWNERSHIP.get() is None
+
+
+def test_a_cardioid_with_nothing_applied_bonds_with_its_rear_muted(monkeypatch, tmp_path) -> None:
+    """The declared tune computes a rear stage that no applied record proves (ADR-0509)."""
+    topology = build_speaker_layout(mono_output_topology(),
+                                    {"layout": "mono", "crossover": "active", "channels": 3, "cardioid": True})
+    draft = standard_design_draft(topology)
+    _patch_evidence(monkeypatch, tmp_path, topology, draft, build_crossover_preview(draft))
+    monkeypatch.setattr(measurement_geometry, "DEFAULT_PATH", str(tmp_path / "geometry.json"))
+    measurement_geometry.DeclaredGeometry(cabinet_width_m=0.2, cabinet_height_m=0.35, cabinet_depth_m=0.22,
+                                          toe_in_degrees=0.0).save(tmp_path / "geometry.json")
+    assert candidate_from_design_draft(topology, draft).rear_calibration
+
+    assert asyncio.run(fc.precheck_active_follower(_cfg("left"), validate=_valid_config)) == fc.FOLLOWER_CONFIG_PATH
 
 
 def test_apply_threads_pair_trim_into_driver_domain(monkeypatch, tmp_path) -> None:

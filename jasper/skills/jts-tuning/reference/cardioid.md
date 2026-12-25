@@ -9,6 +9,11 @@ is measured in open space (ADR-0479).
 
 ## The flow
 
+On a cardioid layout "Save to speaker" on `/sound/speaker/` plays steps 1 to 3
+by itself when the person typed the cabinet's sizes there, and says that the
+cardioid is on (ADR-0509). `status` then shows the rear stage as applied: go to
+step 4 or 5. Without the sizes the rear woofer stays muted.
+
 1. With the person, declare the cabinet's outside width, height and depth, its
    toe-in, and the gap from its back to the wall. `setup geometry set`
    replaces the whole file, so give every field again

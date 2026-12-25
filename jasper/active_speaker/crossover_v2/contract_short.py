@@ -13,6 +13,7 @@ from typing import Any
 from jasper.active_speaker.crossover_v2.driver_prescription import GAIN_BELOW_PROTECTION_FLOOR
 from jasper.active_speaker.crossover_v2.prescription_contract import ADVISORY_CODES_KEY, ADVISORY_THRESHOLDS_KEY
 from jasper.active_speaker.measurement_programs import PRESCRIPTION_SECTIONS
+from jasper.audio_measurement.evidence_reasons import is_available
 
 #: What the judge adds to an authored section, so a document leaves it out.
 _ENVELOPE = {section.name: section.envelope for section in PRESCRIPTION_SECTIONS}
@@ -25,10 +26,6 @@ _LIMITS = (("exclusiveMinimum", ">"), ("minimum", ">="), ("exclusiveMaximum", "<
 
 class _Missing(Exception):
     """A required part of the example the contract does not give; its text says which."""
-
-
-def is_available(contract: Mapping[str, Any]) -> bool:
-    return contract.get("status", "available") == "available"
 
 
 def section_line(contract: Mapping[str, Any]) -> str:

@@ -106,6 +106,23 @@ for (const [source, values, drivers, shown] of [
   assert.deepEqual(row.children.map(text), ['Usable range', shown]);
 });
 
+const off = {on: false, source: null, stale: false}, on = {on: true, source: 'geometry', stale: false};
+for (const [name, stage, applied, declared, shows, hides] of [
+  ['a save turns it on', 'apply', off, {on: true, missing: []}, [/is OFF/, /turns it on/, /not measured/], [/is ON/]],
+  ['a size is missing', 'apply', off, {on: false, missing: ['Cabinet depth (m)']}, [/is OFF/, /type Cabinet depth \(m\)/], [/is ON/, /turns it on/]],
+  ['the sizes cannot be read', 'apply', off, {on: false, missing: []}, [/is OFF/, /sizes again/], [/is ON/]],
+  ['it plays the computed one', 'tune', on, {on: true, missing: []}, [/is ON/, /not measured/], [/is OFF/, /changed/]],
+  ['it plays the one of an older size', 'tune', {...on, stale: true}, {on: true, missing: []}, [/is ON/, /changed/], [/is OFF/]],
+  ['it plays the measured one', 'tune', {...on, source: 'measured'}, {on: true, missing: []}, [/is ON/], [/not measured/]],
+  ['the applied tune mutes it', 'tune', off, {on: true, missing: []}, [/is OFF/, /turns it on/], [/is ON/]],
+]) test(`the page says if the cardioid plays: ${name}`, async () => {
+  const ui = setup({...state(stage), cardioid: {applied, declared}});
+  await flush();
+  const page = visible(ui.root);
+  shows.forEach(words => assert.match(page, words));
+  hides.forEach(words => assert.doesNotMatch(page, words));
+});
+
 test('a cardioid speaker types its cabinet once, with its drivers, and each form posts every declared field', async () => {
   const initial = state('tune');
   initial.geometry.cabinet_fields = ['cabinet_depth_m'];

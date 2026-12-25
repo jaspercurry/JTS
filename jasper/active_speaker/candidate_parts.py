@@ -10,6 +10,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
+from jasper.audio_measurement.evidence_reasons import is_available
 from jasper.output.topology import OutputTopology
 from jasper.output.topology_store import load_output_topology_strict
 from jasper.platform.id_prefix import ids_named
@@ -43,6 +44,7 @@ from .measurement_emit import load_tuning_declaration
 from .measurement_programs import PRESCRIPTION_SECTIONS, PROGRAM_ROWS, PURPOSE_SPEAKER
 from .profile import required_driver_roles
 from .program_headroom import graph_headroom_db
+from .rear_recipe import declared_rear
 from .state_paths import baseline_profile_state_path
 
 COMPOSITION_KIND = "jts_candidate_composition"
@@ -110,13 +112,14 @@ def candidate_from_applied_profile(
 def candidate_from_design_draft(
     topology: OutputTopology, design_draft: Mapping[str, Any],
 ) -> MeasuredCrossoverCandidate:
-    """Build the declared crossover and trims in memory, without measured layers."""
+    """Build the declared crossover, trims and computed cardioid in memory, without measured layers (ADR-0509)."""
     preview = build_crossover_preview(design_draft)
     preset = resolve_commission_preset(topology, preview)
     gains, _, _, issues = declared_driver_gains(required_driver_roles(preset.way_count), preview["drivers"])
+    rear = declared_rear(topology) or {}
     return MeasuredCrossoverCandidate(
         program_id=DECLARED_CROSSOVER_PROGRAM_ID, analysis={"measurement_status": "unmeasured", "issues": issues},
-        source_preset=preset, role_attenuations_db=gains,
+        source_preset=preset, role_attenuations_db=gains, rear_calibration=rear if is_available(rear) else {},
     )
 
 

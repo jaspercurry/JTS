@@ -53,8 +53,10 @@ from jasper.platform.biquad import PeqFilter
 from jasper.camilla.client import CamillaController, CamillaUnavailable
 from jasper.measurement_window import hold as measurement_hold
 from jasper.camilla.apply import (
+    CamillaConfigValidationResult,
     DspApplyError,
     DspApplyState,
+    ValidationStatus,
     camilla_graph_mutation,
     dsp_write_epoch,
     last_dsp_apply_state,
@@ -2181,7 +2183,6 @@ async def test_active_speaker_baseline_apply_converges_route_before_source_auto(
 
 async def test_setup_apply_refuses_an_invalid_graph_before_any_load(monkeypatch, tmp_path):
     from jasper.active_speaker.candidate_parts import candidate_from_design_draft
-    from jasper.camilla.apply import CamillaConfigValidationResult, ValidationStatus
     from jasper.web import correction_crossover_v2_apply as apply_host
     from tests.test_correction_crossover_v2_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
 
@@ -4670,6 +4671,47 @@ def _cardioid_layout():
     from jasper.active_speaker.layout import build_speaker_layout
 
     return build_speaker_layout(mono_output_topology(), dict(layout='mono', crossover='active', channels=3, cardioid=True))
+
+
+_CABINET = {'cabinet_width_m': 0.2, 'cabinet_height_m': 0.35, 'cabinet_depth_m': 0.22, 'toe_in_degrees': 0.0}
+
+
+@pytest.mark.parametrize('stored,rear_on,missing', [
+    (json.dumps(_CABINET), True, []),
+    (json.dumps({**_CABINET, 'cabinet_depth_m': None}), False, ['Cabinet depth (m)']),
+    (None, False, ['Cabinet width (m)', 'Cabinet height (m)', 'Cabinet depth (m)', 'Toe-in (degrees)']),
+    ('{', False, []),
+], ids=['sizes', 'one_size_missing', 'no_file', 'unreadable'])
+def test_save_to_speaker_plays_the_computed_cardioid_or_keeps_the_rear_muted(tmp_path, monkeypatch, stored, rear_on, missing):
+    """Save is never refused for the cabinet, and the page says what plays (ADR-0509)."""
+    from tests.active_speaker_fixtures import standard_design_draft
+    from tests.test_correction_crossover_v2_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
+
+    _seed_baseline_apply_environment(monkeypatch, tmp_path)
+    topology = _cardioid_layout()
+    save_output_topology(topology)
+    (tmp_path / 'design_draft.json').write_text(json.dumps(standard_design_draft(topology)))
+    monkeypatch.setattr(measurement_geometry, 'DEFAULT_PATH', str(tmp_path / 'geometry.json'))
+    if stored is not None:
+        (tmp_path / 'geometry.json').write_text(stored)
+    monkeypatch.setattr('jasper.web.correction_crossover_v2_apply.validate_camilla_config',
+                        lambda path: CamillaConfigValidationResult(ValidationStatus.VALID, str(path)))
+    monkeypatch.setattr('jasper.sound.settings.saved_sound_layers', lambda: ([], 0.0))
+    monkeypatch.setattr(sound_active_speaker, 'trigger_reconcile', lambda **_kwargs: {'ok': True})
+    async def auto(command):
+        return {'mode': 'auto'}
+    monkeypatch.setattr(sound_active_speaker, 'mux_socket_command', auto)
+
+    before = sound_speaker_setup.load_setup_view()['cardioid']
+    response = sound_speaker_setup.update_setup('/setup/apply', {}, camilla_factory=_FakeApplyCam)
+
+    assert (response['result']['status'], response['setup']['stage']) == ('applied', 'tune')
+    assert before['declared'] == {'on': rear_on, 'missing': missing}
+    assert (before['applied']['on'], response['setup']['cardioid']['applied']) == (
+        False, {'on': rear_on, 'source': 'geometry' if rear_on else None, 'stale': False})
+    if rear_on:
+        measurement_geometry.DeclaredGeometry(**{**_CABINET, 'cabinet_depth_m': 0.3}).save(tmp_path / 'geometry.json')
+        assert sound_speaker_setup.load_setup_view()['cardioid']['applied']['stale']
 
 
 @pytest.mark.parametrize('layout,cabinet', [

@@ -27,7 +27,7 @@ from jasper.active_speaker.crossover_v2.corner_rank import rank_corners
 from jasper.active_speaker.crossover_v2.evidence_packet import (
     CrossoverEvidencePacketError, contract_currency, round_evidence,
 )
-from jasper.active_speaker.crossover_v2.contract_short import is_available, section_line, short_section
+from jasper.active_speaker.crossover_v2.contract_short import section_line, short_section
 from jasper.active_speaker.crossover_v2.prescription_contract import contract_programs
 from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS
 from jasper.active_speaker.crossover_v2.prescription_document import (
@@ -56,7 +56,7 @@ from jasper.active_speaker.speaker_fit import few_position_boosts
 from jasper.active_speaker.tuning_calls import TUNE, program_call, tune_call
 from jasper.audio_measurement.bundles import BundleError
 from jasper.audio_measurement.evidence_reasons import (
-    REASON_UNREADABLE, REASON_UNWRITABLE, SET_REQUIRED, EvidenceUnavailable, evidence_code,
+    REASON_UNREADABLE, REASON_UNWRITABLE, SET_REQUIRED, EvidenceUnavailable, evidence_code, is_available,
 )
 from jasper.output.topology_store import load_output_topology
 from jasper.platform.atomic_io import atomic_write_json

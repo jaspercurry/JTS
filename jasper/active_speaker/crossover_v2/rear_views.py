@@ -151,21 +151,21 @@ def _wall_dip_hz(walls: Mapping[str, float]) -> float | None:
 
 def _rear_sections(
     inputs: RoundInputs, candidates: Sequence[str],
-    *, base: str | None, profile: Mapping[str, Any] | None, profile_reason: str,
+    *, base: str | None, profile: Mapping[str, Any] | None,
 ) -> dict[str, tuple[Mapping[str, Any], str]]:
     """Each played candidate's rear section, and why one is unreadable.
 
     The ``base`` candidate is the saved tune, so its section comes from the
     round's own banked applied profile — the snapshot every graph-safety proof
-    recomposes from. Every other candidate is a fingerprint, read from the
+    recomposes from. Every other candidate, and the declared tune that is the base
+    of a round with no applied profile (ADR-0465), is a fingerprint, read from the
     candidate bank rooted at this round's bank.
     """
     bank = banked_round_of(inputs.session_dir)
     found: dict[str, tuple[Mapping[str, Any], str]] = {}
     for candidate in candidates:
-        if candidate == base:
-            section, reason = _saved_rear_section(profile)
-            found[candidate] = (section, reason or profile_reason)
+        if candidate == base and profile is not None:
+            found[candidate] = _saved_rear_section(profile)
             continue
         try:
             banked = find_banked_candidate(candidate, root=bank.parent if bank else None)
@@ -473,9 +473,8 @@ def rear_document(
         for takes in poses.values():
             takes.sort(key=lambda take: take.take_id)
 
-    profile, profile_reason = applied_profile_source(inputs.applied_profile_path)
-    sections = _rear_sections(inputs, sorted(batch), base=incumbent_id,
-                              profile=profile, profile_reason=profile_reason)
+    profile, _profile_reason = applied_profile_source(inputs.applied_profile_path)
+    sections = _rear_sections(inputs, sorted(batch), base=incumbent_id, profile=profile)
     incumbent_section = sections[incumbent_id][0]
     stage = rear_operating_facts(incumbent_section)
     ceiling = room_ceiling(profile)

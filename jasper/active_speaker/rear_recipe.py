@@ -13,10 +13,14 @@ from dataclasses import dataclass
 from typing import Any
 
 from jasper.audio_measurement.evidence_reasons import unavailable
+from jasper.audio_measurement import measurement_geometry
 from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
 from jasper.audio_measurement.null_walk import DEFAULT_SOUND_SPEED_M_S
+from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
+from jasper.output.topology import OutputTopology
 
 from .crossover_v2._prescription_common import Advisory, BriefRefused, advise
+from .output_contract import topology_rear_cabinets
 from .rear_calibration import KIND, SCHEMA, chain, combo
 
 #: The path around a box is ``depth + BAFFLE_FACTOR x sqrt(4 x width x height / pi)``, m (panel model).
@@ -125,6 +129,18 @@ def rear_recipe(geometry: DeclaredGeometry | None, *, sides: int | None, sample_
                   **({} if measured is None else {"measured": _measured_basis(measured, used, measured_level_db,
                                                                               computed_path_m)})},
     }
+
+
+def declared_rear(topology: OutputTopology) -> dict[str, Any] | None:
+    """The rear stage of the declared tune: the recipe of the declared cabinet with no brief and no take, or the gap
+    that leaves the rear woofer muted; ``None`` when the speaker is not a cardioid. See ADR-0509."""
+    cabinets = topology_rear_cabinets(topology)
+    if not cabinets:
+        return None
+    geometry, error = measurement_geometry.read_declared_geometry(measurement_geometry.DEFAULT_PATH)
+    if error is not None:
+        return unavailable(measurement_geometry.DECLARED_GEOMETRY_UNREADABLE)
+    return rear_recipe(geometry, sides=len(cabinets), sample_rate=DEFAULT_SAMPLE_RATE)
 
 
 def _measured_basis(measured: MeasuredCabinet, used: list[str], level_db: float | None,

@@ -22,6 +22,7 @@ from jasper.active_speaker.installation import INSTALLATION_FIELDS
 from jasper.active_speaker.level_trim import declared_driver_gains
 from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER, program_entries, programs_for_topology
 from jasper.active_speaker.output_contract import topology_rear_cabinets
+from jasper.audio_measurement.evidence_reasons import is_available
 from jasper.output.topology_store import load_output_topology
 from jasper.active_speaker.layout import build_speaker_layout, layout_choices
 from jasper.platform.json_fields import CodedFieldError, issue
@@ -37,6 +38,7 @@ class SpeakerSetupView(TypedDict):
     next_action: dict[str, Any]
     programs: list[dict[str, Any]]
     geometry: dict[str, Any]
+    cardioid: dict[str, Any] | None
     issues: list[dict[str, Any]]
 
 
@@ -111,6 +113,25 @@ def _geometry_view(topology) -> dict[str, Any]:
     return {**view, "values": declared.to_dict() if declared else {}}
 
 
+def _cardioid_view(topology, profile: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """Whether the applied ``profile`` plays the rear woofer, and whether a save would, or which sizes it lacks
+    (ADR-0509); ``None`` when the speaker is not a cardioid."""
+    from jasper.active_speaker.rear_recipe import declared_rear  # lazy: numpy; sound_setup imports numpy-free
+    from jasper.active_speaker.tuning_status import rear_basis_stale  # lazy: import cost
+    from .sound_active_speaker import _applied_rear_reason  # lazy: existing reader of the applied rear
+
+    declared = declared_rear(topology)
+    if declared is None:
+        return None
+    rear = ((profile or {}).get("recomposition_snapshot") or {}).get("rear_calibration") or {}
+    return {
+        "applied": {"on": bool(rear) and not _applied_rear_reason(rear),
+                    "source": (rear.get("basis") or {}).get("source"), "stale": rear_basis_stale(rear) is not None},
+        "declared": {"on": is_available(declared),
+                     "missing": [GEOMETRY_FIELDS[name] for name in (declared.get("detail") or {}).get("missing", ())]},
+    }
+
+
 def _run_refusals(topology) -> list[dict[str, Any]]:
     """What the run door refuses in this declaration, each refusal before the driver issues it lists."""
     from jasper.active_speaker.crossover_v2.conductor_context import declaration_refusals  # lazy: refusal copy imports NumPy; sound_setup imports numpy-free
@@ -131,7 +152,8 @@ def _normal_setup_view(topology, layers) -> SpeakerSetupView:
         "draft": {"operator_inputs": {}, "manual_settings": {}, "targets": []},
         "base_preview": {}, "applied": {"layers": layers},
         "next_action": {"id": "tune", "label": "Tune the speaker"},
-        "programs": _programs(topology, layers), "geometry": _geometry_view(topology), "issues": [],
+        "programs": _programs(topology, layers), "geometry": _geometry_view(topology), "cardioid": None,
+        "issues": [],
     }
 
 
@@ -140,7 +162,8 @@ def load_setup_view() -> SpeakerSetupView:
     from jasper.active_speaker.crossover_preview import build_crossover_preview  # lazy: graph domain
 
     topology = load_output_topology()
-    layers = applied_layers(load_applied_baseline_profile_state())
+    profile = load_applied_baseline_profile_state()
+    layers = applied_layers(profile)
     if topology.speaker_groups and PURPOSE_SPEAKER not in programs_for_topology(topology):
         return _normal_setup_view(topology, layers)
     draft = design_draft.load_design_draft(computed=False)
@@ -200,11 +223,10 @@ def load_setup_view() -> SpeakerSetupView:
                   "pads": [{"value": kind, "label": "No resistor or L-pad" if kind == "none" else _label(kind)} for kind in PAD_KINDS]},
         "base_preview": {"crossovers": [crossover for group in preview.get("groups", []) for crossover in group["crossovers"]],
                          "trims": [{"role": role, "gain_db": gain, "source": "Custom" if provenance.get(role) == "operator_pinned" else "Estimated"}
-                                   for role, gain in gains.items()],
-                         "rear_muted": "rear" in coordinator["programs"]},
+                                   for role, gain in gains.items()]},
         "applied": {**applied, "layers": layers}, "next_action": {"id": action[0], "label": action[1]},
         "programs": _programs(topology, layers),
-        "geometry": _geometry_view(topology),
+        "geometry": _geometry_view(topology), "cardioid": _cardioid_view(topology, profile),
         "issues": refused or [*(coordinator["review"]["issues"] if stage == "apply" else ()),
                               *(_run_refusals(topology) if stage in ("apply", "tune") else ())],
     }

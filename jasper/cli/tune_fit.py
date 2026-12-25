@@ -28,7 +28,6 @@ from jasper.active_speaker.candidate_parts import program_charge_db
 from jasper.active_speaker.crossover_v2.alignment_prescription import (
     ALIGNMENT_PRESCRIPTION_KIND, ALIGNMENT_PRESCRIPTION_SCHEMA_VERSION,
 )
-from jasper.active_speaker.crossover_v2.contract_short import is_available
 from jasper.active_speaker.crossover_v2.blend_prescription import BlendPrescriptionRefused, read_prescription_bytes
 from jasper.active_speaker.crossover_v2.contracts import POLARITY_INVERT, POLARITY_KEEP
 from jasper.active_speaker.commission_wiring import resolve_commission_preset
@@ -88,7 +87,9 @@ from jasper.active_speaker.speaker_fit import (
 )
 from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement.band_ladders import BASS_BANDS_HZ
-from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, REASON_UNWRITABLE, EvidenceUnavailable
+from jasper.audio_measurement.evidence_reasons import (
+    REASON_UNREADABLE, REASON_UNWRITABLE, EvidenceUnavailable, is_available,
+)
 from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNREADABLE, load_declared_geometry
 from jasper.audio_measurement.program_analysis.model import FIT_SAVED_TIMING_KEPT
 from jasper.audio_measurement.timing_verification import timing_needs_hint
