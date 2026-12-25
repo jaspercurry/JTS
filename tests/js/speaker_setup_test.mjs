@@ -42,7 +42,8 @@ const state = stage => ({
   base_preview: {crossovers: [{between_roles: ['woofer', 'tweeter'], proposed_frequency_hz: 2500}], trims: [{role: 'tweeter', gain_db: -23, source: 'Estimated'}]},
   applied: {config_path: '/var/lib/camilladsp/private-config.yml', candidate_fingerprint: 'opaque-identity'},
   programs: [{id: 'speaker', title: 'Driver linearization', description: 'Fit the drivers.'}, {id: 'room', title: 'Room', description: 'Fit the room.'}],
-  geometry: {fields: {speaker_height_m: 'Speaker height (m)', cabinet_back_wall_m: 'Cabinet back to wall (m)'}, values: {speaker_height_m: 1}},
+  geometry: {fields: {speaker_height_m: 'Speaker height (m)', cabinet_back_wall_m: 'Cabinet back to wall (m)', cabinet_depth_m: 'Cabinet depth (m)'},
+    cabinet_fields: [], values: {speaker_height_m: 1}},
 });
 function setup(initial = state('research'), handler = async () => ({setup: state('apply')}), clipboard = {ok: true}, confirm = async () => true) {
   const root = make('view-body'), status = make('status'), requests = [], copies = [];
@@ -105,17 +106,23 @@ for (const [source, values, drivers, shown] of [
   assert.deepEqual(row.children.map(text), ['Usable range', shown]);
 });
 
-test('a cardioid speaker saves its placement on its own', async () => {
+test('a cardioid speaker types its cabinet once, with its drivers, and each form posts every declared field', async () => {
   const initial = state('tune');
-  initial.layout.choices = {...initial.layout.choices, channels: 3, cardioid: true};
+  initial.geometry.cabinet_fields = ['cabinet_depth_m'];
   const ui = setup(initial, async () => ({setup: initial}));
   await flush();
-  const type = (label, value) => nodes(ui.root).find(n => n.tag === 'label' && text(n) === label)
-    .children.find(n => n.tag === 'input').on.input({target: {value}});
+  const inputs = label => nodes(ui.root).filter(n => n.tag === 'label' && text(n) === label)
+    .flatMap(n => n.children.filter(child => child.tag === 'input'));
+  const type = (label, value) => { const [input, ...more] = inputs(label); assert.equal(more.length, 0); input.on.input({target: {value}}); };
+  const card = nodes(ui.root).find(n => n.id === 'driver-safety-issues');
+  assert.ok(nodes(card).includes(inputs('Cabinet depth (m)')[0]));
+  type('Cabinet depth (m)', '0.22');
+  await ui.button('Save details').click();
+  assert.deepEqual(ui.requests.map(request => request.path), ['./setup/geometry', './setup/details']);
+  assert.deepEqual(ui.requests[0].body, {speaker_height_m: 1, cabinet_depth_m: 0.22});
   type('Cabinet back to wall (m)', '0.2');
   await ui.button('Save placement').click();
-  assert.deepEqual(ui.requests.map(request => request.path), ['./setup/geometry']);
-  assert.deepEqual(ui.requests[0].body, {speaker_height_m: 1, cabinet_back_wall_m: 0.2});
+  assert.deepEqual(ui.requests[2], {path: './setup/geometry', body: {speaker_height_m: 1, cabinet_back_wall_m: 0.2}});
 });
 
 for (const [stage, issue] of [

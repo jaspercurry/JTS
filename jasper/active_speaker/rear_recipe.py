@@ -61,6 +61,8 @@ BRIEF_DEFAULTS = {
 BRIEF_KEYS = frozenset(BRIEF_DEFAULTS)
 _POSITIVE_BRIEF_KEYS = ("handover_hz", "top_hz", "path_m")
 _CABINET = ("cabinet_width_m", "cabinet_height_m", "cabinet_depth_m")
+#: The declared geometry the recipe computes from: the cabinet's outside sizes and its toe-in.
+DECLARED_INPUTS = (*_CABINET, "toe_in_degrees")
 #: The declared inputs each brief field is computed from when the brief does not set it.
 BRIEF_INPUTS = {"path_m": _CABINET, "r": ("toe_in_degrees", "sides")}
 
@@ -97,7 +99,7 @@ def rear_recipe(geometry: DeclaredGeometry | None, *, sides: int | None, sample_
     if path_m is None or r is None:
         held = {**brief, **({"path_m": path_m} if path_m else {})}
         return unavailable(REAR_RECIPE_GEOMETRY_UNDECLARED, {"missing": _undeclared(geometry, held, sides)})
-    declared = {name: getattr(geometry, name, None) for name in (*_CABINET, "toe_in_degrees")}
+    declared = {name: getattr(geometry, name, None) for name in DECLARED_INPUTS}
     path_m, r = round(path_m, 4), round(r, 4)
     speed = DEFAULT_SOUND_SPEED_M_S
     handover_hz = float(brief.get("handover_hz", DEFAULT_HANDOVER_HZ))
@@ -187,7 +189,7 @@ def rear_basis_changes(document: Mapping[str, Any] | None, geometry: DeclaredGeo
     basis = (document or {}).get("basis") or {}
     if not {"overridden", *(name for names in BRIEF_INPUTS.values() for name in names)} <= set(basis):
         return []
-    now = {name: getattr(geometry, name, None) for name in (*_CABINET, "toe_in_degrees")} | {"sides": sides}
+    now = {name: getattr(geometry, name, None) for name in DECLARED_INPUTS} | {"sides": sides}
     not_declared = {*(basis.get("overridden") or ()), *(basis.get("measured") or {}).get("used", ())}
     return [{"field": name, "was": basis.get(name), "now": now[name]}
             for key, names in BRIEF_INPUTS.items() if key not in not_declared for name in names

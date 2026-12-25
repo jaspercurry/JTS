@@ -151,7 +151,7 @@ _ROOM = {"speaker_height_m": 0.9, "mic_height_m": 1.0, "distance_m": 1.05}
     [
         pytest.param({}, "", id="no_ceiling"),
         pytest.param({"ceiling_height_m": 2.4}, "", id="with_ceiling"),
-        pytest.param({"speaker_height_m": None}, "speaker_height_m", id="missing"),
+        pytest.param({"cabinet_depth_m": 220.0}, "cabinet_depth_m", id="depth_in_millimetres"),
         pytest.param({"distance_m": "tall"}, "distance_m", id="not_a_number"),
         pytest.param({"distance_m": float("nan")}, "distance_m", id="nan"),
         pytest.param({"ceiling_height_m": float("inf")}, "ceiling_height_m", id="inf"),
@@ -349,6 +349,16 @@ def test_evaluating_at_a_distance_does_not_mutate_the_declared_record():
     assert geometry.first_bounce_s() == declared_t_s
 
 
+@pytest.mark.parametrize("given", [(), ("speaker_height_m", "distance_m"), ("speaker_height_m", "mic_height_m")])
+def test_a_cabinet_is_declared_without_the_microphone_facts_and_then_times_no_bounce(given):
+    """The page asks for the cabinet before there is a microphone (ADR-0509)."""
+    cabinet = {"cabinet_width_m": 0.2, "cabinet_height_m": 0.35, "cabinet_depth_m": 0.22, "toe_in_degrees": 0.0}
+    geometry = DeclaredGeometry.from_dict({**cabinet, **{name: _ROOM[name] for name in given}})
+
+    assert geometry.first_bounce_s() is None
+    assert geometry.facts()["derived_at_declared_distance"] == {}
+
+
 def test_a_closer_capture_has_a_lower_room_floor():
     """The physical direction, pinned as an inequality rather than a number."""
     geometry = DeclaredGeometry(
@@ -382,7 +392,7 @@ def test_a_stored_declaration_with_front_wall_m_refuses_by_that_field(tmp_path):
     "text",
     [
         pytest.param("{not json", id="unparseable"),
-        pytest.param('{"speaker_height_m": 0.84}', id="missing-fields"),
+        pytest.param("[0.84]", id="not-an-object"),
         pytest.param(
             '{"speaker_height_m": 99.0, "mic_height_m": 0.5, "distance_m": 1.0}',
             id="out-of-range",

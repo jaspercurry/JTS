@@ -4666,12 +4666,24 @@ def test_a_refused_reset_keeps_the_stored_run(tmp_path, monkeypatch):
     assert v2state.load_v2_state() is not None
 
 
-def test_setup_placement_declares_the_rig_through_its_one_writer(tmp_path, monkeypatch):
+def _cardioid_layout():
+    from jasper.active_speaker.layout import build_speaker_layout
+
+    return build_speaker_layout(mono_output_topology(), dict(layout='mono', crossover='active', channels=3, cardioid=True))
+
+
+@pytest.mark.parametrize('layout,cabinet', [
+    (mono_output_topology, []),
+    (_cardioid_layout, ['cabinet_width_m', 'cabinet_height_m', 'cabinet_depth_m', 'toe_in_degrees']),
+])
+def test_setup_placement_declares_the_rig_through_its_one_writer(tmp_path, monkeypatch, layout, cabinet):
     path = tmp_path / 'measurement_geometry.json'
     path.write_text(json.dumps({'speaker_height_m': 0.95, 'mic_height_m': 1.2, 'distance_m': 1.0, 'front_wall_m': 0.5}))
     monkeypatch.setattr(measurement_geometry, 'DEFAULT_PATH', str(path))
-    monkeypatch.setattr(sound_speaker_setup, 'load_setup_view', lambda: {'geometry': sound_speaker_setup._geometry_view()})
-    retired = sound_speaker_setup._geometry_view()
+    def view():
+        return sound_speaker_setup._geometry_view(layout())
+    monkeypatch.setattr(sound_speaker_setup, 'load_setup_view', lambda: {'geometry': view()})
+    retired = view()
     assert retired['issue']['code'] == measurement_geometry.DECLARED_GEOMETRY_UNREADABLE
     assert retired['values'] == {'speaker_height_m': 0.95, 'mic_height_m': 1.2, 'distance_m': 1.0}
     assert set(retired['fields']) == {field.name for field in dataclass_fields(measurement_geometry.DeclaredGeometry)}
@@ -4681,5 +4693,5 @@ def test_setup_placement_declares_the_rig_through_its_one_writer(tmp_path, monke
     with sound_server(tmp_path) as base:
         saved = json.loads(json_post_with_csrf(base, '/setup/geometry', rig).read())
         json_post_with_csrf(base, '/setup/geometry', {**rig, 'cabinet_depth_m': 0}, expect_status=400)
-    assert saved['setup']['geometry'] == {'fields': sound_speaker_setup.GEOMETRY_FIELDS, 'values': rig}
+    assert saved['setup']['geometry'] == {'fields': sound_speaker_setup.GEOMETRY_FIELDS, 'cabinet_fields': cabinet, 'values': rig}
     assert measurement_geometry.load_declared_geometry(path).to_dict() == rig

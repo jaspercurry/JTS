@@ -21,6 +21,7 @@ from jasper.active_speaker.driver_safety_prompt import build_driver_research_pro
 from jasper.active_speaker.installation import INSTALLATION_FIELDS
 from jasper.active_speaker.level_trim import declared_driver_gains
 from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER, program_entries, programs_for_topology
+from jasper.active_speaker.output_contract import topology_rear_cabinets
 from jasper.output.topology_store import load_output_topology
 from jasper.active_speaker.layout import build_speaker_layout, layout_choices
 from jasper.platform.json_fields import CodedFieldError, issue
@@ -52,7 +53,7 @@ DRIVER_STYLES = (
     ("amt_tweeter", "AMT tweeter"), ("ribbon_tweeter", "Ribbon tweeter"),
     ("planar_tweeter", "Planar tweeter"), ("supertweeter", "Supertweeter"),
 )
-#: Every field of the declared rig, in its stored units: a save writes the whole declaration.
+#: Every field of the declared rig, in its stored units: each form that saves some of them posts them all.
 GEOMETRY_FIELDS = {
     "speaker_height_m": "Speaker height (m)",
     "mic_height_m": "Microphone height (m)",
@@ -93,18 +94,21 @@ def _research_refuses(research: Any) -> bool:
     return False
 
 
-def _geometry_view() -> dict[str, Any]:
-    """The declared rig; an unreadable one opens with the values it still names (ADR-0388)."""
+def _geometry_view(topology) -> dict[str, Any]:
+    """The declared rig, and the fields of it that a cardioid's driver details ask for; an unreadable one opens
+    with the values it still names (ADR-0388)."""
+    from jasper.active_speaker.rear_recipe import DECLARED_INPUTS  # lazy: numpy; sound_setup imports numpy-free
     from jasper.audio_measurement import measurement_geometry as rig  # lazy: numpy; sound_setup imports numpy-free
 
-    try:
-        declared = rig.load_declared_geometry(rig.DEFAULT_PATH)
-    except (OSError, ValueError) as exc:
-        field = getattr(exc, "field", None) or type(exc).__name__
-        return {"fields": GEOMETRY_FIELDS, "values": getattr(exc, "declared", {}),
+    view: dict[str, Any] = {"fields": GEOMETRY_FIELDS,
+                            "cabinet_fields": list(DECLARED_INPUTS) if topology_rear_cabinets(topology) else []}
+    declared, error = rig.read_declared_geometry(rig.DEFAULT_PATH)
+    if error is not None:
+        field = getattr(error, "field", None) or type(error).__name__
+        return {**view, "values": getattr(error, "declared", {}),
                 "issue": issue("blocker", rig.DECLARED_GEOMETRY_UNREADABLE,
                                f"The saved placement cannot be read ({field}). Enter it again, then save.")}
-    return {"fields": GEOMETRY_FIELDS, "values": declared.to_dict() if declared else {}}
+    return {**view, "values": declared.to_dict() if declared else {}}
 
 
 def _run_refusals(topology) -> list[dict[str, Any]]:
@@ -127,7 +131,7 @@ def _normal_setup_view(topology, layers) -> SpeakerSetupView:
         "draft": {"operator_inputs": {}, "manual_settings": {}, "targets": []},
         "base_preview": {}, "applied": {"layers": layers},
         "next_action": {"id": "tune", "label": "Tune the speaker"},
-        "programs": _programs(topology, layers), "geometry": _geometry_view(), "issues": [],
+        "programs": _programs(topology, layers), "geometry": _geometry_view(topology), "issues": [],
     }
 
 
@@ -200,7 +204,7 @@ def load_setup_view() -> SpeakerSetupView:
                          "rear_muted": "rear" in coordinator["programs"]},
         "applied": {**applied, "layers": layers}, "next_action": {"id": action[0], "label": action[1]},
         "programs": _programs(topology, layers),
-        "geometry": _geometry_view(),
+        "geometry": _geometry_view(topology),
         "issues": refused or [*(coordinator["review"]["issues"] if stage == "apply" else ()),
                               *(_run_refusals(topology) if stage in ("apply", "tune") else ())],
     }

@@ -36,6 +36,17 @@ MAX_DISTANCE_M = 3.0
 MAX_CEILING_M = 6.0
 MIN_WALL_M = 0.05
 MAX_WALL_M = 10.0
+#: A cabinet size typed in millimetres is refused here, not computed from.
+MAX_CABINET_M = 3.0
+
+#: Each field's lowest and highest value, and its unit; a cabinet size is also above 0.
+_RANGES = {
+    "speaker_height_m": (MIN_HEIGHT_M, MAX_HEIGHT_M, "m"), "mic_height_m": (MIN_HEIGHT_M, MAX_HEIGHT_M, "m"),
+    "distance_m": (MIN_DISTANCE_M, MAX_DISTANCE_M, "m"), "ceiling_height_m": (MIN_HEIGHT_M, MAX_CEILING_M, "m"),
+    "side_wall_m": (MIN_WALL_M, MAX_WALL_M, "m"), "cabinet_back_wall_m": (0.0, MAX_WALL_M, "m"),
+    "cabinet_depth_m": (0.0, MAX_CABINET_M, "m"), "cabinet_width_m": (0.0, MAX_CABINET_M, "m"),
+    "cabinet_height_m": (0.0, MAX_CABINET_M, "m"), "toe_in_degrees": (-90.0, 90.0, "degrees"),
+}
 
 #: The one code every reader reports an unreadable declaration under. See ADR-0388.
 DECLARED_GEOMETRY_UNREADABLE = "declared_geometry_unreadable"
@@ -61,7 +72,7 @@ class GeometryFieldError(ValueError):
         self.declared = dict(declared or {})
 
 
-def _require_range(name: str, value: object, lo: float, hi: float, unit: str = "m") -> None:
+def _require_range(name: str, value: object, lo: float, hi: float, unit: str) -> None:
     number = finite_float(value)
     if number is None:
         raise GeometryFieldError(name, f"{name} must be a finite number (got {value!r})")
@@ -75,9 +86,10 @@ def _require_range(name: str, value: object, lo: float, hi: float, unit: str = "
 class DeclaredGeometry:
     """Operator-declared rig geometry: two heights, a distance, the room around it.
 
-    Every optional field is ``None`` when nothing was declared, never ``0``: an
+    Every field is ``None`` when nothing was declared, never ``0``: an
     undeclared ceiling or wall then has no bounce in :meth:`first_bounce_s`'s
-    minimum, and an undeclared wall is absent from :func:`boundary_prior`.
+    minimum, and an undeclared wall is absent from :func:`boundary_prior`. The
+    cabinet alone, with no height and no distance, is a declaration too (ADR-0509).
     ``cabinet_back_wall_m`` is perpendicular from rear-panel centre to the wall
     behind it. Depth joins rear/front panel centres; width and height are the
     cabinet's outside sizes across the front panel; toe-in is relative to the
@@ -85,9 +97,9 @@ class DeclaredGeometry:
     nearest side wall. See ADR-0317 and ADR-0388.
     """
 
-    speaker_height_m: float
-    mic_height_m: float
-    distance_m: float
+    speaker_height_m: float | None = None
+    mic_height_m: float | None = None
+    distance_m: float | None = None
     ceiling_height_m: float | None = None
     side_wall_m: float | None = None
     cabinet_back_wall_m: float | None = None
@@ -97,38 +109,23 @@ class DeclaredGeometry:
     toe_in_degrees: float | None = None
 
     def __post_init__(self) -> None:
-        _require_range("speaker_height_m", self.speaker_height_m, MIN_HEIGHT_M, MAX_HEIGHT_M)
-        _require_range("mic_height_m", self.mic_height_m, MIN_HEIGHT_M, MAX_HEIGHT_M)
-        _require_range("distance_m", self.distance_m, MIN_DISTANCE_M, MAX_DISTANCE_M)
-        if self.side_wall_m is not None:
-            _require_range("side_wall_m", self.side_wall_m, MIN_WALL_M, MAX_WALL_M)
-        if self.cabinet_back_wall_m is not None:
-            _require_range("cabinet_back_wall_m", self.cabinet_back_wall_m, 0.0, MAX_WALL_M)
+        for name, (lo, hi, unit) in _RANGES.items():
+            if (value := getattr(self, name)) is not None:
+                _require_range(name, value, lo, hi, unit)
         for name in ("cabinet_depth_m", "cabinet_width_m", "cabinet_height_m"):
-            value = getattr(self, name)
-            if value is None:
-                continue
-            _require_range(name, value, 0.0, math.inf)
-            if value == 0.0:
+            if getattr(self, name) == 0.0:
                 raise GeometryFieldError(name, f"{name} must be positive")
-        if self.toe_in_degrees is not None:
-            _require_range("toe_in_degrees", self.toe_in_degrees, -90.0, 90.0, "degrees")
-        if self.ceiling_height_m is None:
-            return
-        _require_range("ceiling_height_m", self.ceiling_height_m, MIN_HEIGHT_M, MAX_CEILING_M)
-        if not (
-            self.ceiling_height_m > self.speaker_height_m
-            and self.ceiling_height_m > self.mic_height_m
-        ):
-            raise GeometryFieldError(
-                "ceiling_height_m",
-                f"ceiling_height_m ({self.ceiling_height_m:g}) must be greater than "
-                f"both speaker_height_m ({self.speaker_height_m:g}) and "
-                f"mic_height_m ({self.mic_height_m:g})",
-            )
+        for name in ("speaker_height_m", "mic_height_m"):
+            height = getattr(self, name)
+            if self.ceiling_height_m is not None and height is not None and self.ceiling_height_m <= height:
+                raise GeometryFieldError(
+                    "ceiling_height_m",
+                    f"ceiling_height_m ({self.ceiling_height_m:g}) must be greater than {name} ({height:g})",
+                )
 
-    def first_bounce_s(self, distance_m: float | None = None) -> float:
-        """Excess time-of-arrival of the earliest room reflection, over direct.
+    def first_bounce_s(self, distance_m: float | None = None) -> float | None:
+        """Excess time-of-arrival of the earliest room reflection, over direct;
+        ``None`` when either height, or the distance, is undeclared.
 
         ``distance_m`` evaluates this rig at ONE capture's own speaker-to-mic
         distance; ``None`` alone falls back to the declared :attr:`distance_m`,
@@ -146,6 +143,8 @@ class DeclaredGeometry:
                     "distance_m",
                     f"distance_m must be a positive finite length (got {distance_m!r})",
                 )
+        if self.speaker_height_m is None or self.mic_height_m is None or distance is None:
+            return None
         rise_m = self.speaker_height_m - self.mic_height_m
         direct_m = math.hypot(distance, rise_m)
         # Each path runs from the speaker's image in one surface to the microphone,
@@ -172,9 +171,10 @@ class DeclaredGeometry:
             bounce_paths_m.append(math.hypot(distance, 2.0 * walls["side"], rise_m))
         return (min(bounce_paths_m) - direct_m) / DEFAULT_SOUND_SPEED_M_S
 
-    def entanglement_floor_hz(self, distance_m: float | None = None) -> float:
+    def entanglement_floor_hz(self, distance_m: float | None = None) -> float | None:
         """This rig's entanglement floor, from :meth:`first_bounce_s`."""
-        return f_entanglement_floor_hz(self.first_bounce_s(distance_m))
+        bounce_s = self.first_bounce_s(distance_m)
+        return None if bounce_s is None else f_entanglement_floor_hz(bounce_s)
 
     def boundary_walls(self) -> tuple[dict[str, float], str]:
         """Baffle-reference distances for the advisory prior, :meth:`first_bounce_s` and the rear views;
@@ -211,13 +211,7 @@ class DeclaredGeometry:
                 f"front_wall_m is no longer read. Declare the rig again: jts-tune setup geometry set{flags} "
                 "--cabinet-back-wall-mm GAP --cabinet-depth-mm DEPTH --toe-in-degrees ANGLE. "
                 "A round banked with this file stays unreadable."), declared=declared)
-        values: dict[str, Any] = {
-            name: doc.get(name)
-            for name in ("speaker_height_m", "mic_height_m", "distance_m")
-        }
-        values.update({field.name: doc[field.name] for field in fields(cls)
-                       if doc.get(field.name) is not None})
-        return cls(**values)
+        return cls(**{field.name: doc[field.name] for field in fields(cls) if doc.get(field.name) is not None})
 
     def save(self, path: str | Path = DEFAULT_PATH) -> None:
         atomic_write_json(
@@ -227,12 +221,16 @@ class DeclaredGeometry:
     @classmethod
     def load(cls, path: str | Path = DEFAULT_PATH) -> "DeclaredGeometry":
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        return cls.from_dict(data if isinstance(data, Mapping) else {})
+        if not isinstance(data, Mapping):
+            raise ValueError("the declared geometry is not a JSON object")
+        return cls.from_dict(data)
 
     def facts(self) -> dict[str, Any]:
         """The declared lengths, and what the gate derives from them at the declared distance."""
-        derived: dict[str, Any] = {"first_bounce_ms": round(self.first_bounce_s() * 1000, 3),
-                                   "entanglement_floor_hz": round(self.entanglement_floor_hz(), 1)}
+        bounce_s = self.first_bounce_s()
+        derived: dict[str, Any] = {} if bounce_s is None else {
+            "first_bounce_ms": round(bounce_s * 1000, 3),
+            "entanglement_floor_hz": round(f_entanglement_floor_hz(bounce_s), 1)}
         if self.cabinet_back_wall_m is not None:
             front = self.boundary_walls()[0].get("front")
             derived["front_panel_to_wall_m"] = None if front is None else round(front, 4)
@@ -265,7 +263,7 @@ def boundary_prior(
     declared: dict[str, dict[str, float]] = {}
     curves: list[list[float]] = []
     for key, distance in walls.items():
-        _require_range(f"walls.{key}", distance, MIN_WALL_M, math.inf)
+        _require_range(f"walls.{key}", distance, MIN_WALL_M, math.inf, "m")
         metres = float(distance)
         declared[key] = {
             "distance_m": metres,

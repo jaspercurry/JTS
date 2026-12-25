@@ -162,16 +162,30 @@ function driverCard(target) {
       }, { type: 'number', placeholder: target.values[key] == null ? 'Not specified' : `Researched: ${target.values[key]}` }))));
 }
 
+function geometryFields(keys) {
+  return keys.map(key => field(view.geometry.fields[key], geometry[key], value => edit(geometry, key, value), { type: 'number' }));
+}
+
+const cabinetCard = () => h('fieldset', {}, h('legend', {}, 'Cabinet'),
+  view.geometry.issue && h('p.form-hint', {}, view.geometry.issue.message),
+  h('p.form-hint', {}, 'JTS computes the cardioid from the outside sizes. No microphone is necessary. Type metres: 220 mm is 0.22. Toe-in is 0 when the speaker faces straight out from the wall.'),
+  geometryFields(view.geometry.cabinet_fields));
+
 const issueLines = () => view.issues.map(issue => h('p.form-hint', {}, issue.message));
 // In use, the issues are what a measurement run refuses; its refusal links to this card.
 const detailsIssues = () => ['details', 'tune'].includes(view.stage);
 
 function detailsCard() {
+  const cardioid = view.geometry.cabinet_fields.length > 0;
   const card = section('2. Driver details', view.stage === 'details' || (detailsIssues() && view.issues.length > 0),
     detailsIssues() && issueLines(),
     view.draft.targets.map(driverCard),
+    cardioid && cabinetCard(),
     field('Build notes (optional)', inputs.notes, value => { inputs.notes = value; }),
-    button('Save details', () => run(() => postJSON('./setup/details', { operator_inputs: inputs, manual_settings: manual, driver_styles: driverStyles }), 'Details saved.'), true));
+    button('Save details', () => run(async () => {
+      if (cardioid) await postJSON('./setup/geometry', geometry);
+      return postJSON('./setup/details', { operator_inputs: inputs, manual_settings: manual, driver_styles: driverStyles });
+    }, 'Details saved.'), true));
   card.id = 'driver-safety-issues';
   return card;
 }
@@ -255,11 +269,11 @@ async function saveToSpeaker() {
 }
 
 function placementForm() {
-  const { fields, values, issue } = view.geometry;
+  const { fields, cabinet_fields: cabinet, values, issue } = view.geometry;
   return h('details', { open: Boolean(issue) || !Object.keys(values).length }, h('summary', {}, 'Speaker and microphone placement'),
     h('fieldset', {}, issue && h('p.form-hint', {}, issue.message),
       h('p.form-hint', {}, 'Heights are from the floor to the speaker centre and to the microphone. Toe-in is 0 when the speaker faces straight out from the wall.'),
-      Object.entries(fields).map(([key, label]) => field(label, geometry[key], value => edit(geometry, key, value), { type: 'number' })),
+      geometryFields(Object.keys(fields).filter(key => !cabinet.includes(key))),
       button('Save placement', () => run(() => postJSON('./setup/geometry', geometry), 'Placement saved.'))));
 }
 

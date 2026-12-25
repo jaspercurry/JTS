@@ -88,7 +88,8 @@ def _recent(session_dir: Path | None) -> tuple[list[Path], dict[str, Any] | None
 def _setup(*, detail: bool) -> tuple[dict[str, Any], list[dict[str, str]], list[dict[str, str]]]:
     """The microphone's calibration and the declared geometry a run needs, read through the owners ``jts-tune
     setup`` writes through; and the setup calls for a microphone and for a geometry that is missing, each with what
-    the person must give first."""
+    the person must give first. A geometry with no height or no distance bounds no gate, so it is ``none``: the
+    cabinet's sizes alone do not place the microphone."""
     found = resolved_household_mic()
     household = found[0] if found else read_household_mic(path=household_mic_path())
     # The run's preflight refuses without it (measure_spl_calibration_required): the same owner reads it here.
@@ -97,11 +98,11 @@ def _setup(*, detail: bool) -> tuple[dict[str, Any], list[dict[str, str]], list[
                else [] if sensitivity else [REASON_MEASURE_SPL_CALIBRATION_REQUIRED])
     try:
         geometry = load_declared_geometry()
-        declared = "none" if geometry is None else "declared"
+        declared = "none" if geometry is None or geometry.first_bounce_s() is None else "declared"
     except (OSError, ValueError, KeyError, TypeError):
         geometry, declared = None, "unreadable"
-    unplaced = ([] if geometry is not None else
-                [DECLARED_GEOMETRY_UNREADABLE if declared == "unreadable" else "declared_geometry_absent"])
+    unplaced = [code for state, code in (("unreadable", DECLARED_GEOMETRY_UNREADABLE),
+                                         ("none", "declared_geometry_absent")) if state == declared]
     setup: dict[str, Any] = {
         "mic": None if household is None else {"model": household.model_key, "calibrated": found is not None,
                                                "sensitivity": sensitivity},
