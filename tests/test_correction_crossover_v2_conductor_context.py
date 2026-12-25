@@ -27,7 +27,6 @@ from jasper.active_speaker.crossover_v2.refusal_copy import (
     CrossoverV2Refused,
 )
 from jasper.active_speaker import excitation_safety_plan as excitation_safety_plan_mod
-from jasper.active_speaker.tone_plan import load_active_speaker_preset
 from jasper.active_speaker.profile import ActiveSpeakerPreset, DRIVER_ROLES_BY_WAY
 from jasper.output.dac import HIFIBERRY_DAC8X
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
@@ -40,7 +39,7 @@ from jasper.active_speaker.crossover_v2 import conductor_context as v2ctx
 from jasper.web import correction_crossover_v2 as v2host
 from tests._log_events import event_fields
 from tests.crossover_v2_fixtures import fake_measurement_mic
-from tests.active_speaker_fixtures import _active_topology, _full_range_stereo, current_research, mono_output_topology
+from tests.active_speaker_fixtures import _active_topology, _full_range_stereo, current_research, epique_preset, mono_output_topology
 from tests.test_active_speaker_protection_floor import _driver_research
 from jasper.active_speaker.measurement import active_driver_targets
 from tests.test_active_speaker_crossover_preview import _research as preview_research
@@ -137,7 +136,7 @@ def stereo_declaration(*, floors=(3000.0, 3000.0), caps=(-30.0, -30.0), sweeps=(
 # The REAL derivation functions, stashed at import time BEFORE the autouse
 # stub below replaces the module attributes — the W6.5 context-caps test
 # restores them so the true resolver runs against a real profile.
-_REAL_RESOLVE_PRESET = commission_wiring.resolve_capture_preset
+_REAL_RESOLVE_PRESET = commission_wiring.resolve_commission_preset
 _REAL_LOAD_DESIGN_DRAFT = design_draft.load_design_draft
 _REAL_RESOLVE_CEILINGS = excitation_safety_plan_mod.resolve_driver_excitation_ceilings
 _REAL_SWEEP_DURATION_LIMIT = excitation_safety_plan_mod.effective_sweep_duration_limit_s
@@ -148,8 +147,8 @@ def _stub_non_topology_inputs(monkeypatch):
     """Stub every conductor-context input EXCEPT topology/playback-device
     resolution — the bug under test.
     """
-    preset = load_active_speaker_preset()  # bundled 2-way default, real object
-    monkeypatch.setattr(commission_wiring, "resolve_capture_preset", lambda topo: preset)
+    preset = epique_preset()
+    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", lambda topo, preview: preset)
     # Same rule as every stub here: this module tests the topology/playback-
     # device seam, not the driver-safety contract. The profile does have to
     # carry the confirmed per-role protection, because R15's session open
@@ -158,10 +157,10 @@ def _stub_non_topology_inputs(monkeypatch):
     # resolver itself is covered in tests/test_active_speaker_branch_chain.py.
     monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: _stub_draft(_status()["targets"]["drivers"]))
     # W6.11 landed a real crossover-preview ensure step at the top of
-    # resolve_conductor_context (before resolve_capture_preset runs). It reads
+    # resolve_conductor_context (before resolve_commission_preset runs). It reads
     # real global state (load_output_topology, the on-disk design draft) that
     # this module deliberately does not stub — stubbing it here (like
-    # resolve_capture_preset above) keeps this file focused on the ONE seam
+    # resolve_commission_preset above) keeps this file focused on the ONE seam
     # under test; the ensure step itself is covered in
     # tests/test_correction_crossover_v2_endpoints.py.
     monkeypatch.setattr(v2ctx, "ensure_crossover_preview_ready", lambda design_draft=None: None)
@@ -215,9 +214,9 @@ def _passive_topology(monkeypatch) -> OutputTopology:
     """The autouse stubs, re-pointed at a ``full_range_passive`` box."""
     topology = mono_output_topology(mode="full_range_passive")
     _patch_topology(monkeypatch, topology)
-    # The REAL resolver over the real topology: never the bundled 2-way preset
-    # the autouse stub hands every other case here.
-    monkeypatch.setattr(commission_wiring, "resolve_capture_preset", _REAL_RESOLVE_PRESET)
+    # The REAL resolver over the real topology: never the 2-way preset the
+    # autouse stub hands every other case here.
+    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", _REAL_RESOLVE_PRESET)
     monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
     return topology
 
@@ -246,7 +245,7 @@ def test_a_normal_speaker_with_no_saved_draft_opens_a_session(monkeypatch, tmp_p
     """ADR-0485: nothing declared opens the session with the role's band, the protocol's sweep,
     no protective filter and the class figure, full scale (ADR-0486)."""
     topology = _full_range_stereo() if layout == "stereo" else mono_output_topology(mode="full_range_passive")
-    monkeypatch.setattr(commission_wiring, "resolve_capture_preset", _REAL_RESOLVE_PRESET)
+    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", _REAL_RESOLVE_PRESET)
     monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE", str(tmp_path / "draft.json"))
     context = _open_with_real_readers(monkeypatch, topology, None, _passive_status(topology))
 
@@ -273,8 +272,8 @@ def test_the_session_refuses_by_a_registered_code(
     status = _passive_status(_passive_topology)
     if mutate in {"preset", "unsupported"}:
         preset = (ActiveSpeakerPreset.from_mapping(_three_way_preset("mono")) if mutate == "preset"
-                  else replace(load_active_speaker_preset(), way_count=4))
-        monkeypatch.setattr(commission_wiring, "resolve_capture_preset", lambda topo: preset)
+                  else replace(epique_preset(), way_count=4))
+        monkeypatch.setattr(commission_wiring, "resolve_commission_preset", lambda topo, preview: preset)
     else:
         status["targets"] = {"drivers": [], "summed": []}
 
@@ -288,7 +287,7 @@ def test_the_session_refuses_by_a_registered_code(
 def test_cardioid_opens_a_session(monkeypatch, layout):
     preset, topology = _rear_pair(layout)
     status = _passive_status(topology)
-    monkeypatch.setattr(commission_wiring, "resolve_capture_preset", lambda topo: preset)
+    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", lambda topo, preview: preset)
     monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: _stub_draft(status["targets"]["drivers"]))
     monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
 
@@ -309,6 +308,7 @@ def test_resolves_real_playback_device_from_a_verified_topology(monkeypatch):
     draft["driver_research"]["crossover_candidates"][0]["frequency_hz"] = 3200
     preview = build_crossover_preview(draft)
     monkeypatch.setattr(v2ctx, "ensure_crossover_preview_ready", lambda design_draft=None: preview)
+    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", _REAL_RESOLVE_PRESET)
 
     context = v2ctx.resolve_conductor_context(_status())
 
@@ -765,8 +765,9 @@ def test_every_output_of_a_role_is_judged_not_the_first_and_last_alone(monkeypat
 def test_the_session_map_of_a_two_sided_speaker_admits_a_whole_speaker_take(monkeypatch, tmp_path):
     """ADR-0478: the map this function makes (one entry per role) and the play-time
     admission of a take that plays the whole speaker meet; each output is judged."""
-    monkeypatch.setattr(commission_wiring, "resolve_capture_preset", _REAL_RESOLVE_PRESET)
+    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", _REAL_RESOLVE_PRESET)
     topology, view, status = stereo_declaration()
+    monkeypatch.setattr(v2ctx, "ensure_crossover_preview_ready", build_crossover_preview)
     context = _open_with_real_readers(monkeypatch, topology, view, status)
     profile = MeasurementGraphProfile(context.preset, topology, context.role_channels, "hw:Lab",
                                       confirmed_protection_sections(context.safety_profile, context.role_targets))

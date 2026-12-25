@@ -2,130 +2,45 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""One capture-preset resolution contract feeds web analysis surfaces."""
+"""One preset resolver, and the SPL stop read from its answer."""
 
 from types import SimpleNamespace
 
 import pytest
 
-from jasper.active_speaker import commission_wiring
-from jasper.active_speaker import preset_binding
-from jasper.active_speaker import tone_plan
+from jasper.active_speaker.commission_wiring import (
+    CommissionPresetResolutionError, commissioning_spl_ceiling_db, resolve_commission_preset,
+)
+from jasper.active_speaker.crossover_preview import build_crossover_preview
+from tests.active_speaker_fixtures import mono_output_topology, standard_design_draft
 
 
-def test_capture_preset_prefers_resolved_preset(monkeypatch) -> None:
-    preset = object()
-    monkeypatch.setattr(
-        commission_wiring,
-        "resolve_commission_inputs",
-        lambda: (preset, None),
-    )
+def test_the_preset_is_the_one_the_declaration_compiles_to() -> None:
+    topology = mono_output_topology()
+    preview = build_crossover_preview(standard_design_draft(topology))
 
-    assert commission_wiring.resolve_capture_preset(object()) is preset
+    preset = resolve_commission_preset(topology, preview)
 
-
-def test_capture_preset_compiles_ready_preview(monkeypatch) -> None:
-    topology = object()
-    preview = {"status": "ready"}
-    compiled = object()
-    monkeypatch.setattr(
-        commission_wiring,
-        "resolve_commission_inputs",
-        lambda: (None, preview),
-    )
-    monkeypatch.setattr(
-        preset_binding,
-        "compile_preset_from_crossover_preview",
-        lambda got_topology, got_preview: (
-            compiled if (got_topology, got_preview) == (topology, preview) else None,
-            [],
-        ),
-    )
-
-    assert commission_wiring.resolve_capture_preset(topology) is compiled
+    assert preset.preset_id == f"preview-{topology.topology_id}-2way"
+    assert [region.fc_hz for region in preset.crossover_regions] == [
+        crossover["proposed_frequency_hz"] for crossover in preview["groups"][0]["crossovers"]]
 
 
-def test_capture_preset_reports_first_two_compile_issues(monkeypatch) -> None:
-    monkeypatch.setattr(
-        commission_wiring,
-        "resolve_commission_inputs",
-        lambda: (None, {"status": "blocked"}),
-    )
-    monkeypatch.setattr(
-        preset_binding,
-        "compile_preset_from_crossover_preview",
-        lambda *_args: (
-            None,
-            [
-                {"message": "first problem"},
-                {"code": "second_problem"},
-                {"message": "not surfaced"},
-            ],
-        ),
-    )
+@pytest.mark.parametrize("preview", [None, {}, build_crossover_preview({})], ids=["none", "empty", "blocked"])
+def test_an_active_box_without_a_ready_preview_gets_no_preset(preview) -> None:
+    """Never a preset of another box's drivers."""
+    with pytest.raises(CommissionPresetResolutionError) as refused:
+        resolve_commission_preset(mono_output_topology(), preview)
 
-    with pytest.raises(
-        ValueError,
-        match=(
-            r"^active speaker preset is not ready for capture analysis: "
-            r"first problem; second_problem$"
-        ),
-    ):
-        commission_wiring.resolve_capture_preset(object())
+    assert [issue["code"] for issue in refused.value.issues] == ["crossover_preview_not_ready"]
 
 
-def test_capture_preset_uses_configured_fallback(monkeypatch) -> None:
-    calls: list[str | None] = []
-    fallback = object()
-
-    def fake_load(path: str | None) -> object:
-        calls.append(path)
-        return fallback
-
-    monkeypatch.setattr(
-        commission_wiring,
-        "resolve_commission_inputs",
-        lambda: (None, None),
-    )
-    monkeypatch.setattr(
-        tone_plan,
-        "load_active_speaker_preset",
-        fake_load,
-    )
-    monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_PRESET", "/tmp/custom.json")
-
-    assert commission_wiring.resolve_capture_preset(object()) is fallback
-    assert calls == ["/tmp/custom.json"]
-
-
-def _preset_declaring(ceiling: object) -> object:
-    return SimpleNamespace(
-        safety=SimpleNamespace(max_commissioning_level_db_spl=ceiling)
-    )
-
-
-def test_commissioning_ceiling_is_the_presets_own_finite_declaration(
-    monkeypatch,
-) -> None:
-    monkeypatch.setattr(
-        commission_wiring,
-        "resolve_capture_preset",
-        lambda _topology: _preset_declaring(82.5),
-    )
-
-    assert commission_wiring.commissioning_spl_ceiling_db(object()) == 82.5
-
-
-@pytest.mark.parametrize("declared", [float("nan"), float("inf"), None, "loud"])
-def test_commissioning_ceiling_refuses_a_declaration_that_is_not_finite(
-    monkeypatch, declared
-) -> None:
+@pytest.mark.parametrize("declared,stop", [(82.5, 82.5), (float("nan"), None), (float("inf"), None), (None, None), ("loud", None)])
+def test_the_commissioning_ceiling_is_the_presets_own_finite_declaration(declared, stop) -> None:
     """The stop is a hard one: no ceiling at all rather than a bogus number."""
-    monkeypatch.setattr(
-        commission_wiring,
-        "resolve_capture_preset",
-        lambda _topology: _preset_declaring(declared),
-    )
-
-    with pytest.raises(ValueError):
-        commission_wiring.commissioning_spl_ceiling_db(object())
+    preset = SimpleNamespace(safety=SimpleNamespace(max_commissioning_level_db_spl=declared))
+    if stop is None:
+        with pytest.raises(ValueError):
+            commissioning_spl_ceiling_db(preset)
+    else:
+        assert commissioning_spl_ceiling_db(preset) == stop

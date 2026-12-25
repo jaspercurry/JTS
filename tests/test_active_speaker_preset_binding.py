@@ -9,7 +9,6 @@ import pytest
 import jasper.active_speaker.declaration_vocabulary as vocabulary_mod
 from jasper.active_speaker import preset_binding
 from jasper.active_speaker.crossover_preview import build_crossover_preview
-from jasper.active_speaker.tone_plan import load_active_speaker_preset
 from jasper.active_speaker.crossover_preview import (
     DEFAULT_FILTER_TYPE,
     DEFAULT_SLOPE_DB_PER_OCTAVE,
@@ -160,15 +159,6 @@ def _crossover_preview(
         topology, _driver_research(frequency_hz=frequency_hz, way_count=way_count),
         created_at="2026-06-10T12:00:00Z",
     ))
-
-
-def test_default_active_speaker_preset_is_epique_f110m_safe_bringup() -> None:
-    preset = load_active_speaker_preset()
-
-    assert preset.preset_id == "epique-e150he44-eminence-f110m8-safe-v1"
-    assert preset.name == "Dayton Epique E150HE-44 + Eminence F110M-8 safe bring-up"
-    assert preset.crossover_regions[0].fc_hz == 2500
-    assert preset.safety.max_commissioning_level_db_spl == 85
 
 
 # --- The vocabulary /sound/ may OFFER ----------------------------------------

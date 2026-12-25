@@ -34,7 +34,7 @@ from jasper.active_speaker.environment import (
     CAMILLA_CLASS_ACTIVE_PARKED,
     read_camilla_statefile_config_path,
 )
-from jasper.active_speaker.commission_wiring import resolve_capture_preset
+from jasper.active_speaker.commission_wiring import resolve_commission_preset
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate
 from jasper.active_speaker.measurement_emit import MeasurementGraphProfile, compile_tuning_graph
 from jasper.camilla.emit import MONO_SUM_GAIN_DB, mono_sum_sources
@@ -1667,7 +1667,7 @@ def _dump_baseline(base: str, payload: dict) -> str:
 def test_passive_tuning_graph_keeps_the_active_proof(layout, scope, path, value, code):
     topology = (mono_output_topology(mode="full_range_passive") if layout == "mono"
                 else passive_stereo_output_topology())
-    preset = resolve_capture_preset(topology)
+    preset = resolve_commission_preset(topology, None)
     profile = MeasurementGraphProfile(preset, topology, {"full_range": 0}, ACTIVE_PCM, empty_protection(preset))
     candidate = MeasuredCrossoverCandidate(
         program_id="way1", analysis={"source": "prescribed"}, source_preset=preset,

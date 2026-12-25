@@ -6,27 +6,25 @@
 from __future__ import annotations
 
 import ast
-import json
 from pathlib import Path
 
 import pytest
 
-from jasper.active_speaker import commission_wiring, preset_binding, tone_plan
+from jasper.active_speaker.commission_wiring import commissioning_spl_ceiling_db, resolve_commission_preset
 from jasper.active_speaker.crossover_preview import build_crossover_preview
 from jasper.active_speaker.measurement_programs import SEAT_LEVEL, SPOT_LEVEL
 from jasper.active_speaker.profile import (
     ActiveSpeakerConfigError, SafetyEnvelope, ramp_bound_db_spl, spl_raise_bound_db_spl,
 )
-from jasper.active_speaker.tone_plan import load_active_speaker_preset
 from tests.active_speaker_fixtures import (
     mono_output_topology,
+    passive_stereo_output_topology,
     standard_design_draft,
 )
 from tests.test_active_speaker_local_subwoofer import _passive_1way_sub_topology_fc
 
 _REPO = Path(__file__).resolve().parent.parent
 _JASPER = _REPO / "jasper"
-_PRESETS = _JASPER / "active_speaker" / "presets"
 
 # The ruled stop. Sourced from the dataclass rather than restated as a literal,
 # because a literal here would be the very defect this file exists to catch.
@@ -88,82 +86,16 @@ def test_no_production_site_restates_the_commissioning_stop() -> None:
     )
 
 
-def test_every_bundled_preset_declares_the_ruled_stop() -> None:
-    """Every shipped preset states the ruled stop — no per-preset asymmetry.
+@pytest.mark.parametrize("box", ["active", "passive", "passive_and_sub"])
+def test_the_live_stop_of_each_box_is_the_ruled_stop(box) -> None:
+    """The preset that a measurement session resolves, and the stop its preflight reads from it."""
+    topology = {"active": mono_output_topology, "passive": passive_stereo_output_topology,
+                "passive_and_sub": lambda: _passive_1way_sub_topology_fc(120.0)}[box]()
+    preview = build_crossover_preview(standard_design_draft(topology)) if box == "active" else None
 
-    Floor: whatever is under ``jasper/active_speaker/presets/``.
-    """
-    declared = {
-        path.name: json.loads(path.read_text(encoding="utf-8"))["safety"][_STOP_KWARG]
-        for path in sorted(_PRESETS.glob("*.json"))
-    }
+    preset = resolve_commission_preset(topology, preview)
 
-    assert declared == {
-        "bc_de250_dayton_e150he44_v1.json": 85,
-        "epique_e150he44_eminence_f110m8_safe_v1.json": 85,
-    }
-
-
-def test_preview_compiled_preset_rides_the_ruled_stop() -> None:
-    """Arm 2 of the resolve chain: a compiled crossover preview."""
-    topology = mono_output_topology()
-    preview = build_crossover_preview(
-        standard_design_draft(topology)
-    )
-
-    preset, issues = preset_binding.compile_preset_from_crossover_preview(
-        topology, preview
-    )
-
-    assert [i for i in issues if i.get("severity") == "blocker"] == []
-    assert preset is not None
-    assert preset.safety.max_commissioning_level_db_spl == RULED_STOP_DB_SPL
-
-
-def test_passive_sub_preset_rides_the_ruled_stop() -> None:
-    """The sibling compile site (passive mains + local sub) rides it too."""
-    preset, issues = preset_binding.build_passive_mains_preset(
-        _passive_1way_sub_topology_fc(120.0)
-    )
-
-    assert [i for i in issues if i.get("severity") == "blocker"] == []
-    assert preset is not None
-    assert preset.safety.max_commissioning_level_db_spl == RULED_STOP_DB_SPL
-
-
-def test_capture_preset_bundled_fallback_arm_yields_the_ruled_stop(
-    monkeypatch,
-) -> None:
-    """Arm 3: no ready preview, so the bundled preset answers."""
-    monkeypatch.delenv("JASPER_ACTIVE_SPEAKER_PRESET", raising=False)
-    monkeypatch.setattr(
-        commission_wiring, "resolve_commission_inputs", lambda: (None, None)
-    )
-
-    preset = commission_wiring.resolve_capture_preset(mono_output_topology())
-
-    assert preset.preset_id == "epique-e150he44-eminence-f110m8-safe-v1"
-    assert preset.safety.max_commissioning_level_db_spl == RULED_STOP_DB_SPL
-    # The bundled default IS the file the fallback arm loads.
-    assert (
-        tone_plan.DEFAULT_PRESET_RESOURCE
-        == "presets/epique_e150he44_eminence_f110m8_safe_v1.json"
-    )
-
-
-def test_capture_preset_explicit_arm_passes_its_presets_stop_through(
-    monkeypatch,
-) -> None:
-    """Arm 1 is a pass-through: it yields whatever preset it is handed."""
-    explicit = load_active_speaker_preset()
-    monkeypatch.setattr(
-        commission_wiring, "resolve_commission_inputs", lambda: (explicit, None)
-    )
-
-    preset = commission_wiring.resolve_capture_preset(mono_output_topology())
-
-    assert preset is explicit
-    assert preset.safety.max_commissioning_level_db_spl == RULED_STOP_DB_SPL
+    assert commissioning_spl_ceiling_db(preset) == RULED_STOP_DB_SPL
 
 
 @pytest.mark.parametrize("level,bound", [(SPOT_LEVEL, spl_raise_bound_db_spl), (SEAT_LEVEL, ramp_bound_db_spl)],

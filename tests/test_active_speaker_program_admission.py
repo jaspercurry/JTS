@@ -22,7 +22,7 @@ from scipy.io import wavfile
 
 from jasper.active_speaker import commission_wiring, design_draft
 from jasper.active_speaker.camilla_yaml.decorate_rear import _mute_unfitted_rear_outputs
-from jasper.active_speaker.commission_wiring import resolve_capture_preset
+from jasper.active_speaker.commission_wiring import resolve_commission_preset
 from jasper.active_speaker.crossover_v2 import conductor_context
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate, effective_preset
 from jasper.active_speaker.branch_chain import confirmed_protection_sections
@@ -88,7 +88,7 @@ from jasper.audio_measurement.program import (
 )
 from tests._log_events import event_field_maps, event_fields, event_records
 from tests.active_speaker_fixtures import (
-    _active_topology, _full_range_stereo, empty_protection, full_band_rear_document, mono_output_topology,
+    _active_topology, _full_range_stereo, empty_protection, epique_preset, full_band_rear_document, mono_output_topology,
     isolated_candidate_bank as isolated_candidate_bank, snapshot_candidate,
 )
 from tests.test_active_speaker_audition import ACTIVE_PCM, _applied_profile
@@ -206,7 +206,7 @@ def test_way1_summed_full_band_is_admitted(tmp_path, scope, probe):
     topology, safety, targets = _profile_and_targets(
         passive=True, woofer_floor=30, woofer_highpass=30, max_sweep_duration_s=4,
     )
-    preset = resolve_capture_preset(topology)
+    preset = resolve_commission_preset(topology, None)
     profile = MeasurementGraphProfile(
         preset, topology, {"full_range": 0}, ACTIVE_PCM,
         protection_sections_by_role=confirmed_protection_sections(safety, targets),
@@ -1090,7 +1090,7 @@ def test_cardioid_composer_respects_the_rear_target_cap(tmp_path, monkeypatch):
     preset = _rear_pair("mono")[0]
     monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: {"driver_safety_profile": safety})
     monkeypatch.setattr(conductor_context, "ensure_crossover_preview_ready", lambda draft: None)
-    monkeypatch.setattr(commission_wiring, "resolve_capture_preset", lambda topology: preset)
+    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", lambda topology, preview: preset)
     context = conductor_context.resolve_conductor_context({
         "active": True, "targets": {"drivers": active_driver_targets(topology)},
     }, topology=topology)
@@ -1192,6 +1192,7 @@ def test_a_tweeter_without_a_declared_sensitivity_refuses_by_name_before_it_play
     topology, safety, _targets = _profile_and_targets(tweeter_peak=None, sensitivities={"woofer": 83.3})
     monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: {"driver_safety_profile": safety})
     monkeypatch.setattr(conductor_context, "ensure_crossover_preview_ready", lambda draft: None)
+    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", lambda topology, preview: epique_preset())
     with pytest.raises(CrossoverV2Refused) as refused:
         conductor_context.resolve_conductor_context(
             {"active": True, "targets": {"drivers": active_driver_targets(topology)}}, topology=topology)
@@ -1215,7 +1216,7 @@ def _cardioid_solo_take(monkeypatch, target, *, rear_peak=None, stimulus_dbfs=0.
             "level_duration_limits"]["max_effective_peak_dbfs"] = rear_peak
     monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: {"driver_safety_profile": safety})
     monkeypatch.setattr(conductor_context, "ensure_crossover_preview_ready", lambda draft: None)
-    monkeypatch.setattr(commission_wiring, "resolve_capture_preset", lambda topology: _rear_pair("mono")[0])
+    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", lambda topology, preview: _rear_pair("mono")[0])
     context = conductor_context.resolve_conductor_context({
         "active": True, "targets": {"drivers": active_driver_targets(topology)},
     }, topology=topology)
@@ -1477,7 +1478,7 @@ def _two_sided_take(shape, *, branches=False, layout="stereo", declared=True):
         rear=shape == "cardioid", passive=shape == "passive", layout=layout,
         woofer_floor=40, woofer_highpass=40, max_sweep_duration_s=4, declared=declared,
     )
-    preset = (_rear_pair(layout)[0] if shape == "cardioid" else resolve_capture_preset(topology)
+    preset = (_rear_pair(layout)[0] if shape == "cardioid" else resolve_commission_preset(topology, None)
               if shape == "passive" else ActiveSpeakerPreset.from_mapping(_two_way_preset(layout)))
     roles = {"full_range": 0} if shape == "passive" else CROSSOVER_TAKE
     profile = MeasurementGraphProfile(preset, topology, {} if branches else roles, ACTIVE_PCM,
@@ -1694,7 +1695,7 @@ def _fresh_cardioid(monkeypatch, *, rear_calibration=None, woofer_peak=-30.0, tw
     cardioid = _rear_pair("mono")[0]
     monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: {"driver_safety_profile": safety})
     monkeypatch.setattr(conductor_context, "ensure_crossover_preview_ready", lambda draft: None)
-    monkeypatch.setattr(commission_wiring, "resolve_capture_preset", lambda topology: cardioid)
+    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", lambda topology, preview: cardioid)
     context = conductor_context.resolve_conductor_context(
         {"active": True, "targets": {"drivers": active_driver_targets(topology)}}, topology=topology)
     profile = MeasurementGraphProfile(cardioid, topology, context.role_channels, ACTIVE_PCM,

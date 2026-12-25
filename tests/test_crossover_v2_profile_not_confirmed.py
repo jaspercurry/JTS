@@ -296,16 +296,15 @@ def session_open(monkeypatch, tmp_path):
     monkeypatch.setattr(v2state, "_state_path", lambda: tmp_path / "v2_state.json")
     monkeypatch.setattr(preflight_live, "read_preflight_facts", lambda plan, **kw: ready_facts(plan))
     from jasper.active_speaker import commission_wiring, design_draft
-    from jasper.active_speaker.tone_plan import load_active_speaker_preset
-    from tests.active_speaker_fixtures import mono_output_topology
+    from tests.active_speaker_fixtures import epique_preset, mono_output_topology
 
     topology = mono_output_topology(card_id="DAC8")
     monkeypatch.setattr(
         output_topology_mod, "load_output_topology", lambda *a, **k: topology
     )
-    preset = load_active_speaker_preset()
+    preset = epique_preset()
     monkeypatch.setattr(
-        commission_wiring, "resolve_capture_preset", lambda topo: preset
+        commission_wiring, "resolve_commission_preset", lambda topo, preview: preset
     )
     monkeypatch.setattr(v2ctx, "ensure_crossover_preview_ready", lambda design_draft=None: None)
 

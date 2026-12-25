@@ -204,7 +204,7 @@ def _require_one_set_of_numbers(
 
 def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None) -> V2ConductorContext:
     """Resolve confirmed limits before capture starts, not at play time."""
-    from jasper.active_speaker.commission_wiring import resolve_capture_preset, resolve_commission_preset  # lazy: test_correction_crossover_v2_conductor_context patches commission_wiring
+    from jasper.active_speaker.commission_wiring import resolve_commission_preset  # lazy: test_correction_crossover_v2_conductor_context patches commission_wiring
     from jasper.active_speaker.design_draft import load_design_draft  # lazy: reader boundary is patched by conductor tests
     from jasper.active_speaker.excitation_safety_plan import (  # lazy: test_correction_crossover_v2_conductor_context patches excitation_safety_plan
         effective_sweep_duration_limit_s,
@@ -238,8 +238,7 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
             )
         draft = load_design_draft(topology=topology)
         preview = ensure_crossover_preview_ready(draft)
-    preset = (resolve_commission_preset(topology, crossover_preview=preview)
-              if preview is not None else resolve_capture_preset(topology))
+    preset = resolve_commission_preset(topology, preview)
     if preset.way_count not in (1, 2):
         # Remove once the measurement programs support three driver roles (#5396).
         code = (REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS

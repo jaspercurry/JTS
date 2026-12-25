@@ -555,9 +555,3 @@ def build_crossover_preview(
         ),
     }
     return preview
-
-
-def current_crossover_preview() -> dict[str, Any]:
-    from .design_draft import load_design_draft  # lazy: design draft imports baseline readers
-
-    return build_crossover_preview(load_design_draft())
