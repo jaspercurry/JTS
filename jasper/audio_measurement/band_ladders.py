@@ -61,6 +61,27 @@ GATE_SWEEP_REFERENCE_BAND_HZ = (2500.0, 8000.0)
 SERIES_STATS_TILT_BAND_HZ = (100.0, 10000.0)
 SERIES_STATS_FLATNESS_BAND_HZ = (400.0, 10000)
 
+
+def octave_bands_hz(
+    grid_lo_hz: float, grid_hi_hz: float,
+) -> tuple[tuple[float, float, float], ...]:
+    """``(center, lo, hi)`` for every :data:`OCTAVE_BAND_CENTERS_HZ` band a grid
+    spanning ``grid_lo_hz``..``grid_hi_hz`` reaches, clamped to that span.
+
+    Edges are ``center / sqrt(2) .. center * sqrt(2)``, and a band the grid does
+    not reach at all is omitted rather than returned empty. Public because the
+    cross-position spread and every reader that bands an answer AGAINST
+    that spread must cut the spectrum at the same places.
+    """
+    bands = []
+    for center, (low, high) in zip(OCTAVE_BAND_CENTERS_HZ, OCTAVE_BANDS_HZ):
+        lo = max(low, grid_lo_hz)
+        hi = min(high, grid_hi_hz)
+        if lo < hi:
+            bands.append((float(center), float(lo), float(hi)))
+    return tuple(bands)
+
+
 BAND_LADDERS = MappingProxyType({
     "rear_front_guard": FRONT_GUARD_BANDS_HZ,
     "rear_score": REAR_SCORE_BANDS_HZ,

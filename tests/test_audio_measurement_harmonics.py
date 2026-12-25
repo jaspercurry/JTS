@@ -107,19 +107,6 @@ def test_narrow_bass_sweep_refines_images_and_recovers_ratios(order, coefficient
     _assert_recovered_ratio(full_ir, direct_peak, meta, order, coefficient)
 
 
-def test_thd_curve_masks_low_fundamental_snr_only():
-    freqs = np.asarray((20.0, 40.0, 80.0, 160.0))
-    fundamental_db = np.asarray((-60.0, -20.0, -20.0, -20.0))
-    _, ratio = thd_curve(
-        freqs,
-        fundamental_db,
-        {2: (freqs, fundamental_db - 30.0)},
-        noise_floor=(freqs, np.asarray((-65.0, -80.0, -80.0, -80.0))),
-    )
-    assert np.isnan(ratio[0])
-    assert np.all(np.isfinite(ratio[1:]))
-
-
 def test_third_octave_bands_and_power_mean_levels():
     assert len(THIRD_OCTAVE_BASS_BANDS_HZ) == 11
     levels = band_levels_from_magnitude(

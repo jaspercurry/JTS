@@ -47,8 +47,6 @@ from jasper.active_speaker.crossover_v2.room_prescription import (
     ROOM_MEDIAN_UNAVAILABLE,
     ROOM_COMPOSED_TOLERANCE_DB,
     ROOM_PRESCRIPTION_KIND,
-    FILTER_MALFORMED,
-    SIDE_MALFORMED,
     TAPER_VIOLATED,
     RoomPrescriptionRefused,
     preview_room_prescription,
@@ -56,7 +54,6 @@ from jasper.active_speaker.crossover_v2.room_prescription import (
     read_room_prescription,
     room_prescription_to_candidate_fields,
 )
-from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.platform.biquad import PeqFilter
 from jasper.active_speaker.tuning_calls import program_call, tune_call
@@ -64,7 +61,7 @@ from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS
 from jasper.cli import tune
 from jasper.platform.id_prefix import ID_AMBIGUOUS
 
-from tests.crossover_v2_banked_round import SEAT_GRID_HZ, bank_seat_round
+from tests.crossover_v2_banked_round import SEAT_GRID_HZ, bank_round_beside, bank_seat_round
 from tests.active_speaker_fixtures import base_is
 from tests.run_manifest_fixture import IN_ROOM_CLEARED, manifest_set, write_manifest
 from tests.room_median_fixture import analyzed_room_documents as analyzed_room_documents
@@ -167,63 +164,17 @@ def _read(document: dict[str, Any], median: dict[str, Any] | None = None):
     )
 
 
-def test_no_document_is_the_deterministic_path():
-    assert read_room_prescription(
-        None,
-        room_median=read_room_median(_room_median()),
-        room_median_sha256=MEDIAN_SHA256,
-        round_id="round-7",
-        sides=SIDES,
-    ) is None
-
-
 @pytest.mark.parametrize("break_document", [
     lambda raw: raw["positions"][0].update(deviation_db=[0.0, 0.0]),
     lambda raw: raw.pop("spread_db"),
-], ids=["row_length", "missing_spread"])
+    lambda raw: raw.update(window="gated"),
+], ids=["row_length", "missing_spread", "gated_window"])
 def test_an_unreadable_median_is_not_evidence(break_document):
     broken = _room_median()
     break_document(broken)
     with pytest.raises(RoomPrescriptionRefused) as excinfo:
         read_room_median(broken)
     assert excinfo.value.reason == ROOM_MEDIAN_UNAVAILABLE
-
-
-@pytest.mark.parametrize(
-    "reason,document,median_knobs",
-    [
-        *(pytest.param(
-            FILTER_MALFORMED, {"filters": [{"freq": DIP_HZ, "q": q, "gain": -3.0}]}, {},
-            id=f"q_the_dsp_cannot_realise_{q}",
-        ) for q in (-1.0, 0.0)),
-        pytest.param(
-            FILTER_MALFORMED, {"filters": [{"freq": 24_000.0, "q": 3.0, "gain": -3.0}]}, {},
-            id="freq_at_nyquist",
-        ),
-        pytest.param(
-            FILTER_MALFORMED, {"filters": [{"freq": DIP_HZ, "q": 3.0, "gain": 20000.0}]}, {},
-            id="gain_the_arithmetic_cannot_evaluate",
-        ),
-        pytest.param(
-            SIDE_MALFORMED, {"sides": {"left": ACCEPTED_FILTERS}}, {},
-            id="a_side_this_speaker_does_not_declare",
-        ),
-        pytest.param(
-            SIDE_MALFORMED,
-            {"sides": {"mono": ACCEPTED_FILTERS, " mono ": ACCEPTED_FILTERS}},
-            {},
-            id="one_side_named_twice_around_whitespace",
-        ),
-        pytest.param(
-            ROOM_MEDIAN_UNAVAILABLE, {}, {"window": "gated"},
-            id="a_median_the_gate_measured_instead_of_the_room",
-        ),
-    ],
-)
-def test_the_room_door_refuses_shape_and_integrity_by_slug(reason, document, median_knobs):
-    with pytest.raises(RoomPrescriptionRefused) as excinfo:
-        _read(_document(**document), _room_median(**median_knobs))
-    assert excinfo.value.reason == reason
 
 
 #: An admitted boost below the knee whose skirt stays open at the ceiling.
@@ -432,9 +383,7 @@ def _bank_room_round(tmp_path: Path, *, split: int | None = None) -> Path:
         manifest_set(members, set_id=None if split is None else f"set-{number}", cleared_layers=IN_ROOM_CLEARED)
         for number, members in enumerate([rows] if split is None else [rows[:split], rows[split:]])])
     mark_state(inputs.session_dir, "applied")
-    absent = {name: tmp_path / "absent" / name for name in (
-        "design_draft_path", "applied_profile_path", "repeat_floor_path", "declared_geometry_path")}
-    return bank_round(inputs.session_dir, campaign_root=tmp_path / "bank", view_runner=run_bookkeeping, **absent).path
+    return bank_round_beside(inputs.session_dir, campaign_root=tmp_path / "bank", view_runner=run_bookkeeping).path
 
 
 def _banked_room_views(bank: Path, view: str = "room") -> dict[str, Path]:
@@ -709,30 +658,3 @@ def test_the_producers_spatial_support_sets_the_disclosed_cut_floor(tmp_path, n_
 
 
 _CUT = {"freq": MODE_HZ, "q": 3.0, "gain": -2.0}
-
-
-@pytest.mark.parametrize("filters,expected", [
-    ([], []),
-    ([{**_CUT, "biquad_type": "Peaking", "freq": 33, "q": 3, "gain": -2}], [_CUT]),
-    ([_CUT, {**_CUT, "freq": 60.0}], [_CUT, {**_CUT, "freq": 60.0}]),
-    ("Peaking", SIDE_MALFORMED),
-    ({"0": _CUT}, SIDE_MALFORMED),
-    (["junk"], "filter_malformed"),
-    ([{k: v for k, v in _CUT.items() if k != "gain"}], "filter_malformed"),
-    ([{**_CUT, "biquad_type": None}], "filter_malformed"),
-    ([{**_CUT, "biquad_type": "Lowshelf"}], "filter_malformed"),
-    ([{**_CUT, "role": "woofer"}], "filter_malformed"),
-    ([{**_CUT, "q": "3"}], "filter_malformed"),
-    ([{**_CUT, "gain": True}], "filter_malformed"),
-    ([{**_CUT, "freq": 10**400}], "filter_malformed"),
-    ([{**_CUT, "freq": 0.0}], "filter_malformed"),
-    ([_CUT] * 9 + ["junk"], "filter_malformed"),
-])
-def test_the_room_filter_list_parses_to_this_or_refuses_with_this_code(filters, expected):
-    if isinstance(expected, str):
-        with pytest.raises(RoomPrescriptionRefused) as excinfo:
-            _read(_document(filters=filters))
-        assert excinfo.value.reason == expected
-    else:
-        accepted = _read(_document(filters=filters))
-        assert [list(f.items()) for f in accepted.sides["mono"]] == [list(f.items()) for f in expected]

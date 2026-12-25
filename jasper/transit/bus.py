@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -57,15 +57,7 @@ class BusArrival:
     stop_label: str             # e.g., "7 Av/42 St eastbound"
 
     def as_dict(self) -> dict:
-        return {
-            "route": self.route,
-            "destination": self.destination,
-            "minutes_from_now": self.minutes_from_now,
-            "presentable_distance": self.presentable_distance,
-            "stops_from_call": self.stops_from_call,
-            "stop_id": self.stop_id,
-            "stop_label": self.stop_label,
-        }
+        return asdict(self)
 
 
 def parse_bus_stops(raw: str) -> list[tuple[str, str]]:

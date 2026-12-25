@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 
 from jasper.audio_measurement.band_ladders import THIRD_OCTAVE_BASS_BANDS_HZ as THIRD_OCTAVE_BASS_BANDS_HZ
+from jasper.audio_measurement.series_stats import SILENT_BAND_DB, power_mean_db
 
 #: The canonical shoulders, as multiples of Fc (one octave either side).
 CANONICAL_SHOULDER_RATIOS: tuple[float, float] = (0.5, 2.0)
@@ -234,8 +235,7 @@ def band_levels_from_magnitude(
         mask = (frequencies >= low) & (frequencies < high)
         if not np.any(mask):
             raise ValueError(f"band {low:g}-{high:g} Hz has no frequency bins")
-        power = 10.0 ** (magnitude[mask] / 10.0)
-        levels.append(10.0 * np.log10(max(float(np.mean(power)), 1e-12)))
+        levels.append(power_mean_db(magnitude[mask], SILENT_BAND_DB))
     return tuple(levels)
 
 
@@ -244,8 +244,6 @@ def thd_curve(
     fund_db,
     harmonics: Mapping[int, tuple[np.ndarray, np.ndarray]],
     band=(20.0, 200.0),
-    noise_floor: tuple[np.ndarray, np.ndarray] | None = None,
-    min_fund_snr_db: float = 10.0,
 ) -> tuple[np.ndarray, np.ndarray]:
     frequencies = np.asarray(fund_freqs, dtype=np.float64)
     fundamental_db = np.asarray(fund_db, dtype=np.float64)
@@ -271,13 +269,6 @@ def thd_curve(
         )
         harmonic_power += 10.0 ** (interpolated / 10.0)
     ratio = np.sqrt(harmonic_power) / np.maximum(fundamental, 1e-300)
-    if noise_floor is not None:
-        noise_freqs = np.asarray(noise_floor[0], dtype=np.float64)
-        noise_db = np.asarray(noise_floor[1], dtype=np.float64)
-        if noise_freqs.ndim != 1 or len(noise_freqs) != len(noise_db):
-            raise ValueError("noise-floor frequency and magnitude arrays must match")
-        interpolated_noise = np.interp(output_freqs, noise_freqs, noise_db)
-        ratio[fundamental_db[mask] - interpolated_noise <= min_fund_snr_db] = np.nan
     return output_freqs, ratio
 
 

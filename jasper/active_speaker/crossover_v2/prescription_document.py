@@ -33,7 +33,7 @@ from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 from jasper.platform.json_fields import finite_float
 from jasper.output.speaker_layout import CardioidCabinet
 from .._common import MeasurementGraphRefused
-from ._prescription_common import PRESCRIPTION_MALFORMED, advise, refuse
+from ._prescription_common import PRESCRIPTION_MALFORMED, advise, check_section_size, find_prohibited_keys, refuse
 
 from . import alignment_prescription as alignment
 from . import bass_prescription as bass
@@ -114,7 +114,7 @@ def read_prescription_document(raw: Any) -> Mapping[str, Any]:
             raise PrescriptionDocumentRefused("prescription_section_unknown", str(name), "unknown section")
         if value is not None and not isinstance(value, Mapping):
             raise PrescriptionDocumentRefused(PRESCRIPTION_MALFORMED, name, "section must be an object or null")
-        prohibited = blend.find_prohibited_keys(value) if name in {"driver", "blend", "room"} else []
+        prohibited = find_prohibited_keys(value) if name in {"driver", "blend", "room"} else []
         if prohibited:
             raise PrescriptionDocumentRefused(blend.PRESCRIPTION_PROHIBITED_FIELD, name, "prohibited fields", evidence={"fields": prohibited})
     return raw
@@ -220,14 +220,12 @@ def _seat_median(evidence: PrescriptionEvidence, bass_layer: Mapping[str, Any] |
 def judge_topology(raw: Mapping[str, Any], contract: Mapping[str, Any], *, way_count: int) -> topology.TopologyPrescription:
     """The topology door, read with its section ``contract``: the one call every topology section goes through."""
     bounds, thresholds = contract["bounds"], contract[ADVISORY_THRESHOLDS_KEY]
-    pin = topology.read_topology_prescription(
+    return topology.read_topology_prescription(
         raw, declared_floor_hz=bounds["fc_floor_hz"], lower_driver_ceiling_hz=thresholds["fc_ceiling_hz"],
         upper_driver_band_low_hz=thresholds["tweeter_band_low_hz"],
         minimum_slope_db_per_octave=bounds["minimum_slope_db_per_octave"],
         beaming_ceiling_hz=bounds["beaming_ceiling_hz"], way_count=way_count,
     )
-    assert pin is not None
-    return pin
 
 
 def _judge_section(name: str, raw: Mapping[str, Any], *, base: BankedCandidate,
@@ -237,7 +235,7 @@ def _judge_section(name: str, raw: Mapping[str, Any], *, base: BankedCandidate,
     packet = dict(evidence.packet)
     speaker = contracts.get("speaker", {})
     if name == "driver":
-        driver.check_driver_document_size(json.dumps(raw).encode())
+        check_section_size(raw, reason=driver.DRIVER_PRESCRIPTION_TOO_LARGE)
         prescription = driver.read_driver_prescription(
             raw, packet_fingerprint=packet.get("packet_fingerprint"),
             passbands_hz=speaker["driver"]["bounds"]["passbands_hz"],
@@ -245,7 +243,6 @@ def _judge_section(name: str, raw: Mapping[str, Any], *, base: BankedCandidate,
             speaker_roles=required_driver_roles(base.candidate.source_preset.way_count),
             protection_floors_hz=speaker["driver"]["bounds"]["boost_gain_below_protection_floor"]["floors_hz"],
         )
-        assert prescription is not None
         fields = driver.driver_prescription_to_candidate_fields(prescription)
         return {**fields, "role_attenuations_db": dict(prescription.pinned_trim_db)}, prescription.to_dict()
     if name == "blend":
@@ -253,7 +250,6 @@ def _judge_section(name: str, raw: Mapping[str, Any], *, base: BankedCandidate,
             raw, packet_fingerprint=packet.get("packet_fingerprint"),
             band_hz=speaker["blend"][ADVISORY_THRESHOLDS_KEY]["band_hz"], fc_hz=fc_hz,
         )
-        assert prescription_blend is not None
         return blend.blend_prescription_to_candidate_fields(prescription_blend)["blend_correction"], prescription_blend.to_dict()
     if name == "alignment":
         pin = alignment.read_alignment_prescription(
@@ -261,19 +257,17 @@ def _judge_section(name: str, raw: Mapping[str, Any], *, base: BankedCandidate,
             declared_bounds_us=speaker["alignment"][ADVISORY_THRESHOLDS_KEY]["declared_delay_magnitude_us"],
             way_count=base.candidate.source_preset.way_count, fit=timing,
         )
-        assert pin is not None
         return pin, pin.to_dict()
     if name == "topology":
         topology_pin = judge_topology(raw, speaker["topology"], way_count=base.candidate.source_preset.way_count)
         return topology_pin, topology_pin.to_dict()
     if name == "room":
-        room.check_room_document_size(json.dumps(raw).encode())
+        check_section_size(raw, reason=room.ROOM_PRESCRIPTION_TOO_LARGE)
         room_pin = room.read_room_prescription(
             raw, room_median=_seat_median(evidence, bass_layer, ("bass",) if bass_layer else ())[0],
             room_median_sha256=evidence.room_median_sha256, round_id=evidence.round_id,
             sides=SIDES_BY_LAYOUT[base.candidate.source_preset.channel_map.layout],
         )
-        assert room_pin is not None
         return room.room_prescription_to_candidate_fields(room_pin)["room_correction"], {**room_pin.to_dict(), "measured_basis": room_pin.measured_basis}
     if name == "bass":
         bass_pin = bass.read_bass_prescription(raw, evidence=evidence.sources["bass_evidence"])

@@ -270,7 +270,6 @@ def test_lowest_driver_role() -> None:
 
 def test_preset_round_trips_local_subwoofer() -> None:
     preset = _active_2way_sub_preset()
-    assert preset.has_local_subwoofer
     again = ActiveSpeakerPreset.from_mapping(preset.to_dict())
     assert again.local_subwoofer is not None
     assert again.local_subwoofer.physical_output_index == 4

@@ -16,7 +16,7 @@ import numpy as np
 from jasper.audio_measurement.alignment import fractional_shift
 from jasper.audio_measurement.gating import PHASE_GATE_LEAD_MS, f_trusted_floor_hz, f_valid_floor_hz, gated_segment
 from jasper.audio_measurement.evidence_identity import json_fingerprint
-from jasper.audio_measurement.series_stats import curve_difference, deviation_summary
+from jasper.audio_measurement.series_stats import curve_difference, deviation_summary, magnitude_db
 from jasper.active_speaker.commissioning_admission import parse_running_graph
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate, compile_candidate_config
 from jasper.active_speaker.prediction_document import CAPTURE_PREDICTION_KIND
@@ -127,14 +127,10 @@ def predict_transfer(basis: DiagnosticBasis, changes: Mapping[str, np.ndarray]) 
     return np.sum([basis.transfers[role] * changes.get(role, 1) for role in BRANCHES], axis=0)
 
 
-def _magnitude_db(transfer: np.ndarray) -> np.ndarray:
-    return 20 * np.log10(np.maximum(abs(transfer), 1e-12))
-
-
 def compare_transfer(basis: DiagnosticBasis, transfer: np.ndarray) -> dict[str, Any]:
     """The predicted-minus-measured sum over the basis, as facts and no verdict; its level offset is taken off."""
     actual = basis.transfers["summed"]
-    difference = curve_difference(basis.freqs_hz, _magnitude_db(transfer), basis.freqs_hz, _magnitude_db(actual),
+    difference = curve_difference(basis.freqs_hz, magnitude_db(transfer), basis.freqs_hz, magnitude_db(actual),
                                   band_hz=basis.band_hz)
     assert difference is not None  # the basis grid lies in its own band
     delta, offset = difference.delta_db, difference.level_offset_db
@@ -225,7 +221,7 @@ def capture_prediction(
     transfer = predict_transfer(basis, {role: tf[valid] for role, tf in changes.responses_by_role.items()})
     prediction = {
         "schema_version": PREDICTION_SCHEMA_VERSION, "kind": PREDICTION_KIND,
-        "freqs_hz": basis.freqs_hz.tolist(), "predicted_db": _magnitude_db(transfer).tolist(),
+        "freqs_hz": basis.freqs_hz.tolist(), "predicted_db": magnitude_db(transfer).tolist(),
         "sum_band_hz": [float(edge) for edge in basis.band_hz],
     }
     return {

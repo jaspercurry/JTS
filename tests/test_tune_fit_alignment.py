@@ -24,7 +24,6 @@ from jasper.active_speaker.crossover_v2.prescription_document import (
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment
 from jasper.active_speaker.crossover_v2.round_inputs import PACKET_FILENAME, prescription_sources, round_inputs
-from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.active_speaker.round_facts import round_facts
 from jasper.audio_measurement.program_analysis.model import (
@@ -33,6 +32,7 @@ from jasper.audio_measurement.program_analysis.model import (
 from jasper.audio_measurement.timing_verification import timing_next_action
 from jasper.cli import tune
 
+from tests.crossover_v2_banked_round import bank_round_beside
 from tests.run_manifest_fixture import manifest_set, write_manifest
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.test_speaker_fit import speaker_round as speaker_round
@@ -63,7 +63,7 @@ def timing_round(speaker_round, tmp_path):
         group["capture_basis"].update(role="woofer")
         write_manifest(root, groups=[group])
         mark_state(inputs.session_dir, "applied")
-        banked = bank_round(inputs.session_dir, campaign_root=tmp_path / "bank", design_draft_path=root / "design-draft.json", view_runner=run_bookkeeping).path
+        banked = bank_round_beside(inputs.session_dir, campaign_root=tmp_path / "bank", design_draft_path=root / "design-draft.json", view_runner=run_bookkeeping).path
         return banked, bank, base.fingerprint
     return make
 

@@ -144,8 +144,11 @@ def build_commissioning_view(
     }
 
 
-def load_commissioning_view(topology: OutputTopology | None = None) -> dict[str, Any]:
-    """Share commissioning inputs between /sound/ and the crossover envelope."""
+def load_commissioning_view(topology: OutputTopology | None = None, *, review: bool = True) -> dict[str, Any]:
+    """Share commissioning inputs between /sound/ and the crossover envelope.
+
+    The review compiles and proves the tune; the next program and the offered programs need none.
+    """
     from jasper.active_speaker.applied_tune import compile_commissioning_profile  # lazy: import cost (graph compilation)
     from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state  # lazy: import cost
     from jasper.active_speaker.candidate_parts import declared_layer_fingerprints  # lazy: import cost (graph compilation)
@@ -156,7 +159,8 @@ def load_commissioning_view(topology: OutputTopology | None = None) -> dict[str,
     design_draft = load_design_draft(topology=topology)
     preview = build_crossover_preview(design_draft)
     applied = load_applied_baseline_profile_state()
-    baseline = compile_commissioning_profile(applied_profile=applied, topology=topology, design_draft=design_draft)
+    baseline = (compile_commissioning_profile(applied_profile=applied, topology=topology, design_draft=design_draft)
+                if review else None)
     programs = programs_for_topology(topology)
     return build_commissioning_view(
         topology,

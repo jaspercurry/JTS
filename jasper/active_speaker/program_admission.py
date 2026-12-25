@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 import math
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any, BinaryIO, Mapping
@@ -137,19 +137,7 @@ class ChannelFacts:
     peak_matches_manifest: bool
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "channel": self.channel,
-            "role": self.role,
-            "cap_dbfs": self.cap_dbfs,
-            "session_volume_db": self.session_volume_db,
-            "declared_peak_dbfs": self.declared_peak_dbfs,
-            "true_peak_dbfs": self.true_peak_dbfs,
-            "effective_true_peak_dbfs": self.effective_true_peak_dbfs,
-            "out_of_segment_rms_dbfs": self.out_of_segment_rms_dbfs,
-            "peak_within_cap": self.peak_within_cap,
-            "quiet_out_of_segment": self.quiet_out_of_segment,
-            "peak_matches_manifest": self.peak_matches_manifest,
-        }
+        return asdict(self)
 
 
 @dataclass(frozen=True)
@@ -388,14 +376,9 @@ def _evaluate_program(
             if not target_fingerprint:
                 continue  # already refused above as TARGET_NOT_MAPPED
             try:
-                # Same proven-HP path as the per-segment plans above: this is
-                # the whole-file cap the rendered channel's true peak is
+                # The whole-file cap that the rendered channel's true peak is
                 # attested against.
-                _band, cap_dbfs = resolve_driver_excitation_ceilings(
-                    safety_profile,
-                    target_fingerprint,
-                    program_admission=True,
-                )
+                _band, cap_dbfs = resolve_driver_excitation_ceilings(safety_profile, target_fingerprint)
             except ExcitationSafetyPlanError as exc:
                 refusals.append(_map_safety_plan_error(exc))
                 continue
@@ -674,7 +657,7 @@ def readmit_summed_program_from_wav(
             continue
         try:
             band, cap = resolve_driver_excitation_ceilings(
-                safety_profile, fingerprint, program_admission=True,
+                safety_profile, fingerprint,
             )
             duration = effective_sweep_duration_limit_s(safety_profile, fingerprint)
         except ExcitationSafetyPlanError as exc:

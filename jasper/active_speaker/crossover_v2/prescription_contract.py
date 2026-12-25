@@ -47,6 +47,7 @@ from jasper.output.topology import OutputTopology, SpeakerChannel, SpeakerGroup,
 from jasper.output.speaker_layout import WAY_COUNT_BY_MAIN_MODE
 
 from . import alignment_prescription as alignment
+from ._prescription_common import PROHIBITED_PRESCRIPTION_KEYS
 from . import bass_prescription
 from . import blend_prescription as blend
 from . import driver_prescription as driver
@@ -312,7 +313,7 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
             "refusal_codes": sorted(driver.DRIVER_PRESCRIPTION_REFUSAL_REASONS),
             ADVISORY_CODES_KEY: driver_format["advisory_codes"],
             ADVISORY_THRESHOLDS_KEY: driver_format["advisory_thresholds"],
-            "prohibited_keys": sorted(blend.PROHIBITED_PRESCRIPTION_KEYS),
+            "prohibited_keys": sorted(PROHIBITED_PRESCRIPTION_KEYS),
         },
         "blend": {
             "filters_are_a_total": blend_format["filters_are_a_total"],
@@ -330,7 +331,7 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
             "refusal_codes": sorted(blend.BLEND_PRESCRIPTION_REFUSAL_REASONS),
             ADVISORY_CODES_KEY: blend_format["advisory_codes"],
             ADVISORY_THRESHOLDS_KEY: {"band_hz": band, "max_filters": blend.BLEND_MAX_FILTERS},
-            "prohibited_keys": sorted(blend.PROHIBITED_PRESCRIPTION_KEYS),
+            "prohibited_keys": sorted(PROHIBITED_PRESCRIPTION_KEYS),
         },
         "alignment": {
             **(unavailable(alignment.ALIGNMENT_NO_CROSSOVER_REGION) if one_way else {"status": "available"}
@@ -384,7 +385,7 @@ def _room(raw: Mapping[str, Any], ceiling: Mapping[str, Any], preset: ActiveSpea
         }),
         "refusal_codes": sorted(room.ROOM_PRESCRIPTION_REFUSAL_REASONS),
         ADVISORY_CODES_KEY: format_["advisory_codes"],
-        "prohibited_keys": sorted(blend.PROHIBITED_PRESCRIPTION_KEYS),
+        "prohibited_keys": sorted(PROHIBITED_PRESCRIPTION_KEYS),
         "bounds": format_["bounds"],
         ADVISORY_THRESHOLDS_KEY: format_["advisory_thresholds"],
     }

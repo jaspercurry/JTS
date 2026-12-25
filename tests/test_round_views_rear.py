@@ -30,7 +30,7 @@ from jasper.active_speaker.crossover_v2.record_index import measurement_document
 from jasper.active_speaker.crossover_v2.round_captures import doc_pose_key
 from jasper.active_speaker.crossover_v2.round_inputs import latest_banked_rounds, round_inputs
 from jasper.active_speaker.measurement_programs import POSE_KIND_BEHIND
-from jasper.active_speaker.round_bank import _bookkeeping, bank_round
+from jasper.active_speaker.round_bank import _bookkeeping
 from jasper.active_speaker.bundles import mark_state
 from jasper.active_speaker.round_packet import write_round_packet
 from jasper.active_speaker.round_view_artifacts import ARTIFACT_BY_VIEW
@@ -55,7 +55,7 @@ from jasper.audio_measurement.seat_figures import (
 from jasper.cli import round_views
 from tests.crossover_v2_fixtures import kept_impulses, smooth_pose_curve
 from tests.crossover_v2_banked_round import (
-    SEAT_BAND_HZ, SEAT_GRID_HZ, _reopen, bank_seat_round,
+    SEAT_BAND_HZ, SEAT_GRID_HZ, _reopen, bank_round_beside, bank_seat_round,
 )
 from tests.run_manifest_fixture import manifest_set, write_manifest
 from tests.room_median_fixture import analyzed_room_documents as analyzed_room_documents
@@ -709,7 +709,7 @@ def test_rear_views_banked_non_bearing_trial(summed_capture_bundle, covered_band
     write_manifest(bundle, program="rear/seat" if pose_kind == "seat" else "rear/express", groups=groups)
     _round_environment(bundle, applied=_SECTIONS[BASE_CANDIDATE])
     mark_state(bundle, "applied")
-    banked = bank_round(bundle, campaign_root=tmp_path / "bank", view_runner=round_views.run_bookkeeping,
+    banked = bank_round_beside(bundle, campaign_root=tmp_path / "bank", view_runner=round_views.run_bookkeeping,
                         applied_profile_path=bundle / "applied-profile.json",
                         declared_geometry_path=bundle / "declared-geometry.json")
     entry, = json.loads((banked.path / "packet.json").read_text())["rear"]

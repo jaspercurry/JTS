@@ -14,6 +14,7 @@ import numpy as np
 from jasper.audio_measurement.evidence_grid import (
     LATERAL_EVIDENCE_POINTS_PER_OCTAVE, evidence_bins, evidence_level_db,
 )
+from jasper.audio_measurement.series_stats import magnitude_db
 
 __all__ = [
     "WINDOW_GATED", "WINDOW_UNGATED", "LateralPoseCurve", "lateral_pose_curve", "pose_curve_record",
@@ -69,7 +70,7 @@ def lateral_pose_curve(
     return LateralPoseCurve(
         role=str(response.role),
         freqs_hz=freqs[take],
-        magnitude_db=evidence_level_db(freqs, _level_db(tf), band),
+        magnitude_db=evidence_level_db(freqs, magnitude_db(tf), band),
         complex_tf=tf[take],
         band_hz=band,
         validity_floor_hz=None if ungated else response.validity_floor_hz,
@@ -82,16 +83,6 @@ def lateral_pose_curve(
             for occurrence in response.repeat_responses
         ),
     )
-
-
-#: Deep-null floor applied before the log, so a bin that cancelled to exactly
-#: zero banks a number instead of ``-inf``, which is not JSON. The same 1e-12
-#: :func:`~jasper.audio_measurement.deconv.magnitude_response` applies.
-_POSE_MAGNITUDE_FLOOR = 1e-12
-
-
-def _level_db(tf: np.ndarray) -> np.ndarray:
-    return np.asarray(20.0 * np.log10(np.maximum(np.abs(tf), _POSE_MAGNITUDE_FLOOR)))
 
 
 def pose_curve_record(curve: LateralPoseCurve) -> dict[str, Any]:
@@ -122,7 +113,7 @@ def pose_curve_record(curve: LateralPoseCurve) -> dict[str, Any]:
         "band_hz": [float(curve.band_hz[0]), float(curve.band_hz[1])],
         "freqs_hz": [float(hz) for hz in curve.freqs_hz],
         "magnitude_db": [float(db) for db in curve.magnitude_db],
-        "sample_db": [float(db) for db in _level_db(tf)],
+        "sample_db": [float(db) for db in magnitude_db(tf)],
         "phase_deg": [float(deg) for deg in np.degrees(np.angle(tf))],
         # Ruling S3 one field further (ADR-0228 entry 2): offline fit inputs —
         # repeat_curves, validity_floor_hz, trusted_floor_hz.

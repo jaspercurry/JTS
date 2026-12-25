@@ -1501,7 +1501,6 @@ def test_the_ask_no_longer_writes_a_level_ceiling_it_will_read_back() -> None:
     _band, derived = resolve_driver_excitation_ceilings(
         undeclared,
         tweeter_fp,
-        program_admission=True,
     )
     assert derived == pytest.approx(-20.7)
     assert derived != policy.max_auto_level_dbfs
@@ -1518,7 +1517,6 @@ def test_the_ask_no_longer_writes_a_level_ceiling_it_will_read_back() -> None:
                 for t in profile["targets"]
                 if t["role"] == "tweeter"
             ),
-            program_admission=True,
         )
         assert literal == pytest.approx(declared)
 

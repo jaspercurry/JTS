@@ -426,7 +426,6 @@ def test_jts3_derived_ceiling_flows_through_production_composition_and_admission
         _band, cap = resolve_driver_excitation_ceilings(
             profile,
             fingerprint,
-            program_admission=True,
         )
         caps[role] = float(cap)
     assert caps == {"woofer": -8.0, "tweeter": pytest.approx(-33.2)}
@@ -1143,7 +1142,7 @@ def test_the_hf_derivation_anchors_on_each_low_frequency_role():
     rear = next(target for target in safety["targets"] if target["target_fingerprint"] == targets["woofer:rear"])
     rear["level_duration_limits"]["max_effective_peak_dbfs"] = -36
     del rear["effective_sensitivity_db_2v83_1m"]
-    _band, cap = resolve_driver_excitation_ceilings(safety, targets["tweeter"], program_admission=True)
+    _band, cap = resolve_driver_excitation_ceilings(safety, targets["tweeter"])
     assert cap == pytest.approx(-61.2)
 
 
@@ -1163,7 +1162,7 @@ _WOOFERS = ("left:woofer", "left:woofer:rear", "right:woofer", "right:woofer:rea
 def test_a_tweeter_that_cannot_derive_its_cap_refuses_naming_what_to_fix(figures, undeclared, disagreeing):
     """ADR-0382: declared or derived, else refused. The detail names the roles
     declaring no sensitivity apart from those whose outputs declare different
-    ones. The naked-tone path keeps the class default."""
+    ones."""
     _topology, safety, _targets = _profile_and_targets(
         rear=True, layout="stereo", woofer_peak=-30, tweeter_peak=None, woofer_floor=40, woofer_highpass=40,
         sensitivities={"woofer": 84.0, "tweeter": 109.2},
@@ -1175,12 +1174,11 @@ def test_a_tweeter_that_cannot_derive_its_cap_refuses_naming_what_to_fix(figures
             by_id[target_id]["effective_sensitivity_db_2v83_1m"] = figure
     tweeter = by_id["left:tweeter"]["target_fingerprint"]
     with pytest.raises(ExcitationSafetyPlanError) as refused:
-        resolve_driver_excitation_ceilings(safety, tweeter, program_admission=True)
+        resolve_driver_excitation_ceilings(safety, tweeter)
     assert (refused.value.code, refused.value.detail) == (
         ExcitationSafetyPlanRefusal.SENSITIVITY_UNDECLARED.value,
         {"undeclared_roles": undeclared, "disagreeing_roles": disagreeing},
     )
-    assert resolve_driver_excitation_ceilings(safety, tweeter)[1] == pytest.approx(-65.0)
 
 
 @pytest.mark.parametrize("shape, caps", [

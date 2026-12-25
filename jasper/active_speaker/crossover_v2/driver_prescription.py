@@ -16,7 +16,8 @@ the receipt (ADR-0461, ADR-0472).
 from __future__ import annotations
 
 from ._prescription_common import (
-    SECTION_PRESCRIPTION_MAX_BYTES, Advisory, advise, parse_peq, peq_list, refuse, read_prescriber, read_rationale,
+    Advisory, Header, advise, check_evaluable, check_header, parse_peq, peq_list, refuse, read_prescriber,
+    read_rationale,
 )
 
 import math
@@ -50,10 +51,7 @@ from jasper.active_speaker.driver_protection import (
 )
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
 
-from .blend_prescription import (
-    PACKET_FINGERPRINT_FIELD,
-    find_prohibited_keys,
-)
+from .blend_prescription import PACKET_FINGERPRINT_FIELD, answers_packet
 #: The role-keyed bands a proposal is checked against.
 DriverPassbands = Mapping[str, tuple[float, float]]
 
@@ -69,7 +67,6 @@ __all__ = [
     "DRIVER_PRESCRIPTION_TOO_LARGE",
     "DRIVER_PRESCRIPTION_SCHEMA_VERSION",
     "LINEARIZATION_CANDIDATE_FIELD",
-    "check_driver_document_size",
     "DriverPassbands",
     "DriverPrescription",
     "driver_protection_floors_from_safety_profile",
@@ -145,10 +142,9 @@ DRIVER_PRESCRIPTION_REFUSAL_REASONS = frozenset({
 DRIVER_ADVISORY_CODES = frozenset({
     FILTER_COUNT_EXCEEDED, FILTER_Q_OUT_OF_RANGE, BOOST_ABOVE_PASSBAND, BOOST_BELOW_PASSBAND, DRIVER_TRIM_CHANGED})
 
-#: Top-level fields a proposal may carry. Anything else is refused rather
-#: than ignored: a misspelled ``filters`` that silently dropped the whole
-#: prescription would be accepted as an empty one.
-_PRESCRIPTION_FIELDS = frozenset({
+#: A field the header does not list is refused rather than ignored: a misspelled
+#: ``filters`` would be accepted as an empty prescription.
+_HEADER = Header(DRIVER_PRESCRIPTION_KIND, DRIVER_PRESCRIPTION_SCHEMA_VERSION, frozenset({
     "artifact_schema_version",
     "kind",
     PACKET_FINGERPRINT_FIELD,
@@ -168,11 +164,12 @@ _PRESCRIPTION_FIELDS = frozenset({
     "displaced_filters",
     "displaced_boost_db",
     "displaced_boost_role",
-})
+}), malformed=DRIVER_PRESCRIPTION_MALFORMED, unsupported=DRIVER_PRESCRIPTION_SCHEMA_UNSUPPORTED,
+    prohibited=DRIVER_PRESCRIPTION_PROHIBITED_FIELD, evidence=frozenset({"supported"}))
 
 #: The field ONE filter carries beyond the shared PEQ record.
 #: ``role_attenuations_db`` stays PROHIBITED: a prescriber may PIN one role's
-#: trim through :data:`_PRESCRIPTION_FIELDS`' ``pinned_trim_db`` only, never
+#: trim through :data:`_HEADER`'s ``pinned_trim_db`` only, never
 #: write the solver's output field or reach a level through a FILTER.
 _ROLE_FIELD = frozenset({"role"})
 
@@ -313,21 +310,6 @@ def today_protection_floors_hz() -> dict[str, float]:
     return driver_protection_floors_from_safety_profile(load_design_draft().get("driver_safety_profile") or {})
 
 
-def check_driver_document_size(payload: bytes) -> None:
-    """This class's own size bound, applied once the document has named itself.
-
-    See :data:`~._prescription_common.SECTION_PRESCRIPTION_MAX_BYTES`.
-    """
-    if len(payload) > SECTION_PRESCRIPTION_MAX_BYTES:
-        refuse(
-            DRIVER_PRESCRIPTION_TOO_LARGE,
-            f"a per-driver prescription may be at most "
-            f"{SECTION_PRESCRIPTION_MAX_BYTES} bytes, got {len(payload)}",
-            max_bytes=SECTION_PRESCRIPTION_MAX_BYTES,
-            got_bytes=len(payload),
-        )
-
-
 def _parse_filters(raw: Any) -> tuple[dict[str, Any], ...]:
     """Parse the filter list."""
     out: list[dict[str, Any]] = []
@@ -437,24 +419,7 @@ def check_driver_bounds(
         if band is None and role not in branch_roles:
             refuse(ROLE_UNKNOWN, f"filter {position} names role {role!r}, which this speaker does not have",
                    role=role, declared_roles=sorted(passbands), speaker_roles=sorted(branch_roles))
-        # Past these edges the emitter refuses the corner, round-off at Q up to
-        # EVALUABLE_Q_MAX rises above the 24-bit floor, and a boost's realized
-        # peak outruns the f64 evaluator. See ADR-0374.
-        if not EVALUABLE_HZ_MIN <= freq <= EVALUABLE_HZ_MAX:
-            refuse(FILTER_MALFORMED, f"filter {position} at {freq:g} Hz is outside {EVALUABLE_HZ_MIN:g}-"
-                   f"{EVALUABLE_HZ_MAX:g} Hz, where this system builds and evaluates it faithfully",
-                   role=role, freq_hz=freq, evaluable_hz=[EVALUABLE_HZ_MIN, EVALUABLE_HZ_MAX])
-        if not EVALUABLE_Q_MIN <= q <= EVALUABLE_Q_MAX:
-            refuse(FILTER_MALFORMED, f"filter {position} Q {q:g} is outside {EVALUABLE_Q_MIN:g}-{EVALUABLE_Q_MAX:g}",
-                   q=q, evaluable_q=[EVALUABLE_Q_MIN, EVALUABLE_Q_MAX])
-        # 10**(gain/40) is exactly 0.0 below ~-12960 dB, and `biquad_coeffs`
-        # divides by it — an uncaught ZeroDivisionError at evaluation time.
-        if gain / 40.0 > math.log10(float(np.finfo(np.float64).max)) or 10.0 ** (gain / 40.0) == 0.0:
-            refuse(
-                FILTER_MALFORMED,
-                f"filter {position} gain {gain:g} dB exceeds finite 64-bit "
-                "arithmetic and cannot be evaluated or emitted",
-            )
+        check_evaluable(entry, reason=FILTER_MALFORMED, where=f"filter {position}", role=role)
         if gain <= 0.0:
             continue
         if band is None:
@@ -711,74 +676,15 @@ def _parse_pinned_trim(
     return tuple(sorted(out.items()))
 
 
-def _parse_prescription(
-    raw: Mapping[str, Any],
-) -> tuple[
-    tuple[dict[str, Any], ...], tuple[tuple[str, float], ...], str, str, str, str, int
-]:
-    """Parse the prescription shape, identity and provenance."""
-    if not isinstance(raw, Mapping):
-        refuse(
-            DRIVER_PRESCRIPTION_MALFORMED,
-            f"a prescription must be a mapping, got {type(raw).__name__}",
-        )
-    # BEFORE the unknown-field check: every prohibited key is also an unknown
-    # one, so checking shape first would report a prescriber reaching for
-    # `role_attenuations_db` as a typo.
-    prohibited = sorted(set(find_prohibited_keys(raw)))
-    if prohibited:
-        refuse(
-            DRIVER_PRESCRIPTION_PROHIBITED_FIELD,
-            f"a prescription may not name {', '.join(prohibited)}: it supplies "
-            "numbers into a fixed shape, never configuration, coefficients, or "
-            "a per-role level",
-            prohibited=prohibited,
-        )
-    unknown = sorted(set(raw) - _PRESCRIPTION_FIELDS)
-    if unknown:
-        refuse(
-            DRIVER_PRESCRIPTION_MALFORMED,
-            f"unknown prescription field(s): {', '.join(unknown)}",
-        )
-    if raw.get("kind") != DRIVER_PRESCRIPTION_KIND:
-        refuse(
-            DRIVER_PRESCRIPTION_MALFORMED,
-            f"a prescription must name kind={DRIVER_PRESCRIPTION_KIND!r}, got "
-            f"{raw.get('kind')!r}",
-        )
-    version = raw.get("artifact_schema_version")
-    if version != DRIVER_PRESCRIPTION_SCHEMA_VERSION:
-        refuse(
-            DRIVER_PRESCRIPTION_SCHEMA_UNSUPPORTED,
-            f"this build speaks driver-prescription schema "
-            f"{DRIVER_PRESCRIPTION_SCHEMA_VERSION}, got {version!r}",
-            supported=DRIVER_PRESCRIPTION_SCHEMA_VERSION,
-        )
-    filters = _parse_filters(raw.get("filters"))
-    fingerprint = raw.get(PACKET_FINGERPRINT_FIELD, "")
-    fingerprint = fingerprint.strip() if isinstance(fingerprint, str) else ""
-    model, operator = read_prescriber(raw.get("prescriber"))
-    rationale, dropped = read_rationale(raw.get("rationale"), reason=DRIVER_PRESCRIPTION_MALFORMED)
-    return (
-        filters,
-        _parse_pinned_trim(raw.get("pinned_trim_db"), filters),
-        fingerprint,
-        model,
-        operator,
-        rationale,
-        dropped,
-    )
-
-
 def read_driver_prescription(
-    raw: Mapping[str, Any] | None,
+    raw: Mapping[str, Any],
     *,
     packet_fingerprint: Any,
     passbands_hz: DriverPassbands | None,
     incumbent_filters: Mapping[str, Sequence[Mapping[str, Any]]] | None,
     speaker_roles: Collection[str],
     protection_floors_hz: Mapping[str, float],
-) -> DriverPrescription | None:
+) -> DriverPrescription:
     """Validate total role replacements for a speaker with ``speaker_roles``.
 
     Unnamed roles keep their incumbent filters; an empty filter list clears all
@@ -787,12 +693,10 @@ def read_driver_prescription(
     high-pass (:func:`driver_protection_floors_from_safety_profile`); empty
     means none declares one.
     """
-    if raw is None:
-        return None
-    (
-        filters, pinned_trim_db, fingerprint, model, operator, rationale,
-        rationale_dropped,
-    ) = _parse_prescription(raw)
+    check_header(raw, _HEADER)
+    filters = _parse_filters(raw.get("filters"))
+    rationale, rationale_dropped = read_rationale(raw.get("rationale"), reason=DRIVER_PRESCRIPTION_MALFORMED)
+    pinned_trim_db = _parse_pinned_trim(raw.get("pinned_trim_db"), filters)
     declared_tilt = _declared_tilt(raw)
 
     passbands = dict(passbands_hz or {})
@@ -809,12 +713,13 @@ def read_driver_prescription(
         filters, incumbent_filters, passbands
     )
 
+    model, operator = read_prescriber(raw.get("prescriber"))
     return DriverPrescription(
         filters=filters,
         pinned_trim_db=pinned_trim_db,
         prescription_class=prescription_class,
         packet_fingerprint=packet_fingerprint,
-        answers_packet=fingerprint == packet_fingerprint if PACKET_FINGERPRINT_FIELD in raw else None,
+        answers_packet=answers_packet(raw, packet_fingerprint),
         prescriber_model=model,
         prescriber_operator=operator,
         passbands_hz=tuple(
@@ -833,7 +738,7 @@ def read_driver_prescription(
     )
 
 
-def driver_prescription_to_candidate_fields(prescription: DriverPrescription | None) -> dict[str, Any]:
+def driver_prescription_to_candidate_fields(prescription: DriverPrescription) -> dict[str, Any]:
     """The candidate fields a validated prescription contributes: each named role's filters, or no role's
     when the filter list is empty.
 
@@ -841,8 +746,6 @@ def driver_prescription_to_candidate_fields(prescription: DriverPrescription | N
     ``MeasuredCrossoverCandidate.fingerprint`` is ``field(init=False)``, so a
     value stamped on afterwards is refused as ``candidate_tampered``.
     """
-    if prescription is None:
-        return {}
     return {LINEARIZATION_CANDIDATE_FIELD: {
         role: {"filters": [dict(f) for f in prescription.filters_for(role)]} for role in prescription.roles
     }}

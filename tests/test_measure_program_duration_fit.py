@@ -364,7 +364,7 @@ def test_the_production_composer_admits_the_shape_it_actually_plays():
     caps = {}
     for channel, role in enumerate(("woofer", "tweeter")):
         band, cap = resolve_driver_excitation_ceilings(
-            profile, targets[role], program_admission=True,
+            profile, targets[role],
         )
         roles.append(RoleBand(role, channel, band))
         caps[role] = float(cap)

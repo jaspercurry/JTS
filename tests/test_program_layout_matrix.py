@@ -83,7 +83,7 @@ def speaker(request, tmp_path_factory):
     target_bands, caps, durations = {}, {}, {}
     for target, fingerprint in targets.items():
         target_bands[target], caps[target] = resolve_driver_excitation_ceilings(
-            safety, fingerprint, program_admission=True,
+            safety, fingerprint,
         )
         durations[target] = effective_sweep_duration_limit_s(safety, fingerprint)
     bands = [RoleBand(role, channel, target_bands[role]) for channel, role in enumerate(roles)]

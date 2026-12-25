@@ -63,9 +63,11 @@ from jasper.active_speaker.crossover_v2.journey import (
 from jasper.active_speaker.crossover_v2.record_store import (
     BankedRecordStore,
 )
+from jasper.active_speaker.crossover_v2 import round_inputs as round_paths
 from jasper.active_speaker.crossover_v2.round_inputs import (
     PACKET_FILENAME, ROUND_PACKET_SCHEMA, default_out, read_run_manifest, round_inputs, with_records,
 )
+from jasper.active_speaker.round_bank import BankedRound, bank_round
 from jasper.active_speaker.round_catalog import round_calls
 from jasper.active_speaker.round_packet import banked_evidence
 
@@ -83,6 +85,7 @@ __all__ = [
     "SOLO_BAND_HZ",
     "SOLO_GRID_HZ",
     "VERIFY_GRID_HZ",
+    "bank_round_beside",
     "bank_measure_round",
     "bank_seat_round",
     "bank_verify_round",
@@ -118,6 +121,7 @@ SEAT_GRID_HZ = spatial.lateral_evidence_grid_hz()
 #: summed prediction has a crossover region inside the compared span.
 _CROSSOVER_HZ = 1800.0
 _CAPTURE_SESSION_ID = "capture-1"
+_NO_DOCUMENT = Path("/nonexistent")
 
 
 def _lr4(freqs_hz: np.ndarray, *, highpass: bool) -> np.ndarray:
@@ -586,7 +590,10 @@ def _seat_capture(
     signal = np.fft.irfft(spectrum * 10 ** (np.interp(freqs, SEAT_GRID_HZ, magnitude) / 20), n=len(stimulus))
     signal = np.concatenate((np.zeros(800), signal, np.zeros(5000)))
     wav = encode_wav_s32((signal * (2**31 - 1)).astype(np.int32), sample_rate_hz=program.sample_rate_hz)
-    artifact = store.evidence.publish_raw_artifact(f"seat-{index}.wav", wav)
+    path = store.evidence.bundle_dir / "summed" / f"seat-{index}.wav"
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(wav)
+    artifact = store.evidence.identify_artifact(f"summed/{path.name}")
     record_artifact(store.evidence.bundle_dir, artifact.relative_path, kind="jts_measurement_capture")
     return {"wav_path": artifact.relative_path, "wav_sha256": artifact.sha256,
             "program": program.to_dict(), "measurement_status": "captured",
@@ -642,6 +649,21 @@ def bank_seat_round(
     )
     write_manifest(round_dir, program="room" if name == "r3-seat" else "speaker")
     return round_dir
+
+
+def bank_round_beside(
+    session_dir: Path, *, design_draft_path: Path | None = None, applied_profile_path: Path | None = None,
+    repeat_floor_path: Path | None = None, declared_geometry_path: Path | None = None, **kwargs: Any,
+) -> BankedRound:
+    """``bank_round`` on a box that holds the documents named here, and none of the others."""
+    with mock.patch.multiple(
+        round_paths,
+        DRIVERS_DEFAULT_PATH=design_draft_path or _NO_DOCUMENT,
+        APPLIED_PROFILE_DEFAULT_PATH=applied_profile_path or _NO_DOCUMENT,
+        REPEAT_FLOOR_DEFAULT_PATH=repeat_floor_path or _NO_DOCUMENT,
+        DECLARED_GEOMETRY_DEFAULT_PATH=declared_geometry_path or _NO_DOCUMENT,
+    ):
+        return bank_round(session_dir, **kwargs)
 
 
 def _reopen(round_dir: Path) -> BankedRecordStore:

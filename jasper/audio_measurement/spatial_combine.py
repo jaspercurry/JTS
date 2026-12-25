@@ -9,7 +9,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from jasper.audio_measurement.band_ladders import OCTAVE_BAND_CENTERS_HZ as OCTAVE_BAND_CENTERS_HZ, OCTAVE_BANDS_HZ
+from .band_ladders import octave_bands_hz
+from .series_stats import power_mean_across_db
 
 MIN_BAND_BINS = 4
 
@@ -35,25 +36,10 @@ class BandSpread:
     n_bins: int
 
 
-def octave_bands_hz(
-    grid_lo_hz: float, grid_hi_hz: float,
-) -> tuple[tuple[float, float, float], ...]:
-    """``(center, lo, hi)`` for every :data:`OCTAVE_BAND_CENTERS_HZ` band a grid
-    spanning ``grid_lo_hz``..``grid_hi_hz`` reaches, clamped to that span."""
-    bands = []
-    for center, (low, high) in zip(OCTAVE_BAND_CENTERS_HZ, OCTAVE_BANDS_HZ):
-        lo = max(low, grid_lo_hz)
-        hi = min(high, grid_hi_hz)
-        if lo < hi:
-            bands.append((float(center), float(lo), float(hi)))
-    return tuple(bands)
-
-
 def _band_spread(freqs: np.ndarray, stacked: np.ndarray) -> tuple[BandSpread, ...]:
     """Deliberately **unsmoothed**: a band-power average gives the same statistic directly."""
     if stacked.shape[0] < 2:
         return ()
-    power = 10.0 ** (stacked / 10.0)
     per_bin_sigma = np.std(stacked, axis=0, ddof=1)
     bands: list[BandSpread] = []
     for center, lo, hi in octave_bands_hz(float(freqs[0]), float(freqs[-1])):
@@ -61,7 +47,7 @@ def _band_spread(freqs: np.ndarray, stacked: np.ndarray) -> tuple[BandSpread, ..
         n_bins = int(np.count_nonzero(mask))
         if n_bins < MIN_BAND_BINS:
             continue
-        band_level_db = 10.0 * np.log10(np.mean(power[:, mask], axis=1))
+        band_level_db = power_mean_across_db(stacked[:, mask].T)
         bands.append(
             BandSpread(
                 center_hz=float(center),

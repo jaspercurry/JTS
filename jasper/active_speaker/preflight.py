@@ -22,6 +22,7 @@ from .crossover_v2.contracts import CrossoverV2FlowError
 from .crossover_v2.measure_spec import branch_target_ids_for
 from .crossover_v2.refusal_copy import (
     REASON_REGISTRY, REASON_MEASUREMENT_OUTPUT_MUTED, REASON_MEASUREMENT_PROGRAM_NOT_OFFERED,
+    REASON_MEASUREMENT_SIDE_UNKNOWN,
     REASON_WALK_BRANCH_PAIR_UNDECLARED, REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS,
     REASON_WALK_MOVER_UNAVAILABLE, REASON_WALK_RIG_CLEAR_NOT_ATTESTED,
 )
@@ -58,11 +59,11 @@ class PreflightIssue:
     evidence: Mapping[str, Any] = field(default_factory=dict)
 
     @classmethod
-    def from_code(cls, code: str, detail: str, *, blocking: bool = True) -> PreflightIssue:
+    def from_code(cls, code: str, detail: str) -> PreflightIssue:
         spec = REASON_REGISTRY[code]
         return cls(code, detail, spec.own_action or {
             "id": "review_plan", "label": "Review measurement settings", "href": "/sound/speaker/crossover/",
-        }, blocking)
+        })
 
 
 def mover_unavailable_issue(program: str) -> PreflightIssue:
@@ -145,13 +146,20 @@ class PreflightReport:
 def preflight(plan: AngleCaptureRequest, facts: PreflightFacts) -> PreflightReport:
     """Whether ``plan`` may run here, its schedule and, read with a context, its price."""
     issues = list(facts.issues)
+
+    def add(code: str, detail: str) -> None:
+        issues.append(PreflightIssue.from_code(code, detail))
+
+    def add_known(code: str, evidence: Mapping[str, Any]) -> None:
+        issues.append(replace(PreflightIssue.from_code(code, REASON_REGISTRY[code].message), evidence=evidence))
+
+    def refused(code: str, evidence: Mapping[str, Any]) -> PreflightReport:
+        add_known(code, evidence)
+        return PreflightReport(plan, tuple(issues), (), facts.commissioning_stop_db_spl, driver_caps=facts.driver_caps)
+
     # Remove when measurement owns an explicit household-authorized unmute.
     if facts.output_volume.get("muted") is True:
-        code = REASON_MEASUREMENT_OUTPUT_MUTED
-        issues.append(replace(PreflightIssue.from_code(code, REASON_REGISTRY[code].message), evidence=facts.output_volume))
-
-    def add(code: str, detail: str, *, blocking: bool = True) -> None:
-        issues.append(PreflightIssue.from_code(code, detail, blocking=blocking))
+        add_known(REASON_MEASUREMENT_OUTPUT_MUTED, facts.output_volume)
 
     # A round banks under its program id (ADR-0277).
     try:
@@ -177,10 +185,7 @@ def preflight(plan: AngleCaptureRequest, facts: PreflightFacts) -> PreflightRepo
     # Remove once three-way CHECK graphs and MEASURE are supported (#5396).
     if (valid_shape and {role.role for role in facts.roles_bands} == set(DRIVER_ROLES_BY_WAY[3])
             and any(not stop.plays_summed for stop in plan.stops)):
-        code = REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS
-        issues.append(replace(PreflightIssue.from_code(code, REASON_REGISTRY[code].message),
-                              evidence={"driver_roles": DRIVER_ROLES_BY_WAY[3]}))
-        return PreflightReport(plan, tuple(issues), (), facts.commissioning_stop_db_spl, driver_caps=facts.driver_caps)
+        return refused(REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS, {"driver_roles": DRIVER_ROLES_BY_WAY[3]})
 
     # Remove when plans can only name declared capture targets.
     if valid_shape and facts.declared_target_ids is not None:
@@ -191,26 +196,22 @@ def preflight(plan: AngleCaptureRequest, facts: PreflightFacts) -> PreflightRepo
         missing = tuple(sorted({target for pair in pairs for target in pair} - set(facts.declared_target_ids)))
         invalid_pairs = tuple(sorted(pair for pair in pairs if len(pair) != 2 or len(set(pair)) != 2 or not all(pair)))
         if missing or invalid_pairs:
-            code = REASON_WALK_BRANCH_PAIR_UNDECLARED
-            issues.append(replace(PreflightIssue.from_code(code, REASON_REGISTRY[code].message), evidence={
+            return refused(REASON_WALK_BRANCH_PAIR_UNDECLARED, {
                 "missing_target_ids": missing, "declared_target_ids": facts.declared_target_ids,
-                "invalid_branch_target_ids": invalid_pairs,
-            }))
-            return PreflightReport(plan, tuple(issues), (), facts.commissioning_stop_db_spl, driver_caps=facts.driver_caps)
+                "invalid_branch_target_ids": invalid_pairs})
 
     # A pose names a side of a speaker with two sides; a stereo pair plays a driver alone only on the
     # side its pose names (ADR-0482).
     unknown_sides = tuple(sorted({stop.pose.side for stop in plan.stops if stop.pose.side}
                                  - set(facts.sides if len(facts.sides) > 1 else ())))
+    if valid_shape and facts.sides and unknown_sides:
+        return refused(REASON_MEASUREMENT_SIDE_UNKNOWN, {"unknown_sides": unknown_sides, "sides": facts.sides})
     offered = facts.near_field_drivers or {}
     unoffered = tuple(sorted({stop.pose.driver for stop in plan.stops
                               if stop.pose.driver and stop.pose.driver not in offered.get(stop.pose.side, ())}))
-    if valid_shape and (facts.sides and unknown_sides or facts.near_field_drivers is not None and unoffered):
-        code = REASON_MEASUREMENT_PROGRAM_NOT_OFFERED
-        issues.append(replace(PreflightIssue.from_code(code, REASON_REGISTRY[code].message), evidence={
-            "unoffered_drivers": unoffered, "near_field_drivers": dict(offered), "unknown_sides": unknown_sides,
-            "sides": facts.sides}))
-        return PreflightReport(plan, tuple(issues), (), facts.commissioning_stop_db_spl, driver_caps=facts.driver_caps)
+    if valid_shape and facts.near_field_drivers is not None and unoffered:
+        return refused(REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, {
+            "unoffered_drivers": unoffered, "near_field_drivers": dict(offered), "sides": facts.sides})
 
     scopes: dict[str, str] = {}
     for name in dict.fromkeys(candidate_identity(stop.candidate_id) for stop in plan.stops):
@@ -239,9 +240,7 @@ def preflight(plan: AngleCaptureRequest, facts: PreflightFacts) -> PreflightRepo
         add("measure_spl_calibration_required", "Microphone sensitivity cannot be resolved")
     # Every take gates to the declared room and banks its band from it, so an unreadable one refuses the run (ADR-0388).
     if unreadable := facts.geometry_unreadable:
-        issues.append(replace(PreflightIssue.from_code(
-            DECLARED_GEOMETRY_UNREADABLE, REASON_REGISTRY[DECLARED_GEOMETRY_UNREADABLE].message),
-            evidence={"field": unreadable}))
+        add_known(DECLARED_GEOMETRY_UNREADABLE, {"field": unreadable})
     stop = finite_float(facts.commissioning_stop_db_spl)
     ceiling = None
     if stop is None or stop <= 0:

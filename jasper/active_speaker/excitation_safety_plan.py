@@ -93,8 +93,7 @@ def driver_excitation_limits(
     *, target_id: str,
 ) -> tuple[FrequencyBand, float, float]:
     """``(permitted band, cap dBFS, sweep duration limit s)`` for the driver
-    target ``target_id`` (a measurement target id) on the proven-HP path
-    (``program_admission=True``).
+    target ``target_id`` (a measurement target id).
 
     Refuses ``MEASUREMENT_INPUTS_INVALID`` for an unusable profile and
     ``TARGET_NOT_CURRENT`` for a target the profile or topology does not carry
@@ -109,9 +108,7 @@ def driver_excitation_limits(
             ExcitationSafetyPlanRefusal.MEASUREMENT_INPUTS_INVALID.value
         )
     require_driver_measurement_inputs(safety_profile)
-    band, cap = resolve_driver_excitation_ceilings(
-        safety_profile, target_fingerprint, program_admission=True,
-    )
+    band, cap = resolve_driver_excitation_ceilings(safety_profile, target_fingerprint)
     duration = effective_sweep_duration_limit_s(safety_profile, target_fingerprint)
     if not (math.isfinite(cap) and cap <= 0.0) or not (math.isfinite(duration) and duration > 0.0):
         raise ValueError("a driver cap must be finite and at most 0 dBFS, its duration limit positive")
@@ -287,8 +284,8 @@ def declared_level_ceiling_dbfs(target: Mapping[str, Any]) -> tuple[float, str]:
     """One target's effective-peak ceiling and where that number came from.
 
     * **absent** — ``LEVEL_CEILING_CLASS_DEFAULT``: no published level limit for
-      this driver, exactly the no-level-intent the sensitivity derivation
-      answers on the program path. The class default stands everywhere else.
+      this driver. A high-frequency role gets the sensitivity derivation
+      instead (:func:`driver_cap_dbfs`); the class default stands for the rest.
     * **declared** — honoured verbatim, including a value equal to the class
       figure, and never clamped down to it; the one surviving bound is digital
       full scale, enforced where the value is parsed
@@ -327,8 +324,6 @@ def require_driver_measurement_inputs(safety_profile: Mapping[str, Any]) -> None
 def resolve_driver_excitation_ceilings(
     safety_profile: Mapping[str, Any],
     target_fingerprint: str,
-    *,
-    program_admission: bool = False,
 ) -> tuple[FrequencyBand, float]:
     """The permitted band + maximum effective-peak ceiling for one
     driver target.
@@ -336,17 +331,11 @@ def resolve_driver_excitation_ceilings(
     Shared math with no authority of its own: admission re-derives and
     re-validates these same ceilings against each segment it plays.
 
-    ``program_admission`` marks the proven protective-HP path. Callers whose
-    excitation rides a graph carrying the driver's
-    crossover high-pass by construction pass ``True``, so a high-frequency
-    driver's ceiling derives from a low-frequency sibling's declared cap and the
-    two declared sensitivities rather than sitting at the naked-tone class
-    default; without them it refuses by name (ADR-0382). Every other caller
-    defaults to ``False``.
+    The excitation must ride a graph that carries the driver's crossover
+    high-pass: the ceiling (:func:`driver_cap_dbfs`) and the band both count on it.
 
     All but high-frequency roles start at ``MIN_DRIVER_TEST_FREQUENCY_HZ``; those
-    start at ``max(MIN_DRIVER_TEST_FREQUENCY_HZ, hard_band[0], measurement_band[0])``,
-    excluding ``measurement_band[0]`` only for proven-HP high-frequency roles.
+    start at ``max(MIN_DRIVER_TEST_FREQUENCY_HZ, hard_band[0])``.
     High-frequency and full-range roles end at
     ``min(MAX_DRIVER_TEST_FREQUENCY_HZ, AUDIO_BAND_TOP_HZ)``; other roles end at
     ``min(MAX_DRIVER_TEST_FREQUENCY_HZ, hard_band[1])``. The declared analysis
@@ -380,39 +369,33 @@ def resolve_driver_excitation_ceilings(
     if isinstance(hard_band, list) and isinstance(measurement_band, list):
         if role in HIGH_FREQUENCY_ROLES:
             lower = max(lower, float(hard_band[0]))
-            if not program_admission:
-                lower = max(lower, float(measurement_band[0]))
-        if role in HIGH_FREQUENCY_ROLES and lower < float(measurement_band[0]):
-            log_event(
-                logger,
-                "active_speaker.excitation_floor_widened_to_hard_band",
-                target_id=target_id,
-                role=role,
-                declared_measurement_floor_hz=f"{float(measurement_band[0]):.1f}",
-                excitation_floor_hz=f"{lower:.1f}",
-            )
+            if lower < float(measurement_band[0]):
+                log_event(
+                    logger,
+                    "active_speaker.excitation_floor_widened_to_hard_band",
+                    target_id=target_id,
+                    role=role,
+                    declared_measurement_floor_hz=f"{float(measurement_band[0]):.1f}",
+                    excitation_floor_hz=f"{lower:.1f}",
+                )
         if role not in HIGH_FREQUENCY_ROLES | FULL_RANGE_ROLES:
             upper = min(MAX_DRIVER_TEST_FREQUENCY_HZ, float(hard_band[1]))
     permitted_band = FrequencyBand(lower, upper)
-    return permitted_band, driver_cap_dbfs(
-        safety_profile, target_fingerprint, program_admission=program_admission,
-    )[0]
+    return permitted_band, driver_cap_dbfs(safety_profile, target_fingerprint)[0]
 
 
-def driver_cap_dbfs(
-    safety_profile: Mapping[str, Any], target_fingerprint: str, *, program_admission: bool = False,
-) -> tuple[float, str]:
+def driver_cap_dbfs(safety_profile: Mapping[str, Any], target_fingerprint: str) -> tuple[float, str]:
     """One driver's maximum effective peak and its ``cap_source`` (ADR-0382).
 
-    Declared or derived, else refused by name (ADR-0227 §9): only on the
-    proven-HP path, and only for a high-frequency role that declares no level
-    limit. A declared value is always respected as-is.
+    A declared value is always respected as-is. A high-frequency role that
+    declares none derives its cap from its low-frequency siblings, else refuses
+    by name (ADR-0227 §9).
     """
 
     target = _target_for_request(safety_profile, target_fingerprint)
     cap, source = declared_level_ceiling_dbfs(target)
     role = str(target.get("role") or "")
-    if not program_admission or role not in HIGH_FREQUENCY_ROLES or source == LEVEL_CEILING_DECLARED:
+    if role not in HIGH_FREQUENCY_ROLES or source == LEVEL_CEILING_DECLARED:
         return cap, source
     derived, anchor, anchor_cap = _derived_hf_ceiling_dbfs(safety_profile, role)
     if derived != cap:

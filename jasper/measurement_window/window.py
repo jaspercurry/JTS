@@ -31,6 +31,9 @@ from jasper.platform.log_event import log_event
 
 logger = logging.getLogger("jasper.measurement_window")
 
+# How a round trip to mux, voice or jasper-control fails: a TimeoutError is an OSError, a
+# UnicodeError a ValueError, and control_client's ControlError a RuntimeError.
+_DAEMON_ERRORS = (OSError, RuntimeError, ValueError, TypeError)
 
 # Cadence of the voice pause's and the volume hold's renewals: one window can span
 # a whole run (ADR-0305). This plus VOICE_MEASURE_PAUSE_TIMEOUT_SEC must stay under
@@ -65,8 +68,6 @@ MEASUREMENT_HOLD_RELEASE_PATH = "/measurement/release"
 # One jasper-control round trip. Loopback HTTP, so this is a wedged-daemon bound,
 # not a latency budget.
 MEASUREMENT_HOLD_COMMAND_TIMEOUT_SEC = 3.0
-# The isolation mode declared to jasper-control, one of hold.MEASUREMENT_HOLD_MODES.
-MEASUREMENT_HOLD_MODE = "gate"
 
 # One window at a time per PROCESS: a plain check-and-set before the first await.
 # NOT an asyncio.Lock, which binds to one loop and would break the per-test
@@ -107,14 +108,7 @@ async def _acquire_measurement_gate(
             wire.mux_test_select(MEASUREMENT_FANIN_LABEL, gate_owner),
             timeout=MEASUREMENT_GATE_COMMAND_TIMEOUT_SEC,
         )
-    except (
-        OSError,
-        RuntimeError,
-        ValueError,
-        TypeError,
-        UnicodeError,
-        asyncio.TimeoutError,
-    ) as exc:
+    except _DAEMON_ERRORS as exc:
         raise MeasurementWindowError(
             f"Could not isolate the measurement lane: {exc}",
             reason="gate_acquire_failed",
@@ -164,14 +158,7 @@ async def _release_measurement_gate(
                 )
                 return
             last_error = "mux still reports a selected test lane"
-        except (
-            OSError,
-            RuntimeError,
-            ValueError,
-            TypeError,
-            UnicodeError,
-            asyncio.TimeoutError,
-        ) as exc:
+        except _DAEMON_ERRORS as exc:
             last_error = str(exc)
             # A lost RELEASE response may still have landed. STATUS also lets
             # cleanup tell another feature's owner apart without releasing it.
@@ -179,14 +166,7 @@ async def _release_measurement_gate(
                 status = await _mux_socket_command(
                     wire.STATUS, timeout=MEASUREMENT_GATE_COMMAND_TIMEOUT_SEC,
                 )
-            except (
-                OSError,
-                RuntimeError,
-                ValueError,
-                TypeError,
-                UnicodeError,
-                asyncio.TimeoutError,
-            ):
+            except _DAEMON_ERRORS:
                 status = None
             if isinstance(status, Mapping):
                 owner = status.get("test_owner")
@@ -233,18 +213,9 @@ async def _acquire_measurement_hold(owner: str) -> bool:
     """
     try:
         status, payload = await _measurement_hold_command(
-            MEASUREMENT_HOLD_PATH,
-            {"owner": owner, "mode": MEASUREMENT_HOLD_MODE},
+            MEASUREMENT_HOLD_PATH, {"owner": owner},
         )
-    except (
-        OSError,
-        RuntimeError,
-        ValueError,
-        TypeError,
-        UnicodeError,
-        asyncio.TimeoutError,
-    ) as exc:
-        # RuntimeError covers platform.control_client's ControlError.
+    except _DAEMON_ERRORS as exc:
         logger.warning(
             "jasper-control measurement hold unavailable (%s) — proceeding "
             "without it; host-slider volume observations are not held off",
@@ -279,14 +250,7 @@ async def _release_measurement_hold(owner: str) -> None:
         status, payload = await _measurement_hold_command(
             MEASUREMENT_HOLD_RELEASE_PATH, {"owner": owner},
         )
-    except (
-        OSError,
-        RuntimeError,
-        ValueError,
-        TypeError,
-        UnicodeError,
-        asyncio.TimeoutError,
-    ) as exc:
+    except _DAEMON_ERRORS as exc:
         logger.error(
             "measurement hold release failed (%s) — jasper-control's %.0fs "
             "TTL will recover it",
@@ -346,10 +310,7 @@ async def _check_no_active_voice_session(socket_path: str) -> None:
         status = await _voice_uds_command(
             socket_path, wire.STATUS, timeout=2.0,
         )
-    except (
-        FileNotFoundError, OSError, asyncio.TimeoutError,
-        RuntimeError, ValueError, TypeError, UnicodeError,
-    ) as e:
+    except _DAEMON_ERRORS as e:
         raise MeasurementWindowError(
             f"Could not verify voice is idle: {e}",
             reason="voice_status_unavailable",
@@ -432,12 +393,6 @@ async def _refresh_measurement_gate_lease(
 _VOICE_LEASE_LOST = "Voice isolation could not be renewed; the measurement was stopped."
 
 
-_VOICE_ERRORS = (
-    FileNotFoundError, OSError, asyncio.TimeoutError,
-    RuntimeError, ValueError, TypeError, UnicodeError,
-)
-
-
 def _voice_paused(resp: object) -> bool:
     return isinstance(resp, dict) and resp.get("result") == "ok" and resp.get("drained") is True
 
@@ -452,7 +407,7 @@ async def _refresh_voice_lease(
             renewal = await _voice_uds_command(
                 voice_socket_path, wire.VOICE_MEASURE_PAUSE, timeout=VOICE_MEASURE_PAUSE_TIMEOUT_SEC,
             )
-        except _VOICE_ERRORS as exc:
+        except _DAEMON_ERRORS as exc:
             logger.warning("measurement lease refresh failed: %s", exc)
             return _abort_window(owner_task, _VOICE_LEASE_LOST, reason="voice_lease_lost")
         if not _voice_paused(renewal):
@@ -469,7 +424,7 @@ async def _pause_voice(
         resp = await _voice_uds_command(
             voice_socket_path, wire.VOICE_MEASURE_PAUSE, timeout=VOICE_MEASURE_PAUSE_TIMEOUT_SEC,
         )
-    except _VOICE_ERRORS as e:
+    except _DAEMON_ERRORS as e:
         raise MeasurementWindowError(
             f"Could not pause voice for measurement: {e}",
             reason="voice_pause_failed",
@@ -487,7 +442,7 @@ async def _resume_voice(voice_socket_path: str) -> None:
         # A plain read deadline, NOT VOICE_MEASURE_PAUSE_TIMEOUT_SEC: RESUME has
         # no in-playout drain to wait out, and giving up here is recoverable.
         await _voice_uds_command(voice_socket_path, wire.VOICE_MEASURE_RESUME, timeout=3.0)
-    except _VOICE_ERRORS as e:
+    except _DAEMON_ERRORS as e:
         logger.error(
             "voice_daemon MEASURE_RESUME failed: %s — the "
             "daemon's auto-clear safety timer will recover",

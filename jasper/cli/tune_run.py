@@ -164,7 +164,7 @@ def _cmd_catalog(args: argparse.Namespace) -> int:
         return failed(EXIT_REFUSED, code, str(exc), code=code, evidence=exc.evidence or None)
     presets = preset_catalog(context)
     rows = presets if args.detail else [_catalog_row(row) for row in presets]
-    action = commissioning_coordinator.load_commissioning_view().get("next_action") or {}
+    action = commissioning_coordinator.load_commissioning_view(review=False).get("next_action") or {}
     ready = next((row["preset"] for row in map(_catalog_row, presets) if row["ready"]), None)
     words: tuple[str, ...]
     if action.get("id") == "run_program":

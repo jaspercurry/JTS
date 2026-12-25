@@ -289,7 +289,7 @@ def _hold(**overrides):
     from jasper.active_speaker.session_volume_plan import MAX_WALL_CLOCK_CEILING_S
 
     hold = {
-        "active": True, "owner": "seat-level", "mode": "gate", "held_for_s": 90.0,
+        "active": True, "owner": "seat-level", "held_for_s": 90.0,
     }
     hold.update(overrides)
     if hold.get("held_for_s") == "over-ceiling":

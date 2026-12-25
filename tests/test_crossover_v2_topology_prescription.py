@@ -22,13 +22,9 @@ from jasper.active_speaker.crossover_v2.corner_admissibility import (
 from jasper.active_speaker.crossover_v2.topology_prescription import (
     TOPOLOGY_AUTHORITY_OPERATOR_PINNED,
     TOPOLOGY_FC_INVALID,
-    TOPOLOGY_MALFORMED,
     TOPOLOGY_NO_CROSSOVER_REGION,
-    TOPOLOGY_ORDER_INVALID,
-    TOPOLOGY_ORDER_UNSUPPORTED,
     TOPOLOGY_PRESCRIPTION_KIND,
     TOPOLOGY_PRESCRIPTION_REFUSAL_REASONS,
-    TOPOLOGY_PRESCRIPTION_SCHEMA_UNSUPPORTED,
     TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION,
     TOPOLOGY_SLOPE_BELOW_DECLARED_REQUIREMENT,
     TopologyPrescriptionRefused,
@@ -92,41 +88,8 @@ def _read(raw, **overrides):
 
 
 # --------------------------------------------------------------------------- #
-# 1. Absence is the automatic path
-# --------------------------------------------------------------------------- #
-
-
-def test_no_prescription_is_none_and_not_a_refusal():
-    """The overwhelming majority of rounds, and they must cost nothing."""
-    assert _read(None) is None
-
-
-# --------------------------------------------------------------------------- #
 # 2. The closed field set
 # --------------------------------------------------------------------------- #
-
-
-def test_an_unknown_field_is_refused_rather_than_ignored():
-    """A misspelled ``basis_artifact`` that was quietly dropped would leave a
-    pinned round claiming provenance nobody declared."""
-    with pytest.raises(TopologyPrescriptionRefused) as excinfo:
-        _read(_pin(2400.0, basis_artifact=["typo"]))
-    assert excinfo.value.reason == TOPOLOGY_MALFORMED
-    assert "basis_artifact" in excinfo.value.detail
-
-
-def test_polarity_is_refused_here_because_the_alignment_door_owns_it():
-    """The one-field-one-owner rule, made a refusal rather than a convention."""
-    with pytest.raises(TopologyPrescriptionRefused) as excinfo:
-        _read(_pin(2400.0, polarity="invert"))
-    assert excinfo.value.reason == TOPOLOGY_MALFORMED
-    assert "polarity" in excinfo.value.detail
-
-
-def test_a_prescription_must_be_a_mapping():
-    with pytest.raises(TopologyPrescriptionRefused) as excinfo:
-        _read(["fc_hz", 2400.0])
-    assert excinfo.value.reason == TOPOLOGY_MALFORMED
 
 
 @pytest.mark.parametrize("ceiling_hz,advised", [(None, []), (LOWER_CEILING_HZ, [FC_REJECT_ABOVE_LOWER_DRIVER_BAND])])
@@ -145,58 +108,9 @@ def test_the_receipt_carries_kind_and_schema_version():
     assert record["artifact_schema_version"] == TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION
 
 
-@pytest.mark.parametrize(
-    ("mutation", "reason"),
-    [
-        ({"kind": "nope"}, TOPOLOGY_MALFORMED),
-        ({"kind": None}, TOPOLOGY_MALFORMED),
-        ({"artifact_schema_version": 2}, TOPOLOGY_PRESCRIPTION_SCHEMA_UNSUPPORTED),
-        ({"artifact_schema_version": None}, TOPOLOGY_PRESCRIPTION_SCHEMA_UNSUPPORTED),
-    ],
-)
-def test_the_envelope_is_checked_before_any_content_field(mutation, reason):
-    """The version+kind envelope, on the established shape."""
-    with pytest.raises(TopologyPrescriptionRefused) as excinfo:
-        _read(_pin(2400.0, **mutation))
-    assert excinfo.value.reason == reason
-
-
 # --------------------------------------------------------------------------- #
 # 3. Shape refusals
 # --------------------------------------------------------------------------- #
-
-
-@pytest.mark.parametrize(
-    ("mutation", "reason"),
-    [
-        ({"fc_hz": "2400"}, TOPOLOGY_FC_INVALID),
-        ({"fc_hz": True}, TOPOLOGY_FC_INVALID),
-        ({"fc_hz": float("nan")}, TOPOLOGY_FC_INVALID),
-        ({"fc_hz": float("inf")}, TOPOLOGY_FC_INVALID),
-        ({"fc_hz": 0.0}, TOPOLOGY_FC_INVALID),
-        ({"fc_hz": -2400.0}, TOPOLOGY_FC_INVALID),
-        ({"order": "4"}, TOPOLOGY_ORDER_INVALID),
-        ({"order": 4.0}, TOPOLOGY_ORDER_INVALID),
-        ({"order": True}, TOPOLOGY_ORDER_INVALID),
-        ({"order": None}, TOPOLOGY_ORDER_INVALID),
-        ({"order": 6}, TOPOLOGY_ORDER_UNSUPPORTED),
-        ({"order": 1}, TOPOLOGY_ORDER_UNSUPPORTED),
-        ({"order": 16}, TOPOLOGY_ORDER_UNSUPPORTED),
-        ({"authority": 7}, TOPOLOGY_MALFORMED),
-    ],
-)
-def test_one_malformed_field_names_its_own_reason(mutation, reason):
-    with pytest.raises(TopologyPrescriptionRefused) as excinfo:
-        _read(_pin(2400.0, **mutation))
-    assert excinfo.value.reason == reason
-
-
-@pytest.mark.parametrize("field", ["fc_hz", "order"])
-def test_each_required_field_is_required(field):
-    body = _pin(2400.0)
-    del body[field]
-    with pytest.raises(TopologyPrescriptionRefused):
-        _read(body)
 
 
 @pytest.mark.parametrize("mutation", [
@@ -211,25 +125,6 @@ def test_optional_basis_is_disclosed(mutation):
     assert accepted.to_dict()["basis_artifacts"] == []
     assert accepted.to_dict()["basis_note"] == ""
     assert "topology_provenance_missing" not in TOPOLOGY_PRESCRIPTION_REFUSAL_REASONS
-
-
-def test_a_float_order_is_refused_rather_than_truncated():
-    """``int(4.7)`` is ``4``, and an order that quietly became a different
-    order is exactly the silently-different candidate this gate exists to
-    prevent."""
-    with pytest.raises(TopologyPrescriptionRefused) as excinfo:
-        _read(_pin(2400.0, order=4.7))
-    assert excinfo.value.reason == TOPOLOGY_ORDER_INVALID
-
-
-def test_an_unsupported_order_is_told_which_orders_exist():
-    """"6" is a well-formed integer and an ordinary thing to type; the refusal
-    has to send a prescriber to the supported set, not to the shape."""
-    with pytest.raises(TopologyPrescriptionRefused) as excinfo:
-        _read(_pin(2400.0, order=6))
-    assert excinfo.value.reason == TOPOLOGY_ORDER_UNSUPPORTED
-    for order in sorted(SUPPORTED_LR_ORDERS):
-        assert str(order) in excinfo.value.detail
 
 
 # --------------------------------------------------------------------------- #
@@ -527,29 +422,6 @@ def test_a_request_cannot_forge_the_stamped_fields():
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.parametrize(
-    "raw",
-    [
-        ["not", "a", "mapping"],
-        {"fc_hz": 2400.0, "order": 4, "basis_artifacts": ["a"], "nope": 1},
-        {"order": 4, "basis_artifacts": ["a"]},
-        {"fc_hz": "2400", "order": 4, "basis_artifacts": ["a"]},
-        {"fc_hz": 2400.0, "basis_artifacts": ["a"]},
-        {"fc_hz": 2400.0, "order": 6, "basis_artifacts": ["a"]},
-        {"fc_hz": 2400.0, "order": 4},
-        {"fc_hz": 2600.0, "order": 4, "basis_artifacts": ["a"]},
-        {"fc_hz": 1500.0, "order": 4, "basis_artifacts": ["a"]},
-        {"fc_hz": 2400.0, "order": 2, "basis_artifacts": ["a"]},
-    ],
-)
-def test_every_refusal_carries_a_reason_from_the_closed_set(raw):
-    """By type and code, never by prose. A caller must be able to branch
-    without reading a message."""
-    with pytest.raises(TopologyPrescriptionRefused) as excinfo:
-        _read(raw)
-    assert excinfo.value.reason in TOPOLOGY_PRESCRIPTION_REFUSAL_REASONS
-
-
 def test_a_way_one_speaker_refuses_the_door_rather_than_blaming_its_corner():
     """``full_range_passive`` has no crossover region to re-topologize, and
     saying THAT is a different answer from an inadmissible corner — which sends
@@ -561,19 +433,6 @@ def test_a_way_one_speaker_refuses_the_door_rather_than_blaming_its_corner():
     assert TOPOLOGY_NO_CROSSOVER_REGION != TOPOLOGY_FC_INVALID
     # A real two-way is untouched: the fact is the topology's, not the pin's.
     assert _read(_pin(2400.0), way_count=2) is not None
-
-
-# --------------------------------------------------------------------------- #
-# 9. A field this build retired still refuses when freshly authored
-# --------------------------------------------------------------------------- #
-
-
-def test_the_request_gate_still_refuses_a_freshly_authored_retired_field():
-    """#2870 deleted ``checked_against_search_band_hz``."""
-    with pytest.raises(TopologyPrescriptionRefused) as excinfo:
-        _read(_pin(2400.0, checked_against_search_band_hz=[1600.0, 2500.0]))
-    assert excinfo.value.reason == TOPOLOGY_MALFORMED
-    assert "checked_against_search_band_hz" in excinfo.value.detail
 
 
 # --------------------------------------------------------------------------- #

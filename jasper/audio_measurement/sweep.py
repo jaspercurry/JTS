@@ -36,15 +36,6 @@ class SweepMeta:
     sample_rate: int
     amplitude_dbfs: float
 
-    def to_dict(self) -> dict[str, float | int]:
-        return {
-            "f1": self.f1, "f2": self.f2, "L": self.L,
-            "duration_s": self.duration_s,
-            "n_samples": self.n_samples,
-            "sample_rate": self.sample_rate,
-            "amplitude_dbfs": self.amplitude_dbfs,
-        }
-
 
 def synchronized_swept_sine(
     f1: float = 20.0,

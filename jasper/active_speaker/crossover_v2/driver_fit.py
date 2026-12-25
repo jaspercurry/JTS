@@ -18,7 +18,7 @@ import numpy as np
 from jasper.active_speaker.branch_chain import branch_chain_peak_db
 from jasper.active_speaker.linearization_envelope import EnvelopeCurve, ReasonCode, spatial_exclusion_limit
 from jasper.active_speaker.linearization_fit import (
-    ENVELOPE_NONZERO_EPS_DB, FitVocabulary, Held, LinearizationFilter, LinearizationFit, complex_correction_response,
+    ENVELOPE_NONZERO_EPS_DB, FitVocabulary, Held, LinearizationFilter, LinearizationFit, response_db,
 )
 from jasper.audio_measurement.peq import MIN_FILTER_GAIN_DB
 from jasper.platform.biquad import EVALUABLE_Q_MAX, EVALUABLE_Q_MIN
@@ -263,7 +263,7 @@ def _changed_db(fit: LinearizationFit, band: tuple[float, float]) -> float:
     if not fit.filters:
         return 0.0
     freqs = np.geomspace(band[0], band[1], 32)
-    return round(float(np.max(np.abs(20.0 * np.log10(np.abs(complex_correction_response(fit.filters, freqs)))))), 2)
+    return round(float(np.max(np.abs(response_db(fit.filters, freqs)))), 2)
 
 
 def role_result(fit: LinearizationFit) -> dict[str, Any]:

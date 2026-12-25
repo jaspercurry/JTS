@@ -38,7 +38,7 @@ def replay_graph(graph: Path, stimulus: Path, out: Path, *, main_db: float) -> d
         header = ArtifactHeader(wav.getframerate(), wav.getnchannels(), 8 * wav.getsampwidth())
         duration_s = wav.getnframes() / wav.getframerate()
     raw, config = out.resolve() / "output.f64le", out.resolve() / "render.yml"
-    derived = derive_offline_render_config(graph.read_text(), roles=None,
+    derived = derive_offline_render_config(graph.read_text(),
         capture_filename=str(stimulus.resolve()), capture_header=header,
         playback_filename=str(raw), processing_precision=DEPLOYED_PROCESSING_PRECISION)
     if any(filter_.params.get("fader") == "Aux1" for filter_ in

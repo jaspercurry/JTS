@@ -327,7 +327,7 @@ def test_a_take_plays_the_prelude_only_when_it_announces_its_run(phase, scope, t
     (#1677, ADR-0417)."""
     _, safety, targets = _profile_and_targets(woofer_floor=30, woofer_upper=4000, max_sweep_duration_s=4)
     roles = tuple(RoleBand(role, channel, resolve_driver_excitation_ceilings(
-        safety, fingerprint, program_admission=True)[0])
+        safety, fingerprint)[0])
         for channel, (role, fingerprint) in enumerate(targets.items()))
     excitation = replace(_excitation(CAPS, {"woofer": 4.0, "tweeter": 4.0}), roles=roles,
                          target_bands={rb.role: rb.band for rb in roles})
@@ -389,7 +389,7 @@ def test_prepared_summed_captures_name_no_band_of_their_purpose(purpose, poses):
     _, safety, targets = _profile_and_targets(woofer_floor=30, woofer_upper=4000,
                                              max_sweep_duration_s=4)
     roles = tuple(RoleBand(role, channel, resolve_driver_excitation_ceilings(
-        safety, fingerprint, program_admission=True)[0])
+        safety, fingerprint)[0])
         for channel, (role, fingerprint) in enumerate(targets.items()))
     captures = prepare_plan_captures(request, roles_bands=roles)
     excitation = replace(_excitation(CAPS, {"woofer": 4.0, "tweeter": 4.0}), roles=roles)
@@ -467,7 +467,7 @@ def test_every_summed_sweep_covers_the_audio_band_from_resolved_driver_bands(flo
     _, safety, targets = _profile_and_targets(woofer_floor=floor, woofer_upper=4000)
     next(target for target in safety["targets"] if target["role"] == "tweeter")["hard_excitation_band_hz"][1] = 18000
     roles = [RoleBand(role, channel, resolve_driver_excitation_ceilings(
-        safety, fingerprint, program_admission=True)[0])
+        safety, fingerprint)[0])
         for channel, (role, fingerprint) in enumerate(targets.items())]
     assert programs.measurement_band_hz(roles) == (20.0, 20000.0)
 
@@ -747,7 +747,7 @@ def test_no_take_plays_above_its_ceiling_at_any_level_asked(fader_db):
     See ADR-0405."""
     topology, safety, targets = _profile_and_targets(rear=True, woofer_floor=30, woofer_upper=4000,
                                                      max_sweep_duration_s=8)
-    bands = {target: resolve_driver_excitation_ceilings(safety, fingerprint, program_admission=True)[0]
+    bands = {target: resolve_driver_excitation_ceilings(safety, fingerprint)[0]
              for target, fingerprint in targets.items()}
     caps = {"woofer": 0.0, "woofer:rear": -3.0, "tweeter": -65.0}
     roles = tuple(RoleBand(role, channel, bands[role]) for channel, role in enumerate(("woofer", "tweeter")))

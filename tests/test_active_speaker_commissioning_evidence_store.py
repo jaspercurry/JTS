@@ -24,7 +24,6 @@ from jasper.active_speaker.commissioning_evidence_store import (
     MAX_EVIDENCE_ARTIFACT_BYTES,
     MAX_NON_ARTIFACT_READ_BYTES,
     MIN_FREE_SPACE_AFTER_PUBLISH_BYTES,
-    MAX_TOTAL_AUTHORITATIVE_EVIDENCE_BYTES,
     CommissioningEvidenceStore,
     CommissioningEvidenceStoreError,
     CommissioningEvidenceStoreErrorCode,
@@ -46,17 +45,22 @@ def _open_store(tmp_path: Path) -> CommissioningEvidenceStore:
     )
 
 
-def test_raw_publish_is_write_once_idempotent_and_conflict_strict(
+def _doc(value: str) -> tuple[dict[str, str], bytes]:
+    """One JSON document and the exact bytes that the store writes for it."""
+    return {"v": value}, b'{"v":"%s"}' % value.encode()
+
+
+def test_publish_is_write_once_idempotent_and_conflict_strict(
     tmp_path: Path,
 ) -> None:
     store = _open_store(tmp_path)
-    first = store.publish_raw_artifact("captures/one.wav", b"one")
-    second = store.publish_raw_artifact("captures/one.wav", b"one")
+    first = store.publish_json_artifact("captures/one.json", _doc("one")[0])
+    second = store.publish_json_artifact("captures/one.json", _doc("one")[0])
 
     assert second == first
-    assert store.reopen_artifact(first) == b"one"
+    assert store.reopen_artifact(first) == _doc("one")[1]
     with pytest.raises(CommissioningEvidenceStoreError) as raised:
-        store.publish_raw_artifact("captures/one.wav", b"different")
+        store.publish_json_artifact("captures/one.json", _doc("different")[0])
     assert raised.value.code is CommissioningEvidenceStoreErrorCode.PATH_CONFLICT
 
 
@@ -95,30 +99,30 @@ def test_paths_reject_traversal_parent_symlinks_and_file_symlinks(
     store = _open_store(tmp_path)
     for unsafe in ("../escape", "/absolute", "nested/../escape", "bad\\path"):
         with pytest.raises(CommissioningEvidenceStoreError) as raised:
-            store.publish_raw_artifact(unsafe, b"blocked")
+            store.publish_json_artifact(unsafe, _doc("blocked")[0])
         assert raised.value.code is CommissioningEvidenceStoreErrorCode.INVALID_PATH
         with pytest.raises(CommissioningEvidenceStoreError) as raised:
             store.write_live(unsafe, {})
         assert raised.value.code is CommissioningEvidenceStoreErrorCode.INVALID_PATH
 
-    store.publish_raw_artifact("seed.bin", b"seed")
+    store.publish_json_artifact("seed.json", _doc("seed")[0])
     artifact_root = store.bundle_dir / "evidence/v1/artifacts"
     outside = tmp_path / "outside"
     outside.mkdir()
     (artifact_root / "escape").symlink_to(outside, target_is_directory=True)
     with pytest.raises(CommissioningEvidenceStoreError) as raised:
-        store.publish_raw_artifact("escape/new.bin", b"blocked")
+        store.publish_json_artifact("escape/new.json", _doc("blocked")[0])
     assert raised.value.code is CommissioningEvidenceStoreErrorCode.INVALID_PATH
     with pytest.raises(CommissioningEvidenceStoreError) as raised:
         store.write_live("escape/status.json", {})
     assert raised.value.code is CommissioningEvidenceStoreErrorCode.INVALID_PATH
 
-    target = tmp_path / "target.bin"
+    target = tmp_path / "target.json"
     target.write_bytes(b"target")
-    link = artifact_root / "link.bin"
+    link = artifact_root / "link.json"
     link.symlink_to(target)
     with pytest.raises(CommissioningEvidenceStoreError) as raised:
-        store.identify_artifact("evidence/v1/artifacts/link.bin")
+        store.identify_artifact("evidence/v1/artifacts/link.json")
     assert raised.value.code is CommissioningEvidenceStoreErrorCode.NOT_REGULAR
 
 
@@ -126,7 +130,7 @@ def test_reads_are_bounded_and_detect_tamper_truncation_and_missing(
     tmp_path: Path,
 ) -> None:
     store = _open_store(tmp_path)
-    artifact = store.publish_raw_artifact("capture.wav", b"original")
+    artifact = store.publish_json_artifact("capture.json", _doc("original")[0])
     path = store.bundle_dir / artifact.relative_path
 
     path.write_bytes(b"tampered")
@@ -204,19 +208,6 @@ def test_json_publish_is_canonical_and_strictly_reopened(tmp_path: Path) -> None
     )
 
 
-def test_authoritative_total_counts_stimuli_and_admissions(tmp_path: Path) -> None:
-    store = _open_store(tmp_path)
-    before = store._authoritative_total()
-    stimulus = store.bundle_dir / "stimuli/count-me.wav"
-    admission = store.bundle_dir / "admission/count-me.json"
-    stimulus.parent.mkdir(parents=True, exist_ok=True)
-    admission.parent.mkdir(parents=True, exist_ok=True)
-    stimulus.write_bytes(b"stimulus")
-    admission.write_bytes(b"admission")
-
-    assert store._authoritative_total() == before + len(b"stimulusadmission")
-
-
 def test_disk_usage_failure_is_a_stable_store_error(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -230,7 +221,7 @@ def test_disk_usage_failure_is_a_stable_store_error(
 
     monkeypatch.setattr(evidence_store.shutil, "disk_usage", fail_disk_usage)
     with pytest.raises(CommissioningEvidenceStoreError) as raised:
-        store.publish_raw_artifact("disk-usage.bin", b"value")
+        store.publish_json_artifact("disk-usage.json", _doc("value")[0])
     assert raised.value.code is CommissioningEvidenceStoreErrorCode.PERSIST_FAILED
 
 
@@ -250,7 +241,7 @@ def test_filesystem_metadata_failures_use_the_store_error_taxonomy(
 
     monkeypatch.setattr(evidence_store.os, "chmod", fail_artifact_chmod)
     with pytest.raises(CommissioningEvidenceStoreError) as raised:
-        store.publish_raw_artifact("metadata.bin", b"value")
+        store.publish_json_artifact("metadata.json", _doc("value")[0])
     assert raised.value.code is CommissioningEvidenceStoreErrorCode.PERSIST_FAILED
 
 
@@ -268,11 +259,11 @@ def test_directory_creation_failure_uses_the_store_error_taxonomy(
 
     monkeypatch.setattr(Path, "mkdir", fail_artifact_mkdir)
     with pytest.raises(CommissioningEvidenceStoreError) as raised:
-        store.publish_raw_artifact("mkdir.bin", b"value")
+        store.publish_json_artifact("mkdir.json", _doc("value")[0])
     assert raised.value.code is CommissioningEvidenceStoreErrorCode.PERSIST_FAILED
 
 
-def test_publish_refuses_per_artifact_total_and_free_space_limits(
+def test_publish_refuses_per_artifact_and_free_space_limits(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -282,7 +273,7 @@ def test_publish_refuses_per_artifact_total_and_free_space_limits(
 
     monkeypatch.setattr(evidence_store, "MAX_EVIDENCE_ARTIFACT_BYTES", 2)
     with pytest.raises(CommissioningEvidenceStoreError) as raised:
-        store.publish_raw_artifact("oversized.bin", b"123")
+        store.publish_json_artifact("oversized.json", _doc("123")[0])
     assert raised.value.code is CommissioningEvidenceStoreErrorCode.TOO_LARGE
 
     monkeypatch.setattr(
@@ -290,28 +281,13 @@ def test_publish_refuses_per_artifact_total_and_free_space_limits(
         "MAX_EVIDENCE_ARTIFACT_BYTES",
         MAX_EVIDENCE_ARTIFACT_BYTES,
     )
-    current = store._authoritative_total()
-    monkeypatch.setattr(
-        evidence_store,
-        "MAX_TOTAL_AUTHORITATIVE_EVIDENCE_BYTES",
-        current + 2,
-    )
-    with pytest.raises(CommissioningEvidenceStoreError) as raised:
-        store.publish_raw_artifact("total.bin", b"123")
-    assert raised.value.code is CommissioningEvidenceStoreErrorCode.TOTAL_TOO_LARGE
-
-    monkeypatch.setattr(
-        evidence_store,
-        "MAX_TOTAL_AUTHORITATIVE_EVIDENCE_BYTES",
-        MAX_TOTAL_AUTHORITATIVE_EVIDENCE_BYTES,
-    )
     monkeypatch.setattr(
         evidence_store.shutil,
         "disk_usage",
         lambda _path: SimpleNamespace(free=MIN_FREE_SPACE_AFTER_PUBLISH_BYTES),
     )
     with pytest.raises(CommissioningEvidenceStoreError) as raised:
-        store.publish_raw_artifact("space.bin", b"1")
+        store.publish_json_artifact("space.json", _doc("1")[0])
     assert raised.value.code is CommissioningEvidenceStoreErrorCode.INSUFFICIENT_SPACE
 
 
@@ -322,7 +298,7 @@ def test_directory_fsync_failure_after_link_is_outcome_unknown(
     import jasper.active_speaker.commissioning_evidence_store as evidence_store
 
     store = _open_store(tmp_path)
-    store.publish_raw_artifact("first.bin", b"first")
+    store.publish_json_artifact("first.json", _doc("first")[0])
     real_fsync = evidence_store.fsync_directory
     artifact_dir_calls = 0
 
@@ -340,16 +316,16 @@ def test_directory_fsync_failure_after_link_is_outcome_unknown(
         fail_final_artifact_dir_fsync,
     )
     with pytest.raises(CommissioningEvidenceStoreError) as raised:
-        store.publish_raw_artifact("second.bin", b"second")
+        store.publish_json_artifact("second.json", _doc("second")[0])
     assert (
         raised.value.code
         is CommissioningEvidenceStoreErrorCode.PERSIST_OUTCOME_UNKNOWN
     )
     published = store.identify_artifact(
-        "evidence/v1/artifacts/second.bin"
+        "evidence/v1/artifacts/second.json"
     )
-    assert published.sha256 == hashlib.sha256(b"second").hexdigest()
-    assert store.publish_raw_artifact("second.bin", b"second") == published
+    assert published.sha256 == hashlib.sha256(_doc("second")[1]).hexdigest()
+    assert store.publish_json_artifact("second.json", _doc("second")[0]) == published
     assert artifact_dir_calls == 3
 
 
@@ -360,7 +336,7 @@ def test_identical_link_race_unlinks_temp_before_final_directory_fsync(
     import jasper.active_speaker.commissioning_evidence_store as evidence_store
 
     store = _open_store(tmp_path)
-    payload = b"raced"
+    document, payload = _doc("raced")
     raced = False
     events: list[str] = []
     real_unlink = evidence_store.os.unlink
@@ -386,7 +362,7 @@ def test_identical_link_race_unlinks_temp_before_final_directory_fsync(
     monkeypatch.setattr(evidence_store.os, "unlink", record_unlink)
     monkeypatch.setattr(evidence_store, "fsync_directory", record_fsync)
 
-    artifact = store.publish_raw_artifact("race.bin", payload)
+    artifact = store.publish_json_artifact("race.json", document)
 
     assert store.reopen_artifact(artifact) == payload
     assert events == ["unlink", "fsync"]
@@ -402,11 +378,11 @@ def test_identical_success_paths_refuse_drift_before_return(
     import jasper.active_speaker.commissioning_evidence_store as evidence_store
 
     store = _open_store(tmp_path)
-    relative = "evidence/v1/artifacts/drift.bin"
+    relative = "evidence/v1/artifacts/drift.json"
     target = store.bundle_dir / relative
-    payload = b"same"
+    document, payload = _doc("same")
     if not link_race:
-        store.publish_raw_artifact("drift.bin", payload)
+        store.publish_json_artifact("drift.json", document)
     else:
         def race_link(_source: str, destination: Path) -> None:
             Path(destination).write_bytes(payload)
@@ -436,7 +412,7 @@ def test_identical_success_paths_refuse_drift_before_return(
     )
 
     with pytest.raises(CommissioningEvidenceStoreError) as raised:
-        store.publish_raw_artifact("drift.bin", payload)
+        store.publish_json_artifact("drift.json", document)
     assert (
         raised.value.code
         is CommissioningEvidenceStoreErrorCode.PERSIST_OUTCOME_UNKNOWN
@@ -454,9 +430,9 @@ def test_new_artifact_inherits_the_authority_directory_group(
     # `d:2770`): the setgid bit is what confers the group on Linux.
     sessions.chmod(stat.S_ISGID | 0o770)
     store = _open_store(tmp_path)
-    artifact = store.publish_raw_artifact("nested/group-owned.bin", b"owned")
+    artifact = store.publish_json_artifact("nested/group-owned.json", _doc("owned")[0])
     path = store.bundle_dir / artifact.relative_path
-    assert store.reopen_artifact(artifact) == b"owned"
+    assert store.reopen_artifact(artifact) == _doc("owned")[1]
     assert path.stat().st_gid == path.parent.stat().st_gid
     assert path.stat().st_mode & 0o7777 == 0o640
     # The mode the store requests carries no SGID (a hardened unit refuses one). Whether

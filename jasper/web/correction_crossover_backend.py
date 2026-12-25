@@ -13,16 +13,18 @@ from jasper.active_speaker.applied_identity import applied_identity
 from jasper.active_speaker.baseline_profile import (
     applied_previous, load_applied_baseline_profile_state, load_baseline_profile_state,
 )
+from jasper.active_speaker.crossover_contract import crossover_snapshot_state
 from jasper.active_speaker.setup_status import conductor_status
 from jasper.active_speaker.crossover_v2.round_inputs import latest_banked_rounds
 from jasper.active_speaker.timing_status import timing_status_lines
+from jasper.output.topology import topology_config_fingerprint
 from jasper.output.topology_store import load_output_topology
 
 from . import correction_capture
 
 logger = logging.getLogger(__name__)
 
-#: The slow blocks of the live run's first answer, keyed by (run, applied
+#: The timing block of the live run's first answer, keyed by (run, applied
 #: record); see :func:`status_payload`.
 _run_snapshot: dict[str, Any] | None = None
 
@@ -31,12 +33,10 @@ def status_payload() -> dict[str, Any]:
     """Return active-crossover targets and saved measurement evidence.
 
     While a capture holds the microphone, its reader thread shares this
-    process (#5632). So the slow blocks — the setup report with its two
-    graph compiles and the banked-round timing — come from the run's first
-    answer, and ``snapshot_at`` says when that was read. The run's own
-    packet shows in the first answer after the run ends, which is also when
-    the graphs it loads are restored. An apply changes the applied record,
-    which ends the reuse.
+    process (#5632). So the slow block, the banked-round timing, comes from
+    the run's first answer, and ``snapshot_at`` says when that was read. The
+    run's own packet shows in the first answer after the run ends. An apply
+    changes the applied record, which ends the reuse.
     """
     global _run_snapshot
     applied = load_applied_baseline_profile_state()
@@ -44,17 +44,17 @@ def status_payload() -> dict[str, Any]:
     run = correction_capture.live_run_id()
     held = _run_snapshot
     snapshot = held if held is not None and held["key"] == (run, identity) else None
-    payload = conductor_status(setup=snapshot["setup"] if snapshot else None)
-    targets_raw = payload.get("targets")
-    targets: dict[str, Any] = targets_raw if isinstance(targets_raw, dict) else {}
-    driver_count = len(targets.get("drivers") or [])
-    summed_count = len(targets.get("summed") or [])
+    payload = conductor_status()
     if payload["active"]:
         from jasper.active_speaker.design_draft import load_design_draft
 
+        topology = load_output_topology()
+        payload["setup"]["applied_crossover"] = crossover_snapshot_state(
+            applied, expected_topology_id=topology.topology_id,
+            expected_topology_fingerprint=topology_config_fingerprint(topology),
+        )
         try:
-            safety_topology = load_output_topology()
-            safety_draft = load_design_draft(topology=safety_topology)
+            safety_draft = load_design_draft(topology=topology)
             payload["driver_safety_profile"] = safety_draft.get(
                 "driver_safety_profile"
             )
@@ -81,13 +81,7 @@ def status_payload() -> dict[str, Any]:
     payload["snapshot_at"] = snapshot["at"] if snapshot else None
     if snapshot is None:
         _run_snapshot = None if run is None else {
-            "key": (run, identity), "at": payload.get("generated_at"), "setup": payload["setup"],
-            "timing": payload["timing"],
+            "key": (run, identity), "at": payload["generated_at"], "timing": payload["timing"],
         }
-    logger.debug(
-        "crossover status active=%s drivers=%d summed=%d",
-        payload["active"],
-        driver_count,
-        summed_count,
-    )
+    logger.debug("crossover status active=%s drivers=%d", payload["active"], len(payload["targets"]["drivers"]))
     return payload

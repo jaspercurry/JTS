@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from jasper.platform.json_fields import issue as _issue
-from jasper.output.topology import OutputTopology, topology_config_fingerprint
+from jasper.output.topology import OutputTopology, crossover_speaker_groups, topology_config_fingerprint
 
 from ._common import BASELINE_TOPOLOGY_CHANGED
 from .output_contract import (
@@ -18,13 +18,6 @@ from .output_contract import (
     classify_output_contract,
     topology_allows_flat_dac_graph,
 )
-
-
-def active_group_count(topology: OutputTopology) -> int:
-    return sum(
-        group.mode in {"active_2_way", "active_3_way"}
-        for group in topology.speaker_groups
-    )
 
 
 def readiness_snapshot(
@@ -36,7 +29,7 @@ def readiness_snapshot(
 ) -> dict[str, Any]:
     """Derive permissions without compiling a candidate or caching file checks."""
     issues: list[dict[str, str]] = []
-    groups = active_group_count(topology) if topology is not None else None
+    groups = len(crossover_speaker_groups(topology)) if topology is not None else None
     protected = None
 
     def issue(code: str, message: str, severity: str = "blocker") -> None:
@@ -123,7 +116,6 @@ def readiness_snapshot(
         "configured": not blocked,
         "volume_allowed": not blocked,
         "grouping_allowed": not blocked,
-        "commissioning": None,
         "safety_muted": blocked,
         "reason": headline["code"] if headline else None,
         "detail": headline["message"]
@@ -134,7 +126,6 @@ def readiness_snapshot(
             else "active speaker baseline is applied and output control is ready"
         ),
         "active_config_path": active_config_path or None,
-        "baseline_profile": None,
         "protected_profile": protected,
         "issues": issues,
     }

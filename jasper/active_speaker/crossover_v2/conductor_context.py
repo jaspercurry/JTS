@@ -141,7 +141,7 @@ def _driver_cap(safety_profile: Mapping[str, Any], target_id: str,
                 fingerprint: str) -> tuple[float, str] | CrossoverV2Refused:
     """One driver's program-path cap and its ``cap_source``, or the door's refusal of it (ADR-0382)."""
     try:
-        return driver_cap_dbfs(safety_profile, fingerprint, program_admission=True)
+        return driver_cap_dbfs(safety_profile, fingerprint)
     except (ExcitationSafetyPlanError, ValueError) as exc:
         return _cap_refused(target_id, exc)
 
@@ -185,7 +185,7 @@ def _require_one_set_of_numbers(
     read: dict[str, dict[str, Any]] = {}
     for output, fingerprint in outputs.items():
         try:
-            band, cap = resolve_driver_excitation_ceilings(safety_profile, fingerprint, program_admission=True)
+            band, cap = resolve_driver_excitation_ceilings(safety_profile, fingerprint)
             sweep_s = effective_sweep_duration_limit_s(safety_profile, fingerprint)
         except (ExcitationSafetyPlanError, ValueError) as exc:
             raise _cap_refused(target_id, exc) from exc
@@ -306,7 +306,7 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
     for target_id, fingerprint in role_targets.items():
         try:
             bands[target_id], caps[target_id] = resolve_driver_excitation_ceilings(
-                safety_profile, fingerprint, program_admission=True,
+                safety_profile, fingerprint,
             )
             sweep_duration_limits_s[target_id] = effective_sweep_duration_limit_s(
                 safety_profile, fingerprint,

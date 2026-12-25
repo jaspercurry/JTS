@@ -16,6 +16,8 @@ from jasper.platform.json_fields import issue as _issue
 from jasper.output.topology import (
     OutputTopology,
     SpeakerGroup,
+    crossover_speaker_groups,
+    subwoofer_speaker_groups,
 )
 
 from ._common import MeasurementGraphRefused
@@ -136,28 +138,6 @@ def resolve_output_layout(
         transport_channel_count=0,
         subwoofer_supported=False,
     )
-
-
-def _active_main_groups(topology: OutputTopology) -> list[SpeakerGroup]:
-    return [
-        group
-        for group in topology.speaker_groups
-        if group.mode in {"active_2_way", "active_3_way"}
-        and group.kind != "subwoofer"
-    ]
-
-
-def _subwoofer_groups(topology: OutputTopology) -> list[SpeakerGroup]:
-    routed = set(topology.routing.subwoofer_group_ids)
-    return [
-        group
-        for group in topology.speaker_groups
-        if (
-            group.kind == "subwoofer"
-            or group.mode == "subwoofer"
-            or group.id in routed
-        )
-    ]
 
 
 def _required_active_output_count(groups: list[SpeakerGroup]) -> int:
@@ -309,8 +289,8 @@ def active_playback_route_capability(
         topology,
         playback_device=playback_device,
     )
-    active_groups = _active_main_groups(topology)
-    subwoofer_groups = _subwoofer_groups(topology)
+    active_groups = crossover_speaker_groups(topology)
+    subwoofer_groups = subwoofer_speaker_groups(topology)
     required_outputs = _required_active_output_count(
         list(topology.speaker_groups) if active_groups or subwoofer_groups else [],
     )

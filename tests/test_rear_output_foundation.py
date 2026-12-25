@@ -14,14 +14,13 @@ from jasper.active_speaker import graph_safety as gs
 from jasper.active_speaker.graph_transfer import complex_channel_transfer
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.measurement import active_driver_targets
-from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset, SpeakerBaselineProfile
+from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
 from jasper.active_speaker.audition import rear_compare_yaml
 from jasper.active_speaker.rear_calibration import rear_is_silent, rear_off, rear_stage_mixer_names
 from jasper.active_speaker.measurement_programs import PURPOSE_REAR, programs_for_topology
 from jasper.active_speaker.output_contract import (
     active_ring_channels_for_topology, classify_output_contract, rear_cabinets, topology_rear_cabinets,
 )
-from jasper.active_speaker.safe_playback import playback_target_signature
 from jasper.bass_extension.dynamic_graph import validated_base_graph
 from jasper.output.speaker_layout import cardioid_cabinets
 from jasper.active_speaker.preset_binding import compile_preset_from_crossover_preview
@@ -71,8 +70,6 @@ def test_rear_identity_roundtrip_and_width(layout, width):
     assert active_ring_channels_for_topology(topology) == width
     assert ActiveSpeakerPreset.from_mapping(preset.to_dict()) == preset
     assert OutputTopology.from_mapping(topology.to_dict()) == topology
-    baseline = SpeakerBaselineProfile.from_preset(preset, baseline_id="rear")
-    assert SpeakerBaselineProfile.from_mapping(baseline.to_dict()) == baseline
     targets = active_driver_targets(topology)
     old_targets = active_driver_targets(_active_topology(layout, "active_2_way"))
     assert {t["target_id"]: t["target_fingerprint"] for t in old_targets}.items() <= {
@@ -134,8 +131,6 @@ def test_target_evidence_does_not_transfer_between_variants():
     channels[0]["output_variant"], channels[-1]["output_variant"] = "rear", "primary"
     swapped = OutputTopology.from_mapping(raw)
     assert topology_config_fingerprint(swapped) != topology_config_fingerprint(recorded)
-    front = {"speaker_group_id": "mono", "role": "woofer", "output_index": 0}
-    assert playback_target_signature(front) != playback_target_signature(dict(front, output_variant="rear"))
     original_targets = {t["target_id"]: t["target_fingerprint"] for t in active_driver_targets(recorded)}
     assert all(t["target_fingerprint"] != original_targets[t["target_id"]]
                for t in active_driver_targets(swapped) if t["role"] == "woofer")

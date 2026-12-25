@@ -19,7 +19,6 @@ from jasper.active_speaker.bench.derivation import (
     EmitDerivationError,
     derive_offline_render_config,
 )
-from jasper.active_speaker.camilla_names import driver_baseline_limiter_name
 from jasper.active_speaker.bench.render import DEPLOYED_PROCESSING_PRECISION
 from jasper.bass_extension.dynamic import DynamicBassDescriptor
 from jasper.bass_extension.dynamic_graph import apply_dynamic_bass_graph
@@ -27,7 +26,6 @@ from tests.test_active_speaker_profile import _two_way_preset
 
 ACTIVE_PCM = "hw:CARD=DAC8x,DEV=0"
 SHELF_Q = 1.0 / math.sqrt(2.0)
-ROLES = ("woofer", "tweeter")
 HEADER = ArtifactHeader(sample_rate_hz=48000, channels=2, bits_per_sample=16)
 
 
@@ -44,10 +42,9 @@ def _emit(*, linearization=None, layout: str = "mono", **kwargs) -> str:
     )
 
 
-def _derive(text: str, *, header: ArtifactHeader = HEADER, roles=ROLES):
+def _derive(text: str, *, header: ArtifactHeader = HEADER):
     return derive_offline_render_config(
         text,
-        roles=roles,
         capture_filename="/tmp/stimulus.wav",
         capture_header=header,
         playback_filename="/tmp/out.raw",
@@ -84,7 +81,7 @@ def test_whole_graph_render_keeps_native_bass_and_protection():
         linkwitz_transform={"source_hz": 60, "source_q": 0.707, "target_hz": 48, "target_q": 0.707},
         delta_highpass_hz=20, detector_lowpass_hz=120, compressor_threshold_dbfs=-30,
     ))
-    derived = yaml.safe_load(_derive(yaml.safe_dump(source), roles=None).yaml_text)
+    derived = yaml.safe_load(_derive(yaml.safe_dump(source)).yaml_text)
     assert {k: v for k, v in derived.items() if k != 'devices'} == {k: v for k, v in source.items() if k != 'devices'}
     assert derived['devices']['capture']['type'] == 'WavFile'
     assert derived['devices']['playback']['type'] == 'File'
@@ -186,34 +183,6 @@ def test_async_resampler_refuses() -> None:
         _derive(yaml.safe_dump(payload, sort_keys=False))
 
 
-def test_unallowlisted_filter_type_refuses() -> None:
-    payload = yaml.safe_load(_emit())
-    payload["filters"]["as_woofer_delay"]["type"] = "Dither"
-    with pytest.raises(EmitDerivationError, match="outside the offline render"):
-        _derive(yaml.safe_dump(payload, sort_keys=False))
-
-
-def test_bypassed_step_refuses() -> None:
-    payload = yaml.safe_load(_emit())
-    payload["pipeline"][0]["bypassed"] = True
-    with pytest.raises(EmitDerivationError, match="bypassed"):
-        _derive(yaml.safe_dump(payload, sort_keys=False))
-
-
-def test_unknown_pipeline_step_type_refuses() -> None:
-    payload = yaml.safe_load(_emit())
-    payload["pipeline"].append({"type": "Processor", "name": "compressor"})
-    with pytest.raises(EmitDerivationError, match="not Filter or Mixer"):
-        _derive(yaml.safe_dump(payload, sort_keys=False))
-
-
-def test_filter_without_a_definition_refuses() -> None:
-    payload = yaml.safe_load(_emit())
-    payload["pipeline"][-1]["names"].append("as_tweeter_ghost")
-    with pytest.raises(EmitDerivationError, match="no definition"):
-        _derive(yaml.safe_dump(payload, sort_keys=False))
-
-
 def test_empty_or_unparseable_text_refuses() -> None:
     with pytest.raises(EmitDerivationError, match="empty"):
         _derive("   ")
@@ -221,115 +190,12 @@ def test_empty_or_unparseable_text_refuses() -> None:
         _derive("- a\n- b\n")
 
 
-def test_roles_must_be_non_empty() -> None:
-    with pytest.raises(EmitDerivationError, match="roles must be non-empty"):
-        _derive(_emit(), roles=())
-
-
-# --------------------------------------------------------------------------- #
-# branch discovery
-# --------------------------------------------------------------------------- #
-
-
-def test_branches_are_discovered_by_their_baseline_limiter() -> None:
-    result = _derive(_emit(linearization=_lin()))
-    assert [b.role for b in result.branches] == ["woofer", "tweeter"]
-    woofer = result.branch("woofer")
-    assert woofer.channels == (0,)
-    assert woofer.extract_channel == 0
-    assert woofer.names[0] == "as_woofer_woofer_tweeter_lp"
-    assert woofer.names[-1] == driver_baseline_limiter_name("woofer")
-    assert "as_woofer_linearization_peak_1" in woofer.names
-    assert result.branch("tweeter").channels == (1,)
-    assert woofer.limiter_clip_limit_dbfs == pytest.approx(-1.0)
-
-
-def test_stereo_layout_branches_carry_both_channels() -> None:
-    result = _derive(_emit(layout="stereo"))
-    woofer = result.branch("woofer")
-    assert len(woofer.channels) == 2
-    # The extraction channel is fixed to the lowest so a report is reproducible.
-    assert woofer.extract_channel == min(woofer.channels)
-    assert set(woofer.channels).isdisjoint(result.branch("tweeter").channels)
-
-
-def test_missing_branch_limiter_refuses() -> None:
-    payload = yaml.safe_load(_emit())
-    limiter = driver_baseline_limiter_name("tweeter")
-    for step in payload["pipeline"]:
-        if step.get("type") == "Filter" and limiter in step.get("names", []):
-            step["names"].remove(limiter)
-    with pytest.raises(EmitDerivationError, match="exactly one pipeline step"):
-        _derive(yaml.safe_dump(payload, sort_keys=False))
-
-
-@pytest.mark.parametrize(
-    "clip_limit",
-    [float("inf"), float("nan"), "-1.0", True, -(10**400)],
-    ids=["inf", "nan", "text", "bool", "huge_int"],
-)
-def test_a_clip_limit_that_is_not_a_finite_number_refuses(clip_limit) -> None:
-    payload = yaml.safe_load(_emit())
-    payload["filters"][driver_baseline_limiter_name("woofer")]["parameters"][
-        "clip_limit"
-    ] = clip_limit
-    with pytest.raises(EmitDerivationError):
-        _derive(yaml.safe_dump(payload, sort_keys=False))
-
-
-def test_branch_limiter_that_is_not_a_limiter_refuses() -> None:
-    payload = yaml.safe_load(_emit())
-    payload["filters"][driver_baseline_limiter_name("woofer")] = {
-        "type": "Gain",
-        "parameters": {"gain": 0.0, "inverted": False, "mute": False},
-    }
-    with pytest.raises(EmitDerivationError, match="is not a Limiter"):
-        _derive(yaml.safe_dump(payload, sort_keys=False))
-
-
-def test_branch_channel_outside_the_playback_frame_refuses() -> None:
-    payload = yaml.safe_load(_emit())
-    payload["devices"]["playback"]["channels"] = 1
-    with pytest.raises(EmitDerivationError, match="outside the 1-channel"):
-        _derive(yaml.safe_dump(payload, sort_keys=False))
-
-
-def test_unknown_role_lookup_refuses() -> None:
-    result = _derive(_emit())
-    with pytest.raises(EmitDerivationError, match="no branch for role"):
-        result.branch("midrange")
-
-
 # --------------------------------------------------------------------------- #
 # the program headroom the A/B has to account for
 # --------------------------------------------------------------------------- #
 
 
-def test_program_headroom_is_read_from_the_emitted_graph() -> None:
-    assert _derive(_emit()).headroom_gain_db == pytest.approx(0.0)
-
-
-def test_a_boosting_linearization_moves_the_program_headroom() -> None:
-    """The A/B's ``expected_offset_db`` is a real quantity, not always zero."""
-
-    boosted = {
-        "tweeter": [
-            {"biquad_type": "Lowshelf", "freq": 8000.0, "q": SHELF_Q, "gain": -6.0},
-            {"biquad_type": "Peaking", "freq": 12000.0, "q": 2.0, "gain": 4.0},
-        ]
-    }
-    control = _derive(_emit()).headroom_gain_db
-    treated = _derive(_emit(linearization=boosted)).headroom_gain_db
-    assert treated < control
-    assert treated - control < 0.0
-
-
-def test_receipt_is_json_shaped_and_records_the_branches() -> None:
-    import json
-
-    receipt = _derive(_emit(linearization=_lin())).receipt
-    json.dumps(receipt)
-    assert receipt["roles"] == ["woofer", "tweeter"]
-    assert receipt["processing_precision"] == DEPLOYED_PROCESSING_PRECISION
-    assert receipt["sample_rate_hz"] == 48000
-    assert receipt["branches"][0]["extract_channel"] == 0
+def test_the_receipt_states_the_program_headroom_the_graph_carries() -> None:
+    boosted = {"tweeter": [{"biquad_type": "Peaking", "freq": 12000.0, "q": 2.0, "gain": 14.0}]}
+    flat, lifted = (_derive(text).receipt["headroom_gain_db"] for text in (_emit(), _emit(linearization=boosted)))
+    assert lifted < flat == 0.0

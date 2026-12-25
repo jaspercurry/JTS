@@ -96,14 +96,8 @@ class RoundBankError(Exception):
         self.evidence = dict(evidence or {})
 
 
-def _ssot_documents(
-    design_draft_path: Path | None,
-    applied_profile_path: Path | None,
-    repeat_floor_path: Path | None,
-    declared_geometry_path: Path | None,
-) -> tuple[tuple[str, Path | None], ...]:
-    """``(banked filename, source path)`` for the four documents beside the
-    bundle, defaulting to each document's own on-box SSOT path.
+def _ssot_documents() -> tuple[tuple[str, Path], ...]:
+    """``(banked filename, on-box path)`` for the four documents beside the bundle.
 
     Both halves are the ones ``round_inputs``, the reader that opens them,
     uses, so writer and reader cannot drift apart silently.
@@ -111,22 +105,10 @@ def _ssot_documents(
     from .crossover_v2 import round_inputs as reader  # lazy: reader imports this module
 
     return (
-        (
-            reader.DESIGN_DRAFT_FILENAME,
-            design_draft_path or reader.DRIVERS_DEFAULT_PATH,
-        ),
-        (
-            reader.APPLIED_PROFILE_FILENAME,
-            applied_profile_path or reader.APPLIED_PROFILE_DEFAULT_PATH,
-        ),
-        (
-            reader.REPEAT_FLOOR_FILENAME,
-            repeat_floor_path or reader.REPEAT_FLOOR_DEFAULT_PATH,
-        ),
-        (
-            reader.DECLARED_GEOMETRY_FILENAME,
-            declared_geometry_path or reader.DECLARED_GEOMETRY_DEFAULT_PATH,
-        ),
+        (reader.DESIGN_DRAFT_FILENAME, reader.DRIVERS_DEFAULT_PATH),
+        (reader.APPLIED_PROFILE_FILENAME, reader.APPLIED_PROFILE_DEFAULT_PATH),
+        (reader.REPEAT_FLOOR_FILENAME, reader.REPEAT_FLOOR_DEFAULT_PATH),
+        (reader.DECLARED_GEOMETRY_FILENAME, reader.DECLARED_GEOMETRY_DEFAULT_PATH),
     )
 
 
@@ -227,10 +209,6 @@ def bank_round(
     *,
     campaign_root: Path | None = None,
     view_runner: Callable[..., dict[str, Any]] | None = None,
-    design_draft_path: Path | None = None,
-    applied_profile_path: Path | None = None,
-    repeat_floor_path: Path | None = None,
-    declared_geometry_path: Path | None = None,
 ) -> BankedRound:
     """Bank one live session bundle and its SSOT documents into the campaign home.
 
@@ -274,12 +252,7 @@ def bank_round(
         )
     session_id = str(info.get("session_id") or session_dir.name)
     target = Path(campaign_root or candidate_campaign_root()) / session_id
-    documents = _ssot_documents(
-        design_draft_path,
-        applied_profile_path,
-        repeat_floor_path,
-        declared_geometry_path,
-    )
+    documents = _ssot_documents()
     kept: set[str] = set()
     again = target.exists()
     if again:
@@ -311,7 +284,7 @@ def bank_round(
             copy_function=_link_or_copy,
         )
         for name, source in documents:
-            if name not in kept and source is not None and source.is_file():
+            if name not in kept and source.is_file():
                 shutil.copy2(source, target / name)
         manifest, views = _bookkeeping(
             target, target / "bundle" / session_dir.name, view_runner,

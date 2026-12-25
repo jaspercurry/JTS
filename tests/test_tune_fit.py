@@ -42,7 +42,6 @@ from jasper.active_speaker.rear_calibration import read_rear_calibration
 from jasper.active_speaker.rear_recipe import (
     REAR_MEASURED_PATH_DIFFERS, REAR_RECIPE_GEOMETRY_UNDECLARED, REAR_TAKE_NOT_OPEN_SPACE,
 )
-from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.audio_measurement import measurement_geometry
@@ -56,7 +55,7 @@ from tests.active_speaker_fixtures import (
     _active_topology, _full_range_mono, _full_range_stereo, base_is, declared_graph_fixture, research_design_draft,
     standard_design_draft,
 )
-from tests.crossover_v2_banked_round import SEAT_GRID_HZ, bank_seat_round
+from tests.crossover_v2_banked_round import SEAT_GRID_HZ, bank_round_beside, bank_seat_round
 from tests.room_median_fixture import analyzed_room_documents as analyzed_room_documents
 from tests.run_manifest_fixture import IN_ROOM_CLEARED, manifest_set, write_manifest
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
@@ -84,9 +83,7 @@ def _bank_room_round(tmp_path: Path, curve: np.ndarray) -> Path:
     rows = [(row.path, record) for row, record in measurement_documents(inputs.session_dir)]
     write_manifest(source, program="room", groups=[{**manifest_set(rows, cleared_layers=IN_ROOM_CLEARED), "base": True}])
     mark_state(inputs.session_dir, "applied")
-    absent = {name: tmp_path / "absent" / name for name in (
-        "design_draft_path", "applied_profile_path", "repeat_floor_path", "declared_geometry_path")}
-    return bank_round(inputs.session_dir, campaign_root=tmp_path / "campaigns", view_runner=run_bookkeeping, **absent).path
+    return bank_round_beside(inputs.session_dir, campaign_root=tmp_path / "campaigns", view_runner=run_bookkeeping).path
 
 
 def _room_round(tmp_path: Path, curve: np.ndarray) -> tuple[Path, Path, str]:

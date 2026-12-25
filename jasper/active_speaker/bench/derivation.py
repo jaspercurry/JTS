@@ -11,21 +11,14 @@ capture geometry comes from the WAV header. ``PlaybackDevice::File`` requires
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
 import yaml
 
-from jasper.active_speaker.camilla_names import driver_baseline_limiter_name
-from jasper.active_speaker.graph_evidence import filter_params, filter_type
 from jasper.active_speaker.program_headroom import written_headroom_db
 from jasper.camilla.graph_yaml import load_graph_yaml
-from jasper.platform.json_fields import require_finite
-
-ALLOWED_FILTER_TYPES: frozenset[str] = frozenset(
-    {"Biquad", "BiquadCombo", "Conv", "Delay", "Gain", "Limiter"}
-)
 
 
 class EmitDerivationError(ValueError):
@@ -40,69 +33,13 @@ class ArtifactHeader:
 
 
 @dataclass(frozen=True, slots=True)
-class BranchStep:
-    """One driver branch as the emitted graph actually declares it.
-
-    Read off the graph text, never taken from the preset's own claim about
-    what it asked for: the whole point of this bench is that the emitter's
-    output is the subject under test.
-
-    Args:
-      role: the driver role (``"woofer"``, ``"tweeter"``, …).
-      channels: the frame indices this branch's pipeline step targets. A mono
-        layout gives one; a stereo layout gives the left/right pair, which
-        carry identical filters.
-      names: the branch's filter chain, in pipeline order.
-      limiter_clip_limit_dbfs: the branch limiter's ``clip_limit``.
-    """
-
-    role: str
-    channels: tuple[int, ...]
-    names: tuple[str, ...]
-    limiter_clip_limit_dbfs: float
-
-    @property
-    def extract_channel(self) -> int:
-        """The frame index a reader pulls this branch's samples from.
-
-        The lowest of :attr:`channels`. Every channel in the set carries the
-        identical filter chain (they are one pipeline step), so which one is
-        read is arbitrary — it is fixed to the lowest so a report is
-        reproducible rather than dependent on set iteration order.
-        """
-
-        return self.channels[0]
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "role": self.role,
-            "channels": list(self.channels),
-            "extract_channel": self.extract_channel,
-            "names": list(self.names),
-            "limiter_clip_limit_dbfs": self.limiter_clip_limit_dbfs,
-        }
-
-
-@dataclass(frozen=True, slots=True)
 class DerivedRenderConfig:
-    """One emitted config made renderable offline, plus what it renders into.
-
-    ``receipt`` is a plain JSON-serializable mapping — a bundle file, never a
-    field on a closed evidence schema.
-    """
+    """One emitted config made renderable offline, plus what it renders into."""
 
     yaml_text: str
-    branches: tuple[BranchStep, ...]
     playback_channels: int
     sample_rate_hz: int
-    headroom_gain_db: float
     receipt: dict[str, Any]
-
-    def branch(self, role: str) -> BranchStep:
-        for step in self.branches:
-            if step.role == role:
-                return step
-        raise EmitDerivationError(f"no branch for role {role!r} in the derived config")
 
 
 def _parse(text: str) -> dict[str, Any]:
@@ -123,10 +60,6 @@ def _positive_int(value: Any, what: str) -> int:
     return value
 
 
-def _finite_float(value: Any, what: str) -> float:
-    return require_finite(value, field=what, error=EmitDerivationError)
-
-
 def assert_no_async_resampler(devices: Mapping[str, Any]) -> None:
     resampler = devices.get("resampler")
     if isinstance(resampler, Mapping) and str(resampler.get("type", "")).startswith(
@@ -137,57 +70,11 @@ def assert_no_async_resampler(devices: Mapping[str, Any]) -> None:
         )
 
 
-def _assert_stage_allowlist(
-    pipeline: Sequence[Any], filters: Mapping[str, Any]
-) -> None:
-    """Every step is an unbypassed ``Filter``/``Mixer`` over allowlisted types.
-
-    Enforced over the WHOLE pipeline, because the whole pipeline renders: this
-    derivation truncates nothing, so there is no narrower "retained prefix" to
-    scope the gate to. A stage outside
-    :data:`~jasper.active_speaker.bench.derivation.ALLOWED_FILTER_TYPES` is one
-    whose offline behavior is not exactly reproducible from the config text, and
-    a render containing one would grade an unreproducible transform as if it
-    were the filters under test.
-    """
-
-    for step in pipeline:
-        if not isinstance(step, Mapping):
-            raise EmitDerivationError("pipeline step is not a mapping")
-        step_type = step.get("type")
-        if step_type not in ("Filter", "Mixer"):
-            raise EmitDerivationError(
-                f"pipeline step type {step_type!r} is not Filter or Mixer"
-            )
-        if step.get("bypassed"):
-            raise EmitDerivationError("pipeline step is bypassed")
-        if step_type != "Filter":
-            continue
-        names = step.get("names")
-        if not isinstance(names, list):
-            raise EmitDerivationError("Filter step names is not a list")
-        for name in names:
-            spec = filters.get(name)
-            ftype = spec.get("type") if isinstance(spec, Mapping) else None
-            if ftype is None:
-                raise EmitDerivationError(f"filter {name!r} has no definition")
-            if ftype not in ALLOWED_FILTER_TYPES:
-                raise EmitDerivationError(
-                    f"filter {name!r} has type {ftype!r}, outside the offline "
-                    "render stage allowlist"
-                )
-
-
 def _assert_graph_preserved(source_text: str, derived: Mapping[str, Any]) -> None:
-    """``filters``/``mixers``/``pipeline`` are identical to the source.
+    """Everything but the devices is identical to the source.
 
-    Re-parses the ORIGINAL TEXT rather than comparing against the mapping this
-    module already parsed: the derived blocks are the same objects by
-    reference (this derivation never edits them), so comparing them to that
-    mapping would compare each object to itself — an ``==`` that can never be
-    false. Re-parsing from the immutable source is genuinely independent, and
-    it is what would catch a future in-place mutation by this module or a
-    caller.
+    Re-parses the TEXT: the derived blocks are the parsed mapping's own objects,
+    so comparing against that mapping could never fail.
     """
 
     reparsed = _parse(source_text)
@@ -196,71 +83,6 @@ def _assert_graph_preserved(source_text: str, derived: Mapping[str, Any]) -> Non
             raise EmitDerivationError(
                 f"derived {key} block differs from the emitted {key} block"
             )
-
-
-def _branch_steps(graph: dict[str, Any], roles: Sequence[str]) -> tuple[BranchStep, ...]:
-    """Discover each role's own pipeline step, by its baseline limiter's name.
-
-    The limiter is the marker rather than the channel set, because a channel
-    set is ambiguous by construction: the program-domain headroom step targets
-    ``[0, 1]``, which a 1-way stereo preset's single driver step also targets.
-    Every driver chain ends with ``driver_baseline_limiter_name(role)`` — a
-    name the EMITTER owns and re-exports — so matching on it identifies the
-    branch exactly and, as a side effect, proves the limiter is still there.
-    """
-
-    steps: list[BranchStep] = []
-    for role in roles:
-        limiter = driver_baseline_limiter_name(role)
-        matches = [
-            step
-            for step in graph["pipeline"]
-            if isinstance(step, Mapping)
-            and step.get("type") == "Filter"
-            and isinstance(step.get("names"), list)
-            and limiter in step["names"]
-        ]
-        if len(matches) != 1:
-            raise EmitDerivationError(
-                f"expected exactly one pipeline step carrying {limiter!r}, "
-                f"found {len(matches)}"
-            )
-        step = matches[0]
-        raw_channels = step.get("channels")
-        if not isinstance(raw_channels, list) or not raw_channels:
-            raise EmitDerivationError(
-                f"branch step for role {role!r} has no channels list"
-            )
-        channels = tuple(
-            sorted(
-                _nonnegative_int(channel, f"{role} branch channel")
-                for channel in raw_channels
-            )
-        )
-        if filter_type(graph, limiter) != "Limiter":
-            raise EmitDerivationError(
-                f"{limiter!r} is not a Limiter in the emitted graph"
-            )
-        clip_limit = _finite_float(
-            filter_params(graph, limiter).get("clip_limit"), f"{limiter}.clip_limit"
-        )
-        if clip_limit > 0.0:
-            raise EmitDerivationError(f"{limiter!r} clip_limit is above 0 dBFS")
-        steps.append(
-            BranchStep(
-                role=str(role),
-                channels=channels,
-                names=tuple(str(name) for name in step["names"]),
-                limiter_clip_limit_dbfs=clip_limit,
-            )
-        )
-    return tuple(steps)
-
-
-def _nonnegative_int(value: Any, what: str) -> int:
-    if type(value) is not int or value < 0:
-        raise EmitDerivationError(f"{what} is not a non-negative integer")
-    return value
 
 
 def _derive_devices(
@@ -353,34 +175,23 @@ def _derive_devices(
 def derive_offline_render_config(
     emitted_text: str,
     *,
-    roles: Sequence[str] | None,
     capture_filename: str,
     capture_header: ArtifactHeader,
     playback_filename: str,
     processing_precision: str,
 ) -> DerivedRenderConfig:
-    """Preserve the graph while replacing its devices with files.
-
-    ``roles=None`` retains a whole native graph, including dynamic processors.
-    Named roles also apply the linear bench's attribution checks.
-    """
+    """Preserve the whole graph, dynamic processors included, while replacing its devices with files."""
 
     live = _parse(emitted_text)
     devices = live.get("devices")
-    pipeline = live.get("pipeline")
-    filters = live.get("filters")
     if not isinstance(devices, Mapping):
         raise EmitDerivationError("emitted config has no devices mapping")
-    if not isinstance(pipeline, list):
+    if not isinstance(live.get("pipeline"), list):
         raise EmitDerivationError("emitted config has no pipeline list")
-    if not isinstance(filters, Mapping):
+    if not isinstance(live.get("filters"), Mapping):
         raise EmitDerivationError("emitted config has no filters mapping")
-    if roles is not None and not roles:
-        raise EmitDerivationError("roles must be non-empty")
 
     assert_no_async_resampler(devices)
-    if roles is not None:
-        _assert_stage_allowlist(pipeline, filters)
 
     derived_devices, device_diff, sample_rate, playback_channels = _derive_devices(
         devices,
@@ -395,35 +206,20 @@ def derive_offline_render_config(
         derived[key] = derived_devices if key == "devices" else value
     _assert_graph_preserved(emitted_text, derived)
 
-    branches = _branch_steps(live, roles) if roles is not None else ()
-    for branch in branches:
-        if branch.channels[-1] >= playback_channels:
-            raise EmitDerivationError(
-                f"branch {branch.role!r} targets channel {branch.channels[-1]} "
-                f"outside the {playback_channels}-channel playback frame"
-            )
-
-    yaml_text = yaml.safe_dump(derived, sort_keys=False)
-    receipt: dict[str, Any] = {
-        "roles": [branch.role for branch in branches],
-        "branches": [branch.to_dict() for branch in branches],
-        "device_diff": device_diff,
-        "processing_precision": processing_precision,
-        "sample_rate_hz": sample_rate,
-        "headroom_gain_db": 0.0 - written_headroom_db(emitted_text),
-    }
     return DerivedRenderConfig(
-        yaml_text=yaml_text,
-        branches=branches,
+        yaml_text=yaml.safe_dump(derived, sort_keys=False),
         playback_channels=playback_channels,
         sample_rate_hz=sample_rate,
-        headroom_gain_db=float(receipt["headroom_gain_db"]),
-        receipt=receipt,
+        receipt={
+            "device_diff": device_diff,
+            "processing_precision": processing_precision,
+            "sample_rate_hz": sample_rate,
+            "headroom_gain_db": 0.0 - written_headroom_db(emitted_text),
+        },
     )
 
 
 __all__ = [
-    "BranchStep",
     "DerivedRenderConfig",
     "EmitDerivationError",
     "assert_no_async_resampler",

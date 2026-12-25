@@ -13,6 +13,7 @@ from typing import Any, Mapping, NamedTuple
 
 from jasper.audio_measurement.analysis import MIN_SHOULDER_SAMPLES, ShoulderSpan, crossover_null_depth_db, shoulder_span
 from jasper.audio_measurement.null_walk import NullWalkError, NullWalkSpec
+from jasper.audio_measurement.series_stats import magnitude_db
 
 from .round_inputs import round_artifact_dir
 from .position_cycle import PoseCurvePair, parse_curve_complex
@@ -192,10 +193,8 @@ def predicted_null_depth_db(
     else:
         lower = -lower
 
-    summed = lower + upper
-    magnitude_db = 20.0 * np.log10(np.maximum(np.abs(summed), 1e-12))
     return crossover_null_depth_db(
-        freqs, magnitude_db, crossover_fc_hz, shoulders_hz=span.used_hz
+        freqs, magnitude_db(lower + upper), crossover_fc_hz, shoulders_hz=span.used_hz
     )
 
 

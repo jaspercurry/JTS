@@ -26,6 +26,7 @@ from jasper.platform.biquad import (
     FilterSpec,
     filter_response_complex, freq_trig, headroom_charge_db,
 )
+from jasper.audio_measurement.series_stats import magnitude_db
 from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 
 from .crossover_section import CrossoverSection
@@ -540,12 +541,9 @@ def branch_chain_peak(
     if not any(float(f.get("gain") or 0.0) > 0.0 for f in filters):
         return min(0.0, float(trim_db)), math.nan
     grid = _evaluation_grid(filters, None)
-    magnitude_db = 20.0 * np.log10(
-        np.maximum(np.abs(chain_response(filters, grid)), 1e-12)
-    )
-    magnitude_db = magnitude_db + crossover_response_db(grid, sections) + float(trim_db)
-    index = int(np.argmax(magnitude_db))
-    return float(magnitude_db[index]), float(grid[index])
+    level_db = magnitude_db(chain_response(filters, grid)) + crossover_response_db(grid, sections) + float(trim_db)
+    index = int(np.argmax(level_db))
+    return float(level_db[index]), float(grid[index])
 
 
 def branch_headroom_db(

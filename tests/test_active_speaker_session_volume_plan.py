@@ -131,7 +131,6 @@ def test_the_hf_ceiling_moves_with_its_ANCHOR_contract_shape(
         return resolve_driver_excitation_ceilings(
             profile,
             targets[role],
-            program_admission=True,
         )[1]
 
     with caplog.at_level(

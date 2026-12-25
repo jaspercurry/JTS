@@ -40,6 +40,7 @@ from jasper.audio_measurement.program import (
     STIMULUS_KINDS,
     is_level_probe,
 )
+from jasper.audio_measurement.series_stats import magnitude_db
 from jasper.platform.log_event import log_event
 from .check import (
     _aggregate_linearity_ok,
@@ -659,7 +660,7 @@ def _build_candidate(
         freqs_hz=freqs,
         residual_delay_us=residual_delay_us,
     )
-    predicted_db = 20.0 * np.log10(np.maximum(np.abs(predicted_applied), 1e-12))
+    predicted_db = magnitude_db(predicted_applied)
     candidate = CrossoverCandidate(
         polarity=polarity_label(polarity_sign),
         delay_us=delay_us,
@@ -721,7 +722,7 @@ def _verify_absolute_result(
     for role, response in transfers.items():
         sign = -1 if int(signs.get(role, 1)) < 0 else 1
         total = total + sign * np.asarray(response(freqs), dtype=np.complex128)
-    target_db = 20.0 * np.log10(np.maximum(np.abs(total), 1e-12))
+    target_db = magnitude_db(total)
     if measured_db is None:
         measured_db = analysis_mod.smooth_fractional_octave(
             freqs, summed.magnitude_db, VERIFY_TRACKING_SMOOTHING_FRACTION,
@@ -765,7 +766,6 @@ def _analyze_verify(
     # Tracking is a single-position claim: a spatial average here would read spatial
     # variation as a tracking failure.
     ripple = None
-    reverse_null_depth = None
     tracking = None
     tracking_curve = None
     measured_db = None
@@ -774,26 +774,10 @@ def _analyze_verify(
         radiated_band_hz=_radiated_band_hz(seg),
         measure_excited_band_hz=priors.measure_excited_band_hz,
     )
-    # The ripple and the reverse null are statements about a handoff, so they need a corner.
+    # The ripple is a statement about a handoff, so it needs a corner.
     if fc_hz is not None and band is not None:
         lo, hi = band
         ripple = _ripple_db(summed.freqs_hz, summed.complex_tf, lo, hi)
-        # Depth is read at Fc/2 and 2*Fc, and np.interp CLAMPS outside the data, so a curve
-        # not reaching both shoulders (or below the gate's validity floor) would return an
-        # edge-value number with nothing saying so.
-        from jasper.audio_measurement.analysis import crossover_null_depth_db
-
-        lower_shoulder_hz = fc_hz / 2.0
-        floor_hz = summed.validity_floor_hz
-        spans_shoulders = (
-            float(summed.freqs_hz[0]) <= lower_shoulder_hz
-            and float(summed.freqs_hz[-1]) >= fc_hz * 2.0
-        )
-        above_floor = floor_hz is None or lower_shoulder_hz >= floor_hz
-        if spans_shoulders and above_floor:
-            reverse_null_depth = crossover_null_depth_db(
-                summed.freqs_hz, summed.magnitude_db, fc_hz,
-            )
     if band is not None and priors.predicted_sum is not None:
         lo, hi = band
         pred_freqs, pred_db = priors.predicted_sum
@@ -896,7 +880,6 @@ def _analyze_verify(
         locations=tuple(locations),
         summed_response=summed,
         summed_ripple_db=ripple,
-        reverse_null_depth_db=reverse_null_depth,
         verify_tracking=tracking,
         verify_absolute=_verify_absolute_result(
             summed, seg, fc_hz, priors, measured_db=measured_db,
