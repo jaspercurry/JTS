@@ -12,10 +12,6 @@ from typing import Any, Collection, Mapping
 from jasper.platform.json_fields import JsonFields, issue
 
 
-# Float round-trip noise only; must never bridge a real crossover setting change.
-REGION_FC_MATCH_TOLERANCE_HZ = 1e-6
-
-
 # See ADR-0019: a changed topology is a disclosure.
 BASELINE_TOPOLOGY_CHANGED = "active_baseline_topology_changed"
 

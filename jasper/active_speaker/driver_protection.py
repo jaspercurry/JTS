@@ -526,8 +526,8 @@ def apply_driver_low_limit(
 
     **A code default may UNBLOCK; it may never REFUSE** (ADR-0227 §1), so a
     ``style_default`` low limit is NOT stamped: the stamped high-pass feeds the
-    preset and the declared-floor gates, and inventing one would refuse a design the household chose on a number this
-    module made up.
+    preset and the declared-floor gates, and inventing one would refuse a
+    design the household chose on a number this module made up.
     """
 
     if not isinstance(driver, Mapping):
