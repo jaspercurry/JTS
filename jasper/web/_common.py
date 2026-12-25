@@ -1086,33 +1086,6 @@ def send_see_other(
     handler.end_headers()
 
 
-def flash_saved(
-    handler: BaseHTTPRequestHandler,
-    text: str,
-    outcome: RestartOutcome,
-    *,
-    location: str = "./",
-) -> None:
-    """Redirect after a landed save, with what the voice daemon did about it."""
-    send_see_other(
-        handler, location, flash=text + RESTART_CLAUSE[outcome],
-        tone="danger" if outcome is RestartOutcome.REFUSED else "ok",
-    )
-
-
-def flash_error(
-    handler: BaseHTTPRequestHandler,
-    text: str,
-    exc: BaseException | str | None = None,
-    *,
-    location: str = "./",
-) -> None:
-    """Redirect with a failure banner: `text`, and what `exc` says if given."""
-    if exc is not None:
-        text = failure_text(text, exc)
-    send_see_other(handler, location, flash=text, tone="danger")
-
-
 def send_rejected_form(
     handler: BaseHTTPRequestHandler,
     render: Callable[..., bytes],

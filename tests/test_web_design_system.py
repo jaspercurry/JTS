@@ -276,9 +276,7 @@ _PAGE_SHELL_MODULES = tuple(
 def _renders_app_header(path: Path) -> bool:
     text = path.read_text()
     # canonical_page(back_href=...) draws the shared header itself.
-    if "canonical_header(" in text or "back_href=" in text:
-        return True
-    if re.search(r'class=["\']app-header\b', text):
+    if "back_href=" in text:
         return True
     # Client-rendered pages (chat, system-status): the header comes from the
     # page's own JS module graph, not the Python source.

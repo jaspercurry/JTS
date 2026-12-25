@@ -1163,17 +1163,10 @@ _PAGE_MODULE = {
 # Shrink-only ratchet: a new page never adds an entry (ADR-0253 section 4).
 _TITLE_ALLOWLIST = {}
 
-_SHELL_KIND = {"canonical_page": "title", "canonical_header": "header"}
 
-
-def _kinds_of(kinds: dict[str, set], callee: str, back) -> set[str]:
-    """What a call renders: `canonical_page(back_href=...)` draws the header too."""
-    header = {"header"} if callee == "canonical_page" and back is not ... else set()
-    return kinds.get(callee, set()) | header
-
-
-def _scope(fn: ast.FunctionDef) -> tuple[dict, set, list]:
-    """What `fn`'s names can be, its parameter names, and the calls it makes."""
+def _scope(fn: ast.FunctionDef) -> tuple[dict, list]:
+    """What `fn`'s names can be, and the title and back link of each
+    `canonical_page()` it draws; with a back link the page has a header."""
     args = fn.args
     positional = [*args.posonlyargs, *args.args]
     names: dict[str, list] = {}
@@ -1190,14 +1183,10 @@ def _scope(fn: ast.FunctionDef) -> tuple[dict, set, list]:
             for target in node.targets:
                 if isinstance(target, ast.Name):
                     names.setdefault(target.id, []).append(node.value)
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        elif isinstance(node, ast.Call) and getattr(node.func, "id", "") == "canonical_page":
             kwargs = {k.arg: k.value for k in node.keywords}
-            calls.append((
-                node.func.id,
-                node.args[0] if node.args else kwargs.get("title"),
-                kwargs.get("back_href", ...),
-            ))
-    return names, {p.arg for p in [*positional, *args.kwonlyargs]}, calls
+            calls.append((node.args[0], kwargs.get("back_href")))
+    return names, calls
 
 
 def _literals(names: dict, node, resolve: bool = True) -> set[str]:
@@ -1226,33 +1215,18 @@ def _page_strings(module: str) -> tuple[frozenset, frozenset, frozenset]:
     """(<title>s, header titles, back-link paths) a page module can render."""
     tree = ast.parse(Path(f"jasper/web/{module}.py").read_text())
     scopes = [
-        (fn.name, *_scope(fn))
+        _scope(fn)
         for fn in ast.walk(tree)
         if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
     ]
-    # A module-local wrapper that forwards its own title parameter into a shell
-    # renders that shell's title too, so it counts as one.
-    kinds = {name: {kind} for name, kind in _SHELL_KIND.items()}
-    growing = True
-    while growing:
-        growing = False
-        for name, _names, params, calls in scopes:
-            for callee, title, back in calls:
-                if not (isinstance(title, ast.Name) and title.id in params):
-                    continue
-                grown = kinds.get(name, set()) | _kinds_of(kinds, callee, back)
-                if grown != kinds.get(name, set()):
-                    kinds[name] = grown
-                    growing = True
     found = {"title": set(), "header": set()}
     backs: set[str] = set()
-    for _name, names, _params, calls in scopes:
-        for callee, title, back in calls:
-            for kind in _kinds_of(kinds, callee, back):
-                if title is not None:
-                    found[kind] |= _literals(names, title)
-                if kind == "header":
-                    backs |= {"/"} if back is ... else _literals(names, back)
+    for names, calls in scopes:
+        for title, back in calls:
+            found["title"] |= _literals(names, title)
+            if back is not None:
+                found["header"] |= _literals(names, title)
+                backs |= _literals(names, back)
     paths = {urllib.parse.urlsplit(b).path or "/" for b in backs}
     return frozenset(found["title"]), frozenset(found["header"]), frozenset(paths)
 

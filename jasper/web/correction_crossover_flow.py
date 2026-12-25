@@ -15,28 +15,21 @@ from jasper.platform.log_event import log_event
 from jasper.active_speaker.capture_status import SESSION_ENDED_STATUSES
 from jasper.active_speaker.crossover_v2.refusal_copy import FAILURE_SCOPE_DAEMON, REASON_GRAPH_RESTORE_FAILED
 from . import correction_capture, correction_runtime
-from .chrome import canonical_header, canonical_page
+from .chrome import canonical_page
 
 logger = logging.getLogger(__name__)
 
 
 def render_page(hostname: str, csrf_token: str = "") -> bytes:
-    header = canonical_header(
-        "Measurement",
-        back_href=f"http://{html.escape(hostname, quote=True)}/sound/speaker/",
-        back_label="Speaker setup",
-    )
-    body = f"""
-{header}
-<main class="page correction-measurement" data-required-sr="48000">
-  <section class="info-card info-card--accent">
+    speaker_href = f"http://{html.escape(hostname, quote=True)}/sound/speaker/"
+    body = f"""  <section class="info-card info-card--accent">
     <p class="eyebrow" data-active-only hidden>Speaker layer</p>
     <h2 class="section__title" data-active-only hidden>Calibrate the active crossover</h2>
     <p id="crossover-verdict" class="form-hint">Checking the speaker…</p>
     <span id="crossover-applied" class="badge badge--idle" hidden></span>
     <div class="crossover-card__footer">
       <p class="form-hint">
-        <a href="http://{html.escape(hostname, quote=True)}/sound/speaker/">Back to the speaker page</a>
+        <a href="{speaker_href}">Back to the speaker page</a>
       </p>
     </div>
   </section>
@@ -82,10 +75,7 @@ def render_page(hostname: str, csrf_token: str = "") -> bytes:
       <button id="crossover-capture-stop" class="btn btn--danger" type="button" hidden>Stop measurement</button>
     </div>
     <p id="capture-status" class="capture-status" role="status" aria-live="polite"></p>
-  </section>
-</main>
-<script type="module" src="/assets/correction/js/crossover/main.js"></script>
-"""
+  </section>"""
     # The page script shows the `data-active-only` parts once the envelope
     # says the speaker has an active crossover.
     return canonical_page(
@@ -93,6 +83,10 @@ def render_page(hostname: str, csrf_token: str = "") -> bytes:
         body,
         csrf_token=csrf_token,
         page_css_href="/assets/correction/crossover.css",
+        back_href=speaker_href,
+        back_label="Speaker setup",
+        main_class="page correction-measurement",
+        module="/assets/correction/js/crossover/main.js",
     )
 
 
