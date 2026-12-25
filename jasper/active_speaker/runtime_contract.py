@@ -324,7 +324,7 @@ def classify_camilla_graph(
             # _flat_graph_allowed can clear it regardless of topology.
             CAMILLA_CLASS_PROGRAM_BAKE,
         }
-        # A name never proves a split graph.
+        # A split graph is judged by its text alone, under any file name.
         or (path_name == "outputd-cutover.yml" and camilla_class != "active_startup_candidate")
     )
     if is_flat:

@@ -1896,6 +1896,14 @@ def test_the_flat_graphs_file_name_does_not_prove_a_split_graph() -> None:
     assert (graph.classification, graph.allowed) == (GRAPH_UNSAFE, False)
     assert _baseline_codes(graph) == {"active_graph_source_unproven"}
 
+    # The name does not refuse a proved one either.
+    proved = classify_camilla_graph(
+        "/etc/camilladsp/outputd-cutover.yml",
+        _active_topology("mono", "active_2_way"),
+        text=_active_baseline_yaml("mono", 2),
+    )
+    assert (proved.classification, proved.allowed) == (GRAPH_APPROVED_ACTIVE_RUNTIME, True)
+
 
 @pytest.mark.parametrize(
     "old,new,code",
