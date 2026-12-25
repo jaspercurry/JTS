@@ -11,7 +11,7 @@ from jasper.voice.catalog import PROVIDERS
 from jasper.voice.model_discovery import DiscoverySnapshot
 
 from ._common import csrf_field_html, pair_banner_html
-from .chrome import canonical_banner, canonical_header, canonical_page
+from .chrome import canonical_page
 from .voice_settings import (
     Choice, ProviderSettings, active_provider_id, provider_settings, selected_provider,
 )
@@ -122,12 +122,7 @@ def index_html(
             provider_settings(provider, state, discovery.get(provider.id)),
             csrf_token, discovery.get(provider.id),
         )
-    body = f"""
-{canonical_header("Voice", back_href="/assistant/", back_label="Assistant")}
-{pair_banner_html()}
-<main class="page voice-setup">
-  {canonical_banner(status_msg)}
-  <p class="form-hint">Choose a provider, add its key, then select a model. Changes apply when you save.</p>
+    body = f"""  <p class="form-hint">Choose a provider, add its key, then select a model. Changes apply when you save.</p>
   <p class="form-hint voice-cost-link"><a href="costs?provider={selected_id}">Usage and costs <span aria-hidden="true">→</span></a></p>
   <section class="section">
     <h2 class="section__title">1. Select provider</h2>
@@ -140,8 +135,10 @@ def index_html(
     </form>
     {f'<p class="form-hint">{html.escape(provider.cost_hint)}</p>' if provider else ''}
   </section>
-  {setup}
-</main>
-<script type="module" src="/assets/voice/js/main.js"></script>
-"""
-    return canonical_page("Voice", body, csrf_token=csrf_token, page_css_href="/assets/voice/voice.css")
+  {setup}"""
+    return canonical_page(
+        "Voice", body, csrf_token=csrf_token, page_css_href="/assets/voice/voice.css",
+        back_href="/assistant/", back_label="Assistant", main_class="page voice-setup",
+        status_msg=status_msg, notice_html=pair_banner_html(),
+        module="/assets/voice/js/main.js",
+    )
