@@ -4,9 +4,8 @@
 
 """The systemd unit roster and shared ``systemctl``/``journalctl`` readers.
 
-jasper-control's samplers and jasper-doctor read unit
-state through here, sharing one roster and one parser (ADR-0233 rule 1).
-No third-party imports: the doctor imports this on every run.
+jasper-control's samplers and jasper-doctor share one roster and one parser
+(ADR-0233 rule 1). No third-party imports: the doctor imports this on every run.
 """
 from __future__ import annotations
 
@@ -30,8 +29,7 @@ AEC_BRIDGE_SERVICE = "jasper-aec-bridge.service"
 USBGADGET_SERVICE = "jasper-usbgadget.service"
 SHAIRPORT_SYNC_SERVICE = "shairport-sync.service"
 
-# Dashboard group per JTS unit. A jasper-*.service not listed here still
-# renders, under "JTS".
+# Dashboard group per JTS unit; an unlisted jasper-*.service renders under "JTS".
 JASPER_SERVICE_GROUPS = {
     AEC_BRIDGE_SERVICE: "Mic",
     JASPER_VOICE_SERVICE: "Voice",
@@ -65,11 +63,11 @@ EXTRA_SERVICE_GROUPS = {
     "bt-agent.service": "System",
 }
 
-# Units the doctor judges that the dashboard roster does not carry. A unit a
-# check asks about that is on neither list is read on demand.
+# Units the doctor judges that the dashboard roster does not carry; any other unit
+# is read on demand.
 DOCTOR_EXTRA_UNITS = (
     "jasper-fanin-coupling-auto.service",
-    # See #2802: runtime-state checks need these oneshots in the roster.
+    # Runtime-state checks need these oneshots in the roster.
     GROUPING_RECONCILE_SERVICE,
     "jasper-source-intent-reconcile.service",
     "jasper-aec-commission.service",
@@ -94,9 +92,8 @@ DOCTOR_UNIT_ROSTER: tuple[str, ...] = (
     *DOCTOR_EXTRA_UNITS,
 )
 
-#: The root oneshot that re-detects output hardware and re-proves the boot
-#: CamillaDSP graph. Named here because three subsystems address it by name and
-#: a literal duplicated across them is exactly the pair that drifts.
+#: The root oneshot that re-detects output hardware and re-proves the boot CamillaDSP
+#: graph.
 AUDIO_HARDWARE_RECONCILE_UNIT = "jasper-audio-hardware-reconcile.service"
 
 SHOW_PROPERTIES = (
@@ -105,26 +102,22 @@ SHOW_PROPERTIES = (
     "ControlGroup", "ActiveEnterTimestampMonotonic",
 )
 
-# Bound on ONE `systemctl` invocation a reconciler makes to CHANGE unit state
-# (enable/start/stop/restart/reset-failed). Reconcilers run from udev and from
-# install, where an unresponsive manager would otherwise hang the pass
-# indefinitely; their own pass ceilings are multiples of this. The read-only
-# `show` probes above take a much shorter timeout of their own.
+# Bound on ONE `systemctl` invocation that CHANGES unit state. Reconcilers run from
+# udev and from install, where an unresponsive manager would otherwise hang the pass;
+# their own pass ceilings are multiples of this.
 SYSTEMCTL_TIMEOUT_SEC = 10.0
 
 
 def unit_failed(record: Mapping[str, Any] | None) -> bool:
     """Whether a ``read_unit_states`` record says the unit is not doing its job.
 
-    * ``active_state == "failed"`` — systemd's own verdict.
-    * ``load_state`` ``error``/``not-found`` — a unit systemd cannot load is not
-      running either, and it reads ``inactive`` rather than ``failed``.
-    * a non-success ``Result`` while not ``active`` — ``Result`` survives into
-      ``inactive`` (a start-limited unit sits there carrying ``exit-code``), and
-      the ``active`` guard keeps a unit that has since recovered out of it.
+    A ``load_state`` of ``error``/``not-found`` counts: such a unit reads
+    ``inactive``, not ``failed``. So does a non-success ``Result`` while not
+    ``active``: ``Result`` survives into ``inactive`` (a start-limited unit sits
+    there with ``exit-code``), and the guard spares a unit that has since recovered.
 
-    ``None`` (systemctl unavailable) is NOT failed: that is unknown, and a
-    caller must say so rather than report a healthy speaker.
+    ``None`` (systemctl unavailable) is NOT failed: that is unknown, and a caller must
+    say so rather than report a healthy speaker.
     """
     if not record:
         return False
@@ -140,12 +133,11 @@ def unit_failed(record: Mapping[str, Any] | None) -> bool:
 
 
 def unit_unstable(record: Mapping[str, Any] | None) -> bool:
-    """Whether a ``read_unit_states`` record is stuck mid-transition.
+    """Whether a ``read_unit_states`` record is mid-transition.
 
-    ``active_state`` ``activating``/``deactivating`` is a Type=oneshot unit's
-    NORMAL in-flight state, not instability — a caller tracking oneshots must
-    exclude those itself (see ``jasper.cli.doctor.units.Unit.oneshot``); on
-    a long-running daemon it signals a stuck start/stop.
+    That is the NORMAL in-flight state of a Type=oneshot, so a caller tracking
+    oneshots must exclude those itself (see ``jasper.cli.doctor.units.Unit.oneshot``);
+    on a long-running daemon it signals a stuck start/stop.
     """
     if not record:
         return False
@@ -153,46 +145,37 @@ def unit_unstable(record: Mapping[str, Any] | None) -> bool:
 
 
 def unit_loaded(record: Mapping[str, Any] | None) -> bool:
-    """Whether a ``read_unit_states`` record says the unit is installed
-    (systemd could load its unit file). ``None`` (missing from the batch,
-    or systemctl unavailable) is not loaded — same fail-soft rule as
-    :func:`unit_failed`."""
+    """Whether systemd could load the unit file. ``None`` is not loaded."""
     if not record:
         return False
     return str(record.get("load_state") or "") == "loaded"
 
 
 def unit_active(record: Mapping[str, Any] | None) -> bool:
-    """Whether a ``read_unit_states`` record says the unit is currently
-    running. ``None`` is not active."""
+    """``None`` is not active."""
     if not record:
         return False
     return str(record.get("active_state") or "") == "active"
 
 
 def unit_activating(record: Mapping[str, Any] | None) -> bool:
-    """Whether a ``read_unit_states`` record says the unit is starting up.
-    ``None`` is not activating."""
+    """``None`` is not activating."""
     if not record:
         return False
     return str(record.get("active_state") or "") == "activating"
 
 
 def unit_not_running(record: Mapping[str, Any] | None) -> str | None:
-    """Small stable code for a ``read_unit_states`` record that is not doing
-    its job, or ``None`` when ``active_state == "active"``.
+    """Stable code for a ``read_unit_states`` record that is not doing its job, or
+    ``None`` when it is active. Checked in this order:
 
-    Codes, checked in this order:
+    * ``"missing"``: no record, or ``load_state == "not-found"``.
+    * ``"not_enabled"``: ``unit_file_state`` known and neither ``enabled`` nor
+      ``enabled-runtime``.
+    * ``"starting"``: ``activating``/``reloading``.
+    * ``"inactive"``: anything else (a clean stop, ``failed``, a park).
 
-    * ``"missing"`` — no record, or ``load_state == "not-found"``.
-    * ``"not_enabled"`` — ``unit_file_state`` known and neither ``enabled``
-      nor ``enabled-runtime``.
-    * ``None`` — active.
-    * ``"starting"`` — ``active_state`` ``activating``/``reloading``.
-    * ``"inactive"`` — anything else (a clean stop, ``failed``, a park).
-
-    Shared by :mod:`jasper.control.audio_health` and jasper-doctor's
-    ``service_state_failure``/``check_camilla_service`` (#2163, ADR-0175).
+    See ADR-0175.
     """
     if record is None:
         return "missing"
@@ -228,9 +211,8 @@ def systemd_int(value: str | None) -> int | None:
 
 
 def show_blocks(text: str) -> list[dict[str, str]]:
-    """``systemctl show`` output as one ``Key=value`` mapping per unit, in
-    output order. Units are separated by a blank line; a line without ``=``
-    is dropped."""
+    """``systemctl show`` output as one ``Key=value`` mapping per unit, in output
+    order; a blank line separates units."""
     blocks: list[dict[str, str]] = []
     cur: dict[str, str] = {}
     for raw in text.splitlines():
@@ -250,20 +232,14 @@ def show_blocks(text: str) -> list[dict[str, str]]:
 
 
 def parse_property_blocks(text: str, prop: str) -> list[str]:
-    """``prop``'s value per unit from ``systemctl show --property=<prop> u1
-    u2 ...``, in output order. A unit whose value is empty still emits a
-    ``<prop>=`` line, so an empty value keeps its slot; a block missing the
-    property yields ``""``."""
+    """``prop``'s value per unit, in output order. systemd still emits ``<prop>=``
+    for an empty value, so it keeps its slot."""
     return [block.get(prop, "") for block in show_blocks(text)]
 
 
 def parse_systemctl_show_units(text: str) -> dict[str, dict[str, Any]]:
-    """``systemctl show`` output for N units, keyed by unit name.
-
-    Units are blank-line separated blocks of ``Key=value`` lines. The
-    numeric properties are coerced; string properties are None when
-    systemd emitted them empty.
-    """
+    """``systemctl show`` output for N units, keyed by unit name; numeric properties
+    are coerced, and an empty string property is None."""
     records = show_blocks(text)
 
     out: dict[str, dict[str, Any]] = {}
@@ -328,14 +304,13 @@ def _change_step(
     return rc
 
 
-# The door for a deliberate change of a unit's state (ADR-0487 decision 6). An
-# OFF path stops (blocking), then resets, so the unit ends `inactive` and the
-# recovery sweep leaves it off. Not jasper-camilla or jasper-outputd: the sweep
-# starts those again unless a deliberate park is recorded (ADR-0501). A failure
-# path never calls this (ADR-0409).
-# The start doors serve the sites that reset before a start. Each returns the
-# verb's exit code (127: no systemctl, 124: timed out) and never raises.
-# `timeout` bounds the verb; None leaves it to the caller unit's TimeoutStartSec.
+# The door for a deliberate change of a unit's state (ADR-0487 decision 6). An OFF
+# path stops (blocking), then resets, so the unit ends `inactive` and the recovery
+# sweep leaves it off. Not jasper-camilla or jasper-outputd: the sweep starts those
+# again unless a deliberate park is recorded (ADR-0501). A failure path never calls
+# this (ADR-0409). Each door returns the verb's exit code (127: no systemctl, 124:
+# timed out) and never raises. `timeout` None leaves the bound to the caller unit's
+# TimeoutStartSec.
 def _reset(units: Sequence[str], executable: str) -> None:
     _change_step(
         ["reset-failed", *units], executable=executable,
@@ -398,12 +373,8 @@ def run_journalctl_json(
     output_fields: Sequence[str],
     timeout: float = 20.0,
 ) -> list[dict[str, Any]]:
-    """Run one JSON journal scan and return its object-valued rows.
-
-    Timestamps are passed through verbatim. Return codes 0 and 1 may both
-    carry usable journal output. Callers own their fail-soft response when the
-    command is unavailable or returns another code.
-    """
+    """Run one JSON journal scan and return its object-valued rows. Return codes 0 and
+    1 may both carry usable output."""
     argv = ["journalctl"]
     for unit in units:
         argv.extend(("-u", unit))
@@ -441,8 +412,8 @@ def run_journalctl_json(
 
 
 def _show(args: list[str], timeout: float) -> str | None:
-    """``systemctl show`` stdout, or None when systemctl itself is unavailable
-    or the call fails, so a caller can say "unknown" rather than "inactive"."""
+    """``systemctl show`` stdout, or None when it could not be read, so a caller can say
+    "unknown" rather than "inactive"."""
     try:
         proc = run_systemctl(
             ["show", "--no-page", *args],
@@ -460,14 +431,12 @@ def read_unit_states(
     *,
     timeout: float = 2.0,
 ) -> dict[str, dict[str, Any]] | None:
-    """One ``systemctl show`` over ``units``, keyed by unit name; None when
-    systemctl is unavailable. A unit systemd does not know comes back with
-    ``load_state == "not-found"``.
+    """One ``systemctl show`` over ``units``, keyed by unit name; an unknown unit comes
+    back with ``load_state == "not-found"``.
 
-    A non-empty ask that yields NO records is also ``None``: systemctl ran but
-    answered nothing (no D-Bus, a host not booted with systemd), which is
-    "unknown", not "none of these units exist" — the latter would let a caller
-    report every unit as missing on a box where they are all running."""
+    None when systemctl is unavailable, and also when a non-empty ask yields NO records
+    (no D-Bus, a host not booted with systemd): that is "unknown", not "none of these
+    units exist"."""
     if not units:
         return {}
     args = [f"--property={prop}" for prop in SHOW_PROPERTIES]
@@ -484,14 +453,9 @@ def read_unit_property(
     *,
     timeout: float = 2.0,
 ) -> list[str] | None:
-    """One value of ``prop`` per unit, in input order; None when systemctl is
-    unavailable or the reply is not one block per unit.
-
-    The sibling of :func:`read_unit_states` for a property outside
-    ``SHOW_PROPERTIES`` (``ExecStart``, ``OOMScoreAdjust``, ``User``, ...).
-    One subprocess per property rather than per unit: unbatched, such a
-    property would cost N invocations, a large constant-factor loss on the
-    Pi."""
+    """One value of ``prop`` per unit, in input order; None when systemctl is unavailable
+    or the reply is not one block per unit. For a property outside ``SHOW_PROPERTIES``;
+    one subprocess for all units, because a spawn per unit is costly on the Pi."""
     if not units:
         return []
     out = _show([f"--property={prop}", *units], timeout)
@@ -504,9 +468,8 @@ def read_unit_property(
 
 
 def read_manager_properties(*props: str, timeout: float = 2.0) -> dict[str, str] | None:
-    """The systemd manager's own properties (``RuntimeWatchdogUSec``, ...) from
-    one ``systemctl show``; None when systemctl is unavailable or answered
-    nothing. An empty or absent property is left out."""
+    """The systemd manager's own properties; None when systemctl is unavailable or
+    answered nothing. An empty or absent property is left out."""
     out = _show([f"--property={prop}" for prop in props], timeout)
     blocks = show_blocks(out) if out is not None else []
     if len(blocks) != 1:

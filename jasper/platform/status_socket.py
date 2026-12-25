@@ -2,9 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Synchronous STATUS transport, plus the two verdicts every reader of the
-fan-in and outputd STATUS replies shares: work-loop progress and the outputd
-backend. Callers own their own transport limits and failure policy."""
+"""Synchronous STATUS transport, plus two verdicts on the fan-in and outputd STATUS
+replies: work-loop progress and the outputd backend. Callers own their transport limits
+and failure policy."""
 from __future__ import annotations
 
 import json
@@ -25,15 +25,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("jasper.platform.status_socket")
 
-# Seconds, TOTAL deadline for connect + send + every recv. 3.0 keeps the
-# 1.0 s-per-operation worst-case budget for a boot-time caller on the
+# Seconds, TOTAL deadline for connect + send + every recv, for a boot-time caller on the
 # 415 MB Pi Zero 2 W.
 DEFAULT_STATUS_TIMEOUT_SECONDS = 3.0
 _RECV_CHUNK_BYTES = 65536
-# 1 MiB: the one ceiling every local STATUS read shares (sync here, async via
-# jasper.platform.uds) — far above any real reply, so growing a diagnostic
-# surface can never blind a reader. A caller reading a narrower surface passes
-# its own smaller `max_bytes`.
+# The ceiling every local STATUS read shares (async via jasper.platform.uds). Far above
+# any real reply, so a growing diagnostic surface never blinds a reader.
 STATUS_MAX_BYTES = 1024 * 1024
 
 FANIN_STATUS_SOCKET = "/run/jasper-fanin/control.sock"
@@ -41,11 +38,10 @@ MUX_CONTROL_SOCKET_PATH = "/run/jasper-mux/control.sock"
 OUTPUTD_STATUS_SOCKET = "/run/jasper-outputd/control.sock"
 VOICE_CONTROL_SOCKET_PATH = "/run/jasper/voice.sock"
 
-# Ceilings on each owner's STATUS `watchdog.last_progress_age_ms`, in
-# milliseconds — above them the transport is stale. Fan-in's is deliberately
-# the LOOSER of the two: a stalled fan-in starves CamillaDSP, which empties the
-# ring, so outputd latches deaf at 2 s; tripping fan-in earlier than 5 s would
-# report the symptom ahead of its own cause.
+# Ceilings on each owner's STATUS `watchdog.last_progress_age_ms`, in milliseconds. Fan-in's
+# is deliberately the LOOSER: a stalled fan-in starves CamillaDSP, which empties the ring,
+# so outputd latches deaf at 2 s; tripping fan-in earlier than 5 s would report the symptom
+# ahead of its own cause.
 FANIN_STALE_MS = 5000
 OUTPUTD_STALE_MS = 3000
 _STALE_MS = {"fanin": FANIN_STALE_MS, "outputd": OUTPUTD_STALE_MS}
@@ -66,7 +62,6 @@ class WorkLoopProgress:
 def work_loop_progress(
     status: Mapping[str, Any], daemon: Literal["fanin", "outputd"],
 ) -> WorkLoopProgress:
-    """Judge an already-read STATUS reply's work-loop progress age."""
     stale_ms = _STALE_MS[daemon]
     watchdog = status.get("watchdog")
     age = watchdog.get("last_progress_age_ms") if isinstance(watchdog, Mapping) else None
@@ -85,7 +80,6 @@ class OutputdBackend:
 
 
 def outputd_backend(status: Mapping[str, Any]) -> OutputdBackend:
-    """Judge an already-read outputd STATUS reply's backend."""
     backend = status.get("backend")
     if backend is None:
         return OutputdBackend("unreported", None)
@@ -100,18 +94,13 @@ def read_status_socket(
 ) -> dict[str, Any]:
     """Connect to a JTS ``STATUS\\n`` control socket and return its JSON reply.
 
-    ``timeout`` is a TOTAL deadline across connect, send and every recv, not a
-    per-operation one: a daemon dribbling a byte per timeout window must not be
-    able to hold a caller open indefinitely. The reply is capped at
-    ``max_bytes``, and decoded lossily so a stray byte in an
-    otherwise well-formed reply does not cost a caller the counters it came for.
+    ``timeout`` is a TOTAL deadline: a daemon dribbling a byte per timeout window must not
+    hold a caller open indefinitely. The reply is decoded lossily, so a stray byte does not
+    cost a caller the counters it came for.
 
-    Raises the underlying ``OSError`` / ``TimeoutError`` on a connect/read
-    failure or an over-cap reply, ``json.JSONDecodeError`` on an unparseable
-    reply, and ``ValueError`` when the reply's JSON root is not an object — so
-    a caller that wants to classify or surface the specific failure can.
-    Callers that prefer fail-soft ``None`` should use
-    :func:`read_status_socket_or_none`.
+    Raises ``OSError`` / ``TimeoutError`` on a connect/read failure or an over-cap reply,
+    ``json.JSONDecodeError`` on an unparseable reply, and ``ValueError`` when the JSON root
+    is not an object.
     """
 
     deadline = time.monotonic() + timeout
@@ -152,13 +141,8 @@ def read_status_socket_or_none(
     timeout: float = DEFAULT_STATUS_TIMEOUT_SECONDS,
     max_bytes: int = STATUS_MAX_BYTES,
 ) -> dict[str, Any] | None:
-    """Fail-soft wrapper around :func:`read_status_socket`.
-
-    Returns ``None`` (logging ``status_socket.unavailable`` at DEBUG) instead of raising
-    when the socket is unreachable or its reply is malformed — an unreachable
-    daemon is an expected state when snapshotting route health, not an error
-    that should abort the caller.
-    """
+    """:func:`read_status_socket`, or ``None`` with a DEBUG ``status_socket.unavailable``:
+    an unreachable daemon is an expected state when snapshotting route health."""
 
     try:
         return read_status_socket(path, timeout=timeout, max_bytes=max_bytes)
@@ -176,7 +160,6 @@ def read_status_socket_or_none(
 def read_outputd_status(
     path: str = OUTPUTD_STATUS_SOCKET, *, timeout: float = 1.0,
 ) -> OutputdStatus | None:
-    """jasper-outputd's STATUS reply, or ``None`` when it cannot be read."""
     return cast("OutputdStatus | None", read_status_socket_or_none(path, timeout=timeout))
 
 

@@ -27,12 +27,8 @@ def resolve_state_path(
     env_name: str | None,
     default: str | os.PathLike[str],
 ) -> Path:
-    """Resolve a state-file path: ``explicit``, else ``$env_name``, else ``default``.
-
-    ``env_name=None`` skips the environment lookup. The environment is read
-    at call time — a long-lived daemon must see a later change to a
-    wizard-owned override (AGENTS.md).
-    """
+    """``explicit``, else ``$env_name``, else ``default``. The environment is read
+    at call time: a long-lived daemon must see a later change."""
     env_value = os.environ.get(env_name) if env_name else None
     return Path(explicit or env_value or default)
 

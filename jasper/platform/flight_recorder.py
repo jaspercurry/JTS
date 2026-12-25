@@ -2,24 +2,22 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Log flight recorder — Tier C of the observability plan.
+"""Log flight recorder.
 
-Keeps the last N DEBUG+ log records per daemon in a bounded in-RAM ring (RAM,
-not SD writes) and dumps them to the journal (tagged ``event=flightrec.dump``)
-only on a WARNING/ERROR record or an explicit :func:`dump` (the "flag that"
-voice tool, or ``systemctl kill -s USR1 jasper-voice``).
+Keeps the last N DEBUG+ log records per daemon in a bounded in-RAM ring (not SD
+writes) and dumps them to the journal (tagged ``event=flightrec.dump``) on a
+WARNING/ERROR record or an explicit :func:`dump` (the "flag that" voice tool, or
+``systemctl kill -s USR1 jasper-voice``).
 
 The logger level is decoupled from the journal level:
 
-* the ``jasper`` logger runs at DEBUG, so DEBUG records exist,
+* the ``jasper`` logger runs at DEBUG, so DEBUG records exist;
 * the live journal ``StreamHandler`` stays at INFO, so DEBUG never hits the SD
-  card (the Tier-B Debug card lowers *this* handler to DEBUG),
-* :class:`RingFlushHandler` at DEBUG buffers everything and writes to a
-  separate dump stream only on flush.
+  card unless the :mod:`jasper.platform.debug_mode` toggle lowers *this* handler;
+* :class:`RingFlushHandler` at DEBUG buffers everything and writes to a separate
+  dump stream only on flush.
 
-Additive-only: it never lowers a level. Off via
-``JASPER_FLIGHT_RECORDER=disabled`` (the Tier-B toggle then falls back to the
-plain logger-level path).
+Off via ``JASPER_FLIGHT_RECORDER=disabled``; the debug toggle still works.
 """
 from __future__ import annotations
 
@@ -37,16 +35,12 @@ logger = logging.getLogger("jasper.flight_recorder")
 
 DEFAULT_CAPACITY = 1000  # stores formatted lines (~0.3 KB) -> ~0.3 MB/daemon
 FLUSH_LEVEL = logging.WARNING
-# Minimum gap between two AUTOMATIC dumps triggered by the same WARNING+
-# call site. This bounds how OFTEN a chronic warning dumps; RingFlushHandler's
-# flush cursor bounds how MUCH each dump writes, which is what buried the
-# journal the ring was meant to illuminate (a Gemini reconnect churn
-# produced 42k of 44k lines/day). Explicit dumps (`dump()`,
-# SIGUSR1, "flag that") are never rate-limited.
+# Minimum gap between two AUTOMATIC dumps from the same WARNING+ call site; the
+# flush cursor bounds how MUCH each dump writes. Without both, one chronic warning
+# fills the journal with replays. Explicit dumps are never rate-limited.
 AUTO_FLUSH_MIN_INTERVAL_SEC = 21600.0
-# Hard cap on tracked signatures. Only binds when a daemon logs WARNING+
-# through f-strings (one signature per call, not per call site) from many
-# places; over the cap the map is aged and, failing that, reset.
+# Cap on tracked signatures; over it the map is aged and, failing that, reset. It
+# binds only when a daemon logs WARNING+ from a great many call sites.
 _AUTO_FLUSH_SIG_MAX = 512
 _FLIGHTREC_FORMAT = "%(asctime)s flightrec %(levelname)s %(name)s: %(message)s"
 
@@ -54,25 +48,18 @@ _ring: "RingFlushHandler | None" = None
 
 
 class RingFlushHandler(logging.Handler):
-    """A bounded ring of recent *formatted log lines*, written to
-    ``dump_stream`` (as a tagged burst) only when a WARNING+ record passes
-    through or :meth:`flush_buffer` is called explicitly.
+    """A bounded ring of recent *formatted log lines*, written to ``dump_stream``
+    only when a WARNING+ record passes through or on :meth:`flush_buffer`.
 
-    Records are formatted to strings **eagerly** in :meth:`emit` and only
-    the string is kept, so the ring's memory is bounded by line length and
-    can never pin a large object passed as a log arg (the storing-LogRecord
-    tail risk). Unlike stdlib ``MemoryHandler`` it never flushes on capacity
-    (the ``deque`` drops oldest instead) and its dump target is a plain
+    Only the formatted string is kept, so the ring can never pin a large object
+    passed as a log arg. Unlike stdlib ``MemoryHandler`` it never flushes on
+    capacity (the ``deque`` drops the oldest) and its dump target is a plain
     stream, not an INFO-filtered handler that would drop the DEBUG lines.
 
-    A flush never empties the ring; it moves a cursor. Each buffered line
-    carries the sequence number it was appended under, and every flush of
-    any kind advances the cursor to the newest of them, so an AUTOMATIC dump
-    writes only the lines appended since the previous dump. An explicit one
-    ("flag that", SIGUSR1) still replays the whole ring — the window around
-    the moment is the point of asking — and advances the cursor too. Line
-    and sequence live in ONE deque as a tuple, so a signal landing between
-    two appends cannot leave the two out of step.
+    A flush moves a cursor and never empties the ring: an AUTOMATIC dump writes
+    only the lines since the previous dump, an explicit one replays the whole
+    ring, and both advance the cursor. Line and sequence live in ONE deque as a
+    tuple, so a signal landing between two appends cannot leave them out of step.
     """
 
     def __init__(self, capacity: int, dump_stream) -> None:
@@ -80,12 +67,12 @@ class RingFlushHandler(logging.Handler):
         self.buffer: collections.deque = collections.deque(maxlen=capacity)
         self.dump_stream = dump_stream
         self.setFormatter(logging.Formatter(_FLIGHTREC_FORMAT))
-        # Redacts at capture, independently of configure_logging: the ring
-        # must be clean whatever order the two installs run in.
+        # Redacts at capture, so the ring is clean whatever order this and
+        # configure_logging run in.
         self.addFilter(REDACTING_FILTER)
         self._dumping = False
         self._seq = 0
-        # Newest sequence number any flush has already written out.
+        # Newest sequence number already written out.
         self._flush_cursor = 0
         # Monotonic time of the last auto-flush per WARNING+ signature.
         self._last_auto_flush: dict[str, float] = {}
@@ -106,18 +93,11 @@ class RingFlushHandler(logging.Handler):
     def _auto_flush_due(self, record: logging.LogRecord) -> bool:
         """Whether this WARNING+ record may trigger an automatic dump.
 
-        Keyed on the record's origin, so one chronic warning cannot
-        starve every other one of its first dump. The ring keeps
-        buffering either way — a suppressed signature still appears as
-        context in the next dump.
-
-        `log_event` renders every field VALUE into the message, so its
-        records are keyed on `jasper_event` (the event name) instead; its
-        `record.msg` is a different string on every call and would defeat the
-        floor entirely. Every other record is keyed on its call site, which is
-        stable however the redacting filter rewrites the message, and keeps
-        message text — the thing that may have carried a secret — out of a
-        key this dict retains for the process lifetime.
+        Keyed on the record's origin, so one chronic warning cannot starve every
+        other one of its first dump. `log_event` renders every field VALUE into
+        the message, so its records are keyed on `jasper_event`. Every other
+        record is keyed on its call site, which keeps message text (it may have
+        carried a secret) out of a key this dict retains for the process lifetime.
         """
         call_site = f"{record.pathname}:{record.lineno}"
         origin = getattr(record, "jasper_event", None) or call_site
@@ -132,19 +112,16 @@ class RingFlushHandler(logging.Handler):
                 k: v for k, v in self._last_auto_flush.items() if v >= cutoff
             }
             if len(self._last_auto_flush) >= _AUTO_FLUSH_SIG_MAX:
-                # Nothing aged out: a daemon is producing signatures
-                # faster than the floor retires them. Start over rather
-                # than rebuild an oversized dict on every record.
+                # Nothing aged out: start over rather than rebuild an oversized
+                # dict on every record.
                 self._last_auto_flush.clear()
         self._last_auto_flush[sig] = now
         return True
 
     def flush_buffer(self, reason: str, *, since_last_flush: bool = False) -> int:
-        """Write buffered lines to the dump stream and advance the flush
-        cursor past them. ``since_last_flush`` writes only what no earlier
-        flush carried; the default replays the whole ring. Returns the number
-        of lines dumped. Best-effort — a dump must never crash the daemon
-        it's recording."""
+        """Write buffered lines to the dump stream; returns how many.
+        ``since_last_flush`` writes only what no earlier flush carried. A dump must
+        never crash the daemon it's recording."""
         self.acquire()
         try:
             if self._dumping:
@@ -182,9 +159,8 @@ def _disabled() -> bool:
 
 
 def _install_sigusr1() -> None:
-    # SIGUSR1 -> dump. Lets an operator force a dump without a code path of
-    # their own. signal.signal only works on the main thread;
-    # a daemon installing from a worker thread silently skips it.
+    # signal.signal only works on the main thread; a daemon installing from a
+    # worker thread silently skips it.
     try:
         signal.signal(signal.SIGUSR1, lambda *_: dump("signal"))
     except (ValueError, OSError):  # pragma: no cover - non-main-thread
@@ -194,35 +170,27 @@ def _install_sigusr1() -> None:
 def install(
     subsystem: str, *, capacity: int = DEFAULT_CAPACITY, dump_stream=None,
 ) -> bool:
-    """Install the flight recorder for a daemon (call right after
-    ``logging_setup.configure_logging``). Sets the ``jasper`` logger to
-    DEBUG, pins the live journal handler at INFO, attaches the ring, applies
-    the Tier-B debug toggle, and wires SIGUSR1. Returns whether the recorder
-    was installed (False if disabled by env)."""
+    """Install the flight recorder for a daemon, right after
+    ``logging_setup.configure_logging``. Returns False if disabled by env."""
     global _ring
-    # Install the SIGUSR1 -> dump handler UNCONDITIONALLY, even when the
-    # recorder is disabled: an *unhandled* SIGUSR1 terminates the process by
-    # default, and an operator can `systemctl kill -s USR1 jasper-voice` to
-    # force a dump — so a missing handler would kill the daemon. dump() is a
-    # safe no-op while _ring is None.
+    # UNCONDITIONALLY: an unhandled SIGUSR1 terminates the process, so a disabled
+    # recorder must still survive the operator's `systemctl kill -s USR1`.
     _install_sigusr1()
     if _disabled():
-        debug_mode.apply_for(subsystem)  # plain Tier-B toggle, no ring
+        debug_mode.apply_for(subsystem)  # the toggle works without the ring
         logger.info("flight recorder: disabled via JASPER_FLIGHT_RECORDER")
         return False
     debug_mode.set_console_debug(False)  # pin journal at INFO — keep DEBUG off the SD card
     jasper_logger = logging.getLogger("jasper")
     jasper_logger.setLevel(logging.DEBUG)  # records exist for the ring
-    # With the logger pinned at DEBUG, `logger.isEnabledFor(DEBUG)` is always True for jasper.* —
-    # so a per-frame `logger.debug(...)` on a hot audio path is no longer free (it builds a record
-    # and message every frame, and the ring's RedactingFilter runs a redaction pass over every one
-    # of them at capture). Keep hot-loop logging coarser than DEBUG, or rate-limit it.
+    # With the logger at DEBUG, `logger.isEnabledFor(DEBUG)` is always True for
+    # jasper.*, so a per-frame `logger.debug(...)` on a hot audio path is not free:
+    # it builds a record and the ring runs a redaction pass over it. Keep hot-loop
+    # logging coarser than DEBUG, or rate-limit it.
     if _ring is not None:
         jasper_logger.removeHandler(_ring)
     _ring = RingFlushHandler(capacity, dump_stream or sys.stderr)
     jasper_logger.addHandler(_ring)
-    # Apply the persisted Tier-B debug toggle for this subsystem (raises the
-    # journal handler to DEBUG when this subsystem is toggled on).
     try:
         debug_mode.apply_for(subsystem)
     except Exception:  # noqa: BLE001  # pragma: no cover - defensive; startup must survive
@@ -236,8 +204,7 @@ def install(
 
 
 def dump(reason: str = "manual") -> int:
-    """Explicitly flush the ring to the journal. Used by the "flag that"
-    voice tool and the SIGUSR1 handler. No-op (0) if not installed."""
+    """Explicitly flush the ring to the journal. No-op (0) if not installed."""
     if _ring is None:
         return 0
     try:

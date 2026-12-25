@@ -4,17 +4,14 @@
 
 """Typed client for the jasper-control daemon (``http://127.0.0.1:8780``).
 
-The one place that owns the base URL, timeout policy, transport and error
-model; its route table is ``jasper/control/server.py``, which this module
-mirrors (``tests/test_platform_control_client.py`` asserts the paths exist).
+Owns the base URL, timeout policy, transport and error model. The route table is
+in ``jasper/control/server.py``; ``tests/test_platform_control_client.py``
+asserts that the paths here exist there.
 
-Transport is stdlib only on purpose: jasper-control is localhost with no TLS,
-so httpx's pool/TLS/HTTP2 machinery is pure RAM tax on a 1 GB Pi, and each
-request closes its connection so the FD count stays flat.
-
-Sync one-shot callers use the module-level functions; long-lived async daemons
-use :class:`AsyncControlClient`, which runs the same blocking transport in
-``asyncio.to_thread``.
+Stdlib transport on purpose: jasper-control is localhost with no TLS, so httpx's
+pool/TLS/HTTP2 machinery is pure RAM tax on a 1 GB Pi, and each request closes its
+connection so the FD count stays flat. No logger here: ControlError carries method,
+path and cause, and callers log it with their own context.
 """
 from __future__ import annotations
 
@@ -26,65 +23,41 @@ from urllib.parse import urlsplit
 
 from jasper.platform.secret_redaction import redact_secrets
 
-# No module logger by design: the client's failure surface is the ControlError
-# it raises (which carries method + path + cause); callers log it with their
-# own context (event=knob.adjust.failed, event=usbsink.volume_post_failed, …).
-# A client-side log would just duplicate that without the caller's context.
-
 def _connect_host(bind_host: str) -> str:
-    """Map ``JASPER_CONTROL_HOST`` to a host a *client* can connect to.
-
-    That var is primarily the **server's bind address** — installs seeded
-    it as ``0.0.0.0`` so supported LAN clients can reach port 8780 from the
-    LAN. A client must never target the unspecified address: connecting
-    to ``0.0.0.0`` happens to land on loopback on Linux, but the request
-    goes out with ``Host: 0.0.0.0:8780``, which jasper-control's
-    management-host guard rightly rejects (``host_not_allowed``) — that
-    was the 2026-06-11 regression where every /system/ dashboard poll
-    403ed on Pis whose jasper.env carried the seeded bind value.
-    Unspecified or empty maps to loopback; any other value is an
-    explicit operator override and is used verbatim.
-    """
+    """Map ``JASPER_CONTROL_HOST``, the server's BIND address, to a host a client
+    can connect to. Connecting to ``0.0.0.0`` lands on loopback on Linux, but the
+    request then carries ``Host: 0.0.0.0:8780``, which jasper-control's
+    management-host guard rejects (``host_not_allowed``)."""
     host = (bind_host or "").strip()
     if host in ("", "0.0.0.0", "::", "[::]"):
         return "127.0.0.1"
     return host
 
 
-#: The jasper-control port, for this box and for every peer. It is not
-#: configurable: the Avahi advert, nginx's proxy_pass blocks and the peer
-#: URL builders all carry this same literal, so a box that moved its
-#: listener would be unreachable to its own front end and its siblings.
+#: The same for this box and every peer, and not configurable: the Avahi advert,
+#: nginx's proxy_pass blocks and the peer URL builders carry the same literal.
 CONTROL_PORT = 8780
 
 DEFAULT_HOST = _connect_host(os.environ.get("JASPER_CONTROL_HOST", "127.0.0.1"))
 DEFAULT_BASE_URL = f"http://{DEFAULT_HOST}:{CONTROL_PORT}"
 DEFAULT_TIMEOUT = 2.0
 
-# Cap on a body read from a PEER, which may not be a trusted JTS box, so it
-# cannot make the reader do unbounded work on a 415 MB box. Also bounds the
-# peer-derived text `peer_detail()` slices. Peer endpoints are the small
-# grouping projections, not the aggregates.
+# Cap on a body read from a PEER, which may not be a trusted JTS box, so it cannot
+# make a 415 MB box do unbounded work. Also bounds the text `peer_detail()` slices.
 PEER_RESPONSE_MAX_BYTES = 64 * 1024
 
-# Cap on a body read from THIS box's jasper-control. The local aggregates are
-# legitimately large and they move: on a Pi 5 /system/snapshot
-# measured 53,407 B and then 62,850 B minutes later — 96% of the peer cap — with
-# /state at 46,858 B and /system/diagnostics at 32,557 B. The peer cap would
-# fail the doctor on the next block that grows, so the local read
-# gets its own number with room to move.
+# Cap on a body read from THIS box's jasper-control, whose aggregates are large
+# and grow: on a Pi 5 /system/snapshot measured 62,850 B, /state 46,858 B and
+# /system/diagnostics 32,557 B.
 LOCAL_RESPONSE_MAX_BYTES = 1024 * 1024
 
-# Cap on the peer-supplied detail `peer_detail()` returns, for a caller to
-# carry into `/state`, a journal line or a flash.
 PEER_DETAIL_MAX_CHARS = 160
 
 
 def peer_detail(raw: bytes | str, *literals: str) -> str:
-    """Redact, then cap, peer-derived text — a response body or the string
-    form of a failed call's exception — for `/state`, a journal line or a
-    flash. Order matters: capping first can crop a credential that straddles
-    the boundary, leaving its head exposed with no marker at all (ADR-0243).
+    """Redact, then cap, peer-derived text (a response body, or a failed call's
+    exception) for `/state`, a journal line or a flash. Capping first can crop a
+    credential that straddles the boundary and leave its head exposed (ADR-0243).
     """
     text = raw[:PEER_RESPONSE_MAX_BYTES]
     if isinstance(text, bytes):
@@ -93,15 +66,11 @@ def peer_detail(raw: bytes | str, *literals: str) -> str:
 
 
 class ControlError(RuntimeError):
-    """jasper-control was unreachable or the request failed at the transport
-    level (connection refused, timeout, protocol error). A non-2xx HTTP
-    response is NOT a ControlError — it is returned as
-    :attr:`ControlResponse.status` for the caller to interpret.
+    """jasper-control was unreachable or the request failed at the transport level.
+    A non-2xx HTTP response is NOT a ControlError: see :attr:`ControlResponse.ok`.
 
-    :attr:`status` is None when nothing was answered, and carries the HTTP
-    status when the server did answer and the request failed after that (a
-    read error, or a body over the cap) — so a caller mapping this to
-    operator text can still say what the target replied.
+    :attr:`status` is None when nothing was answered, and the HTTP status when the
+    request failed after an answer (a read error, or a body over the cap).
     """
 
     def __init__(self, *args: object, status: int | None = None) -> None:
@@ -115,8 +84,6 @@ class ControlResponseTooLarge(ControlError):
 
 
 class ControlResponse:
-    """A jasper-control HTTP response: status code + raw body bytes."""
-
     __slots__ = ("status", "body")
 
     def __init__(self, status: int, body: bytes) -> None:
@@ -128,7 +95,6 @@ class ControlResponse:
         return 200 <= self.status < 300
 
     def json(self) -> object:
-        """Parsed JSON body, or None for an empty body."""
         return json.loads(self.body) if self.body else None
 
 
@@ -143,22 +109,13 @@ def _request(
     headers: dict[str, str] | None = None,
     max_bytes: int = LOCAL_RESPONSE_MAX_BYTES,
 ) -> ControlResponse:
-    """One blocking stdlib round-trip. Raises :class:`ControlError` on a
-    transport failure and :class:`ControlResponseTooLarge` on a body over
-    ``max_bytes``; otherwise returns a :class:`ControlResponse` (including
-    for non-2xx HTTP statuses). Redirects are never followed —
-    ``http.client`` hands back the 3xx as-is, so no request header is
-    replayed to a target the caller did not vet. No pooling — the fresh
-    connection is always closed in ``finally``, keeping the FD count flat on
-    every outcome.
+    """One blocking stdlib round-trip; raises :class:`ControlError` or
+    :class:`ControlResponseTooLarge`. ``http.client`` never follows a redirect, so
+    no request header is replayed to a target the caller did not vet.
 
-    ``max_bytes`` defaults to the local cap; a caller talking to a PEER
-    passes :data:`PEER_RESPONSE_MAX_BYTES`.
-
-    ``body`` is a dict serialized to JSON; ``data`` is a pre-encoded JSON
-    body sent verbatim (a pair follower forwards its caller's bytes). Pass at
-    most one. ``headers`` adds extra request headers (the household credential
-    on a peer ``/grouping/set``). It never overrides ``Content-Type``.
+    Pass :data:`PEER_RESPONSE_MAX_BYTES` as ``max_bytes`` for a PEER. Pass at most
+    one of ``body`` (serialized to JSON) and ``data`` (pre-encoded JSON, sent
+    verbatim). ``headers`` never overrides ``Content-Type``.
     """
     parts = urlsplit(base_url)
     conn = http.client.HTTPConnection(
@@ -178,16 +135,13 @@ def _request(
         )
         if headers:
             for k, v in headers.items():
-                # Don't let a caller header clobber Content-Type for a
-                # JSON body; everything else is additive.
                 if k.lower() != "content-type":
                     req_headers[k] = v
         conn.request(method, path, body=payload, headers=req_headers)
         resp = conn.getresponse()
-        # Bounded read: a truncated body would fail `json()` downstream with
-        # no hint why, so an over-cap response is an error, not a short body.
-        # Both failures below carry the answered status, so a caller cannot
-        # render them as "the speaker never replied".
+        # A truncated body would fail `json()` downstream with no hint why, so an
+        # over-cap response is an error. Both failures carry the answered status,
+        # so a caller cannot render them as "the speaker never replied".
         try:
             raw = resp.read(max_bytes + 1)
         except (OSError, TimeoutError, http.client.HTTPException) as e:
@@ -208,7 +162,6 @@ def _request(
         conn.close()
 
 
-# --- sync API: one-shot callers (doctor, cue CLI, wizards)
 def request(
     method: str,
     path: str,
@@ -262,8 +215,8 @@ def get_volume(
 
 
 def read_output_volume() -> dict[str, float | bool]:
-    """The household output's mute, and its level when reported, as measurement
-    evidence (``muted``, ``household_percent``); ``{}`` when jasper-control cannot say."""
+    """``muted``, and ``household_percent`` when reported, as measurement evidence;
+    ``{}`` when jasper-control cannot say."""
     try:
         response = get_volume()
         state = response.json() if response.ok else None
@@ -280,8 +233,7 @@ def read_output_volume() -> dict[str, float | bool]:
 def get_state(
     *, base_url: str = DEFAULT_BASE_URL, timeout: float = DEFAULT_TIMEOUT
 ) -> dict:
-    """The ``/state`` aggregate as a dict. Raises :class:`ControlError` if
-    jasper-control is unreachable; returns ``{}`` for a non-dict body."""
+    """The ``/state`` aggregate; ``{}`` for a non-dict body."""
     data = get("/state", base_url=base_url, timeout=timeout).json()
     return data if isinstance(data, dict) else {}
 
@@ -289,10 +241,7 @@ def get_state(
 def get_system_snapshot(
     *, base_url: str = DEFAULT_BASE_URL, timeout: float = DEFAULT_TIMEOUT
 ) -> dict:
-    """The ``/system/snapshot`` payload as a dict — sampler metrics
-    (``metrics.current``, incl. ``throttled_now``/``throttled_history``),
-    audio/airplay health, and build info. Raises :class:`ControlError` if
-    jasper-control is unreachable; returns ``{}`` for a non-dict body."""
+    """The ``/system/snapshot`` payload; ``{}`` for a non-dict body."""
     data = get("/system/snapshot", base_url=base_url, timeout=timeout).json()
     return data if isinstance(data, dict) else {}
 
@@ -300,14 +249,10 @@ def get_system_snapshot(
 def get_measurement(
     *, base_url: str = DEFAULT_BASE_URL, timeout: float = DEFAULT_TIMEOUT
 ) -> dict:
-    """The ``/measurement`` hold snapshot as a dict.
+    """The ``/measurement`` hold snapshot; ``{}`` for a non-dict body.
 
-    Deliberately NOT ``get_state()["measurement"]``: the operator doors that ask
-    "is a measurement live?" would otherwise pay for the whole aggregate
-    (camilla, renderers, mux, a 20 s budget) to read one in-memory dict.
-
-    Raises :class:`ControlError` if jasper-control is unreachable; returns
-    ``{}`` for a non-dict body."""
+    Not ``get_state()["measurement"]``: that would pay for the whole aggregate
+    (a 20 s budget) to read one in-memory dict."""
     data = get("/measurement", base_url=base_url, timeout=timeout).json()
     if not isinstance(data, dict):
         return {}
@@ -315,18 +260,13 @@ def get_measurement(
     return hold if isinstance(hold, dict) else {}
 
 
-# --- async API: long-lived daemons (accessory bridge, usbsink) -------------
 class AsyncControlClient:
-    """Async control client for long-lived daemons. Runs the blocking stdlib
-    transport in ``asyncio.to_thread`` so the event loop stays responsive.
-    Bind the base URL once (e.g. from ``--control-url``) and reuse it; inject
-    a fake in tests. Raises :class:`ControlError` on transport failure.
+    """Async control client for long-lived daemons: the blocking transport in
+    ``asyncio.to_thread``.
 
-    Caveat: ``asyncio.to_thread`` cannot be cancelled mid-flight, so if the
-    calling task is cancelled while a request is in progress, the worker
-    thread runs until the socket ``timeout`` expires. This is bounded (the
-    per-request timeout) and only matters on shutdown — the alternative
-    (a cancellable transport) means httpx, the RAM cost this avoids.
+    ``to_thread`` cannot be cancelled mid-flight, so a cancelled caller leaves the
+    worker thread running until the per-request ``timeout`` expires. A cancellable
+    transport means httpx, the RAM cost this module avoids.
     """
 
     def __init__(
@@ -359,10 +299,6 @@ class AsyncControlClient:
         self, path: str, body: dict | None = None,
         *, headers: dict[str, str] | None = None,
     ) -> ControlResponse:
-        # `headers=` lets a daemon-side caller attach the household credential
-        # (X-JTS-Household) on a cross-device /grouping/set — the autonomous
-        # re-grouping path (Phase D). _request refuses to let a caller header
-        # clobber Content-Type, so the bearer rides safely.
         return await self.request("POST", path, body, headers=headers)
 
     async def adjust_volume(self, delta_percent: int) -> ControlResponse:

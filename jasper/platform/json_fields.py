@@ -2,9 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared field helpers for versioned JSON artifacts, and the one owner of their
-identity rules: canonical JSON bytes, the strict and lenient fingerprints, the
-strict freeze, SHA-256 hex checks and text/file hashing."""
+"""Shared field helpers for versioned JSON artifacts, and their identity rules:
+canonical JSON bytes, fingerprints, the strict freeze, and SHA-256 helpers."""
 
 from __future__ import annotations
 
@@ -24,7 +23,6 @@ _SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
 #: Read size for :func:`sha256_file` — bounded for the 415 MB Pi Zero 2 W.
 _HASH_CHUNK_BYTES = 1 << 16
 
-#: The one Zulu-stamp literal in the tree, shared by utc_now_iso/parse_utc_iso.
 _ISO_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
@@ -33,11 +31,9 @@ def issue(severity: str, code: str, message: str) -> dict[str, str]:
 
 
 def finite_float(value: Any) -> float | None:
-    """One real number out of untyped JSON, or ``None`` — never a coercion.
-
-    ``bool`` is an ``int`` and a numeric string is something ``float`` accepts,
-    so both are rejected; an arbitrary-precision ``int`` is legal JSON and
-    raises ``OverflowError`` rather than returning ``inf``.
+    """One real number out of untyped JSON, or ``None``; never a coercion, so a
+    ``bool`` and a numeric string are rejected. An arbitrary-precision ``int`` is
+    legal JSON and raises ``OverflowError`` in ``float``.
     """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -51,9 +47,9 @@ def finite_float(value: Any) -> float | None:
 def finite_json(value: Any) -> Any:
     """``value`` with every non-finite float nulled and every key kept.
 
-    The evidence store refuses a non-finite number, so one unmeasurable
-    diagnostic would cost the whole take; a dropped key would erase the
-    summary's deliberate difference between ``None`` and absent.
+    The evidence store refuses a non-finite number, so one unmeasurable diagnostic
+    would cost the whole take; a dropped key would erase the difference between
+    ``None`` and absent.
     """
     if isinstance(value, float):
         return finite_float(value)
@@ -64,12 +60,10 @@ def finite_json(value: Any) -> Any:
     return value
 
 
-
 def require_finite(
     value: Any, *, field: str, error: Callable[[str], Exception] = ValueError, positive: bool = False,
 ) -> float:
-    """:func:`finite_float`, or ``error`` naming ``field``; ``positive`` also
-    refuses zero and below."""
+    """:func:`finite_float`, or ``error`` naming ``field``."""
     number = finite_float(value)
     if number is None:
         raise error(f"{field} must be a finite number")
@@ -79,8 +73,7 @@ def require_finite(
 
 
 def as_float(value: Any) -> float | None:
-    """``value`` coerced by ``float()``, or ``None`` when it refuses it — the
-    lenient sibling of :func:`finite_float`: numeric strings and ``bool``
+    """The lenient sibling of :func:`finite_float`: numeric strings and ``bool``
     convert, and NaN and infinities pass through."""
     try:
         return float(value)
@@ -102,18 +95,13 @@ def parse_utc_iso(text: str) -> int | None:
 
 
 def age_seconds(epoch: float) -> float:
-    """Seconds since ``epoch``, floored at zero so a backwards clock step
-    cannot publish a negative age."""
+    """Floored at zero, so a backwards clock step cannot publish a negative age."""
     return max(0.0, round(time.time() - epoch, 1))
 
 
 def sha256_file(path: str | os.PathLike[str]) -> str:
-    """SHA-256 hex of a file's bytes, read in bounded chunks.
-
-    Streamed rather than slurped: a downloaded model is tens of megabytes and
-    the Pi Zero 2 W has 415 MB of RAM. Raises ``OSError`` like any other read —
-    a caller that wants a sentinel instead catches it.
-    """
+    """Read in bounded chunks: a downloaded model is tens of megabytes and the Pi
+    Zero 2 W has 415 MB of RAM."""
     digest = hashlib.sha256()
     with open(path, "rb") as source:
         for chunk in iter(lambda: source.read(_HASH_CHUNK_BYTES), b""):
@@ -122,15 +110,14 @@ def sha256_file(path: str | os.PathLike[str]) -> str:
 
 
 def sha256_text(text: str) -> str:
-    """SHA-256 hex of ``text``'s UTF-8 bytes."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def require_sha256_hex(
     value: Any, *, field: str, error: Callable[[str], Exception] = ValueError,
 ) -> str:
-    """``value`` when it is a lowercase SHA-256 hex digest, else ``error``
-    naming ``field`` — never a repair: padding and uppercase are refused."""
+    """``value`` when it is a lowercase SHA-256 hex digest; never a repair, so
+    padding and uppercase are refused."""
     if isinstance(value, str) and _SHA256_HEX_RE.fullmatch(value) is not None:
         return value
     raise error(f"{field} must be a lowercase SHA-256 fingerprint")
@@ -139,12 +126,10 @@ def require_sha256_hex(
 def freeze_json(
     value: Any, *, field: str, error: Callable[[str], Exception] = ValueError, path: str = "$",
 ) -> Any:
-    """A fresh copy of ``value`` in JSON's exact data model — ``None``,
-    ``bool``, ``int``, ``str``, finite ``float``, ``list`` and ``str``-keyed
-    mappings (copied to ``dict``) — else ``error`` naming ``field`` and the
-    ``path`` of the first refusal. Stricter than :func:`canonical_json_bytes`
-    on purpose: that writes a tuple as a list and ``{1: x}`` as ``{"1": x}``,
-    and an exact identity must not let two inputs share one encoding."""
+    """A fresh copy of ``value`` in JSON's exact data model, else ``error`` naming
+    ``field`` and the ``path`` of the first refusal. Stricter than
+    :func:`canonical_json_bytes`, which writes a tuple as a list and ``{1: x}`` as
+    ``{"1": x}``: an exact identity must not let two inputs share one encoding."""
     if value is None or type(value) in {bool, int, str}:
         return value
     if type(value) is float:
@@ -167,11 +152,10 @@ def freeze_json(
 
 
 def canonical_json_bytes(value: Any) -> bytes:
-    """The strict canonical JSON encoding identities hash and persist: sorted
-    keys, no whitespace, ASCII only, finite numbers only (``ValueError`` on
-    NaN or infinity). Any change re-fingerprints every persisted record.
-    :func:`lenient_json_fingerprint` is a different rule with its own
-    persisted fingerprints; do not fold the two together."""
+    """The strict canonical JSON encoding that identities hash and persist;
+    ``ValueError`` on NaN or infinity. Any change re-fingerprints every persisted
+    record. Do not fold :func:`lenient_json_fingerprint` into it: that rule has its
+    own persisted fingerprints."""
     return json.dumps(
         value,
         allow_nan=False,
@@ -182,17 +166,14 @@ def canonical_json_bytes(value: Any) -> bytes:
 
 
 def json_fingerprint(mapping: Mapping[str, Any]) -> str:
-    """SHA-256 hex of one mapping's :func:`canonical_json_bytes`."""
     return hashlib.sha256(canonical_json_bytes(mapping)).hexdigest()
 
 
 def lenient_json_fingerprint(value: Any) -> str:
-    """SHA-256 hex of ``value`` under the older, lenient encoding: sorted keys
-    and no whitespace, but ``default=str`` stringifies any non-JSON value and
-    NaN or infinity passes through, so a ``Path`` hashes like its string and a
-    tuple like a list. Topology, baseline and measurement
-    fingerprints on disk were minted with it, so its bytes must never change;
-    a new identity uses :func:`json_fingerprint`."""
+    """SHA-256 hex of ``value`` under the lenient encoding: ``default=str``
+    stringifies any non-JSON value and NaN or infinity passes through. Topology,
+    baseline and measurement fingerprints on disk use it, so its bytes must never
+    change; a new identity uses :func:`json_fingerprint`."""
     raw = json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
@@ -210,7 +191,7 @@ class CodedFieldError(ValueError):
 
 @dataclass(frozen=True)
 class JsonFields:
-    """Parse common JSON field shapes using a domain-owned error type."""
+    """Field parsers that raise a domain-owned error type."""
 
     error_type: type[CodedFieldError]
     length_limit_separator: str = ""

@@ -2,33 +2,18 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Auto-load the systemd-equivalent env files into `os.environ` so
-CLI tools see the same vars the daemons see, even when the user invokes
-them without sourcing `/etc/jasper/jasper.env` into their shell first.
+"""Load the systemd-equivalent env files into `os.environ`, so a CLI tool sees the
+vars the daemons see without sourcing `/etc/jasper/jasper.env` first.
 
-``ENV_FILES`` MUST be a SUPERSET of every ``deploy/systemd/*.service``'s
-persistent ``EnvironmentFile=`` directives — NOT just one daemon's. A
-``Config.from_env()`` built by a *cross-cutting* CLI (chiefly
-``jasper-doctor``, which checks subsystems owned by many daemons) has to see
-the union, or it can see less config than the running system.
-``tests/test_env_load_mirrors_unit.py`` asserts every unit's persistent
-``EnvironmentFile=`` path is in this list.
+``ENV_FILES`` MUST be a SUPERSET of every ``deploy/systemd/*.service``'s persistent
+``EnvironmentFile=`` directives, NOT one daemon's: ``jasper-doctor`` checks
+subsystems owned by many daemons and must see the union.
+``tests/test_env_load_mirrors_unit.py`` asserts it.
 
-Ordering: ``jasper.env`` first (operator base), then the wizard-owned
-``/var/lib/jasper/*.env`` files (later wins on conflict — a wizard file
-overrides a stale value an operator left in ``jasper.env``). The wizard files
-own disjoint keys, so order among them doesn't matter for resolution.
-``/run/*`` runtime-IPC env files are intentionally excluded (generated at
-runtime, absent at CLI time, never config the doctor reads).
-
-CAVEAT: a few runtime-only vars are NOT in any persistent file — e.g.
-``JASPER_MIC_DEVICE`` is resolved and injected into the daemon's env by
-``jasper-aec-reconcile`` (via systemd, not a file), so a CLI can't see it
-this way. Doctor checks that need such a value read it another way (or gate on
-the daemon being active); ``ENV_FILES`` only covers persistent config.
-
-Variables already set in the calling shell (``FOO=bar jasper-cues``)
-take precedence over all of these — useful for one-off probes.
+``jasper.env`` is first (operator base), then the wizard-owned
+``/var/lib/jasper/*.env`` files; later wins on conflict. ``/run/*`` env files are
+excluded: runtime IPC, absent at CLI time. Variables already set in the calling
+shell take precedence over all of these.
 """
 from __future__ import annotations
 
@@ -42,14 +27,12 @@ from jasper.platform.env_file import parse_env_mapping, read_env_file_text
 
 #: The operator-owned base layer every daemon unit loads first.
 BASE_ENV_PATH = "/etc/jasper/jasper.env"
-#: Single-writer env files, declared here for every reader (the writing
-#: daemon/wizard imports the name from this module).
-#: Deliberately NOT in ``ENV_FILES``: no unit sources it — the shairport-sync
-#: ExecStartPre (``deploy/bin/jasper-apply-airplay-mode``) layers it when
-#: deriving the AirPlay backend latency offset. Its one key is the
-#: bonded-leader-only Snapcast round-trip delay in SECONDS; solo/follower
-#: clears the file to no keys so the offset stays byte-identical to solo.
-#: PERSISTENT (never /run) so a bonded leader boots with the offset derived.
+#: Single-writer env files, declared here for every reader and writer.
+#: Deliberately NOT in ``ENV_FILES``: no unit sources this one; the shairport-sync
+#: ExecStartPre (``deploy/bin/jasper-apply-airplay-mode``) layers it to derive the
+#: AirPlay backend latency offset. Its one key is the bonded-leader-only Snapcast
+#: round-trip delay in SECONDS; solo and follower clear the file. PERSISTENT
+#: (never /run) so a bonded leader boots with the offset derived.
 AIRPLAY_GROUPING_ENV_FILE = "/var/lib/jasper/grouping-airplay.env"
 AIRPLAY_BONDED_EXTRA_DELAY_ENV = "JASPER_AIRPLAY_BONDED_EXTRA_DELAY_SEC"
 ACCESSORY_MIC_ENV_FILE = "/var/lib/jasper/accessory-mics.env"
@@ -69,8 +52,8 @@ SPEAKER_NAME_ENV_PATH = "/var/lib/jasper/speaker_name.env"
 TOOL_STATE_ENV_PATH = "/var/lib/jasper/tool_state.env"
 TRANSIT_ENV_PATH = "/var/lib/jasper/transit.env"
 USB_MIC_ENV_FILE = "/var/lib/jasper/usb_mic.env"
-#: CLIENT_ID + OAUTH_MODE. Separate from ``jasper.env`` so jasper-web can
-#: write it without /etc being RW (systemd ``ProtectSystem=full``).
+#: Separate from ``jasper.env`` so jasper-web can write it without /etc being RW
+#: (systemd ``ProtectSystem=full``).
 SPOTIFY_CREDENTIALS_ENV_PATH = "/var/lib/jasper-intsecrets/spotify_credentials.env"
 #: The TTS socket key is OMITTED, never written empty: an empty value is
 #: read as a real, invalid path.
@@ -86,12 +69,10 @@ def env_file_path() -> str:
     return os.environ.get("JASPER_ENV_FILE") or BASE_ENV_PATH
 
 
-# UNION of every unit's persistent EnvironmentFile= (not one daemon's).
-# Guarded by tests/test_env_load_mirrors_unit.py: add a wizard env file to ANY
-# deploy/systemd/*.service and the test fails until it's added here too.
+# The UNION of every unit's persistent EnvironmentFile=.
 ENV_FILES = (
     BASE_ENV_PATH,
-    # jasper-voice.service order (the most config-consuming daemon):
+    # jasper-voice.service order:
     SPEAKER_NAME_ENV_PATH,
     SPOTIFY_CREDENTIALS_ENV_PATH,
     VOICE_PROVIDER_ENV_PATH,
@@ -105,7 +86,7 @@ ENV_FILES = (
     HOME_ASSISTANT_ENV_PATH,
     TOOL_STATE_ENV_PATH,
     CONVERSATION_HISTORY_ENV_PATH,
-    # ...plus persistent files sourced by OTHER units (control / aec / etc.):
+    # Persistent files sourced by OTHER units:
     FANIN_ENV_PATH,
     GROUPING_ENV_FILE,
     OUTPUTD_GROUPING_ENV_FILE,
@@ -121,13 +102,8 @@ EnvFileReadStatus = Literal["loaded", "missing", "unreadable"]
 
 @dataclass(frozen=True)
 class EnvFileState:
-    """Status-bearing read of a shell-style env file.
-
-    ``parse_env_file`` is fail-soft for consumers that only need values.
-    Consumers that render diagnostics should use this shape
-    so missing and unreadable files do not collapse into the same empty
-    mapping.
-    """
+    """Status-bearing read of an env file, for diagnostics that must not collapse
+    missing and unreadable into the same empty mapping."""
 
     path: str
     values: dict[str, str]
@@ -190,7 +166,6 @@ def bounded_env_int(
 
 
 def read_env_file_state(path: str) -> EnvFileState:
-    """Read and parse an env file while preserving read status."""
     text, err = read_env_file_text(path)
     if text is None:
         if err is None:
@@ -205,8 +180,7 @@ def read_env_file_state(path: str) -> EnvFileState:
 
 
 def read_env_file_or_warn(path: str, *, logger: logging.Logger) -> dict[str, str]:
-    """Read an EnvironmentFile, warning via ``logger`` when it exists but
-    can't be read. Missing files resolve silently to ``{}``."""
+    """An unreadable file warns via ``logger``; a missing one is silent ``{}``."""
     state = read_env_file_state(path)
     if state.status == "unreadable":
         logger.warning("could not read %s: %s", path, state.error)
@@ -214,30 +188,19 @@ def read_env_file_or_warn(path: str, *, logger: logging.Logger) -> dict[str, str
 
 
 def parse_env_file(path: str) -> dict[str, str]:
-    """Parse a shell-style KEY=VALUE env file. Strips surrounding
-    single or double quotes; ignores blanks and lines starting with
-    ``#``. Returns ``{}`` for missing or unreadable files —
-    best-effort, never raises."""
+    """Every assignment in the file; ``{}`` when it is missing or unreadable."""
     return read_env_file_state(path).values
 
 
 def merged_env_files(
     paths: "tuple[str, ...] | None" = None, *, require_readable: bool = False,
 ) -> dict[str, str]:
-    """Return the merged env-file mapping for ``paths``.
+    """The merged env-file mapping for ``paths``, read fresh; later files win.
 
-    Later files win on conflict, matching systemd's
-    ``EnvironmentFile=`` ordering. This is intentionally separate from
-    :func:`load_env_files`: some callers need CLI-style "shell wins"
-    semantics, while long-lived daemons launching subprocesses need a
-    freshly-read view of the wizard-owned SSOT files.
-
-    ``require_readable`` raises on unreadable files so diagnostic callers do
-    not report partial settings as complete. Missing files remain optional.
-
-    The base layer resolves through :func:`env_file_path`, so the
-    ``JASPER_ENV_FILE`` seam reaches every reader that goes through this
-    function — not readers that open :data:`BASE_ENV_PATH` themselves."""
+    ``require_readable`` raises on unreadable files, so a diagnostic does not
+    report partial settings as complete. Missing files remain optional. The base
+    layer resolves through :func:`env_file_path`, so the ``JASPER_ENV_FILE`` seam
+    reaches this function's readers."""
     files = paths if paths is not None else ENV_FILES
     merged: dict[str, str] = {}
     for path in files:
@@ -253,26 +216,18 @@ def merged_env_files(
 def outputd_reconciled_env(
     outputd_env_path: str | None = None, *, require_readable: bool = False,
 ) -> dict[str, str]:
-    """jasper-outputd's persistent env, read fresh through its own layering.
+    """jasper-outputd's persistent env, read fresh through its own layering, for
+    every surface that reports what outputd is RUNNING.
 
-    THE ONE MERGE every surface that reports what outputd is RUNNING consumes —
-    parks, the doctor, ``/state``, the runtime plan, the health sampler — in the
-    unit's own ``EnvironmentFile=`` order
-    (``deploy/systemd/jasper-outputd.service``): ``jasper.env``, then
-    ``outputd.env``, then ``grouping-outputd.env``. LATER WINS, exactly as it
-    does for the daemon. All three, not the last two: keys an operator pins in
-    ``jasper.env`` — the period above all — are ones outputd loads, so a reader
-    that skipped that layer would answer for an env the daemon is not running.
+    The unit's own ``EnvironmentFile=`` order: ``jasper.env``, ``outputd.env``,
+    ``grouping-outputd.env``, later wins. All three: outputd also loads what an
+    operator pins in ``jasper.env``, the period above all.
 
-    NOT ``ENV_FILES``: that tuple is jasper-voice's order, and it lists
-    ``grouping-outputd.env`` BEFORE ``outputd.env`` — the opposite of what
-    outputd loads, which would silently invert every bonded pin.
+    NOT ``ENV_FILES``, which lists ``grouping-outputd.env`` BEFORE ``outputd.env``
+    and would silently invert every bonded pin.
 
     ``outputd_env_path`` overrides the outputd.env layer only (the
-    ``JASPER_OUTPUTD_ENV_FILE`` operator seam); ``grouping-outputd.env`` keeps
-    its own path. The base ``jasper.env`` layer has its own seam,
-    ``JASPER_ENV_FILE`` (:func:`env_file_path`), applied inside
-    :func:`merged_env_files`.
+    ``JASPER_OUTPUTD_ENV_FILE`` operator seam).
     """
     return merged_env_files(
         (
@@ -285,12 +240,9 @@ def outputd_reconciled_env(
 
 
 def load_env_files(paths: "tuple[str, ...] | None" = None) -> None:
-    """Populate ``os.environ`` from the given paths (default
-    ``ENV_FILES``) so ``Config.from_env()`` sees the merged set.
-
-    Later file wins on conflict between files. Calling-shell values
-    are preserved (setdefault semantics) so explicit overrides
-    still work."""
+    """Populate ``os.environ`` from ``paths`` (default ``ENV_FILES``) so
+    ``Config.from_env()`` sees the merged set. A value already set in the calling
+    shell is preserved."""
     merged = merged_env_files(paths)
     for key, value in merged.items():
         os.environ.setdefault(key, value)

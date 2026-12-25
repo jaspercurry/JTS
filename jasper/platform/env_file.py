@@ -4,19 +4,15 @@
 
 """The single home for systemd ``EnvironmentFile`` mechanics.
 
-Two halves, one quoting rule (:func:`_unquoted`, systemd's own):
+One quoting rule (:func:`_unquoted`, systemd's own) for two uses:
 
 * **One key at a time**, order-preservingly, for reconcilers that own a single
   key in a file several units read: a co-reader's comments and blank lines
-  survive verbatim. Assignment lines are canonicalized to ``KEY=value`` on any
-  rewrite.
+  survive verbatim. A rewrite canonicalizes assignment lines to ``KEY=value``.
 * **The whole file**, for wizards: read it into a mapping or delete it.
-  Publication belongs to ``jasper.platform.atomic_io``.
 
-No interpolation, multi-line values or ``export`` handling: ``EnvironmentFile``
-lines are plain ``KEY=value``. A caller whose writers race picks
-:func:`jasper.platform.atomic_io.locked_update_env_file` over
-:func:`jasper.platform.atomic_io.write_env_file`.
+Publication belongs to ``jasper.platform.atomic_io``. No interpolation, multi-line
+values or ``export`` handling.
 """
 
 from __future__ import annotations
@@ -32,18 +28,14 @@ from jasper.platform.log_event import log_event
 
 logger = logging.getLogger("jasper.env_file")
 
-# A parsed line is either a real assignment ``(key, value)`` or a line we
-# preserve verbatim -- comment / blank / malformed -- carried as ``(raw, None)``.
+# A real assignment ``(key, value)``, or a line preserved verbatim (comment,
+# blank, malformed) as ``(raw, None)``.
 ParsedLine = tuple[str, str | None]
 
 
 def parse_env_lines(text: str) -> list[ParsedLine]:
-    """Parse env-file text into ordered ``(key, value)`` / ``(raw_line, None)``.
-
-    Assignments become ``(key, value)`` with the key stripped; everything else
-    (comments, blanks, lines with no ``=``) is carried verbatim as
-    ``(raw_line, None)`` so a rewrite preserves the operator's file exactly.
-    """
+    """Ordered ``(key, value)`` / ``(raw_line, None)``, so a rewrite preserves the
+    operator's file."""
     out: list[ParsedLine] = []
     for raw in text.splitlines():
         stripped = raw.strip()
@@ -82,12 +74,8 @@ def _render(lines: list[ParsedLine]) -> str:
 
 
 def read_value(text: str, key: str) -> str | None:
-    """The (last) value assigned to ``key`` in ``text``, surrounding quotes and
-    whitespace stripped, or ``None`` if the key is absent.
-
-    Last-wins mirrors systemd's own ``EnvironmentFile`` semantics (a later line
-    overrides an earlier one), so a reader sees what the daemon would.
-    """
+    """The (last) value assigned to ``key`` in ``text``, unquoted, or ``None`` if
+    the key is absent. Last-wins mirrors systemd's ``EnvironmentFile``."""
     found: str | None = None
     for k, v in parse_env_lines(text):
         if v is not None and k == key:
@@ -96,18 +84,13 @@ def read_value(text: str, key: str) -> str | None:
 
 
 def parse_env_mapping(text: str) -> dict[str, str]:
-    """Every assignment in ``text`` as ``{key: value}``, unquoted like
-    :func:`read_value` and resolved last-wins, as systemd does."""
+    """Every assignment in ``text``, unquoted and resolved last-wins."""
     return {k: _unquoted(v) for k, v in parse_env_lines(text) if v is not None}
 
 
 def env_value(source: str | Mapping[str, str], key: str) -> str | None:
-    """``key``'s value from ``source`` — raw env-file text via
-    :func:`read_value`, or an already-parsed mapping's own entry.
-
-    One lookup for callers that may hold either shape of the same snapshot
-    (e.g. a cached mapping standing in for a file they'd otherwise re-read).
-    """
+    """``key``'s value from raw env-file text or from an already-parsed mapping,
+    for callers that may hold either shape."""
     if isinstance(source, str):
         return read_value(source, key)
     return source.get(key)
@@ -118,8 +101,8 @@ def upsert(text: str, key: str, value: str) -> tuple[str, bool]:
 
     Returns ``(new_text, changed)``; ``changed`` is False iff the key's existing
     value already RESOLVES to ``value`` (quotes/whitespace aside), so the caller
-    can skip a redundant write + restart. ``new_text`` is only authoritative when
-    ``changed`` is True; the result always ends in a single trailing newline.
+    can skip a write + restart. ``new_text`` is authoritative only when
+    ``changed`` is True; it ends in a single trailing newline.
     """
     lines = parse_env_lines(text)
     new_lines: list[ParsedLine] = []
@@ -128,16 +111,13 @@ def upsert(text: str, key: str, value: str) -> tuple[str, bool]:
     for k, v in lines:
         if v is not None and k == key:
             if found:
-                # Drop duplicate later assignments — the first becomes canonical.
+                # The first assignment becomes canonical.
                 changed = True
                 continue
             found = True
             if _unquoted(v) == value:
-                # Already the desired value -> changed=False, so the caller skips
-                # the write/restart (and discards this text). We keep the parsed
-                # value side as-written (quotes preserved); key-side spacing is
-                # canonicalized to KEY=value, which only surfaces if some OTHER
-                # key forces a rewrite — acceptable per the module docstring.
+                # Key-side spacing is canonicalized even here, which surfaces only
+                # if another key forces a rewrite.
                 new_lines.append((k, v))
             else:
                 changed = True
@@ -153,11 +133,9 @@ def upsert(text: str, key: str, value: str) -> tuple[str, bool]:
 def remove(text: str, key: str) -> tuple[str, bool]:
     """Strip every assignment of ``key`` from ``text``, preserving other lines.
 
-    Returns ``(new_text, changed)``. When the result is empty the caller should
-    unlink the file rather than leave a 0-byte file, so the unit's own
-    ``Environment=`` default (if any) becomes the single source of truth again.
-    The non-empty result ends in a single trailing newline; the empty result is
-    the empty string.
+    Returns ``(new_text, changed)``. On an empty result the caller should unlink
+    the file, so the unit's own ``Environment=`` default (if any) is the single
+    source of truth again.
     """
     lines = parse_env_lines(text)
     new_lines: list[ParsedLine] = []
@@ -174,13 +152,8 @@ def remove(text: str, key: str) -> tuple[str, bool]:
 def read_env_file_text(
     path: str | os.PathLike[str],
 ) -> tuple[str | None, OSError | UnicodeError | None]:
-    """Read ``path`` as UTF-8 text, distinguishing missing from unreadable.
-
-    Returns ``(text, None)`` when the file is read successfully, ``(None,
-    None)`` when it does not exist, or ``(None, exc)`` when it exists but
-    can't be read or decoded — the exception a caller that must tell those
-    two apart (:func:`jasper.platform.env_load.read_env_file_state`) reports.
-    """
+    """``(text, None)`` when read, ``(None, None)`` when the file does not exist,
+    ``(None, exc)`` when it exists but can't be read or decoded."""
     try:
         return Path(path).read_text(encoding="utf-8"), None
     except FileNotFoundError:
@@ -190,12 +163,8 @@ def read_env_file_text(
 
 
 def read_env_file(path: str | os.PathLike[str]) -> dict[str, str]:
-    """The assignments in the file at ``path``, or ``{}`` when it has none.
-
-    Fail-soft: a missing file resolves silently to ``{}``. An
-    existing-but-unreadable file is a provisioning fault, so it is logged
-    before resolving the same way.
-    """
+    """The assignments in the file at ``path``; ``{}`` when it is missing, or
+    unreadable (a provisioning fault, so it is logged)."""
     text, err = read_env_file_text(path)
     if text is None:
         if err is not None:

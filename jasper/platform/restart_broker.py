@@ -5,10 +5,10 @@
 """Privileged restart broker: the mediated systemctl door for non-root daemons.
 
 Security: SO_PEERCRED uid check, 0660 socket, a closed verb map, and a unit
-allowlist the polkit grant is tested against; no enable/disable verb, because
-manage-unit-files cannot be unit-scoped. Not brokered by design: read-only
-probes, jasper-control's own calls, root oneshots. The root fallback re-checks
-the same allowlists. Wire: one newline-delimited JSON request and response.
+allowlist the polkit grant is tested against. No enable/disable verb, because
+manage-unit-files cannot be unit-scoped. Not brokered: read-only probes and root
+oneshots. The root fallback re-checks the same allowlists. Wire: one
+newline-delimited JSON request and response.
 """
 from __future__ import annotations
 
@@ -48,17 +48,15 @@ from jasper.platform.source_intent_units import (
 logger = logging.getLogger(__name__)
 SELF_UNIT = "jasper-control.service"
 
-# The broker socket. jasper-control declares RuntimeDirectory=jasper-control,
-# so /run/jasper-control exists owned by the unit's user.
+# jasper-control declares RuntimeDirectory=jasper-control, so the directory exists
+# owned by the unit's user.
 DEFAULT_SOCKET_PATH = "/run/jasper-control/restart.sock"
 
-# SINGLE SOURCE OF TRUTH for the units the BROKER will act on — not a census of
-# every unit the daemons touch (see the not-brokered list in the module
-# docstring). The polkit rule grants the jasper-control user manage-units for
-# exactly this set, so the two never drift. Keep entries fully-qualified
-# (".service"); the broker normalizes bare names before checking.
+# The units the BROKER will act on; deploy/polkit/49-jasper-control.rules grants
+# manage-units for exactly this set plus START_ONLY_UNITS. Keep entries
+# fully-qualified (".service").
 MANAGED_UNITS = frozenset({
-    # Tier-A daemons (debug-restart, /speaker rename, /rooms, /voice, /spotify)
+    # Daemons (debug restart, /speaker rename, /rooms, /voice, /spotify)
     JASPER_VOICE_SERVICE,
     "jasper-control.service",
     "jasper-web.service",
@@ -71,36 +69,26 @@ MANAGED_UNITS = frozenset({
     "jasper-grouping-reconcile.service",
     CAMILLA_SERVICE,
     OUTPUTD_SERVICE,
-    # jasper.route.coupling restarts fan-in to apply a coupling or
-    # USB-combo flip; keep this allowlist in step with the polkit grant.
+    # jasper.route.coupling restarts fan-in to apply a coupling or USB-combo flip.
     FANIN_SERVICE,
-    # Root oneshot that captures `jasper-doctor --probe --json` at full fidelity for the
-    # /system/diagnostics card — the non-root jasper-control `systemctl start`s
-    # it via its polkit manage-units grant.
+    # Root oneshot that captures `jasper-doctor --probe --json` for the
+    # /system/diagnostics card.
     "jasper-doctor-json.service",
     # AirPlay / Spotify / USB renderers (/sources, /airplay, mux, correction)
     SHAIRPORT_SYNC_SERVICE,
     "nqptp.service",
     LIBRESPOT_SERVICE,
     "jasper-usbsink.service",
-    # The UAC2 host-volume observer. jasper.local_sources.registry declares it a
-    # USB-sink runtime/park/audio-refresh unit, so every restart path the
-    # registry drives (dashboard audio refresh, follower parking) targets it.
+    # jasper.local_sources.registry declares it a USB-sink runtime unit, so every
+    # restart path the registry drives targets it.
     "jasper-usbsink-volume.service",
-    # Durable, naturally-debounced USB microphone descriptor/producer apply.
-    # jasper-control restarts it after persisting intent; the root oneshot owns
-    # the delayed recompose so an in-process timer cannot be lost on exit.
+    # jasper-control restarts it after persisting intent; the root oneshot owns the
+    # delayed recompose, so an in-process timer cannot be lost on exit.
     "jasper-usbmic-apply.service",
-    # The relay itself (distinct from -apply above). /speaker rename's
-    # post-gadget-rebuild refresh try-restarts this directly, the same
-    # jasper-fanin incident repeating one unit over: never brokered before,
-    # so it was missing here even though jasper-web (non-root) needs it.
+    # The relay itself: /speaker rename try-restarts it after a gadget rebuild.
     "jasper-usbmic.service",
-    # jasper-usbgadget owns the hardware-gated composite ConfigFS gadget
-    # (default-on USB network + wizard-toggled USB audio). The root coordinator restarts
-    # it to recompose the audio function after source/role changes; /speaker
-    # restarts it so the name-patch reruns. Replaces the deleted
-    # jasper-usbsink-init.service.
+    # The composite ConfigFS gadget: the root coordinator restarts it after
+    # source/role changes, /speaker so the name-patch reruns.
     USBGADGET_SERVICE,
     # Bluetooth stack (/speaker rename restarts the whole BT chain)
     "bluetooth.service",
@@ -109,51 +97,34 @@ MANAGED_UNITS = frozenset({
     "bt-agent.service",
 })
 
-# Fixed root helpers that non-root clients may only *start*. These remain out
-# of MANAGED_UNITS so Tier-B reconcilers are not generally brokerable; this is
-# just enough for graph transitions to request a bounded reconciliation pass.
+# Fixed root helpers that a broker client may only *start*.
 START_ONLY_UNITS = frozenset({
     AUDIO_HARDWARE_RECONCILE_UNIT,
-    # Root oneshot that resolves the fan-in coupling + USB low-latency combo
-    # (jasper.route.coupling_auto). Normally runs at boot/deploy, but the
-    # /system USB-latency apply (jasper-control, non-root) starts it so the
-    # saved mode lands now. Start-only: a client may kick a reconcile pass, not
-    # stop/restart the reconciler (mirrors jasper-wifi-scan-repair).
+    # Resolves the fan-in coupling + USB low-latency combo
+    # (jasper.route.coupling_auto); the /system USB-latency apply starts it so the
+    # saved mode lands now.
     USB_COUPLING_UNIT,
-    # Root oneshot that persists /sources enable/disable intent
-    # (jasper.local_sources.source_intent). enable/disable is manage-unit-files, which the
-    # non-root broker deliberately cannot run (can't be unit-scoped; systemctl
-    # restart consults it → would re-open restart-of-any-unit). So the /sources/
-    # wizard (jasper-web, non-root) records intent in source_intent.env and
-    # starts this helper to apply it. Start-only: jasper-web may kick a
-    # persistence pass, not stop/restart the helper (mirrors
-    # jasper-wifi-scan-repair). The helper enforces its own source-unit allowlist
-    # internally; the broker/polkit only allow STARTING it.
+    # Persists /sources enable/disable intent. jasper-web cannot enable or disable:
+    # manage-unit-files cannot be unit-scoped, so granting it would open every unit.
+    # It records intent in source_intent.env and starts this helper, which enforces
+    # its own source-unit allowlist.
     SOURCE_INTENT_RECONCILE_UNIT,
     "jasper-wifi-scan-repair.service",
-    # Root oneshot that reserves BLE connection-event length on the live WiiM
-    # Remote 2 link (jasper.accessories.wiim_remote_ce). BlueZ hardcodes CE length to
-    # 0, which starves the remote's mic to ~24 % of realtime on a Pi Zero 2 W.
-    # The reservation lives on the connection, so the non-root adapter task
-    # (inside jasper-input) must re-request it on every reconnect. Start-only:
-    # the adapter may kick one reservation pass, not stop/restart the helper
-    # (mirrors jasper-wifi-scan-repair). The helper
-    # takes NO argument identifying a connection — it enumerates live LE links
-    # and cross-checks them against BlueZ itself, so the caller cannot aim it
-    # at an unrelated Bluetooth device.
+    # Reserves BLE connection-event length on the live WiiM Remote 2 link. BlueZ
+    # hardcodes CE length to 0, which starves the remote's mic to ~24 % of realtime
+    # on a Pi Zero 2 W, and the reservation lives on the connection, so jasper-input
+    # must re-request it on every reconnect. The helper takes NO connection
+    # argument: it cross-checks live LE links against BlueZ, so the caller cannot
+    # aim it at an unrelated device.
     "jasper-wiim-remote-ce.service",
     "jasper-xvf-firmware-update.service",
-    # Root oneshot running the audible chip-AEC re-measurement
-    # (jasper.cli.aec_commission). The non-root jasper-control starts it
-    # directly (POST /aec/commission) under the polkit manage-units grant this
-    # set derives; start-only for broker clients like every maintenance
-    # oneshot here.
+    # The audible chip-AEC re-measurement (jasper.cli.aec_commission), for POST
+    # /aec/commission.
     "jasper-aec-commission.service",
 })
 
-# Service users permitted to call the broker (root is always permitted — the
-# still-root clients, and operator debugging). Resolved fresh per request so a
-# user created by a deploy works without restarting the broker.
+# Service users permitted to call the broker, besides root. Resolved per request, so
+# a user created by a deploy works without restarting the broker.
 BROKER_CLIENT_USERS = (
     "jasper-control",
     "jasper-web",
@@ -162,8 +133,8 @@ BROKER_CLIENT_USERS = (
     "jasper-input",
 )
 
-# Closed verb vocabulary: verb -> (systemctl argv tail before units,
-# whether --no-block is meaningful). The broker only ever runs one of these.
+# verb -> (systemctl argv tail before units, whether --no-block is meaningful). The
+# broker runs nothing else.
 _VERB_ARGV: dict[str, tuple[list[str], bool]] = {
     "restart": (["restart"], True),
     "try-restart": (["try-restart"], True),
@@ -175,28 +146,20 @@ _VERB_ARGV: dict[str, tuple[list[str], bool]] = {
 }
 ALLOWED_VERBS = frozenset(_VERB_ARGV)
 
-# The unit-less verbs: logind actions, not unit actions (polkit grants them as
-# org.freedesktop.login1.*). Every other verb must name an allowlisted unit.
+# logind actions, which polkit grants as org.freedesktop.login1.*. Every other verb
+# must name an allowlisted unit.
 POWER_VERBS = frozenset({"reboot", "poweroff"})
 
 # Each client leg waits past the exec bound so the broker can return a verdict.
 _DEFAULT_EXEC_TIMEOUT_SEC = 30.0
-# Ordinary broker actions retain the original hard ceiling.  One extended
-# shape is a blocking start of exactly the source-intent coordinator: its
-# finite systemd bound covers all four sources, bounded owner barriers,
-# failed-unit resets, and fail-closed cleanup, and this root boundary must
-# never truncate it. See jasper.platform.source_intent_units.RECONCILE_BROKER_TIMEOUT_SECONDS
-# (imported above); tests/test_source_intent_systemd.py fails if this ceiling
-# drops below the coordinator's broker bound, which is the direction that
-# truncates a pass.
-# Derive that exception from the already-normalized, validated request on the
-# server; a client-supplied number alone never grants a longer broker thread.
+# The backstop for ordinary actions. An exception comes from the server's own
+# validated request (unit, verb), never from a client-supplied number alone.
 _EXEC_TIMEOUT_CEILING_SEC = 120.0
 _SOURCE_INTENT_RECONCILE_UNIT = SOURCE_INTENT_RECONCILE_UNIT
 _CAMILLA_UNIT = CAMILLA_SERVICE
-# Blocking single-unit requests whose target can legally outrun the ordinary
-# ceiling, keyed per (unit, verb) so the 120 s backstop still governs every other
-# request — including every other verb against these same units.
+# Blocking single-unit requests whose target can legally outrun that ceiling. This
+# boundary must never truncate a source-intent pass; see
+# jasper.platform.source_intent_units.RECONCILE_BROKER_TIMEOUT_SECONDS.
 _EXTENDED_EXEC_TIMEOUT_CEILING_SEC: dict[tuple[str, str], float] = {
     (_SOURCE_INTENT_RECONCILE_UNIT, "start"): _SOURCE_INTENT_EXEC_TIMEOUT_CEILING_SEC,
     (_CAMILLA_UNIT, "start"): source_intent_units._CAMILLA_START_TIMEOUT_SEC,
@@ -214,8 +177,7 @@ def _clamp_exec_timeout(
 ) -> float:
     ceiling = _EXEC_TIMEOUT_CEILING_SEC
     if not no_block and len(units) == 1:
-        # An exemption is per (unit, verb) and only for a blocking single-unit
-        # request; a batch or a --no-block kick keeps the ordinary ceiling.
+        # A batch or a --no-block kick keeps the ordinary ceiling.
         ceiling = _EXTENDED_EXEC_TIMEOUT_CEILING_SEC.get((units[0], verb), ceiling)
     try:
         value = float(raw)
@@ -229,10 +191,8 @@ class BrokerUnavailable(RuntimeError):
 
 
 def _normalize_unit(unit: str) -> str:
-    """Append the default ``.service`` suffix when a bare unit name is given,
-    matching systemctl's own behaviour. ``jasper-voice`` -> ``jasper-voice.service``;
-    a name that already carries a unit suffix (``.service``/``.socket``/...) is
-    returned unchanged."""
+    """Append the default ``.service`` suffix to a bare unit name, as systemctl
+    does."""
     name = unit.strip()
     if "." not in name.rsplit("/", 1)[-1]:
         return name + ".service"
@@ -240,8 +200,8 @@ def _normalize_unit(unit: str) -> str:
 
 
 def _build_argv(verb: str, units: list[str], *, no_block: bool) -> list[str]:
-    """Build the fixed systemctl argv for a validated verb + units. Raises
-    KeyError for an unknown verb (callers validate first)."""
+    """The fixed systemctl argv. KeyError for an unknown verb (callers validate
+    first)."""
     tail, supports_no_block = _VERB_ARGV[verb]
     argv = ["systemctl", *tail]
     if no_block and supports_no_block:
@@ -253,22 +213,16 @@ def _build_argv(verb: str, units: list[str], *, no_block: bool) -> list[str]:
 def _journal_detached_result(
     proc: subprocess.Popen[str], verb: str, units_label: str,
 ) -> None:
-    """Journal a detached spawn's verdict once it lands. The reply already went
-    out as ``queued_unconfirmed``, so this is the only record a denial (polkit,
-    logind) ever gets; a spawn that succeeds takes the box or the broker down
-    before it reports, so in practice only failures reach the log.
+    """Journal a detached spawn's verdict once it lands: the reply already went out
+    as ``queued_unconfirmed``, so this is the only record a denial ever gets.
 
     Only the exit status decides. A *successful* ``systemctl reboot`` under
     jasper-control's polkit grant still prints "Failed to set wall message,
-    ignoring: Interactive authentication required." on stderr and exits 0 —
-    the grant covers login1.reboot, not login1.set-wall-message — so gating
-    on stderr would journal a WARNING on every healthy reboot.
+    ignoring: Interactive authentication required." on stderr and exits 0 (the
+    grant covers login1.reboot, not login1.set-wall-message), so gating on stderr
+    would journal a WARNING on every healthy reboot.
 
-    Bounded by the broker's own ordinary ceiling
-    (:data:`_EXEC_TIMEOUT_CEILING_SEC`) -- this thread is daemon=True and the
-    broker never blocks on it, but a child wedged forever (rather than merely
-    failing) would otherwise leak the thread silently instead of leaving a
-    journal line.
+    Bounded, so a wedged child leaves a journal line instead of a leaked thread.
     """
     try:
         _, err = proc.communicate(timeout=_EXEC_TIMEOUT_CEILING_SEC)
@@ -295,9 +249,8 @@ def _journal_detached_result(
 
 
 def _spawn_detached(argv: list[str], *, verb: str, units_label: str) -> None:
-    """Fire a systemctl call the broker must not wait on — the transition it
-    starts can kill the broker before it has answered. The rc can never reach
-    the caller, so stderr goes to a reaper thread instead of DEVNULL."""
+    """Fire a systemctl call the broker must not wait on: the transition it starts
+    can kill the broker before it has answered. stderr goes to a reaper thread."""
     proc = subprocess.Popen(  # unbounded: bounded by _journal_detached_result's communicate(timeout=_EXEC_TIMEOUT_CEILING_SEC)
         argv,
         stdin=subprocess.DEVNULL,
@@ -314,8 +267,8 @@ def _spawn_detached(argv: list[str], *, verb: str, units_label: str) -> None:
             daemon=True,
         ).start()
     except RuntimeError:
-        # Out of threads: the spawn already happened and must not be retried,
-        # so drop the pipe and lose only the journal line.
+        # Out of threads: the spawn already happened and must not be retried, so
+        # lose only the journal line.
         if proc.stderr is not None:
             proc.stderr.close()
 
@@ -328,14 +281,11 @@ def _run_systemctl_request(
     exec_timeout: float,
 ) -> tuple[int | None, str, bool]:
     """Execute a validated request and return ``(rc, stderr, deferred)``.
-    ``rc=None`` means the action was queued detached — a control self-restart,
-    or a power verb — and cannot be confirmed without risking the broker dying
-    before it replies.
+    ``rc=None`` means the action was queued detached and cannot be confirmed.
 
-    Restarting jasper-control from inside jasper-control is special: a single
-    ``systemctl restart voice control mux`` can kill the broker before systemd
-    has queued the later units. Queue non-self units first, then fire the
-    control restart as a detached no-block command so the broker can answer.
+    A restart that includes jasper-control itself can kill the broker before
+    systemd has queued the later units. Queue the other units first, then fire the
+    control restart detached so the broker can answer.
     """
     if verb in POWER_VERBS:
         _spawn_detached(
@@ -380,8 +330,7 @@ def _unit_allowed_for_verb(unit: str, verb: str) -> bool:
 
 
 def _allowed_uids() -> set[int]:
-    """The set of uids permitted to drive the broker — root plus whichever JTS
-    service users currently exist on the host."""
+    """Root plus whichever JTS service users exist on the host."""
     uids = {0}
     for name in BROKER_CLIENT_USERS:
         try:
@@ -392,13 +341,11 @@ def _allowed_uids() -> set[int]:
 
 
 def _power_verb_uids() -> tuple[int, ...]:
-    """Uids that may ask for a POWER_VERB: root and the ``jasper-control``
-    service account. polkit grants org.freedesktop.login1.reboot/power-off to
-    the jasper-control user alone (deploy/polkit/49-jasper-control.rules), so
-    neither the broker's other peers nor manage_units' dead-broker fallback
-    may borrow it. Resolved by name (not the caller's own euid) so this set
-    means the same thing whether it checks a connecting peer's credentials or
-    the current process's own identity."""
+    """Uids that may ask for a POWER_VERB: root and ``jasper-control``. polkit
+    grants org.freedesktop.login1.reboot/power-off to the jasper-control user alone,
+    so neither the broker's other peers nor manage_units' dead-broker fallback may
+    borrow it. Resolved by name, because the set checks a connecting peer as well
+    as the current process."""
     uids = [0]
     try:
         uids.append(pwd.getpwnam("jasper-control").pw_uid)
@@ -407,22 +354,17 @@ def _power_verb_uids() -> tuple[int, ...]:
     return tuple(uids)
 
 
-# SO_PEERCRED is Linux-only (the broker runs on the Pi). Resolve it once;
-# on a platform without it (a macOS dev box) peer-cred auth can't work, so the
-# handler fail-closes rather than crashing the worker thread.
+# SO_PEERCRED is Linux-only; without it the handler fail-closes.
 _SO_PEERCRED = getattr(socket, "SO_PEERCRED", None)
 
 
 def _peer_cred(conn: socket.socket) -> tuple[int, int, int]:
-    """Return ``(pid, uid, gid)`` of the connected peer via SO_PEERCRED."""
+    """``(pid, uid, gid)`` of the connected peer."""
     if _SO_PEERCRED is None:
         raise OSError("SO_PEERCRED is unsupported on this platform")
     raw = conn.getsockopt(socket.SOL_SOCKET, _SO_PEERCRED, struct.calcsize("3i"))
     pid, uid, gid = struct.unpack("3i", raw)
     return pid, uid, gid
-
-
-# ---------------------------------------------------------------- server side
 
 
 class _BrokerHandler(StreamRequestHandler):
@@ -537,10 +479,7 @@ class _BrokerHandler(StreamRequestHandler):
                 units=units_label, result="queued_unconfirmed",
             )
         queued_unconfirmed = deferred and rc is None
-        # A power verb is also `deferred` (spawned detached, unconfirmable)
-        # but it never restarts jasper-control itself — reserve the
-        # `self_deferred` field for the actual self-unit-restart case so it
-        # is not a misnomer for reboot/poweroff replies.
+        # A power verb is deferred too, but it does not restart jasper-control.
         self_deferred = deferred and verb not in POWER_VERBS
         if rc is not None and rc != 0:
             log_event(
@@ -567,8 +506,7 @@ class _BrokerHandler(StreamRequestHandler):
 
 
 class _BrokerServer(ThreadingUnixStreamServer):
-    # One thread per connection (restarts are rare); threads die with the
-    # daemon process, so they need not block jasper-control shutdown.
+    # Daemon threads, so they do not block jasper-control shutdown.
     daemon_threads = True
 
     def handle_error(self, request: Any, client_address: Any) -> None:
@@ -578,16 +516,9 @@ class _BrokerServer(ThreadingUnixStreamServer):
 def start_broker(socket_path: str | None = None) -> _BrokerServer | None:
     """Bind the broker UDS (0660) and serve it on a daemon thread.
 
-    Returns the server (so callers can ``shutdown()`` it) or ``None`` if
-    binding failed. Binding failure is non-fatal and logged: jasper-control's
-    other surfaces (volume, /state, supervisors) must keep running even if the
-    broker can't come up — the wizards degrade to their existing fail-soft
-    "restart didn't happen, logged" behaviour.
-
-    ``socket_path`` defaults to :data:`DEFAULT_SOCKET_PATH` resolved at CALL
-    time. Spelling it as a ``None`` sentinel rather than a default argument
-    value is deliberate: a default is bound once at def time, so rebinding the
-    module attribute would not reach it.
+    Returns ``None`` if binding failed: non-fatal and logged, because
+    jasper-control's other surfaces (volume, /state, supervisors) must keep running
+    without the broker.
     """
     if socket_path is None:
         socket_path = DEFAULT_SOCKET_PATH
@@ -614,9 +545,6 @@ def start_broker(socket_path: str | None = None) -> _BrokerServer | None:
     return server
 
 
-# ---------------------------------------------------------------- client side
-
-
 def request_restart(
     *units: str,
     verb: str = "restart",
@@ -628,15 +556,10 @@ def request_restart(
     """Ask the broker to run one closed-vocabulary systemctl action.
 
     Returns the broker's response dict (always carries ``ok``). Raises
-    :class:`BrokerUnavailable` if the socket can't be reached or the broker
-    doesn't answer with a parseable line — callers that want best-effort
-    behaviour should use :func:`manage_units` instead.
-
-    ``socket_path`` defaults to :data:`DEFAULT_SOCKET_PATH` resolved at CALL
-    time. Spelling it as a ``None`` sentinel rather than a default argument
-    value is deliberate: a default is bound once at def time, so rebinding the
-    module attribute would not reach it — which silently sent every
-    :func:`manage_units` call to the import-time path regardless.
+    :class:`BrokerUnavailable` if the socket can't be reached or the answer is not a
+    parseable line. ``socket_path`` is a ``None`` sentinel because a default
+    argument is bound once at def time, so rebinding the module attribute would not
+    reach it.
     """
     if socket_path is None:
         socket_path = DEFAULT_SOCKET_PATH
@@ -645,8 +568,8 @@ def request_restart(
         "units": [_normalize_unit(u) for u in units],
         "reason": reason,
         "no_block": no_block,
-        # The broker bounds its systemctl call to this; we wait a little
-        # longer on the socket (below) so its verdict always reaches us.
+        # We wait a little longer on the socket (below), so the broker's verdict
+        # always reaches us.
         "exec_timeout": timeout,
     })
     buf = b""
@@ -654,28 +577,16 @@ def request_restart(
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(timeout + source_intent_units._CLIENT_SOCKET_MARGIN_SEC)
             sock.connect(socket_path)
-            # The broker answers its two pre-auth rejections from the peer
-            # credentials alone, so it can reply and close before this send
-            # completes — and its reply is already queued on our side when
-            # that happens. Raising here without looking would turn
-            # "unauthorized peer" into "broken pipe" and leave the journal's
-            # event=restart_broker.denied line as the only evidence of why
-            # (measured: 6% of denials under 8-wide load on a Pi 5, 0% idle).
-            # So remember the send failure and go read the answer first.
+            # The broker answers its pre-auth rejections from the peer credentials
+            # alone, so it can reply and close before this send completes, with the
+            # reply already queued on our side. Raising here would turn
+            # "unauthorized peer" into "broken pipe" (measured: 6% of denials under
+            # 8-wide load on a Pi 5, 0% idle), so read the answer first.
             #
-            # Exactly the two "peer already closed on us" errors, not
-            # OSError. A peer that has fully closed makes the read below
-            # return at once, whereas a send that TIMED OUT would buy a
-            # second full socket deadline on top of the first — settimeout is
-            # per-operation — and the source-intent budget has no room for
-            # it: 2567 s + a 5 s margin, doubled, is 5144 s against nginx's
-            # derived proxy_read_timeout of 5700s.
-            #
-            # The honest cost of narrowing: a send failing ENOBUFS under
-            # memory pressure could in principle have an answer waiting and
-            # will not salvage it. That degrades to the pre-existing symptom
-            # (a transport error instead of the denial), never to a new
-            # failure, and it is not worth re-opening the timeout hole for.
+            # Only the two "peer already closed" errors, not OSError: after those
+            # the read returns at once, whereas a send that TIMED OUT would buy a
+            # second full socket deadline, and doubling the 2567 s source-intent
+            # budget would leave too little of nginx's 5700 s proxy_read_timeout.
             send_error: OSError | None = None
             try:
                 sock.sendall((payload + "\n").encode("utf-8"))
@@ -689,8 +600,8 @@ def request_restart(
                     buf += chunk
             except OSError:
                 if send_error is None:
-                    raise  # an ordinary read failure, reported as always
-                buf = b""  # nothing legible arrived; the send error is the story
+                    raise
+                buf = b""  # nothing legible arrived; report the send error
             if send_error is not None and not buf:
                 raise send_error
     except (OSError, socket.timeout) as exc:
@@ -710,8 +621,7 @@ def request_restart(
 def _direct_systemctl(
     verb: str, units: list[str], *, no_block: bool, timeout: float,
 ) -> dict[str, Any]:
-    """Run the action directly (root fallback). Mirrors the broker's result
-    shape so callers can't tell which path executed."""
+    """Run the action directly (root fallback), with the broker's result shape."""
     if verb not in ALLOWED_VERBS:
         log_event(
             logger, "restart_broker.denied", reason="verb",
@@ -761,10 +671,9 @@ def manage_units(
 ) -> dict[str, Any]:
     """Route a privileged unit action through the broker, best-effort.
 
-    Never raises — returns a result dict with ``ok``. When the broker is
-    unreachable, falls back to a direct ``systemctl`` (logged loudly) if this
-    process is still root or the verb is a power verb. A non-root client has
-    no unit-verb fallback, so for those the broker is the only path.
+    Never raises; returns a result dict with ``ok``. When the broker is unreachable
+    it falls back to a direct ``systemctl`` if this process is root, or if the verb
+    is a power verb and polkit lets this user run it.
     """
     if not units and verb not in POWER_VERBS:
         return {"ok": True, "action": verb, "units": []}
@@ -774,12 +683,8 @@ def manage_units(
             *units, verb=verb, reason=reason, no_block=no_block, timeout=timeout,
         )
     except BrokerUnavailable as exc:
-        # A power verb keeps the direct path for the non-root jasper-control
-        # specifically: the broker's bind failure is deliberately non-fatal
-        # (jasper.control.server), and polkit grants login1 reboot/power-off
-        # to jasper-control itself, the only caller that issues one. Any
-        # OTHER non-root caller gets no fallback here either — mirrors the
-        # broker's own peer-uid check for POWER_VERBS.
+        # polkit grants login1 reboot/power-off to jasper-control itself, so it
+        # keeps a direct path when the broker's (non-fatal) bind failed.
         if os.geteuid() == 0 or (
             verb in POWER_VERBS and os.geteuid() in _power_verb_uids()
         ):
@@ -822,13 +727,11 @@ def reset_then_manage(
     timeout: float = 5.0,
     reset_timeout: float = source_intent_units._RESET_TIMEOUT_SEC,
 ) -> dict[str, Any]:
-    """The broker spelling of ``service_units.restart_for_change``: clear the
-    units' failed state, then run ``verb``. Only for a changed config or
-    hardware; a failure path calls :func:`manage_units` (ADR-0487 decision 6).
-    Only the ACTION's result is returned — a failed reset (including a denied
-    or already-GC'd reset, #3237) is logged and discarded, never reported as a
-    failed action.
-    ``reset_timeout`` bounds the reset exec; each leg also pays a socket margin.
+    """The broker spelling of ``service_units.restart_for_change``: clear the units'
+    failed state, then run ``verb``. Only for a changed config or hardware; a failure
+    path calls :func:`manage_units` (ADR-0487 decision 6). Only the ACTION's result
+    is returned: a failed reset (including a denied or already-GC'd one) is logged,
+    never reported as a failed action.
     """
     reset = manage_units(
         *units, verb="reset-failed", reason=reason, no_block=False, timeout=reset_timeout,

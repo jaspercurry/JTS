@@ -4,18 +4,15 @@
 
 """systemd socket-activation + idle-shutdown for setup wizards.
 
-systemd binds the port(s) and hands the fds over via LISTEN_FDS / LISTEN_PID;
-we adopt them without re-binding. After IDLE_SHUTDOWN_SEC (default 600 s) with
-no request in flight and no background-work hold outstanding, the process
-exits and the next request re-activates it (~300-800 ms cold start; saves
-~60-90 MB Pss across the wizard processes).
+systemd binds the port(s) and hands the fds over via LISTEN_FDS / LISTEN_PID; we adopt
+them without re-binding. After DEFAULT_IDLE_SHUTDOWN_SEC (600 s) with no request in flight
+and no hold outstanding, the process exits and the next request re-activates it
+(~300-800 ms cold start; saves ~60-90 MB Pss across the wizard processes).
 
-Background work must hold the tracker. Inbound requests are the only activity
-this module observes, so work a request STARTS but does not await (the
-correction wizard's browser capture session, whose mid-session traffic is all
-OUTBOUND) looks like an abandoned tab and the process exits under it (issue
-#1854). Whoever owns that work's lifetime wraps it in
-`IdleShutdownTracker.hold()`.
+Background work must hold the tracker (`IdleShutdownTracker.hold()`). Inbound requests are
+the only other activity this module observes, so work a request STARTS but does not await
+(the correction wizard's capture session, whose traffic is all OUTBOUND) looks like an
+abandoned tab and the process would exit under it.
 
 Unit requirements:
   - Accept=no in the .socket unit (one daemon per .socket).
@@ -45,51 +42,33 @@ logger = logging.getLogger(__name__)
 # Per sd_listen_fds(3) — fds passed by systemd start at 3.
 SD_LISTEN_FDS_START = 3
 
-# 10-minute idle exit matches Cockpit's pattern. Setup wizards see
-# bursts of activity (OAuth flow takes ~2 min) then go cold for weeks.
+# Setup wizards see bursts of activity (an OAuth flow takes ~2 min), then go cold for
+# weeks.
 DEFAULT_IDLE_SHUTDOWN_SEC = 600.0
 
 DEFAULT_IDLE_POLL_SEC = 15.0
 
-# How often a held-open idle exit may be reported. The poll below runs every
-# ~15 s, so an unrate-limited line would spam the journal for the whole of a
-# long measurement session; but a LEAKED hold makes the process immortal and
-# silently forfeits the ~10-30 MB Pss the idle exit exists to return on a 1 GB
-# Pi, so it must never be invisible either.
+# How often a held-open idle exit may be reported. The poll runs every ~15 s, so an
+# unlimited line would spam the journal for a long measurement session; a LEAKED hold makes
+# the process immortal and forfeits the memory that idle exit returns, so it must not be
+# invisible either.
 DEFERRED_EXIT_LOG_PERIOD_SEC = 300.0
 
-# Past this much CONTINUOUS busy time with nothing inbound, a hold is reported
-# at WARNING instead of INFO: no legitimate work runs this long, so the process
-# is stuck and cannot idle-exit.
-#
-# Derivation (this module stays generic — it deliberately does NOT import the
-# correction session model, so the number is a literal and this comment is the
-# audit trail): the longest-lived hold any wizard takes today is
-# correction-web's crossover-v2 capture session, whose own sizing is
-# `session_volume_plan.MAX_WALL_CLOCK_CEILING_S` = 3600 s — the hard cap on
-# `crossover_v2.capture_plan.wall_clock_ceiling_s`. (NOT the capture
-# `DEFAULT_TTL_S`: a cloud session legitimately outlasts that, which is why
-# the ceiling had to be scaled per-entry in the first place.) A hold may then
-# stand a little past the cap through the terminal drain / analysis / purge
-# tails. Doubling the cap gives a bound nothing legitimate reaches, which is
-# the property that matters — this line is a leak alarm, and one that cried
-# wolf on every Full-tier commission would be worse than none. Escalation is
-# the ONLY behavior change: nothing reaps the process, per
-# `correction_runtime.run_async`'s fail-closed invariant (a terminal response
-# must never release measurement ownership while the graph/volume finalizer
-# can still mutate the speaker).
+# Past this much CONTINUOUS busy time with nothing inbound, a hold is reported at WARNING:
+# no legitimate work runs this long, so the process is stuck and cannot idle-exit. Twice
+# `session_volume_plan.MAX_WALL_CLOCK_CEILING_S` (3600 s, the cap on correction-web's
+# capture session), because a hold may stand a little past that cap through its terminal
+# drain. Nothing reaps the process: `correction_runtime.run_async` fails closed, so a
+# terminal response never releases measurement ownership while the graph/volume finalizer
+# can still mutate the speaker.
 HOLD_LEAK_WARN_AFTER_SEC = 7200.0
 
 
 def adopt_systemd_sockets() -> list[socket.socket]:
-    """Return sockets handed off by systemd, or [] if not activated.
+    """Sockets handed off by systemd, or [] if not activated.
 
-    Order matches the order of ListenStream= directives in the
-    .socket unit. Use socket.getsockname() on each to disambiguate
-    when one daemon handles multiple ports (see jasper.web.__main__).
-
-    Honors the LISTEN_PID check to avoid claiming fds inherited
-    from a parent that already accepted them.
+    In the order of the .socket unit's ListenStream= lines; use getsockname() to tell ports
+    apart. The LISTEN_PID check avoids claiming fds inherited from a parent.
     """
     pid_str = os.environ.get("LISTEN_PID")
     fds_str = os.environ.get("LISTEN_FDS")
@@ -103,8 +82,7 @@ def adopt_systemd_sockets() -> list[socket.socket]:
         return []
     sockets: list[socket.socket] = []
     for i in range(n):
-        # socket.fromfd() dups the fd, so the original (systemd-owned)
-        # stays put. The dup is what we use to accept connections.
+        # fromfd() dups the fd; systemd keeps the original.
         s = socket.fromfd(
             SD_LISTEN_FDS_START + i, socket.AF_INET, socket.SOCK_STREAM,
         )
@@ -121,9 +99,8 @@ _REQUEST_FAILED = (
 
 class _WizardHTTPServer(ThreadingHTTPServer):
     def handle_error(self, request, client_address) -> None:
-        """A request that raised past its page answers 500 and logs one event,
-        where socketserver would print to stderr and drop the connection. A
-        hung-up client is no event."""
+        """Answer 500 and log one event, where socketserver would print to stderr and drop
+        the connection. A hung-up client is no event."""
         exc = sys.exc_info()[1]
         if not isinstance(exc, (BrokenPipeError, ConnectionResetError)):
             log_event(
@@ -138,8 +115,7 @@ class _WizardHTTPServer(ThreadingHTTPServer):
 
 
 def make_http_server(target, handler_cls) -> ThreadingHTTPServer:
-    """Build a ThreadingHTTPServer for a ``(host, port)`` tuple or a
-    pre-bound socket.socket (systemd handoff)."""
+    """``target`` is a ``(host, port)`` tuple or a pre-bound socket (systemd handoff)."""
     if isinstance(target, socket.socket):
         srv = _WizardHTTPServer(("", 0), handler_cls, bind_and_activate=False)
         srv.socket = target
@@ -158,23 +134,17 @@ def drain_unclaimed_listeners(
 ) -> threading.Thread | None:
     """Accept-and-close on inherited listeners no wizard serves.
 
-    The .socket units are static files: they bind every port the tier COULD
-    host, while jasper.web.__main__ builds servers only for the wizards this
-    tier's capabilities grant. A connection to an ungranted port completes
-    into the backlog with nobody to accept it, so nginx waits out
-    proxy_read_timeout for a 504 — and the pending connection keeps systemd's
-    copy of the fd readable, so the daemon idle-exits and systemd re-triggers
-    it at once, forever.
+    The static .socket units bind every port a tier COULD host, while jasper.web.__main__
+    serves only the wizards this tier's capabilities grant. A connection to an ungranted
+    port would sit in the backlog, so nginx waits out proxy_read_timeout, and it keeps
+    systemd's copy of the fd readable, so the daemon idle-exits and systemd re-triggers it
+    at once, forever.
 
-    Closing our own fd does NOT fix that: ``socket.fromfd`` dup'd it and
-    systemd still holds the original, so the queued connection survives the
-    close (measured). Accepting and closing is what empties the backlog; the
-    client sees the connection end at once and nginx answers 502.
+    Closing our own fd does NOT fix that: systemd still holds the original, so the queued
+    connection survives the close (measured). Accepting and closing empties the backlog, and
+    nginx answers 502 at once.
 
-    Deliberately does NOT touch the idle tracker — a refused connection is
-    not activity, and bumping would keep the process resident to serve
-    nothing. Returns the drain thread, or None when there is nothing to
-    drain.
+    Does NOT touch the idle tracker: a refused connection is not activity.
     """
     if not sockets:
         return None
@@ -214,7 +184,7 @@ def _drain_forever(sockets: list[socket.socket]) -> None:
 
 
 def _notify(message: str) -> None:
-    """Send a datagram to systemd's NOTIFY_SOCKET. No-op if unset."""
+    """Send a datagram to NOTIFY_SOCKET. No-op if unset."""
     addr = os.environ.get("NOTIFY_SOCKET")
     if not addr:
         return
@@ -230,17 +200,15 @@ def _notify(message: str) -> None:
 
 
 def notify_ready() -> None:
-    """Tell systemd the service is up. Required for Type=notify units."""
+    """Required for Type=notify units."""
     _notify("READY=1")
 
 
 def notify_stopping() -> None:
-    """Tell systemd we're exiting cleanly."""
     _notify("STOPPING=1")
 
 
 def notify_watchdog() -> None:
-    """Ping systemd's watchdog. Suppress hung-daemon kill."""
     _notify("WATCHDOG=1")
 
 
@@ -250,7 +218,7 @@ def notify_extend_timeout(seconds: float) -> None:
 
 
 class IdleShutdownTracker:
-    """Tracks completed activity and exits only when no request is in flight.
+    """Exits the process when nothing has been active for the idle threshold.
 
     Usage::
 
@@ -259,17 +227,8 @@ class IdleShutdownTracker:
         tracker.start()
         # ... server.serve_forever()
 
-    The installed handler hooks mark a parsed request active before dispatch
-    and inactive in ``handle_one_request``'s ``finally`` block. ``log_request``
-    also bumps the timestamp for every response. Background work a request
-    starts but does not await takes the same busy counter through
-    :meth:`hold`. The background thread polls every DEFAULT_IDLE_POLL_SEC and
-    `os._exit(0)`'s only when nothing is active and completed activity exceeds
-    the threshold.
-
-    `os._exit` rather than `sys.exit` because the latter raises
-    SystemExit which serve_forever() catches and resumes. We need
-    the process gone so systemd's .socket can rearm.
+    `os._exit`, not `sys.exit`: on the timer thread SystemExit ends that thread alone, and
+    the process must be gone so systemd's .socket can rearm.
     """
 
     def __init__(
@@ -280,17 +239,12 @@ class IdleShutdownTracker:
         self._lock = threading.Lock()
         self._last_request = time.monotonic()
         self._active_requests = 0
-        # Labels of the outstanding holds — observability ONLY (the busy
-        # decision reads _active_requests, which every hold also takes). A
-        # deferred exit that names WHICH work is holding is the difference
-        # between a five-minute and a two-hour diagnosis of a leak.
+        # Labels of the outstanding holds, for the log line ONLY: the busy decision reads
+        # _active_requests, which every hold also takes.
         self._holds: dict[str, int] = {}
         self._deferred_logged_at: float | None = None
-        # Monotonic epoch of the CURRENT busy stretch — set when the busy
-        # counter leaves zero, cleared when it returns. Deliberately not
-        # per-label: what "no legitimate work runs this long" is asked of is
-        # the process, and a stretch that never ends is the leak regardless of
-        # which label owns it.
+        # Monotonic epoch of the CURRENT busy stretch. Not per-label: a stretch that never
+        # ends is the leak whichever label owns it.
         self._busy_since: float | None = None
         self._idle_threshold = idle_threshold_sec
         self._poll_sec = poll_sec
@@ -300,45 +254,37 @@ class IdleShutdownTracker:
         )
 
     def start(self) -> None:
-        """Start the background timer. No-op if already started."""
+        """No-op if already started."""
         if not self._thread.is_alive():
             self._thread.start()
 
     def bump(self) -> None:
-        """Reset the idle counter. Call from every request path."""
+        """Reset the idle counter."""
         with self._lock:
             self._last_request = time.monotonic()
 
     def _take_busy_locked(self) -> None:
-        """Take one busy token. The ONE place the busy stretch opens.
-
-        Caller holds ``self._lock``. Shared by requests and holds so the
-        counter and its epoch can never disagree about when the process
-        stopped being idle.
-        """
+        """Take one busy token. Caller holds ``self._lock``. Requests and holds share this,
+        so the counter and its epoch cannot disagree."""
         if self._active_requests == 0:
             self._busy_since = time.monotonic()
         self._active_requests += 1
         self._last_request = time.monotonic()
 
     def _drop_busy_locked(self) -> None:
-        """Release one busy token and begin a fresh idle interval.
-
-        Caller holds ``self._lock``. The stretch closes only when the LAST
-        token goes.
-        """
+        """Release one busy token and begin a fresh idle interval. Caller holds
+        ``self._lock``."""
         self._active_requests = max(0, self._active_requests - 1)
         if self._active_requests == 0:
             self._busy_since = None
         self._last_request = time.monotonic()
 
     def request_started(self) -> None:
-        """Mark one parsed request active before its route handler runs."""
+        """Mark one parsed request active, before its route handler runs."""
         with self._lock:
             self._take_busy_locked()
 
     def request_finished(self) -> None:
-        """Release one active request and begin a fresh idle interval."""
         with self._lock:
             self._drop_busy_locked()
 
@@ -346,23 +292,12 @@ class IdleShutdownTracker:
     def hold(self, label: str = "") -> Iterator[None]:
         """Keep the process alive across background work that serves no request.
 
-        Takes the SAME ``_active_requests`` counter an in-flight request takes,
-        so the busy signal stays one value and :meth:`_idle_status` needs no
-        second input. ``label`` is a short name for the work (it appears in the
-        deferred-exit log line below); it never affects the decision.
+        Takes the SAME ``_active_requests`` counter an in-flight request takes. ``label``
+        appears in the deferred-exit log line and never affects the decision.
 
-        Why this exists: inbound requests were the only activity the tracker
-        could observe, so work a request STARTS but does not await — the
-        correction wizard's browser capture measurement session, whose mid-session
-        traffic is all outbound — read as an abandoned tab and the process
-        exited mid-flight (issue #1854).
-
-        Release is guaranteed by ``finally``, including when the body raises.
-        Entering on one thread and exiting on another is supported and is the
-        gap-free pattern for work whose starter may finish first: take the hold
-        BEFORE ``Thread.start()``, release it in that thread's own ``finally``.
-        Release also begins a fresh idle interval, exactly as a finished
-        request does — a session that just ended is not retroactively idle.
+        Entering on one thread and exiting on another is supported. When the starter may
+        finish first, take the hold BEFORE ``Thread.start()`` and release it in that
+        thread's own ``finally``. Release begins a fresh idle interval.
         """
         name = label or "background"
         with self._lock:
@@ -373,9 +308,8 @@ class IdleShutdownTracker:
         finally:
             with self._lock:
                 self._drop_busy_locked()
-                # Two sessions can legitimately overlap under one label (the
-                # capture slot frees before the hold does), so the label survives
-                # until its LAST holder leaves.
+                # Two sessions can overlap under one label (the capture slot frees before
+                # the hold does), so it survives until its LAST holder leaves.
                 remaining = self._holds.get(name, 0) - 1
                 if remaining > 0:
                     self._holds[name] = remaining
@@ -383,38 +317,20 @@ class IdleShutdownTracker:
                     self._holds.pop(name, None)
 
     def _idle_status(self) -> tuple[bool, float, int]:
-        """Return ``(expired, idle_seconds, active_requests)`` atomically.
-
-        ``active_requests`` counts in-flight requests AND outstanding
-        :meth:`hold` s — one busy counter, one decision.
-        """
+        """``(expired, idle_seconds, active)``, read atomically."""
         with self._lock:
             active = self._active_requests
             idle = time.monotonic() - self._last_request
         return active == 0 and idle >= self._idle_threshold, idle, active
 
     def _log_deferred_exit(self, log: logging.Logger, idle: float, active: int) -> None:
-        """Report an idle exit held open by in-flight work, rate-limited.
+        """Report an idle exit held open by in-flight work, at most once per
+        DEFERRED_EXIT_LOG_PERIOD_SEC, and at WARNING past HOLD_LEAK_WARN_AFTER_SEC of
+        unbroken busy time. One rate limiter covers both levels, so an INFO can delay the
+        first WARNING by up to one period.
 
-        The threshold has passed and the process would have exited; something
-        is holding it. Reported at most once per DEFERRED_EXIT_LOG_PERIOD_SEC
-        so a legitimately long session costs a handful of lines, while a leaked
-        hold — which forfeits the idle exit's whole point — is never silent.
-
-        Past HOLD_LEAK_WARN_AFTER_SEC of unbroken busy time the same line
-        escalates to WARNING: at that age it is not a long session, it is a
-        stuck one, and the process can no longer idle-exit. This escalates
-        only — nothing here ends the process; a wedged worker is a bug to fix
-        at its own layer, not something to reap out from under.
-
-        One rate limiter covers both levels, which is deliberate: an INFO
-        emitted just inside the bound delays the first WARNING by up to one
-        DEFERRED_EXIT_LOG_PERIOD_SEC window. Accepted — the condition it
-        reports is hours old by then, and a second timer per level would buy
-        five minutes at the cost of two things to reason about.
-
-        Called only from the timer thread, so the rate-limit timestamp needs no
-        lock; the counters it reads do.
+        Called only from the timer thread, so the rate-limit timestamp needs no lock; the
+        counters it reads do.
         """
         now = time.monotonic()
         if (
@@ -441,7 +357,7 @@ class IdleShutdownTracker:
         )
 
     def stop(self) -> None:
-        """Stop the timer without exiting. For tests."""
+        """For tests."""
         self._stopped = True
 
     def _run(self) -> None:
@@ -450,8 +366,7 @@ class IdleShutdownTracker:
             if self._stopped:
                 return
             expired, idle, active = self._idle_status()
-            # Would have exited, but something is still in flight. (`active`
-            # non-zero is exactly why `expired` is False here.)
+            # Would have exited, but something is still in flight.
             if active and idle >= self._idle_threshold:
                 self._log_deferred_exit(logger, idle, active)
             if expired:
@@ -460,35 +375,25 @@ class IdleShutdownTracker:
                     idle, self._idle_threshold,
                 )
                 notify_stopping()
-                # os._exit, not sys.exit — see class docstring.
+                # os._exit, not sys.exit: see class docstring.
                 os._exit(0)
 
 
 def no_hold(label: str = "") -> contextlib.AbstractContextManager[None]:
-    """The null :meth:`IdleShutdownTracker.hold` — takes nothing, holds nothing.
-
-    The explicit counterpart to a real hold, so a call site that spawns
-    background work states which it wants instead of inheriting a default. Use
-    it when the work cannot outlive the request that started it, or when there
-    is no tracker at all (tests, direct/legacy invocation).
-
-    Same signature as ``tracker.hold`` so the two are interchangeable at the
-    seam. Named rather than passing ``contextlib.nullcontext`` directly:
-    ``nullcontext`` reads as a value, not as a decision about process
-    lifetime.
-    """
-    del label  # accepted for signature parity with hold(); nothing to record
+    """The null :meth:`IdleShutdownTracker.hold`, so a call site that spawns background work
+    states which it wants. For work that cannot outlive its request, or where there is no
+    tracker."""
+    del label  # signature parity with hold()
     return contextlib.nullcontext()
 
 
 def install_request_idle_bump(handler_cls, tracker: IdleShutdownTracker) -> None:
     """Track parsed requests from dispatch start through handler completion.
 
-    ``BaseHTTPRequestHandler`` calls ``parse_request`` only after it has read a
-    request line, so an idle keep-alive connection does not count as active.
-    The ``handle_one_request`` finally hook covers exceptions and responses
-    that never reach ``send_response``. ``log_request`` retains the historical
-    activity bump for every emitted status, including 404 and 500.
+    ``BaseHTTPRequestHandler`` calls ``parse_request`` only after it has read a request
+    line, so an idle keep-alive connection does not count as active. The
+    ``handle_one_request`` finally hook covers exceptions and responses that never reach
+    ``send_response``.
     """
     original_log_request = handler_cls.log_request
     original_parse_request = handler_cls.parse_request
