@@ -340,19 +340,18 @@ Look for `event=volume.observer_tick_failed` in
 `journalctl -u jasper-mux -f`, and for a Bluetooth phone also
 `event=source_event.adapter_unavailable`.
 
-A Bluetooth phone moves the speaker by as many points as its own volume moves,
-up and down
+A Bluetooth phone's volume scales the level that you set on the speaker
 ([ADR-0503](adr/0503-bluetooth-volume-is-applied-by-the-one-master-fader.md)).
-The two numbers can differ, so a press can do nothing:
+Set the speaker to 30 % while the phone is at 100 %: the phone at 50 % gives 15 %,
+and back at 100 % gives 30 %. Set it to 30 % while the phone is at 50 %: the phone
+at 100 % gives 60 %.
+The slider can do nothing when:
 
-- The phone is at 100 %. Turn it down first, then up. A phone that has just
-  connected never makes the speaker louder by itself.
 - The phone has just connected. Its first press can do nothing. Press again.
-- The speaker is at its lowest level, 1 %, and the phone still shows a higher
-  number. Presses down change nothing until the phone is at 0 %, which mutes the
-  speaker. The next press up makes the speaker louder.
-- The phone was at 0 %. Its first move up goes no higher than the speaker's level
-  just before that, or than a level set since. Press again.
+- The speaker was at 0 % when the phone connected. Only a press up brings the
+  sound back, so turn a phone that is at 100 % down first, then up.
+- The phone is at 100 % and the speaker is too quiet, or someone set the speaker
+  to 0 %. Set the speaker by voice or on the web page.
 
 ### More logs
 
