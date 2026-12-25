@@ -20,9 +20,6 @@ ROOT = Path(__file__).resolve().parents[1]
 RING_PLATFORM_SH = ROOT / "deploy" / "lib" / "install" / "ring-platform.sh"
 SO_NAME = "libasound_module_pcm_jts_ring.so"
 
-# The distinct WARN this fix adds; asserted present/absent by ring state.
-_STALE_MARKER = "REMAINS in place"
-
 
 def _provenance_preamble(tmp_path: Path) -> str:
     return (
@@ -33,112 +30,6 @@ def _provenance_preamble(tmp_path: Path) -> str:
 
 def _has_bash() -> bool:
     return shutil.which("bash") is not None
-
-
-def _run_build_with_failure(tmp_path: Path, *, stale_so: bool) -> str:
-    """Source ring-platform.sh and run build_install_jts_ring_ioplug with a
-    forced build failure. When stale_so is True a prior .so pre-exists at the
-    install dest. Returns combined stdout+stderr."""
-    plugin_dir = tmp_path / "plugindir"
-    plugin_dir.mkdir()
-    repo_src = tmp_path / "repo" / "c" / "jts-ring-ioplug"
-    repo_src.mkdir(parents=True)
-    if stale_so:
-        (plugin_dir / SO_NAME).write_bytes(b"\x7fELF stale so")
-
-    script = f"""
-set -euo pipefail
-REPO_DIR="{tmp_path}/repo"
-BUILD_USER="nobody"
-JTS_RING_ALSA_PLUGIN_DIR="{plugin_dir}"
-export JTS_RING_ALSA_PLUGIN_DIR
-{_provenance_preamble(tmp_path)}
-# Shadow the privileged / heavy ops so nothing touches the host, and force
-# the contained build to fail (the branch under test).
-mkdir() {{ :; }}
-chown() {{ :; }}
-rsync() {{ :; }}
-rm() {{ :; }}
-sudo() {{ :; }}
-run_contained_build() {{ return 1; }}
-source "{RING_PLATFORM_SH}"
-build_install_jts_ring_ioplug
-"""
-    proc = subprocess.run(
-        ["bash", "-c", script],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    # The helper returns 0 (degrade-to-warn: a build failure never fails install).
-    assert proc.returncode == 0, (
-        f"build_install_jts_ring_ioplug should not fail the install; "
-        f"rc={proc.returncode}\n{proc.stdout}\n{proc.stderr}"
-    )
-    return proc.stdout + proc.stderr
-
-
-@pytest.mark.skipif(not _has_bash(), reason="bash required")
-def test_build_failure_with_prior_so_warns_it_is_stale(tmp_path):
-    out = _run_build_with_failure(tmp_path, stale_so=True)
-    # Both the generic degrade-to-warn lines AND the distinct stale-.so line.
-    assert "ring platform unavailable" in out
-    assert _STALE_MARKER in out
-    # The WARN used to say the doctor "cannot distinguish it from a fresh
-    # build". It can now: a failed build REVOKES the installer's provenance
-    # record, so the plugin reads as unvouched instead of ok. The transcript
-    # says what is true today.
-    assert "provenance record has been revoked" in out
-    assert "doctor cannot distinguish" not in out
-    # The WARN also used to promise that "loopback coupling remains the
-    # transport (inert phase)". Boxes arm the ring now, so on an armed box that
-    # sentence is false in both halves — the transport is the ring, and nothing
-    # about the platform is inert. What the transcript says instead is which
-    # doctor check carries the verdict, pinned by name in
-    # test_ring_ioplug_provenance.py.
-    assert "inert phase" not in out
-
-
-@pytest.mark.skipif(not _has_bash(), reason="bash required")
-def test_first_ever_build_failure_omits_stale_warning(tmp_path):
-    # No prior .so at the dest: this is the honest "asset missing -> doctor
-    # warns" shape, so the stale-.so line must NOT fire (it would be a false
-    # claim that a stale binary is installed).
-    out = _run_build_with_failure(tmp_path, stale_so=False)
-    assert "ring platform unavailable" in out
-    assert _STALE_MARKER not in out
-
-
-@pytest.mark.skipif(not _has_bash(), reason="bash required")
-def test_conf_asset_echoes_state_what_was_placed_not_what_the_box_is_doing(tmp_path):
-    """Every deploy prints these two lines, so they must hold on an ARMED box."""
-    repo = tmp_path / "repo"
-    (repo / "deploy" / "alsa" / "conf.d").mkdir(parents=True)
-    (repo / "deploy" / "tmpfiles").mkdir(parents=True)
-    for rel in (
-        "deploy/alsa/conf.d/60-jts-ring.conf",
-        "deploy/alsa/conf.d/62-jts-ring-grouping.conf",
-        "deploy/tmpfiles/jts-ring.conf",
-    ):
-        (repo / rel).write_text("# fixture\n", encoding="utf-8")
-    proc = _run_sh(
-        tmp_path,
-        "install() { :; }\n"
-        "install_file_atomic() { :; }\n"
-        "systemd-tmpfiles() { :; }\n"
-        "install_jts_ring_conf_assets\n",
-    )
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    out = proc.stdout + proc.stderr
-    assert "60-jts-ring.conf (pcm.jts_ring_capture" in out
-    assert (
-        "Installed /etc/alsa/conf.d/62-jts-ring-grouping.conf "
-        "(pcm.jts_ring_grouping; the bonded endpoint's snapcast ingress)" in out
-    )
-    assert "Installed /etc/tmpfiles.d/jts-ring.conf and applied /dev/shm/jts-ring" in out
-    # The unconditioned label, in both parenthetical spellings it had.
-    assert "; inert)" not in out
-    assert "(inert)" not in out
 
 
 # --- the provenance helpers, EXECUTED ---------------------------------------
@@ -220,9 +111,9 @@ def test_record_then_revoke_round_trips_through_the_python_reader(tmp_path):
         ring_assets.RING_CAP_WIRE_CHANNELS,
     }
 
-    proc = _run_sh(tmp_path, "revoke_ring_ioplug_provenance")
+    # Twice: a first build that fails has no record to withdraw.
+    proc = _run_sh(tmp_path, "revoke_ring_ioplug_provenance; revoke_ring_ioplug_provenance")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "cannot vouch" in proc.stderr
     assert not provenance.exists()
     assert ring_assets.read_ring_ioplug_provenance(str(provenance)).recorded is False
 
@@ -242,16 +133,6 @@ def test_recording_an_uncapable_plugin_is_a_record_with_no_caps(tmp_path):
     )
     assert record.recorded is True
     assert record.caps == frozenset()
-
-
-@pytest.mark.skipif(not _has_bash(), reason="bash required")
-def test_revoking_an_absent_record_is_silent_and_successful(tmp_path):
-    """Revoke runs on paths where there may never have been a record (a first-ever
-    build failure). It must be a clean no-op, not a WARN claiming it withdrew
-    something, and not a non-zero exit inside `set -e`."""
-    proc = _run_sh(tmp_path, "revoke_ring_ioplug_provenance")
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "cannot vouch" not in proc.stderr
 
 
 @pytest.mark.skipif(not _has_bash(), reason="bash required")

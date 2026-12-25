@@ -1178,6 +1178,7 @@ run_contained_build() { printf 'new\\n' > "$cache_dir/$JTS_RING_IOPLUG_SO"; }
 build_install_jts_ring_ioplug
 """
 _RING_CONF_SITE = """
+mkdir -p "$ROOT/etc/alsa/conf.d"
 systemd-tmpfiles() { :; }
 install_jts_ring_conf_assets
 """

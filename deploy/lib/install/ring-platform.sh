@@ -4,183 +4,46 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# JTS Ring platform install helpers for deploy/install.sh.
-#
-# Ships the SHM slot-ring transport primitive as PRODUCT assets: after this
-# runs every box carries the `jts_ring` ALSA ioplug, its conf.d device
-# definitions, and the /dev/shm/jts-ring directory. Installing them opens
-# nothing by itself — a PCM definition is not an open — but they are not
-# spare parts either: they carry the central audio path. See
-# docs/audio-paths.md.
-#
-# Three kinds of asset, all installed here:
-#   1. libasound_module_pcm_jts_ring.so — compiled on the Pi from
-#      c/jts-ring-ioplug via `make plugin`, installed to the arch ALSA
-#      plugin dir. sha256-compared like the Rust daemons so an unchanged
-#      build does not churn.
-#   2. the system-wide (0644, renderer-user resolvable) /etc/alsa/conf.d
-#      drop-ins, each shipped verbatim from deploy/alsa/conf.d:
-#      60-jts-ring.conf (the coupling's three PCMs) and
-#      62-jts-ring-grouping.conf (the bonded endpoint's snapcast ingress).
-#      One block per install step below, so a missing source file names
-#      itself.
-#   3. /etc/tmpfiles.d/jts-ring.conf — the /dev/shm/jts-ring directory
-#      lifecycle (group-writable, setgid), shipped from
-#      deploy/tmpfiles/jts-ring.conf and applied via systemd-tmpfiles.
-#
-# Functions assume install.sh globals (REPO_DIR, BUILD_USER) and
-# set -euo pipefail from the sourcing shell. run_contained_build is
-# provided by deploy/lib/install/build-sandbox.sh (sourced before this).
+# The jts_ring transport (ADR-0100, docs/audio-paths.md): the ALSA ioplug, its
+# conf.d PCMs and the /dev/shm/jts-ring directory. For deploy/install.sh.
 
-# Build/install locations. ALSA_PLUGIN_DIR is the aarch64 Trixie
-# multiarch plugin dir — the directory ALSA actually dlopen()s ioplugs
-# from on the Pi (verified live on jts3.local / jts.local; bluealsa and
-# jack already register plugins from here). Overridable for other arches.
 JTS_RING_IOPLUG_SO="libasound_module_pcm_jts_ring.so"
+# The Debian arm64 directory that alsa-lib dlopen()s plugins from.
 JTS_RING_ALSA_PLUGIN_DIR="${JTS_RING_ALSA_PLUGIN_DIR:-/usr/lib/aarch64-linux-gnu/alsa-lib}"
-JTS_RING_IOPLUG_SRC_SUBDIR="c/jts-ring-ioplug"
-# The installer's record of WHICH ioplug it installed and what that plugin can
-# parse. Mirrored as jasper.route.ring_assets.RING_IOPLUG_PROVENANCE (the Python
-# reader); the two literals are pinned equal by
-# tests/test_ring_ioplug_provenance.py.
+# Read by jasper.route.ring_assets.
 JTS_RING_IOPLUG_PROVENANCE="${JTS_RING_IOPLUG_PROVENANCE:-/var/lib/jasper/ring-ioplug.provenance}"
 
-# Compile + install the jts_ring ALSA ioplug from the on-Pi checkout.
-#
-# Degrade-to-warn contract (campaign risk #5): a build failure MUST NOT
-# fail the install, and this is deliberately the OPPOSITE of
-# build_install_rust_daemon's fatal path. The ring is load-bearing
-# on every box (ADR-0100 — it is the only transport), so the reason is no
-# longer "nothing uses it" — it is that
-# an aborted install is the one outcome a box cannot deploy its way out of.
-# `run_contained_build` runs this cc with a soft `MemoryHigh` throttle and a
-# `choom -n 900` OOM bias (a hard `MemoryMax` is opt-in), which is what makes
-# the kernel pick the compile over a live daemon under pressure — so a failed
-# build is a routinely TRANSIENT condition on a 1 GB Pi. Failing the install
-# on it would strand the box on its previous manifest, unable to take the very
-# deploy that carries the fix.
-#
-# So the loudness lives in state that OUTLIVES this transcript rather than in
-# an exit code: every non-producing path revokes the provenance record, and
-# `jasper-doctor`'s `ring ioplug provenance` check then weighs that revocation
-# against the wire the box actually resolves —
-#   - a wire that renders no conf.d field beyond the ioplug's own defaults
-#     needs nothing from the stale plugin, so the verdict is `warn`. Since the
-#     ring-wire default went WIDE that is now only a box an operator has
-#     PINNED to S16_LE, not the fleet (the residual is #2597);
-#   - a wire declaring a non-default sample FORMAT is refused at the arm by
-#     `ring_wire_caps_ready`, so the verdict is `fail`. An UNDECLARED box is in
-#     this class: it resolves S32_LE while the plugin's compiled-in default is
-#     S16_LE. (The capability predicate reads the format, the Ring A/B channel
-#     counts, and the ACTIVE block's own `channels` key.)
-#
-# Two build-failure shapes, and what the doctor sees for each:
-#   - First-ever build fails (no prior .so): so_dest is absent, so the
-#     doctor's `ring platform` check reports the missing asset — `fail`.
-#     ADR-0100 made the ring the only transport, so there is no longer a
-#     degraded "still on loopback" case left to warn about instead.
-#   - Rebuild fails on a box with a prior good deploy: the pre-build rm -f
-#     below only cleans the CACHE copy, so the PREVIOUS .so stays installed
-#     at so_dest and still open-probes fine. What separates it from a fresh
-#     build is the PROVENANCE record: every path that does not produce the
-#     installed plugin revokes it, so the doctor reports an unvouched ioplug
-#     rather than `ok`, and the coupling reconciler's capability gate fails
-#     closed for a wire needing a conf.d field the plugin may not parse (the
-#     2026-07-02 stale-binary class). The record states which .so and which
-#     conf.d fields — it is not a protocol-version handshake with the Rust
-#     ring, which stays P2's job.
+# A failed build warns and does not fail the install: it is often one short of
+# memory, and an aborted install cannot deliver its own fix. The old plugin
+# stays, because no plugin is no sound. The revoked record makes the failure
+# visible: the coupling pass refuses a wire that needs it and the doctor says so.
 build_install_jts_ring_ioplug() {
-    local src_dir="${REPO_DIR}/${JTS_RING_IOPLUG_SRC_SUBDIR}"
     local cache_dir="/var/cache/jts-ring-ioplug-build"
     local so_dest="${JTS_RING_ALSA_PLUGIN_DIR}/${JTS_RING_IOPLUG_SO}"
+    local built_so="${cache_dir}/${JTS_RING_IOPLUG_SO}"
 
     echo "  building jts_ring ALSA ioplug (C)..."
     mkdir -p "${cache_dir}"
-    chown "${BUILD_USER}:${BUILD_USER}" "${cache_dir}"
-
-    # rsync the C source into the cache dir (no target/ equivalent — the
-    # Makefile builds in-tree — but --delete keeps a renamed/removed
-    # source file from lingering, and a stale prior .so is cleaned below).
-    rsync -a --delete "${src_dir}/" "${cache_dir}/"
+    rsync -a --delete "${REPO_DIR}/c/jts-ring-ioplug/" "${cache_dir}/"
     chown -R "${BUILD_USER}:${BUILD_USER}" "${cache_dir}"
-
-    # Remove any stale .so from a prior build so a compile failure this
-    # run can't leave a byte-identical old artifact that then sha-matches
-    # and reads as "unchanged" (masking the failure).
-    rm -f "${cache_dir}/${JTS_RING_IOPLUG_SO}"
-
-    # `make plugin` links libasound and passes -DPIC (load-bearing: alsa
-    # global.h keys SND_PCM_PLUGIN_SYMBOL on the PIC preprocessor macro,
-    # not -fPIC — see the Makefile comment). gcc + libasound2-dev are
-    # installed by install_deps / install_streambox_deps. Contained so an
-    # OOM during the (small) cc kills this build, never a live daemon.
+    rm -f "${built_so}"
     if ! run_contained_build "jts-ring-ioplug" -- \
-        sudo -u "${BUILD_USER}" -H bash -c "cd '${cache_dir}' && make plugin"; then
-        echo "  WARN: jts_ring ioplug build failed; ring platform unavailable this deploy" >&2
-        echo "  WARN: the ring arm's capability gate now has nothing vouching for the installed plugin — doctor 'ring ioplug provenance' carries the verdict (fail on a box whose wire declares a non-default ring sample format, which since the wide-wire default is every box that has not pinned itself narrow; an informational ok otherwise)" >&2
-        # STALE-BINARY HAZARD (the 2026-07-02 class): the pre-build rm -f above
-        # only cleans the CACHE copy, so on a box with a prior good deploy the
-        # PREVIOUS .so is still installed at so_dest. We do NOT remove the stale
-        # .so: an installed-but-stale ioplug is strictly less broken than none —
-        # a wire needing nothing extra still plays through it, where removing
-        # the .so would silence every box outright (ADR-0100: the ring is the
-        # only transport).
-        #
-        # What we DO remove is the installer's VOUCH for it. The provenance
-        # record is this function's claim about what it installed; a failed
-        # build means the claim can no longer be made, so it is revoked rather
-        # than left describing a binary this deploy did not produce. That is
-        # what turns a stale ioplug from invisible into loud: the doctor reports
-        # an unvouched plugin instead of `ok`, and the coupling reconciler's
-        # capability gate fails closed for any wire needing a conf.d field the
-        # ioplug might not parse.
+            sudo -u "${BUILD_USER}" -H bash -c "cd '${cache_dir}' && make plugin" \
+            || [[ ! -f "${built_so}" ]]; then
         revoke_ring_ioplug_provenance
-        if [[ -e "${so_dest}" ]]; then
-            echo "  WARN: a previously-installed ${so_dest} REMAINS in place and this deploy could not rebuild it; its provenance record has been revoked so the doctor reports an unvouched ioplug — treat the two WARN lines above as the real signal for this deploy" >&2
-        fi
+        echo "  WARN: jts_ring ioplug build failed; the installed plugin, if any, stays. See 'ring ioplug provenance' in jasper-doctor" >&2
         return 0
     fi
 
-    local built_so="${cache_dir}/${JTS_RING_IOPLUG_SO}"
-    if [[ ! -f "${built_so}" ]]; then
-        echo "  WARN: make plugin finished but ${built_so} is missing; ring platform unavailable" >&2
-        revoke_ring_ioplug_provenance
-        return 0
-    fi
-
-    # sha256-compare so an unchanged .so is reported as such (honest install
-    # log; matches the rust-daemons.sh idiom). No restart is triggered from
-    # here even when the content changed: the plugin is dlopen()ed by whatever
-    # opens a ring PCM, and the core audio graph is bounced later in the
-    # install by its own ordered step. The comparison is the transcript's
-    # answer to "did this deploy replace the plugin", and the sha it produces
-    # is what the provenance record binds its claim to.
-    local pre_sha="" new_sha
-    if [[ -e "${so_dest}" ]]; then
-        pre_sha="$(sha256sum "${so_dest}" | awk '{print $1}')"
-    fi
-    install -d -m 0755 "${JTS_RING_ALSA_PLUGIN_DIR}"
+    [[ -d "${JTS_RING_ALSA_PLUGIN_DIR}" ]] || install -d -m 0755 "${JTS_RING_ALSA_PLUGIN_DIR}"
     install_file_atomic -m 0644 -o root -g root "${built_so}" "${so_dest}"
-    new_sha="$(sha256sum "${so_dest}" | awk '{print $1}')"
-    if [[ "${new_sha}" != "${pre_sha}" ]]; then
-        echo "  -> installed ${so_dest} — content changed"
-    else
-        echo "  -> installed ${so_dest} — content unchanged"
-    fi
-    record_ring_ioplug_provenance "${so_dest}" "${new_sha}"
+    echo "  -> installed ${so_dest}"
+    record_ring_ioplug_provenance "${so_dest}" "$(sha256sum "${so_dest}" | awk '{print $1}')"
 }
 
-# Probe an ioplug .so for the conf.d fields it can PARSE.
-#
-# Each capability is proven by a diagnostic string literal the parse site emits,
-# which the compiler embeds in the binary — so this interrogates the ARTIFACT,
-# not the source tree it was supposedly built from. A pre-ring-v2 .so carries
-# neither literal and reports no capabilities, which is the honest answer: it
-# refuses both fields with "jts_ring: unknown field %s" at open().
-#
-# The literals are pinned against c/jts-ring-ioplug/pcm_jts_ring.c by
-# tests/test_ring_ioplug_provenance.py, so a reworded SNDERR cannot silently
-# turn a capable plugin into an uncapable-looking one.
+# The conf.d fields that a built plugin can parse. Each field's parse site has
+# one diagnostic literal, so its presence in the binary proves the field. The
+# test pins the literals to c/jts-ring-ioplug/pcm_jts_ring.c.
 _jts_ring_ioplug_caps() {
     local so="$1"
     local caps=()
@@ -194,51 +57,20 @@ _jts_ring_ioplug_caps() {
         caps+=("pace_nominal")
     fi
     local IFS=,
-    # `${caps[*]-}`, not `${caps[*]}`: under `set -u` bash 3.2 (the macOS system
-    # bash the test lane runs on) treats an EMPTY array expansion as an unbound
-    # variable and aborts. An uncapable .so — the whole point of this probe — is
-    # exactly the empty case, so the guard is on the load-bearing path, not a
-    # corner. bash 5 on the Pi is happy either way; this keeps one script that
-    # runs on both.
+    # bash 3.2 with `set -u` calls an empty array unbound.
     printf '%s' "${caps[*]-}"
 }
 
-# Record what this install just put at ${so_dest}: the sha256 of the installed
-# file plus the conf.d fields it can parse.
-#
-# WHY A RECORD AND NOT A PROBE. The coupling reconciler must know, before it
-# arms, whether the installed ioplug can open the conf.d the resolved wire
-# renders — a conf.d carrying a field the plugin does not know is refused at
-# open() with -EINVAL and CamillaDSP cannot start against the ring. It cannot
-# find that out by opening the PCM: on an armed box the ioplug's SPSC guard
-# EBUSYs the probe, and probing a live ring is the disturbance the doctor's
-# armed-skip already exists to avoid. So the installer states what it installed
-# and the reconciler compares records.
-#
-# The sha is what binds the claim to a specific binary: the ioplug build is
-# degrade-to-warn, so a later failed deploy can leave a DIFFERENT .so at this
-# path, and a record that could not name which file it described would vouch for
-# whatever happened to be there.
-#
-# Reader: jasper.route.ring_assets.read_ring_ioplug_provenance (the key names and the
-# path are mirrored there and pinned by tests/test_ring_ioplug_provenance.py).
+# A record and not a probe: on a playing box the plugin's single-reader guard
+# answers a probe with EBUSY. The sha ties the claim to one binary.
 record_ring_ioplug_provenance() {
-    local so_dest="$1" sha="$2"
-    local caps
+    local so_dest="$1" sha="$2" caps
     caps="$(_jts_ring_ioplug_caps "${so_dest}")"
-    # `install -d -m` re-chmods an EXISTING dir — the default provenance
-    # path's parent is STATE_DIR itself, so this briefly narrowed an
-    # already-widened 0770 STATE_DIR on every deploy (same trap #3879/#3930
-    # closed elsewhere). Only create, never re-chmod.
-    local provenance_dir
-    provenance_dir="$(dirname "${JTS_RING_IOPLUG_PROVENANCE}")"
-    [[ -d "${provenance_dir}" ]] || install -d -m 0755 "${provenance_dir}"
+    # `install -d -m` changes the mode of an existing directory, here STATE_DIR.
+    [[ -d "${JTS_RING_IOPLUG_PROVENANCE%/*}" ]] || install -d -m 0755 "${JTS_RING_IOPLUG_PROVENANCE%/*}"
     local tmp="${JTS_RING_IOPLUG_PROVENANCE}.tmp.$$"
     {
-        echo "# Written by deploy/lib/install/ring-platform.sh. Do not hand-edit:"
-        echo "# this file is the INSTALLER's statement about the ioplug it built,"
-        echo "# and jasper.route.ring_assets refuses to arm a wide ring wire whose"
-        echo "# capability it cannot find here. Regenerate by redeploying."
+        echo "# Written by deploy/lib/install/ring-platform.sh. Do not edit: redeploy."
         echo "JTS_RING_IOPLUG_SHA256=${sha}"
         echo "JTS_RING_IOPLUG_CAPS=${caps}"
     } >"${tmp}"
@@ -247,108 +79,31 @@ record_ring_ioplug_provenance() {
     echo "  -> recorded ioplug provenance (caps=[${caps:-none}]) at ${JTS_RING_IOPLUG_PROVENANCE}"
 }
 
-# Withdraw the installer's vouch for whatever .so is installed.
-#
-# Called on every path where this deploy did NOT produce the installed plugin.
-# Absence of a record is fail-closed for the capability gate and reads as an
-# unvouched ioplug in the doctor, which is the correct verdict: the last thing
-# that could describe the binary on disk just failed.
 revoke_ring_ioplug_provenance() {
-    if [[ -e "${JTS_RING_IOPLUG_PROVENANCE}" ]]; then
-        rm -f "${JTS_RING_IOPLUG_PROVENANCE}"
-        echo "  WARN: revoked ${JTS_RING_IOPLUG_PROVENANCE} — this deploy cannot vouch for the installed ioplug" >&2
-    fi
+    rm -f "${JTS_RING_IOPLUG_PROVENANCE}"
 }
 
-# Install the product conf.d device definitions + the /dev/shm/jts-ring
-# directory lifecycle. Both are pure static files (no compile). Placing them
-# opens nothing on its own — the PCMs resolve, and the directory holds no ring
-# file until the coupling arms.
-# Kept separate from the build so the conf/tmpfiles land even on a box where
-# the C build failed (the doctor can then still report exactly which of the
-# three assets is missing).
 install_jts_ring_conf_assets() {
-    # 1. conf.d device definitions (system-wide, 0644, renderer-user
-    #    resolvable — the PR #214 class). install_alsa already created
-    #    /etc/alsa/conf.d; recreate defensively so ordering is not fragile.
-    local conf_src="${REPO_DIR}/deploy/alsa/conf.d/60-jts-ring.conf"
-    if [[ -f "${conf_src}" ]]; then
-        install -d -m 0755 /etc/alsa/conf.d
-        install_file_atomic -m 0644 "${conf_src}" /etc/alsa/conf.d/60-jts-ring.conf
-        echo "  Installed /etc/alsa/conf.d/60-jts-ring.conf (pcm.jts_ring_capture + pcm.jts_ring_playback + pcm.jts_ring_active_playback)"
-    else
-        echo "  WARN: ${conf_src} missing; jts_ring PCM definitions not installed" >&2
+    _install_file_rows \
+        "0644 deploy/alsa/conf.d/60-jts-ring.conf /etc/alsa/conf.d/60-jts-ring.conf" \
+        "0644 deploy/alsa/conf.d/62-jts-ring-grouping.conf /etc/alsa/conf.d/62-jts-ring-grouping.conf" \
+        "0644 deploy/alsa/conf.d/63-jts-ring-dac-content.conf /etc/alsa/conf.d/63-jts-ring-dac-content.conf" \
+        "0644 deploy/tmpfiles/jts-ring.conf /etc/tmpfiles.d/jts-ring.conf"
+    # A failure here heals at the next boot.
+    local reason
+    if ! reason="$(systemd-tmpfiles --create --prefix=/dev/shm/jts-ring 2>&1)"; then
+        echo "  WARN: /dev/shm/jts-ring waits for the next boot: ${reason//$'\n'/ }" >&2
     fi
-
-    # 1b. Grouping-ingress ring PCM (#2508). Same shape and same reason as the
-    #     block above: system-wide 0644 so any user can resolve the name.
-    #     It has three consumers now — snapclient's `--soundcard` and both
-    #     active-endpoint prechecks' CamillaDSP capture device, all naming
-    #     pcm.jts_ring_grouping (jasper/route/grouping_ring.py) — but a PCM
-    #     definition is still not an open, and only a BONDED active endpoint
-    #     opens it. On every solo box in the fleet this file costs one block
-    #     alsa-lib parses and nothing else.
-    local grouping_src="${REPO_DIR}/deploy/alsa/conf.d/62-jts-ring-grouping.conf"
-    if [[ -f "${grouping_src}" ]]; then
-        install -d -m 0755 /etc/alsa/conf.d
-        install_file_atomic -m 0644 "${grouping_src}" /etc/alsa/conf.d/62-jts-ring-grouping.conf
-        echo "  Installed /etc/alsa/conf.d/62-jts-ring-grouping.conf (pcm.jts_ring_grouping; the bonded endpoint's snapcast ingress)"
-    else
-        echo "  WARN: ${grouping_src} missing; grouping-ingress ring PCM not installed" >&2
-    fi
-
-    # 1c. DAC-content return ring PCM (#3118). Same shape and same reason as the
-    #     two blocks above: system-wide 0644 so any user can resolve the name.
-    #     A bonded DUMB member's snapclient opens it for write and jasper-outputd
-    #     reads it as that box's sole content source; every solo box parses one
-    #     block and opens nothing.
-    local dac_content_src="${REPO_DIR}/deploy/alsa/conf.d/63-jts-ring-dac-content.conf"
-    if [[ -f "${dac_content_src}" ]]; then
-        install -d -m 0755 /etc/alsa/conf.d
-        install_file_atomic -m 0644 "${dac_content_src}" /etc/alsa/conf.d/63-jts-ring-dac-content.conf
-        echo "  Installed /etc/alsa/conf.d/63-jts-ring-dac-content.conf (pcm.jts_ring_dac_content; a bonded dumb member's round-trip return)"
-    else
-        echo "  WARN: ${dac_content_src} missing; DAC-content return ring PCM not installed" >&2
-    fi
-
-    # 2. /dev/shm/jts-ring directory via tmpfiles.d. Group-writable +
-    #    setgid so the (root today) ring writer + reader share it, and a
-    #    non-root RENDERER in group `jts-ring` can create and write its lane's
-    #    ring there (U3 / P6). Applied immediately so a deploy
-    #    does not have to wait for a reboot; the tmpfiles entry also
-    #    recreates it on every boot (tmpfs is volatile). SHM files created
-    #    under it survive an outputd restart because the DIRECTORY persists
-    #    (the guardrail from the ring train).
-    local tmpfiles_src="${REPO_DIR}/deploy/tmpfiles/jts-ring.conf"
-    if [[ -f "${tmpfiles_src}" ]]; then
-        install_file_atomic -m 0644 "${tmpfiles_src}" /etc/tmpfiles.d/jts-ring.conf
-        # --create is idempotent; a failure here (e.g. group `jts-ring` not
-        # yet present on a partial box) must not fail the install — the
-        # dir self-heals on the next boot/apply. Capture stderr into the WARN
-        # so a PERSISTENT failure (not the transient partial-box case) carries
-        # its reason instead of a bare "deferred to next boot" with no cause.
-        # `if ! ...` keeps set -e from aborting on the non-zero exit.
-        local tmpfiles_err
-        if ! tmpfiles_err="$(systemd-tmpfiles --create --prefix=/dev/shm/jts-ring 2>&1)"; then
-            # Single-line the reason so the WARN stays one line.
-            tmpfiles_err="${tmpfiles_err//$'\n'/ }"
-            echo "  WARN: systemd-tmpfiles --create for /dev/shm/jts-ring deferred to next boot${tmpfiles_err:+: ${tmpfiles_err}}" >&2
-        fi
-        echo "  Installed /etc/tmpfiles.d/jts-ring.conf and applied /dev/shm/jts-ring"
-    else
-        echo "  WARN: ${tmpfiles_src} missing; /dev/shm/jts-ring lifecycle not installed" >&2
-    fi
+    echo "  Installed the jts_ring PCM definitions and /dev/shm/jts-ring"
 }
 
-# One entry point for install.sh main() — build + place all three assets.
 install_jts_ring_platform() {
     build_install_jts_ring_ioplug
     install_jts_ring_conf_assets
 }
 
-# Caller must first stop every unit in the canonical core-graph park and
-# restart-target lists. Lock files survive so every opener serializes on the
-# same transaction inode.
+# Only after every core-graph unit stopped. The lock files stay: every opener
+# serializes on the same inode.
 remove_stale_jts_ring_data_files() {
     rm -f \
         /dev/shm/jts-ring/program.ring \
