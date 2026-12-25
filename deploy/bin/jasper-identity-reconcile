@@ -23,7 +23,10 @@
 # 403, with no self-heal and no surface saying why.
 #
 # This script is the single writer of /var/lib/jasper/identity.env: a
-# small, always-fresh snapshot of the three names plus a collision flag.
+# small, always-fresh snapshot of the three names plus a collision flag,
+# written only when it changes so a steady speaker does not wear its SD card.
+# Each good run touches CHECKED_FILE; its mtime is the doctor's proof that
+# the timer still runs.
 # Consumers:
 #   - jasper.identity.identity_state.effective_hostnames extends the management-host
 #     allowlist behind the two HTTP guards (so a renamed speaker's UI keeps
@@ -47,6 +50,7 @@
 set -uo pipefail
 
 IDENTITY_FILE="${JASPER_IDENTITY_FILE:-/var/lib/jasper/identity.env}"
+CHECKED_FILE="${JASPER_IDENTITY_CHECKED_FILE:-/run/jasper-identity.checked}"
 JASPER_ENV_FILE="${JASPER_ENV_FILE:-/etc/jasper/jasper.env}"
 BUSCTL="${JASPER_BUSCTL:-busctl}"
 HOSTNAME_BIN="${JASPER_HOSTNAME_BIN:-hostname}"
@@ -69,7 +73,8 @@ Emits structured `event=identity_reconcile.<outcome>` lines on stderr
 ON TRANSITIONS (the recorded identity changed since the last run) and
 always under `--reason manual` — steady-state timer ticks are silent
 so the journal records changes, not heartbeats. Read-only apart from
-the identity file; never mutates jasper.env or restarts anything.
+the identity file and its /run stamp; never mutates jasper.env or
+restarts anything.
 EOF
 }
 
@@ -189,10 +194,8 @@ if [[ "$CONFIGURED_HOSTNAME" != "$AVAHI_HOSTNAME" ]]; then
     DRIFT=1
 fi
 
-CHECKED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-
-# The durable identity lines, WITHOUT the timestamp — built once so the
-# change detection below compares exactly what gets persisted.
+# Built once so the change detection below compares exactly what gets
+# persisted.
 IDENTITY_BODY="JASPER_IDENTITY_OS_HOSTNAME=${OS_HOSTNAME}
 JASPER_IDENTITY_AVAHI_HOSTNAME=${AVAHI_HOSTNAME}
 JASPER_IDENTITY_CONFIGURED_HOSTNAME=${CONFIGURED_HOSTNAME}
@@ -208,8 +211,7 @@ JASPER_IDENTITY_DRIFT=${DRIFT}"
 # hand is asking for the answer.
 CHANGED=1
 if [[ -f "$IDENTITY_FILE" ]]; then
-    PREV_BODY="$(grep -E '^JASPER_IDENTITY_' "$IDENTITY_FILE" 2>/dev/null \
-        | grep -v '^JASPER_IDENTITY_CHECKED_AT=' || true)"
+    PREV_BODY="$(grep -E '^JASPER_IDENTITY_' "$IDENTITY_FILE" 2>/dev/null || true)"
     [[ "$PREV_BODY" == "$IDENTITY_BODY" ]] && CHANGED=0
 fi
 VERBOSE=$CHANGED
@@ -220,30 +222,33 @@ VERBOSE=$CHANGED
 # fixed `.tmp` name self-overwrites, so a run killed mid-write can
 # never accumulate litter the way unique mktemp names would; the timer
 # serializes runs, so there is no concurrent writer to race.
-IDENTITY_DIR="$(dirname "$IDENTITY_FILE")"
-if ! mkdir -p "$IDENTITY_DIR" 2>/dev/null; then
-    emit error "reason=mkdir_failed dir=${IDENTITY_DIR}"
-    exit 0
-fi
-TMP_FILE="${IDENTITY_FILE}.tmp"
-if ! cat > "$TMP_FILE" 2>/dev/null <<EOF
-# Written by jasper-identity-reconcile — do not edit (rewritten every run).
+if [[ "$CHANGED" == "1" ]]; then
+    IDENTITY_DIR="$(dirname "$IDENTITY_FILE")"
+    if ! mkdir -p "$IDENTITY_DIR" 2>/dev/null; then
+        emit error "reason=mkdir_failed dir=${IDENTITY_DIR}"
+        exit 0
+    fi
+    TMP_FILE="${IDENTITY_FILE}.tmp"
+    if ! cat > "$TMP_FILE" 2>/dev/null <<EOF
+# Written by jasper-identity-reconcile — do not edit (rewritten on a change).
 # Effective network identity; consumed by
 # jasper.identity.identity_state.effective_hostnames (management allowlist),
 # /state.resilience.identity, and jasper-doctor.
 ${IDENTITY_BODY}
-JASPER_IDENTITY_CHECKED_AT=${CHECKED_AT}
 EOF
-then
-    emit error "reason=tmp_write_failed file=${TMP_FILE}"
-    exit 0
+    then
+        emit error "reason=tmp_write_failed file=${TMP_FILE}"
+        exit 0
+    fi
+    chmod 0644 "$TMP_FILE"
+    if ! mv -f "$TMP_FILE" "$IDENTITY_FILE"; then
+        rm -f "$TMP_FILE"
+        emit error "reason=rename_failed file=${IDENTITY_FILE}"
+        exit 0
+    fi
 fi
-chmod 0644 "$TMP_FILE"
-if ! mv -f "$TMP_FILE" "$IDENTITY_FILE"; then
-    rm -f "$TMP_FILE"
-    emit error "reason=rename_failed file=${IDENTITY_FILE}"
-    exit 0
-fi
+touch "$CHECKED_FILE" 2>/dev/null \
+    || emit error "reason=stamp_write_failed file=${CHECKED_FILE}"
 
 if [[ "$VERBOSE" != "1" ]]; then
     exit 0

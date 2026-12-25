@@ -9,6 +9,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 from jasper.identity.reader import resolve_hostname
@@ -511,8 +512,6 @@ def check_identity_coherence() -> CheckResult:
     JASPER_HOSTNAME no longer matches what the LAN resolves (stale env
     after a manual hostnamectl rename). A stopped reconciler timer shows
     as snapshot staleness."""
-    from datetime import datetime, timedelta, timezone
-
     from ...identity import identity_state
 
     label = "identity coherence"
@@ -532,17 +531,13 @@ def check_identity_coherence() -> CheckResult:
             reason=REASON_IDENTITY_FILE_MISSING,
         )
     stale_note = ""
-    raw_ts = snap.get("checked_at", "")
-    try:
-        checked = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
-        age = datetime.now(timezone.utc) - checked
-        if age > timedelta(minutes=15):
-            stale_note = (
-                f" (snapshot {int(age.total_seconds() // 60)} min old — "
-                "is jasper-identity-reconcile.timer running?)"
-            )
-    except ValueError:
-        stale_note = f" (unparseable checked_at: {raw_ts!r})"
+    checked_at = snap["checked_at"]
+    age_sec = None if checked_at is None else time.time() - checked_at
+    if age_sec is None or age_sec > 15 * 60:
+        last = "not since boot" if age_sec is None else f"{int(age_sec // 60)} min ago"
+        stale_note = (
+            f" (last checked: {last} — is jasper-identity-reconcile.timer running?)"
+        )
     names = (
         f"os={snap['os_hostname']} avahi={snap['avahi_hostname']} "
         f"configured={snap['configured_hostname']}"

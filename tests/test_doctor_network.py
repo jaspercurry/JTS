@@ -8,7 +8,6 @@ from __future__ import annotations
 import shutil
 import subprocess
 import urllib.error
-from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -254,11 +253,13 @@ def test_check_identity_coherence_verdicts(
     assert r.reason == reason
 
 
-def test_check_identity_coherence_discloses_a_stale_snapshot(monkeypatch, tmp_path):
-    old = (datetime.now(timezone.utc) - timedelta(hours=2)).strftime(
-        "%Y-%m-%dT%H:%M:%SZ"
-    )
-    _write_identity_env(tmp_path, monkeypatch, checked_at=old)
+@pytest.mark.parametrize(
+    "checked_age_sec", [7200.0, None], ids=["timer-stopped", "never-ran-this-boot"],
+)
+def test_check_identity_coherence_discloses_a_stale_snapshot(
+    monkeypatch, tmp_path, checked_age_sec,
+):
+    _write_identity_env(tmp_path, monkeypatch, checked_age_sec=checked_age_sec)
 
     r = doctor_network.check_identity_coherence()
 
@@ -269,12 +270,9 @@ def test_check_identity_coherence_discloses_a_stale_snapshot(monkeypatch, tmp_pa
 def test_check_identity_coherence_stale_collision_warns(monkeypatch, tmp_path):
     """A collision on a stale snapshot (the reconciler timer may be dead)
     can't be asserted live, so it warns instead of failing."""
-    old = (datetime.now(timezone.utc) - timedelta(hours=2)).strftime(
-        "%Y-%m-%dT%H:%M:%SZ"
-    )
     _write_identity_env(
         tmp_path, monkeypatch,
-        collision="1", avahi="jts3-2.local", checked_at=old,
+        collision="1", avahi="jts3-2.local", checked_age_sec=7200.0,
     )
 
     r = doctor_network.check_identity_coherence()

@@ -52,6 +52,7 @@ def _setup(tmp_path: Path, *, os_hostname: str, busctl_reply: str | None,
     env.update({
         "PATH": f"{bin_dir}:{env['PATH']}",
         "JASPER_IDENTITY_FILE": str(tmp_path / "identity.env"),
+        "JASPER_IDENTITY_CHECKED_FILE": str(tmp_path / "checked"),
         "JASPER_ENV_FILE": str(env_file),
         # Use the fakes regardless of what's installed on this machine.
         "JASPER_BUSCTL": "busctl",
@@ -92,7 +93,6 @@ def test_steady_state(tmp_path):
     assert identity["JASPER_IDENTITY_COLLISION"] == "0"
     assert identity["JASPER_IDENTITY_DRIFT"] == "0"
     assert identity["JASPER_IDENTITY_AVAHI_AVAILABLE"] == "1"
-    assert identity["JASPER_IDENTITY_CHECKED_AT"]
     # First run = no previous snapshot = a transition; it logs.
     assert "event=identity_reconcile.steady" in proc.stderr
 
@@ -190,10 +190,10 @@ def test_hostname_inputs(
 # ----------------------------------------------------------------------
 
 
-def test_steady_rerun_is_journal_silent(tmp_path):
-    """The 5-minute timer must not write heartbeat lines: an unchanged
-    identity logs NOTHING (the file is still rewritten with a fresh
-    CHECKED_AT for the doctor's staleness probe)."""
+def test_steady_rerun_touches_only_the_stamp(tmp_path):
+    """The 5-minute timer must not write heartbeats: an unchanged identity
+    logs NOTHING and leaves identity.env on the SD card alone, while the
+    /run stamp the doctor's staleness probe reads moves on."""
     env = _setup(
         tmp_path,
         os_hostname="jts3",
@@ -202,10 +202,15 @@ def test_steady_rerun_is_journal_silent(tmp_path):
     )
     first, _ = _invoke(env)
     assert "event=identity_reconcile.steady" in first.stderr
-    second, identity = _invoke(env)
+    identity_file, stamp = tmp_path / "identity.env", tmp_path / "checked"
+    written = identity_file.stat()
+    os.utime(stamp, (0, 0))
+    second, _ = _invoke(env)
     assert second.returncode == 0, second.stderr
     assert second.stderr.strip() == ""
-    assert identity["JASPER_IDENTITY_CHECKED_AT"]
+    rerun = identity_file.stat()
+    assert (rerun.st_ino, rerun.st_mtime_ns) == (written.st_ino, written.st_mtime_ns)
+    assert stamp.stat().st_mtime > 0
 
 
 def test_manual_reason_always_logs(tmp_path):
