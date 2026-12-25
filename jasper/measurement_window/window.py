@@ -4,12 +4,12 @@
 
 """Measurement-window coordinator.
 
-`measurement_window()` is an async context manager that pauses everything that
-would interfere with a clean room measurement, then restores on exit: mux's
-diagnostic gate (every music lane), voice_daemon's WakeLoop plus outputd's
-content meter via MEASURE_PAUSE, and jasper-control's source-observed volume
-writes. CamillaDSP is NOT paused — the sweep must take the same DSP path music
-takes. Each enforcement point keeps a self-expiring lease of its own.
+`measurement_window()` pauses everything that would interfere with a clean room
+measurement, then restores on exit: mux's diagnostic gate (every music lane),
+voice_daemon's WakeLoop plus fan-in's content meter via MEASURE_PAUSE, and
+jasper-control's volume level writes. CamillaDSP is NOT paused: the sweep must
+take the same DSP path music takes. Each enforcement point keeps a self-expiring
+lease of its own.
 """
 from __future__ import annotations
 
@@ -32,11 +32,9 @@ from jasper.platform.log_event import log_event
 logger = logging.getLogger("jasper.measurement_window")
 
 
-# Renew the voice-side crash-recovery timer while a window is open; a capture
-# may wait up to eight minutes for a human. This plus
-# VOICE_MEASURE_PAUSE_TIMEOUT_SEC must stay under the daemon's
-# voice_lease.MEASUREMENT_AUTOCLEAR_SEC. Also the volume hold's
-# cadence; only the volume hold and the mux gate retry a failed renewal.
+# Cadence of the voice pause's and the volume hold's renewals: one window can span
+# a whole run (ADR-0305). This plus VOICE_MEASURE_PAUSE_TIMEOUT_SEC must stay under
+# the daemon's voice_lease.MEASUREMENT_AUTOCLEAR_SEC.
 MEASUREMENT_LEASE_REFRESH_SEC = 60.0
 # Back-off before re-trying a failed mux-gate or volume-hold renewal; a failed
 # voice renewal aborts the window instead.
@@ -48,34 +46,31 @@ VOICE_MEASURE_PAUSE_TIMEOUT_SEC = 3.0
 MEASUREMENT_FANIN_LABEL = "correction"
 MEASUREMENT_GATE_OWNER = "correction-measurement"
 MEASUREMENT_GATE_REFRESH_SEC = 20.0
-# Inter-attempt sleep for _release_measurement_gate's confirm loop on the way
-# OUT, not the refresh loop above (which backs off on MEASUREMENT_LEASE_RETRY_SEC).
+# Inter-attempt sleep for _release_measurement_gate, on the way OUT; the refresh
+# loop backs off on MEASUREMENT_LEASE_RETRY_SEC.
 MEASUREMENT_GATE_RETRY_SEC = 0.1
-# Deadline for one jasper-mux control round trip: connect, send, reply, close,
-# so a wedged UDS cannot outlive it while mux's lease ages. NOT the voice
-# daemon's VOICE_MEASURE_PAUSE_TIMEOUT_SEC, which merely shares a value today.
+# Deadline for one jasper-mux control round trip, so a wedged UDS cannot outlive it
+# while mux's lease ages. NOT the voice daemon's VOICE_MEASURE_PAUSE_TIMEOUT_SEC,
+# which merely shares its value.
 MEASUREMENT_GATE_COMMAND_TIMEOUT_SEC = 3.0
 # Abort the owning window before mux's availability lease
 # (mux.FANIN_TEST_LEASE_SEC) can expire and reopen music into a live sweep. mux
 # stamps its expiry before replying, so what has to clear that lease counts
 # MEASUREMENT_GATE_COMMAND_TIMEOUT_SEC twice.
 MEASUREMENT_GATE_ABORT_SEC = 40.0
-# jasper-control's volume-observation hold — the window's THIRD lease, stopping
-# source-observed volume writes reaching the fader a measurement holds.
+# jasper-control's volume hold: it refuses volume level writes over HTTP while a
+# measurement holds the fader.
 MEASUREMENT_HOLD_PATH = "/measurement/hold"
 MEASUREMENT_HOLD_RELEASE_PATH = "/measurement/release"
-# One jasper-control round trip. Loopback HTTP with no pooling, so this is a
-# wedged-daemon bound, not a latency budget.
+# One jasper-control round trip. Loopback HTTP, so this is a wedged-daemon bound,
+# not a latency budget.
 MEASUREMENT_HOLD_COMMAND_TIMEOUT_SEC = 3.0
-# The isolation mode declared to jasper-control; only `gate` exists today. See
-# jasper.measurement_window.hold.MEASUREMENT_HOLD_MODES.
+# The isolation mode declared to jasper-control, one of hold.MEASUREMENT_HOLD_MODES.
 MEASUREMENT_HOLD_MODE = "gate"
 
-# Mutual-exclusion flag for measurement_window(): only one window may be open
-# at a time. Per-PROCESS, guarded by a plain check-and-set before the first
-# await. NOT an asyncio.Lock: a Lock binds to one loop and would break the
-# per-test asyncio.run() loops. Cross-process exclusion is jasper-control's
-# measurement hold.
+# One window at a time per PROCESS: a plain check-and-set before the first await.
+# NOT an asyncio.Lock, which binds to one loop and would break the per-test
+# asyncio.run() loops. Cross-process exclusion is jasper-control's measurement hold.
 _window_active = False
 
 
@@ -145,8 +140,8 @@ async def _release_measurement_gate(
 ) -> None:
     """Release our mux gate, retrying and requiring owner-aware landed state.
 
-    ``allow_other_owner`` is only for cleanup after an indeterminate acquire.
-    It permits a concurrently held commissioning gate to remain untouched.
+    ``allow_other_owner`` is only for cleanup after an indeterminate acquire: a
+    gate another owner holds stays untouched.
     """
 
     last_error = "mux did not confirm release"
@@ -216,14 +211,9 @@ async def _release_measurement_gate(
     )
 
 
-# A module attribute on purpose: tests monkeypatch it the way they monkeypatch
-# `_mux_socket_command`.
+# Tests monkeypatch this attribute.
 async def _measurement_hold_command(path: str, body: dict) -> tuple[int, dict]:
-    """One POST to jasper-control's measurement-hold surface.
-
-    Returns ``(status, decoded-body)``; transport failures propagate and the
-    callers own the policy.
-    """
+    """Transport failures propagate; the callers own the policy."""
     client = AsyncControlClient(timeout=MEASUREMENT_HOLD_COMMAND_TIMEOUT_SEC)
     response = await client.post(path, body)
     try:
@@ -234,14 +224,12 @@ async def _measurement_hold_command(path: str, body: dict) -> tuple[int, dict]:
 
 
 async def _acquire_measurement_hold(owner: str) -> bool:
-    """Take (or renew) jasper-control's volume-observation hold.
+    """Take (or renew) jasper-control's volume hold; True when it is ours.
 
-    Returns True when the hold is ours, False when it could not be taken.
-    Fail-soft on unreachable — the only writer this lease holds back is served
-    BY jasper-control, so a down daemon cannot cause the hazard — and
-    fail-CLOSED on 409, which is a different measurement holding the speaker
-    and the cross-process mutex ``_window_active`` cannot be. False means "not
-    yet": the caller's refresh task retries unconditionally.
+    Fail-soft on unreachable: the writes this lease holds back are served BY
+    jasper-control, so a down daemon cannot cause the hazard. Fail-CLOSED on 409:
+    a different measurement holds the speaker, the cross-process mutex
+    ``_window_active`` cannot be. False means "not yet": the refresh task retries.
     """
     try:
         status, payload = await _measurement_hold_command(
@@ -256,7 +244,7 @@ async def _acquire_measurement_hold(owner: str) -> bool:
         UnicodeError,
         asyncio.TimeoutError,
     ) as exc:
-        # RuntimeError covers platform.control_client's ControlError without importing it.
+        # RuntimeError covers platform.control_client's ControlError.
         logger.warning(
             "jasper-control measurement hold unavailable (%s) — proceeding "
             "without it; host-slider volume observations are not held off",
@@ -282,13 +270,10 @@ async def _acquire_measurement_hold(owner: str) -> bool:
 
 
 async def _release_measurement_hold(owner: str) -> None:
-    """Release jasper-control's hold. Never raises.
+    """Never raises: the hold self-expires after ``hold.MEASUREMENT_HOLD_TTL_SEC``.
 
-    A failed release is recoverable without an operator: the hold self-expires
-    after ``hold.MEASUREMENT_HOLD_TTL_SEC``. Same reasoning — and
-    the same ERROR-log-and-move-on shape — as the ``MEASURE_RESUME`` failure
-    path below, and deliberately unlike the mux gate, whose failed release
-    leaves household music silent and therefore must be surfaced.
+    Unlike the mux gate, whose failed release leaves household music silent and
+    therefore must be surfaced.
     """
     try:
         status, payload = await _measurement_hold_command(
@@ -322,14 +307,12 @@ async def _release_measurement_hold(owner: str) -> None:
 async def _stop_lease_refresh(
     task: "asyncio.Task[MeasurementWindowError | None] | None", label: str,
 ) -> MeasurementWindowError | None:
-    """Cancel one lease-renewal task and absorb whatever it died of; return
-    the error it gave up with, if it aborted the window.
+    """Cancel one lease-renewal task; return the error it gave up with, if it
+    aborted the window.
 
-    Renewal is resilience-only: a dead background task must never bypass
-    MEASURE_RESUME, the mux-gate release, or the volume-hold release, so its
-    failure is logged and swallowed rather than propagated out of ``finally``.
-    One helper for all three leases — three literal copies of this drifted the
-    moment a third lease arrived.
+    A dead renewal task must never bypass MEASURE_RESUME, the mux-gate release, or
+    the volume-hold release, so its failure is logged rather than propagated out of
+    ``finally``.
     """
     if task is None:
         return None
@@ -348,9 +331,9 @@ async def _voice_uds_command(
 ) -> dict[str, Any]:
     """voice_daemon's control socket WITHOUT platform.uds's connect retry.
 
-    ``VOICE_MEASURE_PAUSE_TIMEOUT_SEC`` is the daemon's drain contract, not a
-    transport allowance: letting a connect retry eat into it would fail a
-    strict window against a daemon that answered inside its own budget.
+    ``VOICE_MEASURE_PAUSE_TIMEOUT_SEC`` is the daemon's drain contract: a connect
+    retry that ate into it would fail a window against a daemon that answered
+    inside its own budget.
     """
     return await daemon_command(
         socket_path, cmd, timeout=timeout, daemon="voice_daemon",
@@ -385,16 +368,13 @@ async def _check_no_active_voice_session(socket_path: str) -> None:
 
 
 async def _refresh_measurement_hold(gate_owner: str, hold_ours: asyncio.Event) -> None:
-    """Renew jasper-control's volume hold until cancelled; ``hold_ours`` is
-    set while the hold is this window's.
+    """Renew jasper-control's volume hold until cancelled; ``hold_ours`` is set
+    while the hold is this window's.
 
-    Started UNCONDITIONALLY, including when the first acquire did not land,
-    because this loop both renews and RETRIES: jasper-control is restarted
-    by every deploy and is not socket-activated. A renewal that cannot land
-    retries on the shared back-off and does NOT clear ``hold_ours`` (a lost
-    response may still have landed). A 409 is the one definitive answer — a
-    different owner holds it — so renewal stops and cleanup responsibility
-    is dropped."""
+    Also RETRIES a first acquire that did not land: jasper-control is restarted by
+    every deploy and is not socket-activated. A failed renewal does NOT clear
+    ``hold_ours`` (a lost response may still have landed); a 409 does, and ends
+    renewal, because a different owner holds it."""
     delay = MEASUREMENT_LEASE_REFRESH_SEC if hold_ours.is_set() else MEASUREMENT_LEASE_RETRY_SEC
     while True:
         await asyncio.sleep(delay)
@@ -504,9 +484,8 @@ async def _pause_voice(
 
 async def _resume_voice(voice_socket_path: str) -> None:
     try:
-        # A plain read deadline, NOT VOICE_MEASURE_PAUSE_TIMEOUT_SEC:
-        # RESUME has no in-playout drain to wait out, and giving up
-        # here is recoverable via the daemon's auto-clear.
+        # A plain read deadline, NOT VOICE_MEASURE_PAUSE_TIMEOUT_SEC: RESUME has
+        # no in-playout drain to wait out, and giving up here is recoverable.
         await _voice_uds_command(voice_socket_path, wire.VOICE_MEASURE_RESUME, timeout=3.0)
     except _VOICE_ERRORS as e:
         logger.error(
@@ -527,15 +506,14 @@ async def measurement_window(
     """Isolate fan-in's correction lane and pause voice, yield, restore.
 
     Voice fails closed: the window opens only when voice STATUS is trustworthy
-    and MEASURE_PAUSE armed a drained pause. ``skip_voice_pause`` is for a
-    caller whose jasper-voice is not running (parked, or stopped by the caller);
-    ``skip_music_isolation`` is for tests. An isolation loss cancels the task
-    that entered the window. ``gate_owner`` must be an owner mux has registered.
-    Raises MeasurementWindowError when a precondition fails or isolation cannot
-    be proven or restored.
+    and MEASURE_PAUSE armed a drained pause. ``skip_voice_pause`` is for a caller
+    whose jasper-voice is not running (parked, or stopped by the caller);
+    ``skip_music_isolation`` is for tests. An isolation loss cancels the task that
+    entered the window. ``gate_owner`` is the ONE name of this measurement across
+    mux, jasper-control and /state. Raises MeasurementWindowError when a
+    precondition fails or isolation cannot be proven or restored.
     """
-    # Mutual exclusion: check-and-set BEFORE the first await so it is atomic on
-    # the single background loop. A second concurrent window fails fast.
+    # Check-and-set BEFORE the first await, so it is atomic on one loop.
     global _window_active
     if _window_active:
         raise MeasurementWindowError(
@@ -555,15 +533,12 @@ async def measurement_window(
     measurement_owner_task = asyncio.current_task()
 
     try:
-        # Precondition: no active voice session. Inside the try so the window
-        # flag is cleared even when this raises.
+        # Inside the try, so the window flag is cleared even when this raises.
         if not skip_voice_pause:
             await _check_no_active_voice_session(voice_socket_path)
 
-        # Taken BEFORE the mux gate and the voice pause so a conflicting second
-        # measurement is refused before this window disturbs anything, and
-        # released LAST. `gate_owner` doubles as the hold owner so ONE name
-        # identifies this measurement across mux, jasper-control and /state.
+        # Taken BEFORE the mux gate and the voice pause, so a conflicting second
+        # measurement is refused before this window disturbs anything.
         if await _acquire_measurement_hold(gate_owner):
             hold_ours.set()
         hold_refresh_task = asyncio.create_task(
@@ -571,10 +546,8 @@ async def measurement_window(
         )
 
         if not skip_music_isolation:
-            # Gate first: even a renderer that races its stop cannot enter the
-            # mix. Cleanup responsibility is established BEFORE the command, so
-            # a lost response still releases this exact owner and never
-            # commissioning's gate.
+            # Cleanup responsibility is established BEFORE the command, so a lost
+            # response still releases this exact owner's gate and never another's.
             measurement_gate_cleanup_required = True
             await _acquire_measurement_gate(gate_owner=gate_owner)
             measurement_gate_acquired = True
@@ -583,8 +556,7 @@ async def measurement_window(
             )
 
         if not skip_voice_pause:
-            # Establish cleanup responsibility before PAUSE: a lost response may
-            # still have armed the voice gate.
+            # Before PAUSE: a lost response may still have armed the voice gate.
             voice_pause_cleanup_required = True
             lease_refresh_task = await _pause_voice(voice_socket_path, measurement_owner_task)
 
@@ -594,10 +566,9 @@ async def measurement_window(
         )
         yield
     finally:
-        # Release the mutex in an INNER finally — after the restore I/O but
-        # guaranteed even if it raises. Clearing it before these awaits would
-        # let a queued second window run during restoration; clearing it only on
-        # the success path would strand it True forever after a raising restore.
+        # The mutex clears in an INNER finally: after the restore I/O, or a queued
+        # second window would run during restoration, and even if that I/O raises,
+        # or the mutex would stay taken forever.
         try:
             measurement_gate_lease_error = await _stop_lease_refresh(
                 measurement_gate_refresh_task, "measurement gate",
@@ -606,7 +577,6 @@ async def measurement_window(
             voice_lease_error = await _stop_lease_refresh(
                 lease_refresh_task, "measurement lease",
             )
-            # Restore voice first, then release mux's music-isolation gate.
             if voice_pause_cleanup_required:
                 await _resume_voice(voice_socket_path)
             gate_release_error: MeasurementWindowError | None = None
@@ -620,8 +590,8 @@ async def measurement_window(
                     # If release truly did not land, the still-held mux gate
                     # keeps music silent; surface the action required.
                     gate_release_error = exc
-            # Hold last: LIFO against the acquire order, so no second
-            # measurement can take the speaker while this one still restores.
+            # Hold last, so no second measurement can take the speaker while this
+            # one still restores.
             if hold_ours.is_set():
                 await _release_measurement_hold(gate_owner)
             logger.info("measurement window CLOSED")
@@ -638,34 +608,29 @@ async def measurement_window(
 class HeldWindow:
     """A ``measurement_window`` held open for a caller that is not on its loop.
 
-    ``hold`` is the plain park; ``holding`` is for a caller already on a loop
-    that needs its own body and parking policy inside the window. A release
-    arriving before the loop exists is honoured rather than lost, and
-    ``entered`` is signalled from the one ``finally`` below, after
-    ``on_failure`` has published what the failure means. Which phase ``error``
-    belongs to is read off ``held`` and ``lost``.
+    ``hold`` parks until ``release``; ``holding`` runs the caller's own body inside
+    the window. A release arriving before the loop exists is honoured rather than
+    lost. Which phase ``error`` belongs to is read off ``held`` and ``lost``.
     """
 
     def __init__(self, **window_kwargs: Any) -> None:
         self._window_kwargs = window_kwargs
         #: Unblocks a waiting caller: the window is up, or holding it failed.
         self.entered = threading.Event()
-        #: True once the window actually opened.
         self.held = False
         #: The window ended before anyone released it — its isolation is gone
         #: and whatever the caller is doing has to stop.
         self.lost = threading.Event()
-        #: The one failure this hold produced, if any.
         self.error: BaseException | None = None
         self._releasing = threading.Event()
         self._release: asyncio.Event | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
 
     def release(self) -> None:
-        """Ask the hold to exit. Thread-safe, and safe before ``hold`` runs."""
+        """Thread-safe, and safe before ``hold`` runs."""
 
-        # Ordered before the wake-up: `hold` re-checks this flag once it owns
-        # the asyncio.Event, so an early release is honoured there.
+        # Ordered before the wake-up: `holding` re-checks this flag once it owns the
+        # asyncio.Event, so an early release is honoured there.
         self._releasing.set()
         if self._loop is None or self._release is None:
             return
@@ -680,8 +645,7 @@ class HeldWindow:
     ) -> AsyncIterator[asyncio.Event]:
         """Enter the window, yield the Event ``release`` sets. ON its loop.
 
-        The failure is recorded here, handed to ``on_failure`` to publish, then
-        re-raised for the caller to suppress or not.
+        A failure is recorded, handed to ``on_failure``, then re-raised.
         """
 
         try:
@@ -702,11 +666,10 @@ class HeldWindow:
             self.entered.set()
 
     async def hold(self) -> None:
-        """Enter the window and park until released. Run this ON its loop."""
+        """Park until released. Run this ON its loop."""
 
-        # BaseException, not Exception: measurement_window aborts a lost window
-        # by CANCELLING the task that entered it — this one. `holding` records
-        # the failure, so swallowing it here just lets this loop finish.
+        # BaseException, not Exception: measurement_window aborts a lost window by
+        # CANCELLING the task that entered it, this one. `holding` has recorded it.
         with suppress(BaseException):
             async with self.holding() as release:
                 self.entered.set()
