@@ -1,18 +1,9 @@
 # Default ALSA rate converter for every `plug:` / `plughw:` rate
-# conversion on the box. Rendered from
-# /var/lib/jasper/audio_quality.env by jasper-render-asound-conf.
-# The supported values here are libsamplerate's sinc converters:
-# samplerate_medium (default) and samplerate_best. If
-# libasound2-plugins isn't installed, ALSA falls back to the built-in
-# "linear" resampler -- the failure mode that produced ~12 dB of
-# 4-8 kHz loss in shairport's 44.1->48 plug, crippling AEC
-# speech-band performance (May 2026 investigation). Affects:
-#   - shairport-sync writing shairport_substream (44.1k → 48k)
-#   - bluealsa-aplay's plug operations
-# Medium preserves the speech/AEC band while saving CPU; Best keeps
-# the highest-frequency edge for critical listening. Toggle at
-# http://jts.local/system/.
-defaults.pcm.rate_converter "__RATE_CONVERTER__"
+# conversion on the box, such as Spotify and Bluetooth at 44.1 kHz.
+# See ADR-0508. If libasound2-plugins isn't installed, ALSA falls back to
+# the built-in "linear" resampler, which loses ~12 dB at 4-8 kHz and
+# cripples AEC speech-band performance.
+defaults.pcm.rate_converter "samplerate_medium"
 
 # /etc/asound.conf — installed by deploy/install.sh with outputd_dac blocks
 # rendered by deploy/lib/jasper-asound-render.sh for the selected final-output
@@ -88,7 +79,7 @@ defaults.pcm.rate_converter "__RATE_CONVERTER__"
 #   0 — librespot          (Spotify Connect)
 #   1 — shairport-sync     (AirPlay 2)
 #   2 — bluealsa-aplay     (Bluetooth A2DP)
-#   3 — USB lane's silent fallback while DIRECT gadget capture is off
+#   3 — no alias: fan-in captures USB-in DIRECT
 #   4 — correction/test sweeps
 #   5-7 — no alias here. The owner records why they stay reserved.
 #

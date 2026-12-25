@@ -55,6 +55,7 @@ install_snd_aloop_options() {
 }
 
 install_alsa() {
+    local rendered
     install -d -m 0755 /etc/modules-load.d /etc/alsa/conf.d /etc/modprobe.d
     install_file_atomic -m 0644 \
         "${REPO_DIR}/deploy/modules-load.d/snd-aloop.conf" \
@@ -75,26 +76,15 @@ install_alsa() {
         echo "  Backed up pre-existing /etc/asound.conf (.pre-jasper.*)."
     fi
     install -d -m 0755 "${ENV_DIR}"
-    ensure_state_dir
-    install_file_atomic -m 0755 \
-        "${REPO_DIR}/deploy/bin/jasper-render-asound-conf" \
-        /usr/local/sbin/jasper-render-asound-conf
-    if [[ ! -e "${STATE_DIR}/audio_quality.env" ]]; then
-        jasper_env_file_set "${STATE_DIR}/audio_quality.env" \
-            JASPER_ALSA_RATE_CONVERTER samplerate_medium 0644 0770
-        echo "  /var/lib/jasper/audio_quality.env defaulted to samplerate_medium."
-    fi
-    # 2775 root:jasper (setgid): jasper-control renders here; o+rx stays so non-root renderers can read the /etc/asound.conf symlink.
-    install -d -m 2775 -o root -g jasper /var/lib/jasper-asound
+    # o+rx so non-root renderers can read through the /etc/asound.conf symlink.
+    install -d -m 0755 -o root -g root /var/lib/jasper-asound
     install_file_atomic -m 0644 \
         "${REPO_DIR}/deploy/alsa/asoundrc.jasper" \
         "${ENV_DIR}/asoundrc.jasper.source"
-    jasper_asound_render_template \
-        "${ENV_DIR}/asoundrc.jasper.source" \
-        "${ENV_DIR}/asoundrc.jasper.template"
-    chmod 0644 "${ENV_DIR}/asoundrc.jasper.template"
-    /usr/local/sbin/jasper-render-asound-conf
+    rendered="$(mktemp)"
+    jasper_asound_render_template "${ENV_DIR}/asoundrc.jasper.source" "${rendered}"
+    install_file_atomic -m 0644 "${rendered}" /var/lib/jasper-asound/asound.conf
+    rm -f -- "${rendered}"
     ln -sfn /var/lib/jasper-asound/asound.conf /etc/asound.conf
-    chmod 0644 /var/lib/jasper-asound/asound.conf
     echo "  Wrote /etc/asound.conf with fan-in and outputd lanes"
 }

@@ -84,7 +84,7 @@ def _make_handler(
     def _post_proxy(handler: BaseHTTPRequestHandler) -> None:
         path = route_path(handler.path)
         body = None
-        if path in ("/audio-quality", "/usb-latency"):
+        if path == "/usb-latency":
             try:
                 length = int(handler.headers.get("Content-Length") or "0")
             except ValueError:
@@ -112,7 +112,6 @@ def _make_handler(
         "/restart/audio": _post_proxy,
         "/reboot": _post_proxy,
         "/poweroff": _post_proxy,
-        "/audio-quality": _post_proxy,
         "/usb-latency": _post_proxy,
     }
 

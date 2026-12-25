@@ -37,19 +37,6 @@ export function defList(rows, modifier = "") {
   );
 }
 
-// Choice card (the Medium/Best audio-conversion toggle). aria-pressed marks
-// the active option; onClick fires the apply.
-export function choiceCard({ title, body, active, onClick }) {
-  return h("button.choice", {
-    type: "button",
-    onclick: onClick,
-    "attr:aria-pressed": active ? "true" : "false",
-  },
-    h("p.choice__title", null, title),
-    h("p.choice__body", null, body),
-  );
-}
-
 // Collapsible section. The open state lives on the element's dataset, so a
 // poll that re-renders the body never reopens/closes it.
 export function collapsible({ title, open = true, body, onToggle = null }) {

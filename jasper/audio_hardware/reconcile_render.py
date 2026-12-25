@@ -2,10 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""What the reconcile pass renders from its verdict: the asound template
-(published through ``jasper-render-asound-conf``), the shm-ring conf.d slot
-period, the flat cutover graph, and the boot statefile the graph selector
-proves for the saved topology.
+"""What the reconcile pass renders from its verdict: asound.conf, the shm-ring
+conf.d slot period, the flat cutover graph, and the boot statefile the graph
+selector proves for the saved topology.
 
 Each step takes the pass and states its result on the pass's journal line;
 ``Pass.execute`` decides the order.
@@ -32,16 +31,35 @@ def render_asound_if_needed(run: Pass) -> bool:
             "asound_skip", source_template=run.asound_source_template, missing=1
         )
         return False
-    destination = Path(run.asound_template)
+    try:
+        return _publish_asound(run, source, Path(run.asound_conf))
+    except OSError as exc:
+        # Fails the unit for the same reason as a rejected candidate:
+        # nothing has been stopped or restarted yet, while continuing would
+        # restart outputd against an asound.conf naming a different DAC
+        # than the outputd.env this pass already committed.
+        raise _Abort(
+            run.rejected_stage_exit(
+                "asound_render_failed",
+                stage="asound_conf",
+                detail=_log_token(f"{type(exc).__name__}: {exc}"),
+                output_dac_id=run.output_dac_id,
+                output_dac_card=_log_token(run.output_dac_card),
+                preserved_existing=1,
+            )
+        ) from None
+
+
+def _publish_asound(run: Pass, source: Path, destination: Path) -> bool:
     _ensure_dir(destination.parent, 0o755)
     handle, tmp = tempfile.mkstemp(
         prefix=destination.name + ".", dir=destination.parent
     )
     os.close(handle)
-    run.asound_template_temp = tmp
-    # Render and validate BEFORE replacing the live template: a card-less
+    run.asound_conf_temp = tmp
+    # Render and validate BEFORE replacing the live asound.conf: a card-less
     # recognized DAC makes the shared renderer fail closed, and an ignored
-    # failure would clobber the working source with an empty file.
+    # failure would clobber the working file with an empty one.
     rendered = subprocess.run(
         [
             "bash",
@@ -61,7 +79,6 @@ def render_asound_if_needed(run: Pass) -> bool:
         },
     )  # unbounded: bounded only by the unit's own TimeoutStartSec=50s
     if rendered.returncode != 0 or os.path.getsize(tmp) == 0:
-        os.unlink(tmp)
         run.log(
             "asound_render_failed",
             stage="source_template",
@@ -71,38 +88,11 @@ def render_asound_if_needed(run: Pass) -> bool:
             preserved_existing=1,
         )
         return False
-    os.chmod(tmp, 0o644)
     if destination.is_file() and destination.read_bytes() == Path(tmp).read_bytes():
-        os.unlink(tmp)
         return False
-    try:
-        rc = subprocess.run(
-            [run.render_asound_conf],
-            check=False,
-            env={**os.environ, "JASPER_ASOUND_TEMPLATE": tmp},
-        ).returncode  # unbounded: same gap as the render_asound_conf call above
-    except OSError:
-        # An absent or non-executable renderer is the shell's own 127, and
-        # it refuses for the same reason a nonzero one does. Uncaught it
-        # escaped main() (which handles only _Abort/SystemExit), skipping
-        # the mixer-pin restart and leaking this template.
-        rc = 127
-    if rc != 0:
-        os.unlink(tmp)
-        # Fails the unit for the same reason as a rejected candidate:
-        # nothing has been stopped or restarted yet, while continuing would
-        # restart outputd against an asound.conf naming a different DAC
-        # than the outputd.env this pass already committed.
-        raise _Abort(
-            run.rejected_stage_exit(
-                "asound_render_failed",
-                stage="asound_conf",
-                rc=rc,
-                output_dac_id=run.output_dac_id,
-                output_dac_card=_log_token(run.output_dac_card),
-                preserved_existing=1,
-            )
-        )
+    # World-readable: the renderers run as their own users and resolve their
+    # PCM names here.
+    os.chmod(tmp, 0o644)
     os.replace(tmp, destination)
     run.log(
         "asound_rendered",

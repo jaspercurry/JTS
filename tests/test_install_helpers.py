@@ -1188,8 +1188,6 @@ rmmod() { :; }
 modprobe() { :; }
 _set_reboot_required_reason() { :; }
 select_audio_hardware_roles() { :; }
-ensure_state_dir() { :; }
-jasper_env_file_set() { :; }
 jasper_asound_render_template() { :; }
 install_alsa
 """
@@ -1214,8 +1212,8 @@ _AUDIO_PATH_SITES = [
     ("ring-platform.sh", _RING_CONF_SITE, "etc/tmpfiles.d/jts-ring.conf", 0o644),
     ("alsa.sh", _ALSA_SITE, "etc/modules-load.d/snd-aloop.conf", 0o644),
     ("alsa.sh", _ALSA_SITE, "etc/modprobe.d/snd-aloop.conf", 0o644),
-    ("alsa.sh", _ALSA_SITE, "usr/local/sbin/jasper-render-asound-conf", 0o755),
     ("alsa.sh", _ALSA_SITE, "etc/jasper/asoundrc.jasper.source", 0o644),
+    ("alsa.sh", _ALSA_SITE, "var/lib/jasper-asound/asound.conf", 0o644),
     ("dsp-runtime.sh", _CAMILLA_SITE, "opt/camilladsp/camilladsp", 0o755),
 ]
 

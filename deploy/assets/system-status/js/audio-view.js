@@ -7,42 +7,13 @@
 // only composes shared cards and keeps optional failures isolated.
 
 import { h } from "/assets/shared/js/dom.js";
-import {
-  livePill, titledCard, choiceCard, collapsible, renderSection,
-} from "./components.js";
-import { AUDIO_OPTIONS, updateAudioQuality, updateUsbLatency } from "./sections.js";
+import { livePill, titledCard, collapsible, renderSection } from "./components.js";
+import { updateUsbLatency } from "./sections.js";
 import { fmtEpochAgo } from "./format.js";
 import {
   unavailableBody, currentStreamBody, issuesBody, otherSources, sourcesBody,
   technicalBody, refreshRelativeTimes, usbSourceOff,
 } from "./audio-sections.js";
-
-function buildAudioQuality(handlers) {
-  const requested = h("dd", null, "—");
-  const active = h("dd", null, "—");
-  const status = h("p.info-card__note", null, "");
-  const buttons = AUDIO_OPTIONS.map((opt) => ({
-    converter: opt.converter,
-    el: choiceCard({
-      title: opt.label, body: opt.body, active: false,
-      onClick: () => handlers.setQuality(opt.converter),
-    }),
-  }));
-  const body = h("div.info-card");
-  body.append(
-    h("dl.deflist", null,
-      h("dt", null, "Requested"), requested,
-      h("dt", null, "Active"), active),
-    h("p.info-card__note", null,
-      "Medium is recommended for most hardware and keeps the speech/AEC " +
-      "band clean. Best preserves the extreme top edge of hearing but " +
-      "uses more CPU. Changing this restarts music renderers briefly."),
-    h("div.choice-grid", null, buttons.map((button) => button.el)),
-    status,
-  );
-  const section = collapsible({ title: "Audio conversion", open: false, body });
-  return { section, requested, active, status, buttons };
-}
 
 function buildUsbLatency(handlers) {
   const preference = h("dd", null, "—");
@@ -86,7 +57,6 @@ export function buildAudioPanel(handlers) {
     title: "Technical evidence", open: false, body: technicalBodyHost,
   });
   const latency = buildUsbLatency(handlers);
-  const quality = buildAudioQuality(handlers);
 
   const panel = h("main.app-main.audio-main", {
     "attr:data-status-view": "audio",
@@ -97,7 +67,6 @@ export function buildAudioPanel(handlers) {
     issues.section,
     sources.section,
     technical,
-    quality.section,
   );
 
   const refs = {
@@ -108,7 +77,6 @@ export function buildAudioPanel(handlers) {
     sources: sources.body,
     technical: technicalBodyHost,
     latency,
-    aq: quality,
     _memo: {},
   };
   refs.panel = panel;
@@ -164,10 +132,5 @@ export function updateAudio(refs, snap) {
     updateUsbLatency(refs.latency, snap.usb_latency);
   } catch (e) {
     console.error("audio status: updating USB latency failed", e);
-  }
-  try {
-    updateAudioQuality(refs.aq, snap.audio_quality);
-  } catch (e) {
-    console.error("audio status: updating audio-quality failed", e);
   }
 }

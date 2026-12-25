@@ -3,10 +3,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // sections.js — data → view builders, one per dashboard card. Each takes a
-// slice of the /system/snapshot and returns DOM (or, for the in-place audio
-// toggle, mutates its refs). Pure: no fetching, no polling — views.js owns
-// orchestration. Memory, memory-pressure and disk tones come judged in the
-// snapshot; the other tones use the named helpers in format.js.
+// slice of the /system/snapshot and returns DOM (or, for the in-place USB
+// latency control, mutates its refs). Pure: no fetching, no polling —
+// views.js owns orchestration. Memory, memory-pressure and disk tones come
+// judged in the snapshot; the other tones use the named helpers in format.js.
 
 import { h } from "/assets/shared/js/dom.js";
 import { sparkline, cpuBars } from "./charts.js";
@@ -15,23 +15,6 @@ import {
   memoryPressureInfo, loadPressureInfo, cpuUsageInfo, temperatureDisplay,
 } from "./format.js";
 import { statCard, defList, badge } from "./components.js";
-
-export const AUDIO_OPTIONS = [
-  {
-    converter: "samplerate_medium", label: "Medium",
-    body: "Lower CPU; expected to sound the same for normal listening.",
-  },
-  {
-    converter: "samplerate_best", label: "Best",
-    body: "Highest ultrasonic-band fidelity; higher CPU and hardware-sensitive.",
-  },
-];
-
-export function audioQualityLabel(converter) {
-  if (converter === "samplerate_best") return "Best";
-  if (converter === "samplerate_medium") return "Medium";
-  return converter || "—";
-}
 
 // Placeholder shown in a metrics-dependent section before the first sample.
 export function waitingNote(spanGrid) {
@@ -265,22 +248,6 @@ export function haBody(ha) {
     "Configure at ", h("a.link", { href: "/assistant/ha/" },
       "jts.local/assistant/ha"), "."));
   return out;
-}
-
-// ---- audio conversion (in-place update of the persistent buttons) --------
-
-export function updateAudioQuality(aq, q) {
-  const requested = q && q.converter;
-  const active = q && q.active_converter;
-  aq.requested.textContent = audioQualityLabel(requested);
-  aq.active.textContent = active ? audioQualityLabel(active) : "unknown";
-  if (q && q.error) aq.status.textContent = "State warning: " + q.error;
-  else if (q && q.summary) aq.status.textContent = q.summary;
-  // (else leave whatever transient "Applying…/Failed" text the action set.)
-  aq.buttons.forEach((b) => {
-    b.el.setAttribute("aria-pressed", b.converter === requested ? "true" : "false");
-    if (!b.el.dataset.applying) b.el.disabled = false;
-  });
 }
 
 // ---- USB latency (in-place update of the persistent buttons) ------------

@@ -350,7 +350,7 @@ layers = [
   "aux_ring",
   "fanin_env_actions : outputd_lane : ring_assets",
   "latency_mode : ring_wire : settings",
-  "audio_quality : runtime_overrides",
+  "runtime_overrides",
 ]
 
 [[tool.importlinter.contracts]]
