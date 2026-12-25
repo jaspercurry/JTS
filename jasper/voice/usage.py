@@ -11,8 +11,8 @@ alone applies the configured headroom multiplier.
 
 Status processes must open the ledger read-only: creating a voice ledger or
 journal as root can prevent the daemon's writes. ``usage_writer.VoiceUsageStore``
-keeps live calls in memory and persists through one bounded worker; ordinary
-stores serve disk readers.
+reads from memory and saves through one thread; ordinary stores serve disk
+readers.
 """
 from __future__ import annotations
 
@@ -347,19 +347,10 @@ _USAGE_COLUMNS = {
     "sessions": "id, started_at, ended_at, input_tokens, output_tokens, cost_usd, provider",
     "connection_intervals": "id, provider, opened_at, closed_at, rate_per_hour_usd, kind",
 }
-USAGE_READS = (
-    "spend_last_24h_usd", "spend_month_to_date_usd", "session_count_today_utc",
-)
 
 
-@dataclass(frozen=True)
-class UsageRow:
-    key: tuple[str, int]
-    values: tuple
-
-    @property
-    def closed(self) -> bool:
-        return self.values[2 if self.key[0] == "sessions" else 3] is not None
+def _days_ago(days: int) -> str:
+    return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
 
 
 @dataclass
@@ -399,7 +390,7 @@ class UsageStore:
                 self._conn.execute(_SESSIONS_STARTED_AT_INDEX_DDL)
                 self._conn.execute(_CONNECTION_INTERVALS_OPENED_AT_INDEX_DDL)
                 self._ensure_connection_interval_kind_column()
-                self._prune_expired_rows()
+                self._prune_rows(USAGE_RETENTION_DAYS)
             self._connection_intervals_have_kind = (
                 self._connection_interval_kind_column_exists()
             )
@@ -604,12 +595,8 @@ class UsageStore:
             f"ADD COLUMN kind TEXT NOT NULL DEFAULT '{_LEGACY_CONNECTION_UPTIME_KIND}'"
         )
 
-    def _prune_expired_rows(self) -> None:
-        """Drop sessions and connection_intervals past USAGE_RETENTION_DAYS.
-        Runs once per writable store open."""
-        cutoff = (
-            datetime.now(timezone.utc) - timedelta(days=USAGE_RETENTION_DAYS)
-        ).isoformat()
+    def _prune_rows(self, days: int) -> None:
+        cutoff = _days_ago(days)
         self._conn.execute("DELETE FROM sessions WHERE started_at < ?", (cutoff,))
         self._conn.execute(
             "DELETE FROM connection_intervals WHERE opened_at < ?", (cutoff,),
@@ -659,10 +646,10 @@ class UsageStore:
         """Conservatively close intervals a crash left open (no clean
         teardown ran): set closed_at = opened_at (zero duration) so a
         stale open row can't bill phantom activity up to 'now' on the next
-        read. Run once at daemon start (BillableActivityMeter), never
-        from the read-only dashboard path."""
+        read. Run once at daemon start (usage_writer), never from the
+        read-only dashboard path."""
         self._conn.execute(
-            "UPDATE main.connection_intervals SET closed_at = opened_at "
+            "UPDATE connection_intervals SET closed_at = opened_at "
             "WHERE closed_at IS NULL AND kind = ?",
             (_BILLABLE_ACTIVITY_KIND,),
         )
@@ -739,51 +726,39 @@ class UsageStore:
         row = cur.fetchone()
         return int(row[0]) if row else 0
 
-
-    def _row(self, table: str, row_id: int) -> UsageRow | None:
-        values = self._conn.execute(
+    def _row(self, table: str, row_id: int) -> tuple | None:
+        return self._conn.execute(
             f"SELECT {_USAGE_COLUMNS[table]} FROM {table} WHERE id = ?", (row_id,),
         ).fetchone()
-        return UsageRow((table, row_id), values) if values is not None else None
 
-    def _discard_rows(self, keys: list[tuple[str, int]]) -> None:
-        for table, row_id in keys:
-            self._conn.execute(f"DELETE FROM {table} WHERE id = ?", (row_id,))
-
-    def _save_row(self, row: UsageRow) -> None:
-        table = row.key[0]
+    def _save_rows(self, table: str, rows: list[tuple]) -> None:
         columns = _USAGE_COLUMNS[table].split(", ")
-        self._conn.execute(
-            f"INSERT INTO main.{table} ({','.join(columns)}) "
+        self._conn.executemany(
+            f"INSERT INTO {table} ({','.join(columns)}) "
             f"VALUES ({','.join('?' for _ in columns)}) "
             "ON CONFLICT(id) DO UPDATE SET "
-            + ",".join(f"{c}=excluded.{c}" for c in columns[1:]), row.values,
+            + ",".join(f"{c}=excluded.{c}" for c in columns[1:]), rows,
         )
+
+    def _rows_of_last(self, days: int) -> dict[str, list[tuple]]:
+        """Every row of the period that the spend reads can count, by table."""
+        cutoff = _days_ago(days)
+        return {
+            "sessions": self._conn.execute(
+                f"SELECT {_USAGE_COLUMNS['sessions']} FROM sessions "
+                "WHERE started_at >= ?", (cutoff,),
+            ).fetchall(),
+            "connection_intervals": self._conn.execute(
+                f"SELECT {_USAGE_COLUMNS['connection_intervals']} "
+                "FROM connection_intervals WHERE opened_at >= ? AND kind = ?",
+                (cutoff, _BILLABLE_ACTIVITY_KIND),
+            ).fetchall(),
+        }
 
     def _open_activity_ids(self) -> list[int]:
         return [row[0] for row in self._conn.execute(
             "SELECT id FROM connection_intervals WHERE closed_at IS NULL",
         )]
-
-    def _snapshot(self, excluded: list[tuple[str, int]]) -> dict[str, float | int]:
-        # TEMP views keep the existing spend queries as the sole window/cost
-        # owner. Writes use main explicitly; filters never alter the ledger.
-        self._conn.execute(
-            "CREATE TEMP TABLE IF NOT EXISTS usage_pending (ledger TEXT, id INTEGER)",
-        )
-        for table in _USAGE_COLUMNS:
-            self._conn.execute(
-                f"CREATE TEMP VIEW IF NOT EXISTS {table} AS SELECT * FROM main.{table} "
-                "WHERE id NOT IN (SELECT id FROM usage_pending "
-                f"WHERE ledger = '{table}')",
-            )
-        self._conn.execute("DELETE FROM usage_pending")
-        self._conn.executemany("INSERT INTO usage_pending VALUES (?, ?)", excluded)
-        self._conn.execute("BEGIN")
-        try:
-            return {name: getattr(self, name)() for name in USAGE_READS}
-        finally:
-            self._conn.execute("ROLLBACK")
 
 
 class SpendCap:
@@ -880,13 +855,6 @@ class BillableActivityMeter:
         self._store = store
         self._provider = provider
         self._rate = float(rate_per_hour_usd)
-        # A prior process that crashed without a clean teardown leaves an
-        # interval open; close it conservatively now so it can't bill
-        # phantom activity against this run.
-        try:
-            store.close_dangling_intervals()
-        except Exception as e:  # noqa: BLE001
-            logger.warning("activity meter: dangling cleanup failed: %s", e)
 
     def mark_started(self) -> None:
         try:
