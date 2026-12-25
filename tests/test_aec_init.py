@@ -31,6 +31,7 @@ from jasper.mics import xvf3800
 from tests.systemd_unit_helpers import seconds_for
 from tests._log_events import event_fields, event_records
 from tests._socket_paths import short_socket_path_fixture as _short_sock_path_fixture
+from tests._status_contract import contract_at
 
 _IMPORTED_FIXTURES = (_short_sock_path_fixture,)
 
@@ -1152,6 +1153,15 @@ FINE_CADENCE_DELAYS = (285, 284, 286, 290, 279, 288, 283, 287, 281, 285)
 # 256-frame ALSA ring, so every write blocks and completes wherever scheduling
 # slack leaves it — which is why the readings sit near the top with a tail.
 COARSE_CADENCE_DELAYS = (448, 445, 448, 362, 447, 401, 448, 430, 448, 419)
+
+
+def test_the_fake_reply_has_only_keys_outputd_publishes() -> None:
+    # aec-init reads these in loops, which test_wire_contracts' path walk cannot see.
+    stream = _WriterStream(_FakeClock(), mix_period_frames=128, delays=FINE_CADENCE_DELAYS)
+    reference = stream("")["reference_outputs"]
+    contract = contract_at("outputd", ("reference_outputs",))
+    assert reference.keys() <= contract.keys()
+    assert reference["chip_ref_writer"].keys() <= contract["chip_ref_writer"].keys()
 
 
 def _install_queue_stream(monkeypatch, stream, clock: _FakeClock) -> None:
