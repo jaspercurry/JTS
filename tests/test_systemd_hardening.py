@@ -496,12 +496,19 @@ def test_install_creates_every_dropped_user():
             )
 
 
+def test_web_sources_only_the_operator_env_file():
+    """A start-time copy of a wizard-owned file outlives a Clear on its page and
+    puts the provider keys in the most network-exposed process's environment."""
+    assert [v for k, v in _directives(TIER_A["jasper-web"]) if k == "EnvironmentFile"] == [
+        "/etc/jasper/jasper.env",
+    ]
+
+
 def test_secrets_compartment_phase4a():
     """The high-value secrets (LLM API keys, Google client secret/token tree, Google Routes API key)
     live in the group-`jasper-secrets` compartment, readable only by jasper-voice + jasper-web. Pin:
-    (1) the group is created; (2) voice + web source voice_keys.env, and the RELOCATED
-    google_credentials.env is sourced by voice only — jasper-web's /google wizard reads that
-    file per request through the group, so an EnvironmentFile= copy would outlive a reset;
+    (1) the group is created; (2) voice sources the files — jasper-web reads them per request
+    through the group instead (test_web_sources_only_the_operator_env_file);
     (3) only jasper-web (which WRITES the compartment via the /voice + /google
     wizards) gets it in ReadWritePaths — jasper-voice only READS (keys via EnvironmentFile, Google
     tree via the group), so under ProtectSystem=strict it needs NO write grant; (4) the daemons that
@@ -516,21 +523,17 @@ def test_secrets_compartment_phase4a():
         "service-users.sh must create the jasper-secrets group"
     )
 
-    # (2) each unit sources the secret files it consumes from the environment
-    #     (and is in the group, asserted by test_user_drop's exact-set check).
-    for unit, required in (
-        ("jasper-voice", (secret_keys, secret_google, secret_routes)),
-        ("jasper-web", (secret_keys, secret_routes)),
-    ):
-        envfiles = " ".join(
-            v for k, v in _directives(TIER_A[unit]) if k == "EnvironmentFile"
-        )
-        for path in required:
-            assert path in envfiles, f"{unit} must source {path}"
-        # The OLD broad path must be gone (no dual-source re-exposure).
-        assert "/var/lib/jasper/google_credentials.env" not in envfiles, (
-            f"{unit} still sources the pre-4a broad google_credentials.env path"
-        )
+    # (2) voice sources the secret files it consumes from the environment.
+    #     (Both units are in the group, asserted by test_user_drop's exact-set check.)
+    voice_envfiles = " ".join(
+        v for k, v in _directives(TIER_A["jasper-voice"]) if k == "EnvironmentFile"
+    )
+    for path in (secret_keys, secret_google, secret_routes):
+        assert path in voice_envfiles, f"jasper-voice must source {path}"
+    # The OLD broad path must be gone (no dual-source re-exposure).
+    assert "/var/lib/jasper/google_credentials.env" not in voice_envfiles, (
+        "jasper-voice still sources the pre-4a broad google_credentials.env path"
+    )
 
     # (3) WRITE grant is asymmetric on purpose: web writes the compartment (OAuth
     #     + wizard saves) so it needs ReadWritePaths; voice only reads, so it must
@@ -566,7 +569,8 @@ def test_secrets_compartment_phase4a():
 def test_secrets_compartment_phase4b():
     """Integration secrets (Home Assistant token + Spotify credentials/cache tree) live in the
     group-`jasper-intsecrets` compartment. Pin: (1) the group is created; (2) Spotify creds are
-    sourced from the relocated file by every Spotify consumer; (3) the old broad env paths are gone;
+    sourced from the relocated file by every daemon that plays (jasper-web reads the file per
+    request, test_web_sources_only_the_operator_env_file); (3) the old broad env paths are gone;
     (4) voice/control/mux/web all have the write grant because spotipy can persist refreshed tokens
     from each; (5) jasper-input is excluded."""
     int_spotify = "/var/lib/jasper-intsecrets/spotify_credentials.env"
@@ -581,7 +585,8 @@ def test_secrets_compartment_phase4b():
     for unit in ("jasper-voice", "jasper-control", "jasper-mux", "jasper-web"):
         pairs = list(_directives(TIER_A[unit]))
         envfiles = " ".join(v for k, v in pairs if k == "EnvironmentFile")
-        assert int_spotify in envfiles, f"{unit} must source {int_spotify}"
+        if unit != "jasper-web":
+            assert int_spotify in envfiles, f"{unit} must source {int_spotify}"
         assert "/var/lib/jasper/spotify_credentials.env" not in envfiles, (
             f"{unit} still sources the pre-4b broad spotify_credentials.env path"
         )

@@ -300,8 +300,7 @@ def test_wifi_polling_state_get_still_works_with_normal_host(monkeypatch):
 
 def _spotify_handler_cls():
     return spotify_setup._make_handler({
-        "client_id": "",
-        "mode": "bounce",
+        "creds_path": str(_SCRATCH / "spotify_credentials.env"),
         "registry_path": str(_SCRATCH / "spotify-accounts.json"),
         "bounce_redirect_uri": (
             "https://jaspercurry.github.io/spotify-oauth-callback/?host=jts.local"

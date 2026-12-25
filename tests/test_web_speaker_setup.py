@@ -106,7 +106,7 @@ def test_speaker_blank_flash_renders_no_banner():
 
 
 def test_speaker_saved_flash_renders_ok_banner():
-    out = _render(flash='Saved. Speaker renamed to "Kitchen". Services restarting.')
+    out = _render(flash='ok:Saved. Speaker renamed to "Kitchen". Services restarting.')
     assert "banner--ok" in out
 
 
@@ -568,4 +568,4 @@ def test_post_save_surfaces_source_reconcile_failure(monkeypatch):
 
     assert h.status == int(http.HTTPStatus.SEE_OTHER)
     flash_cookie = "\n".join(h.header_values("Set-Cookie"))
-    assert "some%20audio%20sources%20could%20not%20restart" in flash_cookie
+    assert "jts_flash=danger%3A" in flash_cookie

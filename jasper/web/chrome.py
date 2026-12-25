@@ -18,7 +18,7 @@ from typing import Any
 
 from jasper.platform.env_load import parse_env_file
 from jasper.identity.install_profile import BUILD_MANIFEST_FILE
-from ._common import csrf_meta_html
+from ._common import FLASH_TONES, csrf_meta_html
 
 
 def toggle_html(
@@ -407,30 +407,17 @@ def return_to_href(request_path: str, *, default: str = "/") -> str:
     return safe_back_href((query.get("return_to") or [""])[0], default=default)
 
 
-def canonical_banner(message: str) -> str:
-    """A canonical flash banner (`.banner`) for a wizard.
-
-    A flash string written by the shared ``send_see_other(flash=...)`` maps
-    to a stable status, danger, or info severity. An empty / blank message
-    renders nothing (returns ``""``) so the caller can unconditionally drop
-    ``canonical_banner(flash)`` into the body:
-
-      * contains "error" or "fail" (case-insensitive) → ``banner--danger``
-      * starts with "saved" / "cleared" → ``banner--ok``
-      * otherwise → ``banner--info``
-    """
-    if not message or not message.strip():
+def canonical_banner(status_msg: str) -> str:
+    """The `.banner` for one flash value (`_common.toned_flash`), or "" for a
+    blank one, so a page drops this into its body unconditionally."""
+    tone, _, text = status_msg.partition(":")
+    if tone not in FLASH_TONES:
+        tone, text = "info", status_msg
+    if not text.strip():
         return ""
-    lowered = message.lower()
-    if "error" in lowered or "fail" in lowered:
-        tone = "banner--danger"
-    elif lowered.startswith(("saved", "cleared")):
-        tone = "banner--ok"
-    else:
-        tone = "banner--info"
     return (
-        f'<div class="banner {tone}" role="status">'
-        f'{html.escape(message)}</div>'
+        f'<div class="banner banner--{tone}" role="status">'
+        f'{html.escape(text)}</div>'
     )
 
 

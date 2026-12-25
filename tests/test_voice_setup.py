@@ -922,8 +922,7 @@ def test_e2e_clear_credentials_removes_provider_keys(
 
 
 def test_cleared_key_left_in_process_env_is_not_shown(monkeypatch):
-    # jasper-web loads voice_keys.env via EnvironmentFile=, so after a clear
-    # os.environ still holds the old key until the unit restarts.
+    # A key an operator left in jasper.env is not this page's to show.
     monkeypatch.setenv("OPENAI_API_KEY", "sk-stale-12345abc")
     openai = catalog.provider_by_id("openai")
 

@@ -179,7 +179,7 @@ def test_blank_flash_renders_no_banner():
 
 def test_error_flash_renders_danger_banner():
     out = spotify_setup._setup_wizard_html(
-        CSRF, status_msg="Auth exchange failed: nope",
+        CSRF, status_msg="danger:Auth exchange failed: nope",
     ).decode()
     assert "banner--danger" in out
 
@@ -277,10 +277,15 @@ class _Request:
         return [v for n, v in self.sent_headers if n.lower() == name.lower()]
 
 
-def _handler_cls(client_id="", mode="bounce", registry_path="/tmp/no.json"):
+def _creds(tmp_path, mode="bounce"):
+    path = str(tmp_path / "spotify_credentials.env")
+    spotify_setup._write_creds_file("0123456789abcdef0123456789abcdef", mode, path=path)
+    return path
+
+
+def _handler_cls(creds_path="/tmp/does-not-exist/spotify.env", registry_path="/tmp/no.json"):
     return spotify_setup._make_handler({
-        "client_id": client_id,
-        "mode": mode,
+        "creds_path": creds_path,
         "bounce_redirect_uri": "https://example.test/cb?host=jts.local",
         "manual_redirect_uri": "http://127.0.0.1:8888/callback",
         "registry_path": registry_path,
@@ -292,7 +297,6 @@ def test_post_reset_credentials_flashes_via_cookie_not_query_param(monkeypatch):
     it must now answer 303 to a clean `./` with the status carried in the
     flash cookie instead."""
     token = "y" * 64
-    monkeypatch.setattr(spotify_setup, "_delete_creds_file", lambda: None)
     monkeypatch.setattr(spotify_setup, "_invalidate_health_cache", lambda: None)
     monkeypatch.setattr(
         spotify_setup, "_restart_spotify_consumers", lambda: RestartOutcome.RAN,
@@ -308,7 +312,7 @@ def test_post_reset_credentials_flashes_via_cookie_not_query_param(monkeypatch):
     assert location == "./"
     assert "msg=" not in location
     cookies = h.header_values("Set-Cookie")
-    assert any("jts_flash=Credentials%20cleared." in c for c in cookies)
+    assert any("jts_flash=ok%3ACredentials%20cleared." in c for c in cookies)
 
 
 @pytest.mark.parametrize("outcome", list(RestartOutcome))
@@ -316,7 +320,6 @@ def test_reset_credentials_describes_the_restart_it_actually_got(
     monkeypatch, outcome,
 ):
     token = "y" * 64
-    monkeypatch.setattr(spotify_setup, "_delete_creds_file", lambda: None)
     monkeypatch.setattr(spotify_setup, "_invalidate_health_cache", lambda: None)
     monkeypatch.setattr(
         spotify_setup, "_restart_spotify_consumers", lambda: outcome,
@@ -331,7 +334,7 @@ def test_reset_credentials_describes_the_restart_it_actually_got(
         next(c for c in h.header_values("Set-Cookie") if "jts_flash=" in c)
         .split("jts_flash=", 1)[1].split(";", 1)[0],
     )
-    assert flash == "Credentials cleared." + RESTART_CLAUSE[outcome]
+    assert flash.partition(":")[2] == "Credentials cleared." + RESTART_CLAUSE[outcome]
 
 
 @pytest.mark.parametrize("outcome", list(RestartOutcome))
@@ -367,7 +370,7 @@ def test_playlist_remove_uses_guarded_voice_restart(monkeypatch, outcome):
         .split("jts_flash=", 1)[1].split(";", 1)[0],
     )
     assert effects == ["save", "restart"]
-    assert flash == "Removed playlist from brittany." + RESTART_CLAUSE[outcome]
+    assert flash.partition(":")[2] == "Removed playlist from brittany." + RESTART_CLAUSE[outcome]
 
 
 def test_remove_deletes_the_account_and_its_token_cache(monkeypatch, tmp_path):
@@ -432,7 +435,7 @@ def test_a_clear_whose_delete_fails_flashes_a_failure(monkeypatch, tmp_path, rou
 
 
 def test_get_root_unconfigured_renders_setup_wizard():
-    h = _Request(_handler_cls(client_id=""), "/")
+    h = _Request(_handler_cls(), "/")
     h.do_GET()
     assert h.status == 200
     out = h.wfile.getvalue().decode()
@@ -443,7 +446,7 @@ def test_get_root_unconfigured_renders_setup_wizard():
 
 def test_get_root_with_tools_return_uses_tool_pack_back_link():
     h = _Request(
-        _handler_cls(client_id=""),
+        _handler_cls(),
         "/?return_to=%2Fassistant%2Ftools%2Fpack%2Fspotify%2F",
     )
     h.do_GET()
@@ -454,7 +457,7 @@ def test_get_root_with_tools_return_uses_tool_pack_back_link():
 
 def test_get_root_rejects_off_origin_return_link():
     h = _Request(
-        _handler_cls(client_id=""),
+        _handler_cls(),
         "/?return_to=%2F%2Fevil.test%2F",
     )
     h.do_GET()
@@ -464,7 +467,7 @@ def test_get_root_rejects_off_origin_return_link():
     assert "evil.test" not in out
 
 
-def test_get_root_configured_no_accounts_renders_redirect_page(monkeypatch):
+def test_get_root_configured_no_accounts_renders_redirect_page(monkeypatch, tmp_path):
     # No accounts -> redirect-URI page. Registry.load is mocked to empty.
     monkeypatch.setattr(
         spotify_setup.Registry, "load",
@@ -472,12 +475,25 @@ def test_get_root_configured_no_accounts_renders_redirect_page(monkeypatch):
             accounts=[], default_name="",
         )),
     )
-    h = _Request(_handler_cls(client_id="0123456789abcdef0123456789abcdef"), "/")
+    h = _Request(_handler_cls(_creds(tmp_path)), "/")
     h.do_GET()
     assert h.status == 200
     out = h.wfile.getvalue().decode()
     assert "Add this redirect URL to your Spotify app" in out
     assert_canonical_page(out)
+
+
+def test_page_follows_the_creds_file_not_the_environment(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPOTIFY_CLIENT_ID", "e" * 32)
+    creds = _creds(tmp_path)
+    handler_cls = _handler_cls(creds, registry_path=str(tmp_path / "accounts.json"))
+    for client_id in ("a" * 32, "b" * 32):
+        spotify_setup._write_creds_file(client_id, "bounce", path=creds)
+        h = _Request(handler_cls, "/")
+        h.do_GET()
+        page = h.wfile.getvalue().decode()
+        assert client_id in page
+        assert "e" * 32 not in page
 
 
 def test_get_unknown_path_404s():
@@ -509,7 +525,7 @@ def test_manual_start_paste_form_preserves_session_csrf(monkeypatch, tmp_path):
         spotify_setup, "default_cache_path_for", lambda name: str(tmp_path / name),
     )
     handler_cls = _handler_cls(
-        client_id="0123456789abcdef0123456789abcdef", mode="manual",
+        _creds(tmp_path, "manual"),
         registry_path=str(tmp_path / "accounts.json"),
     )
     index = _Request(handler_cls, "/")
@@ -552,7 +568,7 @@ def test_post_setup_credentials_saves_and_restarts(monkeypatch):
     calls = {"write": [], "restart": []}
     monkeypatch.setattr(
         spotify_setup, "_write_creds_file",
-        lambda cid, mode: calls["write"].append((cid, mode)),
+        lambda cid, mode, path: calls["write"].append((cid, mode)),
     )
     monkeypatch.setattr(
         spotify_setup, "_restart_spotify_consumers",
@@ -577,7 +593,7 @@ def test_post_setup_credentials_rejects_malformed_client_id(monkeypatch):
     wrote = []
     monkeypatch.setattr(
         spotify_setup, "_write_creds_file",
-        lambda cid, mode: wrote.append((cid, mode)),
+        lambda cid, mode, path: wrote.append((cid, mode)),
     )
     # Too short / not 32 hex -> redirect with error flash, no write.
     body = ("csrf_token=" + token + "&client_id=nothex&mode=bounce").encode()
@@ -588,10 +604,10 @@ def test_post_setup_credentials_rejects_malformed_client_id(monkeypatch):
     assert wrote == []
 
 
-def test_oauth_callback_exchange_failure_redirects_error(monkeypatch):
+def test_oauth_callback_exchange_failure_redirects_error(monkeypatch, tmp_path):
     """A token persistence failure must not look like a successful re-link."""
     state = "state-abc"
-    handler_cls = _handler_cls(client_id="0123456789abcdef0123456789abcdef")
+    handler_cls = _handler_cls(_creds(tmp_path))
     spotify_setup._PENDING_FLOWS.add(state, ("jasper", "verifier", "challenge"))
     calls = {"invalidate": 0, "restart": 0}
 
@@ -618,7 +634,7 @@ def test_oauth_callback_exchange_failure_redirects_error(monkeypatch):
     assert location == "./"
     cookies = h.header_values("Set-Cookie")
     assert any(
-        "jts_flash=Auth%20exchange%20failed%3A%20disk%20denied" in cookie
+        "jts_flash=danger%3AAuth%20exchange%20failed%3A%20disk%20denied" in cookie
         for cookie in cookies
     )
     assert all("Linked" not in cookie for cookie in cookies)
@@ -626,12 +642,12 @@ def test_oauth_callback_exchange_failure_redirects_error(monkeypatch):
     assert spotify_setup._PENDING_FLOWS.consume(state) is None
 
 
-def test_oauth_callback_exchange_failure_flash_is_redacted(monkeypatch, caplog):
+def test_oauth_callback_exchange_failure_flash_is_redacted(monkeypatch, tmp_path, caplog):
     """The provider's rejection text reaches the user scrubbed and bounded;
     the flash-cookie shim already kept it out of the URL. The journal line
     beside the flash gets the same scrubbing."""
     state = "state-red"
-    handler_cls = _handler_cls(client_id="0123456789abcdef0123456789abcdef")
+    handler_cls = _handler_cls(_creds(tmp_path))
     spotify_setup._PENDING_FLOWS.add(state, ("jasper", "verifier", "challenge"))
     leaked = "GOCSPX-fakefake1234"
 
@@ -655,10 +671,10 @@ def test_oauth_callback_exchange_failure_flash_is_redacted(monkeypatch, caplog):
     assert not leaked_lines(caplog, leaked)
 
 
-def test_oauth_callback_with_error_redirects_without_exchange(monkeypatch):
+def test_oauth_callback_with_error_redirects_without_exchange(monkeypatch, tmp_path):
     """A provider `error=` redirects home with a flash and never reaches
     the token exchange."""
-    handler_cls = _handler_cls(client_id="0123456789abcdef0123456789abcdef")
+    handler_cls = _handler_cls(_creds(tmp_path))
     exchanged = []
     monkeypatch.setattr(
         spotify_setup, "_exchange_code",
@@ -672,15 +688,15 @@ def test_oauth_callback_with_error_redirects_without_exchange(monkeypatch):
     assert exchanged == []
     cookies = h.header_values("Set-Cookie")
     assert any(
-        "jts_flash=Spotify%20returned%20error%3A%20access_denied" in c
+        "jts_flash=danger%3ASpotify%20returned%20error%3A%20access_denied" in c
         for c in cookies
     )
 
 
-def test_oauth_callback_rejects_unknown_state_without_exchange(monkeypatch):
+def test_oauth_callback_rejects_unknown_state_without_exchange(monkeypatch, tmp_path):
     # CSRF guard: a forged or expired callback state must not run the
     # token exchange.
-    handler_cls = _handler_cls(client_id="0123456789abcdef0123456789abcdef")
+    handler_cls = _handler_cls(_creds(tmp_path))
     exchanged = []
     monkeypatch.setattr(
         spotify_setup, "_exchange_code",
@@ -696,10 +712,10 @@ def test_oauth_callback_rejects_unknown_state_without_exchange(monkeypatch):
     assert any("expired" in urllib.parse.unquote(c) for c in cookies)
 
 
-def test_playlist_preview_is_json_and_needs_no_csrf(monkeypatch):
+def test_playlist_preview_is_json_and_needs_no_csrf(monkeypatch, tmp_path):
     # Read-only AJAX endpoint: returns JSON, no CSRF required.
     monkeypatch.setattr(spotify_setup, "parse_playlist_uri", lambda raw: "")
-    h = _Request(_handler_cls(client_id="0123456789abcdef0123456789abcdef"),
+    h = _Request(_handler_cls(_creds(tmp_path)),
                  "/playlist-preview?account=x&url=notaurl")
     h.do_GET()
     assert h.status == 200

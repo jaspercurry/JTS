@@ -123,8 +123,8 @@ def test_apply_routes_save_clear_removes_existing_key():
         # empty) means the user explicitly deselected the preference, so
         # the saved value must be dropped rather than left silently active.
         ('JASPER_SUBWAY_DEFAULT_DIRECTION', 'uptown', {'nyc_subway_direction': 'both'}),
-        ('JASPER_CITIBIKE_EBIKE_ONLY', '1', {'citibike_stations': 'abc|9 Av'}),
-        ('JASPER_CITIBIKE_STATIONS', 'abc|9 Av,def|Atlantic', {'citibike_stations': ''}),
+        ('JASPER_CITIBIKE_EBIKE_ONLY', '1', {'citibike_card': '1', 'citibike_station:abc': '9 Av'}),
+        ('JASPER_CITIBIKE_STATIONS', 'abc|9 Av,def|Atlantic', {'citibike_card': '1'}),
     ],
     ids=['direction-both', 'ebike-unchecked', 'stations-empty'],
 )
@@ -143,7 +143,7 @@ def test_apply_save_empty_picks_preserve_existing():
         "JASPER_SUBWAY_STATION_ID": "B12",
         "JASPER_MTA_BUSTIME_KEY": "preexisting-key",
     }
-    form = {"nyc_bus_stops": "MTA_100001|7 Av/42 St eastbound"}
+    form = {"nyc_bus_stops_manual": "MTA_100001|7 Av/42 St eastbound"}
     new, err = transit_setup._apply_save(form, current, bus_provider=_StubBus(True))
     assert err is None
     assert new["JASPER_SUBWAY_STATION_ID"] == "B12"
@@ -184,9 +184,9 @@ def test_apply_save_blank_key_keeps_existing():
 
 def test_apply_save_locked_card_ignores_bus_picks_without_key():
     """Defensive check against a crafted POST that submits
-    nyc_bus_stops while the bus card is locked (no key set)."""
+    bus stops while the bus card is locked (no key set)."""
     new, err = transit_setup._apply_save(
-        {"nyc_bus_stops": "MTA_100001|7 Av/42 St eastbound"},
+        {"nyc_bus_stops_manual": "MTA_100001|7 Av/42 St eastbound"},
         {},  # no key in state, no key in form
         bus_provider=_StubBus(True),
     )
@@ -202,7 +202,7 @@ def test_apply_save_locked_card_accepts_bus_picks_when_key_set_via_form():
     new, err = transit_setup._apply_save(
         {
             "nyc_bus_key": "fresh-key",
-            "nyc_bus_stops": "MTA_100001|7 Av/42 St eastbound",
+            "nyc_bus_stops_manual": "MTA_100001|7 Av/42 St eastbound",
         },
         {},
         bus_provider=bus,
@@ -229,9 +229,8 @@ def test_apply_save_subway_direction_default_when_unset_renders_both():
 
 
 def test_apply_save_no_citibike_marker_preserves_existing():
-    """Form without `citibike_stations` (card not rendered, e.g. user
-    outside coverage) must not touch citibike state. Mirrors the bus
-    locked-card guard but the marker is the hidden field's presence."""
+    """Form without `citibike_card` (card not rendered, e.g. user outside
+    coverage) must not touch citibike state."""
     current = {
         "JASPER_CITIBIKE_STATIONS": "abc|9 Av",
         "JASPER_CITIBIKE_EBIKE_ONLY": "1",
@@ -243,17 +242,21 @@ def test_apply_save_no_citibike_marker_preserves_existing():
 
 
 def test_apply_save_citibike_stations_persisted():
-    form = {"citibike_stations": "abc|9 Av,def|Atlantic"}
+    form = {
+        "citibike_card": "1",
+        "citibike_station:abc": "9 Av", "citibike_station:def": "Atlantic, 4 | Av",
+    }
     new, err = transit_setup._apply_save(form, {}, bus_provider=_StubBus(True))
     assert err is None
-    assert new["JASPER_CITIBIKE_STATIONS"] == "abc|9 Av,def|Atlantic"
+    assert new["JASPER_CITIBIKE_STATIONS"] == "abc|9 Av,def|Atlantic 4 Av"
     # ebike_only checkbox absent → flag dropped (default False).
     assert "JASPER_CITIBIKE_EBIKE_ONLY" not in new
 
 
 def test_apply_save_citibike_ebike_only_checkbox_persists():
     form = {
-        "citibike_stations": "abc|9 Av",
+        "citibike_card": "1",
+        "citibike_station:abc": "9 Av",
         "citibike_ebike_only": "on",  # HTML checkbox default value
     }
     new, err = transit_setup._apply_save(form, {}, bus_provider=_StubBus(True))
@@ -268,7 +271,10 @@ def test_apply_save_citibike_does_not_disturb_other_providers():
         "JASPER_MTA_BUSTIME_KEY": "preexisting-key",
         "JASPER_BUS_STOPS": "MTA_100001|7 Av/42 St eastbound",
     }
-    form = {"citibike_stations": "abc|9 Av", "citibike_ebike_only": "on"}
+    form = {
+        "citibike_card": "1", "citibike_station:abc": "9 Av",
+        "citibike_ebike_only": "on",
+    }
     new, err = transit_setup._apply_save(form, current, bus_provider=_StubBus(True))
     assert err is None
     assert new["JASPER_SUBWAY_STATION_ID"] == "B12"
@@ -345,7 +351,7 @@ def test_index_html_with_coords_shows_citibike_card(monkeypatch):
     # E-bike-only toggle present
     assert "Only mention e-bikes" in html
     # Hidden marker field always emitted
-    assert 'name="citibike_stations"' in html
+    assert 'name="citibike_card"' in html
 
 
 def test_index_html_with_coords_renders_ebike_only_checked_when_set(monkeypatch):

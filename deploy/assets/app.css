@@ -816,10 +816,7 @@ svg { display: block; }
 .status-line--boot { padding: 3rem 1.5rem; text-align: center; }
 
 /* ---------------- flash banner ---------------- */
-/* Flash banner markup is built by jasper.web.chrome.canonical_banner().
-   Severity is the only variant:
-   ok (saved/cleared), info (neutral), danger (error/fail). Tone reuses the
-   status token vocabulary so the banner re-skins with the rest of the UI. */
+/* Built by jasper.web.chrome.canonical_banner(); the sender picks the tone. */
 .banner {
   padding: 12px 16px;
   border-radius: var(--radius-md);

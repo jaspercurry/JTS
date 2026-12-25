@@ -44,12 +44,12 @@ from jasper.platform.atomic_io import write_env_file
 from jasper.platform.env_file import delete_env_file, read_env_file
 from ..control.service_restart import RestartOutcome
 from ._common import (
-    RESTART_CLAUSE,
     RouteTable,
     WizardHandler,
     begin_request,
     csrf_field_html,
     flash_error,
+    flash_saved,
     form_guarded,
     read_guarded,
     mask_secret,
@@ -1031,13 +1031,11 @@ def _post_save(
 
     normalized_url = _normalize_url(raw_url)
     if not normalized_url:
-        send_see_other(
-            handler, "./",
-            flash=(
-                "Couldn't parse that URL. Try "
-                "'http://homeassistant.local:8123' or "
-                "'http://192.168.1.42:8123'."
-            ),
+        flash_error(
+            handler,
+            "Couldn't parse that URL. Try "
+            "'http://homeassistant.local:8123' or "
+            "'http://192.168.1.42:8123'.",
         )
         return
 
@@ -1066,10 +1064,7 @@ def _post_save(
             handler, cfg["state_path"], normalized_url, existing,
             verify_ssl=verify_ssl,
         ):
-            send_see_other(
-                handler, "./",
-                flash=result.get("error", "Connection failed."),
-            )
+            flash_error(handler, result.get("error", "Connection failed."))
         return
 
     if not _save_url(
@@ -1091,10 +1086,7 @@ def _post_save(
     # (daemon back up + HA still reachable). Only set it when a restart
     # actually happened, or the banner polls for one that never comes.
     target = "./?restarting=1" if outcome is RestartOutcome.RAN else "./"
-    send_see_other(
-        handler, target,
-        flash=f"Connected to {label}.{RESTART_CLAUSE[outcome]}",
-    )
+    flash_saved(handler, f"Connected to {label}.", outcome, location=target)
 
 
 def _post_disconnect(
@@ -1105,9 +1097,9 @@ def _post_disconnect(
     except OSError as e:
         flash_error(handler, "Could not disconnect", e)
         return
-    clause = RESTART_CLAUSE[restart_voice_daemon().outcome]
+    outcome = restart_voice_daemon().outcome
     log_event(logger, "ha.disconnect", client=handler.address_string())
-    send_see_other(handler, "./", flash=f"Disconnected.{clause}")
+    flash_saved(handler, "Disconnected.", outcome)
 
 
 def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:

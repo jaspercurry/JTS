@@ -25,6 +25,7 @@ from __future__ import annotations
 import functools
 import html
 import logging
+import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -33,6 +34,7 @@ from ..platform import systemd
 from jasper.tools import google_routes
 from jasper.tools import location_state
 from ..transit.base import TransitProvider
+from ..transit.bus import parse_bus_stops
 from ..transit.registry import all_env_keys, by_id
 from jasper.platform.atomic_io import locked_transform_env_file, write_env_file
 from jasper.platform.secret_redaction import redact_secrets
@@ -40,20 +42,22 @@ from jasper.platform.log_event import log_event
 from jasper.platform.env_file import delete_env_file, read_env_file
 from jasper.platform.env_load import TRANSIT_ENV_PATH, WEATHER_ENV_PATH, GOOGLE_ROUTES_ENV_PATH
 from ._common import (
-    RESTART_CLAUSE,
     WizardHandler,
     api_key_token_is_valid,
     begin_request,
     flash_error,
+    flash_saved,
     form_guarded,
     send_html_response,
-    send_see_other,
     SECRET_ENV_MODE,
+    value_for_env as _value_for,
 )
 from .chrome import return_to_href
 # Rendering helpers resolve names in transit_page's globals: patch
 # transit_page.<name>, not these aliases.
 from .transit_page import (
+    BUS_PICK,
+    CITIBIKE_PICK,
     GOOGLE_ROUTES_API_KEY_ENV,
     TRAVEL_DEFAULT_MODE_ENV,
     index_html,
@@ -129,6 +133,26 @@ def _validate_google_routes_key(key: str) -> str | None:
 # ----------------------------------------------------------------------
 
 
+def _checked_rows(form: dict[str, str], prefix: str) -> list[tuple[str, str]]:
+    return [(k.removeprefix(prefix), v) for k, v in form.items() if k.startswith(prefix)]
+
+
+def _store_picks(new: dict[str, str], key: str, picks: list[tuple[str, str]]) -> None:
+    """Set `key` to the "id|label,id|label" form `parse_bus_stops` and
+    `parse_saved_stations` read, first pick of a stop winning; drop it when empty."""
+    stored: dict[str, str] = {}
+    for pick_id, label in picks:
+        label = re.sub(r"[|,\s]+", " ", label).strip()
+        if pick_id:
+            stored.setdefault(
+                pick_id.removeprefix("MTA_"), f"{pick_id}|{label}" if label else pick_id,
+            )
+    if stored:
+        new[key] = ",".join(stored.values())
+    else:
+        new.pop(key, None)
+
+
 def _apply_save(
     form: dict[str, str], current: dict[str, str],
     *,
@@ -156,9 +180,11 @@ def _apply_save(
             )
         new[TRAVEL_DEFAULT_MODE_ENV] = mode
 
-    # Subway picks. Empty values mean "leave alone" — don't drop saved
-    # config just because the user re-saved after editing only bus.
-    sub_stop = (form.get("nyc_subway_stop") or "").strip()
+    # A manual ID beats the picked row; neither means "leave alone".
+    sub_stop = (
+        form.get("nyc_subway_stop_manual", "").strip()
+        or form.get("nyc_subway_stop", "").strip()
+    )
     if sub_stop:
         new["JASPER_SUBWAY_STATION_ID"] = sub_stop
     sub_dir = (form.get("nyc_subway_direction") or "").strip().lower()
@@ -194,38 +220,15 @@ def _apply_save(
             )
         new["JASPER_MTA_BUSTIME_KEY"] = new_key
 
-    # Bus stop picks (multi). Defensive against the locked-card POST
-    # bypass: if no key is in `new` (either from this form or already
-    # persisted), refuse to write bus picks. A crafted POST that
-    # submits picks without a key would otherwise persist stop IDs
-    # the daemon can't use — the runtime SIRI client also needs the
-    # key and would fail silently at every voice query.
-    if new.get("JASPER_MTA_BUSTIME_KEY", "").strip():
-        # The form ships `nyc_bus_stop` as a list (multi-checkbox).
-        # _common.read_form collapses duplicates to the last value
-        # by default, so the wizard sends a separate hidden field
-        # `nyc_bus_stops` carrying the full comma-joined selection.
-        # See _bus_card_html for the contract.
-        picks_raw = (form.get("nyc_bus_stops") or "").strip()
-        if picks_raw:
-            new["JASPER_BUS_STOPS"] = picks_raw
-        elif "nyc_bus_stops" in form:
-            # Explicit empty submission (every checkbox unchecked)
-            # → drop the saved list.
-            new.pop("JASPER_BUS_STOPS", None)
+    # Without a BusTime key the bus card is locked: it draws no rows, so an
+    # absent stop does not mean "unchecked".
+    if "nyc_bus_stops_manual" in form and _value_for(new, "JASPER_MTA_BUSTIME_KEY").strip():
+        _store_picks(new, "JASPER_BUS_STOPS", [
+            *_checked_rows(form, BUS_PICK), *parse_bus_stops(form["nyc_bus_stops_manual"]),
+        ])
 
-    # Citi Bike picks + ebike-only toggle. The hidden citibike_stations
-    # field's presence in the form is the "card was rendered" marker —
-    # absent means the user is out of coverage and we must not touch
-    # citibike state. Present (even empty) means the card was shown
-    # and the user's submission is authoritative.
-    if "citibike_stations" in form:
-        picks_raw = form["citibike_stations"].strip()
-        if picks_raw:
-            new["JASPER_CITIBIKE_STATIONS"] = picks_raw
-        else:
-            # Empty submission → drop saved stations entirely.
-            new.pop("JASPER_CITIBIKE_STATIONS", None)
+    if "citibike_card" in form:
+        _store_picks(new, "JASPER_CITIBIKE_STATIONS", _checked_rows(form, CITIBIKE_PICK))
         # Checkbox is absent from form when unchecked (HTML form
         # semantics). Presence implies checked.
         if form.get("citibike_ebike_only", "").strip():
@@ -315,12 +318,12 @@ def _post_save(
     current = _load_state(cfg["state_path"])
     new, err = _apply_save(form, current)
     if err is not None:
-        send_see_other(handler, "./", flash=err)
+        flash_error(handler, err)
         return
     routes_current = read_env_file(cfg["routes_secret_path"])
     routes_new, routes_err = _apply_routes_save(form, routes_current)
     if routes_err is not None:
-        send_see_other(handler, "./", flash=routes_err)
+        flash_error(handler, routes_err)
         return
     try:
         _locked_apply(cfg["state_path"], current, new)
@@ -332,8 +335,7 @@ def _post_save(
     # No station/stop/dock IDs in the log — those reveal the
     # household's home location. Record only that a save landed.
     log_event(logger, "transit.save", client=handler.address_string())
-    clause = RESTART_CLAUSE[restart_voice_daemon().outcome]
-    send_see_other(handler, "./", flash=f"Saved.{clause}")
+    flash_saved(handler, "Saved.", restart_voice_daemon().outcome)
 
 
 def _post_clear(
@@ -349,10 +351,7 @@ def _post_clear(
         flash_error(handler, "Could not save", e)
         return
     log_event(logger, "transit.clear", client=handler.address_string())
-    clause = RESTART_CLAUSE[restart_voice_daemon().outcome]
-    send_see_other(
-        handler, "./", flash=f"Cleared transit settings.{clause}",
-    )
+    flash_saved(handler, "Cleared transit settings.", restart_voice_daemon().outcome)
 
 
 def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:

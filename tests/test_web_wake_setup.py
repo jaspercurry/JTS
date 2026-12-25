@@ -177,7 +177,7 @@ def test_get_root_renders_canonical_page(tmp_path):
 
 def test_get_root_shows_the_flash_a_save_left(tmp_path):
     _make_request.state_path = str(tmp_path / "wake_model.env")
-    flash = "Saved Hey Mycroft."
+    flash = "ok:Saved Hey Mycroft."
     h, cap = _make_request(
         "GET", "/", cookie=f"{_common.FLASH_COOKIE_NAME}={urllib.parse.quote(flash)}",
     )
