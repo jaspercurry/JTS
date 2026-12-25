@@ -20,17 +20,10 @@ from collections.abc import Mapping
 from concurrent.futures import Future
 from typing import TYPE_CHECKING, Any, cast
 
-from jasper.identity import reader as identity
 from jasper.platform.log_event import log_event
 from jasper.platform.status_socket import OUTPUTD_STATUS_SOCKET
 
-from ..multiroom import household_credential
-from ..platform.control_client import (
-    CONTROL_PORT,
-    PEER_RESPONSE_MAX_BYTES,
-    AsyncControlClient,
-    peer_detail,
-)
+from ..multiroom import peers
 from ..platform.uds import local_status_json
 from .supervisor_runtime import (
     run_supervisor_loop,
@@ -44,7 +37,6 @@ from ..grouping.config import (
     load_config,
 )
 from ..multiroom.grouping_env import output_topology_state
-from ..multiroom.state import parse_grouping_response
 from ..multiroom.snapcast_rpc import ensure_groups_on_stream
 
 if TYPE_CHECKING:
@@ -213,17 +205,7 @@ class GroupingSupervisor:
         desired = self.peer_reassert_body(cfg)
         if desired is None:
             return
-        try:
-            current = await self.read_peer_grouping(cfg.peer_addr)
-        except Exception:  # noqa: BLE001
-            current = None
-            log_event(
-                logger,
-                "grouping_supervisor.reassert_read_crash",
-                peer=cfg.peer_addr,
-                level=logging.ERROR,
-                exc_info=True,
-            )
+        current = await asyncio.to_thread(peers.get_member_grouping, cfg.peer_addr)
         if self.peer_grouping_matches(current, desired):
             self.reassert_last_ok = True
             self.reassert_last_detail = "already-converged"
@@ -232,26 +214,10 @@ class GroupingSupervisor:
 
         self.reassert_attempt_count += 1
         self.reassert_last_attempt_at = time.time()
-        try:
-            ok, detail = await self.post_peer_grouping(cfg.peer_addr, desired)
-        except Exception as exc:  # noqa: BLE001
-            ok, detail = False, peer_detail(
-                repr(exc), household_credential.current() or "",
-            )
-            log_event(
-                logger,
-                "grouping_supervisor.reassert_post_crash",
-                peer=cfg.peer_addr,
-                level=logging.ERROR,
-                exc_info=True,
-            )
+        ok, detail = await asyncio.to_thread(
+            peers.post_grouping_to_member, cfg.peer_addr, desired,
+        )
         self.reassert_last_ok = ok
-        # No cap here. Every `detail` above is bounded by construction: it is
-        # either `peer_detail` output (redacted, then capped to the one
-        # constant) or a supervisor-owned literal — the bare `HTTP <status>`
-        # post_peer_grouping returns for an empty non-2xx body. Capping again
-        # would crop `peer_detail`'s `<redacted>` marker off a body that
-        # straddles the boundary.
         self.reassert_last_detail = detail
         if ok:
             self._reassert_failed_latched = False
@@ -404,7 +370,7 @@ class GroupingSupervisor:
             "role": "follower",
             "channel": follower_channel,
             "bond_id": cfg.bond_id,
-            "leader_addr": self.leader_handle(),
+            "leader_addr": peers.leader_handle(),
             # Match the /rooms bond fan-out: followers must not retain a stale
             # roster from a previous leadership role.
             "peer_addr": "",
@@ -424,53 +390,6 @@ class GroupingSupervisor:
             if current.get(key) != desired.get(key):
                 return False
         return True
-
-    async def read_peer_grouping(self, peer_addr: str) -> dict[str, Any] | None:
-        """Read the roster peer's grouping state; None on any bad response."""
-        try:
-            resp = await self.peer_client(peer_addr).get("/grouping")
-            if not resp.ok:
-                return None
-            parsed = resp.json()
-        except Exception:  # noqa: BLE001
-            return None
-        if not isinstance(parsed, dict):
-            return None
-        return parse_grouping_response(parsed)
-
-    async def post_peer_grouping(
-        self, peer_addr: str, body: dict[str, Any],
-    ) -> tuple[bool, str]:
-        """POST /grouping/set to the roster peer with the household header."""
-        headers = self.household_headers()
-        credential = (headers or {}).get("X-JTS-Household", "")
-        try:
-            resp = await self.peer_client(peer_addr).post(
-                "/grouping/set",
-                body,
-                headers=headers,
-            )
-        except Exception as exc:  # noqa: BLE001 — peer offline is expected IO
-            return False, peer_detail(repr(exc), credential)
-        detail = f"HTTP {resp.status}"
-        if not resp.ok and resp.body:
-            detail = f"{detail}: {peer_detail(resp.body, credential)}"
-        return resp.ok, detail
-
-    def peer_client(self, peer_addr: str) -> AsyncControlClient:
-        return AsyncControlClient(
-            f"http://{peer_addr}:{CONTROL_PORT}",
-            max_bytes=PEER_RESPONSE_MAX_BYTES,
-        )
-
-    def household_headers(self) -> dict[str, str] | None:
-        secret = household_credential.current()
-        if not secret:
-            return None
-        return {"X-JTS-Household": secret}
-
-    def leader_handle(self) -> str:
-        return identity.read_identity().hostname
 
     async def kick_reconciler(self) -> None:
         """Launch the shared drain-then-fresh helper without blocking polls.
