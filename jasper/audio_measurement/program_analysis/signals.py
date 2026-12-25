@@ -17,6 +17,7 @@ from jasper.audio_measurement.alignment import (
     parabolic_peak,
 )
 from jasper.audio_measurement.program import ProgramSegment
+from jasper.audio_measurement.series_stats import SILENT_BAND_DB, power_mean_db
 from .model import ANALYSIS_NFFT, CLIP_ABS_THRESHOLD, CLIP_RUN_SAMPLES, DBFS_FLOOR, WITNESS_BAND_FLOOR_HZ
 
 if TYPE_CHECKING:
@@ -130,5 +131,4 @@ def _band_average_db(freqs: np.ndarray, magnitude_db: np.ndarray, lo: float, hi:
     mask = (freqs >= lo) & (freqs <= hi)
     if not np.any(mask):
         raise ValueError("overlap band has no frequency bins")
-    power = np.power(10.0, magnitude_db[mask] / 10.0)
-    return 10.0 * math.log10(max(float(np.mean(power)), 1e-12))
+    return power_mean_db(magnitude_db[mask], SILENT_BAND_DB)

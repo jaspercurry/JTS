@@ -91,6 +91,7 @@ from jasper.audio_measurement.band_ladders import BASS_BANDS_HZ
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, REASON_UNWRITABLE, EvidenceUnavailable
 from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNREADABLE, load_declared_geometry
 from jasper.audio_measurement.program_analysis.model import FIT_SAVED_TIMING_KEPT
+from jasper.audio_measurement.series_stats import magnitude_db
 from jasper.audio_measurement.timing_verification import timing_needs_hint
 from jasper.output.topology_store import load_output_topology
 from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
@@ -653,7 +654,7 @@ def _model_error(manifest: Mapping[str, Any], pair: BankedPair, measured_fc_hz: 
     parsed = parse_curve_complex(take_curve(take, "summed", WINDOW_UNGATED, required=True)) if take and graph else None
     configured, polarity = configured_crossover_transfers(preset)
     played = None if parsed is None else reference_from_graph(
-        parsed[0], 20.0 * np.log10(np.maximum(np.abs(parsed[1]), 1e-12)), graph,
+        parsed[0], magnitude_db(parsed[1]), graph,
         output_channels=preset.channel_map.primary_index_by_role, configured_response_by_role=configured,
         configured_polarity_by_role=polarity, band_hz=(parsed[2][0], np.inf), played=True)
     if take is None or played is None:

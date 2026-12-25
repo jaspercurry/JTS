@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any, Mapping, NamedTuple, Sequence
 import numpy as np
 
 from jasper.audio_measurement.peq import MIN_FILTER_GAIN_DB, PEQ, design_peq, predicted_response
-from jasper.audio_measurement.series_stats import magnitude_db
+from jasper.audio_measurement.series_stats import SILENT_BAND_DB, magnitude_db, power_mean_db
 from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 from jasper.platform.biquad import PEAK_EPS_DB, SHELF_Q
 
@@ -393,15 +393,11 @@ def _design_cuts(
 
 
 def _power_band_average_db(magnitude_db: np.ndarray, mask: np.ndarray) -> float:
-    """Power-domain band average of ``magnitude_db`` over ``mask``:
-    ``10*log10(mean(10**(dB/10)))``. Returns 0.0 on an empty mask. Same
+    """Power-domain band average of ``magnitude_db`` over ``mask``; 0.0 on an empty mask. Same
     power-domain mean the trim solver uses, so
     :attr:`LinearizationFit.correction_giveback_db` stays comparable to it.
     """
-    if not mask.any():
-        return 0.0
-    power = np.power(10.0, magnitude_db[mask] / 10.0)
-    return 10.0 * math.log10(max(float(np.mean(power)), 1e-12))
+    return power_mean_db(magnitude_db[mask], SILENT_BAND_DB) if mask.any() else 0.0
 
 
 def _envelope_disclosures(envelope: EnvelopeCurve) -> dict[str, Any]:

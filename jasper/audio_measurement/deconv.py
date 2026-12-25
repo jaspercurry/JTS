@@ -22,6 +22,7 @@ from collections.abc import Sequence
 
 import numpy as np
 
+from .series_stats import magnitude_db
 from .sweep import SweepMeta
 
 logger = logging.getLogger(__name__)
@@ -169,12 +170,10 @@ def magnitude_response(
         n_fft = max(8192, _next_power_of_two(len(ir)))
     H = np.fft.rfft(ir, n=n_fft)
     freqs = np.fft.rfftfreq(n_fft, d=1.0 / sample_rate)
-    magnitude = np.abs(H)
-    # Floor before log to avoid -inf at deep nulls.
-    magnitude_db = 20 * np.log10(np.maximum(magnitude, 1e-12))
+    level_db = magnitude_db(H)
     if normalize:
-        magnitude_db = magnitude_db - float(np.max(magnitude_db))
-    return freqs.astype(np.float64, copy=False), magnitude_db.astype(np.float64, copy=False)
+        level_db = level_db - float(np.max(level_db))
+    return freqs.astype(np.float64, copy=False), level_db.astype(np.float64, copy=False)
 
 
 # How far a harmonic window reaches from its center, as a fraction of the

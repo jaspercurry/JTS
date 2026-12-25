@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from . import series_stats
 from .analysis import smooth_fractional_octave
 from .deconv import magnitude_response
 from .excess_phase import PHASE_NFFT, excess_group_delay, local_group_delay_s
@@ -142,7 +143,7 @@ def timing_by_frequency(
 
     lo, hi = band_hz
     grid = log_grid_hz(band_hz, points_per_octave)
-    magnitude = 20 * np.log10(np.maximum(np.abs(spectrum), 1e-12))
+    magnitude = series_stats.magnitude_db(spectrum)
     in_band = (freqs >= lo) & (freqs <= hi)
     magnitude_db = np.interp(grid, freqs, magnitude) - float(np.max(magnitude[in_band]))
     # Referenced at the band's low edge: an unwrapped phase's absolute turn count

@@ -30,6 +30,7 @@ from jasper.audio_measurement.band_ladders import (
 )
 from jasper.audio_measurement.quality import dbfs
 from jasper.audio_measurement.quality_model import DRIVER, QualityModel
+from jasper.audio_measurement.series_stats import SILENT_BAND_DB, power_mean_db
 from jasper.platform.json_fields import as_float
 
 DBFS_FLOOR = DRIVER.dbfs_floor
@@ -170,12 +171,10 @@ def magnitude_band_levels(
         mask = (freqs >= low) & (freqs < high)
         if not np.any(mask):
             continue
-        power = np.power(10.0, mag[mask] / 10.0)
-        level = 10.0 * math.log10(max(float(np.mean(power)), 1e-12))
         out.append({
             "band_id": band_id,
             "band_hz": [low, high],
-            "level_dbfs": round(level, 2),
+            "level_dbfs": round(power_mean_db(mag[mask], SILENT_BAND_DB), 2),
         })
     return out
 

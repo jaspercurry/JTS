@@ -40,6 +40,7 @@ from jasper.audio_measurement.program import (
     STIMULUS_KINDS,
     is_level_probe,
 )
+from jasper.audio_measurement.series_stats import magnitude_db
 from jasper.platform.log_event import log_event
 from .check import (
     _aggregate_linearity_ok,
@@ -688,7 +689,7 @@ def _build_candidate(
         freqs_hz=freqs,
         residual_delay_us=residual_delay_us,
     )
-    predicted_db = 20.0 * np.log10(np.maximum(np.abs(predicted_applied), 1e-12))
+    predicted_db = magnitude_db(predicted_applied)
     candidate = CrossoverCandidate(
         polarity=polarity_label(polarity_sign),
         delay_us=delay_us,
@@ -755,7 +756,7 @@ def _verify_absolute_result(
     for role, response in transfers.items():
         sign = -1 if int(signs.get(role, 1)) < 0 else 1
         total = total + sign * np.asarray(response(freqs), dtype=np.complex128)
-    target_db = 20.0 * np.log10(np.maximum(np.abs(total), 1e-12))
+    target_db = magnitude_db(total)
     if measured_db is None:
         measured_db = analysis_mod.smooth_fractional_octave(
             freqs, summed.magnitude_db, VERIFY_TRACKING_SMOOTHING_FRACTION,

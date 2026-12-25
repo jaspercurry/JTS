@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 
 from jasper.audio_measurement.band_ladders import THIRD_OCTAVE_BASS_BANDS_HZ as THIRD_OCTAVE_BASS_BANDS_HZ
+from jasper.audio_measurement.series_stats import SILENT_BAND_DB, power_mean_db
 
 #: The canonical shoulders, as multiples of Fc (one octave either side). THE
 #: one statement of the span: consumers multiply Fc by these rather than
@@ -248,8 +249,7 @@ def band_levels_from_magnitude(
         mask = (frequencies >= low) & (frequencies < high)
         if not np.any(mask):
             raise ValueError(f"band {low:g}-{high:g} Hz has no frequency bins")
-        power = 10.0 ** (magnitude[mask] / 10.0)
-        levels.append(10.0 * np.log10(max(float(np.mean(power)), 1e-12)))
+        levels.append(power_mean_db(magnitude[mask], SILENT_BAND_DB))
     return tuple(levels)
 
 
