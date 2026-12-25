@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Bounded usage persistence and cached household spend for the voice daemon."""
+"""Bounded usage persistence and cached spend for the voice daemon."""
 from __future__ import annotations
 
 import asyncio
@@ -14,15 +14,14 @@ import uuid
 
 from jasper.platform.log_event import log_event
 from jasper.voice.usage import (
-    AggregateUsageReader, Pricing, UsageStore, UNRECORDED_SESSION,
-    USAGE_READS, UsageRow, household_usage_reader,
+    Pricing, UsageStore, UNRECORDED_SESSION, USAGE_READS, UsageRow,
 )
 
 logger = logging.getLogger("jasper.usage_writer")
 
 
 class VoiceUsageStore(UsageStore):
-    """Voice-owned pending ledger plus fixed-size household spend snapshots.
+    """Voice-owned pending ledger plus fixed-size spend snapshots.
 
     Disk queries exclude pending IDs; publishing a new snapshot retires saved
     rows atomically. Both sides use UsageStore's pricing and window queries.
@@ -44,9 +43,7 @@ class VoiceUsageStore(UsageStore):
         self._dirty: dict[tuple[str, int], UsageRow] = {}
         self._totals: dict[str, float | int] = dict.fromkeys(USAGE_READS, 0)
         self._published: tuple[dict[str, float | int], list[tuple[str, int]]] | None = None
-        self._other_totals: dict[str, float | int] = dict.fromkeys(USAGE_READS, 0)
-        self._refreshed = self._other_refreshed = 0.0
-        self._read_error: str | None = None
+        self._refreshed = 0.0
         self._cleanup_requested = False
         self._write_error: str | None = None
         self._lost = 0
@@ -132,7 +129,7 @@ class VoiceUsageStore(UsageStore):
     def _read_cached(self, method: str) -> float | int:
         with self._condition:
             self._load_snapshot()
-            return self._totals[method] + self._other_totals[method] + getattr(super(), method)()
+            return self._totals[method] + getattr(super(), method)()
 
     def spend_last_24h_usd(self) -> float:
         return float(self._read_cached("spend_last_24h_usd"))
@@ -146,11 +143,10 @@ class VoiceUsageStore(UsageStore):
     @property
     def write_degraded(self) -> bool:
         return bool(
-            super().write_degraded or self._lost or self._write_error or self._read_error
+            super().write_degraded or self._lost or self._write_error
             or self._cleanup_requested
             or (not self._thread.is_alive() and self._deadline is None)
-            or time.monotonic() - min(self._refreshed, self._other_refreshed)
-            > 3 * self._REFRESH_SECONDS
+            or time.monotonic() - self._refreshed > 3 * self._REFRESH_SECONDS
         )
 
     async def aclose(self) -> None:
@@ -190,26 +186,8 @@ class VoiceUsageStore(UsageStore):
             self._published = totals, retired
             self._refreshed = time.monotonic()
 
-    def _refresh_other(self, reader: AggregateUsageReader) -> None:
-        totals = {}
-        for name in USAGE_READS:
-            totals[name] = getattr(reader, name)()
-            if reader.read_degraded:
-                self._read_error = "household ledger unreadable"
-                return
-        self._other_totals = totals
-        self._read_error = None
-        self._other_refreshed = time.monotonic()
-
     def _write_loop(self, db_path: str) -> None:
         disk: UsageStore | None = None
-        # The voice ledger is accounted separately, so only companion
-        # ledgers contribute to this reader. The household member list stays
-        # owned by household_usage_reader.
-        other = household_usage_reader(
-            db_path, main_store=AggregateUsageReader(), timeout=0.05,
-        )
-        refreshed = 0.0
         loss_reported = False
         try:
             while True:
@@ -248,9 +226,6 @@ class VoiceUsageStore(UsageStore):
                         log_event(logger, "usage.write_degraded", error_type=type(exc).__name__,
                                   level=logging.WARNING)
                     self._write_error = type(exc).__name__
-                if time.monotonic() - refreshed >= self._REFRESH_SECONDS:
-                    self._refresh_other(other)
-                    refreshed = time.monotonic()
                 self._ready.set()
                 with self._condition:
                     if self._write_error or (not self._dirty and not self._cleanup_requested):

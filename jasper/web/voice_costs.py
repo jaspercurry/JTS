@@ -9,14 +9,14 @@ import json
 import logging
 import math
 import os
+from contextlib import closing
 from datetime import datetime, timezone
 from typing import Any
 
 from jasper.voice.catalog import ProviderCatalogEntry
 from jasper.voice.usage import (
-    AggregateUsageReader, DEFAULT_DAILY_SPEND_CAP_SAFETY_MULTIPLIER,
-    DEFAULT_DAILY_SPEND_CAP_USD, DEFAULT_USAGE_DB, household_usage_reader,
-    pricing_for_model, tuning_usage_db_path, sanitize_pricing_models,
+    DEFAULT_DAILY_SPEND_CAP_SAFETY_MULTIPLIER, DEFAULT_DAILY_SPEND_CAP_USD,
+    DEFAULT_USAGE_DB, UsageStore, pricing_for_model, sanitize_pricing_models,
 )
 from ._common import value_for_env as _value_for
 
@@ -69,38 +69,18 @@ def read_spend_cap_status(state: dict[str, str]) -> dict[str, Any]:
     cap_usd = max(0.0, cap_usd)
     safety_multiplier = max(1.0, safety_multiplier)
     usage_db = _value_for(state, "JASPER_USAGE_DB", DEFAULT_USAGE_DB)
-    # Either household ledger member counts as "usage exists": on a
-    # tuning-only box (the tuning assistant used before the first voice turn)
-    # the daemon's cap already counts that spend, so the card must render the
-    # real household dollars rather than "no usage yet". Mirrors the doctor's
-    # two-file treatment in jasper.cli.doctor.voice.check_spend_cap.
-    usage_available = os.path.exists(usage_db) or os.path.exists(
-        tuning_usage_db_path(usage_db)
-    )
+    usage_available = os.path.exists(usage_db)
     usage_error = ""
     spend_last_24h = 0.0
     month_to_date = 0.0
     sessions_today = 0
     if usage_available:
         try:
-            # Read HOUSEHOLD spend: the voice ledger plus the sibling
-            # tuning-spend ledger, still summed into household spend. The
-            # aggregate opens each member read_only and lazily —
-            # this runs in jasper-web (root), not jasper-voice, and a
-            # read-write open could re-own usage.db and lock the voice daemon
-            # out of its own DB (see UsageStore.__init__).
-            reader = household_usage_reader(usage_db)
-            spend_last_24h = reader.spend_last_24h_usd()
-            month_to_date = reader.spend_month_to_date_usd()
-            # "Turns today" stays VOICE-only: a tuning-ledger row is not a
-            # voice turn, and folding those into a figure labelled "Turns
-            # today" would over-count. The DOLLAR figures above deliberately
-            # include tuning (household spend); the card carries a hint saying
-            # so. Single-member aggregate = the same lazy/read-only/fail-open
-            # discipline for one file.
-            sessions_today = AggregateUsageReader(
-                paths=[usage_db],
-            ).session_count_today_utc()
+            # jasper-web must never create or re-own the voice daemon's ledger.
+            with closing(UsageStore(usage_db, read_only=True)) as reader:
+                spend_last_24h = reader.spend_last_24h_usd()
+                month_to_date = reader.spend_month_to_date_usd()
+                sessions_today = reader.session_count_today_utc()
         except Exception as e:  # noqa: BLE001
             usage_available = False
             usage_error = str(e)

@@ -78,7 +78,6 @@ def _spend_cap_section_html(state: dict[str, str], csrf_token: str, selected: st
         <dt>Month to date</dt><dd>{_fmt_usd(status["month_to_date_usd"]) if status["usage_available"] else "—"}</dd>
         <dt>Turns today</dt><dd>{html.escape(str(status["sessions_today"])) if status["usage_available"] else "—"}</dd>
       </dl>
-      <p class="form-hint">Spend figures include the tuning assistant's paid calls; Turns today counts voice turns only.</p>
       {note_html}
     <details class="disclosure">
       <summary>Change spending limit</summary>

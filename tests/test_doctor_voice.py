@@ -377,23 +377,28 @@ def test_check_spend_cap_reports_disabled_not_zero_remaining(
     assert result.reason == doctor_voice.REASON_SPEND_CAP_DISABLED
 
 
-def test_check_spend_cap_reflects_tuning_ledger_state_in_its_reason(
+def test_check_spend_cap_reflects_ledger_state_in_its_reason(
     tmp_path: Path, monkeypatch
 ):
-    """Household spend folds in correction-web's paid tuning calls: no usage
-    at all (including no tuning ledger) is a distinct reason from ordinary
-    remaining-budget reporting once the ledger exists."""
-    from jasper.voice.usage import UsageStore, tuning_usage_db_path
+    from jasper.voice.usage import UsageStore
 
     cfg = _spend_cap_cfg(monkeypatch, tmp_path, "1.00")
 
     r = doctor_voice.check_spend_cap(cfg)
     assert r.reason == doctor_voice.REASON_SPEND_CAP_NO_USAGE
 
-    UsageStore(tuning_usage_db_path(str(tmp_path / "usage.db"))).close()
+    db = tmp_path / "usage.db"
+    UsageStore(str(db)).close()
 
     r = doctor_voice.check_spend_cap(cfg)
     assert r.reason == doctor_voice.REASON_SPEND_CAP_OK
+
+    db.write_bytes(b"not a sqlite database at all")
+
+    r = doctor_voice.check_spend_cap(cfg)
+    assert (r.status, r.reason) == (
+        "warn", doctor_voice.REASON_SPEND_CAP_UNREADABLE,
+    )
 
 
 # ------------------------------------------------------------- tool packs
