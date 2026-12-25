@@ -19,8 +19,10 @@
   - The transport shapes are three. "Off the ring" is not a shape, because no key can say it.
   - The park class `dac_content_marker_beside_bridge` is deleted. The closed list of ADR-0178 has
     two classes: `mono_full_range` and `roleful_active_endpoint_unconverged`.
-  - The writer of `outputd.env` drops the three old lines. That step goes when every speaker has run
-    one pass with it.
+  - The installer drops the three old lines after it has installed the new `jasper-outputd`. No
+    reconciler drops them: an older daemon beside newer Python, as after an install that stopped
+    halfway, reads an unset format as `S16_LE` and cannot attach. That step goes when every speaker
+    has taken one install.
 - **Consequences:**
   - A line with one of these keys in `jasper.env` or `outputd.env` has no effect. Before, a wrong
     value parked outputd (exit 78).

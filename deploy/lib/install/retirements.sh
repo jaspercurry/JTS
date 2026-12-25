@@ -121,6 +121,13 @@ JASPER_RETIRED_UNITS=(
     "jasper-bluetooth-web.service"
 )
 
+# Lines of outputd.env that the daemon no longer reads. Same removal condition.
+JASPER_RETIRED_OUTPUTD_KEYS=(
+    "JASPER_OUTPUTD_SINK"
+    "JASPER_OUTPUTD_CONTENT_BRIDGE"
+    "JASPER_OUTPUTD_CONTENT_FORMAT"
+)
+
 retire_leftovers() {
     local unit
     for unit in "${JASPER_RETIRED_UNITS[@]}"; do
@@ -128,4 +135,10 @@ retire_leftovers() {
         systemctl reset-failed "${unit}" 2>/dev/null || true
     done
     rm -rf -- "${JASPER_RETIRED_FILES[@]}" || true
+    # Only here, after the `outputd` step: an older outputd reads an unset
+    # content format as S16_LE, which cannot attach to the ring (ADR-0518).
+    local key
+    for key in "${JASPER_RETIRED_OUTPUTD_KEYS[@]}"; do
+        jasper_env_file_unset "${JASPER_OUTPUTD_ENV_FILE:-/var/lib/jasper/outputd.env}" "${key}" 0640 || true
+    done
 }

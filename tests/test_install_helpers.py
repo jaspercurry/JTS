@@ -2451,6 +2451,32 @@ done
     assert events == ["first", *did, "unchanged", "changed", *did, "replaced", *did]
 
 
+def test_a_failed_rust_build_installs_and_stamps_nothing(tmp_path):
+    """A stamp on the old binary would make every later deploy skip the build."""
+    (tmp_path / "repo/rust").mkdir(parents=True)
+    release = tmp_path / "cache/target/release"
+    release.mkdir(parents=True)
+    old = release / "jasper-fanin"
+    old.write_text("#!/bin/sh\n", encoding="utf-8")
+    old.chmod(0o755)
+    script = f"""
+ROOT={shlex.quote(str(tmp_path))}; REPO_DIR=$ROOT/repo; FANIN_BIN=$ROOT/bin/fanin
+chown() {{ :; }}; park_units_before_build() {{ :; }}; stage_rust_crate() {{ :; }}
+rust_build_cache_reset_if_stale_format() {{ :; }}
+install_file_atomic() {{ echo "event installed"; }}
+run_contained_build() {{ return 101; }}
+rc=0; build_install_rust_daemon jasper-fanin "$ROOT/cache" || rc=$?
+echo "event rc=$rc"
+"""
+
+    result = _run_contained_build(script)
+
+    assert result.returncode == 0, result.stderr
+    events = [x for x in result.stdout.splitlines() if x.startswith("event ")]
+    assert events == ["event rc=1"]
+    assert [p.name for p in release.iterdir()] == ["jasper-fanin"]
+
+
 def test_a_renderer_is_fetched_or_built_only_for_a_new_pin_and_parks_first(tmp_path):
     rooted = tmp_path / "renderers.sh"
     rooted.write_text(
@@ -3345,11 +3371,20 @@ def test_retire_leftovers_removes_only_listed_paths_and_is_idempotent(tmp_path):
     current = tmp_path / "current.json"
     current.write_text("current")
     paths = [retired, tmp_path / "absent.json"]
+    outputd_env = tmp_path / "outputd.env"
+    outputd_env.write_text(
+        "JASPER_OUTPUTD_SINK=single_alsa\n"
+        "JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring\n"
+        "JASPER_OUTPUTD_CONTENT_FORMAT=S32_LE\n"
+        "JASPER_OUTPUTD_DAC_FORMAT=S24_LE\n"
+    )
     result = run_bash(
         [
             "-euc",
+            f"source {shlex.quote(str(_INSTALL_LIB_DIR.parent / 'jasper-env-file.sh'))}\n"
             f"source {shlex.quote(str(_INSTALL_LIB_DIR / 'retirements.sh'))}\n"
             "systemctl() { :; }\n"
+            f"JASPER_OUTPUTD_ENV_FILE={shlex.quote(str(outputd_env))}\n"
             f"JASPER_RETIRED_FILES=({' '.join(shlex.quote(str(p)) for p in paths)})\n"
             "retire_leftovers\nretire_leftovers\n",
         ],
@@ -3359,6 +3394,7 @@ def test_retire_leftovers_removes_only_listed_paths_and_is_idempotent(tmp_path):
     assert result.returncode == 0, result.stderr
     assert not any(p.exists() for p in paths)
     assert current.read_text() == "current"
+    assert outputd_env.read_text() == "JASPER_OUTPUTD_DAC_FORMAT=S24_LE\n"
 
 
 def test_every_retired_unit_file_has_its_unit_stopped_first():

@@ -165,7 +165,7 @@ case "$cmd" in
       # install.sh writes the build manifest ONLY as its final step.
       sha="${cmd#*JASPER_DEPLOY_SHA_FULL=}"
       printf 'JASPER_GIT_SHA_FULL=%s\nJASPER_INSTALL_STATUS=ok\n' \
-        "${sha%%[\\ ]*}" > "$FAKE_MANIFEST"
+        "${FAKE_INSTALLED_SHA:-${sha%%[\\ ]*}}" > "$FAKE_MANIFEST"
     fi
     exit "${FAKE_LAUNCH_RC:-0}"
     ;;
@@ -199,6 +199,9 @@ case "$cmd" in
     # exit code (1 = hit the ceiling) are all the wrapper reads.
     printf '%s\n' "${FAKE_SETTLE_SECONDS:-0}"
     exit "${FAKE_SETTLE_RC:-0}"
+    ;;
+  *assets/app.css*)
+    exit "${FAKE_ASSET_RC:-0}"
     ;;
   *jts-surface*)
     eval "$cmd"
@@ -905,6 +908,8 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
             ("streambox", {"FAKE_INSTALL_PROFILE": "streambox"}, 0, 6),
             ("dead page", {"FAKE_DEAD_URL": f"{base}/system/data.json"}, 1, 5),
             ("no profile", {"FAKE_INSTALL_PROFILE": "other"}, 1, 0),
+            ("old stylesheet", {"FAKE_ASSET_RC": "1"}, 1, 1),
+            ("old manifest", {"FAKE_INSTALLED_SHA": "0" * 40}, 1, 1),
             (
                 "dead control",
                 {
