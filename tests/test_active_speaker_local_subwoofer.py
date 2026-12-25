@@ -431,6 +431,8 @@ def _filter_after_the_sub_limiter(graph: dict, _highpass: str) -> None:
         ("undefined_mains_highpass", lambda g, hp: g["filters"].pop(hp), "active_output_driver_chain_unrecognized"),
         ("positive_sub_gain", lambda g, hp: _set(g, 3.0, "gain", "as_sub_baseline_gain"), "active_output_driver_chain_unrecognized"),
         ("undefined_sub_limiter", lambda g, hp: g["filters"].pop("as_sub_baseline_limiter"), "active_output_driver_chain_unrecognized"),
+        # The mains half stays legal, so only the sub's own check can refuse.
+        ("sub_lowpass_alone_order_2", lambda g, hp: _set(g, 2, "order", "as_sub_lowpass"), "active_output_driver_chain_unrecognized"),
         ("order_2", lambda g, hp: _set(g, 2, "order", "as_sub_lowpass", hp), "active_output_driver_chain_unrecognized"),
         ("order_8", lambda g, hp: _set(g, 8, "order", "as_sub_lowpass", hp), "active_output_driver_chain_unrecognized"),
         ("corner_39_hz", lambda g, hp: _set(g, 39.0, "freq", "as_sub_lowpass", hp), "active_output_driver_chain_unrecognized"),

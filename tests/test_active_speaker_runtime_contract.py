@@ -1586,8 +1586,18 @@ def test_a_hard_mute_never_makes_a_flat_graph_legal_for_a_roleful_topology() -> 
 def test_a_flat_graph_that_does_not_fit_the_layout_is_refused(topology, width) -> None:
     document = yaml.safe_load(_flat_yaml())
     document["devices"]["playback"]["channels"] = width
+    # Hard mutes past the program leave the width as the only refusal.
+    extra = list(range(2, width))
+    document["pipeline"] = []
+    for index in extra:
+        mute = f"as_out{index}_commission_mute"
+        document["filters"][mute] = {
+            "type": "Gain", "parameters": {"gain": STARTUP_MUTE_GAIN_DB, "mute": True},
+        }
+        document["pipeline"].append({"type": "Filter", "channels": [index], "names": [mute]})
     graph = classify_camilla_graph(topology=topology, text=yaml.safe_dump(document))
 
+    assert graph.details["hard_muted_outputs"] == extra
     assert graph.allowed is False
     assert graph.details["mono_fold_output"] is None
     assert "flat_full_range_graph_wider_than_topology" in {
