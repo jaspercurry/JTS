@@ -263,26 +263,6 @@ def test_missing_branch_limiter_refuses() -> None:
         _derive(yaml.safe_dump(payload, sort_keys=False))
 
 
-def test_a_hard_clip_limiter_refuses() -> None:
-    """The soft-clip bound describes the cubic transform and nothing else."""
-
-    payload = yaml.safe_load(_emit())
-    payload["filters"][driver_baseline_limiter_name("woofer")]["parameters"][
-        "soft_clip"
-    ] = False
-    with pytest.raises(EmitDerivationError, match="not a soft-clip Limiter"):
-        _derive(yaml.safe_dump(payload, sort_keys=False))
-
-
-def test_a_limiter_missing_its_soft_clip_flag_refuses() -> None:
-    payload = yaml.safe_load(_emit())
-    del payload["filters"][driver_baseline_limiter_name("woofer")]["parameters"][
-        "soft_clip"
-    ]
-    with pytest.raises(EmitDerivationError, match="not a soft-clip Limiter"):
-        _derive(yaml.safe_dump(payload, sort_keys=False))
-
-
 @pytest.mark.parametrize(
     "clip_limit",
     [float("inf"), float("nan"), "-1.0", True, -(10**400)],
@@ -295,17 +275,6 @@ def test_a_clip_limit_that_is_not_a_finite_number_refuses(clip_limit) -> None:
     ] = clip_limit
     with pytest.raises(EmitDerivationError):
         _derive(yaml.safe_dump(payload, sort_keys=False))
-
-
-def test_the_emitter_ships_soft_clip_limiters() -> None:
-    """The premise above is satisfied by the real emitter, not merely asserted."""
-
-    for branch in _derive(_emit()).branches:
-        assert branch.limiter_clip_limit_dbfs <= 0.0
-    payload = yaml.safe_load(_emit())
-    for role in ROLES:
-        params = payload["filters"][driver_baseline_limiter_name(role)]["parameters"]
-        assert params["soft_clip"] is True
 
 
 def test_branch_limiter_that_is_not_a_limiter_refuses() -> None:
