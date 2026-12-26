@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parents[2]
 LIB = ROOT / "deploy" / "lib" / "install" / "state-and-secrets.sh"
 MODEL_STAGING = ROOT / "deploy" / "lib" / "install" / "model-staging.sh"
 
-# A group of the test user, and not the one of its new files where it has a second one.
-_GID = [os.getgid(), *os.getgroups()][-1]
+# A new file already has the primary group, so use another one. A user can have only one.
+_GID = next((g for g in os.getgroups() if g != os.getgid()), os.getgid())
 _STUBS = f"getent() {{ echo jasper:x:{_GID}:; }}\n"
 
 
@@ -184,6 +184,7 @@ def test_heal_is_noop_on_fresh_install(tmp_path):
     ("source_intent.env.request.lock", 0o660),
     ("source_intent.env.reconcile.lock", 0o660),
     (".grouping.env.lock", 0o660),
+    (".wake_model.env.lock", 0o660),
     ("active_speaker_baseline_profile.json", 0o640),
     ("etc/jasper.env", 0o640),
     ("voice_provider.env", 0o640),
