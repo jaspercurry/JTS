@@ -183,7 +183,12 @@ printf 'event=kept\\n'
     assert log.read_bytes().split(b"\0")[:-1] == [arg.encode() for arg in expected]
 
 
-def test_fetch_collects_every_unit_the_speaker_has_and_redacts_every_file(script_repo):
+@pytest.mark.parametrize("names", [
+    ["jasper-web", "jasper-usbmic", "jasper-recover@", "librespot"], [],
+], ids=["units-listed", "systemd-hung"])
+def test_fetch_collects_every_unit_the_speaker_has_and_redacts_every_file(
+    script_repo, names,
+):
     """The speaker names the units: a script's own list left out most of them. The fake
     ssh runs each remote body here, and every tool prints a secret."""
     repo, fake_bin, _log = script_repo
@@ -196,11 +201,12 @@ def test_fetch_collects_every_unit_the_speaker_has_and_redacts_every_file(script
 [[ "${{1-}}" != /etc/* ]] || {{ echo ' {secret}'; exit 0; }}
 exec /bin/cat "$@"
 """)
-    _write_executable(fake_bin / "systemctl", """#!/bin/bash
+    _write_executable(fake_bin / "systemctl", f"""#!/bin/bash
 [[ "$1" == list-unit-files ]] || exit 0
-for unit in jasper-web jasper-usbmic jasper-recover@ librespot; do
+for unit in {" ".join(names)}; do
     printf '%s.service enabled enabled\\n' "$unit"
 done
+exit {int(not names)}
 """)
     _write_executable(fake_bin / "journalctl", f"""#!/bin/bash
 [[ "$1 $2" != "-u jasper-usbmic" ]] || {{ echo '-- No entries --'; exit 0; }}
@@ -220,7 +226,8 @@ echo "2026-01-01T00:00:00+00:00 jts x[1]: $2 {secret}"
     assert asked.read_text().splitlines() == LOG_UNITS
     latest = {path.name.replace("-latest.", "."): path.read_text()
               for path in logs.glob("*-latest.*")}
-    for unit in ("jasper-web", "librespot"):
+    assert {"combined.log", "reboot-summary.txt", "systemctl.txt"} <= latest.keys()
+    for unit in {"jasper-web", "librespot"} & set(names):
         assert f"]: {unit} OPENAI_API_KEY=<redacted>" in latest[f"{unit}.log"]
     assert not {"jasper-usbmic.log", "jasper-recover@.log"} & latest.keys()
     assert not [name for name, text in latest.items() if "sk-live" in text]

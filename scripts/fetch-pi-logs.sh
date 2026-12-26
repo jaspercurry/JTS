@@ -107,11 +107,11 @@ write_log_noise_summary() {
     publish log-noise-summary txt
 }
 
-units=()
-while IFS= read -r u; do
-    units+=("$u")
-done < <(jts_log_unit_names remote_argv)
-[[ ${#units[@]} -gt 0 ]] || die "fetch-pi-logs: could not list the units of ${PI_USER}@${PI_HOST}"
+# Words, not an array: they are unit names, and bash 3.2 has no empty array under `set -u`. Only ssh
+# exits 255. A speaker with a hung systemd gives no names, but its journal still answers.
+units="$(jts_log_unit_names remote_argv)" || [[ $? != 255 ]] \
+    || die "fetch-pi-logs: ${PI_USER}@${PI_HOST} does not answer"
+[[ -n "$units" ]] || echo "  no unit names: the lines of all units are in combined" >&2
 rm -f "$OUT"/*-latest.*
 
 # One file for each unit, from one connection. A journal line starts with a date, "-- ", or, inside a
@@ -122,7 +122,7 @@ split_unit_logs() {
         file != "" && $0 != "-- No entries --" { print > file }
     '
 }
-remote_redacted "$SINCE" "${units[@]}" <<'REMOTE' | split_unit_logs || echo "  unit logs: failed" >&2
+remote_redacted "$SINCE" $units <<'REMOTE' | split_unit_logs || echo "  unit logs: failed" >&2
 since="$1"
 shift
 for unit in "$@"; do
@@ -130,7 +130,7 @@ for unit in "$@"; do
     journalctl -u "$unit" --since "$since" --no-pager --output=short-iso 2>/dev/null
 done
 REMOTE
-for u in "${units[@]}"; do
+for u in $units; do
     [[ ! -f "$OUT/${u}-${TS}.log" ]] || publish "$u" log
 done
 
@@ -142,7 +142,7 @@ journalctl --since "$since" --no-pager --output=short-iso "${@/#/--unit=}" 2>/de
 REMOTE
 
 # Why did the box reset? The grep of the previous boot shows a watchdog, OOM, sudo or SSH cause.
-fetch reboot-summary txt "${units[@]}" ssh <<'REMOTE'
+fetch reboot-summary txt $units ssh <<'REMOTE'
 echo "== collection =="
 date --iso-8601=seconds
 hostname
@@ -299,7 +299,7 @@ for list in "aplay -L" "arecord -L" "aplay -l" "arecord -l"; do
 done
 REMOTE
 
-fetch systemctl txt "${units[@]}" <<'REMOTE'
+fetch systemctl txt $units <<'REMOTE'
 systemctl status --no-pager "$@" 2>/dev/null
 REMOTE
 
