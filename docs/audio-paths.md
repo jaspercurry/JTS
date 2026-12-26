@@ -474,9 +474,9 @@ local TTS socket, `/run/jasper-fanin/tts.sock`.
 On Apple-dongle installs, the dongle `Headphone` control is pinned at 100%
 at boot by `jasper-dac-init` and on every replug by the udev rule
 `deploy/udev/99-jasper-apple-dongle.rules`, and checked by `jasper-doctor`.
-`jasper-audio-hardware-reconcile` runs at install/boot and from udev
-`controlC*` events, so DAC changes converge without a deploy-only scan, and
-`outputd_dac` follows the detected single-device final-output card. The same pass writes
+`jasper-audio-hardware-reconcile` runs at install/boot and from udev when a
+sound card is added, changed or removed, so DAC changes converge without a
+deploy-only scan, and `outputd_dac` follows the detected single-device final-output card. The same pass writes
 `/run/jasper-output-hardware/output_hardware.json`, the observed state `/state`
 exposes as `audio.output_hardware` and `GET /sound/output-topology` returns
 beside the saved layout. JTS drives one final-output device: with two Apple
