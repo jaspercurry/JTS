@@ -1574,6 +1574,15 @@ def test_a_restore_result_landing_inside_a_state_rewrite_is_kept(monkeypatch, tm
     assert read()["execution"] == {"volume_restore": "exact_restored"}
 
 
+def test_a_new_session_does_not_inherit_the_execution_of_the_one_before():
+    v2state.save_v2_state({"session_id": "s1", "execution": {"volume_restore": "exact_restored"}})
+    v2state.persist_conductor_state(_StubConductor("s2"), failure_code=None)
+
+    state = v2state.load_v2_state()
+    assert state["session_id"] == "s2"
+    assert "execution" not in state
+
+
 def test_an_apply_does_not_wait_for_the_run_state(monkeypatch, tmp_path):
     """The graph is live by then, so a held state must not turn the apply into a failure."""
     _topology, preset = _seed_baseline_apply_environment(monkeypatch, tmp_path)
