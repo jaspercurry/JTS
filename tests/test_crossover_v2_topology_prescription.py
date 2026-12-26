@@ -2,26 +2,26 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The explicit, admissibility-gated, provenance-carrying crossover pin."""
+"""The explicit, admissibility-gated, provenance-carrying crossover pin. The
+refusals of its shape are in ``test_prescription_doors.py``."""
 
 from __future__ import annotations
 
+import dataclasses
 from types import SimpleNamespace
 
 import pytest
 
-from jasper.active_speaker.driver_protection import (
-    PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE,
-)
+from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.crossover_v2.corner_admissibility import (
     FC_REJECT_ABOVE_LOWER_DRIVER_BAND,
     FC_REJECT_BELOW_DECLARED_FLOOR,
-    _fc_rejection,
     recornered_preset,
 )
 from jasper.active_speaker.crossover_v2.topology_prescription import (
     TOPOLOGY_AUTHORITY_OPERATOR_PINNED,
-    TOPOLOGY_FC_INVALID,
+    TOPOLOGY_BELOW_UPPER_DRIVER_BAND,
+    TOPOLOGY_MALFORMED,
     TOPOLOGY_NO_CROSSOVER_REGION,
     TOPOLOGY_PRESCRIPTION_KIND,
     TOPOLOGY_PRESCRIPTION_REFUSAL_REASONS,
@@ -33,672 +33,163 @@ from jasper.active_speaker.crossover_v2.topology_prescription import (
     read_topology_prescription,
 )
 from jasper.active_speaker.profile import SUPPORTED_LR_ORDERS
-from jasper.active_speaker.crossover_section import sections_by_role
+from jasper.audio_measurement.program import build_verify_program
 
-# --------------------------------------------------------------------------- #
-# jts3's own declarations, and the candidates they were meant to serve
-# --------------------------------------------------------------------------- #
-
-#: The upper driver's declared floor — the tweeter's permitted excitation band
-#: bottom, which is also its declared protective high-pass corner.
-DECLARED_FLOOR_HZ = 1600.0
-#: The lower driver's declared hard ceiling.
-LOWER_CEILING_HZ = 4000.0
-#: A maker who PUBLISHES 24 dB/octave. Not jts3's DE250 — B&C publish 12 for
-#: that driver (:data:`DE250_PUBLISHED_SLOPE` below) — but the shape that must
-#: still refuse order 2, because a published condition is the authority in both
-#: directions. It was jts3's number here only because the gate used to read the
-#: DERIVED ``max(published, 24)``; the 2026-08-23 ruling ended that.
-DECLARED_SLOPE = 24.0
-#: What B&C actually print for the DE250: "Recommended Crossover 1.6 kHz — 12
-#: dB/oct. or higher slope high-pass filter", read off the datasheet line quoted
-#: in the 2026-08-23 owner ruling.
-DE250_PUBLISHED_SLOPE = 12.0
-#: What the speaker is commissioned at today.
-INCUMBENT_HZ = 1648.7
-#: The provenance a real pin carries: the banked artifact it was drawn from.
+# The declarations of a real two-way: the floor of the tweeter's permitted band
+# and the top of the woofer's.
+FLOOR_HZ, CEILING_HZ = 1600.0, 4000.0
 ARTIFACTS = ("armloop-first-drive-2026-08/offline-fc-search",)
 
 
-def _pin(corner_hz: float, /, **overrides: object) -> dict:
-    """One candidate as the session POST body carries it."""
-    body: dict = {
-        "kind": TOPOLOGY_PRESCRIPTION_KIND,
-        "artifact_schema_version": TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION,
-        "fc_hz": corner_hz,
-        "order": 4,
-        "basis_artifacts": list(ARTIFACTS),
-        "basis_note": "offline candidate search, no measured ranking",
-    }
-    body.update(overrides)
-    return body
+def _pin(fc_hz: float, order: int = 4, **overrides: object) -> dict:
+    return {"kind": TOPOLOGY_PRESCRIPTION_KIND, "artifact_schema_version": TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION,
+            "fc_hz": fc_hz, "order": order, "basis_artifacts": list(ARTIFACTS), "basis_note": "an offline search",
+            **overrides}
 
 
-def _read(raw, **overrides):
-    """The gate at jts3's declarations, with any one of them overridable."""
-    kwargs = {
-        "declared_floor_hz": DECLARED_FLOOR_HZ,
-        "lower_driver_ceiling_hz": LOWER_CEILING_HZ,
-        "upper_driver_band_low_hz": None,
-        "minimum_slope_db_per_octave": DECLARED_SLOPE,
-        "beaming_ceiling_hz": None,
-    }
-    kwargs.update(overrides)
-    return read_topology_prescription(raw, **kwargs)
+def _read(raw, *, floor=FLOOR_HZ, ceiling=CEILING_HZ, slope=24.0, upper=None, beaming=None, **options):
+    return read_topology_prescription(
+        raw, declared_floor_hz=floor, lower_driver_ceiling_hz=ceiling, upper_driver_band_low_hz=upper,
+        minimum_slope_db_per_octave=slope, beaming_ceiling_hz=beaming, **options)
 
 
-# --------------------------------------------------------------------------- #
-# 2. The closed field set
-# --------------------------------------------------------------------------- #
+# --- the bounds ------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("ceiling_hz,advised", [(None, []), (LOWER_CEILING_HZ, [FC_REJECT_ABOVE_LOWER_DRIVER_BAND])])
-def test_a_ceiling_only_advises_and_no_ceiling_advises_nothing(ceiling_hz, advised):
-    """ADR-0468: the woofer band's top is advisory, so its absence admits the corner."""
-    pinned = _read(_pin(9000.0), lower_driver_ceiling_hz=ceiling_hz)
-    assert pinned is not None and [advisory.code for advisory in pinned.advisories] == advised
-
-
-def test_the_receipt_carries_kind_and_schema_version():
-    """The envelope, on the established shape."""
-    pinned = _read(_pin(2400.0))
-    assert pinned is not None
-    record = pinned.to_dict()
-    assert record["kind"] == TOPOLOGY_PRESCRIPTION_KIND
-    assert record["artifact_schema_version"] == TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION
-
-
-# --------------------------------------------------------------------------- #
-# 3. Shape refusals
-# --------------------------------------------------------------------------- #
-
-
-@pytest.mark.parametrize("mutation", [
-    {}, {"basis_artifacts": None}, {"basis_artifacts": []}, {"basis_artifacts": "a,b"},
-    {"basis_artifacts": ["  "]}, {"basis_artifacts": [7]}, {"basis_note": 7},
+@pytest.mark.parametrize(("fc_hz", "order", "declared", "advised"), [
+    # Each edge is legal, and so is every corner between: there is no other bound.
+    *((fc_hz, 4, {}, None) for fc_hz in (1600.0, 1600.1, 1648.7, 2000.0, 2499.9, 2500.0, 2600.0, 3999.9, 4000.0)),
+    # A woofer above its band beams and can break up, but takes no damage (ADR-0461).
+    *((fc_hz, 4, {}, (FC_REJECT_ABOVE_LOWER_DRIVER_BAND, CEILING_HZ)) for fc_hz in (4000.1, 5000.0)),
+    # ADR-0468: with no declared top there is nothing to advise.
+    (9000.0, 4, {"ceiling": None}, None),
+    (9000.0, 4, {}, (FC_REJECT_ABOVE_LOWER_DRIVER_BAND, CEILING_HZ)),
+    # ADR-0471: the floor protects, the edge of the band above it only advises.
+    (1700.0, 4, {"upper": 1800.0}, (TOPOLOGY_BELOW_UPPER_DRIVER_BAND, 1800.0)),
+    (1800.0, 4, {"upper": 1800.0}, None),
+    # The maker's slope is the authority, in both directions, and only when there is one.
+    (2400.0, 8, {}, None),
+    (2400.0, 2, {"slope": 12.0}, None),
+    *((2400.0, order, {"slope": None}, None) for order in sorted(SUPPORTED_LR_ORDERS)),
+    # The ka limit is a warning, so a corner above it is legal (#1675).
+    (2400.0, 4, {"beaming": 1800.0}, None),
+    (1700.0, 4, {"beaming": 1800.0}, None),
+    (2400.0, 4, {"way_count": 2}, None),
 ])
-def test_optional_basis_is_disclosed(mutation):
-    raw = _pin(2400.0)
-    raw.pop("basis_artifacts")
-    raw.pop("basis_note", None)
-    accepted = _read({**raw, **mutation})
-    assert accepted.to_dict()["basis_artifacts"] == []
-    assert accepted.to_dict()["basis_note"] == ""
-    assert "topology_provenance_missing" not in TOPOLOGY_PRESCRIPTION_REFUSAL_REASONS
+def test_a_pin_inside_the_declarations_is_read_with_what_it_was_compared_to(fc_hz, order, declared, advised):
+    bounds = {"ceiling": CEILING_HZ, "slope": 24.0, "beaming": None, **declared}
+    advisories = [] if advised is None else [
+        {"code": advised[0], "section": "topology", "at": {"fc_hz": fc_hz}, "value": fc_hz, "limit": advised[1], "unit": "Hz"}]
+    assert _read(_pin(fc_hz, order), **declared).to_dict() == {
+        "kind": TOPOLOGY_PRESCRIPTION_KIND, "artifact_schema_version": TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION,
+        "fc_hz": fc_hz, "order": order, "slope_db_per_octave": order * 6.0,
+        "basis_artifacts": list(ARTIFACTS), "basis_note": "an offline search",
+        # Nothing here ranks one topology against another by measurement.
+        "authority": TOPOLOGY_AUTHORITY_OPERATOR_PINNED,
+        "checked_against_floor_hz": FLOOR_HZ, "checked_against_ceiling_hz": bounds["ceiling"],
+        "checked_against_slope_db_per_octave": bounds["slope"], "beaming_ceiling_hz": bounds["beaming"],
+        # Disclosed on every pin: a maker who prints no slope leaves no other figure.
+        "recommended_slope_db_per_octave": 24.0, "advisories": advisories}
 
 
-# --------------------------------------------------------------------------- #
-# 4. The declared frequency bounds — and that they are the shared predicate's
-# --------------------------------------------------------------------------- #
-
-
-def test_a_corner_below_the_declared_floor_is_refused():
-    """1500 Hz — under the DE250's 1600 Hz diaphragm-excursion floor. A genuine
-    component-damage stop, and #2870 leaves it exactly where it was."""
-    with pytest.raises(TopologyPrescriptionRefused) as excinfo:
-        _read(_pin(1500.0))
-    assert excinfo.value.reason == FC_REJECT_BELOW_DECLARED_FLOOR
-    # The declaration the operator has to go and edit, named in the sentence.
-    assert "1600.0" in excinfo.value.detail
-
-
-def test_a_corner_above_the_lower_drivers_ceiling_is_advised():
-    """5000 Hz — above the woofer's declared 4000 Hz band edge: the woofer
-    beams and may break up, but takes no damage (ADR-0461)."""
-    pinned = _read(_pin(5000.0))
-    assert pinned is not None and pinned.fc_hz == 5000.0
-    assert pinned.to_dict()["advisories"] == [{
-        "code": FC_REJECT_ABOVE_LOWER_DRIVER_BAND, "section": "topology", "at": {"fc_hz": 5000.0},
-        "value": 5000.0, "limit": LOWER_CEILING_HZ, "unit": "Hz",
-    }]
-    assert FC_REJECT_ABOVE_LOWER_DRIVER_BAND not in TOPOLOGY_PRESCRIPTION_REFUSAL_REASONS
-
-
-def test_the_corner_the_invented_search_band_used_to_refuse_is_admitted():
-    """#2870's acceptance case, on jts3's own declared bands."""
-    pinned = _read(_pin(2600.0))
-    assert pinned is not None and pinned.fc_hz == 2600.0
-    # And the receipt records the two bounds it actually cleared, so a reader
-    # six weeks later can see WHICH declarations admitted it.
-    assert pinned.checked_against_floor_hz == DECLARED_FLOOR_HZ
-    assert pinned.checked_against_ceiling_hz == LOWER_CEILING_HZ
-
-
-def test_the_gate_has_no_third_frequency_bound_left():
-    """The deletion, pinned at the gate rather than only at the predicate."""
-    for corner_hz in (1600.0, 1800.0, 2400.0, 2600.0, 3000.0, 4000.0):
-        assert _read(_pin(corner_hz)) is not None, corner_hz
-    with pytest.raises(TypeError):
-        _read(_pin(2600.0), search_band_hz=(1600.0, 2500.0))
-
-
-@pytest.mark.parametrize("corner_hz", [
-    1400.0, 1599.9, 1600.0, 1600.1, 1648.7, 2000.0,
-    2499.9, 2500.0, 2500.1, 2600.0, 3999.9, 4000.0, 4000.1, 5000.0,
-])
-def test_a_pin_and_a_declared_corner_are_admissible_on_identical_terms(corner_hz):
-    """The single-owner proof, and the reason the gate imports a private name."""
-    expected = _fc_rejection(
-        corner_hz, DECLARED_FLOOR_HZ, LOWER_CEILING_HZ,
-    )
-    if expected != FC_REJECT_BELOW_DECLARED_FLOOR:
-        pinned = _read(_pin(corner_hz))
-        assert pinned is not None and pinned.fc_hz == corner_hz
-        assert [row["code"] for row in pinned.to_dict()["advisories"]] == [expected] * (expected is not None)
-        return
-    with pytest.raises(TopologyPrescriptionRefused) as excinfo:
-        _read(_pin(corner_hz))
-    assert excinfo.value.reason == expected
-
-
-@pytest.mark.parametrize("corner_hz", [1600.0, 2500.0])
-def test_a_corner_exactly_at_a_declared_edge_is_legal(corner_hz):
-    """The 2026-08-17 owner ruling, applied to every edge: "if the
-    manufacturer says 1600, we should be able to do it. no nannies." A strict
-    comparison would make a round's legality depend on floating-point noise."""
-    pinned = _read(_pin(corner_hz))
-    assert pinned is not None
-    assert pinned.fc_hz == corner_hz
-
-
-# --------------------------------------------------------------------------- #
-# 5. The slope bound — the refusal a tournament's order-2 candidate exists to produce
-# --------------------------------------------------------------------------- #
-
-
-def test_an_order_below_the_declared_slope_is_refused_with_both_numbers():
-    """C3's receipt."""
-    with pytest.raises(TopologyPrescriptionRefused) as excinfo:
-        _read(_pin(2400.0, order=2))
-    assert excinfo.value.reason == TOPOLOGY_SLOPE_BELOW_DECLARED_REQUIREMENT
-    # Both halves of the comparison, so the sentence is actionable without
-    # going to look the declaration up.
-    assert "12 dB/octave" in excinfo.value.detail
-    assert "24 dB/octave" in excinfo.value.detail
-
-
-def test_an_order_exactly_meeting_the_declared_slope_is_legal():
-    """Inclusive, for the declared-edge ruling's reason: order 4 IS 24 dB per
-    octave, and the declaration asks for 24."""
-    pinned = _read(_pin(2400.0, order=4))
-    assert pinned is not None
-    assert pinned.slope_db_per_octave == DECLARED_SLOPE
-
-
-def test_a_steeper_order_than_declared_is_legal():
-    pinned = _read(_pin(2400.0, order=8))
-    assert pinned is not None
-    assert pinned.slope_db_per_octave == 48.0
-
-
-def test_an_undeclared_slope_gates_nothing():
-    """``None`` means no slope was declared — never a guessed default, on
-    ``declared_protection_highpass_floor_hz``'s never-nanny rule."""
-    pinned = _read(_pin(2400.0, order=2), minimum_slope_db_per_octave=None)
-    assert pinned is not None
-    assert pinned.order == 2
-    assert pinned.checked_against_slope_db_per_octave is None
-
-
-def test_the_frequency_bounds_are_answered_before_the_slope():
-    """The two send a prescriber to different places — re-declare the band
-    versus re-choose the order — and a corner outside the hardware's declared
-    range is the more fundamental of the two answers."""
-    with pytest.raises(TopologyPrescriptionRefused) as excinfo:
-        _read(_pin(1500.0, order=2))
-    assert excinfo.value.reason == FC_REJECT_BELOW_DECLARED_FLOOR
-    # An advisory never stands in for the slope refusal behind it.
-    with pytest.raises(TopologyPrescriptionRefused) as excinfo:
-        _read(_pin(5000.0, order=2))
-    assert excinfo.value.reason == TOPOLOGY_SLOPE_BELOW_DECLARED_REQUIREMENT
-
-
-def test_the_de250_admits_order_2_because_its_maker_publishes_12():
-    """The 2026-08-23 owner ruling, at jts3's real driver."""
-    pinned = _read(
-        _pin(2400.0, order=2),
-        minimum_slope_db_per_octave=DE250_PUBLISHED_SLOPE,
-    )
-    assert pinned is not None
-    assert pinned.order == 2
-    assert pinned.slope_db_per_octave == DE250_PUBLISHED_SLOPE
-    assert pinned.checked_against_slope_db_per_octave == DE250_PUBLISHED_SLOPE
-
-
-def test_the_de250s_declared_corner_still_refuses_a_pin_below_it():
-    """The half of the envelope that DOES name a damage mechanism is untouched."""
-    for order in (2, 4):
-        with pytest.raises(TopologyPrescriptionRefused) as excinfo:
-            _read(
-                _pin(1500.0, order=order),
-                minimum_slope_db_per_octave=DE250_PUBLISHED_SLOPE,
-            )
-        assert excinfo.value.reason == FC_REJECT_BELOW_DECLARED_FLOOR
-
-
-def test_a_published_slope_above_the_recommendation_still_refuses_order_2():
-    """The declaration is the authority in BOTH directions."""
-    with pytest.raises(TopologyPrescriptionRefused) as excinfo:
-        _read(_pin(2400.0, order=2), minimum_slope_db_per_octave=24.0)
-    assert excinfo.value.reason == TOPOLOGY_SLOPE_BELOW_DECLARED_REQUIREMENT
-    with pytest.raises(TopologyPrescriptionRefused) as excinfo:
-        _read(_pin(2400.0, order=4), minimum_slope_db_per_octave=36.0)
-    assert excinfo.value.reason == TOPOLOGY_SLOPE_BELOW_DECLARED_REQUIREMENT
-    assert "published minimum of 36 dB/octave" in excinfo.value.detail
-
-
-def test_the_refusal_says_published_not_declared_minimum():
-    """The message is the whole of what an operator reads, and the old one
-    attributed this build's 24 to the manufacturer."""
-    with pytest.raises(TopologyPrescriptionRefused) as excinfo:
-        _read(_pin(2400.0, order=2))
-    assert "published minimum" in excinfo.value.detail
-    assert "declared minimum" not in excinfo.value.detail
-
-
-def test_an_admitted_shallow_pin_discloses_the_commissioning_recommendation():
-    """Disclose-and-recommend, on the receipt rather than only on /sound/."""
-    pinned = _read(
-        _pin(2400.0, order=2),
-        minimum_slope_db_per_octave=DE250_PUBLISHED_SLOPE,
-    )
-    assert pinned is not None
-    assert pinned.recommended_slope_db_per_octave == (
-        PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE
-    )
-    # The comparison a reader makes: this pin crossed shallower than recommended.
-    assert pinned.slope_db_per_octave < pinned.recommended_slope_db_per_octave
-    assert pinned.to_dict()["recommended_slope_db_per_octave"] == (
-        PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE
-    )
-
-
-def test_the_recommendation_is_disclosed_even_when_nothing_was_published():
-    """The round whose receipt most needs it: no published condition at all, so
-    no slope refusal was possible, and the recommendation is the only slope
-    figure a later reader has."""
-    pinned = _read(_pin(2400.0, order=2), minimum_slope_db_per_octave=None)
-    assert pinned is not None
-    assert pinned.checked_against_slope_db_per_octave is None
-    assert pinned.recommended_slope_db_per_octave == (
-        PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE
-    )
-
-
-def test_the_slope_relation_matches_the_one_confirmed_protection_uses():
-    """``order * 6`` has one meaning in this repository."""
-    for order in sorted(SUPPORTED_LR_ORDERS):
-        pinned = _read(_pin(2400.0, order=order), minimum_slope_db_per_octave=None)
-        assert pinned is not None
-        assert pinned.slope_db_per_octave == order * 6.0
-
-
-# --------------------------------------------------------------------------- #
-# 6. The beaming prior is disclosed, never enforced
-# --------------------------------------------------------------------------- #
-
-
-def test_a_pin_above_the_beaming_onset_is_admitted_and_disclosed():
-    """#1675 defines the ka ceiling as guidance to warn on rather than a fence,
-    so no admissibility bound anywhere reads it — ``corner_admissibility._fc_rejection``
-    carries no beaming term for the automatic path either."""
-    pinned = _read(_pin(2400.0), beaming_ceiling_hz=1800.0)
-    assert pinned is not None
-    # Admitted despite sitting ABOVE the onset…
-    assert pinned.fc_hz > 1800.0
-    # …and the receipt carries the number a reader compares it against, so the
-    # candidate is disclosed rather than silently fine.
-    assert pinned.beaming_ceiling_hz == 1800.0
-    assert pinned.to_dict()["beaming_ceiling_hz"] == 1800.0
-
-
-def test_a_pin_below_the_beaming_onset_still_records_what_it_cleared():
-    pinned = _read(_pin(1700.0), beaming_ceiling_hz=1800.0)
-    assert pinned is not None
-    assert pinned.beaming_ceiling_hz == 1800.0
-    assert pinned.fc_hz < 1800.0
-
-
-def test_an_undeclared_diameter_records_an_absent_prior_not_a_cleared_one():
-    """An absent prior is not a satisfied one, and the ``None`` is what says so
-    — a receipt showing ``0.0`` would claim a comparison nobody could make."""
-    pinned = _read(_pin(2400.0), beaming_ceiling_hz=None)
-    assert pinned is not None
-    assert pinned.beaming_ceiling_hz is None
-    assert pinned.to_dict()["beaming_ceiling_hz"] is None
-
-
-# --------------------------------------------------------------------------- #
-# 7. What the gate stamps, and the authority caveat
-# --------------------------------------------------------------------------- #
-
-
-def test_the_gate_records_what_it_compared_this_pin_to():
-    """A receipt that states only the corner cannot say what it cleared: a
-    reader finding ``2400`` cannot otherwise tell a 2500 Hz declared ceiling
-    from a 4000 Hz one, and the declaration is nowhere else in the block."""
-    pinned = _read(_pin(2400.0), beaming_ceiling_hz=1800.0)
-    assert pinned is not None
-    assert pinned.checked_against_floor_hz == DECLARED_FLOOR_HZ
-    assert pinned.checked_against_ceiling_hz == LOWER_CEILING_HZ
-    assert pinned.checked_against_slope_db_per_octave == DECLARED_SLOPE
-    assert pinned.beaming_ceiling_hz == 1800.0
-
-
-def test_the_authority_caveat_is_stamped_on_every_accepted_pin():
-    """The corner was PINNED by an operator from an offline argument, and no
-    shipped path ranks one topology against another."""
-    pinned = _read(_pin(2400.0))
-    assert pinned is not None
-    assert pinned.authority == TOPOLOGY_AUTHORITY_OPERATOR_PINNED
-    assert pinned.to_dict()["authority"] == TOPOLOGY_AUTHORITY_OPERATOR_PINNED
+@pytest.mark.parametrize(("raw", "declared", "reason", "evidence"), [
+    # Under the floor the diaphragm of the tweeter can be damaged.
+    *((_pin(fc_hz, order), declared, FC_REJECT_BELOW_DECLARED_FLOOR, {"value": fc_hz, "limit": FLOOR_HZ, "unit": "Hz"})
+      for fc_hz in (1400.0, 1599.9) for order, declared in ((4, {}), (2, {}), (2, {"slope": 12.0}))),
+    # An advisory does not hide the refusal behind it.
+    *((_pin(fc_hz, 2), {}, TOPOLOGY_SLOPE_BELOW_DECLARED_REQUIREMENT, {"value": 12.0, "limit": 24.0, "unit": "dB/octave"})
+      for fc_hz in (2400.0, 4000.0, 5000.0)),
+    (_pin(2400.0), {"slope": 36.0}, TOPOLOGY_SLOPE_BELOW_DECLARED_REQUIREMENT,
+     {"value": 24.0, "limit": 36.0, "unit": "dB/octave"}),
+    # Another corner cannot help a speaker that has no crossover.
+    (_pin(2400.0), {"way_count": 1}, TOPOLOGY_NO_CROSSOVER_REGION, {}),
+    # With no floor there is nothing that makes a corner safe.
+    (_pin(2400.0), {"floor": None}, TOPOLOGY_MALFORMED, {}),
+], ids=str)
+def test_a_pin_outside_them_is_refused_with_both_numbers(raw, declared, reason, evidence):
+    with pytest.raises(TopologyPrescriptionRefused) as refused:
+        _read(raw, **declared)
+    assert refused.value.reason == reason
+    assert refused.value.reason in TOPOLOGY_PRESCRIPTION_REFUSAL_REASONS
+    assert dict(refused.value.evidence or {}) == evidence
 
 
 def test_a_request_cannot_forge_the_stamped_fields():
-    """They are accepted on the way in so a durable block round-trips through
-    ONE parser — and overwritten, so a request that supplies them is harmless
-    rather than authoritative."""
-    pinned = _read(_pin(
-        2400.0,
-        authority="peer_reviewed_measurement",
-        checked_against_floor_hz=1.0,
-        checked_against_ceiling_hz=99999.0,
-        checked_against_slope_db_per_octave=0.0,
-        beaming_ceiling_hz=99999.0,
-        slope_db_per_octave=999.0,
-    ))
-    assert pinned is not None
-    assert pinned.authority == TOPOLOGY_AUTHORITY_OPERATOR_PINNED
-    assert pinned.checked_against_floor_hz == DECLARED_FLOOR_HZ
-    assert pinned.checked_against_ceiling_hz == LOWER_CEILING_HZ
-    assert pinned.checked_against_slope_db_per_octave == DECLARED_SLOPE
-    assert pinned.beaming_ceiling_hz is None
-    # Derived, never read: a request claiming 999 dB/octave gets order * 6.
-    assert pinned.to_dict()["slope_db_per_octave"] == 24.0
+    """They are legal on the way in, so that a stored block passes the same
+    reader, and the gate writes its own."""
+    assert _read(_pin(
+        2400.0, authority="peer_reviewed_measurement", checked_against_floor_hz=1.0, checked_against_ceiling_hz=99999.0,
+        checked_against_slope_db_per_octave=0.0, beaming_ceiling_hz=99999.0, slope_db_per_octave=999.0,
+        recommended_slope_db_per_octave=1.0)) == _read(_pin(2400.0))
 
 
-# --------------------------------------------------------------------------- #
-# 8. Every raise names a member of the closed vocabulary
-# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("basis", [
+    {}, {"basis_artifacts": None}, {"basis_artifacts": []}, {"basis_artifacts": "a,b"}, {"basis_artifacts": ["  "]},
+    {"basis_artifacts": [7]}, {"basis_note": 7}])
+def test_a_pin_with_no_basis_is_read_and_says_so(basis):
+    raw = _pin(2400.0)
+    del raw["basis_artifacts"], raw["basis_note"]
+    record = _read({**raw, **basis}).to_dict()
+    assert (record["basis_artifacts"], record["basis_note"]) == ([], "")
 
 
-def test_a_way_one_speaker_refuses_the_door_rather_than_blaming_its_corner():
-    """``full_range_passive`` has no crossover region to re-topologize, and
-    saying THAT is a different answer from an inadmissible corner — which sends
-    a prescriber to re-choose a number that can never exist."""
-    with pytest.raises(TopologyPrescriptionRefused) as excinfo:
-        _read(_pin(2400.0), way_count=1)
-    assert excinfo.value.reason == TOPOLOGY_NO_CROSSOVER_REGION
-    # Two remedies, so two slugs — they may never be collapsed into one.
-    assert TOPOLOGY_NO_CROSSOVER_REGION != TOPOLOGY_FC_INVALID
-    # A real two-way is untouched: the fact is the topology's, not the pin's.
-    assert _read(_pin(2400.0), way_count=2) is not None
+# --- what a pin moves ---------------------------------------------------------------------
 
 
-# --------------------------------------------------------------------------- #
-# 10. The pin reaches the filters, and the region keeps a name apply accepts
-# --------------------------------------------------------------------------- #
+@dataclasses.dataclass(frozen=True)
+class _Region:
+    id: str = "woofer_tweeter_1649hz"
+    fc_hz: float = 1648.7
+    order: int = 4
+    lower_driver: str = "woofer"
+    upper_driver: str = "tweeter"
 
 
-def test_a_pinned_order_reaches_both_branches_filters():
-    """A round that crosses at a prescribed order must compose, fit, predict,
-    emit and verify through that order — not wear it as a label.
-    """
-    import dataclasses
+@dataclasses.dataclass(frozen=True)
+class _Preset:
+    crossover_regions: tuple = (_Region(),)
 
-    @dataclasses.dataclass(frozen=True)
-    class _Preset:
-        crossover_regions: tuple
 
-    @dataclasses.dataclass(frozen=True)
-    class _Frozen:
-        id: str
-        fc_hz: float
-        order: int
-        lower_driver: str = "woofer"
-        upper_driver: str = "tweeter"
-
-    preset = _Preset((_Frozen("woofer_tweeter_1649hz", INCUMBENT_HZ, 4),))
-    moved = recornered_preset(preset, fc_hz=2400.0, order=2)
+@pytest.mark.parametrize(("order", "expected_order"), [(2, 2), (None, 4)])
+def test_a_moved_corner_reaches_both_branches_under_the_id_that_apply_compiles(order, expected_order):
+    """Apply refuses any other spelling of the id, and the order is not in it."""
+    moved = recornered_preset(_Preset(), fc_hz=2400.0, order=order)
+    assert moved.crossover_regions == (_Region(id="woofer_tweeter_2400hz", fc_hz=2400.0, order=expected_order),)
     sections = sections_by_role(moved.crossover_regions)
-    assert set(sections) == {"woofer", "tweeter"}
-    for role_sections in sections.values():
-        for section in role_sections:
-            assert section.fc_hz == 2400.0
-            assert section.order == 2
-    # …and the two halves still split the same way they always did.
-    assert sections["woofer"][0].highpass is False
-    assert sections["tweeter"][0].highpass is True
+    assert {role: [(section.fc_hz, section.order, section.highpass) for section in found]
+            for role, found in sections.items()} == {
+        "woofer": [(2400.0, expected_order, False)], "tweeter": [(2400.0, expected_order, True)]}
 
 
-def test_the_recornered_region_id_is_spelled_the_way_apply_recompiles_it():
-    """The contract with a module this one may not import."""
-    import dataclasses
-
-    @dataclasses.dataclass(frozen=True)
-    class _Preset:
-        crossover_regions: tuple
-
-    @dataclasses.dataclass(frozen=True)
-    class _Frozen:
-        id: str
-        fc_hz: float
-        order: int
-        lower_driver: str = "woofer"
-        upper_driver: str = "tweeter"
-
-    preset = _Preset((_Frozen("woofer_tweeter_1649hz", INCUMBENT_HZ, 4),))
-    moved = recornered_preset(preset, fc_hz=2400.0, order=2)
-    region = moved.crossover_regions[0]
-    # Exactly staging's spelling, and NOTHING about the order in it.
-    assert region.id == f"woofer_tweeter_{int(round(2400.0))}hz"
-    assert region.id == "woofer_tweeter_2400hz"
-    assert region.fc_hz == 2400.0
-    assert region.order == 2
+def test_a_session_gets_the_preset_and_the_corner_from_one_pin():
+    preset = _Preset()
+    moved, corner = apply_topology_pin(_read(_pin(2200.0, 8)), preset=preset, fc_hz=1648.7)
+    assert (corner, moved.crossover_regions) == (2200.0, (_Region("woofer_tweeter_2200hz", 2200.0, 8),))
+    # With no pin the preset is the same object.
+    same, corner = apply_topology_pin(None, preset=preset, fc_hz=1648.7)
+    assert same is preset and corner == 1648.7
+    assert apply_topology_pin(None, preset=preset, fc_hz=None) == (preset, None)
 
 
-def test_recornering_without_an_order_leaves_the_declared_order_alone():
-    """The automatic path's behaviour, byte for byte: ``order`` moves ONLY when
-    an operator pinned one, so an unpinned round keeps its declared slope."""
-    import dataclasses
-
-    @dataclasses.dataclass(frozen=True)
-    class _Preset:
-        crossover_regions: tuple
-
-    @dataclasses.dataclass(frozen=True)
-    class _Frozen:
-        id: str
-        fc_hz: float
-        order: int
-        lower_driver: str = "woofer"
-        upper_driver: str = "tweeter"
-
-    preset = _Preset((_Frozen("woofer_tweeter_1649hz", INCUMBENT_HZ, 4),))
-    region = recornered_preset(preset, fc_hz=2750.0).crossover_regions[0]
-    assert region.id == "woofer_tweeter_2750hz"
-    assert region.order == 4
+@pytest.mark.parametrize(("regions", "expected"), [
+    ((_Region("x", 2200.0, 8),), {"fc_hz": 2200.0, "order": 8, "slope_db_per_octave": 48.0}),
+    # Half a topology is worse than none on a page.
+    *(((SimpleNamespace(fc_hz=2200.0, order=order),), None) for order in ("4", 4.0, True, None)),
+    ((SimpleNamespace(fc_hz=None, order=4),), None), ((), None), (None, None)])
+def test_a_candidates_topology_is_read_off_its_own_preset(regions, expected):
+    assert candidate_topology(SimpleNamespace(source_preset=SimpleNamespace(crossover_regions=regions))) == expected
 
 
-# --------------------------------------------------------------------------- #
-# 11. The pre-flight, as an executable record
-# --------------------------------------------------------------------------- #
-
-
-@pytest.mark.parametrize(
-    ("arm", "corner_hz", "order"),
-    [
-        ("C1", 2600.0, 4),
-        ("C2", 4000.0, 4),
-    ],
-)
-def test_the_pre_registered_tournament_arms_run_on_jts3s_own_declarations(
-    arm, corner_hz, order,
-):
-    """The pre-flight, banked so it cannot be re-derived wrongly later — and
-    the clearest single measure of what #2870 changed.
-    """
-    pinned = _read(_pin(corner_hz, order=order))
-    assert pinned is not None, arm
-    assert pinned.fc_hz == corner_hz
-    assert pinned.order == order
-
-
-def test_the_order_2_candidate_is_refused_for_its_slope_now_its_corner_is_legal():
-    """C3, whose second refusal used to be hidden behind its corner."""
-    with pytest.raises(TopologyPrescriptionRefused) as excinfo:
-        _read(_pin(4000.0, order=2))
-    assert excinfo.value.reason == TOPOLOGY_SLOPE_BELOW_DECLARED_REQUIREMENT
-
-
-def test_a_candidates_topology_is_read_off_its_own_preset():
-    """The household surface reports what the CANDIDATE crosses at."""
-    import dataclasses
-
-    @dataclasses.dataclass(frozen=True)
-    class _Preset:
-        crossover_regions: tuple
-
-    @dataclasses.dataclass(frozen=True)
-    class _Frozen:
-        id: str
-        fc_hz: float
-        order: int
-        lower_driver: str = "woofer"
-        upper_driver: str = "tweeter"
-
-    candidate = SimpleNamespace(
-        source_preset=_Preset((_Frozen("woofer_tweeter_2200hz", 2200.0, 8),)),
-    )
-    assert candidate_topology(candidate) == {
-        "fc_hz": 2200.0,
-        "order": 8,
-        # Derived from THIS candidate's order, never a constant: order 8 is 48
-        # dB/octave, and a reader that hardcoded the common order-4 answer would
-        # tell a household its 48 dB/octave crossover was 24.
-        "slope_db_per_octave": 48.0,
-    }
-
-
-@pytest.mark.parametrize(
-    "regions",
-    [
-        (),
-        None,
-    ],
-)
-def test_a_candidate_with_no_crossover_region_names_no_corner(regions):
-    """``sections_by_role`` already reads an absent region as "this role runs
-    full range". There is no corner to name, and inventing one would be the
-    guess that function refuses to make."""
-    candidate = SimpleNamespace(
-        source_preset=SimpleNamespace(crossover_regions=regions),
-    )
+@pytest.mark.parametrize("candidate", [None, SimpleNamespace()])
+def test_a_candidate_with_no_preset_names_no_corner(candidate):
     assert candidate_topology(candidate) is None
 
 
-def test_a_candidate_with_no_preset_at_all_names_no_corner():
-    """The duck-typed read must not raise on a stand-in that carries none — a
-    ``/state`` projection is fail-soft, and a missing corner is honestly absent
-    rather than an exception on a snapshot path."""
-    assert candidate_topology(SimpleNamespace()) is None
-    assert candidate_topology(None) is None
-
-
-@pytest.mark.parametrize("order", ["4", 4.0, True, None])
-def test_a_candidate_whose_order_is_unreadable_names_no_corner(order):
-    """Half a topology is worse than none on a household surface: a corner with
-    no trustworthy slope would render a number nobody can check."""
-    candidate = SimpleNamespace(
-        source_preset=SimpleNamespace(
-            crossover_regions=(SimpleNamespace(fc_hz=2200.0, order=order),),
-        ),
-    )
-    assert candidate_topology(candidate) is None
-
-
-def test_applying_no_pin_returns_the_very_same_preset():
-    """The automatic path must not rebuild its own crossover regions."""
-    preset = SimpleNamespace(crossover_regions=())
-    assert apply_topology_pin(None, preset=preset, fc_hz=INCUMBENT_HZ) == (
-        preset, INCUMBENT_HZ,
-    )
-    assert apply_topology_pin(None, preset=preset, fc_hz=INCUMBENT_HZ)[0] is preset
-
-
-def test_applying_a_pin_moves_the_preset_and_the_corner_together():
-    """One decision, both halves — the thing two hand-written call sites drifted
-    apart on before this function existed."""
-    import dataclasses
-
-    @dataclasses.dataclass(frozen=True)
-    class _Preset:
-        crossover_regions: tuple
-
-    @dataclasses.dataclass(frozen=True)
-    class _Frozen:
-        id: str
-        fc_hz: float
-        order: int
-        lower_driver: str = "woofer"
-        upper_driver: str = "tweeter"
-
-    pinned = _read(_pin(2200.0, order=8))
-    assert pinned is not None
-    preset = _Preset((_Frozen("woofer_tweeter_1649hz", INCUMBENT_HZ, 4),))
-    moved, corner = apply_topology_pin(
-        pinned, preset=preset, fc_hz=INCUMBENT_HZ,
-    )
-    assert corner == 2200.0
-    region = moved.crossover_regions[0]
-    assert (region.fc_hz, region.order) == (2200.0, 8)
-    assert region.id == "woofer_tweeter_2200hz"
-    # …and the corner the caller gets back is the region's own, so a session
-    # opened from this pair cannot hold two crossovers.
-    assert corner == region.fc_hz
-
-
-def test_the_announced_capture_program_follows_the_corner_it_is_built_at():
-    """WHY a pinned round's capture plan must be built at the pinned corner."""
-    from jasper.audio_measurement.program import (
-        VERIFY_F_LO_HZ,
-        VERIFY_PILOT_F_HI_HZ,
-        VERIFY_PILOT_FC_CLEARANCE_RATIO,
-        build_verify_program,
-    )
-
-    def _pilot_hi(fc_hz: float) -> float:
-        program = build_verify_program(fc_hz, leading_pilot_gains_db=(-30.0, -20.0))
-        pilots = [
-            seg for seg in program.segments
-            if seg.f2_hz is not None and seg.segment_id != "sweep_verify"
-        ]
-        assert pilots, "the verify program announces no leading pilot"
-        return float(pilots[0].f2_hz)
-
-    # THE SWEEP's low bound: inert above 300 Hz, live below it.
-    assert build_verify_program(2400.0).segment("sweep_verify").f1_hz == VERIFY_F_LO_HZ
-    assert build_verify_program(250.0).segment("sweep_verify").f1_hz == 125.0
-
-    # THE PILOT's high bound: live all the way to 2000 Hz, which is what puts
-    # the divergence inside jts3's own declared 1600-4000 Hz pin band.
-    clamped_at = VERIFY_PILOT_F_HI_HZ * VERIFY_PILOT_FC_CLEARANCE_RATIO
-    assert clamped_at == 2000.0
-    assert _pilot_hi(DECLARED_FLOOR_HZ) == 640.0
-    assert _pilot_hi(INCUMBENT_HZ) == INCUMBENT_HZ / VERIFY_PILOT_FC_CLEARANCE_RATIO
-    assert _pilot_hi(1800.0) == 720.0
-    # …and only from 2000 Hz up does it stop moving.
-    assert _pilot_hi(2000.0) == VERIFY_PILOT_F_HI_HZ
-    assert _pilot_hi(LOWER_CEILING_HZ) == VERIFY_PILOT_F_HI_HZ
-    # The incumbent and a legal pin inside the same band announce DIFFERENT
-    # programs — the whole reason the spec must take the round's own corner.
-    assert _pilot_hi(INCUMBENT_HZ) != _pilot_hi(1800.0)
-
-
-def test_an_arm_inside_the_declared_band_at_a_declared_slope_is_admitted():
-    """…and the door is not merely a wall: a tournament re-registered inside
-    what this speaker actually declares runs."""
-    pinned = _read(_pin(2200.0, order=4))
-    assert pinned is not None
-    assert (pinned.fc_hz, pinned.order) == (2200.0, 4)
-    assert pinned.basis_artifacts == ARTIFACTS
+@pytest.mark.parametrize(("fc_hz", "sweep_low", "pilot_high"), [
+    (250.0, 125.0, 62.5), (1600.0, 150.0, 640.0), (1800.0, 150.0, 720.0), (2000.0, 150.0, 800.0), (4000.0, 150.0, 800.0)])
+def test_the_announced_capture_program_follows_the_corner_it_is_built_at(fc_hz, sweep_low, pilot_high):
+    """So a pinned round must build its plan at the pinned corner."""
+    program = build_verify_program(fc_hz, leading_pilot_gains_db=(-30.0, -20.0))
+    pilots = [segment for segment in program.segments if segment.f2_hz is not None and segment.segment_id != "sweep_verify"]
+    assert program.segment("sweep_verify").f1_hz == sweep_low
+    assert len(pilots) == 2 and {segment.f2_hz for segment in pilots} == {pilot_high}
