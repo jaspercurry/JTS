@@ -325,6 +325,8 @@ def test_writer_measures_the_age_of_each_frame_it_writes(monkeypatch, make_sink)
     # The next recording starts without this session's ages.
     sink.reset_source_age_window()
     assert sink.source_age_ms_p95() is None
+    sink._source_ages_ms.extend(range(1, 101))
+    assert sink.source_age_ms_p95() == 95
 
 
 # Fill = (appl - hw) / 48 ms: 40 ms, 5 ms and 35 ms.
@@ -543,7 +545,7 @@ def test_status_writer_stamps_the_time(monkeypatch, tmp_path: Path) -> None:
 @pytest.mark.parametrize(("last", "seen", "lost"), [
     (None, (0, 1, 3, 3), [0, 0, 1, 0]),
     (0xFFFFFFFE, (0xFFFFFFFF, 0, 2), [0, 0, 1]),
-    (0x80000001, (0, 1), [0, 0]),
+    (5000, (0, 1, 5), [0, 0, 3]),
     # The late packet does not move the baseline.
     (100, (99, 101, 103), [0, 0, 1]),
     (0, (4097, 8195, 8196), [4096, 0, 0]),

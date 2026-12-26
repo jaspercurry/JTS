@@ -59,9 +59,10 @@ def test_an_unparsable_value_parks_voice_and_never_reads_as_no_accessory(
     with pytest.raises(ManualMicSourcesError):
         parse_manual_mic_sources(f"{MANUAL_MIC_SOURCES_KEY}={value}\n")
     # This type is what makes the daemon speak its park cue.
+    monkeypatch.setenv("JASPER_VOICE_PROVIDER", "gemini")
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.setenv(MANUAL_MIC_SOURCES_KEY, value)
-    with pytest.raises(VoiceConfigError):
+    with pytest.raises(VoiceConfigError, match=MANUAL_MIC_SOURCES_KEY):
         Config.from_env()
 
 

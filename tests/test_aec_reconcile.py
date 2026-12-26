@@ -2227,7 +2227,7 @@ def _unit_reports(verb: str, unit: str, status: int) -> Callable[[Path], dict[st
 
 
 def _umik_hotplug(tmp_path: Path) -> dict[str, str]:
-    # A restart here costs ~8 s of deafness on jts3, up to ~55 s worst case.
+    # A restart here costs ~8 s of deafness on jts3, up to ~59 s worst case.
     _write_usb_card(tmp_path, "UMIK2", UMIK2_USB_ID, channels=1)
     return {}
 
