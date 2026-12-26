@@ -2,9 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""AirPlay's inbound volume intercept: template wiring + the hook's behaviour.
-See ADR-0206.
-"""
+"""AirPlay's inbound volume hook. See ADR-0206."""
 from __future__ import annotations
 
 import fcntl
@@ -31,10 +29,8 @@ STATE_NAME = "airplay-volume.pct"
 _AIRPLAY_DB_MIN = -30.0
 _AIRPLAY_DB_MAX = 0.0
 
-# The exact PATH the hook subprocess gets (see _hook_env below) — resolving
-# the skip marker against the AMBIENT pytest PATH instead would find flock
-# on a Homebrew Mac (/opt/homebrew/bin), then FAIL rather than skip the six
-# gated tests below when the hook itself can't see it on this narrower PATH.
+# The hook subprocess gets this narrow PATH, so the skip marker must use it too: the
+# ambient PATH finds Homebrew's flock, and the gated tests then fail instead of skip.
 _HOOK_PATH = "/usr/bin:/bin:/usr/local/bin"
 
 _FLOCK = shutil.which("flock", path=_HOOK_PATH)
@@ -45,8 +41,7 @@ requires_flock = pytest.mark.skipif(
 
 
 def test_flock_is_available_on_linux():
-    """Guards the skip marker above. Without this, a runner that lost
-    flock(1) would skip every delivery pin below and still report green."""
+    """Without flock(1) the delivery tests below skip, and the run stays green."""
     if sys.platform.startswith("linux"):
         assert _FLOCK is not None
 
@@ -56,8 +51,7 @@ def _hook_env(runtime_dir: Path, extra: dict[str, str] | None = None) -> dict[st
 
 
 def _hook_argv(*args: str, port: int | None = None) -> list[str]:
-    """The hook's argv, with the optional control-base override appended
-    when a stub is in play — the seam shairport never uses."""
+    """The control-base argument is a test seam: shairport never passes it."""
     argv = ["sh", str(HOOK), *args]
     if port is not None:
         argv.append(f"http://127.0.0.1:{port}")
@@ -81,9 +75,6 @@ def _run_hook(
         _wait_for_delivery(runtime_dir)
 
 
-# ---------- the hook's dB → canonical-percent map --------------------------
-
-
 @pytest.fixture
 def losing_invocation(tmp_path):
     """Hold the hook's lock, so the invocation under test is a burst loser."""
@@ -98,21 +89,17 @@ def losing_invocation(tmp_path):
 @pytest.mark.parametrize(
     ("db", "expected_percent"),
     [
-        # Endpoints of AirPlay's own range.
         (f"{_AIRPLAY_DB_MAX:.6f}", 100),
         (f"{_AIRPLAY_DB_MIN:.6f}", 0),
         # shairport formats the float, so real values arrive with decimals.
         ("-15.000000", 50),
         ("-7.500000", 75),
-        # Exactly 50.5 %. Round-half-up is the deliberate rule, so 51.
+        # Exactly 50.5 %, rounded half up.
         ("-14.850000", 51),
-        # AirPlay's mute sentinel. It needs no branch of its own: clamping
-        # lands it on 0 %, which is the level at which the coordinator asserts
-        # Camilla main_mute, so a sender's mute button really does silence the
-        # speaker.
+        # AirPlay's mute sentinel clamps to 0 %, the level at which the coordinator
+        # asserts Camilla main_mute, so a sender's mute button silences the speaker.
         ("-144.000000", 0),
         ("-144", 0),
-        # Out of band in either direction clamps rather than extrapolating.
         ("5", 100),
         ("-60.000000", 0),
     ],
@@ -130,26 +117,20 @@ def test_hook_maps_airplay_db_onto_the_canonical_percent_scale(
 def test_hook_publishes_nothing_for_a_malformed_argument(
     argument, losing_invocation,
 ):
-    """A malformed argument must never read as 0 dB (full volume), and must
-    not read as a level at all — the hook has no value, so it publishes
-    none."""
+    """It must never read as 0 dB, which is full volume."""
     _run_hook(argument, runtime_dir=losing_invocation)
 
     assert not (losing_invocation / STATE_NAME).exists()
 
 
 def test_hook_ignores_a_missing_runtime_directory(tmp_path):
-    """shairport must never inherit a failure from this hook, including in
-    the window before its RuntimeDirectory exists."""
+    """The hook can run before shairport's RuntimeDirectory exists."""
     _run_hook("-10.000000", runtime_dir=tmp_path / "absent")
-
-
-# ---------- delivery to jasper-control -------------------------------------
 
 
 class _Recorder(BaseHTTPRequestHandler):
     posts: list[tuple[str, dict]] = []
-    # One arrival time per post, same index — how a pin says "immediately".
+    # One arrival time per post, same index.
     times: list[float] = []
     statuses: list[int] = []
     delivered: int | None = None
@@ -173,7 +154,7 @@ class _Recorder(BaseHTTPRequestHandler):
             type(self).changed.notify_all()
 
     def log_message(self, *args: object) -> None:
-        """Silence the default stderr access log."""
+        pass
 
 
 @pytest.fixture
@@ -206,8 +187,7 @@ def _wait_for_delivery(runtime_dir: Path) -> None:
 
 @requires_flock
 def test_hook_posts_a_source_attributed_observation(control_stub, tmp_path):
-    """`source` is load-bearing, not decoration: it routes the write through
-    `observe_source_volume`."""
+    """`source` routes the write through `observe_source_volume`."""
     _run_hook("-7.500000", runtime_dir=tmp_path, port=control_stub.server_port)
 
     assert _Recorder.posts == [
@@ -235,9 +215,8 @@ def test_session_start_marks_only_the_first_observation_as_initial(
 def test_a_rejected_write_is_retried_rather_than_recorded_as_delivered(
     control_stub, tmp_path,
 ):
-    """409 is what jasper-control answers while active-speaker output is not
-    ready. Recording it as delivered would strand the fader at the old level
-    for the rest of the drag."""
+    """jasper-control answers 409 while active-speaker output is not ready. Counted
+    as delivered, it would strand the fader at the old level for the whole drag."""
     _Recorder.statuses = [409]
 
     _run_hook("-15.000000", runtime_dir=tmp_path, port=control_stub.server_port)
@@ -248,8 +227,7 @@ def test_a_rejected_write_is_retried_rather_than_recorded_as_delivered(
 
 @requires_flock
 def test_hook_survives_an_unreachable_control_daemon(tmp_path):
-    """A lost volume nudge is harmless; a hook that fails back into shairport
-    is not. Port 1 is privileged and unbound, so curl fails immediately."""
+    """Port 1 is privileged and unbound, so curl fails at once."""
     _run_hook("-10.000000", runtime_dir=tmp_path, port=1, wait_for_delivery=False)
 
 
@@ -257,9 +235,7 @@ def test_hook_survives_an_unreachable_control_daemon(tmp_path):
 def test_hook_releases_its_lock_so_the_next_message_is_not_dropped(
     control_stub, tmp_path,
 ):
-    """The lock that coalesces a drag must not outlive one invocation, or the
-    first message after a drag would be the last one the speaker ever
-    hears."""
+    """Else the first message after a drag would be the last one the speaker hears."""
     _run_hook("-30.000000", runtime_dir=tmp_path, port=control_stub.server_port)
     _run_hook(
         f"{_AIRPLAY_DB_MAX:.6f}",
@@ -332,9 +308,8 @@ def test_hook_coalesces_a_drag_burst_and_still_lands_the_final_value(
     assert percents == sorted(percents)
 
 
-# The connect animation macOS plays at every AirPlay session start, measured
-# on jts3: ten volume messages 200 ms apart walking the sender's slider up
-# from the bottom of its scale to where the user actually left it (63 %).
+# macOS's connect animation, as measured on jts3: ten volume messages 200 ms apart, from
+# the bottom of the sender's slider up to where the user left it (63 %).
 CONNECT_FADE_UP = [6, 13, 19, 25, 31, 38, 44, 50, 57, 63]
 FADE_SPACING_S = 0.2
 
@@ -343,10 +318,8 @@ FADE_SPACING_S = 0.2
 def test_a_session_start_fade_up_is_adopted_once_at_its_settled_level(
     control_stub, tmp_path,
 ):
-    """A session start is not a drag. Replaying the connect animation took the
-    master down ~28 dB and swelled it back over two seconds — audible on every
-    connect.
-    """
+    """Following the animation took the master down ~28 dB and swelled it back over
+    two seconds, audible on every connect."""
     _run_hook("--session-start", runtime_dir=tmp_path)
 
     _fire_burst(
@@ -366,7 +339,6 @@ def test_a_session_start_fade_up_is_adopted_once_at_its_settled_level(
 def test_a_reconnect_restores_the_remembered_level_before_the_animation(
     control_stub, tmp_path,
 ):
-    """Holding the animation is only half the fix."""
     level = CONNECT_FADE_UP[-1]
     port = control_stub.server_port
     _run_hook(_db_for(level), runtime_dir=tmp_path, port=port)
@@ -385,29 +357,21 @@ def test_a_reconnect_restores_the_remembered_level_before_the_animation(
     finished = time.monotonic()
 
     session = _Recorder.posts[opened:]
-    # One write: the restore. The settled level is the same value, so the
-    # post that used to be the session's only one is skipped as delivered.
+    # The settled level equals the restored one, so it is not posted again.
     assert [body["percent"] for _, body in session] == [level]
-    # Still the session's opening write, so a mute latched at the speaker is
-    # still left alone (ADR-0206).
+    # Marked as the opening write, so a mute latched at the speaker is left alone
+    # (ADR-0206).
     assert session[0][1].get("observation_initial") is True
-    # Inside the animation's first few steps, not after the settle-only
-    # hook's ~2 s course — a fraction of this burst's own wall time rather
-    # than a fixed deadline, so a slow runner (stretching both alike) still
-    # tells the two cases apart.
+    # Inside the animation, not after the ~2 s settle. A fraction of the burst's own
+    # wall time, because a slow runner stretches both.
     assert _Recorder.times[opened] - started < (finished - started) / 2
 
 
-# The same animation with two stalls written into it, which makes the jitter
-# CI hit deterministic: a gap wide enough for three of a poll's reads leaves
-# two of them unchanged whatever their phase, so the old settle loop called
-# the ramp finished twice and chased it (#4334). One gap per message.
-#
-# The hook's settle window is 20 consecutive unchanged reads
-# (deploy/bin/jasper-airplay-volume). AIRPLAY_VOLUME_SETTLE_POLL_S, unset in
-# production, scales the poll to 200 ms so the widest stall keeps ~1 s of
-# headroom against subprocess-spawn jitter under runner load; the pinned
-# ratios (window = 5x spacing, stall = 3.75x spacing) are production's.
+# The same animation with two stalls, which makes CI's jitter deterministic (#4334). One
+# gap per message. The hook settles after 20 unchanged reads
+# (deploy/bin/jasper-airplay-volume). AIRPLAY_VOLUME_SETTLE_POLL_S, unset in production,
+# scales the poll to 200 ms so the widest stall keeps ~1 s of headroom against spawn
+# jitter; the ratios (window = 5x spacing, stall = 3.75x spacing) are production's.
 STALLED_SETTLE_POLL_S = 0.2
 STALLED_SETTLE_ENV = {"AIRPLAY_VOLUME_SETTLE_POLL_S": str(STALLED_SETTLE_POLL_S)}
 STALLED_SETTLE_WINDOW_S = 20 * STALLED_SETTLE_POLL_S
@@ -422,9 +386,8 @@ STALLED_FADE_GAPS_S = [
 def test_a_reconnect_holds_the_animation_across_a_stalled_burst(
     control_stub, tmp_path,
 ):
-    """The settle window has to outlast the widest gap the sender's own
-    messages arrive at, not just the nominal spacing; a window that does
-    not posts the chase `[63, 31, 44, 57, 63]`."""
+    """The settle window must outlast the widest gap between the sender's messages,
+    not just the nominal one."""
     level = CONNECT_FADE_UP[-1]
     port = control_stub.server_port
     _run_hook(_db_for(level), runtime_dir=tmp_path, port=port)
@@ -447,9 +410,8 @@ def test_a_reconnect_holds_the_animation_across_a_stalled_burst(
 def test_the_same_ramp_without_a_session_start_still_tracks_the_slider(
     control_stub, tmp_path,
 ):
-    """Unmuting at the sender replays the same ramp shape with no marker in
-    front of it. That is a live volume change, not a connect snapshot, so it
-    must keep following the slider from where the ramp starts."""
+    """An unmute at the sender replays the same ramp with no marker in front: a live
+    volume change, not a connect snapshot."""
     _fire_burst(
         CONNECT_FADE_UP,
         runtime_dir=tmp_path,
@@ -464,12 +426,8 @@ def test_the_same_ramp_without_a_session_start_still_tracks_the_slider(
     assert percents == sorted(percents)
 
 
-# ---------- template wiring ------------------------------------------------
-
-
 def test_template_points_shairport_at_the_installed_hook():
-    """The renderer substitutes placeholders only; these values ship as-is, so
-    the template and the install step must name the same path."""
+    """The renderer substitutes only placeholders, so these values ship as they are."""
     conf = SHAIRPORT_TEMPLATE.read_text(encoding="utf-8")
     installer = (
         REPO / "deploy" / "lib" / "install" / "renderers.sh"
@@ -487,9 +445,8 @@ def test_template_points_shairport_at_the_installed_hook():
 
 
 def test_template_leaves_the_lane_at_unity_so_camilla_is_the_only_fader():
-    """With shairport applying its own softvol the sender's gain compounds
-    with the master and quantizes in the lane's 16 bits. Unity keeps one
-    fader, in CamillaDSP's float master."""
+    """shairport's own softvol would compound with the master and quantize in the
+    lane's 16 bits."""
     conf = SHAIRPORT_TEMPLATE.read_text(encoding="utf-8")
 
     assert template_string_value(conf, "ignore_volume_control") == "yes"

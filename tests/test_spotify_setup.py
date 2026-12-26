@@ -30,12 +30,8 @@ def _spotipy_or_skip():
 
 
 def test_pkce_exchange_uses_restored_verifier():
-    """End-to-end: build SpotifyPKCE, capture verifier+challenge, build
-    a NEW SpotifyPKCE (simulating cross-request), restore both, mock
-    the HTTP transport, call get_access_token, and assert that the
-    verifier in the POST payload is the ORIGINAL one (not a regenerated
-    value).
-    """
+    """spotipy makes a new handshake unless the new instance holds BOTH halves: the
+    verifier and the challenge."""
     _spotipy_or_skip()
     from spotipy.oauth2 import SpotifyPKCE
 
@@ -61,7 +57,6 @@ def test_pkce_exchange_uses_restored_verifier():
     assert auth2.code_verifier is None
     assert auth2.code_challenge is None
 
-    # The fix: restore BOTH halves on the new instance before exchange.
     auth2.code_verifier = captured_verifier
     auth2.code_challenge = captured_challenge
 
@@ -80,16 +75,12 @@ def test_pkce_exchange_uses_restored_verifier():
         resp.raise_for_status.return_value = None
         return resp
 
-    # Also avoid touching the real cache file when spotipy tries to
-    # save the token after a "successful" exchange.
+    # No write to the real cache file.
     auth2.cache_handler = MagicMock()
 
     with patch.object(auth2._session, "post", side_effect=fake_post):
         auth2.get_access_token(code="dummy-auth-code", check_cache=False)
 
-    # Critical assertion: spotipy sent OUR captured verifier in the
-    # exchange POST. If spotipy's guard had regenerated, this would
-    # be a different value.
     assert sent_payload["code_verifier"] == captured_verifier, (
         "spotipy regenerated the PKCE handshake — the verifier we "
         "restored was clobbered. The fix needs to set BOTH "
@@ -101,10 +92,6 @@ def test_pkce_exchange_uses_restored_verifier():
 
 
 def test_setting_only_verifier_is_clobbered_by_spotipy():
-    """Negative test: confirms that the obvious-but-wrong fix (setting
-    just `code_verifier` and leaving `code_challenge=None`) does NOT
-    work.
-    """
     _spotipy_or_skip()
     from spotipy.oauth2 import SpotifyPKCE
 
@@ -122,7 +109,6 @@ def test_setting_only_verifier_is_clobbered_by_spotipy():
         open_browser=False,
     )
     auth2.code_verifier = captured_verifier
-    # Deliberately leave code_challenge=None.
 
     sent_payload: dict = {}
 
@@ -140,20 +126,11 @@ def test_setting_only_verifier_is_clobbered_by_spotipy():
     with patch.object(auth2._session, "post", side_effect=fake_post):
         auth2.get_access_token(code="dummy", check_cache=False)
 
-    # Spotipy regenerated the handshake — verifier in the payload is
-    # NOT the one we set. This is the bug we're guarding against.
     assert sent_payload["code_verifier"] != captured_verifier
 
 
-# ---------------------------------------------------------------------
-# Token-health probe + rendering
-#
-# The /spotify page used to claim "configured" purely on file presence.
-# When Spotify revoked the refresh token (password change, security
-# sweep, supersede-by-newer-grant), the page lied and the voice tool
-# returned "no spotify account configured" with no signal to the user
-# that re-linking would fix it. The probe + badges close that loop.
-# ---------------------------------------------------------------------
+# A revoked refresh token (password change, security sweep, newer grant) leaves the
+# files in place, so a present file does not prove a linked account.
 
 
 def _creds(tmp_path):
@@ -163,8 +140,7 @@ def _creds(tmp_path):
 
 
 def test_probe_all_health_caches_within_ttl(tmp_path):
-    """Two consecutive renders within the TTL must not re-run
-    build_clients — that would hit Spotify's token endpoint per render."""
+    """Each probe hits Spotify's token endpoint."""
     from jasper.web import spotify_setup as ss
     ss._invalidate_health_cache()
     calls = {"n": 0}
@@ -180,7 +156,6 @@ def test_probe_all_health_caches_within_ttl(tmp_path):
         "bounce_redirect_uri": "https://example.com/cb",
         "manual_redirect_uri": "http://127.0.0.1/cb",
     }
-    # Empty registry so Registry.load returns something parseable.
     (tmp_path / "registry.json").write_text('{"accounts": [], "default": ""}')
     with patch.object(ss, "build_clients", side_effect=fake_build):
         r1 = ss._probe_all_health(cfg)
@@ -190,8 +165,6 @@ def test_probe_all_health_caches_within_ttl(tmp_path):
 
 
 def test_probe_all_health_no_client_id_returns_empty_without_calling_build():
-    """Defensive: a credentials-less wizard render must not even try to
-    call build_clients — there's nothing to authenticate against."""
     from jasper.web import spotify_setup as ss
     ss._invalidate_health_cache()
     calls = {"n": 0}
@@ -211,8 +184,6 @@ def test_probe_all_health_no_client_id_returns_empty_without_calling_build():
 
 
 def test_health_badge_renders_per_state():
-    """The badge string differs by state so it's instantly visible whether
-    an account is healthy, expired, or unauthed."""
     from jasper.local_sources.spotify_router import (
         ACCOUNT_NEEDS_OAUTH, ACCOUNT_OK, ACCOUNT_REVOKED, AccountStatus,
     )
@@ -222,25 +193,18 @@ def test_health_badge_renders_per_state():
     needs_html = _health_badge_html(
         AccountStatus(name="x", state=ACCOUNT_NEEDS_OAUTH),
     )
-    # Structural anchors (CSS class) — what the page styling hangs off.
-    # Tested separately from the human-readable label so a copy edit
-    # doesn't co-break the structural assertion and vice versa.
     assert "badge badge--ok" in ok_html
     assert "badge badge--danger" in rev_html
     assert "badge badge--warn" in needs_html
-    # Human-readable labels — substring-loose so minor wording polish
-    # doesn't require touching this test.
     assert "linked" in ok_html
     assert "signed out" in rev_html
     assert "not linked" in needs_html
-    # None status (probe disabled / failed to run) renders nothing so the
-    # rest of the card stays usable.
+    # None: the probe is off or failed.
     assert _health_badge_html(None) == ""
 
 
 def test_relink_notice_only_shown_for_revoked():
-    """The "Re-link" CTA must appear only when the token is revoked —
-    not on healthy or not-yet-OAuthed accounts (different action)."""
+    """The other states need a different action."""
     from jasper.local_sources.spotify_router import (
         ACCOUNT_NEEDS_OAUTH, ACCOUNT_OK, ACCOUNT_REVOKED, AccountStatus,
     )
@@ -248,14 +212,9 @@ def test_relink_notice_only_shown_for_revoked():
     revoked = _relink_notice_html(
         AccountStatus(name="jasper", state=ACCOUNT_REVOKED), "jasper",
     )
-    # Structural anchors — what makes this HTML the right kind of form.
-    # Decoupled from button-text copy so future polish doesn't touch
-    # this assertion.
     assert 'action="start"' in revoked
     assert 'name="name"' in revoked
     assert 'value="jasper"' in revoked
-    # The account name appears in user-facing text (the body sentence
-    # AND the button label) — substring-loose so wording can evolve.
     assert "jasper" in revoked
     assert _relink_notice_html(
         AccountStatus(name="x", state=ACCOUNT_OK), "x",
@@ -267,10 +226,7 @@ def test_relink_notice_only_shown_for_revoked():
 
 
 def test_probe_all_health_invalidate_drops_cache(tmp_path):
-    """Wizard mutations (OAuth callback, remove, reset, setup-credentials)
-    bust the cache so the next render reflects the new state — the user
-    re-links, refreshes the page, sees green within the same render
-    cycle (not after the 60s TTL ages out)."""
+    """A re-link must show at the next render, not after the 60 s TTL."""
     from jasper.web import spotify_setup as ss
     ss._invalidate_health_cache()
     calls = {"n": 0}
@@ -297,9 +253,6 @@ def test_probe_all_health_invalidate_drops_cache(tmp_path):
 
 
 def test_probe_all_health_caches_failure_as_empty_buildresult(tmp_path):
-    """A transient failure in build_clients (e.g. Registry.load raised
-    or spotipy import error) currently caches an empty BuildResult for
-    the full TTL."""
     from jasper.web import spotify_setup as ss
     ss._invalidate_health_cache()
     calls = {"n": 0}
@@ -326,10 +279,7 @@ def test_probe_all_health_caches_failure_as_empty_buildresult(tmp_path):
 
 
 def test_relink_notice_html_escapes_name():
-    """Defense-in-depth: even though callers escape and names are
-    validated against `ACCOUNT_NAME_PATTERN`, `_relink_notice_html` must
-    escape its own input so a future caller bypassing the upstream
-    safeguards doesn't open an XSS hole."""
+    """Defense in depth: names are also checked against `ACCOUNT_NAME_PATTERN`."""
     from jasper.local_sources.spotify_router import ACCOUNT_REVOKED, AccountStatus
     from jasper.web.spotify_setup import _relink_notice_html
     status = AccountStatus(name="x", state=ACCOUNT_REVOKED)
@@ -339,10 +289,7 @@ def test_relink_notice_html_escapes_name():
 
 
 def test_status_by_name_returns_none_for_unknown_account():
-    """A registered account whose name doesn't appear in statuses (e.g.
-    probe ran against a stale registry snapshot) gets None — and the
-    badge renderer collapses that to no badge at all, which is the
-    intended "we couldn't determine" UX."""
+    """For example when the probe ran against a stale registry."""
     from jasper.local_sources.spotify_router import (
         ACCOUNT_OK, AccountStatus, BuildResult,
     )
@@ -352,5 +299,4 @@ def test_status_by_name_returns_none_for_unknown_account():
         statuses=[AccountStatus(name="jasper", state=ACCOUNT_OK)],
     )
     assert _status_by_name(result, "brittany") is None
-    # And the badge for unknown is empty, not a broken render.
     assert _health_badge_html(None) == ""
