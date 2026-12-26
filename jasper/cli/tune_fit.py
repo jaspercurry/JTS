@@ -459,14 +459,17 @@ def _fit_document(args: argparse.Namespace, stage: str, brief: Any, sections: Ma
 
 
 def _box_lead(args: argparse.Namespace) -> list[NextCall]:
-    """The fit from the box's own corner and Q; first, where this speaker plays one driver alone, the near-field
-    reference run that gives them."""
+    """The fit from the box's own corner and Q; first, where this speaker offers it, the near-field reference run that
+    gives them. A stereo pair plays a driver alone only on a named side (ADR-0482)."""
     fit = (TUNE, "fit", "bass", *_again(args), "--brief", '{"source":{"hz":<hz>,"q":<q>}}')
-    if not near_field_drivers(load_output_topology()):
+    run = next(row for name in available_presets() if PURPOSE_REFERENCE in (row := preset(name)).purposes
+               and any(pose.near_field for pose in row.poses))
+    topology = load_output_topology()
+    offered = [side for side in ("", "left") if {pose.driver for pose in run.poses} <= {*near_field_drivers(topology, side)}]
+    if not offered:
         return [(fit, "the price list from the corner and Q that the box's maker publishes")]
-    near_field = next(name for name in available_presets() if PURPOSE_REFERENCE in (row := preset(name)).purposes
-                      and any(pose.near_field for pose in row.poses))
-    return [((TUNE, "plan", "--program", near_field), "the box's own corner and Q, without the room"),
+    return [((TUNE, "plan", "--program", run.preset, *(("--side", offered[0]) if offered[0] else ())),
+             "the box's own corner and Q, without the room"),
             (fit, "the price list from the corner and Q that view bass-alignment reads on the near-field round")]
 
 

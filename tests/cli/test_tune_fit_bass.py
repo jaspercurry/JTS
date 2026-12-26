@@ -9,17 +9,20 @@ from __future__ import annotations
 
 import json
 import shlex
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from jasper.active_speaker.takes.round_inputs import PACKET_FILENAME
-from jasper.active_speaker.plan.programs import PURPOSE_REFERENCE, preset
+from jasper.active_speaker.plan.programs import PURPOSE_REFERENCE, near_field_drivers, preset
 from jasper.active_speaker.graph.rear_stage import KIND, SCHEMA, chain, combo
 from jasper.cli import tune, tune_fit
 
-from tests.active_speaker_fixtures import _full_range_stereo, mono_output_topology, standard_design_draft
+from tests.active_speaker_fixtures import (
+    _active_topology, _full_range_mono, _full_range_stereo, mono_output_topology, standard_design_draft,
+)
 from tests.cli.test_tune_facts import _bass_take
 from tests.active_speaker.tune.test_tune_fit import _FEATURED, _FLAT, _bank_room_round, _room_round
 from tests.cli.test_tune_walk import DOCUMENT, _Walk, _speaker, _status
@@ -78,11 +81,14 @@ def test_the_walk_from_the_room_facts_prices_targets_then_writes_the_section_bes
     assert verdict["sections"]["bass"]["status"] == "accepted"
 
 
-@pytest.mark.parametrize("topology,leads", [(mono_output_topology, ["plan", "fit"]), (_full_range_stereo, ["fit"])],
-                         ids=["active", "normal"])
+@pytest.mark.parametrize("topology,leads", [
+    (mono_output_topology, ["plan", "fit"]), (partial(_active_topology, "stereo", "active_2_way"), ["plan", "fit"]),
+    (_full_range_stereo, ["fit"]), (_full_range_mono, ["fit"]),
+], ids=["active", "active_stereo", "normal", "normal_mono"])
 def test_a_typed_source_q_above_the_ceiling_is_the_doors_refusal_and_leads_to_the_box_s_own_numbers(
         tmp_path, monkeypatch, capsys, topology, leads):
-    """A normal speaker plays no driver alone, so it is sent to no near-field run."""
+    """A stereo pair plays a driver alone only on the side that the run names (ADR-0482). A normal speaker is sent to
+    no near-field run."""
     _speaker(tmp_path, monkeypatch, topology())
     (tmp_path / "draft.json").write_text(json.dumps(standard_design_draft(mono_output_topology())))
     _with_bass(_bank_room_round(tmp_path, _FLAT))
@@ -100,6 +106,8 @@ def test_a_typed_source_q_above_the_ceiling_is_the_doors_refusal_and_leads_to_th
     if leads[0] == "plan":
         assert preset(words[0][2]).purposes == (PURPOSE_REFERENCE,)
         assert all(pose.near_field for pose in preset(words[0][2]).poses)
+        run = tune.build_parser(resolve_rounds=False).parse_args(words[0])
+        assert near_field_drivers(topology(), run.side or "")
 
 
 def test_a_take_the_median_leaves_out_is_named_with_its_reason(tmp_path, capsys):
