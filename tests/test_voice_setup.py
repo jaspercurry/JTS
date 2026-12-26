@@ -32,9 +32,6 @@ from jasper.control.service_restart import RestartOutcome
 from jasper.web._common import RESTART_CLAUSE
 
 
-# ---------- Save logic -----------------------------------------------------
-
-
 def _form_for(active="openai", **kwargs) -> dict[str, str]:
     form = {"active": active}
     provider = catalog.provider_by_id(active)
@@ -62,7 +59,7 @@ def test_saving_one_provider_keeps_other_provider_settings(provider):
 
 
 def test_catalog_defaults_are_listed_with_their_validation_status():
-    """The wizard defaults should be conscious, audited catalog entries."""
+    """Every default must be a TESTED catalog entry."""
     for provider in catalog.PROVIDERS:
         defaults = _form_for(provider.id)
         model_default = defaults[f"{provider.id}_model"]
@@ -148,9 +145,7 @@ def test_index_renders_manual_refresh_button_without_page_load_fetch():
 
 
 def test_apply_save_blank_key_field_preserves_existing_value():
-    """Leaving the password field blank means 'don't touch'; the
-    user shouldn't have to re-paste a key just to flip the active
-    provider."""
+    """Blank means "don't touch": no re-paste is needed to change the provider."""
     current = {"OPENAI_API_KEY": "sk-old", "JASPER_VOICE_PROVIDER": "openai"}
     new, err = voice_setup._apply_save(_form_for(active="openai"), current)
     assert err is None
@@ -172,8 +167,7 @@ def test_apply_save_rejects_unknown_provider():
 
 
 def test_apply_save_strips_leading_trailing_whitespace_from_pasted_key():
-    """Trailing-newline pastes are the most common way for a key to
-    arrive looking bad."""
+    """A paste often ends in a newline."""
     new, err = voice_setup._apply_save(
         _form_for(active="openai", openai_key="  sk-good\n"), {},
     )
@@ -182,9 +176,7 @@ def test_apply_save_strips_leading_trailing_whitespace_from_pasted_key():
 
 
 def test_apply_save_rejects_key_with_embedded_whitespace():
-    """Whitespace inside a key (not just at the edges) is suspicious
-    enough that we'd rather refuse than persist a broken value. The
-    user almost certainly copied a chunk of surrounding text."""
+    """The user probably copied text around the key."""
     new, err = voice_setup._apply_save(
         _form_for(active="openai", openai_key="sk-good plus extra"), {},
     )
@@ -199,16 +191,13 @@ def test_apply_save_writes_active_provider_into_state():
     assert err is None
     assert new["JASPER_VOICE_PROVIDER"] == "openai"
     assert new["OPENAI_API_KEY"] == "sk-fresh"
-    # Model and voice picked up from form.
     assert new["JASPER_OPENAI_MODEL"] == "gpt-realtime-2"
     assert new["JASPER_OPENAI_VOICE"] == "marin"
     assert new["JASPER_OPENAI_REASONING_EFFORT"] == "low"
 
 
 def test_apply_save_drops_blank_values_to_keep_file_tidy():
-    """Blank model/voice fields would litter the env file with
-    K= entries that systemd would interpret as empty-string values
-    rather than 'unset'. Drop them at write time."""
+    """systemd reads a bare K= as an empty string, not as unset."""
     form = _form_for(active="openai", openai_key="sk-x")
     form["openai_model"] = ""
     new, _ = voice_setup._apply_save(form, {})
@@ -216,9 +205,7 @@ def test_apply_save_drops_blank_values_to_keep_file_tidy():
 
 
 def test_apply_save_keeps_unknown_model_value():
-    """A newly released model the wizard's Refresh discovered is not in
-    the curated catalog yet. The form's explicit choice must survive
-    rather than collapse back to the default."""
+    """The wizard's Refresh can find a model that is not in the catalog yet."""
     form = _form_for(
         active="openai",
         openai_key="sk-x",
@@ -227,9 +214,6 @@ def test_apply_save_keeps_unknown_model_value():
     new, err = voice_setup._apply_save(form, {})
     assert err is None
     assert new["JASPER_OPENAI_MODEL"] == "gpt-realtime-new-live"
-
-
-# ---------- Clear logic ----------------------------------------------------
 
 
 def test_apply_clear_removes_only_the_key():
@@ -250,9 +234,6 @@ def test_apply_clear_unknown_provider_errors():
     new, err = voice_setup._apply_clear({"provider": "anthropic"}, {"X": "y"})
     assert err is not None
     assert new == {"X": "y"}
-
-
-# ---------- Spend cap ------------------------------------------------------
 
 
 def _usage_db_with_cost(tmp_path: Path, cost_usd: float) -> Path:
@@ -363,9 +344,6 @@ def test_apply_spend_cap_rejects_negative_or_weak_multiplier():
     assert new == current
 
 
-# ---------- Page rendering -------------------------------------------------
-
-
 @pytest.mark.parametrize("provider", catalog.PROVIDERS, ids=lambda p: p.id)
 @pytest.mark.parametrize("saved", [False, True])
 def test_selected_provider_form_preserves_controls_and_masks_keys(provider, saved):
@@ -392,9 +370,6 @@ def test_selected_provider_form_preserves_controls_and_masks_keys(provider, save
     assert page.index("1. Select provider") < page.index("2. Enter API key") < page.index("3. Select model")
 
 
-# ---------- Mask helper ----------------------------------------------------
-
-
 def test_mask_secret_short_value_fully_hidden():
     assert "abc" not in _common.mask_secret("abc")
     assert _common.mask_secret("") == ""
@@ -405,9 +380,6 @@ def test_mask_secret_shows_prefix_and_suffix_for_real_keys():
     assert masked.startswith("sk-p")
     assert masked.endswith("7xyz")
     assert "abc12" not in masked
-
-
-# ---------- End-to-end via the actual HTTP server --------------------------
 
 
 def _start_server(
@@ -438,8 +410,6 @@ def _post(url: str, form: dict[str, str]) -> tuple[int, str, str]:
     import http.cookiejar
     from ._web_test_helpers import CSRF_COOKIE_NAME, CSRF_FORM_FIELD
 
-    # Strip the path back to "/" on the same host to find the wizard root
-    # (e.g. base/save → base/). Mint the CSRF cookie via GET.
     parsed = urllib.parse.urlparse(url)
     base = f"{parsed.scheme}://{parsed.netloc}"
     jar = http.cookiejar.CookieJar()
@@ -473,9 +443,8 @@ def _post(url: str, form: dict[str, str]) -> tuple[int, str, str]:
     )
 
     def _extract_flash(jar: http.cookiejar.CookieJar) -> str:
-        # `Set-Cookie: jts_flash=…` lands in the jar; decode and combine
-        # into the location string so tests that did
-        # `"Saved" in location` keep working without per-test edits.
+        # The flash cookie text is added to the location, so a test can check
+        # `"Saved" in location`.
         for cookie in jar:
             if cookie.name == "jts_flash":
                 return urllib.parse.unquote(cookie.value or "")
@@ -486,8 +455,6 @@ def _post(url: str, form: dict[str, str]) -> tuple[int, str, str]:
         body = resp.read().decode("utf-8", errors="replace")
         flash = _extract_flash(jar)
         loc = resp.headers.get("Location", "")
-        # Preserve the old "Saved in location" contract: append the flash
-        # text to the location string so legacy tests stay readable.
         if flash:
             loc = f"{loc}#{flash}"
         return resp.status, loc, body
@@ -503,17 +470,12 @@ def _post(url: str, form: dict[str, str]) -> tuple[int, str, str]:
 def test_e2e_save_writes_file_and_redirects(
     tmp_path: Path, monkeypatch
 ):
-    """Round-trip test: POST /save with a real OpenAI key, expect a
-    303 to ?msg=Saved..., and verify the env file landed at mode 0640
-    (group jasper — WS1 Phase 3b-2, so the non-root jasper-control's spawned
-    jasper-doctor can read it) with the right keys."""
-    # Prevent the test from actually shelling out to systemctl.
+    """The env file is mode 0640, group jasper: the non-root jasper-control's
+    jasper-doctor must read it."""
     called = []
     monkeypatch.setattr(
         service_restart, "restart_voice_daemon", lambda: RestartResult(called.append(True) or RestartOutcome.RAN),
     )
-    # The voice_setup module imported the symbol directly; patch it
-    # there too.
     monkeypatch.setattr(
         voice_setup, "restart_voice_daemon", lambda: RestartResult(called.append(True) or RestartOutcome.RAN),
     )
@@ -524,18 +486,15 @@ def test_e2e_save_writes_file_and_redirects(
         status, location, _ = _post(f"{base}/save", form)
         assert status == 303
         assert "Saved" in urllib.parse.unquote(location)
-        # File landed.
         state_path = tmp_path / "voice_provider.env"
         assert state_path.exists()
         assert (os.stat(state_path).st_mode & 0o777) == 0o640
         loaded = env_file.read_env_file(str(state_path))
         assert loaded["JASPER_VOICE_PROVIDER"] == "openai"
-        # WS1 Phase 4a — the API key is SPLIT OUT into voice_keys.env; the broad
-        # voice_provider.env must NOT carry it.
+        # Secret split: the key is only in voice_keys.env.
         assert "OPENAI_API_KEY" not in loaded
         keys = env_file.read_env_file(str(tmp_path / "voice_keys.env"))
         assert keys["OPENAI_API_KEY"] == "sk-fresh"
-        # Restart was invoked.
         assert called == [True]
     finally:
         server.shutdown()
@@ -547,9 +506,7 @@ def test_e2e_save_writes_file_and_redirects(
 def test_e2e_a_saver_describes_the_restart_it_actually_got(
     tmp_path: Path, monkeypatch, saver, outcome,
 ):
-    """The privileged restart's real verdict has to reach the household, and
-    every saver on the page has to describe the same verdict the same way —
-    otherwise /voice tells two stories about one daemon."""
+    """Every saver on the page must tell the household the same real verdict."""
     monkeypatch.setattr(
         voice_setup, "restart_voice_daemon", lambda: RestartResult(outcome),
     )
@@ -606,8 +563,7 @@ def test_e2e_spend_cap_save_writes_voice_env_and_restarts(
         assert urllib.parse.parse_qs(urllib.parse.urlsplit(location).query)["provider"] == ["openai_live"]
         assert "Saved spend cap" in urllib.parse.unquote(location)
         loaded = env_file.read_env_file(str(state_path))
-        # WS1 Phase 4a — the key is preserved across a spend-cap save, but lives
-        # in the split-out keys file, not the broad voice_provider.env.
+        # The kept key is only in voice_keys.env.
         assert "OPENAI_API_KEY" not in loaded
         keys = env_file.read_env_file(str(tmp_path / "voice_keys.env"))
         assert keys["OPENAI_API_KEY"] == "sk-keep"
@@ -727,7 +683,7 @@ def test_e2e_save_and_test_runs_one_bounded_loudness_seed(
 def test_redact_provider_error_scrubs_a_key_with_no_recognised_prefix(
     monkeypatch,
 ):
-    """A pasted key the pattern rules cannot see must not reach the flash."""
+    """The pattern rules cannot see this key, and it must not reach the flash."""
     for key_env in voice_setup._SECRET_KEY_ENVS:
         monkeypatch.delenv(key_env, raising=False)
     key = "myk3y_abcdefgh"
@@ -766,7 +722,7 @@ def test_e2e_save_and_test_redacts_provider_error_and_still_saves(
         assert "<redacted>" in flash
 
         state = env_file.read_env_file(str(tmp_path / "voice_provider.env"))
-        assert "OPENAI_API_KEY" not in state  # split into voice_keys.env (4a)
+        assert "OPENAI_API_KEY" not in state  # split into voice_keys.env
         keys = env_file.read_env_file(str(tmp_path / "voice_keys.env"))
         assert keys["OPENAI_API_KEY"] == "sk-secret-tail9999"
         assert restarted == [True]
@@ -842,9 +798,8 @@ def test_e2e_rejected_save_keeps_choices_without_echoing_key(
 
 
 def test_e2e_save_accepts_a_key_only_the_operator_env_holds(tmp_path, monkeypatch):
-    """A key an operator set in /etc/jasper/jasper.env lets the wizard select
-    that provider with no wizard-saved key, and the save never copies it into
-    the wizard's files."""
+    """A key in /etc/jasper/jasper.env is enough to select the provider, and the save
+    must not copy it into the wizard's files."""
     operator_env = tmp_path / "jasper.env"
     operator_env.write_text("GEMINI_API_KEY=AIza-from-etc\n")
     monkeypatch.setenv("JASPER_ENV_FILE", str(operator_env))
@@ -863,8 +818,7 @@ def test_e2e_save_accepts_a_key_only_the_operator_env_holds(tmp_path, monkeypatc
 
 
 def test_e2e_get_index_renders_state(tmp_path: Path, monkeypatch):
-    """Load the page from a populated state file. Confirms the GET
-    path threads state through to the renderer."""
+    """The page shows the key's mask, never the raw key."""
     monkeypatch.delenv("XAI_API_KEY", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     state_path = tmp_path / "voice_provider.env"
@@ -878,7 +832,6 @@ def test_e2e_get_index_renders_state(tmp_path: Path, monkeypatch):
         body = urllib.request.urlopen(f"{base}/").read().decode()
         assert 'value="openai" selected' in body
         assert 'name="active" value="openai"' in body
-        # Mask shows up (prefix + suffix) but raw key does NOT.
         assert "sk-existing-12345abc" not in body
         assert "sk-e" in body and "5abc" in body
     finally:
@@ -908,8 +861,7 @@ def test_e2e_clear_credentials_removes_provider_keys(
         assert "Cleared" in urllib.parse.unquote(location)
         loaded = env_file.read_env_file(str(state_path))
         keys = env_file.read_env_file(str(tmp_path / "voice_keys.env"))
-        # WS1 Phase 4a — OPENAI creds gone from BOTH files; the kept GEMINI key
-        # lives in the split-out keys file; the non-secret model stays broad.
+        # The cleared key is gone from BOTH files.
         assert "OPENAI_API_KEY" not in loaded and "OPENAI_API_KEY" not in keys
         assert loaded["JASPER_OPENAI_MODEL"] == "gpt-realtime-2"
         assert keys["GEMINI_API_KEY"] == "AIza-keep"
@@ -919,7 +871,7 @@ def test_e2e_clear_credentials_removes_provider_keys(
 
 
 def test_cleared_key_left_in_process_env_is_not_shown(monkeypatch):
-    # A key an operator left in jasper.env is not this page's to show.
+    # A key left in jasper.env is not this page's to show.
     monkeypatch.setenv("OPENAI_API_KEY", "sk-stale-12345abc")
     openai = catalog.provider_by_id("openai")
 
@@ -928,7 +880,6 @@ def test_cleared_key_left_in_process_env_is_not_shown(monkeypatch):
     assert settings.masked_key == ""
 
 
-# ---------- Pricing editor (/pricing) --------------------------------------
 @pytest.mark.parametrize("provider", catalog.PROVIDERS, ids=lambda p: p.id)
 def test_costs_renders_only_selected_provider_pricing_buckets(provider):
     page = voice_cost_page.costs_html({}, "tok", selected=provider.id).decode()
@@ -946,7 +897,7 @@ def test_costs_prefills_custom_override_and_tags_it():
         overrides={"gpt-realtime-2": {"text_output_per_million_usd": 28.0}},
     ).decode()
     assert 'value="28"' in page
-    assert "custom" in page  # the custom chip
+    assert "custom" in page
 
 
 def test_apply_pricing_save_is_sparse_and_omits_defaults():
@@ -998,8 +949,6 @@ def test_apply_pricing_save_rejects_nonnumeric_and_negative():
 
 
 def test_pricing_round_trip_through_overrides_loader(tmp_path: Path):
-    """A saved override file is read back by load_pricing_overrides and
-    applied by pricing_for_model (the full daemon-facing contract)."""
     from jasper.voice import usage
     openai = catalog.provider_by_id("openai")
     out = voice_setup.apply_pricing_save(
@@ -1012,18 +961,17 @@ def test_pricing_round_trip_through_overrides_loader(tmp_path: Path):
     loaded = usage.load_pricing_overrides(str(f))
     eff = usage.pricing_for_model("gpt-realtime-2", overrides=loaded)
     assert eff.text_output_per_million_usd == 30.0
-    assert eff.audio_input_per_million_usd == 32.0  # bundled default kept
+    assert eff.audio_input_per_million_usd == 32.0
 
 
-# ---------- Pricing research prompt + import (Phase 3) ----------------------
 def test_research_prompt_lists_current_models_and_schema():
     prompt = voice_cost_page._pricing_research_prompt({})
     assert "gpt-realtime-2" in prompt
     assert "gemini-3.1-flash-live-preview" in prompt
     assert "grok-voice-think-fast-1.0" in prompt
-    assert "flat_per_hour_usd" in prompt   # grok bucket present
-    assert '"models"' in prompt            # the output schema
-    assert "ai.google.dev" in prompt and "x.ai" in prompt  # pricing pages
+    assert "flat_per_hour_usd" in prompt
+    assert '"models"' in prompt
+    assert "ai.google.dev" in prompt and "x.ai" in prompt
 
 
 def test_research_prompt_includes_discovered_models():
@@ -1072,7 +1020,6 @@ def test_pricing_import_parses_various_input_shapes(pasted, expected_models):
 def test_pricing_import_rejects_garbage_and_empty():
     assert voice_setup.apply_pricing_paste("not json")[0] is None
     assert voice_setup.apply_pricing_paste("")[0] is None
-    # Valid JSON but no usable rate fields → rejected with a message.
     out, _as_of, err = voice_setup.apply_pricing_paste('{"models": {"x": {"bogus": 1}}}')
     assert out is None and err
 
@@ -1088,13 +1035,11 @@ def test_pricing_import_round_trips_to_pricing_for_model(tmp_path: Path):
     loaded = usage.load_pricing_overrides(str(f))
     eff = usage.pricing_for_model("gpt-realtime-2", overrides=loaded)
     assert eff.text_output_per_million_usd == 33.0
-    assert eff.audio_input_per_million_usd == 32.0  # bundled default kept
+    assert eff.audio_input_per_million_usd == 32.0
 
 
-# ---------- Review fixes: catalog metadata, as_of, merge --------------------
 def test_catalog_entries_carry_pricing_metadata():
-    """Per-provider pricing knowledge lives on the catalog entry (single
-    source), not in voice_setup maps. Buckets must be real Pricing fields."""
+    """Pricing buckets must be real Pricing fields."""
     from jasper.voice.usage import _OVERRIDABLE_FIELDS
     for p in catalog.PROVIDERS:
         assert p.pricing_url, f"{p.id} missing pricing_url"
@@ -1115,17 +1060,15 @@ def test_apply_pricing_paste_preserves_as_of():
 def test_sparsify_overrides_drops_at_default_fields():
     sp = voice_setup.sparsify_overrides({
         "gpt-realtime-2": {
-            "text_output_per_million_usd": 24.0,   # == bundled default → drop
-            "audio_input_per_million_usd": 99.0,   # custom → keep
+            "text_output_per_million_usd": 24.0,
+            "audio_input_per_million_usd": 99.0,
         },
     })
     assert sp == {"gpt-realtime-2": {"audio_input_per_million_usd": 99.0}}
 
 
 def test_pricing_import_route_merges_preserving_other_models(tmp_path: Path):
-    """End-to-end: POST /pricing-import MERGES — a model the paste omits
-    keeps its existing override (regression for the full-replace data-loss
-    finding). Also exercises CSRF (the _post helper mints the token)."""
+    """A model that the paste omits keeps its override."""
     import json
     pricing_path = tmp_path / "pricing.json"
     pricing_path.write_text(json.dumps(
@@ -1140,7 +1083,6 @@ def test_pricing_import_route_merges_preserving_other_models(tmp_path: Path):
         assert status == 303
         saved = json.loads(pricing_path.read_text())["models"]
         assert saved["gpt-realtime-2"] == {"text_output_per_million_usd": 30.0}
-        # The pre-existing grok override the paste didn't mention survives.
         assert saved["grok-voice-think-fast-1.0"] == {"flat_per_hour_usd": 5.0}
     finally:
         server.shutdown()
@@ -1148,8 +1090,7 @@ def test_pricing_import_route_merges_preserving_other_models(tmp_path: Path):
 
 
 def test_pricing_save_route_writes_sparse_override(tmp_path: Path):
-    """End-to-end: POST /pricing (editor) writes a sparse model-ID override;
-    a blanked field stays at the bundled default."""
+    """A blank field stays at the bundled default."""
     import json
     pricing_path = tmp_path / "pricing.json"
     server, base, thread = _start_server(tmp_path)
@@ -1157,7 +1098,7 @@ def test_pricing_save_route_writes_sparse_override(tmp_path: Path):
         status, _loc, _body = _post(base + "/pricing", {
             "provider": "openai",
             "price__gpt-realtime-2__text_output_per_million_usd": "29",
-            "price__gpt-realtime-2__audio_input_per_million_usd": "",  # default
+            "price__gpt-realtime-2__audio_input_per_million_usd": "",
         })
         assert status == 303
         saved = json.loads(pricing_path.read_text())["models"]
@@ -1168,9 +1109,6 @@ def test_pricing_save_route_writes_sparse_override(tmp_path: Path):
 
 
 def test_pricing_import_route_replaces_same_model_override(tmp_path: Path):
-    """Re-importing a model REPLACES that model's prior override (per-model
-    replace); the cross-model merge that preserves *other* models is covered
-    by test_pricing_import_route_merges_preserving_other_models."""
     import json
     pricing_path = tmp_path / "pricing.json"
     pricing_path.write_text(json.dumps(
@@ -1184,7 +1122,6 @@ def test_pricing_import_route_replaces_same_model_override(tmp_path: Path):
         })
         assert status == 303
         saved = json.loads(pricing_path.read_text())["models"]
-        # Prior text_output override gone (replaced); new audio_input stands.
         assert saved["gpt-realtime-2"] == {"audio_input_per_million_usd": 30.0}
     finally:
         server.shutdown()

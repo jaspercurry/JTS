@@ -24,13 +24,7 @@ from jasper.transit.subway import (
 _FIXTURES = Path(__file__).parent / "fixtures"
 
 
-# --- Pure helpers ----------------------------------------------------------
-
-
 def test_load_stations_includes_b12_for_9_av():
-    """The bundled CSV must include 9 Av (B12) as a representative
-    station. Verified live against
-    api.subwaynow.app."""
     stations = _load_stations()
     assert "B12" in stations
     s = stations["B12"]
@@ -71,8 +65,6 @@ def test_build_aliases_includes_universal_terms():
 
 
 def test_build_aliases_for_b12_maps_manhattan_and_coney():
-    """At 9 Av, 'toward Manhattan' should resolve to N and 'toward Coney
-    Island' to S. Station-aware aliasing is the whole point."""
     b12 = _load_stations()["B12"]
     aliases = _build_aliases(b12)
     assert aliases["manhattan"] == "N"
@@ -115,16 +107,12 @@ def test_feed_url_unknown_line_returns_none():
     assert feed_url_for_line("") is None
 
 
-# --- Subway Now extraction (pure) ------------------------------------------
-
-
 def _sn_response(
     ref_ts: int,
     north_trips: list[tuple[str, int]] | None = None,
     south_trips: list[tuple[str, int]] | None = None,
 ) -> dict:
-    """Build a minimal Subway Now-shaped response. Each trip tuple is
-    (route_id, eta_offset_seconds_from_ref_ts)."""
+    """Each trip is (route_id, seconds after ref_ts)."""
     def _make(route_id, offset):
         return {
             "route_id": route_id,
@@ -144,15 +132,10 @@ def _sn_response(
 
 
 def _bound_client(station_id: str = "B12") -> SubwayClient:
-    """A bare SubwayClient — useful when we just need its `_extract_subwaynow`
-    instance method bound to a station for `direction_label` lookup."""
     return SubwayClient(station_id=station_id)
 
 
 def test_extract_subwaynow_returns_north_and_south_when_both_directions_queried():
-    """Both buckets get walked when directions=['N','S']. This is the
-    v2 default for any 'next train' query at a station configured for
-    both directions."""
     ref = 1_777_857_000
     data = _sn_response(
         ref_ts=ref,
@@ -160,21 +143,16 @@ def test_extract_subwaynow_returns_north_and_south_when_both_directions_queried(
         south_trips=[("D", 5 * 60)],
     )
     arrivals = _bound_client()._extract_subwaynow(data, ["N", "S"], "")
-    # Sorted by ETA, capped at ARRIVAL_LIMIT.
     minutes = [a["minutes_from_now"] for a in arrivals]
     assert minutes == sorted(minutes)
-    # All three should fit under the cap.
     assert len(arrivals) == 3
     lines = {a["line"] for a in arrivals}
     assert lines == {"D", "N"}
-    # Direction labels come from the bundled CSV for B12.
     labels = {a["direction_label"] for a in arrivals}
     assert labels == {"Manhattan", "Coney Island"}
 
 
 def test_extract_subwaynow_returns_only_requested_direction():
-    """When directions=['N'], south bucket is ignored entirely.
-    Critical for the "northbound only" default config."""
     ref = 1_777_857_000
     data = _sn_response(
         ref_ts=ref,
@@ -188,9 +166,7 @@ def test_extract_subwaynow_returns_only_requested_direction():
 
 
 def test_extract_subwaynow_returns_all_lines_at_station_by_default():
-    """v2 behaviour: empty `line_filter` returns every train including
-    rerouted ones from other lines (an N at a D station). This is the
-    fix for the v1 client filtering out reroutes."""
+    """A rerouted train of another line must show too."""
     ref = 1_777_857_000
     data = _sn_response(
         ref_ts=ref,
@@ -202,8 +178,6 @@ def test_extract_subwaynow_returns_all_lines_at_station_by_default():
 
 
 def test_extract_subwaynow_explicit_line_filter_narrows():
-    """User asks 'next D' — only D arrivals should come back even if
-    N is also in the bucket. The line filter is a post-fetch narrow."""
     ref = 1_777_857_000
     data = _sn_response(
         ref_ts=ref,
@@ -227,7 +201,6 @@ def test_extract_subwaynow_skips_past_arrivals():
 
 def test_extract_subwaynow_caps_at_arrival_limit():
     ref = 1_777_857_000
-    # Build more arrivals than the cap allows.
     many = [("D", m * 60) for m in range(1, ARRIVAL_LIMIT + 3)]
     data = _sn_response(ref_ts=ref, north_trips=many)
     arrivals = _bound_client()._extract_subwaynow(data, ["N"], "")
@@ -235,18 +208,15 @@ def test_extract_subwaynow_caps_at_arrival_limit():
 
 
 def test_extract_subwaynow_uses_response_timestamp_not_local_clock():
-    """Minutes-from-now are computed against the response's `timestamp`
-    field so client clock skew doesn't lie to the user."""
-    ref = 1_777_857_000  # arbitrary "server time"
+    """A skewed local clock must not change the answer."""
+    ref = 1_777_857_000
     data = _sn_response(ref_ts=ref, north_trips=[("D", 6 * 60)])
     arrivals = _bound_client()._extract_subwaynow(data, ["N"], "")
     assert arrivals[0]["minutes_from_now"] == 6
 
 
 def test_extract_subwaynow_falls_back_to_scheduled_when_estimated_missing():
-    """estimated_current_stop_arrival_time is the smoothed value;
-    current_stop_arrival_time is the schedule. Use the smoothed one
-    when present, fall through to the schedule otherwise."""
+    """The "estimated" time is the smoothed one; the other is the schedule."""
     ref = 1_777_857_000
     trip = {
         "route_id": "D",
@@ -267,9 +237,6 @@ def test_extract_subwaynow_empty_upcoming_trips_returns_empty():
         "upcoming_trips": {"north": [], "south": []},
     }
     assert _bound_client()._extract_subwaynow(data, ["N", "S"], "") == []
-
-
-# --- SubwayClient end-to-end with mocked Subway Now + MTA GTFS-RT ----------
 
 
 class _FakeStopTimeUpdate:
@@ -338,8 +305,6 @@ def _client(
 
 
 def test_default_direction_uptown_returns_only_north():
-    """Configured uptown + bare 'next train' → northbound only.
-    This is the user's default at B12."""
     now = datetime(2024, 1, 1, 12, 0, 0)
     ref = int(now.timestamp())
     sn = _sn_response(
@@ -356,8 +321,7 @@ def test_default_direction_uptown_returns_only_north():
 
 
 def test_default_direction_both_returns_both_directions():
-    """Configured "both" (empty string in env) + bare query → both
-    directions surface in one merged answer."""
+    """An empty default means both directions."""
     now = datetime(2024, 1, 1, 12, 0, 0)
     ref = int(now.timestamp())
     sn = _sn_response(
@@ -373,8 +337,6 @@ def test_default_direction_both_returns_both_directions():
 
 
 def test_explicit_direction_both_overrides_configured_default():
-    """User says 'both directions' → both, regardless of what was
-    configured."""
     now = datetime(2024, 1, 1, 12, 0, 0)
     ref = int(now.timestamp())
     sn = _sn_response(
@@ -403,9 +365,7 @@ def test_explicit_southbound_overrides_default_uptown():
 
 
 def test_subwaynow_failure_falls_back_to_mta_gtfs():
-    """When Subway Now raises, we silently use MTA GTFS-RT and report the
-    source. Fallback only sees the station's CSV-documented lines (no
-    reroutes), per the documented degradation."""
+    """The fallback sees only the station's own lines from the CSV, so no reroutes."""
     now = datetime(2024, 1, 1, 12, 0, 0)
     trips = [_FakeTrip([_FakeStopTimeUpdate("B12N", now + timedelta(minutes=8))])]
     client = _client(
@@ -471,8 +431,8 @@ def test_mta_parser_disambiguates_duplicate_trip_ids_with_nyct_train_id():
 
         vehicle_entity = message.entity.add(id=f"vehicle-{entity_number}")
         vehicle_entity.vehicle.trip.CopyFrom(descriptor)
-        # nyct-gtfs deliberately paired on the last seven train-id
-        # characters because MTA can vary the prefix across entity types.
+        # MTA can vary the train-id prefix between entity types, so only the last seven
+        # characters pair them.
         vehicle_entity.vehicle.trip.Extensions[extension].train_id = (
             f"vehicle-prefix/{train_id[-7:]}"
         )
@@ -514,8 +474,7 @@ def test_subwaynow_5xx_falls_back():
 
 
 def test_both_paths_fail_returns_error():
-    """Subway Now down + fallback feed stale → surface error rather
-    than confidently-wrong arrivals."""
+    """A stale feed must give an error, not wrong arrivals."""
     now = datetime(2024, 1, 1, 12, 0, 0)
     very_old = now - timedelta(minutes=10)
     trips = [_FakeTrip([_FakeStopTimeUpdate("B12N", now + timedelta(minutes=5))])]
@@ -564,8 +523,6 @@ def test_unknown_line_returns_error_without_fetching():
 
 
 def test_subwaynow_response_cached_within_window():
-    """Repeat queries to the same station within CACHE_WINDOW_SEC hit
-    the network exactly once."""
     now = datetime(2024, 1, 1, 12, 0, 0)
     ref_ts = int(now.timestamp())
     sn = _sn_response(ref_ts=ref_ts, north_trips=[("D", 5 * 60)])
@@ -596,9 +553,6 @@ def test_unrecognised_direction_returns_helpful_error():
 
 
 def test_bare_question_returns_all_lines_in_default_direction():
-    """The user's primary use case: 'next train' with no specifics.
-    Default direction (configured uptown) + every line at the station
-    (so a rerouted N at the D station surfaces too)."""
     now = datetime(2024, 1, 1, 12, 0, 0)
     ref_ts = int(now.timestamp())
     sn = _sn_response(
@@ -616,7 +570,6 @@ def test_bare_question_returns_all_lines_in_default_direction():
 
 
 def test_explicit_line_at_multiline_query_narrows():
-    """User asks 'next D' explicitly — only D arrivals come back."""
     now = datetime(2024, 1, 1, 12, 0, 0)
     ref_ts = int(now.timestamp())
     sn = _sn_response(
