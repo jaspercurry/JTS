@@ -161,10 +161,10 @@ def _reconcile_camilla(
     (``transport=statefile``): this rung's contract is "re-emit AND LOAD", and
     with CamillaDSP down nothing was loaded.
     """
-    from jasper.sound import runtime as sound_runtime  # lazy: import cost, the doctor imports this module for two cheap reads (ADR-0226)
+    from jasper.active_speaker.tune.apply import preference_eq as sound_runtime  # lazy: import cost, the doctor imports this module for two cheap reads (ADR-0226)
 
     try:
-        from jasper.active_speaker.environment import (  # lazy: import cost, as sound_runtime above
+        from jasper.active_speaker.graph.proof.loaded_graph import (  # lazy: import cost, as sound_runtime above
             active_graph_is_parked,
             read_camilla_statefile_config_path,
         )
@@ -460,7 +460,7 @@ def reconcile_auto(
 
 
 # The carrier's refusal reason for the all-muted PARKED graph.
-# ``jasper.sound.graph_carrier`` raises it as a bare literal, and
+# ``jasper.active_speaker.tune.apply.carrier`` raises it as a bare literal, and
 # ``tests/test_sound_graph_carrier.py`` pins the two spellings.
 SPEAKER_PARKED_REFUSAL = "speaker_parked"
 

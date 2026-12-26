@@ -8,22 +8,25 @@ import numpy as np
 import pytest
 import yaml
 
-from jasper.active_speaker.program_headroom import program_peak
-from jasper.active_speaker import camilla_yaml as emit
-from jasper.active_speaker import graph_safety as gs
-from jasper.active_speaker.graph_transfer import complex_channel_transfer
-from jasper.active_speaker.crossover_section import sections_by_role
-from jasper.active_speaker.measurement import active_driver_targets
-from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
-from jasper.active_speaker.audition import rear_compare_yaml
-from jasper.active_speaker.rear_calibration import rear_is_silent, rear_off, rear_stage_mixer_names
-from jasper.active_speaker.measurement_programs import PURPOSE_REAR, programs_for_topology
-from jasper.active_speaker.output_contract import (
-    active_ring_channels_for_topology, classify_output_contract, rear_cabinets, topology_rear_cabinets,
+from jasper.active_speaker.graph.headroom import program_peak
+from jasper.active_speaker.graph.emit import rear as emit_decorate_rear
+from jasper.active_speaker.graph.emit import baseline as emit_baseline
+from jasper.active_speaker.graph.emit import program as emit_program
+from jasper.active_speaker.graph import predicates as gs
+from jasper.active_speaker.graph.transfer import complex_channel_transfer
+from jasper.active_speaker.declaration.crossover_section import sections_by_role
+from jasper.active_speaker.declaration.driver_targets import active_driver_targets
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError, ActiveSpeakerPreset
+from jasper.active_speaker.rear.audition import rear_compare_yaml
+from jasper.active_speaker.graph.rear_stage import rear_is_silent, rear_off, rear_stage_mixer_names
+from jasper.active_speaker.plan.programs import PURPOSE_REAR, programs_for_topology
+from jasper.active_speaker.graph.output_contract import (
+    active_ring_channels_for_topology, classify_output_contract, rear_cabinets,
+    topology_rear_cabinets,
 )
 from jasper.bass_extension.dynamic_graph import validated_base_graph
 from jasper.output.speaker_layout import cardioid_cabinets
-from jasper.active_speaker.preset_binding import compile_preset_from_crossover_preview
+from jasper.active_speaker.declaration.preset_binding import compile_preset_from_crossover_preview
 from jasper.output.topology import (
     OutputTopology, OutputTopologyError,
     topology_config_fingerprint,
@@ -139,9 +142,9 @@ def test_target_evidence_does_not_transfer_between_variants():
 
 @pytest.mark.parametrize("layout", ["mono", "stereo"])
 @pytest.mark.parametrize("emitter,kwargs", [
-    (emit.emit_active_speaker_baseline_config, {}),
-    (emit.emit_active_speaker_baseline_config, {"bass_extension": _dynamic_bass_descriptor()}),
-    (emit.emit_active_speaker_program_config, _PROGRAM_KWARGS),
+    (emit_baseline.emit_active_speaker_baseline_config, {}),
+    (emit_baseline.emit_active_speaker_baseline_config, {"bass_extension": _dynamic_bass_descriptor()}),
+    (emit_program.emit_active_speaker_program_config, _PROGRAM_KWARGS),
 ])
 def test_every_emit_keeps_rear_muted_and_primary_filters_unchanged(layout, emitter, kwargs):
     preset, _ = _rear_pair(layout)
@@ -167,7 +170,7 @@ def test_every_emit_keeps_rear_muted_and_primary_filters_unchanged(layout, emitt
 @pytest.mark.parametrize("mutation", ["unmute", "unwire", "reinject"])
 def test_runtime_refuses_audible_rear_graph(mutation):
     preset, topology = _rear_pair("mono")
-    text = emit.emit_active_speaker_baseline_config(preset, playback_device="jts_ring_active_playback")
+    text = emit_baseline.emit_active_speaker_baseline_config(preset, playback_device="jts_ring_active_playback")
     clean = classify_camilla_graph(topology=topology, text=text)
     assert clean.allowed, clean.issues
     payload = yaml.safe_load(text)
@@ -197,7 +200,7 @@ def _rear_document(**overrides) -> dict:
 def _cardioid_baseline(document: dict | None = None, layout: str = "mono",
                        **kwargs) -> tuple[ActiveSpeakerPreset, OutputTopology, str]:
     preset, topology = _rear_pair(layout)
-    return preset, topology, emit.emit_active_speaker_baseline_config(
+    return preset, topology, emit_baseline.emit_active_speaker_baseline_config(
         preset, playback_device=ACTIVE_PCM, rear_calibration=document or _rear_document(), **kwargs,
     )
 
@@ -245,7 +248,7 @@ def test_rear_calibration_plays_the_rear_behind_the_shared_woofer_chain():
     # gain / limiter chain the front woofer has always carried.
     legacy = ActiveSpeakerPreset.from_mapping(_two_way_preset("mono"))
     unfitted = yaml.safe_load(
-        emit.emit_active_speaker_baseline_config(legacy, playback_device=ACTIVE_PCM)
+        emit_baseline.emit_active_speaker_baseline_config(legacy, playback_device=ACTIVE_PCM)
     )
     assert _post_split_names(payload, 2)[len(stage):] == _post_split_names(unfitted, 0)
     assert _classify(topology, text, document=_rear_document()).allowed
@@ -281,9 +284,9 @@ def test_an_invalid_stored_section_is_a_coded_refusal_at_the_emitter():
     rear muted is not refused for that section."""
     preset, topology = _rear_pair("mono")
     with pytest.raises(ActiveSpeakerConfigError) as caught:
-        emit.emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM, rear_calibration={"schema": 1})
+        emit_baseline.emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM, rear_calibration={"schema": 1})
     assert caught.value.code == "rear_calibration_invalid"
-    text = emit.emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
+    text = emit_baseline.emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
     assert _classify(topology, text, document={"schema": 1}).allowed
 
 
@@ -376,9 +379,9 @@ def test_dynamic_bass_owns_both_woofers_and_leaves_the_stage_alone(layout, swap,
         for output in raw["channel_map"]["outputs"]:
             output["index"] = {0: 2, 2: 0}.get(output["index"], output["index"])
         preset = ActiveSpeakerPreset.from_mapping(raw)
-    base = yaml.safe_load(emit.emit_active_speaker_baseline_config(
+    base = yaml.safe_load(emit_baseline.emit_active_speaker_baseline_config(
         preset, playback_device=ACTIVE_PCM, rear_calibration=_rear_document()))
-    decorated = yaml.safe_load(emit.emit_active_speaker_baseline_config(
+    decorated = yaml.safe_load(emit_baseline.emit_active_speaker_baseline_config(
         preset, playback_device=ACTIVE_PCM, bass_extension=descriptor, rear_calibration=_rear_document(),
     ))
     owners = tuple(sorted(owner for group in groups for owner in group))
@@ -397,7 +400,7 @@ def test_dynamic_bass_owns_both_woofers_and_leaves_the_stage_alone(layout, swap,
 def test_the_mixer_sequence_grows_by_exactly_the_stages_split_then_sum():
     preset, topology, text = _cardioid_baseline()
     plain = yaml.safe_load(
-        emit.emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
+        emit_baseline.emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
     )
     assert _mixer_names(plain) == ["split_active_2way"]
     assert _mixer_names(yaml.safe_load(text)) == ["split_active_2way", *rear_stage_mixer_names(2)]
@@ -465,7 +468,7 @@ def test_a_rear_named_filter_smuggled_into_a_graph_without_a_rear_output_refuses
     still refuses a `rear_out*` filter exactly as it did before the stage."""
     preset = ActiveSpeakerPreset.from_mapping(_two_way_preset("mono"))
     topology = _active_topology("mono", "active_2_way")
-    text = emit.emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
+    text = emit_baseline.emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
     payload = yaml.safe_load(text)
     payload["filters"]["rear_out9_smuggled"] = {
         "type": "Biquad",
@@ -496,7 +499,7 @@ def test_program_take_routes_by_physical_target_and_parks_the_rest(
     nor a rear channel, so the rear is parked AND stays terminally muted — a
     routed-but-muted output would record silence as a measurement."""
     preset, _ = _rear_pair("mono")
-    text = emit.emit_active_speaker_program_config(
+    text = emit_program.emit_active_speaker_program_config(
         preset, role_channels=role_channels, playback_device="jts_ring_active_playback",
         protection_sections_by_role=sections_by_role(preset.crossover_regions), parked_target_ids=parked,
     )
@@ -520,10 +523,10 @@ def test_a_baseline_with_no_document_and_no_take_still_mutes_the_rear(kwargs):
     not a rear, emits the same bytes as before the take existed, and the
     undocumented rear stays terminally muted (ADR-0316/ADR-0318)."""
     preset, _ = _rear_pair("mono")
-    text = emit.emit_active_speaker_baseline_config(
+    text = emit_baseline.emit_active_speaker_baseline_config(
         preset, playback_device=ACTIVE_PCM, **kwargs,
     )
-    assert text == emit.emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
+    assert text == emit_baseline.emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
     payload = yaml.safe_load(text)
     assert gs.output_terminally_muted(
         payload, gs.view_from_yaml_dict(payload), 2,
@@ -535,9 +538,9 @@ def test_a_take_that_names_the_rear_lifts_only_its_mute():
     """Naming the rear removes its pending mute and nothing else: every other
     filter and pipeline step is the household graph's."""
     preset, _ = _rear_pair("mono")
-    household = yaml.safe_load(emit.emit_active_speaker_baseline_config(
+    household = yaml.safe_load(emit_baseline.emit_active_speaker_baseline_config(
         preset, playback_device=ACTIVE_PCM))
-    take = yaml.safe_load(emit.emit_active_speaker_baseline_config(
+    take = yaml.safe_load(emit_baseline.emit_active_speaker_baseline_config(
         preset, playback_device=ACTIVE_PCM, excited_target_ids=("woofer", "woofer:rear")))
     assert set(household["filters"]) - set(take["filters"]) == {"as_out2_rear_pending_mute"}
     assert {name: value for name, value in household["filters"].items()
@@ -591,7 +594,7 @@ def _one_sided_stereo_cardioid() -> tuple[ActiveSpeakerPreset, OutputTopology]:
 def test_the_stage_and_the_rear_program_answer_one_question(pair, cardioid):
     """The rear program is offered exactly where every side's stage can play (ADR-0481)."""
     preset, topology = pair()
-    assert bool(emit._rear_stage_channels(preset)) is cardioid
+    assert bool(emit_decorate_rear._rear_stage_channels(preset)) is cardioid
     assert rear_cabinets(classify_output_contract(topology)) == topology_rear_cabinets(topology)
     assert bool(topology_rear_cabinets(topology)) is cardioid
     assert (PURPOSE_REAR in programs_for_topology(topology)) is cardioid
@@ -606,13 +609,13 @@ def test_a_local_subwoofer_is_on_the_direct_path(tamper):
     the front woofer stays as the other layers set it (ADR-0481). An all-pass charges nothing."""
     preset, topology = _rear_pair_with_sub()
     document = _rear_document(direct_allpass=_WORKED_ALLPASS)
-    text = emit.emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM, rear_calibration=document)
+    text = emit_baseline.emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM, rear_calibration=document)
     payload = yaml.safe_load(text)
     direct = [f"rear_out2_direct_allpass_{i}" for i in range(len(_WORKED_ALLPASS))]
     for channel in (0, 1, 3):
         assert [name for name in _post_split_names(payload, channel) if "direct_allpass" in name] == direct
     assert not [name for name in _post_split_names(payload, 2) if "direct_allpass" in name]
-    plain = yaml.safe_load(emit.emit_active_speaker_baseline_config(
+    plain = yaml.safe_load(emit_baseline.emit_active_speaker_baseline_config(
         preset, playback_device=ACTIVE_PCM, rear_calibration=_rear_document()))
     assert payload["filters"]["active_baseline_headroom"] == plain["filters"]["active_baseline_headroom"]
     if tamper:

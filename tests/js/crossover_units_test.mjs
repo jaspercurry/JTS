@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// Pins #3629's page-local units preference. capture_plan.py's
+// Pins #3629's page-local units preference. run/walk.py's
 // format_position_distance always emits "NN in (MM cm)" (#1805) -- this
 // module only reorders which unit leads; it never hides either, and it
 // persists the choice per device (#1941 Q2), not globally.

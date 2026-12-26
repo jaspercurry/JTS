@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 from scipy.signal import fftconvolve, resample_poly
 
-from jasper.audio_measurement.program import (
+from jasper.audio_measurement.stimulus.program import (
     AMBIENT_SEGMENT_ID,
     KIND_SUMMED_SWEEP,
     KIND_SWEEP,
@@ -25,8 +25,8 @@ from jasper.audio_measurement.program import (
     render_program_pcm,
     segment_stimulus,
 )
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.active_speaker.crossover_v2 import capture_dispatch as cd
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.active_speaker.run import take_verdict as cd
 from jasper.audio_measurement.program_analysis import locate as locate_mod
 from jasper.audio_measurement.program_analysis.model import (
     DriftEstimate,
@@ -37,11 +37,8 @@ from jasper.audio_measurement.program_analysis.model import (
     SEGMENT_SEARCH_S,
     SWEEP_LOCATE_CONFIDENCE_FLOOR,
 )
-from jasper.audio_measurement.program_analysis import (
-    INTEGRITY_CHECK_SWEEP_HEARD,
-    MeasurementPriors,
-    analyze_program_capture,
-)
+from jasper.audio_measurement.program_analysis.model import INTEGRITY_CHECK_SWEEP_HEARD, MeasurementPriors
+from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
 from jasper.audio_measurement.program_analysis.check import _band_rms_dbfs
 from jasper.audio_measurement.program_analysis.locate import (
     _earliest_strong_peak,
@@ -567,9 +564,9 @@ def test_the_band_limited_locate_puts_the_whole_timeline_back():
     screen = _check_screen(analysis)
     assert screen != "channel_map_mismatch"
     if screen is not None:
-        from jasper.active_speaker.crossover_v2 import refusal_copy
+        from jasper.active_speaker import refusals
         code = screen
-        assert code not in refusal_copy.NON_RETRIABLE_CODES
+        assert code not in refusals.NON_RETRIABLE_CODES
 
 
 def test_a_loud_mic_meter_does_not_invent_clipping():
@@ -913,7 +910,7 @@ def test_the_peakedness_margin_prefers_the_EMPTY_window(monkeypatch, caplog):
 
 
 def test_a_measure_capture_with_both_pilots_present_keeps_its_timeline():
-    from jasper.active_speaker.crossover_v2 import capture_dispatch as _dispatch
+    from jasper.active_speaker.run import take_verdict as _dispatch
 
     prog = _measure_program()
     cap = _measure_room(prog)
@@ -935,7 +932,7 @@ def test_a_measure_capture_with_both_pilots_present_keeps_its_timeline():
 
 def test_a_capture_that_really_started_late_is_still_re_anchored():
     """The case that the correction exists for."""
-    from jasper.active_speaker.crossover_v2 import capture_dispatch as _dispatch
+    from jasper.active_speaker.run import take_verdict as _dispatch
 
     prog = _measure_program()
     spacing = _measure_pilot_spacing(prog)
@@ -961,7 +958,7 @@ def test_a_capture_that_really_started_late_is_still_re_anchored():
 
 
 def test_the_seam_returns_both_of_the_aligners_scores():
-    from jasper.audio_measurement.alignment import cross_correlation_alignment
+    from jasper.audio_measurement.response.alignment import cross_correlation_alignment
 
     prog = _measure_program()
     cap = _measure_room(prog)

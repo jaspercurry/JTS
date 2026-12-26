@@ -98,7 +98,7 @@ Published facts, estimates with a stated basis, and unknowns have different
 meanings. Required slope and the driver's declared low limit remain separate
 facts; a cutoff is not a brick wall. A supported corner at that limit needs no
 invented margin when the slope condition is met. The
-[driver protection owner](../jasper/active_speaker/driver_protection.py) and
+[driver protection owner](../jasper/active_speaker/declaration/driver_protection.py) and
 [ADR-0227](adr/0227-owner-rulings-the-prose-pass-surfaced.md) define the current
 rules. This reference does not duplicate profile fields or numerical caps.
 
@@ -140,14 +140,14 @@ Band-integrated RMS is also different from mean power per FFT bin. The latter
 changes with bin count and cannot stand in for an absolute band level. Window
 choice matters for a swept signal, since time weighting changes which frequency
 received weight. These constraints are owned by
-[snr_policy.py](../jasper/audio_measurement/snr_policy.py), including its
+[snr_policy.py](../jasper/audio_measurement/response/snr_policy.py), including its
 band-power estimator and capture-specific consumers.
 
 Magnitude and trim estimates need less SNR than a deep-null or alignment claim.
 A null of depth D needs roughly D plus the noise margin to resolve its bottom;
 otherwise report a capped depth, not a proved alignment. Evaluate the bands the
 claim uses, keep uncovered bands unknown, and retain useful supported bands.
-[quality_model.py](../jasper/audio_measurement/quality_model.py) owns the
+[quality_model.py](../jasper/audio_measurement/response/quality_model.py) owns the
 thresholds. Its decision-specific verdict does not become a general veto on
 operator experiments or all uses of the same capture.
 
@@ -161,7 +161,7 @@ nominal lower edge of a grading table.
 
 The window ends at the first bounce the declared rig geometry predicts, or at
 7 ms with no room declared; JTS does not search the impulse for a reflection.
-[gating.py](../jasper/audio_measurement/gating.py) owns those values. An early
+[gating.py](../jasper/audio_measurement/response/gating.py) owns those values. An early
 horn or baffle feature inside the window stays in the reading.
 
 Data below a gate's useful band cannot support a direct-sound flatness claim.
@@ -190,16 +190,16 @@ acceptance campaign.
 
 ## Architecture and ownership
 
-The [measurement door](../jasper/active_speaker/crossover_v2/door.py) holds the
+The [measurement door](../jasper/active_speaker/capture/door.py) holds the
 fader and the graph for a run ([ADR-0510](adr/0510-one-owner-holds-the-fader-and-the-graph-during-a-measurement.md)).
-[TuningSession](../jasper/active_speaker/crossover_v2/session.py) has one verb,
+[TuningSession](../jasper/active_speaker/capture/session.py) has one verb,
 `measure`. Its
-[four seams](../jasper/active_speaker/crossover_v2/session_seams.py) supply
+[four seams](../jasper/active_speaker/capture/seams.py) supply
 graph, volume, records, and playback. CLI and web entry points are adapters;
 analysis and candidate tools own their outputs outside the capture lifetime.
 
 Measurement access uses `TuningSession.measure` through
-[program_playback.py](../jasper/active_speaker/program_playback.py), with fresh
+[capture/playback.py](../jasper/active_speaker/capture/playback.py), with fresh
 program admission and playback: the rendered WAV is read once, checked against
 its recorded identity, admitted, and those same bytes are played. The live transaction records
 emission and cleanup observations.

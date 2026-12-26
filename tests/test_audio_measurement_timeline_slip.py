@@ -7,7 +7,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from jasper.audio_measurement.timeline_slip import (
+from jasper.audio_measurement.program_analysis.timeline_slip import (
     SLIP_GATE_SAMPLES,
     STEP_RSS_RATIO,
     TimelineStepFit,

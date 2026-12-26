@@ -12,7 +12,7 @@ from jasper.output.dac import (
 )
 from jasper.camilla.config_contract import ACTIVE_OUTPUTD_PLAYBACK_DEVICE
 from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
-from jasper.active_speaker.playback_route import (
+from jasper.active_speaker.graph.output_route import (
     OutputLayout,
     resolve_output_layout,
     ACTIVE_PLAYBACK_DEVICE_ENV,

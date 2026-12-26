@@ -11,12 +11,12 @@ from types import MappingProxyType
 import numpy as np
 import pytest
 
-from jasper.active_speaker.crossover_v2 import nearfield_view as nv
-from jasper.active_speaker.crossover_v2.capture_provenance import take_trusted_bands
+from jasper.active_speaker.drivers import nearfield as nv
+from jasper.active_speaker.run.analysis_provenance import take_trusted_bands
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED
-from jasper.audio_measurement.gating import f_trusted_floor_hz
-from jasper.audio_measurement.level import piston_step_db
-from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
+from jasper.audio_measurement.response.gating import f_trusted_floor_hz
+from jasper.audio_measurement.response.level import piston_step_db
+from jasper.audio_measurement.geometry.rig import DeclaredGeometry
 from jasper.cli import round_views
 from jasper.cli import tune
 from tests.run_manifest_fixture import write_manifest

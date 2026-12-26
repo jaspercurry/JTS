@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.active_speaker.attempts_loop import percentile
+from jasper.active_speaker.takes.repeat_percentiles import percentile
 
 BANKED_CONSECUTIVE_PAIRS_DB = (
     0.085368, 0.053913, 0.067807, 0.043458, 0.049502, 0.084889, 0.059320,

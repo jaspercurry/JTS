@@ -141,7 +141,7 @@ def output_endpoint_evidence_from_statefiles(
     and select the first recognized output endpoint.
     """
 
-    from jasper.active_speaker.environment import (  # lazy: import cost, keeps the plan off the active-speaker tree (ADR-0226)
+    from jasper.active_speaker.graph.proof.loaded_graph import (  # lazy: import cost, keeps the plan off the active-speaker tree (ADR-0226)
         active_graph_is_parked,
         parse_camilla_statefile_config_path,
     )

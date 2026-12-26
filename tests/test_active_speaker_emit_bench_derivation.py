@@ -11,15 +11,15 @@ import math
 import pytest
 import yaml
 
-from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
-from jasper.active_speaker.profile import ActiveSpeakerPreset
-from jasper.active_speaker.bench import derivation
-from jasper.active_speaker.bench.derivation import (
+from jasper.active_speaker.graph.emit.baseline import emit_active_speaker_baseline_config
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
+from jasper.active_speaker.diagnosis.replay import derivation
+from jasper.active_speaker.diagnosis.replay.derivation import (
     ArtifactHeader,
     EmitDerivationError,
     derive_offline_render_config,
 )
-from jasper.active_speaker.bench.render import DEPLOYED_PROCESSING_PRECISION
+from jasper.active_speaker.diagnosis.replay.render import DEPLOYED_PROCESSING_PRECISION
 from jasper.bass_extension.dynamic import DynamicBassDescriptor
 from jasper.bass_extension.dynamic_graph import apply_dynamic_bass_graph
 from tests.test_active_speaker_profile import _two_way_preset

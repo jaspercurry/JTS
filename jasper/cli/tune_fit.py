@@ -16,84 +16,95 @@ from typing import Any
 
 import numpy as np
 
-from jasper.active_speaker.alignment_evidence import (
+from jasper.active_speaker.crossover.alignment_evidence import (
     commissioning_alignment, round_alignment, timing_measurement, timing_numbers,
 )
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
-from jasper.active_speaker.bass_fit import (
-    BASS_BRIEF, BASS_CHOICES, BassRefused, bass_brief, bass_cost, bass_enclosures, bass_ladder, bass_section, bass_source,
+from jasper.active_speaker.bass.fit import (
+    BASS_BRIEF, BASS_CHOICES, BassRefused, bass_brief, bass_cost, bass_enclosures, bass_ladder,
+    bass_section, bass_source,
 )
-from jasper.active_speaker.candidate_bank import CandidateBankRefusal
-from jasper.active_speaker.candidate_parts import program_charge_db
-from jasper.active_speaker.crossover_v2.alignment_prescription import (
+from jasper.active_speaker.tune.bank import CandidateBankRefusal
+from jasper.active_speaker.tune.base import program_charge_db
+from jasper.active_speaker.crossover.alignment_prescription import (
     ALIGNMENT_PRESCRIPTION_KIND, ALIGNMENT_PRESCRIPTION_SCHEMA_VERSION,
 )
-from jasper.active_speaker.crossover_v2.blend_prescription import BlendPrescriptionRefused, read_prescription_bytes
-from jasper.active_speaker.crossover_v2.contracts import POLARITY_INVERT, POLARITY_KEEP
-from jasper.active_speaker.commission_wiring import resolve_commission_preset
-from jasper.active_speaker.crossover_preview import build_crossover_preview
-from jasper.active_speaker.crossover_v2.corner_admissibility import recornered_preset
-from jasper.active_speaker.crossover_v2.corner_rank import (
+from jasper.active_speaker.tune.section_rules import BlendPrescriptionRefused
+from jasper.active_speaker.crossover.blend_prescription import read_prescription_bytes
+from jasper.active_speaker.plan.vocabulary import POLARITY_INVERT, POLARITY_KEEP
+from jasper.active_speaker.declaration.commission_preset import resolve_commission_preset
+from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
+from jasper.active_speaker.crossover.corner_admissibility import recornered_preset
+from jasper.active_speaker.crossover.corner_rank import (
     BankedPair, Chain, Corner, corner_ladder, corner_row, model_error_db, tune_crossover,
 )
-from jasper.active_speaker.crossover_v2.priors import configured_crossover_transfers
-from jasper.active_speaker.crossover_v2.summed_alignment import played_delay, reference_from_graph
-from jasper.active_speaker.design_draft import design_draft_view
+from jasper.active_speaker.crossover.analysis_priors import configured_crossover_transfers
+from jasper.active_speaker.crossover.summed_alignment import played_delay, reference_from_graph
+from jasper.active_speaker.declaration.draft import design_draft_view
 from jasper.output.topology import OutputTopology
-from jasper.active_speaker.crossover_v2._prescription_common import PRESCRIPTION_MALFORMED, BriefRefused, advise
-from jasper.active_speaker.crossover_v2.pose_curve import WINDOW_UNGATED
-from jasper.active_speaker.crossover_v2.position_cycle import parse_curve_complex, take_curve
-from jasper.active_speaker.crossover_v2.topology_prescription import (
-    TOPOLOGY_BELOW_UPPER_DRIVER_BAND, TOPOLOGY_ORDER_UNSUPPORTED, TOPOLOGY_PRESCRIPTION_KIND, TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION,
-    TopologyPrescriptionRefused,
+from jasper.active_speaker.tune.section_rules import PRESCRIPTION_MALFORMED, BriefRefused, advise
+from jasper.active_speaker.takes.pose_curve import WINDOW_UNGATED
+from jasper.active_speaker.takes.curves import parse_curve_complex, take_curve
+from jasper.active_speaker.crossover.topology_prescription import (
+    TOPOLOGY_BELOW_UPPER_DRIVER_BAND, TOPOLOGY_ORDER_UNSUPPORTED, TOPOLOGY_PRESCRIPTION_KIND,
+    TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION, TopologyPrescriptionRefused,
 )
-from jasper.active_speaker.crossover_v2.evidence_packet import CrossoverEvidencePacketError
-from jasper.active_speaker.crossover_v2.prescription_contract import ADVISORY_THRESHOLDS_KEY, prescription_contracts
-from jasper.active_speaker.crossover_v2.prescription_document import (
-    DOCUMENT_KIND, SECTION_PROGRAMS, PrescriptionDocumentRefused, base_contracts, judge_prescription_document,
-    judge_topology, read_prescription_document, section_contract,
+from jasper.active_speaker.takes.round_inputs import CrossoverEvidencePacketError
+from jasper.active_speaker.rounds.prescription.contract import ADVISORY_THRESHOLDS_KEY, prescription_contracts
+from jasper.active_speaker.rounds.prescription.judge import (
+    DOCUMENT_KIND, SECTION_PROGRAMS, PrescriptionDocumentRefused, base_contracts,
+    judge_prescription_document, judge_topology, read_prescription_document, section_contract,
 )
-from jasper.active_speaker.branch_chain import radiating_band_hz, rear_excess
-from jasper.active_speaker.crossover_section import sections_by_role
-from jasper.active_speaker.crossover_v2.driver_fit import FIELDS as DRIVER_BRIEF_FIELDS
-from jasper.active_speaker.crossover_v2.driver_fit import (
+from jasper.active_speaker.graph.branch_chain import radiating_band_hz, rear_excess
+from jasper.active_speaker.declaration.crossover_section import sections_by_role
+from jasper.active_speaker.drivers.brief import FIELDS as DRIVER_BRIEF_FIELDS
+from jasper.active_speaker.drivers.brief import (
     WHOLE_BRIEF_FIELDS, brief_defaults, driver_brief, role_answers, role_trims,
 )
-from jasper.active_speaker.crossover_v2.room_fit import BRIEF_FIELDS, From, fit_room, room_brief
-from jasper.active_speaker.crossover_v2.room_prescription import RoomPrescriptionRefused
-from jasper.active_speaker.crossover_v2.round_inputs import (
-    DESIGN_DRAFT_FILENAME, RoundSetRefused, RoundViewsError, banked_packet, default_take, named_set_id,
-    named_take_id, prescription_sources,
-    read_run_manifest, round_inputs, with_records,
+from jasper.active_speaker.room.fit import BRIEF_FIELDS, From, fit_room, room_brief
+from jasper.active_speaker.room.prescription import RoomPrescriptionRefused
+from jasper.active_speaker.takes.round_inputs import (
+    DESIGN_DRAFT_FILENAME,
+    RoundViewsError,
+    banked_packet,
+    default_take,
+    named_set_id,
+    named_take_id,
+    prescription_sources,
+    read_run_manifest,
+    round_inputs,
+    with_records,
 )
-from jasper.active_speaker.measured_crossover_candidate import (
+from jasper.active_speaker.takes.manifest import RoundSetRefused
+from jasper.active_speaker.tune.candidate import (
     REAR_TOPOLOGY_UNSUPPORTED, ROOM_MEDIAN_FIELD, MeasuredCrossoverCandidateError,
 )
-from jasper.active_speaker.measurement_programs import (
+from jasper.active_speaker.plan.programs import (
     PURPOSE_BASS, PURPOSE_REFERENCE, PURPOSE_SPEAKER, available_presets, preset,
 )
-from jasper.active_speaker.output_contract import topology_rear_cabinets
-from jasper.active_speaker.profile import SIDES_BY_LAYOUT, required_driver_roles
-from jasper.active_speaker.rear_calibration import REAR_CALIBRATION_INVALID, RearCalibrationError
-from jasper.active_speaker.crossover_v2.rear_views import OPEN_SPACE_WALL_M, measured_cabinet, rear_document
-from jasper.active_speaker.rear_recipe import (
+from jasper.active_speaker.graph.output_contract import topology_rear_cabinets
+from jasper.active_speaker.declaration.preset import SIDES_BY_LAYOUT, required_driver_roles
+from jasper.active_speaker.graph.rear_stage import REAR_CALIBRATION_INVALID, RearCalibrationError
+from jasper.active_speaker.rear.views import OPEN_SPACE_WALL_M, measured_cabinet, rear_document
+from jasper.active_speaker.tune.rear_recipe import (
     BRIEF_DEFAULTS, null_degrees, rear_recipe, rear_recipe_advice,
 )
-from jasper.active_speaker.round_facts import StageNotHeld, round_facts, sealed_advisories
-from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow
-from jasper.active_speaker.run_manifest import view_sets
-from jasper.active_speaker.speaker_fit import (
-    briefed_fit, corner_tunes, corners, design_clouds, few_position_boosts, kept_driver_takes, solved_trims, take_fit_terms,
+from jasper.active_speaker.rounds.facts import StageNotHeld, round_facts, sealed_advisories
+from jasper.active_speaker.diagnosis.view_catalog import TAKES_THIS_ROUND, CatalogRow
+from jasper.active_speaker.takes.manifest import view_sets
+from jasper.active_speaker.drivers.round_fit import (
+    briefed_fit, corner_tunes, corners, design_clouds, few_position_boosts, kept_driver_takes,
+    solved_trims, take_fit_terms,
 )
 from jasper.active_speaker.tuning_calls import TUNE
-from jasper.audio_measurement.band_ladders import BASS_BANDS_HZ
+from jasper.audio_measurement.response.band_ladders import BASS_BANDS_HZ
 from jasper.audio_measurement.evidence_reasons import (
     REASON_UNREADABLE, REASON_UNWRITABLE, EvidenceUnavailable, is_available,
 )
-from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNREADABLE, load_declared_geometry
+from jasper.audio_measurement.geometry.rig import DECLARED_GEOMETRY_UNREADABLE, load_declared_geometry
 from jasper.audio_measurement.program_analysis.model import FIT_SAVED_TIMING_KEPT
-from jasper.audio_measurement.series_stats import magnitude_db
-from jasper.audio_measurement.timing_verification import timing_needs_hint
+from jasper.audio_measurement.response.series_stats import magnitude_db
+from jasper.audio_measurement.program_analysis.timing_verification import timing_needs_hint
 from jasper.output.topology_store import load_output_topology
 from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 from jasper.platform.atomic_io import atomic_write_json, read_json_mapping
@@ -625,7 +636,7 @@ class NoCornerTake(Exception):
 
 def round_preset(draft: Mapping[str, Any]) -> tuple[Any, Corner]:
     """The preset MEASURE composed into the round's driver curves: the crossover compiled from the design draft the
-    round banked, by the function the measurement used (``conductor_context.resolve_conductor_context``)."""
+    round banked, by the function the measurement used (``plan.speaker_inputs.resolve_conductor_context``)."""
     try:
         topology = OutputTopology.from_mapping(draft.get("topology"))
         preset = resolve_commission_preset(topology, build_crossover_preview(

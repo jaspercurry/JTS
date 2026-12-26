@@ -22,7 +22,7 @@ import yaml as yaml_parser
 from jasper.active_speaker.state_paths import (
     BASELINE_PROFILE_STATE_ENV as STATE_PATH_ENV,
 )
-from jasper.active_speaker.profile import ActiveSpeakerConfigError
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
 from jasper.camilla.config_contract import (
     ACTIVE_OUTPUTD_PLAYBACK_DEVICE,
     DEFAULT_PLAYBACK_DEVICE,
@@ -106,7 +106,7 @@ async def test_reconcile_current_dsp_re_emits_through_the_live_endpoint(
     """THE #2339 REPRODUCTION: the statefile is on the ring graph rung 1
     published while the RUNNING CamillaDSP still has the pre-arm one.
     """
-    from jasper.sound.runtime import reconcile_current_dsp
+    from jasper.active_speaker.tune.apply.preference_eq import reconcile_current_dsp
 
     topology, applied = applied_box
     ring_graph = _graph_for(topology, applied, RING_ACTIVE_PLAYBACK_DEVICE)
@@ -148,7 +148,7 @@ async def test_a_sound_save_preserves_the_boxs_endpoint(
     applied_box, tmp_path, monkeypatch,
 ):
     """A household EQ save changes the EQ, never the transport (#2337)."""
-    from jasper.sound.runtime import load_profile_config
+    from jasper.active_speaker.tune.apply.preference_eq import load_profile_config
 
     topology, applied = applied_box
     loaded_graph = _graph_for(topology, applied, RING_ACTIVE_PLAYBACK_DEVICE)
@@ -179,7 +179,7 @@ async def test_a_sound_save_preserves_the_boxs_endpoint(
 
 
 def _layer_a_binding(topology, applied, text: str, tmp_path: Path) -> dict:
-    from jasper.active_speaker.setup_status import _applied_layer_a_binding
+    from jasper.active_speaker.tune.apply.status import _applied_layer_a_binding
 
     # No statefile is staged on purpose: this check reads the graph it was
     # HANDED, and nothing else.
@@ -246,7 +246,7 @@ async def test_the_drift_check_includes_the_transport_axis(
 
 
 def test_measurement_declaration_requires_a_playback_endpoint():
-    from jasper.active_speaker.measurement_emit import MeasurementGraphProfile
+    from jasper.active_speaker.tune.compile import MeasurementGraphProfile
 
     device_field = next(field for field in dataclasses.fields(MeasurementGraphProfile)
                         if field.name == "playback_device")
@@ -254,7 +254,7 @@ def test_measurement_declaration_requires_a_playback_endpoint():
 
 
 async def test_sound_carrier_forwards_the_derived_endpoint(applied_box):
-    from jasper.sound.graph_carrier import _compile_active_baseline_with_eq
+    from jasper.active_speaker.tune.apply.carrier import _compile_active_baseline_with_eq
 
     result = _compile_active_baseline_with_eq(SoundProfile(enabled=False))
     assert _both_halves(result.yaml) == (RING_CAPTURE_DEVICE, RING_ACTIVE_PLAYBACK_DEVICE)
@@ -263,7 +263,7 @@ async def test_sound_carrier_forwards_the_derived_endpoint(applied_box):
 async def test_every_ring_pcm_shares_one_capture_transport():
     """Ring A is the source for EVERY ring sink, so a ring emit's pair is
     coherent whichever member it names (ADR-0100)."""
-    from jasper.active_speaker.camilla_yaml import capture_device_for_playback
+    from jasper.active_speaker.graph.emit.devices import capture_device_for_playback
     from jasper.fanin.coupling import RING_PCM_DEVICES
 
     assert RING_PLAYBACK_DEVICE in RING_PCM_DEVICES

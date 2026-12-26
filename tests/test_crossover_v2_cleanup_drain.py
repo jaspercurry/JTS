@@ -11,9 +11,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.active_speaker import plan_run
-from jasper.active_speaker.crossover_v2.capture_source import CaptureStopped
-from jasper.active_speaker.session_volume_plan import SessionVolumeRestoreResult
+from jasper.active_speaker.run import runner as run_runner
+from jasper.active_speaker.run.capture_source import CaptureStopped
+from jasper.active_speaker.capture.session_volume import SessionVolumeRestoreResult
 from jasper.web.correction_crossover_v2_wired import build_v2_wired_run_and_consume
 from tests._async_wait import wait_signalled
 from tests._lock_holder import spawn_lock_holder
@@ -40,10 +40,10 @@ async def test_terminal_restore_replaces_the_previous_run(monkeypatch, tmp_path,
         if failure is not None and failure is not OSError:
             raise failure()
         return SimpleNamespace(reason="", cancelled=False)
-    monkeypatch.setattr(plan_run, "run_plan", execute)
+    monkeypatch.setattr(run_runner, "run_plan", execute)
     runner = build_v2_wired_run_and_consume(
         SimpleNamespace(measure_gain_ceiling_db={}), door=door,
-        signals=plan_run.RunSignals(), ceiling_s=30,
+        signals=run_runner.RunSignals(), ceiling_s=30,
         manifest=None, request=None, captures=None, analyze=None, assessor=None,
     )
     if failure:
@@ -63,10 +63,10 @@ async def test_a_cancelled_run_stays_cancelled_when_its_terminal_persists_time_o
     async def execute(*args, **kwargs):
         started.set()
         await asyncio.Event().wait()
-    monkeypatch.setattr(plan_run, "run_plan", execute)
+    monkeypatch.setattr(run_runner, "run_plan", execute)
     runner = build_v2_wired_run_and_consume(
         SimpleNamespace(measure_gain_ceiling_db={}), door=SimpleNamespace(isolation=None),
-        signals=plan_run.RunSignals(), ceiling_s=30,
+        signals=run_runner.RunSignals(), ceiling_s=30,
         manifest=None, request=None, captures=None, analyze=None, assessor=None,
     )
 

@@ -15,20 +15,15 @@ import argparse
 import json
 from pathlib import Path
 
-from jasper.active_speaker.frequency_view import frequency_run_from_view
-from jasper.active_speaker.frequency_plot import DEFAULT_REF_BAND_HZ
-from jasper.active_speaker.measurement_document import frequency_run_from_documents
-from jasper.active_speaker.round_view_builders import analyzed_frequency_run, frequency_payload, frequency_image
-from jasper.active_speaker.crossover_v2.round_inputs import banked_round_of, round_inputs
-from jasper.cli._refusal import EXIT_UNREADABLE, stage
+from jasper.active_speaker.diagnosis.view_catalog import ARTIFACT_BY_VIEW
+from jasper.active_speaker.rounds.measurement_document import frequency_run_from_documents
+from jasper.active_speaker.rounds.view_builders import analyzed_frequency_run, frequency_image, frequency_payload
+from jasper.active_speaker.takes.round_inputs import banked_round_of, round_inputs, subject
+from jasper.audio_measurement.charts.frequency_view import frequency_run_from_view
+from jasper.audio_measurement.charts.plot import DEFAULT_REF_BAND_HZ
+from jasper.cli._refusal import EXIT_UNREADABLE, answer, stage
+from jasper.cli.round_views._common import _ROUND_TOOL_ERRORS, _write
 
-from ._common import (
-    ARTIFACT_BY_VIEW,
-    _ROUND_TOOL_ERRORS,
-    _write,
-    answer,
-    subject,
-)
 
 def _frequency_default_out(source: Path) -> Path:
     """This verb takes sources the round resolver does not (a JSON document, a bundle that banked

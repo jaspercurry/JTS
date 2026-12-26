@@ -12,18 +12,18 @@ from typing import Any
 import numpy as np
 import pytest
 
-from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
+from jasper.active_speaker.diagnosis.view_catalog import ARTIFACT_BY_VIEW
+from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, REASON_UNWRITABLE
+from jasper.active_speaker.takes.round_inputs import round_inputs
+from jasper.active_speaker.plan.vocabulary import POSITION_EVIDENCE_KIND
 
-from jasper.active_speaker.crossover_v2 import round_inputs as round_inputs_mod
-from jasper.active_speaker.crossover_v2.candidate_ladder import REFUSE_NO_LADDER
-from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL
-from jasper.active_speaker.crossover_v2.round_views import (
-    RoundViewsError,
-    load_banked_round,
-)
-from jasper.active_speaker.crossover_v2.gate_sweep import REFUSE_SINGLE_POSE
-from jasper.active_speaker.crossover_v2.round_captures import REFUSE_CAPTURE_UNREADABLE, REFUSE_NO_CAPTURES
-from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER
+from jasper.active_speaker.takes import round_inputs as round_inputs_mod
+from jasper.active_speaker.crossover.candidate_ladder import REFUSE_NO_LADDER
+from jasper.active_speaker.plan.phases import PHASE_LATERAL
+from jasper.active_speaker.takes.round_inputs import RoundViewsError
+from jasper.active_speaker.diagnosis.gate_sweep import REFUSE_SINGLE_POSE
+from jasper.active_speaker.takes.captures import REFUSE_CAPTURE_UNREADABLE, REFUSE_NO_CAPTURES
+from jasper.active_speaker.plan.programs import PURPOSE_SPEAKER
 from jasper.cli import tune
 
 from tests.crossover_v2_banked_round import bank_measure_round, store_banked_evidence
@@ -40,7 +40,7 @@ GRID = np.geomspace(280.0, 16000.0, 90)
 
 
 def _make_round_dir(tmp_path: Path, name: str, *, take: bool = False) -> Path:
-    """The tree that ``round_bank.bank_round`` makes; ``take`` adds one design-axis take."""
+    """The tree that ``rounds.bank.bank_round`` makes; ``take`` adds one design-axis take."""
     round_dir = tmp_path / name
     session_dir = round_dir / "bundle" / "sess1"
     capture_dir = session_dir / "evidence/v1/artifacts/crossover_v2" / "cap1"
@@ -78,10 +78,10 @@ def test_a_round_loads_from_its_banked_tree_or_from_the_live_bundle(
     round_dir = _make_round_dir(tmp_path, "r1")
     session_dir = round_dir / "bundle" / "sess1"
 
-    loaded = load_banked_round(session_dir if live else round_dir)
+    loaded = round_inputs(session_dir if live else round_dir)
 
-    assert loaded.inputs.banked is not live
-    assert loaded.inputs.session_dir == session_dir
+    assert loaded.banked is not live
+    assert loaded.session_dir == session_dir
     assert loaded.session_dir == session_dir
 
 
@@ -90,14 +90,14 @@ def test_a_directory_of_neither_shape_refuses(tmp_path):
     neither = tmp_path / "neither"
     neither.mkdir()
     with pytest.raises(RoundViewsError):
-        load_banked_round(neither)
+        round_inputs(neither)
 
 
-def test_load_banked_round_refuses_multiple_bundle_sessions(tmp_path):
+def test_round_inputs_refuses_multiple_bundle_sessions(tmp_path):
     round_dir = _make_round_dir(tmp_path, "r1")
     (round_dir / "bundle" / "second_session").mkdir()
     with pytest.raises(RoundViewsError, match="expected exactly one"):
-        load_banked_round(round_dir)
+        round_inputs(round_dir)
 
 
 def test_cli_frequency_writes_the_shared_web_contract(tmp_path):
@@ -285,10 +285,10 @@ def gate_sweep_round(tmp_path):
 def test_cli_gate_sweep_writes_its_report_beside_the_round(gate_sweep_round, set_id, ids):
     from jasper.cli import round_views as cli
     from jasper.cli._report import render_report
-    from jasper.active_speaker.crossover_v2.gate_sweep import sweep_round
+    from jasper.active_speaker.diagnosis.gate_sweep import sweep_round
 
     expected = {**sweep_round(gate_sweep_round, rungs_ms=[5, 20], take_ids=ids),
-                "schema": cli.ARTIFACT_BY_VIEW["sweep --scope round"].schema}
+                "schema": ARTIFACT_BY_VIEW["sweep --scope round"].schema}
     flags = ["--set", set_id] if set_id else []
     rc = tune.main(["view", "sweep", "--scope", "round", "--round", str(gate_sweep_round), "--rungs-ms", "5", "20", *flags])
     assert rc == cli.EXIT_OK
@@ -311,7 +311,7 @@ def test_cli_gate_sweep_out_puts_the_report_where_it_is_told(
     assert rc == cli.EXIT_OK
     assert elsewhere.is_file()
     assert not (
-        gate_sweep_round / cli.ARTIFACT_BY_VIEW["sweep --scope round"].artifact
+        gate_sweep_round / ARTIFACT_BY_VIEW["sweep --scope round"].artifact
     ).exists()
 
 
@@ -325,7 +325,7 @@ def test_cli_gate_sweep_at_hz_reports_the_named_bin(gate_sweep_round):
 
     assert rc == cli.EXIT_OK
     report = json.loads(
-        (gate_sweep_round / cli.ARTIFACT_BY_VIEW["sweep --scope round"].artifact).read_text()
+        (gate_sweep_round / ARTIFACT_BY_VIEW["sweep --scope round"].artifact).read_text()
     )
     (feature,) = report["features"]
     assert feature["requested_hz"] == 800.0
@@ -370,7 +370,7 @@ def test_cli_gate_sweep_names_the_captures_it_left_out(gate_sweep_round, capsys,
     if bad == 1:
         assert rc == cli.EXIT_OK
         assert (payload["poses"], payload["omitted"]) == (2, omitted)
-        artifact = gate_sweep_round / cli.ARTIFACT_BY_VIEW["sweep --scope round"].artifact
+        artifact = gate_sweep_round / ARTIFACT_BY_VIEW["sweep --scope round"].artifact
         assert json.loads(artifact.read_text())["omitted"] == omitted
     else:
         assert rc == cli.EXIT_REFUSED
@@ -391,11 +391,11 @@ def test_cli_gate_sweep_an_unusable_request_is_the_unreadable_exit(
 
     assert rc == cli.EXIT_UNREADABLE
     assert not (
-        gate_sweep_round / cli.ARTIFACT_BY_VIEW["sweep --scope round"].artifact
+        gate_sweep_round / ARTIFACT_BY_VIEW["sweep --scope round"].artifact
     ).exists()
     payload = json.loads(capsys.readouterr().out)
     assert payload["status"] == "unreadable"
-    assert payload["code"] == cli.REASON_UNREADABLE
+    assert payload["code"] == REASON_UNREADABLE
 
 
 def test_cli_gate_sweep_an_unwritable_out_is_the_write_exit(gate_sweep_round, capsys):
@@ -412,7 +412,7 @@ def test_cli_gate_sweep_an_unwritable_out_is_the_write_exit(gate_sweep_round, ca
     assert rc == cli.EXIT_WRITE_FAILED
     payload = json.loads(capsys.readouterr().out)
     assert payload["status"] == "unwritable"
-    assert payload["code"] == cli.REASON_UNWRITABLE
+    assert payload["code"] == REASON_UNWRITABLE
 
 
 def test_cli_candidates_publishes_the_ladders_named_refusal(tmp_path, capsys):

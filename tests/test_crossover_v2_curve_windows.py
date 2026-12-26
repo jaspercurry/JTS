@@ -11,24 +11,25 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from jasper.active_speaker.crossover_v2 import room_selection
-from jasper.active_speaker.crossover_v2.candidate_ladder import candidate_ladder
-from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
-from jasper.active_speaker.crossover_v2.feature_classifier import load_round_pose_curves
-from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL
-from jasper.active_speaker.crossover_v2.position_cycle import (
+from jasper.active_speaker.room import selection as room_selection
+from jasper.active_speaker.crossover.candidate_ladder import candidate_ladder
+from jasper.active_speaker.plan.vocabulary import POSITION_EVIDENCE_KIND
+from jasper.active_speaker.diagnosis.features.captures import load_round_pose_curves
+from jasper.active_speaker.plan.phases import PHASE_LATERAL
+from jasper.active_speaker.takes.curves import (
     OWN_WINDOW, select_pose_curve_pair, take_curve, take_window,
 )
-from jasper.active_speaker.crossover_v2.rear_views import PAIR_ROLES, _pair_segments
-from jasper.active_speaker.crossover_v2.record_index import Measurement
-from jasper.active_speaker.crossover_v2.round_captures import record_captures
-from jasper.active_speaker.crossover_v2.round_inputs import RoundSetRefused, SetTakes, round_inputs
-from jasper.active_speaker.crossover_v2.round_views import set_directivity
-from jasper.active_speaker.measurement_document import frequency_run_from_documents
-from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER
-from jasper.active_speaker.round_packet import _packet_takes
-from jasper.active_speaker.round_verdicts import common_measured_band
-from jasper.active_speaker.speaker_fit import design_clouds
+from jasper.active_speaker.rear.views import PAIR_ROLES, _pair_segments
+from jasper.active_speaker.takes.index import Measurement
+from jasper.active_speaker.takes.captures import record_captures
+from jasper.active_speaker.takes.manifest import RoundSetRefused
+from jasper.active_speaker.takes.round_inputs import SetTakes, round_inputs
+from jasper.active_speaker.drivers.directivity import set_directivity
+from jasper.active_speaker.rounds.measurement_document import frequency_run_from_documents
+from jasper.active_speaker.plan.programs import PURPOSE_SPEAKER
+from jasper.active_speaker.rounds.packet import _packet_takes
+from jasper.active_speaker.rounds.verdicts import common_measured_band
+from jasper.active_speaker.drivers.round_fit import design_clouds
 from tests.crossover_v2_fixtures import kept_impulses
 from tests.run_manifest_fixture import write_manifest
 from tests.test_crossover_v2_position_cycle import _bank, _record

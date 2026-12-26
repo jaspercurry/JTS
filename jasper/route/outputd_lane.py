@@ -11,14 +11,14 @@ from pathlib import Path
 from typing import Any
 
 from jasper.platform import paths
-from jasper.active_speaker.environment import parse_camilla_statefile_config_path
-from jasper.active_speaker.graph_types import (
+from jasper.active_speaker.graph.proof.loaded_graph import parse_camilla_statefile_config_path
+from jasper.active_speaker.graph.proof.verdict import (
     GRAPH_APPROVED_ACTIVE_RUNTIME,
     GRAPH_DRIVER_DOMAIN_BASELINE,
     GRAPH_PROGRAM_BAKE_PIPE,
     GraphSafety,
 )
-from jasper.active_speaker.graph.bass_extension import classify_bass_extension_graph
+from jasper.active_speaker.graph.proof.dynamic_bass import classify_bass_extension_graph
 from jasper.active_speaker.state_paths import baseline_profile_state_path
 from jasper.output.dac import output_identity_id
 from jasper.output.topology import OutputTopology

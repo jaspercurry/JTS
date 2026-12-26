@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from jasper.platform.atomic_io import read_regular_bytes_nofollow
-from jasper.audio_measurement.ramp import capped_gap_step_db
+from jasper.audio_measurement.stimulus.ramp import capped_gap_step_db
 from jasper.mics import xvf3800
 
 from .health import PER_UNIT_IDENTITY_FIELDS
@@ -530,7 +530,7 @@ def analyze_timing(channels: np.ndarray, stimulus_16k: np.ndarray) -> TimingResu
 
     import numpy as np
 
-    from jasper.audio_measurement.alignment import (  # lazy: import cost, numpy/scipy stay out of jasper-aec-init
+    from jasper.audio_measurement.response.alignment import (  # lazy: import cost, numpy/scipy stay out of jasper-aec-init
         alignment_at,
         correlation,
         cross_correlation_alignment,
@@ -619,7 +619,7 @@ def _capture_windows(
 
     import numpy as np
 
-    from jasper.audio_measurement.alignment import cross_correlation_alignment  # lazy: import cost, numpy/scipy stay out of jasper-aec-init
+    from jasper.audio_measurement.response.alignment import cross_correlation_alignment  # lazy: import cost, numpy/scipy stay out of jasper-aec-init
 
     starts = [
         cross_correlation_alignment(channels[:, index], active, sample_rate=RATE).lag_samples
@@ -754,7 +754,7 @@ def commissioning_stimulus() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
     import numpy as np
 
-    from jasper.audio_measurement.sweep import synchronized_swept_sine  # lazy: import cost, numpy stays out of jasper-aec-init
+    from jasper.audio_measurement.stimulus.sweep import synchronized_swept_sine  # lazy: import cost, numpy stays out of jasper-aec-init
 
     sweep, _ = synchronized_swept_sine(
         f1=300, f2=3_600, duration_approx_s=0.30, sample_rate=PLAYBACK_RATE,

@@ -1,0 +1,201 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+from jasper.active_speaker.diagnosis.feature_verdicts import (
+    LAB_ROW_FIELDS, LAB_ROW_NOT_AN_UNCERTAINTY, LAB_ROW_UNCERTAINTY, read_feature_verdicts,
+)
+from jasper.active_speaker.rounds.prescription.contract import CONTRACT_COMMAND
+from jasper.active_speaker.takes.round_inputs import CLASSIFICATION_ARTIFACT, HARMONICS_ARTIFACT, RoundInputs, view_path
+from jasper.audio_measurement.evidence_reasons import absence, read_json, unavailable
+from jasper.platform.json_fields import as_mapping
+
+
+def copy_allowed(
+    raw: Any, allowed: tuple[str, ...]
+) -> tuple[dict[str, Any], list[str]]:
+    """Named fields through, and the names of everything held back: a packet
+    that silently narrowed its source would be a different document wearing the
+    same schema version."""
+    if not isinstance(raw, dict):
+        return {}, []
+    kept = {key: raw[key] for key in allowed if key in raw}
+    withheld = sorted(key for key in raw if key not in allowed)
+    return kept, withheld
+
+
+def exact_json_value(value: Any, column: str, non_finite: set[str]) -> Any:
+    """One copied value as exact JSON. A non-finite number becomes ``null`` and
+    its COLUMN is added to ``non_finite``: "not computable" and "not carried" are
+    different facts.
+
+    A classification row's ``z_local`` and ``frac_of_nmp`` are ``NaN`` when the
+    underlying scale is zero. Recursive because some columns are per-gate tables
+    or lists.
+    """
+    if isinstance(value, float):
+        if math.isfinite(value):
+            return value
+        non_finite.add(column)
+        return None
+    if isinstance(value, dict):
+        return {
+            key: exact_json_value(item, column, non_finite)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [exact_json_value(item, column, non_finite) for item in value]
+    return value
+
+
+def _harmonics_block(raw: Any, reason: str, detail: str = "") -> dict[str, Any]:
+    """The round's banked H2/H3 reading, copied through verbatim. The packet does
+    not compute it (ADR-0346)."""
+    if not isinstance(raw, dict):
+        return {
+            # A file that PARSED into a non-object has no read reason.
+            **unavailable(reason or "field_null", (detail or None) if reason else (
+                f"the {HARMONICS_ARTIFACT} banked for this round parsed as "
+                f"{type(raw).__name__}, not as a JSON object, so there is no "
+                "reading in it to publish"
+            )),
+            "n_roles": 0,
+        }
+    banked_roles = raw.get("roles")
+    roles = (
+        [role for role in banked_roles if isinstance(role, dict)]
+        if isinstance(banked_roles, list)
+        else []
+    )
+    if not roles:
+        return {
+            **unavailable("field_null", (
+                "a harmonic-distortion artifact is banked for this round but "
+                "carries no role block, so there is no reading in it to publish"
+            )),
+            "n_roles": 0,
+        }
+    orders = [
+        order for order in (raw.get("orders") or [])
+        if isinstance(order, int) and not isinstance(order, bool)
+    ]
+    if not orders:
+        # An artifact that names no order is refused rather than published
+        # under-declared. ``bool`` is excluded above because a ``true`` would
+        # declare an "h1" nothing publishes.
+        return {
+            **unavailable("field_null", (
+                "a harmonic-distortion artifact is banked for this round but "
+                "names no harmonic order, so nothing says what its rows are "
+                "readings OF and no column in them could be declared"
+            )),
+            "n_roles": 0,
+        }
+    captures = as_mapping(raw.get("captures"))
+    return {
+        "status": "available",
+        "schema": raw.get("schema"),
+        "orders": orders,
+        "n_roles": len(roles),
+        "roles": roles,
+        "captures": captures,
+        # An uncalibrated read carries the microphone's own response inside
+        # every ratio.
+        "calibration": as_mapping(raw.get("calibration")),
+        "source": HARMONICS_ARTIFACT,
+        "uncertainty": CONTRACT_COMMAND,
+        "note": (
+            "every dB here is RELATIVE — this order's level minus the "
+            "fundamental's at the same excitation frequency — because the corpus "
+            "banks no SPL anywhere and an absolute distortion figure would be "
+            "invented. Distortion is a function of drive, so each role carries "
+            "the level it was read at; a figure quoted without its drive names "
+            "nothing. Rows are per (capture, role) and are NOT merged across "
+            "captures, because captures are poses. Read a ratio peak against "
+            "fundamental_re_band_median_db before believing it: the ratio rises "
+            "wherever the fundamental dips, with no change in harmonic energy"
+        ),
+    }
+
+
+def _classification_block(raw: Any, reason: str, detail: str = "") -> dict[str, Any]:
+    """The banked feature verdicts and the working behind them, not re-derived.
+
+    TWO views of one artifact, deliberately not joined: the typed reader drops
+    rows it cannot type, so they do not line up by index. ``n_rows_banked`` is
+    the raw count. ``lab_rows`` is every banked row, copied through
+    :data:`~jasper.active_speaker.diagnosis.feature_verdicts.LAB_ROW_FIELDS` with anything held back
+    named in ``redacted_fields`` and any inexact column in
+    ``non_finite_fields``.
+    """
+    absent = absence(reason, raw is not None, CLASSIFICATION_ARTIFACT, detail)
+    if absent:
+        return {
+            **absent,
+            "note": (
+                "no feature classification was banked for this round, so no "
+                "per-driver filter of EITHER sign can be shown to be aimed at "
+                "a minimum-phase driver defect rather than at an interference "
+                "null or a room arrival"
+            ),
+        }
+    verdicts = read_feature_verdicts(raw)
+    banked = raw.get("rows") if isinstance(raw, dict) else raw
+    lab_rows: list[dict[str, Any]] = []
+    withheld: set[str] = set()
+    non_finite: set[str] = set()
+    for entry in banked if isinstance(banked, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        kept, dropped = copy_allowed(entry, LAB_ROW_FIELDS)
+        withheld.update(dropped)
+        lab_rows.append({
+            column: exact_json_value(value, column, non_finite)
+            for column, value in kept.items()
+        })
+    return {
+        **({"status": "available"} if verdicts else unavailable("field_null")),
+        "n_rows_banked": len(banked) if isinstance(banked, list) else 0,
+        "n_rows_readable": len(verdicts),
+        "verdicts": [verdict.to_dict() for verdict in verdicts],
+        "lab_rows": lab_rows,
+        "redacted_fields": sorted(withheld),
+        "non_finite_fields": sorted(non_finite),
+        "uncertainty": {
+            "fields": {
+                field: dict(entry)
+                for field, entry in sorted(LAB_ROW_UNCERTAINTY.items())
+            },
+            "not_uncertainties": dict(sorted(LAB_ROW_NOT_AN_UNCERTAINTY.items())),
+            "note": (
+                "a random and a systematic uncertainty are never pooled into "
+                "one number here. Each field above names its own kind: more "
+                "captures shrink a random one and do not touch a systematic "
+                "one, which is what a reader deciding whether to re-measure "
+                "needs to know"
+            ),
+        },
+        "source": CLASSIFICATION_ARTIFACT,
+        "note": (
+            "a 'defect-*' verdict says EQ is not structurally BARRED at that "
+            "feature. It does not say EQ will help — the round that follows is "
+            "what answers that, by measuring. verdicts[] is the gate's view "
+            "and lab_rows[] is the artifact's own working behind it; the gate "
+            "reads only the first"
+        ),
+    }
+
+
+def _derived_views_block(inputs: RoundInputs) -> dict[str, Any]:
+    """The classification and H2/H3 views, read beside the round."""
+    return {
+        "feature_classification": _classification_block(
+            *read_json(view_path(inputs, CLASSIFICATION_ARTIFACT))
+        ),
+        "harmonics": _harmonics_block(*read_json(view_path(inputs, HARMONICS_ARTIFACT))),
+    }

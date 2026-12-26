@@ -44,7 +44,7 @@ logger = logging.getLogger(__name__)
 
 # How long a USB host's move waits for USB to become the active source: as
 # long as the longest guided measurement
-# (jasper.active_speaker.session_volume_plan.MAX_WALL_CLOCK_CEILING_S), so a
+# (jasper.active_speaker.capture.session_volume.MAX_WALL_CLOCK_CEILING_S), so a
 # move during one lands when it ends.
 HOST_MOVE_KEEP_SEC = 3600.0
 

@@ -24,20 +24,20 @@ FORBIDDEN = (
 
 #: The active-speaker truth layer (ADR-0228 entries 1 and 8).
 TRUTH_LAYER = (
-    "jasper.active_speaker.baseline_apply",
-    "jasper.active_speaker.baseline_profile",
-    "jasper.active_speaker.baseline_record",
-    "jasper.active_speaker.camilla_yaml",
-    "jasper.active_speaker.driver_safety",
-    "jasper.active_speaker.driver_safety_prompt",
-    "jasper.active_speaker.graph_evidence",
-    "jasper.active_speaker.graph_safety",
-    "jasper.active_speaker.linearization_envelope",
-    "jasper.active_speaker.linearization_fit",
-    "jasper.active_speaker.measurement",
-    "jasper.active_speaker.output_contract",
-    "jasper.active_speaker.profile",
-    "jasper.active_speaker.runtime_contract",
+    "jasper.active_speaker.tune.apply.load",
+    "jasper.active_speaker.tune.applied",
+    "jasper.active_speaker.tune.applied_record",
+    "jasper.active_speaker.graph.emit",
+    "jasper.active_speaker.declaration.driver_safety",
+    "jasper.active_speaker.declaration.research_prompt",
+    "jasper.active_speaker.graph.layer_identity",
+    "jasper.active_speaker.graph.predicates",
+    "jasper.active_speaker.drivers.envelope",
+    "jasper.active_speaker.drivers.fit",
+    "jasper.active_speaker.declaration.driver_targets",
+    "jasper.active_speaker.graph.output_contract",
+    "jasper.active_speaker.declaration.preset",
+    "jasper.active_speaker.graph.proof.classify",
     "jasper.active_speaker.state_paths",
 )
 
@@ -151,11 +151,11 @@ def test_the_walk_sees_a_real_import_graph():
 
     assert len(TRUTH_LAYER_MODULES) >= 40
     assert len(ACTIVE_SPEAKER_SOURCES) >= 40
-    closure = _closure("jasper.active_speaker.runtime_contract")
+    closure = _closure("jasper.active_speaker.graph.proof.classify")
     assert len(closure) >= 20
-    assert "jasper.active_speaker.profile" in closure
+    assert "jasper.active_speaker.declaration.preset" in closure
     # A runtime module still reaches what the truth layer may not.
-    assert _offenders(_closure("jasper.active_speaker.runtime_convergence"))
+    assert _offenders(_closure("jasper.active_speaker.tune.apply.converge"))
 
 
 @pytest.mark.parametrize(

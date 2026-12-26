@@ -7,8 +7,8 @@ from __future__ import annotations
 import pytest
 import yaml
 
-from jasper.active_speaker.crossover_v2.contracts import POLARITY_INVERT, POLARITY_KEEP
-from jasper.active_speaker.measured_crossover_candidate import (
+from jasper.active_speaker.plan.vocabulary import POLARITY_INVERT, POLARITY_KEEP
+from jasper.active_speaker.tune.candidate import (
     CANDIDATE_KIND,
     _OPTIONAL_FIELD_TYPES,
     SCHEMA_VERSION,
@@ -23,9 +23,9 @@ from jasper.active_speaker.measured_crossover_candidate import (
     quantized_delay_ms,
     room_peqs_from_correction,
 )
-from jasper.active_speaker.profile import ActiveSpeakerPreset
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 from jasper.audio_measurement.evidence_identity import json_fingerprint
-from jasper.audio_measurement.null_walk import MAX_DSP_DELAY_US
+from jasper.audio_measurement.response.null_walk import MAX_DSP_DELAY_US
 from jasper.camilla.emit import fmt
 from jasper.platform.biquad import PeqFilter
 

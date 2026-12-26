@@ -16,10 +16,11 @@ from pathlib import Path
 import pytest
 import yaml
 
-from jasper.active_speaker import baseline_reemit, measurement_emit
-from jasper.active_speaker.baseline_record import prepare_applied_baseline_profile
-from jasper.active_speaker.candidate_bank import publish_authored_candidate
-from jasper.active_speaker.environment import read_camilla_statefile_config_path
+from jasper.active_speaker.tune.apply import reemit as apply_reemit
+from jasper.active_speaker.tune import compile as tune_compile
+from jasper.active_speaker.tune.applied_record import prepare_applied_baseline_profile
+from jasper.active_speaker.tune.bank import publish_authored_candidate
+from jasper.active_speaker.graph.proof.loaded_graph import read_camilla_statefile_config_path
 from tests.active_speaker_fixtures import (
     _full_range_mono,
     declared_graph_fixture,
@@ -27,8 +28,8 @@ from tests.active_speaker_fixtures import (
     standard_design_draft,
 )
 
-from jasper.active_speaker import runtime_convergence
-from jasper.active_speaker.graph_selector import parked_safe_graph_decision
+from jasper.active_speaker.tune.apply import converge as apply_converge
+from jasper.active_speaker.tune.apply.select import parked_safe_graph_decision
 from jasper.output.topology import OutputTopology
 from jasper.output.topology_store import (
     read_topology_fingerprint_stamp,
@@ -91,7 +92,7 @@ def test_commit_failure_keeps_proved_parked_graph_inside_transaction(
     events: list[str] = []
 
     def stop_outputd(*units, **kwargs):
-        assert units == (runtime_convergence.OUTPUTD_UNIT,)
+        assert units == (apply_converge.OUTPUTD_UNIT,)
         assert kwargs["verb"] == "stop"
         assert kwargs["no_block"] is False
         events.append("stop-outputd")
@@ -107,7 +108,7 @@ def test_commit_failure_keeps_proved_parked_graph_inside_transaction(
     )
 
     with pytest.raises(ValueError, match="commit failed"):
-        runtime_convergence.park_and_commit_topology(
+        apply_converge.park_and_commit_topology(
             topology,
             fail_commit,
             controller_factory=lambda: controller,
@@ -137,7 +138,7 @@ def test_outputd_stop_failure_prevents_park_and_commit(
     )
 
     with pytest.raises(RuntimeError, match="stop failed"):
-        runtime_convergence.park_and_commit_topology(
+        apply_converge.park_and_commit_topology(
             topology,
             commit,
             controller_factory=lambda: controller,
@@ -154,14 +155,14 @@ def test_committed_unconfigured_topology_persists_parked_path_through_camilla(
     controller = _Controller(tmp_path / "graph.lock")
     materialised: list[str] = []
     monkeypatch.setattr(
-        runtime_convergence,
+        apply_converge,
         "materialise_safe_graph_decision",
         lambda decision, *, topology: materialised.append(
             str(decision.selected_config_path)
         ),
     )
 
-    result = runtime_convergence.park_and_commit_topology(
+    result = apply_converge.park_and_commit_topology(
         topology,
         lambda: topology,
         controller_factory=lambda: controller,
@@ -198,14 +199,14 @@ def test_post_publication_fsync_failure_does_not_restore_old_graph(
     materialised: list[str] = []
     monkeypatch.setattr(os, "fsync", fail_directory_fsync)
     monkeypatch.setattr(
-        runtime_convergence,
+        apply_converge,
         "materialise_safe_graph_decision",
         lambda decision, *, topology: materialised.append(
             str(decision.selected_config_path)
         ),
     )
 
-    result = runtime_convergence.park_and_commit_topology(
+    result = apply_converge.park_and_commit_topology(
         old_topology,
         commit,
         controller_factory=lambda: controller,
@@ -227,7 +228,7 @@ def test_graph_writer_cannot_enter_between_park_and_commit(
     lock_path = tmp_path / "graph.lock"
     controller = _Controller(lock_path)
     monkeypatch.setattr(
-        runtime_convergence,
+        apply_converge,
         "materialise_safe_graph_decision",
         lambda *_args, **_kwargs: None,
     )
@@ -241,7 +242,7 @@ def test_graph_writer_cannot_enter_between_park_and_commit(
         return topology
 
     first = threading.Thread(
-        target=lambda: runtime_convergence.park_and_commit_topology(
+        target=lambda: apply_converge.park_and_commit_topology(
             topology, commit, controller_factory=lambda: controller
         )
     )
@@ -287,11 +288,11 @@ def test_flat_fallback_is_composed_before_load(
         ),
     ]
     monkeypatch.setattr(
-        runtime_convergence,
+        apply_converge,
         "safe_graph_for_current_topology",
         lambda *_args, **_kwargs: decisions.pop(0),
     )
-    import jasper.sound.runtime as sound_runtime
+    import jasper.active_speaker.tune.apply.preference_eq as sound_runtime
 
     calls: list[str] = []
     monkeypatch.setattr(
@@ -302,7 +303,7 @@ def test_flat_fallback_is_composed_before_load(
     controller = _Controller(tmp_path / "graph.lock")
 
     result = asyncio.run(
-        runtime_convergence._converge_committed_topology(
+        apply_converge._converge_committed_topology(
             topology,
             controller=controller,
             prior_config_path="/tmp/prior.yml",
@@ -347,11 +348,11 @@ def test_a_convergence_that_wrote_a_statefile_retires_the_unproved_stamp(
     unproved = statefile_unproved_stamp_path(paths["statefile_path"])
     unproved.write_text("stale\n", encoding="utf-8")
     monkeypatch.setattr(
-        runtime_convergence, "apply_safe_graph_decision_to_statefile",
+        apply_converge, "apply_safe_graph_decision_to_statefile",
         lambda *_args, **_kwargs: True,
     )
 
-    result = runtime_convergence.converge_boot_statefile(
+    result = apply_converge.converge_boot_statefile(
         topology=_empty_topology(), write_statefile=True, **paths
     )
 
@@ -372,12 +373,12 @@ def test_a_convergence_that_proved_nothing_leaves_its_topology_stamped(
             raise OSError("no space left on device")
 
         monkeypatch.setattr(
-            runtime_convergence, "apply_safe_graph_decision_to_statefile", _explode,
+            apply_converge, "apply_safe_graph_decision_to_statefile", _explode,
         )
     else:
         topology = _unassigned_passive_mono()
 
-    result = runtime_convergence.converge_boot_statefile(
+    result = apply_converge.converge_boot_statefile(
         topology=topology, write_statefile=True, **paths
     )
 
@@ -393,7 +394,7 @@ def test_a_read_only_convergence_stamps_nothing(tmp_path: Path) -> None:
     the proof a gate reads."""
     paths = _boot_convergence_paths(tmp_path)
 
-    runtime_convergence.converge_boot_statefile(
+    apply_converge.converge_boot_statefile(
         topology=_empty_topology(), write_statefile=False, **paths
     )
 
@@ -421,7 +422,7 @@ def test_boot_rebuilds_saved_tune_before_parking(tmp_path, monkeypatch, case):
     monkeypatch.setattr("jasper.platform.paths.CANONICAL_CAMILLA_CONFIG_DIR", tmp_path)
     monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_BASELINE_CONFIG_PATH", str(tmp_path / "canonical.yml"))
     _, base = declared_graph_fixture(topology, draft)
-    declaration = measurement_emit.load_tuning_declaration(topology)
+    declaration = tune_compile.load_tuning_declaration(topology)
     candidate = replace(base, bass_extension={
         "linkwitz_transform": {"source_hz": 60.0, "source_q": 0.707, "target_hz": 48.0, "target_q": 0.707},
         "delta_highpass_hz": 20.0, "detector_lowpass_hz": 120.0, "compressor_threshold_dbfs": -12.0,
@@ -437,7 +438,7 @@ def test_boot_rebuilds_saved_tune_before_parking(tmp_path, monkeypatch, case):
         applied["recomposition_snapshot"]["bass_extension"] = {
             "low_boost_db": 4.0, "reference_level_db": -10.0, "detector_lowpass_hz": 120.0, "compressor_threshold_dbfs": -12.0}
     paths["applied_baseline_path"].write_text(json.dumps(applied))
-    fresh = measurement_emit.compile_tuning_graph(declaration, candidate=candidate)
+    fresh = tune_compile.compile_tuning_graph(declaration, candidate=candidate)
     old_payload = yaml.safe_load(fresh)
     if not regressed:
         # The saved graph carries ADR-0352's block: the Aux1 Loudness shelf where the boost biquad now plays.
@@ -461,17 +462,17 @@ def test_boot_rebuilds_saved_tune_before_parking(tmp_path, monkeypatch, case):
     elif case == "bad_candidate":
         banked.path.unlink()
     elif case in {"unsafe_emit", "regressed_unproved"}:
-        monkeypatch.setattr(measurement_emit, "compile_tuning_graph", lambda *_a, **_kw: artifact.read_text())
+        monkeypatch.setattr(tune_compile, "compile_tuning_graph", lambda *_a, **_kw: artifact.read_text())
     elif case == "publish_error":
-        real_write = baseline_reemit.atomic_io.atomic_write_text
+        real_write = apply_reemit.atomic_io.atomic_write_text
         def fail_artifact(path, *args, **kwargs):
             if Path(path) == artifact:
                 raise OSError("write failed")
             return real_write(path, *args, **kwargs)
-        monkeypatch.setattr(baseline_reemit.atomic_io, "atomic_write_text", fail_artifact)
+        monkeypatch.setattr(apply_reemit.atomic_io, "atomic_write_text", fail_artifact)
     before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
     calls = []
-    real_reemit = runtime_convergence.reemit_applied_baseline
+    real_reemit = apply_converge.reemit_applied_baseline
     def reemit(parsed, saved, **kwargs):
         assert parsed is topology
         assert read_camilla_statefile_config_path(paths["statefile_path"]) == str(current)
@@ -482,8 +483,8 @@ def test_boot_rebuilds_saved_tune_before_parking(tmp_path, monkeypatch, case):
         if case == "reselect_refusal":
             artifact.write_text(old)
         return result
-    monkeypatch.setattr(runtime_convergence, "reemit_applied_baseline", reemit)
-    result = runtime_convergence.converge_boot_statefile(
+    monkeypatch.setattr(apply_converge, "reemit_applied_baseline", reemit)
+    result = apply_converge.converge_boot_statefile(
         topology=topology, topology_path=tmp_path / "must-not-read.json",
         current_config_path=current, write_statefile=case != "read_only",
         consider_applied_baseline=case != "disabled", **paths,

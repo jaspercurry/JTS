@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from jasper.audio_measurement import alignment
+from jasper.audio_measurement.response import alignment
 
 
 def _stimulus(rng, n=4096):

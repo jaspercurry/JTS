@@ -365,7 +365,7 @@ class Evidence:
         )
 
     def active_speaker_setup_status(self) -> Any:
-        from ...active_speaker.setup_status import read_active_speaker_setup_status
+        from jasper.active_speaker.tune.apply.status import read_active_speaker_setup_status
 
         return self.get(
             "active_speaker_setup_status", read_active_speaker_setup_status,

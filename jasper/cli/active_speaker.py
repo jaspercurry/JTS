@@ -12,19 +12,19 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from jasper.active_speaker.graph_types import GRAPH_APPROVED_ACTIVE_RUNTIME
-from jasper.active_speaker import baseline_profile
-from jasper.active_speaker.baseline_reemit import reemit_applied_baseline
-from jasper.active_speaker.candidate_bank import CandidateBankRefusal
-from jasper.active_speaker.playback_route import resolve_active_playback_device
+from jasper.active_speaker.graph.proof.verdict import GRAPH_APPROVED_ACTIVE_RUNTIME
+from jasper.active_speaker.tune import applied as tune_applied
+from jasper.active_speaker.tune.apply.reemit import reemit_applied_baseline
+from jasper.active_speaker.tune.bank import CandidateBankRefusal
+from jasper.active_speaker.graph.output_route import resolve_active_playback_device
 from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
-from jasper.active_speaker.profile import ActiveSpeakerConfigError
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
 from jasper.active_speaker.state_paths import baseline_profile_state_path
-from jasper.active_speaker.environment import (
+from jasper.active_speaker.graph.proof.loaded_graph import (
     probe_active_speaker_environment,
     read_camilla_statefile_config_path,
 )
-from jasper.active_speaker.graph_selector import (
+from jasper.active_speaker.tune.apply.select import (
     DEFAULT_FLAT_OUTPUTD_CONFIG,
     PARKED_MUTED_STATUS,
     SafeGraphDecision,
@@ -32,9 +32,7 @@ from jasper.active_speaker.graph_selector import (
     safe_graph_for_current_topology,
     write_camilla_statefile,
 )
-from jasper.active_speaker.runtime_convergence import (
-    converge_boot_statefile,
-)
+from jasper.active_speaker.tune.apply.converge import converge_boot_statefile
 from jasper.output.topology import OutputTopology, OutputTopologyError
 from jasper.output.topology_store import load_output_topology_strict
 from jasper.platform.paths import camilla_statefile
@@ -210,7 +208,7 @@ def describe_safe_graph_for_refusal(decision: SafeGraphDecision) -> str:
 
 def _cmd_baseline_reemit(args: argparse.Namespace) -> int:
     topology = load_output_topology_strict(args.topology)
-    applied = baseline_profile.load_applied_baseline_profile_state(args.applied_baseline_state)
+    applied = tune_applied.load_applied_baseline_profile_state(args.applied_baseline_state)
     device, source = _baseline_reemit_endpoint(topology, args.endpoint)
     if not device:
         print(

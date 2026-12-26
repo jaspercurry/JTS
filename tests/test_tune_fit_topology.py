@@ -14,24 +14,24 @@ from typing import Any
 import numpy as np
 import pytest
 
-from jasper.active_speaker.branch_chain import chain_response, crossover_response_complex
-from jasper.active_speaker.camilla_names import driver_baseline_gain_name, driver_delay_name
-from jasper.active_speaker.candidate_bank import publish_authored_candidate
-from jasper.active_speaker.crossover_section import CrossoverSection
-from jasper.active_speaker.crossover_v2.corner_rank import (
+from jasper.active_speaker.graph.branch_chain import chain_response, crossover_response_complex
+from jasper.active_speaker.graph.names import driver_baseline_gain_name, driver_delay_name
+from jasper.active_speaker.tune.bank import publish_authored_candidate
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection
+from jasper.active_speaker.crossover.corner_rank import (
     BankedPair, corner_ladder, model_error_db, sum_flatness,
 )
-from jasper.active_speaker.crossover_v2.pose_curve import WINDOW_UNGATED, pose_curve_record
-from jasper.active_speaker.crossover_v2.position_cycle import parse_curve_complex
-from jasper.active_speaker.crossover_v2.prescription_document import DOCUMENT_KIND
-from jasper.active_speaker.crossover_v2.summed_alignment import reference_from_graph
-from jasper.active_speaker.crossover_v2.priors import configured_crossover_transfers
-from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment
-from jasper.audio_measurement.analysis import crossover_null_depth_db, shoulder_span
-from jasper.audio_measurement.comparison_bands import overlap_band_hz
-from jasper.audio_measurement.evidence_grid import evidence_bins
-from jasper.audio_measurement.program import ExcitationProgram
-from jasper.audio_measurement.program_analysis import DriverResponse
+from jasper.active_speaker.takes.pose_curve import WINDOW_UNGATED, pose_curve_record
+from jasper.active_speaker.takes.curves import parse_curve_complex
+from jasper.active_speaker.rounds.prescription.judge import DOCUMENT_KIND
+from jasper.active_speaker.crossover.summed_alignment import reference_from_graph
+from jasper.active_speaker.crossover.analysis_priors import configured_crossover_transfers
+from jasper.active_speaker.tune.candidate import MeasuredCrossoverAlignment
+from jasper.audio_measurement.response.magnitude import crossover_null_depth_db, shoulder_span
+from jasper.audio_measurement.response.comparison_bands import overlap_band_hz
+from jasper.audio_measurement.response.evidence_grid import evidence_bins
+from jasper.audio_measurement.stimulus.program import ExcitationProgram
+from jasper.audio_measurement.program_analysis.model import DriverResponse
 from jasper.cli import tune
 from jasper.cli.tune_fit import round_preset
 from jasper.cli.tune_document import _document_base

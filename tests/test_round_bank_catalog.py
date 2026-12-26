@@ -10,12 +10,12 @@ from pathlib import Path
 
 import pytest
 
-from jasper.active_speaker import baseline_profile, bundles
-from jasper.active_speaker.applied_identity import applied_identity
-from jasper.active_speaker.bundles import mark_state
-from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
-from jasper.active_speaker.crossover_v2.round_inputs import resolve_set, round_inputs
-from jasper.active_speaker.round_bank import (
+from jasper.active_speaker.tune import applied as tune_applied
+from jasper.active_speaker.tune.applied_identity import applied_identity
+from jasper.active_speaker.takes.bundle import mark_state
+from jasper.active_speaker.takes.round_inputs import take_artifact_path
+from jasper.active_speaker.takes.round_inputs import resolve_set, round_inputs
+from jasper.active_speaker.rounds.bank import (
     REASON_ROUND_AMBIGUOUS, REASON_ROUND_NOT_FOUND, RoundBankError, list_rounds, resolve_round,
 )
 from jasper.cli import tune
@@ -23,6 +23,7 @@ from jasper.platform.id_prefix import ID_AMBIGUOUS
 from jasper.platform.json_fields import parse_utc_iso
 from tests.crossover_v2_banked_round import bank_measure_round, bank_round_beside, bank_seat_round, bank_verify_round
 from tests.test_active_speaker_commissioning_coordinator import _applied_anchor
+from jasper.active_speaker import state_paths
 
 #: Banked out of id order, so newest-first cannot pass by sorting ids.
 _BANKED_AT = {"r1": "2026-09-01T12:00:00Z", "r2": "2026-09-01T10:00:00Z", "r3": "2026-09-01T11:00:00Z"}
@@ -32,10 +33,10 @@ _BANKED_AT = {"r1": "2026-09-01T12:00:00Z", "r2": "2026-09-01T10:00:00Z", "r3": 
 def campaign(tmp_path, monkeypatch):
     """Three rounds the bank filed in this box's campaign store: speaker r1
     (under an applied tune) and r2, room r3."""
-    monkeypatch.setattr(bundles, "sessions_dir", lambda: tmp_path / "sessions")
+    monkeypatch.setattr(state_paths, "sessions_dir", lambda: tmp_path / "sessions")
     applied = tmp_path / "applied-profile.json"
-    applied.write_text(json.dumps({**_applied_anchor(), "artifact_schema_version": baseline_profile.SCHEMA_VERSION,
-                                   "kind": baseline_profile.BASELINE_PROFILE_KIND}))
+    applied.write_text(json.dumps({**_applied_anchor(), "artifact_schema_version": tune_applied.SCHEMA_VERSION,
+                                   "kind": tune_applied.BASELINE_PROFILE_KIND}))
     for bank_live in (bank_measure_round, bank_verify_round, bank_seat_round):
         source = bank_live(tmp_path / "live")
         session_dir = round_inputs(source).session_dir

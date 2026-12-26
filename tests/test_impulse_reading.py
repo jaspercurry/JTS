@@ -10,8 +10,8 @@ import numpy as np
 import pytest
 from scipy.signal import lfilter
 
-from jasper.audio_measurement.excess_phase import add_delayed_copy, biquad_allpass
-from jasper.audio_measurement.impulse_reading import impulse_shape, step_response, timing_by_frequency
+from jasper.audio_measurement.response.excess_phase import add_delayed_copy, biquad_allpass
+from jasper.audio_measurement.response.impulse_reading import impulse_shape, step_response, timing_by_frequency
 
 RATE = 48_000
 PEAK = 12_000

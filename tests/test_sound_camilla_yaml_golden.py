@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from jasper.platform.biquad import PeqFilter
-from jasper.sound.camilla_yaml import emit_sound_config
+from jasper.active_speaker.graph.emit.flat import emit_sound_config
 from jasper.sound.profile import ParametricBand, SimpleEq, SoundProfile
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "stereo_prefix_golden"

@@ -18,7 +18,7 @@ from http.server import ThreadingHTTPServer
 import pytest
 
 import jasper.control.server as srv_mod
-from jasper.active_speaker import session_volume_plan as svp
+from jasper.active_speaker.capture import session_volume as svp
 from jasper.control import state_aggregate
 from jasper.measurement_window import hold as mh
 from jasper.measurement_window import window as coordinator

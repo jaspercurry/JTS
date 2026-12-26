@@ -1179,7 +1179,8 @@ async def test_failed_duck_release_logs_a_named_event(caplog) -> None:
 @pytest.mark.parametrize("case", ["applied", "rejected", "other_endpoint", "duck_release_failed", "audition_write"])
 async def test_graph_replacement_retires_only_its_audition(tmp_path, monkeypatch, door, case):
     import json
-    from jasper.active_speaker import audition, audition_claim
+    from jasper.active_speaker.rear import audition
+    from jasper.camilla import audition_claim
 
     record = tmp_path / "audition.json"
     monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_AUDITION_STATE", str(record))

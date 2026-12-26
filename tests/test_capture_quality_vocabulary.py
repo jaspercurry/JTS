@@ -9,12 +9,9 @@ import ast
 from pathlib import Path
 from typing import get_args
 
-from jasper.active_speaker.crossover_v2 import feature_classification
-from jasper.audio_measurement import snr_policy
-from jasper.audio_measurement.quality_model import (
-    TRUST_UNAVAILABLE,
-    TrustLevel,
-)
+from jasper.active_speaker.diagnosis import feature_verdicts
+from jasper.audio_measurement.response import snr_policy
+from jasper.audio_measurement.response.quality_model import TRUST_UNAVAILABLE, TrustLevel
 _REPO = Path(__file__).resolve().parent.parent
 _JASPER = _REPO / "jasper"
 
@@ -63,7 +60,7 @@ def _literal_word_sets(tree: ast.AST) -> list[frozenset[str]]:
 
 def test_no_module_redeclares_a_canonical_word_set() -> None:
     """Only quality_model may DECLARE these words; everyone else imports them."""
-    owner = "jasper/audio_measurement/quality_model.py"
+    owner = "jasper/audio_measurement/response/quality_model.py"
     offenders: dict[str, list[str]] = {}
     for path in sorted(_JASPER.rglob("*.py")):
         rel = path.relative_to(_REPO).as_posix()
@@ -88,10 +85,10 @@ def test_an_unknown_confidence_is_kept_verbatim() -> None:
     wrote the artifact, and repairing it would erase that."""
     banked = {
         "hz": 1037.0,
-        "classification": feature_classification.DEFECT_BOOSTABLE,
+        "classification": feature_verdicts.DEFECT_BOOSTABLE,
         "confidence": "extremely-confident",
     }
-    verdict = feature_classification.read_feature_verdicts([banked])[0]
+    verdict = feature_verdicts.read_feature_verdicts([banked])[0]
     assert verdict.confidence == "extremely-confident"
 
 

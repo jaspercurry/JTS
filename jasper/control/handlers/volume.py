@@ -12,7 +12,7 @@ import threading
 import time
 from typing import Any
 
-from ...active_speaker.setup_status import read_active_speaker_setup_status
+from jasper.active_speaker.tune.apply.status import read_active_speaker_setup_status
 from ...local_sources import status as source_status
 from jasper.platform.log_event import log_event
 from jasper.local_sources.music_sources import MUSIC_SOURCE_SPECS

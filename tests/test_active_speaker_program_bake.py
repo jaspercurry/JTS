@@ -8,14 +8,14 @@ from __future__ import annotations
 import pytest
 import yaml
 
-from jasper.active_speaker.camilla_yaml.emit_program_bake import (
+from jasper.active_speaker.graph.emit.program_bake import (
     ACTIVE_PROGRAM_BAKE_SOURCE,
     emit_active_speaker_program_bake_config,
 )
-from jasper.active_speaker.profile import ActiveSpeakerConfigError
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
 from jasper.platform.biquad import PeqFilter
 from jasper.grouping.snapfifo import SNAPFIFO
-from jasper.sound.camilla_yaml import emit_sound_config
+from jasper.active_speaker.graph.emit.flat import emit_sound_config
 from jasper.sound.profile import SimpleEq, SoundProfile
 
 
@@ -146,7 +146,7 @@ def test_marker_restamp_failure_is_loud(monkeypatch) -> None:
     # The bake re-stamps emit_sound_config's `# Source:` line; if that upstream
     # marker ever changes shape the substitution must fail LOUD, never ship a
     # bake the verifier cannot route to the flat program path.
-    import jasper.active_speaker.camilla_yaml.emit_program_bake as mod
+    import jasper.active_speaker.graph.emit.program_bake as mod
 
     monkeypatch.setattr(
         mod, "emit_sound_config", lambda *a, **k: "devices:\n  samplerate: 48000\n"

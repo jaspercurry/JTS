@@ -16,7 +16,7 @@ import asyncio
 import logging
 from pathlib import Path
 
-from jasper.active_speaker.graph_types import (
+from jasper.active_speaker.graph.proof.verdict import (
     GRAPH_APPROVED_ACTIVE_RUNTIME,
     GRAPH_DRIVER_DOMAIN_BASELINE,
 )
@@ -29,7 +29,7 @@ from jasper.output.topology import OutputTopologyError
 
 logger = logging.getLogger(__name__)
 
-# Registered in jasper.sound.camilla_yaml._JTS_GENERATED_RE so a /sound read while
+# Registered in jasper.active_speaker.graph.emit.flat._JTS_GENERATED_RE so a /sound read while
 # bonded recognises the config as JTS-generated. The state path is follower-specific so
 # the driver-domain compile never clobbers the solo baseline profile state at
 # state_paths.DEFAULT_BASELINE_PROFILE_STATE_PATH, which the unbond restore re-applies.
@@ -82,9 +82,9 @@ async def precheck_active_follower(
     fail-closed condition. The reconciler runs this BEFORE it tears down the solo path,
     so a follower that cannot be made safe falls back to solo active.
     """
-    from jasper.active_speaker.profile import ActiveSpeakerConfigError
+    from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
     from .active_profile import build_grouped_profile  # lazy: optional tuning dependencies
-    from jasper.active_speaker.graph.bass_extension import classify_bass_extension_graph
+    from jasper.active_speaker.graph.proof.dynamic_bass import classify_bass_extension_graph
     from jasper.output.topology_store import load_output_topology_strict  # lazy: test_multiroom_follower_config pins the store lookup
 
     program_channel = program_channel_for(cfg.channel)
@@ -234,7 +234,7 @@ async def restore_active_camilla_solo(
     ``own_config_path`` is the arm's own graph, never a restore candidate. ``log_kind``
     and ``apply_source`` keep the two arms distinguishable in the journal.
     """
-    from jasper.active_speaker.graph_selector import safe_graph_for_current_topology
+    from jasper.active_speaker.tune.apply.select import safe_graph_for_current_topology
     from jasper.camilla.apply import apply_dsp_config, dsp_writer_lock
     from jasper.output.topology_store import load_output_topology_strict  # lazy: test_multiroom_follower_config pins the store lookup
 
@@ -375,9 +375,7 @@ async def prove_live_bass_extension_graph(
     """Canonical live graph/profile proof shared by both active bond roles."""
 
     from jasper.active_speaker.state_paths import baseline_profile_state_path
-    from jasper.active_speaker.graph.bass_extension import (
-        classify_active_bass_extension_graph,
-    )
+    from jasper.active_speaker.graph.proof.dynamic_bass import classify_active_bass_extension_graph
     from jasper.output.topology_store import load_output_topology_strict  # lazy: test_multiroom_follower_config pins the store lookup
 
     deadline = asyncio.get_running_loop().time() + settle_timeout_s

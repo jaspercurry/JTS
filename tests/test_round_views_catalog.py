@@ -14,9 +14,9 @@ from pathlib import Path
 import pytest
 
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
-from jasper.active_speaker.measurement_programs import PURPOSES, available_presets, preset
-from jasper.active_speaker.round_catalog import round_calls
-from jasper.active_speaker.round_view_artifacts import CATALOG, PROG, READS, READS_LAPTOP, bookkeeping_views
+from jasper.active_speaker.plan.programs import PURPOSES, available_presets, preset
+from jasper.active_speaker.rounds.next_calls import round_calls
+from jasper.active_speaker.diagnosis.view_catalog import CATALOG, PROG, READS, READS_LAPTOP, bookkeeping_views
 from jasper.active_speaker.tuning_calls import TUNE
 from jasper.cli import round_views, tune
 from tests.crossover_v2_banked_round import bank_seat_round, located_calls

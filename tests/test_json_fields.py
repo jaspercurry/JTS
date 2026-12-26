@@ -13,11 +13,11 @@ from pathlib import Path
 
 import pytest
 
-from jasper.active_speaker.design_draft import ActiveSpeakerDesignDraftError
-from jasper.active_speaker.driver_pad import DriverPadError
-from jasper.active_speaker.driver_safety import DriverSafetyProfileError
-from jasper.active_speaker.profile import ActiveSpeakerConfigError
-from jasper.active_speaker.rear_calibration import RearCalibrationError
+from jasper.active_speaker.declaration.draft import ActiveSpeakerDesignDraftError
+from jasper.active_speaker.declaration.driver_pad import DriverPadError
+from jasper.active_speaker.declaration.driver_safety import DriverSafetyProfileError
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
+from jasper.active_speaker.graph.rear_stage import RearCalibrationError
 from jasper.output.topology import OutputTopologyError
 from jasper.platform.json_fields import (
     CodedFieldError,

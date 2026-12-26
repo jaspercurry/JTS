@@ -12,13 +12,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from jasper.active_speaker.crossover_v2 import round_captures
-from jasper.active_speaker.crossover_v2.record_index import played_graph_fingerprint
-from jasper.active_speaker.crossover_v2.round_captures import (
-    discover_captures,
-    doc_pose_key,
-    select_capture,
-)
+from jasper.active_speaker.takes import captures as takes_captures
+from jasper.active_speaker.takes.index import played_graph_fingerprint
+from jasper.active_speaker.takes.captures import discover_captures, doc_pose_key, select_capture
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, EvidenceUnavailable
 from tests.crossover_v2_fixtures import CAPTURE_RATE as RATE, bank_capture_round, capture_record
 
@@ -58,7 +54,7 @@ def test_a_capture_reads_the_impulse_its_take_kept(tmp_path: Path, rounds: str) 
         (capture_record(root, "cloud_verify_00").parents[2] / "other-candidate-round").mkdir()
         with pytest.raises(EvidenceUnavailable) as excinfo:
             discover_captures(root)
-        assert excinfo.value.reason == round_captures.REFUSE_CAPTURE_UNREADABLE
+        assert excinfo.value.reason == takes_captures.REFUSE_CAPTURE_UNREADABLE
         return
     captures = discover_captures(root)
 
@@ -71,9 +67,9 @@ def test_a_capture_reads_the_impulse_its_take_kept(tmp_path: Path, rounds: str) 
 
 
 @pytest.mark.parametrize("fault, reason", [
-    ("capture_hash_missing", round_captures.REFUSE_CAPTURE_UNREADABLE),
-    ("impulses_unreadable", round_captures.REFUSE_CAPTURE_UNREADABLE),
-    ("band_missing", round_captures.REFUSE_RADIATED_BAND_MISSING),
+    ("capture_hash_missing", takes_captures.REFUSE_CAPTURE_UNREADABLE),
+    ("impulses_unreadable", takes_captures.REFUSE_CAPTURE_UNREADABLE),
+    ("band_missing", takes_captures.REFUSE_RADIATED_BAND_MISSING),
 ])
 def test_a_capture_that_fails_its_binding_is_omitted_by_identity(
     tmp_path: Path, fault: str, reason: str,
@@ -116,13 +112,13 @@ def test_a_filtered_pose_is_never_read(tmp_path: Path, monkeypatch) -> None:
     """The reader's filter runs on the record, before its impulses are read."""
     root = _write_round(tmp_path, poses=3)
     read: list[str] = []
-    real = round_captures.take_impulses
+    real = takes_captures.take_impulses
 
     def counting(bundle: Path, doc):
         read.append(doc["take_id"])
         return real(bundle, doc)
 
-    monkeypatch.setattr(round_captures, "take_impulses", counting)
+    monkeypatch.setattr(takes_captures, "take_impulses", counting)
     captures = discover_captures(root, select=lambda doc: doc["take_id"] == "cloud_verify_01")
 
     assert [capture.capture_id for capture in captures] == read == ["cloud_verify_01"]
@@ -168,7 +164,7 @@ def test_a_capture_keys_its_driver_pose_as_its_record_does(tmp_path: Path) -> No
     [
         (
             lambda root: root,
-            round_captures.REFUSE_NO_CAPTURES,
+            takes_captures.REFUSE_NO_CAPTURES,
             {"captures": 0},
         ),
         # Nothing is rebuilt from a recording (#5928 TB7b).
@@ -179,10 +175,10 @@ def test_a_capture_keys_its_driver_pose_as_its_record_does(tmp_path: Path) -> No
         ),
         (
             lambda root: _write_round(root, curves=False),
-            round_captures.REFUSE_RADIATED_BAND_MISSING,
+            takes_captures.REFUSE_RADIATED_BAND_MISSING,
             {
                 "sidecar": "cloud_verify_00.json",
-                "omitted": _omissions(round_captures.REFUSE_RADIATED_BAND_MISSING),
+                "omitted": _omissions(takes_captures.REFUSE_RADIATED_BAND_MISSING),
             },
         ),
     ],
@@ -200,7 +196,7 @@ def test_a_missing_input_is_refused_by_name(
 def test_a_round_that_is_not_a_directory_refuses_by_name(tmp_path: Path) -> None:
     with pytest.raises(EvidenceUnavailable) as excinfo:
         select_capture(tmp_path / "absent", capture_id="cloud_verify_00")
-    assert excinfo.value.reason == round_captures.REFUSE_CLOSE_REFERENCE_UNREADABLE_ROUND
+    assert excinfo.value.reason == takes_captures.REFUSE_CLOSE_REFERENCE_UNREADABLE_ROUND
 
 
 @pytest.mark.parametrize(
@@ -283,8 +279,8 @@ def test_a_take_banked_without_its_pose_refuses_by_that_field(tmp_path: Path, fi
 
 
 def test_window_view_keeps_one_capture_reference_and_exact_window_math(tmp_path):
-    from jasper.active_speaker.crossover_v2 import gate_sweep
-    from jasper.active_speaker.crossover_v2.window_view import window_view
+    from jasper.active_speaker.diagnosis import gate_sweep
+    from jasper.active_speaker.diagnosis.window_view import window_view
     root = _write_round(tmp_path)
     cap = select_capture(root, capture_id="cloud_verify_00")
     result = window_view(root, capture_id=cap.capture_id, rungs_ms=(2, 7))

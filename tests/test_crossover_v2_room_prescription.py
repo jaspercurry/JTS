@@ -15,35 +15,25 @@ from typing import Any
 import numpy as np
 import pytest
 
-from jasper.active_speaker.bundles import mark_state
-from jasper.active_speaker.candidate_bank import banked_candidates, find_banked_candidate, publish_authored_candidate
-from jasper.active_speaker.branch_chain import chain_response
-from jasper.active_speaker.measured_crossover_candidate import (
-    candidate_room_peqs,
-)
+from jasper.active_speaker.takes.bundle import mark_state
+from jasper.active_speaker.tune.bank import banked_candidates, find_banked_candidate, publish_authored_candidate
+from jasper.active_speaker.graph.branch_chain import chain_response
+from jasper.active_speaker.tune.candidate import candidate_room_peqs
 from jasper.audio_measurement.evidence_reasons import REASON_TOO_FEW_POSITIONS, ROOM_NOT_BANKED, SET_REQUIRED
-from jasper.audio_measurement.room_boundary import ROOM_FLOOR_HZ
-from jasper.audio_measurement.seat_figures import spread_rms_db
-from jasper.audio_measurement.room_limits import (
-    ROOM_BOOST_MAX_DIP_DB, ROOM_BOOST_PRESENCE_MIN_FRACTION, ROOM_MAX_FILTER_BOOST_DB, ROOM_MAX_FILTERS_PER_SIDE,
-    ROOM_MAX_TOTAL_BOOST_DB, ROOM_PEQ_Q_MAX, ROOM_PEQ_Q_MIN, boost_cap_db, spatial_support,
+from jasper.audio_measurement.response.room_boundary import ROOM_FLOOR_HZ
+from jasper.audio_measurement.response.seat_figures import spread_rms_db
+from jasper.active_speaker.room.limits import (
+    ROOM_BOOST_MAX_DIP_DB, ROOM_BOOST_PRESENCE_MIN_FRACTION, ROOM_MAX_FILTER_BOOST_DB,
+    ROOM_MAX_FILTERS_PER_SIDE, ROOM_MAX_TOTAL_BOOST_DB, ROOM_PEQ_Q_MAX, ROOM_PEQ_Q_MIN,
+    boost_cap_db, spatial_support,
 )
-from jasper.active_speaker.crossover_v2.room_selection import select_seat_takes
-from jasper.active_speaker.crossover_v2.room_views import (
-    room_ceiling,
-    room_median,
-    room_median_sha256,
-)
-from jasper.active_speaker.crossover_v2.record_index import measurement_documents
-from jasper.active_speaker.crossover_v2.round_inputs import ROUND_PACKET_SCHEMA, resolve_set, round_inputs, set_view_out
-from jasper.active_speaker.crossover_v2.room_analysis import composed_grid
-from jasper.active_speaker.crossover_v2.room_prescription import (
+from jasper.active_speaker.room.selection import select_seat_takes
+from jasper.active_speaker.room.views import room_ceiling, room_median, room_median_sha256
+from jasper.active_speaker.takes.index import measurement_documents
+from jasper.active_speaker.takes.round_inputs import ROUND_PACKET_SCHEMA, resolve_set, round_inputs, set_view_out
+from jasper.active_speaker.room.analysis import composed_grid
+from jasper.active_speaker.room.prescription import (
     BOOST_NOT_ADMITTED,
-    COMPOSED_BOOST_EXCEEDED,
-    FILTER_BOOST_TOO_HIGH,
-    FILTER_COUNT_EXCEEDED,
-    FILTER_OUTSIDE_REGION,
-    FILTER_Q_OUT_OF_RANGE,
     ROOM_MEDIAN_UNAVAILABLE,
     ROOM_COMPOSED_TOLERANCE_DB,
     ROOM_PRESCRIPTION_KIND,
@@ -54,10 +44,17 @@ from jasper.active_speaker.crossover_v2.room_prescription import (
     read_room_prescription,
     room_prescription_to_candidate_fields,
 )
-from jasper.active_speaker.round_bookkeeping import run_bookkeeping
+from jasper.active_speaker.crossover.blend_prescription import (
+    COMPOSED_BOOST_EXCEEDED,
+    FILTER_BOOST_TOO_HIGH,
+    FILTER_COUNT_EXCEEDED,
+    FILTER_OUTSIDE_REGION,
+    FILTER_Q_OUT_OF_RANGE,
+)
+from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
 from jasper.platform.biquad import PeqFilter
 from jasper.active_speaker.tuning_calls import program_call, tune_call
-from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS
+from jasper.active_speaker.refusals import NEXT_CALLS
 from jasper.cli import tune
 from jasper.platform.id_prefix import ID_AMBIGUOUS
 

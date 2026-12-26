@@ -10,13 +10,10 @@ import logging
 
 import pytest
 
-from jasper.active_speaker.crossover_v2.contracts import MEASURE_KIND_BASELINE
-from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
-from jasper.active_speaker.crossover_v2.volume_claim import (
-    MeasurementVolumeClaim,
-    OwnerVolumeDoor,
-)
-from jasper.active_speaker.session_volume_plan import RestoreOutcome
+from jasper.active_speaker.plan.vocabulary import MEASURE_KIND_BASELINE
+from jasper.active_speaker.plan.spec import MeasureSpec
+from jasper.active_speaker.capture.volume_claim import MeasurementVolumeClaim, OwnerVolumeDoor
+from jasper.active_speaker.capture.session_volume import RestoreOutcome
 from jasper.camilla.volume_owner import ClaimKind, VolumeClaimRefused, VolumeOwner
 
 from tests._log_events import event_fields
@@ -234,7 +231,7 @@ async def test_the_doors_restore_refuses_a_declaration_the_fader_did_not_take():
 
 async def test_the_ladder_stops_on_a_deferral_and_leaves_the_exact_level_standing():
     """B1+B2, as one pin: ONE surviving owner, a real live claim, no clobber."""
-    from jasper.active_speaker.session_volume_plan import (
+    from jasper.active_speaker.capture.session_volume import (
         SessionVolumeOpenResult,
         SessionVolumePlan,
         SessionVolumeRestoreResult,

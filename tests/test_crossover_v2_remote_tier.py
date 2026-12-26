@@ -17,31 +17,22 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.active_speaker import angle_capture as ac
-from jasper.active_speaker.measurement_programs import Pose
-from jasper.active_speaker.crossover_v2 import capture_plan
-from jasper.active_speaker.crossover_v2.refusal_copy import (
-    CrossoverV2Refused,
-    REASON_REGISTRY,
-)
-from jasper.active_speaker.crossover_v2.capture_plan import (
+from jasper.active_speaker.run import stops as ac
+from jasper.active_speaker.plan.programs import Pose
+from jasper.active_speaker.run import walk as run_walk
+from jasper.active_speaker.refusals import CrossoverV2Refused, REASON_REGISTRY
+from jasper.active_speaker.run.walk import (
     AUTO_ADVANCE_COUNTDOWN,
     AUTO_ADVANCE_TAP,
     POSITION_DEG_KEY,
     POSITION_ROLE_KEY,
     position_angle_deg,
 )
-from jasper.active_speaker.crossover_v2.spatial import (
-    POSITION_ROLE_OFFAX,
-    POSITION_ROLE_ONAX,
-)
-from jasper.active_speaker.crossover_v2.contracts import CrossoverV2FlowError
-from jasper.active_speaker.crossover_v2.capture_source import (
-    CaptureBeginDeferred,
-    CaptureBeginRefused,
-)
+from jasper.active_speaker.plan.spec import POSITION_ROLE_OFFAX, POSITION_ROLE_ONAX
+from jasper.active_speaker.plan.vocabulary import CrossoverV2FlowError
+from jasper.active_speaker.run.capture_source import CaptureBeginDeferred, CaptureBeginRefused
 from jasper.web._common import CSRF_COOKIE_NAME
-from jasper.active_speaker.crossover_v2.position_gate import (
+from jasper.active_speaker.run.position_gate import (
     POSITION_HOLD_CODE,
     POSITION_HOLD_EXPIRED_CODE,
     POSITION_READY_ENDPOINT,
@@ -72,7 +63,7 @@ def _entry(degrees, role=POSITION_ROLE_ONAX):
 
 
 def test_an_unsigned_lateral_pose_is_refused():
-    unsigned = capture_plan.CloudPositionPrompt(
+    unsigned = run_walk.CloudPositionPrompt(
         headline="Same measurement, wider spot.",
         offset_cm=75.0,
         role=POSITION_ROLE_OFFAX,
@@ -82,7 +73,7 @@ def test_an_unsigned_lateral_pose_is_refused():
     with pytest.raises(CrossoverV2FlowError, match="declares no side"):
         position_angle_deg(unsigned)
     # An at-mark pose has no sign either: it is truly 0 degrees.
-    assert position_angle_deg(capture_plan.CloudPositionPrompt("Stay on the mark.", pose=Pose(0, 0))) == 0
+    assert position_angle_deg(run_walk.CloudPositionPrompt("Stay on the mark.", pose=Pose(0, 0))) == 0
 
 
 def test_the_gate_defers_until_the_driver_releases_and_then_admits():
@@ -177,7 +168,7 @@ def test_a_walk_that_outlives_its_ceiling_is_named_rather_than_left_generic():
 
 
 def test_the_modal_ceiling_death_announces_no_hold_it_is_about_to_refuse(caplog):
-    logger_name = "jasper.active_speaker.crossover_v2.position_gate"
+    logger_name = "jasper.active_speaker.run.position_gate"
     # The control: ``position_pending`` is an INFO line, so prove that this capture sees it.
     healthy = PositionGate()
     with caplog.at_level(logging.INFO, logger=logger_name):

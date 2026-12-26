@@ -9,13 +9,15 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused, refusal_copy_for
-from jasper.active_speaker.round_view_builders import bass_payload
-from jasper.cli._refusal import EXIT_REFUSED, EXIT_UNREADABLE, failed
-
-from ._common import (
-    ARTIFACT_BY_VIEW, REASON_UNREADABLE, RoundSetRefused, _ROUND_DIR_HELP, _ROUND_DIR_METAVAR, _ROUND_TOOL_ERRORS,
-    _write, add_set_argument, answer, calibration_id, round_inputs, set_view_out, subject,
+from jasper.active_speaker.diagnosis.view_catalog import ARTIFACT_BY_VIEW
+from jasper.active_speaker.refusals import CrossoverV2Refused, refusal_copy_for
+from jasper.active_speaker.rounds.view_builders import bass_payload
+from jasper.active_speaker.takes.manifest import RoundSetRefused
+from jasper.active_speaker.takes.round_inputs import round_inputs, set_view_out, subject
+from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
+from jasper.cli._refusal import _ROUND_DIR_HELP, EXIT_REFUSED, EXIT_UNREADABLE, answer, failed
+from jasper.cli.round_views._common import (
+    _ROUND_DIR_METAVAR, _ROUND_TOOL_ERRORS, _write, add_set_argument, calibration_id,
 )
 
 

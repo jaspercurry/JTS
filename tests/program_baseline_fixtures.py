@@ -7,7 +7,7 @@ import pytest
 
 
 def fake_program_baselines(monkeypatch):
-    monkeypatch.setattr("jasper.active_speaker.candidate_parts.baseline_candidate_id",
+    monkeypatch.setattr("jasper.active_speaker.tune.base.baseline_candidate_id",
                         lambda: "banked-base")
 
 

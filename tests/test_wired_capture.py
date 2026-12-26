@@ -19,24 +19,24 @@ from types import ModuleType, SimpleNamespace
 import numpy as np
 import pytest
 
-from jasper.active_speaker.crossover_v2.contracts import MEASURE_KIND_BASELINE
-from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
-from jasper.active_speaker.crossover_v2.program_transaction import (
+from jasper.active_speaker.plan.vocabulary import MEASURE_KIND_BASELINE
+from jasper.active_speaker.plan.spec import MeasureSpec
+from jasper.active_speaker.capture.program_transaction import (
     ProgramForStimulus, ProgramPlaybackTransaction, StimulusCaptureStopped,
 )
-from jasper.active_speaker.crossover_v2 import program_transaction, wired_stimulus
-from jasper.active_speaker.crossover_v2.wired_stimulus import WiredStimulusCapture
-from jasper.active_speaker.profile import ramp_bound_db_spl
-from jasper.audio_measurement.calibration import MicSensitivity
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.audio_measurement.program import RoleBand, build_level_probe_program, build_measure_program
-from jasper.audio_measurement.ramp import SPL_CEILING_EXCEEDED
-from jasper.audio_measurement.frame_ledger import (
+from jasper.active_speaker.capture import program_transaction, wired_stimulus
+from jasper.active_speaker.capture.wired_stimulus import WiredStimulusCapture
+from jasper.active_speaker.declaration.preset import ramp_bound_db_spl
+from jasper.audio_measurement.mic.calibration import MicSensitivity
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.stimulus.program import RoleBand, build_level_probe_program, build_measure_program
+from jasper.audio_measurement.stimulus.ramp import SPL_CEILING_EXCEEDED
+from jasper.audio_measurement.mic.frame_ledger import (
     REPORT_KEY_CAPTURE_GAPS,
     REPORT_KEY_CAPTURE_GAP_FRAMES,
     reconcile_capture_frames,
 )
-from jasper.audio_measurement.wired_capture import (
+from jasper.audio_measurement.mic.wired_capture import (
     CAPTURE_RING_PERIODS,
     CODE_CAPTURE_GAIN_UNVERIFIED,
     CODE_WIRED_MIC_MISSING,

@@ -8,12 +8,12 @@ import math
 
 import pytest
 
-from jasper.active_speaker.crossover_v2.corner_admissibility import (
+from jasper.active_speaker.crossover.corner_admissibility import (
     FC_REJECT_ABOVE_LOWER_DRIVER_BAND,
     FC_REJECT_BELOW_DECLARED_FLOOR,
     _fc_rejection,
 )
-from jasper.active_speaker.design_inputs import declared_by_target
+from jasper.active_speaker.declaration.draft_inputs import declared_by_target
 from tests.test_rear_output_foundation import _rear_pair
 
 # The JTS3 declaration, so the numbers below are the ones the owner's speaker
@@ -77,20 +77,6 @@ def test_only_a_declared_hard_band_can_refuse_a_corner():
     assert _fc_rejection(
         JTS3_WOOFER_CEILING_HZ + 0.1, JTS3_HF_FLOOR_HZ, JTS3_WOOFER_CEILING_HZ,
     ) == FC_REJECT_ABOVE_LOWER_DRIVER_BAND
-
-
-def test_the_refusal_vocabulary_is_exactly_the_two_damage_stops():
-    """The retired code is gone from the vocabulary, not merely unreachable."""
-    from jasper.active_speaker.crossover_v2 import corner_admissibility
-
-    assert not hasattr(corner_admissibility, "FC_REJECT_OUTSIDE_SEARCH_BAND")
-    assert not hasattr(corner_admissibility, "resolve_fc_search_band")
-    assert not hasattr(corner_admissibility, "FcSearchBand")
-    assert set(corner_admissibility.__all__) == {
-        "FC_REJECT_ABOVE_LOWER_DRIVER_BAND",
-        "FC_REJECT_BELOW_DECLARED_FLOOR",
-        "recornered_preset",
-    }
 
 
 # --- declared driver facts resolve by measurement target (ADR-0384) ----------

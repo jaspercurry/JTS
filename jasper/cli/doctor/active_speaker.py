@@ -10,8 +10,8 @@ import json
 import os
 from pathlib import Path
 
-from jasper.active_speaker.audition import audition_summary
-from jasper.active_speaker.applied_identity import applied_identity
+from jasper.active_speaker.rear.audition import audition_summary
+from jasper.active_speaker.tune.applied_identity import applied_identity
 
 from ._evidence import evidence
 from ._registry import doctor_check
@@ -97,10 +97,12 @@ def check_active_speaker_runtime_graph() -> CheckResult:
     Parked is WARN, never FAIL (#2145): a parked speaker is silent, not broken, and a
     mid-commission box must stay deployable.
     """
-    from jasper.active_speaker.output_contract import CONTRACT_UNCONFIGURED, classify_output_contract, topology_allows_flat_dac_graph
-    from jasper.active_speaker.environment import active_graph_is_parked, camilla_config_is_parked
-    from jasper.active_speaker.graph_selector import parked_muted_exits
-    from jasper.active_speaker.graph.bass_extension import classify_bass_extension_graph
+    from jasper.active_speaker.graph.output_contract import CONTRACT_UNCONFIGURED, classify_output_contract, topology_allows_flat_dac_graph
+    from jasper.active_speaker.graph.proof.loaded_graph import (
+        active_graph_is_parked, camilla_config_is_parked,
+    )
+    from jasper.active_speaker.tune.apply.select import parked_muted_exits
+    from jasper.active_speaker.graph.proof.dynamic_bass import classify_bass_extension_graph
     from jasper.output.topology import OutputTopologyError
 
     name = "active speaker runtime graph"
@@ -210,7 +212,7 @@ def _sound_profile_path() -> Path:
 
 @doctor_check()
 def check_sound_profile() -> CheckResult:
-    from jasper.sound.graph_carrier import loaded_config_carries_sound_profile
+    from jasper.active_speaker.tune.apply.carrier import loaded_config_carries_sound_profile
     from jasper.sound.profile import (
         SoundProfile,
         SoundProfileRefused,
@@ -264,9 +266,7 @@ def check_sound_profile() -> CheckResult:
 
 @doctor_check()
 def check_bass_extension_profile() -> CheckResult:
-    from jasper.active_speaker.baseline_profile import (
-        applied_bass_extension,
-    )
+    from jasper.active_speaker.tune.applied import applied_bass_extension
     from jasper.bass_extension.dynamic import DynamicBassDescriptorError, dynamic_bass_gain_reserve_db
     try:
         bass = applied_bass_extension()
@@ -327,7 +327,7 @@ def check_dsp_apply_state() -> CheckResult:
 def check_active_speaker_applied_graph() -> CheckResult:
     """The durable anchor agrees with the applied profile (ADR-0193)."""
 
-    from ...active_speaker.baseline_profile import applied_record_unreadable, load_applied_baseline_profile_state  # lazy: baseline imports measurement
+    from jasper.active_speaker.tune.applied import applied_record_unreadable, load_applied_baseline_profile_state  # lazy: baseline imports measurement
 
     label = "active speaker applied graph"
     try:

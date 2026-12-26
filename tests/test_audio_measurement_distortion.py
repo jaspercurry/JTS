@@ -11,15 +11,16 @@ import math
 import numpy as np
 import pytest
 
-from jasper.audio_measurement import deconv
-from jasper.audio_measurement.deconv import (
+from jasper.audio_measurement.response import deconv
+from jasper.audio_measurement.stimulus.harmonic_windows import (
+    harmonic_time_advance_s,
     DEFAULT_HARMONIC_ORDERS,
     PHANTOM_WINDOW_SAFETY,
     image_half_width_s,
     phantom_window_s,
     required_pre_guard_s,
 )
-from jasper.audio_measurement.distortion import (
+from jasper.audio_measurement.program_analysis.distortion import (
     BAND_EDGE_TRIM_OCTAVES,
     DriveLevel,
     analysis_band_hz,
@@ -28,15 +29,15 @@ from jasper.audio_measurement.distortion import (
     order_band_hz,
     read_segment_distortion,
 )
-from jasper.audio_measurement.program import (
-    FrequencyBand,
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.stimulus.program import (
     RoleBand,
     build_measure_program,
     preceding_silence_s,
     render_program_pcm,
     segment_sweep_meta,
 )
-from jasper.audio_measurement.excitation import DECONV_PRE_GUARD_S
+from jasper.audio_measurement.stimulus.excitation import DECONV_PRE_GUARD_S
 
 # From the owner's banked 2-way rounds, so the fixtures use `L` values that the corpus has.
 WOOFER_BAND_HZ = (150.0, 4000.0)
@@ -128,9 +129,9 @@ def test_the_production_pre_guard_wraps_every_image_and_ours_does_not():
     needed = required_pre_guard_s(meta, DEFAULT_HARMONIC_ORDERS)
 
     assert needed > DECONV_PRE_GUARD_S
-    assert deconv.harmonic_time_advance_s(meta, 2) > DECONV_PRE_GUARD_S
+    assert harmonic_time_advance_s(meta, 2) > DECONV_PRE_GUARD_S
 
-    from jasper.audio_measurement.program_analysis import deconvolve_window
+    from jasper.audio_measurement.program_analysis.response import deconvolve_window
 
     wrapped, pre = deconvolve_window(
         capture, segment, anchor, rate, pre_guard_s=DECONV_PRE_GUARD_S,
@@ -151,7 +152,7 @@ def test_the_pre_guard_covers_every_window_the_read_cuts():
         meta = segment_sweep_meta(_program().segment(segment_id))
         guard = required_pre_guard_s(meta, DEFAULT_HARMONIC_ORDERS)
         for order in (1, *DEFAULT_HARMONIC_ORDERS):
-            edge = deconv.harmonic_time_advance_s(meta, order) + image_half_width_s(
+            edge = harmonic_time_advance_s(meta, order) + image_half_width_s(
                 meta, order
             )
             assert guard > edge, f"{segment_id} H{order} image"
@@ -166,8 +167,8 @@ def test_the_floor_window_sits_nearer_the_arrival_than_its_image():
     meta = segment_sweep_meta(_program().segment("sweep_w"))
     for order in DEFAULT_HARMONIC_ORDERS:
         centre, _half = phantom_window_s(meta, order)
-        assert centre < deconv.harmonic_time_advance_s(meta, order)
-        assert centre > deconv.harmonic_time_advance_s(meta, order - 1)
+        assert centre < harmonic_time_advance_s(meta, order)
+        assert centre > harmonic_time_advance_s(meta, order - 1)
 
 
 def test_every_shipped_measure_sweep_has_room_for_its_own_images():
@@ -223,7 +224,7 @@ def test_each_order_reaches_its_own_edge_and_no_further():
 
 def test_calibration_is_applied_at_each_curve_s_own_acoustic_frequency():
     """A harmonic is corrected at ``N·f``, never at ``f``."""
-    from jasper.audio_measurement.calibration import CalibrationCurve
+    from jasper.audio_measurement.mic.calibration import CalibrationCurve
 
     program = _program()
     capture = _captured_through(program, a=0.03, b=0.01)
@@ -310,7 +311,7 @@ def test_drive_level_names_every_reference_it_reports():
 
 
 def test_the_ir_seam_is_the_whole_read_and_records_what_it_is_told():
-    from jasper.audio_measurement.program_analysis import deconvolve_window
+    from jasper.audio_measurement.program_analysis.response import deconvolve_window
 
     program = _program()
     capture = _captured_through(program, a=0.03, b=0.01)
@@ -366,14 +367,14 @@ def _ir_layout(meta, rate: int = 48_000) -> tuple[np.ndarray, int]:
 
 
 def test_the_phantom_window_sees_no_image_and_sits_where_it_claims():
-    from jasper.audio_measurement.distortion import _phantom_floor_ir
+    from jasper.audio_measurement.program_analysis.distortion import _phantom_floor_ir
 
     rate = 48_000
     meta = segment_sweep_meta(_program().segment("sweep_w"))
     full_ir, peak = _ir_layout(meta, rate)
     for order in (1, 2, 3):
         centre = peak - int(
-            round(deconv.harmonic_time_advance_s(meta, order) * rate)
+            round(harmonic_time_advance_s(meta, order) * rate)
         )
         hw = int(round(image_half_width_s(meta, order) * rate))
         full_ir[centre - hw : centre + hw + 1] = 1.0
@@ -390,9 +391,9 @@ def test_the_phantom_window_sees_no_image_and_sits_where_it_claims():
         )
         clearance = min(
             advance
-            - deconv.harmonic_time_advance_s(meta, order - 1)
+            - harmonic_time_advance_s(meta, order - 1)
             - image_half_width_s(meta, order - 1),
-            deconv.harmonic_time_advance_s(meta, order)
+            harmonic_time_advance_s(meta, order)
             - image_half_width_s(meta, order)
             - advance,
         )

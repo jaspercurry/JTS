@@ -13,7 +13,7 @@ import re
 import pytest
 
 from jasper.platform.json_fields import CodedFieldError
-from jasper.active_speaker.design_draft import (
+from jasper.active_speaker.declaration.draft import (
     build_design_draft,
     design_draft_view,
     normalise_driver_research,
@@ -21,7 +21,7 @@ from jasper.active_speaker.design_draft import (
     normalise_manual_settings,
     save_design_draft,
 )
-from jasper.active_speaker.driver_safety import (
+from jasper.active_speaker.declaration.driver_safety import (
     DRIVER_RESEARCH_KIND,
     DRIVER_SAFETY_PROFILE_KIND,
     DriverSafetyProfileError,
@@ -29,20 +29,21 @@ from jasper.active_speaker.driver_safety import (
     compute_driver_safety_profile,
     driver_research_targets,
 )
-from jasper.active_speaker.driver_safety_prompt import build_driver_research_prompt
-from jasper.active_speaker.driver_protection import (
+from jasper.active_speaker.declaration.research_prompt import build_driver_research_prompt
+from jasper.active_speaker.declaration.driver_protection import (
     LOW_LIMIT_PLAUSIBILITY_FACTOR,
     driver_low_limit_plausibility_band_hz,
 )
-from jasper.active_speaker.excitation_safety_plan import (
+from jasper.active_speaker.declaration.excitation_limits import (
     ExcitationSafetyPlanError,
     ExcitationSafetyPlanRefusal,
     driver_excitation_limits,
     resolve_driver_excitation_ceilings,
 )
-from jasper.active_speaker.measurement import active_driver_targets
-from jasper.active_speaker.measurement_emit import load_tuning_declaration, MeasurementGraphRefused
-from jasper.active_speaker.test_signal_plan import DEFAULT_DRIVER_SWEEP_DURATION_S, DRIVER_SWEEP_DURATIONS_S
+from jasper.active_speaker.declaration.driver_targets import active_driver_targets
+from jasper.active_speaker.tune.compile import load_tuning_declaration
+from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
+from jasper.active_speaker.declaration.sweep_bounds import DEFAULT_DRIVER_SWEEP_DURATION_S, DRIVER_SWEEP_DURATIONS_S
 from jasper.output.topology import OutputTopology
 from tests.active_speaker_fixtures import mono_output_topology
 from tests.output_topology_fixtures import saved_group, saved_topology
@@ -289,7 +290,7 @@ def test_prompt_projects_driver_identity_installation_and_build_notes() -> None:
 
 
 def test_prompt_states_the_crossover_vocabulary_the_saver_accepts() -> None:
-    from jasper.active_speaker.declaration_vocabulary import (
+    from jasper.active_speaker.declaration.vocabulary import (
         supported_declaration_filter_types,
         supported_declaration_slopes_db_per_octave,
     )
@@ -785,7 +786,7 @@ def test_an_implausible_low_limit_refuses_the_research_reply_and_warns_the_typis
     assert refused.value.code == "research_low_limit_implausible"
 
     # A published figure inside the band passes, also below the class default.
-    from jasper.active_speaker.driver_safety import (
+    from jasper.active_speaker.declaration.driver_safety import (
         validate_research_low_limit_plausibility,
     )
 
@@ -1036,7 +1037,7 @@ _TWEETER_STYLE_FLOORS = [
 
 
 def test_tweeter_style_floor_mirror_covers_every_registered_style() -> None:
-    from jasper.active_speaker.driver_protection import _STYLE_HIGH_PASS_HZ
+    from jasper.active_speaker.declaration.driver_protection import _STYLE_HIGH_PASS_HZ
 
     missing = sorted(set(_STYLE_HIGH_PASS_HZ) - {style for style, _ in _TWEETER_STYLE_FLOORS})
     assert not missing, (
@@ -1139,7 +1140,7 @@ def test_prompt_limits_are_read_from_code_policy_not_restated(
     style: str,
     expected_floor: float,
 ) -> None:
-    from jasper.active_speaker.driver_protection import driver_protection_profile
+    from jasper.active_speaker.declaration.driver_protection import driver_protection_profile
 
     policy = driver_protection_profile("tweeter", driver_style=style)
     assert policy.min_highpass_hz == expected_floor
@@ -1185,7 +1186,7 @@ def test_prompt_limits_are_read_from_code_policy_not_restated(
     [{"kind": "highpass", "cutoff_hz": 3000}],
 ])
 def test_protection_filter_without_numbers_is_refused(declared) -> None:
-    from jasper.active_speaker.driver_safety import _normalise_protection_filters
+    from jasper.active_speaker.declaration.driver_safety import _normalise_protection_filters
 
     with pytest.raises(DriverSafetyProfileError) as excinfo:
         _normalise_protection_filters(declared, "driver.required_protection_filters")
@@ -1363,7 +1364,7 @@ def _cx120_profile(*, tweeter_peak_dbfs: float | None) -> dict:
 def test_the_ask_no_longer_writes_a_level_ceiling_it_will_read_back() -> None:
     """A level that the prompt states would come back and read as a declaration."""
 
-    from jasper.active_speaker.driver_protection import driver_protection_profile
+    from jasper.active_speaker.declaration.driver_protection import driver_protection_profile
 
     policy = driver_protection_profile("tweeter", driver_style="dome_tweeter")
     prompt = _mono_prompt()

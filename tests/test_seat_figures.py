@@ -13,9 +13,9 @@ from typing import Any
 import numpy as np
 import pytest
 
-from jasper.audio_measurement import seat_figures
-from jasper.audio_measurement.analysis import CANONICAL_SHOULDER_RATIOS
-from jasper.audio_measurement.band_ladders import UPPER_BANDS_HZ
+from jasper.audio_measurement.response import seat_figures
+from jasper.audio_measurement.response.magnitude import CANONICAL_SHOULDER_RATIOS
+from jasper.audio_measurement.response.band_ladders import UPPER_BANDS_HZ
 
 #: Speed of sound, m/s, for the image model below.
 SPEED_OF_SOUND_M_S = 343.0

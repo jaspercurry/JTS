@@ -10,7 +10,8 @@ import numpy as np
 import pytest
 from scipy.signal import fftconvolve
 
-from jasper.audio_measurement import deconv, sweep
+from jasper.audio_measurement.response import deconv
+from jasper.audio_measurement.stimulus import sweep
 from tests._deconvolve import deconvolve
 
 
@@ -171,7 +172,7 @@ def test_cap_capture_length_truncates_floors_and_disables(caplog):
     ) is within
 
     overlong = np.zeros(int(10 * sr), dtype=np.float64)  # 80000 samples
-    with caplog.at_level(logging.WARNING, logger="jasper.audio_measurement.deconv"):
+    with caplog.at_level(logging.WARNING, logger="jasper.audio_measurement.response.deconv"):
         capped = deconv.cap_capture_length(
             overlong, sweep_len=sweep_len, sample_rate=sr, max_capture_seconds=2.0,
         )
@@ -204,7 +205,7 @@ def test_deconv_caps_overlong_capture(caplog):
     overlong = np.concatenate([base, np.zeros(20 * sr, dtype=np.float64)])
     assert len(overlong) > cap_samples
 
-    with caplog.at_level(logging.WARNING, logger="jasper.audio_measurement.deconv"):
+    with caplog.at_level(logging.WARNING, logger="jasper.audio_measurement.response.deconv"):
         ir_capped = deconvolve(
             overlong, sig.astype(np.float64),
             sample_rate=sr, max_capture_seconds=cap_s,
@@ -232,7 +233,7 @@ def test_deconv_default_cap_leaves_normal_capture_untouched(caplog):
     captured = _convolve_with_ir(sig, ir_truth).astype(np.float64)
     assert len(captured) < int(deconv.DEFAULT_MAX_CAPTURE_SECONDS * sr)
 
-    with caplog.at_level(logging.WARNING, logger="jasper.audio_measurement.deconv"):
+    with caplog.at_level(logging.WARNING, logger="jasper.audio_measurement.response.deconv"):
         ir_default = deconvolve(
             captured, sig.astype(np.float64), sample_rate=sr,
         )

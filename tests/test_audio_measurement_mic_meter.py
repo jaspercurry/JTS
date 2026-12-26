@@ -4,7 +4,7 @@
 
 import pytest
 
-from jasper.audio_measurement.mic_meter import classify_mic_meter
+from jasper.audio_measurement.mic.meter import classify_mic_meter
 
 
 @pytest.mark.parametrize(("value", "status"), [

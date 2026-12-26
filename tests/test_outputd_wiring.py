@@ -223,7 +223,7 @@ def _emit_shipped_cutover_config(monkeypatch, tmp_path) -> str:
     monkeypatch.setattr("jasper.platform.env_load.BASE_ENV_PATH", str(tmp_path / "jasper.env"))
     monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(tmp_path / "topology.json"))
 
-    from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
+    from jasper.active_speaker.graph.emit.flat import emit_flat_outputd_cutover_config
 
     return emit_flat_outputd_cutover_config()
 
@@ -269,7 +269,7 @@ def test_shipped_cutover_seed_is_byte_identical_to_the_emitter(monkeypatch, tmp_
              import jasper.platform.env_load as e; \\
              e.FANIN_ENV_PATH = '/tmp/absent-fanin.env'; \\
              e.BASE_ENV_PATH = '/tmp/absent-jasper.env'; \\
-             from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config as g; \\
+             from jasper.active_speaker.graph.emit.flat import emit_flat_outputd_cutover_config as g; \\
              open('deploy/camilladsp/outputd-cutover.yml', 'w').write(g())"
     """
     cutover = REPO / "deploy" / "camilladsp" / "outputd-cutover.yml"

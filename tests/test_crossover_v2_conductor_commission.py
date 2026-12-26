@@ -19,10 +19,8 @@ def test_bind_program_playback_seams_is_the_play_transaction_and_confirms_strict
     tmp_path,
 ):
     """What the binding still owns after wave 6b, and what it hands off."""
-    from jasper.active_speaker.crossover_v2 import composition
-    from jasper.active_speaker.crossover_v2.composition import (
-        bind_program_playback_seams,
-    )
+    from jasper.active_speaker.capture import wiring as capture_wiring
+    from jasper.active_speaker.capture.wiring import bind_program_playback_seams
     from jasper.camilla.client import CamillaConfigRejected
 
     calls: list = []
@@ -84,7 +82,7 @@ def test_bind_program_playback_seams_is_the_play_transaction_and_confirms_strict
     # play transaction proper.
     assert set(seams) == {"play_wav", "readmit", "writer_lock"}
 
-    from jasper.active_speaker.program_playback import ProgramPlaybackError
+    from jasper.active_speaker.capture.playback import ProgramPlaybackError
 
     # ``confirm_graph_is_live`` moved WITH the binding to ``composition`` —
     # the session graph calls it, and its strictness is the same three claims
@@ -93,18 +91,18 @@ def test_bind_program_playback_seams_is_the_play_transaction_and_confirms_strict
     # Default-fill tolerance: the readback is a normalized SUPERSET of the
     # submitted text, and a load is still CONFIRMED.
     cam.live = "program: graph\n"
-    asyncio.run(composition.confirm_graph_is_live(cam, "program: graph\n"))
+    asyncio.run(capture_wiring.confirm_graph_is_live(cam, "program: graph\n"))
     # A genuinely different graph is still rejected — the check is strict
     # equality of normalized fingerprints, not a subset comparison.
     cam.live = "different: graph\n"
     with pytest.raises(ProgramPlaybackError, match="load was not confirmed"):
         asyncio.run(
-            composition.confirm_graph_is_live(cam, "program: graph\n")
+            capture_wiring.confirm_graph_is_live(cam, "program: graph\n")
         )
     # Comment-only differences are benign: camilla's serde drops them.
     cam.live = "program: graph\n"
-    asyncio.run(composition.confirm_graph_is_live(cam, "# a note\nprogram: graph\n"))
+    asyncio.run(capture_wiring.confirm_graph_is_live(cam, "# a note\nprogram: graph\n"))
     # A submitted config camilla itself refuses is a NAMED refusal, distinct
     # from a mismatch, so hardware triage can tell the two apart.
     with pytest.raises(ProgramPlaybackError, match="normalization failed"):
-        asyncio.run(composition.confirm_graph_is_live(cam, "!!not-yaml\n"))
+        asyncio.run(capture_wiring.confirm_graph_is_live(cam, "!!not-yaml\n"))

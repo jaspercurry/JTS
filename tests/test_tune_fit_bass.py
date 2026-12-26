@@ -14,9 +14,9 @@ from typing import Any
 
 import pytest
 
-from jasper.active_speaker.crossover_v2.round_inputs import PACKET_FILENAME
-from jasper.active_speaker.measurement_programs import PURPOSE_REFERENCE, preset
-from jasper.active_speaker.rear_calibration import KIND, SCHEMA, chain, combo
+from jasper.active_speaker.takes.round_inputs import PACKET_FILENAME
+from jasper.active_speaker.plan.programs import PURPOSE_REFERENCE, preset
+from jasper.active_speaker.graph.rear_stage import KIND, SCHEMA, chain, combo
 from jasper.cli import tune
 
 from tests.active_speaker_fixtures import _full_range_stereo

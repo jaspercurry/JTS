@@ -14,12 +14,12 @@ from typing import Any
 
 import pytest
 
-from jasper.active_speaker import wizard_client
+from jasper.active_speaker.run import wizard_client
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.tuning_calls import BIN, TUNE
-from jasper.audio_measurement import calibration
-from jasper.audio_measurement.household_mic import read_household_mic
-from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
+from jasper.audio_measurement.mic import calibration
+from jasper.audio_measurement.mic.household import read_household_mic
+from jasper.audio_measurement.geometry.rig import DeclaredGeometry
 from jasper.cli import _refusal, _vendor_calibration, basic_profile, mic_calibration, tune
 
 SAMPLE_CAL = "20 -1\n100 0\n1000 1\n"

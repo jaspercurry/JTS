@@ -9,27 +9,28 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from jasper.active_speaker.crossover_v2 import room_views
+from jasper.active_speaker.room import views as room_views
 from jasper.active_speaker.tuning_calls import tune_call
-from jasper.active_speaker.crossover_v2.room_prescription import read_room_median
-from jasper.active_speaker.crossover_v2.room_selection import select_seat_takes
-from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
-from jasper.active_speaker.crossover_v2.record_index import measurement_documents
-from jasper.active_speaker.crossover_v2.refusal_copy import REASON_REGISTRY
-from jasper.active_speaker.bundles import mark_state
-from jasper.active_speaker.crossover_v2.round_inputs import (
+from jasper.active_speaker.room.prescription import read_room_median
+from jasper.active_speaker.room.selection import select_seat_takes
+from jasper.active_speaker.takes.round_inputs import take_artifact_path
+from jasper.active_speaker.takes.index import measurement_documents
+from jasper.active_speaker.refusals import REASON_REGISTRY
+from jasper.active_speaker.takes.bundle import mark_state
+from jasper.active_speaker.takes.round_inputs import (
     SetTakes, round_artifact_dir, round_inputs, with_records,
 )
-from jasper.active_speaker.round_bank import bank_round
-from jasper.active_speaker.crossover_v2.window_view import window_view
-from jasper.active_speaker.run_manifest import RUN_MANIFEST_FILENAME, kept_measurements
+from jasper.active_speaker.rounds.bank import bank_round
+from jasper.active_speaker.diagnosis.window_view import window_view
+from jasper.active_speaker.takes.manifest import RUN_MANIFEST_FILENAME, kept_measurements
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED
-from jasper.audio_measurement.program import stimulus_shape_id
+from jasper.audio_measurement.stimulus.program import stimulus_shape_id
 from jasper.cli._refusal import EXIT_REFUSED
 from jasper.cli._report import render_report
 from jasper.cli import tune
-from jasper.cli.round_views import run_bookkeeping
-from jasper.cli.round_views._common import RoundSetRefused, resolve_set
+from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
+from jasper.active_speaker.takes.manifest import RoundSetRefused
+from jasper.active_speaker.takes.round_inputs import resolve_set
 from tests.crossover_v2_banked_round import bank_seat_round, SEAT_GRID_HZ
 from tests.crossover_v2_fixtures import bank_capture_round
 from tests.run_manifest_fixture import manifest_set, write_manifest

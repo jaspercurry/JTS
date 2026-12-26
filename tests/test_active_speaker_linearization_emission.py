@@ -12,18 +12,18 @@ import sys
 import pytest
 import yaml
 
-from jasper.active_speaker import program_headroom
-from jasper.active_speaker.branch_chain import branch_headroom_db
-from jasper.active_speaker.camilla_names import (
+from jasper.active_speaker.graph import headroom as graph_headroom
+from jasper.active_speaker.graph.branch_chain import branch_headroom_db
+from jasper.active_speaker.graph.names import (
     blend_correction_name, driver_linearization_peak_name, driver_linearization_shelf_name,
     driver_linearization_taper_name, room_peq_name,
 )
-from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
-from jasper.active_speaker.crossover_section import CrossoverSection
-from jasper.active_speaker.graph.active_verifier import LINEARIZATION_HEADROOM_UNPROVEN_CODE
-from jasper.active_speaker.graph_types import GRAPH_APPROVED_ACTIVE_RUNTIME
-from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
-from jasper.active_speaker.runtime_contract import classify_camilla_graph
+from jasper.active_speaker.graph.emit.baseline import emit_active_speaker_baseline_config
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection
+from jasper.active_speaker.graph.proof.active import LINEARIZATION_HEADROOM_UNPROVEN_CODE
+from jasper.active_speaker.graph.proof.verdict import GRAPH_APPROVED_ACTIVE_RUNTIME
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError, ActiveSpeakerPreset
+from jasper.active_speaker.graph.proof.classify import classify_camilla_graph
 from jasper.bass_extension.dynamic_graph import PREFIX, validated_base_graph
 from jasper.platform.biquad import PEAK_EPS_DB, SHELF_Q, PeqFilter
 from tests._log_events import event_fields
@@ -37,7 +37,7 @@ ACTIVE_PCM = "hw:CARD=DAC8x,DEV=0"
 
 def test_importing_camilla_yaml_does_not_load_numpy():
     subprocess.run(
-        [sys.executable, "-c", "import sys; import jasper.active_speaker.camilla_yaml; assert 'numpy' not in sys.modules"],
+        [sys.executable, "-c", "import sys; import jasper.active_speaker.graph.emit; assert 'numpy' not in sys.modules"],
         check=True,
         timeout=30,
     )
@@ -148,7 +148,7 @@ def test_a_chain_the_fit_cannot_make_is_refused(filters):
 
 def test_baseline_write_logs_the_shelf_realization(tmp_path, caplog):
     out = tmp_path / "baseline.yml"
-    with caplog.at_level("INFO", logger="jasper.active_speaker.camilla_yaml.document"):
+    with caplog.at_level("INFO", logger="jasper.active_speaker.graph.emit.document"):
         text = _emit(out_path=out, linearization={
             "tweeter": [_lowshelf(), _peak(6000.0, -4.0), _taper()], "woofer": [_peak(300.0, -2.0)]})
     assert out.read_text() == text
@@ -218,7 +218,7 @@ def test_one_epsilon_decides_what_is_uncharged_and_what_proves(trim_db, charged)
     """ADR-0385: a netted peak at or under ``PEAK_EPS_DB`` rides uncharged, and one over it pays
     the whole margin, so no graph the emitter writes lands between the charge and the verifier."""
     text = _emit(corrections={"woofer": {"gain_db": trim_db}}, linearization={"woofer": [_peak(100.0, 4.0, q=1.0)]})
-    peak = program_headroom.program_peak(yaml.safe_load(text)).db
+    peak = graph_headroom.program_peak(yaml.safe_load(text)).db
     assert 0.0 < peak <= 0.01, "premise: a peak over unity by less than 0.01 dB"
     assert (peak > PEAK_EPS_DB) is charged
     assert -_headroom_gain_db(text) == pytest.approx(peak + 1.0 if charged else 0.0, abs=1e-4)
@@ -384,15 +384,15 @@ def test_only_a_graph_that_can_exceed_unity_is_evaluated(
     def evaluate(*_args, **_kwargs):
         raise _Evaluated
 
-    monkeypatch.setattr(program_headroom, "complex_channel_transfer", evaluate)
+    monkeypatch.setattr(graph_headroom, "complex_channel_transfer", evaluate)
     payload = yaml.safe_load(_emit(layout, **emit_kwargs))
     if edit is not None:
         edit(payload)
     if evaluated:
         with pytest.raises(_Evaluated):
-            program_headroom.program_peak(payload, charged=True)
+            graph_headroom.program_peak(payload, charged=True)
     else:
-        assert program_headroom.program_peak(payload, charged=True)[:2] == (0.0, None)
+        assert graph_headroom.program_peak(payload, charged=True)[:2] == (0.0, None)
 
 
 def _swap_shelf_and_peak(payload: dict) -> None:
@@ -422,6 +422,6 @@ def test_reproof_refuses_a_chain_that_does_not_match_its_names(tamper):
 ])
 def test_an_active_graph_without_one_finite_headroom_gain_is_malformed(headroom):
     """#5909: every emitted active program graph carries one finite pre-split ``Gain``."""
-    with pytest.raises(program_headroom.ProgramHeadroomUnreadable) as refused:
-        program_headroom.graph_headroom_db(f"filters: {{{program_headroom.PROGRAM_HEADROOM_FILTER}: {headroom}}}")
+    with pytest.raises(graph_headroom.ProgramHeadroomUnreadable) as refused:
+        graph_headroom.graph_headroom_db(f"filters: {{{graph_headroom.PROGRAM_HEADROOM_FILTER}: {headroom}}}")
     assert refused.value.code == "program_headroom_unreadable"

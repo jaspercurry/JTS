@@ -15,10 +15,10 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from jasper.active_speaker.crossover_v2 import room_selection
-from jasper.active_speaker.crossover_v2.record_index import measurement_documents, record_path
-from jasper.cli.round_views._common import ARTIFACT_BY_VIEW
-from jasper.audio_measurement.room_limits import spatial_support
+from jasper.active_speaker.room import selection as room_selection
+from jasper.active_speaker.takes.index import measurement_documents, record_path
+from jasper.active_speaker.diagnosis.view_catalog import ARTIFACT_BY_VIEW
+from jasper.active_speaker.room.limits import spatial_support
 
 
 @pytest.fixture(autouse=True)

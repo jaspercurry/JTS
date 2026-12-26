@@ -17,40 +17,42 @@ from typing import Any
 
 import pytest
 
-from jasper.active_speaker import commission_wiring, design_draft
-from jasper.active_speaker.crossover_v2.refusal_copy import (
+from jasper.active_speaker.declaration import (
+    commission_preset, draft as declaration_draft,
+)
+from jasper.active_speaker.refusals import (
     REASON_MEASUREMENT_TARGETS_MISSING,
     REASON_SPEAKER_SHAPE_UNSUPPORTED,
     REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS,
     CrossoverV2Refused,
 )
-from jasper.active_speaker import excitation_safety_plan as excitation_safety_plan_mod
-from jasper.active_speaker.profile import ActiveSpeakerPreset, DRIVER_ROLES_BY_WAY
+from jasper.active_speaker.declaration import excitation_limits as excitation_safety_plan_mod
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset, DRIVER_ROLES_BY_WAY
 from jasper.output.dac import HIFIBERRY_DAC8X
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.active_speaker.playback_route import ACTIVE_PLAYBACK_DEVICE_ENV
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.active_speaker.graph.output_route import ACTIVE_PLAYBACK_DEVICE_ENV
 from jasper.output.topology import (
     OutputTopology,
     crossover_speaker_groups,
 )
-from jasper.active_speaker.crossover_v2 import conductor_context as v2ctx
+from jasper.active_speaker.plan import speaker_inputs as v2ctx
 from jasper.web import correction_crossover_v2 as v2host
 from tests._log_events import event_fields
 from tests.crossover_v2_fixtures import fake_measurement_mic
 from tests.active_speaker_fixtures import _active_topology, _full_range_stereo, current_research, epique_preset, mono_output_topology
 from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 from tests.test_active_speaker_protection_floor import _driver_research
-from jasper.active_speaker.measurement import active_driver_targets
+from jasper.active_speaker.declaration.driver_targets import active_driver_targets
 from tests.test_active_speaker_crossover_preview import _research as preview_research
 from tests.test_active_speaker_profile import _three_way_preset
 from tests.test_rear_output_foundation import _rear_pair
-from jasper.active_speaker.crossover_preview import build_crossover_preview
-from jasper.active_speaker.branch_chain import confirmed_protection_sections
-from jasper.active_speaker.candidate_parts import candidate_from_design_draft
-from jasper.active_speaker.crossover_v2.programs import excitation_from_context
-from jasper.active_speaker.measurement_emit import MeasurementGraphProfile, compile_tuning_graph, park_muted_outputs
-from jasper.active_speaker.program_admission import readmit_summed_program_from_wav
-from jasper.audio_measurement.program import write_program_wav
+from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
+from jasper.active_speaker.graph.branch_chain import confirmed_protection_sections
+from jasper.active_speaker.tune.base import candidate_from_design_draft
+from jasper.active_speaker.plan.stimuli import excitation_from_context
+from jasper.active_speaker.tune.compile import MeasurementGraphProfile, compile_tuning_graph, park_muted_outputs
+from jasper.active_speaker.capture.admission import readmit_summed_program_from_wav
+from jasper.audio_measurement.stimulus.program import write_program_wav
 
 def _topology(device_id: str, count: int, *, card_id: str | None = None) -> OutputTopology:
     return saved_topology(
@@ -93,15 +95,15 @@ def stereo_declaration(*, floors=(3000.0, 3000.0), caps=(-30.0, -30.0), sweeps=(
                       level_duration_limits={"max_effective_peak_dbfs": caps[side] if tweeter else -12.0,
                                              "max_sweep_duration_s": sweeps[side] if tweeter else 6.0},
                       **({"recommended_highpass_hz": floors[side]} if tweeter else {}))
-    draft = design_draft.build_design_draft(topology, driver_research=research, operator_inputs=inputs,
+    draft = declaration_draft.build_design_draft(topology, driver_research=research, operator_inputs=inputs,
                                             created_at="2026-08-14T12:00:00Z")
-    return (topology, design_draft.design_draft_view(draft, topology=topology),
+    return (topology, declaration_draft.design_draft_view(draft, topology=topology),
             {"active": True, "setup": {"status": "ready"}, "targets": {"drivers": active_driver_targets(topology)}})
 
 
 # Bound before the autouse stub below replaces them. Some tests put them back.
-_REAL_RESOLVE_PRESET = commission_wiring.resolve_commission_preset
-_REAL_LOAD_DESIGN_DRAFT = design_draft.load_design_draft
+_REAL_RESOLVE_PRESET = commission_preset.resolve_commission_preset
+_REAL_LOAD_DESIGN_DRAFT = declaration_draft.load_design_draft
 _REAL_RESOLVE_CEILINGS = excitation_safety_plan_mod.resolve_driver_excitation_ceilings
 _REAL_SWEEP_DURATION_LIMIT = excitation_safety_plan_mod.effective_sweep_duration_limit_s
 
@@ -110,8 +112,8 @@ _REAL_SWEEP_DURATION_LIMIT = excitation_safety_plan_mod.effective_sweep_duration
 def _stub_non_topology_inputs(monkeypatch):
     """Only the topology and the playback device stay real."""
     preset = epique_preset()
-    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", lambda topo, preview: preset)
-    monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: _stub_draft(_status()["targets"]["drivers"]))
+    monkeypatch.setattr(commission_preset, "resolve_commission_preset", lambda topo, preview: preset)
+    monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: _stub_draft(_status()["targets"]["drivers"]))
     # The real step reads the saved topology and draft of this machine.
     monkeypatch.setattr(v2ctx, "ensure_crossover_preview_ready", lambda design_draft=None: None)
     monkeypatch.setattr(
@@ -144,7 +146,7 @@ def _passive_topology(monkeypatch) -> OutputTopology:
     topology = mono_output_topology(mode="full_range_passive")
     _patch_topology(monkeypatch, topology)
     # Not the 2-way preset of the autouse stub.
-    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", _REAL_RESOLVE_PRESET)
+    monkeypatch.setattr(commission_preset, "resolve_commission_preset", _REAL_RESOLVE_PRESET)
     monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
     return topology
 
@@ -170,7 +172,7 @@ def test_a_subless_passive_speaker_opens_a_session(monkeypatch, _passive_topolog
 def test_a_normal_speaker_with_no_saved_draft_opens_a_session(monkeypatch, tmp_path, layout):
     """See ADR-0485 and ADR-0486."""
     topology = _full_range_stereo() if layout == "stereo" else mono_output_topology(mode="full_range_passive")
-    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", _REAL_RESOLVE_PRESET)
+    monkeypatch.setattr(commission_preset, "resolve_commission_preset", _REAL_RESOLVE_PRESET)
     monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE", str(tmp_path / "draft.json"))
     context = _open_with_real_readers(monkeypatch, topology, None, _passive_status(topology))
 
@@ -198,7 +200,7 @@ def test_the_session_refuses_by_a_registered_code(
     if mutate in {"preset", "unsupported"}:
         preset = (ActiveSpeakerPreset.from_mapping(_three_way_preset("mono")) if mutate == "preset"
                   else replace(epique_preset(), way_count=4))
-        monkeypatch.setattr(commission_wiring, "resolve_commission_preset", lambda topo, preview: preset)
+        monkeypatch.setattr(commission_preset, "resolve_commission_preset", lambda topo, preview: preset)
     else:
         status["targets"] = {"drivers": []}
 
@@ -212,8 +214,8 @@ def test_the_session_refuses_by_a_registered_code(
 def test_cardioid_opens_a_session(monkeypatch, layout):
     preset, topology = _rear_pair(layout)
     status = _passive_status(topology)
-    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", lambda topo, preview: preset)
-    monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: _stub_draft(status["targets"]["drivers"]))
+    monkeypatch.setattr(commission_preset, "resolve_commission_preset", lambda topo, preview: preset)
+    monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: _stub_draft(status["targets"]["drivers"]))
     monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
 
     context = v2ctx.resolve_conductor_context(status, topology=topology)
@@ -230,7 +232,7 @@ def test_resolves_real_playback_device_from_a_verified_topology(monkeypatch):
     draft["driver_research"]["crossover_candidates"][0]["frequency_hz"] = 3200
     preview = build_crossover_preview(draft)
     monkeypatch.setattr(v2ctx, "ensure_crossover_preview_ready", lambda design_draft=None: preview)
-    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", _REAL_RESOLVE_PRESET)
+    monkeypatch.setattr(commission_preset, "resolve_commission_preset", _REAL_RESOLVE_PRESET)
 
     context = v2ctx.resolve_conductor_context(_status())
 
@@ -243,7 +245,7 @@ def test_resolves_real_playback_device_from_a_verified_topology(monkeypatch):
 def test_a_stale_baseline_topology_opens_the_session_and_says_so(
     monkeypatch, caplog,
 ):
-    from jasper.active_speaker._common import BASELINE_TOPOLOGY_CHANGED
+    from jasper.active_speaker.declaration.driver_fields import BASELINE_TOPOLOGY_CHANGED
 
     topo = _topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8")
     _patch_topology(monkeypatch, topo)
@@ -298,7 +300,7 @@ def test_driver_spacing_m_resolver_default_pins_todays_unknown_behavior(monkeypa
 
 
 def test_declared_driver_spacing_reaches_the_conductor_context(monkeypatch):
-    from jasper.audio_measurement.program_analysis import MeasurementGeometry
+    from jasper.audio_measurement.program_analysis.model import MeasurementGeometry
 
     topo = _topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8")
     _patch_topology(monkeypatch, topo)
@@ -321,7 +323,7 @@ def test_declared_driver_spacing_reaches_the_conductor_context(monkeypatch):
         },
         "manual_settings": {"driver_spacing_mm": 150},
     }
-    monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: draft)
+    monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: draft)
 
     context = v2ctx.resolve_conductor_context(_status())
 
@@ -337,8 +339,8 @@ def test_declared_driver_spacing_reaches_the_conductor_context(monkeypatch):
 
 def test_context_caps_equal_admission_caps_with_jts3_declaration(monkeypatch):
     """The driver caps that the session uses must equal the caps at admission."""
-    from jasper.active_speaker.driver_safety import compute_driver_safety_profile
-    from jasper.active_speaker.measurement import active_driver_targets
+    from jasper.active_speaker.declaration.driver_safety import compute_driver_safety_profile
+    from jasper.active_speaker.declaration.driver_targets import active_driver_targets
 
     topo = _topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8")
     _patch_topology(monkeypatch, topo)
@@ -394,7 +396,7 @@ def test_context_caps_equal_admission_caps_with_jts3_declaration(monkeypatch):
         },
     }
     draft = {"topology": topo.to_dict(), "driver_safety_profile": profile, "manual_settings": settings}
-    monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: draft)
+    monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: draft)
     monkeypatch.setattr(
         excitation_safety_plan_mod,
         "resolve_driver_excitation_ceilings",
@@ -425,9 +427,7 @@ def test_context_caps_equal_admission_caps_with_jts3_declaration(monkeypatch):
     # The composer must get the number that admission compares against. Both
     # drivers declare 6 s; the code allows 12 s and 4 s, so each side of the min
     # decides one role.
-    from jasper.active_speaker.excitation_safety_plan import (
-        effective_sweep_duration_limit_s,
-    )
+    from jasper.active_speaker.declaration.excitation_limits import effective_sweep_duration_limit_s
 
     assert context.driver_sweep_duration_limits_s == {
         "woofer": 6.0,
@@ -452,8 +452,8 @@ def test_a_role_with_no_resolvable_measurement_band_is_simply_absent(monkeypatch
 def test_a_declared_pad_and_diameter_reach_the_conductor_context(monkeypatch):
     """The tweeter's cap comes from its sensitivity with the pad included. Each
     diameter is keyed by its measurement target (ADR-0384)."""
-    from jasper.active_speaker.driver_safety import compute_driver_safety_profile
-    from jasper.active_speaker.measurement import active_driver_targets
+    from jasper.active_speaker.declaration.driver_safety import compute_driver_safety_profile
+    from jasper.active_speaker.declaration.driver_targets import active_driver_targets
 
     topo = _topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8")
     _patch_topology(monkeypatch, topo)
@@ -507,7 +507,7 @@ def test_a_declared_pad_and_diameter_reach_the_conductor_context(monkeypatch):
         },
     }
     draft = {"topology": topo.to_dict(), "driver_safety_profile": profile, "manual_settings": settings}
-    monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: draft)
+    monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: draft)
     monkeypatch.setattr(
         excitation_safety_plan_mod,
         "resolve_driver_excitation_ceilings",
@@ -536,11 +536,11 @@ def _isolated_v2_state(tmp_path, monkeypatch):
 
 
 def test_prepare_v2_session_runs_the_real_conductor_context_resolver(monkeypatch):
-    from jasper.active_speaker import preflight_live
+    from jasper.active_speaker.run import preflight_facts
     from tests.test_preflight import ready_facts
     from tests.crossover_v2_fixtures import _inline_body
 
-    monkeypatch.setattr(preflight_live, "read_preflight_facts", lambda plan, **kw: ready_facts(plan))
+    monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **kw: ready_facts(plan))
     topo = _topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8")
     _patch_topology(monkeypatch, topo)
     # No machine that runs this suite has a microphone.
@@ -571,7 +571,7 @@ def test_a_run_needs_no_saved_level(monkeypatch):
 def _open_with_real_readers(monkeypatch, topology, view, status):
     monkeypatch.setattr(excitation_safety_plan_mod, "resolve_driver_excitation_ceilings", _REAL_RESOLVE_CEILINGS)
     monkeypatch.setattr(excitation_safety_plan_mod, "effective_sweep_duration_limit_s", _REAL_SWEEP_DURATION_LIMIT)
-    monkeypatch.setattr(design_draft, "load_design_draft",
+    monkeypatch.setattr(declaration_draft, "load_design_draft",
                         _REAL_LOAD_DESIGN_DRAFT if view is None else lambda **kw: view)
     monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
     return v2ctx.resolve_conductor_context(status, topology=topology)
@@ -617,7 +617,7 @@ def test_every_output_of_a_role_is_judged_not_the_first_and_last_alone(monkeypat
     status = _status()
     status["targets"]["drivers"] += [{"role": "tweeter", "target_id": f"{side}:tweeter",
                                       "target_fingerprint": f"fp-{side}"} for side in ("a", "b")]
-    monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: _stub_draft(status["targets"]["drivers"]))
+    monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: _stub_draft(status["targets"]["drivers"]))
     monkeypatch.setattr(excitation_safety_plan_mod, "resolve_driver_excitation_ceilings",
                         lambda safety_profile, fingerprint, **kw: (FrequencyBand(20.0, 20000.0),
                                                                     -40.0 if fingerprint == "fp-a" else -30.0))
@@ -631,7 +631,7 @@ def test_every_output_of_a_role_is_judged_not_the_first_and_last_alone(monkeypat
 
 def test_the_session_map_of_a_two_sided_speaker_admits_a_whole_speaker_take(monkeypatch, tmp_path):
     """See ADR-0478."""
-    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", _REAL_RESOLVE_PRESET)
+    monkeypatch.setattr(commission_preset, "resolve_commission_preset", _REAL_RESOLVE_PRESET)
     topology, view, status = stereo_declaration()
     monkeypatch.setattr(v2ctx, "ensure_crossover_preview_ready", build_crossover_preview)
     context = _open_with_real_readers(monkeypatch, topology, view, status)

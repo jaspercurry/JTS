@@ -27,7 +27,7 @@ from jasper.fanin.coupling import (
     resolve_ring_path,
     ring_active_endpoint_armed,
 )
-from jasper.route.ring_wire import resolve_ring_wire
+from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
 from jasper.route.dac_content_ring import (
     DAC_CONTENT_RING_CHANNELS,
     DAC_CONTENT_RING_FILE,

@@ -6,13 +6,13 @@
 
 from __future__ import annotations
 
-from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused, REASON_VOLUME_UNRESOLVED
+from jasper.active_speaker.refusals import CrossoverV2Refused, REASON_VOLUME_UNRESOLVED
 from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_state as v2state
 from jasper.web import correction_crossover_v2_volume as v2volume
 from jasper.fanin.route_health import snapshot_route_health
 
-from jasper.active_speaker.crossover_v2.position_gate import PositionGate
+from jasper.active_speaker.run.position_gate import PositionGate
 
 
 import dataclasses
@@ -20,28 +20,29 @@ import secrets
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from jasper.active_speaker import preflight_live
+from jasper.active_speaker.run import preflight_facts
 from typing import Any, Callable, Mapping
 
-from jasper.active_speaker.angle_capture import LateralWalkRefused
-from jasper.active_speaker.arm_walk import mover_present
-from jasper.active_speaker.candidate_parts import named_base
-from jasper.active_speaker.measurement_programs import near_field_drivers
-from jasper.active_speaker.preflight import PreflightIssue, preflight
-from jasper.active_speaker.run_request import RunRequest, resolve_plan, run_envelope
-from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state
-from jasper.active_speaker.crossover_v2.capture_plan import CapturePlanEntry, build_inline_session_spec
-from jasper.active_speaker.crossover_v2.programs import probe_fader_db
+from jasper.active_speaker.run.stops import LateralWalkRefused
+from jasper.active_speaker.run.arm_walk import mover_present
+from jasper.active_speaker.tune.base import named_base
+from jasper.active_speaker.plan.programs import near_field_drivers
+from jasper.active_speaker.run.preflight import PreflightIssue, preflight
+from jasper.active_speaker.run.request import RunRequest, resolve_plan, run_envelope
+from jasper.active_speaker.tune.applied import load_applied_baseline_profile_state
+from jasper.active_speaker.run.walk import CapturePlanEntry, build_inline_session_spec
+from jasper.active_speaker.plan.stimuli import probe_fader_db
 from jasper.web.correction_run_host import bind_run_door, compose_plan_program, publish_round_packet
-from jasper.active_speaker.plan_run import RunSignals, prepare_plan_captures, preview_schedule
-from jasper.active_speaker.run_manifest import RunManifest, incumbent_fingerprints
-from jasper.active_speaker.bundles import mark_state
-from jasper.active_speaker.session_volume_plan import SessionVolumeRestoreResult
-from jasper.active_speaker.capture_provenance import CaptureProvenanceRecorder
-from jasper.active_speaker.crossover_v2.conductor_context import resolve_conductor_context
-from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL
-from jasper.active_speaker.crossover_v2.summed_alignment import session_reference
-from jasper.audio_measurement.wired_capture import WiredSplMonitor
+from jasper.active_speaker.run.runner import RunSignals, preview_schedule
+from jasper.active_speaker.run.schedule import prepare_plan_captures
+from jasper.active_speaker.takes.manifest import RunManifest, incumbent_fingerprints
+from jasper.active_speaker.takes.bundle import mark_state
+from jasper.active_speaker.capture.session_volume import SessionVolumeRestoreResult
+from jasper.active_speaker.capture.play_context import CaptureProvenanceRecorder
+from jasper.active_speaker.plan.speaker_inputs import resolve_conductor_context
+from jasper.active_speaker.plan.phases import PHASE_LATERAL
+from jasper.active_speaker.crossover.summed_alignment import session_reference
+from jasper.audio_measurement.mic.wired_capture import WiredSplMonitor
 
 V2_CAPTURE_KIND_SESSION = "crossover_v2:session"
 
@@ -65,7 +66,7 @@ class V2PreparedSession:
 
 def _resolve_prepare_wired_mic() -> Any:
     """Resolve once at admission and keep the microphone's refusal code."""
-    from jasper.audio_measurement.wired_capture import WiredCaptureError
+    from jasper.audio_measurement.mic.wired_capture import WiredCaptureError
     from jasper.web import correction_crossover_v2_wired as wired
 
     try:
@@ -91,9 +92,9 @@ def _mint_wired_session(wired_device: Any) -> Any:
 def _wired_stimulus_capture(
     wired_device: Any, evidence_store: Any, *, spl_monitor: WiredSplMonitor,
 ) -> Any:
-    from jasper.active_speaker.crossover_v2.wired_stimulus import (
+    from jasper.active_speaker.capture.wired_stimulus import (  # lazy: ALSA capture boundary
         WiredStimulusCapture,
-    )  # lazy: ALSA capture boundary
+    )
 
     return WiredStimulusCapture(
         device=wired_device, bundle_dir=Path(evidence_store.bundle_dir),
@@ -114,15 +115,13 @@ def prepare_v2_session(
     status: Mapping[str, Any],
     camilla_factory: Any,
 ) -> V2PreparedSession:
-    from jasper.active_speaker.crossover_v2.capture_plan import (
-        wall_clock_ceiling_s,
-    )
-    from jasper.active_speaker.crossover_v2_flow import (  # lazy: avoid measurement-stack import cost on unused paths
+    from jasper.active_speaker.run.walk import wall_clock_ceiling_s
+    from jasper.active_speaker.run.analysis_session import (  # lazy: avoid measurement-stack import cost on unused paths
         CrossoverV2Session,
     )
 
-    from jasper.active_speaker.branch_chain import confirmed_protection_sections
-    from jasper.active_speaker.crossover_v2.contracts import CrossoverV2FlowError
+    from jasper.active_speaker.graph.branch_chain import confirmed_protection_sections
+    from jasper.active_speaker.plan.vocabulary import CrossoverV2FlowError
 
     if set(raw) - {"request", "attest_rig_clear"} or not isinstance(raw.get("request"), Mapping):
         raise CrossoverV2Refused("A run request is required", code="program_plan_shape_invalid")
@@ -145,7 +144,7 @@ def prepare_v2_session(
     except (ValueError, CrossoverV2FlowError) as exc:
         raise _refused(exc) from exc
     # An arm plan plays only on the operator's word that the arm's path is clear.
-    facts = preflight_live.read_preflight_facts(request, context=context,
+    facts = preflight_facts.read_preflight_facts(request, context=context,
                                                 mover_available=mover_present(request.mover),
                                                 rig_clear_attested=raw.get("attest_rig_clear") is True)
     report = preflight(request, facts)

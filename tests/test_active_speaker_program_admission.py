@@ -20,60 +20,64 @@ pytestmark = pytest.mark.usefixtures("isolated_candidate_bank")
 import yaml
 from scipy.io import wavfile
 
-from jasper.active_speaker import commission_wiring, design_draft
-from jasper.active_speaker.camilla_yaml.decorate_rear import _mute_unfitted_rear_outputs
-from jasper.active_speaker.commission_wiring import resolve_commission_preset
-from jasper.active_speaker.crossover_v2 import conductor_context
-from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate, effective_preset
-from jasper.active_speaker.branch_chain import confirmed_protection_sections
-from jasper.output.speaker_layout import measurement_target_id
-from jasper.active_speaker.crossover_v2.programs import (
-    SessionExcitation, compose_summed_probe, excitation_from_context, probe_fader_db, program_for_spec,
+from jasper.active_speaker.declaration import (
+    commission_preset, draft as declaration_draft,
 )
-from jasper.active_speaker.crossover_v2.measure_spec import CANDIDATE_SCOPES, MeasureSpec, branch_channels_for, branch_probes
-from jasper.active_speaker.crossover_v2.composition import bind_program_composer
-from jasper.active_speaker.crossover_v2.door import bind_measurement_graph
-from jasper.active_speaker.crossover_v2.program_transaction import admission_incident
-from jasper.active_speaker.capture_schedule import prepare_plan_captures
-from jasper.active_speaker.angle_capture import request_for_preset
-from jasper.active_speaker.movers import MOVER_HUMAN
-from jasper.active_speaker.crossover_v2.priors import configured_crossover_transfers
-from jasper.active_speaker.crossover_v2.summed_alignment import reference_from_graph
-from jasper.active_speaker.driver_safety import compute_driver_safety_profile
-from jasper.active_speaker.excitation_safety_plan import (
+from jasper.active_speaker.graph.emit.rear import _mute_unfitted_rear_outputs
+from jasper.active_speaker.declaration.commission_preset import resolve_commission_preset
+from jasper.active_speaker.plan import speaker_inputs
+from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidate, effective_preset
+from jasper.active_speaker.graph.branch_chain import confirmed_protection_sections
+from jasper.output.speaker_layout import measurement_target_id
+from jasper.active_speaker.plan.stimuli import (
+    SessionExcitation, compose_summed_probe, excitation_from_context, probe_fader_db,
+    program_for_spec,
+)
+from jasper.active_speaker.plan.spec import CANDIDATE_SCOPES, MeasureSpec, branch_channels_for, branch_probes
+from jasper.active_speaker.capture.wiring import bind_program_composer
+from jasper.active_speaker.capture.door import bind_measurement_graph
+from jasper.active_speaker.capture.program_transaction import admission_incident
+from jasper.active_speaker.run.schedule import prepare_plan_captures
+from jasper.active_speaker.run.stops import request_for_preset
+from jasper.active_speaker.plan.movers import MOVER_HUMAN
+from jasper.active_speaker.crossover.analysis_priors import configured_crossover_transfers
+from jasper.active_speaker.crossover.summed_alignment import reference_from_graph
+from jasper.active_speaker.declaration.driver_safety import compute_driver_safety_profile
+from jasper.active_speaker.declaration.excitation_limits import (
     ExcitationSafetyPlanError, ExcitationSafetyPlanRefusal, resolve_driver_excitation_ceilings,
 )
-from jasper.active_speaker.crossover_v2.refusal_copy import (
-    REASON_DRIVER_SENSITIVITY_UNDECLARED, REASON_PROGRAM_OUTPUT_MUTED, REASON_REGISTRY, CrossoverV2Refused,
+from jasper.active_speaker.refusals import (
+    REASON_DRIVER_SENSITIVITY_UNDECLARED, REASON_PROGRAM_OUTPUT_MUTED, REASON_REGISTRY,
+    CrossoverV2Refused,
 )
-from jasper.active_speaker.preflight import PreflightIssue
-from jasper.active_speaker.graph_transfer import complex_channel_transfer
-from jasper.active_speaker.measurement import active_driver_targets
-from jasper.active_speaker.measurement_emit import (
-    MeasurementGraphProfile, compile_tuning_graph, emit_measurement_graph, measurement_graph_evidence,
-    park_muted_outputs,
+from jasper.active_speaker.run.preflight import PreflightIssue
+from jasper.active_speaker.graph.transfer import complex_channel_transfer
+from jasper.active_speaker.declaration.driver_targets import active_driver_targets
+from jasper.active_speaker.tune.compile import (
+    MeasurementGraphProfile, compile_tuning_graph, emit_measurement_graph,
+    measurement_graph_evidence, park_muted_outputs,
 )
-from jasper.active_speaker.measurement_level import scope_gains_db
-from jasper.active_speaker.measurement_programs import (
+from jasper.active_speaker.graph.static_gain import scope_gains_db
+from jasper.active_speaker.plan.programs import (
     available_presets, offered_here, preset, programs_for_topology, run_preset,
 )
-from jasper.active_speaker.program_headroom import charge_db, graph_headroom_db
-from jasper.active_speaker.program_playback import ProgramPlaybackRefused
-from jasper.active_speaker.profile import ActiveSpeakerPreset
-from jasper.active_speaker.program_admission import (
+from jasper.active_speaker.graph.headroom import charge_db, graph_headroom_db
+from jasper.active_speaker.capture.playback import ProgramPlaybackRefused
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
+from jasper.active_speaker.capture.admission import (
     ProgramAdmissionError,
     ProgramAdmissionRefusal,
     readmit_program_from_wav,
     readmit_summed_program_from_wav,
 )
-from jasper.active_speaker.graph.bass_extension import (
+from jasper.active_speaker.graph.proof.dynamic_bass import (
     classify_bass_extension_graph, desired_graph_approved, prove_desired_graph,
 )
 from jasper.bass_extension.dynamic import DynamicBassDescriptor, dynamic_bass_gain_reserve_db
 from jasper.camilla.emit import emit_gain_filter, emit_linkwitz_riley
-from jasper.audio_measurement.branch_program import build_branch_program
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.audio_measurement.program import (
+from jasper.audio_measurement.stimulus.branch_program import build_branch_program
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.stimulus.program import (
     KIND_SUMMED_SWEEP,
     KIND_SWEEP,
     RoleBand,
@@ -411,8 +415,8 @@ def test_asymmetric_caps_woofer_reaches_reference_while_tweeter_lands_at_cap():
 def test_jts3_derived_ceiling_flows_through_production_composition_and_admission():
     """A tweeter with no declared level limit gets its cap from the declared
     sensitivities: 83.3 vs 108.5 dB, a 25.2 dB delta."""
-    from jasper.active_speaker.crossover_v2.programs import back_off_gain
-    from jasper.audio_measurement.program import BASE_STIMULUS_PEAK_DBFS
+    from jasper.active_speaker.plan.stimuli import back_off_gain
+    from jasper.audio_measurement.stimulus.program import BASE_STIMULUS_PEAK_DBFS
 
     topology, profile, targets = _profile_and_targets(
         woofer_peak=-8.0, tweeter_peak=None, sensitivities={"woofer": 83.3, "tweeter": 108.5},
@@ -584,7 +588,7 @@ def test_readmit_wrong_shape_wav_is_refused(tmp_path):
 
 def test_solved_gain_at_a_deep_driver_cap_is_admitted_in_the_effective_frame():
     """The cap applies to the effective level, not to the digital gain."""
-    from jasper.active_speaker.crossover_v2.programs import back_off_gain
+    from jasper.active_speaker.plan.stimuli import back_off_gain
 
     topology, profile, targets = _profile_and_targets(woofer_peak=-8.0)
     session_volume_db = -12.5
@@ -675,9 +679,9 @@ def test_declared_sweep_duration_equal_to_the_composed_length_refuses_every_meas
     ],
 )
 def test_summed_admission_proves_the_whole_graph_and_actual_audio(tmp_path, change, refusal):
-    from jasper.active_speaker.crossover_v2.programs import SessionExcitation
-    from jasper.active_speaker.measurement_emit import MeasurementGraphProfile, compile_tuning_graph
-    from jasper.active_speaker.profile import ActiveSpeakerPreset
+    from jasper.active_speaker.plan.stimuli import SessionExcitation
+    from jasper.active_speaker.tune.compile import MeasurementGraphProfile, compile_tuning_graph
+    from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
     from tests.test_active_speaker_audition import ACTIVE_PCM, _applied_profile
 
     topology, profile, targets = _profile_and_targets(
@@ -826,7 +830,7 @@ def test_summed_scopes_preserve_declared_protection_before_admission(tmp_path, s
         summed_sweep_band_hz=(20, 20000),
     ).verify_program(courtesy_prelude=True)
     if scope == "candidate_branches":
-        from jasper.audio_measurement.branch_program import build_branch_program
+        from jasper.audio_measurement.stimulus.branch_program import build_branch_program
         program = build_branch_program(program, measurement.role_channels)
     wav = tmp_path / "summed.wav"
     write_program_wav(wav, program)
@@ -841,7 +845,7 @@ def test_summed_scopes_preserve_declared_protection_before_admission(tmp_path, s
 
 @pytest.mark.parametrize("damage", ["swapped_inputs", "loud_second_channel"])
 def test_branch_admission_checks_both_input_routes_and_actual_channels(tmp_path, damage):
-    from jasper.audio_measurement.branch_program import build_branch_program
+    from jasper.audio_measurement.stimulus.branch_program import build_branch_program
     topology, safety, targets = _profile_and_targets(woofer_floor=40, woofer_highpass=40, max_sweep_duration_s=4)
     applied = _applied_profile(topology)
     preset = ActiveSpeakerPreset.from_mapping(applied["recomposition_snapshot"]["preset"])
@@ -989,7 +993,7 @@ def test_cardioid_timing_admits_full_band_without_rear_lowpass(tmp_path, monkeyp
     )
     assert proof.allowed
     # Runtime proof requires grouped crossover chains; isolate admission's band gate.
-    monkeypatch.setattr("jasper.active_speaker.program_admission.prove_desired_graph",
+    monkeypatch.setattr("jasper.active_speaker.capture.admission.prove_desired_graph",
                         lambda *args, **kwargs: proof)
     payload = yaml.safe_load(graph)
     rear = next(target for target in active_driver_targets(topology)
@@ -1069,10 +1073,10 @@ def test_cardioid_composer_respects_the_rear_target_cap(tmp_path, monkeypatch):
                 if target["target_fingerprint"] == targets["woofer:rear"])
     rear["level_duration_limits"]["max_effective_peak_dbfs"] = -36
     preset = _rear_pair("mono")[0]
-    monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: {"driver_safety_profile": safety})
-    monkeypatch.setattr(conductor_context, "ensure_crossover_preview_ready", lambda draft: None)
-    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", lambda topology, preview: preset)
-    context = conductor_context.resolve_conductor_context({
+    monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: {"driver_safety_profile": safety})
+    monkeypatch.setattr(speaker_inputs, "ensure_crossover_preview_ready", lambda draft: None)
+    monkeypatch.setattr(commission_preset, "resolve_commission_preset", lambda topology, preview: preset)
+    context = speaker_inputs.resolve_conductor_context({
         "active": True, "targets": {"drivers": active_driver_targets(topology)},
     }, topology=topology)
     program = SessionExcitation(
@@ -1161,18 +1165,18 @@ def test_a_tweeter_that_cannot_derive_its_cap_refuses_naming_what_to_fix(figures
 ], ids=["derived", "declared", "refused", "full-range"])
 def test_each_driver_publishes_its_cap_and_where_it_came_from(shape, caps):
     _topology, safety, targets = _profile_and_targets(**shape)
-    assert conductor_context.published_driver_caps(safety, targets) == caps
+    assert speaker_inputs.published_driver_caps(safety, targets) == caps
 
 
 def test_a_tweeter_without_a_declared_sensitivity_refuses_by_name_before_it_plays(monkeypatch):
     """The session door refuses before it composes anything; the dry run and the
     web door both render the registry row."""
     topology, safety, _targets = _profile_and_targets(tweeter_peak=None, sensitivities={"woofer": 83.3})
-    monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: {"driver_safety_profile": safety})
-    monkeypatch.setattr(conductor_context, "ensure_crossover_preview_ready", lambda draft: None)
-    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", lambda topology, preview: epique_preset())
+    monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: {"driver_safety_profile": safety})
+    monkeypatch.setattr(speaker_inputs, "ensure_crossover_preview_ready", lambda draft: None)
+    monkeypatch.setattr(commission_preset, "resolve_commission_preset", lambda topology, preview: epique_preset())
     with pytest.raises(CrossoverV2Refused) as refused:
-        conductor_context.resolve_conductor_context(
+        speaker_inputs.resolve_conductor_context(
             {"active": True, "targets": {"drivers": active_driver_targets(topology)}}, topology=topology)
     issue = PreflightIssue.from_code(refused.value.code, str(refused.value))
     assert (issue.code, issue.next_action["id"]) == (REASON_DRIVER_SENSITIVITY_UNDECLARED, "declare_driver_sensitivity")
@@ -1182,7 +1186,7 @@ def test_a_tweeter_without_a_declared_sensitivity_refuses_by_name_before_it_play
 def _cardioid_solo_take(monkeypatch, target, *, rear_peak=None, stimulus_dbfs=0.0):
     """A one-driver take on a cardioid cabinet, through the real conductor
     context and the plan host. See ADR-0365."""
-    from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL
+    from jasper.active_speaker.plan.phases import PHASE_LATERAL
     from jasper.web.correction_run_host import compose_plan_program
 
     topology, safety, targets = _profile_and_targets(
@@ -1191,10 +1195,10 @@ def _cardioid_solo_take(monkeypatch, target, *, rear_peak=None, stimulus_dbfs=0.
     if rear_peak is not None:
         next(target for target in safety["targets"] if target["target_fingerprint"] == targets["woofer:rear"])[
             "level_duration_limits"]["max_effective_peak_dbfs"] = rear_peak
-    monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: {"driver_safety_profile": safety})
-    monkeypatch.setattr(conductor_context, "ensure_crossover_preview_ready", lambda draft: None)
-    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", lambda topology, preview: _rear_pair("mono")[0])
-    context = conductor_context.resolve_conductor_context({
+    monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: {"driver_safety_profile": safety})
+    monkeypatch.setattr(speaker_inputs, "ensure_crossover_preview_ready", lambda draft: None)
+    monkeypatch.setattr(commission_preset, "resolve_commission_preset", lambda topology, preview: _rear_pair("mono")[0])
+    context = speaker_inputs.resolve_conductor_context({
         "active": True, "targets": {"drivers": active_driver_targets(topology)},
     }, topology=topology)
     spec = MeasureSpec(kind="baseline", branch_target_ids=(target,), stimulus=preset("nearfield/each").stimulus,
@@ -1210,7 +1214,7 @@ def _cardioid_solo_take(monkeypatch, target, *, rear_peak=None, stimulus_dbfs=0.
 def test_a_one_driver_take_is_composed_from_its_own_target_and_admitted(tmp_path, monkeypatch, target):
     """The production composer: the target's band, duration limit and declared
     caps bound the take, and its level probe."""
-    from jasper.audio_measurement.excitation import NEAR_FIELD_SILENCE_S
+    from jasper.audio_measurement.stimulus.excitation import NEAR_FIELD_SILENCE_S
 
     topology, safety, context, spec, _excitation, program = _cardioid_solo_take(monkeypatch, target)
     lo, hi = spec.stimulus["band_hz"]
@@ -1248,7 +1252,7 @@ def test_a_one_driver_take_is_composed_from_its_own_target_and_admitted(tmp_path
 def test_a_branch_probe_sweeps_its_drivers_whole_band_and_is_admitted(tmp_path, monkeypatch, target):
     """A branch probe sweeps from the driver's floor and is judged against that
     driver's own caps (ADR-0403 §3)."""
-    from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL
+    from jasper.active_speaker.plan.phases import PHASE_LATERAL
     from jasper.web.correction_run_host import compose_plan_program
 
     topology, safety, context, _spec, excitation, _take = _cardioid_solo_take(monkeypatch, target)
@@ -1394,7 +1398,7 @@ def _rear_take_inputs(branch_channels, *, layout="mono"):
 
 
 def _rear_take_program(branch_channels):
-    from jasper.audio_measurement.branch_program import build_branch_program
+    from jasper.audio_measurement.stimulus.branch_program import build_branch_program
 
     return build_branch_program(SessionExcitation(
         roles=tuple(_roles()), caps_dbfs={"woofer": 0, "tweeter": -65}, session_volume_db=-20,
@@ -1548,7 +1552,7 @@ def test_one_output_outside_its_own_numbers_refuses_the_take(tmp_path, monkeypat
     """Each output is judged on its own driver data and its own place in the graph.
     The graph door refuses a chain that differs by side; past it, admission still does."""
     if fault == "chain_past_the_door":
-        monkeypatch.setattr("jasper.active_speaker.program_admission.desired_graph_approved", lambda _graph: True)
+        monkeypatch.setattr("jasper.active_speaker.capture.admission.desired_graph_approved", lambda _graph: True)
     topology, safety, targets, graph, program = _two_sided_take("active", branches=fault == "routing")
     tweeter, = [t for t in active_driver_targets(topology) if t["target_id"] == f"{side}:tweeter"]
     assert (targets["tweeter"] == tweeter["target_fingerprint"]) is (side == "right")
@@ -1631,7 +1635,7 @@ def test_an_excited_rear_outside_its_role_chain_is_still_refused(tmp_path):
 
 def test_a_measurement_program_graph_is_refused_by_its_own_name(tmp_path):
     """The protected-neutral emit is not baseline-shaped."""
-    from jasper.active_speaker.measurement_emit import emit_measurement_graph
+    from jasper.active_speaker.tune.compile import emit_measurement_graph
 
     topology, safety, targets = _profile_and_targets(
         rear=True, woofer_floor=40, woofer_highpass=40, max_sweep_duration_s=4,
@@ -1656,10 +1660,10 @@ def _fresh_cardioid(monkeypatch, *, rear_calibration=None, woofer_peak=-30.0, tw
         rear=True, woofer_peak=woofer_peak, tweeter_peak=tweeter_peak, woofer_floor=20, woofer_highpass=20,
         woofer_upper=4000, max_sweep_duration_s=8)
     cardioid = _rear_pair("mono")[0]
-    monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: {"driver_safety_profile": safety})
-    monkeypatch.setattr(conductor_context, "ensure_crossover_preview_ready", lambda draft: None)
-    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", lambda topology, preview: cardioid)
-    context = conductor_context.resolve_conductor_context(
+    monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: {"driver_safety_profile": safety})
+    monkeypatch.setattr(speaker_inputs, "ensure_crossover_preview_ready", lambda draft: None)
+    monkeypatch.setattr(commission_preset, "resolve_commission_preset", lambda topology, preview: cardioid)
+    context = speaker_inputs.resolve_conductor_context(
         {"active": True, "targets": {"drivers": active_driver_targets(topology)}}, topology=topology)
     profile = MeasurementGraphProfile(cardioid, topology, context.role_channels, ACTIVE_PCM,
                                       protection_sections_by_role=confirmed_protection_sections(safety, targets))
@@ -1914,7 +1918,7 @@ async def test_take_composer_uses_installed_scope_gain_and_all_programs_remain_a
     programs = partial(program_for_spec, excitation=excitation, gain_plan_db=gains)
     paths = []
     store = SimpleNamespace(bundle_dir=tmp_path, identify_artifact=lambda path: paths.append(path))
-    caplog.set_level(logging.INFO, logger="jasper.active_speaker.crossover_v2.composition")
+    caplog.set_level(logging.INFO, logger="jasper.active_speaker.capture.wiring")
     for phase, scope in [("check", "drivers"), ("measure", "drivers"), ("verify", "timing"), ("verify", "candidate")]:
         caplog.clear()
         spec = MeasureSpec(kind="baseline", program_phase=phase, graph_scope=scope,

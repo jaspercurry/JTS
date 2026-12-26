@@ -14,7 +14,7 @@ import pytest
 
 from jasper.fanin import ring_conf
 from jasper.fanin.coupling import DEFAULT_FANIN_RING_SLOTS, RING_SLOT_FRAMES
-from jasper.route.ring_wire import resolve_ring_wire
+from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
 from tests.active_speaker_fixtures import _full_range_mono, _full_range_stereo, _topology
 
 REPO_ROOT = Path(__file__).resolve().parents[1]

@@ -8,14 +8,14 @@ from pathlib import Path
 
 import pytest
 
-from jasper.active_speaker.reset import clear_active_speaker_setup_state
-from jasper.audio_measurement import measurement_geometry
+from jasper.active_speaker.declaration.reset import clear_active_speaker_setup_state
+from jasper.audio_measurement.geometry import rig as geometry_rig
 
 
 @pytest.fixture(autouse=True)
 def _declared_rig(monkeypatch, tmp_path: Path) -> Path:
     path = tmp_path / "geometry.json"
-    monkeypatch.setattr(measurement_geometry, "DEFAULT_PATH", str(path))
+    monkeypatch.setattr(geometry_rig, "DEFAULT_PATH", str(path))
     return path
 
 
@@ -32,9 +32,9 @@ def _seed_state_paths(monkeypatch, tmp_path: Path) -> list[Path]:
         path.write_text('{"stale": true}\n', encoding="utf-8")
         monkeypatch.setenv(env_name, str(path))
         paths.append(path)
-    rig = measurement_geometry.DeclaredGeometry(speaker_height_m=1.0, mic_height_m=1.2, distance_m=1.0)
-    rig.save(measurement_geometry.DEFAULT_PATH)
-    return [*paths, Path(measurement_geometry.DEFAULT_PATH)]
+    rig = geometry_rig.DeclaredGeometry(speaker_height_m=1.0, mic_height_m=1.2, distance_m=1.0)
+    rig.save(geometry_rig.DEFAULT_PATH)
+    return [*paths, Path(geometry_rig.DEFAULT_PATH)]
 
 
 def test_clear_active_speaker_setup_state_removes_reset_owned_artifacts(
@@ -44,7 +44,7 @@ def test_clear_active_speaker_setup_state_removes_reset_owned_artifacts(
     """A new speaker is placed again: no take after the reset is gated by the
     old placement, which every take reads (#3665 item 10)."""
     paths = _seed_state_paths(monkeypatch, tmp_path)
-    assert measurement_geometry.load_declared_geometry() is not None
+    assert geometry_rig.load_declared_geometry() is not None
 
     payload = clear_active_speaker_setup_state()
 
@@ -53,7 +53,7 @@ def test_clear_active_speaker_setup_state_removes_reset_owned_artifacts(
     assert len(payload["cleared"]) == len(paths)
     assert payload["errors"] == []
     assert all(not path.exists() for path in paths)
-    assert measurement_geometry.load_declared_geometry() is None
+    assert geometry_rig.load_declared_geometry() is None
 
     second = clear_active_speaker_setup_state()
 

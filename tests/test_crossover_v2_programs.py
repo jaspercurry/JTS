@@ -15,38 +15,38 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from jasper.active_speaker.crossover_v2 import journey
-from jasper.active_speaker.excitation_safety_plan import resolve_driver_excitation_ceilings
-from jasper.active_speaker.angle_capture import request_for_preset
-from jasper.active_speaker.measurement_programs import (
+from jasper.active_speaker.plan import phases as journey
+from jasper.active_speaker.declaration.excitation_limits import resolve_driver_excitation_ceilings
+from jasper.active_speaker.run.stops import request_for_preset
+from jasper.active_speaker.plan.programs import (
     REGIME_BRANCHES, available_presets, near_field_drivers, preset, run_preset,
 )
-from jasper.active_speaker.measurement_level import scope_gains_db
-from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
-from jasper.active_speaker.plan_run import prepare_plan_captures
-from jasper.active_speaker.crossover_v2 import programs
-from jasper.active_speaker.crossover_v2.programs import (
+from jasper.active_speaker.graph.static_gain import scope_gains_db
+from jasper.active_speaker.plan.spec import MeasureSpec
+from jasper.active_speaker.run.schedule import prepare_plan_captures
+from jasper.active_speaker.plan import stimuli
+from jasper.active_speaker.plan.stimuli import (
     SessionExcitation,
     back_off_gain,
     compose_target_program,
     program_for_spec,
 )
-from jasper.active_speaker import graph_safety as gs
-from jasper.active_speaker.branch_chain import confirmed_protection_sections
-from jasper.active_speaker.crossover_v2.measure_spec import branch_channels_for, branch_probes, solo_target
-from jasper.active_speaker.measurement_emit import MeasurementGraphProfile, emit_measurement_graph
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.audio_measurement.excitation import SWEEPS_PER_TAKE
-from jasper.audio_measurement.program import (
+from jasper.active_speaker.graph import predicates as gs
+from jasper.active_speaker.graph.branch_chain import confirmed_protection_sections
+from jasper.active_speaker.plan.spec import branch_channels_for, branch_probes, solo_target
+from jasper.active_speaker.tune.compile import MeasurementGraphProfile, emit_measurement_graph
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.stimulus.excitation import SWEEPS_PER_TAKE
+from jasper.audio_measurement.stimulus.program import (
     KIND_COURTESY_TONE,
     KIND_SUMMED_SWEEP,
     KIND_SWEEP,
     RoleBand,
     is_level_probe,
 )
-from jasper.active_speaker.profile import ramp_bound_db_spl
-from jasper.audio_measurement.ramp import MAX_STEP_DB
-from jasper.active_speaker.crossover_v2.composition import bass_reserve_db
+from jasper.active_speaker.declaration.preset import ramp_bound_db_spl
+from jasper.audio_measurement.stimulus.ramp import MAX_STEP_DB
+from jasper.active_speaker.capture.wiring import bass_reserve_db
 from jasper.bass_extension.dynamic import dynamic_bass_gain_reserve_db
 from jasper.output.speaker_layout import measurement_target_id
 from jasper.web.correction_run_host import compose_plan_program
@@ -114,7 +114,7 @@ def test_without_a_level_reference_programs_keep_their_shipped_identity(phase, s
     spec = MeasureSpec(kind="baseline", program_phase=phase, graph_scope=scope, scope_gains_db=None,
                        candidate_id="trial" if scope != "drivers" else "", courtesy_prelude=announced,
                        branch_target_ids=("woofer", "tweeter") if scope == "candidate_branches" else ())
-    program = programs.program_for_spec(spec, _excitation(CAPS), GAIN_PLAN_DB, stimulus)
+    program = stimuli.program_for_spec(spec, _excitation(CAPS), GAIN_PLAN_DB, stimulus)
     assert program.stimulus_id == expected
 
 
@@ -171,7 +171,7 @@ def test_scope_gains_correct_blind_levels_and_preserve_the_measured_plan(headroo
     spec = MeasureSpec(kind="baseline", program_phase=phase, graph_scope=scope,
                        candidate_id="trial" if scope != "drivers" else "")
     def compose(gain):
-        return programs.program_for_spec(replace(spec, scope_gains_db=gain), excitation, GAIN_PLAN_DB)
+        return stimuli.program_for_spec(replace(spec, scope_gains_db=gain), excitation, GAIN_PLAN_DB)
     unchanged, lowered = compose({}), compose(gain)
     assert compose(quieter).stimulus_id == unchanged.stimulus_id
     if phase == "measure":
@@ -188,7 +188,7 @@ def test_a_summed_retake_plays_the_peak_it_asks_for(asked_db, played_db):
                        scope_gains_db={"woofer": 0.0, "tweeter": 9.0})
 
     def summed_peak(stimulus_dbfs=None):
-        program = programs.program_for_spec(spec, _excitation({"woofer": 0.0, "tweeter": 0.0}), GAIN_PLAN_DB,
+        program = stimuli.program_for_spec(spec, _excitation({"woofer": 0.0, "tweeter": 0.0}), GAIN_PLAN_DB,
                                             stimulus_dbfs)
         peak, = {segment.gain_db for segment in program.segments if segment.kind == KIND_SUMMED_SWEEP}
         return peak
@@ -226,7 +226,7 @@ def test_the_pilot_pair_keeps_its_ten_db_delta_at_any_level():
     for hi in (-20.0, -45.01, -65.0):
         lo, hi_out = ex.pilot_gains(hi)
         assert hi_out == hi
-        assert hi - lo == pytest.approx(programs.PILOT_LEVEL_DELTA_DB)
+        assert hi - lo == pytest.approx(stimuli.PILOT_LEVEL_DELTA_DB)
 
 
 @pytest.mark.parametrize(
@@ -380,8 +380,8 @@ def test_prepared_summed_captures_name_no_band_of_their_purpose(purpose, poses):
 def test_a_branch_take_the_plan_host_composes_is_admitted(tmp_path, row):
     """The PRODUCTION composer: ``compose_plan_program`` is what ``bind_production_play`` plays, and
     admission has to accept it."""
-    from jasper.active_speaker.program_admission import readmit_summed_program_from_wav
-    from jasper.audio_measurement.program import write_program_wav
+    from jasper.active_speaker.capture.admission import readmit_summed_program_from_wav
+    from jasper.audio_measurement.stimulus.program import write_program_wav
     from tests.test_active_speaker_program_admission import (
         CARDIOID_TAKE, CROSSOVER_TAKE, _rear_take_inputs, _roles as _declared_roles,
     )
@@ -423,8 +423,8 @@ def test_per_driver_measure_keeps_declared_bands_with_a_room_session():
 def test_the_measurement_band_unions_the_roles_in_any_order():
     woofer = RoleBand("woofer", 0, FrequencyBand(45.0, 6000.0))
     tweeter = RoleBand("tweeter", 1, FrequencyBand(1600.0, 20000.0))
-    assert (programs.measurement_band_hz([woofer, tweeter])
-            == programs.measurement_band_hz([tweeter, woofer]) == (45.0, 20000.0))
+    assert (stimuli.measurement_band_hz([woofer, tweeter])
+            == stimuli.measurement_band_hz([tweeter, woofer]) == (45.0, 20000.0))
 
 
 @pytest.mark.parametrize("floor", [20.0, 30.0, 45.0])
@@ -435,7 +435,7 @@ def test_every_summed_sweep_covers_the_audio_band_from_resolved_driver_bands(flo
     roles = [RoleBand(role, channel, resolve_driver_excitation_ceilings(
         safety, fingerprint)[0])
         for channel, (role, fingerprint) in enumerate(targets.items())]
-    assert programs.measurement_band_hz(roles) == (20.0, 20000.0)
+    assert stimuli.measurement_band_hz(roles) == (20.0, 20000.0)
 
 
 @pytest.mark.parametrize("scope,ids,refused", [

@@ -11,60 +11,21 @@ from functools import partial
 from importlib import import_module
 from pathlib import Path
 
-from jasper.active_speaker.crossover_v2.gate_sweep import REFUSE_SINGLE_POSE
-from jasper.active_speaker.crossover_v2.round_captures import REFUSE_NO_CAPTURES
-from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
+from jasper.active_speaker.diagnosis.gate_sweep import REFUSE_SINGLE_POSE
+from jasper.active_speaker.diagnosis.view_catalog import PROG, view_rows
+from jasper.active_speaker.takes.captures import REFUSE_NO_CAPTURES
+from jasper.active_speaker.takes.manifest import RoundSetRefused
+from jasper.active_speaker.takes.round_inputs import round_inputs
 from jasper.active_speaker.tuning_calls import TUNE
-from jasper.audio_measurement.evidence_reasons import SET_REQUIRED, EvidenceUnavailable
-from jasper.platform.id_prefix import ID_AMBIGUOUS
-from jasper.cli._report import output_path
+from jasper.audio_measurement.evidence_reasons import REASON_REFUSED, SET_REQUIRED, EvidenceUnavailable
 from jasper.cli._refusal import (
-    EXIT_OK,
-    EXIT_REFUSED,
-    EXIT_UNREADABLE,
-    EXIT_WRITE_FAILED,
-    NextCall,
-    StageFailed,
-    exit_codes_help,
-    failed,
-    help_from_rows,
+    EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, NextCall, StageFailed, exit_codes_help, failed,
+    help_from_rows, round_ref,
 )
-
-from ._common import (
-    ARTIFACT_BY_VIEW,
-    PROG,
-    ROUND_ARGUMENTS,
-    RoundSetRefused,
-    REASON_REFUSED,
-    REASON_UNREADABLE,
-    REASON_UNWRITABLE,
-    _REASON_BY_CODE,
-    _ROUND_TOOL_ERRORS,
-    add_rungs_ms_argument,
-    default_out,
-    expand_ids,
-    round_ref,
-    view_rows,
-)
-from .catalog import add_arguments as add_list_arguments
-from jasper.active_speaker.round_bookkeeping import run_bookkeeping as run_bookkeeping
-
-__all__ = [
-    "ARTIFACT_BY_VIEW",
-    "EXIT_OK",
-    "EXIT_REFUSED",
-    "EXIT_UNREADABLE",
-    "EXIT_WRITE_FAILED",
-    "NO_STATE_VERBS",
-    "PROG",
-    "REASON_REFUSED",
-    "REASON_UNREADABLE",
-    "REASON_UNWRITABLE",
-    "add_parser",
-    "add_rungs_ms_argument",
-    "default_out",
-    "run",
-]
+from jasper.cli._report import output_path
+from jasper.cli.round_views._common import _REASON_BY_CODE, _ROUND_TOOL_ERRORS, ROUND_ARGUMENTS, expand_ids
+from jasper.cli.round_views.catalog import add_arguments as add_list_arguments
+from jasper.platform.id_prefix import ID_AMBIGUOUS
 
 #: The view families, in the order their subcommands are offered.
 _FAMILIES = tuple(import_module(f".{name}", __name__) for name in (

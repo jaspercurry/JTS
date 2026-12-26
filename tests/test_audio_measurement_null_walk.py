@@ -4,7 +4,7 @@
 
 import pytest
 
-from jasper.audio_measurement.null_walk import (
+from jasper.audio_measurement.response.null_walk import (
     NullWalkError,
     NullWalkSpec,
     geometry_seed_us,

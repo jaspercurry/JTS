@@ -154,7 +154,7 @@ def render_flat_cutover_if_needed(run: Pass) -> None:
     # lazy: import cost: the --print-env path never reaches the YAML emitters
     # (ADR-0226).
     from jasper.output.topology import OutputTopologyError
-    from jasper.sound.camilla_yaml import render_flat_cutover_configs
+    from jasper.active_speaker.graph.emit.flat import render_flat_cutover_configs
 
     try:
         result = render_flat_cutover_configs(
@@ -201,7 +201,7 @@ def converge_runtime_graph(run: Pass) -> bool:
     convergence, and coupling reconciliation the live route transitions.
     """
     # lazy: import cost: the --print-env path never reaches it (ADR-0226).
-    from jasper.active_speaker.runtime_convergence import converge_boot_statefile
+    from jasper.active_speaker.tune.apply.converge import converge_boot_statefile
 
     try:
         result = converge_boot_statefile(

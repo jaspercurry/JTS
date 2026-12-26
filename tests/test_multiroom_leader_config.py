@@ -58,7 +58,7 @@ def test_is_pipe_config_distinguishes_pipe_from_solo(tmp_path):
     """The check that both stash guards share, against REAL emitted configs."""
     from jasper.multiroom.leader_config import _is_pipe_config
     from jasper.grouping.snapfifo import SNAPFIFO
-    from jasper.sound.camilla_yaml import emit_sound_config
+    from jasper.active_speaker.graph.emit.flat import emit_sound_config
     from jasper.sound.profile import SoundProfile
 
     pipe = tmp_path / "pipe.yml"
@@ -107,7 +107,7 @@ def test_playback_is_pipe_fails_closed_on_a_duplicated_devices_key():
 def test_bonded_and_restore_names_are_jts_generated():
     """Else a /sound save while bonded would refuse these configs as custom,
     hand-rolled ones."""
-    from jasper.sound.camilla_yaml import is_jts_generated_config
+    from jasper.active_speaker.graph.emit.flat import is_jts_generated_config
 
     assert is_jts_generated_config(
         BONDED_CONFIG_PATH, config_dir=CANONICAL_CAMILLA_CONFIG_DIR,
@@ -122,7 +122,7 @@ async def test_apply_bonded_leader_refuses_active_config(tmp_path, monkeypatch):
     crossover, the limiter and the high-pass."""
     from jasper.multiroom import leader_config
     from jasper.grouping.config import GroupingConfig
-    from jasper.sound.graph_carrier import CarrierCannotHostEq
+    from jasper.active_speaker.tune.apply.carrier import CarrierCannotHostEq
     from tests.test_active_speaker_runtime_contract import _active_baseline_yaml
 
     monkeypatch.setenv("JASPER_DSP_APPLY_STATE_PATH", str(tmp_path / "dsp.json"))
@@ -170,7 +170,7 @@ def test_solo_restore_emit_is_lenient_under_protected_tweeter(tmp_path, monkeypa
     # program-graph guard stays out of the shared emit_sound_config leaf.
     import json
 
-    from jasper.sound.camilla_yaml import emit_sound_config
+    from jasper.active_speaker.graph.emit.flat import emit_sound_config
     from jasper.sound.profile import SoundProfile
     from tests.active_speaker_fixtures import _active_topology
 
@@ -241,7 +241,7 @@ def _unplanned_events(caplog) -> list[dict[str, str]]:
 
 def _solo_restore_yaml(muted=frozenset(), fold=None) -> str:
     """The bytes that the un-bond re-emit owes for a given channel plan."""
-    from jasper.sound.camilla_yaml import emit_sound_config
+    from jasper.active_speaker.graph.emit.flat import emit_sound_config
     from jasper.sound.profile import load_profile
     from jasper.sound.settings import load_sound_settings, output_trim_db
 
@@ -274,7 +274,7 @@ async def test_solo_restore_re_emit_requests_no_rate_adjust(tmp_path, monkeypatc
 async def test_un_bonding_a_mono_box_emits_the_folded_muted_graph(
     tmp_path, monkeypatch
 ):
-    from jasper.active_speaker.runtime_contract import classify_camilla_graph
+    from jasper.active_speaker.graph.proof.classify import classify_camilla_graph
     from tests.test_active_speaker_runtime_contract import _full_range_mono_on
 
     topology = _full_range_mono_on(0)
@@ -364,9 +364,9 @@ async def test_un_bonding_never_refuses_when_the_emit_rejects_the_plan(
     tmp_path, monkeypatch, caplog
 ):
     """The plan is derived, but the emitter refuses it at its own API boundary."""
-    import jasper.sound.camilla_yaml as sound_yaml
+    import jasper.active_speaker.graph.emit.flat as sound_yaml
     from jasper.multiroom import leader_config
-    from jasper.sound.camilla_yaml import FlatChannelPlan
+    from jasper.active_speaker.graph.emit.flat import FlatChannelPlan
     from tests.test_active_speaker_runtime_contract import _full_range_mono_on
 
     _save_topology(tmp_path, monkeypatch, _full_range_mono_on(0))

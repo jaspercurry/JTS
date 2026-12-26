@@ -12,9 +12,9 @@ from pathlib import Path
 
 import pytest
 
-from jasper.active_speaker.bundles import SESSIONS_DIR_ENV
+from jasper.active_speaker.state_paths import SESSIONS_DIR_ENV
 from jasper.active_speaker.state_paths import DEFAULT_CAMPAIGN_ROOT as SPEAKER_ROOT
-from jasper.active_speaker.tuning_notes import MAX_NOTE_CHARS, NOTE_CHARS, NOTES_FILE, read_notes
+from jasper.active_speaker.tune.notes import MAX_NOTE_CHARS, NOTE_CHARS, NOTES_FILE, read_notes
 from jasper.cli import _refusal, tune
 
 

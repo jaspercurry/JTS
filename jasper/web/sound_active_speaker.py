@@ -17,15 +17,16 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Mapping
 
 if TYPE_CHECKING:
-    from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate
+    from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidate
 
-from jasper.active_speaker import commissioning_coordinator, design_draft as design_draft_store
-from jasper.active_speaker.playback_route import (
-    ActiveLaneCapabilityGap, UnrecognizedDacProfile,
-    active_lane_capability_gap, active_playback_route_capability,
+from jasper.active_speaker.rounds import setup_steps
+from jasper.active_speaker.declaration import draft as design_draft_store
+from jasper.active_speaker.graph.output_route import (
+    ActiveLaneCapabilityGap, UnrecognizedDacProfile, active_lane_capability_gap,
+    active_playback_route_capability,
 )
-from jasper.active_speaker.tuning_handoff import build_tuning_handoff
-from jasper.active_speaker.measurement_programs import program_entries
+from jasper.active_speaker.rounds.handoff import build_tuning_handoff
+from jasper.active_speaker.plan.programs import program_entries
 
 from jasper.output.config_txt import DEFAULT_BOOT_CONFIG_PATH
 from jasper.output.hat_eeprom import DEFAULT_HAT_DIR
@@ -37,9 +38,9 @@ from jasper.output.i2s_hat import (
     selectable_i2s_hat_profiles,
     write_i2s_hat_intent,
 )
-from jasper.active_speaker.audition import AUDITION_LAYER_REAR_COMPARE, audition_summary
-from jasper.active_speaker.rear_compare import rear_compare_level
-from jasper.active_speaker.rear_calibration import REAR_CALIBRATION_INVALID, RearCalibrationError, read_rear_calibration, rear_is_silent
+from jasper.active_speaker.rear.audition import AUDITION_LAYER_REAR_COMPARE, audition_summary
+from jasper.active_speaker.rear.compare import rear_compare_level
+from jasper.active_speaker.graph.rear_stage import REAR_CALIBRATION_INVALID, RearCalibrationError, read_rear_calibration, rear_is_silent
 from ..control.service_restart import bonded_follower_active
 from jasper.platform.log_event import log_event
 from jasper.platform import wire
@@ -227,7 +228,7 @@ def _refuse_duplicate_physical_outputs(topology: OutputTopology) -> None:
 def _save_output_topology_payload(raw: dict[str, Any]) -> dict[str, Any]:
     """Save speaker intent, parking audio when the layout changes."""
 
-    from jasper.active_speaker.runtime_convergence import park_and_commit_topology
+    from jasper.active_speaker.tune.apply.converge import park_and_commit_topology
     from jasper.audio_hardware.output_topology_runtime import RECONCILE_UNIT, trigger_reconcile
 
     with output_topology_mutation() as mutation:
@@ -336,7 +337,7 @@ def _reset_output_topology_payload(raw: Mapping[str, Any]) -> dict[str, Any]:
 
 def _active_speaker_tuning_handoff_payload(program_id: str = "speaker") -> dict[str, Any]:
     payload = build_tuning_handoff(
-        commissioning_view=commissioning_coordinator.load_commissioning_view(),
+        commissioning_view=setup_steps.load_commissioning_view(),
         design_draft=design_draft_store.load_design_draft(),
         program_id=program_id,
     )
@@ -388,8 +389,8 @@ async def _active_speaker_restore_auto_source(*, reason: str) -> dict[str, Any]:
 
 
 def _active_speaker_baseline_profile_payload() -> dict[str, Any]:
-    from jasper.active_speaker.applied_tune import compile_commissioning_profile  # lazy: graph compilation imports NumPy
-    from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state  # lazy: graph compilation imports NumPy
+    from jasper.active_speaker.tune.review import compile_commissioning_profile  # lazy: graph compilation imports NumPy
+    from jasper.active_speaker.tune.applied import load_applied_baseline_profile_state  # lazy: graph compilation imports NumPy
 
     topology = load_output_topology()
     payload = compile_commissioning_profile(applied_profile=load_applied_baseline_profile_state(), topology=topology)
@@ -448,8 +449,8 @@ def _applied_rear_reason(section: Any) -> str:
 
 
 def _cardioid_compare_payload(*, cached_only: bool = False) -> dict[str, Any]:
-    from jasper.active_speaker.baseline_profile import applied_layer_names, load_applied_baseline_profile_state  # lazy: numpy startup cost
-    from jasper.active_speaker.tuning_status import rear_basis_stale  # lazy: import cost
+    from jasper.active_speaker.tune.applied import applied_layer_names, load_applied_baseline_profile_state  # lazy: numpy startup cost
+    from jasper.active_speaker.rounds.status import rear_basis_stale  # lazy: import cost
 
     applied = load_applied_baseline_profile_state()
     layers = applied_layer_names(applied)

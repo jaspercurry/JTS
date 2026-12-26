@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import asdict, dataclass, field
-from typing import Any, Callable, Mapping, cast
+from typing import Any, Callable, Mapping
 
 from jasper.output.dac import by_id as dac_profile_by_id
 from jasper.output.dac import latency_floor_for
@@ -20,7 +20,6 @@ from jasper.route.runtime_overrides import (
 from jasper.route.settings import (
     AUDIO_ROUTE_PROFILE_KEY,
     BASE_ENV_PROCESS_FALLBACK_KEYS,
-    EmitSoundConfigKwargs,
     ROUTE_CONFIG_HASH_SCHEMA_VERSION,
     ROUTE_CORRECTED_48K,
     ROUTE_USB_LOW_LATENCY_48K,
@@ -72,7 +71,6 @@ from jasper.platform.env_load import (
 from jasper.route.ring_readiness import saved_topology_reader
 from jasper.fanin.coupling import (
     TransportTopology,
-    capture_half,
     dac_content_lane_marker_armed,
 )
 from jasper.grouping import config as grouping_config
@@ -596,7 +594,7 @@ def build_audio_runtime_plan_from_system(
     # The statefile's own reader, not a second one: this plan and the doctor's
     # `current correction` check must never disagree about which config is
     # loaded.
-    from jasper.active_speaker.environment import (  # lazy: import cost, keeps the plan off the active-speaker tree (ADR-0226)
+    from jasper.active_speaker.graph.proof.loaded_graph import (  # lazy: import cost, keeps the plan off the active-speaker tree (ADR-0226)
         read_camilla_statefile_config_path,
     )
 
@@ -817,30 +815,3 @@ def outputd_latency_floor(
         for setting in settings
     )
     return {setting.key: str(setting.value) for setting in settings}, actions
-
-
-def apply_capture_precedence(
-    emit_kwargs: Mapping[str, object],
-    fanin_coupling_capture_kwargs: Mapping[str, object] | None,
-    *,
-    member_kwargs: Mapping[str, object] | None,
-) -> EmitSoundConfigKwargs:
-    """Apply capture-precedence policy to an ``emit_sound_config`` kwargs dict.
-
-    The coupling is END-TO-END, but only its PLAYBACK half is ever owned by a
-    more-specific topology: a member's ``playback_pipe_path`` owns the sink, so
-    that emit takes :func:`~jasper.fanin.coupling.capture_half` only. It must
-    still take THAT — dropping the capture half too re-emits a bonded leader's
-    LIVE camilla#1 onto the tap an armed ring took fan-in off, silencing the
-    whole bond. Everything else takes both halves. Empty coupling kwargs return
-    the input unchanged (detached, for callers to mutate).
-    """
-
-    if not fanin_coupling_capture_kwargs:
-        return cast(EmitSoundConfigKwargs, dict(emit_kwargs))
-    merged = dict(emit_kwargs)
-    if (member_kwargs or {}).get("playback_pipe_path"):
-        merged.update(capture_half(fanin_coupling_capture_kwargs))
-    else:
-        merged.update(fanin_coupling_capture_kwargs)
-    return cast(EmitSoundConfigKwargs, merged)

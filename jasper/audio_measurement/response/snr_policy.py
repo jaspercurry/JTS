@@ -1,0 +1,353 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Decision-class + band-specific SNR verdicts.
+
+docs/active-crossover-information-design.md ("Level control and SNR") splits SNR trust by what
+the number is used FOR: magnitude/trim decisions need 25 dB SNR (confident), 20-25 dB (reduced
+confidence), refused below 20 dB; null/alignment decisions need roughly 35 dB in the overlap
+band (a null of depth D needs about D + 10 dB), and a scalar noise-floor reading is NOT
+sufficient evidence there; only a real per-band measurement is.
+"""
+from __future__ import annotations
+
+import math
+from typing import Any, Literal, Mapping, Sequence
+
+import numpy as np
+
+from jasper.audio_measurement.response import deconv
+from jasper.audio_measurement.response.band_ladders import CROSSOVER_SNR_BANDS_HZ, band_ladder_name
+from jasper.audio_measurement.response.dbfs import dbfs
+from jasper.audio_measurement.response.quality_model import DRIVER, QualityModel
+from jasper.audio_measurement.response.series_stats import SILENT_BAND_DB, power_mean_db
+from jasper.platform.json_fields import as_float
+
+DBFS_FLOOR = DRIVER.dbfs_floor
+
+DECISION_CLASS_MAGNITUDE = "magnitude"
+DECISION_CLASS_ALIGNMENT = "alignment"
+DECISION_CLASSES = frozenset({DECISION_CLASS_MAGNITUDE, DECISION_CLASS_ALIGNMENT})
+
+_ALIGNMENT_BAND_METHODS = frozenset({
+    "fft_band_power_difference",
+    "deconvolved_band_difference",
+    "paired_signal_window_deconvolution",
+})
+
+# Per-band verdict severity, worst last; "unknown" is deliberately absent (no evidence, never
+# outranks a real verdict). NOT quality_model's TrustLevel, despite reading the same two
+# magnitude thresholds: a TrustLevel LABELS a number, this REFUSES a decision per decision
+# class, so one capture is legitimately magnitude-"ok" and alignment-"insufficient".
+_VERDICT_RANK: dict[str, int] = {"ok": 0, "reduced": 1, "insufficient": 2}
+
+
+def band_levels_dbfs(
+    samples: np.ndarray,
+    sample_rate: int,
+    bands: Sequence[tuple[str, float, float]],
+    *,
+    window: Literal["hann", "rectangular"] = "hann",
+) -> list[dict[str, Any]]:
+    """Band-INTEGRATED level of ``samples``, in true dBFS, per band with bins.
+
+    ``level_dbfs`` is what a band-pass filter followed by an RMS meter would read.
+
+    Parseval-exact: one-sided ``rfft`` bins weighted to two-sided energy, Hann window-energy
+    loss divided out by its own ``sum(w**2)``. UNBIASED against closed-form white-noise band
+    power; residual spread (chi-square, up to ~0.8 dB on a 60-bin band) is not an accuracy
+    budget: a full-band total matches true RMS to <0.05 dB.
+
+    Pass ``window="rectangular"`` for a sweep/chirp capture, and only there: Hann re-weights a
+    swept sine's energy by WHEN it occurs, reading a 4 s sweep's band split wrong by tens of dB
+    and varying with capture length (#1847).
+
+    ``deconv.cap_capture_length`` bounds the FFT input, which would otherwise run the 1 GB Pi
+    out of memory.
+    """
+    if window not in ("hann", "rectangular"):
+        raise ValueError(f"band_levels_dbfs: unknown window {window!r}")
+    if samples.ndim != 1 or sample_rate <= 0 or samples.size < 8:
+        return []
+    samples = deconv.cap_capture_length(samples, sweep_len=0, sample_rate=sample_rate)
+    x = np.asarray(samples, dtype=np.float64)
+    if window == "hann":
+        win = np.hanning(x.size)
+        windowed = x * win
+        window_energy = float(np.sum(win ** 2))
+    else:
+        windowed = x
+        window_energy = float(x.size)
+    spectrum = np.fft.rfft(windowed)
+    freqs = np.fft.rfftfreq(x.size, d=1.0 / sample_rate)
+    power = np.abs(spectrum) ** 2
+    # One-sided -> two-sided: every bin but DC (and Nyquist, even-length only) is a conjugate pair.
+    power = power * 2.0
+    power[0] = power[0] / 2.0
+    if x.size % 2 == 0:
+        power[-1] = power[-1] / 2.0
+    denom = float(x.size) * window_energy
+    out: list[dict[str, Any]] = []
+    for band_id, low, high in bands:
+        mask = (freqs >= low) & (freqs < high)
+        if not np.any(mask):
+            continue
+        mean_square = float(np.sum(power[mask])) / denom if denom > 0 else 0.0
+        out.append({
+            "band_id": band_id,
+            "band_hz": [low, high],
+            "level_dbfs": round(dbfs(math.sqrt(max(mean_square, 0.0)), floor=DBFS_FLOOR), 2),
+        })
+    return out
+
+
+def framed_ambient_band_report(
+    samples: np.ndarray,
+    sample_rate: int,
+    bands: Sequence[tuple[str, float, float]] = CROSSOVER_SNR_BANDS_HZ,
+    *,
+    percentile: float,
+) -> dict[str, Any]:
+    """The per-band ``percentile`` over one-second frames, independent of total duration."""
+    x = np.asarray(samples, dtype=np.float64)
+    ladder = band_ladder_name([(lo, hi) for _, lo, hi in bands])
+    if sample_rate <= 0 or x.size < 8:
+        return {"schema_version": 1, "duration_s": 0.0, "ladder": ladder, "bands": []}
+    frame_len = sample_rate
+    frames = [
+        x[start:start + frame_len]
+        for start in range(0, x.size - frame_len + 1, frame_len)
+    ] or [x]
+    per_frame = [band_levels_dbfs(frame, sample_rate, bands) for frame in frames]
+    out: list[dict[str, Any]] = []
+    for band_id, low, high in bands:
+        levels = [
+            float(entry["level_dbfs"])
+            for frame in per_frame
+            for entry in frame
+            if entry.get("band_id") == band_id
+        ]
+        if levels:
+            out.append({
+                "band_id": band_id,
+                "band_hz": [low, high],
+                "level_dbfs": round(float(np.percentile(levels, percentile)), 2),
+            })
+    return {
+        "schema_version": 1,
+        "duration_s": round(x.size / sample_rate, 3),
+        "method": f"one_second_p{percentile:g}",
+        "ladder": ladder, "bands": out,
+    }
+
+
+def magnitude_band_levels(
+    frequencies_hz: np.ndarray,
+    magnitude_db: np.ndarray,
+    bands: Sequence[tuple[str, float, float]] = CROSSOVER_SNR_BANDS_HZ,
+) -> list[dict[str, Any]]:
+    freqs = np.asarray(frequencies_hz, dtype=np.float64)
+    mag = np.asarray(magnitude_db, dtype=np.float64)
+    out: list[dict[str, Any]] = []
+    for band_id, low, high in bands:
+        mask = (freqs >= low) & (freqs < high)
+        if not np.any(mask):
+            continue
+        out.append({
+            "band_id": band_id,
+            "band_hz": [low, high],
+            "level_dbfs": round(power_mean_db(mag[mask], SILENT_BAND_DB), 2),
+        })
+    return out
+
+
+def unwrap_noise_report(
+    report: Mapping[str, Any],
+) -> tuple[str, Sequence[Mapping[str, Any]] | None]:
+    """The domain tag and band rows of a domain-tagged ambient report."""
+
+    rows = report.get("bands")
+    return str(report.get("domain") or "raw"), (
+        rows if isinstance(rows, (list, tuple)) else None
+    )
+
+
+def _band_overlaps(band_hz: Any, lo_hz: float, hi_hz: float) -> bool:
+    if not isinstance(band_hz, (list, tuple)) or len(band_hz) != 2:
+        return False
+    try:
+        b_lo, b_hi = float(band_hz[0]), float(band_hz[1])
+    except (TypeError, ValueError):
+        return False
+    return b_hi > lo_hz and b_lo < hi_hz
+
+
+def _worst_snr_key(band: Mapping[str, Any]) -> float:
+    """Lower sorts worse. A missing or unparseable number sorts ``+inf``, so it never displaces
+    a real one. ``-inf`` shares that bucket: a degenerate sentinel, not a measurement, and
+    :func:`band_snr_verdicts` always verdicts it "insufficient", so verdict RANK selects it
+    before this key is consulted."""
+    snr = as_float(band.get("estimated_snr_db"))
+    if snr is None or not math.isfinite(snr):
+        return math.inf
+    return snr
+
+
+def worst_band_verdict(
+    bands: Sequence[Mapping[str, Any]] | None,
+    lo_hz: float,
+    hi_hz: float,
+) -> dict[str, Any] | None:
+    """The single worst entry in ``bands`` overlapping ``[lo_hz, hi_hz]``.
+
+    ``verdict`` (insufficient > reduced > ok) dominates: one ``insufficient`` band vetoes its
+    ``ok`` siblings regardless of SNR. Among entries of EQUAL rank the LOWEST
+    ``estimated_snr_db`` wins, not table order (#2026: a positional pick graded against a band
+    up to 17 dB too permissive).
+
+    ``None`` when no evidenced band overlaps the window, which callers read as "unknown".
+    """
+    worst: dict[str, Any] | None = None
+    worst_rank = -1
+    worst_snr = math.inf
+    for band in bands or ():
+        if not isinstance(band, Mapping):
+            continue
+        if not _band_overlaps(band.get("band_hz"), lo_hz, hi_hz):
+            continue
+        verdict = band.get("verdict")
+        if verdict not in _VERDICT_RANK:
+            continue
+        rank = _VERDICT_RANK[verdict]
+        snr = _worst_snr_key(band)
+        if worst is None or rank > worst_rank or (
+            rank == worst_rank and snr < worst_snr
+        ):
+            worst, worst_rank, worst_snr = dict(band), rank, snr
+    return worst
+
+
+def _band_verdict(
+    *,
+    decision_class: str,
+    method: str,
+    estimated_snr_db: float | None,
+    model: QualityModel,
+) -> tuple[str, float | None]:
+    """(verdict, unrounded shortfall_db)."""
+    if estimated_snr_db is None:
+        return "unknown", None
+    if decision_class == DECISION_CLASS_ALIGNMENT:
+        # A scalar noise floor is not sufficient evidence for a null/alignment call.
+        if method not in _ALIGNMENT_BAND_METHODS:
+            return "unknown", None
+        if estimated_snr_db >= model.alignment_snr_ok_db:
+            return "ok", None
+        return "insufficient", model.alignment_snr_ok_db - estimated_snr_db
+    if estimated_snr_db >= model.snr_ok_db:
+        return "ok", None
+    if estimated_snr_db >= model.snr_warn_db:
+        return "reduced", model.snr_ok_db - estimated_snr_db
+    return "insufficient", model.snr_warn_db - estimated_snr_db
+
+
+def band_snr_verdicts(
+    *,
+    decision_class: str,
+    capture_bands: Sequence[Mapping[str, Any]],
+    noise_bands: Sequence[Mapping[str, Any]] | None,
+    noise_floor_dbfs_scalar: float | None,
+    relevant_hz: tuple[float, float],
+    model: QualityModel,
+    band_method: str = "fft_band_power_difference",
+    ladder: str | None = None,
+) -> dict[str, Any]:
+    """The per-band SNR verdict block for one decision.
+
+    ``estimated_snr_db`` is populated whenever computable, even when ``verdict`` reads
+    "unknown": ``verdict``, not the number's presence, is what callers must gate on.
+
+    ``relevant_hz`` scopes which bands can veto the OVERALL verdict: a bad octave outside the
+    window a decision depends on must not refuse the whole capture.
+    """
+    if decision_class not in DECISION_CLASSES:
+        raise ValueError(f"unknown decision_class: {decision_class!r}")
+
+    noise_by_band: dict[Any, Mapping[str, Any]] = {
+        band.get("band_id"): band
+        for band in (noise_bands or ())
+        if isinstance(band, Mapping) and band.get("band_id") is not None
+    }
+
+    bands_out: list[dict[str, Any]] = []
+    for capture_band in capture_bands or ():
+        if not isinstance(capture_band, Mapping):
+            continue
+        band_id = capture_band.get("band_id")
+        band_hz = capture_band.get("band_hz")
+        capture_level = as_float(capture_band.get("level_dbfs"))
+        if capture_level is None:
+            continue
+
+        estimated_snr_db: float | None = None
+        method = "none"
+        noise_band = noise_by_band.get(band_id)
+        if noise_band is not None:
+            noise_level = as_float(noise_band.get("level_dbfs"))
+            if noise_level is not None:
+                # One-decimal rounding: an unrounded 19.999999 would fail the inclusive 20 dB
+                # threshold while displaying as 20.0 dB.
+                estimated_snr_db = round(capture_level - noise_level, 1)
+                method = band_method
+        if method == "none" and noise_floor_dbfs_scalar is not None:
+            estimated_snr_db = round(
+                capture_level - float(noise_floor_dbfs_scalar), 1
+            )
+            method = "scalar_fallback"
+
+        verdict, shortfall_db = _band_verdict(
+            decision_class=decision_class,
+            method=method,
+            estimated_snr_db=estimated_snr_db,
+            model=model,
+        )
+        bands_out.append({
+            "band_id": band_id,
+            "band_hz": (
+                [float(band_hz[0]), float(band_hz[1])]
+                if isinstance(band_hz, (list, tuple)) and len(band_hz) == 2
+                else None
+            ),
+            "estimated_snr_db": (
+                round(estimated_snr_db, 2) if estimated_snr_db is not None else None
+            ),
+            "verdict": verdict,
+            "shortfall_db": (
+                round(shortfall_db, 2) if shortfall_db is not None else None
+            ),
+            "method": method,
+        })
+
+    relevant_lo, relevant_hi = float(relevant_hz[0]), float(relevant_hz[1])
+    worst_entry = worst_band_verdict(bands_out, relevant_lo, relevant_hi)
+    if worst_entry is None:
+        worst_relevant = None
+        overall_verdict = "unknown"
+    else:
+        worst_relevant = {
+            "band_id": worst_entry["band_id"],
+            "estimated_snr_db": worst_entry["estimated_snr_db"],
+            "verdict": worst_entry["verdict"],
+        }
+        overall_verdict = worst_entry["verdict"]
+
+    return {
+        "schema_version": 1,
+        "decision_class": decision_class,
+        "relevant_hz": [relevant_lo, relevant_hi],
+        "ladder": ladder or band_ladder_name([band["band_hz"] for band in bands_out if band["band_hz"] is not None]),
+        "bands": bands_out,
+        "worst_relevant": worst_relevant,
+        "verdict": overall_verdict,
+    }

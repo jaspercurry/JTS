@@ -9,8 +9,8 @@ import dataclasses
 import numpy as np
 import pytest
 
-from jasper.active_speaker.crossover_v2.contracts import POLARITY_INVERT, POLARITY_KEEP
-from jasper.active_speaker.crossover_v2.alignment_prescription import (
+from jasper.active_speaker.plan.vocabulary import POLARITY_INVERT, POLARITY_KEEP
+from jasper.active_speaker.crossover.alignment_prescription import (
     ALIGNMENT_NO_CROSSOVER_REGION,
     ALIGNMENT_PRESCRIPTION_KIND,
     ALIGNMENT_PRESCRIPTION_REFUSAL_REASONS,
@@ -20,21 +20,19 @@ from jasper.active_speaker.crossover_v2.alignment_prescription import (
     PRESCRIPTION_OUTSIDE_DECLARED_WINDOW,
     AlignmentPrescription,
     AlignmentPrescriptionRefused,
-    alignment_to_candidate_fields,
     read_alignment_prescription,
 )
-from jasper.active_speaker.measured_crossover_candidate import (
+from jasper.active_speaker.tune.candidate import alignment_to_candidate_fields
+from jasper.active_speaker.tune.candidate import (
     MeasuredCrossoverAlignment,
     MeasuredCrossoverCandidate,
     MeasuredCrossoverCandidateError,
     compile_candidate_config,
     prove_candidate_config,
 )
-from jasper.active_speaker.profile import ActiveSpeakerPreset
-from jasper.audio_measurement.program_analysis import ALIGNMENT_OK, half_period_us
-from jasper.audio_measurement.program_analysis.model import (
-    AlignmentEstimate,
-)
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
+from jasper.audio_measurement.program_analysis.model import ALIGNMENT_OK
+from jasper.audio_measurement.program_analysis.response import half_period_us
 
 from tests.test_active_speaker_profile import _two_way_preset
 
@@ -201,8 +199,8 @@ def test_an_unpinned_prescription_is_the_automatic_path_for_the_polarity():
 
 
 def test_the_pinnable_basins_are_exactly_the_ones_a_candidate_admits():
-    from jasper.active_speaker import measured_crossover_candidate as mcc
-    from jasper.active_speaker.crossover_v2 import alignment_prescription as ap
+    from jasper.active_speaker.tune import candidate as mcc
+    from jasper.active_speaker.crossover import alignment_prescription as ap
 
     assert ap._PINNABLE_POLARITIES == mcc._POLARITY_VALUES
 
@@ -237,18 +235,8 @@ def test_the_receipt_carries_kind_and_schema_version():
 
 
 def _candidate_for(delay_us: float) -> MeasuredCrossoverCandidate:
-    estimate = AlignmentEstimate(
-        delay_us=delay_us,
-        raw_delay_us=delay_us,
-        parallax_us=0.0,
-        polarity="normal",
-        polarity_sign=1,
-        confidence=0.9,
-        status=ALIGNMENT_OK,
-    )
-    analysis = type("_A", (), {"alignment": estimate})()
     magnitude, role, polarity = alignment_to_candidate_fields(
-        analysis, roles=("woofer", "tweeter"),
+        {"alignment_status": ALIGNMENT_OK, "delay_us": delay_us, "polarity": "normal"}, roles=("woofer", "tweeter"),
     )
     return MeasuredCrossoverCandidate(
         program_id="prog-abc123",

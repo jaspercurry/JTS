@@ -8,7 +8,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from jasper.audio_measurement import gating
+from jasper.audio_measurement.response import gating
 
 SR = 48000
 

@@ -12,39 +12,35 @@ from typing import Any
 import numpy as np
 import pytest
 
-from jasper.active_speaker.camilla_yaml.filters import _validated_blend_correction
-from jasper.active_speaker.branch_chain import chain_response
-from jasper.active_speaker.crossover_v2.blend_prescription import (
+from jasper.active_speaker.graph.emit.filters import _validated_blend_correction
+from jasper.active_speaker.graph.branch_chain import chain_response
+from jasper.active_speaker.crossover.blend_prescription import (
     BLEND_MAX_FILTERS,
     BLEND_CANDIDATE_FIELD,
     BLEND_PRESCRIPTION_REFUSAL_REASONS,
     PRESCRIPTION_KIND,
     PRESCRIPTION_MAX_BYTES,
     PRESCRIPTION_SCHEMA_VERSION,
-    BlendPrescriptionRefused,
     blend_prescription_to_candidate_fields,
     read_blend_prescription,
     read_prescription_bytes,
 )
-from jasper.active_speaker.crossover_v2.evidence_packet import (
-    PACKET_SCHEMA_VERSION,
-    CrossoverEvidencePacketError,
-    build_crossover_evidence_packet,
-)
-from jasper.active_speaker.crossover_v2.spatial import (
-    MARK_DISTANCE_M,
-    POSITION_AXIS_HORIZONTAL,
-    PositionGeometry,
-)
+from jasper.active_speaker.tune.section_rules import BlendPrescriptionRefused
+from jasper.active_speaker.rounds.evidence.readers import PACKET_SCHEMA_VERSION
+from jasper.active_speaker.takes.round_inputs import CrossoverEvidencePacketError
+from jasper.active_speaker.rounds.evidence.document import build_crossover_evidence_packet
+from jasper.active_speaker.plan.programs import MARK_DISTANCE_M
+from jasper.active_speaker.plan.vocabulary import POSITION_AXIS_HORIZONTAL
+from jasper.active_speaker.plan.spec import PositionGeometry
 from tests.crossover_v2_banked_round import (
     LateralPose,
     lateral_pose_record,
 )
-from jasper.active_speaker.measured_crossover_candidate import (
+from jasper.active_speaker.tune.candidate import (
     MeasuredCrossoverCandidate,
     MeasuredCrossoverCandidateError,
 )
-from jasper.active_speaker.profile import ActiveSpeakerPreset
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 from jasper.camilla.emit import emit_peaking_biquad
 
 from tests.test_active_speaker_profile import _two_way_preset

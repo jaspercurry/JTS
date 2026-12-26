@@ -8,11 +8,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from jasper.active_speaker.output_contract import RING_STEREO_PROGRAM_CHANNELS
-from jasper.active_speaker.graph_selector import safe_graph_for_current_topology
-from jasper.sound.camilla_yaml import (
-    emit_flat_outputd_cutover_config,
-)
+from jasper.active_speaker.graph.output_contract import RING_STEREO_PROGRAM_CHANNELS
+from jasper.active_speaker.tune.apply.select import safe_graph_for_current_topology
+from jasper.active_speaker.graph.emit.flat import emit_flat_outputd_cutover_config
 
 from tests.active_speaker_fixtures import _active_topology, _full_range_stereo, _subwoofer_topology
 
@@ -41,7 +39,7 @@ def test_the_one_flat_graph_is_seeded(tmp_path: Path):
 
 
 def _render_names(tmp_path: Path, topology) -> set[str]:
-    from jasper.sound.camilla_yaml import render_flat_cutover_configs
+    from jasper.active_speaker.graph.emit.flat import render_flat_cutover_configs
 
     out = tmp_path / "camilladsp"
     out.mkdir(parents=True)

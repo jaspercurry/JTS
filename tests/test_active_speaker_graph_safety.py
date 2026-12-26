@@ -8,8 +8,8 @@ from dataclasses import replace
 
 import yaml
 
-from jasper.active_speaker import graph_safety as gs
-from jasper.active_speaker.profile import SUPPORTED_LR_ORDERS
+from jasper.active_speaker.graph import predicates as gs
+from jasper.active_speaker.declaration.preset import SUPPORTED_LR_ORDERS
 
 MUTE_GAIN = -120.0
 

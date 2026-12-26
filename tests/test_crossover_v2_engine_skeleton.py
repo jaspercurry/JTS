@@ -17,10 +17,11 @@ from typing import Any, Mapping
 
 import pytest
 
-from jasper.active_speaker.crossover_v2 import program_transaction as transaction
-from jasper.active_speaker.crossover_v2 import spatial
-from jasper.active_speaker.crossover_v2.contracts import (
-    DESIGN_AXIS_DEG,
+from jasper.active_speaker.capture import program_transaction as transaction
+from jasper.active_speaker.plan import spec as plan_spec
+from jasper.active_speaker.plan import programs
+from jasper.audio_measurement.geometry.design_axis import DESIGN_AXIS_DEG
+from jasper.active_speaker.plan.vocabulary import (
     DRIVER_ROLE_TWEETER,
     DRIVER_ROLE_WOOFER,
     DRIVER_ROLES,
@@ -31,15 +32,14 @@ from jasper.active_speaker.crossover_v2.contracts import (
     POSITION_AXIS_HORIZONTAL,
     POSITION_AXIS_VERTICAL,
 )
-from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
-from jasper.active_speaker.crossover_v2.playback_transaction import PlaybackInterrupted, PlaybackOutcome
-from jasper.active_speaker.crossover_v2.session import UNPROVEN_LEVEL, TuningSession
-from jasper.active_speaker.crossover_v2.session_seams import EngineSeams
-from jasper.active_speaker.crossover_v2.wired_stimulus import (
-    CapturedRecordStore, WiredCaptureAnswer, WiredSplMonitor, WiredStimulusCapture,
-)
-from jasper.active_speaker.profile import DRIVER_ROLES_BY_WAY
-from jasper.audio_measurement.admission.playback import PlaybackObservation
+from jasper.active_speaker.plan.spec import MeasureSpec
+from jasper.active_speaker.capture.playback_transaction import PlaybackInterrupted, PlaybackOutcome
+from jasper.active_speaker.capture.session import UNPROVEN_LEVEL, TuningSession
+from jasper.active_speaker.capture.seams import EngineSeams
+from jasper.active_speaker.capture.wired_stimulus import CapturedRecordStore, WiredStimulusCapture
+from jasper.audio_measurement.mic.wired_capture import WiredCaptureAnswer, WiredSplMonitor
+from jasper.active_speaker.declaration.preset import DRIVER_ROLES_BY_WAY
+from jasper.audio_measurement.stimulus.playback import PlaybackObservation
 from jasper.camilla.volume_latch import READBACK_TOLERANCE_DB
 from tests._log_events import event_field_maps
 from tests.crossover_v2_banked_round import _DESIGN_AXIS_GEOMETRY
@@ -153,16 +153,16 @@ def test_a_spec_outside_the_vocabulary_is_refused_at_construction(kwargs: dict):
 @pytest.mark.parametrize("elevation", [0, 7, -22])
 def test_a_manually_raised_pose_is_accepted_and_carries_its_elevation(elevation):
     """The rig cannot swing in elevation; a person can, and the frame records it."""
-    geometry = spatial.PositionGeometry(
+    geometry = plan_spec.PositionGeometry(
         axis=POSITION_AXIS_VERTICAL, degrees=None,
-        mark_distance_m=spatial.MARK_DISTANCE_M, vertical_deg=elevation,
+        mark_distance_m=programs.MARK_DISTANCE_M, vertical_deg=elevation,
     )
 
     assert geometry.vertical_deg == elevation
     assert geometry.degrees is None
-    assert spatial.PositionGeometry(
+    assert plan_spec.PositionGeometry(
         axis=POSITION_AXIS_HORIZONTAL, degrees=22,
-        mark_distance_m=spatial.MARK_DISTANCE_M,
+        mark_distance_m=programs.MARK_DISTANCE_M,
     ).vertical_deg == 0
 
 

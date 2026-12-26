@@ -9,9 +9,11 @@ from __future__ import annotations
 import math
 from typing import Any, Mapping
 
-from .check import channel_map_isolation_db
-from .model import DRIVER_SNR_ALIGNMENT_KEY, DriverResponse, TIMING_NEEDS_MEASUREMENT
-from .response import polarity_label
+from jasper.audio_measurement.program_analysis.check import channel_map_isolation_db
+from jasper.audio_measurement.program_analysis.model import (
+    DRIVER_SNR_ALIGNMENT_KEY, TIMING_NEEDS_MEASUREMENT, DriverResponse,
+)
+from jasper.audio_measurement.program_analysis.response import polarity_label
 
 
 def gate_window_ms(response: "DriverResponse | None") -> float | None:

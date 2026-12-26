@@ -12,21 +12,18 @@ from itertools import combinations, product
 from pathlib import Path
 from typing import Any, Mapping
 
-from jasper.active_speaker.crossover_v2.round_inputs import SetTakes, with_records
-from jasper.active_speaker.round_verdicts import common_measured_band, held_pairs, mark_takes, pair_spread
-from jasper.active_speaker.run_manifest import view_sets
-from jasper.platform.json_fields import finite_float
-from jasper.active_speaker.repeat_floor import derive_repeat_floor, metric_summaries
-from jasper.audio_measurement.evidence_reasons import REASON_NO_SHARED_MARK_TAKES
-from jasper.cli._refusal import EXIT_UNREADABLE, stage
-
-from ._common import (
-    ARTIFACT_BY_VIEW, CATALOG, PROG,
-    _ROUND_DIR_HELP,
-    _ROUND_DIR_METAVAR, _ROUND_TOOL_ERRORS, _write,
-    answer, calibration_id, read_run_manifest, resolve_set, round_inputs, RoundSetRefused, RoundViewsError,
-    default_out, subject,
+from jasper.active_speaker.diagnosis.view_catalog import ARTIFACT_BY_VIEW, CATALOG, PROG
+from jasper.active_speaker.rounds.verdicts import common_measured_band, held_pairs, mark_takes, pair_spread
+from jasper.active_speaker.takes.manifest import RoundSetRefused, view_sets
+from jasper.active_speaker.takes.repeat_floor import derive_repeat_floor, metric_summaries
+from jasper.active_speaker.takes.round_inputs import (
+    RoundViewsError, SetTakes, default_out, read_run_manifest, resolve_set, round_inputs, subject, with_records,
 )
+from jasper.audio_measurement.evidence_reasons import REASON_NO_SHARED_MARK_TAKES
+from jasper.cli._refusal import _ROUND_DIR_HELP, EXIT_UNREADABLE, answer, stage
+from jasper.cli.round_views._common import _ROUND_DIR_METAVAR, _ROUND_TOOL_ERRORS, _write, calibration_id
+from jasper.platform.json_fields import finite_float
+
 
 def _cmd_repeat_set(args: argparse.Namespace) -> int:
     if len(args.round_dirs) != 1:

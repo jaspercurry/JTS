@@ -12,18 +12,18 @@ import numpy as np
 import pytest
 from tests.active_speaker_fixtures import _active_topology
 from tests.test_active_speaker_audition import _applied_profile
-from jasper.active_speaker.baseline_profile import BASELINE_PROFILE_KIND, SCHEMA_VERSION
+from jasper.active_speaker.tune.applied import BASELINE_PROFILE_KIND, SCHEMA_VERSION
 
-from jasper.active_speaker.commissioning_evidence_store import EVIDENCE_ROOT
-from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
-from jasper.active_speaker.crossover_v2.delay_landscape import (
+from jasper.active_speaker.takes.evidence_store import EVIDENCE_ROOT
+from jasper.active_speaker.plan.vocabulary import POSITION_EVIDENCE_KIND
+from jasper.active_speaker.crossover.delay_landscape import (
     REFUSAL_FC_OUTSIDE_OVERLAP,
     DelayLandscapeError,
     compute_landscape,
 )
-from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL, PHASE_MEASURE
-from jasper.active_speaker.delay_sweep import sweep_spec
-from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER
+from jasper.active_speaker.plan.phases import PHASE_LATERAL, PHASE_MEASURE
+from jasper.active_speaker.crossover.delay_sweep import sweep_spec
+from jasper.active_speaker.plan.programs import PURPOSE_SPEAKER
 from jasper.cli import tune
 from tests.run_manifest_fixture import write_bundle_manifest
 

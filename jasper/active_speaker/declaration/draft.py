@@ -1,0 +1,807 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Persisted active-speaker design draft: what the operator is trying to build, and any researched driver facts. It
+does not compile filters, load CamillaDSP, or authorize playback.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import threading
+from pathlib import Path
+from typing import Any, Mapping
+
+from jasper.active_speaker.declaration.driver_fields import (
+    DRIVER_CLASSES, DRIVER_RESEARCH_FIELDS, MANUAL_CANDIDATE_FIELDS, REIMPORT_RESEARCH, DriverFields,
+)
+from jasper.active_speaker.declaration.driver_pad import normalise_pad
+from jasper.active_speaker.declaration.driver_safety import (
+    DRIVER_RESEARCH_KIND, DRIVER_RESEARCH_RESULT_SCHEMA_VERSION, _reject_bool_tree, build_driver_research_context,
+    compute_driver_safety_profile, driver_research_targets, finalise_research_result, normalise_driver_safety_fields,
+    validate_manual_target_bindings,
+)
+from jasper.active_speaker.declaration.installation import normalise_installation
+from jasper.active_speaker.declaration.preset import SUPPORTED_POLARITY
+from jasper.active_speaker.declaration.vocabulary import (
+    declared_filter_type_compiles, declared_slope_db_per_octave_compiles, supported_declaration_filter_types,
+    supported_declaration_slopes_db_per_octave,
+)
+from jasper.output.speaker_layout import ADJACENT_PAIRS_BY_MAIN_MODE
+from jasper.output.topology import OutputTopology
+from jasper.platform.atomic_io import atomic_write_text
+from jasper.platform.json_fields import CodedFieldError, issue as _issue, utc_now_iso as _utc_now
+from jasper.platform.paths import resolve_state_path
+
+SCHEMA_VERSION = 1
+DESIGN_DRAFT_KIND = "jts_active_speaker_design_draft"
+DEFAULT_DESIGN_DRAFT_PATH = Path("/var/lib/jasper/active_speaker_design_draft.json")
+DESIGN_DRAFT_PATH_ENV = "JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE"
+_DESIGN_DRAFT_WRITE_LOCK = threading.RLock()
+# Older builds saved these; a stored copy is never read back.
+_COMPUTED_DRAFT_FIELDS = frozenset({
+    "driver_safety_profile", "driver_safety_profile_evaluation", "driver_protection_policy_view",
+})
+
+_SUPPORTED_RESEARCH_ROLES = {"full_range", "woofer", "mid", "tweeter", "subwoofer"}
+_SUPPORTED_CONFIDENCE = {"low", "medium", "high", "unknown"}
+_SUPPORTED_GAIN_OFFSET_PROVENANCE = {
+    "research_estimate",
+    "sensitivity_estimate",
+    "operator_pinned",
+}
+_MAX_DRIVERS = 16
+_MAX_CANDIDATES = 16
+_MAX_SOURCES = 8
+MAX_DRIVER_NOTE_CHARS = 2048
+
+
+class ActiveSpeakerDesignDraftError(CodedFieldError):
+    code = "invalid_design_draft"
+
+
+_fields = DriverFields(ActiveSpeakerDesignDraftError, length_limit_separator=" ")
+_text = _fields._text
+_finite_float = _fields._finite_float
+_positive_float = _fields._positive_float
+_sequence = _fields._sequence
+_frequency_range = _fields._frequency_range
+_mapping = _fields.mapping
+_reject_unknown_keys = _fields._reject_unknown_keys
+
+
+def _design_draft_path(path: str | Path | None = None) -> Path:
+    return resolve_state_path(path, DESIGN_DRAFT_PATH_ENV, DEFAULT_DESIGN_DRAFT_PATH)
+
+
+def _gain_offset_provenance(
+    raw: Any,
+    field_name: str,
+    *,
+    default: str,
+) -> str | None:
+    if raw is None or raw == "":
+        return default
+    value = _text(raw, field_name, max_chars=40)
+    if value not in _SUPPORTED_GAIN_OFFSET_PROVENANCE:
+        supported = ", ".join(sorted(_SUPPORTED_GAIN_OFFSET_PROVENANCE))
+        raise ActiveSpeakerDesignDraftError(f"{field_name} must be one of: {supported}")
+    return value
+
+
+def _polarity(raw: Any, field_name: str) -> str | None:
+    if raw is None or raw == "":
+        return None
+    value = _text(raw, field_name, max_chars=20)
+    if value not in SUPPORTED_POLARITY:
+        supported = ", ".join(sorted(SUPPORTED_POLARITY))
+        raise ActiveSpeakerDesignDraftError(
+            f"{field_name} must be one of: {supported}", code="unsupported_polarity",
+        )
+    return value
+
+
+def _crossover_filter_type(raw: Any, field_name: str) -> str | None:
+    """A declared ``filter_type`` the compiler can build, or a refusal HERE, where the operator (or the research
+    packet) named it, rather than several screens later as ``preset_binding``'s
+    ``crossover_preview_filter_unsupported``.
+    """
+
+    if raw is None or raw == "":
+        return None
+    value = _text(raw, field_name, max_chars=80)
+    if value is None:
+        return None
+    if not declared_filter_type_compiles(value):
+        supported = ", ".join(supported_declaration_filter_types())
+        raise ActiveSpeakerDesignDraftError(
+            f"{field_name} must be one of: {supported}", code="unsupported_filter_type",
+        )
+    return value
+
+
+def _crossover_slope_db_per_octave(raw: Any, field_name: str) -> float | None:
+    """A declared slope the compiler can build, or a refusal: 18 dB/octave is an ordinary number that no supported
+    filter order compiles to.
+    """
+
+    value = _positive_float(raw, field_name)
+    if value is None:
+        return None
+    if not declared_slope_db_per_octave_compiles(value):
+        supported = ", ".join(
+            f"{slope:g}" for slope in supported_declaration_slopes_db_per_octave()
+        )
+        raise ActiveSpeakerDesignDraftError(
+            f"{field_name} must be one of: {supported} dB/octave",
+            code="unsupported_slope",
+        )
+    return value
+
+
+def _delay_ms(raw: Any, field_name: str) -> float | None:
+    out = _finite_float(raw, field_name)
+    if out is not None and not 0.0 <= out <= 20.0:
+        raise ActiveSpeakerDesignDraftError(
+            f"{field_name} must be between 0 and 20 ms", code="delay_out_of_range",
+        )
+    return out
+
+
+def _role(raw: Any, field_name: str) -> str:
+    role = _text(raw, field_name, required=True, max_chars=40)
+    if role not in _SUPPORTED_RESEARCH_ROLES:
+        raise ActiveSpeakerDesignDraftError(f"{field_name} is unsupported: {role}")
+    return role
+
+
+def _string_list(raw: Any, field_name: str, *, limit: int = _MAX_SOURCES) -> list[str]:
+    return [
+        value
+        for value in (
+            _text(item, f"{field_name}[]", max_chars=320)
+            for item in _sequence(raw, field_name, limit=limit)
+        )
+        if value
+    ]
+
+
+def _driver_class(raw: Any, field_name: str) -> str | None:
+    value = _text(raw, field_name, max_chars=40)
+    if value is None:
+        return None
+    if value not in DRIVER_CLASSES:
+        raise ActiveSpeakerDesignDraftError(
+            f"{field_name} must be one of: {', '.join(DRIVER_CLASSES)}",
+            code="unsupported_driver_class",
+        )
+    return value
+
+
+def _normalise_driver_common(raw: Any, prefix: str, *, research: bool) -> dict[str, Any]:
+    raw = _mapping(raw, prefix)
+    gain_offset_db = _finite_float(
+        raw.get("gain_offset_db"),
+        f"{prefix}.gain_offset_db",
+    )
+    nominal_impedance_ohm = _positive_float(
+        raw.get("nominal_impedance_ohm"),
+        f"{prefix}.nominal_impedance_ohm",
+    )
+    driver: dict[str, Any] = {
+        "role": _role(raw.get("role"), f"{prefix}.role"),
+        "model": _text(
+            raw.get("model"),
+            f"{prefix}.model",
+            required=research,
+            max_chars=120,
+        ),
+        "manufacturer": _text(
+            raw.get("manufacturer"),
+            f"{prefix}.manufacturer",
+            max_chars=120,
+        ),
+        "nominal_impedance_ohm": nominal_impedance_ohm,
+        "sensitivity_db_2v83_1m": _finite_float(
+            raw.get("sensitivity_db_2v83_1m"),
+            f"{prefix}.sensitivity_db_2v83_1m",
+        ),
+        "usable_frequency_range_hz": _frequency_range(
+            raw.get("usable_frequency_range_hz"),
+            f"{prefix}.usable_frequency_range_hz",
+        ),
+        # recommended_highpass_hz is a safety field: ``normalise_driver_safety_fields`` below is its one parse point
+        # (#2603).
+        "recommended_lowpass_hz": _positive_float(
+            raw.get("recommended_lowpass_hz"),
+            f"{prefix}.recommended_lowpass_hz",
+        ),
+        "gain_offset_db": gain_offset_db,
+        "gain_offset_db_provenance": (
+            _gain_offset_provenance(
+                raw.get("gain_offset_db_provenance"),
+                f"{prefix}.gain_offset_db_provenance",
+                default="research_estimate" if research else "operator_pinned",
+            )
+            if gain_offset_db is not None
+            else None
+        ),
+        "notes": _text(
+            raw.get("notes"),
+            f"{prefix}.notes",
+            max_chars=MAX_DRIVER_NOTE_CHARS,
+        ),
+        "driver_class": _driver_class(raw.get("driver_class"), f"{prefix}.driver_class"),
+        "radiating_diameter_mm": _positive_float(
+            raw.get("radiating_diameter_mm"),
+            f"{prefix}.radiating_diameter_mm",
+        ),
+    }
+    if research:
+        driver["sources"] = _string_list(raw.get("sources"), f"{prefix}.sources")
+    driver.update(normalise_driver_safety_fields(raw, prefix, research=research))
+    # Pad is operator-owned input, not a safety limit. compute_driver_safety_profile() folds it into each target's
+    # sensitivity; level_trim.declared_driver_gains() owns the resulting trims.
+    driver["pad"] = normalise_pad(
+        raw.get("pad"),
+        nominal_impedance_ohm=nominal_impedance_ohm,
+        field_name=f"{prefix}.pad",
+    )
+    return {key: value for key, value in driver.items() if value not in (None, [])}
+
+
+def _normalise_manual_driver(raw: Any, prefix: str) -> dict[str, Any]:
+    # A gain value with no provenance is kept as pinned: an upgrade must never silently replace an attenuation the
+    # operator may have chosen for driver safety.
+    raw = _mapping(raw, prefix)
+    driver = _normalise_driver_common(raw, prefix, research=False)
+    target_id = _text(raw.get("target_id"), f"{prefix}.target_id", max_chars=160)
+    if target_id:
+        driver["target_id"] = target_id
+    installation = normalise_installation(raw.get("installation"))
+    if installation:
+        driver["installation"] = installation
+    return driver
+
+
+def _normalise_candidate(raw: Any) -> dict[str, Any]:
+    raw = _mapping(raw, "crossover_candidate")
+    roles = [
+        _role(item, "crossover_candidate.between_roles[]")
+        for item in _sequence(
+            raw.get("between_roles"),
+            "crossover_candidate.between_roles",
+            limit=2,
+        )
+    ]
+    if len(roles) != 2:
+        raise ActiveSpeakerDesignDraftError(
+            "crossover_candidate.between_roles must contain two roles"
+        )
+    confidence = (
+        _text(
+            raw.get("confidence", "unknown"),
+            "crossover_candidate.confidence",
+            max_chars=20,
+        )
+        or "unknown"
+    )
+    if confidence not in _SUPPORTED_CONFIDENCE:
+        raise ActiveSpeakerDesignDraftError(
+            "crossover_candidate.confidence must be low, medium, high, or unknown"
+        )
+    delay_ms = _delay_ms(raw.get("delay_ms"), "crossover_candidate.delay_ms")
+    delay_target_role = None
+    if raw.get("delay_target_role") not in (None, ""):
+        delay_target_role = _role(
+            raw.get("delay_target_role"), "crossover_candidate.delay_target_role"
+        )
+        if delay_target_role not in roles:
+            raise ActiveSpeakerDesignDraftError(
+                "crossover_candidate.delay_target_role must be one of between_roles",
+                code="delay_target_role_invalid",
+            )
+    if delay_ms is not None and delay_target_role is None:
+        raise ActiveSpeakerDesignDraftError(
+            "crossover_candidate.delay_target_role is required when delay_ms is set",
+            code="delay_target_role_required",
+        )
+    candidate: dict[str, Any] = {
+        "between_roles": roles,
+        "frequency_hz": _positive_float(
+            raw.get("frequency_hz"),
+            "crossover_candidate.frequency_hz",
+        ),
+        "filter_type": _crossover_filter_type(
+            raw.get("filter_type"),
+            "crossover_candidate.filter_type",
+        ),
+        "slope_db_per_octave": _crossover_slope_db_per_octave(
+            raw.get("slope_db_per_octave"),
+            "crossover_candidate.slope_db_per_octave",
+        ),
+        "confidence": confidence,
+        "rationale": _text(
+            raw.get("rationale"),
+            "crossover_candidate.rationale",
+            max_chars=1000,
+        ),
+        "warnings": _string_list(
+            raw.get("warnings"),
+            "crossover_candidate.warnings",
+            limit=8,
+        ),
+        # The operator's polarity and delay intent, not a measured verdict.
+        "lower_polarity": _polarity(
+            raw.get("lower_polarity"), "crossover_candidate.lower_polarity"
+        ),
+        "upper_polarity": _polarity(
+            raw.get("upper_polarity"), "crossover_candidate.upper_polarity"
+        ),
+        "delay_ms": delay_ms,
+        "delay_target_role": delay_target_role,
+    }
+    return {key: value for key, value in candidate.items() if value not in (None, [])}
+
+
+def normalise_driver_research(
+    raw: Any,
+) -> dict[str, Any] | None:
+    """A bounded driver-research packet, or ``None`` when absent."""
+
+    if raw is None or raw == "":
+        return None
+    raw = _mapping(raw, "driver_research")
+    research_schema_version = raw.get("artifact_schema_version")
+    if type(research_schema_version) is not int or research_schema_version != DRIVER_RESEARCH_RESULT_SCHEMA_VERSION:  # noqa: E721
+        raise ActiveSpeakerDesignDraftError(
+            f"driver_research.artifact_schema_version must be {DRIVER_RESEARCH_RESULT_SCHEMA_VERSION}{REIMPORT_RESEARCH}",
+            code="research_version_unsupported",
+        )
+    _reject_unknown_keys(raw, "driver_research", {
+        "artifact_schema_version", "kind", "drivers", "crossover_candidates",
+        "human_review", "request_fingerprint", "result_fingerprint",
+    }, REIMPORT_RESEARCH)
+    if raw.get("kind") != DRIVER_RESEARCH_KIND:
+        raise ActiveSpeakerDesignDraftError(
+            f"driver_research.kind must be {DRIVER_RESEARCH_KIND}"
+        )
+    drivers = []
+    for index, item in enumerate(_sequence(
+        raw.get("drivers"), "driver_research.drivers", limit=_MAX_DRIVERS,
+    )):
+        _reject_unknown_keys(
+            _mapping(item, f"driver_research.drivers[{index}]"),
+            f"driver_research.drivers[{index}]",
+            DRIVER_RESEARCH_FIELDS,
+            REIMPORT_RESEARCH,
+        )
+        drivers.append(_normalise_driver_common(item, f"driver_research.drivers[{index}]", research=True))
+    target_ids = [
+        str(driver["target_id"]) for driver in drivers if driver.get("target_id")
+    ]
+    if len(target_ids) != len(set(target_ids)):
+        raise ActiveSpeakerDesignDraftError(
+            "driver_research.drivers contains duplicate target_id",
+            code="duplicate_target_id",
+        )
+    if not drivers:
+        raise ActiveSpeakerDesignDraftError("driver_research.drivers is required")
+    candidates = []
+    for index, item in enumerate(_sequence(
+        raw.get("crossover_candidates"), "driver_research.crossover_candidates", limit=8,
+    )):
+        _reject_unknown_keys(
+            _mapping(item, f"driver_research.crossover_candidates[{index}]"),
+            f"driver_research.crossover_candidates[{index}]", MANUAL_CANDIDATE_FIELDS,
+        )
+        _reject_bool_tree(item, f"driver_research.crossover_candidates[{index}]")
+        candidates.append(_normalise_candidate(item))
+    result: dict[str, Any] = {
+        "artifact_schema_version": DRIVER_RESEARCH_RESULT_SCHEMA_VERSION,
+        "kind": DRIVER_RESEARCH_KIND,
+        "drivers": drivers,
+        "crossover_candidates": candidates,
+    }
+    return result
+
+
+def normalise_manual_settings(raw: Any) -> dict[str, Any] | None:
+    """Bounded operator-entered crossover settings, or ``None`` when absent."""
+
+    if raw is None or raw == "":
+        return None
+    raw = _mapping(raw, "manual_settings")
+    spacing = _positive_float(raw.get("driver_spacing_mm"), "manual_settings.driver_spacing_mm")
+    drivers = [
+        _normalise_manual_driver(item, f"manual_settings.drivers[{index}]")
+        for index, item in enumerate(_sequence(
+            raw.get("drivers"), "manual_settings.drivers", limit=_MAX_DRIVERS
+        ))
+    ]
+    target_ids = [
+        str(driver["target_id"]) for driver in drivers if driver.get("target_id")
+    ]
+    if len(target_ids) != len(set(target_ids)):
+        raise ActiveSpeakerDesignDraftError(
+            "manual_settings.drivers contains duplicate target_id",
+            code="duplicate_target_id",
+        )
+    candidates = [
+        _normalise_candidate(item)
+        for item in _sequence(
+            raw.get("crossover_candidates"),
+            "manual_settings.crossover_candidates",
+            limit=_MAX_CANDIDATES,
+        )
+    ]
+    drivers = [
+        {**driver, "source": "manual_settings"} for driver in drivers if len(driver) > 1
+    ]
+    candidates = [
+        {
+            **candidate,
+            "source": "manual_settings",
+            "confidence": candidate.get("confidence") or "medium",
+        }
+        for candidate in candidates
+        if candidate.get("frequency_hz") is not None
+    ]
+    if not drivers and not candidates and spacing is None:
+        return None
+    return {"drivers": drivers, "crossover_candidates": candidates, "driver_spacing_mm": spacing}
+
+
+def declared_driver_spacing_m(draft: Mapping[str, Any] | None) -> float | None:
+    """The declared woofer-to-tweeter acoustic-center spacing, in metres (#1864). ``None`` means undeclared; callers
+    must not substitute a nominal distance.
+    """
+
+    if not isinstance(draft, Mapping):
+        return None
+    manual = draft.get("manual_settings")
+    if not isinstance(manual, Mapping):
+        return None
+    value = manual.get("driver_spacing_mm")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    millimetres = float(value)
+    if not math.isfinite(millimetres) or millimetres <= 0.0:
+        return None
+    return millimetres / 1000.0
+
+
+def normalise_operator_inputs(raw: Any) -> dict[str, Any]:
+    if raw is None or raw == "":
+        raw = {}
+    else:
+        raw = _mapping(raw, "operator_inputs")
+    out: dict[str, Any] = {}
+    for key in ("full_range", "woofer", "mid", "tweeter", "subwoofer", "notes"):
+        value = _text(
+            raw.get(key),
+            f"operator_inputs.{key}",
+            max_chars=1000 if key == "notes" else 160,
+        )
+        if value:
+            out[key] = value
+    target_models = raw.get("target_models")
+    if target_models is not None:
+        if not isinstance(target_models, Mapping):
+            raise ActiveSpeakerDesignDraftError(
+                "operator_inputs.target_models must be an object"
+            )
+        if len(target_models) > _MAX_DRIVERS:
+            raise ActiveSpeakerDesignDraftError(
+                f"operator_inputs.target_models must contain <= {_MAX_DRIVERS} items"
+            )
+        normalised_targets: dict[str, str] = {}
+        for raw_target_id, raw_model in target_models.items():
+            target_id = _text(
+                raw_target_id,
+                "operator_inputs.target_models key",
+                required=True,
+                max_chars=160,
+            )
+            model = _text(
+                raw_model,
+                f"operator_inputs.target_models.{target_id}",
+                required=True,
+                max_chars=160,
+            )
+            if str(target_id) in normalised_targets:
+                raise ActiveSpeakerDesignDraftError(
+                    f"operator_inputs.target_models contains duplicate target {target_id}"
+                )
+            normalised_targets[str(target_id)] = str(model)
+        if normalised_targets:
+            out["target_models"] = normalised_targets
+    return out
+
+
+def _candidate_roles(candidates: list[dict[str, Any]]) -> set[frozenset[str]]:
+    out: set[frozenset[str]] = set()
+    for candidate in candidates:
+        roles = candidate.get("between_roles")
+        if isinstance(roles, list) and len(roles) == 2:
+            out.add(frozenset(str(role) for role in roles))
+    return out
+
+
+def _active_crossover_pairs(topology: OutputTopology) -> list[tuple[str, str]]:
+    pairs: list[tuple[str, str]] = []
+    for group in topology.speaker_groups:
+        for pair in ADJACENT_PAIRS_BY_MAIN_MODE.get(group.mode, ()):
+            if pair not in pairs:
+                pairs.append(pair)
+    return pairs
+
+
+def _summary(
+    topology: OutputTopology,
+    driver_research: dict[str, Any] | None,
+    manual_settings: dict[str, Any] | None,
+) -> dict[str, Any]:
+    required_target_ids = [str(target["target_id"]) for target in driver_research_targets(topology)]
+
+    def resolved_target_ids(drivers: list[dict[str, Any]]) -> set[str]:
+        return {str(driver["target_id"]) for driver in drivers
+                if driver.get("target_id") in required_target_ids}
+
+    research_drivers = driver_research.get("drivers", []) if driver_research else []
+    candidates = driver_research.get("crossover_candidates", []) if driver_research else []
+    manual_drivers = manual_settings.get("drivers", []) if manual_settings else []
+    manual_candidates = manual_settings.get("crossover_candidates", []) if manual_settings else []
+    combined_target_ids = resolved_target_ids(research_drivers) | resolved_target_ids(manual_drivers)
+    combined_candidate_roles = _candidate_roles(candidates) | _candidate_roles(manual_candidates)
+    return {
+        "driver_count": len(research_drivers),
+        "crossover_candidate_count": len(candidates),
+        "manual_driver_count": len(manual_drivers),
+        "manual_crossover_candidate_count": len(manual_candidates),
+        "missing_driver_info_target_ids": [
+            target_id for target_id in required_target_ids if target_id not in combined_target_ids
+        ],
+        "missing_crossover_candidate_pairs": [
+            list(pair) for pair in _active_crossover_pairs(topology)
+            if frozenset(pair) not in combined_candidate_roles
+        ],
+    }
+
+
+def build_design_draft(
+    topology: OutputTopology,
+    *,
+    driver_research: Any = None,
+    manual_settings: Any = None,
+    operator_inputs: Any = None,
+    created_at: str | None = None,
+    updated_at: str | None = None,
+) -> dict[str, Any]:
+    inputs = normalise_operator_inputs(operator_inputs)
+    target_models = inputs.get("target_models")
+    if isinstance(target_models, Mapping):
+        current_target_ids = {
+            str(target["target_id"]) for target in driver_research_targets(topology)
+        }
+        unknown_target_ids = sorted(set(target_models) - current_target_ids)
+        if unknown_target_ids:
+            raise ActiveSpeakerDesignDraftError(
+                "operator_inputs.target_models has unknown physical targets: "
+                + ", ".join(unknown_target_ids)
+            )
+    manual = normalise_manual_settings(manual_settings)
+    validate_manual_target_bindings(topology, manual)
+    research = normalise_driver_research(driver_research)
+    if research:
+        research = finalise_research_result(
+            research, build_driver_research_context(topology, inputs),
+        )
+    evaluation = topology.evaluation()
+    summary = _summary(topology, research, manual)
+    issues: list[dict[str, str]] = []
+    if not topology.speaker_groups:
+        issues.append(
+            _issue(
+                "blocker", "output_topology_empty", "choose and save a speaker layout"
+            )
+        )
+    for blocker in evaluation.get("blockers", []):
+        if isinstance(blocker, Mapping):
+            issues.append(
+                _issue(
+                    "blocker",
+                    str(blocker.get("code") or "output_topology_blocker"),
+                    str(blocker.get("message") or "output topology is blocked"),
+                )
+            )
+    if research is None:
+        issues.append(
+            _issue(
+                "warning",
+                "driver_research_missing",
+                "AI driver research is not saved; manual crossover settings may still be used",
+            )
+        )
+    for target_id in summary["missing_driver_info_target_ids"]:
+        issues.append(
+            _issue(
+                "warning",
+                "driver_target_info_missing",
+                f"no target-specific driver info saved for {target_id}",
+            )
+        )
+    for pair in summary["missing_crossover_candidate_pairs"]:
+        issues.append(
+            _issue(
+                "warning",
+                "crossover_setting_missing",
+                f"no crossover point saved for {'/'.join(pair)}",
+            )
+        )
+    if any(issue["severity"] == "blocker" for issue in issues):
+        status = "blocked"
+    elif (
+        summary["missing_driver_info_target_ids"]
+        or summary["missing_crossover_candidate_pairs"]
+    ):
+        status = "needs_research"
+    else:
+        status = "ready_for_review"
+    now = updated_at or created_at or _utc_now()
+    created = created_at or now
+    return {
+        "artifact_schema_version": SCHEMA_VERSION,
+        "kind": DESIGN_DRAFT_KIND,
+        "status": status,
+        "created_at": created,
+        "updated_at": now,
+        "topology": topology.to_dict(include_evaluation=True),
+        "operator_inputs": inputs,
+        "driver_research": research,
+        "manual_settings": manual,
+        "summary": summary,
+        "issues": issues,
+        "next_step": (
+            "Resolve output-map blockers before using this draft."
+            if status == "blocked"
+            else "Add or review crossover settings before compiling a speaker preset."
+            if status == "needs_research"
+            else "Review the crossover settings before preparing a no-audio preview."
+        ),
+    }
+
+
+def design_draft_view(
+    draft: Mapping[str, Any], *, topology: OutputTopology | None = None,
+) -> dict[str, Any]:
+    """The declaration plus its computed driver data (ADR-0323 §2, #2902)."""
+    out = {key: value for key, value in draft.items()
+           if key not in _COMPUTED_DRAFT_FIELDS}
+    if topology is None and draft.get("topology"):
+        try:
+            topology = OutputTopology.from_mapping(draft["topology"])
+        except ValueError:
+            return out
+    if topology is not None:
+        research = normalise_driver_research(draft.get("driver_research"))
+        out["driver_safety_profile"] = compute_driver_safety_profile(
+            topology, draft.get("manual_settings"), research,
+        )
+    return out
+
+
+def load_design_draft(
+    path: str | Path | None = None,
+    *,
+    topology: OutputTopology | None = None,
+    computed: bool = True,
+) -> dict[str, Any]:
+    """The declared values, and the safety profile unless ``computed=False``. With nothing saved the profile is
+    computed from no declaration against ``topology`` (ADR-0485); an unreadable draft gets none.
+    """
+    raw = _read_design_draft(_design_draft_path(path))
+    if raw["status"] == "unreadable" or (raw["status"] == "not_saved" and topology is None):
+        return raw
+    return design_draft_view(raw, topology=topology) if computed else raw
+
+
+def _read_design_draft(target: Path) -> dict[str, Any]:
+    """The stored declaration, or a `not_saved`/`unreadable` placeholder."""
+    out = {
+        "artifact_schema_version": SCHEMA_VERSION,
+        "kind": DESIGN_DRAFT_KIND,
+        "status": "unreadable",
+        "revision": 0,
+        "path": str(target),
+        "driver_research": None,
+        "manual_settings": None,
+        "operator_inputs": {},
+        "summary": {},
+        "issues": [],
+        "next_step": "Save a fresh speaker design draft.",
+    }
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        out.update(status="not_saved", next_step="Save a speaker design draft from /sound/.")
+        return out
+    except (OSError, ValueError) as exc:
+        out["issues"] = [_issue(
+            "blocker", "design_draft_unreadable",
+            f"could not read active-speaker design draft: {type(exc).__name__}",
+        )]
+        return out
+    if not isinstance(raw, dict):
+        out["issues"] = [_issue(
+            "blocker", "design_draft_not_object", "active-speaker design draft is not a JSON object",
+        )]
+        return out
+    if (
+        type(raw.get("artifact_schema_version")) is not int  # noqa: E721
+        or raw.get("artifact_schema_version") != SCHEMA_VERSION
+        or raw.get("kind") != DESIGN_DRAFT_KIND
+    ):
+        out["issues"] = [_issue(
+            "blocker", "design_draft_unsupported_schema", "active-speaker design draft has an unsupported schema",
+        )]
+        return out
+    for key in _COMPUTED_DRAFT_FIELDS:
+        raw.pop(key, None)
+    revision = raw.get("revision", 0)
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+        raw.update(
+            status="unreadable", revision=0, next_step=out["next_step"],
+            issues=[_issue("blocker", "design_draft_revision_invalid", "active-speaker design draft revision is invalid")],
+        )
+        return raw
+    raw["revision"] = revision
+    return raw
+
+
+def save_design_draft(
+    topology: OutputTopology,
+    *,
+    driver_research: Any = None,
+    manual_settings: Any = None,
+    operator_inputs: Any = None,
+    path: str | Path | None = None,
+    created_at: str | None = None,
+    durable: bool = False,
+) -> dict[str, Any]:
+    """Persist a design draft atomically. This does not authorize playback. ``durable=True`` fsyncs the write before
+    it is visible, so a crossover accepted onto the Sound declaration survives a power loss.
+    """
+
+    target = _design_draft_path(path)
+    with _DESIGN_DRAFT_WRITE_LOCK:
+        prior = _read_design_draft(target)
+        event_at = created_at or _utc_now()
+        current_revision = prior.get("revision", 0)
+        draft = build_design_draft(
+            topology,
+            driver_research=driver_research,
+            manual_settings=manual_settings,
+            operator_inputs=operator_inputs,
+            created_at=(
+                prior.get("created_at")
+                if prior.get("status") != "not_saved"
+                else event_at
+            ),
+            updated_at=event_at,
+        )
+        draft["path"] = str(target)
+        draft["revision"] = current_revision + 1
+        # Its readers run as jasper-web:jasper: inherit the parent's group for 0640, because /var/lib/jasper is not
+        # setgid.
+        atomic_write_text(
+            target,
+            # allow_nan=False: fail at the writer that produced the non-finite value, not at the evidence packet hours
+            # later (#2839).
+            json.dumps(draft, allow_nan=False, indent=2, sort_keys=True) + "\n",
+            mode=0o640,
+            durable=durable,
+        )
+    return design_draft_view(draft, topology=topology)

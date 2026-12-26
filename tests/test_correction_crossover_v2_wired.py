@@ -6,14 +6,15 @@
 
 from __future__ import annotations
 
-from jasper.active_speaker.crossover_envelope_v2 import build_crossover_envelope_v2
-from jasper.active_speaker.crossover_v2 import capture_dispatch, refusal_copy
-from jasper.active_speaker.round_copy import coverage_lines
-from jasper.active_speaker.crossover_v2.capture_plan import CloudPositionPrompt
-from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
-from jasper.active_speaker.crossover_v2.programs import predictive_program_for_spec
-from jasper.active_speaker.crossover_v2.planning import analysis_json
-from jasper.active_speaker.crossover_v2.spatial import analysis_curve_records
+from jasper.active_speaker.run.mover_screens import build_crossover_envelope_v2
+from jasper.active_speaker.run import take_verdict
+from jasper.active_speaker import refusals
+from jasper.active_speaker.run.words import coverage_lines
+from jasper.active_speaker.run.walk import CloudPositionPrompt
+from jasper.active_speaker.plan.spec import MeasureSpec
+from jasper.active_speaker.plan.stimuli import predictive_program_for_spec
+from jasper.active_speaker.run.analysis_record import analysis_json
+from jasper.active_speaker.takes.curve_records import analysis_curve_records
 from jasper.web.correction_run_host import compose_plan_program
 from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_state as v2state
@@ -31,35 +32,37 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 import numpy as np
-from jasper.active_speaker.angle_capture import LevelPolicy
-from jasper.active_speaker.arm_walk import CAPTURE_CANCEL_PATH, LoopbackSession
-from jasper.active_speaker import arm_walk
+from jasper.active_speaker.run.stops import LevelPolicy
+from jasper.active_speaker.run.wizard_client import CAPTURE_CANCEL_PATH
+from jasper.active_speaker.run.arm_walk import LoopbackSession
+from jasper.active_speaker.run import arm_walk
 from tests.test_arm_walk import FakeMover, _walk as arm_run
-from jasper.active_speaker.plan_run import RunSignals
-from jasper.active_speaker.angle_capture import AngleCaptureRequest, AngleStop, request_for_preset
-from jasper.active_speaker.measurement_programs import Pose, run_preset
-from jasper.active_speaker.run_manifest import RUN_MANIFEST_FILENAME, RunManifest
-from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
-from jasper.active_speaker.session_volume_plan import SessionVolumeRestoreResult
-from jasper.active_speaker.crossover_v2.program_transaction import ProgramPlaybackTransaction, StimulusCaptureStopped
-from jasper.active_speaker import plan_run
+from jasper.active_speaker.run.runner import RunSignals
+from jasper.active_speaker.run.stops import AngleCaptureRequest, AngleStop, request_for_preset
+from jasper.active_speaker.plan.programs import Pose, run_preset
+from jasper.active_speaker.takes.manifest import RUN_MANIFEST_FILENAME, RunManifest
+from jasper.active_speaker.takes.round_inputs import take_artifact_path
+from jasper.active_speaker.capture.session_volume import SessionVolumeRestoreResult
+from jasper.active_speaker.capture.program_transaction import ProgramPlaybackTransaction, StimulusCaptureStopped
+from jasper.active_speaker.run import runner as run_runner
+from jasper.active_speaker.run.schedule import prepare_plan_captures
 from tests.test_active_speaker_measurement_door import box as box
 from tests.program_baseline_fixtures import banked_program_baselines  # noqa: F401
 
-from jasper.active_speaker.crossover_v2.capture_source import (
+from jasper.active_speaker.run.capture_source import (
     CaptureAnswer,
     CaptureBeginDeferred,
     CaptureStopped,
 )
-from jasper.active_speaker.crossover_v2.evidence_packet import build_crossover_evidence_packet
-from jasper.audio_measurement import snr_policy
-from jasper.audio_measurement.quality_model import DRIVER
-from jasper.audio_measurement.calibration import MicSensitivity
-from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
+from jasper.active_speaker.rounds.evidence.document import build_crossover_evidence_packet
+from jasper.audio_measurement.response import snr_policy
+from jasper.audio_measurement.response.quality_model import DRIVER
+from jasper.audio_measurement.mic.calibration import MicSensitivity
+from jasper.audio_measurement.geometry.rig import DeclaredGeometry
 from jasper.audio_measurement.program_analysis.model import SWEEP_PEAK_TO_RMS_DB
-from jasper.audio_measurement.program import ExcitationProgram, build_check_program, build_measure_program
+from jasper.audio_measurement.stimulus.program import ExcitationProgram, build_check_program, build_measure_program
 from jasper.audio_measurement.program_analysis.model import ANALYSIS_NFFT, AppliedAlignment, SummedAlignmentReference
-from jasper.audio_measurement.wired_capture import (
+from jasper.audio_measurement.mic.wired_capture import (
     CODE_WIRED_MIC_MISSING,
     WiredCaptureAnswer,
     WiredCaptureError,
@@ -73,10 +76,12 @@ from jasper.audio_measurement.wired_capture import (
 )
 from jasper.web import correction_crossover_v2 as v2host
 from jasper.web import correction_crossover_v2_wired as v2wired
+from jasper.active_speaker.capture.program_transaction import StimulusCaptureError
+from jasper.active_speaker.capture.wired_stimulus import WiredStimulusCapture
 from jasper.web import correction_run_host
 from jasper.web import correction_capture, correction_setup
-from jasper.active_speaker.crossover_v2 import wired_stimulus as core_capture
-from jasper.active_speaker.crossover_v2 import summed_alignment
+from jasper.active_speaker.capture import wired_stimulus as core_capture
+from jasper.active_speaker.crossover import summed_alignment
 
 from tests.test_wired_capture import UMIK2_USB_ID, _Sensitivity, _make_card
 from tests.test_plan_run import AnsweredGate, _Store, _walk
@@ -150,7 +155,7 @@ def test_resolve_prepare_wired_mic_translates_to_a_refusal(
         raise raised("no mic")
 
     monkeypatch.setattr(v2wired, "resolve_v2_wired_mic", _boom)
-    with pytest.raises(refusal_copy.CrossoverV2Refused) as caught:
+    with pytest.raises(refusals.CrossoverV2Refused) as caught:
         v2host._resolve_prepare_wired_mic()
     assert caught.value.code == expected_code
 
@@ -317,7 +322,7 @@ def _capture_half(tmp_path, *, factory=None, script=None):
 
     if tmp_path.is_dir() and not (tmp_path / "info.json").exists():
         (tmp_path / "info.json").write_text('{"bundle_schema_version":1}')
-    return v2wired.WiredStimulusCapture(
+    return WiredStimulusCapture(
         device=_device(),
         bundle_dir=tmp_path,
         spl_monitor=WiredSplMonitor(_Sensitivity(), 85, 0),
@@ -372,7 +377,7 @@ async def test_a_recorder_that_will_not_roll_refuses_before_any_excitation(
     async def _play() -> None:
         played.append("played")
 
-    with pytest.raises(v2wired.StimulusCaptureError):
+    with pytest.raises(StimulusCaptureError):
         await half.around(_play, program=_StimulusProgram())
 
     assert played == [], "the stimulus must not reach a dead recorder"
@@ -416,7 +421,7 @@ async def test_a_capture_that_cannot_be_placed_says_so_after_the_play(
     async def _play() -> None:
         played.append("played")
 
-    with pytest.raises(v2wired.StimulusCaptureError):
+    with pytest.raises(StimulusCaptureError):
         await half.around(_play, program=_StimulusProgram())
 
     assert played == ["played"], "the stimulus really did play"
@@ -438,7 +443,7 @@ async def test_the_capture_half_records_into_this_sessions_bundle(source, answer
         if source == "wizard" else core_capture.WiredStimulusCapture(_device(), Path(store.bundle_dir), monitor)
     )
 
-    assert isinstance(half, v2wired.WiredStimulusCapture)
+    assert isinstance(half, WiredStimulusCapture)
     assert half.device.model_key == "minidsp_umik2"
     assert half.bundle_dir == Path("/var/lib/jasper/bundle")
     records = core_capture.CapturedRecordStore(SimpleNamespace(bank=bank), half)
@@ -498,9 +503,9 @@ def test_state_save_refreshes_activity(tmp_path, monkeypatch):
 
 
 def _run_door(tmp_path, box, fakes, manifest, records=None):
-    from jasper.active_speaker.crossover_v2.door import isolation_hold
-    from jasper.active_speaker.plan_run import RunDoor
-    from jasper.audio_measurement.calibration import MicSensitivity
+    from jasper.active_speaker.capture.door import isolation_hold
+    from jasper.active_speaker.run.runner import RunDoor
+    from jasper.audio_measurement.mic.calibration import MicSensitivity
     from tests.engine_twin import tuning_session
 
     def build(door, allocate):
@@ -516,28 +521,28 @@ def _run_door(tmp_path, box, fakes, manifest, records=None):
 
 
 def _plan_host(monkeypatch, tmp_path, box, *, gate=None, signals=None, phase=None, request=None):
-    from jasper.active_speaker import plan_run
-    from jasper.active_speaker.run_manifest import RunManifest
+    from jasper.active_speaker.run import runner as run_runner
+    from jasper.active_speaker.takes.manifest import RunManifest
     from tests.engine_twin import FakeSeams as EngineSeams
     from tests.test_plan_run import _Store, _analysis
     from tests.crossover_v2_fixtures import _conductor, FakeSeams as FlowSeams
-    from jasper.active_speaker.plan_run import PlanCapture
-    from jasper.active_speaker.angle_capture import LevelPolicy
-    from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
+    from jasper.active_speaker.run.schedule import PlanCapture
+    from jasper.active_speaker.run.stops import LevelPolicy
+    from jasper.active_speaker.plan.spec import MeasureSpec
 
     fakes, flow = EngineSeams(), FlowSeams()
     manifest = RunManifest("host-run", _Store(fakes.records))
     session = SimpleNamespace(session_id=manifest.run_id)
     door = _run_door(tmp_path, box, fakes, manifest)
     conductor = _conductor(flow)
-    control = signals or plan_run.RunSignals()
+    control = signals or run_runner.RunSignals()
     monkeypatch.setattr(v2state, "persist_conductor_state", lambda *a, **k: None)
     monkeypatch.setattr(v2state, "persist_terminal_failure", lambda *a, **k: None)
     monkeypatch.setattr(v2state, "persist_execution_result", lambda *a, **k: None)
     request = replace(request or _walk([0, 20]), level=LevelPolicy(level_db=-20))
     captures = tuple(PlanCapture(stop, MeasureSpec(kind="verify", graph_scope="candidate",
         candidate_id=stop.candidate_id, position_deg=stop.pose.azimuth_deg, program_phase=phase))
-        for stop in request.stops) if phase else plan_run.prepare_plan_captures(request)
+        for stop in request.stops) if phase else prepare_plan_captures(request)
     runner = v2wired.build_v2_wired_run_and_consume(
         conductor, door=door,
         signals=control, ceiling_s=30,
@@ -551,8 +556,8 @@ def _plan_host(monkeypatch, tmp_path, box, *, gate=None, signals=None, phase=Non
 @pytest.mark.parametrize("phase", [None, "verify"])
 def test_plan_host_completes_without_publishing_or_applying_a_candidate(monkeypatch, tmp_path, box, phase):
     from tests.test_plan_run import AnsweredGate
-    from jasper.active_speaker import plan_run
-    from jasper.active_speaker.crossover_v2.refusal_copy import TakeVerdict
+    from jasper.active_speaker.run import runner as run_runner
+    from jasper.active_speaker.refusals import TakeVerdict
 
     import jasper.camilla.apply as dsp_apply
 
@@ -565,7 +570,7 @@ def test_plan_host_completes_without_publishing_or_applying_a_candidate(monkeypa
         assert fakes.graph.restores == 0
         assert box.volume_db == -20
         return TakeVerdict(True, next="accept")
-    monkeypatch.setattr(plan_run, "assess", assessed)
+    monkeypatch.setattr(run_runner, "assess", assessed)
     asyncio.run(runner(session))
     assert manifest.status == "complete"
     assert manifest.takes_measured == 2
@@ -579,13 +584,13 @@ def test_plan_host_completes_without_publishing_or_applying_a_candidate(monkeypa
 def test_a_run_writes_its_fader_first_at_its_level_window(monkeypatch, tmp_path, box):
     """ADR-0403 §4: the conductor only composes, so the first fader write is the
     level window's, at the run's own level, and the household level comes back."""
-    from jasper.active_speaker import plan_run
-    from jasper.active_speaker.crossover_v2.programs import probe_fader_db
-    from jasper.active_speaker.crossover_v2.refusal_copy import TakeVerdict
+    from jasper.active_speaker.run import runner as run_runner
+    from jasper.active_speaker.plan.stimuli import probe_fader_db
+    from jasper.active_speaker.refusals import TakeVerdict
     from tests import crossover_v2_fixtures as fixtures
 
     monkeypatch.setattr(fixtures, "SESSION_VOLUME_DB", probe_fader_db(fixtures.CAPS))
-    monkeypatch.setattr(plan_run, "assess", lambda *args, **kwargs: TakeVerdict(True, next="accept"))
+    monkeypatch.setattr(run_runner, "assess", lambda *args, **kwargs: TakeVerdict(True, next="accept"))
     writes = []
     write = box.set_volume_db
 
@@ -619,16 +624,16 @@ def test_plan_host_controls_drain_the_session(monkeypatch, tmp_path, box, signal
 
 
 @pytest.mark.parametrize("run, stored", [
-    ({"status": "partial", "fault": refusal_copy.REASON_COMPLETE_REQUESTED}, refusal_copy.REASON_COMPLETE_REQUESTED),
-    ({"status": "partial", "fault": refusal_copy.REASON_LOCATE_FAILED}, refusal_copy.REASON_LOCATE_FAILED),
+    ({"status": "partial", "fault": refusals.REASON_COMPLETE_REQUESTED}, refusals.REASON_COMPLETE_REQUESTED),
+    ({"status": "partial", "fault": refusals.REASON_LOCATE_FAILED}, refusals.REASON_LOCATE_FAILED),
     ({"status": "complete", "fault": None}, None),
 ])
 def test_an_unfinished_round_keeps_the_fault_its_end_page_shows(monkeypatch, tmp_path, box, run, stored):
     """A page opened after the capture slot empties reads the stored fault; a good round clears it."""
     gate = SimpleNamespace(published=lambda: {"run": run})
     runner, session, _, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box, gate=gate)
-    manifest.reason = "complete_requested" if stored == refusal_copy.REASON_COMPLETE_REQUESTED else ""
-    monkeypatch.setattr(plan_run, "run_plan", AsyncMock(return_value=manifest))
+    manifest.reason = "complete_requested" if stored == refusals.REASON_COMPLETE_REQUESTED else ""
+    monkeypatch.setattr(run_runner, "run_plan", AsyncMock(return_value=manifest))
     saved = []
     monkeypatch.setattr(v2state, "persist_conductor_state", lambda conductor, **kw: saved.append(kw["failure_code"]))
     asyncio.run(runner(session))
@@ -641,22 +646,22 @@ _SPL_STOP = StimulusCaptureStopped(_SPL.code, str(_SPL), None)
 
 @pytest.mark.parametrize("reason, detail, code, kept", [
     ("unregistered_capture_reason", "capture=4", "internal_error", ("capture=4",)),
-    ("spl_ceiling_exceeded", refusal_copy.exception_detail(_SPL_STOP), "spl_ceiling_exceeded",
+    ("spl_ceiling_exceeded", refusals.exception_detail(_SPL_STOP), "spl_ceiling_exceeded",
      (f"{_SPL.observed_db_spl:.1f}", f"{_SPL.ceiling_db_spl:.1f}")),
 ])
 def test_plan_host_preserves_refusal_reason(monkeypatch, tmp_path, box, reason, detail, code, kept):
     """A person reads the code's sentence and what the run recorded, never a class name."""
     runner, session, _, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box)
     manifest.reason, manifest.detail = reason, detail
-    monkeypatch.setattr(plan_run, "run_plan", AsyncMock(return_value=manifest))
+    monkeypatch.setattr(run_runner, "run_plan", AsyncMock(return_value=manifest))
     failures = []
     monkeypatch.setattr(v2state, "persist_terminal_failure",
                         lambda conductor, code, **kw: failures.append((code, kw["detail"])))
-    with pytest.raises(refusal_copy.CrossoverV2Refused) as caught:
+    with pytest.raises(refusals.CrossoverV2Refused) as caught:
         asyncio.run(runner(session))
     envelope = refusal_envelope(caught.value)
     assert envelope["code"] == code
-    assert envelope["error"].startswith(refusal_copy.REASON_REGISTRY[code].message)
+    assert envelope["error"].startswith(refusals.REASON_REGISTRY[code].message)
     assert type(_SPL_STOP).__name__ not in envelope["error"]
     assert all(value in envelope["error"] for value in kept)
     assert failures == [(code, detail)]
@@ -700,10 +705,10 @@ def test_a_run_the_voice_pause_ends_names_its_own_fault_not_an_internal_error(mo
     with pytest.raises(coordinator.MeasurementWindowError):
         asyncio.run(runner(session))
 
-    spec = refusal_copy.REASON_REGISTRY[code]
+    spec = refusals.REASON_REGISTRY[code]
     assert (failures, gate.progress[-1]["fault"], gate.progress[-1]["next_action"]) == ([code], code, spec.next_action)
     assert manifest.reason == code
-    assert refusal_envelope(code=code)["error"] == spec.message != refusal_copy.REASON_REGISTRY["internal_error"].message
+    assert refusal_envelope(code=code)["error"] == spec.message != refusals.REASON_REGISTRY["internal_error"].message
     assert box.volume_db == HOUSEHOLD_DB
 
 
@@ -720,10 +725,10 @@ async def test_capture_failure_keeps_exception_detail_in_the_round(monkeypatch, 
         monkeypatch.setattr(fakes.play, "run", ProgramPlaybackTransaction(
             compose=failure, session_volume_plan=None, capture=_capture_half(tmp_path)).run)
     elif step == "analysis":
-        monkeypatch.setattr(plan_run, "assess", failure)
+        monkeypatch.setattr(run_runner, "assess", failure)
     else:
         monkeypatch.setattr(fakes.play, "run", AsyncMock(side_effect=ValueError("x")))
-    with pytest.raises((ValueError, refusal_copy.CrossoverV2Refused)):
+    with pytest.raises((ValueError, refusals.CrossoverV2Refused)):
         await runner(session)
     saved = v2state.load_v2_state()["failure"]
     assert saved["code"] == manifest.reason == code
@@ -743,20 +748,20 @@ async def test_a_channel_map_stop_names_its_drivers_on_the_page(monkeypatch, tmp
                     pilots=tuple(_pilot_obs(role, channel_map_ok=role not in failed) for role in ("tweeter", "woofer")))
 
     def assess(*_args, **_kwargs):
-        verdict = capture_dispatch.assess(check, phase="check")
+        verdict = take_verdict.assess(check, phase="check")
         return verdict if kept else replace(verdict, evidence={
             key: value for key, value in verdict.evidence.items()
-            if not key.startswith(refusal_copy.CHANNEL_MAP_FAILED_PREFIX)})
+            if not key.startswith(refusals.CHANNEL_MAP_FAILED_PREFIX)})
 
-    monkeypatch.setattr(plan_run, "assess", assess)
-    with pytest.raises(refusal_copy.CrossoverV2Refused):
+    monkeypatch.setattr(run_runner, "assess", assess)
+    with pytest.raises(refusals.CrossoverV2Refused):
         await runner(session)
-    named, code = failed if kept else (), refusal_copy.REASON_CHANNEL_MAP_MISMATCH
+    named, code = failed if kept else (), refusals.REASON_CHANNEL_MAP_MISMATCH
     failure = v2state.load_v2_state()["failure"]
     assert (failure["code"], failure.get("failed_roles", [])) == (code, list(named))
     page = build_crossover_envelope_v2(_status(applied=False, failure=failure))
-    spec = refusal_copy.REASON_REGISTRY[code]
-    assert page["verdict_text"] == refusal_copy.reason_message(code, spec, failed_roles=named)
+    spec = refusals.REASON_REGISTRY[code]
+    assert page["verdict_text"] == refusals.reason_message(code, spec, failed_roles=named)
     assert (page["verdict_text"] != spec.message) is kept
     assert page["verdict_text"] in coverage_lines({}, manifest.joined())[-1]
 
@@ -775,7 +780,7 @@ async def test_run_failure_without_result_keeps_detail_and_restore(monkeypatch, 
             if opened:
                 door.isolation = SimpleNamespace(restore_result=SessionVolumeRestoreResult.EXACT_RESTORED)
 
-    monkeypatch.setattr(plan_run, "run_plan", execute)
+    monkeypatch.setattr(run_runner, "run_plan", execute)
     runner = v2wired.build_v2_wired_run_and_consume(
         conductor, door=door, signals=RunSignals(), ceiling_s=30,
         manifest=None, request=None, captures=None, analyze=None, assessor=None,
@@ -796,7 +801,7 @@ async def test_check_exhaustion_before_timing_and_measure(monkeypatch, tmp_path,
     fakes = EngineSeams()
     request = AngleCaptureRequest(stops=(AngleStop(Pose(0, 0), "per_driver", purpose="speaker"),) * repeats,
                                   level=LevelPolicy(level_db=-20), program="speaker/mark")
-    captures = plan_run.prepare_plan_captures(request)
+    captures = prepare_plan_captures(request)
     conductor = _conductor(flow, index_phase_map={i: c.spec.program_phase for i, c in enumerate(captures, 1)})
     manifest = RunManifest("check-exhaustion", _Store(fakes.records))
     programs, play = [], fakes.play.run
@@ -816,7 +821,7 @@ async def test_check_exhaustion_before_timing_and_measure(monkeypatch, tmp_path,
         conductor, door=door, signals=RunSignals(), ceiling_s=30, manifest=manifest, request=request,
         captures=captures, analyze=analyze, assessor=assessor, position_gate=AnsweredGate())
     with caplog.at_level(logging.INFO), (
-            contextlib.nullcontext() if check_passes else pytest.raises(refusal_copy.CrossoverV2Refused)):
+            contextlib.nullcontext() if check_passes else pytest.raises(refusals.CrossoverV2Refused)):
         await run(SimpleNamespace(session_id=conductor.session_id))
     assert manifest.reason == ("" if check_passes else "snr_floor")
     assert bool(conductor._gain_plan_db) is check_passes
@@ -849,7 +854,7 @@ async def _run_short_tweeter(tmp_path, box, request):
     a raise may reach."""
     tmp_path.mkdir(exist_ok=True)
     fakes = EngineSeams()
-    captures = plan_run.prepare_plan_captures(request)
+    captures = prepare_plan_captures(request)
     conductor = _conductor(FlowSeams(measure=_short_tweeter), driver_caps_dbfs={"woofer": 0.0, "tweeter": 0.0},
                            index_phase_map={i: c.spec.program_phase for i, c in enumerate(captures, 1)},
                            measure_specs_by_index={i: c.spec for i, c in enumerate(captures, 1)})
@@ -864,7 +869,7 @@ async def _run_short_tweeter(tmp_path, box, request):
     records = core_capture.CapturedRecordStore(manifest, SimpleNamespace(take_answer=lambda: WiredCaptureAnswer(
         wav=b"", program=programs[-1].to_dict(), capture_integrity={"spl": {"max_window_db_spl": 78.7, "ceiling_db_spl": 85.0}})))
     analyze, assessor = correction_run_host.bind_plan_analysis(conductor, records, manifest=manifest, evidence={})
-    await plan_run.run_plan(request, door=_run_door(tmp_path, box, fakes, manifest, records), manifest=manifest,
+    await run_runner.run_plan(request, door=_run_door(tmp_path, box, fakes, manifest, records), manifest=manifest,
                             captures=captures, analyze=analyze, assessor=assessor, gate=AnsweredGate(), aborts={})
     assert manifest.status == "complete"
     plays = [(call["position_deg"], program.phase, {segment.role: segment.gain_db for segment in program.stimulus_segments()})
@@ -911,12 +916,12 @@ async def test_host_retake_after_budget_exhaustion_keeps_its_code(monkeypatch, t
         request=_walk([0], ("fp-a", "fp-b", "fp-c")), phase="verify",
     )
     verdicts = iter([
-        *(refusal_copy.TakeVerdict(False, "snr_floor", next="fix_and_retake", charge="operator") for _ in range(3)),
-        refusal_copy.TakeVerdict(True),
+        *(refusals.TakeVerdict(False, "snr_floor", next="fix_and_retake", charge="operator") for _ in range(3)),
+        refusals.TakeVerdict(True),
     ])
-    monkeypatch.setattr(plan_run, "assess", lambda *a, **k: next(verdicts))
-    monkeypatch.setattr(plan_run, "POSITION_HOLD_POLL_S", 0)
-    with pytest.raises(refusal_copy.CrossoverV2Refused) as caught:
+    monkeypatch.setattr(run_runner, "assess", lambda *a, **k: next(verdicts))
+    monkeypatch.setattr(run_runner, "POSITION_HOLD_POLL_S", 0)
+    with pytest.raises(refusals.CrossoverV2Refused) as caught:
         await runner(session)
     assert manifest.records.snapshots[-1]["reason"] == caught.value.code == "retries_spent"
     assert [take.get("fault") for take in manifest.takes] == ["snr_floor"] * 3 + [None]
@@ -972,15 +977,15 @@ def test_capture_cancel_reason_reaches_the_executor_manifest(monkeypatch, tmp_pa
         asyncio.run(runner(session))
     assert manifest.records.snapshots[-1]["reason"] == code
     assert failures == [code]
-    assert refusal_copy.REASON_REGISTRY[code].template == template
-    assert [stop["reason"] for stop in manifest.not_measured] == [code, refusal_copy.REASON_NOT_REACHED]
+    assert refusals.REASON_REGISTRY[code].template == template
+    assert [stop["reason"] for stop in manifest.not_measured] == [code, refusals.REASON_NOT_REACHED]
 
 
 async def test_plan_host_waits_for_the_gate_before_admission_and_capture(monkeypatch, tmp_path, box):
-    from jasper.active_speaker.crossover_v2.position_gate import PositionGate
-    from jasper.active_speaker import plan_run
+    from jasper.active_speaker.run.position_gate import PositionGate
+    from jasper.active_speaker.run import runner as run_runner
 
-    monkeypatch.setattr(plan_run, "POSITION_HOLD_POLL_S", 0)
+    monkeypatch.setattr(run_runner, "POSITION_HOLD_POLL_S", 0)
     gate = PositionGate()
     runner, session, fakes, manifest, signals, _ = _plan_host(monkeypatch, tmp_path, box, gate=gate)
     task = asyncio.create_task(runner(session))
@@ -997,11 +1002,11 @@ async def test_plan_host_waits_for_the_gate_before_admission_and_capture(monkeyp
 
 
 async def test_host_retake_uses_the_run_ledger_once_and_returns_to_the_gate(monkeypatch, tmp_path, box):
-    from jasper.active_speaker import plan_run
-    from jasper.active_speaker.crossover_v2.refusal_copy import TakeVerdict
+    from jasper.active_speaker.run import runner as run_runner
+    from jasper.active_speaker.refusals import TakeVerdict
     from tests.test_plan_run import AnsweredGate
 
-    signals = plan_run.RunSignals()
+    signals = run_runner.RunSignals()
     gate = AnsweredGate()
     runner, session, fakes, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box, gate=gate, signals=signals,
                                                         request=_walk([0, 20]), phase="verify")
@@ -1009,7 +1014,7 @@ async def test_host_retake_uses_the_run_ledger_once_and_returns_to_the_gate(monk
         if len(gate.grants) == 1:
             signals.retake.set()
         return TakeVerdict(True, next="accept")
-    monkeypatch.setattr(plan_run, "assess", assessed)
+    monkeypatch.setattr(run_runner, "assess", assessed)
     await runner(session)
     assert manifest.status == "complete"
     assert manifest.takes_measured == 3
@@ -1100,8 +1105,8 @@ def test_executor_anchors_the_first_readable_summed_repeat(responses):
 @pytest.mark.parametrize("phase", ["check", "measure"])
 @pytest.mark.parametrize("clipped_take", [False, True])
 async def test_host_binds_assessment_and_applies_its_retry_level(monkeypatch, phase, clipped_take):
-    from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
-    from jasper.audio_measurement.program import STIMULUS_KINDS
+    from jasper.active_speaker.plan.spec import MeasureSpec
+    from jasper.audio_measurement.stimulus.program import STIMULUS_KINDS
     from jasper.web.correction_run_host import bind_plan_analysis, compose_plan_program
     from tests.crossover_v2_fixtures import FakeSeams, _conductor, _check_analysis, _measure_analysis, _verify_analysis
 
@@ -1291,7 +1296,7 @@ def test_predictive_segment_count_survives_solved_gains_and_live_level(scope, ph
 
 @pytest.mark.parametrize("target", [None, -48.0, -60.0])
 def test_driver_retry_program_preserves_the_solved_role_levels(target):
-    from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
+    from jasper.active_speaker.plan.spec import MeasureSpec
     from jasper.web.correction_run_host import compose_plan_program
     from tests.crossover_v2_fixtures import FakeSeams, _conductor
 
@@ -1304,7 +1309,7 @@ def test_driver_retry_program_preserves_the_solved_role_levels(target):
 
 @pytest.mark.parametrize("gain_plan", [None, {"woofer": -50.0, "tweeter": -57.0}])
 def test_summed_takes_keep_the_session_backoff_with_a_check_gain_plan(gain_plan):
-    from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
+    from jasper.active_speaker.plan.spec import MeasureSpec
     from jasper.web.correction_run_host import compose_plan_program
     from tests.crossover_v2_fixtures import FakeSeams, _conductor
 
@@ -1336,7 +1341,7 @@ def test_executor_banks_capture_provenance(tmp_path, monkeypatch, analysis_error
     if analysis_error is not None:
         assert "capture_calibration" not in record and "curves" not in record
         assert record["analysis_error"] == {
-            "code": refusal_copy.REASON_INTERNAL_ERROR, "error_type": type(analysis_error).__name__,
+            "code": refusals.REASON_INTERNAL_ERROR, "error_type": type(analysis_error).__name__,
         }
         return
     assert "analysis_error" not in record
@@ -1398,7 +1403,7 @@ def test_every_take_banks_one_record_shape(tmp_path, monkeypatch, box, name, pos
     """See ADR-0383, ADR-0395."""
     preset = run_preset(name, poses=poses)
     request = request_for_preset(preset, mover=preset.mover or "human", candidates=candidates)
-    planned = next(capture for capture in plan_run.prepare_plan_captures(request, roles_bands=_roles())
+    planned = next(capture for capture in prepare_plan_captures(request, roles_bands=_roles())
                    if (capture.spec.program_phase, capture.stop.pose.kind) == (phase, kind))
     program = (build_check_program(_roles()) if phase == "check" else
                build_measure_program({"woofer": -20.0, "tweeter": -24.0}, _roles())
@@ -1426,9 +1431,9 @@ def test_every_take_banks_one_record_shape(tmp_path, monkeypatch, box, name, pos
 
 
 async def test_host_drift_preempts_consumption_and_reaches_the_manifest(monkeypatch):
-    from jasper.active_speaker.crossover_v2.capture_dispatch import level_drift_verdict
-    from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
-    from jasper.active_speaker.run_manifest import RunManifest
+    from jasper.active_speaker.run.take_verdict import level_drift_verdict
+    from jasper.active_speaker.plan.spec import MeasureSpec
+    from jasper.active_speaker.takes.manifest import RunManifest
     from jasper.web.correction_run_host import bind_plan_analysis, compose_plan_program
     from tests.crossover_v2_fixtures import FakeSeams, _conductor
     from tests.test_plan_run import _Store

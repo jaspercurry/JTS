@@ -1,0 +1,214 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Fit a crossover's branches and anchor their trims, as pure functions."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Mapping, Sequence
+
+import numpy as np
+
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection
+from jasper.active_speaker.declaration.preset import CrossoverRegion
+from jasper.active_speaker.drivers.envelope import (
+    _SIGMA_TOLERABLE_DB as SIGMA_TOLERABLE_DB, DEFAULT_ENVELOPE_GRID_HZ, EnvelopeCurve, compose_envelope,
+    compute_sigma_curve,
+)
+from jasper.active_speaker.drivers.fit import (
+    FitVocabulary, LinearizationFit, complex_correction_response, fit_driver_linearization,
+)
+from jasper.active_speaker.graph.branch_chain import radiating_band_hz
+from jasper.active_speaker.graph.branch_target import branch_target
+from jasper.active_speaker.plan.vocabulary import CrossoverV2ContractError
+from jasper.audio_measurement.evidence_reasons import REASON_FIT_TOO_FEW_SWEEPS, EvidenceUnavailable
+from jasper.audio_measurement.program_analysis.response import solve_branch_trims
+
+
+class PlannerError(CrossoverV2ContractError):
+    """The planner cannot plan from these inputs: a refusal, not a crash."""
+
+
+class PlannerInputError(PlannerError):
+    refusal_reason = "contract_invalid"
+
+
+class NonFiniteTrimError(PlannerError):
+    refusal_reason = "trim_not_finite"
+
+
+# Minimum paired in-capture occurrences (primary + repeats) per driver before
+# the linearization path is trusted at all. A POLICY floor, deliberately not
+# imported from the MEASURE program's own default repeat count.
+LINEARIZATION_MIN_PAIRED_OCCURRENCES = 3
+
+
+def compose_sigma_db(
+    own: Any,
+    sibling: Any,
+    *,
+    tier: str,
+    valid_band_hz: tuple[float, float],
+    grid_hz: np.ndarray = DEFAULT_ENVELOPE_GRID_HZ,
+) -> np.ndarray | None:
+    """``own``'s live σ(f), dB, floored at the tier's tolerable value.
+
+    ``own``/``sibling`` are a crossover pair. Refuses
+    :data:`REASON_FIT_TOO_FEW_SWEEPS` when EITHER driver has fewer than
+    :data:`LINEARIZATION_MIN_PAIRED_OCCURRENCES` occurrences (primary +
+    repeats): an under-repeated sibling voids the pair's trust (ADR-0435).
+    """
+    occurrences = {response.role: 1 + len(response.repeat_responses) for response in (own, sibling)}
+    if min(occurrences.values()) < LINEARIZATION_MIN_PAIRED_OCCURRENCES:
+        raise EvidenceUnavailable(REASON_FIT_TOO_FEW_SWEEPS, {
+            "occurrences": occurrences, "value": min(occurrences.values()),
+            "limit": LINEARIZATION_MIN_PAIRED_OCCURRENCES, "unit": "sweeps"})
+    live = compute_sigma_curve(own, valid_band_hz=valid_band_hz, grid_hz=grid_hz)
+    if live is None:
+        return None
+    try:
+        floor_db = SIGMA_TOLERABLE_DB[tier]
+    except KeyError as exc:
+        raise PlannerInputError(
+            f"unknown mic tier {tier!r}; expected one of "
+            f"{sorted(SIGMA_TOLERABLE_DB)}"
+        ) from exc
+    return np.maximum(floor_db, live)
+
+
+@dataclass(frozen=True)
+class CloudFitTerms:
+    """What a closed spatial cloud contributes to the correction envelope."""
+
+    excluded_bands_hz: tuple[tuple[float, float], ...] = ()
+    band_spread: tuple[Any, ...] = ()
+    n_positions: int = 0
+    boost_responses: tuple[Any, ...] = ()
+
+
+@dataclass(frozen=True)
+class DriverEvidence:
+    """One driver's measured response and the two bands that bound its fit.
+
+    ``excited_band_hz`` is the band its stimulus actually radiated in, which
+    bounds σ-composition and the envelope's validity. ``driver_class`` is the
+    envelope's per-class depth table key.
+    """
+
+    role: str
+    response: Any
+    excited_band_hz: tuple[float, float]
+    driver_class: str = "unknown"
+    fit_budget: Mapping[str, Any] = field(default_factory=dict)
+
+
+def anchor_trims(
+    *,
+    roles: tuple[str, ...],
+    anchor_base_db: Mapping[str, float],
+    giveback_db: Mapping[str, float],
+) -> tuple[dict[str, float], float]:
+    """``base + giveback`` per role, normalized non-positive; returns
+    ``(anchored_db, normalize_shift_db)``. ``anchor_base_db`` is the raw measured
+    trim.
+
+    **The non-positive normalize is the hearing-safety invariant here.** Every
+    returned trim is ``<= 0``: a branch whose own cuts give back more than its
+    raw attenuation would otherwise land POSITIVE (a boost), which the emitter
+    refuses and the hardware must never see. The shift is subtracted from every
+    role identically, so it preserves relative leveling exactly.
+    """
+
+    unnormalized = {
+        role: float(anchor_base_db.get(role, 0.0))
+        + float(giveback_db.get(role, 0.0))
+        for role in roles
+    }
+    shift = max(0.0, max(unnormalized.values()))
+    return {r: v - shift for r, v in unnormalized.items()}, shift
+
+
+def resolve_trims_after_fit(
+    drivers: Sequence[DriverEvidence], fits: Mapping[str, LinearizationFit],
+    regions: Sequence[CrossoverRegion],
+) -> dict[str, float]:
+    """Resolve fitted trims from raw measurements on one shared frequency grid."""
+    by_role = {driver.role: driver for driver in drivers}
+    region = next(region for region in regions
+                  if {region.lower_driver, region.upper_driver} == by_role.keys())
+    roles = (region.lower_driver, region.upper_driver)
+    pair = [by_role[role] for role in roles]
+    grid = pair[0].response.freqs_hz
+    raw = [driver.response.complex_tf for driver in pair]
+    corrected = [response * complex_correction_response(fits[driver.role].filters, grid)
+                 for driver, response in zip(pair, raw)]
+    spans = [(max(driver.excited_band_hz[0], driver.response.fit_floor_hz or 0.0),
+              driver.excited_band_hz[1]) for driver in pair]
+    before, after = [solve_branch_trims(
+        grid, responses[0], responses[1], region.fc_hz,
+        woofer_span_hz=spans[0], tweeter_span_hz=spans[1],
+    ) for responses in (raw, corrected)]
+    base = dict(zip(roles, before[:2]))
+    giveback = dict(zip(roles, (before[2] - after[2], before[3] - after[3])))
+    # The anchor's non-positive normalize is a max(): a NaN term compares False
+    # and would reach the emitted trim unclamped.
+    if not np.isfinite([*base.values(), *giveback.values()]).all():
+        raise NonFiniteTrimError(f"trim base {base} or give-back {giveback} is not finite")
+    trims, _ = anchor_trims(roles=roles, anchor_base_db=base, giveback_db=giveback)
+    return trims
+
+
+@dataclass(frozen=True)
+class BranchFits:
+    envelopes: Mapping[str, EnvelopeCurve]
+    fits: Mapping[str, LinearizationFit]
+
+
+def fit_branches(
+    drivers: Sequence[DriverEvidence], *,
+    mic_tiers: Mapping[str, str],
+    vocabulary: FitVocabulary | Mapping[str, FitVocabulary],
+    sections: Mapping[str, Sequence[CrossoverSection]],
+    cloud: CloudFitTerms | Mapping[str, CloudFitTerms] | None = None,
+    spread_required: bool = True,
+) -> BranchFits:
+    """Compose every envelope, then fit each branch. With ``spread_required`` False, a pair under
+    :data:`LINEARIZATION_MIN_PAIRED_OCCURRENCES` sweeps fits at its tier's tolerable spread."""
+    responses = {driver.role: driver.response for driver in drivers}
+    radiating = {role: radiating_band_hz(sections.get(role, ())) for role in responses}
+    envelopes = {}
+    clouds = cloud if isinstance(cloud, Mapping) else {role: cloud for role in responses}
+    for driver in drivers:
+        role, response = driver.role, driver.response
+        role_cloud = clouds.get(role)
+        # A lone branch is its OWN sibling, reducing the paired gate to its own count.
+        sibling = next((other for name, other in responses.items() if name != role), response)
+        try:
+            sigma = compose_sigma_db(response, sibling, tier=mic_tiers[role], valid_band_hz=driver.excited_band_hz)
+        except EvidenceUnavailable as exc:
+            if spread_required or exc.reason != REASON_FIT_TOO_FEW_SWEEPS:
+                raise
+            sigma = np.full(DEFAULT_ENVELOPE_GRID_HZ.shape, SIGMA_TOLERABLE_DB[mic_tiers[role]])
+        envelopes[role] = compose_envelope(
+            role, response, excited_band_hz=driver.excited_band_hz,
+            mic_tier=mic_tiers[role], driver_class=driver.driver_class,
+            sigma_db=sigma,
+            excluded_bands_hz=role_cloud.excluded_bands_hz if role_cloud else None,
+            band_spread=role_cloud.band_spread if role_cloud else None,
+            n_positions=role_cloud.n_positions if role_cloud else None,
+        )
+    fits = {
+        driver.role: fit_driver_linearization(
+            driver.response, envelopes[driver.role],
+            vocabulary=(vocabulary if isinstance(vocabulary, FitVocabulary) else vocabulary[driver.role])
+            .with_budget(driver.fit_budget),
+            radiating_band_hz=radiating[driver.role],
+            target=branch_target(sections.get(driver.role, ()), envelopes[driver.role].freqs_hz),
+        )
+        for driver in drivers
+    }
+    return BranchFits(envelopes, fits)
+
+

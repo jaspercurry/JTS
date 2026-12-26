@@ -16,7 +16,7 @@ from typing import Any
 
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.tuning_calls import tune_call
-from jasper.active_speaker.wizard_client import WizardClient, connection_args
+from jasper.active_speaker.run.wizard_client import WizardClient, connection_args
 from jasper.platform.json_fields import as_float
 
 from ._refusal import EXIT_UNREADABLE, answer, failed

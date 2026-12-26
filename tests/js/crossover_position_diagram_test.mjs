@@ -5,8 +5,8 @@
 // Pins #3629's per-position picture (#1941 R11): the speaker at the mark and
 // an arrow to the prompt's own target, drawn straight off the SAME signed
 // degrees/vertical_deg fields the wire payload's `position_pending` already
-// carries (jasper.active_speaker.crossover_v2.position_gate) -- no new
-// backend data, and the sign convention matches capture_plan.py's prompt
+// carries (jasper.active_speaker.run.position_gate) -- no new
+// backend data, and the sign convention matches run/walk.py's prompt
 // copy: negative degrees is LEFT, positive is RIGHT; negative vertical_deg is
 // BELOW mark height, positive is ABOVE.
 
@@ -118,7 +118,7 @@ const belowMic = positionDiagram(0, -12).children.at(-1);
 check(Number(aboveMic.attributes.cy) < markY, "a positive (ABOVE) elevation raises the mic on the picture");
 check(Number(belowMic.attributes.cy) > Number(aboveMic.attributes.cy), "a negative (BELOW) elevation is drawn lower than an ABOVE one");
 
-// A real walk never asks for more than a desk-scale move (capture_plan.py's
+// A real walk never asks for more than a desk-scale move (run/walk.py's
 // widest prompted row is 60 cm at ~1.2 m, well under a display clamp), but
 // the picture must not crash or run the dot off its own canvas for a
 // pathological input.

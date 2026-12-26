@@ -15,28 +15,33 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from jasper.active_speaker import arm_walk, commissioning_coordinator, round_bank, round_packet
-from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
-from jasper.active_speaker.bundles import sessions_dir
-from jasper.active_speaker.candidate_bank import CandidateBankRefusal, find_banked_candidate, named_candidate_fingerprint
-from jasper.active_speaker.crossover_v2.conductor_context import resolve_conductor_context
-from jasper.active_speaker.crossover_v2.contracts import CrossoverV2FlowError
-from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS, REASON_USER_STOPPED, SETUP_CALLS, CrossoverV2Refused
-from jasper.active_speaker.crossover_v2.round_inputs import round_artifact_dir
-from jasper.active_speaker.measurement_programs import (
-    PURPOSE_REAR, RUNNABLE_PROGRAMS, DriverNotOfferedError, LayoutNotOfferedError, PosesNameALayoutError, UnknownPresetError,
-    available_presets, first_plan, near_field_drivers, trial_preset,
+from jasper.active_speaker.run import arm_walk
+from jasper.active_speaker.rounds import (
+    setup_steps, bank as rounds_bank, packet as rounds_packet,
 )
-from jasper.active_speaker.movers import MOVER_ARM, MOVER_CONFIRMED, MOVERS
-from jasper.active_speaker.preflight import PreflightReport, preflight
-from jasper.active_speaker.preflight_live import read_preflight_facts
-from jasper.active_speaker.preset_catalog import preset_catalog
-from jasper.active_speaker.round_copy import packet_lines, status_lines
-from jasper.active_speaker.run_request import REQUEST_KEYS, RunRequest, resolve_plan, run_envelope, run_mover
-from jasper.active_speaker.setup_status import conductor_status
+from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
+from jasper.active_speaker.state_paths import sessions_dir
+from jasper.active_speaker.tune.bank import CandidateBankRefusal, find_banked_candidate, named_candidate_fingerprint
+from jasper.active_speaker.plan.speaker_inputs import resolve_conductor_context
+from jasper.active_speaker.plan.vocabulary import CrossoverV2FlowError
+from jasper.active_speaker.refusals import NEXT_CALLS, REASON_USER_STOPPED, SETUP_CALLS, CrossoverV2Refused
+from jasper.active_speaker.takes.round_inputs import round_artifact_dir
+from jasper.active_speaker.plan.programs import (
+    PURPOSE_REAR, RUNNABLE_PROGRAMS, DriverNotOfferedError, LayoutNotOfferedError,
+    PosesNameALayoutError, UnknownPresetError, available_presets, first_plan, near_field_drivers,
+    trial_preset,
+)
+from jasper.active_speaker.plan.movers import MOVER_ARM, MOVER_CONFIRMED, MOVERS
+from jasper.active_speaker.run.preflight import PreflightReport, preflight
+from jasper.active_speaker.run.preflight_facts import read_preflight_facts
+from jasper.active_speaker.run.preset_catalog import preset_catalog
+from jasper.active_speaker.run.words import packet_lines, status_lines
+from jasper.active_speaker.run.request import REQUEST_KEYS, RunRequest, resolve_plan, run_envelope, run_mover
+from jasper.active_speaker.tune.apply.status import conductor_status
 from jasper.active_speaker.tuning_calls import FIT_REAR, TUNE, program_call, tune_call
-from jasper.active_speaker.wizard_client import (
-    CSRF_PAGE_PATH, REASON_RUN_NOT_LIVE, REASON_WAIT_TIMEOUT, WizardClient, connection_args, error_of, wait_for_round,
+from jasper.active_speaker.run.wizard_client import (
+    CSRF_PAGE_PATH, REASON_RUN_NOT_LIVE, REASON_WAIT_TIMEOUT, WizardClient, connection_args,
+    error_of, wait_for_round,
 )
 from jasper.output.topology_store import load_output_topology
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, speaker_url
@@ -164,7 +169,7 @@ def _cmd_catalog(args: argparse.Namespace) -> int:
         return failed(EXIT_REFUSED, code, str(exc), code=code, evidence=exc.evidence or None)
     presets = preset_catalog(context)
     rows = presets if args.detail else [_catalog_row(row) for row in presets]
-    action = commissioning_coordinator.load_commissioning_view(review=False).get("next_action") or {}
+    action = setup_steps.load_commissioning_view(review=False).get("next_action") or {}
     ready = next((row["preset"] for row in map(_catalog_row, presets) if row["ready"]), None)
     words: tuple[str, ...]
     if action.get("id") == "run_program":
@@ -335,7 +340,7 @@ def _wait(client: WizardClient, args: argparse.Namespace, *, timeout_s: float, r
     if result["status"] in ("lost", "failed"):
         code = str(result["reason"])
         # A restart of the service drops the run, not the session it had begun to bank.
-        cut = round_bank.cut_bundle() if code == REASON_RUN_NOT_LIVE and run_id is None else None
+        cut = rounds_bank.cut_bundle() if code == REASON_RUN_NOT_LIVE and run_id is None else None
         if cut is None:
             return failed(EXIT_UNREADABLE if result["status"] == "lost" else EXIT_REFUSED, code,
                           _NO_RUN if code == REASON_RUN_NOT_LIVE else {}, code=code,
@@ -353,14 +358,14 @@ def _wait(client: WizardClient, args: argparse.Namespace, *, timeout_s: float, r
     session_dir = session_dir or _round_session_dir(str(result["run_id"]))
     if not session_dir:
         return failed(EXIT_UNREADABLE, "capture_bundle_unavailable", {}, evidence=arm, next_call=_WAIT_NOW)
-    banked, error = round_bank.finish_round(Path(session_dir))
+    banked, error = rounds_bank.finish_round(Path(session_dir))
     if banked is None:
-        known = error if isinstance(error, round_bank.RoundBankError) else None
+        known = error if isinstance(error, rounds_bank.RoundBankError) else None
         return failed(EXIT_REFUSED if known else EXIT_WRITE_FAILED, known.reason if known else "write_failed", str(error),
                       evidence=arm, next_call=((TUNE, "wait", "--timeout", "0"), "banks the round again"))
     coverage = packet_lines(str(banked.path))
     round_id = banked.path.name
-    found = round_packet.wait_answer(banked, result, verbose=getattr(args, "detail", False))
+    found = rounds_packet.wait_answer(banked, result, verbose=getattr(args, "detail", False))
     done = found.get("result") == "complete"
     view = _call("view", "--round", round_id,
                  why="lists the views that read this round" if done else "lists the views that read what it measured")

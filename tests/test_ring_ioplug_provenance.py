@@ -406,7 +406,7 @@ def test_the_wire_is_resolved_through_the_arm_gates_own_two_calls(monkeypatch):
     monkeypatch.setattr(
         "jasper.route.ring_readiness.load_topology_for_wire", lambda: topology
     )
-    monkeypatch.setattr("jasper.route.ring_wire.resolve_ring_wire", _spy)
+    monkeypatch.setattr("jasper.active_speaker.graph.ring_wire.resolve_ring_wire", _spy)
     assert audio._resolved_ring_wire() == "RESOLVED-WIRE"
     assert passed == [topology]
 

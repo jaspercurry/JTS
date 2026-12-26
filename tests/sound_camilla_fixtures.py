@@ -12,7 +12,7 @@ class FakeCamilla:
     replace: it keeps the graph it is running, hands it back the way
     CamillaDSP's readback does, and normalizes a candidate through the same
     round-trip so the two are comparable — which is the property
-    ``jasper.sound.live_edit.plan_live_edit_for`` depends on.
+    ``jasper.active_speaker.tune.apply.live_edit.plan_live_edit_for`` depends on.
     """
 
     def __init__(self, current_path: str = "", *, fail_set: bool = False) -> None:

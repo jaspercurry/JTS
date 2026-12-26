@@ -13,12 +13,11 @@ from typing import Any, Callable, Mapping
 
 import numpy as np
 
-from jasper.audio_measurement.frame_ledger import FrameLedger, LOST_AT_CAPTURE_OVERRUN
-from jasper.audio_measurement.level import LevelReading
-from jasper.audio_measurement.null_walk import DEFAULT_SOUND_SPEED_M_S
-from jasper.audio_measurement.quality_model import DRIVER, TRUST_UNAVAILABLE
-from jasper.audio_measurement.recorded_impulse import RecordedImpulse
-
+from jasper.audio_measurement.mic.frame_ledger import LOST_AT_CAPTURE_OVERRUN, FrameLedger
+from jasper.audio_measurement.response.level import LevelReading
+from jasper.audio_measurement.response.null_walk import DEFAULT_SOUND_SPEED_M_S
+from jasper.audio_measurement.response.quality_model import DRIVER, TRUST_UNAVAILABLE
+from jasper.audio_measurement.response.recorded_impulse import RecordedImpulse
 
 # ``__package__``, not ``__name__``: every submodule logs under the one name that
 # caplog filters cite.
@@ -375,7 +374,7 @@ class MeasurementPriors:
     a decision; its presence permits verification only.
 
     ``mic_tier`` is the correction-envelope trust tier
-    (``mic_identity.MIC_TIERS``); ``None`` means "no tier known".
+    (``mic.identity.MIC_TIERS``); ``None`` means "no tier known".
     """
 
     crossover_fc_hz: float | None = None
@@ -616,7 +615,7 @@ class CrossoverCandidate:
     timing_needs: Mapping[str, Any] | None = None
     timing_verdict: str = TIMING_NEEDS_MEASUREMENT
     timing_saved: AppliedAlignment | None = None
-    #: :func:`~jasper.audio_measurement.timing_verification.timing_verification`'s verdict.
+    #: :func:`~jasper.audio_measurement.program_analysis.timing_verification.timing_verification`'s verdict.
     timing_verification: Mapping[str, Any] | None = None
     timing_graph_fingerprint: str | None = None
 

@@ -10,8 +10,8 @@ import sys
 
 import pytest
 
-from jasper.active_speaker import output_contract as oc
-from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
+from jasper.active_speaker.graph import output_contract as oc
+from jasper.active_speaker.graph.emit.parked import emit_active_speaker_parked_config
 from jasper.fanin import coupling as fc
 from jasper.fanin.coupling import (
     COUPLING_SHM_RING,
@@ -34,14 +34,14 @@ from jasper.route import ring_readiness, transport_coherence
 from jasper.route.dac_content_ring import DAC_CONTENT_RING_FILE, DAC_CONTENT_RING_PCM
 from jasper.route.observe import output_endpoint_evidence_from_statefiles, validate_outputd_env
 from jasper.route.plan import (
-    apply_capture_precedence,
     build_audio_runtime_plan,
     build_audio_runtime_plan_from_system,
     outputd_latency_floor,
     resolve_audio_route_profile,
     route_owned_env_actions,
 )
-from jasper.route.ring_wire import capture_kwargs_for_coupling
+from jasper.active_speaker.tune.apply.carrier import apply_capture_precedence
+from jasper.active_speaker.graph.ring_wire import capture_kwargs_for_coupling
 from jasper.route.settings import (
     AUDIO_ROUTE_PROFILE_KEY,
     FANIN_USB_DIRECT_PERIOD_KEY,
@@ -240,7 +240,7 @@ def test_the_route_policy_names_a_wrong_device_and_the_bond(tmp_path):
 
 def test_audio_runtime_plan_import_does_not_load_runtime_contract():
     """The active-endpoint validator keeps its heavy imports lazy (ADR-0226)."""
-    heavy = ("jasper.active_speaker.runtime_contract", "jasper.output.topology")
+    heavy = ("jasper.active_speaker.graph.proof.classify", "jasper.output.topology")
     result = subprocess.run(
         [sys.executable, "-c", "import sys, jasper.route.plan, jasper.route.observe; "
                                f"print([m for m in {heavy!r} if m in sys.modules])"],

@@ -19,10 +19,10 @@ DEFAULT_BASELINE_PROFILE_STATE_PATH = Path(
 )
 BASELINE_CONFIG_PATH_ENV = "JASPER_ACTIVE_SPEAKER_BASELINE_CONFIG_PATH"
 DEFAULT_BASELINE_CONFIG_PATH = CANONICAL_CAMILLA_CONFIG_DIR / "active_speaker_baseline.yml"
-AUDITION_STATE_ENV = "JASPER_ACTIVE_SPEAKER_AUDITION_STATE"
-DEFAULT_AUDITION_STATE_PATH = Path("/run/jasper-active-speaker/audition.json")
-#: The on-box campaign home: banked rounds, one directory each. A sibling of ``bundles.DEFAULT_SESSIONS_DIR``, so
-#: session retention (``bundles.enforce_retention``) never walks over a banked round.
+SESSIONS_DIR_ENV = "JASPER_ACTIVE_SPEAKER_SESSIONS_DIR"
+DEFAULT_SESSIONS_DIR = Path("/var/lib/jasper/active_speaker/sessions")
+#: The on-box campaign home: banked rounds, one directory each. A sibling of ``DEFAULT_SESSIONS_DIR``, so
+#: session retention (``takes.bundle.enforce_retention``) never walks over a banked round.
 DEFAULT_CAMPAIGN_ROOT = Path("/var/lib/jasper/active_speaker/campaigns")
 
 
@@ -42,5 +42,5 @@ def baseline_candidate_config_path(text: str, path: str | Path | None = None) ->
     return target.with_name(f"{target.stem}_candidate_{sha256_text(text)[:12]}{target.suffix}")
 
 
-def audition_state_path(path: str | Path | None = None) -> Path:
-    return resolve_state_path(path, AUDITION_STATE_ENV, DEFAULT_AUDITION_STATE_PATH)
+def sessions_dir() -> Path:
+    return resolve_state_path(None, SESSIONS_DIR_ENV, DEFAULT_SESSIONS_DIR)

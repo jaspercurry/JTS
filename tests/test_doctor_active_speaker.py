@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-import jasper.active_speaker.setup_status as setup_status_mod
+import jasper.active_speaker.tune.apply.status as setup_status_mod
 from jasper.cli.doctor import active_speaker
 from jasper.cli.doctor._evidence import StatusRead, evidence
 from jasper.multiroom.active_leader_config import CROSSOVER_CONFIG_PATH, LEADER_BAKE_CONFIG_PATH
@@ -88,7 +88,7 @@ def _incomplete_passive_topology():
 
 def _stage_parked(monkeypatch, tmp_path, topology):
     """Point the box at the independently PROVED parked graph for ``topology``."""
-    from jasper.active_speaker.graph_selector import build_parked_muted_graph
+    from jasper.active_speaker.tune.apply.select import build_parked_muted_graph
 
     text, graph = build_parked_muted_graph(topology)
     assert graph.allowed, "fixture must stage a proved parked graph"
@@ -250,7 +250,7 @@ def test_active_speaker_runtime_graph_names_the_blockers_it_is_parked_over(
     """Parking is gated on the missing approved graph, not on the blockers, so
     the parked row still has to name the layout blockers a household must clear.
     Asserted on the contract's own blocker CODES, not on the sentence."""
-    from jasper.active_speaker.output_contract import classify_output_contract
+    from jasper.active_speaker.graph.output_contract import classify_output_contract
 
     topology = _blocker_bearing_roleful_topology()
     _stage_parked(monkeypatch, tmp_path, topology)
@@ -266,10 +266,7 @@ def test_active_speaker_runtime_graph_names_the_blockers_it_is_parked_over(
 
 def test_active_speaker_runtime_graph_exits_are_capability_aware(monkeypatch, tmp_path):
     """The doctor detail must resolve the exits through the OWNED helper."""
-    from jasper.active_speaker.graph_selector import (
-        PARKED_MUTED_EXITS,
-        parked_muted_exits,
-    )
+    from jasper.active_speaker.tune.apply.select import PARKED_MUTED_EXITS, parked_muted_exits
     from tests.active_speaker_fixtures import register_passive_only_dac
 
     profile = register_passive_only_dac(monkeypatch)
@@ -345,7 +342,7 @@ def test_check_sound_profile_accepts_every_jts_generated_active_name(
     monkeypatch, tmp_path, active_name,
 ):
     """The doctor recognizes graphs emitted by every supported JTS writer."""
-    from jasper.sound.camilla_yaml import emit_sound_config
+    from jasper.active_speaker.graph.emit.flat import emit_sound_config
     from jasper.sound.profile import SoundProfile, build_sound_filters
 
     profile = tmp_path / "sound_profile.json"

@@ -14,43 +14,43 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from jasper.active_speaker.crossover_v2 import room_views
-from jasper.active_speaker.round_bank import _bookkeeping
-from jasper.active_speaker.round_packet import write_round_packet
+from jasper.active_speaker.room import views as room_views
+from jasper.active_speaker.rounds.bank import _bookkeeping
+from jasper.active_speaker.rounds.packet import write_round_packet
 from tests.test_speaker_fit import speaker_round as speaker_round
-from jasper.active_speaker.crossover_v2.prescription_contract import prescription_contracts
-from jasper.active_speaker.baseline_profile import BASELINE_PROFILE_KIND, SCHEMA_VERSION
-from jasper.active_speaker.baseline_record import recomposition_snapshot_for
-from jasper.active_speaker.measurement_emit import MeasurementGraphProfile
-from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
-from jasper.active_speaker.crossover_v2.record_index import measurement_documents
+from jasper.active_speaker.rounds.prescription.contract import prescription_contracts
+from jasper.active_speaker.tune.applied import BASELINE_PROFILE_KIND, SCHEMA_VERSION
+from jasper.active_speaker.tune.applied_record import recomposition_snapshot_for
+from jasper.active_speaker.tune.compile import MeasurementGraphProfile
+from jasper.active_speaker.takes.round_inputs import take_artifact_path
+from jasper.active_speaker.takes.index import measurement_documents
 from tests.run_manifest_fixture import manifest_set, write_manifest
-from jasper.active_speaker.crossover_v2.round_inputs import prescription_sources, round_artifact_dir, round_inputs
+from jasper.active_speaker.takes.round_inputs import prescription_sources, round_artifact_dir, round_inputs
 from jasper.audio_measurement.evidence_reasons import REASON_TOO_FEW_POSITIONS, EvidenceUnavailable
-from jasper.audio_measurement.room_boundary import (
+from jasper.audio_measurement.response.room_boundary import (
     ROOM_BOUNDARY_DEFAULT_HZ,
     ROOM_BOUNDARY_MAX_HZ,
     ROOM_BOUNDARY_MIN_HZ,
     room_ceiling_hz,
 )
 from jasper.cli import round_views, tune_document
+from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
+from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
 from jasper.cli import tune
-from jasper.cli.round_views import room
-from jasper.cli.round_views._common import resolve_set
-from jasper.active_speaker.crossover_v2.room_selection import select_seat_takes
-from jasper.active_speaker.crossover_v2.room_prescription import (
-    read_room_median, read_room_prescription,
-)
-from jasper.active_speaker.crossover_v2.room_grade import grade_room_median
-from jasper.audio_measurement import room_limits
-from jasper.audio_measurement.measurement_geometry import DeclaredGeometry, boundary_prior
+from jasper.active_speaker.rounds.view_builders import REFUSE_NO_SEAT_TAKES
+from jasper.active_speaker.takes.round_inputs import resolve_set
+from jasper.active_speaker.room.selection import select_seat_takes
+from jasper.active_speaker.room.prescription import read_room_median, read_room_prescription
+from jasper.active_speaker.room.grade import grade_room_median
+from jasper.active_speaker.room import limits as room_limits
+from jasper.audio_measurement.geometry.rig import DeclaredGeometry, boundary_prior
 from tests.test_active_speaker_audition import _applied_profile
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.active_speaker_fixtures import _active_topology, mono_output_topology
 from tests.test_active_speaker_baseline_profile import _ROOM_CORRECTION
 from tests.test_crossover_v2_room_prescription import _document
 from tests.crossover_v2_banked_round import SEAT_GRID_HZ, bank_measure_round, bank_seat_round, located_calls
-from jasper.active_speaker.round_view_artifacts import PROG
+from jasper.active_speaker.diagnosis.view_catalog import PROG
 from tests.room_median_fixture import analyzed_room_documents as analyzed_room_documents
 
 _QUIET_HZ = 200.0
@@ -141,7 +141,7 @@ def test_a_round_with_no_seat_takes_is_refused_by_name(tmp_path: Path, capsys) -
     code = tune.main(["view", "room", "--round", str(round_dir)])
 
     assert code == round_views.EXIT_REFUSED
-    assert json.loads(capsys.readouterr().out)["code"] == room.REFUSE_NO_SEAT_TAKES
+    assert json.loads(capsys.readouterr().out)["code"] == REFUSE_NO_SEAT_TAKES
 
 
 @pytest.mark.parametrize("trusted_floor_hz,ceiling_hz", [
@@ -213,7 +213,7 @@ def test_room_views_analyze_wired_takes_without_banked_curves(tmp_path, capsys, 
     analyzed_room_documents.side_effect = lambda *args, **kwargs: iter(takes)
     if view == "bookkeeping":
         for verb in ("room", "room-grade"):
-            result = round_views.run_bookkeeping(verb, root)
+            result = run_bookkeeping(verb, root)
             assert result["status"] == "written"
             assert result["n_positions"] == 3
     else:
@@ -237,7 +237,7 @@ def test_room_analysis_refusals_name_their_code(tmp_path, capsys, analyzed_room_
     root = bank_seat_round(tmp_path)
     analyzed_room_documents.side_effect = EvidenceUnavailable(code, {})
     if view == "bookkeeping":
-        result = round_views.run_bookkeeping("room", root)
+        result = run_bookkeeping("room", root)
         assert (result["status"], result["reason"]) == ("unavailable", code)
     elif view == "room":
         assert tune.main(["view", view, "--round", str(root)]) == round_views.EXIT_REFUSED
@@ -247,7 +247,7 @@ def test_room_analysis_refusals_name_their_code(tmp_path, capsys, analyzed_room_
         capsys.readouterr()
         assert tune.main(["view", view, "--round", str(root)]) == round_views.EXIT_UNREADABLE
         result = json.loads(capsys.readouterr().out)
-        assert (result["status"], result["code"]) == ("unreadable", round_views.REASON_UNREADABLE)
+        assert (result["status"], result["code"]) == ("unreadable", REASON_UNREADABLE)
     assert not (root / "room.json").exists()
 
 
@@ -434,7 +434,7 @@ def test_a_speaker_packet_holds_driver_fits_and_a_room_packet_holds_the_room(
     groups.append({**groups[-1], "set_id": "timing", "takes": [{**groups[-1]["takes"][0], "phase": "timing"}],
                    "capture_basis": {**groups[-1]["capture_basis"], "graph_scope": "timing", "candidate_id": "projected-timing"}})
     write_manifest(root, program=purpose, groups=groups)
-    manifest_path, views = _bookkeeping(root, inputs.session_dir, round_views.run_bookkeeping)
+    manifest_path, views = _bookkeeping(root, inputs.session_dir, run_bookkeeping)
     packet = write_round_packet(root, manifest_path, views)
     room_calls = {call["set_id"] for call in located_calls(root)
                   if call["tool"] == f"{PROG} room" and call["out"].is_file()}

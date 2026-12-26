@@ -9,19 +9,17 @@ import logging
 
 import pytest
 
-from jasper.active_speaker.crossover_section import CrossoverSection
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection
 import yaml as yaml_lib
 
-from jasper.active_speaker.camilla_yaml.emit_program import emit_active_speaker_program_config
-from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
-from jasper.active_speaker.camilla_names import driver_limiter_name as _driver_limiter_name
-from jasper.active_speaker.camilla_yaml import (
-    emit_active_speaker_baseline_config,
-    protected_neutral_program_origin,
-)
-from jasper.active_speaker.camilla_yaml.gates import _assert_program_graph_proven
-from jasper.active_speaker.branch_chain import confirmed_protection_sections
-from jasper.active_speaker.graph_safety import (
+from jasper.active_speaker.graph.emit.program import emit_active_speaker_program_config
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError, ActiveSpeakerPreset
+from jasper.active_speaker.graph.names import driver_limiter_name as _driver_limiter_name
+from jasper.active_speaker.graph.emit.baseline import emit_active_speaker_baseline_config
+from jasper.active_speaker.graph.emit.program import protected_neutral_program_origin
+from jasper.active_speaker.graph.emit.gates import _assert_program_graph_proven
+from jasper.active_speaker.graph.branch_chain import confirmed_protection_sections
+from jasper.active_speaker.graph.predicates import (
     output_highpass_protected,
     tweeter_guard_present,
     unprotected_tweeter_outputs,

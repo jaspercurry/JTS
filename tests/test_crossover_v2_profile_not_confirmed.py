@@ -7,8 +7,8 @@
 from __future__ import annotations
 
 from jasper.output import topology_store as output_topology_mod
-from jasper.active_speaker.crossover_v2 import refusal_copy
-from jasper.active_speaker.program_failure import classify_program_failure
+from jasper.active_speaker import refusals as active_speaker_refusals
+from jasper.active_speaker.capture.failures import classify_program_failure
 from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_state as v2state
 
@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from jasper.active_speaker.crossover_v2.refusal_copy import (
+from jasper.active_speaker.refusals import (
     REASON_PROGRAM_PLAN_SHAPE_INVALID,
     REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID,
     REASON_PROGRAM_UNPLAYABLE,
@@ -29,22 +29,17 @@ from jasper.active_speaker.crossover_v2.refusal_copy import (
     REASON_REGISTRY,
     REASON_SPL_CEILING_EXCEEDED,
 )
-from jasper.active_speaker.crossover_v2.contracts import CrossoverV2FlowError
-from jasper.active_speaker.crossover_v2.program_transaction import StimulusCaptureStopped
-from jasper.active_speaker.driver_safety import (
-    compute_driver_safety_profile,
-)
-from jasper.active_speaker.program_admission import (
+from jasper.active_speaker.plan.vocabulary import CrossoverV2FlowError
+from jasper.active_speaker.capture.program_transaction import StimulusCaptureStopped
+from jasper.active_speaker.declaration.driver_safety import compute_driver_safety_profile
+from jasper.active_speaker.capture.admission import (
     ProgramAdmission,
     ProgramAdmissionError,
     ProgramAdmissionRefusal,
 )
-from jasper.active_speaker.program_playback import (
-    ProgramPlaybackError,
-    ProgramPlaybackRefused,
-)
-from jasper.audio_measurement.admission.playback import PlaybackObservation
-from jasper.active_speaker.crossover_v2 import conductor_context as v2ctx
+from jasper.active_speaker.capture.playback import ProgramPlaybackError, ProgramPlaybackRefused
+from jasper.audio_measurement.stimulus.playback import PlaybackObservation
+from jasper.active_speaker.plan import speaker_inputs as v2ctx
 from jasper.web import correction_crossover_v2 as v2host
 from jasper.web.correction_runtime import refusal_envelope
 
@@ -188,7 +183,7 @@ def test_classifier_gives_a_wired_spl_ceiling_trip_its_own_code():
 
 
 def test_classifier_preserves_typed_conditioning_slug():
-    from jasper.audio_measurement.program_analysis import ConfiguredPathConditioningError
+    from jasper.audio_measurement.program_analysis.model import ConfiguredPathConditioningError
     from jasper.audio_measurement.program_analysis.model import (
         ILL_CONDITIONED_PROTECTION_DEEMBEDDING,
     )
@@ -203,7 +198,7 @@ def test_classifier_preserves_typed_conditioning_slug():
 
 def test_the_two_conditioning_branches_name_two_different_levers():
     """A refusal must not send the household to a dead control (#1820)."""
-    from jasper.audio_measurement.program_analysis import ConfiguredPathConditioningError
+    from jasper.audio_measurement.program_analysis.model import ConfiguredPathConditioningError
     from jasper.audio_measurement.program_analysis.model import (
         ILL_CONDITIONED_PROTECTION_DEEMBEDDING,
     )
@@ -246,11 +241,13 @@ def _profile(topology, *, saved_at: str = "2026-07-28T12:00:00Z"):
 @pytest.fixture()
 def session_open(monkeypatch, tmp_path):
     """Drive the REAL session-open path with real driver-safety evaluation."""
-    from jasper.active_speaker import preflight_live
+    from jasper.active_speaker.run import preflight_facts
     from tests.test_preflight import ready_facts
     monkeypatch.setattr(v2state, "_state_path", lambda: tmp_path / "v2_state.json")
-    monkeypatch.setattr(preflight_live, "read_preflight_facts", lambda plan, **kw: ready_facts(plan))
-    from jasper.active_speaker import commission_wiring, design_draft
+    monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **kw: ready_facts(plan))
+    from jasper.active_speaker.declaration import (
+        commission_preset, draft as design_draft,
+    )
     from tests.active_speaker_fixtures import epique_preset, mono_output_topology
 
     topology = mono_output_topology(card_id="DAC8")
@@ -259,7 +256,7 @@ def session_open(monkeypatch, tmp_path):
     )
     preset = epique_preset()
     monkeypatch.setattr(
-        commission_wiring, "resolve_commission_preset", lambda topo, preview: preset
+        commission_preset, "resolve_commission_preset", lambda topo, preview: preset
     )
     monkeypatch.setattr(v2ctx, "ensure_crossover_preview_ready", lambda design_draft=None: None)
 
@@ -285,7 +282,7 @@ def session_open(monkeypatch, tmp_path):
             lambda **kw: {"driver_safety_profile": profile},
         )
 
-    from jasper.active_speaker.measurement import active_driver_targets
+    from jasper.active_speaker.declaration.driver_targets import active_driver_targets
 
     # The same target fingerprints that ``compute_driver_safety_profile`` stores, so the confirmed
     # case does not refuse on an invented one.
@@ -332,7 +329,7 @@ def test_a_freshly_edited_and_saved_profile_still_mints_a_session(session_open, 
 
 
 def test_graph_refusal_retains_its_classifier_code():
-    from jasper.active_speaker.measurement_emit import MeasurementGraphRefused
+    from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
 
     exc = MeasurementGraphRefused("measurement_candidate_speaker_mismatch", "candidate-1")
     assert classify_program_failure(exc) == (exc.reason, ())
@@ -349,7 +346,7 @@ def test_missing_measurement_inputs_refuse_before_capture(session_open, missing)
         manual["drivers"][1].pop("recommended_highpass_slope_db_per_octave")
     profile = compute_driver_safety_profile(env.topology, manual, None)
     env.install(profile)
-    with pytest.raises(refusal_copy.CrossoverV2Refused) as refused:
+    with pytest.raises(active_speaker_refusals.CrossoverV2Refused) as refused:
         v2host.prepare_v2_session(_inline_body(), status=env.status, camilla_factory=None)
     assert refused.value.code == REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID
     assert env.calls["evidence_store"] == []

@@ -10,7 +10,7 @@ import math
 
 import pytest
 
-from jasper.audio_measurement.piston import BEAMING_KA, beaming_onset_hz, far_field_ceiling_hz
+from jasper.audio_measurement.geometry.piston import BEAMING_KA, beaming_onset_hz, far_field_ceiling_hz
 
 # The JTS3 declaration, so the numbers below are the ones the owner's speaker
 # actually produces rather than a synthetic shape.

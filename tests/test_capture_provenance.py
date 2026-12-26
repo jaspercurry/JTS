@@ -17,28 +17,19 @@ from typing import Any
 
 import pytest
 
-from jasper.active_speaker.capture_provenance import (
+from jasper.active_speaker.capture.play_context import (
     CaptureProvenance,
     CaptureProvenanceRecorder,
     observe_capture_provenance,
     record_capture_provenance,
 )
 from jasper.audio_measurement.evidence_identity import json_fingerprint
-from jasper.active_speaker.crossover_v2.journey import (
-    PHASE_CHECK,
-    PHASE_LATERAL,
-    PHASE_TIMING,
-    PHASE_VERIFY,
-)
-from jasper.audio_measurement.program import (
-    FrequencyBand,
-    RoleBand,
-    build_check_program,
-    build_verify_program,
-)
+from jasper.active_speaker.plan.phases import PHASE_CHECK, PHASE_LATERAL, PHASE_TIMING, PHASE_VERIFY
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.stimulus.program import RoleBand, build_check_program, build_verify_program
 from tests._log_events import event_field_maps, event_fields, event_records
 
-PROVENANCE_LOGGER = "jasper.active_speaker.capture_provenance"
+PROVENANCE_LOGGER = "jasper.active_speaker.capture.play_context"
 GRAPH_KIND = "tuning_measurement"
 
 # The durable anchor the statefile points at. It is the SAME string whichever
@@ -138,7 +129,7 @@ class _FakePlan:
         self, get_main_volume_db: Any, *, context: str = "",
     ) -> float | None:
         """The play path re-proves the declared volume per stimulus (#2925)."""
-        from jasper.active_speaker.fader_hold import hold_fader_at
+        from jasper.active_speaker.capture.fader_hold import hold_fader_at
 
         self.holds.append(context)
         if self.measurement_volume_db is None:
@@ -294,7 +285,7 @@ def test_an_unforeseen_exception_type_still_cannot_reach_the_capture(
     monkeypatch, caplog
 ) -> None:
     """The blind belt is blind on purpose — pin it with a type no guard names."""
-    import jasper.active_speaker.capture_provenance as provenance_mod
+    import jasper.active_speaker.capture.play_context as provenance_mod
 
     class _Unforeseen(Exception):
         pass
@@ -405,11 +396,13 @@ def _drive_one_capture(
 ) -> dict[str, Any] | None:
     """Run the shared session, composer and analyzer with hardware stand-ins."""
     from jasper.camilla import apply as dsp_apply
-    from jasper.active_speaker import program_admission, program_playback
-    from jasper.active_speaker.crossover_v2 import door
-    from jasper.active_speaker.crossover_v2.composition import bind_engine_seams
-    from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
-    from jasper.active_speaker.crossover_v2.session import TuningSession
+    from jasper.active_speaker.capture import (
+        admission as capture_admission, playback as capture_playback,
+    )
+    from jasper.active_speaker.capture import door
+    from jasper.active_speaker.capture.wiring import bind_engine_seams
+    from jasper.active_speaker.plan.spec import MeasureSpec
+    from jasper.active_speaker.capture.session import TuningSession
     from tests.engine_twin import FakeGraph, FakeRecords, FakeVolume
 
     scope = graph_scope or ("drivers" if phase == PHASE_CHECK else "candidate")
@@ -447,13 +440,13 @@ def _drive_one_capture(
     graph, records = Graph(), FakeRecords()
     monkeypatch.setattr(door, "bind_measurement_graph", lambda *a, **kw: graph)
     monkeypatch.setattr(dsp_apply, "dsp_writer_lock", lambda *a, **kw: _FakeWindow(cam))
-    monkeypatch.setattr(program_playback, "verified_program_aplay", emit)
+    monkeypatch.setattr(capture_playback, "verified_program_aplay", emit)
     from dataclasses import replace
-    from jasper.active_speaker import candidate_bank
+    from jasper.active_speaker.tune import bank as tune_bank
     from tests.test_active_speaker_measured_crossover_candidate import _candidate
 
     candidate = replace(_candidate(), bass_extension=bass_extension or {})
-    monkeypatch.setattr(candidate_bank, "find_banked_candidate", lambda *_: SimpleNamespace(candidate=candidate))
+    monkeypatch.setattr(tune_bank, "find_banked_candidate", lambda *_: SimpleNamespace(candidate=candidate))
     def readmit(*args, **kwargs):
         if scope != "drivers":
             assert kwargs["graph_evidence"] == {
@@ -462,7 +455,7 @@ def _drive_one_capture(
             }
         return SimpleNamespace(allowed=True)
     for name in ("readmit_program_from_wav", "readmit_summed_program_from_wav"):
-        monkeypatch.setattr(program_admission, name, readmit)
+        monkeypatch.setattr(capture_admission, name, readmit)
     v2volume.set_volume_plan_for_tests(plan)
     recorder = CaptureProvenanceRecorder()
     production = v2evidence.bind_production_play(

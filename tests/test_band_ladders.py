@@ -7,17 +7,18 @@ import json
 import numpy as np
 import pytest
 
-from jasper.active_speaker.bench.bass_replay import bass_replay_levels
-from jasper.active_speaker.bench.replay import replay_levels
-from jasper.active_speaker.crossover_v2 import rear_preview, rear_views
-from jasper.active_speaker.crossover_v2.room_grade import grade_room_median, read_room_median
-from jasper.active_speaker.crossover_v2.room_selection import SeatTake
-from jasper.active_speaker.flat_spec_views import directivity_table
-from jasper.active_speaker.measurement_bass import bass_view
-from jasper.audio_measurement.band_ladders import BAND_LADDERS, CROSSOVER_SNR_BANDS_HZ, SNR_BANDS_HZ
+from jasper.active_speaker.diagnosis.replay.bass import bass_replay_levels
+from jasper.active_speaker.diagnosis.replay.levels import replay_levels
+from jasper.active_speaker.rear import preview as rear_preview, views as rear_views
+from jasper.active_speaker.room.grade import grade_room_median
+from jasper.active_speaker.room.prescription import read_room_median
+from jasper.active_speaker.room.selection import SeatTake
+from jasper.active_speaker.drivers.off_axis import directivity_table
+from jasper.active_speaker.bass.evidence import bass_view
+from jasper.audio_measurement.response.band_ladders import BAND_LADDERS, CROSSOVER_SNR_BANDS_HZ, SNR_BANDS_HZ
 from jasper.platform.json_fields import sha256_file
-from jasper.audio_measurement.quality_model import DRIVER
-from jasper.audio_measurement.snr_policy import band_snr_verdicts, framed_ambient_band_report
+from jasper.audio_measurement.response.quality_model import DRIVER
+from jasper.audio_measurement.response.snr_policy import band_snr_verdicts, framed_ambient_band_report
 from jasper.cli import tune
 from tests.active_speaker_fixtures import rear_recipe_document
 from tests.room_median_fixture import room_median_document

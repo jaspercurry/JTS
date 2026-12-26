@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from jasper.audio_measurement.deconv import (
+from jasper.audio_measurement.response.deconv import (
     DEFAULT_EPSILON_RELATIVE,
     DEFAULT_POST_ARRIVAL_MS,
     DEFAULT_PRE_ARRIVAL_MS,

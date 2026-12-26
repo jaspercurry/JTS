@@ -9,32 +9,16 @@ from __future__ import annotations
 import logging
 from typing import Sequence
 
-from jasper.audio_measurement.frame_ledger import FrameLedger
-from jasper.audio_measurement.program import (
-    ExcitationProgram,
-    KIND_SUMMED_SWEEP,
-    STIMULUS_KINDS,
+from jasper.audio_measurement.mic.frame_ledger import FrameLedger
+from jasper.audio_measurement.program_analysis.model import (
+    _INTEGRITY_NO_CAPTURE_REPORT, _INTEGRITY_NO_STIMULUS, _INTEGRITY_NO_SUMMED_SWEEP, _INTEGRITY_SWEEP_NOT_HEARD,
+    INTEGRITY_CHECK_CAPTURE_OVERRUN, INTEGRITY_CHECK_CLIPPED_RUN, INTEGRITY_CHECK_SWEEP_HEARD,
+    INTEGRITY_CHECK_SWEEP_SCHEDULE, INTEGRITY_FAIL, INTEGRITY_NOT_EVALUATED, INTEGRITY_PASS,
+    SWEEP_LOCATE_CONFIDENCE_FLOOR, SWEEP_SCHEDULE_RESIDUAL_CEILING_MS, CaptureIntegrity, IntegrityCheck,
+    SegmentLocation, logger,
 )
+from jasper.audio_measurement.stimulus.program import KIND_SUMMED_SWEEP, STIMULUS_KINDS, ExcitationProgram
 from jasper.platform.log_event import log_event
-from .model import (
-    CaptureIntegrity,
-    INTEGRITY_CHECK_CLIPPED_RUN,
-    INTEGRITY_CHECK_CAPTURE_OVERRUN,
-    INTEGRITY_CHECK_SWEEP_HEARD,
-    INTEGRITY_CHECK_SWEEP_SCHEDULE,
-    INTEGRITY_FAIL,
-    _INTEGRITY_NO_CAPTURE_REPORT,
-    _INTEGRITY_NO_STIMULUS,
-    _INTEGRITY_NO_SUMMED_SWEEP,
-    INTEGRITY_NOT_EVALUATED,
-    INTEGRITY_PASS,
-    _INTEGRITY_SWEEP_NOT_HEARD,
-    IntegrityCheck,
-    logger,
-    SegmentLocation,
-    SWEEP_LOCATE_CONFIDENCE_FLOOR,
-    SWEEP_SCHEDULE_RESIDUAL_CEILING_MS,
-)
 
 
 def _capture_overrun_check(ledger: FrameLedger) -> IntegrityCheck:

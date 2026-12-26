@@ -3,8 +3,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from jasper.active_speaker.branch_chain import camilla_filter_response
-from jasper.active_speaker.graph_transfer import mixer_mapping
+from jasper.active_speaker.graph.branch_chain import camilla_filter_response
+from jasper.active_speaker.graph.transfer import mixer_mapping
 from jasper.platform.biquad import SHELF_Q, biquad_coeffs, biquad_response_complex, freq_trig
 
 from jasper.bass_extension import dynamic

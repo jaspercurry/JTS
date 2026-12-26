@@ -9,11 +9,8 @@ import copy
 import pytest
 import yaml
 
-from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
-from jasper.active_speaker.profile import (
-    ActiveSpeakerConfigError,
-    ActiveSpeakerPreset,
-)
+from jasper.active_speaker.graph.emit.baseline import emit_active_speaker_baseline_config
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError, ActiveSpeakerPreset
 
 
 def _two_way_preset(layout: str = "mono") -> dict:

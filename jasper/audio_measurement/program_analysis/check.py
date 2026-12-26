@@ -12,50 +12,23 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
-from jasper.audio_measurement import snr_policy
-from jasper.audio_measurement.alignment import _bandlimit
-from jasper.audio_measurement.comparison_bands import overlap_band_hz
-from jasper.audio_measurement.level import LevelReading, solve_gain
-from jasper.audio_measurement.program import (
-    AMBIENT_SEGMENT_ID,
-    ExcitationProgram,
-    KIND_PILOT,
-    ProgramSegment,
+from jasper.audio_measurement.program_analysis.model import (
+    ALIGNMENT_SNR_REFUSAL_VERDICT, CHANNEL_MAP_MIN_ISOLATION_DB, CHANNEL_MAP_TARGET_RISE_DB, DBFS_FLOOR,
+    DELTA_IMPLAUSIBLE_GAP_DB, DRIVER_SNR_ALIGNMENT_KEY, GAIN_BOUND_CAPTURE_FLOOR, GAIN_BOUND_DEGENERATE_AMBIENT,
+    GAIN_BOUND_FLAT_TARGET, GAIN_BOUND_NO_AMBIENT_EVIDENCE, GAIN_BOUND_PILOT_SNR, GAIN_BOUND_ROOM_SNR,
+    GAIN_MAX_DIGITAL_PEAK_DBFS, LINEARITY_TOLERANCE_DB, MEASURE_SNR_SOLVE_MARGIN_DB, PILOT_FADE_TRIM_S,
+    PILOT_MIN_SNR_DB, PILOT_STEP_MIN_SNR_DB, SWEEP_PEAK_TO_RMS_DB, DriverResponse, GainPlan, MeasurementPriors,
+    PilotObservation, RoleGainSolve, SegmentLocation, logger, sweep_band_crest_factor_db,
 )
-from jasper.audio_measurement.quality_model import DRIVER
+from jasper.audio_measurement.program_analysis.signals import _peak_dbfs
+from jasper.audio_measurement.response import snr_policy
+from jasper.audio_measurement.response.alignment import _bandlimit
+from jasper.audio_measurement.response.comparison_bands import overlap_band_hz
+from jasper.audio_measurement.response.level import LevelReading, solve_gain
+from jasper.audio_measurement.response.quality_model import DRIVER
+from jasper.audio_measurement.stimulus.program import AMBIENT_SEGMENT_ID, KIND_PILOT, ExcitationProgram, ProgramSegment
 from jasper.platform.json_fields import finite_float
 from jasper.platform.log_event import log_event
-from .model import (
-    ALIGNMENT_SNR_REFUSAL_VERDICT,
-    CHANNEL_MAP_MIN_ISOLATION_DB,
-    CHANNEL_MAP_TARGET_RISE_DB,
-    DBFS_FLOOR,
-    DELTA_IMPLAUSIBLE_GAP_DB,
-    DRIVER_SNR_ALIGNMENT_KEY,
-    DriverResponse,
-    GAIN_BOUND_CAPTURE_FLOOR,
-    GAIN_BOUND_DEGENERATE_AMBIENT,
-    GAIN_BOUND_FLAT_TARGET,
-    GAIN_BOUND_NO_AMBIENT_EVIDENCE,
-    GAIN_BOUND_PILOT_SNR,
-    GAIN_BOUND_ROOM_SNR,
-    GAIN_MAX_DIGITAL_PEAK_DBFS,
-    GainPlan,
-    LINEARITY_TOLERANCE_DB,
-    logger,
-    MEASURE_SNR_SOLVE_MARGIN_DB,
-    MeasurementPriors,
-    PILOT_FADE_TRIM_S,
-    PILOT_MIN_SNR_DB,
-    PILOT_STEP_MIN_SNR_DB,
-    PilotObservation,
-    RoleGainSolve,
-    SegmentLocation,
-    sweep_band_crest_factor_db,
-    SWEEP_PEAK_TO_RMS_DB,
-)
-from .signals import _peak_dbfs
-
 
 # How much of a scheduled ambient window must be present in the capture for it to count
 # as evidence: CHECK's 12 s one and the 1 s pre-pilot one. A capture that started late

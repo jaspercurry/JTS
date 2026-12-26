@@ -10,8 +10,8 @@ import pathlib
 
 import pytest
 
-from jasper.sound.graph_carrier import ReemitResult
-from jasper.sound.live_edit import plan_live_edit
+from jasper.active_speaker.tune.apply.carrier import ReemitResult
+from jasper.active_speaker.tune.apply.live_edit import plan_live_edit
 from tests.sound_camilla_fixtures import FakeCamilla
 
 RUNNING = """
@@ -156,7 +156,7 @@ def test_an_identical_graph_is_not_written_at_all():
     [("swap", True), ("parameters", False), ("unchanged", False)],
 )
 def test_only_a_swap_ducks(method, expected_duck):
-    from jasper.sound.live_edit import LiveEditPlan
+    from jasper.active_speaker.tune.apply.live_edit import LiveEditPlan
 
     assert LiveEditPlan(method).duck is expected_duck
 
@@ -205,13 +205,13 @@ def _running_at(tmp_path, running: str = RUNNING) -> pathlib.Path:
 async def _save(tmp_path, monkeypatch, cam, wanted: str, **kwargs):
     """Drive the durable save the Saved and Off tabs reach through ``/apply``."""
     from jasper.sound.profile import SoundProfile
-    from jasper.sound.runtime import load_profile_config
+    from jasper.active_speaker.tune.apply.preference_eq import load_profile_config
 
     monkeypatch.setenv(
         "JASPER_DSP_APPLY_STATE_PATH", str(tmp_path / "dsp_apply_state.json"),
     )
     monkeypatch.setattr(
-        "jasper.sound.graph_carrier.carrier_for_loaded_config",
+        "jasper.active_speaker.tune.apply.carrier.carrier_for_loaded_config",
         lambda *a, **k: _carrier_emitting(wanted),
     )
     return await load_profile_config(

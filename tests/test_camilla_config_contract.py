@@ -65,7 +65,7 @@ def test_camilla_emitters_emit_byte_identical_yaml_when_env_unset(monkeypatch):
     """The end-to-end byte-identical contract: the sound emitter with the None
     sentinel (env unset, no resolvable profile) must equal the pre-G7
     explicit-literal call."""
-    from jasper.sound.camilla_yaml import emit_sound_config
+    from jasper.active_speaker.graph.emit.flat import emit_sound_config
     from jasper.sound.profile import SoundProfile
 
     monkeypatch.delenv("JASPER_CAMILLA_CHUNKSIZE", raising=False)
@@ -96,7 +96,7 @@ NON_RING_SINK = "hw:CARD=DAC8x,DEV=0"
 
 
 def _sound_devices(**kwargs) -> dict:
-    from jasper.sound.camilla_yaml import emit_sound_config
+    from jasper.active_speaker.graph.emit.flat import emit_sound_config
     from jasper.sound.profile import SoundProfile
 
     return parse_camilla_devices_config(emit_sound_config(SoundProfile(), **kwargs))
@@ -169,7 +169,7 @@ def test_fresh_flat_outputd_cutover_takes_the_ring_geometry(monkeypatch, tmp_pat
     monkeypatch.setenv("JASPER_CAMILLA_CHUNKSIZE", "1024")
     monkeypatch.setenv("JASPER_CAMILLA_TARGET_LEVEL", "4096")
 
-    from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
+    from jasper.active_speaker.graph.emit.flat import emit_flat_outputd_cutover_config
 
     out = tmp_path / "outputd-cutover.yml"
     parsed = parse_camilla_devices_config(

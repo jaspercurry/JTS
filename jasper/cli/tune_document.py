@@ -18,41 +18,48 @@ from typing import Any
 import numpy as np
 
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
-from jasper.active_speaker.bass_fit import bass_enclosures
-from jasper.active_speaker.candidate_bank import BankedCandidate, CandidateBankRefusal, publish_authored_candidate
-from jasper.active_speaker.candidate_parts import named_base, program_charge_db
-from jasper.active_speaker.commissioning_coordinator import programs_for_topology
-from jasper.active_speaker.crossover_v2.blend_prescription import BlendPrescriptionRefused, read_prescription_bytes
-from jasper.active_speaker.crossover_v2.corner_rank import rank_corners
-from jasper.active_speaker.crossover_v2.evidence_packet import (
-    CrossoverEvidencePacketError, contract_currency, round_evidence,
+from jasper.active_speaker.bass.fit import bass_enclosures
+from jasper.active_speaker.tune.bank import BankedCandidate, CandidateBankRefusal, publish_authored_candidate
+from jasper.active_speaker.tune.base import named_base, program_charge_db
+from jasper.active_speaker.plan.programs import programs_for_topology
+from jasper.active_speaker.tune.section_rules import BlendPrescriptionRefused
+from jasper.active_speaker.crossover.blend_prescription import read_prescription_bytes
+from jasper.active_speaker.crossover.corner_rank import rank_corners
+from jasper.active_speaker.takes.round_inputs import CrossoverEvidencePacketError
+from jasper.active_speaker.rounds.evidence.document import contract_currency, round_evidence
+from jasper.active_speaker.rounds.prescription.contract_short import section_line, short_section
+from jasper.active_speaker.rounds.prescription.contract import contract_programs
+from jasper.active_speaker.refusals import NEXT_CALLS
+from jasper.active_speaker.rounds.prescription.judge import (
+    DOCUMENT_KIND, SECTION_KINDS, SECTION_PROGRAMS, PrescriptionDocumentRefused,
+    PrescriptionEvidence, base_contracts, blamed_section, judge_prescription_document,
+    parse_vary_axis, preview_kind, preview_prescription_document, read_prescription_document,
+    section_contract, unnamed_base, vary_document,
 )
-from jasper.active_speaker.crossover_v2.contract_short import section_line, short_section
-from jasper.active_speaker.crossover_v2.prescription_contract import contract_programs
-from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS
-from jasper.active_speaker.crossover_v2.prescription_document import (
-    DOCUMENT_KIND, SECTION_KINDS, SECTION_PROGRAMS, PrescriptionDocumentRefused, PrescriptionEvidence, base_contracts,
-    blamed_section, judge_prescription_document, parse_vary_axis, preview_kind, preview_prescription_document,
-    read_prescription_document, section_contract, unnamed_base, vary_document,
-)
-from jasper.active_speaker.crossover_v2.rear_preview import summary_rows
-from jasper.active_speaker.crossover_v2.room_prescription import (
-    ROOM_MEDIAN_UNAVAILABLE, RoomMedian, RoomPrescriptionRefused, read_room_median,
-)
-from jasper.active_speaker.crossover_v2.room_views import room_median_sha256
-from jasper.active_speaker.crossover_v2.round_captures import (
+from jasper.active_speaker.rear.preview import summary_rows
+from jasper.active_speaker.room.prescription import ROOM_MEDIAN_UNAVAILABLE, RoomPrescriptionRefused, read_room_median
+from jasper.active_speaker.room.analysis import RoomMedian
+from jasper.active_speaker.room.views import room_median_sha256
+from jasper.active_speaker.takes.captures import (
     REFUSE_NO_CAPTURES, REFUSE_ROLE_NOT_RECORDED, discover_captures,
 )
-from jasper.active_speaker.crossover_v2.round_inputs import (
-    RoundInputs, RoundSetRefused, SetTakes, default_out, named_set_id, prescription_sources, resolve_set, round_inputs,
+from jasper.active_speaker.takes.round_inputs import (
+    RoundInputs,
+    SetTakes,
+    default_out,
+    named_set_id,
+    prescription_sources,
+    resolve_set,
+    round_inputs,
     subject,
 )
-from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidateError
-from jasper.active_speaker.output_contract import topology_rear_cabinets
-from jasper.active_speaker.profile import SIDES_BY_LAYOUT
-from jasper.active_speaker.round_facts import sealed_advisories
-from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow, view_rows
-from jasper.active_speaker.speaker_fit import few_position_boosts
+from jasper.active_speaker.takes.manifest import RoundSetRefused
+from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidateError
+from jasper.active_speaker.graph.output_contract import topology_rear_cabinets
+from jasper.active_speaker.declaration.preset import SIDES_BY_LAYOUT
+from jasper.active_speaker.rounds.facts import sealed_advisories
+from jasper.active_speaker.diagnosis.view_catalog import TAKES_THIS_ROUND, CatalogRow, view_rows
+from jasper.active_speaker.drivers.round_fit import few_position_boosts
 from jasper.active_speaker.tuning_calls import TUNE, program_call, tune_call
 from jasper.audio_measurement.bundles import BundleError
 from jasper.audio_measurement.evidence_reasons import (

@@ -8,7 +8,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from jasper.audio_measurement.correction_lane import (
+from jasper.audio_measurement.stimulus.playback_lane import (
     CORRECTION_SUBSTREAM,
     correction_play_argv,
     correction_play_device,

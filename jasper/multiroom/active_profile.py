@@ -10,9 +10,10 @@ from typing import Any, Callable
 
 import yaml
 
-from jasper.active_speaker import baseline_profile, design_draft
-from jasper.active_speaker.output_contract import ACTIVE_DRIVER_DOMAIN_SOURCE
-from jasper.active_speaker.profile import ActiveSpeakerConfigError
+from jasper.active_speaker.tune import applied as tune_applied
+from jasper.active_speaker.declaration import draft as declaration_draft
+from jasper.active_speaker.graph.output_contract import ACTIVE_DRIVER_DOMAIN_SOURCE
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
 from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.camilla.config_contract import DRIVER_DOMAIN_PAIR_TRIM_FILTER
@@ -28,17 +29,17 @@ def build_grouped_profile(
     program_channel: str, trim_db: float,
     validate: Callable[[str | Path], CamillaConfigValidationResult] | None = None,
 ) -> dict[str, Any]:
-    applied = baseline_profile.load_applied_baseline_profile_state()
-    from jasper.active_speaker.candidate_bank import CandidateBankRefusal  # lazy: candidate lookup boundary
-    from jasper.active_speaker.candidate_parts import candidate_from_applied_profile, candidate_from_design_draft  # lazy: applied candidate bank
-    from jasper.active_speaker.measurement_emit import compile_tuning_graph, load_tuning_declaration  # lazy: active graph compilation
+    applied = tune_applied.load_applied_baseline_profile_state()
+    from jasper.active_speaker.tune.bank import CandidateBankRefusal  # lazy: candidate lookup boundary
+    from jasper.active_speaker.tune.base import candidate_from_applied_profile, candidate_from_design_draft  # lazy: applied candidate bank
+    from jasper.active_speaker.tune.compile import compile_tuning_graph, load_tuning_declaration  # lazy: active graph compilation
 
     issues: list[dict[str, str]] = []
     result: dict[str, Any] = {
         "status": "blocked", "permissions": {"may_apply": False}, "issues": issues,
         "recomposition_snapshot": (applied or {}).get("recomposition_snapshot"),
     }
-    if applied is None and baseline_profile.applied_record_unreadable():
+    if applied is None and tune_applied.applied_record_unreadable():
         issues.append({"severity": "blocker", "code": "grouping_applied_record_unreadable",
                        "message": "The applied tune's record cannot be read. Apply a tune again."})
         return result
@@ -47,7 +48,7 @@ def build_grouped_profile(
         # Each later proof of this graph reads its rear stage from the applied record alone, so a pair with no
         # applied tune keeps the rear muted (ADR-0509).
         candidate = (candidate_from_applied_profile(topology, applied) if applied is not None
-                     else replace(candidate_from_design_draft(topology, design_draft.load_design_draft(topology=topology)),
+                     else replace(candidate_from_design_draft(topology, declaration_draft.load_design_draft(topology=topology)),
                                   rear_calibration={}))
         text = compile_tuning_graph(declaration, candidate=candidate)
     except ActiveSpeakerConfigError:

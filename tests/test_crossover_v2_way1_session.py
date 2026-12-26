@@ -17,21 +17,16 @@ pytestmark = pytest.mark.usefixtures("isolated_candidate_bank")
 
 import yaml as yaml_lib
 
-from jasper.active_speaker.crossover_v2 import contracts
-from jasper.active_speaker import (
-    commission_wiring,
-    crossover_v2_flow,
-)
-from jasper.active_speaker.crossover_v2.intervention import DriverEvidence, fit_branches
-from jasper.active_speaker.crossover_v2.planning import analysis_json
-from jasper.active_speaker.linearization_fit import FitVocabulary
-from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate
-from jasper.active_speaker.crossover_v2.journey import (
-    PHASE_CHECK,
-    PHASE_TIMING,
-    PHASE_MEASURE,
-)
-from jasper.audio_measurement.program_analysis import MeasurementPriors, analyze_program_capture
+from jasper.active_speaker.plan import vocabulary
+from jasper.active_speaker.declaration import commission_preset
+from jasper.active_speaker.run import analysis_session
+from jasper.active_speaker.drivers.branch_fit import DriverEvidence, fit_branches
+from jasper.active_speaker.run.analysis_record import analysis_json
+from jasper.active_speaker.drivers.fit import FitVocabulary
+from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidate
+from jasper.active_speaker.plan.phases import PHASE_CHECK, PHASE_TIMING, PHASE_MEASURE
+from jasper.audio_measurement.program_analysis.model import MeasurementPriors
+from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
 from jasper.audio_measurement.program_analysis.dispatch import MEASURE_PAIR_SINGLE_DRIVER
 
 from tests.crossover_v2_fixtures import (
@@ -43,8 +38,8 @@ from tests.crossover_v2_fixtures import (
     _way1_conductor,
     _way1_measure_analysis,
 )
-from jasper.active_speaker.branch_chain import crossover_response_complex
-from jasper.active_speaker.crossover_section import CrossoverSection
+from jasper.active_speaker.graph.branch_chain import crossover_response_complex
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection
 
 _WAY1_INDEX_PHASE_MAP = {1: PHASE_CHECK, 2: PHASE_MEASURE, 3: PHASE_TIMING}
 
@@ -58,8 +53,8 @@ def test_the_way1_stage_one_walk_names_one_role():
 
 
 def test_a_three_role_session_is_still_refused():
-    with pytest.raises(contracts.CrossoverV2FlowError):
-        crossover_v2_flow.CrossoverV2Session(
+    with pytest.raises(vocabulary.CrossoverV2FlowError):
+        analysis_session.CrossoverV2Session(
             session_id="cap_way1_three",
             source_preset=_one_way_preset(),
             roles_bands=_roles_way1() * 3,
@@ -113,7 +108,7 @@ def test_a_way1_measure_capture_banks_the_solo_and_names_the_pair_it_skipped():
     assert solo.snr["relevant_hz"] == [sweep.f1_hz, sweep.f2_hz]
     assert solo.snr["verdict"] == "ok"
 
-    from jasper.active_speaker.crossover_v2.capture_dispatch import assess
+    from jasper.active_speaker.run.take_verdict import assess
     verdict = assess(analysis, phase=PHASE_MEASURE, program=program)
 
     assert verdict.ok is True
@@ -159,7 +154,7 @@ def test_the_one_way_preset_emits_a_protected_neutral_program_graph():
     """One program channel to the one physical output, captured at the ring's
     full width; the tweeter protection proof is ABSENT rather than waived — no
     branch here is what it protects."""
-    from jasper.active_speaker.camilla_yaml import emit_active_speaker_program_config
+    from jasper.active_speaker.graph.emit.program import emit_active_speaker_program_config
 
     config = yaml_lib.safe_load(emit_active_speaker_program_config(
         _one_way_preset(),
@@ -189,7 +184,7 @@ def _way1_ready_to_apply_payload(tmp_path):
         FakeSeams(),
         index_phase_map=_WAY1_INDEX_PHASE_MAP,
         gain_plan_db={"full_range": -11.0},
-        source_preset=commission_wiring.resolve_commission_preset(topology, None),
+        source_preset=commission_preset.resolve_commission_preset(topology, None),
     )
     candidate = _way1_candidate(conductor,
         _way1_measure_analysis(_phase_program(conductor, PHASE_MEASURE))

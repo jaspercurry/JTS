@@ -14,36 +14,35 @@ from typing import Any
 import numpy as np
 import pytest
 
+from jasper.active_speaker.tune import protection_floor
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
-from jasper.active_speaker.camilla_yaml.filters import _validated_linearization
-from jasper.active_speaker.camilla_yaml import LINEARIZATION_BIQUAD_TYPES
-from jasper.active_speaker.design_draft import build_design_draft, design_draft_view
+from jasper.active_speaker.graph.emit.filters import _validated_linearization
+from jasper.active_speaker.graph.emit.filters import LINEARIZATION_BIQUAD_TYPES
+from jasper.active_speaker.declaration.draft import build_design_draft, design_draft_view
 from tests.active_speaker_fixtures import _active_topology, mono_output_topology
-from jasper.active_speaker.candidate_parts import program_charge_db
-from jasper.active_speaker.baseline_profile import (
+from jasper.active_speaker.tune.base import program_charge_db
+from jasper.active_speaker.tune.applied import (
     BASELINE_PROFILE_KIND,
     SCHEMA_VERSION as BASELINE_SCHEMA_VERSION,
 )
-from jasper.active_speaker.branch_chain import (
+from jasper.active_speaker.graph.branch_chain import (
     CHAIN_GRID_HZ,
     chain_response,
     crossover_response_db,
     _evaluation_grid,
     radiating_band_hz,
 )
-from jasper.active_speaker.crossover_v2 import driver_prescription as dp
-from jasper.active_speaker.crossover_v2.driver_fit import door_judge
-from jasper.active_speaker.crossover_v2._prescription_common import RATIONALE_MAX_CHARS, SECTION_PRESCRIPTION_MAX_BYTES
-from jasper.active_speaker.branch_target import SIGNIFICANT_GAIN_DB, STOPBAND_GAIN_MARGIN_OCTAVES, branch_target
-from jasper.active_speaker.linearization_envelope import compose_envelope
-from jasper.active_speaker.linearization_fit import FitVocabulary, fit_driver_linearization
-from jasper.audio_measurement.program_analysis import DriverResponse
+from jasper.active_speaker.drivers import prescription as dp
+from jasper.active_speaker.drivers.brief import door_judge
+from jasper.active_speaker.tune.section_rules import RATIONALE_MAX_CHARS, SECTION_PRESCRIPTION_MAX_BYTES
+from jasper.active_speaker.graph.branch_target import SIGNIFICANT_GAIN_DB, STOPBAND_GAIN_MARGIN_OCTAVES, branch_target
+from jasper.active_speaker.drivers.envelope import compose_envelope
+from jasper.active_speaker.drivers.fit import FitVocabulary, fit_driver_linearization
+from jasper.audio_measurement.program_analysis.model import DriverResponse
 from jasper.platform.biquad import EVALUABLE_HZ_MIN
-from jasper.active_speaker.crossover_v2.blend_prescription import (
-    PRESCRIPTION_SCHEMA_VERSION,
-    BlendPrescriptionRefused,
-)
-from jasper.active_speaker.crossover_v2.driver_prescription import (
+from jasper.active_speaker.crossover.blend_prescription import PRESCRIPTION_SCHEMA_VERSION
+from jasper.active_speaker.tune.section_rules import BlendPrescriptionRefused
+from jasper.active_speaker.drivers.prescription import (
     DRIVER_MAX_BOOST_Q,
     DRIVER_MAX_FILTERS_PER_ROLE,
     DRIVER_PRESCRIPTION_KIND,
@@ -54,13 +53,13 @@ from jasper.active_speaker.crossover_v2.driver_prescription import (
     driver_prescription_to_candidate_fields,
     read_driver_prescription,
 )
-from jasper.active_speaker.crossover_v2.evidence_packet import (
+from jasper.active_speaker.rounds.evidence.readers import (
     DERIVED_VIEWS,
-    build_crossover_evidence_packet,
     packet_driver_passbands_hz,
     packet_feature_classifications,
 )
-from jasper.active_speaker.crossover_v2.feature_classification import (
+from jasper.active_speaker.rounds.evidence.document import build_crossover_evidence_packet
+from jasper.active_speaker.diagnosis.feature_verdicts import (
     DEFECT_BOOSTABLE,
     DEFECT_CUTTABLE,
     LAB_ROW_FIELDS,
@@ -69,18 +68,16 @@ from jasper.active_speaker.crossover_v2.feature_classification import (
     UNCERTAINTY_KINDS,
     read_feature_verdicts,
 )
-from jasper.active_speaker.driver_safety import driver_passbands_from_safety_profile
-from jasper.active_speaker.measured_crossover_candidate import linearization_filters_by_role
-from jasper.active_speaker.linearization_fit import (
-    MAX_FILTERS_PER_DRIVER, LinearizationFilter,
-)
+from jasper.active_speaker.declaration.driver_safety import driver_passbands_from_safety_profile
+from jasper.active_speaker.tune.candidate import linearization_filters_by_role
+from jasper.active_speaker.drivers.fit import MAX_FILTERS_PER_DRIVER, LinearizationFilter
 from jasper.platform.biquad import RESPONSE_SAMPLE_RATE_HZ, SHELF_Q
 from jasper.platform.json_fields import as_mapping
 
 from tests.test_crossover_v2_blend_prescription import _bundle
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
-from jasper.active_speaker.crossover_section import CrossoverSection
-from jasper.active_speaker.crossover_v2.round_inputs import round_inputs, view_path
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection
+from jasper.active_speaker.takes.round_inputs import round_inputs, view_path
 
 #: The CLI tests here build a packet from a live session bundle with no
 #: --drivers/--applied-profile, so none may read this machine's own.
@@ -257,7 +254,7 @@ def packet_incumbent_linearization(
 
 SPEAKER_ROLES = ("woofer", "tweeter")
 #: The fixture's declared floors, read the way production reads them (ADR-0462).
-_FIXTURE_FLOORS = dp.driver_protection_floors_from_safety_profile(_draft()["driver_safety_profile"])
+_FIXTURE_FLOORS = protection_floor.driver_protection_floors_from_safety_profile(_draft()["driver_safety_profile"])
 
 
 def _gate(packet: dict[str, Any], document: Any, *, roles=SPEAKER_ROLES) -> Any:
@@ -335,7 +332,7 @@ def test_the_band_is_the_published_range_narrowed_by_declared_protection():
 
 
 def test_an_undeclared_protection_corner_leaves_the_published_edge_standing():
-    from jasper.active_speaker.design_draft import design_draft_view
+    from jasper.active_speaker.declaration.draft import design_draft_view
 
     draft = _draft()
     for driver in draft["manual_settings"]["drivers"]:
@@ -549,7 +546,7 @@ def test_the_passband_edges_are_inclusive_and_refuse_by_name(packet, freq, ok):
         return
     with pytest.raises(BlendPrescriptionRefused) as excinfo:
         _gate(packet, document)
-    assert excinfo.value.reason == dp.FILTER_OUTSIDE_PASSBAND
+    assert excinfo.value.reason == protection_floor.FILTER_OUTSIDE_PASSBAND
 
 
 @pytest.mark.parametrize("q", [1e-4, 0.1, 0.5, 14.0, 100.0, 1e6])
@@ -616,7 +613,7 @@ _EDGE_BANDS = {**_BANDS, "tweeter": (1e-4, 24000.0)}
     pytest.param([_cut()], {}, {}, None, 1, id="cut with no declared band"),
     pytest.param([_cut()], {}, {"tweeter": -3.0}, None, 1, id="pinned cut with no declared band"),
     pytest.param([_boost()], _BANDS, {}, None, 0, id="boost in band"),
-    pytest.param([_boost(freq=1200.0)], _BANDS, {}, dp.FILTER_OUTSIDE_PASSBAND, None,
+    pytest.param([_boost(freq=1200.0)], _BANDS, {}, protection_floor.FILTER_OUTSIDE_PASSBAND, None,
                  id="boost out of band"),
     pytest.param([_boost()], {}, {}, dp.PASSBAND_UNAVAILABLE, None, id="boost with no declared band"),
     pytest.param([_cut(), _boost()], {}, {}, dp.PASSBAND_UNAVAILABLE, None,
@@ -684,24 +681,24 @@ _GRID_HIDER = [
 
 
 @pytest.mark.parametrize(("filters", "reason", "bound_db"), [
-    pytest.param([_shelf("Lowshelf", _FLOOR_HZ, 30.0)], dp.GAIN_BELOW_PROTECTION_FLOOR, 30.0, id="lowshelf at floor"),
-    pytest.param([_boost(freq=_FLOOR_HZ, q=0.1, gain=30.0)], dp.GAIN_BELOW_PROTECTION_FLOOR, 29.36,
+    pytest.param([_shelf("Lowshelf", _FLOOR_HZ, 30.0)], protection_floor.GAIN_BELOW_PROTECTION_FLOOR, 30.0, id="lowshelf at floor"),
+    pytest.param([_boost(freq=_FLOOR_HZ, q=0.1, gain=30.0)], protection_floor.GAIN_BELOW_PROTECTION_FLOOR, 29.36,
                  id="wide bell at floor"),
-    pytest.param([_boost(freq=_FLOOR_HZ, q=1e-4, gain=30.0)], dp.GAIN_BELOW_PROTECTION_FLOOR, 30.0,
+    pytest.param([_boost(freq=_FLOOR_HZ, q=1e-4, gain=30.0)], protection_floor.GAIN_BELOW_PROTECTION_FLOOR, 30.0,
                  id="widest bell at floor"),
-    pytest.param([_shelf("Highshelf", _FLOOR_HZ, 30.0)], dp.GAIN_BELOW_PROTECTION_FLOOR, 9.43,
+    pytest.param([_shelf("Highshelf", _FLOOR_HZ, 30.0)], protection_floor.GAIN_BELOW_PROTECTION_FLOOR, 9.43,
                  id="highshelf at floor"),
-    pytest.param([_boost(freq=2 * _FLOOR_HZ, q=0.5, gain=6.0)], dp.GAIN_BELOW_PROTECTION_FLOOR, 2.35,
+    pytest.param([_boost(freq=2 * _FLOOR_HZ, q=0.5, gain=6.0)], protection_floor.GAIN_BELOW_PROTECTION_FLOOR, 2.35,
                  id="wide bell an octave up"),
     pytest.param([_boost(freq=2 * _FLOOR_HZ, q=0.5, gain=6.0), _cut(freq=1000.0, q=0.7, gain=-4.0)],
-                 dp.GAIN_BELOW_PROTECTION_FLOOR, 2.35, id="cuts do not count"),
-    pytest.param(_GRID_HIDER, dp.GAIN_BELOW_PROTECTION_FLOOR, None, id="the strict check's grid hider"),
+                 protection_floor.GAIN_BELOW_PROTECTION_FLOOR, 2.35, id="cuts do not count"),
+    pytest.param(_GRID_HIDER, protection_floor.GAIN_BELOW_PROTECTION_FLOOR, None, id="the strict check's grid hider"),
     pytest.param([_boost(freq=2 * _FLOOR_HZ, q=1.0, gain=3.0)], None, 0.414, id="bell an octave up"),
     pytest.param([_boost(freq=_FLOOR_HZ, q=8.0, gain=3.0)], None, 0.092, id="narrow bell on the inclusive edge"),
     pytest.param([_shelf("Highshelf", 8000.0, 8.0)], None, 0.003, id="highshelf at 8 kHz"),
     pytest.param([_cut(freq=f, q=1.0, gain=-6.0) for f in (2000.0, 3000.0, 5000.0, 9000.0)], None, None,
                  id="cuts only"),
-    pytest.param([_boost(freq=_FLOOR_HZ - 0.1, q=8.0, gain=3.0)], dp.FILTER_OUTSIDE_PASSBAND, None,
+    pytest.param([_boost(freq=_FLOOR_HZ - 0.1, q=8.0, gain=3.0)], protection_floor.FILTER_OUTSIDE_PASSBAND, None,
                  id="boost corner below floor: the corner test answers first"),
 ])
 def test_the_protection_floor_is_judged_on_what_the_boosts_do(filters, reason, bound_db):
@@ -716,7 +713,7 @@ def test_the_protection_floor_is_judged_on_what_the_boosts_do(filters, reason, b
     with pytest.raises(BlendPrescriptionRefused) as excinfo:
         _judge_floor(filters)
     assert excinfo.value.reason == reason
-    if reason == dp.GAIN_BELOW_PROTECTION_FLOOR:
+    if reason == protection_floor.GAIN_BELOW_PROTECTION_FLOOR:
         evidence = excinfo.value.evidence
         assert evidence["role"] == "tweeter"
         assert (evidence["limit"], evidence["unit"]) == (SIGNIFICANT_GAIN_DB, "dB")
@@ -742,7 +739,7 @@ def test_whenever_the_door_accepts_the_chain_stays_under_the_limit():
         try:
             _judge_floor(filters)
         except BlendPrescriptionRefused as exc:
-            assert exc.reason == dp.GAIN_BELOW_PROTECTION_FLOOR
+            assert exc.reason == protection_floor.GAIN_BELOW_PROTECTION_FLOOR
             continue
         accepted += 1
         plain = [{k: v for k, v in f.items() if k != "role"} for f in filters]
@@ -754,11 +751,11 @@ def test_whenever_the_door_accepts_the_chain_stays_under_the_limit():
 @pytest.mark.parametrize(("filters", "passbands", "floors", "reason"), [
     # A band edge below the declared floor: the bell is below the floor, so the corner test answers first.
     pytest.param([_boost(freq=1800.0, q=30.0, gain=20.0)], _BANDS, {"tweeter": 3000.0},
-                 dp.FILTER_OUTSIDE_PASSBAND, id="bell below the limit, band edge below the floor"),
+                 protection_floor.FILTER_OUTSIDE_PASSBAND, id="bell below the limit, band edge below the floor"),
     pytest.param([_shelf("Lowshelf", _FLOOR_HZ, SIGNIFICANT_GAIN_DB)], _BANDS, _FIXTURE_FLOORS, None,
                  id="bound exactly at the limit"),
     pytest.param([_shelf("Lowshelf", _FLOOR_HZ, SIGNIFICANT_GAIN_DB + 1e-7)], _BANDS, _FIXTURE_FLOORS,
-                 dp.GAIN_BELOW_PROTECTION_FLOOR, id="bound just past the limit"),
+                 protection_floor.GAIN_BELOW_PROTECTION_FLOOR, id="bound just past the limit"),
 ])
 def test_the_floor_bound_holds_for_any_band_and_at_its_edge(filters, passbands, floors, reason):
     def judge() -> Any:
@@ -804,8 +801,8 @@ _UNREADABLE_RIGHT = {"recommended_highpass_hz": 3000.0, "measurement_band_hz": N
 
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize(("left", "right", "bell_hz", "band", "reason"), [
-    (_floor(3000.0), _floor(1600.0), 2900.0, (3000.0, 20000.0), dp.FILTER_OUTSIDE_PASSBAND),
-    (_floor(3000.0), _floor(1600.0), 2500.0, (3000.0, 20000.0), dp.FILTER_OUTSIDE_PASSBAND),
+    (_floor(3000.0), _floor(1600.0), 2900.0, (3000.0, 20000.0), protection_floor.FILTER_OUTSIDE_PASSBAND),
+    (_floor(3000.0), _floor(1600.0), 2500.0, (3000.0, 20000.0), protection_floor.FILTER_OUTSIDE_PASSBAND),
     (_floor(3000.0), _floor(1600.0), 8000.0, (3000.0, 20000.0), None),
     # A target with no readable band leaves its role with none: the no-band path answers.
     (_floor(1600.0), _UNREADABLE_RIGHT, 2900.0, None, dp.PASSBAND_UNAVAILABLE),
@@ -823,7 +820,7 @@ def test_a_roles_band_is_the_band_all_its_targets_share(reverse, left, right, be
     document = _document([_boost(freq=bell_hz, q=30.0, gain=20.0)], {"packet_fingerprint": "fp"})
     args = dict(packet_fingerprint="fp", passbands_hz=passbands, incumbent_filters=None,
                 speaker_roles=SPEAKER_ROLES,
-                protection_floors_hz=dp.driver_protection_floors_from_safety_profile(profile))
+                protection_floors_hz=protection_floor.driver_protection_floors_from_safety_profile(profile))
     if reason is None:
         assert read_driver_prescription(document, **args).prescription_class == "boost"
         return
@@ -841,15 +838,15 @@ def test_a_role_with_no_declared_floor_keeps_the_corner_test_alone():
 def test_the_floor_bound_reads_the_floor_when_the_band_edge_is_below_it():
     """ADR-0462: a bell between the band edge and the floor counts with its full gain, whatever the corner test does."""
     with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        dp._check_gain_below_floor((_boost(freq=1800.0, q=30.0, gain=20.0),), {"tweeter": 3000.0})
-    assert excinfo.value.reason == dp.GAIN_BELOW_PROTECTION_FLOOR
+        protection_floor._check_gain_below_floor((_boost(freq=1800.0, q=30.0, gain=20.0),), {"tweeter": 3000.0})
+    assert excinfo.value.reason == protection_floor.GAIN_BELOW_PROTECTION_FLOOR
 
 
 @pytest.mark.parametrize("edge_hz", [2000.0, 2500.0, 3200.0, 5000.0])
 @pytest.mark.parametrize(("boost", "floors", "reason"), [
     pytest.param((5000.0, 1.4, 6.0), {"tweeter": 2500.0}, None, id="gains only above floor/sqrt2: admitted"),
     pytest.param((3000.0, 4.0, 6.0), {"tweeter": 2500.0}, None, id="centred below the edge: admitted, advised"),
-    pytest.param((5000.0, 0.7, 6.0), {"tweeter": 2500.0}, dp.GAIN_BELOW_PROTECTION_FLOOR,
+    pytest.param((5000.0, 0.7, 6.0), {"tweeter": 2500.0}, protection_floor.GAIN_BELOW_PROTECTION_FLOOR,
                  id="gains below floor/sqrt2: refused"),
     pytest.param((5000.0, 0.7, 6.0), {}, None, id="no declared floor: no second test"),
 ])
@@ -884,15 +881,15 @@ _TWO_FLOORS = ({"recommended_highpass_hz": 1200.0, "measurement_band_hz": [2000,
 
 
 @pytest.mark.parametrize(("tweeters", "role", "freq", "verdict", "limit"), [
-    pytest.param((_BELOW_EDGE,), "tweeter", 1000.0, dp.FILTER_OUTSIDE_PASSBAND, 1200.0, id="below edge: under floor"),
-    pytest.param((_BELOW_EDGE,), "tweeter", 1199.9, dp.FILTER_OUTSIDE_PASSBAND, 1200.0,
+    pytest.param((_BELOW_EDGE,), "tweeter", 1000.0, protection_floor.FILTER_OUTSIDE_PASSBAND, 1200.0, id="below edge: under floor"),
+    pytest.param((_BELOW_EDGE,), "tweeter", 1199.9, protection_floor.FILTER_OUTSIDE_PASSBAND, 1200.0,
                  id="below edge: hair under floor"),
     pytest.param((_BELOW_EDGE,), "tweeter", 1200.0, dp.BOOST_BELOW_PASSBAND, 1600.0, id="below edge: on the floor"),
     pytest.param((_BELOW_EDGE,), "tweeter", 1599.9, dp.BOOST_BELOW_PASSBAND, 1600.0, id="below edge: hair under edge"),
     pytest.param((_BELOW_EDGE,), "tweeter", 1600.0, None, None, id="below edge: on the edge"),
-    pytest.param((_floor(1600.0),), "tweeter", 1599.9, dp.FILTER_OUTSIDE_PASSBAND, 1600.0, id="at edge: hair under"),
+    pytest.param((_floor(1600.0),), "tweeter", 1599.9, protection_floor.FILTER_OUTSIDE_PASSBAND, 1600.0, id="at edge: hair under"),
     pytest.param((_floor(1600.0),), "tweeter", 1600.0, None, None, id="at edge: on it"),
-    pytest.param(_TWO_FLOORS, "tweeter", 1300.0, dp.FILTER_OUTSIDE_PASSBAND, 1400.0, id="two floors: between them"),
+    pytest.param(_TWO_FLOORS, "tweeter", 1300.0, protection_floor.FILTER_OUTSIDE_PASSBAND, 1400.0, id="two floors: between them"),
     pytest.param(_TWO_FLOORS, "tweeter", 1400.0, dp.BOOST_BELOW_PASSBAND, 2000.0, id="two floors: on the higher"),
     pytest.param((_floor(1600.0),), "woofer", 20.0, dp.BOOST_BELOW_PASSBAND, 40.0, id="no floor: far under edge"),
     pytest.param((_floor(1600.0),), "woofer", 39.9, dp.BOOST_BELOW_PASSBAND, 40.0, id="no floor: hair under edge"),
@@ -908,8 +905,8 @@ def test_a_boost_is_refused_below_the_floor_and_advised_below_the_band(tweeters,
         return read_driver_prescription(
             document, packet_fingerprint="fp", passbands_hz=driver_passbands_from_safety_profile(profile),
             incumbent_filters=None, speaker_roles=SPEAKER_ROLES,
-            protection_floors_hz=dp.driver_protection_floors_from_safety_profile(profile))
-    if verdict in (dp.FILTER_OUTSIDE_PASSBAND, dp.PASSBAND_UNAVAILABLE):
+            protection_floors_hz=protection_floor.driver_protection_floors_from_safety_profile(profile))
+    if verdict in (protection_floor.FILTER_OUTSIDE_PASSBAND, dp.PASSBAND_UNAVAILABLE):
         with pytest.raises(BlendPrescriptionRefused) as excinfo:
             judge()
         assert excinfo.value.reason == verdict
@@ -1144,7 +1141,7 @@ def test_the_terms_the_composed_cap_ignores_are_non_positive(tmp_path):
     """The composed cap ignores the crossover terms, so they must never exceed unity."""
     import numpy as np
 
-    from jasper.active_speaker.profile import SUPPORTED_LR_ORDERS
+    from jasper.active_speaker.declaration.preset import SUPPORTED_LR_ORDERS
 
     grid = np.unique(np.concatenate([
         _evaluation_grid([], None), np.geomspace(1.0, 23995.0, 20000),
@@ -1284,7 +1281,7 @@ def test_the_candidate_field_reduces_to_exactly_the_prescribed_filters(packet):
 def test_the_emitters_own_gate_re_validates_and_accepts_the_prescribed_filters(
     packet,
 ):
-    from jasper.active_speaker.profile import ActiveSpeakerPreset
+    from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 
     from tests.test_active_speaker_profile import _two_way_preset
 
@@ -1309,10 +1306,10 @@ def test_the_emitters_own_gate_re_validates_and_accepts_the_prescribed_filters(
 
 
 def test_an_admitted_boost_is_still_charged_and_re_proved_at_the_graph(tmp_path):
-    from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
-    from jasper.active_speaker.profile import ActiveSpeakerPreset
+    from jasper.active_speaker.graph.emit.baseline import emit_active_speaker_baseline_config
+    from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 
-    from jasper.active_speaker.graph_types import GRAPH_APPROVED_ACTIVE_RUNTIME
+    from jasper.active_speaker.graph.proof.verdict import GRAPH_APPROVED_ACTIVE_RUNTIME
     from tests.test_active_speaker_linearization_emission import (
         ACTIVE_PCM,
         _active_topology,
@@ -1352,9 +1349,7 @@ def test_an_admitted_boost_is_still_charged_and_re_proved_at_the_graph(tmp_path)
 def test_the_prescribed_field_enters_at_candidate_build_and_is_tamper_protected(
     packet,
 ):
-    from jasper.active_speaker.measured_crossover_candidate import (
-        MeasuredCrossoverCandidateError,
-    )
+    from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidateError
 
     from tests.test_crossover_v2_blend_prescription import _candidate
 
@@ -1440,7 +1435,7 @@ def test_the_section_size_cap_keeps_a_wide_margin_over_the_largest_honest_docume
 
 def test_every_bound_is_the_constant_the_fit_engine_already_emits_up_to():
     """Restated, not imported, so that drift fails here."""
-    from jasper.active_speaker.linearization_fit import _PEAKING_Q_MAX
+    from jasper.active_speaker.drivers.fit import _PEAKING_Q_MAX
 
     assert DRIVER_MAX_BOOST_Q == _PEAKING_Q_MAX
     assert DRIVER_MAX_FILTERS_PER_ROLE == MAX_FILTERS_PER_DRIVER

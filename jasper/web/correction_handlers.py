@@ -15,7 +15,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
 from typing import Any
 
-from ..active_speaker.crossover_v2.refusal_copy import ARM_STOP_REASONS, CrossoverV2Refused, REASON_USER_STOPPED
+from jasper.active_speaker.refusals import ARM_STOP_REASONS, CrossoverV2Refused, REASON_USER_STOPPED
 from jasper.platform.log_event import log_event
 from ..platform.systemd import no_hold
 

@@ -546,7 +546,7 @@ def test_fresh_install_ring_geometry_defaults_match_the_doc_table():
 
 
 def test_fresh_install_ring_geometry_emits_the_doc_table_values():
-    from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
+    from jasper.active_speaker.graph.emit.flat import emit_flat_outputd_cutover_config
 
     text = emit_flat_outputd_cutover_config()
     assert "chunksize: 128" in text

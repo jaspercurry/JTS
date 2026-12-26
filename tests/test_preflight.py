@@ -12,26 +12,27 @@ from unittest.mock import Mock
 
 import pytest
 
-from jasper.active_speaker.angle_capture import (
-    AngleCaptureRequest, AngleStop, REGIME_PER_DRIVER, REGIME_SUMMED, level_sets, request_for_preset,
+from jasper.active_speaker.run.stops import AngleCaptureRequest, AngleStop, level_sets, request_for_preset
+from jasper.active_speaker.plan.programs import REGIME_PER_DRIVER, REGIME_SUMMED
+from jasper.active_speaker.state_paths import SESSIONS_DIR_ENV
+from jasper.active_speaker.tune.bank import CandidateBankRefusal, find_banked_candidate
+from jasper.active_speaker.run.schedule import prepare_plan_captures, run_probe_index
+from jasper.active_speaker.refusals import (
+    REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, REASON_MEASUREMENT_SIDE_UNKNOWN, REASON_REGISTRY,
+    REASON_WALK_BRANCH_PAIR_UNDECLARED, REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS,
+    TEMPLATE_HARD_STOP, CrossoverV2Refused,
 )
-from jasper.active_speaker.bundles import SESSIONS_DIR_ENV
-from jasper.active_speaker.candidate_bank import CandidateBankRefusal, find_banked_candidate
-from jasper.active_speaker.capture_schedule import prepare_plan_captures, run_probe_index
-from jasper.active_speaker.crossover_v2.refusal_copy import (
-    REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, REASON_MEASUREMENT_SIDE_UNKNOWN, REASON_REGISTRY, REASON_WALK_BRANCH_PAIR_UNDECLARED,
-    REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS, TEMPLATE_HARD_STOP, CrossoverV2Refused,
-)
-from jasper.active_speaker.measurement import active_driver_targets
-from jasper.active_speaker.measurement_programs import REGIME_BRANCHES, Pose, available_presets, preset, run_preset
-from jasper.active_speaker.preflight import PreflightFacts, PreflightIssue, preflight
-from jasper.active_speaker.profile import DRIVER_ROLES_BY_WAY
-from jasper.active_speaker.run_request import RunRequest
-from jasper.active_speaker import arm_walk, preflight_live
-from jasper.audio_measurement import measurement_geometry
-from jasper.audio_measurement.calibration import MicSensitivity
-from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNREADABLE
-from jasper.audio_measurement.program import FrequencyBand, RoleBand
+from jasper.active_speaker.declaration.driver_targets import active_driver_targets
+from jasper.active_speaker.plan.programs import REGIME_BRANCHES, Pose, available_presets, preset, run_preset
+from jasper.active_speaker.run.preflight import PreflightFacts, PreflightIssue, preflight
+from jasper.active_speaker.declaration.preset import DRIVER_ROLES_BY_WAY
+from jasper.active_speaker.run.request import RunRequest
+from jasper.active_speaker.run import arm_walk, preflight_facts
+from jasper.audio_measurement.geometry import rig
+from jasper.audio_measurement.mic.calibration import MicSensitivity
+from jasper.audio_measurement.geometry.rig import DECLARED_GEOMETRY_UNREADABLE
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.stimulus.program import RoleBand
 from jasper.output.topology_store import save_output_topology
 from jasper.cli import tune, tune_run
 from jasper.output.speaker_layout import measurement_target_id
@@ -79,8 +80,8 @@ def _live_context(monkeypatch, topology, *, geometry=REAR_RECIPE_GEOMETRY):
     for name, value in (("conductor_status", dict), ("resolve_conductor_context", lambda _status: context),
                         ("require_wired_mic", lambda: SimpleNamespace(model_key="minidsp_umik2")),
                         ("resolved_household_sensitivity", lambda _device: _MIC), ("read_output_volume", dict)):
-        monkeypatch.setattr(preflight_live, name, value)
-    monkeypatch.setattr(measurement_geometry, "load_declared_geometry", lambda *_args: geometry)
+        monkeypatch.setattr(preflight_facts, name, value)
+    monkeypatch.setattr(rig, "load_declared_geometry", lambda *_args: geometry)
     return context
 
 
@@ -91,12 +92,12 @@ def test_preflight_output_mute(monkeypatch, caplog, muted):
     monkeypatch.setattr(control_client, "get", read)
     plan = AngleCaptureRequest((AngleStop(Pose(0, 0), REGIME_SUMMED, purpose="speaker"),))
     ready = ready_facts(plan)
-    monkeypatch.setattr(preflight_live, "resolved_household_sensitivity", lambda _: ready.mic_sensitivity)
+    monkeypatch.setattr(preflight_facts, "resolved_household_sensitivity", lambda _: ready.mic_sensitivity)
     context = SimpleNamespace(topology=None, roles_bands=(), safety_profile={}, role_targets={},
         preset=SimpleNamespace(safety=SimpleNamespace(max_commissioning_level_db_spl=85)))
     caplog.set_level(logging.INFO)
-    monkeypatch.setattr(preflight_live, "require_wired_mic", lambda: SimpleNamespace(model_key="minidsp_umik2"))
-    facts = preflight_live.read_preflight_facts(plan, context=context)
+    monkeypatch.setattr(preflight_facts, "require_wired_mic", lambda: SimpleNamespace(model_key="minidsp_umik2"))
+    facts = preflight_facts.read_preflight_facts(plan, context=context)
     report = preflight(plan, replace(ready, output_volume=facts.output_volume))
     read.assert_called_once_with("/volume", base_url=control_client.DEFAULT_BASE_URL, timeout=control_client.DEFAULT_TIMEOUT)
     assert report.blocking is (muted is True)
@@ -125,13 +126,13 @@ def test_the_base_id_status_prints_is_a_candidate_a_plan_takes_on_a_speaker_that
     assert tune.main(["status"]) == 0
     base = json.loads(capsys.readouterr().out)["base"]
     assert base["source"] == "declared" and base["n_banked"] == 0
-    monkeypatch.setattr(preflight_live, "read_output_volume", dict)
+    monkeypatch.setattr(preflight_facts, "read_output_volume", dict)
     context = SimpleNamespace(topology=None, roles_bands=(), safety_profile={}, role_targets={},
                               preset=SimpleNamespace(safety=SimpleNamespace(max_commissioning_level_db_spl=85)))
     facts = {}
     for typed in (base["id"], base["id"][:8]):
         plan = AngleCaptureRequest((AngleStop(Pose(0, 0), REGIME_SUMMED, purpose="speaker", candidate_id=typed),))
-        facts[typed] = preflight_live.read_preflight_facts(plan, context=context)
+        facts[typed] = preflight_facts.read_preflight_facts(plan, context=context)
     assert facts[base["id"][:8]].candidates[base["id"][:8]].code == "not_found"
     with pytest.raises(CandidateBankRefusal):
         find_banked_candidate(base["id"])
@@ -141,16 +142,16 @@ def test_the_base_id_status_prints_is_a_candidate_a_plan_takes_on_a_speaker_that
 def test_an_unreadable_declared_geometry_refuses_the_run_before_it_plays(monkeypatch):
     """Every take gates to the declared room, so an unreadable one refuses by its field (ADR-0388)."""
     def unreadable():
-        raise measurement_geometry.GeometryFieldError("front_wall_m", "front_wall_m is no longer read")
+        raise rig.GeometryFieldError("front_wall_m", "front_wall_m is no longer read")
 
-    monkeypatch.setattr(measurement_geometry, "load_declared_geometry", unreadable)
-    monkeypatch.setattr(preflight_live, "resolved_household_sensitivity", lambda _: None)
-    monkeypatch.setattr(preflight_live, "read_output_volume", lambda: {})
+    monkeypatch.setattr(rig, "load_declared_geometry", unreadable)
+    monkeypatch.setattr(preflight_facts, "resolved_household_sensitivity", lambda _: None)
+    monkeypatch.setattr(preflight_facts, "read_output_volume", lambda: {})
     plan = AngleCaptureRequest((AngleStop(Pose(0, 0), REGIME_SUMMED, purpose="speaker"),))
     context = SimpleNamespace(topology=None, roles_bands=(), safety_profile={}, role_targets={},
         preset=SimpleNamespace(safety=SimpleNamespace(max_commissioning_level_db_spl=85)))
-    monkeypatch.setattr(preflight_live, "require_wired_mic", lambda: SimpleNamespace(model_key="minidsp_umik2"))
-    facts = preflight_live.read_preflight_facts(plan, context=context)
+    monkeypatch.setattr(preflight_facts, "require_wired_mic", lambda: SimpleNamespace(model_key="minidsp_umik2"))
+    facts = preflight_facts.read_preflight_facts(plan, context=context)
     issue = preflight(plan, replace(ready_facts(plan), geometry_unreadable=facts.geometry_unreadable)).blocking_issue
     assert (issue.code, issue.evidence, issue.next_action["id"]) == (
         DECLARED_GEOMETRY_UNREADABLE, {"field": "front_wall_m"}, "declare_geometry")
@@ -163,11 +164,11 @@ def test_the_dry_run_publishes_each_drivers_cap_and_its_source(monkeypatch):
         200, b'{"muted": false, "percent": 35}')))
     plan = AngleCaptureRequest((AngleStop(Pose(0, 0), REGIME_SUMMED, purpose="speaker"),))
     ready = ready_facts(plan)
-    monkeypatch.setattr(preflight_live, "resolved_household_sensitivity", lambda _: ready.mic_sensitivity)
+    monkeypatch.setattr(preflight_facts, "resolved_household_sensitivity", lambda _: ready.mic_sensitivity)
     context = SimpleNamespace(topology=None, roles_bands=(), role_targets=targets, safety_profile=safety,
         preset=SimpleNamespace(safety=SimpleNamespace(max_commissioning_level_db_spl=85)))
-    monkeypatch.setattr(preflight_live, "require_wired_mic", lambda: SimpleNamespace(model_key="minidsp_umik2"))
-    facts = preflight_live.read_preflight_facts(plan, context=context)
+    monkeypatch.setattr(preflight_facts, "require_wired_mic", lambda: SimpleNamespace(model_key="minidsp_umik2"))
+    facts = preflight_facts.read_preflight_facts(plan, context=context)
     assert preflight(plan, replace(ready, driver_caps=facts.driver_caps)).to_dict()["driver_caps"] == {
         "woofer": {"cap_dbfs": 0.0, "cap_source": "class_default"},
         "tweeter": {"cap_dbfs": pytest.approx(-25.2), "cap_source": "sensitivity_delta:class_default"},
@@ -193,8 +194,8 @@ def test_preflight_requires_declared_capture_targets(monkeypatch, tuning_profile
     selected = run_preset(preset, **poses)
     plan = request_for_preset(selected, mover=selected.mover or "human",
                                candidates=(candidate.fingerprint,) if name in {"rear", "front_rear", "branches"} else ())
-    monkeypatch.setattr(preflight_live, "named_base", lambda name, **_: SimpleNamespace(candidate=candidate, fingerprint=name))
-    facts = preflight_live.read_preflight_facts(plan, mover_available=True)
+    monkeypatch.setattr(preflight_facts, "named_base", lambda name, **_: SimpleNamespace(candidate=candidate, fingerprint=name))
+    facts = preflight_facts.read_preflight_facts(plan, mover_available=True)
     assert facts.declared_target_ids == tuple(role_targets)
     missing = tuple(sorted({"woofer", "woofer:rear"} - role_targets.keys())) if name in {"rear", "front_rear"} else ()
     invalid_pairs = (tuple(role.role for role in roles),) if name == "branches" and len(roles) != 2 else ()
@@ -224,7 +225,7 @@ def test_a_pair_take_opens_with_an_undeclared_cabinet_on_a_side_the_speaker_has(
     topology = _rear_pair(layout)[1]
     _live_context(monkeypatch, topology, geometry=replace(REAR_RECIPE_GEOMETRY, cabinet_width_m=None))
     monkeypatch.setattr(tune_run, "load_output_topology", lambda: topology)
-    monkeypatch.setattr("jasper.active_speaker.preflight.preview_schedule", lambda *_: {"estimated_seconds": 0.0})
+    monkeypatch.setattr("jasper.active_speaker.run.preflight.preview_schedule", lambda *_: {"estimated_seconds": 0.0})
     report = tune_run.preflight_run(RunRequest(program="rear/pair", side=side))
     assert [(issue.code, issue.evidence.get("unknown_sides")) for issue in report.issues if issue.blocking] == (
         [(REASON_MEASUREMENT_SIDE_UNKNOWN, (side,))] if refused else [])
@@ -281,10 +282,10 @@ def test_a_near_field_driver_the_view_cannot_read_is_not_offered(
     context = SimpleNamespace(topology=mono_output_topology(), roles_bands=(), safety_profile={}, role_targets={},
                               driver_bands={"woofer": FrequencyBand(20, 4000), "tweeter": FrequencyBand(tweeter_floor_hz, 20000)},
                               preset=SimpleNamespace(safety=SimpleNamespace(max_commissioning_level_db_spl=85)))
-    monkeypatch.setattr(preflight_live, "resolved_household_sensitivity", lambda _: ready.mic_sensitivity)
-    monkeypatch.setattr(preflight_live, "read_output_volume", lambda: {})
-    monkeypatch.setattr(preflight_live, "require_wired_mic", lambda: SimpleNamespace(model_key="minidsp_umik2"))
-    facts = preflight_live.read_preflight_facts(plan, context=context)
+    monkeypatch.setattr(preflight_facts, "resolved_household_sensitivity", lambda _: ready.mic_sensitivity)
+    monkeypatch.setattr(preflight_facts, "read_output_volume", lambda: {})
+    monkeypatch.setattr(preflight_facts, "require_wired_mic", lambda: SimpleNamespace(model_key="minidsp_umik2"))
+    facts = preflight_facts.read_preflight_facts(plan, context=context)
     report = preflight(plan, replace(ready, near_field_drivers=facts.near_field_drivers))
     assert [issue.code for issue in report.issues] == ([] if offered else [REASON_MEASUREMENT_PROGRAM_NOT_OFFERED])
 
@@ -370,11 +371,11 @@ def test_clean_schedule_preserves_consecutive_places_and_repeat_order(tuning_pro
 
 @pytest.mark.parametrize("fault,branch", [("box", False), ("box", True), ("wrong_mic", False), ("no_calibration", False)])
 def test_live_facts_surface_owner_refusals(monkeypatch, fault, branch):
-    from jasper.audio_measurement import household_mic
+    from jasper.audio_measurement.mic import household as mic_household
 
     plan = request_for_preset(preset("branches/express"), candidates=("candidate",)) if branch else AngleCaptureRequest((AngleStop(Pose(0, 0), REGIME_SUMMED, purpose="speaker"),))
     facts = ready_facts(plan)
-    monkeypatch.setattr(preflight_live, "conductor_status", lambda: {})
+    monkeypatch.setattr(preflight_facts, "conductor_status", lambda: {})
 
     def context(_status):
         if fault == "box":
@@ -382,27 +383,27 @@ def test_live_facts_surface_owner_refusals(monkeypatch, fault, branch):
         return SimpleNamespace(topology=None, roles_bands=(), safety_profile={}, role_targets={},
             preset=SimpleNamespace(safety=SimpleNamespace(max_commissioning_level_db_spl=85)))
 
-    monkeypatch.setattr(preflight_live, "resolve_conductor_context", context)
-    monkeypatch.setattr(preflight_live, "require_wired_mic", lambda: SimpleNamespace(
+    monkeypatch.setattr(preflight_facts, "resolve_conductor_context", context)
+    monkeypatch.setattr(preflight_facts, "require_wired_mic", lambda: SimpleNamespace(
         model_key="minidsp_umik2", model_label="UMIK-2"))
-    monkeypatch.setattr(household_mic, "resolved_household_mic", lambda: None if fault == "no_calibration" else (
+    monkeypatch.setattr(mic_household, "resolved_household_mic", lambda: None if fault == "no_calibration" else (
         object(), SimpleNamespace(model="dayton_imm6" if fault == "wrong_mic" else "minidsp_umik2", raw_path="unused")))
-    monkeypatch.setattr(household_mic, "_record_sensitivity", lambda calibration: facts.mic_sensitivity)
-    report = preflight(plan, replace(preflight_live.read_preflight_facts(plan), context=None))
+    monkeypatch.setattr(mic_household, "_record_sensitivity", lambda calibration: facts.mic_sensitivity)
+    report = preflight(plan, replace(preflight_facts.read_preflight_facts(plan), context=None))
     code = "measure_box_not_ready" if fault == "box" else "measure_spl_calibration_required"
     assert any(issue.code == code and issue.blocking and issue.next_action for issue in report.issues)
 
 
 def test_supplied_facts_do_not_read_files(monkeypatch):
-    from jasper.audio_measurement import household_mic
+    from jasper.audio_measurement.mic import household as mic_household
 
     def unexpected_read(*args, **kwargs):
         pytest.fail("preflight attempted an external read")
 
     plan = AngleCaptureRequest((AngleStop(Pose(0, 0), REGIME_SUMMED, purpose="speaker"),))
     facts = ready_facts(plan)
-    monkeypatch.setattr(measurement_geometry, "load_declared_geometry", unexpected_read)
-    monkeypatch.setattr(household_mic, "_record_sensitivity", unexpected_read)
+    monkeypatch.setattr(rig, "load_declared_geometry", unexpected_read)
+    monkeypatch.setattr(mic_household, "_record_sensitivity", unexpected_read)
     assert preflight(plan, facts).issues == ()
 
 
@@ -422,7 +423,7 @@ def test_incomplete_candidate_graph_refuses_preflight(monkeypatch, tuning_profil
     import importlib
     import yaml
 
-    owner = importlib.import_module("jasper.active_speaker.preflight")
+    owner = importlib.import_module("jasper.active_speaker.run.preflight")
     candidate = _room_candidate(tuning_profile)
     name = candidate.fingerprint
     graph = yaml.safe_load(owner.compile_candidate_config(candidate, playback_device="null"))
@@ -498,12 +499,12 @@ def test_live_preflight_accepts_facts_without_discovery(monkeypatch, attested, a
     ready = ready_facts(plan)
     detect = Mock(side_effect=AssertionError)
     monkeypatch.setattr(arm_walk.TurntableMover, "available", detect)
-    monkeypatch.setattr(preflight_live, "read_output_volume", lambda: {})
-    monkeypatch.setattr(preflight_live, "resolved_household_sensitivity", lambda _: ready.mic_sensitivity)
+    monkeypatch.setattr(preflight_facts, "read_output_volume", lambda: {})
+    monkeypatch.setattr(preflight_facts, "resolved_household_sensitivity", lambda _: ready.mic_sensitivity)
     context = SimpleNamespace(topology=None, roles_bands=(), safety_profile={}, role_targets={},
         preset=SimpleNamespace(safety=SimpleNamespace(max_commissioning_level_db_spl=85)))
-    monkeypatch.setattr(preflight_live, "require_wired_mic", lambda: SimpleNamespace(model_key="minidsp_umik2"))
-    facts = preflight_live.read_preflight_facts(
+    monkeypatch.setattr(preflight_facts, "require_wired_mic", lambda: SimpleNamespace(model_key="minidsp_umik2"))
+    facts = preflight_facts.read_preflight_facts(
         plan, context=context,
         rig_clear_attested=attested, mover_available=available,
     )

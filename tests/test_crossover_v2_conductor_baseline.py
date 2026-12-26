@@ -9,16 +9,13 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from jasper.active_speaker.crossover_v2.programs import GAIN_CAP_BACKOFF_DB, back_off_gain
-from jasper.active_speaker.crossover_v2.alignment_prescription import alignment_delay_search_bounds_us
-from jasper.active_speaker.crossover_v2.journey import (
-    PHASE_CHECK,
-    PHASE_MEASURE,
-)
-from jasper.active_speaker.branch_chain import crossover_response_complex
-from jasper.active_speaker.crossover_section import CrossoverSection, sections_by_role
-from jasper.active_speaker.profile import ActiveSpeakerPreset
-from jasper.audio_measurement.comparison_bands import overlap_band_hz
+from jasper.active_speaker.plan.stimuli import GAIN_CAP_BACKOFF_DB, back_off_gain
+from jasper.active_speaker.crossover.alignment_prescription import alignment_delay_search_bounds_us
+from jasper.active_speaker.plan.phases import PHASE_CHECK, PHASE_MEASURE
+from jasper.active_speaker.graph.branch_chain import crossover_response_complex
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection, sections_by_role
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
+from jasper.audio_measurement.response.comparison_bands import overlap_band_hz
 from tests.test_active_speaker_profile import _two_way_preset
 from tests.crossover_v2_fixtures import (
     CAPS,
@@ -58,7 +55,7 @@ def test_measure_priors_carry_the_applied_alignment_and_no_other_phase_does(
 ):
     """The seam: the session reads Layer-A state, the analysis is handed it."""
     monkeypatch.setattr(
-        "jasper.active_speaker.baseline_profile.load_applied_baseline_profile_state",
+        "jasper.active_speaker.tune.applied.load_applied_baseline_profile_state",
         lambda *a, **k: {"timing": {"delay_us": 59.6, "polarity": "normal", "provenance": "authored_by_model"}},
     )
     c = _conductor(FakeSeams())
@@ -140,7 +137,7 @@ def test_conductor_threads_geometry_and_result_to_analyze():
     analyze seam (so the §3.2 parallax correction is live, not dead config),
     and the WHOLE CaptureResult crosses it (the production binding resolves
     the mic calibration from result.setup/device)."""
-    from jasper.audio_measurement.program_analysis import MeasurementGeometry
+    from jasper.audio_measurement.program_analysis.model import MeasurementGeometry
 
     fakes = FakeSeams()
     c = _conductor(fakes)  # driver_spacing_m=0.15
@@ -153,7 +150,7 @@ def test_conductor_threads_geometry_and_result_to_analyze():
     assert isinstance(geometry, MeasurementGeometry)
     assert geometry.driver_spacing_m == pytest.approx(0.15)
     # This literal is the only tripwire for
-    # ``crossover_v2_flow.MEASUREMENT_DISTANCE_M``, which nothing in the tree
+    # ``run.analysis_session.MEASUREMENT_DISTANCE_M``, which nothing in the tree
     # imports — importing it here would make the assertion pass at any value.
     assert geometry.mic_distance_m == pytest.approx(1.0)
     assert geometry.parallax_us() > 0.0

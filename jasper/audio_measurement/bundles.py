@@ -29,6 +29,8 @@ from jasper.platform.log_event import log_event
 
 CURRENT_ARTIFACT_MANIFEST_VERSION = 1
 ARTIFACT_MANIFEST_NAME = "artifact_manifest.json"
+BUNDLE_SCHEMA_VERSION = 1
+BUNDLE_FILE_MODE = 0o640
 
 KIND_NAMESPACE_PREFIX = "jts_"
 

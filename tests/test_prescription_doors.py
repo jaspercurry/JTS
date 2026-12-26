@@ -12,11 +12,13 @@ from typing import Any
 
 import pytest
 
-from jasper.active_speaker.crossover_v2 import (
-    alignment_prescription as alignment, blend_prescription as blend, driver_prescription as driver,
-    room_prescription as room, topology_prescription as topology,
+from jasper.active_speaker.crossover import (
+    alignment_prescription as alignment, blend_prescription as blend,
+    topology_prescription as topology,
 )
-from jasper.active_speaker.crossover_v2._prescription_common import (
+from jasper.active_speaker.drivers import prescription as driver
+from jasper.active_speaker.room import prescription as room
+from jasper.active_speaker.tune.section_rules import (
     SECTION_PRESCRIPTION_MAX_BYTES, BlendPrescriptionRefused, check_section_size,
 )
 from jasper.platform.biquad import EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, EVALUABLE_Q_MAX, EVALUABLE_Q_MIN, SHELF_Q

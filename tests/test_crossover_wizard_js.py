@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.active_speaker.crossover_v2.capture_plan import format_position_distance
+from jasper.active_speaker.run.walk import format_position_distance
 
 _JS_DIR = Path(__file__).resolve().parent / "js"
 _NODE = shutil.which("node")
@@ -59,7 +59,7 @@ def test_crossover_wizard_harness(harness: str):
 
 def test_units_js_distance_regex_tracks_format_position_distance():
     """units.js:DISTANCE_RE re-parses the exact prose
-    format_position_distance (capture_plan.py) emits, to reorder the two
+    format_position_distance (run/walk.py) emits, to reorder the two
     units under the metric preference -- nothing else ties the two together,
     so a wording change on either side can silently break the reorder with
     no test noticing (see tests/test_multiroom_airplay_latency.py's

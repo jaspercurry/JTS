@@ -4,18 +4,19 @@
 import re
 from dataclasses import replace
 
-from jasper.active_speaker.crossover_envelope_v2 import build_crossover_envelope_v2
-from jasper.active_speaker.round_copy import RUN_ENDED
-from jasper.active_speaker.crossover_v2.refusal_copy import REASON_MEASUREMENT_PROGRAM_NOT_OFFERED
-from jasper.active_speaker.measurement_view import round_choices
+from jasper.active_speaker.run.mover_screens import build_crossover_envelope_v2
+from jasper.active_speaker.run.words import RUN_ENDED
+from jasper.active_speaker.refusals import REASON_MEASUREMENT_PROGRAM_NOT_OFFERED
+from jasper.active_speaker.run.plan_choices import round_choices
 from tests.crossover_v2_fixtures import with_rear_target
 
-from jasper.active_speaker import applied_tune, baseline_profile, commissioning_coordinator as coordinator
-from jasper.active_speaker.applied_identity import applied_identity, layer_fingerprints
-from jasper.active_speaker.commissioning_coordinator import next_program_action, load_commissioning_view
-from jasper.active_speaker.measurement_programs import RUNNABLE_PROGRAMS, near_field_drivers
-from jasper.active_speaker import tuning_handoff
-from jasper.active_speaker.crossover_v2 import round_inputs
+from jasper.active_speaker.tune import review as tune_review, applied as tune_applied
+from jasper.active_speaker.rounds import setup_steps as coordinator
+from jasper.active_speaker.tune.applied_identity import applied_identity, layer_fingerprints
+from jasper.active_speaker.rounds.setup_steps import next_program_action, load_commissioning_view
+from jasper.active_speaker.plan.programs import RUNNABLE_PROGRAMS, near_field_drivers
+from jasper.active_speaker.rounds import handoff as rounds_handoff
+from jasper.active_speaker.takes import round_inputs
 from jasper.cli.doctor import active_speaker as doctor
 from jasper.platform.doctor_contract import check_row
 from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH
@@ -24,8 +25,8 @@ from tests.test_correction_crossover_v2_endpoints import _inline_context, _seed_
 
 import pytest
 
-from jasper.active_speaker.baseline_profile import APPLIED_PROFILE_DISPLACED
-from jasper.active_speaker.commissioning_coordinator import build_commissioning_view
+from jasper.active_speaker.tune.applied import APPLIED_PROFILE_DISPLACED
+from jasper.active_speaker.rounds.setup_steps import build_commissioning_view
 from tests.active_speaker_fixtures import mono_output_topology as _topology, passive_stereo_output_topology
 
 
@@ -143,9 +144,9 @@ def test_round_and_handoff_menus_follow_topology(monkeypatch, rear, passive):
         topology = replace(topology, speaker_groups=(replace(group, channels=(*group.channels, channel)),))
     view = build_commissioning_view(topology)
     monkeypatch.setattr(coordinator, "load_commissioning_view", lambda **_: view)
-    monkeypatch.setattr(tuning_handoff, "build_tuning_handoff_binding", lambda *args: {})
+    monkeypatch.setattr(rounds_handoff, "build_tuning_handoff_binding", lambda *args: {})
     monkeypatch.setattr(sound_active_speaker, "load_output_topology", lambda: topology)
-    monkeypatch.setattr(applied_tune, "compile_commissioning_profile", lambda **kw: {})
+    monkeypatch.setattr(tune_review, "compile_commissioning_profile", lambda **kw: {})
 
     choices = round_choices({}, "front_rear/express")
     ids = {choice["id"] for choice in choices if choice.get("code") != REASON_MEASUREMENT_PROGRAM_NOT_OFFERED}
@@ -158,7 +159,7 @@ def test_round_and_handoff_menus_follow_topology(monkeypatch, rear, passive):
     assert ("nearfield/each" in ids) is not passive
     assert sum(choice["default"] for choice in choices) == 1
     programs = ("bass", "room") if passive else ("speaker", "rear", "bass", "room") if rear else ("speaker", "bass", "room")
-    handoff = tuning_handoff.build_tuning_handoff(commissioning_view=view, design_draft={})
+    handoff = rounds_handoff.build_tuning_handoff(commissioning_view=view, design_draft={})
     assert (handoff["status"] == "ready") is passive
     assert bool(handoff["prompt"]) is passive
     page = sound_active_speaker._active_speaker_baseline_profile_payload()
@@ -259,7 +260,7 @@ def test_loaded_commissioning_view_uses_banked_rounds(monkeypatch, tmp_path):
         return {"speaker": {"round_dir": "/bank/speaker"}}
 
     monkeypatch.setattr(round_inputs, "latest_banked_rounds", recent)
-    monkeypatch.setattr(baseline_profile, "load_applied_baseline_profile_state", lambda: profile)
+    monkeypatch.setattr(tune_applied, "load_applied_baseline_profile_state", lambda: profile)
     view = load_commissioning_view(topology)
     assert identities == [(applied_identity(profile), ("speaker", "bass", "room"))]
     assert view["programs"] == identities[0][1]
@@ -315,7 +316,7 @@ def test_applied_identity_is_shared_by_commissioning_and_doctor(monkeypatch, rec
     elif record == "legacy":
         applied = {"status": "applied", "candidate_fingerprint": "unrelated-profile-id"}
         expected = {**dict.fromkeys(expected), "layer_fingerprints": {}}
-    monkeypatch.setattr(baseline_profile, "load_applied_baseline_profile_state", lambda: applied)
+    monkeypatch.setattr(tune_applied, "load_applied_baseline_profile_state", lambda: applied)
     monkeypatch.setattr(doctor.evidence, "active_speaker_setup_status", lambda: {
         "protected_profile": {"layer_a_binding": {"matches": True}} if applied else None,
     })
@@ -332,7 +333,7 @@ def _plannable(monkeypatch, next_program):
     topology, context = _topology(), _inline_context()
     context = with_rear_target(replace(context, topology=topology,
                                        driver_bands={role.role: role.band for role in context.roles_bands}))
-    monkeypatch.setattr("jasper.active_speaker.crossover_v2.conductor_context.resolve_conductor_context", lambda *a, **kw: context)
+    monkeypatch.setattr("jasper.active_speaker.plan.speaker_inputs.resolve_conductor_context", lambda *a, **kw: context)
     monkeypatch.setattr(coordinator, "load_commissioning_view", lambda **_: {
         "next_action": {"program": next_program}, "programs": RUNNABLE_PROGRAMS,
         "near_field_drivers": near_field_drivers(topology)})

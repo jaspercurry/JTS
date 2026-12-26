@@ -13,36 +13,16 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS as ANSWER_SCHEMAS
-from jasper.active_speaker.candidate_bank import CandidateBankRefusal, named_candidate_fingerprint
-from jasper.active_speaker.round_view_artifacts import (
-    PROG as PROG, ARTIFACT_BY_VIEW as ARTIFACT_BY_VIEW, CATALOG as CATALOG,
-    view_rows as view_rows,
+from jasper.active_speaker.diagnosis.gate_sweep import DEFAULT_RUNGS_MS
+from jasper.active_speaker.takes.captures import discover_captures
+from jasper.active_speaker.takes.manifest import RoundSetRefused
+from jasper.active_speaker.takes.round_inputs import (
+    ROUND_INPUT_ERRORS, RoundViewsError, default_out, named_set_id, named_take_id, resolve_set, round_inputs,
+    set_artifact_name, subject,
 )
-from jasper.active_speaker.crossover_v2.gate_sweep import DEFAULT_RUNGS_MS
-from jasper.active_speaker.crossover_v2.round_captures import discover_captures
-from jasper.active_speaker.crossover_v2.round_inputs import (
-    RoundSetRefused as RoundSetRefused, SetTakes as SetTakes, read_run_manifest as read_run_manifest,
-    resolve_set as resolve_set, ROUND_INPUT_ERRORS,
-    default_out as default_out, set_artifact_name as set_artifact_name, set_view_out as set_view_out,
-    round_artifact_dir as round_artifact_dir, subject as subject,
-    RoundViewsError, named_set_id, named_take_id, round_inputs,
-)
-from jasper.audio_measurement.evidence_reasons import (
-    REASON_REFUSED as REASON_REFUSED,
-    REASON_UNREADABLE as REASON_UNREADABLE,
-    REASON_UNWRITABLE as REASON_UNWRITABLE,
-)
-from jasper.cli._refusal import (
-    answer as answer,
-    EXIT_REFUSED,
-    EXIT_UNREADABLE,
-    EXIT_WRITE_FAILED,
-    failed,
-    round_ref as round_ref,
-    stage,
-    _ROUND_DIR_HELP as _ROUND_DIR_HELP,
-)
+from jasper.active_speaker.tune.bank import CandidateBankRefusal, named_candidate_fingerprint
+from jasper.audio_measurement.evidence_reasons import REASON_REFUSED, REASON_UNREADABLE, REASON_UNWRITABLE
+from jasper.cli._refusal import EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, failed, stage
 from jasper.cli._report import write_report
 from jasper.platform.id_prefix import ID_AMBIGUOUS
 

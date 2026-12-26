@@ -24,11 +24,12 @@ import pytest
 pytestmark = pytest.mark.usefixtures("isolated_candidate_bank")
 import yaml
 
-import jasper.active_speaker.crossover_preview as crossover_preview_mod
-import jasper.active_speaker.baseline_profile as baseline_profile_mod
-import jasper.active_speaker.design_draft as design_draft_mod
-from jasper.active_speaker.graph import bass_extension
-from jasper.active_speaker import graph_selector, graph_types
+import jasper.active_speaker.declaration.crossover_preview as crossover_preview_mod
+import jasper.active_speaker.tune.applied as baseline_profile_mod
+import jasper.active_speaker.declaration.draft as design_draft_mod
+from jasper.active_speaker.graph.proof import dynamic_bass
+from jasper.active_speaker.tune.apply import select as apply_select
+from jasper.active_speaker.graph.proof import verdict as proof_verdict
 import jasper.camilla.apply as dsp_apply_mod
 import jasper.sound.profile as sound_profile_mod
 import jasper.sound.settings as sound_settings_mod
@@ -45,7 +46,7 @@ from tests.test_active_speaker_baseline_profile import (
     _dac8x_topology,
     _valid_config,
 )
-from jasper.active_speaker.crossover_preview import build_crossover_preview
+from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
 from jasper.output.topology import OutputTopologyError
 
 
@@ -61,10 +62,10 @@ def _stable_live_graph_authority(monkeypatch):
         assert dsp_apply_mod._DSP_LOCK_OWNERSHIP.get() is not None
         assert await cam.get_config_file_path() == str(expected_config_path)
         assert expected_classification in {
-            graph_types.GRAPH_PROGRAM_BAKE_PIPE,
-            graph_types.GRAPH_APPROVED_ACTIVE_RUNTIME,
+            proof_verdict.GRAPH_PROGRAM_BAKE_PIPE,
+            proof_verdict.GRAPH_APPROVED_ACTIVE_RUNTIME,
         }
-        return graph_types.GraphSafety(
+        return proof_verdict.GraphSafety(
             classification=expected_classification,
             allowed=True,
             config_path=str(expected_config_path),
@@ -90,7 +91,7 @@ def _cfg(channel: str = "left", trim_db: float = 0.0) -> GroupingConfig:
 def _patch_evidence(monkeypatch, tmp_path, topology, draft, preview):
     from tests.active_speaker_fixtures import declared_graph_fixture
 
-    monkeypatch.setattr("jasper.active_speaker.measurement_emit.load_tuning_declaration",
+    monkeypatch.setattr("jasper.active_speaker.tune.compile.load_tuning_declaration",
                         lambda topology: declared_graph_fixture(topology, draft)[0])
     monkeypatch.setattr(
         output_topology_mod, "load_output_topology_strict", lambda *a, **k: topology
@@ -173,7 +174,7 @@ def test_leader_bake_captures_ring_a_and_keeps_the_snapfifo_sink(
     """camilla#1 makes the audio of the whole bond: with a wrong capture the group is silent
     while every daemon is healthy."""
     from jasper.fanin.coupling import RING_CAPTURE_DEVICE
-    from jasper.route.ring_wire import resolve_ring_wire
+    from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
     from jasper.grouping.snapfifo import SNAPFIFO
 
     topology = _dac8x_topology()
@@ -346,9 +347,9 @@ def test_precheck_refuses_unprovable_crossover_graph(monkeypatch, tmp_path) -> N
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
-    import jasper.active_speaker.camilla_yaml.pipeline as camilla_yaml
+    import jasper.active_speaker.graph.emit.pipeline as emit_pipeline
 
-    original = camilla_yaml._driver_baseline_filter_chain
+    original = emit_pipeline._driver_baseline_filter_chain
 
     def omit_woofer_crossover(preset, role, *args, **kwargs):
         names = original(preset, role, *args, **kwargs)
@@ -357,7 +358,7 @@ def test_precheck_refuses_unprovable_crossover_graph(monkeypatch, tmp_path) -> N
         return names
 
     monkeypatch.setattr(
-        camilla_yaml, "_driver_baseline_filter_chain", omit_woofer_crossover
+        emit_pipeline, "_driver_baseline_filter_chain", omit_woofer_crossover
     )
 
     with pytest.raises(alc.ActiveLeaderError) as exc:
@@ -370,20 +371,20 @@ def test_precheck_emit_gate_refusal_surfaces_as_leader_error(
 ) -> None:
     """The emit gate refuses an unprotected tweeter with a ValueError. The reconciler's
     fail-safe to solo catches only RuntimeError, so the arm must convert it."""
-    import jasper.active_speaker.camilla_yaml.pipeline as camilla_yaml
+    import jasper.active_speaker.graph.emit.pipeline as emit_pipeline
 
     topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
     # Without its high-pass the tweeter is unprotected, which provokes the gate.
-    original = camilla_yaml._driver_baseline_filter_chain
+    original = emit_pipeline._driver_baseline_filter_chain
 
     def _hp_stripped(preset, role, *args):
         names = original(preset, role, *args)
         return [n for n in names if not n.endswith("_hp")] if role == "tweeter" else names
 
-    monkeypatch.setattr(camilla_yaml, "_driver_baseline_filter_chain", _hp_stripped)
+    monkeypatch.setattr(emit_pipeline, "_driver_baseline_filter_chain", _hp_stripped)
 
     with pytest.raises(alc.ActiveLeaderError) as exc:
         asyncio.run(alc.precheck_active_leader(_cfg("left"), validate=_valid_config))
@@ -402,14 +403,14 @@ def test_precheck_refuses_unprovable_bake_graph(monkeypatch, tmp_path) -> None:
         return SimpleNamespace(
             allowed=ok,
             classification=(
-                graph_types.GRAPH_DRIVER_DOMAIN_BASELINE
+                proof_verdict.GRAPH_DRIVER_DOMAIN_BASELINE
                 if ok
                 else "unsafe"
             ),
             issues=[] if ok else [{"code": "forced_bake"}],
         )
 
-    monkeypatch.setattr(bass_extension, "classify_bass_extension_graph", _selective)
+    monkeypatch.setattr(dynamic_bass, "classify_bass_extension_graph", _selective)
 
     with pytest.raises(alc.ActiveLeaderError) as exc:
         asyncio.run(alc.precheck_active_leader(_cfg("left"), validate=_valid_config))
@@ -511,7 +512,7 @@ def test_apply_bake_live_proof_failure_rolls_back_before_unlock(
         assert expected_config_path == alc.LEADER_BAKE_CONFIG_PATH
         assert (
             expected_classification
-            == graph_types.GRAPH_PROGRAM_BAKE_PIPE
+            == proof_verdict.GRAPH_PROGRAM_BAKE_PIPE
         )
         assert await cam.get_config_file_path() == alc.LEADER_BAKE_CONFIG_PATH
         raise RuntimeError("candidate proof refused")
@@ -545,7 +546,7 @@ def test_apply_bake_does_not_stash_itself(monkeypatch, tmp_path) -> None:
 
 def test_seed_crossover_statefile_points_at_driver_domain(monkeypatch, tmp_path) -> None:
     """The install seed is flat."""
-    from jasper.active_speaker.environment import parse_camilla_statefile_config_path
+    from jasper.active_speaker.graph.proof.loaded_graph import parse_camilla_statefile_config_path
 
     monkeypatch.setattr(
         alc, "CROSSOVER_CONFIG_PATH", str(tmp_path / "grouping_active_leader_crossover.yml")
@@ -578,7 +579,7 @@ def _patch_restore_reproof(monkeypatch, *, allowed: bool):
         )
 
     monkeypatch.setattr(
-        graph_selector, "safe_graph_for_current_topology", decide
+        apply_select, "safe_graph_for_current_topology", decide
     )
 
 

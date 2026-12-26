@@ -10,12 +10,9 @@ import dataclasses
 
 import pytest
 
-from jasper.active_speaker.crossover_section import CrossoverSection
-from jasper.active_speaker.crossover_v2.contracts import CandidateFcDisagreementError, SCHEMA_VERSION
-from jasper.active_speaker.crossover_v2 import (
-    CandidateAcousticContext,
-    CrossoverV2ContractError,
-)
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection
+from jasper.active_speaker.plan.vocabulary import CandidateFcDisagreementError, SCHEMA_VERSION
+from jasper.active_speaker.plan.vocabulary import CandidateAcousticContext, CrossoverV2ContractError
 
 FC = 1648.7
 

@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """``jts-tune setup geometry``: store or show the declared measurement rig geometry that
-:mod:`jasper.audio_measurement.measurement_geometry` derives the gate and ``entanglement_floor_hz`` from.
+:mod:`jasper.audio_measurement.geometry.rig` derives the gate and ``entanglement_floor_hz`` from.
 See issue #3502 for why: the measured reflection-finder structurally never fires on this rig class.
 """
 from __future__ import annotations
@@ -12,7 +12,7 @@ import argparse
 
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.tuning_calls import TUNE, tune_call
-from jasper.audio_measurement.measurement_geometry import (
+from jasper.audio_measurement.geometry.rig import (
     DECLARED_GEOMETRY_UNREADABLE,
     DEFAULT_PATH,
     PLACEMENT_FIELDS,

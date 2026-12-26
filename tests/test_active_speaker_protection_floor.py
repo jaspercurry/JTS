@@ -14,27 +14,30 @@ from typing import Any
 
 import pytest
 
-from jasper.active_speaker.camilla_yaml import emit_active_speaker_baseline_config
-from jasper.active_speaker.camilla_yaml.gates import (
+from jasper.active_speaker.graph.emit.baseline import emit_active_speaker_baseline_config
+from jasper.active_speaker.graph.emit.gates import (
     EMIT_GATE_TWEETER_CROSSOVER_BELOW_DECLARED_FLOOR,
     _assert_tweeter_crossover_honours_declared_floor,
 )
-from jasper.active_speaker.candidate_bank import BankedCandidate
-from jasper.active_speaker.crossover_preview import build_crossover_preview
-from jasper.active_speaker.crossover_v2.driver_prescription import (
-    driver_protection_floors_from_safety_profile, today_protection_floors_hz,
+from jasper.active_speaker.tune.bank import BankedCandidate
+from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
+from jasper.active_speaker.tune.protection_floor import (
+    driver_protection_floors_from_safety_profile,
+    today_protection_floors_hz,
 )
-from jasper.active_speaker.crossover_v2.prescription_document import judge_prescription_document
-from jasper.active_speaker.crossover_v2.measure_spec import CANDIDATE_SCOPES
-from jasper.active_speaker.design_draft import DESIGN_DRAFT_PATH_ENV, DRIVER_RESEARCH_KIND, build_design_draft, design_draft_view
-from jasper.active_speaker.driver_protection import (
+from jasper.active_speaker.rounds.prescription.judge import judge_prescription_document
+from jasper.active_speaker.plan.spec import CANDIDATE_SCOPES
+from jasper.active_speaker.declaration.draft import DESIGN_DRAFT_PATH_ENV, build_design_draft, design_draft_view
+from jasper.active_speaker.declaration.driver_safety import DRIVER_RESEARCH_KIND
+from jasper.active_speaker.declaration.driver_protection import (
     declared_protection_highpass_floor_hz,
     protection_highpass_floor_satisfied,
 )
-from jasper.active_speaker.measurement_emit import MeasurementGraphRefused, compile_tuning_graph
-from jasper.active_speaker.profile import ActiveSpeakerConfigError
-from jasper.active_speaker.preset_binding import compile_preset_from_crossover_preview
-from jasper.active_speaker.test_signal_plan import strictest_crossover_highpass_hz
+from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
+from jasper.active_speaker.tune.compile import compile_tuning_graph
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
+from jasper.active_speaker.declaration.preset_binding import compile_preset_from_crossover_preview
+from jasper.active_speaker.declaration.sweep_bounds import strictest_crossover_highpass_hz
 from jasper.output.topology import OutputTopology
 from tests._log_events import event_fields
 from tests.active_speaker_fixtures import (
@@ -275,7 +278,6 @@ def test_real_box_honest_redraft_at_the_floor_still_emits() -> None:
         )
 
 
-
 ACTIVE_PCM = "hw:CARD=DAC8x,DEV=0"
 
 
@@ -288,7 +290,7 @@ def _below_floor_preset(topology: OutputTopology):
 def test_baseline_emit_refuses_a_below_floor_crossover_by_name(caplog) -> None:
     topology = mono_output_topology()
     preset = _below_floor_preset(topology)
-    caplog.set_level(logging.ERROR, logger="jasper.active_speaker.camilla_yaml.document")
+    caplog.set_level(logging.ERROR, logger="jasper.active_speaker.graph.emit.document")
 
     with pytest.raises(ActiveSpeakerConfigError) as excinfo:
         emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
@@ -360,7 +362,7 @@ def test_the_gate_refuses_a_declared_floor_with_no_readable_crossover_corner(
 
     topology = mono_output_topology()
     preset = dataclasses.replace(_below_floor_preset(topology), crossover_regions=())
-    caplog.set_level(logging.ERROR, logger="jasper.active_speaker.camilla_yaml.document")
+    caplog.set_level(logging.ERROR, logger="jasper.active_speaker.graph.emit.document")
 
     with pytest.raises(ActiveSpeakerConfigError) as excinfo:
         _assert_tweeter_crossover_honours_declared_floor(preset)

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.audio_measurement import mic_identity
+from jasper.audio_measurement.mic import identity as mic_identity
 from jasper.aec.reconcile.observe import observe
 from jasper.mics import xvf3800
 from tests.test_aec_reconcile import _write_card, _write_usb_card

@@ -17,26 +17,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Iterator
 
-from jasper.active_speaker.crossover_v2.capture_source import (
-    CaptureBeginRefused,
-    CaptureStopped,
-)
-from jasper.active_speaker.crossover_v2.program_transaction import (
-    StimulusCaptureError as StimulusCaptureError,
-)
-from jasper.audio_measurement.wired_capture import (
-    WiredCaptureAnswer as WiredCaptureAnswer,
-    WiredMicDevice,
-    require_wired_mic,
-)
-from jasper.active_speaker.crossover_v2.wired_stimulus import (
-    WiredStimulusCapture as WiredStimulusCapture,
-)
+from jasper.active_speaker.run.capture_source import CaptureBeginRefused, CaptureStopped
+from jasper.audio_measurement.mic.wired_capture import WiredMicDevice, require_wired_mic
 from jasper.platform.log_event import log_event
-from jasper.active_speaker import plan_run
-from jasper.active_speaker.crossover_envelope_v2 import unfinished_fault
-from jasper.active_speaker.crossover_v2.refusal_copy import (
-    CrossoverV2Refused, REASON_COMPLETE_REQUESTED, REASON_REGISTRY, exception_detail, failure_message,
+from jasper.active_speaker.run import runner
+from jasper.active_speaker.run.mover_screens import unfinished_fault
+from jasper.active_speaker.refusals import (
+    CrossoverV2Refused, REASON_COMPLETE_REQUESTED, REASON_REGISTRY, exception_detail,
+    failure_message,
 )
 from jasper.web.correction_runtime import refusal_envelope
 
@@ -105,8 +93,8 @@ def _terminal_persist(terminal: BaseException, **fields: Any) -> Iterator[None]:
 
 
 def build_v2_wired_run_and_consume(
-    conductor: Any, *, signals: plan_run.RunSignals, ceiling_s: float,
-    door: plan_run.RunDoor, manifest: Any, request: Any, captures: Any, analyze: Any, assessor: Any,
+    conductor: Any, *, signals: runner.RunSignals, ceiling_s: float,
+    door: runner.RunDoor, manifest: Any, request: Any, captures: Any, analyze: Any, assessor: Any,
     position_gate: Any = None,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> Callable[[Any], Awaitable[Any]]:
@@ -146,7 +134,7 @@ def build_v2_wired_run_and_consume(
         result = None
         try:
             try:
-                result = await plan_run.run_plan(
+                result = await runner.run_plan(
                     request, door=door, manifest=manifest, analyze=analyze, assessor=assessor,
                     gate=position_gate, captures=captures,
                     signals=signals, admit=admit, aborts={},

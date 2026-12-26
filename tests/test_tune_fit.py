@@ -17,36 +17,37 @@ import numpy as np
 import pytest
 import yaml
 
-from jasper.active_speaker.baseline_record import recomposition_snapshot_for
-from jasper.active_speaker.bass_fit import BASS_BRIEF
-from jasper.active_speaker.bundles import mark_state
-from jasper.active_speaker.candidate_bank import find_banked_candidate, publish_authored_candidate
-from jasper.active_speaker.candidate_parts import program_charge_db
-from jasper.active_speaker.crossover_v2.prescription_contract import room_analysis_bounds
-from jasper.active_speaker.crossover_v2.record_index import measurement_documents
-from jasper.active_speaker.crossover_v2.driver_fit import HELP_VOCABULARY, brief_defaults, driver_brief
-from jasper.active_speaker.crossover_v2.room_fit import BRIEF_FIELDS, From, fit_room, room_brief
-from jasper.active_speaker.crossover_v2.room_prescription import (
+from jasper.active_speaker.tune.applied_record import recomposition_snapshot_for
+from jasper.active_speaker.bass.fit import BASS_BRIEF
+from jasper.active_speaker.takes.bundle import mark_state
+from jasper.active_speaker.tune.bank import find_banked_candidate, publish_authored_candidate
+from jasper.active_speaker.tune.base import program_charge_db
+from jasper.active_speaker.room.analysis import room_analysis_bounds
+from jasper.active_speaker.takes.index import measurement_documents
+from jasper.active_speaker.drivers.brief import HELP_VOCABULARY, brief_defaults, driver_brief
+from jasper.active_speaker.room.fit import BRIEF_FIELDS, From, fit_room, room_brief
+from jasper.active_speaker.room.prescription import (
     ROOM_COMPOSED_TOLERANCE_DB, TAPER_VIOLATED, read_room_median, read_room_prescription,
     room_prescription_response_format,
 )
-from jasper.active_speaker.crossover_v2.room_analysis import room_composition
-from jasper.active_speaker.crossover_v2.round_inputs import round_artifact_dir, round_inputs
-from jasper.active_speaker.graph.bass_extension import desired_graph_approved, prove_desired_graph
-from jasper.active_speaker.measured_crossover_candidate import (
-    REAR_TOPOLOGY_UNSUPPORTED, candidate_room_peqs, compile_candidate_config, prove_candidate_config,
+from jasper.active_speaker.room.analysis import room_composition
+from jasper.active_speaker.takes.round_inputs import round_artifact_dir, round_inputs
+from jasper.active_speaker.graph.proof.dynamic_bass import desired_graph_approved, prove_desired_graph
+from jasper.active_speaker.tune.candidate import (
+    REAR_TOPOLOGY_UNSUPPORTED, candidate_room_peqs, compile_candidate_config,
+    prove_candidate_config,
 )
-from jasper.active_speaker.measurement_emit import compile_tuning_graph
-from jasper.active_speaker.profile import SIDES_BY_LAYOUT
-from jasper.active_speaker.rear_calibration import read_rear_calibration
-from jasper.active_speaker.rear_recipe import (
+from jasper.active_speaker.tune.compile import compile_tuning_graph
+from jasper.active_speaker.declaration.preset import SIDES_BY_LAYOUT
+from jasper.active_speaker.graph.rear_stage import read_rear_calibration
+from jasper.active_speaker.tune.rear_recipe import (
     REAR_MEASURED_PATH_DIFFERS, REAR_RECIPE_GEOMETRY_UNDECLARED, REAR_TAKE_NOT_OPEN_SPACE,
 )
-from jasper.active_speaker.round_bookkeeping import run_bookkeeping
+from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
 from jasper.active_speaker.tuning_calls import BIN, TUNE
-from jasper.audio_measurement import measurement_geometry
-from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
-from jasper.audio_measurement.room_limits import admit_boost
+from jasper.audio_measurement.geometry import rig
+from jasper.audio_measurement.geometry.rig import DeclaredGeometry
+from jasper.active_speaker.room.limits import admit_boost
 from jasper.cli import tune, tune_document, tune_fit
 from jasper.cli.tune_fit import ALIGNMENT_BRIEF, _alignment_brief
 from jasper.platform.biquad import PeqFilter, total_positive_boost_db
@@ -395,7 +396,7 @@ def _declared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, geometry: Declare
         monkeypatch.setattr(module, "load_output_topology", lambda: topology or cardioid)
     base_is(monkeypatch, _candidate(preset=preset))
     path = tmp_path / "measurement_geometry.json"
-    monkeypatch.setattr(measurement_geometry, "DEFAULT_PATH", str(path))
+    monkeypatch.setattr(rig, "DEFAULT_PATH", str(path))
     if geometry is not None:
         geometry.save(path)
 

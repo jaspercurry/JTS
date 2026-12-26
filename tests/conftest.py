@@ -204,7 +204,7 @@ def seat_process_volume_owner(monkeypatch, set_fader_db, get_fader_db) -> None:
 def owner_door(set_fader_db, get_fader_db):
     """The session's ``VolumeDoor`` with its own owner, a real measurement claim
     and a PHYSICAL read, as production binds it."""
-    from jasper.active_speaker.crossover_v2.volume_claim import MeasurementVolumeClaim, OwnerVolumeDoor  # lazy: conftest loads for every test
+    from jasper.active_speaker.capture.volume_claim import MeasurementVolumeClaim, OwnerVolumeDoor  # lazy: conftest loads for every test
     from jasper.camilla.volume_owner import VolumeOwner  # lazy: conftest loads for every test
 
     owner = VolumeOwner(set_fader_db=set_fader_db, get_fader_db=get_fader_db)
@@ -229,7 +229,7 @@ def a_process_with_a_volume_owner(monkeypatch):
 @pytest.fixture
 def no_real_pi_paths(tmp_path, monkeypatch):
     """Point ``round_inputs``' two on-Pi defaults at absent temp files."""
-    from jasper.active_speaker.crossover_v2 import round_inputs
+    from jasper.active_speaker.takes import round_inputs
 
     for name in (
         "DRIVERS_DEFAULT_PATH",

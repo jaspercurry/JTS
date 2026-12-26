@@ -9,26 +9,27 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from jasper.active_speaker.crossover_v2 import capture_dispatch as cd, refusal_copy
-from jasper.active_speaker.alignment_evidence import round_alignment
-from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
-from jasper.active_speaker.measurement_programs import SEAT_LEVEL, SPOT_LEVEL
-from jasper.active_speaker.crossover_v2.planning import analysis_json
-from jasper.active_speaker.run_manifest import RunManifest
-from jasper.audio_measurement.wired_capture import WIRED_POST_ROLL_S, WiredCaptureAnswer
+from jasper.active_speaker.run import take_verdict as cd
+from jasper.active_speaker import refusals
+from jasper.active_speaker.crossover.alignment_evidence import round_alignment
+from jasper.active_speaker.plan.spec import MeasureSpec
+from jasper.active_speaker.plan.programs import SEAT_LEVEL, SPOT_LEVEL
+from jasper.active_speaker.run.analysis_record import analysis_json
+from jasper.active_speaker.takes.manifest import RunManifest
+from jasper.audio_measurement.mic.wired_capture import WIRED_POST_ROLL_S, WiredCaptureAnswer
 from jasper.web.correction_run_host import bind_plan_analysis, compose_plan_program
-from jasper.audio_measurement import snr_policy
-from jasper.audio_measurement.frame_ledger import FrameLedger
-from jasper.audio_measurement.level import LevelReading
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.audio_measurement.program import (
+from jasper.audio_measurement.response import snr_policy
+from jasper.audio_measurement.mic.frame_ledger import FrameLedger
+from jasper.audio_measurement.response.level import LevelReading
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.stimulus.program import (
     KIND_SWEEP, RoleBand, build_level_probe_program, build_measure_program,
 )
 from jasper.audio_measurement.program_analysis.model import (
     SWEEP_LOCATE_CONFIDENCE_FLOOR, SWEEP_SCHEDULE_RESIDUAL_CEILING_MS,
     AnchorEvidence, DriftEstimate, GainPlan, MeasurementPriors, ProgramAnalysis,
 )
-from jasper.audio_measurement.quality_model import DRIVER
+from jasper.audio_measurement.response.quality_model import DRIVER
 from jasper.platform import control_client
 from tests.crossover_v2_fixtures import (
     FakeSeams,
@@ -115,25 +116,25 @@ def test_check_run_host_reads_mute_once(monkeypatch, muted):
 
 @pytest.mark.parametrize("phase", PHASES)
 @pytest.mark.parametrize(("changes", "code", "next", "charge"), [
-    ({"locations": ()}, refusal_copy.REASON_LOCATE_FAILED, "fix_and_retake", "operator"),
+    ({"locations": ()}, refusals.REASON_LOCATE_FAILED, "fix_and_retake", "operator"),
     ({"locations": (replace(_loc("sweep_w"), role="woofer"),
                     replace(_loc("sweep_t", confidence=cd.LOCATE_MIN_CONFIDENCE / 2), role="tweeter"))},
-     refusal_copy.REASON_LOCATE_FAILED, "fix_and_retake", "operator"),
-    ({"anchor_ambiguous": True}, refusal_copy.REASON_ANCHOR_AMBIGUOUS, "fix_and_retake", "operator"),
-    ({"delta_implausible": True, "pilot_snr_ok": True}, refusal_copy.REASON_PILOT_STEP_IMPLAUSIBLE, "fix_and_retake", "operator"),
-    ({"delta_implausible": True, "pilot_snr_ok": False}, refusal_copy.REASON_SNR_FLOOR, "fix_and_retake", "operator"),
-    ({"anchor": AnchorEvidence(corroborated=False)}, refusal_copy.REASON_ANCHOR_TOO_QUIET, "fix_and_retake", "speaker"),
-    ({"locations": (_loc("sweep_w", clipped=True),)}, refusal_copy.REASON_CLIPPED, "retake_quieter", "speaker"),
-    ({"glitch_detected": True}, refusal_copy.REASON_DRIFT_BASELINES_DISAGREE, "retake_same", "speaker"),
-    ({"frame_ledger": FrameLedger(received_frames=128, capture_gaps=1, capture_gap_frames=48)}, refusal_copy.REASON_CAPTURE_OVERRUN, "retake_same", "speaker"),
-    ({"discontinuity_samples": -1066.7}, refusal_copy.REASON_DRIFT_BASELINES_DISAGREE, "retake_same", "speaker"),
-    ({"locations": (_loc("sweep_w", residual_samples=1200.0),)}, refusal_copy.REASON_DRIFT_BASELINES_DISAGREE, "retake_same", "speaker"),
-    ({"linearity_ok": False}, refusal_copy.REASON_AGC_BEHAVIORAL_FAIL, "fix_and_retake", "operator"),
+     refusals.REASON_LOCATE_FAILED, "fix_and_retake", "operator"),
+    ({"anchor_ambiguous": True}, refusals.REASON_ANCHOR_AMBIGUOUS, "fix_and_retake", "operator"),
+    ({"delta_implausible": True, "pilot_snr_ok": True}, refusals.REASON_PILOT_STEP_IMPLAUSIBLE, "fix_and_retake", "operator"),
+    ({"delta_implausible": True, "pilot_snr_ok": False}, refusals.REASON_SNR_FLOOR, "fix_and_retake", "operator"),
+    ({"anchor": AnchorEvidence(corroborated=False)}, refusals.REASON_ANCHOR_TOO_QUIET, "fix_and_retake", "speaker"),
+    ({"locations": (_loc("sweep_w", clipped=True),)}, refusals.REASON_CLIPPED, "retake_quieter", "speaker"),
+    ({"glitch_detected": True}, refusals.REASON_DRIFT_BASELINES_DISAGREE, "retake_same", "speaker"),
+    ({"frame_ledger": FrameLedger(received_frames=128, capture_gaps=1, capture_gap_frames=48)}, refusals.REASON_CAPTURE_OVERRUN, "retake_same", "speaker"),
+    ({"discontinuity_samples": -1066.7}, refusals.REASON_DRIFT_BASELINES_DISAGREE, "retake_same", "speaker"),
+    ({"locations": (_loc("sweep_w", residual_samples=1200.0),)}, refusals.REASON_DRIFT_BASELINES_DISAGREE, "retake_same", "speaker"),
+    ({"linearity_ok": False}, refusals.REASON_AGC_BEHAVIORAL_FAIL, "fix_and_retake", "operator"),
 ])
 def test_integrity_verdict(phase, changes, code, next, charge):
     verdict = cd.assess(_analysis(**changes), phase=phase, gain_db=GAINS)
     assert not verdict.ok and verdict.fault == code
-    assert code in refusal_copy.REASON_REGISTRY
+    assert code in refusals.REASON_REGISTRY
     assert (verdict.next, verdict.charge) == (next, charge)
     assert all(type(value) in (float, bool, str) for value in verdict.evidence.values())
     assert not any(verdict.capabilities.values())
@@ -212,7 +213,7 @@ def test_sweep_schedule_is_absolute_for_anchored_roles(role, branches, direction
         branch_diagnostic={"responses": [{"role": role}]} if branches else None,
     )
     verdict = cd.assess(analysis, phase="measure", gain_db=GAINS)
-    assert not verdict.ok and verdict.fault == refusal_copy.REASON_DRIFT_BASELINES_DISAGREE
+    assert not verdict.ok and verdict.fault == refusals.REASON_DRIFT_BASELINES_DISAGREE
     assert (verdict.next, verdict.charge) == ("retake_same", "speaker")
     assert verdict.evidence["guard"] == "sweep_schedule"
     assert verdict.evidence["schedule_residual_ms_worst"] == pytest.approx(residual / cd.REQUIRED_SAMPLE_RATE_HZ * 1000)
@@ -220,10 +221,10 @@ def test_sweep_schedule_is_absolute_for_anchored_roles(role, branches, direction
 
 
 @pytest.mark.parametrize(("sweep_confidence", "pilot_confidence", "ceiling", "code", "next", "charge", "target"), [
-    (0.70, 0.12, -20.0, refusal_copy.REASON_DRIFT_BASELINES_DISAGREE, "retake_same", "speaker", None),
-    (0.70, 0.70, -20.0, refusal_copy.REASON_DRIFT_BASELINES_DISAGREE, "retake_same", "speaker", None),
-    (0.15, 0.70, -20.0, refusal_copy.REASON_LOCATE_FAILED, "retake_louder", "speaker", -20.0),
-    (0.15, 0.70, -30.0, refusal_copy.REASON_LOCATE_FAILED, "fix_and_retake", "operator", None),
+    (0.70, 0.12, -20.0, refusals.REASON_DRIFT_BASELINES_DISAGREE, "retake_same", "speaker", None),
+    (0.70, 0.70, -20.0, refusals.REASON_DRIFT_BASELINES_DISAGREE, "retake_same", "speaker", None),
+    (0.15, 0.70, -20.0, refusals.REASON_LOCATE_FAILED, "retake_louder", "speaker", -20.0),
+    (0.15, 0.70, -30.0, refusals.REASON_LOCATE_FAILED, "fix_and_retake", "operator", None),
 ])
 def test_failed_schedule_routes_by_sweep_confidence_and_available_gain(
     sweep_confidence,
@@ -255,7 +256,7 @@ def test_failed_schedule_routes_by_sweep_confidence_and_available_gain(
     } == ({} if target is None else {"woofer": target})
     assert verdict.evidence["locate_confidence_min"] == min(sweep_confidence, pilot_confidence)
     assert verdict.evidence["schedule_residual_ms_worst"] == pytest.approx(-26.0)
-    if code == refusal_copy.REASON_DRIFT_BASELINES_DISAGREE:
+    if code == refusals.REASON_DRIFT_BASELINES_DISAGREE:
         assert verdict.evidence["guard"] == "sweep_schedule"
     else:
         assert verdict.evidence["alignment.woofer.alignment_level_db"] == -30.0
@@ -264,7 +265,7 @@ def test_failed_schedule_routes_by_sweep_confidence_and_available_gain(
 
 @pytest.mark.parametrize("diagnostic", [None, {"responses": [{"role": "woofer:rear"}]}])
 def test_a_round_banks_the_branch_diagnostic_its_analysis_carried(diagnostic):
-    """``round_captures._capture_response`` refuses every non-``summed`` role without it, and the
+    """``takes.captures._capture_response`` refuses every non-``summed`` role without it, and the
     take record is banked write-once after ``enrich``."""
     conductor = _conductor(FakeSeams(measure=lambda program: replace(
         _measure_analysis(program), branch_diagnostic=diagnostic)),
@@ -297,8 +298,8 @@ def test_mic_meter_grade_is_a_disclosure(phase, status):
 @pytest.mark.parametrize("phase", ["check", "verify"])
 def test_clip_auto_retry_comes_from_the_registry_without_a_gain_target(phase):
     take = cd.assess(_analysis(locations=(_loc("sweep_w", clipped=True),)), phase=phase)
-    assert take.fault == refusal_copy.REASON_CLIPPED
-    assert refusal_copy.REASON_REGISTRY[take.fault].template == refusal_copy.TEMPLATE_SILENT_AUTO_RETRY
+    assert take.fault == refusals.REASON_CLIPPED
+    assert refusals.REASON_REGISTRY[take.fault].template == refusals.TEMPLATE_SILENT_AUTO_RETRY
     assert take.next == "retake_quieter" and take.next_gain_db is None
 
 
@@ -343,7 +344,7 @@ def test_louder_retake_on_a_quieter_role_keeps_the_program_peak(anchor_corrobora
     anchor = AnchorEvidence(corroborated=anchor_corroborated, ambiguous=False)
     verdict = cd.assess(_analysis(driver_responses=(response,), anchor=anchor), phase="measure",
                         gain_db={"woofer": -20.0, "tweeter": -30.0}, gain_ceiling_db={"tweeter": -22.0})
-    assert verdict.fault == (None if anchor_corroborated else refusal_copy.REASON_ANCHOR_TOO_QUIET)
+    assert verdict.fault == (None if anchor_corroborated else refusals.REASON_ANCHOR_TOO_QUIET)
     assert verdict.next == "retake_louder"
     assert {
         key.removeprefix("next_gain_db."): float(value)
@@ -516,14 +517,14 @@ def test_low_snr_prices_a_louder_take(phase, pilot_ok, objective):
 @pytest.mark.parametrize("phase", PHASES)
 def test_quiet_pilot_explains_a_false_glitch(phase):
     verdict = cd.assess(_analysis(pilot_snr_ok=False, linearity_ok=False, glitch_detected=True), phase=phase)
-    assert verdict.fault == (refusal_copy.REASON_SNR_FLOOR if phase == "check" else refusal_copy.REASON_PILOT_LEVEL_COLLAPSE)
+    assert verdict.fault == (refusals.REASON_SNR_FLOOR if phase == "check" else refusals.REASON_PILOT_LEVEL_COLLAPSE)
     assert verdict.next == "fix_and_retake"
 
 
 @pytest.mark.parametrize(("changes", "code"), [
-    ({"channel_map_ok": False, "pilot_snr_ok": False}, refusal_copy.REASON_CHANNEL_MAP_MISMATCH),
-    ({"gain_plan": None}, refusal_copy.REASON_SNR_FLOOR),
-    ({"linearity_ok": False, "gain_plan": GainPlan(GAINS, -30.0, False)}, refusal_copy.REASON_NOISY_ROOM_LINEARITY),
+    ({"channel_map_ok": False, "pilot_snr_ok": False}, refusals.REASON_CHANNEL_MAP_MISMATCH),
+    ({"gain_plan": None}, refusals.REASON_SNR_FLOOR),
+    ({"linearity_ok": False, "gain_plan": GainPlan(GAINS, -30.0, False)}, refusals.REASON_NOISY_ROOM_LINEARITY),
 ])
 def test_check_gates(changes, code):
     assert cd.assess(_analysis(**changes), phase="check").fault == code
@@ -531,9 +532,9 @@ def test_check_gates(changes, code):
 
 @pytest.mark.parametrize("changes, fault, next_step", [
     ({}, None, "accept"),
-    ({"channel_map_ok": False}, refusal_copy.REASON_CHANNEL_MAP_MISMATCH, "stop"),
-    ({"gain_plan": None}, refusal_copy.REASON_SNR_FLOOR, "fix_and_retake"),
-    ({"locations": (_loc("sweep_w", clipped=True),)}, refusal_copy.REASON_CLIPPED, "retake_quieter"),
+    ({"channel_map_ok": False}, refusals.REASON_CHANNEL_MAP_MISMATCH, "stop"),
+    ({"gain_plan": None}, refusals.REASON_SNR_FLOOR, "fix_and_retake"),
+    ({"locations": (_loc("sweep_w", clipped=True),)}, refusals.REASON_CLIPPED, "retake_quieter"),
 ])
 def test_a_check_take_is_kept_only_when_the_run_accepts_it(changes, fault, next_step):
     """A swapped channel map leaves a readable take, so the recording grades ok."""
@@ -557,7 +558,7 @@ def test_session_level_drift_has_margin(same_pose, delta, accepted):
         assert (verdict.fault, verdict.next, verdict.charge) == ("level_drift_at_session_gain", "retake_same", "none")
 
 
-_LOUDER = refusal_copy.TakeVerdict(False, fault="snr_floor", next="retake_louder", charge="speaker",
+_LOUDER = refusals.TakeVerdict(False, fault="snr_floor", next="retake_louder", charge="speaker",
                                    next_gain_db=-29.0)
 
 
@@ -600,7 +601,7 @@ def test_a_take_whose_ledger_names_lost_frames_is_never_levelled():
     verdict = cd.assess(analysis, phase="measure", program=program, spl={"sens_factor_db": -12.0, "ceiling_db_spl": 85.0},
                         pose_level=SPOT_LEVEL)
     assert (verdict.ok, verdict.fault, verdict.next, verdict.charge, verdict.next_gain_db) == (
-        False, refusal_copy.REASON_CAPTURE_OVERRUN, "retake_same", "speaker", None)
+        False, refusals.REASON_CAPTURE_OVERRUN, "retake_same", "speaker", None)
 
 
 @pytest.mark.parametrize("gains,heard,floor,stopped_at,next_,gain,shortfall", [

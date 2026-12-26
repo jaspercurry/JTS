@@ -10,9 +10,9 @@ import math
 import numpy as np
 import pytest
 
-from jasper.active_speaker.graph_transfer import GraphTransferError, complex_channel_transfer
-from jasper.active_speaker.crossover_v2 import summed_alignment
-from jasper.active_speaker.crossover_v2.graph_prediction import (
+from jasper.active_speaker.graph.transfer import GraphTransferError, complex_channel_transfer
+from jasper.active_speaker.crossover import summed_alignment
+from jasper.active_speaker.graph.transfer_change import (
     GraphPredictionError,
     relative_branch_response,
 )

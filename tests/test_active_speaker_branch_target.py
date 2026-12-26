@@ -7,26 +7,26 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from jasper.active_speaker.branch_chain import (
+from jasper.active_speaker.graph.branch_chain import (
     chain_response,
     crossover_response_db,
     radiating_band_hz,
 )
-from jasper.active_speaker.crossover_section import CrossoverSection
-from jasper.active_speaker.branch_target import (
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection
+from jasper.active_speaker.graph.branch_target import (
     SIGNIFICANT_GAIN_DB,
     STOPBAND_GAIN_MARGIN_OCTAVES,
     branch_target,
 )
-from jasper.active_speaker.linearization_fit import (
+from jasper.active_speaker.drivers.fit import (
     _MIN_FILTER_GAIN_DB,
     SHELF_SLOPE_THRESHOLD_DB_PER_OCT,
     FitVocabulary,
     _lift_stage,
     fit_driver_linearization,
 )
-from jasper.active_speaker.linearization_envelope import compose_envelope
-from jasper.audio_measurement.program_analysis import DriverResponse
+from jasper.active_speaker.drivers.envelope import compose_envelope
+from jasper.audio_measurement.program_analysis.model import DriverResponse
 
 _FREQS_HZ = np.linspace(100.0, 22_000.0, 4096)
 _FC_HZ = 2000.0

@@ -15,25 +15,15 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from jasper.active_speaker.crossover_v2.feature_classifier import (
-    DEFAULT_GATE_MS,
-    classify_round,
-    load_kept_captures,
-    load_round_pose_curves,
-    summary_lines,
-)
-from jasper.active_speaker.crossover_v2.round_inputs import banked_round_of, round_inputs
-from jasper.cli._refusal import EXIT_UNREADABLE, stage
-
-from ._common import (
-    ARTIFACT_BY_VIEW,
-    _BUNDLE_DIR_METAVAR,
-    _ROUND_TOOL_ERRORS,
-    _write,
-    add_rungs_ms_argument,
-    answer,
-    resolved_out,
-    subject,
+from jasper.active_speaker.diagnosis.features.captures import load_round_pose_curves
+from jasper.active_speaker.diagnosis.features.classify import DEFAULT_GATE_MS, classify_round
+from jasper.active_speaker.diagnosis.features.compose import summary_lines
+from jasper.active_speaker.diagnosis.features.takes import load_kept_captures
+from jasper.active_speaker.diagnosis.view_catalog import ARTIFACT_BY_VIEW
+from jasper.active_speaker.takes.round_inputs import banked_round_of, round_inputs, subject
+from jasper.cli._refusal import EXIT_UNREADABLE, answer, stage
+from jasper.cli.round_views._common import (
+    _BUNDLE_DIR_METAVAR, _ROUND_TOOL_ERRORS, _write, add_rungs_ms_argument, resolved_out,
 )
 
 

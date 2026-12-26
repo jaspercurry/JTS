@@ -11,7 +11,7 @@ preamp. This module owns the single assembly of that pipeline —
 ``build_stereo_prefix`` — so every emitter that needs it builds from one
 implementation instead of a copy:
 
-  - plain stereo (``jasper.sound.camilla_yaml.emit_sound_config``),
+  - plain stereo (``jasper.active_speaker.graph.emit.flat.emit_sound_config``),
   - the bonded-leader bake (via ``emit_sound_config``), and
   - the solo-active pre-split section (PR-3, ``jasper.active_speaker``).
 

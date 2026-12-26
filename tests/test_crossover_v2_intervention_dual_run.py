@@ -11,10 +11,8 @@ from typing import Any
 
 import pytest
 
-from jasper.active_speaker.crossover_v2 import intervention as iv
-from jasper.active_speaker.crossover_v2.contracts import (
-    CandidateAcousticContext,
-)
+from jasper.active_speaker.drivers import branch_fit as iv
+from jasper.active_speaker.plan.vocabulary import CandidateAcousticContext
 from tests.crossover_v2_fixtures import _candidate_sections
 from tests.test_crossover_v2_incident_replay import (
     CONFIGURED_FC_HZ,
@@ -37,9 +35,7 @@ def _sections_at(fc_hz: float) -> dict[str, tuple[Any, ...]]:
 
 def test_a_context_cannot_be_built_from_sections_naming_two_corners():
     """The 2026-08-10 shape, refused at construction rather than planned."""
-    from jasper.active_speaker.crossover_v2.contracts import (
-        CandidateFcDisagreementError,
-    )
+    from jasper.active_speaker.plan.vocabulary import CandidateFcDisagreementError
 
     mixed = {
         "woofer": _sections_at(CONFIGURED_FC_HZ)["woofer"],
@@ -53,9 +49,7 @@ def test_a_context_cannot_be_built_from_sections_naming_two_corners():
 def test_the_request_refuses_a_context_whose_corner_disagrees_with_its_sections():
     """A hand-built context cannot re-open the hole ``from_sections`` closes."""
 
-    from jasper.active_speaker.crossover_v2.contracts import (
-        CandidateFcDisagreementError,
-    )
+    from jasper.active_speaker.plan.vocabulary import CandidateFcDisagreementError
 
     sections = _sections_at(SELECTED_FC_HZ)
     with pytest.raises(CandidateFcDisagreementError):
@@ -74,7 +68,7 @@ def test_an_unregistered_mic_tier_is_a_named_refusal_not_a_bare_key_error():
 
 def test_a_non_finite_fit_never_becomes_a_trim():
     """The anchor's non-positive normalize is a max(), which a NaN passes."""
-    from jasper.active_speaker.linearization_fit import LinearizationFilter
+    from jasper.active_speaker.drivers.fit import LinearizationFilter
 
     drivers = [
         iv.DriverEvidence(role, _response(role), tuple(SESSION_CONTEXT["sweep_band_hz"][role]))

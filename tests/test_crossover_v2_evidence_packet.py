@@ -12,18 +12,18 @@ from pathlib import Path
 
 import pytest
 
-from jasper.active_speaker.crossover_v2.contracts import (
+from jasper.active_speaker.plan.vocabulary import (
     MEASURE_KIND_CANDIDATE,
     MEASURE_KIND_KEY,
     POSITION_EVIDENCE_KIND,
 )
-from jasper.active_speaker.crossover_v2.evidence_packet import (
+from jasper.active_speaker.rounds.evidence.document import (
     NO_CANDIDATE_TAKES,
     build_crossover_evidence_packet,
-    round_artifact_dir,
 )
-from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL
-from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNREADABLE
+from jasper.active_speaker.takes.round_inputs import round_artifact_dir
+from jasper.active_speaker.plan.phases import PHASE_LATERAL
+from jasper.audio_measurement.geometry.rig import DECLARED_GEOMETRY_UNREADABLE
 
 from tests.test_crossover_v2_blend_prescription import _bundle
 
@@ -33,8 +33,8 @@ def test_packet_json_bytes(tmp_path):
     session = _bundle(tmp_path)
     packet = build_crossover_evidence_packet(session)
     assert sha256(json.dumps(packet, allow_nan=False).encode()).hexdigest() == (
-        "448c80dc55dc4703acd69e9f6c61bfa5464a9c8fe9fe4aa951792cb980d8e22d")
-    assert packet["packet_fingerprint"] == "bb8121184829245e050c03ec2c03d8609da75edf54bbead2057fe56c91d8666c"
+        "68532d7deaac134e670b5c41af02e01ecbb43ccfc16c8f7d55e622fb7ee679be")
+    assert packet["packet_fingerprint"] == "f8f31ba45f72f9889b87a42e1ef8b774a2d45ae3a88b7489020095598cca0263"
 
 
 def _bank_candidate_take(
@@ -156,7 +156,7 @@ def test_an_unbanked_declaration_never_reads_the_machine_building_the_packet(
 
 def test_a_nan_incumbent_gain_serializes_to_null_not_a_bare_nan_token(tmp_path):
     """A non-finite applied gain must not leak an invalid ``NaN`` JSON token."""
-    from jasper.active_speaker.baseline_profile import (
+    from jasper.active_speaker.tune.applied import (
         BASELINE_PROFILE_KIND,
         SCHEMA_VERSION as PROFILE_SCHEMA_VERSION,
     )

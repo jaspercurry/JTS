@@ -23,9 +23,8 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, Callable
 
-from jasper.active_speaker.audition import (
-    AuditionRefused, REFUSE_LOAD, REFUSE_RESTORE,
-    set_compare_state, start_web_audition_holder,
+from jasper.active_speaker.rear.audition import (
+    AuditionRefused, REFUSE_LOAD, REFUSE_RESTORE, set_compare_state, start_web_audition_holder,
 )
 from jasper.platform.systemd import no_hold
 from jasper.platform.log_event import log_event
@@ -188,7 +187,7 @@ def _error_body(exc: BaseException) -> dict[str, Any]:
 
 def _eq_carrier_block(*, config_dir: str | Path, camilla_factory: Callable[[], Any]) -> Any:
     """An unavailable controller leaves the editor open; writes still validate."""
-    from jasper.sound.graph_carrier import eq_block_for_loaded_config
+    from jasper.active_speaker.tune.apply.carrier import eq_block_for_loaded_config
 
     try:
         current_path = asyncio.run(

@@ -18,42 +18,48 @@ from pathlib import Path
 
 import pytest
 
-from jasper.audio_measurement.gating import f_trusted_floor_hz
-from jasper.active_speaker import baseline_profile as bp
-from jasper.active_speaker.applied_identity import layer_fingerprints
-from jasper.active_speaker.bundles import mark_state
-from jasper.active_speaker.candidate_bank import publish_authored_candidate
-from jasper.active_speaker.frequency_reference import band_limited_curve
-from jasper.active_speaker.frequency_view import FrequencyRun, build_frequency_view, frequency_series
-from jasper.active_speaker.crossover_v2 import evidence_packet
-from jasper.active_speaker.crossover_v2.evidence_packet import EVIDENCE_KEY, EVIDENCE_NOT_BANKED
+from jasper.audio_measurement.response.gating import f_trusted_floor_hz
+from jasper.active_speaker.tune import applied as bp
+from jasper.active_speaker.tune.applied_identity import layer_fingerprints
+from jasper.active_speaker.takes.bundle import mark_state
+from jasper.active_speaker.tune.bank import publish_authored_candidate
+from jasper.audio_measurement.charts.reference_level import band_limited_curve
+from jasper.audio_measurement.charts.frequency_view import FrequencyRun, build_frequency_view, frequency_series
+from jasper.active_speaker.rounds.evidence import document as evidence_packet_document
+from jasper.active_speaker.rounds.evidence.document import EVIDENCE_KEY
+from jasper.audio_measurement.evidence_reasons import EVIDENCE_NOT_BANKED
 from jasper.cli import tune
-from jasper.active_speaker.round_bookkeeping import run_bookkeeping
-from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
-from jasper.active_speaker.crossover_v2.record_index import measurement_documents
+from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
+from jasper.active_speaker.takes.round_inputs import take_artifact_path
+from jasper.active_speaker.takes.index import measurement_documents
 from jasper.audio_measurement.evidence_reasons import (
     CAPTURE_UNREADABLE_SIDECAR, TAKE_CURVES_NOT_BANKED, EvidenceUnavailable, unavailable,
 )
-from jasper.active_speaker.crossover_v2.round_inputs import (
-    RoundSetRefused, RoundViewsError, packet_purposes, resolve_set, round_artifact_dir,
+from jasper.active_speaker.takes.manifest import RoundSetRefused
+from jasper.active_speaker.takes.round_inputs import (
+    RoundViewsError,
+    packet_purposes,
+    resolve_set,
+    round_artifact_dir,
     round_inputs,
 )
-from jasper.active_speaker.crossover_v2.round_views import load_banked_round
-from jasper.active_speaker.run_manifest import RUN_MANIFEST_FILENAME
+from jasper.active_speaker.takes.manifest import RUN_MANIFEST_FILENAME
 from tests.run_manifest_fixture import manifest_set, write_bundle_manifest, write_manifest
 from tests.test_crossover_v2_round_frequency_view import summed_capture_bundle  # noqa: F401
-from jasper.active_speaker import angle_capture, measurement_programs, round_view_artifacts
-from jasper.active_speaker.round_view_artifacts import bookkeeping_views
+from jasper.active_speaker.run import stops
+from jasper.active_speaker.plan import programs
+from jasper.active_speaker.diagnosis import view_catalog
+from jasper.active_speaker.diagnosis.view_catalog import bookkeeping_views
 
-from jasper.active_speaker.round_bank import (
+from jasper.active_speaker.rounds.bank import (
     REASON_NOT_A_BUNDLE,
     REASON_SESSION_UNFINISHED,
     RoundBankError,
 )
 
-from jasper.active_speaker.baseline_record import recomposition_snapshot_for
-from jasper.active_speaker.crossover_section import sections_by_role
-from jasper.active_speaker.measurement_emit import MeasurementGraphProfile
+from jasper.active_speaker.tune.applied_record import recomposition_snapshot_for
+from jasper.active_speaker.declaration.crossover_section import sections_by_role
+from jasper.active_speaker.tune.compile import MeasurementGraphProfile
 from tests.active_speaker_fixtures import base_is, mono_output_topology
 from tests.crossover_v2_banked_round import bank_measure_round, bank_round_beside, bank_seat_round, located_calls
 from tests.test_active_speaker_measured_crossover_candidate import _candidate, _room_correction
@@ -100,7 +106,6 @@ def test_banked_tree_is_the_one_round_views_reads(tmp_path, present, absent, mis
     assert banked.path == tmp_path / "campaigns" / "r1"
     assert round_inputs(banked.path).session_dir.name == session_dir.name
     assert (banked.path / "bundle" / session_dir.name / "info.json").is_file()
-    assert load_banked_round(banked.path).session_dir == round_inputs(banked.path).session_dir
     provenance = json.loads((banked.path / "provenance.json").read_text())
     assert provenance == banked.provenance
     assert provenance["session_id"] == session_dir.name
@@ -153,7 +158,6 @@ def test_a_round_cut_while_banking_is_banked_again(tmp_path, provenance):
 
     assert banked.path == cut and not (cut / "half-written").exists()
     assert json.loads((cut / "provenance.json").read_text()) == banked.provenance
-    assert load_banked_round(cut).session_dir == round_inputs(cut).session_dir
 
 
 @pytest.mark.parametrize("cut_at, banked_again_as", [
@@ -211,7 +215,7 @@ def test_a_round_its_bookkeeping_refuses_leaves_no_half_built_round(tmp_path):
     session_dir = _live_session(tmp_path)
     write_manifest(session_dir, program="close/woofer")
 
-    with pytest.raises(measurement_programs.UnknownPresetError):
+    with pytest.raises(programs.UnknownPresetError):
         bank_round_beside(session_dir, campaign_root=tmp_path / "campaigns")
 
     assert not any((tmp_path / "campaigns").iterdir())
@@ -249,7 +253,7 @@ def test_banking_hard_links_the_bundle_and_copies_where_a_link_is_refused(tmp_pa
     if fallback:
         def denied(*args, **kwargs):
             raise OSError(fallback, "link unavailable")
-        monkeypatch.setattr("jasper.active_speaker.round_bank.os.link", denied)
+        monkeypatch.setattr("jasper.active_speaker.rounds.bank.os.link", denied)
     bank = bank_round_beside(session, campaign_root=tmp_path / "bank")
     bundle = round_inputs(bank.path).session_dir
     for source in session.rglob("*"):
@@ -264,7 +268,7 @@ def test_bookkeeping_unavailable_does_not_fail_the_bank(tmp_path, monkeypatch, v
     session = _live_session(tmp_path)
     artifacts, _ = round_artifact_dir(session)
     (artifacts / RUN_MANIFEST_FILENAME).write_text(json.dumps({"preset": "room/seat", "run_id": session.name}))
-    monkeypatch.setattr(round_view_artifacts, "bookkeeping_views", lambda program, **kwargs: ((view, False, False),))
+    monkeypatch.setattr(view_catalog, "bookkeeping_views", lambda program, **kwargs: ((view, False, False),))
     banked = bank_round_beside(session, campaign_root=tmp_path / "campaigns", view_runner=run_bookkeeping)
     assert banked.provenance["views"] == [{"view": view, "status": "unavailable", "reason": reason}]
 
@@ -332,7 +336,7 @@ def test_bank_fans_out_views_with_the_base(tmp_path, request, capsys, purpose, b
         session, _, _, bank = request.getfixturevalue("summed_capture_bundle")
         for group in groups:
             records = []
-            for index, pose in enumerate(measurement_programs.preset("rear/seat").poses):
+            for index, pose in enumerate(programs.preset("rear/seat").poses):
                 record_id = asyncio.run(bank(
                     f"{group['set_id']}-{index}", candidate=group["capture_basis"]["candidate_id"],
                     phase="lateral", measurement_purpose="rear", gating_applied=False,
@@ -378,8 +382,8 @@ def test_bank_fans_out_views_with_the_base(tmp_path, request, capsys, purpose, b
 def test_the_in_room_round_files_the_room_and_the_bass_view_from_one_seat_set(tmp_path, request):
     """The in-room round's base plays with bass and room cleared, and its bank files the room view
     and the bass view from that one seat set, so the round counts for both programs (ADR-0429)."""
-    plan = angle_capture.request_for_preset(measurement_programs.run_preset("room/seat"))
-    cleared, = {angle_capture.played_layers(stop) for stop in plan.stops}
+    plan = stops.request_for_preset(programs.run_preset("room/seat"))
+    cleared, = {stops.played_layers(stop) for stop in plan.stops}
     assert set(cleared) == {"bass_extension", "room_correction"}
     session, _, _, bank = request.getfixturevalue("summed_capture_bundle")
     records = []
@@ -521,12 +525,12 @@ def test_a_round_answers_with_the_packet_its_bank_stored(tmp_path, monkeypatch, 
     banked = bank_round_beside(session, campaign_root=tmp_path / "campaigns")
     path = banked.path / "packet.json"
     packet = json.loads(path.read_text())
-    monkeypatch.setattr(evidence_packet, "build_crossover_evidence_packet", Mock(side_effect=AssertionError))
+    monkeypatch.setattr(evidence_packet_document, "build_crossover_evidence_packet", Mock(side_effect=AssertionError))
     if stored_evidence is not True:
         path.write_text(json.dumps({**packet, "schema": "jts_round_packet/3"} if stored_evidence else
                                    {key: value for key, value in packet.items() if key != EVIDENCE_KEY}))
         with pytest.raises(RoundViewsError) as refused:
-            evidence_packet.round_evidence(round_inputs(banked.path))
+            evidence_packet_document.round_evidence(round_inputs(banked.path))
         assert refused.value.code == EVIDENCE_NOT_BANKED
         assert tune.main(["status", "--detail", "--round", str(banked.path)]) == 0
         status = json.loads(capsys.readouterr().out)
@@ -577,7 +581,7 @@ def test_a_banked_round_says_whether_its_stored_contracts_are_current(tmp_path, 
 @pytest.mark.parametrize("verb", ["schema", "check", "status"])
 def test_a_prescriber_verb_takes_a_banked_round_by_its_id_as_by_its_directory(tmp_path, monkeypatch, capsys, verb):
     """One verb for each round argument: ``schema --round``, ``check --round`` and status's positional."""
-    monkeypatch.setattr("jasper.active_speaker.bundles.sessions_dir", lambda: tmp_path / "sessions")
+    monkeypatch.setattr("jasper.active_speaker.state_paths.sessions_dir", lambda: tmp_path / "sessions")
     monkeypatch.chdir(tmp_path)
     session = _live_session(tmp_path)
     draft = tmp_path / "design-draft.json"
@@ -647,7 +651,7 @@ def test_the_bank_tags_every_series_and_draws_the_kept_takes(tmp_path, monkeypat
     write_bundle_manifest(session, program="room", refused={refused})
     mark_state(session, "applied")
     drawn: list[str] = []
-    monkeypatch.setattr("jasper.active_speaker.round_view_builders.render_frequency_view",
+    monkeypatch.setattr("jasper.active_speaker.rounds.view_builders.render_frequency_view",
                         lambda view, path, *, selected, **kwargs: drawn.extend(selected))
 
     banked = bank_round_beside(session, campaign_root=tmp_path / "bank",
@@ -819,19 +823,19 @@ def test_candidates_reads_every_pose_and_window_of_a_banked_trial(request, tmp_p
 def test_finish_round_banks_packet_or_records_save_failure(tmp_path, monkeypatch, failure):
     """A bank that fails, on the disk or on evidence that refuses by code, is
     logged and handed back, never raised (#5737 C1b)."""
-    from jasper.active_speaker import round_bank
+    from jasper.active_speaker.rounds import bank as rounds_bank
 
     def bank(*args, **kwargs):
         if failure is not None:
             raise failure
-        return round_bank.BankedRound(tmp_path, {})
-    monkeypatch.setattr(round_bank, "bank_round", bank)
+        return rounds_bank.BankedRound(tmp_path, {})
+    monkeypatch.setattr(rounds_bank, "bank_round", bank)
     manifest = tmp_path / "evidence/v1/artifacts/crossover_v2/run" / RUN_MANIFEST_FILENAME
     manifest.parent.mkdir(parents=True)
     manifest.write_text(json.dumps({"status": "complete", "sets": []}))
     logged = Mock()
-    monkeypatch.setattr(round_bank, "log_event", logged)
-    banked, error = round_bank.finish_round(tmp_path)
+    monkeypatch.setattr(rounds_bank, "log_event", logged)
+    banked, error = rounds_bank.finish_round(tmp_path)
     assert (banked is None, error) == (failure is not None, failure)
     if banked:
         assert banked.path == tmp_path

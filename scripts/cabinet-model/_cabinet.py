@@ -23,14 +23,14 @@ from typing import Any
 import numpy as np
 import yaml
 
-from jasper.active_speaker.branch_chain import rear_stage_response
-from jasper.active_speaker.rear_calibration import read_rear_calibration
-from jasper.active_speaker.crossover_v2.nearfield_view import nearest_raw
-from jasper.active_speaker.graph_transfer import complex_channel_transfer
-from jasper.audio_measurement.deconv import apply_arrival_window, direct_arrival_window
-from jasper.audio_measurement.excess_phase import minimum_phase
-from jasper.audio_measurement.gating import TAPER_FRACTION, build_gate_window
-from jasper.audio_measurement.program_analysis import IR_POST_MS, IR_PRE_MS
+from jasper.active_speaker.graph.branch_chain import rear_stage_response
+from jasper.active_speaker.graph.rear_stage import read_rear_calibration
+from jasper.active_speaker.drivers.nearfield import nearest_raw
+from jasper.active_speaker.graph.transfer import complex_channel_transfer
+from jasper.audio_measurement.response.deconv import apply_arrival_window, direct_arrival_window
+from jasper.audio_measurement.response.excess_phase import minimum_phase
+from jasper.audio_measurement.response.gating import TAPER_FRACTION, build_gate_window
+from jasper.audio_measurement.program_analysis.model import IR_POST_MS, IR_PRE_MS
 
 C = 343.0
 FS = 48000

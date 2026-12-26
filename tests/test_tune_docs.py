@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
-from jasper.active_speaker.bundles import SESSIONS_DIR_ENV
+from jasper.active_speaker.state_paths import SESSIONS_DIR_ENV
 from jasper.active_speaker.tuning_calls import tune_call
 from jasper.output.topology_store import save_output_topology
 from jasper.cli import _refusal, tune, tune_docs

@@ -21,8 +21,8 @@ from dataclasses import dataclass
 from typing import Any
 
 
-from ..active_speaker.capture_status import CAPTURE_COMPLETE, CAPTURE_STOPPED, CAPTURE_FAILED, SESSION_ENDED_STATUSES
-from ..active_speaker.crossover_v2.refusal_copy import (
+from jasper.active_speaker.run.capture_status import CAPTURE_COMPLETE, CAPTURE_STOPPED, CAPTURE_FAILED, SESSION_ENDED_STATUSES
+from jasper.active_speaker.refusals import (
     CrossoverV2Refused, REASON_INTERNAL_ERROR, REASON_REGISTRY, REASON_USER_STOPPED,
 )
 from jasper.platform.log_event import log_event
@@ -369,9 +369,7 @@ def _run_capture(
         rc = kind.open()
 
         async def _run() -> None:
-            from jasper.active_speaker.crossover_v2.capture_source import (
-                CaptureStopped,
-            )
+            from jasper.active_speaker.run.capture_source import CaptureStopped
 
             try:
                 await kind.run_and_consume(rc.pi_session)

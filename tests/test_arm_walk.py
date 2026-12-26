@@ -25,15 +25,19 @@ from unittest.mock import Mock
 
 import pytest
 
-from jasper.active_speaker import angle_capture as ac
-from jasper.active_speaker import arm_walk as aw
-from jasper.active_speaker import wizard_client as wc
-from jasper.active_speaker.measurement_programs import run_preset
-from jasper.active_speaker.poll_backoff import next_poll_s
+from jasper.active_speaker.run import stops as ac
+from jasper.active_speaker.run import arm_walk as aw
+from jasper.active_speaker.run import wizard_client as wc
+from jasper.active_speaker.plan.programs import run_preset
+from jasper.active_speaker.run.poll_backoff import next_poll_s
 from tests._log_events import event_fields, event_records
 
 ROOT = Path(__file__).resolve().parents[1]
 TURNTABLE_SCRIPT = ROOT / "jasper" / "turntable" / "jts_turntable.py"
+
+
+def test_the_mover_runs_the_vendored_turntable_script():
+    assert aw.DEFAULT_TOOL_PATH == TURNTABLE_SCRIPT
 
 
 @pytest.mark.parametrize("initial_s,expected", [
@@ -500,7 +504,7 @@ def test_a_real_sighup_runs_the_park_rather_than_killing_the_process(tmp_path):
     child = textwrap.dedent(f"""
         import sys, time
         sys.path.insert(0, {str(ROOT)!r})
-        from jasper.active_speaker.arm_walk import install_park_on_signals
+        from jasper.active_speaker.run.arm_walk import install_park_on_signals
         install_park_on_signals()
         try:
             with open(sys.argv[1], "w") as ready:
@@ -1165,7 +1169,7 @@ def test_a_status_endpoint_that_refuses_reads_as_unreadable():
 
 
 def test_the_endpoints_are_the_products_own():
-    from jasper.active_speaker.crossover_v2.position_gate import POSITION_READY_ENDPOINT
+    from jasper.active_speaker.run.position_gate import POSITION_READY_ENDPOINT
 
     assert aw.POSITION_READY_PATH == POSITION_READY_ENDPOINT
     assert wc.STATUS_PATH == "/sound/speaker/crossover/status"

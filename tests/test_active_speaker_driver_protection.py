@@ -6,8 +6,8 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.active_speaker.driver_protection import MAX_TEST_LEVEL_DBFS
-from jasper.active_speaker.driver_protection import (
+from jasper.active_speaker.declaration.driver_protection import MAX_TEST_LEVEL_DBFS
+from jasper.active_speaker.declaration.driver_protection import (
     LOW_LIMIT_DECLARED,
     LOW_LIMIT_STYLE_DEFAULT,
     derive_hf_measurement_ceiling_dbfs,

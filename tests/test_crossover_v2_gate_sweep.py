@@ -14,18 +14,11 @@ import numpy as np
 import pytest
 from scipy.signal import lfilter
 
-from jasper.active_speaker.crossover_v2 import feature_classification, gate_sweep
-from jasper.audio_measurement.excess_phase import add_delayed_copy
-from jasper.active_speaker.crossover_v2.feature_optics import CENTRE_SEARCH_OCT, biquad_peaking
-from jasper.active_speaker.crossover_v2.gate_sweep import (
-    moved_routes,
-    sweep_features,
-    sweep_round,
-)
-from jasper.active_speaker.crossover_v2.round_captures import (
-    PoseCapture,
-    discover_captures,
-)
+from jasper.active_speaker.diagnosis import feature_verdicts, gate_sweep
+from jasper.audio_measurement.response.excess_phase import add_delayed_copy
+from jasper.active_speaker.diagnosis.feature_optics import CENTRE_SEARCH_OCT, biquad_peaking
+from jasper.active_speaker.diagnosis.gate_sweep import moved_routes, sweep_features, sweep_round
+from jasper.active_speaker.takes.captures import PoseCapture, discover_captures
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 from tests.crossover_v2_fixtures import (
     CAPTURE_AZIMUTHS_DEG as AZIMUTHS_DEG,
@@ -569,7 +562,7 @@ def test_every_published_sigma_declares_the_kind_of_spread_it_is(
     }
     assert {
         entry["kind"] for entry in register["unseparated"].values()
-    } == {feature_classification.UNCERTAINTY_UNSEPARATED}
+    } == {feature_verdicts.UNCERTAINTY_UNSEPARATED}
     assert set(register["not_uncertainties"]) == {"sigma_growth_ratio"}
 
 

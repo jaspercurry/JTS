@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
+from jasper.active_speaker.graph.emit.parked import emit_active_speaker_parked_config
 from jasper.camilla.config_contract import ACTIVE_OUTPUTD_PLAYBACK_DEVICE
 from jasper.cli.doctor import _evidence, audio_runtime_ring
 from jasper.cli.doctor._evidence import evidence

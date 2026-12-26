@@ -17,29 +17,19 @@ from typing import Any
 
 import pytest
 
-from jasper.active_speaker.capture_provenance import (
-    CaptureProvenance,
-    volume_fields_agree,
-)
-from jasper.active_speaker.crossover_v2.journey import PHASE_CHECK, PHASE_VERIFY
-from jasper.active_speaker.crossover_v2.refusal_copy import (
-    REASON_MEASUREMENT_VOLUME_DRIFT,
-    REASON_REGISTRY,
-)
+from jasper.active_speaker.capture.play_context import CaptureProvenance, volume_fields_agree
+from jasper.active_speaker.plan.phases import PHASE_CHECK, PHASE_VERIFY
+from jasper.active_speaker.refusals import REASON_MEASUREMENT_VOLUME_DRIFT, REASON_REGISTRY
 from tests.conftest import owner_door
-from jasper.active_speaker.fader_hold import MeasurementFaderDrift, hold_fader_at
+from jasper.active_speaker.capture.fader_hold import MeasurementFaderDrift, hold_fader_at
 from jasper.camilla.volume_latch import READBACK_TOLERANCE_DB, fader_matches
-from jasper.audio_measurement.program import (
-    FrequencyBand,
-    RoleBand,
-    build_check_program,
-    build_verify_program,
-)
-from jasper.active_speaker.program_failure import classify_program_failure
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.stimulus.program import RoleBand, build_check_program, build_verify_program
+from jasper.active_speaker.capture.failures import classify_program_failure
 
 from tests._log_events import event_field_maps, event_fields, event_records
 
-LATCH_LOGGER = "jasper.active_speaker.fader_hold"
+LATCH_LOGGER = "jasper.active_speaker.capture.fader_hold"
 
 #: From a real session: the plan declared one level and the fader sat 8.712 dB below it.
 DECLARED_DB = -12.5
@@ -172,9 +162,7 @@ def test_a_wedged_fader_read_refuses_instead_of_raising_its_own_error():
 
 def test_the_drift_refusal_is_classified_as_its_own_reason():
     """Not ``program_unplayable``: the program was fine, the speaker's level was not (#1820)."""
-    from jasper.active_speaker.crossover_v2.refusal_copy import (
-        REASON_PROGRAM_UNPLAYABLE,
-    )
+    from jasper.active_speaker.refusals import REASON_PROGRAM_UNPLAYABLE
 
     classified = classify_program_failure(
         MeasurementFaderDrift(
@@ -187,7 +175,7 @@ def test_the_drift_refusal_is_classified_as_its_own_reason():
 
 def test_the_drift_reason_is_terminal_and_not_retried_around():
     """The level was already read twice; another try only reads the same fader again."""
-    from jasper.active_speaker.crossover_v2.refusal_copy import TEMPLATE_HARD_STOP
+    from jasper.active_speaker.refusals import TEMPLATE_HARD_STOP
 
     spec = REASON_REGISTRY[REASON_MEASUREMENT_VOLUME_DRIFT]
     assert spec.template == TEMPLATE_HARD_STOP
@@ -239,7 +227,7 @@ def test_the_tripwire_and_the_refusal_share_one_tolerance():
 
 
 def _open_plan(tmp_path, *, at_db: float = DECLARED_DB):
-    from jasper.active_speaker.session_volume_plan import (
+    from jasper.active_speaker.capture.session_volume import (
         SessionVolumeOpenResult,
         SessionVolumePlan,
     )
@@ -289,7 +277,7 @@ def test_a_restored_plan_holds_nothing(tmp_path):
 def test_a_stale_session_past_its_ceiling_holds_nothing(tmp_path):
     """The ceiling is there so that an abandoned session cannot keep the speaker at measurement
     volume; the hold must not defeat it."""
-    from jasper.active_speaker.session_volume_plan import (
+    from jasper.active_speaker.capture.session_volume import (
         SessionVolumeOpenResult,
         SessionVolumePlan,
     )
@@ -316,7 +304,7 @@ def test_a_stale_session_past_its_ceiling_holds_nothing(tmp_path):
 def test_a_drain_that_confirmed_but_could_not_persist_still_holds_nothing(
     tmp_path, caplog
 ):
-    from jasper.active_speaker import session_volume_plan as plan_mod
+    from jasper.active_speaker.capture import session_volume as plan_mod
 
     plan, fader = _open_plan(tmp_path)
 
@@ -333,8 +321,7 @@ def test_a_drain_that_confirmed_but_could_not_persist_still_holds_nothing(
     def boom(payload):
         raise OSError("read-only file system")
 
-    with caplog.at_level(logging.CRITICAL, logger="jasper.active_speaker"
-                         ".session_volume_plan"):
+    with caplog.at_level(logging.CRITICAL, logger="jasper.active_speaker.capture.session_volume"):
         monkey = plan._persist
         plan._persist = boom  # the marker write fails after the fader is set
         try:
@@ -425,9 +412,7 @@ class _Plan:
 
     def assert_ready(self, now: Any = None) -> None:
         if not self._ready:
-            from jasper.active_speaker.session_volume_plan import (
-                SessionVolumePlanError,
-            )
+            from jasper.active_speaker.capture.session_volume import SessionVolumePlanError
 
             raise SessionVolumePlanError(
                 "a measurement volume is durably active but was not opened in "
@@ -470,10 +455,13 @@ def _drive(
     on_emit: Any = None,
 ) -> list[str]:
     from jasper.camilla import apply as dsp_apply
-    from jasper.active_speaker import measurement_emit, program_admission, program_playback
-    from jasper.active_speaker.crossover_v2 import door
-    from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
-    from jasper.audio_measurement import program as program_mod
+    from jasper.active_speaker.tune import compile as tune_compile
+    from jasper.active_speaker.capture import (
+        admission as capture_admission, playback as capture_playback,
+    )
+    from jasper.active_speaker.capture import door
+    from jasper.active_speaker.plan.spec import MeasureSpec
+    from jasper.audio_measurement.stimulus import program as program_mod
 
     if played is None:
         played = []
@@ -485,13 +473,13 @@ def _drive(
             on_emit()
         return SimpleNamespace(ok=True)
 
-    monkeypatch.setattr(program_playback, "verified_program_aplay", emit)
-    monkeypatch.setattr(measurement_emit, "measurement_graph_evidence", lambda **kw: {})
+    monkeypatch.setattr(capture_playback, "verified_program_aplay", emit)
+    monkeypatch.setattr(tune_compile, "measurement_graph_evidence", lambda **kw: {})
     monkeypatch.setattr(dsp_apply, "dsp_writer_lock", lambda *a, **kw: _Window(cam))
     monkeypatch.setattr(program_mod, "write_program_wav", lambda path, program: open(path, "wb").close())
     for name in ("readmit_program_from_wav", "readmit_summed_program_from_wav"):
         monkeypatch.setattr(
-            program_admission, name,
+            capture_admission, name,
             lambda *a, **kw: SimpleNamespace(allowed=True, refusals=()),
         )
     monkeypatch.setattr(
@@ -523,7 +511,7 @@ def _drive(
             candidate_id="baseline" if phase == PHASE_VERIFY else "",
             program_phase=phase,
         ), level_db=DECLARED_DB)
-        await program_playback.play_program(
+        await capture_playback.play_program(
             prepared.program, session_volume_plan=plan, **prepared.seams,
         )
 
@@ -581,7 +569,7 @@ def test_an_undrifted_capture_still_plays(monkeypatch, tmp_path, phase):
 def test_no_declared_volume_refuses_before_audio(
     monkeypatch, tmp_path, phase,
 ):
-    from jasper.active_speaker.session_volume_plan import (
+    from jasper.active_speaker.capture.session_volume import (
         SessionVolumePlan, SessionVolumePlanError,
     )
 
@@ -639,7 +627,7 @@ def test_a_loud_fader_that_will_not_come_down_emits_nothing(
 
 @pytest.mark.parametrize("phase", [PHASE_CHECK, PHASE_VERIFY])
 def test_an_unready_plan_never_gets_its_fader_raised(monkeypatch, tmp_path, phase):
-    from jasper.active_speaker.session_volume_plan import SessionVolumePlanError
+    from jasper.active_speaker.capture.session_volume import SessionVolumePlanError
 
     cam = _StubCam(volume_db=HOUSEHOLD_DB)
     played: list[str] = []

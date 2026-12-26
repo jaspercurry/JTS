@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from jasper.fanin import coupling as fanin_coupling
-from jasper.route import ring_wire
+from jasper.active_speaker.graph import ring_wire
 from jasper.route import ring_assets
 from jasper.fanin import ring_conf
 from jasper.camilla.config_contract import (
@@ -146,7 +146,7 @@ def read_loaded_camilla_graph(config_path: str | None = None) -> LoadedCamillaGr
     A two-stage leader passes its crossover path as ``config_path`` to inspect
     that stage alone.
     """
-    from jasper.active_speaker.environment import (  # lazy: import cost
+    from jasper.active_speaker.graph.proof.loaded_graph import (  # lazy: import cost
         read_camilla_statefile_config_path,
     )
 
@@ -375,7 +375,7 @@ def ring_edge_width_ready(
     """The shm_ring PREFLIGHT gate: do ALL the declaring ends state one wire?
 
     THE INVARIANT. For each ring, ``(sample_format, channels)`` is resolved once
-    per box by ``jasper.route.ring_wire.resolve_ring_wire``, and every end that
+    per box by ``jasper.active_speaker.graph.ring_wire.resolve_ring_wire``, and every end that
     declares a geometry must declare exactly that. Any end that cannot ⇒ refuse
     to arm: the gate fails closed and retains applied changes —
     never a fallback (ADR-0100) — naming the end and the value it declared.
@@ -562,7 +562,7 @@ def graph_at_active_ring_endpoint(
     graphs = [graph]
     capture_device = RING_CAPTURE_DEVICE
     if graph.devices.get("playback_type") == "File":
-        from jasper.active_speaker.environment import read_camilla_statefile_config_path  # lazy: cycle through playback_route
+        from jasper.active_speaker.graph.proof.loaded_graph import read_camilla_statefile_config_path  # lazy: import cost
 
         if (
             graph.devices.get("capture_device") != RING_CAPTURE_DEVICE
@@ -629,11 +629,11 @@ def graph_at_active_ring_endpoint(
 
 def ring_roleful_unattended_ready() -> tuple[bool, str]:
     """Admit an applied candidate that matches the live declaration."""
-    from jasper.active_speaker.candidate_bank import CandidateBankRefusal  # lazy: candidate lookup boundary
-    from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state  # lazy: import cost
-    from jasper.active_speaker.candidate_parts import candidate_from_applied_profile  # lazy: import cost
-    from jasper.active_speaker.measurement_emit import load_tuning_declaration, require_candidate_speaker_identity  # lazy: import cost
-    from jasper.active_speaker.output_contract import classify_output_contract  # lazy: import cost
+    from jasper.active_speaker.tune.bank import CandidateBankRefusal  # lazy: candidate lookup boundary
+    from jasper.active_speaker.tune.applied import load_applied_baseline_profile_state  # lazy: import cost
+    from jasper.active_speaker.tune.base import candidate_from_applied_profile  # lazy: import cost
+    from jasper.active_speaker.tune.compile import load_tuning_declaration, require_candidate_speaker_identity  # lazy: import cost
+    from jasper.active_speaker.graph.output_contract import classify_output_contract  # lazy: import cost
     from jasper.output.topology import OutputTopologyError  # lazy: import cost
     from jasper.output.topology_store import load_output_topology_strict  # lazy: import cost
 

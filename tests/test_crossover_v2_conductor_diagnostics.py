@@ -7,26 +7,17 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from jasper.active_speaker.branch_chain import confirmed_protection_sections
-from jasper.active_speaker.crossover_v2.intervention import LINEARIZATION_MIN_PAIRED_OCCURRENCES
-from jasper.active_speaker.crossover_v2.intervention import compose_sigma_db as _compose_sigma_db
-from jasper.active_speaker.crossover_v2.journey import (
-    PHASE_CHECK,
-    PHASE_MEASURE,
-    PHASE_VERIFY,
-)
-from jasper.active_speaker.crossover_v2_flow import CrossoverV2Session
-from jasper.active_speaker.crossover_v2.programs import GAIN_CAP_BACKOFF_DB, PILOT_LEVEL_DELTA_DB
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
+from jasper.active_speaker.graph.branch_chain import confirmed_protection_sections
+from jasper.active_speaker.drivers.branch_fit import LINEARIZATION_MIN_PAIRED_OCCURRENCES
+from jasper.active_speaker.drivers.branch_fit import compose_sigma_db as _compose_sigma_db
+from jasper.active_speaker.plan.phases import PHASE_CHECK, PHASE_MEASURE, PHASE_VERIFY
+from jasper.active_speaker.run.analysis_session import CrossoverV2Session
+from jasper.active_speaker.plan.stimuli import GAIN_CAP_BACKOFF_DB, PILOT_LEVEL_DELTA_DB
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
 from jasper.audio_measurement.evidence_reasons import REASON_FIT_TOO_FEW_SWEEPS, EvidenceUnavailable
-from jasper.audio_measurement.program import (
-    RoleBand,
-    BASE_STIMULUS_PEAK_DBFS,
-)
-from jasper.audio_measurement.program_analysis import (
-    ProgramAnalysis,
-    analyze_program_capture,
-)
+from jasper.audio_measurement.stimulus.program import RoleBand, BASE_STIMULUS_PEAK_DBFS
+from jasper.audio_measurement.program_analysis.model import ProgramAnalysis
+from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
 from tests.crossover_v2_fixtures import (
     FC_HZ,
     FakeSeams,
@@ -80,11 +71,11 @@ def _profiled_conductor(*, woofer_peak: float, tweeter_peak: float):
 )
 def test_composed_programs_admit_at_shaped_caps(tmp_path, woofer_peak, tweeter_peak):
     """Driver caps: admission checks CHECK and MEASURE; VERIFY has only its clamp."""
-    from jasper.active_speaker.program_admission import (
+    from jasper.active_speaker.capture.admission import (
         ProgramAdmissionError,
         readmit_program_from_wav,
     )
-    from jasper.audio_measurement.program import write_program_wav
+    from jasper.audio_measurement.stimulus.program import write_program_wav
 
     c, topology, profile, targets, sv = _profiled_conductor(
         woofer_peak=woofer_peak, tweeter_peak=tweeter_peak
@@ -147,11 +138,11 @@ def test_verify_pilot_pair_preserves_delta_after_clamp():
 
 def test_uncapped_check_program_would_be_refused_regression(tmp_path):
     """Driver caps: without a level per role the program is over the tweeter's cap."""
-    from jasper.active_speaker.program_admission import (
+    from jasper.active_speaker.capture.admission import (
         ProgramAdmissionRefusal,
         readmit_program_from_wav,
     )
-    from jasper.audio_measurement.program import build_check_program, write_program_wav
+    from jasper.audio_measurement.stimulus.program import build_check_program, write_program_wav
 
     c, topology, profile, targets, sv = _profiled_conductor(
         woofer_peak=-8.0, tweeter_peak=-65.0
@@ -174,7 +165,7 @@ def test_verify_wav_rendered_sample_peak_respects_min_cap(tmp_path):
 
     from scipy.io import wavfile
 
-    from jasper.audio_measurement.program import write_program_wav
+    from jasper.audio_measurement.stimulus.program import write_program_wav
 
     c, _topology, _profile, _targets, sv = _profiled_conductor(
         woofer_peak=-8.0, tweeter_peak=-65.0
@@ -193,11 +184,11 @@ def test_verify_wav_rendered_sample_peak_respects_min_cap(tmp_path):
 
 
 def test_jts3_derived_hf_ceiling_drives_production_conductor_composition(tmp_path):
-    from jasper.active_speaker.excitation_safety_plan import (
+    from jasper.active_speaker.declaration.excitation_limits import (
         resolve_driver_excitation_ceilings,
     )
-    from jasper.active_speaker.program_admission import readmit_program_from_wav
-    from jasper.audio_measurement.program import write_program_wav
+    from jasper.active_speaker.capture.admission import readmit_program_from_wav
+    from jasper.audio_measurement.stimulus.program import write_program_wav
 
     from tests.crossover_v2_fixtures import SESSION_VOLUME_DB
     from tests.test_active_speaker_program_admission import _profile_and_targets
@@ -331,10 +322,7 @@ def test_compose_sigma_db_floors_at_the_tiers_own_tolerable_value():
 def test_compose_sigma_db_floor_is_behaviorally_inert_on_repeatability_limit():
     """A sigma at or below the tolerable value already puts ``repeatability_limit`` at
     its ceiling, so the floor cannot change the envelope."""
-    from jasper.active_speaker.linearization_envelope import (
-        compute_sigma_curve,
-        repeatability_limit,
-    )
+    from jasper.active_speaker.drivers.envelope import compute_sigma_curve, repeatability_limit
 
     own = _resp_with_repeats("woofer", 2)
     sibling = _resp_with_repeats("tweeter", 2)

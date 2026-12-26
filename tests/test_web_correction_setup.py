@@ -5,7 +5,7 @@
 """Hardware-free tests for the measurement daemon's pages and dispatch."""
 from __future__ import annotations
 
-from jasper.active_speaker.crossover_v2 import refusal_copy
+from jasper.active_speaker import refusals
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, EvidenceUnavailable
 from jasper.web import correction_crossover_v2_volume as v2volume
 from jasper.web import correction_crossover_v2_state as v2state
@@ -271,11 +271,8 @@ def test_flow_error_reaching_the_500_arm_is_copy_not_a_programmer_string(
     monkeypatch,
 ):
     """#1833"""
-    from jasper.active_speaker.crossover_v2.refusal_copy import (
-        REASON_PROGRAM_UNPLAYABLE,
-        REASON_REGISTRY,
-    )
-    from jasper.active_speaker.crossover_v2.contracts import (  # lazy: avoid measurement-stack import cost on unused paths
+    from jasper.active_speaker.refusals import REASON_PROGRAM_UNPLAYABLE, REASON_REGISTRY
+    from jasper.active_speaker.plan.vocabulary import (  # lazy: avoid measurement-stack import cost on unused paths
         CrossoverV2FlowError,
     )
 
@@ -322,7 +319,7 @@ def test_the_500_arm_still_reports_unmapped_failures_verbatim(monkeypatch):
 def test_coded_refusal_carries_its_resolution_action_in_the_400_body(
     monkeypatch, caplog,
 ):
-    from jasper.active_speaker.crossover_v2.refusal_copy import (
+    from jasper.active_speaker.refusals import (
         REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID,
         REASON_REGISTRY,
     )
@@ -335,7 +332,7 @@ def test_coded_refusal_carries_its_resolution_action_in_the_400_body(
     spec = REASON_REGISTRY[REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID]
 
     def _refuse_coded(*_a, **_k):
-        raise refusal_copy.CrossoverV2Refused(
+        raise refusals.CrossoverV2Refused(
             spec.message, code=REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID
         )
 
@@ -356,7 +353,7 @@ def test_coded_refusal_carries_its_resolution_action_in_the_400_body(
     )
 
     def _refuse_uncoded(*_a, **_k):
-        raise refusal_copy.CrossoverV2Refused(
+        raise refusals.CrossoverV2Refused(
             "the woofer and tweeter measurement targets are not both active"
         )
 
@@ -456,7 +453,7 @@ def test_an_apply_400_is_always_recorded_fault_as_error_refusal_as_warning(
     # The refusal: the same 400, one level down.
     caplog.clear()
     monkeypatch.setattr(v2host_mod, "handle_v2_apply", _raise(
-        refusal_copy.CrossoverV2Refused("nothing to apply")
+        refusals.CrossoverV2Refused("nothing to apply")
     ))
     with caplog.at_level(logging.WARNING, logger=correction_capture.logger.name):
         resp = _drive("/crossover/v2/apply", method="POST", body=b"{}")
@@ -516,8 +513,9 @@ def test_program_graph_startup_recovery_is_exact_and_fail_closed(
 ):
     import asyncio
     from contextlib import asynccontextmanager
-    from jasper.active_speaker.camilla_yaml import (
-        emit_active_speaker_program_config, protected_neutral_program_origin,
+    from jasper.active_speaker.graph.emit.program import (
+        emit_active_speaker_program_config,
+        protected_neutral_program_origin,
     )
     from jasper.camilla import apply as dsp_apply
     from tests.test_active_speaker_program_config import (
@@ -647,7 +645,7 @@ def test_failed_graph_restore_serves_in_recovery_and_refuses_other_doors(monkeyp
     monkeypatch.setattr(correction_crossover_backend, "status_payload", lambda: {"crossover_v2": {}})
     correction_setup._recover_crossover_state()
     status, _ = correction_crossover_flow.handle_status()
-    assert status["crossover_v2"]["failure"]["code"] == refusal_copy.REASON_GRAPH_RESTORE_FAILED
+    assert status["crossover_v2"]["failure"]["code"] == refusals.REASON_GRAPH_RESTORE_FAILED
 
     def post(path):
         resp = _drive(path, method="POST", body=b"{}")
@@ -660,7 +658,7 @@ def test_failed_graph_restore_serves_in_recovery_and_refuses_other_doors(monkeyp
         v2volume.set_volume_plan_for_tests(None)
     assert post("/crossover/capture-cancel") == (200, {"status": "stopping"})
     code, body = post("/crossover/v2/session")
-    assert (code, body["code"], opened) == (409, refusal_copy.REASON_GRAPH_RESTORE_FAILED, [])
+    assert (code, body["code"], opened) == (409, refusals.REASON_GRAPH_RESTORE_FAILED, [])
     camilla["up"] = True
     assert post("/crossover/v2/session")[0] == 200
     assert opened == ["session"] and correction_runtime.graph_restore_failed is False
@@ -685,7 +683,7 @@ def test_service_start_restores_the_fader_a_killed_run_left(
     """A kill skips the run's ``finally``; the next start restores the level."""
     import asyncio
 
-    from jasper.active_speaker import session_volume_plan as volume_plan
+    from jasper.active_speaker.capture import session_volume as volume_plan
 
     fader = {"db": -27.0}
     writes: list[float] = []
@@ -788,7 +786,7 @@ def test_recover_volume_routes_to_the_v2_plan(monkeypatch):
     button dead."""
     import json
 
-    from jasper.active_speaker.session_volume_plan import SessionVolumeRestoreResult
+    from jasper.active_speaker.capture.session_volume import SessionVolumeRestoreResult
 
     monkeypatch.setattr(
         _common, "guard_mutating_request", lambda handler: True
@@ -899,7 +897,7 @@ def test_recover_volume_ignores_a_legacy_volume_safety_file(
 def test_apply_bank_refusal_returns_a_refusal_envelope(monkeypatch, tmp_path):
     import asyncio
     from jasper.web import correction_crossover_v2_apply as apply_host
-    from jasper.active_speaker.candidate_bank import CandidateBankRefusal
+    from jasper.active_speaker.tune.bank import CandidateBankRefusal
     from tests.test_correction_crossover_v2_endpoints import _bank_for_apply, _seed_alternative_apply
 
     monkeypatch.setattr(v2state, "_state_path_override", tmp_path / "v2_state.json")

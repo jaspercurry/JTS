@@ -28,26 +28,24 @@ from jasper.audio_measurement.program_analysis.response import (
 )
 from scipy.signal import butter, fftconvolve, resample_poly, sosfilt, sosfreqz
 
-from jasper.active_speaker.crossover_v2.planning import analysis_json
-from jasper.active_speaker.measurement_programs import POSE_KIND_SEAT, SEAT_LEVEL
-from jasper.audio_measurement import (
-    deconv,
-    gating,
-    program_analysis,
-    snr_policy,
-)
-from jasper.audio_measurement.alignment import (
+from jasper.active_speaker.run.analysis_record import analysis_json
+from jasper.active_speaker.plan.programs import POSE_KIND_SEAT, SEAT_LEVEL
+from jasper.audio_measurement.response import deconv, gating, snr_policy
+from jasper.audio_measurement import program_analysis
+from jasper.audio_measurement.program_analysis import dispatch as program_analysis_dispatch
+from jasper.audio_measurement.program_analysis import model as program_analysis_model
+from jasper.audio_measurement.response.alignment import (
     GCC_UPSAMPLE,
     _gcc_correlation,
     _gcc_local_peak_snap,
     gcc_phat,
 )
-from jasper.audio_measurement.quality_model import DRIVER
-from jasper.audio_measurement.wired_capture import WIRED_POST_ROLL_S
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.audio_measurement.calibration import MicSensitivity
-from jasper.audio_measurement.level import stimulus_level
-from jasper.audio_measurement.program import (
+from jasper.audio_measurement.response.quality_model import DRIVER
+from jasper.audio_measurement.mic.wired_capture import WIRED_POST_ROLL_S
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.mic.calibration import MicSensitivity
+from jasper.audio_measurement.response.level import stimulus_level
+from jasper.audio_measurement.stimulus.program import (
     AMBIENT_SEGMENT_ID,
     KIND_SUMMED_SWEEP,
     KIND_SWEEP,
@@ -63,13 +61,10 @@ from jasper.audio_measurement.program import (
     occurrence_index,
     render_program_pcm,
 )
-from jasper.audio_measurement.comparison_bands import (
-    branch_snr_band_hz,
-    overlap_band_hz,
-)
+from jasper.audio_measurement.response.comparison_bands import branch_snr_band_hz, overlap_band_hz
 from jasper.audio_measurement.program_analysis import alignment_pairs, dispatch
 from jasper.audio_measurement.program_analysis.summary import timing_fit_json as summary_timing_fit_json
-from jasper.audio_measurement.timing_verification import timing_next_action
+from jasper.audio_measurement.program_analysis.timing_verification import timing_next_action
 from jasper.audio_measurement.program_analysis.summed_fit import alignment_delay_grid, fit_summed_alignment, summed_fit_comparator
 from jasper.audio_measurement.program_analysis.model import (
     ANALYSIS_NFFT,
@@ -108,18 +103,17 @@ from jasper.audio_measurement.program_analysis.model import (
     DISCONTINUITY_UNRESOLVED,
     sweep_band_crest_factor_db,
 )
-from jasper.audio_measurement.program_analysis import (
+from jasper.audio_measurement.program_analysis.model import (
     ALIGNMENT_OK,
     IR_POST_MS,
     IR_PRE_MS,
     ConfiguredPathConditioningError,
     MeasurementGeometry,
     MeasurementPriors,
-    deconvolve_window,
-    analysis_diagnostic_summary,
-    analyze_program_capture,
-    solve_branch_trims,
 )
+from jasper.audio_measurement.program_analysis.response import deconvolve_window, solve_branch_trims
+from jasper.audio_measurement.program_analysis.summary import analysis_diagnostic_summary
+from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
 from jasper.audio_measurement.program_analysis.locate import locate_global_offset, locate_segments
 from jasper.audio_measurement.program_analysis.summary import (
     driver_alignment_snr_verdict,
@@ -140,19 +134,12 @@ from jasper.audio_measurement.program_analysis.dispatch import (
 )
 from jasper.audio_measurement.program_analysis.drift import estimate_drift
 from jasper.audio_measurement.program_analysis.signals import _band_average_db, _complex_tf, _peak_dbfs
-from jasper.active_speaker.branch_chain import (
-    crossover_response_complex,
-    radiating_band_hz,
-)
-from jasper.active_speaker.crossover_section import CrossoverSection
-from jasper.active_speaker.crossover_v2 import capture_dispatch as _capture_dispatch
-from jasper.active_speaker.crossover_v2.refusal_copy import (
-    REASON_CAPTURE_OVERRUN, REASON_LOCATE_FAILED,
-)
-from jasper.active_speaker.driver_protection import driver_protection_profile
-from jasper.active_speaker.excitation_safety_plan import (
-    resolve_driver_excitation_ceilings,
-)
+from jasper.active_speaker.graph.branch_chain import crossover_response_complex, radiating_band_hz
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection
+from jasper.active_speaker.run import take_verdict as _capture_dispatch
+from jasper.active_speaker.refusals import REASON_CAPTURE_OVERRUN, REASON_LOCATE_FAILED
+from jasper.active_speaker.declaration.driver_protection import driver_protection_profile
+from jasper.active_speaker.declaration.excitation_limits import resolve_driver_excitation_ceilings
 from tests._flat_lin_corpus import (
     CDHORN_CALIBRATION,
     CDHORN_ROOT,
@@ -472,7 +459,7 @@ def _checkpoint_priors(fc_hz, protection):
             _transfers(protection), _transfers(configured), tweeter_sign=1,
         ),
         crossover_fc_hz=fc_hz,
-        # An independent copy of ``crossover_v2.priors.candidate_required_band_hz``:
+        # An independent copy of ``crossover.analysis_priors.candidate_required_band_hz``:
         # a drift in the owner must disagree here.
         candidate_required_band_hz_by_role={
             role: (min(radiating_band_hz(sec)[0], lo),
@@ -850,7 +837,7 @@ def test_diagnostic_summary_names_the_band_behind_each_driver_snr_pair():
     worst = resp.snr["worst_relevant"]
     assert worst["band_id"] == "mid"
 
-    summary = analysis_diagnostic_summary(program_analysis.ProgramAnalysis(
+    summary = analysis_diagnostic_summary(program_analysis_model.ProgramAnalysis(
         phase=PROGRAM_PHASE_MEASURE, stimulus_id="test", locations=(),
         driver_responses=(resp,),
     ))
@@ -861,7 +848,7 @@ def test_diagnostic_summary_names_the_band_behind_each_driver_snr_pair():
 
 def test_diagnostic_summary_snr_band_is_none_not_a_stand_in_label():
     """`worst_band_verdict` can select a band that carries no `band_id`."""
-    resp = program_analysis.DriverResponse(
+    resp = program_analysis_model.DriverResponse(
         role="tweeter",
         freqs_hz=np.linspace(100.0, 20000.0, 64),
         magnitude_db=np.zeros(64),
@@ -872,7 +859,7 @@ def test_diagnostic_summary_snr_band_is_none_not_a_stand_in_label():
         }},
         validity_floor_hz=None,
     )
-    summary = analysis_diagnostic_summary(program_analysis.ProgramAnalysis(
+    summary = analysis_diagnostic_summary(program_analysis_model.ProgramAnalysis(
         phase=PROGRAM_PHASE_MEASURE, stimulus_id="test", locations=(),
         driver_responses=(resp,),
     ))
@@ -885,7 +872,7 @@ def test_diagnostic_summary_snr_band_is_none_not_a_stand_in_label():
 def test_diagnostic_summary_alignment_snr_trio_is_none_when_the_block_predates_it():
     """A ``snr`` dict with no ``"alignment"`` key must not raise: the three keys
     are present with ``None``."""
-    resp = program_analysis.DriverResponse(
+    resp = program_analysis_model.DriverResponse(
         role="tweeter",
         freqs_hz=np.linspace(100.0, 20000.0, 64),
         magnitude_db=np.zeros(64),
@@ -896,7 +883,7 @@ def test_diagnostic_summary_alignment_snr_trio_is_none_when_the_block_predates_i
         }},
         validity_floor_hz=None,
     )
-    summary = analysis_diagnostic_summary(program_analysis.ProgramAnalysis(
+    summary = analysis_diagnostic_summary(program_analysis_model.ProgramAnalysis(
         phase=PROGRAM_PHASE_MEASURE, stimulus_id="test", locations=(),
         driver_responses=(resp,),
     ))
@@ -1322,7 +1309,7 @@ def test_discontinuity_unresolved_survives_the_durable_diagnostic_summary():
         discontinuity_samples=DISCONTINUITY_UNRESOLVED,
         discontinuity_after_segment="",
     )
-    analysis = program_analysis.ProgramAnalysis(
+    analysis = program_analysis_model.ProgramAnalysis(
         phase=PROGRAM_PHASE_MEASURE, stimulus_id="test", locations=(), drift=drift,
     )
     summary = analysis_diagnostic_summary(analysis)
@@ -1496,7 +1483,7 @@ def test_adjacent_alignment_cancels_clock_drift(sweep_count, eps):
         assert result.delay_us == pytest.approx(expected_delay_us, abs=2.0)
         expected_residual = -eps * (sweeps[2].start_sample - sweeps[0].start_sample) / SR * 1e6
         assert result.alignment_drift_residual_us == pytest.approx(expected_residual, abs=3.0)
-    analysis = program_analysis.ProgramAnalysis(prog.phase, prog.stimulus_id, (), alignment=result)
+    analysis = program_analysis_model.ProgramAnalysis(prog.phase, prog.stimulus_id, (), alignment=result)
     for fields in (analysis_diagnostic_summary(analysis), analysis_json(analysis)):
         assert fields["alignment_pair_count"] == sweep_count - 1
         assert fields["alignment_pair_spread_us"] == pytest.approx(result.alignment_pair_spread_us, abs=.0005)
@@ -1734,7 +1721,7 @@ def test_build_candidate_banks_the_seed_it_scored(snapped):
     )
 
     seed = -physical_gap_us if snapped is None else snapped
-    evidence = analysis_json(program_analysis.ProgramAnalysis(phase="measure", stimulus_id="seed", locations=(), candidate=candidate,
+    evidence = analysis_json(program_analysis_model.ProgramAnalysis(phase="measure", stimulus_id="seed", locations=(), candidate=candidate,
         alignment=dataclasses.replace(alignment, delay_us=candidate.delay_us, seed_delay_us=alignment.delay_us)))
     assert evidence["alignment_seed_delay_us"] == seed
     assert evidence["gcc_delay_us"] == -650.0
@@ -2836,7 +2823,7 @@ def test_measure_level_solve_is_per_driver_on_the_jts3_shape():
 
 def test_sweep_band_crest_factor_matches_the_rendered_sweep():
     """The crest law is measured against the real stimulus (#1838)."""
-    from jasper.audio_measurement.sweep import synchronized_swept_sine
+    from jasper.audio_measurement.stimulus.sweep import synchronized_swept_sine
 
     def measured_crest_db(x, sample_rate, lo, hi):
         n = x.size
@@ -4044,7 +4031,7 @@ def _cdhorn_run5_analysis(monkeypatch):
     import glob
     import wave
 
-    from jasper.audio_measurement.calibration import parse_calibration_text
+    from jasper.audio_measurement.mic.calibration import parse_calibration_text
 
     def load(path: str) -> np.ndarray:
         with wave.open(path) as handle:
@@ -4088,7 +4075,7 @@ def _cdhorn_run5_analysis(monkeypatch):
 
 
 def _cdhorn_run5_envelope(role, response):
-    from jasper.active_speaker.linearization_envelope import compose_envelope
+    from jasper.active_speaker.drivers.envelope import compose_envelope
 
     band = CDHORN_RUN5_BANDS_HZ[role]
     seed = compose_envelope(
@@ -4105,7 +4092,7 @@ def _cdhorn_run5_envelope(role, response):
 @requires_cdhorn
 def test_level_match_frame_agrees_with_the_fit_frame_on_the_jts3_corpus(forecast_trims, monkeypatch):
     """Pinned from an offline replay of a real session."""
-    from jasper.active_speaker.linearization_fit import fit_driver_linearization
+    from jasper.active_speaker.drivers.fit import fit_driver_linearization
 
     analysis, program, capture, offset, calibration = _cdhorn_run5_analysis(monkeypatch)
     candidate = analysis.candidate
@@ -4178,7 +4165,7 @@ def test_alignment_snr_uses_the_shared_sweep_band(monkeypatch):
 
 @pytest.mark.parametrize("bins", [4097, 262145])
 def test_summed_fit_sliced_comparator_matches_full_axis(bins):
-    from jasper.audio_measurement import analysis
+    from jasper.audio_measurement.response import magnitude as response_magnitude
     freqs = np.linspace(0, SR / 2, bins)
     W = np.ones(bins, dtype=complex)
     T = .45 * np.exp(.02j * (freqs / FC_HZ) ** 2)
@@ -4187,7 +4174,7 @@ def test_summed_fit_sliced_comparator_matches_full_axis(bins):
     score = summed_fit_comparator(W, T, reference, (1200, 5000), 0)
     predicted = 20 * np.log10(abs(predicted_branch_sum(W, T, 0, 0, 1, freqs_hz=freqs, residual_delay_us=125)))
     band = (freqs >= 1200) & (freqs <= 5000)
-    error = (analysis.smooth_fractional_octave(freqs, measured, 6) - analysis.smooth_fractional_octave(freqs, predicted, 6))[band]
+    error = (response_magnitude.smooth_fractional_octave(freqs, measured, 6) - response_magnitude.smooth_fractional_octave(freqs, predicted, 6))[band]
     assert score(1, 125) == pytest.approx(np.std(error), rel=0, abs=1e-9)
 
 
@@ -4459,7 +4446,7 @@ def test_a_takes_level_is_read_from_its_located_sweeps_not_the_room_before_them(
     loud = quiet.copy()
     loud[:SR // 2] += np.random.default_rng(1).normal(0.0, 0.3, SR // 2)
 
-    levels = [program_analysis.analyze_program_capture(program, capture, SR).stimulus_levels[0]
+    levels = [program_analysis_dispatch.analyze_program_capture(program, capture, SR).stimulus_levels[0]
               for capture in (quiet, loud)]
 
     assert levels[0].level_db - levels[0].floor_db > 40.0
@@ -4485,7 +4472,7 @@ def test_a_level_probe_reads_each_burst_it_played_at_its_own_gain(band_hz, start
     capture[thump:thump + SR // 20] += 0.3 * np.sin(2 * np.pi * np.sqrt(band_hz[0] * band_hz[1]) * np.arange(SR // 20) / SR)
     capture += np.random.default_rng(3).normal(0.0, 10 ** (-55 / 20), capture.size)
 
-    analysis = program_analysis.analyze_program_capture(program, capture, SR)
+    analysis = program_analysis_dispatch.analyze_program_capture(program, capture, SR)
 
     readings = {reading.gain_db: reading for reading in analysis.stimulus_levels}
     assert -30.0 not in readings
@@ -4524,7 +4511,7 @@ def _echoey_probe(*, stopped_in: int, dropped: int | None = None, arrival: float
 
 
 def _probe_verdict(program, capture, spl, report=None):
-    analysis = program_analysis.analyze_program_capture(program, capture, SR, capture_report=report)
+    analysis = program_analysis_dispatch.analyze_program_capture(program, capture, SR, capture_report=report)
     return analysis, _capture_dispatch.assess(analysis, phase=program.phase, program=program, spl=spl,
                                               pose_level=SEAT_LEVEL)
 

@@ -16,27 +16,24 @@ from typing import Any, Mapping
 
 import pytest
 
-from jasper.active_speaker.bundles import open_bundle
-from jasper.active_speaker.candidate_bank import CANDIDATE_ARTIFACT_GLOB
-from jasper.active_speaker.commissioning_evidence_store import (
+from jasper.active_speaker.takes.bundle import open_bundle
+from jasper.active_speaker.tune.bank import CANDIDATE_ARTIFACT_GLOB
+from jasper.active_speaker.takes.evidence_store import (
     CommissioningEvidenceStore,
     CommissioningEvidenceStoreError,
     CommissioningEvidenceStoreErrorCode,
 )
-from jasper.active_speaker.crossover_v2 import spatial
-from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
-from jasper.active_speaker.crossover_v2.contracts import (
-    MEASURE_KIND_BASELINE,
-    MEASURE_KIND_CANDIDATE,
-)
-from jasper.active_speaker.crossover_v2.round_inputs import round_artifact_dir
-from jasper.active_speaker.crossover_v2.record_store import BankedRecordStore
-from jasper.active_speaker.measured_crossover_candidate import (
+from jasper.active_speaker.takes import curve_records
+from jasper.active_speaker.plan.vocabulary import POSITION_EVIDENCE_KIND
+from jasper.active_speaker.plan.vocabulary import MEASURE_KIND_BASELINE, MEASURE_KIND_CANDIDATE
+from jasper.active_speaker.takes.round_inputs import round_artifact_dir
+from jasper.active_speaker.takes.store import BankedRecordStore
+from jasper.active_speaker.tune.candidate import (
     MeasuredCrossoverCandidate,
     MeasuredCrossoverCandidateError,
 )
-from jasper.active_speaker.profile import ActiveSpeakerPreset
-from jasper.active_speaker.run_manifest import RUN_MANIFEST_KIND
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
+from jasper.active_speaker.takes.manifest import RUN_MANIFEST_KIND
 from tests._log_events import event_fields
 from tests.active_speaker_fixtures import mono_output_topology
 from tests.test_active_speaker_profile import _two_way_preset
@@ -129,9 +126,7 @@ async def test_a_take_with_no_evidence_blocks_stays_exactly_as_bankable(real_sto
 
 async def test_a_banked_block_is_in_the_file_and_still_indexes(real_store):
     """The two things only the REAL store can be asked about the blocks."""
-    from jasper.active_speaker.crossover_v2.record_index import (
-        bundle_measurements,
-    )
+    from jasper.active_speaker.takes.index import bundle_measurements
 
     record_id = await real_store.bank({**_take(), **_EVIDENCE_BLOCKS})
 
@@ -146,8 +141,8 @@ def _measure_analysis(*, floors_hz: tuple[float, ...]):
     """One role's MEASURE analysis, and the program that declares its band."""
     import numpy as np
 
-    from jasper.audio_measurement.program import KIND_SWEEP
-    from jasper.audio_measurement.program_analysis import DriverResponse
+    from jasper.audio_measurement.stimulus.program import KIND_SWEEP
+    from jasper.audio_measurement.program_analysis.model import DriverResponse
 
     freqs = np.geomspace(20.0, 20_000.0, 256)
 
@@ -178,7 +173,7 @@ async def test_a_measure_takes_fit_inputs_reach_the_bytes_on_disk(real_store):
 
     record_id = await real_store.bank({
         **_take(kind=MEASURE_KIND_CANDIDATE),
-        "curves": spatial.analysis_curve_records(analysis, program),
+        "curves": curve_records.analysis_curve_records(analysis, program),
     })
 
     (curve,) = _banked_file(real_store, record_id)["curves"]

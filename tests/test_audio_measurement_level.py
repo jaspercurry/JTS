@@ -6,7 +6,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from jasper.audio_measurement.level import piston_step_db, stimulus_level
+from jasper.audio_measurement.response.level import piston_step_db, stimulus_level
 
 SR = 48_000
 BAND = (20.0, 2000.0)

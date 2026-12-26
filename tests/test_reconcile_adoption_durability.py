@@ -22,11 +22,9 @@ from pathlib import Path
 from jasper.active_speaker.state_paths import (
     BASELINE_PROFILE_STATE_ENV as STATE_PATH_ENV,
 )
-from jasper.active_speaker.baseline_profile import (
-    applied_profile_displacement,
-)
+from jasper.active_speaker.tune.applied import applied_profile_displacement
 from jasper.sound.profile import SimpleEq, SoundProfile, save_profile
-from jasper.sound.runtime import (
+from jasper.active_speaker.tune.apply.preference_eq import (
     _config_without_id_header,
     reconcile_current_dsp,
 )
@@ -90,14 +88,14 @@ def _reigning_candidate_box(tmp_path: Path, monkeypatch):
 async def test_a_kept_candidate_survives_the_deploy_reconcile(
     tmp_path: Path, monkeypatch, caplog,
 ):
-    from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state
+    from jasper.active_speaker.tune.applied import load_applied_baseline_profile_state
     from jasper.platform.paths import camilla_statefile
-    from jasper.active_speaker.graph_selector import write_camilla_statefile
+    from jasper.active_speaker.tune.apply.select import write_camilla_statefile
 
     candidate, config_dir, camilla = _reigning_candidate_box(tmp_path, monkeypatch)
     profile_path = tmp_path / "sound_profile.json"
     save_profile(SoundProfile(), profile_path)
-    caplog.set_level(logging.INFO, logger="jasper.sound.runtime")
+    caplog.set_level(logging.INFO, logger="jasper.active_speaker.tune.apply.preference_eq")
     payload = await reconcile_current_dsp(
         profile_path=profile_path, config_dir=config_dir, camilla_factory=lambda: camilla,
     )
@@ -152,7 +150,7 @@ async def test_the_reconcile_writes_only_what_the_shared_recompose_produces(
     tmp_path: Path, monkeypatch,
 ):
     """ONE DERIVER: the reconcile chooses the destination, never the content."""
-    from jasper.sound.runtime import _render_saved_dsp_on_carrier
+    from jasper.active_speaker.tune.apply.preference_eq import _render_saved_dsp_on_carrier
 
     candidate, config_dir, camilla = _reigning_candidate_box(tmp_path, monkeypatch)
     profile_path = tmp_path / "sound_profile.json"
@@ -232,11 +230,9 @@ async def test_changed_intent_still_re_emits_over_a_kept_candidate(
     # a different-looking copy of the same DSP).
     assert "sound_simple_bass" in emitted
     # And the anchor held, so the round can still name its own entry graph.
-    from jasper.active_speaker.baseline_profile import (
-        load_applied_baseline_profile_state,
-    )
+    from jasper.active_speaker.tune.applied import load_applied_baseline_profile_state
 
     from jasper.platform.paths import camilla_statefile
-    from jasper.active_speaker.graph_selector import write_camilla_statefile
+    from jasper.active_speaker.tune.apply.select import write_camilla_statefile
     write_camilla_statefile(camilla_statefile(), await camilla.get_config_file_path())
     assert applied_profile_displacement(load_applied_baseline_profile_state()) == ""

@@ -22,23 +22,29 @@ from unittest.mock import Mock
 
 import pytest
 
-from jasper.active_speaker import arm_walk as aw, candidate_bank, preflight_live, round_bank, round_packet, wizard_client as wc
-from jasper.active_speaker import commissioning_coordinator, measurement_view, plan_run, round_copy
+from jasper.active_speaker.run import arm_walk as aw, preflight_facts, wizard_client as wc
+from jasper.active_speaker.tune import bank as tune_bank
+from jasper.active_speaker.rounds import bank as rounds_bank, packet as rounds_packet
+from jasper.active_speaker.rounds import setup_steps
+from jasper.active_speaker.run import plan_choices, runner, words as run_words
+from jasper.active_speaker.run.schedule import prepare_plan_captures
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
-from jasper.active_speaker.bundles import SESSIONS_DIR_ENV, mark_state
-from jasper.active_speaker.candidate_bank import publish_authored_candidate
-from jasper.active_speaker.candidate_parts import candidate_from_design_draft
-from jasper.active_speaker.crossover_v2.conductor_context import resolve_conductor_context
-from jasper.active_speaker.crossover_v2.refusal_copy import REASON_REGISTRY, CrossoverV2Refused
-from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
-from jasper.active_speaker.measurement import active_driver_targets
-from jasper.active_speaker.measurement_programs import (
-    RUNNABLE_PROGRAMS, available_presets, near_field_drivers, preset, programs_for_topology, run_preset,
+from jasper.active_speaker.takes.bundle import mark_state
+from jasper.active_speaker.state_paths import SESSIONS_DIR_ENV
+from jasper.active_speaker.tune.bank import publish_authored_candidate
+from jasper.active_speaker.tune.base import candidate_from_design_draft
+from jasper.active_speaker.plan.speaker_inputs import resolve_conductor_context
+from jasper.active_speaker.refusals import REASON_REGISTRY, CrossoverV2Refused
+from jasper.active_speaker.takes.round_inputs import round_inputs
+from jasper.active_speaker.declaration.driver_targets import active_driver_targets
+from jasper.active_speaker.plan.programs import (
+    RUNNABLE_PROGRAMS, available_presets, near_field_drivers, preset, programs_for_topology,
+    run_preset,
 )
-from jasper.active_speaker.movers import MOVERS
-from jasper.active_speaker.preflight import PreflightReport, preflight
-from jasper.active_speaker.round_copy import round_lines
-from jasper.active_speaker.run_request import REQUEST_KEYS, RunRequest, resolve_plan
+from jasper.active_speaker.plan.movers import MOVERS
+from jasper.active_speaker.run.preflight import PreflightReport, preflight
+from jasper.active_speaker.run.words import round_lines
+from jasper.active_speaker.run.request import REQUEST_KEYS, RunRequest, resolve_plan
 from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import tune, tune_run
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, LOCAL_STATE_PATHS
@@ -57,14 +63,13 @@ from tests.test_arm_walk import (
 )
 from tests.test_correction_crossover_v2_endpoints import _inline_context
 from tests.test_correction_crossover_v2_conductor_context import stereo_declaration
-from jasper.active_speaker import design_draft
-from jasper.active_speaker.playback_route import ACTIVE_PLAYBACK_DEVICE_ENV
+from jasper.active_speaker.declaration import draft as declaration_draft
+from jasper.active_speaker.graph.output_route import ACTIVE_PLAYBACK_DEVICE_ENV
 from jasper.output import topology_store as output_topology_store
 from tests.test_crossover_v2_tuning_scope import tuning_profile as tuning_profile, _room_candidate
-from jasper.active_speaker.preflight import PreflightIssue
+from jasper.active_speaker.run.preflight import PreflightIssue
 from tests.test_preflight import ready_facts
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
-
 
 
 class _FakeResponse:
@@ -212,7 +217,7 @@ def door(monkeypatch):
     store = _RecordingCheckStore()
     for target, name, value in (
         (v2host, "resolve_conductor_context", lambda _status: context),
-        (preflight_live, "read_preflight_facts",
+        (preflight_facts, "read_preflight_facts",
          lambda plan, *, context=None, **kw: tune_run.read_preflight_facts(plan, **kw)),
         (v2volume, "session_volume_plan", lambda: SimpleNamespace(needs_recovery=False)),
         (v2volume, "v2_volume_recovery_active", lambda: False),
@@ -342,7 +347,7 @@ def test_a_tune_is_named_by_a_unique_start_and_an_ambiguous_one_lists_its_matche
     assert code == EXIT_OK and _posted_plan(opener).candidates == ("base", fingerprint)
 
     twins = [fingerprint[:8] + "0" * 56, fingerprint[:8] + "1" * 56]
-    monkeypatch.setattr(candidate_bank, "_verified_candidates",
+    monkeypatch.setattr(tune_bank, "_verified_candidates",
                         lambda paths: [SimpleNamespace(fingerprint=one) for one in twins])
     opener = _opener(session=_STAGED)
     code, body = _tune(["measure", "--tune", fingerprint[:8]], opener, monkeypatch, capsys)
@@ -556,7 +561,7 @@ def test_wait_stop_posts_the_stop_only_for_a_live_run(status, session_id, monkey
 @pytest.mark.parametrize("mover", MOVERS)
 def test_wait_placed_releases_only_confirmed_holds_then_waits(joining, mover, monkeypatch, capsys):
     """The run still holds the next spot, so the wait answers at once."""
-    from jasper.active_speaker.crossover_v2.position_gate import POSITION_READY_ENDPOINT
+    from jasper.active_speaker.run.position_gate import POSITION_READY_ENDPOINT
     hold = {"index": 1, "attempt": 1, "mover": mover, "prompt": {"title": "Place it", "body": "At the seat."}}
     opener = _run_opener({"status": "awaiting_join" if joining else "running",
                           "join" if joining else "position_pending": hold})
@@ -627,20 +632,20 @@ def test_wait_banks_a_round_that_a_restart_cut(record, monkeypatch, capsys, tmp_
     session = round_inputs(bank_measure_round(tmp_path / "live")).session_dir
     mark_state(session, "closed")
     monkeypatch.setenv(SESSIONS_DIR_ENV, str(session.parent))
-    banked, _ = round_bank.finish_round(session)
+    banked, _ = rounds_bank.finish_round(session)
     whole = (banked.path / "provenance.json").read_text()
     (banked.path / "provenance.json").unlink()
     if record == "older":
         newer = shutil.copytree(session, session.with_name("newer"))
         info = json.loads((newer / "info.json").read_text())
         (newer / "info.json").write_text(json.dumps({**info, "session_id": "newer", "started_at": info["started_at"] + 60}))
-        assert round_bank.finish_round(newer)[0].path.name == "newer"
+        assert rounds_bank.finish_round(newer)[0].path.name == "newer"
     elif record:
         (banked.path / "provenance.json").write_text(whole if record == "whole" else record)
     (banked.path / "left-by-the-first-bank").touch()
     if record == "disk full":
         with monkeypatch.context() as patch:
-            patch.setattr(round_packet, "write_round_packet", Mock(side_effect=OSError(errno.ENOSPC, record)))
+            patch.setattr(rounds_packet, "write_round_packet", Mock(side_effect=OSError(errno.ENOSPC, record)))
             code, body = _tune(["wait", "--timeout", "0"], _opener(), monkeypatch, capsys)
         assert (code, _calls(body)) == (EXIT_WRITE_FAILED, [tune_call("wait", "--timeout", "0", installed=True)])
 
@@ -685,12 +690,12 @@ def test_wait_lists_a_banked_rounds_coverage_as_the_page_does(capsys, monkeypatc
     """The live facts count no unmeasured spot; only the banked packet lists them."""
     progress = {"status": "complete", "round_dir": "round-1", "takes": 0, "not_measured": 0}
     covered = ["first covered spot", "second covered spot"]
-    monkeypatch.setattr(round_copy, "packet_lines", lambda directory: covered if directory == "round-1" else [])
+    monkeypatch.setattr(run_words, "packet_lines", lambda directory: covered if directory == "round-1" else [])
     monkeypatch.setattr(tune_run, "wait_for_round", lambda *a, on_progress, **kw: (
         on_progress(progress), {"status": "terminal", "captured": False})[1])
     assert tune_run._wait(None, SimpleNamespace(verb="wait", detail=False), timeout_s=1) == 0
     printed = capsys.readouterr().err.splitlines()
-    assert printed[:len(covered)] == covered == measurement_view.round_status({"run": progress})
+    assert printed[:len(covered)] == covered == plan_choices.round_status({"run": progress})
     assert not set(round_lines(progress)) & set(printed)
 
 
@@ -741,9 +746,9 @@ def test_the_wait_returns_when_the_run_waits_for_this_client_to_confirm(mover, s
 
 
 def test_wait_publishes_operator_stop_reason(tmp_path):
-    banked = round_bank.BankedRound(tmp_path, {})
+    banked = rounds_bank.BankedRound(tmp_path, {})
     (tmp_path / "packet.json").write_text(json.dumps({"result": "partial", "reason": "user_stopped"}))
-    answer = round_packet.wait_answer(banked, {"result": "failed", "reason": None}, verbose=False)
+    answer = rounds_packet.wait_answer(banked, {"result": "failed", "reason": None}, verbose=False)
     assert answer["reason"] == "user_stopped"
 
 
@@ -780,7 +785,7 @@ def test_a_finished_wait_states_how_the_run_ended(capture, state, reason, banked
     nobody joined banks nothing."""
     if banked:
         (tmp_path / "packet.json").write_text(json.dumps({"preset": "room/seat"}))
-        monkeypatch.setattr(round_bank, "bank_round", lambda path, **kw: round_bank.BankedRound(tmp_path, {"views": []}))
+        monkeypatch.setattr(rounds_bank, "bank_round", lambda path, **kw: rounds_bank.BankedRound(tmp_path, {"views": []}))
         monkeypatch.setattr(tune_run, "_round_session_dir", lambda run: str(tmp_path))
         opener = _run_opener(capture)
     else:
@@ -800,12 +805,12 @@ def test_a_finished_wait_states_how_the_run_ended(capture, state, reason, banked
 
 @pytest.mark.parametrize("detail", [False, True])
 def test_wait_banks_the_round_once_and_names_its_views(monkeypatch, capsys, tmp_path, detail):
-    from jasper.cli.round_views import run_bookkeeping
+    from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
 
     views = [{"view": "frequency", "status": "written", "out": "frequency_view.json", "image": "frequency.png"}]
-    banked = round_bank.BankedRound(tmp_path, {"manifest": "run_manifest.json", "views": views})
+    banked = rounds_bank.BankedRound(tmp_path, {"manifest": "run_manifest.json", "views": views})
     calls = []
-    monkeypatch.setattr(round_bank, "bank_round", lambda path, **kw: calls.append((path, kw)) or banked)
+    monkeypatch.setattr(rounds_bank, "bank_round", lambda path, **kw: calls.append((path, kw)) or banked)
     monkeypatch.setattr(tune_run, "_round_session_dir", lambda run: str(tmp_path))
     opener = _run_opener({"status": "complete", "run": {"status": "complete", "manifest": "run_manifest.json"}})
     (tmp_path / "frequency.png").touch()
@@ -824,10 +829,10 @@ def test_wait_banks_the_round_once_and_names_its_views(monkeypatch, capsys, tmp_
 def test_wait_prints_a_banked_rounds_coverage_once(monkeypatch, capsys, tmp_path):
     """The run's last progress block already holds the page's coverage lines."""
     covered = ["first covered spot", "second covered spot"]
-    banked = round_bank.BankedRound(tmp_path, {"manifest": "run_manifest.json", "views": []})
-    monkeypatch.setattr(round_bank, "bank_round", lambda path, **kw: banked)
+    banked = rounds_bank.BankedRound(tmp_path, {"manifest": "run_manifest.json", "views": []})
+    monkeypatch.setattr(rounds_bank, "bank_round", lambda path, **kw: banked)
     monkeypatch.setattr(tune_run, "_round_session_dir", lambda run: str(tmp_path))
-    monkeypatch.setattr(round_copy, "packet_lines", lambda directory: covered)
+    monkeypatch.setattr(run_words, "packet_lines", lambda directory: covered)
     monkeypatch.setattr(tune_run, "packet_lines", lambda directory: covered)
     opener = _run_opener({"status": "complete", "run": {"status": "complete", "round_dir": str(tmp_path)}})
     monkeypatch.setattr(tune_run, "WizardClient", partial(wc.WizardClient, opener=opener))
@@ -879,7 +884,7 @@ def test_a_rear_pair_at_custom_bearings_plans_branch_takes_on_the_applied_base(
     assert code == EXIT_OK
     assert [(row["pose"][1], row["candidate_id"], row["graph_scope"], row["regime"]) for row in body["schedule"]] == [
         (0, "base", "candidate_branches", "branches"), (30, "base", "candidate_branches", "branches")]
-    assert candidate_bank.banked_candidates() == []
+    assert tune_bank.banked_candidates() == []
 
 
 @pytest.mark.parametrize("choice_id", ["room/seat", "rear/pair", "nearfield/each"])
@@ -890,19 +895,19 @@ def test_one_request_is_one_plan_from_the_cli_the_page_and_the_door(
     topology, context = mono_output_topology(), _inline_context()
     context = with_rear_target(replace(context, topology=topology,
                                        driver_bands={role.role: role.band for role in context.roles_bands}))
-    monkeypatch.setattr("jasper.active_speaker.crossover_v2.conductor_context.resolve_conductor_context",
+    monkeypatch.setattr("jasper.active_speaker.plan.speaker_inputs.resolve_conductor_context",
                         lambda *_args, **_kwargs: context)
-    monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda **_: {
+    monkeypatch.setattr(setup_steps, "load_commissioning_view", lambda **_: {
         "programs": RUNNABLE_PROGRAMS, "near_field_drivers": near_field_drivers(topology),
         "next_action": {"program": "speaker"}})
-    body = next(c for c in measurement_view.round_choices({}, choice_id) if c["id"] == choice_id)["action"]["body"]
+    body = next(c for c in plan_choices.round_choices({}, choice_id) if c["id"] == choice_id)["action"]["body"]
     monkeypatch.setattr(tune_run, "load_output_topology", lambda: topology)
     _, asked = tune_run.read_request(tune.build_parser().parse_args(["measure", "--request", json.dumps(body["request"])]))
     by_cli = tune_run.preflight_run(asked)
     admitted: list = []
     monkeypatch.setattr(v2host, "preflight", lambda *args: admitted.append(preflight(*args)) or admitted[-1])
     monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _status: context)
-    monkeypatch.setattr(preflight_live, "read_preflight_facts", lambda plan, **_kw: ready_facts(plan))
+    monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **_kw: ready_facts(plan))
     monkeypatch.setattr(v2volume, "session_volume_plan", lambda: SimpleNamespace(needs_recovery=False))
     store = _RecordingCheckStore()
     monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda _topology: (store, store.session_id))
@@ -921,30 +926,30 @@ def test_the_page_and_the_session_preview_the_takes_the_run_plays(monkeypatch, c
     topology, context = mono_output_topology(), _inline_context()
     context = with_rear_target(replace(context, topology=topology,
                                        driver_bands={role.role: role.band for role in context.roles_bands}))
-    monkeypatch.setattr("jasper.active_speaker.crossover_v2.conductor_context.resolve_conductor_context",
+    monkeypatch.setattr("jasper.active_speaker.plan.speaker_inputs.resolve_conductor_context",
                         lambda *_args, **_kwargs: context)
-    monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda **_: {
+    monkeypatch.setattr(setup_steps, "load_commissioning_view", lambda **_: {
         "programs": RUNNABLE_PROGRAMS, "near_field_drivers": near_field_drivers(topology),
         "next_action": {"program": "speaker"}})
     previewed: list = []
-    preview = plan_run.preview_schedule
+    preview = runner.preview_schedule
 
     def spy(*args):
         previewed.append((args, preview(*args)))
         return previewed[-1][1]
 
-    monkeypatch.setattr(plan_run, "preview_schedule", spy)
-    body = next(c for c in measurement_view.round_choices({}, choice_id) if c["id"] == choice_id)["action"]["body"]
+    monkeypatch.setattr(runner, "preview_schedule", spy)
+    body = next(c for c in plan_choices.round_choices({}, choice_id) if c["id"] == choice_id)["action"]["body"]
     (_, priced, _), page = previewed[0][0], previewed[0][1]
     request = resolve_plan(RunRequest.from_mapping(body["request"]), targets=lambda side: near_field_drivers(topology, side))
-    captures = plan_run.prepare_plan_captures(request, roles_bands=context.roles_bands)
+    captures = prepare_plan_captures(request, roles_bands=context.roles_bands)
     assert [capture.stop for capture in priced] == [capture.stop for capture in captures]
     one = preview(request, captures, context)
     assert page["measurements_per_pose"] == one["measurements_per_pose"]
     assert page["estimated_seconds"] == pytest.approx(one["estimated_seconds"])
 
     monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _status: context)
-    monkeypatch.setattr(preflight_live, "read_preflight_facts", lambda plan, **_kw: ready_facts(plan))
+    monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **_kw: ready_facts(plan))
     monkeypatch.setattr(v2volume, "session_volume_plan", lambda: SimpleNamespace(needs_recovery=False))
     store = _RecordingCheckStore()
     monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda _topology: (store, store.session_id))
@@ -994,9 +999,9 @@ def test_plan_lists_every_preset_and_prices_what_the_page_offers(monkeypatch, ca
     context, programs = _speaker_context(topology), programs_for_topology(topology)
     monkeypatch.setattr(tune_run, "resolve_conductor_context", lambda *_args, **_kwargs: context)
     monkeypatch.setattr(tune_run, "conductor_status", lambda: {})
-    monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda **_: {
+    monkeypatch.setattr(setup_steps, "load_commissioning_view", lambda **_: {
         "programs": programs, "near_field_drivers": near_field_drivers(topology), "next_action": {"program": programs[0]}})
-    offered = {choice["id"] for choice in measurement_view.round_choices({})}
+    offered = {choice["id"] for choice in plan_choices.round_choices({})}
 
     code, body = _tune(["plan", "--detail"], _opener(), monkeypatch, capsys)
 
@@ -1042,7 +1047,7 @@ def test_plan_names_the_step_the_speaker_needs_next(monkeypatch, capsys, action,
     topology = _rear_pair("mono")[1]
     monkeypatch.setattr(tune_run, "resolve_conductor_context", lambda *_args, **_kwargs: _speaker_context(topology))
     monkeypatch.setattr(tune_run, "conductor_status", lambda: {})
-    monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda **_: {"next_action": action})
+    monkeypatch.setattr(setup_steps, "load_commissioning_view", lambda **_: {"next_action": action})
     code, body = _tune(["plan"], _opener(), monkeypatch, capsys)
     assert code == EXIT_OK and _calls(body)[0] == tune_call(*words, installed=True)
 
@@ -1062,13 +1067,13 @@ def test_plan_refuses_two_sides_with_different_caps_with_each_sides_number(monke
     """ADR-0477: the catalog and the preflight answer alike."""
     topology, view, status = stereo_declaration(caps=(-40.0, -30.0))
     monkeypatch.setattr(output_topology_store, "load_output_topology", lambda *a, **k: topology)
-    monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: view)
+    monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: view)
     monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
     monkeypatch.setattr(tune_run, "conductor_status", lambda: status)
-    monkeypatch.setattr(preflight_live, "conductor_status", lambda: status)
+    monkeypatch.setattr(preflight_facts, "conductor_status", lambda: status)
     for name, value in (("require_wired_mic", lambda: SimpleNamespace(model_key="minidsp_umik2")),
                         ("resolved_household_sensitivity", lambda device: None), ("read_output_volume", dict)):
-        monkeypatch.setattr(preflight_live, name, value)
+        monkeypatch.setattr(preflight_facts, name, value)
 
     code, body = _tune(["plan", *words], _opener(), monkeypatch, capsys)
 
@@ -1154,7 +1159,7 @@ def test_measure_names_a_lost_response(preflight_ready, monkeypatch, capsys):
 
 
 def test_status_fault_history_keeps_each_code_once():
-    from jasper.active_speaker.crossover_v2.position_gate import PositionGate
+    from jasper.active_speaker.run.position_gate import PositionGate
     gate = PositionGate()
     gate.publish({"fault": "capture_clipped", "attempt": 1})
     gate.publish({"fault": "capture_clipped", "attempt": 2})
@@ -1206,10 +1211,10 @@ def test_a_plan_prices_the_run_it_resolves(monkeypatch, capsys, admitted):
         assert _calls(answered) == [tune_call("plan", "--program", "room", installed=True)]
     assert (body["subject"], body["parameters"]["program"], body["parameters"]["level_db"]) == ({}, "room/seat", None)
     plan = resolve_plan(RunRequest(program="room"), targets=lambda side: ())
-    run = plan_run.prepare_plan_captures(plan, roles_bands=context.roles_bands)
+    run = prepare_plan_captures(plan, roles_bands=context.roles_bands)
     seats = len(run_preset("room").poses)
     assert body["price"] == {"captures": seats, "mic_moves": seats,
-                             "seconds": round(plan_run.preview_schedule(plan, run, context)["estimated_seconds"])}
+                             "seconds": round(runner.preview_schedule(plan, run, context)["estimated_seconds"])}
     assert not opener.requests
 
 
@@ -1328,8 +1333,8 @@ def test_an_arm_measure_owns_the_arm_until_parked(ending, preflight_ready, arm_r
         return {"status": "timeout", "reason": "wait_timeout"}
     monkeypatch.setattr(tune_run, "wait_for_round", wait)
     monkeypatch.setattr(tune_run, "_round_session_dir", lambda _: "/bank")
-    monkeypatch.setattr(round_bank, "finish_round", lambda _: (SimpleNamespace(path=Path("/bank")), None))
-    monkeypatch.setattr(round_packet, "wait_answer", lambda *a, **kw: {"round_dir": "/bank", "result": "complete"})
+    monkeypatch.setattr(rounds_bank, "finish_round", lambda _: (SimpleNamespace(path=Path("/bank")), None))
+    monkeypatch.setattr(rounds_packet, "wait_answer", lambda *a, **kw: {"round_dir": "/bank", "result": "complete"})
     monkeypatch.setattr(tune_run, "packet_lines", lambda _: [])
     argv = ["measure", "--poses", "0", "--mover", "arm", "--attest-rig-clear",
             "--base-url", "http://127.0.0.1:8080", "--hostname", "jts.local"]

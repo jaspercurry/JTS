@@ -9,22 +9,12 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from jasper.active_speaker.crossover_v2.round_views import set_directivity
-from jasper.cli._refusal import EXIT_UNREADABLE, stage
-
-from ._common import (
-    ARTIFACT_BY_VIEW,
-    _ROUND_DIR_HELP,
-    _ROUND_DIR_METAVAR,
-    _ROUND_TOOL_ERRORS,
-    _write,
-    add_set_argument,
-    answer,
-    calibration_id,
-    default_out,
-    resolve_set,
-    round_inputs,
-    subject,
+from jasper.active_speaker.diagnosis.view_catalog import ARTIFACT_BY_VIEW
+from jasper.active_speaker.drivers.directivity import set_directivity
+from jasper.active_speaker.takes.round_inputs import default_out, resolve_set, round_inputs, subject
+from jasper.cli._refusal import _ROUND_DIR_HELP, EXIT_UNREADABLE, answer, stage
+from jasper.cli.round_views._common import (
+    _ROUND_DIR_METAVAR, _ROUND_TOOL_ERRORS, _write, add_set_argument, calibration_id,
 )
 
 

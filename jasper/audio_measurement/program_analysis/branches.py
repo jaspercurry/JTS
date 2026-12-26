@@ -8,10 +8,12 @@ from dataclasses import replace
 
 import numpy as np
 
-from .check import _pilot_verdicts
-from .drift import estimate_drift
-from .model import MeasurementGeometry, ProgramAnalysis
-from .response import deconvolve_window, driver_response, _radiated_band_hz, recorded_impulse
+from jasper.audio_measurement.program_analysis.check import _pilot_verdicts
+from jasper.audio_measurement.program_analysis.drift import estimate_drift
+from jasper.audio_measurement.program_analysis.model import MeasurementGeometry, ProgramAnalysis
+from jasper.audio_measurement.program_analysis.response import (
+    _radiated_band_hz, deconvolve_window, driver_response, recorded_impulse,
+)
 
 
 def analyze_branches(program, capture, sample_rate, global_offset, locations, calibration, priors,

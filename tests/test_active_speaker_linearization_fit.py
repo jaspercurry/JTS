@@ -11,14 +11,14 @@ import math
 import numpy as np
 import pytest
 
-from jasper.active_speaker.linearization_envelope import (
+from jasper.active_speaker.drivers.envelope import (
     DEFAULT_ENVELOPE_GRID_HZ,
     ReasonCode,
     compose_envelope,
 )
-from jasper.active_speaker._common import DRIVER_CLASSES
-from jasper.active_speaker.measured_crossover_candidate import linearization_filters_by_role
-from jasper.active_speaker.linearization_fit import (
+from jasper.active_speaker.declaration.driver_fields import DRIVER_CLASSES
+from jasper.active_speaker.tune.candidate import linearization_filters_by_role
+from jasper.active_speaker.drivers.fit import (
     CUT_ONLY_VOCABULARY,
     HF_CONTINUATION_POLICY,
     HF_REALIZATION_TOLERANCE_DB,
@@ -42,7 +42,6 @@ from jasper.active_speaker.linearization_fit import (
     _boost_exclusion_verdicts,
     _core_or_fallback_mask,
     _lift_stage,
-    ladder_smooth,
     _power_band_average_db,
     _shelf_stage,
     _solve_band_mask,
@@ -50,21 +49,22 @@ from jasper.active_speaker.linearization_fit import (
     fit_driver_linearization,
     reduce_cuts_for_lift,
 )
-from jasper.active_speaker.branch_target import (
+from jasper.active_speaker.drivers.envelope import ladder_smooth
+from jasper.active_speaker.graph.branch_target import (
     SIGNIFICANT_GAIN_DB,
     STOPBAND_GAIN_MARGIN_OCTAVES,
 )
-from jasper.active_speaker.branch_chain import (
+from jasper.active_speaker.graph.branch_chain import (
     branch_headroom_db,
     crossover_response_db,
     radiating_band_hz,
 )
-from jasper.active_speaker.camilla_yaml import linearization_slot
-from jasper.audio_measurement.analysis import smooth_fractional_octave
-from jasper.audio_measurement.peq import PEQ, predicted_response
-from jasper.audio_measurement.program_analysis import DriverResponse
+from jasper.active_speaker.graph.emit.filters import linearization_slot
+from jasper.audio_measurement.response.magnitude import smooth_fractional_octave
+from jasper.audio_measurement.response.peq import PEQ, predicted_response
+from jasper.audio_measurement.program_analysis.model import DriverResponse
 from jasper.platform.biquad import HEADROOM_MARGIN_DB, SHELF_Q, filter_response_db
-from jasper.active_speaker.crossover_section import CrossoverSection
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection
 
 _NATIVE_FREQS_HZ = np.linspace(100.0, 22_000.0, 4096)
 
@@ -630,9 +630,7 @@ def test_linearization_filters_by_role_on_already_reduced_shape_is_empty():
 def test_hf_min_occurrences_matches_flow_paired_gate():
     """LOCKSTEP pin: the fit engine and the conductor must agree on the N>=3
     paired gate."""
-    from jasper.active_speaker.crossover_v2.intervention import (
-        LINEARIZATION_MIN_PAIRED_OCCURRENCES,
-    )
+    from jasper.active_speaker.drivers.branch_fit import LINEARIZATION_MIN_PAIRED_OCCURRENCES
     assert _HF_MIN_OCCURRENCES == LINEARIZATION_MIN_PAIRED_OCCURRENCES
 
 
@@ -850,8 +848,8 @@ def test_cd_horn_insufficient_occurrences_suppress_the_stage():
 
 def test_cd_horn_adds_nothing_when_slots_are_exhausted(monkeypatch):
     """The flattening loop has already spent every filter slot."""
-    import jasper.active_speaker.linearization_fit as fit_mod
-    from jasper.audio_measurement.peq import PEQ
+    import jasper.active_speaker.drivers.fit as fit_mod
+    from jasper.audio_measurement.response.peq import PEQ
     eight = [
         PEQ(freq=1000.0 + 100.0 * i, q=2.0, gain=-1.0)
         for i in range(MAX_FILTERS_PER_DRIVER)
@@ -865,7 +863,7 @@ def test_cd_horn_adds_nothing_when_slots_are_exhausted(monkeypatch):
 def test_cd_horn_fit_quality_suppresses_when_realization_cannot_track(monkeypatch):
     """Without the peaking residual fit, the Lowshelf alone cannot match the
     corner: the whole stage must go, not ship a wrong shape."""
-    import jasper.active_speaker.linearization_fit as fit_mod
+    import jasper.active_speaker.drivers.fit as fit_mod
     monkeypatch.setattr(fit_mod, "design_peq", lambda *a, **k: [])
     fit = _cd_horn_fit("compression_horn")
     assert fit.filters == ()
@@ -1200,7 +1198,7 @@ _Q_FLOOR_CONSEQUENCE = (
 def test_the_boost_path_pins_its_own_q_floor_instead_of_inheriting_one():
     """``design_peq``'s ``q_min`` is a default argument, not a clamp: a call site
     that omits it inherits another module's default."""
-    import jasper.active_speaker.linearization_fit as fit_mod
+    import jasper.active_speaker.drivers.fit as fit_mod
 
     captured: list[dict] = []
     real = fit_mod.design_peq
@@ -1562,7 +1560,7 @@ def test_reduce_cuts_still_refuses_a_material_overshoot():
 
 
 def test_the_cut_reduction_epsilon_is_the_modules_own_materiality_floor():
-    import jasper.active_speaker.linearization_fit as fit_mod
+    import jasper.active_speaker.drivers.fit as fit_mod
 
     assert _CUT_REDUCTION_EPS_DB == fit_mod.ENVELOPE_NONZERO_EPS_DB
     # Above real biquad leakage, below the smallest gain this module emits.
@@ -1720,7 +1718,7 @@ def _solve_band_fit(
     vocabulary: FitVocabulary = FitVocabulary(allow_boost=True),
 ):
     """The production call shape; ``(0, inf)`` is the band a one-way box gets."""
-    from jasper.active_speaker.branch_target import branch_target
+    from jasper.active_speaker.graph.branch_target import branch_target
 
     return fit_driver_linearization(
         resp, envelope,
@@ -1767,8 +1765,8 @@ def test_the_solve_band_is_the_declared_band_widened_by_the_branchs_own_margin(
     fc_hz, order,
 ):
     """One band vocabulary: the solve band's outer edge IS
-    :attr:`~jasper.active_speaker.branch_target.BranchTarget.gain_band_hz`'s."""
-    from jasper.active_speaker.branch_target import branch_target
+    :attr:`~jasper.active_speaker.graph.branch_target.BranchTarget.gain_band_hz`'s."""
+    from jasper.active_speaker.graph.branch_target import branch_target
 
     resp, envelope, sections, band, solve_top_hz = _solve_band_fixture(
         # Shallow enough to stay above the adaptive trim's floor (one cut budget
@@ -1854,7 +1852,7 @@ def test_a_fit_that_never_reaches_the_solve_edge_is_byte_identical():
 
 
 def test_the_solve_band_reports_the_realized_in_band_residual():
-    from jasper.active_speaker.branch_target import branch_target
+    from jasper.active_speaker.graph.branch_target import branch_target
 
     dip = -_bell(_NATIVE_FREQS_HZ, 600.0, 10.0, 0.2)
     resp, envelope, sections, band, _top = _solve_band_fixture(in_band_extra=dip)
@@ -2116,7 +2114,7 @@ def test_lift_drops_trailing_boosts_until_the_composed_charge_fits(monkeypatch, 
     band = (grid >= 200) & (grid <= 3000)
     measured = np.full_like(grid, -10.0)
     boosts = [PEQ(freq=1400, q=2, gain=3), PEQ(freq=1600, q=2, gain=3)]
-    monkeypatch.setattr("jasper.active_speaker.linearization_fit.design_peq", lambda *a, **k: boosts)
+    monkeypatch.setattr("jasper.active_speaker.drivers.fit.design_peq", lambda *a, **k: boosts)
     lift = _lift_stage(grid, measured, np.zeros_like(grid), envelope, band, (),
                        FitVocabulary(allow_boost=True, composed_boost_cap_db=cap),
                        measured_db=measured)

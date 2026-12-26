@@ -13,7 +13,7 @@ import pytest
 
 from jasper.chip_aec import alignment as alignment
 from jasper.chip_aec import shipped as shipped
-from jasper.audio_measurement import alignment as kernel_alignment
+from jasper.audio_measurement.response import alignment as kernel_alignment
 from jasper.chip_aec.alignment import (
     AlignmentArtifact,
     AlignmentIdentity,

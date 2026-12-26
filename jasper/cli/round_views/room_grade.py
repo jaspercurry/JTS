@@ -11,24 +11,14 @@ import sys
 from pathlib import Path
 from typing import Any, Mapping
 
-from jasper.active_speaker.crossover_v2.room_prescription import (
-    RoomPrescriptionRefused,
-)
-from jasper.active_speaker.round_view_builders import room_grade_payload
-from jasper.cli._refusal import EXIT_UNREADABLE, StageFailed, stage
-
-from ._common import (
-    ARTIFACT_BY_VIEW, RoundSetRefused,
-    _ROUND_DIR_HELP,
-    _ROUND_DIR_METAVAR,
-    _ROUND_TOOL_ERRORS,
-    _write,
-    add_set_argument, answer,
-    calibration_id,
-    refused_by_name,
-    round_inputs,
-    set_view_out,
-    subject,
+from jasper.active_speaker.diagnosis.view_catalog import ARTIFACT_BY_VIEW
+from jasper.active_speaker.room.prescription import RoomPrescriptionRefused
+from jasper.active_speaker.rounds.view_builders import room_grade_payload
+from jasper.active_speaker.takes.manifest import RoundSetRefused
+from jasper.active_speaker.takes.round_inputs import round_inputs, set_view_out, subject
+from jasper.cli._refusal import _ROUND_DIR_HELP, EXIT_UNREADABLE, StageFailed, answer, stage
+from jasper.cli.round_views._common import (
+    _ROUND_DIR_METAVAR, _ROUND_TOOL_ERRORS, _write, add_set_argument, calibration_id, refused_by_name,
 )
 
 

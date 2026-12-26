@@ -12,13 +12,13 @@ from pathlib import Path
 from typing import Any
 
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
-from jasper.active_speaker.crossover_v2.round_inputs import subject
-from jasper.active_speaker.measurement_programs import RUNNABLE_PROGRAMS
-from jasper.active_speaker.round_view_artifacts import view_rows
-from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS
+from jasper.active_speaker.takes.round_inputs import subject
+from jasper.active_speaker.plan.programs import RUNNABLE_PROGRAMS
+from jasper.active_speaker.diagnosis.view_catalog import view_rows
+from jasper.active_speaker.refusals import NEXT_CALLS
 from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
-from jasper.active_speaker.tuning_status import round_rows, round_status, speaker_status
+from jasper.active_speaker.rounds.status import round_rows, round_status, speaker_status
 
 from ._refusal import _ROUND_DIR_HELP, EXIT_OK, EXIT_UNREADABLE, answer, failed, help_from_rows, round_ref
 

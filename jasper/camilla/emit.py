@@ -261,7 +261,7 @@ def emit_master_gain_pipeline(
     The ``master_gain`` step name is part of the config contract. Its mapping
     is an identity placeholder on every shape but one: a mono passive topology
     folds both program channels onto its single declared output there
-    (``jasper.sound.camilla_yaml._master_gain_mixer_yaml``). Active-speaker
+    (``jasper.active_speaker.graph.emit.flat._master_gain_mixer_yaml``). Active-speaker
     configs have no ``master_gain``.
 
     ``right_names=None`` duplicates ``left_names`` onto channel 1; a distinct

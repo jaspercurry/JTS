@@ -27,37 +27,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from jasper.camilla.volume_floor import DEFAULT_VOLUME_FLOOR_DB, normalize_volume_floor_db
 from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_json
-from jasper.camilla.volume_floor import (
-    DEFAULT_VOLUME_FLOOR_DB,
-    VOLUME_FLOOR_MAX_DB,
-    VOLUME_FLOOR_MIN_DB,
-    normalize_volume_floor_db,
-)
 from jasper.platform.biquad import FilterSpec
-from .profile import (
-    SoundProfile,
-    _coerce_bool,
-    _coerce_float,
-    build_sound_filter_slots,
-    load_profile,
-    loudness_compensation_db,
-)
 from jasper.platform.paths import resolve_state_path
+from jasper.sound.profile import (
+    SoundProfile, _coerce_bool, _coerce_float, build_sound_filter_slots, load_profile, loudness_compensation_db,
+)
 
 logger = logging.getLogger(__name__)
 
-__all__ = [
-    "DEFAULT_VOLUME_FLOOR_DB",
-    "HEADROOM_TRIM_MAX_DB",
-    "SoundSettings",
-    "VOLUME_FLOOR_MAX_DB",
-    "VOLUME_FLOOR_MIN_DB",
-    "load_sound_settings",
-    "output_trim_db",
-    "resolve_settings_path",
-    "save_sound_settings",
-]
 
 SETTINGS_PATH = "/var/lib/jasper/sound_settings.json"
 

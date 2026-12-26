@@ -13,20 +13,12 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from jasper.active_speaker.crossover_v2.harmonic_evidence import read_round_harmonics
-from jasper.cli._refusal import EXIT_UNREADABLE, stage
+from jasper.active_speaker.diagnosis.harmonics import read_round_harmonics
+from jasper.active_speaker.diagnosis.view_catalog import ARTIFACT_BY_VIEW
+from jasper.active_speaker.takes.round_inputs import round_inputs, subject
+from jasper.cli._refusal import EXIT_UNREADABLE, answer, stage
+from jasper.cli.round_views._common import _BUNDLE_DIR_METAVAR, _ROUND_TOOL_ERRORS, _write, calibration_id, resolved_out
 
-from ._common import (
-    ARTIFACT_BY_VIEW,
-    _BUNDLE_DIR_METAVAR,
-    _ROUND_TOOL_ERRORS,
-    _write,
-    answer,
-    calibration_id,
-    resolved_out,
-    round_inputs,
-    subject,
-)
 
 def _read(session_dir: Path) -> tuple[dict[str, Any], dict[str, list[list[float]]]]:
     """The view, and each swept role's bands as its takes read them."""

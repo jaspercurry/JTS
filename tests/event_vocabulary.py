@@ -23,10 +23,9 @@ FLAT_EVENT_NAMES: tuple[str, ...] = (
 # Removal condition: drop an entry when its prefix has one owner again; delete
 # the table when it is empty.
 PREFIX_OWNERS: dict[str, tuple[str, ...]] = {
-    "active_speaker": ("active_speaker",),
+    "active_speaker": ("active_speaker", "camilla"),
     "aec": ("aec", "control"),
     "aec_bridge": ("aec", "cli"),
-    "airplay": ("local_sources",),
     "bluetooth": ("bluetooth", "jasper", "web"),
     "correction": ("active_speaker", "audio_measurement", "measurement_window", "web"),
     "dsp": ("active_speaker", "camilla"),
@@ -34,24 +33,20 @@ PREFIX_OWNERS: dict[str, tuple[str, ...]] = {
     "ha": ("control", "tools", "web"),
     "household_credential": ("control", "web"),
     "http": ("control", "web"),
-    "local_sources": ("local_sources",),
     "measurement": ("measurement_window", "voice"),
     "mic": ("control", "voice"),
     "output_topology": ("audio_hardware", "output"),
     "peering": ("control", "peering", "voice"),
     "pricing": ("voice", "web"),
-    "sound": ("cli", "sound", "web"),
+    "sound": ("active_speaker", "cli", "web"),
     # Source events span the unprivileged client and root reconciler boundary.
     "source": ("control", "jasper", "local_sources"),
-    "source_intent": ("local_sources",),
     "spotify": ("local_sources", "voice", "web"),
     "transit": ("tools", "transit", "web"),
     "tts_fanin": ("fanin", "voice"),
-    "usage": ("voice",),
     "usb_mic": ("aec", "cli", "control", "usbsink"),
     "voice": ("voice", "web"),
     "volume": ("camilla", "control", "tools", "volume"),
-    "wake": ("voice",),
     "weather": ("tools", "web"),
     "wifi": ("net", "web"),
 }

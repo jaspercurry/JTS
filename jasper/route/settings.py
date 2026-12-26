@@ -8,7 +8,7 @@ route-policy vocabulary."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Literal, Mapping, Sequence, TypedDict
+from typing import Any, Literal, Mapping, Sequence
 
 from jasper.route.runtime_overrides import (
     DEFAULT_AUDIO_RUNTIME_OVERRIDES_PATH,
@@ -101,19 +101,6 @@ VALID_AUDIO_ROUTE_PROFILES = {
     ROUTE_CORRECTED_48K,
     ROUTE_USB_LOW_LATENCY_48K,
 }
-
-
-class EmitSoundConfigKwargs(TypedDict, total=False):
-    room_peqs_right: Any
-    channel_delays_ms: Any
-    playback_pipe_path: str | None
-    capture_device: str
-    capture_format: str
-    playback_device: str
-    playback_format: str
-    chunksize: int
-    target_level: int
-    queuelimit: int
 
 
 @dataclass(frozen=True)

@@ -790,7 +790,7 @@ class CamillaController:
 
     def _graph_replaced(self) -> None:
         if (self._host, self._port) == _primary_endpoint():
-            from jasper.active_speaker.audition_claim import graph_replaced  # lazy: import cost (keeps active_speaker out of every camilla importer)
+            from jasper.camilla.audition_claim import graph_replaced  # lazy: import cost (keeps active_speaker out of every camilla importer)
 
             graph_replaced()
 
@@ -844,7 +844,7 @@ class CamillaController:
         ``duck=False`` skips the fader bracket and keeps the writer lock. Two
         callers may ask for it: a graph CamillaDSP will update in place, which
         the caller proves by comparing the running graph against the wanted one
-        (:func:`jasper.sound.live_edit.plan_live_edit`, where a moved trim
+        (:func:`jasper.active_speaker.tune.apply.live_edit.plan_live_edit`, where a moved trim
         lands as a level step, accepted by ADR-0219); and the measurement
         session graph, installed ONCE into a session that already holds the
         fader with voice paused. Every other caller ducks.

@@ -19,18 +19,21 @@ from unittest.mock import Mock
 import pytest
 import yaml
 
-from jasper.active_speaker.angle_capture import played_layers, request_for_preset
-from jasper.active_speaker import baseline_apply, baseline_profile, baseline_record, candidate_bank, candidate_parts, graph_safety, wizard_client as wc
-from jasper.active_speaker.baseline_profile import REASON_NO_PREVIOUS_TUNE, baseline_candidate_fingerprint
-from jasper.active_speaker.candidate_bank import publish_authored_candidate
-from jasper.active_speaker.candidate_parts import candidate_from_design_draft
-from jasper.active_speaker.crossover_declaration import CROSSOVER_BELOW_DECLARED_FLOOR
-from jasper.active_speaker.crossover_envelope_v2 import build_crossover_envelope_v2
-from jasper.active_speaker.crossover_v2.prescription_document import judge_prescription_document
-from jasper.active_speaker.crossover_v2.refusal_copy import REASON_SAVED_TUNE_UNAVAILABLE, CrossoverV2Refused
-from jasper.active_speaker.design_draft import load_design_draft
-from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment, compile_candidate_config
-from jasper.active_speaker.measurement_programs import run_preset
+from jasper.active_speaker.run.stops import played_layers, request_for_preset
+from jasper.active_speaker.tune.apply import load as apply_load
+from jasper.active_speaker.tune import applied as tune_applied, applied_record, bank as tune_bank, base as tune_base
+from jasper.active_speaker.graph import predicates
+from jasper.active_speaker.run import wizard_client as wc
+from jasper.active_speaker.tune.applied import REASON_NO_PREVIOUS_TUNE, baseline_candidate_fingerprint
+from jasper.active_speaker.tune.bank import publish_authored_candidate
+from jasper.active_speaker.tune.base import candidate_from_design_draft
+from jasper.active_speaker.declaration.crossover import CROSSOVER_BELOW_DECLARED_FLOOR
+from jasper.active_speaker.run.mover_screens import build_crossover_envelope_v2
+from jasper.active_speaker.rounds.prescription.judge import judge_prescription_document
+from jasper.active_speaker.refusals import REASON_SAVED_TUNE_UNAVAILABLE, CrossoverV2Refused
+from jasper.active_speaker.declaration.draft import load_design_draft
+from jasper.active_speaker.tune.candidate import MeasuredCrossoverAlignment, compile_candidate_config
+from jasper.active_speaker.plan.programs import run_preset
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.cli import tune, tune_apply
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, STATUS_BY_CODE
@@ -239,8 +242,8 @@ def test_a_unique_start_of_a_tune_id_applies_the_whole_id(isolated_candidate_ban
 
 def test_an_ambiguous_start_refuses_and_lists_the_matches(monkeypatch, capsys):
     ids = ["ab" * 32, "ab" * 31 + "cd"]
-    monkeypatch.setattr(candidate_bank, "_iter_candidate_paths", lambda root: ids)
-    monkeypatch.setattr(candidate_bank, "_verified_candidates", lambda paths: [SimpleNamespace(fingerprint=p) for p in paths])
+    monkeypatch.setattr(tune_bank, "_iter_candidate_paths", lambda root: ids)
+    monkeypatch.setattr(tune_bank, "_verified_candidates", lambda paths: [SimpleNamespace(fingerprint=p) for p in paths])
     opener = _opener()
     code, body, _ = _apply_cli(["abab"], opener, monkeypatch, capsys, bank=True)
     assert (code, body["code"]) == (EXIT_REFUSED, ID_AMBIGUOUS)
@@ -274,7 +277,7 @@ def two_tunes(monkeypatch, tmp_path, isolated_candidate_bank):
     topology, _ = _seed_baseline_apply_environment(monkeypatch, tmp_path)
     base = publish_authored_candidate(candidate_from_design_draft(topology, load_design_draft(topology=topology)))
     (tmp_path / "baseline_profile.json").write_text(json.dumps({"status": "applied", "timing": T1,
-        "artifact_schema_version": baseline_profile.SCHEMA_VERSION, "kind": baseline_profile.BASELINE_PROFILE_KIND}))
+        "artifact_schema_version": tune_applied.SCHEMA_VERSION, "kind": tune_applied.BASELINE_PROFILE_KIND}))
     a = judge_prescription_document(document(base.fingerprint), base=base, evidence=timing_evidence(base, saved=T1))
     b = judge_prescription_document(document(base.fingerprint), base=base, evidence=timing_evidence(base))
     assert (a.analysis["resolution"]["alignment"], b.analysis["resolution"]["alignment"]) == ("saved", "measured")
@@ -291,16 +294,16 @@ def test_undo_restores_the_previous_tune_on_its_own_timing(two_tunes):
     a, b = (banked.fingerprint for banked in two_tunes)
     cam = _FakeApplyCam()
     _apply(cam, a)
-    first = baseline_profile.load_baseline_profile_state()
+    first = tune_applied.load_baseline_profile_state()
     _apply(cam, b)
-    record = baseline_profile.load_baseline_profile_state()
+    record = tune_applied.load_baseline_profile_state()
     assert first["timing"] != record["timing"]
     assert record["previous"] == {"tune": a, "at": first["applied_at"], "graph": first["config"]["sha256"],
                                   "timing": first["timing"]}
     assert len(json.dumps(record["previous"])) < 1024
 
     _apply(cam, undo=True)
-    undone = baseline_profile.load_baseline_profile_state()
+    undone = tune_applied.load_baseline_profile_state()
     assert undone["source"]["measured_candidate_fingerprint"] == a
     assert undone["timing"] == first["timing"]
     assert undone["recomposition_snapshot"] == first["recomposition_snapshot"]
@@ -308,14 +311,14 @@ def test_undo_restores_the_previous_tune_on_its_own_timing(two_tunes):
     assert undone["previous"]["tune"] == b
 
     _apply(cam, undo=True)
-    again = baseline_profile.load_baseline_profile_state()
+    again = tune_applied.load_baseline_profile_state()
     assert again["source"]["measured_candidate_fingerprint"] == b
     assert again["timing"] | {"measured": None} == record["timing"] | {"measured": None}  # its own measured timing, stamped anew
     assert _graph_delay_us(cam.path) == pytest.approx(record["timing"]["delay_us"])
     assert again["previous"]["tune"] == a
 
     _apply(cam, undo=True)  # undo toggles between the two tunes, never to a third state
-    third = baseline_profile.load_baseline_profile_state()
+    third = tune_applied.load_baseline_profile_state()
     assert third["source"]["measured_candidate_fingerprint"] == a
     assert third["timing"] == first["timing"]
     assert third["recomposition_snapshot"] == first["recomposition_snapshot"]
@@ -330,7 +333,7 @@ def test_the_measurement_page_puts_back_the_tune_its_undo_names(two_tunes):
         [undo] = build_crossover_envelope_v2(correction_crossover_backend.status_payload())["alternate_actions"]
         assert comes_back[:12] in undo["label"]
         v2apply.handle_v2_apply(undo["body"], asyncio.run, lambda: cam)
-        assert baseline_profile.load_baseline_profile_state()["source"]["measured_candidate_fingerprint"] == comes_back
+        assert tune_applied.load_baseline_profile_state()["source"]["measured_candidate_fingerprint"] == comes_back
 
 
 def test_previous_moves_no_record_fingerprint_and_survives_a_failed_apply(two_tunes, monkeypatch):
@@ -338,7 +341,7 @@ def test_previous_moves_no_record_fingerprint_and_survives_a_failed_apply(two_tu
     cam = _FakeApplyCam()
     _apply(cam, a)
     _apply(cam, b)
-    record = baseline_profile.load_baseline_profile_state()
+    record = tune_applied.load_baseline_profile_state()
     assert baseline_candidate_fingerprint(record) == baseline_candidate_fingerprint(
         {key: value for key, value in record.items() if key != "previous"})
 
@@ -346,7 +349,7 @@ def test_previous_moves_no_record_fingerprint_and_survives_a_failed_apply(two_tu
         return False
     monkeypatch.setattr(cam, "set_config_file_path", refuse_load)
     assert _apply(cam, a)["apply"]["result"] != "success"
-    assert baseline_profile.applied_previous(baseline_profile.load_baseline_profile_state()) == record["previous"]
+    assert tune_applied.applied_previous(tune_applied.load_baseline_profile_state()) == record["previous"]
 
 
 def test_a_reapply_of_the_applied_tune_keeps_its_previous(two_tunes):
@@ -354,9 +357,9 @@ def test_a_reapply_of_the_applied_tune_keeps_its_previous(two_tunes):
     cam = _FakeApplyCam()
     _apply(cam, a)
     _apply(cam, b)
-    previous = baseline_profile.load_baseline_profile_state()["previous"]
+    previous = tune_applied.load_baseline_profile_state()["previous"]
     _apply(cam, b)
-    assert baseline_profile.load_baseline_profile_state()["previous"] == previous
+    assert tune_applied.load_baseline_profile_state()["previous"] == previous
 
 
 def test_apply_refuses_a_boost_below_todays_floor_before_any_load(monkeypatch, tmp_path, isolated_candidate_bank):
@@ -392,10 +395,10 @@ def test_undo_refuses_when_the_previous_tune_no_longer_loads(two_tunes, monkeypa
     with pytest.raises(CrossoverV2Refused) as refused:
         _apply(cam, undo=True)
     assert refused.value.code == REASON_SAVED_TUNE_UNAVAILABLE
-    assert baseline_profile.load_baseline_profile_state()["source"]["measured_candidate_fingerprint"] == b.fingerprint
+    assert tune_applied.load_baseline_profile_state()["source"]["measured_candidate_fingerprint"] == b.fingerprint
 
     code, body, _ = _apply_cli(["--undo"], _opener(raises={wc.APPLY_PATH: _refusing(refused.value)}), monkeypatch,
-                               capsys, before=baseline_profile.load_baseline_profile_state())
+                               capsys, before=tune_applied.load_baseline_profile_state())
     assert (code, body["code"]) == (EXIT_REFUSED, REASON_SAVED_TUNE_UNAVAILABLE)
     assert body["evidence"]["tune"] == a.fingerprint[:12]
     assert [_parsed(entry["call"]).verb for entry in body["next"]] == ["status"]
@@ -405,7 +408,7 @@ def test_undo_refuses_when_the_previous_tune_no_longer_loads(two_tunes, monkeypa
 def test_apply_document_timing_reaches_record_and_loaded_graph(monkeypatch, tmp_path, capsys, source):
     topology, _ = _seed_baseline_apply_environment(monkeypatch, tmp_path)
     seconds = iter(range(10, 60))  # every clock read is a new second
-    for module, clock in ((baseline_apply, "_utc_now"), (baseline_record, "_utc_now"), (v2apply, "utc_now_iso")):
+    for module, clock in ((apply_load, "_utc_now"), (applied_record, "_utc_now"), (v2apply, "utc_now_iso")):
         monkeypatch.setattr(module, clock, lambda: f"2026-12-10T00:00:{next(seconds)}Z")
     base = publish_authored_candidate(candidate_from_design_draft(topology, load_design_draft(topology=topology)))
     saved = {"delay_us": 22, "polarity": "inverted", "provenance": "measured", "measured": {
@@ -414,7 +417,7 @@ def test_apply_document_timing_reaches_record_and_loaded_graph(monkeypatch, tmp_
     }} if source == "saved" else None
     if saved:
         (tmp_path / "baseline_profile.json").write_text(json.dumps({"status": "applied", "timing": saved,
-            "artifact_schema_version": baseline_profile.SCHEMA_VERSION, "kind": baseline_profile.BASELINE_PROFILE_KIND}))
+            "artifact_schema_version": tune_applied.SCHEMA_VERSION, "kind": tune_applied.BASELINE_PROFILE_KIND}))
     child = judge_prescription_document(document(base.fingerprint), base=base, evidence=timing_evidence(base, saved=saved))
     publish_authored_candidate(child)
     cam = _FakeApplyCam()
@@ -430,7 +433,7 @@ def test_apply_document_timing_reaches_record_and_loaded_graph(monkeypatch, tmp_
     monkeypatch.setattr(tune_apply, "WizardClient", partial(wc.WizardClient, opener=opener))
     assert tune.main(["apply", child.fingerprint]) == EXIT_OK
     assert json.loads(capsys.readouterr().out)["applied"]["tune"] == child.fingerprint
-    applied = baseline_profile.load_applied_baseline_profile_state()
+    applied = tune_applied.load_applied_baseline_profile_state()
     timing = applied["timing"]
     assert timing == (saved or {"delay_us": -37.5, "polarity": "inverted", "provenance": "measured", "measured": {
         "round_id": "r1", "take_id": "t2", "graph_fingerprint": "graph", "at": applied["applied_at"],
@@ -481,8 +484,8 @@ def test_reset_composes_and_applies_the_selected_scope(
         if trims_db else {}
     )}
     pre_apply_read = Mock(side_effect=[applied])
-    monkeypatch.setattr(candidate_parts, "load_applied_baseline_profile_state", pre_apply_read)
-    monkeypatch.setattr(candidate_parts, "load_output_topology_strict", lambda: topology)
+    monkeypatch.setattr(tune_base, "load_applied_baseline_profile_state", pre_apply_read)
+    monkeypatch.setattr(tune_base, "load_output_topology_strict", lambda: topology)
     composed_with: dict = {}
 
     def _spy_compose(document, *, base, evidence=None, base_profile=None):
@@ -495,7 +498,7 @@ def test_reset_composes_and_applies_the_selected_scope(
     code, body, _ = _apply_cli(["--reset", stage, *(["--keep-timing"] if keep_timing else [])], opener, monkeypatch, capsys)
 
     assert code == EXIT_OK, body
-    candidate = candidate_bank.find_banked_candidate(body["applied"]["tune"]).candidate
+    candidate = tune_bank.find_banked_candidate(body["applied"]["tune"]).candidate
     assert candidate.role_attenuations_db == base.candidate.role_attenuations_db
     assert set(composed_with["document"]["sections"]) == sections
     for section, field in (("driver", "linearization"), ("blend", "blend_correction"),
@@ -515,8 +518,8 @@ def test_reset_composes_and_applies_the_selected_scope(
         assert composed_with["document"]["sections"]["rear_calibration"] is None
         if cardioid:
             graph = yaml.safe_load(compile_candidate_config(candidate, playback_device="null"))
-            assert graph_safety.output_terminally_muted(
-                graph, graph_safety.view_from_yaml_dict(graph), 2,
+            assert predicates.output_terminally_muted(
+                graph, predicates.view_from_yaml_dict(graph), 2,
                 mute_name="as_out2_rear_pending_mute", mute_gain_db=-120.0,
             )
     assert body["parameters"] == {"reset": stage, "keep_timing": keep_timing}

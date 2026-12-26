@@ -14,8 +14,8 @@ import hashlib
 import json
 from pathlib import Path
 
-from jasper.active_speaker import baseline_profile
-from jasper.active_speaker.measurement_emit import compile_tuning_graph, load_tuning_declaration
+from jasper.active_speaker.tune import applied as tune_applied
+from jasper.active_speaker.tune.compile import compile_tuning_graph, load_tuning_declaration
 from jasper.sound.profile import SoundProfile, SimpleEq, save_profile
 from jasper.sound.settings import saved_sound_layers
 
@@ -74,7 +74,7 @@ def test_the_declared_offset_is_the_move_of_the_two_graphs_written_charges(
     if displaced_text is not None:
         displaced.write_text(displaced_text, encoding="utf-8")
     (tmp_path / "baseline_profile.json").write_text(json.dumps({
-        "artifact_schema_version": baseline_profile.SCHEMA_VERSION, "kind": baseline_profile.BASELINE_PROFILE_KIND,
+        "artifact_schema_version": tune_applied.SCHEMA_VERSION, "kind": tune_applied.BASELINE_PROFILE_KIND,
         "status": "applied", "config": {"path": str(displaced)},
     }), encoding="utf-8")
     candidate = _boosting_candidate(preset, boost_db=6.0)
@@ -83,7 +83,7 @@ def test_the_declared_offset_is_the_move_of_the_two_graphs_written_charges(
                      _bg_run_async, _FakeApplyAndVolumeCam)
 
     assert payload["status"] == "applied", payload.get("issues")
-    new_path = baseline_profile.load_applied_baseline_profile_state()["config"]["path"]
+    new_path = tune_applied.load_applied_baseline_profile_state()["config"]["path"]
     new_db = -yaml.safe_load(Path(new_path).read_text())["filters"]["active_baseline_headroom"]["parameters"]["gain"]
     assert new_db > 0.0
     assert payload["expected_post_apply_offset_db"] == pytest.approx(displaced_db - new_db, abs=1e-3)

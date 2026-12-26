@@ -10,7 +10,7 @@ import math
 import numpy as np
 import pytest
 
-from jasper.audio_measurement.spatial_combine import _band_spread
+from jasper.audio_measurement.response.spatial_combine import _band_spread
 from tests._flat_lin_corpus import sweep_anchor
 
 SAMPLE_RATE = 48_000
@@ -116,7 +116,7 @@ def test_sweep_anchor_owes_nothing_to_the_composers_schedule():
     """
     import dataclasses
 
-    from jasper.audio_measurement.program import build_verify_program, segment_stimulus
+    from jasper.audio_measurement.stimulus.program import build_verify_program, segment_stimulus
 
     program = build_verify_program(
         2000.0, leading_pilot_gains_db=(-16.0006, -6.0005), courtesy_prelude=True

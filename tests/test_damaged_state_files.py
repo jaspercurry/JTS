@@ -11,10 +11,10 @@ from pathlib import Path
 
 import pytest
 
-from jasper.active_speaker.audition import read_audition_state
-from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state
-from jasper.active_speaker.design_draft import load_design_draft
-from jasper.active_speaker.session_volume_plan import SessionVolumePlan
+from jasper.active_speaker.rear.audition import read_audition_state
+from jasper.active_speaker.tune.applied import load_applied_baseline_profile_state
+from jasper.active_speaker.declaration.draft import load_design_draft
+from jasper.active_speaker.capture.session_volume import SessionVolumePlan
 from jasper.audio_measurement.bundles import (
     ARTIFACT_MANIFEST_NAME,
     BundleError,

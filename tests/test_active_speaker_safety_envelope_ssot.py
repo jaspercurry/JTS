@@ -10,10 +10,10 @@ from pathlib import Path
 
 import pytest
 
-from jasper.active_speaker.commission_wiring import commissioning_spl_ceiling_db, resolve_commission_preset
-from jasper.active_speaker.crossover_preview import build_crossover_preview
-from jasper.active_speaker.measurement_programs import SEAT_LEVEL, SPOT_LEVEL
-from jasper.active_speaker.profile import (
+from jasper.active_speaker.declaration.commission_preset import commissioning_spl_ceiling_db, resolve_commission_preset
+from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
+from jasper.active_speaker.plan.programs import SEAT_LEVEL, SPOT_LEVEL
+from jasper.active_speaker.declaration.preset import (
     ActiveSpeakerConfigError, SafetyEnvelope, ramp_bound_db_spl, spl_raise_bound_db_spl,
 )
 from tests.active_speaker_fixtures import (

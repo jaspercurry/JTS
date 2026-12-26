@@ -13,17 +13,18 @@ from typing import Any, Callable
 
 import pytest
 
-from jasper.active_speaker import angle_capture, bundles, measurement_programs
-from jasper.active_speaker.bundles import mark_state
-from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
-from jasper.active_speaker.crossover_v2.record_index import measurement_documents
-from jasper.active_speaker.crossover_v2.round_inputs import DESIGN_DRAFT_FILENAME, PACKET_FILENAME, named_set_id, resolve_set, round_inputs
-from jasper.active_speaker.round_bank import bank_round
-from jasper.active_speaker.round_bookkeeping import run_bookkeeping
-from jasper.active_speaker.bass_fit import bass_enclosures, take_alignment
-from jasper.active_speaker.measurement_bass import qualified_bands
-from jasper.active_speaker.round_facts import BASS_FIT_ASSUMES_SEALED, SHORT_ID_CHARS, round_facts
-from jasper.active_speaker.run_manifest import RUN_MANIFEST_FILENAME
+from jasper.active_speaker.run import stops
+from jasper.active_speaker.plan import programs
+from jasper.active_speaker.takes.bundle import mark_state
+from jasper.active_speaker.takes.round_inputs import take_artifact_path
+from jasper.active_speaker.takes.index import measurement_documents
+from jasper.active_speaker.takes.round_inputs import DESIGN_DRAFT_FILENAME, PACKET_FILENAME, named_set_id, resolve_set, round_inputs
+from jasper.active_speaker.rounds.bank import bank_round
+from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
+from jasper.active_speaker.bass.fit import bass_enclosures, take_alignment
+from jasper.active_speaker.bass.evidence import qualified_bands
+from jasper.active_speaker.rounds.facts import BASS_FIT_ASSUMES_SEALED, SHORT_ID_CHARS, round_facts
+from jasper.active_speaker.takes.manifest import RUN_MANIFEST_FILENAME
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.bass_extension.dynamic import LINKWITZ_Q_MAX
 from jasper.cli import round_views, tune
@@ -38,6 +39,7 @@ from tests.test_crossover_v2_round_frequency_view import summed_capture_bundle a
 from tests.test_round_views_bass_alignment import _bass_take as _bass_record, _box_db
 from tests.test_round_views_rear import banked_candidates as banked_candidates, packet_of, rear_round
 from tests.test_speaker_fit import speaker_round as speaker_round
+from jasper.active_speaker import state_paths
 
 #: The most a short answer may be on a real round (ADR-0460 §3 aims each verb below 2,000 tokens).
 SHORT_BYTES = 8000
@@ -65,8 +67,8 @@ def speaker(speaker_round, tmp_path) -> Path:
 @pytest.fixture
 def in_room(request, tmp_path) -> Path:
     """A banked in-room round: one seat set filed as the room view and the bass view (ADR-0429)."""
-    plan = angle_capture.request_for_preset(measurement_programs.run_preset("room/seat"))
-    cleared, = {angle_capture.played_layers(stop) for stop in plan.stops}
+    plan = stops.request_for_preset(programs.run_preset("room/seat"))
+    cleared, = {stops.played_layers(stop) for stop in plan.stops}
     session, _, _, bank = request.getfixturevalue("summed_capture_bundle")
     records = []
     for index, stop in enumerate(plan.stops):
@@ -332,7 +334,7 @@ def test_a_twelve_character_set_id_from_facts_names_the_set_in_a_view(in_room, c
 def two_of_each(tmp_path, monkeypatch) -> tuple[Path, dict[str, tuple[str, str]]]:
     """A round whose two sets, two takes and two banked tunes each share a start."""
     sessions = tmp_path / "sessions"
-    monkeypatch.setattr(bundles, "sessions_dir", lambda: sessions)
+    monkeypatch.setattr(state_paths, "sessions_dir", lambda: sessions)
     root = bank_measure_round(tmp_path / "round")
     manifest_path = next(root.rglob(RUN_MANIFEST_FILENAME))
     manifest = json.loads(manifest_path.read_text())

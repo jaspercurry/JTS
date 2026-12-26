@@ -8,10 +8,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.active_speaker.commission_wiring import (
+from jasper.active_speaker.declaration.commission_preset import (
     CommissionPresetResolutionError, commissioning_spl_ceiling_db, resolve_commission_preset,
 )
-from jasper.active_speaker.crossover_preview import build_crossover_preview
+from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
 from tests.active_speaker_fixtures import mono_output_topology, standard_design_draft
 
 

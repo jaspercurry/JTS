@@ -8,18 +8,18 @@ from datetime import datetime, timezone
 
 import pytest
 
-from jasper.active_speaker import bundles
-from jasper.active_speaker.applied_identity import BASE_LAYER, applied_identity, layer_fingerprints
-from jasper.active_speaker.candidate_bank import BankedCandidate
-from jasper.active_speaker.commissioning_coordinator import next_program_action
-from jasper.active_speaker.crossover_v2.prescription_document import PrescriptionEvidence, preview_prescription_document
+from jasper.active_speaker.tune.applied_identity import BASE_LAYER, applied_identity, layer_fingerprints
+from jasper.active_speaker.tune.bank import BankedCandidate
+from jasper.active_speaker.rounds.setup_steps import next_program_action
+from jasper.active_speaker.rounds.prescription.judge import PrescriptionEvidence, preview_prescription_document
 from jasper.platform.atomic_io import atomic_write_json
 from jasper.platform.json_fields import parse_utc_iso
 from tests.test_active_speaker_commissioning_coordinator import _applied_anchor
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.test_crossover_v2_room_prescription import MEDIAN_SHA256, _document as room_document, _room_median
-from jasper.active_speaker.crossover_v2.round_inputs import latest_banked_rounds, packet_purposes, take_artifact_name
-from jasper.active_speaker.measurement_programs import REGIME_SUMMED, RUNNABLE_PROGRAMS, cleared_layers, run_purpose
+from jasper.active_speaker.takes.round_inputs import latest_banked_rounds, packet_purposes, take_artifact_name
+from jasper.active_speaker.plan.programs import REGIME_SUMMED, RUNNABLE_PROGRAMS, cleared_layers, run_purpose
+from jasper.active_speaker import state_paths
 
 
 def _bank_packet(directory, identity, program, *, sets=({"takes": [{"selected": True}]},), **fields):
@@ -45,7 +45,7 @@ def test_latest_banked_rounds_matches_identity_and_bounds_reads(monkeypatch, tmp
     alignment = {"saved": {"delay_us": 22}, "verification": {"residual_rms_db": .4, "repeat_noise_db": .2}}
     next_action = {"id": "continue"}
     root = tmp_path / "campaigns"
-    monkeypatch.setattr(bundles, "sessions_dir", lambda: tmp_path / "sessions")
+    monkeypatch.setattr(state_paths, "sessions_dir", lambda: tmp_path / "sessions")
     for index in range(40):
         layers = {BASE_LAYER: "other"} if index > 37 else identity["layer_fingerprints"]
         _bank_packet(root / f"{index:02}", {**identity, "layer_fingerprints": layers}, programs[index % len(programs)],
@@ -96,7 +96,7 @@ def test_latest_banked_rounds_matches_identity_and_bounds_reads(monkeypatch, tmp
 def test_a_round_goes_stale_only_when_a_layer_under_it_changes(tmp_path, monkeypatch, preset, cleared, change, stale_by):
     """A round goes stale when a layer at or under its program changes, unless every kept take played that
     layer cleared. A near-field round plays no applied layer, and a preference EQ save changes none (ADR-0420)."""
-    monkeypatch.setattr(bundles, "sessions_dir", lambda: tmp_path / "sessions")
+    monkeypatch.setattr(state_paths, "sessions_dir", lambda: tmp_path / "sessions")
     before = _applied_anchor(layers=RUNNABLE_PROGRAMS)
     before["recomposition_snapshot"]["corrections"] = {"woofer": {"gain_db": 0.0}}
     after = json.loads(json.dumps(before))
@@ -117,7 +117,7 @@ def test_a_round_goes_stale_only_when_a_layer_under_it_changes(tmp_path, monkeyp
 def test_the_next_program_pointer_names_a_round_only_while_it_is_current(tmp_path, monkeypatch, current):
     """After a setup reset, the new speaker's tune stales the old speaker's round, so the pointer does not
     name it; a current round is named by its own directory (ADR-0420 §5, #5632 F11)."""
-    monkeypatch.setattr(bundles, "sessions_dir", lambda: tmp_path / "sessions")
+    monkeypatch.setattr(state_paths, "sessions_dir", lambda: tmp_path / "sessions")
     tune = _applied_anchor(layers=())
     tune["recomposition_snapshot"]["corrections"] = {"woofer": {"gain_db": 0.0}}
     old = json.loads(json.dumps(tune))
@@ -169,7 +169,7 @@ def test_a_trial_round_names_the_set_its_program_can_design_on(tmp_path, monkeyp
     """A seat trial plays the applied tune and a candidate. Until an apply its base set is current; once the
     candidate is applied, its set is current too, and a current round comes before a newer stale one.
     See ADR-0437."""
-    monkeypatch.setattr(bundles, "sessions_dir", lambda: tmp_path / "sessions")
+    monkeypatch.setattr(state_paths, "sessions_dir", lambda: tmp_path / "sessions")
     banked = {}
     for age, (name, preset, sets, kind) in enumerate(trials):
         banked[name] = [{"set_id": set_id, "base": set_id == "base", "layer_fingerprints": layer_fingerprints(tune),
@@ -198,7 +198,7 @@ def test_a_trial_round_names_the_set_its_program_can_design_on(tmp_path, monkeyp
 
 @pytest.mark.parametrize("timestamp_source", ["provenance", "finalized_at", "started_at", "session"])
 def test_rewriting_old_packet_preserves_banked_order_and_next_action(tmp_path, monkeypatch, timestamp_source):
-    monkeypatch.setattr(bundles, "sessions_dir", lambda: tmp_path / "sessions")
+    monkeypatch.setattr(state_paths, "sessions_dir", lambda: tmp_path / "sessions")
     profile = _applied_anchor(layers=RUNNABLE_PROGRAMS)
     identity = applied_identity(profile)
     base = parse_utc_iso(identity["applied_at"])
@@ -239,7 +239,7 @@ def test_a_round_of_only_one_driver_takes_is_not_its_programs_latest(tmp_path, m
     #5696 it is not the latest speaker round, the one its next action and the
     room's staleness read; a reference round of them stays reference
     (ADR-0360 §2)."""
-    monkeypatch.setattr(bundles, "sessions_dir", lambda: tmp_path / "sessions")
+    monkeypatch.setattr(state_paths, "sessions_dir", lambda: tmp_path / "sessions")
     identity = {"candidate": "saved-speaker", "record": "abcdef012345", "applied_at": None}
     for name, finalized_at, poses in (("older", 1.0, [{"driver": None}]), ("newer", 2.0, [
             {"driver": driver or None} for driver in drivers])):
@@ -259,7 +259,7 @@ def test_a_round_of_only_one_driver_takes_is_not_its_programs_latest(tmp_path, m
 def test_a_round_that_kept_no_take_is_not_available_to_its_program(tmp_path, monkeypatch, sets, expected):
     """A run that ended before it kept a take (an expired hold) holds nothing its program reads,
     so the next action offers a run, not a round to copy."""
-    monkeypatch.setattr(bundles, "sessions_dir", lambda: tmp_path / "sessions")
+    monkeypatch.setattr(state_paths, "sessions_dir", lambda: tmp_path / "sessions")
     profile = _applied_anchor(layers=("speaker",))
     identity = applied_identity(profile)
     _bank_packet(tmp_path / "campaigns" / "expired", identity, "rear", sets=sets)

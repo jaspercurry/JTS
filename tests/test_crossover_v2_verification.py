@@ -17,7 +17,7 @@ from pathlib import Path
 #: Modules allowed to call through ``EngineSeams``. Exactly one: the session
 #: the seams belong to. A burn-down list that must never grow — an entry here
 #: would be a front end doing engine work.
-_ENGINE_SEAM_CALLERS = frozenset({"jasper/active_speaker/crossover_v2/session.py"})
+_ENGINE_SEAM_CALLERS = frozenset({"jasper/active_speaker/capture/session.py"})
 
 
 def _seam_reach_through_sites() -> list[str]:

@@ -24,7 +24,7 @@ from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import Any, Callable
 
-from jasper.audio_measurement.correction_lane import (
+from jasper.audio_measurement.stimulus.playback_lane import (
     CORRECTION_TONE_DIR,
     popen_correction_play,
 )

@@ -257,7 +257,7 @@ def test_buffer_health_resolves_the_wire_with_the_boxs_topology(monkeypatch):
     without the topology, the doctor contradicts the reconciler."""
     import jasper.route.ring_readiness as rh
     import jasper.fanin.coupling as fc
-    import jasper.route.ring_wire as ring_wire
+    import jasper.active_speaker.graph.ring_wire as ring_wire
 
     sentinel = object()
     monkeypatch.setattr(rh, "load_topology_for_wire", lambda: sentinel)

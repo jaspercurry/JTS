@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 
-from jasper.active_speaker.output_contract import active_ring_channels_for_topology
+from jasper.active_speaker.graph.output_contract import active_ring_channels_for_topology
 from jasper.route import ring_readiness as rr
 from jasper.route.coupling import start_audio_hardware_reconcile
 from jasper.platform.log_event import log_event
@@ -92,7 +92,7 @@ def converge_active_endpoint(*, reason: str = "converge") -> str:
 
     # "" means the record is what CamillaDSP is playing; anything else means an
     # unattended re-emit would publish a graph the speaker is not playing.
-    from jasper.active_speaker.baseline_profile import (  # lazy: import cost, pulls scipy via bass_extension (ADR-0226)
+    from jasper.active_speaker.tune.applied import (  # lazy: import cost, pulls scipy via bass_extension (ADR-0226)
         applied_profile_displacement,
         load_applied_baseline_profile_state,
     )

@@ -11,25 +11,17 @@ from typing import Mapping, Sequence
 
 import numpy as np
 
-from jasper.audio_measurement.program import ExcitationProgram, KIND_SWEEP, KIND_SUMMED_SWEEP, occurrence_index
-from jasper.audio_measurement.timeline_slip import (
-    fit_timeline_step,
-    GLITCH_INPUT_TIMELINE_SLIP,
-    slip_rejects_capture,
-    TimelineStepFit,
+from jasper.audio_measurement.program_analysis.check import _band_rms_dbfs, _pilot_trim_fade
+from jasper.audio_measurement.program_analysis.model import (
+    DISCONTINUITY_UNRESOLVED, GLITCH_RESIDUAL_SAMPLES, MAX_DRIFT_PPM, SWEEP_LOCATE_CONFIDENCE_FLOOR, DriftEstimate,
+    SegmentLocation, logger,
 )
+from jasper.audio_measurement.program_analysis.signals import _subsample_separation
+from jasper.audio_measurement.program_analysis.timeline_slip import (
+    GLITCH_INPUT_TIMELINE_SLIP, TimelineStepFit, fit_timeline_step, slip_rejects_capture,
+)
+from jasper.audio_measurement.stimulus.program import KIND_SUMMED_SWEEP, KIND_SWEEP, ExcitationProgram, occurrence_index
 from jasper.platform.log_event import log_event
-from .check import _band_rms_dbfs, _pilot_trim_fade
-from .model import (
-    DISCONTINUITY_UNRESOLVED,
-    DriftEstimate,
-    GLITCH_RESIDUAL_SAMPLES,
-    logger,
-    MAX_DRIFT_PPM,
-    SegmentLocation,
-    SWEEP_LOCATE_CONFIDENCE_FLOOR,
-)
-from .signals import _subsample_separation
 
 
 def _sweep_occurrences_by_role(

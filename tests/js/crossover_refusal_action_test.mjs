@@ -72,7 +72,7 @@ function refusal(message, body) {
   return err;
 }
 
-// Measurement-input refusal from refusal_copy.py.
+// Measurement-input refusal from refusals.py.
 const MEASUREMENT_COPY =
   "The driver limits needed for measurement are missing or do not fit. " +
   "Check the listed driver issues in speaker setup before measuring.";

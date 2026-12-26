@@ -218,7 +218,7 @@ def _run_reconcile(
         stack.enter_context(mock.patch.dict(os.environ, env, clear=True))
         stack.enter_context(
             mock.patch(
-                "jasper.active_speaker.runtime_convergence.converge_boot_statefile",
+                "jasper.active_speaker.tune.apply.converge.converge_boot_statefile",
                 recorded_converge,
             )
         )
@@ -386,7 +386,7 @@ def _dual_apple_cards(tmp_path: Path, cards=_DUAL_APPLE_CARDS) -> dict[str, str]
 
 
 def _preset_and_topology(channels: int, *, strict: bool = False):
-    from jasper.active_speaker.profile import ActiveSpeakerPreset
+    from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
     from tests.test_active_speaker_profile import _three_way_preset, _two_way_preset
     from tests.active_speaker_fixtures import _active_topology
 
@@ -409,7 +409,7 @@ def _preset_and_topology(channels: int, *, strict: bool = False):
 def _active_graph_env(
     tmp_path: Path, *, channels: int
 ) -> dict[str, str]:
-    from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
+    from jasper.active_speaker.graph.emit.baseline import emit_active_speaker_baseline_config
     from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 
     topology, preset = _preset_and_topology(channels)
@@ -437,7 +437,7 @@ def _active_graph_env(
 def _active_leader_graph_env(
     tmp_path: Path, *, channels: int = 2, write_crossover_statefile: bool = True
 ) -> dict[str, str]:
-    from jasper.active_speaker.camilla_yaml.emit_program_bake import (
+    from jasper.active_speaker.graph.emit.program_bake import (
         emit_active_speaker_program_bake_config,
     )
     from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
@@ -1020,7 +1020,7 @@ def test_the_cutover_render_precedes_convergence_which_precedes_the_unit_gate(
             "test",
             converge=recorded_converge,
             patches={
-                "jasper.sound.camilla_yaml.render_flat_cutover_configs": (
+                "jasper.active_speaker.graph.emit.flat.render_flat_cutover_configs": (
                     recorded_render
                 )
             },
@@ -1602,7 +1602,7 @@ def test_an_armed_active_lane_stands_only_on_the_dac_its_layout_was_saved_for(
 ):
     """A crossover split on another DAC can put the woofer band on a tweeter.
     See ADR-0508."""
-    from jasper.active_speaker.runtime_convergence import converge_boot_statefile
+    from jasper.active_speaker.tune.apply.converge import converge_boot_statefile
 
     fixtures = {
         "converge": converge_boot_statefile,

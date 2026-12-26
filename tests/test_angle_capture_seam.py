@@ -19,30 +19,28 @@ import pytest
 from tests.program_baseline_fixtures import banked_program_baselines  # noqa: F401
 from tests.active_speaker_fixtures import FRONT_AND_BEHIND_POSES
 
-from jasper.active_speaker import angle_capture as ac
-from jasper.active_speaker import measurement_programs as mp
-from jasper.active_speaker.plan_run import prepare_plan_captures
-from jasper.active_speaker.crossover_v2 import capture_plan
-from jasper.active_speaker.crossover_v2 import contracts
-from jasper.active_speaker.crossover_v2 import spatial
-from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL
-from jasper.active_speaker.crossover_v2.capture_plan import (
+from jasper.active_speaker.run import stops as ac
+from jasper.active_speaker.plan import programs as mp
+from jasper.active_speaker.run.schedule import prepare_plan_captures
+from jasper.active_speaker.run import walk as run_walk
+from jasper.active_speaker.plan import vocabulary
+from jasper.active_speaker.plan import spec as plan_spec
+from jasper.active_speaker.plan import programs
+from jasper.active_speaker.plan.phases import PHASE_LATERAL
+from jasper.active_speaker.run.walk import (
     POSITION_BATCH_CONFIG_KEY,
     POSITION_BATCH_SIZE_KEY,
     POSITION_BATCH_START_KEY,
 )
-from jasper.active_speaker.crossover_v2.contracts import (
-    MEASURE_KIND_CANDIDATE,
-    MEASURE_KIND_VERIFY,
-)
-from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
-from jasper.active_speaker.crossover_v2.capture_source import CaptureBeginDeferred
-from jasper.active_speaker.crossover_v2.position_gate import PositionGate
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.audio_measurement.program import RoleBand
-from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
-from jasper.active_speaker.crossover_v2.record_index import bundle_measurements
-from jasper.active_speaker.crossover_v2.round_captures import doc_pose_key
+from jasper.active_speaker.plan.vocabulary import MEASURE_KIND_CANDIDATE, MEASURE_KIND_VERIFY
+from jasper.active_speaker.plan.spec import MeasureSpec
+from jasper.active_speaker.run.capture_source import CaptureBeginDeferred
+from jasper.active_speaker.run.position_gate import PositionGate
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.stimulus.program import RoleBand
+from jasper.active_speaker.takes.round_inputs import take_artifact_path
+from jasper.active_speaker.takes.index import bundle_measurements
+from jasper.active_speaker.takes.captures import doc_pose_key
 from tests.crossover_v2_banked_round import (
     bank_seat_round,
     cloud_position_record,
@@ -66,7 +64,7 @@ def test_pose_at_angle_is_the_exact_inverse_of_position_angle_deg() -> None:
         prompt = ac.pose_at_angle(mp.Pose(degrees, 0))
         worded = round(prompt.lateral_sign * math.degrees(
             math.atan2(prompt.offset_cm / 100.0, prompt.mark_distance_m)))
-        assert (capture_plan.position_angle_deg(prompt), worded) == (degrees, degrees), degrees
+        assert (run_walk.position_angle_deg(prompt), worded) == (degrees, degrees), degrees
 
 
 def test_pose_at_angle_reproduces_the_shipped_bearings() -> None:
@@ -80,15 +78,15 @@ def test_pose_at_angle_reproduces_the_shipped_bearings() -> None:
 def test_pose_role_derives_from_the_shipped_wide_class() -> None:
     inside = ac.pose_at_angle(mp.Pose(7, 0))
     outside = ac.pose_at_angle(mp.Pose(22, 0))
-    assert inside.offset_cm < capture_plan.WIDE_OFFSET_MIN_CM <= outside.offset_cm
-    assert inside.role == spatial.POSITION_ROLE_ONAX and not inside.wide
-    assert outside.role == spatial.POSITION_ROLE_OFFAX and outside.wide
+    assert inside.offset_cm < run_walk.WIDE_OFFSET_MIN_CM <= outside.offset_cm
+    assert inside.role == plan_spec.POSITION_ROLE_ONAX and not inside.wide
+    assert outside.role == plan_spec.POSITION_ROLE_OFFAX and outside.wide
 
 
 @pytest.mark.parametrize("bad", [90, -90, 81, -81, 180])
 def test_pose_at_angle_refuses_an_unmeasurable_bearing(bad: int) -> None:
     """The offset is a tangent, so it runs away near 90 degrees."""
-    with pytest.raises(contracts.CrossoverV2FlowError, match="design axis"):
+    with pytest.raises(vocabulary.CrossoverV2FlowError, match="design axis"):
         ac.pose_at_angle(mp.Pose(bad, 0))
 
 
@@ -108,15 +106,15 @@ def test_requested_angle_order_is_the_running_order() -> None:
 
 def test_arbitrary_angles_are_reachable() -> None:
     stop, = ac.resolve_request(_stops_at([45], regimes=(ac.REGIME_PER_DRIVER,)))
-    assert capture_plan.position_angle_deg(stop.prompt) == 45
+    assert run_walk.position_angle_deg(stop.prompt) == 45
 
 
 def test_empty_and_unknown_requests_are_refused() -> None:
-    with pytest.raises(contracts.CrossoverV2FlowError, match="at least one stop"):
+    with pytest.raises(vocabulary.CrossoverV2FlowError, match="at least one stop"):
         ac.AngleCaptureRequest(stops=())
-    with pytest.raises(contracts.CrossoverV2FlowError, match="mover"):
+    with pytest.raises(vocabulary.CrossoverV2FlowError, match="mover"):
         ac.AngleCaptureRequest(stops=(ac.AngleStop(mp.Pose(0, 0), ac.REGIME_SUMMED, purpose="speaker"),), mover="robot")
-    with pytest.raises(contracts.CrossoverV2FlowError, match="regime"):
+    with pytest.raises(vocabulary.CrossoverV2FlowError, match="regime"):
         ac.AngleStop(mp.Pose(0, 0), "sine", purpose="speaker")
 
 
@@ -138,27 +136,27 @@ def test_mover_changes_the_advance_policy_and_nothing_else() -> None:
 def test_the_string_and_protractor_combination_is_reachable() -> None:
     stop, = ac.resolve_request(_stops_at([22], mover=ac.MOVER_HUMAN, regimes=(ac.REGIME_PER_DRIVER,)))
     assert "22" in stop.prompt.headline
-    assert stop.screen["auto_advance"] == capture_plan.AUTO_ADVANCE_TAP
+    assert stop.screen["auto_advance"] == run_walk.AUTO_ADVANCE_TAP
 
 
 def test_human_mover_taps_and_declares_no_position() -> None:
     for stop in ac.resolve_request(_stops_at([0, 22])):
-        assert stop.screen == {"auto_advance": capture_plan.AUTO_ADVANCE_TAP}
-        assert capture_plan.POSITION_DEG_KEY not in stop.screen
+        assert stop.screen == {"auto_advance": run_walk.AUTO_ADVANCE_TAP}
+        assert run_walk.POSITION_DEG_KEY not in stop.screen
 
 
 def test_arm_mover_pairs_the_countdown_with_the_position_gate() -> None:
     for stop in ac.resolve_request(_stops_at([0, -22], mover=ac.MOVER_ARM)):
-        assert stop.screen["auto_advance"] == capture_plan.AUTO_ADVANCE_COUNTDOWN
-        assert stop.screen["countdown_s"] == str(capture_plan.AUTO_ADVANCE_COUNTDOWN_S)
-        assert stop.screen[capture_plan.POSITION_DEG_KEY] == str(stop.prompt.pose.azimuth_deg)
-        assert stop.screen[capture_plan.POSITION_ROLE_KEY] == stop.prompt.role
+        assert stop.screen["auto_advance"] == run_walk.AUTO_ADVANCE_COUNTDOWN
+        assert stop.screen["countdown_s"] == str(run_walk.AUTO_ADVANCE_COUNTDOWN_S)
+        assert stop.screen[run_walk.POSITION_DEG_KEY] == str(stop.prompt.pose.azimuth_deg)
+        assert stop.screen[run_walk.POSITION_ROLE_KEY] == stop.prompt.role
 
 
 def test_the_gate_angle_is_read_back_off_the_pose() -> None:
     for stop in ac.resolve_request(_stops_at([0, 7, -7, 22, -22, 45], mover=ac.MOVER_ARM,
                                               regimes=(ac.REGIME_PER_DRIVER,))):
-        assert int(stop.screen[capture_plan.POSITION_DEG_KEY]) == capture_plan.position_angle_deg(
+        assert int(stop.screen[run_walk.POSITION_DEG_KEY]) == run_walk.position_angle_deg(
             stop.prompt
         )
 
@@ -168,7 +166,7 @@ def test_a_resolved_stop_banks_in_the_shipped_record_shape() -> None:
     record = cloud_position_record(
         position_id="angle_01", phase="measure", index=stop.index, attempt=1,
         prompt=stop.prompt.text, wide=stop.prompt.wide, role=stop.prompt.role,
-        geometry=capture_plan.position_geometry(stop.prompt),
+        geometry=run_walk.position_geometry(stop.prompt),
         captured_at=0.0, session_id="s", gate_window_ms=None,
         gate_floor_source=None,
         validity_floor_hz=None,
@@ -177,11 +175,11 @@ def test_a_resolved_stop_banks_in_the_shipped_record_shape() -> None:
     )
     assert record["take_id"] == "angle_01_a01"
     assert record["wide"] is True
-    assert record["role"] == spatial.POSITION_ROLE_OFFAX
+    assert record["role"] == plan_spec.POSITION_ROLE_OFFAX
     assert record["prompt"] == stop.prompt.text and record["prompt"]
-    assert record["position_deg"] == capture_plan.position_angle_deg(stop.prompt) == 22
+    assert record["position_deg"] == run_walk.position_angle_deg(stop.prompt) == 22
     assert record["position_axis"] == "horizontal"
-    assert record["mark_distance_m"] == spatial.MARK_DISTANCE_M
+    assert record["mark_distance_m"] == programs.MARK_DISTANCE_M
 
 
 def test_a_resolved_stop_is_actually_frozen() -> None:
@@ -196,10 +194,10 @@ def test_a_resolved_stop_is_actually_frozen() -> None:
 def test_the_arc_removes_the_inverse_square_confound() -> None:
     for degrees in (0, 7, -7, 22, -22, 45):
         pose = ac.pose_at_angle(mp.Pose(degrees, 0))
-        radius_m = math.hypot(pose.offset_cm / 100.0, spatial.MARK_DISTANCE_M)
-        chord_radius_m = math.hypot(0.40, spatial.MARK_DISTANCE_M)
+        radius_m = math.hypot(pose.offset_cm / 100.0, programs.MARK_DISTANCE_M)
+        chord_radius_m = math.hypot(0.40, programs.MARK_DISTANCE_M)
         assert radius_m == pytest.approx(
-            spatial.MARK_DISTANCE_M / math.cos(math.radians(abs(degrees))), abs=1e-9
+            programs.MARK_DISTANCE_M / math.cos(math.radians(abs(degrees))), abs=1e-9
         )
         # The confound: a 40 cm sideways slide changes the radius.
         assert chord_radius_m == pytest.approx(1.077, abs=0.001)
@@ -209,9 +207,9 @@ def test_the_arc_removes_the_inverse_square_confound() -> None:
 def test_elevation_round_trips_and_leaves_the_bearing_alone(angle_deg: int) -> None:
     for elevation in range(-ac.MAX_ELEVATION_DEG, ac.MAX_ELEVATION_DEG + 1):
         pose = ac.pose_at_angle(mp.Pose(angle_deg, elevation))
-        assert capture_plan.position_elevation_deg(pose) == elevation, elevation
-        assert capture_plan.position_angle_deg(pose) == angle_deg, elevation
-        assert pose.role != spatial.POSITION_ROLE_XOVR
+        assert run_walk.position_elevation_deg(pose) == elevation, elevation
+        assert run_walk.position_angle_deg(pose) == angle_deg, elevation
+        assert pose.role != plan_spec.POSITION_ROLE_XOVR
 
 
 @pytest.mark.parametrize(
@@ -247,8 +245,8 @@ def test_a_person_may_be_asked_to_raise_within_reach(elevation_deg: int) -> None
     )
     stop, = ac.resolve_request(request)
 
-    assert capture_plan.position_elevation_deg(stop.prompt) == elevation_deg
-    assert capture_plan.position_angle_deg(stop.prompt) == 22
+    assert run_walk.position_elevation_deg(stop.prompt) == elevation_deg
+    assert run_walk.position_angle_deg(stop.prompt) == 22
 
 
 @pytest.mark.parametrize("angle_deg", [0, 7, -22])
@@ -376,7 +374,7 @@ def test_candidates_expand_pose_major_candidate_minor(
 
 def _candidate_batch_plan(request):
     captures = prepare_plan_captures(request, roles_bands=_ROLES_BANDS)
-    return capture_plan.build_inline_session_spec(
+    return run_walk.build_inline_session_spec(
         [(c.resolved(request).prompt, c.stop.candidate_id)
          for c in captures if c.spec.program_phase == PHASE_LATERAL],
     )
@@ -500,7 +498,7 @@ def test_a_seat_stop_is_stated_from_the_head_not_the_mark() -> None:
 
     assert len(stops) == len({stop.prompt.text for stop in stops}) == 7
     for stop, pose in zip(stops, program.poses):
-        geometry = capture_plan.position_geometry(stop.prompt)
+        geometry = run_walk.position_geometry(stop.prompt)
         assert (geometry.kind, geometry.degrees, geometry.mark_distance_m) == (
             mp.POSE_KIND_SEAT, 0, None,
         )
@@ -512,8 +510,8 @@ def test_position_gate_names_the_behind_pose_without_changing_the_action_body(el
     request = ac.request_for_preset(mp.run_preset("rear/pair", poses=FRONT_AND_BEHIND_POSES), candidates=("rear-candidate",))
     front, behind = ac.resolve_request(request)
     gate = PositionGate()
-    actions = [gate.invitation(SimpleNamespace(screen={**capture_plan.position_screen_keys(stop.prompt),
-               capture_plan.POSITION_VERTICAL_DEG_KEY: str(elevation)}))["actions"][0]
+    actions = [gate.invitation(SimpleNamespace(screen={**run_walk.position_screen_keys(stop.prompt),
+               run_walk.POSITION_VERTICAL_DEG_KEY: str(elevation)}))["actions"][0]
                for stop in (front, behind)]
     assert [action["id"] for action in actions] == ["position_ready", "position_ready"]
     assert actions[0]["label"] != actions[1]["label"]
@@ -521,19 +519,19 @@ def test_position_gate_names_the_behind_pose_without_changing_the_action_body(el
         "index": 1, "attempt": 1, "degrees": 0, "vertical_deg": elevation,
     }
     if elevation:
-        assert all(action["label"].endswith(capture_plan.elevation_clause(elevation)) for action in actions)
+        assert all(action["label"].endswith(run_walk.elevation_clause(elevation)) for action in actions)
 
 
 def test_a_close_stop_is_a_bearing_at_its_own_distance() -> None:
     program = mp.run_preset("nearfield")
     stop = ac.resolve_request(ac.request_for_preset(program))[0]
-    geometry = capture_plan.position_geometry(stop.prompt)
+    geometry = run_walk.position_geometry(stop.prompt)
 
     assert (geometry.kind, geometry.degrees, geometry.seat_offset_m) == (
         mp.POSE_KIND_CLOSE, 0, None,
     )
     assert geometry.mark_distance_m == program.poses[0].distance_m
-    assert capture_plan.position_angle_deg(stop.prompt) == 0
+    assert run_walk.position_angle_deg(stop.prompt) == 0
 
 
 #: Literal on purpose, not derived: a person acts on these sentences.
@@ -582,7 +580,7 @@ def test_shipped_program_geometry_and_full_capture_price(
         mp.run_preset("speaker", "baseline_express"), candidates=candidates,
     )
     stops = ac.resolve_request(request)
-    geometries = [capture_plan.position_geometry(stop.prompt) for stop in stops]
+    geometries = [run_walk.position_geometry(stop.prompt) for stop in stops]
 
     assert [
         (stop.prompt.pose.azimuth_deg, stop.prompt.pose.elevation_deg, stop.regime,
@@ -689,7 +687,7 @@ def test_a_branch_row_names_its_pair_onto_the_spec(row, pair):
 
 
 def test_only_a_branches_stop_may_name_a_branch_pair():
-    with pytest.raises(contracts.CrossoverV2FlowError):
+    with pytest.raises(vocabulary.CrossoverV2FlowError):
         ac.AngleStop(mp.Pose(0, 0), ac.REGIME_SUMMED, branch_pair=mp.BRANCH_PAIR_FRONT_REAR, purpose="speaker")
 
 
@@ -740,7 +738,7 @@ def test_program_mover_constraints_refuse_by_name(program, layout, mover, reason
 def test_stop_specs_places_the_banked_baseline_without_opening_it(monkeypatch):
     def unexpected(*args, **kwargs):
         pytest.fail("pure planning opened the candidate bank")
-    monkeypatch.setattr("jasper.active_speaker.candidate_parts.baseline_candidate_id", unexpected)
+    monkeypatch.setattr("jasper.active_speaker.tune.base.baseline_candidate_id", unexpected)
     request = _stops_at([0, 20], regimes=(ac.REGIME_SUMMED,))
     specs = ac.stop_specs(request, baseline_id="banked-base",
                           prompts=[stop.prompt for stop in ac.resolve_request(request)])
@@ -754,7 +752,7 @@ def test_a_stop_is_one_take_of_its_pose():
     doc = ac.request_for_preset(row).to_dict()
     assert [stop["pose"] for stop in doc["stops"]].count({"azimuth_deg": 0, "elevation_deg": 0}) == row.poses[0].repeats > 1
     assert not any("repeats" in stop["pose"] for stop in doc["stops"])
-    with pytest.raises(contracts.CrossoverV2FlowError):
+    with pytest.raises(vocabulary.CrossoverV2FlowError):
         ac.AngleStop(mp.Pose(0, 0, repeats=3), ac.REGIME_PER_DRIVER, purpose="speaker")
 
 

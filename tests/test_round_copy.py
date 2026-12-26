@@ -5,17 +5,18 @@ import re
 
 import pytest
 
-from jasper.active_speaker.crossover_v2.refusal_copy import (
-    CAPTURE_QUALITY_REFUSAL_CODES, REASON_CAPTURE_OVERRUN, REASON_CLIPPED, REASON_LEVEL_UNSOLVED, REASON_NOT_REACHED,
-    REASON_REGISTRY, REASON_SNR_FLOOR, TEMPLATE_SILENT_AUTO_RETRY, refusal_copy_for,
+from jasper.active_speaker.refusals import (
+    CAPTURE_QUALITY_REFUSAL_CODES, REASON_CAPTURE_OVERRUN, REASON_CLIPPED, REASON_LEVEL_UNSOLVED,
+    REASON_NOT_REACHED, REASON_REGISTRY, REASON_SNR_FLOOR, TEMPLATE_SILENT_AUTO_RETRY,
+    refusal_copy_for,
 )
-from jasper.active_speaker import round_copy
-from jasper.active_speaker.round_copy import (
-    LEVEL_STEP_LINES, PLACE_MICROPHONE, RUN_ENDED, round_lines, coverage_lines, pose_name, round_verdict, status_lines,
-    take_counts,
+from jasper.active_speaker.run import words as run_words
+from jasper.active_speaker.run.words import (
+    LEVEL_STEP_LINES, PLACE_MICROPHONE, RUN_ENDED, round_lines, coverage_lines, pose_name,
+    round_verdict, status_lines, take_counts,
 )
-from jasper.active_speaker.measurement_programs import plan_poses, run_preset
-from jasper.active_speaker.measurement_view import round_status
+from jasper.active_speaker.plan.programs import plan_poses, run_preset
+from jasper.active_speaker.run.plan_choices import round_status
 
 
 @pytest.mark.parametrize("pending", [False, True])
@@ -105,10 +106,10 @@ def test_a_runs_status_is_its_banked_rounds_coverage_once_it_has_one(monkeypatch
     spots its banked packet names, and an unreadable packet says so."""
     facts = {"status": "complete", "takes": 0, "not_measured": 0}
     banked = {**facts, "round_dir": "round-1"}
-    monkeypatch.setattr(round_copy, "packet_lines", lambda directory: ["covered spot"])
+    monkeypatch.setattr(run_words, "packet_lines", lambda directory: ["covered spot"])
     assert status_lines(banked) == round_status({"run": banked}) == ["covered spot"]
     assert status_lines(facts) == round_lines(facts)
-    monkeypatch.setattr(round_copy, "packet_lines", lambda directory: [])
+    monkeypatch.setattr(run_words, "packet_lines", lambda directory: [])
     assert status_lines(banked) == round_lines({**banked, "packet_error": "packet_unreadable"}) != round_lines(facts)
 
 

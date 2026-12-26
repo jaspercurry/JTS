@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.active_speaker import session_volume_plan
+from jasper.active_speaker.capture import session_volume
 from jasper.local_sources.source_events import bluetooth_volume_from_signal
 from jasper.camilla.client import CamillaUnavailable
 from jasper.camilla.volume_floor import RECONCILE_DRIFT_DB
@@ -519,7 +519,7 @@ async def test_a_hosts_first_move_ends_a_mute(tmp_path):
 async def test_a_host_move_is_forgotten_after_an_hour(monkeypatch):
     """It must outlive the longest measurement, and no more than that: USB can
     start much later, at a level that someone set in between."""
-    assert observer_mod.HOST_MOVE_KEEP_SEC >= session_volume_plan.MAX_WALL_CLOCK_CEILING_S
+    assert observer_mod.HOST_MOVE_KEEP_SEC >= session_volume.MAX_WALL_CLOCK_CEILING_S
     clock = FakeClock()
     monkeypatch.setattr(observer_mod.time, "monotonic", clock.monotonic)
     coord = _FakeCoordinator(active=Source.IDLE)

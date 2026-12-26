@@ -14,14 +14,14 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any, AsyncIterator, Mapping
 
-from jasper.active_speaker.crossover_v2.door import IsolationHold
-from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
-from jasper.active_speaker.crossover_v2.playback_transaction import PlaybackOutcome
-from jasper.active_speaker.crossover_v2.session import TuningSession
-from jasper.active_speaker.crossover_v2.session_seams import EngineSeams
-from jasper.active_speaker.plan_run import RunDoor
-from jasper.active_speaker.session_volume_plan import SessionVolumeOpenResult, SessionVolumeRestoreResult
-from jasper.audio_measurement.calibration import MicSensitivity
+from jasper.active_speaker.capture.door import IsolationHold
+from jasper.active_speaker.plan.spec import MeasureSpec
+from jasper.active_speaker.capture.playback_transaction import PlaybackOutcome
+from jasper.active_speaker.capture.session import TuningSession
+from jasper.active_speaker.capture.seams import EngineSeams
+from jasper.active_speaker.run.runner import RunDoor
+from jasper.active_speaker.capture.session_volume import SessionVolumeOpenResult, SessionVolumeRestoreResult
+from jasper.audio_measurement.mic.calibration import MicSensitivity
 
 __all__ = [
     "FakeGraph",
@@ -214,9 +214,8 @@ def twin_door(fakes: FakeSeams, *, session_id: str = SESSION_ID, **kwargs: Any) 
 
 def retained_take_writer(store, capture_session_id, run_async):
     from jasper.web.correction_crossover_v2_evidence import _record_store
-    from jasper.active_speaker.crossover_v2.wired_stimulus import (
-        CapturedRecordStore, WiredCaptureAnswer, place_wired_answer,
-    )
+    from jasper.active_speaker.capture.wired_stimulus import CapturedRecordStore, place_wired_answer
+    from jasper.audio_measurement.mic.wired_capture import WiredCaptureAnswer
     from pathlib import Path
 
     records = CapturedRecordStore(_record_store(store, capture_session_id), None)

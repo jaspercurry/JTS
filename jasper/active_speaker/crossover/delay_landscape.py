@@ -1,0 +1,451 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Predict the reverse null of two banked complex transfers (ADR-0319). Its
+delay axis is an offset, not a DSP delay (ADR-0464)."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Mapping, NamedTuple
+
+from jasper.active_speaker.takes.curves import PoseCurvePair, parse_curve_complex
+from jasper.active_speaker.takes.round_inputs import round_artifact_dir
+from jasper.audio_measurement.response.magnitude import (
+    MIN_SHOULDER_SAMPLES, ShoulderSpan, crossover_null_depth_db, shoulder_span,
+)
+from jasper.audio_measurement.response.null_walk import NullWalkError, NullWalkSpec
+from jasper.audio_measurement.response.series_stats import magnitude_db
+
+LANDSCAPE_KIND = "jts_inter_driver_delay_landscape"
+LANDSCAPE_SCHEMA_VERSION = 1
+
+REFUSAL_UNSUPPORTED = "delay_landscape_unsupported"
+REFUSAL_NO_ROUND = "delay_landscape_no_round"
+REFUSAL_NO_BANKED_CURVES = "delay_landscape_no_banked_curves"
+REFUSAL_FC_OUTSIDE_OVERLAP = "shoulder_overlap_excludes_fc"
+REFUSAL_SHOULDER_RUN_UP = "shoulder_run_up_too_short"
+
+#: Phase-overlay corridor: a convention, not a derived bound. van Veen's "555"
+#: mnemonic, whose mathematically clean +5 dB point sits at ~55 deg and whose
+#: 60 deg is the rounded tolerance.
+PHASE_OVERLAY_TIGHT_DEG = 60.0
+
+#: The summation table's OWN additive boundary: at |dphi| = 120 deg two
+#: equal-level branches sum to exactly 0 dB, and past it the sum falls below
+#: one branch alone (McCarthy, "Sound Systems: Design and Optimization",
+#: Summation).
+PHASE_OVERLAY_ADDITIVE_DEG = 120.0
+
+
+class DelayLandscapeError(ValueError):
+    """The banked curves cannot support a delay landscape."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        reason: str = REFUSAL_UNSUPPORTED,
+        detail: Mapping[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.refusal_reason = reason
+        self.detail = dict(detail or {})
+
+
+def _curve(
+    raw: Mapping[str, Any], *, field_name: str, expected_role: str
+) -> tuple[Any, Any, tuple[float, float]]:
+    """One banked curve's grid, complex transfer and SWEPT band.
+
+    The band is not the grid: every curve is resampled onto one shared evidence
+    grid, so an overlap derived from grid endpoints would read as canonical
+    however narrow the real one was. ``expected_role`` is checked because the
+    two curves reach the caller positionally.
+    """
+
+    if not isinstance(raw, Mapping):
+        raise DelayLandscapeError(f"{field_name} must be a banked curve mapping")
+    role = raw.get("role")
+    if role is not None and str(role) != expected_role:
+        raise DelayLandscapeError(
+            f"{field_name} is the {role!r} curve, but was passed as "
+            f"{expected_role!r}"
+        )
+    parsed = parse_curve_complex(raw)
+    if parsed is None:
+        raise DelayLandscapeError(
+            f"{field_name} does not parse as a banked complex curve "
+            "(freqs_hz/magnitude_db/sample_db/phase_deg/band_hz)"
+        )
+    freqs, tf, band = parsed
+    floor = raw.get("validity_floor_hz")
+    if isinstance(floor, (int, float)) and math.isfinite(floor):
+        band = (max(band[0], floor), band[1])
+    return freqs, tf, band
+
+
+def _shoulders(lower_freqs, lower_band, upper_band, *, crossover_fc_hz: float):
+    """The grid the sum is taken on, and the shoulders its depth is read at.
+
+    The sum is taken on the overlap the two SWEPT bands share; the shoulders
+    are the canonical span clamped into it. Refused here is only what no span
+    can read: an overlap that does not bracket Fc, or one too coarse to
+    interpolate a shoulder from.
+    """
+
+    lo = max(lower_band[0], upper_band[0])
+    hi = min(lower_band[1], upper_band[1])
+    freqs = lower_freqs[(lower_freqs >= lo) & (lower_freqs <= hi)]
+    span = shoulder_span(freqs, crossover_fc_hz=crossover_fc_hz, overlap_hz=(lo, hi))
+    if not span.used_hz[0] < crossover_fc_hz < span.used_hz[1]:
+        raise DelayLandscapeError(
+            f"the shared band {lo:g}-{hi:g} Hz does not bracket Fc "
+            f"{crossover_fc_hz:g} Hz, so there is no null at Fc to read",
+            reason=REFUSAL_FC_OUTSIDE_OVERLAP,
+            detail={"value": crossover_fc_hz, "limit": [lo, hi], "unit": "Hz"},
+        )
+    if not span.usable:
+        raise DelayLandscapeError(
+            f"the shared band {lo:g}-{hi:g} Hz carries {span.samples_below_fc} "
+            f"points below Fc {crossover_fc_hz:g} Hz and {span.samples_above_fc} "
+            "above, too few to place a shoulder either side",
+            reason=REFUSAL_SHOULDER_RUN_UP,
+            detail={"overlap_hz": [lo, hi], "samples_below_fc": span.samples_below_fc,
+                    "samples_above_fc": span.samples_above_fc,
+                    "value": min(span.samples_below_fc, span.samples_above_fc),
+                    "limit": MIN_SHOULDER_SAMPLES, "unit": "points"},
+        )
+    return freqs, span
+
+
+def _resample(freqs_out, freqs_in, tf):
+    import numpy as np
+
+    magnitude = np.interp(freqs_out, freqs_in, np.abs(tf))
+    phase = np.interp(freqs_out, freqs_in, np.unwrap(np.angle(tf)))
+    return magnitude * np.exp(1j * phase)
+
+
+def predicted_null_depth_db(
+    lower_curve: Mapping[str, Any],
+    upper_curve: Mapping[str, Any],
+    *,
+    crossover_fc_hz: float,
+    relative_delay_us: float,
+    inverted_role: str,
+    lower_role: str,
+    upper_role: str,
+) -> float:
+    """The null depth a coordinate would produce, from the two banked transfers.
+
+    One branch is sign-reversed and one delayed; the sum's notch at Fc is read
+    at the shoulders :func:`curve_shoulder_span` derives. A positive
+    ``relative_delay_us`` delays the UPPER branch.
+    """
+
+    import numpy as np
+
+    if crossover_fc_hz <= 0.0 or not math.isfinite(crossover_fc_hz):
+        raise DelayLandscapeError("crossover_fc_hz must be positive and finite")
+    if inverted_role not in {lower_role, upper_role}:
+        raise DelayLandscapeError("the inverted role must be one of the two branches")
+
+    lower_freqs, lower_tf, lower_band = _curve(
+        lower_curve, field_name="lower curve", expected_role=lower_role
+    )
+    upper_freqs, upper_tf, upper_band = _curve(
+        upper_curve, field_name="upper curve", expected_role=upper_role
+    )
+
+    freqs, span = _shoulders(
+        lower_freqs, lower_band, upper_band, crossover_fc_hz=crossover_fc_hz
+    )
+
+    # Resampled in POLAR form: a driver transfer at ~1 m carries milliseconds of
+    # acoustic delay, so its phasor turns a full circle every few hundred hertz
+    # and interpolating real and imaginary parts would cut the chord, not the
+    # arc.
+    lower = _resample(freqs, lower_freqs, lower_tf)
+    upper = _resample(freqs, upper_freqs, upper_tf)
+
+    delay_s = float(relative_delay_us) * 1e-6
+    if delay_s >= 0.0:
+        upper = upper * np.exp(-2j * np.pi * freqs * delay_s)
+    else:
+        lower = lower * np.exp(2j * np.pi * freqs * delay_s)
+    if inverted_role == upper_role:
+        upper = -upper
+    else:
+        lower = -lower
+
+    return crossover_null_depth_db(
+        freqs, magnitude_db(lower + upper), crossover_fc_hz, shoulders_hz=span.used_hz
+    )
+
+
+def curve_shoulder_span(
+    lower_curve: Mapping[str, Any],
+    upper_curve: Mapping[str, Any],
+    *,
+    crossover_fc_hz: float,
+    lower_role: str,
+    upper_role: str,
+) -> ShoulderSpan:
+    """The span a pair of banked curves can carry a null depth over."""
+
+    lower_freqs, _, lower_band = _curve(
+        lower_curve, field_name="lower curve", expected_role=lower_role
+    )
+    _, _, upper_band = _curve(
+        upper_curve, field_name="upper curve", expected_role=upper_role
+    )
+    _, span = _shoulders(
+        lower_freqs, lower_band, upper_band, crossover_fc_hz=crossover_fc_hz
+    )
+    return span
+
+
+def _phase_overlay(
+    lower_curve: Mapping[str, Any],
+    upper_curve: Mapping[str, Any],
+    *,
+    crossover_fc_hz: float,
+    lower_role: str,
+    upper_role: str,
+) -> dict[str, Any]:
+    """dphi(f) between the two branches' OWN banked curves: diagnostic only.
+
+    No delay and no inversion applied, read on the shared grid across the corner
+    octave (Fc/2..2*Fc) clamped into the band both drivers share.
+    ``implied_summation_db`` is the two-EQUAL-LEVEL-phasor figure
+    ``20*log10(2*cos(dphi/2))``, magnitude-agnostic by construction.
+    """
+
+    import numpy as np
+
+    lower_freqs, lower_tf, lower_band = _curve(
+        lower_curve, field_name="lower curve", expected_role=lower_role
+    )
+    upper_freqs, upper_tf, upper_band = _curve(
+        upper_curve, field_name="upper curve", expected_role=upper_role
+    )
+    freqs, span = _shoulders(
+        lower_freqs, lower_band, upper_band, crossover_fc_hz=crossover_fc_hz
+    )
+    lower = _resample(freqs, lower_freqs, lower_tf)
+    upper = _resample(freqs, upper_freqs, upper_tf)
+
+    lo_hz, hi_hz = span.used_hz
+    band = (freqs >= lo_hz) & (freqs <= hi_hz)
+    band_freqs_hz = freqs[band]
+
+    wrapped = (np.angle(upper[band]) - np.angle(lower[band]) + np.pi) % (
+        2 * np.pi
+    ) - np.pi
+    delta_phase_deg = np.degrees(wrapped)
+    # wrapped is in (-pi, pi], so the only floor needed is against the exact
+    # zero at |dphi| = 180 deg.
+    implied_summation_db = 20.0 * np.log10(
+        np.maximum(2.0 * np.cos(wrapped / 2.0), 1e-12)
+    )
+
+    if delta_phase_deg.size:
+        max_abs_deg = float(np.max(np.abs(delta_phase_deg)))
+        fraction_within_60 = float(
+            np.mean(np.abs(delta_phase_deg) <= PHASE_OVERLAY_TIGHT_DEG)
+        )
+        fraction_within_120 = float(
+            np.mean(np.abs(delta_phase_deg) <= PHASE_OVERLAY_ADDITIVE_DEG)
+        )
+    else:
+        max_abs_deg = float("nan")
+        fraction_within_60 = float("nan")
+        fraction_within_120 = float("nan")
+
+    return {
+        "band_hz": [float(lo_hz), float(hi_hz)],
+        "freqs_hz": [float(f) for f in band_freqs_hz],
+        "delta_phase_deg": [float(v) for v in delta_phase_deg],
+        "implied_summation_db": [float(v) for v in implied_summation_db],
+        "max_abs_delta_phase_deg": max_abs_deg,
+        "fraction_within_60deg": fraction_within_60,
+        "fraction_within_120deg": fraction_within_120,
+    }
+
+
+@dataclass(frozen=True)
+class DelayLandscape:
+    """Every coordinate's predicted null, the deepest one and its neighbours."""
+
+    spec: NullWalkSpec
+    inverted_role: str
+    coordinates_us: tuple[float, ...]
+    predicted_null_depth_db: tuple[float, ...]
+    best_coordinate_us: float
+    best_predicted_null_depth_db: float
+    confirmation_coordinates_us: tuple[float, ...]
+    shoulders: ShoulderSpan
+    #: The raw phase relationship between the two banked curves, independent of
+    #: any candidate coordinate.
+    phase_overlay: dict[str, Any]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "schema_version": LANDSCAPE_SCHEMA_VERSION,
+            "kind": LANDSCAPE_KIND,
+            "spec": self.spec.to_dict(),
+            "inverted_role": self.inverted_role,
+            "coordinates_us": list(self.coordinates_us),
+            "predicted_null_depth_db": list(self.predicted_null_depth_db),
+            "best_coordinate_us": self.best_coordinate_us,
+            "best_predicted_null_depth_db": self.best_predicted_null_depth_db,
+            "confirmation_coordinates_us": list(self.confirmation_coordinates_us),
+            # Every depth above was read at THESE shoulders, narrower than canonical
+            # where clamped.
+            "shoulders": self.shoulders.to_dict(),
+            "phase_overlay": self.phase_overlay,
+        }
+
+
+def compute_landscape(
+    lower_curve: Mapping[str, Any],
+    upper_curve: Mapping[str, Any],
+    *,
+    spec: NullWalkSpec,
+    inverted_role: str,
+) -> DelayLandscape:
+    """Walk the WHOLE fine grid offline. Every coordinate passes
+    ``fine_grid_coordinate``'s half-period bound and the 20 ms DSP ceiling."""
+
+    if not isinstance(spec, NullWalkSpec):
+        raise DelayLandscapeError("spec must be NullWalkSpec")
+    try:
+        coordinates = tuple(
+            spec.fine_grid_coordinate(index)
+            for index in range(spec.fine_grid_index_min, spec.fine_grid_index_max + 1)
+        )
+    except NullWalkError as exc:
+        raise DelayLandscapeError(str(exc)) from exc
+
+    span = curve_shoulder_span(
+        lower_curve,
+        upper_curve,
+        crossover_fc_hz=spec.crossover_fc_hz,
+        lower_role=spec.negative_delay_target,
+        upper_role=spec.positive_delay_target,
+    )
+    overlay = _phase_overlay(
+        lower_curve,
+        upper_curve,
+        crossover_fc_hz=spec.crossover_fc_hz,
+        lower_role=spec.negative_delay_target,
+        upper_role=spec.positive_delay_target,
+    )
+    depths = tuple(
+        predicted_null_depth_db(
+            lower_curve,
+            upper_curve,
+            crossover_fc_hz=spec.crossover_fc_hz,
+            relative_delay_us=coordinate,
+            inverted_role=inverted_role,
+            lower_role=spec.negative_delay_target,
+            upper_role=spec.positive_delay_target,
+        )
+        for coordinate in coordinates
+    )
+    best_index = max(
+        range(len(coordinates)),
+        key=lambda i: (depths[i], -abs(coordinates[i] - spec.geometry_seed_us)),
+    )
+    # The optimum plus its immediate neighbours: a single coordinate cannot tell
+    # a real null from a lucky level.
+    neighbours = tuple(
+        coordinates[i]
+        for i in (best_index - 1, best_index, best_index + 1)
+        if 0 <= i < len(coordinates)
+    )
+    return DelayLandscape(
+        spec=spec,
+        inverted_role=inverted_role,
+        coordinates_us=coordinates,
+        predicted_null_depth_db=depths,
+        best_coordinate_us=coordinates[best_index],
+        best_predicted_null_depth_db=depths[best_index],
+        confirmation_coordinates_us=neighbours,
+        shoulders=span,
+        phase_overlay=overlay,
+    )
+
+
+class BankedLandscape(NamedTuple):
+    """One bundle's landscape, and the take it was read off."""
+
+    landscape: DelayLandscape
+    take_path: str
+    phase_composition: str | None
+
+
+def landscape_from_bank(
+    bundle_dir: Path,
+    *,
+    spec: NullWalkSpec,
+    inverted_role: str,
+    pair: PoseCurvePair | None,
+    search_detail: Mapping[str, Any] | None = None,
+) -> BankedLandscape:
+    """The landscape of one bundle's banked curves, or a
+    :class:`DelayLandscapeError` whose ``refusal_reason`` names why not."""
+
+    round_dir, why = round_artifact_dir(bundle_dir)
+    if round_dir is None:
+        raise DelayLandscapeError(
+            f"{bundle_dir}: {why}; bundle_dir must hold info.json beside "
+            "evidence/v1/artifacts/crossover_v2/<capture>/",
+            reason=REFUSAL_NO_ROUND,
+        )
+
+    if pair is None:
+        raise DelayLandscapeError(
+            f"{bundle_dir}: no matching take carries both driver curves",
+            reason=REFUSAL_NO_BANKED_CURVES,
+            detail=search_detail,
+        )
+    landscape = compute_landscape(
+        pair.lower, pair.upper, spec=spec, inverted_role=inverted_role,
+    )
+    composition = pair.document.get("phase_composition")
+    return BankedLandscape(
+        landscape, pair.take.path,
+        composition if isinstance(composition, str) and composition else None,
+    )
+
+
+def optimum_line(landscape: DelayLandscape) -> str:
+    """The answer and the basis it was read on, in one operator line: a
+    coordinate read on clamped shoulders is weaker evidence than the same number
+    read on the canonical span."""
+
+    span = landscape.shoulders
+    clamped = [
+        side for side, flag in
+        (("lower", span.lower_clamped), ("upper", span.upper_clamped)) if flag
+    ]
+    basis = (
+        f"shoulders {span.used_hz[0]:g}-{span.used_hz[1]:g} Hz "
+        f"({span.used_octaves:.2f} octaves), "
+    )
+    basis += (
+        f"{'+'.join(clamped)} clamped in from canonical "
+        f"{span.canonical_hz[0]:g}-{span.canonical_hz[1]:g} Hz"
+        if clamped else "canonical"
+    )
+    return (
+        f"optimum {landscape.best_coordinate_us:g} us, predicted null "
+        f"{landscape.best_predicted_null_depth_db:.1f} dB — {basis}"
+    )
+
+

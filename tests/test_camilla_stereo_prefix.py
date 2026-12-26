@@ -13,8 +13,8 @@ import numpy as np
 import pytest
 import yaml as pyyaml
 
-from jasper.audio_measurement.room_boundary import ROOM_BOUNDARY_MAX_HZ, ROOM_FLOOR_HZ
-from jasper.audio_measurement.room_limits import (
+from jasper.audio_measurement.response.room_boundary import ROOM_BOUNDARY_MAX_HZ, ROOM_FLOOR_HZ
+from jasper.active_speaker.room.limits import (
     ROOM_MAX_CUT_DB,
     ROOM_MAX_FILTER_BOOST_DB,
     ROOM_MAX_FILTERS_PER_SIDE,

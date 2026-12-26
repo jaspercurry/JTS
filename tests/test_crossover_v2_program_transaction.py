@@ -14,14 +14,14 @@ from typing import Any
 import pytest
 from types import SimpleNamespace
 import yaml
-from jasper.active_speaker.crossover_v2.composition import bind_program_composer
+from jasper.active_speaker.capture.wiring import bind_program_composer
 from tests.test_active_speaker_program_admission import _profile_and_targets
 from tests.crossover_v2_fixtures import _roles
 
-from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
-from jasper.active_speaker.crossover_v2.contracts import MEASURE_KIND_BASELINE
-from jasper.active_speaker.crossover_v2.playback_transaction import PlaybackInterrupted
-from jasper.active_speaker.crossover_v2.program_transaction import (
+from jasper.active_speaker.plan.spec import MeasureSpec
+from jasper.active_speaker.plan.vocabulary import MEASURE_KIND_BASELINE
+from jasper.active_speaker.capture.playback_transaction import PlaybackInterrupted
+from jasper.active_speaker.capture.program_transaction import (
     STIMULUS_ADMISSION_REFUSED,
     STIMULUS_EMISSION_FAILED,
     STIMULUS_LEVEL_NOT_READY,
@@ -33,14 +33,14 @@ from jasper.active_speaker.crossover_v2.program_transaction import (
     StimulusCaptureError,
     StimulusCaptureStopped,
 )
-from jasper.active_speaker.crossover_v2.wired_stimulus import WiredStimulusCapture
-from jasper.audio_measurement.wired_capture import (
+from jasper.active_speaker.capture.wired_stimulus import WiredStimulusCapture
+from jasper.audio_measurement.mic.wired_capture import (
     WiredCaptureError, WiredSplCeilingExceeded, WiredSplMonitor,
 )
-from jasper.active_speaker.program_playback import ProgramPlaybackError
-from jasper.active_speaker.program_admission import ProgramAdmission, ProgramAdmissionRefusal
-from jasper.active_speaker.session_volume_plan import SessionVolumePlanError
-from jasper.audio_measurement.admission.playback import (
+from jasper.active_speaker.capture.playback import ProgramPlaybackError
+from jasper.active_speaker.capture.admission import ProgramAdmission, ProgramAdmissionRefusal
+from jasper.active_speaker.capture.session_volume import SessionVolumePlanError
+from jasper.audio_measurement.stimulus.playback import (
     PlaybackError, PlaybackFailureCode, PlaybackCleanupState, PlaybackObservation,
     WavPlaybackCancelled, WavPlaybackCancelledBeforeSpawn,
 )
@@ -505,9 +505,11 @@ async def test_shared_composer_mints_each_take_and_proves_graph_inside_play_lock
     from contextlib import asynccontextmanager
     from types import SimpleNamespace
 
-    from jasper.active_speaker import program_admission, program_playback
-    from jasper.active_speaker.crossover_v2.composition import bind_program_composer
-    from jasper.audio_measurement.program import build_verify_program
+    from jasper.active_speaker.capture import (
+        admission as capture_admission, playback as capture_playback,
+    )
+    from jasper.active_speaker.capture.wiring import bind_program_composer
+    from jasper.audio_measurement.stimulus.program import build_verify_program
     from tests.test_active_speaker_program_admission import _measure_program
     import jasper.camilla.apply as dsp_apply
 
@@ -564,9 +566,9 @@ async def test_shared_composer_mints_each_take_and_proves_graph_inside_play_lock
         return SimpleNamespace(allowed=True)
 
     monkeypatch.setattr(dsp_apply, "dsp_writer_lock", lock)
-    monkeypatch.setattr(program_playback, "verified_program_aplay", play)
-    monkeypatch.setattr(program_admission, "readmit_program_from_wav", readmit)
-    monkeypatch.setattr(program_admission, "readmit_summed_program_from_wav", readmit_summed)
+    monkeypatch.setattr(capture_playback, "verified_program_aplay", play)
+    monkeypatch.setattr(capture_admission, "readmit_program_from_wav", readmit)
+    monkeypatch.setattr(capture_admission, "readmit_summed_program_from_wav", readmit_summed)
     compose = bind_program_composer(
         program_for_spec=lambda spec, level: (
             _measure_program(-20) if scope == "drivers"
@@ -587,11 +589,11 @@ async def test_shared_composer_mints_each_take_and_proves_graph_inside_play_lock
     assert paths == [f"crossover_v2/same-pose/{phase}_{ordinal:02d}_program.wav" for ordinal in range(2)]
     assert len(list((tmp_path / "crossover_v2/same-pose").glob("*_program.wav"))) == 2
     assert all((tmp_path / relative).is_file() for relative in paths)
-    await program_playback.play_program(first.program, session_volume_plan=_Plan(), **first.seams)
+    await capture_playback.play_program(first.program, session_volume_plan=_Plan(), **first.seams)
     assert events == ["lock", "prove", "before_play", "play"]
     live.text = "devices:\n  samplerate: 44100\nfilters: {}\npipeline: []\n"
     with pytest.raises(ProgramPlaybackError):
-        await program_playback.play_program(second.program, session_volume_plan=_Plan(), **second.seams)
+        await capture_playback.play_program(second.program, session_volume_plan=_Plan(), **second.seams)
     assert events.count("play") == 1
 
 

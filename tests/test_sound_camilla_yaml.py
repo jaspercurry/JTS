@@ -9,7 +9,7 @@ import pytest
 from jasper.camilla.emit import FLAT_PROGRAM_WIDTH
 from jasper.output.topology_store import new_topology_draft
 from jasper.platform.biquad import PeqFilter
-from jasper.sound.camilla_yaml import (
+from jasper.active_speaker.graph.emit.flat import (
     emit_sound_config,
     extract_room_peqs_from_config_text,
 )
@@ -406,9 +406,9 @@ def test_playback_pipe_path_omitted_never_raises_even_after_the_default_rebinds(
 ):
     """A `!= DEFAULT_PLAYBACK_FORMAT` check would compare the live global with the
     default bound at definition time, and refuse callers that pass nothing."""
-    import jasper.sound.camilla_yaml as camilla_yaml
+    import jasper.active_speaker.graph.emit.flat as emit_flat
 
-    monkeypatch.setattr(camilla_yaml, "DEFAULT_PLAYBACK_FORMAT", "S32_LE")
+    monkeypatch.setattr(emit_flat, "DEFAULT_PLAYBACK_FORMAT", "S32_LE")
     yaml = emit_sound_config(
         SoundProfile(enabled=False),
         enable_rate_adjust=False,
@@ -489,8 +489,8 @@ def test_the_flat_startup_graph_names_both_ring_devices_s32le(monkeypatch):
     # Without this patch, resolve_ring_wire() reads the host's own
     # /etc/jasper/jasper.env and /var/lib/jasper/fanin.env.
     import jasper.fanin.coupling as fc
-    import jasper.route.ring_wire as ring_wire
-    from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
+    import jasper.active_speaker.graph.ring_wire as ring_wire
+    from jasper.active_speaker.graph.emit.flat import emit_flat_outputd_cutover_config
 
     monkeypatch.setattr(
         ring_wire,
@@ -548,9 +548,9 @@ def _pipeline_names(yaml_text: str, channel: int) -> str:
 
 
 def test_mono_on_output_0_renders_channel_1_hard_muted():
-    from jasper.active_speaker.camilla_names import STARTUP_MUTE_GAIN_DB
-    from jasper.active_speaker.camilla_names import output_commission_mute_name
-    from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
+    from jasper.active_speaker.graph.names import STARTUP_MUTE_GAIN_DB
+    from jasper.active_speaker.graph.names import output_commission_mute_name
+    from jasper.active_speaker.graph.emit.flat import emit_flat_outputd_cutover_config
 
     yaml = emit_flat_outputd_cutover_config(topology=_mono_topology(0))
 
@@ -567,8 +567,8 @@ def test_mono_on_output_0_renders_channel_1_hard_muted():
 
 
 def test_mono_on_output_1_renders_channel_0_hard_muted():
-    from jasper.active_speaker.camilla_names import output_commission_mute_name
-    from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
+    from jasper.active_speaker.graph.names import output_commission_mute_name
+    from jasper.active_speaker.graph.emit.flat import emit_flat_outputd_cutover_config
 
     yaml = emit_flat_outputd_cutover_config(topology=_mono_topology(1))
 
@@ -579,7 +579,7 @@ def test_mono_on_output_1_renders_channel_0_hard_muted():
 
 
 def test_stereo_and_unconfigured_topologies_render_byte_identical_flat_config():
-    from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
+    from jasper.active_speaker.graph.emit.flat import emit_flat_outputd_cutover_config
 
     # The runtime contract refuses to SELECT this file for a speaker that is not
     # configured.
@@ -629,9 +629,9 @@ def test_master_gain_folds_both_program_channels_only_onto_a_declared_mono_outpu
 ):
     import yaml as yaml_lib
 
-    from jasper.active_speaker.camilla_names import output_commission_mute_name
+    from jasper.active_speaker.graph.names import output_commission_mute_name
     from jasper.camilla.emit import MONO_SUM_GAIN_DB
-    from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
+    from jasper.active_speaker.graph.emit.flat import emit_flat_outputd_cutover_config
 
     doc = yaml_lib.safe_load(
         emit_flat_outputd_cutover_config(topology=make_topology())
@@ -722,8 +722,8 @@ def _write_topology_artifact(tmp_path, monkeypatch, payload) -> None:
 def test_production_call_shape_reads_the_saved_topology_from_disk(
     tmp_path, monkeypatch
 ):
-    from jasper.active_speaker.camilla_names import output_commission_mute_name
-    from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
+    from jasper.active_speaker.graph.names import output_commission_mute_name
+    from jasper.active_speaker.graph.emit.flat import emit_flat_outputd_cutover_config
 
     _write_topology_artifact(tmp_path, monkeypatch, _mono_topology(0).to_dict())
 
@@ -738,7 +738,7 @@ def test_production_call_shape_reads_the_saved_topology_from_disk(
 def test_production_call_shape_missing_topology_renders_the_golden(
     tmp_path, monkeypatch
 ):
-    from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
+    from jasper.active_speaker.graph.emit.flat import emit_flat_outputd_cutover_config
 
     monkeypatch.setenv(
         "JASPER_OUTPUT_TOPOLOGY_PATH", str(tmp_path / "does-not-exist.json")
@@ -752,7 +752,7 @@ def test_production_call_shape_missing_topology_renders_the_golden(
 def test_production_call_shape_corrupt_topology_renders_the_golden_without_raising(
     tmp_path, monkeypatch
 ):
-    from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
+    from jasper.active_speaker.graph.emit.flat import emit_flat_outputd_cutover_config
 
     artifact = tmp_path / "output_topology.json"
     artifact.write_text("{not json", encoding="utf-8")

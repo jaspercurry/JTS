@@ -8,16 +8,15 @@ from __future__ import annotations
 
 import types
 from dataclasses import replace
-from jasper.active_speaker.crossover_v2.alignment_prescription import alignment_to_candidate_fields
-from jasper.audio_measurement.program_analysis import ALIGNMENT_OK
+from jasper.active_speaker.tune.candidate import alignment_to_candidate_fields
+from jasper.audio_measurement.program_analysis.model import ALIGNMENT_OK
 from jasper.audio_measurement.program_analysis.model import (
     ALIGNMENT_DELAY_EXCEEDS_SEARCH_WINDOW,
     SegmentLocation,
 )
-from jasper.active_speaker.crossover_v2.refusal_copy import REASON_REGISTRY
+from jasper.active_speaker.refusals import REASON_REGISTRY
 from tests.crossover_v2_fixtures import (
     FakeSeams,
-    _alignment,
     _check_analysis,
     _conductor,
     _run_phase,
@@ -28,7 +27,7 @@ def test_stimulus_locate_floor_is_per_role_not_per_capture():
     """D8 (#1838): one clearly-located driver must not clear the gate for a
     driver nobody heard.
     """
-    from jasper.active_speaker.crossover_v2.capture_dispatch import (  # lazy: avoid measurement-stack import cost on unused paths
+    from jasper.active_speaker.run.take_verdict import (  # lazy: avoid measurement-stack import cost on unused paths
         _stimulus_locate_ok,
     )
 
@@ -126,9 +125,7 @@ def test_check_linearity_fail_blames_the_room_when_ambient_is_elevated():
 
 def test_alignment_to_candidate_fields_sign_contract():
     def analysis_with(delay_us, status=ALIGNMENT_OK, polarity="normal"):
-        class _A:
-            alignment = _alignment(delay_us=delay_us, status=status, polarity=polarity)
-        return _A()
+        return {"alignment_status": status, "delay_us": delay_us, "polarity": polarity}
 
     # positive ⇒ tweeter earlier ⇒ tweeter delayed.
     delay, role, polarity = alignment_to_candidate_fields(
