@@ -401,7 +401,7 @@ _NODE = shutil.which("node")
 
 
 @contextmanager
-def sound_server(tmp_path: Path, *, mount: str = "/sound/"):
+def sound_server(tmp_path: Path, *, mount: str = "/sound/eq/"):
     handler_cls = sound_setup._make_handler(
         profile_path=tmp_path / "sound_profile.json",
         library_path=tmp_path / "sound_profiles.json",
@@ -474,6 +474,7 @@ def _get_json(tmp_path: Path, path: str) -> dict:
         config_dir=tmp_path / "configs",
         camilla_factory=lambda: None,
     )
+    handler_cls.mount = "/sound/eq/"
     handler = handler_cls.__new__(handler_cls)
     handler.rfile = io.BytesIO(f"GET {path} HTTP/1.1\r\nHost: jts.local\r\n\r\n".encode())
     handler.wfile = io.BytesIO()
@@ -658,7 +659,6 @@ def test_index_html_renders_the_page_shell_for_its_mode(page_mode, title):
         ("/sound/eq/", "EQ"),
         ("/sound/speaker/", "Speaker setup"),
         ("/sound/output/", "Output"),
-        ("/sound/", "EQ"),
     ],
 )
 def test_the_public_path_picks_the_page(tmp_path: Path, mount, title):

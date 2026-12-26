@@ -170,10 +170,7 @@ def _index_html(csrf_token: str = "", *, page_mode: str = "eq") -> bytes:
 
 
 def _page_mode(handler: WizardHandler) -> str:
-    """Which split page a request is for. `/sound/` itself answers as EQ."""
-    return next(
-        (mode for mode, path in _PAGE_PATHS.items() if path == handler.mount), "eq",
-    )
+    return next(mode for mode, path in _PAGE_PATHS.items() if path == handler.mount)
 
 
 def _error_body(exc: BaseException) -> dict[str, Any]:
