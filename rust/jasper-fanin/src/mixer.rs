@@ -40,6 +40,7 @@ use crate::config::{
     periods_for_ms, Config, INPUT_LANES, MEASUREMENT_LANE, PERIOD_FRAMES, RING_SLOT_FRAMES,
     TTS_DUCK_ATTACK_MS, TTS_DUCK_RELEASE_MS, USB_DIRECT_LANE,
 };
+use crate::lane_clock::SteeredLane;
 use crate::lane_resampler::{LaneResampler, LaneResamplerObservability};
 use crate::tts::{TtsInput, TtsMixer};
 
@@ -65,18 +66,15 @@ use ring_output::{
 const CATCHUP_TARGET_PERIODS: i64 = 1;
 
 /// Per-input catch-up high-water, in WHOLE periods of readable backlog. Above it a lane
-/// is FREE-RUNNING relative to our DAC-paced drain and is resynced down to TARGET. Only
-/// aloop lanes take this drain; the USB DIRECT lane is resampled to the DAC clock
-/// instead.
+/// is resynced down to TARGET, which loses audio: the last resort for a stall of this
+/// loop and for a lane that [`crate::lane_clock`] cannot steer. Only aloop lanes take
+/// this drain; the USB DIRECT lane is resampled to the DAC clock instead.
 ///
-/// Two-sided. Lower bound: above the worst-case fill of a HEALTHY lane, ~12.4 periods:
-/// a WiFi AirPlay A-MPDU burst of ~4 packets (~5.5 periods) on top of a ~36.8 ms
-/// scheduling stall of OUR drain (~6.9 periods, stressed stock Pi 5). Upper bound:
-/// below the input buffer (16 periods / 4096 frames), so the resync fires before
-/// overrun. 14 periods is ~75 ms.
-///
-/// NOT drift correction and NOT drop-free: each resync loses a bounded chunk of audio.
-const CATCHUP_HIGH_WATER_PERIODS: i64 = 14;
+/// Two-sided. Lower bound: above the worst-case fill of a HEALTHY lane, ~12 periods: the
+/// steered fill (~5.1 periods at 120 ppm) on top of a ~36.8 ms scheduling stall of OUR
+/// drain (~6.9 periods, stressed stock Pi 5). Upper bound: below the input buffer (16
+/// periods / 4096 frames), so the resync fires before overrun. 14 periods is ~75 ms.
+pub(crate) const CATCHUP_HIGH_WATER_PERIODS: i64 = 14;
 
 /// Hard cap on whole periods discarded in a single resync, so a pathological `avail`
 /// (driver fault) cannot turn the read-and-drop into an unbounded syscall spin inside
@@ -325,11 +323,18 @@ pub struct LaneObservability {
     /// exactly the samples this lane read; silence renders the `RMS_DBFS_FLOOR` (-120
     /// dBFS). Telemetry only: mux decides on frame flow (ADR-0512).
     pub rms_dbfs_x100: AtomicI32,
-    /// Cumulative frames DISCARDED by the catch-up resync (see `drain_input_excess`). A
-    /// growing value means this lane is drifting.
+    /// Cumulative frames DISCARDED by the catch-up resync (see `drain_input_excess`).
     pub catchup_resync_frames: AtomicU64,
     /// Cumulative catch-up resync EVENTS, one per high-water crossing.
     pub catchup_events: AtomicU64,
+    /// Sum and count of the readable frames of an aloop lane before each period read;
+    /// [`crate::lane_clock`] takes the mean.
+    pub fill_frames_sum: AtomicU64,
+    pub fill_samples: AtomicU64,
+    /// The mean of the last steering interval.
+    pub mean_fill_frames: AtomicU64,
+    /// The rate control value in force; 0 while the lane is not steered.
+    pub rate_shift: AtomicU64,
 }
 
 impl Default for LaneObservability {
@@ -341,6 +346,10 @@ impl Default for LaneObservability {
             rms_dbfs_x100: AtomicI32::new((RMS_DBFS_FLOOR * 100.0) as i32),
             catchup_resync_frames: AtomicU64::new(0),
             catchup_events: AtomicU64::new(0),
+            fill_frames_sum: AtomicU64::new(0),
+            fill_samples: AtomicU64::new(0),
+            mean_fill_frames: AtomicU64::new(0),
+            rate_shift: AtomicU64::new(0),
         }
     }
 }
@@ -364,7 +373,7 @@ pub struct Input {
     /// other lane.
     direct_scratch: Vec<i32>,
     pub obs: Arc<LaneObservability>,
-    /// USB capture crosses the host/DAC clock boundary; aloop lanes do not.
+    /// `Some` only on the USB DIRECT lane.
     resampler: Option<LaneResampler>,
     /// `Some` only on the USB DIRECT lane.
     direct_obs: Option<Arc<DirectObservability>>,
@@ -514,6 +523,19 @@ impl Mixer {
         })
     }
 
+    /// The aloop lanes, for the steering thread.
+    pub fn steered_lanes(&self) -> Vec<SteeredLane> {
+        self.inputs
+            .iter()
+            .filter(|input| input.lane_source() == LaneSource::Lane)
+            .map(|input| SteeredLane {
+                label: input.label.clone(),
+                pcm_name: input.pcm_name.clone(),
+                obs: Arc::clone(&input.obs),
+            })
+            .collect()
+    }
+
     pub fn ring_observability(&self) -> Arc<RingObservability> {
         Arc::clone(&self.output.obs)
     }
@@ -564,8 +586,7 @@ impl Mixer {
                 read_direct_and_render(input, period_frames)
             } else {
                 // BEFORE the period read, and INTENTIONALLY independent of the
-                // selection gate below: a de-selected free-running lane STILL backs up
-                // and must be drained.
+                // selection gate below: the kernel moves a de-selected or idle lane too.
                 drain_input_excess(input, period_frames);
                 read_input(input, period_frames)?
             };
@@ -705,7 +726,7 @@ fn input_selected(selected_input: i32, input_index: usize, label: &str) -> bool 
 /// to `CATCHUP_TARGET_PERIODS`; 0 at or below the high-water. Whole periods only,
 /// because a fraction would shear the lane against its siblings in the sum. At least
 /// the target stays readable, so the read that follows still gets a full period.
-fn catchup_drain_periods(avail: i64, period_frames: i64) -> i64 {
+pub(crate) fn catchup_drain_periods(avail: i64, period_frames: i64) -> i64 {
     // PANIC-AUDITED: period_frames is the daemon's fixed period-size config, not external input
     debug_assert!(period_frames > 0);
     let high_water = period_frames * CATCHUP_HIGH_WATER_PERIODS;
@@ -844,15 +865,11 @@ fn discard_periods<S: Copy>(io: &IO<'_, S>, scratch: &mut [S], periods: i64) -> 
     discarded
 }
 
-/// Bounded catch-up resync, once per lane per period, BEFORE `read_input`. Each lane is
-/// read exactly one period per DAC-paced iteration, so a producer that runs faster
-/// would fill its ring monotonically until it overruns. This drains the backlog to one
-/// period when it crosses the high-water; a healthy lane costs a single non-blocking
-/// `avail_update`.
-///
-/// Drop-CONTROLLED, not drop-FREE, and no resampling: a backed-up lane loses audio at
-/// each resync. RT-safe: no allocation, no blocking, a capped number of discard reads,
-/// and a count-gated log.
+/// Once per lane per period, BEFORE `read_input`: samples the fill for
+/// [`crate::lane_clock`], and drains the backlog to one period when it crosses the
+/// high-water, which loses audio. A healthy lane costs a single non-blocking
+/// `avail_update`. RT-safe: no allocation, no blocking, a capped number of discard
+/// reads, and a count-gated log.
 fn drain_input_excess(input: &mut Input, period_frames: usize) {
     // `None` on the DISABLED USB lane; the direct lane never gets here.
     let Some(pcm) = input.pcm.as_ref() else {
@@ -863,6 +880,10 @@ fn drain_input_excess(input: &mut Input, period_frames: usize) {
         Ok(a) => a,
         Err(_) => return,
     };
+    let obs = &input.obs;
+    obs.fill_frames_sum
+        .fetch_add(avail.max(0) as u64, Ordering::Relaxed);
+    obs.fill_samples.fetch_add(1, Ordering::Relaxed);
     let to_drain = catchup_drain_periods(avail, period_frames as i64);
     if to_drain == 0 {
         return; // healthy lane — the overwhelmingly common path.
@@ -885,8 +906,7 @@ fn drain_input_excess(input: &mut Input, period_frames: usize) {
     if events == 1 || events % CATCHUP_LOG_EVERY == 0 {
         warn!(
             "event=fanin.input.catchup label={} discarded_frames={} avail_frames={} \
-             target_frames={} events={} total_resync_frames={} \
-             (free-running lane drop-resync; not drop-free)",
+             target_frames={} events={} total_resync_frames={}",
             input.label,
             discarded_frames,
             avail,
@@ -1363,21 +1383,21 @@ mod tests {
     #[test]
     // The asserts compare named const tuning parameters: that IS the regression guard.
     #[allow(clippy::assertions_on_constants)]
-    fn catchup_high_water_brackets_burst_stall_occupancy_and_buffer() {
+    fn catchup_high_water_brackets_stall_occupancy_and_buffer() {
         // The bounds [`CATCHUP_HIGH_WATER_PERIODS`] documents.
-        const AIRPLAY_BURST_PERIODS: i64 = 6; // ~5.5, ceil
+        const STEERED_FILL_PERIODS: i64 = 6; // ~5.1, ceil
         const SCHED_STALL_PERIODS: i64 = 7; // ~6.9, ceil (36.8 ms stressed Pi 5)
-        const HEALTHY_PEAK_OCCUPANCY_PERIODS: i64 = AIRPLAY_BURST_PERIODS + SCHED_STALL_PERIODS; // 13
+        const HEALTHY_PEAK_OCCUPANCY_PERIODS: i64 = STEERED_FILL_PERIODS + SCHED_STALL_PERIODS; // 13
         assert!(
             CATCHUP_HIGH_WATER_PERIODS > HEALTHY_PEAK_OCCUPANCY_PERIODS,
-            "high_water={} must clear the healthy burst+stall peak occupancy ({} periods)",
+            "high_water={} must clear the healthy fill+stall peak occupancy ({} periods)",
             CATCHUP_HIGH_WATER_PERIODS,
             HEALTHY_PEAK_OCCUPANCY_PERIODS,
         );
         assert_eq!(
             catchup_drain_periods(HEALTHY_PEAK_OCCUPANCY_PERIODS * TEST_PERIOD, TEST_PERIOD),
             0,
-            "a healthy burst+stall occupancy peak must never be drop-resynced",
+            "a healthy fill+stall occupancy peak must never be drop-resynced",
         );
 
         const DEFAULT_INPUT_BUFFER_PERIODS: i64 = 16; // 4096 / 256

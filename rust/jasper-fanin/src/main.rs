@@ -10,6 +10,7 @@
 //! (ADR-0100). No ALSA playback PCM is opened; the ring publish paces the loop.
 
 mod config;
+mod lane_clock;
 mod lane_resampler;
 mod mixer;
 mod output_clock;
@@ -253,9 +254,12 @@ fn run() -> Result<()> {
             sched_policy,
         },
     );
-    let output_clock_thread =
-        output_clock::spawn(mixer.ring_observability(), Arc::clone(&shutdown))
-            .context("spawning output clock watcher")?;
+    let output_clock_thread = output_clock::spawn(
+        mixer.ring_observability(),
+        mixer.steered_lanes(),
+        Arc::clone(&shutdown),
+    )
+    .context("spawning output clock watcher")?;
     let state_server_shutdown = Arc::clone(&shutdown);
     let state_thread = jasper_daemon::spawn_helper("fanin-state-server".into(), move || {
         if let Err(e) = state_server.run(&state_server_shutdown) {

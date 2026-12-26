@@ -400,8 +400,11 @@ fn run_alsa(
             // Duck the CONTENT before the mix so the reference carries the ducked
             // program too.
             bridge.drain(core);
-            if let Some(gain) = bridge.content_duck_gain() {
-                apply_linear_gain(&mut content_buf, f64::from(gain));
+            for frame in content_buf.chunks_exact_mut(CHANNELS as usize) {
+                let gain = bridge.next_duck_gain();
+                if gain < 1.0 {
+                    apply_linear_gain(frame, f64::from(gain));
+                }
             }
             core.prepare_period_with_content(&content_buf);
             sink.write_dac_period(core.output_period())?;

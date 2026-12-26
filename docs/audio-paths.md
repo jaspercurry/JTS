@@ -69,8 +69,11 @@ substream-pair allocation behind the aloop lanes is owned by
 `deploy/modprobe.d/snd-aloop.conf`. Room-correction and test playback have
 their own `correction` lane, always mixed. Fan-in gates each lane (mux's
 select), fades lanes in and out of the sum, resamples the USB direct
-lane and, when armed, steers the USB host clock. It mixes assistant TTS and
-cues with the program duck and loudness matching, then writes Ring A.
+lane and, when armed, steers the USB host clock. It steers the clock of each
+aloop lane to the DAC rate
+([ADR-0521](adr/0521-fan-in-steers-each-loopback-lane-to-the-dac-rate.md)). It
+mixes assistant TTS and cues with the program duck and loudness matching, then
+writes Ring A.
 
 The TTS chain above is also the active-output topology: assistant audio stays
 in fan-in upstream of CamillaDSP so it rides the crossover/protection graph,
@@ -109,7 +112,7 @@ separate and survive: hearing safety, not transport arbitration.
 | fan-in | main | read, mix and publish loop | FIFO 30 |
 | outputd | main | playout loop to the DAC | FIFO 35 |
 | outputd | `outputd-chip-ref` | writes the chip AEC reference PCM | FIFO 35 |
-| fan-in | `fanin-state-server`, `-heartbeat`, `-direct-opener`, `-source-notify`, `-host-clock`, `-output-clock` | STATUS, watchdog, PCM open, mux hints, USB clock servo, pacing poll | OTHER |
+| fan-in | `fanin-state-server`, `-heartbeat`, `-direct-opener`, `-source-notify`, `-host-clock`, `-output-clock` | STATUS, watchdog, PCM open, mux hints, USB clock servo, pacing poll and aloop lane clocks | OTHER |
 | outputd | `outputd-state`, `-heartbeat` | STATUS, watchdog | OTHER |
 | both | `<daemon>-tts-ipc`, `-tts-client`, `-assistant-reference-writer` | TTS socket, reference file | OTHER |
 

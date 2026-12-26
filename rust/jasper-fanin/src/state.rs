@@ -71,7 +71,7 @@ pub struct InputSnapshotSource {
     /// `Some` only on the USB DIRECT lane.
     pub direct: Option<Arc<DirectObservability>>,
     pub obs: Arc<LaneObservability>,
-    /// `Some` only on the USB DIRECT lane; aloop lanes cross no clock boundary.
+    /// `Some` only on the USB DIRECT lane.
     pub resampler: Option<Arc<LaneResamplerObservability>>,
 }
 
@@ -285,7 +285,7 @@ impl StateServer {
     }
 }
 
-/// `resampler` and `direct` are absent, not null, on a lane without one.
+/// `lane_clock`, `resampler` and `direct` are absent, not null, on a lane without one.
 fn input_json(input: &InputSnapshotSource, now_ms: u64) -> Value {
     let obs = &input.obs;
     let mut lane = json!({
@@ -300,6 +300,14 @@ fn input_json(input: &InputSnapshotSource, now_ms: u64) -> Value {
         "catchup_resync_frames": obs.catchup_resync_frames,
         "catchup_events": obs.catchup_events,
     });
+    if input.source == LaneSource::Lane {
+        let rate_shift = obs.rate_shift.load(Ordering::Relaxed);
+        lane["lane_clock"] = json!({
+            "fill_frames": obs.mean_fill_frames,
+            // Null while the lane is not steered.
+            "rate_shift": (rate_shift != 0).then_some(rate_shift),
+        });
+    }
     if let Some(resampler) = &input.resampler {
         lane["resampler"] = resampler_json(resampler);
     }
@@ -422,6 +430,8 @@ mod tests {
                     direct: None,
                     obs: Arc::new(LaneObservability {
                         frames_read: AtomicU64::new(12345),
+                        mean_fill_frames: AtomicU64::new(1193),
+                        rate_shift: AtomicU64::new(100_006),
                         ..Default::default()
                     }),
                     resampler: None,
@@ -559,6 +569,7 @@ mod tests {
                 "last_xrun_age_ms": null,
                 "catchup_resync_frames": 0,
                 "catchup_events": 0,
+                "lane_clock": {"fill_frames": 1193, "rate_shift": 100_006},
             })
         );
         assert_eq!(
@@ -573,6 +584,7 @@ mod tests {
                 "last_xrun_age_ms": null,
                 "catchup_resync_frames": 1536,
                 "catchup_events": 2,
+                "lane_clock": {"fill_frames": 0, "rate_shift": null},
                 "resampler": {
                     "armed": true,
                     "locked": true,

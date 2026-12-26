@@ -31,11 +31,10 @@ use anyhow::Result;
 
 use crate::core::OutputCore;
 use crate::ledger::{PlayoutEvent, SegmentId};
-use crate::mixer::gain_db_to_linear;
 use crate::types::SegmentKind;
 use jasper_pcm::SAMPLE_RATE;
 use jasper_tts_protocol::flush::{self, FlushEvent, FlushSummary, QueuedFlush};
-use jasper_tts_protocol::loudness::LoudnessCell;
+use jasper_tts_protocol::loudness::{GainRamp, LoudnessCell};
 use jasper_tts_protocol::{
     serve_client, QueuedTtsCommand, TtsCommand, TtsCommandSink, TtsServerCounters,
     TTS_FRAME_DEADLINE,
@@ -162,7 +161,7 @@ pub struct TtsBridge {
     flush_rx: Receiver<QueuedFlush>,
     metrics: TtsMetrics,
     program_duck_gain_db: f32,
-    duck_active: bool,
+    duck: GainRamp,
     open_segment: Option<SegmentId>,
     active_epoch: u64,
 }
@@ -174,26 +173,24 @@ impl TtsBridge {
         metrics: TtsMetrics,
         program_duck_gain_db: f32,
     ) -> Self {
+        let mut duck = GainRamp::new();
+        duck.retarget(0.0); // The first target of a ramp snaps in.
         Self {
             rx,
             flush_rx,
             metrics,
             program_duck_gain_db,
-            duck_active: false,
+            duck,
             open_segment: None,
             active_epoch: 0,
         }
     }
 
-    /// Linear gain for the CONTENT period while the program duck is active. The audio
-    /// loop applies it BEFORE `core.prepare_period_with_content`, so the reference
-    /// carries the ducked program too.
-    pub fn content_duck_gain(&self) -> Option<f32> {
-        if self.duck_active {
-            Some(gain_db_to_linear(self.program_duck_gain_db))
-        } else {
-            None
-        }
+    /// Linear program-duck gain for the next CONTENT frame. The audio loop applies it
+    /// BEFORE `core.prepare_period_with_content`, so the reference carries the ducked
+    /// program too.
+    pub fn next_duck_gain(&mut self) -> f32 {
+        self.duck.next_frame()
     }
 
     /// Flushes first, then commands. O(queued) with bounded queues.
@@ -317,8 +314,8 @@ impl TtsBridge {
                 }
                 TtsCommand::ContentMeterPause => core.pause_content_meter(),
                 TtsCommand::ContentMeterResume => core.resume_content_meter(),
-                TtsCommand::ProgramDuckOn => self.duck_active = true,
-                TtsCommand::ProgramDuckOff => self.duck_active = false,
+                TtsCommand::ProgramDuckOn => self.duck.retarget(self.program_duck_gain_db),
+                TtsCommand::ProgramDuckOff => self.duck.retarget(0.0),
                 TtsCommand::SegmentStart {
                     kind,
                     provider_item_id,
@@ -373,6 +370,7 @@ impl TtsBridge {
 mod tests {
     use jasper_pcm::ProgramSample;
     use jasper_tts_protocol::flush::MAX_PENDING_FRAMES;
+    use jasper_tts_protocol::loudness::{gain_db_to_linear, LIVE_VOLUME_RAMP_FRAMES};
     use std::sync::mpsc;
 
     fn w(sample: i16) -> ProgramSample {
@@ -638,12 +636,22 @@ mod tests {
         assert!(!line.contains("\"events\":[]"));
     }
 
+    /// The duck gain at the end of its ramp. A large step in one frame is a click.
+    fn settled_duck_gain(bridge: &mut TtsBridge, from: f32) -> f32 {
+        (0..LIVE_VOLUME_RAMP_FRAMES).fold(from, |last, _| {
+            let gain = bridge.next_duck_gain();
+            assert!((gain - last).abs() < 0.001, "{last} to {gain} in one frame");
+            gain
+        })
+    }
+
     #[test]
     fn bridge_drops_stale_epoch_commands_but_honors_duck_off() {
         let (mut bridge, mut core, tx, ftx) = bridge_with_core();
         send(&tx, 0, TtsCommand::ProgramDuckOn);
         bridge.drain(&mut core);
-        assert!(bridge.content_duck_gain().is_some());
+        let ducked = settled_duck_gain(&mut bridge, 1.0);
+        assert_eq!(ducked, gain_db_to_linear(-12.0));
 
         // A stale DUCK_OFF must still land, or the duck is stranded.
         ftx.send(QueuedFlush {
@@ -655,7 +663,7 @@ mod tests {
         send(&tx, 0, TtsCommand::ProgramDuckOff); // stale but exempt
         bridge.drain(&mut core);
         assert_eq!(core.pending_assistant_frames(), 0);
-        assert!(bridge.content_duck_gain().is_none());
+        assert_eq!(settled_duck_gain(&mut bridge, ducked), 1.0);
     }
 
     #[test]

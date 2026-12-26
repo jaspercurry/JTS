@@ -10,8 +10,9 @@
 // opens: JASPER_FANIN_INPUT_BUFFER_FRAMES=4096 in
 // 256-frame PERIOD_FRAMES steps (rust/jasper-fanin/src/config.rs),
 // at 48 kHz:
-//   4096 frames = 85.333 ms of depth, drained one 256-frame period per
-//   5.333 ms, DAC-locked.
+//   4096 frames = 85.333 ms of depth. jasper-fanin reads one 256-frame
+//   period per 5.333 ms, at the DAC rate; the writer's side drains on the
+//   kernel tick, which jasper-fanin steers to the same rate (ADR-0521).
 // A knob that does not clear that 5.333 ms grain servos on quantization
 // noise, and a target above the lane's 85.333 ms depth can never be
 // reached.

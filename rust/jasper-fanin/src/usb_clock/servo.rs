@@ -42,6 +42,7 @@ use serde_json::{json, Value};
 /// 1× nominal, no bias: writing this un-slaves the host. The ctl range is
 /// 750000..1005000 (kernel 6.12.75).
 pub const PITCH_NEUTRAL: i64 = 1_000_000;
+pub const PITCH_CONTROL: &str = "Capture Pitch 1000000";
 
 /// Servo clamp in ppm: the Windows validity window, INTENTIONALLY tighter than the
 /// hardware ctl range (−250000 to +5000 ppm). `usbaudio2.sys` silently ignores a value
@@ -1237,21 +1238,23 @@ mod alsa_ctl {
     }
 
     impl AlsaPitchCtl {
-        /// Open `card` (e.g. `hw:UAC2Gadget`).
+        /// Open the PCM element `name` of `card` (e.g. `hw:UAC2Gadget`), at `device`
+        /// and `subdevice`.
         ///
-        /// Resolution is by the (iface, name) tuple ONLY, deliberately NOT by numid:
+        /// Resolution is by (iface, device, subdevice, name), deliberately NOT by numid:
         /// with a nonzero numid the kernel's `snd_ctl_find_id` matches purely on numid
         /// and IGNORES the name. The pitch ctl's numid is a registration-order artifact
         /// of `u_audio.c`, not ABI, so a pinned one could silently write another
         /// control (`PCM Capture Volume`, the host slider that drives
         /// `listening_level`, is on the same card). The unit's `ExecStopPost` helper
         /// also matches by name.
-        pub fn open(card: &str) -> Result<Self, String> {
+        pub fn open(card: &str, name: &str, device: u32, subdevice: u32) -> Result<Self, String> {
             let ctl = Ctl::new(card, false).map_err(|e| format!("open ctl {card}: {e}"))?;
             let mut id = ElemId::new(ElemIface::PCM);
-            let name = CString::new("Capture Pitch 1000000")
-                .map_err(|e| format!("ctl name cstring: {e}"))?;
+            let name = CString::new(name).map_err(|e| format!("ctl name cstring: {e}"))?;
             id.set_name(&name);
+            id.set_device(device);
+            id.set_subdevice(subdevice);
             let mut value =
                 ElemValue::new(ElemType::Integer).map_err(|e| format!("elem value: {e}"))?;
             value.set_id(&id);

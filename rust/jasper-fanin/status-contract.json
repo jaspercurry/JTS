@@ -66,6 +66,10 @@
       },
       "frames_read": "number",
       "label": "string",
+      "lane_clock": {
+        "fill_frames": "number",
+        "rate_shift": "null|number"
+      },
       "last_xrun_age_ms": "null|number",
       "pcm": "string",
       "resampler": {
