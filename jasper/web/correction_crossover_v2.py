@@ -15,7 +15,6 @@ from jasper.fanin.route_health import snapshot_route_health
 from jasper.active_speaker.run.position_gate import PositionGate
 
 
-import dataclasses
 import secrets
 from dataclasses import dataclass, field
 from functools import partial
@@ -83,10 +82,10 @@ def _refused(exc: Exception) -> CrossoverV2Refused:
     return CrossoverV2Refused(str(exc), code=getattr(exc, "reason", None) or "program_plan_shape_invalid")
 
 
-def _mint_wired_session(wired_device: Any) -> Any:
+def _mint_wired_session(wired_device: Any, session_id: str) -> Any:
     from jasper.web import correction_crossover_v2_wired as wired
 
-    return wired.open_wired_capture(wired_device)
+    return wired.open_wired_capture(wired_device, session_id)
 
 
 def _wired_stimulus_capture(
@@ -171,20 +170,18 @@ def prepare_v2_session(
 
     signals = RunSignals()
     position_gate = PositionGate(mover=request.mover)
-    capture_session_id = "wired-" + secrets.token_hex(8)
+    session_id = "wired-" + secrets.token_hex(8)
     schedule = preview_schedule(request, captures, context)
     entries = build_inline_session_spec([(c.resolved(request).prompt, c.stop.candidate_id) for c in captures])
     position_gate.publish(schedule)
 
-    held: v2evidence._HeldSession | None = None
+    source_run: Callable[[Any], Any] | None = None
 
     def _open() -> Any:
         device = _resolve_prepare_wired_mic()
         assert device is not None
         ceiling_s = wall_clock_ceiling_s(len(entries))
-        rc = _mint_wired_session(device)
-        rc = dataclasses.replace(rc, pi_session=dataclasses.replace(rc.pi_session, session_id=capture_session_id))
-        session_id = rc.pi_session.session_id
+        rc = _mint_wired_session(device, session_id)
         v2volume.session_volume_plan().set_wall_clock_ceiling_s(ceiling_s)
         refs: dict[str, Any] = {"bundle_session_id": evidence_store.session_id}
         capture_provenance = CaptureProvenanceRecorder()
@@ -225,33 +222,32 @@ def prepare_v2_session(
         manifest = RunManifest(session_id, v2evidence._record_store(evidence_store, session_id),
                                incumbent=incumbent_fingerprints(load_applied_baseline_profile_state()))
         from jasper.web import correction_crossover_v2 as host  # lazy: bind this host's seams
-        tuning, analyze, assessor = bind_run_door(
+        door, analyze, assessor = bind_run_door(
             host=host, device=device, evidence_store=evidence_store,
             manifest=manifest, production=production_play, conductor=conductor, refs=refs, provenance=capture_provenance,
             ceiling_s=ceiling_s, camilla_factory=camilla_factory, context=context,
             ceiling_db_spl=report.spl_ceiling_db_spl,
         )
-        nonlocal held
+        nonlocal source_run
         source_run = _build_wired_run(
             conductor,
-            door=tuning,
+            door=door,
             signals=signals,
             position_gate=position_gate,
             ceiling_s=ceiling_s,
             manifest=manifest, analyze=analyze, assessor=assessor,
             request=request, captures=captures,
         )
-        held = v2evidence._HeldSession(tuning=tuning, run=source_run)
         return rc
 
     async def _run(pi_session: Any) -> None:
-        if held is None:
+        if source_run is None:
             raise RuntimeError(
                 "the v2 measurement session was run before it was opened"
             )
         completed = False
         try:
-            await held.run(pi_session)
+            await source_run(pi_session)
             completed = True
         finally:
             state = v2state.load_v2_state() or {}
@@ -274,7 +270,7 @@ def prepare_v2_session(
     return V2PreparedSession(
         label=V2_CAPTURE_KIND_SESSION,
         entries=entries,
-        session_id=capture_session_id,
+        session_id=session_id,
         open=_open,
         run_and_consume=_run,
         request_stop=signals.request_stop,

@@ -201,15 +201,6 @@ def _record_store(store: Any, capture_session_id: str) -> Any:
 
 
 @dataclass(frozen=True)
-class _HeldSession:
-    """What one prepared capture hosting holds between ``open`` and the run: the
-    engine's session and the source walk, which have different lifetimes."""
-
-    tuning: Any
-    run: Any
-
-
-@dataclass(frozen=True)
 class ProductionPlay:
     graph: Any
     compose: Any

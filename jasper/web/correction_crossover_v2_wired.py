@@ -11,7 +11,6 @@ from jasper.web import correction_crossover_v2_state as v2state
 import asyncio
 import logging
 import os
-import secrets
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -58,17 +57,14 @@ class WiredCaptureSession:
 
 @dataclass(frozen=True)
 class WiredOpened:
-    """The mint result the shared capture slot is handed."""
+    """The opened session the shared capture slot is handed."""
 
     pi_session: WiredCaptureSession
 
 
-def open_wired_capture(device: WiredMicDevice) -> WiredOpened:
-    """Mint the wired session's identity. The session exists the moment this returns."""
-    session = WiredCaptureSession(
-        session_id=f"wired-{secrets.token_urlsafe(16)}",
-        device=device,
-    )
+def open_wired_capture(device: WiredMicDevice, session_id: str) -> WiredOpened:
+    """Open ``session_id`` on ``device``. The session exists the moment this returns."""
+    session = WiredCaptureSession(session_id=session_id, device=device)
     log_event(
         logger,
         "correction.crossover_v2_wired_open",

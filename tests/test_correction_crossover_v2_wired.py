@@ -125,16 +125,12 @@ def test_the_registered_mic_is_resolved_when_one_is_present(tmp_path):
     assert device.model_key == "minidsp_umik2"
 
 
-def test_open_wired_capture_mints_identity():
-    opened = v2wired.open_wired_capture(_device())
-    assert opened.pi_session.session_id.startswith("wired-")
-    assert opened.pi_session.device.card_id == "UMIK2"
-
-
-def test_two_wired_sessions_mint_distinct_identities():
-    first = v2wired.open_wired_capture(_device())
-    second = v2wired.open_wired_capture(_device())
-    assert first.pi_session.session_id != second.pi_session.session_id
+def test_the_wired_open_logs_the_session_it_opens(caplog):
+    with caplog.at_level(logging.INFO):
+        opened = v2host._mint_wired_session(_device(), "wired-1")
+    assert (opened.pi_session.session_id, opened.pi_session.device.card_id) == ("wired-1", "UMIK2")
+    logged, = event_field_maps(caplog, "correction.crossover_v2_wired_open")
+    assert logged["session_id"] == "wired-1"
 
 
 def test_the_wired_answer_satisfies_the_seam_contract():
@@ -159,18 +155,6 @@ def test_resolve_prepare_wired_mic_translates_to_a_refusal(
     with pytest.raises(refusals.CrossoverV2Refused) as caught:
         v2host._resolve_prepare_wired_mic()
     assert caught.value.code == expected_code
-
-
-def test_the_mint_opens_the_capture_on_the_resolved_mic(monkeypatch):
-    minted = []
-    monkeypatch.setattr(
-        v2wired, "open_wired_capture",
-        lambda device: minted.append(device) or "wired-rc",
-    )
-    device = _device()
-
-    assert v2host._mint_wired_session(device) == "wired-rc"
-    assert minted == [device]
 
 
 def test_the_run_builder_hands_the_provider_its_extras(monkeypatch):
