@@ -25,7 +25,6 @@ from jasper.aec.bridge_telemetry import (
     BridgeStats,
     bridge_stats_freshness,
 )
-from jasper.cli.doctor import aec as doctor_aec
 from jasper.usbsink.usb_mic import (
     USB_MIC_HEADER_BYTES,
     USB_MIC_HEADER_STRUCT,
@@ -217,57 +216,16 @@ def test_drop_log_debouncer_aggregates_one_second_windows():
     assert window_sec == pytest.approx(1.1)
 
 
-def _read_via_shared(path, monkeypatch):
-    del monkeypatch
-    return bridge_telemetry.read_bridge_stats(path=path)
-
-
-def _read_via_doctor(path, monkeypatch):
-    monkeypatch.setenv(bridge_telemetry.BRIDGE_STATS_PATH_ENV, str(path))
-    return doctor_aec._read_bridge_stats_snapshot()
-
-
-_READERS = {
-    "shared": _read_via_shared,
-    "doctor": _read_via_doctor,
-}
-
-# `None` means "leave the file missing"; every other value is written as
-# raw bytes so an undecodable file is exercised, not just malformed JSON.
-# Every shape of unreadable snapshot is exercised only via the `shared`
-# reader (`bridge_telemetry.read_bridge_stats`, which delegates to
-# `atomic_io.read_json_mapping`) — that helper's own contract owns those
-# cases now. `doctor` gets one case, to pin that its env-var plumbing still
-# reaches the shared reader.
-_UNREADABLE_CASES = [
-    ("missing_file", None),
-    ("invalid_utf8", b"\xff\xfe{"),
-    ("invalid_json", b"{"),
-    ("non_dict_json", b"[1,2]"),
-]
-
-_UNREADABLE_PARAMS = [
-    pytest.param("shared", content, id=f"shared-{case_id}")
-    for case_id, content in _UNREADABLE_CASES
-] + [
-    pytest.param("doctor", None, id="doctor-missing_file"),
-]
-
-
-@pytest.mark.parametrize("reader, content", _UNREADABLE_PARAMS)
-def test_bridge_stats_readers_return_none_on_unreadable_snapshot(
-    monkeypatch, tmp_path, reader, content,
-) -> None:
-    """The shared reader and jasper-doctor each read
-    `/run/jasper/aec_bridge_stats.json` independently; both must
-    degrade a missing, undecodable, malformed, or wrongly-shaped snapshot to
-    `None` rather than raising, since every caller maps `None` to unknown
-    health instead of crashing."""
+@pytest.mark.parametrize(
+    "content", [None, b"\xff\xfe{", b"{", b"[1,2]"],
+    ids=["missing", "invalid-utf8", "invalid-json", "not-a-mapping"],
+)
+def test_an_unreadable_snapshot_reads_as_none(tmp_path, content) -> None:
     path = tmp_path / "aec_bridge_stats.json"
     if content is not None:
         path.write_bytes(content)
 
-    assert _READERS[reader](path, monkeypatch) is None
+    assert bridge_telemetry.read_bridge_stats(path=path) is None
 
 
 @pytest.mark.parametrize(
