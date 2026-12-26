@@ -302,17 +302,14 @@ class _UsbHostMicLeg:
         self._emitter = emitter
         self._mode = str(source["mode"])
         self._selected_leg = str(source["leg"])
-        self._planned_fallback = bool(source["fallback_active"])
         self._primary_leg = chip_aec_primary_leg
         self._raw0_missing_log = DropLogDebouncer()
         self._leg_missing_log = DropLogDebouncer()
         self._published_leg = self._selected_leg
-        self._published_fallback = self._planned_fallback
         self._frame: bytes | None = None  # None exports the primary clean frame
 
     def select(self, raw0_bytes: bytes, chip_frames: dict[str, bytes]) -> None:
         effective_leg = self._selected_leg
-        fallback_active = self._planned_fallback
         self._frame = None
         if self._selected_leg == USB_MIC_RAW_XVF_LEG:
             # The raw source gets no voice gain and no clean/chip fallback.
@@ -331,7 +328,6 @@ class _UsbHostMicLeg:
                 self._frame = selected_frame
             else:
                 effective_leg = self._primary_leg
-                fallback_active = True
                 if outcome := self._leg_missing_log.record(time.monotonic()):
                     drops, window_sec = outcome
                     log_event(
@@ -339,15 +335,12 @@ class _UsbHostMicLeg:
                         fallback=self._primary_leg, frames=drops,
                         window_sec=f"{window_sec:.1f}", level=logging.WARNING,
                     )
-        if (
-            effective_leg != self._published_leg
-            or fallback_active != self._published_fallback
-        ):
+        if effective_leg != self._published_leg:
             _bridge_stats.set_usb_mic_effective_source(
-                mode=self._mode, leg=effective_leg, fallback_active=fallback_active,
+                mode=self._mode, leg=effective_leg,
+                fallback_active=effective_leg != self._selected_leg,
             )
             self._published_leg = effective_leg
-            self._published_fallback = fallback_active
 
     def emit(self, clean: bytes, gain_lin: float) -> None:
         if self._emitter is None:
