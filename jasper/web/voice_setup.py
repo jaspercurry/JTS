@@ -127,29 +127,24 @@ def _provider_label(provider_id: str) -> str:
 
 
 def _seed_config_from_state(state: dict[str, str]) -> SimpleNamespace:
-    """Build the tiny Config-shaped object assistant_loudness needs.
+    """The part of `Config` that a speech generator reads, from the state that
+    was just saved: this process does not hold jasper-voice's settings."""
 
-    The wizard owns the env file, not the running jasper-voice process, so
-    Save and Test uses this local view of the just-saved state.
-    """
-    values: dict[str, str] = {
-        "voice_provider": _active_provider_id(state),
-        "gemini_tts_model": os.environ.get("JASPER_GEMINI_TTS_MODEL", ""),
-    }
-    for provider in PROVIDERS:
-        prefix = provider.id
-        values[f"{prefix}_api_key"] = state.get(provider.key_env, "").strip()
-        values[f"{prefix}_model"] = _value_for(
-            state,
-            provider.model_env,
-            default_model_id(provider.id),
-        )
-        values[f"{prefix}_voice"] = _value_for(
-            state,
-            provider.voice_env,
-            default_voice_id(provider.id),
-        )
-    return SimpleNamespace(**values)
+    def provider_setting(provider_id: str, field: str) -> str:
+        provider = provider_by_id(provider_id)
+        if provider is None:
+            return ""
+        if field == "api_key":
+            return state.get(provider.key_env, "").strip()
+        if field == "model":
+            return _value_for(state, provider.model_env, default_model_id(provider_id))
+        return _value_for(state, provider.voice_env, default_voice_id(provider_id))
+
+    return SimpleNamespace(
+        voice_provider=_active_provider_id(state),
+        gemini_tts_model=os.environ.get("JASPER_GEMINI_TTS_MODEL", ""),
+        provider_setting=provider_setting,
+    )
 
 
 def _redact_provider_error(exc: Exception, state: dict[str, str]) -> str:

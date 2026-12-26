@@ -35,6 +35,8 @@ globalThis.document = {
   },
 };
 globalThis.location = { reload() { reloadCalled = true; } };
+let pageAgeMs = 60000;
+Object.defineProperty(globalThis, "performance", { value: { now: () => pageAgeMs } });
 
 let nextResponse = null;
 let lastInit = null;
@@ -101,6 +103,22 @@ check(
       thrown.message !== "Request rejected (HTTP 403). Reload the page and try again.",
     "thrown error is NOT the old generic synthesized string",
   );
+}
+
+// --- a refusal right after the load is not a stale page: no reload loop -----
+{
+  reloadCalled = false;
+  pageAgeMs = 500;
+  nextResponse = htmlResponse(403);
+  let thrown = null;
+  try {
+    await postJSON("/wifi/scan");
+  } catch (err) {
+    thrown = err;
+  }
+  pageAgeMs = 60000;
+  check(thrown.status === 403, "a refusal right after the load still reaches the caller");
+  check(reloadCalled === false, "a refusal right after the load does not reload the page");
 }
 
 // --- regression: a JSON error payload still surfaces its own copy ----------
