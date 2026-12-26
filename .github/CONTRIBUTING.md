@@ -127,7 +127,7 @@ blockers fixed before merge
   ```sh
   gh api -X PUT repos/<owner>/<repo>/branches/main/protection \
     -H "Accept: application/vnd.github+json" --input - <<'JSON'
-  {"required_status_checks":{"strict":false,"contexts":["pytest (0)","pytest (1)","pytest (2)","python policy","rust"]},
+  {"required_status_checks":{"strict":false,"contexts":["pytest (0)","pytest (1)","pytest (2)","python policy","shell","js","rust"]},
    "enforce_admins":true,"required_pull_request_reviews":null,
    "restrictions":null,"allow_force_pushes":false,"allow_deletions":false,
    "required_conversation_resolution":true}
