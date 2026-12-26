@@ -46,9 +46,6 @@ the session has one verb, `measure`. Separate tools analyze and bank evidence
 Adoption is explicit. Runtime readback checks the applied graph; a new acoustic
 capture is a separate experiment.
 
-[ADR-0311](adr/0311-a-run-plays-at-one-session-level.md) records the
-level decision.
-
 ## Plans and research
 
 [PLAN.md](../PLAN.md) owns current ordering. Other files named `plan`,
