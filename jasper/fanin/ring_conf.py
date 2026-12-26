@@ -20,29 +20,16 @@ if TYPE_CHECKING:
 RING_A_CONF_PCM = "jts_ring_capture"
 RING_B_CONF_PCM = "jts_ring_playback"
 RING_ACTIVE_CONF_PCM = RING_ACTIVE_PLAYBACK_DEVICE
-# Every PCM block the ring conf.d defines, in file order: the one list the
-# renderer and the guards walk.
+# Every PCM block of the ring conf.d, in file order.
 RING_CONF_PCMS = (RING_A_CONF_PCM, RING_B_CONF_PCM, RING_ACTIVE_CONF_PCM)
 
-# What a conf.d PCM block declares when it omits ``format`` / ``channels``:
+# What a block declares when it omits ``format`` / ``channels``:
 # ``JTS_RING_DEFAULT_FORMAT`` / ``JTS_RING_DEFAULT_CHANNELS`` in
-# ``c/jts-ring-ioplug/pcm_jts_ring.c``.
-#
-# ``RING_CONF_DEFAULT_FORMAT`` MIRRORS THE C IOPLUG AND DOES NOT FOLLOW THE
-# RESOLVER, whose wire is fixed S32_LE. Moving it to match would make Python
-# believe a stale ``.so`` parses a ``format`` field it cannot — precisely what
-# :func:`jasper.route.ring_assets.ring_ioplug_wire_supported` exists to catch.
+# ``c/jts-ring-ioplug/pcm_jts_ring.c``, not the S32_LE wire of the box.
 RING_CONF_DEFAULT_FORMAT = "S16_LE"
 RING_CONF_DEFAULT_CHANNELS = 2
 
-# The only live job of :func:`render_ring_conf_wire`'s PERIOD axis is to converge
-# a conf.d that has drifted OFF ``RING_SLOT_FRAMES`` (a hand edit, a half install)
-# back onto it; a geometry mismatch against an existing ring is a hard ``open()``
-# error in the C ioplug.
-#
-# The parsers and the renderer share one regex per field, so a conf.d the parser
-# accepts is one the renderer can update. Horizontal-whitespace classes (not
-# ``\s``) keep both directions line-scoped under ``re.MULTILINE``.
+# Not ``\s``: it also matches a newline.
 _RING_CONF_PERIOD_RE = re.compile(
     r"^(?P<indent>[^\S\n]*)period_frames[^\S\n]+(?P<frames>\d+)[^\S\n]*$",
     re.MULTILINE,
@@ -50,11 +37,7 @@ _RING_CONF_PERIOD_RE = re.compile(
 
 
 def ring_conf_period_frames(conf_d: str) -> int | None:
-    """The one ``period_frames`` the ring conf.d declares, or None.
-
-    ``None`` also when the blocks declare *inconsistent* values (a torn conf.d):
-    the caller treats that as a mismatch, not a silent pick.
-    """
+    """The one ``period_frames`` of the ring conf.d. None when the blocks disagree."""
     path = conf_d
     try:
         with open(path, encoding="utf-8") as fh:
@@ -67,14 +50,6 @@ def ring_conf_period_frames(conf_d: str) -> int | None:
     return next(iter(values))
 
 
-# Every field parser here is scoped to one named block: the blocks can declare
-# DIFFERENT geometry (:data:`RING_CONF_PCMS`), and a whole-file scan would
-# collapse legitimately different values into "torn".
-#
-# ``_ring_conf_block_body_span`` MATCHES BRACES: a `[^}]*` body terminates at the
-# FIRST `}`, so any nested block — ALSA's own ``hint { … }`` convention — would
-# hide every field after it. Quoted values are skipped so a brace inside
-# ``path "…"`` cannot unbalance the scan.
 _RING_CONF_BLOCK_OPEN_RE_TEMPLATE = r"(?m)^[^\S\n]*pcm\.{name}[^\S\n]*\{{"
 
 
@@ -84,11 +59,8 @@ _CONF_TOKEN = re.compile(
 
 
 def _ring_conf_block_body_span(text: str, pcm_name: str) -> tuple[int, int] | None:
-    """``(start, end)`` offsets of a named PCM block's BODY, or ``None``.
-
-    ``None`` also when the braces never balance (a truncated / torn file — report
-    nothing rather than guess a body).
-    """
+    """``(start, end)`` offsets of a PCM block's body. None when it is absent or its
+    braces do not balance. A body can hold nested blocks (ALSA's ``hint { … }``)."""
     opener = re.compile(_RING_CONF_BLOCK_OPEN_RE_TEMPLATE.format(name=re.escape(pcm_name)))
     m = opener.search(text)
     if m is None:
@@ -129,7 +101,6 @@ _RING_CONF_N_SLOTS_RE = re.compile(
 _RING_CONF_CHANNELS_RE = re.compile(
     r"^(?P<indent>[^\S\n]*)channels[^\S\n]+(?P<value>\d+)[^\S\n]*$", re.MULTILINE
 )
-# ``format`` is optionally quoted: both spellings are valid ALSA conf.
 _RING_CONF_FORMAT_RE = re.compile(
     r"^(?P<indent>[^\S\n]*)format[^\S\n]+(?P<quote>[\"']?)(?P<value>[A-Za-z0-9_]+)"
     r"(?P=quote)[^\S\n]*$",
@@ -144,16 +115,11 @@ def _single_block_value(
     *,
     absent: str | None = None,
 ) -> str | None:
-    """The single value ``pattern`` matches inside one PCM block, or ``None``.
+    """The single value ``pattern`` matches inside one PCM block. None when the file or
+    the block cannot be read, or when the block gives two different values.
 
-    ``None`` means indeterminate — file unreadable, block missing, or the block
-    declaring the field more than once with different values. This never silently
-    picks one of a torn pair.
-
-    ``absent`` is what an UNDECLARED key means. ``None`` keeps the key mandatory,
-    which is right where nothing supplies a value if the conf.d does not. Pass a
-    string for a key the C ioplug fills in with a documented default: omitting it
-    genuinely declares that wire.
+    ``absent`` is the meaning of a missing key: the default of the C ioplug, or None
+    for a key that has none.
     """
     text = _read_conf_text(conf_d)
     if text is None:
@@ -170,19 +136,11 @@ def _single_block_value(
 
 
 def ring_conf_n_slots(pcm_name: str, conf_d: str) -> int | None:
-    """The ``n_slots`` one of :data:`RING_CONF_PCMS` declares, or ``None`` when
-    the block declares no single one."""
     raw = _single_block_value(_RING_CONF_N_SLOTS_RE, pcm_name, conf_d)
     return None if raw is None else int(raw)
 
 
 def ring_conf_channels(pcm_name: str, conf_d: str) -> int | None:
-    """The ``channels`` a named PCM block declares, or the ioplug default.
-
-    An ABSENT key is not indeterminate: the C ioplug defaults it, so a block that
-    omits it declares exactly that wire. ``None`` only when the block cannot be
-    read or declares the key more than once with different values.
-    """
     raw = _single_block_value(
         _RING_CONF_CHANNELS_RE,
         pcm_name,
@@ -193,13 +151,6 @@ def ring_conf_channels(pcm_name: str, conf_d: str) -> int | None:
 
 
 def ring_conf_format(pcm_name: str, conf_d: str) -> str | None:
-    """The ``format`` a named PCM block declares, or the ioplug default.
-
-    Same absent-means-default contract as :func:`ring_conf_channels`. The SHIPPED
-    conf.d spells ``format S32_LE`` in every block, because the plugin's
-    compiled-in default is narrow and silence would declare the opposite of what
-    every other end resolves.
-    """
     return _single_block_value(
         _RING_CONF_FORMAT_RE, pcm_name, conf_d, absent=RING_CONF_DEFAULT_FORMAT
     )
@@ -207,12 +158,7 @@ def ring_conf_format(pcm_name: str, conf_d: str) -> str | None:
 
 @dataclass(frozen=True)
 class RingConfWireRender:
-    """The outcome of rendering the ring conf.d wire for one box.
-
-    ``changed`` is False when the conf already declares the target wire, so
-    nothing was written. ``previous_period_frames`` is ``None`` for a TORN conf.d,
-    whose blocks disagreed.
-    """
+    """``previous_period_frames`` is None when the blocks disagreed."""
 
     changed: bool
     period_frames: int
@@ -232,18 +178,8 @@ def _render_block_field(
     value: str,
     default: str | None,
 ) -> str:
-    """Return ``body`` with ``key`` declaring ``value``.
-
-    An absent key whose ``value`` is the ioplug's own ``default`` is left absent:
-    it already declares that wire, so adding the line would churn the file for no
-    change in meaning. ``default=None`` means the key is always written.
-
-    An inserted key is anchored after the block's ``n_slots`` (else
-    ``period_frames``) line, whose indentation it copies.
-
-    A present key is never DELETED when it returns to the default: rewriting it
-    to the explicit default converges just as exactly.
-    """
+    """``body`` with ``key`` set to ``value``. A missing key stays missing when ``value``
+    is the ioplug's own ``default``; ``default=None`` always writes the key."""
     if pattern.search(body):
         return pattern.sub(lambda m: f"{m.group('indent')}{key} {value}", body)
     if value == default:
@@ -266,44 +202,21 @@ def render_ring_conf_wire(
     *,
     conf_d: str,
 ) -> RingConfWireRender:
-    """Rewrite the ring conf.d so every PCM block declares ``wire``.
+    """Rewrite the ring conf.d so that every PCM block declares ``wire``.
 
-    Takes the resolved object rather than loose scalars, so a call site cannot
-    pass a format from one resolution and a channel count from another. The CALLER
-    decides whether a render is warranted: only from a DECLARED
+    Writes only on a change, and only geometry values: paths, block order and
+    comments stay. Call it only for a declared
     :class:`~jasper.output.dac.LatencyFloor`.
 
-    What lands where:
-
-    - ``period_frames`` and ``format`` — every block, one shared value.
-    - ``n_slots`` — PER BLOCK, from :data:`~jasper.fanin.coupling.RING_N_SLOTS`.
-    - ``channels`` — PER BLOCK: the axis on which the three rings legitimately
-      differ.
-
-    **The only renderable period is** :data:`~jasper.fanin.coupling.RING_SLOT_FRAMES`.
-    Ring A's slot size is fan-in's COMPILE-TIME constant, so any other period in
-    ``pcm.jts_ring_capture`` would make CamillaDSP's ioplug attach expect a
-    geometry fan-in never builds — a ``RING_ATTACH_FATAL`` that CRASHES at arm
-    rather than refusing it. Asking for a different period is a caller bug and
-    raises.
-
-    **Write-on-change only.** When the conf already declares exactly this wire
-    the file is left GENUINELY untouched — no rewrite, no mtime churn. Only
-    geometry VALUES move: the ``path`` values, block ordering and every comment
-    survive verbatim.
-
-    Raises ``ValueError`` for a period that is not ``RING_SLOT_FRAMES``, a conf.d
-    that declares no ``period_frames`` line at all, or one whose PCM blocks
-    cannot be found (a torn / foreign file — never invent one), and ``OSError``
-    when the file cannot be read or replaced.
+    Raises ``ValueError`` for a period that is not ``RING_SLOT_FRAMES`` (the ioplug
+    attach would fail and CamillaDSP would crash) and for a conf.d without a
+    ``period_frames`` line or a readable block. Raises ``OSError`` when the file
+    cannot be read or replaced.
     """
     period_frames = wire.period_frames
     sample_format = wire.sample_format
     ring_a_channels = wire.ring_a_channels
     ring_b_channels = wire.ring_b_channels
-    # A box with no active ring declares the ioplug's own default in that block,
-    # which is what the SHIPPED file already says, so the block stays
-    # byte-identical rather than rendered to an invented width.
     ring_active_channels = wire.ring_active_channels or RING_CONF_DEFAULT_CHANNELS
 
     if period_frames != RING_SLOT_FRAMES:
@@ -322,21 +235,14 @@ def render_ring_conf_wire(
             f"ring conf.d ({path}) declares no period_frames line; refusing to "
             "invent one — redeploy to reinstall it"
         )
-    # A torn conf.d has no single previous value to report, but it is still
-    # rendered: converging every line onto the target is exactly the repair.
     distinct = set(previous)
 
     rendered = _RING_CONF_PERIOD_RE.sub(
         lambda m: f"{m.group('indent')}period_frames {period_frames}",
         text,
     )
-    # The ACTIVE block is required only when there is something to write into it.
-    # On an in-flight deploy the new Python is installed a step before the new
-    # conf.d; a file without the block then has no active ring either, so raising
-    # would turn an upgrade ordering into a failed reconcile. When the wire DOES
-    # resolve a real active width the absence is a genuine fault and still raises:
-    # the ioplug attaches with what the block says, so skipping the write silently
-    # would ship a shear.
+    # A box without an active ring can hold an older conf.d without the ACTIVE block:
+    # a deploy installs the Python before the conf.d.
     per_block = {
         RING_A_CONF_PCM: (ring_a_channels, True),
         RING_B_CONF_PCM: (ring_b_channels, True),
@@ -345,8 +251,6 @@ def render_ring_conf_wire(
             ring_active_channels != RING_CONF_DEFAULT_CHANNELS,
         ),
     }
-    # Makes a fourth ring FAIL LOUD: a name in RING_CONF_PCMS without a decided
-    # width raises here rather than shipping a block the renderer never touches.
     undeclared = [name for name in RING_CONF_PCMS if name not in per_block]
     if undeclared:
         raise ValueError(
@@ -356,7 +260,6 @@ def render_ring_conf_wire(
         )
     for pcm_name in RING_CONF_PCMS:
         channels, required = per_block[pcm_name]
-        # Re-find the span each pass: rendering Ring A's body moves Ring B's.
         span = _ring_conf_block_body_span(rendered, pcm_name)
         if span is None:
             if not required:
@@ -367,9 +270,7 @@ def render_ring_conf_wire(
                 "redeploy to reinstall it"
             )
         body = rendered[span[0] : span[1]]
-        # Slots first — it is the anchor the other two insert after — then
-        # channels, then format, so the file reads period_frames / n_slots /
-        # format / channels.
+        # n_slots first: the other two keys are inserted after its line.
         body = _render_block_field(
             body,
             pattern=_RING_CONF_N_SLOTS_RE,
@@ -394,8 +295,6 @@ def render_ring_conf_wire(
         rendered = rendered[: span[0]] + body + rendered[span[1] :]
 
     if rendered == text:
-        # An unchanged render means every period_frames line already read
-        # `period_frames`: the substitution rewrites EVERY matched line.
         return RingConfWireRender(
             changed=False,
             period_frames=period_frames,
@@ -406,8 +305,7 @@ def render_ring_conf_wire(
             ring_active_channels=ring_active_channels,
             conf_d=path,
         )
-    # The installed file is 0644 so non-root renderer users can resolve the
-    # names; preserve_target_stat keeps that and the owner across the replace.
+    # The file must stay 0644: renderer users that are not root resolve the names.
     atomic_write_text(path, rendered, preserve_target_stat=True)
     return RingConfWireRender(
         changed=True,
