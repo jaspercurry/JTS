@@ -107,7 +107,6 @@ def _build_envelope_logged(status: Mapping[str, Any]) -> dict[str, Any]:
     from jasper.active_speaker.run.mover_screens import build_crossover_envelope_v2
 
     envelope = build_crossover_envelope_v2(status)
-    envelope["snapshot_at"] = status.get("snapshot_at")
     log_event(
         logger,
         "correction.crossover_envelope_serve",
