@@ -71,9 +71,9 @@ REASON_PROGRAM_OUTPUT_MUTED = "program_output_muted"
 # A request this build cannot read as a plan. Not ``program_unplayable``: no
 # driver recheck fixes it.
 REASON_PROGRAM_PLAN_SHAPE_INVALID = "program_plan_shape_invalid"
-# The main fader was not at the session's declared volume when a stimulus was
-# about to play, and re-asserting it failed. NOT ``volume_unresolved``, whose
-# subject is the RESTORE path.
+# Two reads in a row could not prove the main fader at the session's declared
+# volume before a stimulus. ``hold_fader_at`` reads the fader and never writes it.
+# NOT ``volume_unresolved``, whose subject is the RESTORE path.
 REASON_MEASUREMENT_VOLUME_DRIFT = "measurement_volume_drift"
 REASON_MEASUREMENT_OUTPUT_MUTED = "measurement_output_muted"
 REASON_MEASUREMENT_GRAPH_UNAVAILABLE = "measurement_graph_unavailable"
