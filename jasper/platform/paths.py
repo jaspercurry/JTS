@@ -10,7 +10,7 @@ from pathlib import Path
 
 
 AEC_ALIGNMENT_RECORD_PATH = "/run/jasper-aec-init/alignment"
-# deploy/bin/jasper-aec-reconcile spells the same path.
+# deploy/bin/jasper-aec-reconcile and jasper/cli/doctor/aec.py spell the same path.
 AEC_COMMISSION_MARKER_PATH = "/run/jasper-chip-aec-commission/active"
 CANONICAL_CAMILLA_CONFIG_DIR = Path("/var/lib/camilladsp/configs")
 # camilla#1 (outputd) and camilla#2 (crossover); the units' --statefile flags
