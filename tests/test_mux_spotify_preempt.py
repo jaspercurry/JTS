@@ -21,9 +21,7 @@ def mux(tmp_path):
 
 
 def _mock_broker(*, ok: bool = True, rc: int = 0, error: str | None = None):
-    """Replacement for jasper-control's restart broker client
-    (restart_broker.manage_units, which jasper-mux now calls via
-    asyncio.to_thread instead of shelling out to systemctl)."""
+    """Stands in for restart_broker.manage_units."""
     captured: dict[str, list] = {"calls": []}
 
     def fake(*units, **kwargs):
@@ -40,17 +38,10 @@ def _mock_broker(*, ok: bool = True, rc: int = 0, error: str | None = None):
 
 
 def _stub_web_api_result(mux: Mux, ok: bool):
-    """Force `_spotify_pause_via_web_api` to return a fixed value
-    without standing up the multi-account router machinery."""
     mux._spotify_pause_via_web_api = AsyncMock(return_value=ok)
 
 
-# ----------------------------------------------------------------------
-# Web API succeeds — Tier 2 should NOT fire
-# ----------------------------------------------------------------------
-
 async def test_pause_spotify_web_api_succeeds_no_restart(mux):
-    """The happy path. The restart broker must not be invoked."""
     _stub_web_api_result(mux, ok=True)
     fake, captured = _mock_broker()
     with patch("jasper.platform.restart_broker.manage_units", side_effect=fake):
@@ -60,12 +51,7 @@ async def test_pause_spotify_web_api_succeeds_no_restart(mux):
     )
 
 
-# ----------------------------------------------------------------------
-# Web API fails, escalation enabled — Tier 2 fires
-# ----------------------------------------------------------------------
-
 async def test_pause_spotify_web_api_fails_escalates_to_active_only_restart(mux):
-    """Tier 1 returns False → Tier 2 may restart only active librespot."""
     _stub_web_api_result(mux, ok=False)
     fake, captured = _mock_broker(ok=True)
     with patch("jasper.platform.restart_broker.manage_units", side_effect=fake):
@@ -77,7 +63,7 @@ async def test_pause_spotify_web_api_fails_escalates_to_active_only_restart(mux)
 
 
 async def test_spotify_recovery_cannot_resurrect_concurrently_stopped_source(mux):
-    """A source Off/park landing before the final mutation must remain Off."""
+    """An Off or a park that lands before the restart must stay Off."""
     unit_active = False  # source coordinator won the race before broker call
     calls = []
 
@@ -99,33 +85,20 @@ async def test_spotify_recovery_cannot_resurrect_concurrently_stopped_source(mux
     assert unit_active is False
 
 
-# ----------------------------------------------------------------------
-# A failed try-restart doesn't raise — log and continue
-# ----------------------------------------------------------------------
-
 async def test_pause_spotify_restart_nonzero_does_not_raise(mux):
-    """A non-zero try-restart result is logged but not raised; the mux tick must
-    continue. (Retrying every tick would just create log noise.)"""
     _stub_web_api_result(mux, ok=False)
     fake, _ = _mock_broker(ok=False, rc=1)
     with patch("jasper.platform.restart_broker.manage_units", side_effect=fake):
-        # Should complete without raising.
         await mux._pause(Source.SPOTIFY)
 
 
 async def test_pause_spotify_restart_broker_unavailable_does_not_raise(mux):
-    """If the broker is unreachable (and mux is non-root so there's no
-    fallback), manage_units returns {"ok": False}; the mux loop must fail
-    soft rather than crash."""
+    """mux is not root, so it has no fallback."""
     _stub_web_api_result(mux, ok=False)
     fake, _ = _mock_broker(ok=False, error="restart broker unavailable: [Errno 2]")
     with patch("jasper.platform.restart_broker.manage_units", side_effect=fake):
         await mux._pause(Source.SPOTIFY)
 
-
-# ----------------------------------------------------------------------
-# Web API: two-pass behaviour — prefers is_active, falls through
-# ----------------------------------------------------------------------
 
 class _FakeSpClient:
     def __init__(self, name: str, devices: list[dict], raises_on_pause=False):
@@ -144,8 +117,7 @@ class _FakeSpClient:
 
 
 def _attach_fake_router(mux: Mux, clients: list[_FakeSpClient]):
-    """Seed the router with a real Router (its devices_named does the
-    account walk under test)."""
+    """A real Router: its devices_named does the account walk under test."""
     mux._spotify_router = Router(
         clients={c.account.name: c for c in clients},
         default_name=clients[0].account.name if clients else "",
@@ -153,8 +125,6 @@ def _attach_fake_router(mux: Mux, clients: list[_FakeSpClient]):
 
 
 async def test_web_api_prefers_active_device_when_available(mux, monkeypatch):
-    """The two-pass logic should hit an is_active device on pass 1 and
-    never fall through to pass 2 (which would also try inactive devs)."""
     monkeypatch.setenv("JASPER_SPEAKER_NAME", "JTS")
     active = _FakeSpClient("primary", [
         {"name": "JTS", "id": "jts-active", "is_active": True},
@@ -165,8 +135,6 @@ async def test_web_api_prefers_active_device_when_available(mux, monkeypatch):
 
 
 async def test_web_api_falls_through_to_inactive_device(mux, monkeypatch):
-    """If no account has JTS as is_active, the second pass should still
-    try inactive JTS devices."""
     monkeypatch.setenv("JASPER_SPEAKER_NAME", "JTS")
     inactive = _FakeSpClient("primary", [
         {"name": "JTS", "id": "jts-inactive", "is_active": False},
@@ -177,8 +145,6 @@ async def test_web_api_falls_through_to_inactive_device(mux, monkeypatch):
 
 
 async def test_web_api_no_jts_device_at_all_returns_false(mux, monkeypatch):
-    """If no account has any device named JTS, the Web API path fails
-    cleanly (returns False); caller then escalates to systemctl."""
     monkeypatch.setenv("JASPER_SPEAKER_NAME", "JTS")
     other = _FakeSpClient("primary", [
         {"name": "Phone", "id": "phone-1", "is_active": True},
@@ -191,8 +157,6 @@ async def test_web_api_no_jts_device_at_all_returns_false(mux, monkeypatch):
 async def test_web_api_pause_exception_on_one_account_tries_next(
     mux, monkeypatch,
 ):
-    """If one account's pause_playback raises, the loop should continue
-    to the next account rather than aborting the whole preempt."""
     monkeypatch.setenv("JASPER_SPEAKER_NAME", "JTS")
     bad = _FakeSpClient("primary", [
         {"name": "JTS", "id": "jts-1", "is_active": True},
@@ -206,14 +170,10 @@ async def test_web_api_pause_exception_on_one_account_tries_next(
     assert good.pause_calls == ["jts-2"]
 
 
-# ----------------------------------------------------------------------
-# A hung Spotify API socket must NOT suspend the mux tick — see
-# Router.devices_named for the devices() bound.
-# ----------------------------------------------------------------------
+# See Router.devices_named for the bound on devices().
 
 class _HangingSpClient:
-    """spotipy stand-in whose .sp call blocks until released. Models a
-    hung Spotify API socket (no server response)."""
+    """A Spotify socket that never answers."""
 
     def __init__(self, name, devices, *, hang_on):
         import threading
@@ -239,10 +199,7 @@ class _HangingSpClient:
 
 @pytest.fixture
 def _clamp_wait_for(monkeypatch):
-    """Clamp the wait_for timeout *as seen by jasper.mux* to a tiny value
-    so a hung pause_playback call trips the timeout in milliseconds
-    instead of the production 5 s, keeping the test fast while still
-    exercising the real wrap."""
+    """Trips a hung pause_playback call in 0.1 s; the production bound is 5 s."""
     real_wait_for = asyncio.wait_for
 
     async def fast_wait_for(aw, timeout):
@@ -254,9 +211,6 @@ def _clamp_wait_for(monkeypatch):
 
 
 async def test_web_api_hung_devices_does_not_hang_tick(mux, monkeypatch):
-    """A hung sp.devices() call must time out and be skipped — the pause
-    helper returns without suspending the mux tick. A second, healthy
-    account still gets paused, proving the loop continues."""
     monkeypatch.setenv("JASPER_SPEAKER_NAME", "JTS")
     monkeypatch.setattr(spotify_router, "DEVICES_TIMEOUT_SEC", 0.1)
     hung = _HangingSpClient("primary", [
@@ -279,9 +233,6 @@ async def test_web_api_hung_devices_does_not_hang_tick(mux, monkeypatch):
 async def test_web_api_hung_pause_does_not_hang_tick(
     mux, monkeypatch, _clamp_wait_for,
 ):
-    """A hung sp.pause_playback() call must time out and be skipped —
-    the loop continues to the next account rather than freezing the
-    mux tick indefinitely on one stuck account."""
     monkeypatch.setenv("JASPER_SPEAKER_NAME", "JTS")
     hung = _HangingSpClient("primary", [
         {"name": "JTS", "id": "jts-hung", "is_active": True},

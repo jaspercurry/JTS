@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the jasper-doctor voice domain."""
+"""The jasper-doctor voice domain."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -40,16 +40,11 @@ def test_transit_setup_checks(check, env, status, reason):
         result = getattr(doctor_voice, f"check_{check}")(cfg)
     assert (result.status, result.reason) == (status, reason)
 
-# -------------------------------------------------- provider-aware key check
-#
-# "Which provider is active?" is answered by the wizard-owned SSOT file, not
-# by Config/os.environ — the two can name different providers in one report
-# (issue #2212), so every test here lays the file down explicitly.
+# The wizard-owned SSOT file names the active provider, never Config or os.environ
+# (issue #2212), so every test here writes that file.
 
 
 def _ssot(monkeypatch, tmp_path: Path, provider: str = "") -> Path:
-    """Point the active-provider reader at a tmp SSOT file. Empty
-    ``provider`` writes a file that selects nothing."""
     path = tmp_path / "voice_provider.env"
     path.write_text(f"JASPER_VOICE_PROVIDER={provider}\n" if provider else "")
     monkeypatch.setenv("JASPER_VOICE_PROVIDER_FILE", str(path))
@@ -98,7 +93,6 @@ def test_provider_key_warns_on_wrong_prefix(monkeypatch, tmp_path: Path):
 
 
 def test_provider_key_ignores_dormant_providers(monkeypatch, tmp_path: Path):
-    """Active=openai with GEMINI_API_KEY unset: gemini is dormant, not broken."""
     _ssot(monkeypatch, tmp_path, "openai")
     cfg = _fresh_cfg(
         monkeypatch,
@@ -113,8 +107,7 @@ def test_provider_key_ignores_dormant_providers(monkeypatch, tmp_path: Path):
 def test_provider_key_checks_the_ssot_provider_not_the_environments(
     monkeypatch, tmp_path: Path
 ):
-    """The SSOT file selects gemini while this process's environment names
-    openai (`sudo -E JASPER_VOICE_PROVIDER=openai jasper-doctor`)."""
+    """As in `sudo -E JASPER_VOICE_PROVIDER=openai jasper-doctor`."""
     _ssot(monkeypatch, tmp_path, "gemini")
     cfg = _fresh_cfg(
         monkeypatch,
@@ -150,15 +143,11 @@ def test_provider_key_checks_the_ssot_provider_not_the_environments(
 def test_provider_key_adjudicates_the_selection_by_status(
     monkeypatch, state, status, reason
 ):
-    """This check owns the verdict on the selection itself (its neighbours
-    defer to it), gated on ActiveProviderState.status — never on the
-    environment's opinion."""
+    """This check owns the verdict on the selection; its neighbours defer to it."""
     monkeypatch.setattr(
         doctor_voice, "read_active_provider_state", lambda: state,
     )
-    # The environment always names a provider by the time any check runs:
-    # Config.from_env() raises VoiceProviderNotConfigured for an unset one
-    # and jasper-doctor exits on it before building the check list.
+    # A running doctor always has a provider here: Config.from_env() raises without one.
     cfg = SimpleNamespace(voice_provider="gemini", gemini_api_key="AIzaSy1")
 
     r = doctor_voice.check_provider_key(cfg)  # type: ignore[arg-type]
@@ -192,9 +181,7 @@ def test_provider_key_adjudicates_the_selection_by_status(
 def test_provider_imports_status_when_it_probed_nothing(
     monkeypatch, state, status, reason
 ):
-    """An undetermined selection defers to check_provider_key's verdict, so
-    it never offers a second opinion (skipped). No provider configured yet
-    is operator intent, not a finding (ok)."""
+    """check_provider_key owns the verdict on the selection."""
     monkeypatch.setattr(
         doctor_voice, "read_active_provider_state", lambda: state,
     )
@@ -230,9 +217,6 @@ def test_voice_provider_ids_manifest_verdicts(
     assert r.reason == reason
 
 
-# ------------------------------------------------------ Spotify Connect check
-
-
 def test_spotify_connect_device_consumes_build_result(monkeypatch, tmp_path: Path):
     accounts_path = tmp_path / "accounts.json"
     accounts_path.write_text(
@@ -263,9 +247,6 @@ def test_spotify_connect_device_consumes_build_result(monkeypatch, tmp_path: Pat
 
     assert result.status == "ok"
     assert result.reason == ""
-
-
-# --------------------------------------------------------- pricing / spend cap
 
 
 @pytest.mark.parametrize(
@@ -307,8 +288,6 @@ def test_pricing_warns_only_for_an_unpriced_active_model(
 def test_pricing_skips_when_it_could_not_ask_which_model_is_active(
     monkeypatch, status, verdict, reason
 ):
-    """A row that could not resolve its own question observed nothing, so it
-    skips rather than warning — first-time setup (missing/unset) stays ok."""
     monkeypatch.setattr(
         doctor_voice, "read_active_provider_state", lambda: _state(status),
     )
@@ -321,12 +300,8 @@ def test_pricing_skips_when_it_could_not_ask_which_model_is_active(
 def test_pricing_prices_the_model_the_ssot_provider_resolves_from_files(
     monkeypatch, tmp_path: Path,
 ):
-    """Which model gets a rate follows the SSOT provider (not a stale
-    JASPER_VOICE_PROVIDER this process's environment might carry), and
-    the model string itself comes from
-    provider_state.read_active_model_from_env_files — the merged env
-    FILES, never Config/os.environ, where a shell-exported
-    JASPER_GEMINI_MODEL would outrank the wizard file (issue #3133)."""
+    """A shell-exported JASPER_GEMINI_MODEL must not outrank the wizard file
+    (issue #3133)."""
     import jasper.voice.usage as usage
 
     _ssot(monkeypatch, tmp_path, "gemini")
@@ -367,8 +342,7 @@ def _spend_cap_cfg(monkeypatch, tmp_path: Path, cap: str) -> Config:
 def test_check_spend_cap_reports_disabled_not_zero_remaining(
     tmp_path: Path, monkeypatch
 ):
-    """Cap 0 means disabled (jasper.voice.usage.SpendCap.disabled), not
-    "$0.0000 remaining of $0.00"."""
+    """A cap of 0 means that the cap is off."""
     cfg = _spend_cap_cfg(monkeypatch, tmp_path, "0")
 
     result = doctor_voice.check_spend_cap(cfg)
@@ -401,19 +375,14 @@ def test_check_spend_cap_reflects_ledger_state_in_its_reason(
     )
 
 
-# ------------------------------------------------------------- tool packs
-#
-# Tool registration is fault-isolated per pack (jasper.tools.packs): a pack
-# whose build raises contributes no tools but the daemon starts fine, which
-# used to be observable only as event=tool_pack.build_failed in the journal.
-# check_tool_packs cross-checks the static registry against what jasper-voice
-# actually registered (/state.voice.tool_packs).
+# A pack whose build raises gives no tools, and the daemon starts anyway
+# (jasper.tools.packs), so check_tool_packs compares the static registry with what
+# jasper-voice actually registered (/state.voice.tool_packs).
 
 EXPECTED = [p.name for p in TOOL_PACKS]
 
 
 def _runtime(names, *, failed=(), skipped=()):
-    """Build a /state.voice.tool_packs-shaped runtime list."""
     out = []
     for n in names:
         if n in failed:
@@ -435,19 +404,16 @@ def _drop_last(rt):
 @pytest.mark.parametrize(
     "runtime, status, reason",
     [
-        # Control unreachable / older daemon: registration never observed.
         (None, "skipped", doctor_voice.REASON_TOOL_PACKS_RUNTIME_UNAVAILABLE),
         (_runtime(EXPECTED), "ok", doctor_voice.REASON_TOOL_PACKS_HEALTHY),
         (
             _runtime(EXPECTED, failed={EXPECTED[2]}), "fail",
             doctor_voice.REASON_TOOL_PACKS_BUILD_FAILED,
         ),
-        # A registry pack absent from the runtime report (daemon predates it).
         (
             _drop_last(_runtime(EXPECTED)), "warn",
             doctor_voice.REASON_TOOL_PACKS_MISSING_FROM_RUNTIME,
         ),
-        # A failed pack is the alarm even when another is also absent.
         (
             _drop_last(_runtime(EXPECTED, failed={EXPECTED[0]})), "fail",
             doctor_voice.REASON_TOOL_PACKS_BUILD_FAILED,
@@ -477,7 +443,7 @@ def test_assess_tool_packs_verdicts(runtime, status, reason):
     "state",
     [
         "raise",
-        {"voice": {}},  # voice present, no tool_packs key (older daemon)
+        {"voice": {}},
     ],
     ids=["control-unreachable", "field-absent"],
 )
@@ -540,7 +506,7 @@ def test_check_tool_packs_is_registered_in_the_voice_module():
     assert entry.module == "voice"
 
 
-# ADR-0217 streambox gate: 4 checks self-gate on evidence.streambox_awaiting_accessory().
+# The streambox gate: ADR-0217.
 
 
 def _mic(accessory: bool) -> MicPresence:
@@ -550,8 +516,7 @@ def _mic(accessory: bool) -> MicPresence:
 
 
 def _gated_check_rows(monkeypatch, tmp_path: Path):
-    """(check, not-gated status, not-gated reason), each pinned by stubbing
-    its own first real dependency to a deterministic outcome."""
+    """(check, not-gated status, not-gated reason)."""
     monkeypatch.setattr(
         doctor_voice, "read_active_provider_state", lambda: _state("missing"),
     )
@@ -592,9 +557,6 @@ def _expected_gate_reason(check, profile: str, accessory: bool) -> str | None:
 def test_voice_checks_gate_on_streambox_without_accessory(
     monkeypatch, tmp_path: Path, profile, accessory,
 ):
-    """A streambox with a paired accessory gets real rows from every
-    self-gating voice check; one without gets `skipped` rows, never `warn`
-    — no second gate."""
     evidence.seed("install_profile_is_streambox", profile == "streambox")
     evidence.seed("mic_presence", _mic(accessory))
 
@@ -648,10 +610,6 @@ def test_doctor_distinguishes_disabled_storage_from_missing_status(monkeypatch, 
     result = doctor_voice.check_wake_event_storage()
     assert (result.status, result.reason) == (status, reason)
 
-
-# -------------------------------------------------- optional cloud integrations
-
-# ------------------------------------------------------------ Google Routes
 
 _ROUTES_VARS = (
     "GOOGLE_ROUTES_API_KEY",
@@ -710,9 +668,6 @@ def test_check_google_routes_verdicts(monkeypatch, vars_, status, reason):
     assert r.reason == getattr(doctor_voice, reason)
 
 
-# ---------------------------------------------------------------- Citi Bike
-
-
 def _citibike_cfg(monkeypatch, *, stations: str = "", ebike_only: str = "") -> Config:
     return _fresh_cfg(
         monkeypatch,
@@ -735,12 +690,10 @@ def _gbfs(monkeypatch, station_ids):
             "abc|9 Av,def|Atlantic", ("abc", "def"), "ok",
             "REASON_CITIBIKE_CONNECTED",
         ),
-        # One station retired by Lyft: named, but the rest still work.
         (
             "abc|9 Av,def|Gone Station", ("abc",), "ok",
             "REASON_CITIBIKE_STATIONS_RETIRED",
         ),
-        # More than three missing: still the same retirement reason.
         ("a|A,b|B,c|C,d|D,e|E", (), "ok", "REASON_CITIBIKE_STATIONS_RETIRED"),
     ],
     ids=["unconfigured", "all-resolve", "one-retired", "missing-list-capped"],
@@ -784,9 +737,6 @@ def test_check_citibike_warns_when_gbfs_unreachable(monkeypatch):
     r = doctor_voice.check_citibike(cfg)
     assert r.status == "warn"
     assert r.reason == doctor_voice.REASON_CITIBIKE_GBFS_UNREACHABLE
-
-
-# ----------------------------------------------------------- Home Assistant
 
 
 def _ha_cfg(monkeypatch, *, url: str = "", token: str = "") -> Config:
@@ -845,9 +795,7 @@ _UNREACHABLE = {
 def test_check_home_assistant_verdicts(
     monkeypatch, creds, probe, status, reason
 ):
-    """An integration is not the speaker: an unreachable or exploding
-    Home Assistant is a warn a healer can act on, and an unconfigured one
-    does not apply."""
+    """An integration is not the speaker, so a fault there is only a warn."""
     if probe is not None:
         _ha_probe(monkeypatch, **probe)
 
@@ -860,13 +808,8 @@ def test_check_home_assistant_verdicts(
 def test_check_home_assistant_probe_raised_redacts_credential_shaped_text(
     monkeypatch,
 ):
-    """probe_status runs with the live ha_token; a raised exception's text
-    must route through `exception_detail` (redact + cap) like every other
-    crash branch, not bare `{e}` — and its literal ha_token pass must catch
-    the token even in a shape none of the keyword patterns recognise (no
-    `token=`/`Bearer` neighbour), unlike the keyword-matched value alongside
-    it.
-    """
+    """The raised text can hold the live ha_token in a shape that no keyword pattern
+    matches, so a pass for the literal token must catch it."""
     live_token = "ha-live-Zx9pQwErTy12345"
     _ha_probe(
         monkeypatch,
