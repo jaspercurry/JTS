@@ -281,13 +281,14 @@ function startingCard() {
     ['apply', 'tune'].includes(view.stage) && baseSummary(),
     !detailsIssues() && issueLines(),
     advancedSettings(),
-    ['apply', 'tune'].includes(view.stage) && button('Save to speaker', saveToSpeaker, true));
+    ['apply', 'tune'].includes(view.stage) && button('Save to speaker', () =>
+      applySetup('Save to speaker', ' The speaker then uses the starting values on this page.', 'Base setup is active.'), true));
 }
 
-async function saveToSpeaker() {
+async function applySetup(label, after, done) {
   // setup/apply rebuilds the declared base without its measured layers (#5925).
-  if (view.stage === 'tune' && !await jtsConfirm('This removes all corrections that came from your measurements. The speaker then uses the starting values on this page.',
-    { title: 'Save to speaker?', confirmLabel: 'Save to speaker', danger: true })) return;
+  if (view.stage === 'tune' && !await jtsConfirm(`This removes all corrections that came from your measurements.${after}`,
+    { title: `${label}?`, confirmLabel: label, danger: true })) return;
   return run(async () => {
     const response = await postJSON('./setup/apply', {});
     if (response.result?.status !== 'applied') {
@@ -297,7 +298,7 @@ async function saveToSpeaker() {
         'The configuration could not be applied. Check the details and try again.');
     }
     return response;
-  }, 'Base setup is active.');
+  }, done);
 }
 
 function placementForm() {
@@ -324,7 +325,7 @@ function tuningCard() {
         program.applied && h('p.form-hint', {}, 'Correction applied'),
         promptCopy(() => getJSON(`./active-speaker/tuning-handoff?program=${program.id}`)))),
     view.kind === 'normal' && view.applied.has_previous && button('Undo the last tune', () => location.assign('crossover/')),
-    view.kind === 'normal' && view.programs.some(program => program.applied) && button('Remove tuning', saveToSpeaker));
+    view.kind === 'normal' && view.programs.some(program => program.applied) && button('Remove tuning', () => applySetup('Remove tuning', '', 'Tuning removed.')));
 }
 
 function render() {
