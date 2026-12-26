@@ -194,7 +194,6 @@ async def publish_sweeps(progress: dict[str, Any], gate: PositionGate, before: i
 async def run_plan(
     request: AngleCaptureRequest, *, manifest: RunManifest, door: RunDoor,
     analyze: Analyze, gate: PositionGate | None = None,
-    aborts: Mapping[type[BaseException], str],
     signals: RunSignals | None = None,
     clock: Callable[[], float] = time.monotonic,
     gain_ceiling_db: Mapping[str, float] | None = None,
@@ -245,7 +244,7 @@ async def run_plan(
             rule = take_level(captures[index].stop, scope=spec.graph_scope) if spec.level_probe else None
             work.append(Work(spec, manifest.planned[index], pose_index, config, len(rows), entry, rule, level_starts[index]))
     return await _run(work, door=door, level=level, manifest=manifest, analyze=analyze, gate=gate,
-                      mover=request.mover, aborts=aborts, signals=signals or RunSignals(),
+                      mover=request.mover, signals=signals or RunSignals(),
                       clock=clock, gain_ceiling_db=gain_ceiling_db, admit=admit, assessor=assessor, measure=measure)
 
 
@@ -400,7 +399,7 @@ async def _finish(manifest: RunManifest, gate: PositionGate | None, progress: Ma
 async def _run(
     work: Sequence[Work], *, manifest: RunManifest, analyze: Analyze,
     door: RunDoor, level: float | None, mover: str,
-    gate: PositionGate | None, aborts: Mapping[type[BaseException], str], signals: RunSignals,
+    gate: PositionGate | None, signals: RunSignals,
     clock: Callable[[], float], gain_ceiling_db: Mapping[str, float] | None,
     admit: Callable[[int, int, Any, SlotAttempts], None] | None = None,
     assessor: Callable[..., TakeVerdict] | None = None,
@@ -411,7 +410,6 @@ async def _run(
 
     judge = _TakeJudge(manifest, analyze, assessor or assess, gain_ceiling_db)
     admit = admit or (lambda _index, _attempt, _entry, ledger: ledger.admit())
-    aborting: tuple[type[BaseException], ...] = (*_OWN_CODE, *aborts, CaptureStopped, asyncio.CancelledError)
     ledgers = {item.pose_index: SlotAttempts() for item in work}
     attempts = [0] * len(work)
     offset, grant_epoch = 0, 0
@@ -566,23 +564,27 @@ async def _run(
                 offset += 1
             except _Control:
                 continue
-            except aborting as exc:
+            except (MeasurementDoorRefused, LateralWalkRefused):
+                raise
+            except BaseException as exc:  # noqa: BLE001 - every end names its take (ADR-0395); an unexpected error still propagates
                 manifest.reason = (signals.stop_reason if isinstance(exc, CaptureStopped) or
                                    (isinstance(exc, asyncio.CancelledError) and signals.stop.is_set()) else
                                    str(exc.code) if isinstance(exc, _OWN_CODE) else
-                                   next((code for cls, code in aborts.items() if isinstance(exc, cls)), "cancelled"))
+                                   "cancelled" if isinstance(exc, asyncio.CancelledError) else _failure_reason(exc))
                 manifest.detail = exception_detail(exc)
                 manifest.cancelled = isinstance(exc, asyncio.CancelledError)
                 manifest.stopped_at = {"pose_index": item.pose_index, "index": item.stop["index"]}
                 if attempts[offset] != attempt:
                     manifest.begin(item.stop, attempt=attempt, pose_index=item.pose_index,
                                    replay=_is_replay(attempt, ledger, spent))
-                fault = manifest.reason if manifest.reason in REASON_REGISTRY else REASON_INTERNAL_ERROR
-                record, record_id = attempt_record()
-                if not record_id or record_id not in {take["record_id"] for take in manifest.takes}:
+                if not any((take["index"], take["attempt"]) == (item.stop["index"], attempt) for take in manifest.takes):
+                    fault = manifest.reason if manifest.reason in REASON_REGISTRY else REASON_INTERNAL_ERROR
+                    record, record_id = attempt_record()
                     await manifest.append(record, record_id, TakeVerdict(False, fault=fault, next="stop",
                                           evidence={"incident": manifest.reason}), complete=False,
                                           level_observation=judge.drift(item, record).evidence)
+                if not isinstance(exc, (*_OWN_CODE, CaptureStopped, asyncio.CancelledError)):
+                    raise
                 break
             finally:
                 judge.failures.clear()

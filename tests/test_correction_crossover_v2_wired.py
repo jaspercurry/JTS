@@ -870,7 +870,7 @@ async def _run_short_tweeter(tmp_path, box, request):
         wav=b"", program=programs[-1].to_dict(), capture_integrity={"spl": {"max_window_db_spl": 78.7, "ceiling_db_spl": 85.0}})))
     analyze, assessor = correction_run_host.bind_plan_analysis(conductor, records, manifest=manifest, evidence={})
     await run_runner.run_plan(request, door=_run_door(tmp_path, box, fakes, manifest, records), manifest=manifest,
-                            captures=captures, analyze=analyze, assessor=assessor, gate=AnsweredGate(), aborts={})
+                            captures=captures, analyze=analyze, assessor=assessor, gate=AnsweredGate())
     assert manifest.status == "complete"
     plays = [(call["position_deg"], program.phase, {segment.role: segment.gain_db for segment in program.stimulus_segments()})
              for call, program in zip(fakes.play.calls, programs, strict=True)]

@@ -137,7 +137,7 @@ def build_v2_wired_run_and_consume(
                 result = await runner.run_plan(
                     request, door=door, manifest=manifest, analyze=analyze, assessor=assessor,
                     gate=position_gate, captures=captures,
-                    signals=signals, admit=admit, aborts={},
+                    signals=signals, admit=admit,
                     gain_ceiling_db=conductor.measure_gain_ceiling_db,
                 )
             except BaseException as exc:  # noqa: BLE001 - record the restore on every terminal arm

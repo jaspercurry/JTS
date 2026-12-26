@@ -11,6 +11,7 @@ from tests.run_manifest_fixture import write_manifest
 import asyncio
 import json
 import math
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from types import SimpleNamespace
 from unittest import mock
@@ -684,11 +685,11 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
 
         async def bank():
             records, analyze = bound(manifest)
-            await run_plan(replace(request, level=run_stops.LevelPolicy(level_db=-20)),
-                           door=twin_door(replace(seams, records=records), session_id=manifest.run_id),
-                           manifest=manifest, analyze=analyze,
-                           captures=(PlanCapture(stop, spec),), assessor=assessor,
-                           aborts={Exception: "internal_error"})
+            with suppress(type(analysis_error)):
+                await run_plan(replace(request, level=run_stops.LevelPolicy(level_db=-20)),
+                               door=twin_door(replace(seams, records=records), session_id=manifest.run_id),
+                               manifest=manifest, analyze=analyze,
+                               captures=(PlanCapture(stop, spec),), assessor=assessor)
             assert manifest.status == ("partial" if analysis_error is not None else "complete")
             _, record_id = manifest.pending
             return json.loads((store.bundle_dir / EVIDENCE_ROOT / "artifacts" / record_id).read_text())

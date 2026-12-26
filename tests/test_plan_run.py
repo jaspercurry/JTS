@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+from contextlib import nullcontext
 from copy import deepcopy
 from itertools import count, takewhile
 from dataclasses import asdict, dataclass, field, replace
@@ -79,7 +80,6 @@ from tests.test_preflight import (
 from tests.test_active_speaker_measurement_door import box as box  # noqa: F401
 from tests.test_crossover_v2_tuning_scope import tuning_profile as tuning_profile
 
-_ABORTS = {SeamFailure: "seam_failed"}
 
 def _walk(angles, candidates=("fp-a",), repeats=1):
     """Each angle's takes, each of every candidate, as ``request_for_preset`` spreads repeats."""
@@ -149,15 +149,16 @@ def _summed_captures(request):
 
 
 async def _run_gated(request, *, seams=None, gate=None, analyze=_analysis, signals=None, captures=None,
-                     program_for_spec=None, **kwargs):
+                     program_for_spec=None, raises=None, **kwargs):
     fakes = seams or FakeSeams()
     manifest = RunManifest("run", _Store(fakes.records))
-    result = await runner.run_plan(
-        request if request.level.level_db is not None else replace(request, level=ac.LevelPolicy(level_db=-20)),
-        door=twin_door(replace(fakes, records=manifest), program_for_spec=program_for_spec), manifest=manifest,
-        analyze=analyze, gate=gate, aborts=_ABORTS, signals=signals, **kwargs,
-        captures=_summed_captures(request) if captures is None else captures)
-    return result, fakes
+    with pytest.raises(raises) if raises else nullcontext():
+        await runner.run_plan(
+            request if request.level.level_db is not None else replace(request, level=ac.LevelPolicy(level_db=-20)),
+            door=twin_door(replace(fakes, records=manifest), program_for_spec=program_for_spec), manifest=manifest,
+            analyze=analyze, gate=gate, signals=signals, **kwargs,
+            captures=_summed_captures(request) if captures is None else captures)
+    return manifest, fakes
 
 
 def _takes(document):
@@ -230,11 +231,14 @@ def test_expired_placement_banks_registry_refusal(monkeypatch):
 
 
 @pytest.mark.parametrize("banked", [0, 1, 3])
-def test_interruption_keeps_records_and_names_unmeasured_work(banked):
-    result, fakes = asyncio.run(_run_gated(_walk([0, 20], ("fp-a", "fp-b")),
+def test_a_run_an_error_ends_keeps_its_records_and_names_where_it_stopped(banked):
+    """See ADR-0395."""
+    result, fakes = asyncio.run(_run_gated(_walk([0, 20], ("fp-a", "fp-b")), raises=SeamFailure,
         seams=FakeSeams(graph=_StoppingGraph(stop_after=1 + banked)), gate=AnsweredGate()))
-    assert (result.status, result.reason, result.takes_measured, result.attempts) == ("partial", "seam_failed", banked, banked + 1)
+    assert (result.status, result.reason, result.takes_measured, result.attempts) == (
+        "partial", REASON_INTERNAL_ERROR, banked, banked + 1)
     assert len(fakes.banked) == banked
+    assert [take.get("fault") for take in result.takes] == [None] * banked + [REASON_INTERNAL_ERROR]
     assert result.stopped_at == {"pose_index": banked // 2, "index": banked + 1}
     assert len(result.not_measured) == 4 - banked
     assert fakes.graph.restores == fakes.volume.releases == 1
@@ -432,7 +436,7 @@ def test_incomplete_take_obeys_verdict_and_accounts_for_remaining_stops(monkeypa
 
 
 @pytest.mark.parametrize("failure,code,reason", [
-    (None, None, ""), (SeamFailure, None, "seam_failed"), (asyncio.CancelledError, None, "cancelled"),
+    (None, None, ""), (asyncio.CancelledError, None, "cancelled"),
     *[(RuntimeError, code, "internal_error") for code in (None, "unknown_refusal", 7, [])],
     (RuntimeError, "session_level_not_ready", "session_level_not_ready"),
 ])
@@ -460,7 +464,7 @@ def test_timing_excludes_placement_and_all_exits_publish_terminal_state(monkeypa
     async def run():
         return await runner.run_plan(
             replace(_walk([0]), level=ac.LevelPolicy(level_db=-20)), door=twin_door(replace(fakes, records=manifest)),
-            manifest=manifest, analyze=_analysis, gate=gate, aborts=_ABORTS, clock=lambda: now,
+            manifest=manifest, analyze=_analysis, gate=gate, clock=lambda: now,
             captures=_summed_captures(_walk([0])))
     if failure is RuntimeError:
         with pytest.raises(RuntimeError):
@@ -518,7 +522,7 @@ def test_run_allocates_unique_take_ids_across_engine_instances(tmp_path):
     manifest = RunManifest("run", store)
     result = asyncio.run(runner.run_plan(
         replace(_walk([0, 20]), level=ac.LevelPolicy(level_db=-20)), door=twin_door(replace(FakeSeams(), records=manifest)),
-        manifest=manifest, analyze=_analysis, gate=AnsweredGate(), aborts=_ABORTS,
+        manifest=manifest, analyze=_analysis, gate=AnsweredGate(),
         measure=lambda session, spec: replace(session).measure(spec), captures=_summed_captures(_walk([0, 20]))))
     root = Path(info["bundle_dir"]) / "evidence/v1/artifacts"
     document = json.loads((root / result.path).read_text())
@@ -722,7 +726,7 @@ async def test_run_door_requires_a_resolved_ceiling_and_watch(tmp_path, box, cei
     )
     result = await runner.run_plan(replace(_walk([0]), level=ac.LevelPolicy(level_db=-14)),
                                       door=door, manifest=manifest, analyze=_analysis,
-                                      aborts=_ABORTS, captures=_summed_captures(_walk([0])))
+                                      captures=_summed_captures(_walk([0])))
     assert (result.status, result.reason, result.takes_measured) == ("partial", reason, 0)
     build.assert_not_called()
     assert not graph.installs
@@ -949,7 +953,7 @@ def _run_levelled(request, readings, *, replace_at=None, ceiling_db=0.0, redo_at
                    _LevelRecords(manifest, readings, probe_db=-42.0, ceiling_db=ceiling_db, play=fakes.play))
         return await runner.run_plan(
             replace(request, level=ac.LevelPolicy(level_db=-20)), door=twin_door(replace(fakes, records=records)),
-            manifest=manifest, gate=gate, aborts=_ABORTS,
+            manifest=manifest, gate=gate,
             signals=signals, analyze=_heard_analysis, captures=captures, assessor=assessor)
 
     result = asyncio.run(run())
@@ -1460,7 +1464,7 @@ async def _run_found(request, *, caps, chain_db, gate=None, signals=None, events
     chain = _RunChain(manifest, fakes.play, caps, chain_db, scope_gains, graph_db)
     result = await runner.run_plan(
         request, door=twin_door(replace(fakes, records=chain), caps_dbfs=caps), manifest=manifest, analyze=_run_chain_analysis, gate=gate or AnsweredGate(),
-        aborts=_ABORTS, signals=signals, captures=prepare_plan_captures(request),
+        signals=signals, captures=prepare_plan_captures(request),
         assessor=assessor or _accept_unlevelled)
     return result, fakes.play.calls, fakes.volume.acquired
 
@@ -1760,7 +1764,7 @@ async def test_check_plays_at_the_session_level(tmp_path, box, requested, level,
 
     result = await runner.run_plan(
         request, door=door, manifest=manifest, analyze=_analysis,
-        aborts=_ABORTS, measure=measure,
+        measure=measure,
         captures=prepare_plan_captures(request),
         assessor=lambda *_args, **_kwargs: TakeVerdict(True),
     )
@@ -1777,7 +1781,7 @@ async def test_a_run_with_no_level_and_no_way_to_find_one_is_refused():
     fakes = FakeSeams()
     with pytest.raises(ac.LateralWalkRefused) as refused:
         await runner.run_plan(_walk([0]), door=twin_door(fakes), manifest=RunManifest("run", _Store(fakes.records)),
-                                analyze=_analysis, aborts=_ABORTS, captures=_summed_captures(_walk([0])))
+                                analyze=_analysis, captures=_summed_captures(_walk([0])))
     assert refused.value.reason == ac.WALK_LEVEL_POLICY_INVALID
     assert fakes.volume.acquired == []
 
@@ -1841,7 +1845,7 @@ async def test_run_door_preemption_defers_volume_restore_and_restores_graph(tmp_
     try:
         result = await runner.run_plan(
             request, door=door, manifest=manifest, analyze=_analysis,
-            aborts=_ABORTS, measure=measure, captures=_summed_captures(request),
+            measure=measure, captures=_summed_captures(request),
         )
         assert (result.reason, result.status, result.takes_measured) == ("internal_error", "partial", 1)
         assert fakes.play.bearings == [0, 20]
@@ -2058,7 +2062,7 @@ async def test_run_host_banks_admission_failure_code_and_segments(monkeypatch, t
     door = _run_door(tmp_path, box, fakes, manifest)
     request = replace(_walk([0, 20]), level=ac.LevelPolicy(level_db=-20))
     run = runner.run_plan(request, door=door, manifest=manifest, analyze=_analysis, gate=AnsweredGate(),
-                            aborts=_ABORTS, captures=_summed_captures(request))
+                            captures=_summed_captures(request))
     if site == "executor":
         with pytest.raises(ProgramPlaybackRefused):
             await run
