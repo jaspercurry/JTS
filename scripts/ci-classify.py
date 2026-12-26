@@ -42,6 +42,12 @@ LANDING_PYTEST_TARGETS = (
     "tests/install/test_install_helpers.py"
     "::test_landing_page_app_css_version_uses_resolved_build_sha",
 )
+# An eighth of the test time of CI, so each shard takes one of them.
+SLOW_TEST_FILES = (
+    "tests/active_speaker/rear/test_round_views_rear.py",
+    "tests/audio_measurement/test_audio_measurement_anchor_resolution.py",
+    "tests/audio_measurement/test_audio_measurement_program_analysis.py",
+)
 RUST_PATHS = frozenset((
     "deploy/install.sh",
     "deploy/systemd/jasper-fanin.service",
@@ -296,9 +302,10 @@ def changed_pytest_targets(paths: Iterable[str]) -> tuple[str, ...]:
 
 
 def pytest_shard(index: int, count: int) -> tuple[str, ...]:
-    """Every ``count``-th file of the hardware-free suite, from ``index``."""
+    """Every ``count``-th file of the hardware-free suite, from ``index``: the slow files first."""
 
-    return tuple(filter(_is_test, _suite()))[index::count]
+    tests = sorted(filter(_is_test, _suite()), key=lambda path: path not in SLOW_TEST_FILES)
+    return tuple(tests[index::count])
 
 
 def _print_pytest_targets(targets: Sequence[str]) -> int:

@@ -405,6 +405,7 @@ def test_each_test_has_a_folder_and_each_registry_names_tests_that_exist() -> No
     registries = (
         ci_classifier.DOCS_TEST_FILES,
         ci_classifier.ALWAYS_ON_TEST_FILES,
+        ci_classifier.SLOW_TEST_FILES,
         *(targets for _, targets in ci_classifier.GUARDED_PATHS),
     )
     for registry in registries:

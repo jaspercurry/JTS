@@ -159,8 +159,8 @@ measurement tools by question. Read it before you write one.
   gate (pyproject.toml config) as steps before pytest, then the
   hardware-free suite in parallel (paid `tests/voice_eval` is never collected
   by default). A call with arguments runs pytest alone.
-  Full CI's `pytest` job runs this lane in three shards. Each takes every third
-  test file, in path order.
+  Full CI's `pytest` job runs this lane in three shards. Each takes one of the
+  three slowest test files, and then every third file in path order.
 - **Static checks** — CI's `python policy` job runs `ruff check .`,
   `lint-imports`, `mypy` and `python3 scripts/docs-linkcheck.py` (a dead local
   Markdown link fails) once. `pre-commit` also runs ruff. Existing type debt is
