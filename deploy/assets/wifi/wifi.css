@@ -118,19 +118,6 @@
   color: var(--muted);
   margin: 8px 0 5px;
 }
-.panel input[type="password"],
-.panel input[type="text"] {
-  width: 100%;
-  padding: 10px 12px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  background: var(--card);
-  color: var(--text);
-  font-family: var(--font-sans);
-  font-size: 14px;
-  box-sizing: border-box;
-}
-.panel input:focus { outline: none; border-color: var(--primary); }
 .show-pw { align-self: flex-start; padding: 0; }
 .panel .show-pw {
   display: inline-block;

@@ -25,18 +25,7 @@
   text-transform: uppercase;
 }
 
-.measurement-run-pickers select {
-  width: 100%;
-  min-width: 0;
-  padding: 10px 12px;
-  color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  font-family: var(--font-sans);
-  font-size: 13px;
-  text-transform: none;
-}
+.measurement-run-pickers select { min-width: 0; }
 
 .measurement-chart-wrap {
   width: 100%;

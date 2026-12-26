@@ -79,12 +79,7 @@
   word-break: break-all;
 }
 
-.token-input {
-  width: 100%;
-  box-sizing: border-box;
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 0.9em;
-}
+.token-input { font-family: var(--font-mono, ui-monospace, monospace); }
 
 /* The self-signed-cert opt-in. */
 .check-field {

@@ -43,14 +43,6 @@ body.stale { opacity: 0.72; }
   flex-wrap: wrap;
 }
 .chat-filter__field { min-width: min(100%, 12rem); }
-.chat-filter input[type="date"] {
-  min-height: 40px;
-  padding: 9px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--background);
-  color: var(--text);
-}
 .chat-filter__actions { padding-bottom: 0; }
 
 .chat-turns {

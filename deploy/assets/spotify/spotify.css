@@ -112,13 +112,7 @@
 .pl-add[hidden] { display: none !important; }
 .pl-add .pl-input {
   flex: 1 1 240px; min-width: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--foreground);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 13px;
 }
 .pl-preview {
   flex-basis: 100%;
@@ -132,18 +126,7 @@
 .banner h3 { margin-top: 0; }
 
 /* Paste-the-callback-URL textarea (manual mode + bounce fallback). */
-.paste {
-  width: 100%;
-  min-height: 5em;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  box-sizing: border-box;
-  background: var(--surface);
-  color: var(--foreground);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 13px;
-}
+.paste { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 
 .credchip {
   display: inline-block;

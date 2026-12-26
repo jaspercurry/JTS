@@ -57,10 +57,7 @@
   overflow-wrap: anywhere;
 }
 
-.prompt-box {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 13px;
-}
+.prompt-box { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 
 @media (max-width: 700px) {
   .spend-cap__form {
