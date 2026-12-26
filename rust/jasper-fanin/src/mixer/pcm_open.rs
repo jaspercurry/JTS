@@ -8,6 +8,7 @@
 use alsa::pcm::Format;
 use alsa::Direction;
 use jasper_pcm::hw::{prepare_hw_params, BufferSize, HwRequest};
+use jasper_pcm::SAMPLE_RATE;
 
 use super::*;
 
@@ -17,6 +18,13 @@ use super::*;
 /// in `deploy/alsa/asoundrc.jasper` declare the same width;
 /// `tests/test_fanin_wiring.py` and `check_fanin_asound_wiring` pin that side.
 pub(super) const LANE_CAPTURE_FORMAT: Format = Format::S32LE;
+
+/// Floor for the direct capture buffer: `≥ max(3×period, 768)` and period-aligned.
+/// `resolve_direct_buffer_frames` is the single owner of this rule. It is a range
+/// because the kernel rounds the request: on one Pi `u_audio` rounded 768 frames UP to
+/// four 256-frame periods.
+const DIRECT_BUFFER_MIN_PERIODS: u32 = 3;
+const DIRECT_BUFFER_MIN_FRAMES: u32 = 768;
 
 /// The direct capture buffer for an open period: the deep-buffer safety floor (≥
 /// `DIRECT_BUFFER_MIN_PERIODS` periods AND ≥ `DIRECT_BUFFER_MIN_FRAMES`), rounded UP to

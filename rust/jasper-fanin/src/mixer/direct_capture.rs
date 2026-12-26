@@ -5,7 +5,110 @@
 //! The USB direct lane's period-by-period behavior: state machine, drain and recovery.
 //! The mixer owns the shared ALSA primitives.
 
+use std::sync::mpsc::{channel, Receiver, SendError, Sender, TryRecvError};
+
+use alsa::pcm::{Frames, State};
+use jasper_pcm::SAMPLE_RATE;
+
+use super::pcm_open::{open_direct_capture, resolve_direct_buffer_frames};
 use super::*;
+use crate::config::{periods_for_ms, PERIOD_FRAMES};
+use crate::lane_resampler::{DecayParams, LaneResampler};
+
+/// The compile-time DEFAULT open period of the USB DIRECT capture. Hardware-proven on
+/// the UAC2 gadget: S32_LE 2ch 48k, period 256, buffer ~768 (near).
+/// `Config::usb_direct_period_frames` resolves `JASPER_FANIN_USB_DIRECT_PERIOD_FRAMES`
+/// against it.
+///
+/// It also caps one `readi` chunk and sizes the chunk scratch, whatever open period is
+/// negotiated.
+pub(crate) const DIRECT_PERIOD_FRAMES: u32 = 256;
+
+/// Buckets of the drain-entry avail histogram, at 64-frame steps:
+/// `[0,64) [64,128) [128,192) [192,256) [256,320) [320,+)`. The standing gadget avail
+/// measured ~186 frames, mid-histogram.
+const DRAIN_AVAIL_BUCKETS: usize = 6;
+
+/// Negative avail lands in bucket 0: the ALSA `Frames` type is `i64`.
+fn drain_avail_bucket(avail: i64) -> usize {
+    if avail < 64 {
+        0
+    } else if avail < 128 {
+        1
+    } else if avail < 192 {
+        2
+    } else if avail < 256 {
+        3
+    } else if avail < 320 {
+        4
+    } else {
+        5
+    }
+}
+
+/// The direct lane's recovery and liveness cadences. COUNTED in render periods, so the
+/// hot loop never reads a wall clock.
+const DIRECT_RECOVERY_MS: u64 = 2_000;
+const DIRECT_LIVENESS_PROBE_MS: u64 = 1_000;
+
+/// Reopen retry cadence while the gadget is Absent.
+const DIRECT_REOPEN_RETRY_PERIODS: u64 =
+    periods_for_ms(DIRECT_RECOVERY_MS, PERIOD_FRAMES, SAMPLE_RATE);
+
+/// Consecutive zero-avail drains that mark a ZOMBIE capture handle. When the gadget
+/// function is REBUILT underneath fan-in (a UDC rebind / usbsink stop-start), the open
+/// PCM stays attached to a DESTROYED instance: `avail_update()` returns `Ok(0)`
+/// forever, NOT an errno, so the DeviceLost path never triggers. A host that stopped
+/// its stream also reads zero; a reopen is harmless there, because no audio was
+/// flowing.
+const DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS: u64 =
+    periods_for_ms(DIRECT_RECOVERY_MS, PERIOD_FRAMES, SAMPLE_RATE);
+
+/// `frames_flowed` is the arming gate: an attached host that is silent drains avail≈0
+/// forever, so it builds the streak but must never trip.
+fn zombie_handle_suspected(frames_flowed: bool, zero_avail_streak: u64) -> bool {
+    frames_flowed && zero_avail_streak >= DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS
+}
+
+/// Cadence of the HANDLE-LIVENESS probe. `snd_pcm_status(2)` is a real syscall, unlike
+/// the mmap-served `avail_update`, so it does not run on every period.
+const DIRECT_LIVENESS_PROBE_EVERY_PERIODS: u64 =
+    periods_for_ms(DIRECT_LIVENESS_PROBE_MS, PERIOD_FRAMES, SAMPLE_RATE);
+
+/// Whether the open capture handle is dead, from the PCM `State` one `snd_pcm_status`
+/// ioctl reported, or `None` when the ioctl ITSELF errored.
+///
+/// When the UAC2 gadget FUNCTION is rebuilt underneath the open handle, the kernel runs
+/// `snd_card_disconnect`, which swaps the stale file's fops to the shutdown set.
+/// `snd_pcm_status` is a real `SNDRV_PCM_IOCTL_STATUS` ioctl, so there it returns
+/// `-ENODEV` or reports `State::Disconnected`; `avail_update` reads the frozen mmap
+/// status page and keeps returning `Ok(0)`.
+///
+/// An ioctl error counts as dead: a reopen that lands on a healthy handle is cheap. An
+/// attached-IDLE host cannot trip it, because its capture stream stays
+/// `Prepared`/`Running` however long it is silent.
+fn liveness_probe_dead(state: Option<State>) -> bool {
+    match state {
+        None => true,
+        Some(State::Disconnected) => true,
+        Some(_) => false,
+    }
+}
+
+const CUSHION_DECAY_STABILITY_MS: u64 = 2000;
+
+/// Cap on period-equivalent reads in one DIRECT drain, so a pathological `avail`
+/// (driver fault) cannot spin the hot loop. Frames beyond the cap stay in the kernel
+/// ring until the next period.
+const RESAMPLER_MAX_READ_PERIODS: i64 = 64;
+
+fn resampler_read_budget_frames(avail: Frames, period_frames: usize) -> usize {
+    if avail <= 0 {
+        return 0;
+    }
+    let max_frames = period_frames.saturating_mul(RESAMPLER_MAX_READ_PERIODS as usize);
+    (avail as usize).min(max_frames)
+}
 
 /// The USB DIRECT lane's gauges, for the STATUS `direct{}` block. The mixer
 /// thread and the source notifier write them; STATUS and the host-clock thread
@@ -159,7 +262,7 @@ struct DirectOpener {
     /// Each request is one open, after the close of the dead handle it carries. `Drop`
     /// on a `PCM` is `snd_pcm_close`, a blocking device call.
     req_tx: Sender<Option<PCM>>,
-    res_rx: std::sync::mpsc::Receiver<DirectOpenOutcome>,
+    res_rx: Receiver<DirectOpenOutcome>,
     /// A request is queued and its result not yet collected. At most one, so a hung
     /// open cannot build a backlog.
     in_flight: bool,
@@ -178,8 +281,8 @@ struct DirectOpener {
 impl DirectOpener {
     /// Called from `Mixer::new`, which `main` runs before `mlockall`.
     fn spawn(obs: Arc<DirectObservability>) -> std::io::Result<Self> {
-        let (req_tx, req_rx) = std::sync::mpsc::channel::<Option<PCM>>();
-        let (res_tx, res_rx) = std::sync::mpsc::channel::<DirectOpenOutcome>();
+        let (req_tx, req_rx) = channel::<Option<PCM>>();
+        let (res_tx, res_rx) = channel::<DirectOpenOutcome>();
         let opened = Arc::clone(&obs);
         jasper_daemon::spawn_helper("fanin-direct-opener".into(), move || {
             while let Ok(retired) = req_rx.recv() {
@@ -225,7 +328,7 @@ impl DirectOpener {
             }
             // `SendError` owns the request; letting it drop here would close the handle
             // on the render thread.
-            Err(std::sync::mpsc::SendError(unsent)) => self.parked.extend(unsent),
+            Err(SendError(unsent)) => self.parked.extend(unsent),
         }
         self.publish_pending();
     }
@@ -240,8 +343,8 @@ impl DirectOpener {
                 self.in_flight = false;
                 Some(outcome)
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => None,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
                 // Stop expecting a result, so the lane can re-request (which fails
                 // fast) rather than wait forever.
                 self.in_flight = false;
@@ -595,12 +698,86 @@ impl DirectLane {
     }
 }
 
+/// Resolve the input resampler's burst-ring capacity (frames). A non-zero `requested`
+/// pins it; `0` derives twice the lane's ALSA `input_buffer_frames`: on USB hardware a
+/// 4096-frame ring stayed locked but still overran on snd-aloop burst arrivals, while
+/// 8192 absorbed them without steady latency. Floored to the resampler's STRUCTURAL
+/// minimum, so a tiny value can never make `LaneResampler::new` reject the ring.
+fn resampler_ring_frames(
+    requested_ring_frames: u32,
+    input_buffer_frames: u32,
+    target_frames: u32,
+    warmup_cushion_frames: u32,
+    period_frames: u32,
+) -> usize {
+    let radius = jasper_resampler::RADIUS_FRAMES as usize;
+    let min_ring = target_frames as usize
+        + warmup_cushion_frames as usize
+        + period_frames as usize
+        + radius
+        + 1;
+    let requested = if requested_ring_frames > 0 {
+        requested_ring_frames as usize
+    } else {
+        (input_buffer_frames as usize).saturating_mul(2)
+    };
+    requested.max(min_ring)
+}
+
+fn build_lane_resampler(label: &str, config: &Config) -> Result<LaneResampler> {
+    let ring_frames = resampler_ring_frames(
+        config.input_resampler_ring_frames,
+        config.input_buffer_frames,
+        config.input_resampler_target_frames,
+        config.input_resampler_warmup_cushion_frames,
+        config.period_frames,
+    );
+    let cushion = config.input_resampler_warmup_cushion_frames as usize;
+    let target = config.input_resampler_target_frames as usize;
+    let decay_params = DecayParams {
+        enabled: config.input_resampler_cushion_decay_enabled,
+        floor_frames: config.input_resampler_cushion_decay_floor_frames as u64,
+        stability_ms: CUSHION_DECAY_STABILITY_MS,
+    };
+    let resampler = LaneResampler::new(
+        CHANNELS as usize,
+        config.period_frames,
+        config.sample_rate,
+        target,
+        cushion,
+        config.input_resampler_max_adjust_ppm as f64,
+        ring_frames,
+        decay_params,
+    )
+    .map_err(anyhow::Error::msg)
+    .with_context(|| format!("building the resampler of input '{label}'"))?;
+    // With decay armed, the held target is the acquisition CEILING it decays FROM.
+    let decay_note = if config.input_resampler_cushion_decay_enabled {
+        format!(
+            "decay=on floor={}",
+            config.input_resampler_cushion_decay_floor_frames
+        )
+    } else {
+        "decay=off".to_string()
+    };
+    info!(
+        "event=fanin.resampler.armed lane={label} target_frames={target} \
+         held_target_frames={} warmup_cushion_frames={cushion} max_adjust_ppm={} \
+         ring_frames={ring_frames} {decay_note} (DLL-steered to DAC clock)",
+        target + cushion,
+        config.input_resampler_max_adjust_ppm,
+    );
+    Ok(resampler)
+}
+
 #[cfg(test)]
 mod tests {
     //! `DirectCapture::Present` carries a live `alsa::PCM`, so the transitions INTO it
     //! happen only on hardware.
 
     use super::*;
+
+    const TEST_PERIOD: i64 = PERIOD_FRAMES as i64;
 
     /// A device name no box has: the opener thread is REAL, and its `snd_pcm_open` can
     /// only ever fail.
@@ -627,7 +804,7 @@ mod tests {
                 PERIOD_FRAMES as usize,
                 500.0,
                 8_192,
-                crate::lane_resampler::DecayParams::disabled(),
+                DecayParams::disabled(),
             )
             .unwrap(),
             obs,
@@ -641,6 +818,181 @@ mod tests {
             } => *periods_until_retry,
             DirectCapture::Present(_) => panic!("no test step can reach Present without a device"),
         }
+    }
+
+    #[test]
+    fn drain_avail_bucket_boundaries() {
+        assert_eq!(drain_avail_bucket(-5), 0); // negative clamps into bucket 0
+        assert_eq!(drain_avail_bucket(0), 0);
+        assert_eq!(drain_avail_bucket(63), 0);
+        assert_eq!(drain_avail_bucket(64), 1);
+        assert_eq!(drain_avail_bucket(127), 1);
+        assert_eq!(drain_avail_bucket(128), 2);
+        assert_eq!(drain_avail_bucket(191), 2);
+        assert_eq!(drain_avail_bucket(192), 3);
+        assert_eq!(drain_avail_bucket(255), 3);
+        assert_eq!(drain_avail_bucket(256), 4);
+        assert_eq!(drain_avail_bucket(319), 4);
+        assert_eq!(drain_avail_bucket(320), 5);
+        assert_eq!(drain_avail_bucket(100_000), 5); // saturates in top bucket
+                                                    // The measured ~186-frame standing dwell lands in bucket 2 ([128,192)).
+        assert_eq!(drain_avail_bucket(186), 2);
+    }
+
+    #[test]
+    fn drain_stats_record_accumulates() {
+        let stats = DrainStats::default();
+        stats.record(64); // bucket 1
+        stats.record(186); // bucket 2
+        stats.record(320); // bucket 5
+        assert_eq!(stats.count.load(Ordering::Relaxed), 3);
+        assert_eq!(stats.sum.load(Ordering::Relaxed), 64 + 186 + 320);
+        assert_eq!(stats.max.load(Ordering::Relaxed), 320);
+        assert_eq!(stats.hist[1].load(Ordering::Relaxed), 1);
+        assert_eq!(stats.hist[2].load(Ordering::Relaxed), 1);
+        assert_eq!(stats.hist[5].load(Ordering::Relaxed), 1);
+        assert_eq!(stats.hist[0].load(Ordering::Relaxed), 0);
+        // A negative avail records as 0 into bucket 0 and does not raise max.
+        stats.record(-1);
+        assert_eq!(stats.hist[0].load(Ordering::Relaxed), 1);
+        assert_eq!(stats.max.load(Ordering::Relaxed), 320);
+        assert_eq!(stats.sum.load(Ordering::Relaxed), 64 + 186 + 320);
+    }
+
+    #[test]
+    fn direct_cadences_keep_their_shipped_period_counts() {
+        // A change to `periods_for_ms` or to the render geometry must not silently
+        // retime the gadget recovery paths.
+        assert_eq!(DIRECT_REOPEN_RETRY_PERIODS, 375);
+        assert_eq!(DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS, 375);
+        assert_eq!(DIRECT_LIVENESS_PROBE_EVERY_PERIODS, 187);
+    }
+
+    #[test]
+    fn direct_health_is_broken_only_after_frames_flowed_and_stopped() {
+        const LIMIT: u64 = DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS;
+        for (present, flowed, zero_avail_streak, expected) in [
+            (true, true, 0, "capturing"),
+            (true, true, LIMIT - 1, "capturing"),
+            (true, true, LIMIT, "broken"),
+            // An attached host that never streamed reads zero for as long as it is
+            // silent. A verdict here would reopen the handle every ~2 s.
+            (true, false, 0, "idle"),
+            (true, false, u64::MAX, "idle"),
+            // Going Absent clears the flowed latch.
+            (false, false, 0, "idle"),
+            (false, false, u64::MAX, "idle"),
+        ] {
+            let obs = DirectObservability {
+                present: AtomicBool::new(present),
+                frames_flowed_since_open: AtomicBool::new(flowed),
+                zero_avail_streak: AtomicU64::new(zero_avail_streak),
+                ..Default::default()
+            };
+            assert_eq!(
+                obs.health(),
+                expected,
+                "{present} {flowed} {zero_avail_streak}"
+            );
+        }
+    }
+
+    #[test]
+    fn liveness_probe_dead_when_ioctl_errored() {
+        // The routine post-deploy shape: a fresh handle that never flowed a frame,
+        // rebuilt underneath us.
+        assert!(liveness_probe_dead(None));
+    }
+
+    #[test]
+    fn liveness_probe_dead_when_state_disconnected() {
+        assert!(liveness_probe_dead(Some(State::Disconnected)));
+    }
+
+    #[test]
+    fn liveness_probe_alive_on_every_live_state() {
+        // An idle-but-attached host keeps its capture stream in a live state however
+        // long it sits silent, so the probe must stay quiet.
+        //
+        // That the ioctl really reports the disconnect across a gadget rebuild is
+        // kernel behavior no unit test can pin: on a speaker,
+        // `.fanin.inputs[].direct.card_gen_reopens` must tick across a
+        // `systemctl restart jasper-usbsink`.
+        for state in [
+            State::Open,
+            State::Setup,
+            State::Prepared,
+            State::Running,
+            State::XRun,
+            State::Draining,
+            State::Paused,
+            State::Suspended,
+        ] {
+            assert!(
+                !liveness_probe_dead(Some(state)),
+                "live state {state:?} must not trip the liveness probe"
+            );
+        }
+    }
+
+    #[test]
+    fn resampler_ring_frames_derives_floors_and_overrides() {
+        let radius = jasper_resampler::RADIUS_FRAMES as usize;
+        let min_ring = |target: u32, cushion: u32, period: u32| {
+            target as usize + cushion as usize + period as usize + radius + 1
+        };
+
+        assert_eq!(
+            resampler_ring_frames(0, 4096, 512, 256, 256),
+            8192,
+            "0 derives a 2x burst ring from input_buffer_frames"
+        );
+
+        assert_eq!(
+            resampler_ring_frames(8192, 4096, 512, 256, 256),
+            8192,
+            "explicit ring_frames overrides the derived value"
+        );
+
+        let floor = min_ring(512, 256, 256);
+        assert_eq!(
+            resampler_ring_frames(0, 64, 512, 256, 256),
+            floor,
+            "a tiny input buffer floors to the structural minimum"
+        );
+        assert_eq!(
+            resampler_ring_frames(100, 64, 512, 256, 256),
+            floor,
+            "a tiny explicit override also floors to the structural minimum"
+        );
+
+        assert!(
+            resampler_ring_frames(0, 0, 512, 512, 256) > resampler_ring_frames(0, 0, 512, 256, 256),
+            "a larger cushion raises the ring floor"
+        );
+    }
+
+    #[test]
+    fn resampler_read_budget_drains_partials_and_caps_pathological_backlog() {
+        // The final partial period too: a residue left behind fills the lane even
+        // though the resampler's own ring has room.
+        assert_eq!(
+            resampler_read_budget_frames(TEST_PERIOD + 17, TEST_PERIOD as usize),
+            (TEST_PERIOD + 17) as usize,
+        );
+        assert_eq!(
+            resampler_read_budget_frames(TEST_PERIOD - 1, TEST_PERIOD as usize),
+            (TEST_PERIOD - 1) as usize,
+        );
+        assert_eq!(resampler_read_budget_frames(0, TEST_PERIOD as usize), 0);
+        assert_eq!(resampler_read_budget_frames(-1, TEST_PERIOD as usize), 0);
+
+        let cap = (TEST_PERIOD as usize) * (RESAMPLER_MAX_READ_PERIODS as usize);
+        assert_eq!(
+            resampler_read_budget_frames(10_000 * TEST_PERIOD, TEST_PERIOD as usize),
+            cap,
+            "read budget must stay bounded on bogus/pathological avail"
+        );
     }
 
     #[test]
