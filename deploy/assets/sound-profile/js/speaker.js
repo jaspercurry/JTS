@@ -250,10 +250,16 @@ function cardioidLine() {
     : `To turn it on, ${typeSizes} Then use “Save to speaker”.`);
 }
 
+// The two sides of a pair share a crossover: each line shows once.
+function crossoverLines() {
+  return new Set(view.base_preview.crossovers.flatMap(c => [
+    `${(c.between_roles || []).join(' / ')}: ${c.proposed_frequency_hz ?? '—'} Hz`,
+    ...c.issues.filter(issue => issue.code !== 'crossover_candidate_low_confidence').map(issue => issue.message)]));
+}
+
 function baseSummary() {
   return h('div', {},
-    view.base_preview.crossovers.map(c => h('p', {},
-      `${(c.between_roles || []).join(' / ')}: ${c.proposed_frequency_hz ?? '—'} Hz`)),
+    [...crossoverLines()].map(line => h('p', {}, line)),
     view.base_preview.trims.map(trim => h('p', {}, `${trim.role}: ${trim.gain_db} dB · ${trim.source}`)),
     view.stage === 'apply' && view.cardioid && h('p', {}, cardioidLine()));
 }
@@ -301,7 +307,7 @@ function placementForm() {
   return h('details', { open: Boolean(issue) || missing.length > 0 }, h('summary', {}, 'Speaker and microphone placement'),
     h('fieldset', {}, issue && h('p.form-hint', {}, issue.message),
       missing.length > 0 && h('p.form-hint', {}, `Not set: ${missing.join(', ')}. A measurement uses them to separate the speaker’s sound from the first room echo. Without them it uses a fixed time.`),
-      h('p.form-hint', {}, 'Heights are from the floor to the speaker centre and to the microphone.' + (cabinet.length ? '' : ` ${TOE_IN}`)),
+      h('p.form-hint', {}, [placement.length && 'Heights are from the floor to the speaker centre and to the microphone.', !cabinet.length && TOE_IN].filter(Boolean).join(' ')),
       geometryFields(keys),
       button('Save placement', () => run(() => postJSON('./setup/geometry', geometryEdits(keys)), 'Placement saved.'))));
 }
@@ -317,6 +323,7 @@ function tuningCard() {
       h('div.speaker-program', {}, h('h3', {}, program.title), h('p', {}, program.description),
         program.applied && h('p.form-hint', {}, 'Correction applied'),
         promptCopy(() => getJSON(`./active-speaker/tuning-handoff?program=${program.id}`)))),
+    view.kind === 'normal' && view.applied.has_previous && button('Undo the last tune', () => location.assign('crossover/')),
     view.kind === 'normal' && view.programs.some(program => program.applied) && button('Remove tuning', saveToSpeaker));
 }
 

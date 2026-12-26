@@ -39,7 +39,7 @@ const state = stage => ({
   draft: {operator_inputs: {}, manual_settings: {}, targets: [{target_id: 'main:woofer', role: 'woofer', label: 'Woofer', model: 'W6', values: {}}],
     prompt: 'Research the W6', enclosures: [], pads: [{value: 'none', label: 'No resistor or L-pad'}],
     installation_fields: {}, driver_fields: {}, resolved: {}},
-  base_preview: {crossovers: [{between_roles: ['woofer', 'tweeter'], proposed_frequency_hz: 2500}], trims: [{role: 'tweeter', gain_db: -23, source: 'Estimated'}]},
+  base_preview: {crossovers: [{between_roles: ['woofer', 'tweeter'], proposed_frequency_hz: 2500, issues: []}], trims: [{role: 'tweeter', gain_db: -23, source: 'Estimated'}]},
   applied: {config_path: '/var/lib/camilladsp/private-config.yml', candidate_fingerprint: 'opaque-identity'},
   programs: [{id: 'speaker', title: 'Driver linearization', description: 'Fit the drivers.'}, {id: 'room', title: 'Room', description: 'Fit the room.'}],
   geometry: {fields: {speaker_height_m: 'Speaker height (m)', cabinet_back_wall_m: 'Cabinet back to wall (m)', cabinet_depth_m: 'Cabinet depth (m)'},
@@ -89,6 +89,20 @@ test('pasting and applying use server state and reveal the tuning menu without r
   assert.doesNotMatch(visible(ui.root), /\/opt\/jasper/);
   const reloaded = setup(state('tune')); await flush();
   assert.match(visible(reloaded.root), /Driver linearization/);
+});
+
+test('a crossover shows its own issues but not its confidence, once for a pair', async () => {
+  const initial = state('apply');
+  const [crossover] = initial.base_preview.crossovers;
+  crossover.issues = [{code: 'low_limit_below_style_default', message: 'Confirm the published figure.'},
+    {code: 'crossover_candidate_low_confidence', message: 'The confidence is unknown.'}];
+  initial.base_preview.crossovers = [crossover, crossover];
+  const ui = setup(initial);
+  await flush();
+  const lines = nodes(ui.root).filter(n => n.tag === 'p').map(text);
+  assert.equal(lines.filter(line => line === 'woofer / tweeter: 2500 Hz').length, 1);
+  assert.equal(lines.filter(line => line === 'Confirm the published figure.').length, 1);
+  assert.equal(lines.includes('The confidence is unknown.'), false);
 });
 
 for (const [source, values, drivers, shown] of [
@@ -214,12 +228,12 @@ for (const [stage, programs, offered] of [
   assert.deepEqual(navigations.splice(0), ['crossover/']);
 });
 
-for (const [kind, tuned, cards, applies] of [
-  ['active', false, 4, 1], ['normal', false, 2, 0], ['normal', true, 2, 1],
-]) test(`a ${kind} speaker${tuned ? ' with a tune' : ''} draws ${cards} cards and ${applies} apply action(s)`, async () => {
+for (const [kind, tuned, cards, applies, links] of [
+  ['active', false, 4, 1, 1], ['normal', false, 2, 0, 0], ['normal', true, 2, 1, 1],
+]) test(`a ${kind} speaker${tuned ? ' with a tune' : ''} draws ${cards} cards, ${applies} apply action(s) and ${links} link(s) to the measurement page`, async () => {
   const initial = state('tune');
   if (kind === 'normal') Object.assign(initial, {kind, draft: {operator_inputs: {}, manual_settings: {}, targets: []}, base_preview: {},
-    programs: [{id: 'room', title: '', description: '', applied: tuned}]});
+    applied: {layers: {}, has_previous: tuned}, programs: [{id: 'room', title: '', description: '', applied: tuned}]});
   const ui = setup(initial, async () => ({result: {status: 'applied'}, setup: initial}));
   await flush();
   const drawn = nodes(ui.root).filter(n => n.tag === 'details' && n.className === 'disclosure');
@@ -227,6 +241,7 @@ for (const [kind, tuned, cards, applies] of [
   assert.equal(nodes(ui.root).some(n => n.id === 'driver-safety-issues'), kind === 'active');
   for (const control of nodes(ui.root).filter(n => n.tag === 'button')) await control.click();
   assert.equal(ui.requests.filter(request => request.path === './setup/apply').length, applies);
+  assert.deepEqual(navigations.splice(0), Array(links).fill('crossover/'));
 });
 
 for (const [stage, answer, asked, applied] of [['tune', false, 1, 0], ['tune', true, 1, 1], ['apply', false, 0, 1]]) test(

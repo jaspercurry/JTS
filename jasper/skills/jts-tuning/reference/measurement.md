@@ -6,11 +6,13 @@ Read the speaker's declared design first. A horn's high-frequency fall can call
 for correction; the same curve on a dome can have another cause. The driver
 type is context, not a diagnosis.
 
-Get every placement field from the person before the first run: speaker
-height, microphone height, speaker to microphone, cabinet back to wall, cabinet
-depth, cabinet width, cabinet height, ceiling height, nearest side wall, toe-in. The gate ends at the earliest
-declared bounce. A missing field is unknown, not zero, and it costs you
-trusted bandwidth.
+Get the placement from the person before the first run: cabinet back to wall,
+cabinet depth, nearest side wall, toe-in and, for a rear woofer, cabinet width
+and cabinet height. For a run at the mark, get also the speaker height, the
+microphone height, speaker to microphone and the ceiling height: its gate ends
+at the earliest declared bounce. A seat take has no gate and does not use them,
+so do not ask the owner of a normal speaker for them. A missing field is
+unknown, not zero, and it costs you trusted bandwidth.
 
 On an active speaker, ask for the driver facts only the person can read off
 a datasheet: the tweeter's type, the maker's minimum crossover and slope, each driver's

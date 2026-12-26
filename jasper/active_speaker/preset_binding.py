@@ -164,10 +164,14 @@ def compile_preset_from_crossover_preview(
         and preview.get("status") == "ready"
     )
     if not preview_ready:
+        # The two sides of a pair name the same crossover.
+        reasons = dict.fromkeys(entry["message"] for group in preview.get("groups", [])
+                                for crossover in group["crossovers"] for entry in crossover["issues"]
+                                if entry["severity"] == "blocker")
         issues.append(_issue(
             "blocker",
             "crossover_preview_not_ready",
-            "a preset requires a ready crossover preview",
+            " ".join(reasons) or "a preset requires a ready crossover preview",
         ))
         return None, issues
 

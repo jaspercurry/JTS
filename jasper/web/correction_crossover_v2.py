@@ -158,7 +158,7 @@ def prepare_v2_session(
     report = preflight(request, facts)
     issue = next((issue for issue in report.issues if issue.blocking), None)
     if issue is not None:
-        raise CrossoverV2Refused(issue.evidence or issue.detail, code=issue.code, next_action=issue.next_action)
+        raise CrossoverV2Refused(issue.detail, code=issue.code, next_action=issue.next_action)
     for name in facts.candidates:
         named_base(name)  # banks the declared tune a run names, as the run then reads it by its whole id
     request = report.plan

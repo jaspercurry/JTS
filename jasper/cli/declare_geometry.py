@@ -34,12 +34,10 @@ _FLAGS = {
 }
 
 
-def set_words(geometry: DeclaredGeometry | None, missing: list[str]) -> tuple[str, ...]:
-    """The ``setup geometry set`` call that asks for each ``missing`` field; the first one asks for the
-    placement too."""
-    asked = {*missing, *(() if geometry is not None else PLACEMENT_FIELDS)}
+def set_words(missing: list[str]) -> tuple[str, ...]:
+    """The ``setup geometry set`` call that asks for each ``missing`` field."""
     return (TUNE, "setup", "geometry", "set",
-            *(word for name, words in _FLAGS.items() if name in asked for word in words))
+            *(word for name, words in _FLAGS.items() if name in missing for word in words))
 
 
 def _answered(view: str, path: str, geometry: DeclaredGeometry) -> int:
@@ -57,13 +55,14 @@ def _given(args: argparse.Namespace) -> dict[str, float]:
 
 
 def _cmd_set(args: argparse.Namespace) -> int:
+    given = _given(args)
     try:
         stored = load_declared_geometry(args.path)
     except (OSError, ValueError, KeyError, TypeError):
-        stored = None  # This call is the repair of a file that cannot be read (ADR-0388).
-    given = _given(args)
-    if stored is None and (unplaced := [_FLAGS[name][0] for name in PLACEMENT_FIELDS if name not in given]):
-        args.usage(f"no readable geometry is stored, so this call needs {', '.join(unplaced)}")
+        # This call is the repair of a file that cannot be read, so it takes the whole placement (ADR-0388).
+        stored = None
+        if unplaced := [_FLAGS[name][0] for name in PLACEMENT_FIELDS if name not in given]:
+            args.usage(f"the stored geometry cannot be read, so this call needs {', '.join(unplaced)}")
     try:
         geometry = DeclaredGeometry(**{**(stored.to_dict() if stored is not None else {}), **given})
     except ValueError as exc:
@@ -93,8 +92,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
                                              "the gate ends at the first declared bounce, and fit rear reads the "
                                              "cabinet (issue #3502, ADR-0427, ADR-0479)")
     verbs = parser.add_subparsers(dest="setup_verb", required=True)
-    set_parser = verbs.add_parser("set", help="store the flags given and keep every other stored field; the first "
-                                              "call needs both heights and the distance")
+    set_parser = verbs.add_parser("set", help="store the flags given and keep every other stored field")
     set_parser.set_defaults(usage=set_parser.error)
     add_unit_pair(set_parser, "speaker-height", label="speaker acoustic-centre height, from the floor")
     add_unit_pair(set_parser, "mic-height", label="microphone capsule height, from the floor")

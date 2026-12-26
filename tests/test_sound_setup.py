@@ -33,13 +33,14 @@ import numpy as np
 import pytest
 
 from jasper.active_speaker.measurement_programs import RUNNABLE_PROGRAMS, programs_for_topology
-from jasper.active_speaker import commission_wiring, playback_route
+from jasper.active_speaker import baseline_profile, commission_wiring, playback_route
 from jasper.active_speaker.crossover_v2 import conductor_context
 from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused
 from jasper.active_speaker.measurement import active_driver_targets
 from jasper.active_speaker.commissioning_coordinator import build_commissioning_view
 from jasper.active_speaker.design_draft import declared_driver_spacing_m, load_design_draft
 from jasper.active_speaker.design_inputs import resolve_design_inputs
+from jasper.active_speaker.layout import build_speaker_layout, layout_choices
 from jasper.active_speaker.tuning_handoff import build_tuning_handoff
 from jasper.audio_measurement import measurement_geometry
 from jasper.audio_measurement.program_analysis.model import MeasurementGeometry
@@ -3890,7 +3891,6 @@ def test_tuning_handoff_route_serves_the_minted_payload(tmp_path, monkeypatch):
                                     "rear_muted_in_tune", "rear_calibration_invalid"])
 def test_cardioid_compare_availability_contract(tmp_path, monkeypatch, reason):
     from types import SimpleNamespace
-    from jasper.active_speaker import baseline_profile
 
     applied = {"applied_at": "2026-09-21T12:00:00Z", "recomposition_snapshot": {
         "rear_calibration": {"schema": 1} if reason == "rear_calibration_invalid"
@@ -4005,7 +4005,6 @@ def test_unavailable_level_never_blocks_compare(compare_evidence, tmp_path, monk
     elif failure == "selector":
         monkeypatch.setattr(readers, "newest_rear_pair_round", Mock(side_effect=LookupError()))
     else:
-        from jasper.active_speaker import baseline_profile
         monkeypatch.setattr(baseline_profile, "load_applied_baseline_profile_state", Mock(side_effect=OSError()))
     level = rear_compare.rear_compare_level()
     assert (level["status"], level["reason"], level["trim_db"], level["louder"]) == ("unavailable", reason, None, None)
@@ -4176,8 +4175,6 @@ async def test_live_draft_retires_compare_record(tmp_path, monkeypatch):
     ('mono', 'active', 3, True, 3), ('stereo', 'active', 3, True, 6),
 ])
 def test_setup_layout_choices_build_distinct_driver_outputs(layout, crossover, channels, cardioid, count):
-    from jasper.active_speaker.layout import build_speaker_layout, layout_choices
-
     choices = dict(layout=layout, crossover=crossover, channels=channels, cardioid=cardioid)
     topology = build_speaker_layout(mono_output_topology(), choices)
     targets = [channel.target_id(group.id) for group in topology.speaker_groups for channel in group.channels]
@@ -4234,7 +4231,6 @@ def test_setup_research_import_uses_one_draft_writer_and_preserves_edits(tmp_pat
 
 def _stored_setup(tmp_path, monkeypatch, *, stereo):
     from jasper.web import sound_speaker_setup as setup
-    from jasper.active_speaker import baseline_profile
     from jasper.active_speaker.design_draft import save_design_draft
     from jasper.active_speaker.driver_safety import build_driver_research_context
     from tests.test_active_speaker_driver_safety import (
@@ -4343,6 +4339,10 @@ def test_setup_asks_a_normal_speaker_for_its_layout_only_and_keeps_an_active_spe
     assert (view['kind'], view['stage'], view['issues'], view['draft'], view['base_preview']) == (
         'normal', 'tune', [], {'operator_inputs': {}, 'manual_settings': {}, 'targets': []}, {})
     assert [program['id'] for program in view['programs']] == list(programs_for_topology(normal))
+    assert not view['applied']['has_previous']
+    monkeypatch.setattr(baseline_profile, 'load_baseline_profile_state', lambda: {
+        'status': 'applied', 'previous': {'tune': 'f' * 64, 'at': '2026-12-01T08:30:00Z'}})
+    assert setup.load_setup_view()['applied']['has_previous']
 
     monkeypatch.setattr(setup, 'load_output_topology', lambda: active)
     assert setup.load_setup_view() == before
@@ -4364,7 +4364,6 @@ def test_setup_opens_a_high_pass_without_its_owner_in_its_driver_card(tmp_path, 
 
 def test_setup_saves_details_on_a_layout_with_a_subwoofer(tmp_path, monkeypatch):
     from jasper.web import sound_speaker_setup as setup
-    from jasper.active_speaker import baseline_profile
 
     topology = mono_output_topology(mode='full_range_passive', with_subwoofer=True)
     monkeypatch.setenv('JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE', str(tmp_path / 'draft.json'))
@@ -4384,7 +4383,6 @@ def test_setup_saves_details_on_a_layout_with_a_subwoofer(tmp_path, monkeypatch)
 @pytest.mark.parametrize('style', ['', 'compression_driver'])
 def test_setup_partial_details_return_research_action_without_measurement_errors(tmp_path, monkeypatch, style):
     from jasper.web import sound_speaker_setup as setup
-    from jasper.active_speaker import baseline_profile
     from tests.test_active_speaker_driver_safety import _operator_inputs
 
     topology = mono_output_topology()
@@ -4445,6 +4443,30 @@ def test_a_speaker_in_use_lists_what_the_run_door_refuses(monkeypatch, shape, re
     listed = [issue for issue in profile['issues'] if issue['severity'] == 'blocker']
     assert (view['stage'], view['issues']) == (
         'tune', [{'severity': 'blocker', 'code': refused.value.code, 'message': str(refused.value)}, *listed])
+
+
+@pytest.mark.parametrize('lacks,tweeters,crossover_codes', [
+    ('minimum', ['left:tweeter', 'right:tweeter'], set()), ('crossover', [], {'crossover_candidate_missing'}),
+])
+def test_the_apply_stage_says_each_blocker_once_and_names_what_is_missing(tmp_path, monkeypatch, lacks, tweeters, crossover_codes):
+    from tests.active_speaker_fixtures import research_design_draft, standard_driver_research
+    from tests.test_correction_crossover_v2_endpoints import _seed_baseline_apply_environment
+
+    _seed_baseline_apply_environment(monkeypatch, tmp_path)
+    topology = build_speaker_layout(mono_output_topology(), dict(layout='stereo', crossover='active', channels=2, cardioid=False))
+    save_output_topology(topology)
+    research = standard_driver_research()
+    if lacks == 'minimum':
+        del research['drivers'][1]['recommended_highpass_hz']
+    else:
+        research['crossover_candidates'] = []
+    (tmp_path / 'design_draft.json').write_text(json.dumps(research_design_draft(topology, research)))
+    view = sound_speaker_setup.load_setup_view()
+    assert view['stage'] == 'apply'
+    assert [issue['target_id'] for issue in view['issues'] if issue['code'] == 'tweeter:required_highpass_missing'] == tweeters
+    assert 'crossover_preview_not_ready' not in {issue['code'] for issue in view['issues']}
+    for crossover in view['base_preview']['crossovers']:
+        assert {issue['code'] for issue in crossover['issues'] if issue['severity'] == 'blocker'} == crossover_codes
 
 
 def test_setup_apply_uses_declared_base_instead_of_the_incumbent(tmp_path, monkeypatch):
@@ -4523,8 +4545,6 @@ def test_a_refused_reset_keeps_the_stored_run(tmp_path, monkeypatch):
 
 
 def _cardioid_layout():
-    from jasper.active_speaker.layout import build_speaker_layout
-
     return build_speaker_layout(mono_output_topology(), dict(layout='mono', crossover='active', channels=3, cardioid=True))
 
 
@@ -4573,11 +4593,14 @@ def test_save_to_speaker_plays_the_computed_cardioid_or_keeps_the_rear_muted(tmp
         assert not sound_speaker_setup._cardioid_view(topology, muted)['applied']['on']
 
 
-@pytest.mark.parametrize('layout,cabinet', [
-    (mono_output_topology, []),
-    (_cardioid_layout, ['cabinet_width_m', 'cabinet_height_m', 'cabinet_depth_m', 'toe_in_degrees']),
-])
-def test_setup_placement_declares_the_rig_through_its_one_writer(tmp_path, monkeypatch, layout, cabinet):
+@pytest.mark.parametrize('layout,cabinet,placement,unused', [
+    (lambda: mono_output_topology(mode='full_range_passive'), [], [],
+     {'speaker_height_m', 'mic_height_m', 'distance_m', 'ceiling_height_m', 'cabinet_width_m', 'cabinet_height_m'}),
+    (mono_output_topology, [], ['speaker_height_m', 'mic_height_m', 'distance_m'], {'cabinet_width_m', 'cabinet_height_m'}),
+    (_cardioid_layout, ['cabinet_width_m', 'cabinet_height_m', 'cabinet_depth_m', 'toe_in_degrees'],
+     ['speaker_height_m', 'mic_height_m', 'distance_m'], set()),
+], ids=['normal', 'active', 'cardioid'])
+def test_setup_placement_declares_the_rig_through_its_one_writer(tmp_path, monkeypatch, layout, cabinet, placement, unused):
     path = tmp_path / 'measurement_geometry.json'
     path.write_text(json.dumps({'speaker_height_m': 0.95, 'mic_height_m': 1.2, 'distance_m': 1.0, 'front_wall_m': 0.5}))
     monkeypatch.setattr(measurement_geometry, 'DEFAULT_PATH', str(path))
@@ -4587,7 +4610,8 @@ def test_setup_placement_declares_the_rig_through_its_one_writer(tmp_path, monke
     retired = view()
     assert retired['issue']['code'] == measurement_geometry.DECLARED_GEOMETRY_UNREADABLE
     assert retired['values'] == {'speaker_height_m': 0.95, 'mic_height_m': 1.2, 'distance_m': 1.0}
-    assert set(retired['fields']) == {field.name for field in dataclass_fields(measurement_geometry.DeclaredGeometry)}
+    fields = {field.name for field in dataclass_fields(measurement_geometry.DeclaredGeometry)} - unused
+    assert set(retired['fields']) == fields
     typed = {'ceiling_height_m': 2.4, 'side_wall_m': 0.8,
              'cabinet_back_wall_m': 0.2, 'cabinet_depth_m': 0.33, 'cabinet_width_m': 0.2, 'cabinet_height_m': 0.35,
              'toe_in_degrees': 10.0}
@@ -4598,6 +4622,6 @@ def test_setup_placement_declares_the_rig_through_its_one_writer(tmp_path, monke
         assert measurement_geometry.load_declared_geometry(path).to_dict() == rig
         json_post_with_csrf(base, '/setup/geometry', {'side_wall_m': None})
     assert saved['setup']['geometry'] == {
-        'fields': sound_speaker_setup.GEOMETRY_FIELDS, 'cabinet_fields': cabinet,
-        'placement_fields': ['speaker_height_m', 'mic_height_m', 'distance_m'], 'values': rig}
+        'fields': {name: sound_speaker_setup.GEOMETRY_FIELDS[name] for name in fields}, 'cabinet_fields': cabinet,
+        'placement_fields': placement, 'values': rig}
     assert measurement_geometry.load_declared_geometry(path).to_dict() == {k: v for k, v in rig.items() if k != 'side_wall_m'}

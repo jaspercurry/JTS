@@ -232,12 +232,12 @@ def preflight(plan: AngleCaptureRequest, facts: PreflightFacts) -> PreflightRepo
             add("measurement_candidate_invalid", f"{name}: {exc}")
 
     if not facts.mic_present:
-        add("wired_mic_missing", "No measurement microphone is present")
+        add_known("wired_mic_missing", {})
     elif not facts.mic_identified:
-        add("measurement_mic_unidentified", "The measurement microphone has no known identity")
+        add_known("measurement_mic_unidentified", {})
     # An absent microphone is the one blocker it causes: its sensitivity is read off the device plugged in.
     if facts.mic_present and facts.mic_sensitivity is None:
-        add("measure_spl_calibration_required", "Microphone sensitivity cannot be resolved")
+        add_known("measure_spl_calibration_required", {})
     # Every take gates to the declared room and banks its band from it, so an unreadable one refuses the run (ADR-0388).
     if unreadable := facts.geometry_unreadable:
         add_known(DECLARED_GEOMETRY_UNREADABLE, {"field": unreadable})

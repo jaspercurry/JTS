@@ -665,6 +665,16 @@ def test_with_no_microphone_facts_the_setup_calls_come_first_and_say_what_the_pe
     assert _local(answer["next"][2]["call"]) == STARTS["speaker"]
 
 
+def test_a_normal_speaker_is_not_asked_for_the_geometry_that_only_a_gated_take_uses(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(tuning_status, "load_output_topology", lambda: mono_output_topology(mode="full_range_passive"))
+    _declare_setup(tmp_path, monkeypatch, mic=False, geometry=False)
+
+    _, answer = _tune([], capsys)
+
+    assert answer["setup"]["geometry"] == "none"
+    assert [_local(one["call"])[:2] for one in answer["next"]] == [["setup", "mic"], STARTS["room"][:2]]
+
+
 @pytest.mark.parametrize("geometry, expected", [
     (True, [["fit", "rear", "--out"], ["setup", "mic", "models"]]),
     (False, [["setup", "geometry", "set"], ["fit", "rear", "--out"], ["setup", "mic", "models"]]),

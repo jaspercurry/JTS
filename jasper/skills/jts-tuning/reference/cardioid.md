@@ -18,7 +18,7 @@ step 4 or 5. Without the sizes the rear woofer stays muted.
    toe-in, and the gap from its back to the wall: `setup geometry set
    --cabinet-width-mm … --cabinet-height-mm … --cabinet-depth-mm …
    --cabinet-back-wall-mm … --toe-in-degrees …`. It keeps every other stored
-   field; the first call also needs both heights and the distance.
+   field.
 2. `fit rear --out <document.json>` computes the document with no round or
    microphone, and prints each number and its source. A `--brief` field
    (`path_m`, `r`, `handover_hz`, `top_hz`, `level_db`) replaces that number.

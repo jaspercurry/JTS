@@ -346,6 +346,8 @@ def test_preflight_issues(change, code):
     issue, = report.issues
     assert issue.code == code
     assert report.blocking and issue.blocking and issue.next_action
+    if change in {"mic", "identity", "calibration"}:
+        assert issue.detail == REASON_REGISTRY[code].message
     if change == "capacity":
         assert report.schedule == ()
 
