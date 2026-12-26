@@ -737,11 +737,7 @@ def check_grouping_tts_lane() -> CheckResult:
                 "jasper-grouping-reconcile",
                 reason=REASON_TTS_OUTPUTD_LANE_ARMED,
             )
-        if (
-            route.expected_voice_socket is not None
-            and voice_socket
-            and voice_socket != route.expected_voice_socket
-        ):
+        if voice_socket and voice_socket != route.expected_voice_socket:
             return CheckResult(
                 label, "warn",
                 f"{route.kind} route expects jasper-voice runtime env "

@@ -30,7 +30,7 @@ class GroupingTtsRoute:
 
     kind: str
     voice_env_socket: str | None
-    expected_voice_socket: str | None
+    expected_voice_socket: str
     outputd_tts_socket: str
     voice_parked: bool
     ok_detail: str
