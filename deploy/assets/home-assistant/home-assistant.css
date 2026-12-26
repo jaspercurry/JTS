@@ -46,7 +46,7 @@
   display: block;
   margin-top: 0.15rem;
   color: var(--muted);
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: ui-monospace, monospace;
   font-size: 0.9em;
   word-break: break-all;
 }
@@ -67,13 +67,13 @@
 }
 
 .recent-urls .recent-link {
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: ui-monospace, monospace;
   font-size: 0.88em;
 }
 
 .url-display {
   margin: 0.35rem 0 0;
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: ui-monospace, monospace;
   font-size: 0.92em;
   color: var(--muted);
   word-break: break-all;
@@ -82,7 +82,7 @@
 .token-input {
   width: 100%;
   box-sizing: border-box;
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: ui-monospace, monospace;
   font-size: 0.9em;
 }
 
