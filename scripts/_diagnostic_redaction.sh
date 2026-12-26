@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # shellcheck shell=bash
-# Redaction for diagnostics that leave the Pi. Sourced, by bash only (the array):
+# What a diagnostic collects from the Pi, and its redaction. Sourced, by bash only (the arrays):
 #
 #   . "$(dirname "$0")/_diagnostic_redaction.sh"
 #   some_command | redact_jasper_diagnostics > out.txt
@@ -31,6 +31,18 @@ JASPER_SECRET_ENV_FILES=(
     /var/lib/jasper/transit.env
     /var/lib/jasper-secrets/wifi_guardian.env
 )
+
+# The units whose journals a diagnostic collects: names and patterns, for journalctl and systemctl.
+JTS_LOG_UNITS=('jasper-*' librespot shairport-sync nqptp bluealsa bluealsa-aplay bt-agent)
+
+# Print each installed service that JTS_LOG_UNITS matches, without ".service". The arguments are the
+# command that runs an argv on the speaker; without any, it runs here. `list-unit-files`, because
+# `list-units` forgets a oneshot that has ended; it takes the patterns as they are, so they get their
+# suffix here. A template unit (`name@`) has no journal and no status of its own.
+jts_log_unit_names() {
+    "$@" systemctl list-unit-files --plain --no-legend "${JTS_LOG_UNITS[@]/%/.service}" \
+        | sed -nE 's/^([^@[:space:]]+)\.service[[:space:]].*/\1/p'
+}
 
 redact_jasper_diagnostics() {
     sed -E \

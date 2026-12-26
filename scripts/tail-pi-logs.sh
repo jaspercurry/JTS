@@ -20,7 +20,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # SYSTEMD_COLORS=0: with `-t`, journalctl colours its output, and the redactor can swallow a colour reset
 # after a value.
 if [[ $# -eq 0 ]]; then
-    set -- 'jasper-*' librespot shairport-sync nqptp bluealsa bluealsa-aplay bt-agent
+    set -- "${JTS_LOG_UNITS[@]}"
 fi
 units=()
 for u in "$@"; do

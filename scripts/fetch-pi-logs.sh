@@ -5,7 +5,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Pull recent logs and configs from the Pi into ./logs/, redacted before they reach the disk. Keeps a
-# timestamped copy; *-latest.* points at the newest.
+# timestamped copy; *-latest.* points at this fetch. A unit without lines has no file.
 #
 # Usage:
 #   bash scripts/fetch-pi-logs.sh
@@ -28,11 +28,22 @@ TS="$(date -u +%Y%m%dT%H%M%SZ)"
 
 echo "Fetching logs from ${PI_USER}@${PI_HOST} (since '$SINCE') → $OUT/" >&2
 
+remote_argv() {
+    ssh_remote "$(quote_args "$@")"
+}
+
+# Run the bash body on stdin on the speaker, with these arguments as its "$@".
+remote_redacted() {
+    ssh_remote "bash -s -- $(quote_args "$@")" | redact_jasper_diagnostics
+}
+
+# fetch_remote_bash STEM EXT [ARG...] < body
 fetch_remote_bash() {
     local stem="$1"
     local ext="$2"
     local out="$OUT/${stem}-${TS}.${ext}"
-    if ssh_remote "bash -s" | redact_jasper_diagnostics > "$out"; then
+    shift 2
+    if remote_redacted "$@" > "$out"; then
         local size
         size=$(wc -l < "$out")
         echo "  ${stem}: ${size} lines" >&2
@@ -95,54 +106,47 @@ write_log_noise_summary() {
     echo "  log-noise-summary: $(wc -l < "$out") lines" >&2
 }
 
-# A unit that is not on this Pi gives an empty log.
-units=(
-    jasper-camilla
-    jasper-outputd
-    jasper-fanin
-    jasper-voice
-    jasper-control
-    jasper-mux
-    jasper-aec-bridge
-    jasper-aec-init
-    jasper-aec-reconcile
-    jasper-audio-hardware-reconcile
-    jasper-dac-init
-    librespot
-    shairport-sync
-    nqptp
-    bluealsa
-    bluealsa-aplay
-    bt-agent
-)
+units=()
+while IFS= read -r u; do
+    units+=("$u")
+done < <(jts_log_unit_names remote_argv)
+[[ ${#units[@]} -gt 0 ]] || die "fetch-pi-logs: could not list the units of ${PI_USER}@${PI_HOST}"
+rm -f "$OUT"/*-latest.*
 
+# One file for each unit, from one connection. A journal line starts with a date, "-- ", or, inside a
+# message of many lines, spaces: never with "== ".
+split_unit_logs() {
+    awk -v out="$OUT" -v ts="$TS" '
+        /^== .* ==$/ { close(file); file = out "/" $2 "-" ts ".log"; next }
+        file != "" && $0 != "-- No entries --" { print > file }
+    '
+}
+remote_redacted "$SINCE" "${units[@]}" <<'REMOTE' | split_unit_logs || echo "  unit logs: failed" >&2
+since="$1"
+shift
+for unit in "$@"; do
+    echo "== ${unit} =="
+    journalctl -u "$unit" --since "$since" --no-pager --output=short-iso 2>/dev/null
+done
+true
+REMOTE
 for u in "${units[@]}"; do
-    out="$OUT/${u}-${TS}.log"
-    if ssh_remote "journalctl -u $u --since '$SINCE' --no-pager --output=short-iso 2>/dev/null" \
-        | redact_jasper_diagnostics > "$out"; then
-        size=$(wc -l < "$out")
-        echo "  ${u}: ${size} lines" >&2
-        ln -sf "$(basename "$out")" "$OUT/${u}-latest.log"
-    else
-        echo "  ${u}: failed (service may not exist)" >&2
-        rm -f "$out"
-    fi
+    out="${u}-${TS}.log"
+    [[ -f "$OUT/$out" ]] || continue
+    echo "  ${u}: $(wc -l < "$OUT/$out") lines" >&2
+    ln -sf "$out" "$OUT/${u}-latest.log"
 done
 
 # Music, voice and DSP events on one timeline.
-combined_flags=()
-for u in "${units[@]}"; do
-    combined_flags+=(-u "$u")
-done
-ssh_remote "journalctl --since '$SINCE' --no-pager --output=short-iso \
-    ${combined_flags[*]} 2>/dev/null" \
-    | redact_jasper_diagnostics \
-    > "$OUT/combined-${TS}.log"
-ln -sf "combined-${TS}.log" "$OUT/combined-latest.log"
-echo "  combined: $(wc -l < "$OUT/combined-${TS}.log") lines" >&2
+fetch_remote_bash "combined" "log" "$SINCE" "${JTS_LOG_UNITS[@]}" <<'REMOTE'
+since="$1"
+shift
+journalctl --since "$since" --no-pager --output=short-iso "${@/#/--unit=}" 2>/dev/null
+true
+REMOTE
 
 # Why did the box reset? The grep of the previous boot shows a watchdog, OOM, sudo or SSH cause.
-fetch_remote_bash "reboot-summary" "txt" <<'REMOTE'
+fetch_remote_bash "reboot-summary" "txt" "${units[@]}" ssh <<'REMOTE'
 set +e
 echo "== collection =="
 date --iso-8601=seconds
@@ -186,15 +190,9 @@ echo "== cgroup controllers =="
 cat /sys/fs/cgroup/cgroup.controllers 2>&1
 echo
 echo "== jasper unit memory policy/current peaks =="
-for unit in \
-    jasper-camilla jasper-voice jasper-control jasper-mux \
-    jasper-aec-bridge jasper-fanin librespot shairport-sync \
-    bluealsa bluealsa-aplay ssh; do
-    echo "-- ${unit} --"
-    systemctl show "$unit" \
-        -p Slice -p OOMScoreAdjust -p MemoryCurrent -p MemoryPeak \
-        -p MemoryHigh -p MemoryMax -p MemorySwapMax --no-pager 2>&1
-done
+systemctl show "$@" -p Id \
+    -p Slice -p OOMScoreAdjust -p MemoryCurrent -p MemoryPeak \
+    -p MemoryHigh -p MemoryMax -p MemorySwapMax --no-pager 2>&1
 echo
 echo "== slice memory events =="
 for dir in \
@@ -326,10 +324,10 @@ ssh_remote "echo '== aplay -L =='; aplay -L 2>/dev/null; \
     > "$OUT/alsa-devices-${TS}.txt"
 ln -sf "alsa-devices-${TS}.txt" "$OUT/alsa-devices-latest.txt"
 
-ssh_remote "systemctl status --no-pager ${units[*]} 2>/dev/null" \
-    | redact_jasper_diagnostics \
-    > "$OUT/systemctl-${TS}.txt" 2>/dev/null || true
-ln -sf "systemctl-${TS}.txt" "$OUT/systemctl-latest.txt" 2>/dev/null || true
+fetch_remote_bash "systemctl" "txt" "${units[@]}" <<'REMOTE'
+systemctl status --no-pager "$@" 2>/dev/null
+true
+REMOTE
 
 ssh_remote "sqlite3 /var/lib/jasper/usage.db 'SELECT id, started_at, ended_at, input_tokens, output_tokens, cost_usd FROM sessions ORDER BY id DESC LIMIT 20' 2>/dev/null" \
     > "$OUT/sessions-${TS}.txt" 2>/dev/null || true
