@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -38,29 +39,24 @@ def test_local_file_and_anchor_pass(tmp_path):
 
 
 def test_all_markdown_files_excludes_vendored_dirs(tmp_path):
-    """The check covers the repo's own docs, not third-party Markdown under
-    .venv/site-packages or node_modules — otherwise a populated venv injects
-    false link failures (the openai SDK's docs were the real-world offender)."""
+    """The check covers the repo's own docs, tracked or new, and not what git ignores: a
+    populated venv (the openai SDK's docs), fetched logs, other worktrees."""
 
     docs_linkcheck = load_docs_linkcheck()
     docs_linkcheck.ROOT = tmp_path.resolve()
+    git = ["git", "-C", str(tmp_path)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    (tmp_path / ".gitignore").write_text(".venv/\nlogs/*\n", encoding="utf-8")
+    for name in ("docs/tracked.md", "docs/deleted.md", "docs/new.md", ".venv/pkg/a.md", "logs/run/a.md"):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# A\n", encoding="utf-8")
+    subprocess.run([*git, "add", "docs/tracked.md", "docs/deleted.md"], check=True)
+    (tmp_path / "docs" / "deleted.md").unlink()
 
-    (tmp_path / "docs").mkdir()
-    repo_doc = tmp_path / "docs" / "real.md"
-    repo_doc.write_text("# Real\n", encoding="utf-8")
+    found = [path.relative_to(tmp_path.resolve()) for path in docs_linkcheck.all_markdown_files()]
 
-    vendored = tmp_path / ".venv" / "lib" / "site-packages" / "pkg"
-    vendored.mkdir(parents=True)
-    (vendored / "README.md").write_text("[broken](does-not-exist.md)\n", encoding="utf-8")
-    (tmp_path / "node_modules").mkdir()
-    (tmp_path / "node_modules" / "dep.md").write_text("# dep\n", encoding="utf-8")
-
-    found = {p.resolve() for p in docs_linkcheck.all_markdown_files()}
-
-    assert repo_doc.resolve() in found
-    assert not any(
-        ".venv" in p.parts or "node_modules" in p.parts for p in found
-    )
+    assert found == [Path("docs/new.md"), Path("docs/tracked.md")]
 
 
 def test_missing_local_file_fails(tmp_path):
@@ -132,6 +128,7 @@ def test_wrapped_link_text_is_checked(tmp_path, target, expected):
     doc = tmp_path / "doc.md"
     doc.write_text(f"Prose before a [wrapped\nlink]({target}) and after.\n", encoding="utf-8")
     (tmp_path / "target.md").write_text("# Hello, World!\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
 
     assert tuple(issue.message for issue in docs_linkcheck.check_file(doc)) == expected
     assert docs_linkcheck.main() == (1 if expected else 0)

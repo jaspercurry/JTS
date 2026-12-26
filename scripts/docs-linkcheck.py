@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import html
 import re
+import subprocess
 import sys
 import unicodedata
 from bisect import bisect_right
@@ -56,36 +57,19 @@ class Issue:
         return f"{rel}:{self.line}: {self.message}: {self.target}"
 
 
-# Directories whose Markdown is third-party or generated, not the repo's own
-# docs. Excluded so a populated `.venv` (e.g. site-packages docs like the
-# openai SDK's) or node_modules can't inject false link failures.
-_EXCLUDED_DIRS = frozenset(
-    {
-        ".git",
-        ".venv",
-        "venv",
-        "node_modules",
-        ".tox",
-        "build",
-        "dist",
-        ".eggs",
-        "__pycache__",
-        ".mypy_cache",
-        ".ruff_cache",
-        ".pytest_cache",
-    }
-)
-
-
 def all_markdown_files() -> tuple[Path, ...]:
+    """The Markdown that git tracks or would add. The rest (a venv, fetched logs, other
+    worktrees) is not the repo's own."""
+    listing = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        cwd=ROOT,
+        check=True,
+        stdout=subprocess.PIPE,
+        text=True,
+    ).stdout
+    paths = {ROOT / name for name in listing.split("\0")}
     return tuple(
-        sorted(
-            path
-            for path in ROOT.rglob("*")
-            if path.is_file()
-            and path.suffix.lower() in MARKDOWN_SUFFIXES
-            and _EXCLUDED_DIRS.isdisjoint(path.parts)
-        )
+        sorted(p for p in paths if p.suffix.lower() in MARKDOWN_SUFFIXES and p.is_file())
     )
 
 
@@ -239,7 +223,7 @@ def main() -> int:
     try:
         files = all_markdown_files()
         issues = [issue for file in files for issue in check_file(file)]
-    except (OSError, UnicodeDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, subprocess.CalledProcessError) as exc:
         print(f"docs-linkcheck: {exc}", file=sys.stderr)
         return 2
 
