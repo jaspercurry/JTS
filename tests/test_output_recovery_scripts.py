@@ -18,6 +18,7 @@ FAILURE_RECONCILE = REPO / "deploy" / "bin" / "jasper-outputd-failure-reconcile"
 UNPARK = REPO / "deploy" / "bin" / "jasper-unpark"
 HARDWARE_RECONCILE = REPO / "deploy" / "bin" / "jasper-audio-hardware-reconcile"
 RECOVER = REPO / "deploy" / "bin" / "jasper-recover"
+INSTALL_UNITS = REPO / "deploy" / "lib" / "install" / "systemd-units.sh"
 
 
 def _write_executable(path: Path, text: str) -> Path:
@@ -135,7 +136,7 @@ def test_unpark_only_starts_the_repair_pass(
     assert park.exists() is parked
 
 
-def test_the_scripts_use_the_marker_that_closes_the_units_start_gate() -> None:
+def test_the_stop_hook_writes_the_marker_that_closes_the_units_start_gate() -> None:
     """A second path would leave the gate open after exit 78, and starts through a
     dependency would then climb into StartLimitAction=reboot."""
     unit = (REPO / "deploy" / "systemd" / "jasper-outputd.service").read_text(encoding="utf-8")
@@ -143,7 +144,9 @@ def test_the_scripts_use_the_marker_that_closes_the_units_start_gate() -> None:
     marker = condition.removeprefix("!")
     default = f'"${{JASPER_OUTPUTD_RECONCILE_PARK_STATE:-{marker}}}"'
 
+    assert values_for(unit, "ExecStopPost") == (f"-/usr/local/sbin/{FAILURE_RECONCILE.name}",)
     for script in (FAILURE_RECONCILE, UNPARK, HARDWARE_RECONCILE, RECOVER):
         assert default in script.read_text(encoding="utf-8"), script.name
+    assert f'"{marker}"' in INSTALL_UNITS.read_text(encoding="utf-8")
     # systemd deletes RuntimeDirectory= at the stop that this marker reports.
     assert not marker.startswith("/run/jasper-outputd/")
