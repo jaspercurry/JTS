@@ -113,6 +113,18 @@ async def test_the_guard_settles_before_the_lane_opens(carrier, monkeypatch):
     assert waits == [(0.45, pytest.approx(percent_to_db(50)))]
 
 
+async def test_a_quieter_carrier_rises_to_the_level_after_the_lane_opens(carrier):
+    owner, cam, persistence = carrier
+    persistence.save_listening_level(60)
+    cam.db = percent_to_db(20)
+
+    handoff = await owner.prepare_source_handoff(Source.SPOTIFY, Source.AIRPLAY, reason="manual")
+    assert cam.db == pytest.approx(percent_to_db(20))
+
+    assert await owner.finalize_source_handoff(handoff)
+    assert cam.db == pytest.approx(percent_to_db(60))
+
+
 async def test_handoff_airplay_to_spotify_pushes_before_finalize(carrier):
     """Camilla-master → push-mode handoff pushes the source volume
     before mux opens the source, then finalize pins Camilla to 0 dB."""
