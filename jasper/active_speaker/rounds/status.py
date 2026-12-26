@@ -343,7 +343,7 @@ class _Speaker:
         """The ``apply`` of the tune ``save`` banked last, while nothing was applied and no round was banked since."""
         applied = applied_identity(self.profile) or {}
         tune = next((one for one in self.tunes if "prescriptions" in (one.candidate.analysis.get("evidence") or {})), None)
-        since = max([parse_utc_iso(applied.get("applied_at")) or 0.0, *(row["banked_at"] for row in self.rounds.values())])
+        since = max([parse_utc_iso(str(applied.get("applied_at"))) or 0.0, *(row["banked_at"] for row in self.rounds.values())])
         if tune is None or tune.fingerprint == applied.get("candidate") or tune.path.stat().st_mtime <= since:
             return []
         return [apply_call(tune.fingerprint, why="the last saved tune, not tried yet: applies it")]

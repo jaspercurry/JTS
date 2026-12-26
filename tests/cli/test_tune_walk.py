@@ -26,7 +26,7 @@ from jasper.active_speaker.plan.programs import first_plan, preset
 from jasper.active_speaker.capture.session_volume import MAX_WALL_CLOCK_CEILING_S
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.output.topology_store import save_output_topology
-from jasper.cli import tune, tune_apply
+from jasper.cli import tune, tune_apply, tune_fit
 from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH, speaker_url
 from jasper.web import correction_crossover_v2 as v2host, correction_crossover_v2_state as v2state
 from tests.active_speaker_fixtures import _full_range_stereo, mono_output_topology, standard_design_draft
@@ -35,7 +35,7 @@ from tests.active_speaker.tune.test_tune_apply import _apply, _refusing
 from tests.active_speaker.tune.test_tune_fit import _FEATURED, _bank_room_round
 from tests.active_speaker.drivers.test_tune_fit_driver import SHAPES, _driver_round
 from tests.cli.test_tune_run import _opener
-from tests.active_speaker.rounds.test_tune_status import _declare_setup
+from tests.active_speaker.rounds.test_tune_status import _declare_setup, _rear_topology
 
 #: The placeholder a ``next`` call leaves for the file the agent names.
 DOCUMENT = "<document.json>"
@@ -43,7 +43,8 @@ DOCUMENT = "<document.json>"
 
 def _speaker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, topology: Any) -> None:
     """A speaker with nothing applied and nothing saved, its setup done, and its stores under ``tmp_path``."""
-    save_output_topology(topology, tmp_path / "output_topology.json")
+    if topology is not None:
+        save_output_topology(topology, tmp_path / "output_topology.json")
     for name, path in (("JASPER_OUTPUT_TOPOLOGY_PATH", "output_topology.json"), (SESSIONS_DIR_ENV, "sessions"),
                        ("JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE", "applied.json"),
                        ("JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE", "draft.json")):
@@ -102,6 +103,63 @@ def _first_speaker_round(tmp_path: Path) -> None:
     """A speaker round of two kept takes at the mark, as a run's repeat writes it."""
     (tmp_path / "draft.json").write_text(json.dumps(standard_design_draft(mono_output_topology())))
     _driver_round(tmp_path, [SHAPES, {role: 1.1 * db for role, db in SHAPES.items()}])
+
+
+def _corner_round(tmp_path: Path) -> None:
+    from tests.active_speaker.crossover.test_tune_fit_topology import _with_corner_evidence  # lazy: that module imports this one
+    _first_speaker_round(tmp_path)
+    _with_corner_evidence(tmp_path)
+
+
+def _trial_round(tmp_path: Path) -> None:
+    """A speaker round whose sets played two tunes, no pose both."""
+    _corner_round(tmp_path)
+    packet = next(tmp_path.rglob("packet.json"))
+    stored = json.loads(packet.read_text())
+    for tune_id, group in zip(("a", "b"), stored["sets"], strict=False):
+        group["candidate_id"] = tune_id
+    packet.write_text(json.dumps(stored))
+
+
+def _led(argv: list[str], document: Path, capsys: pytest.CaptureFixture[str]) -> list[str]:
+    """The first ``next`` call of the answer to ``argv``; empty at a step that is not the tool's own: the person's,
+    a document or a number the agent gives, a run, or a tune that plays."""
+    tune.main(argv)
+    first = next(iter(json.loads(capsys.readouterr().out)["next"]), {"person": True})
+    words = shlex.split(first.get("call", "").replace(f"--out {DOCUMENT}", f"--out {document}"))[2:]
+    return [] if "person" in first or words[0] in ("measure", "apply") or any("<" in word for word in words) else words
+
+
+@pytest.mark.parametrize("mic", [True, False], ids=["mic", "no_mic"])
+@pytest.mark.parametrize(("topology", "banked"), [
+    pytest.param(None, None, id="no_output"),
+    pytest.param(mono_output_topology, None, id="active_no_design"),
+    pytest.param(mono_output_topology, _first_speaker_round, id="active"),
+    pytest.param(mono_output_topology, _corner_round, id="active_corner"),
+    pytest.param(mono_output_topology, _trial_round, id="active_trial"),
+    pytest.param(partial(mono_output_topology, mode="active_3_way"), None, id="three_way"),
+    pytest.param(_rear_topology, None, id="rear"),
+    pytest.param(_full_range_stereo, None, id="normal"),
+    pytest.param(_full_range_stereo, lambda tmp_path: _bank_room_round(tmp_path, _FEATURED), id="normal_room"),
+])
+def test_a_walk_by_the_first_next_call_never_meets_a_call_two_times(topology, banked, mic, tmp_path, monkeypatch, capsys):
+    """A person step ends a walk; without one each call leads on, whatever the call that starts it."""
+    _speaker(tmp_path, monkeypatch, topology and topology())
+    _declare_setup(tmp_path, monkeypatch, mic=mic, geometry=mic)
+    if banked:
+        banked(tmp_path)
+    stages = [["fit", stage] for stage in tune_fit.STAGES]
+    starts = [["status"], ["plan"], ["schema"], *stages,
+              *(["plan", "--program", name] for name in ("speaker", "room", "bass", "nearfield/each", "rear/pair"))]
+    for packet in tmp_path.rglob("packet.json"):
+        on = ["--round", packet.parent.name]
+        starts += [["facts", *on], ["status", *on], *([*fit, *on] for fit in stages)]
+    for call in starts:
+        walked: list[list[str]] = []
+        while call:
+            assert call not in walked, [*walked, call]
+            walked.append(call)
+            call = _led(call, tmp_path / "work.json", capsys)
 
 
 def _daemon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
