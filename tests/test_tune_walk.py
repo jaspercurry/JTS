@@ -207,6 +207,8 @@ def test_status_leads_to_every_round_that_waits_for_its_document(tmp_path, monke
 
     assert facts == [["facts", "--round", status["stages"]["speaker"]["round"]], ["facts", "--round", room.name]]
     assert walk.next("facts", having=room.name)["subject"]["round_id"] == room.name
+    walk.call(["status", "--round", room.name])
+    assert walk.next("facts")["subject"]["round_id"] == room.name
 
 
 @pytest.mark.parametrize(("named", "refused"), [

@@ -797,14 +797,21 @@ def test_a_finished_wait_states_how_the_run_ended(capture, state, reason, banked
     code, body = _tune(["wait", "--timeout", "0"], opener, monkeypatch, capsys)
     assert (code, body["state"], body["reason"], body["subject"].get("round_id")) == (
         EXIT_OK, state, reason, tmp_path.name if banked else None)
-    view = tune_call("view", "--round", tmp_path.name, installed=True)
-    assert _calls(body) == ([view] if state == "done" else [view, tune_call("plan", "--program", "room/seat", installed=True)]
+    facts = tune_call("facts", "--round", tmp_path.name, installed=True)
+    assert _calls(body) == ([facts] if state == "done" else [facts, tune_call("plan", "--program", "room/seat", installed=True)]
                             if banked else [tune_call("plan", installed=True)])
     assert len(opener.requests) == 1
 
 
-@pytest.mark.parametrize("detail", [False, True])
-def test_wait_banks_the_round_once_and_names_its_views(monkeypatch, capsys, tmp_path, detail):
+@pytest.mark.parametrize("detail,run_preset_name,tunes,first", [
+    (False, "speaker/mark", {"": True}, ["facts"]),
+    (True, "speaker/mark", {"": True, "a" * 64: True}, ["view candidates", "facts"]),
+    (False, "speaker/mark", {"": True, "a" * 64: False}, ["facts"]),
+    (False, "nearfield/each", {"": True}, ["view"]),
+], ids=["base", "trial", "trial_with_no_kept_take", "no_stage"])
+def test_wait_banks_the_round_once_and_names_what_reads_it_first(monkeypatch, capsys, tmp_path, detail, run_preset_name,
+                                                                 tunes, first):
+    """A trial is compared before its facts, which are the base's; ``facts`` refuses a round of no stage."""
     from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
 
     views = [{"view": "frequency", "status": "written", "out": "frequency_view.json", "image": "frequency.png"}]
@@ -814,15 +821,17 @@ def test_wait_banks_the_round_once_and_names_its_views(monkeypatch, capsys, tmp_
     monkeypatch.setattr(tune_run, "_round_session_dir", lambda run: str(tmp_path))
     opener = _run_opener({"status": "complete", "run": {"status": "complete", "manifest": "run_manifest.json"}})
     (tmp_path / "frequency.png").touch()
+    (tmp_path / "packet.json").write_text(json.dumps({"preset": run_preset_name, "sets": [
+        {"candidate_id": tune_id, "base": not tune_id, "takes": [{"selected": kept}]} for tune_id, kept in tunes.items()]}))
     code, body = _tune(["wait", "--timeout", "0", *(["--detail"] if detail else [])], opener, monkeypatch, capsys)
+    assert _calls({"next": body.pop("next")}) == [tune_call(*verb.split(), "--round", tmp_path.name, installed=True)
+                                                  for verb in first]
     assert code == 0 and calls == [(tmp_path, {"view_runner": run_bookkeeping})]
     assert body == {"view": "wait", "schema": ANSWER_SCHEMAS["wait"], "parameters": {},
                     "subject": {"round_id": tmp_path.name}, "state": "done",
-                    "result": "complete", "reason": None, "preset": None, "round_dir": str(tmp_path),
+                    "result": "complete", "reason": None, "preset": run_preset_name, "round_dir": str(tmp_path),
                     "packet": str(tmp_path / "packet.json"), "picture": str(tmp_path / "frequency.png"),
-                    **({"views": views} if detail else {}),
-                    "next": [{"call": tune_call("view", "--round", tmp_path.name, installed=True),
-                              "why": "lists the views that read this round"}]}
+                    **({"views": views} if detail else {})}
     assert detail or _size(body) <= _RUN_BYTES
 
 

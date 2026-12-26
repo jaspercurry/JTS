@@ -55,7 +55,7 @@ no take yet; one confirm take of the final tune. Before each new take, ask:
 
 ## How to read an answer
 
-- Every answer but `docs` is JSON with `next`: a short list of
+- Every answer but `docs` and `view` carries `next`: a list of
   `{call, why}`. Copy `next[].call` as printed. The calls are hints, not orders.
 - `next[].person` is a step for the person. Do not run that call until the
   person has done it or said yes in this session.

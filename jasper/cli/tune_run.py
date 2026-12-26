@@ -17,7 +17,7 @@ from typing import Any, Callable, Mapping
 
 from jasper.active_speaker.run import arm_walk
 from jasper.active_speaker.rounds import (
-    setup_steps, bank as rounds_bank, packet as rounds_packet,
+    setup_steps, bank as rounds_bank, packet as rounds_packet, status as rounds_status,
 )
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.state_paths import sessions_dir
@@ -25,7 +25,7 @@ from jasper.active_speaker.tune.bank import CandidateBankRefusal, find_banked_ca
 from jasper.active_speaker.plan.speaker_inputs import resolve_conductor_context
 from jasper.active_speaker.plan.vocabulary import CrossoverV2FlowError
 from jasper.active_speaker.refusals import NEXT_CALLS, REASON_USER_STOPPED, SETUP_CALLS, CrossoverV2Refused
-from jasper.active_speaker.takes.round_inputs import round_artifact_dir
+from jasper.active_speaker.takes.round_inputs import PACKET_FILENAME, round_artifact_dir
 from jasper.active_speaker.plan.programs import (
     PURPOSE_REAR, RUNNABLE_PROGRAMS, DriverNotOfferedError, LayoutNotOfferedError,
     PosesNameALayoutError, UnknownPresetError, available_presets, first_plan, near_field_drivers,
@@ -45,6 +45,7 @@ from jasper.active_speaker.run.wizard_client import (
 )
 from jasper.output.topology_store import load_output_topology
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, speaker_url
+from jasper.platform.atomic_io import read_json_mapping
 from jasper.platform.logging_setup import configure_logging
 
 from ._refusal import (
@@ -367,11 +368,10 @@ def _wait(client: WizardClient, args: argparse.Namespace, *, timeout_s: float, r
     round_id = banked.path.name
     found = rounds_packet.wait_answer(banked, result, verbose=getattr(args, "detail", False))
     done = found.get("result") == "complete"
-    view = _call("view", "--round", round_id,
-                 why="lists the views that read this round" if done else "lists the views that read what it measured")
+    first = rounds_status.first_calls(read_json_mapping(banked.path / PACKET_FILENAME) or {}, round_id)
     again = [] if done or not found.get("preset") else [_call("plan", "--program", found["preset"], why="plans this run again")]
     return answered(envelope(args.verb, schema=ANSWER_SCHEMAS["wait"], subject={"round_id": round_id}, parameters={},
-                             state="done" if done else _end(found.get("reason")), **found, **arm, next=[view, *again]),
+                             state="done" if done else _end(found.get("reason")), **found, **arm, next=[*first, *again]),
                     "\n".join([f"Run banked at {banked.path}", *([] if coverage == previous_lines else coverage)]),
                     sort_keys=False)
 

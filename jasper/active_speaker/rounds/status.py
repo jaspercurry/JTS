@@ -28,7 +28,7 @@ from jasper.active_speaker.rounds.setup_steps import next_program_action
 from jasper.active_speaker.state_paths import sessions_dir
 from jasper.active_speaker.takes.bundle import list_bundles, started_at_s
 from jasper.active_speaker.takes.round_inputs import (
-    CrossoverEvidencePacketError, RoundInputs, banked_round_of, latest_banked_rounds, recent_round_sessions,
+    CrossoverEvidencePacketError, RoundInputs, banked_packet, banked_round_of, latest_banked_rounds, recent_round_sessions,
     round_inputs,
 )
 from jasper.active_speaker.tune.applied import (
@@ -404,6 +404,20 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
     }
 
 
+def first_calls(packet: Mapping[str, Any], ref: str) -> list[dict[str, str]]:
+    """The calls that read a banked round first, from its ``packet.json``: the comparison when it kept takes of more
+    than one tune (a trial: the facts of a speaker round are its base's alone), then its facts, or its views when it
+    holds no stage."""
+    from jasper.active_speaker.rounds.facts import held_stages  # lazy: import cost
+
+    played = {"base" if group.get("base") else group.get("candidate_id") for group in packet.get("sets") or ()
+              if any(take.get("selected") for take in group["takes"])}
+    return [*([_call("view", "candidates", "--round", ref, why="compares the tunes this round played")]
+              if len(played) > 1 else []),
+            _call("facts", "--round", ref, why="the round's measured facts and what to fit") if held_stages(packet) else
+            _call("view", "--round", ref, why="lists the views that read this round")]
+
+
 def round_status(round_dir: Path, *, detail: bool = False) -> tuple[RoundInputs | None, dict[str, Any]]:
     """Where one round stands as evidence for a document, and the calls that read it."""
     from jasper.active_speaker.rounds.evidence.document import contract_currency  # lazy: import cost
@@ -426,9 +440,9 @@ def round_status(round_dir: Path, *, detail: bool = False) -> tuple[RoundInputs 
         "contract_current": (currency or {}).get("contract_current"),
         **round_sections(packet, packet_gap),
         "context_error": packet_gap or context_error,
-        # Both calls read the evidence this could not, so they would fail for the reason already reported.
-        "next": [] if packet_gap else [
-            _call("view", "--round", ref, why="what you can ask about this round"),
+        # Each call reads the evidence this could not, so it would fail for the reason already reported.
+        "next": [] if packet_gap or inputs is None else [
+            *first_calls(banked_packet(inputs), ref),
             _call("schema", "--round", ref, why="what a document may write, its bounds on this round"),
         ],
     }
