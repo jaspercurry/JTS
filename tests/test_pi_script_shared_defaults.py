@@ -183,14 +183,19 @@ printf 'event=kept\\n'
     assert log.read_bytes().split(b"\0")[:-1] == [arg.encode() for arg in expected]
 
 
-def test_fetch_collects_every_unit_the_speaker_has(script_repo):
+def test_fetch_collects_every_unit_the_speaker_has_and_redacts_every_file(script_repo):
     """The speaker names the units: a script's own list left out most of them. The fake
-    ssh runs each remote body here."""
+    ssh runs each remote body here, and every tool prints a secret."""
     repo, fake_bin, _log = script_repo
     asked = repo / "combined-units"
     _write_executable(fake_bin / "ssh", '#!/bin/bash\nexec bash -c "${!#}"\n')
+    secret = "OPENAI_API_KEY=sk-live1234567890"
     for tool in ("sudo", "curl", "aplay", "arecord", "sqlite3"):
-        _write_executable(fake_bin / tool, "#!/bin/bash\n")
+        _write_executable(fake_bin / tool, f"#!/bin/bash\necho ' {secret}'\n")
+    _write_executable(fake_bin / "cat", f"""#!/bin/bash
+[[ "${{1-}}" != /etc/* ]] || {{ echo ' {secret}'; exit 0; }}
+exec /bin/cat "$@"
+""")
     _write_executable(fake_bin / "systemctl", """#!/bin/bash
 [[ "$1" == list-unit-files ]] || exit 0
 for unit in jasper-web jasper-usbmic jasper-recover@ librespot; do
@@ -200,7 +205,7 @@ done
     _write_executable(fake_bin / "journalctl", f"""#!/bin/bash
 [[ "$1 $2" != "-u jasper-usbmic" ]] || {{ echo '-- No entries --'; exit 0; }}
 [[ "$*" != *--unit=* ]] || printf '%s\\n' "$@" | sed -n 's/^--unit=//p' > '{asked}'
-echo "2026-01-01T00:00:00+00:00 jts x[1]: $2 OPENAI_API_KEY=sk-live1234567890"
+echo "2026-01-01T00:00:00+00:00 jts x[1]: $2 {secret}"
 """)
     logs = repo / "logs"
     logs.mkdir()
@@ -213,11 +218,15 @@ echo "2026-01-01T00:00:00+00:00 jts x[1]: $2 OPENAI_API_KEY=sk-live1234567890"
 
     assert result.returncode == 0, result.stderr
     assert asked.read_text().splitlines() == LOG_UNITS
-    latest = {path.name: path.read_text() for path in logs.glob("*-latest.log")}
+    latest = {path.name.replace("-latest.", "."): path.read_text()
+              for path in logs.glob("*-latest.*")}
     for unit in ("jasper-web", "librespot"):
-        assert f"]: {unit} OPENAI_API_KEY=<redacted>" in latest[f"{unit}-latest.log"]
-    assert "jasper-usbmic-latest.log" not in latest
-    assert "jasper-recover@-latest.log" not in latest
+        assert f"]: {unit} OPENAI_API_KEY=<redacted>" in latest[f"{unit}.log"]
+    assert not {"jasper-usbmic.log", "jasper-recover@.log"} & latest.keys()
+    assert not [name for name, text in latest.items() if "sk-live" in text]
+    for config in ("jasper.env.txt", "camilladsp.yml", "camilladsp-statefile.yml",
+                   "asoundrc.txt", "alsa-devices.txt", "sessions.txt"):
+        assert "OPENAI_API_KEY=<redacted>" in latest[config], config
 
 
 @pytest.mark.parametrize("name", SCRIPT_NAMES)

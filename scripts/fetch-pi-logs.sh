@@ -32,25 +32,27 @@ remote_argv() {
     ssh_remote "$(quote_args "$@")"
 }
 
-# Run the bash body on stdin on the speaker, with these arguments as its "$@".
+# Run the bash body on stdin on the speaker, with these arguments as its "$@". It fails only when ssh
+# fails (the last `true`): a speaker may lack what a body reads.
 remote_redacted() {
-    ssh_remote "bash -s -- $(quote_args "$@")" | redact_jasper_diagnostics
+    { cat; echo true; } | ssh_remote "bash -s -- $(quote_args "$@")" | redact_jasper_diagnostics
 }
 
-# fetch_remote_bash STEM EXT [ARG...] < body
-fetch_remote_bash() {
-    local stem="$1"
-    local ext="$2"
-    local out="$OUT/${stem}-${TS}.${ext}"
+# Point STEM-latest.EXT at the file of this fetch.
+publish() {
+    ln -sf "$1-${TS}.$2" "$OUT/$1-latest.$2"
+    echo "  $1: $(wc -l < "$OUT/$1-${TS}.$2") lines" >&2
+}
+
+# fetch STEM EXT [ARG...] < body
+fetch() {
+    local stem="$1" ext="$2"
     shift 2
-    if remote_redacted "$@" > "$out"; then
-        local size
-        size=$(wc -l < "$out")
-        echo "  ${stem}: ${size} lines" >&2
-        ln -sf "$(basename "$out")" "$OUT/${stem}-latest.${ext}"
+    if remote_redacted "$@" > "$OUT/${stem}-${TS}.${ext}"; then
+        publish "$stem" "$ext"
     else
         echo "  ${stem}: failed" >&2
-        rm -f "$out"
+        rm -f "$OUT/${stem}-${TS}.${ext}"
     fi
 }
 
@@ -102,8 +104,7 @@ write_log_noise_summary() {
                 | awk -F '\t' '{ printf "%8d %s\n", $1, $2 }'
         fi
     } > "$out"
-    ln -sf "$(basename "$out")" "$OUT/log-noise-summary-latest.txt"
-    echo "  log-noise-summary: $(wc -l < "$out") lines" >&2
+    publish log-noise-summary txt
 }
 
 units=()
@@ -128,26 +129,20 @@ for unit in "$@"; do
     echo "== ${unit} =="
     journalctl -u "$unit" --since "$since" --no-pager --output=short-iso 2>/dev/null
 done
-true
 REMOTE
 for u in "${units[@]}"; do
-    out="${u}-${TS}.log"
-    [[ -f "$OUT/$out" ]] || continue
-    echo "  ${u}: $(wc -l < "$OUT/$out") lines" >&2
-    ln -sf "$out" "$OUT/${u}-latest.log"
+    [[ ! -f "$OUT/${u}-${TS}.log" ]] || publish "$u" log
 done
 
 # Music, voice and DSP events on one timeline.
-fetch_remote_bash "combined" "log" "$SINCE" "${JTS_LOG_UNITS[@]}" <<'REMOTE'
+fetch combined log "$SINCE" "${JTS_LOG_UNITS[@]}" <<'REMOTE'
 since="$1"
 shift
 journalctl --since "$since" --no-pager --output=short-iso "${@/#/--unit=}" 2>/dev/null
-true
 REMOTE
 
 # Why did the box reset? The grep of the previous boot shows a watchdog, OOM, sudo or SSH cause.
-fetch_remote_bash "reboot-summary" "txt" "${units[@]}" ssh <<'REMOTE'
-set +e
+fetch reboot-summary txt "${units[@]}" ssh <<'REMOTE'
 echo "== collection =="
 date --iso-8601=seconds
 hostname
@@ -213,11 +208,9 @@ if command -v vcgencmd >/dev/null 2>&1; then
 else
     echo "vcgencmd unavailable"
 fi
-true
 REMOTE
 
-fetch_remote_bash "previous-boot-forensics" "log" <<'REMOTE'
-set +e
+fetch previous-boot-forensics log <<'REMOTE'
 echo "== previous boot OOM/watchdog/reset clues =="
 journalctl -b -1 --no-pager --output=short-iso 2>/dev/null \
     | grep -Ei 'out of memory|invoked oom-killer|killed process|oom-kill|watchdog|hung task|blocked for more than|panic|kernel bug|segfault|reboot|shutdown|power' \
@@ -229,44 +222,34 @@ journalctl -b -1 --no-pager --output=short-iso 2>/dev/null \
     | grep -Ei 'sshd|COMMAND=(/opt/jasper/\.venv/bin/python -|/usr/bin/python3? -|python3? -|(/usr/bin/)?systemd-run .*--unit=jts-diagnostic-|bash /[^ ]+/jts/deploy/install\.sh|/usr/bin/cat /var/lib/jasper/build\.txt)' \
     | sed -E 's#(COMMAND=(/usr/bin/)?systemd-run .*-- /usr/bin/bash -lc ).*#\1<diagnostic-command-redacted>#' \
     | tail -200
-true
 REMOTE
 
-fetch_remote_bash "previous-boot-timeline" "log" <<'REMOTE'
-set +e
+fetch previous-boot-timeline log <<'REMOTE'
 echo "== previous boot tail (monotonic) =="
 journalctl -b -1 -n 500 --no-pager --output=short-monotonic 2>/dev/null
-true
 REMOTE
 
-fetch_remote_bash "current-boot-timeline" "log" <<'REMOTE'
-set +e
+fetch current-boot-timeline log <<'REMOTE'
 echo "== current boot head (monotonic) =="
 journalctl -b 0 -n 250 --no-pager --output=short-monotonic 2>/dev/null
-true
 REMOTE
 
-fetch_remote_bash "previous-boot-kernel" "log" <<'REMOTE'
-set +e
+fetch previous-boot-kernel log <<'REMOTE'
 echo "== previous boot kernel warnings/errors =="
 journalctl -b -1 -k -p warning..alert --no-pager --output=short-iso 2>/dev/null \
     | tail -1000
 echo
 echo "== previous boot kernel tail =="
 journalctl -b -1 -k --no-pager --output=short-iso 2>/dev/null | tail -300
-true
 REMOTE
 
-fetch_remote_bash "current-boot-kernel" "log" <<'REMOTE'
-set +e
+fetch current-boot-kernel log <<'REMOTE'
 journalctl -b 0 -k -p warning..alert --no-pager --output=short-iso 2>/dev/null
-true
 REMOTE
 
 # Each audio daemon's raw STATUS too: it survives a dead jasper-control, and /state drops outputd's
 # chip_ref_writer.recent_writes.
-fetch_remote_bash "audio-runtime" "txt" <<'REMOTE'
-set +e
+fetch audio-runtime txt <<'REMOTE'
 JASPER_PYTHON=/opt/jasper/.venv/bin/python
 echo "== jasper-control /state =="
 curl -fsS --max-time 10 http://127.0.0.1:8780/state 2>&1
@@ -282,56 +265,47 @@ for sock in sys.argv[1:]:
     print(json.dumps(read_status_socket_or_none(sock), indent=2, sort_keys=True))
     print()
 PY
-true
 REMOTE
 
 # Only the CACHED report (jasper/platform/doctor_contract.py owns its path), never a live run: the doctor
 # opens PCMs on the ring lanes and may use 600 s and 256 MB, which a box in trouble cannot spare
 # (ADR-0242). Its age goes to stderr.
-fetch_remote_bash "doctor" "json" <<'REMOTE'
-set +e
+fetch doctor json <<'REMOTE'
 doctor_cache=/run/jasper-control/doctor-result.json
 stat -c "doctor cache mtime: %y" "$doctor_cache" >&2
 timeout 10 sudo -n cat "$doctor_cache"
-true
 REMOTE
 
-ssh_remote "sudo sh -c 'for f in ${JASPER_SECRET_ENV_FILES[*]}; do \
-            [ -r \"\$f\" ] || continue; \
-            echo \"== \$f ==\"; \
-            cat \"\$f\"; \
-        done' 2>/dev/null" \
-    | redact_jasper_diagnostics \
-    > "$OUT/jasper.env-${TS}.txt" 2>/dev/null || true
-ln -sf "jasper.env-${TS}.txt" "$OUT/jasper.env-latest.txt" 2>/dev/null || true
+fetch jasper.env txt "${JASPER_SECRET_ENV_FILES[@]}" <<'REMOTE'
+sudo sh -c 'for f do [ -r "$f" ] || continue; echo "== $f =="; cat "$f"; done' sh "$@" 2>/dev/null
+REMOTE
 
 # The shipped baseline. config_path in /var/lib/camilladsp/outputd-statefile.yml names the graph in use.
-ssh_remote "cat /etc/camilladsp/outputd-cutover.yml 2>/dev/null" \
-    > "$OUT/camilladsp-${TS}.yml" 2>/dev/null || true
-ln -sf "camilladsp-${TS}.yml" "$OUT/camilladsp-latest.yml" 2>/dev/null || true
-ssh_remote "sudo cat /var/lib/camilladsp/outputd-statefile.yml 2>/dev/null" \
-    > "$OUT/camilladsp-statefile-${TS}.yml" 2>/dev/null || true
-ln -sf "camilladsp-statefile-${TS}.yml" "$OUT/camilladsp-statefile-latest.yml" 2>/dev/null || true
-
-ssh_remote "cat /etc/asound.conf 2>/dev/null" \
-    > "$OUT/asoundrc-${TS}.txt" 2>/dev/null || true
-ln -sf "asoundrc-${TS}.txt" "$OUT/asoundrc-latest.txt" 2>/dev/null || true
-
-ssh_remote "echo '== aplay -L =='; aplay -L 2>/dev/null; \
-        echo '== arecord -L =='; arecord -L 2>/dev/null; \
-        echo '== aplay -l =='; aplay -l 2>/dev/null; \
-        echo '== arecord -l =='; arecord -l 2>/dev/null" \
-    > "$OUT/alsa-devices-${TS}.txt"
-ln -sf "alsa-devices-${TS}.txt" "$OUT/alsa-devices-latest.txt"
-
-fetch_remote_bash "systemctl" "txt" "${units[@]}" <<'REMOTE'
-systemctl status --no-pager "$@" 2>/dev/null
-true
+fetch camilladsp yml <<'REMOTE'
+cat /etc/camilladsp/outputd-cutover.yml 2>/dev/null
+REMOTE
+fetch camilladsp-statefile yml <<'REMOTE'
+sudo cat /var/lib/camilladsp/outputd-statefile.yml 2>/dev/null
 REMOTE
 
-ssh_remote "sqlite3 /var/lib/jasper/usage.db 'SELECT id, started_at, ended_at, input_tokens, output_tokens, cost_usd FROM sessions ORDER BY id DESC LIMIT 20' 2>/dev/null" \
-    > "$OUT/sessions-${TS}.txt" 2>/dev/null || true
-ln -sf "sessions-${TS}.txt" "$OUT/sessions-latest.txt" 2>/dev/null || true
+fetch asoundrc txt <<'REMOTE'
+cat /etc/asound.conf 2>/dev/null
+REMOTE
+
+fetch alsa-devices txt <<'REMOTE'
+for list in "aplay -L" "arecord -L" "aplay -l" "arecord -l"; do
+    echo "== ${list} =="
+    $list 2>/dev/null
+done
+REMOTE
+
+fetch systemctl txt "${units[@]}" <<'REMOTE'
+systemctl status --no-pager "$@" 2>/dev/null
+REMOTE
+
+fetch sessions txt <<'REMOTE'
+sqlite3 /var/lib/jasper/usage.db 'SELECT id, started_at, ended_at, input_tokens, output_tokens, cost_usd FROM sessions ORDER BY id DESC LIMIT 20' 2>/dev/null
+REMOTE
 
 write_log_noise_summary
 
